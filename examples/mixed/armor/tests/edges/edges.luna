@@ -4,4 +4,4 @@
 version = "0.1.0"
 contract.components = [t.edges::Mark, t.edges::Probe, t.edges::Wide]
 grants.invoke = ["caller", "user"]
-provides.apis = [{name = t.edges.v1, minor = 0}]
+provides.apis = [{name = t.edges.v1, minor = 0}, {name = t.edges.ts.v1, minor = 0}]

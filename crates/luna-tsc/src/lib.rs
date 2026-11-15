@@ -438,17 +438,102 @@ pub fn build_at(
         }
         contracts.push(part.contract);
     }
+    let mut provides = Vec::new();
+    for api in provided(&text).map_err(|why| format!("{manifest}: {why}"))? {
+        let file = dir.join("api").join(format!("{api}.luna"));
+        let table = read(&file)?;
+        let table = description(&table).map_err(|why| format!("{}: {why}", file.display()))?;
+        lines.push(format!("cargo:rerun-if-changed={}", file.display()));
+        provides.push(table);
+    }
     let output = compile(&Module {
         name,
         files,
         contracts,
-        provides: Vec::new(),
+        provides,
     })?;
     lines.extend(output.warnings.iter().map(|w| format!("cargo:warning={w}")));
     std::fs::write(out.join("luna_compiled.rs"), &output.rust).map_err(|e| e.to_string())?;
     let report = serde_json::to_string_pretty(&output.report.json()).expect("JSON serializes");
     std::fs::write(out.join("report.json"), report).map_err(|e| e.to_string())?;
     Ok(lines)
+}
+
+/// The API tables manifest `text` says the module provides (`provides.apis`), by name.
+fn provided(text: &str) -> Result<Vec<String>, String> {
+    let doc = luna_format::parse(text).map_err(|e| e.to_string())?;
+    let module = doc.sections.iter().find(|s| s.kind == "module");
+    let lines = module.into_iter().flat_map(|s| &s.lines);
+    let Some(apis) = lines
+        .filter(|l| l.key == "provides.apis")
+        .find_map(|l| match &l.op {
+            luna_format::Op::Set(v) => Some(v),
+            _ => None,
+        })
+    else {
+        return Ok(Vec::new());
+    };
+    let luna_format::Value::List(apis) = apis else {
+        return Err("`provides.apis` is a list of `{name, minor}`".into());
+    };
+    let name = |api: &luna_format::Value| match api {
+        luna_format::Value::Map(m) => {
+            m.iter()
+                .find(|(k, _)| k == "name")
+                .and_then(|(_, v)| match v {
+                    luna_format::Value::Word(n) | luna_format::Value::Str(n) => Some(n.clone()),
+                    _ => None,
+                })
+        }
+        _ => None,
+    };
+    (apis.iter())
+        .map(|api| name(api).ok_or_else(|| "a table of `provides.apis` has no `name`".into()))
+        .collect()
+}
+
+/// An API description file's `text` in the JSON form the host describes a table by: `{api:
+/// {name, minor}, functions: [{name, since, thread, status, input, output}]}`.
+fn description(text: &str) -> Result<Value, String> {
+    use luna_format::Value as V;
+    fn json(v: &V) -> Value {
+        match v {
+            V::Bool(b) => Value::Bool(*b),
+            V::Int(i) => serde_json::json!(i),
+            V::Float { value, .. } | V::Number { value, .. } => serde_json::json!(value),
+            V::Word(s) | V::Str(s) | V::Text(s) | V::Local(s) => Value::String(s.clone()),
+            V::Tuple(l) | V::List(l) => Value::Array(l.iter().map(json).collect()),
+            V::Map(m) => Value::Object(m.iter().map(|(k, v)| (k.clone(), json(v))).collect()),
+            _ => Value::Null,
+        }
+    }
+    /// `section`'s name, attributes and `key = value` lines (dotted keys nest).
+    fn object(section: &luna_format::Section) -> Value {
+        let mut o = serde_json::json!({ "name": section.name });
+        for (k, v) in &section.attrs {
+            o[k] = json(v);
+        }
+        for line in &section.lines {
+            let luna_format::Op::Set(v) = &line.op else {
+                continue;
+            };
+            let mut at = &mut o;
+            for key in line.key.split('.') {
+                at = &mut at[key];
+            }
+            *at = json(v);
+        }
+        o
+    }
+    let doc = luna_format::parse(text).map_err(|e| e.to_string())?;
+    let Some(api) = doc.sections.first().filter(|s| s.kind == "api") else {
+        return Err("an API description starts with `[api <table> minor=<n>]`".into());
+    };
+    let functions = doc.sections.iter().filter(|s| s.kind == "function");
+    Ok(serde_json::json!({
+        "api": object(api),
+        "functions": functions.map(object).collect::<Vec<_>>(),
+    }))
 }
 
 #[cfg(test)]

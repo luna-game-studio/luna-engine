@@ -1,8 +1,8 @@
 // The TypeScript part of `t.edges`. Each probe's `op` picks what its row calls in the Rust
 // part, which calls back into what this file exports.
 
-import { capability, component, f32, Status, system } from "luna";
-import type { CapabilityContext, Chunk, Entity } from "luna";
+import { api, capability, component, f32, Status, system } from "luna";
+import type { ApiContext, CapabilityContext, Chunk, Entity } from "luna";
 import {
   Probe, bounce, bounce_pad, checked, ended, guarded, labelled, native_only, owned, registered, retried, widest, zoom,
 } from "t.edges/rust";
@@ -109,6 +109,17 @@ export function load(): void {
     id: "edges.user.check", effects: "read_only", summary: "Calls into `t.user`, which calls the Rust table.",
     args: { x: "number" },
   }, (cx: CapabilityContext, { x }: { x: number }) => cx.invoke("user.api.get", { x }));
+
+  capability({
+    id: "edges.half.check", effects: "read_only", summary: "Calls into `t.user`, which calls the TypeScript table.",
+    args: { x: "number" },
+  }, (cx: CapabilityContext, { x }: { x: number }) => cx.invoke("user.half.get", { x }));
+
+  api.provide("t.edges.ts.v1", {
+    half(cx: ApiContext, { x }: { x: number }) {
+      return { x: x / 2 };
+    },
+  });
 
   capability({
     id: "edges.native.get", effects: "read_only", summary: "The Rust part's native-only function.",

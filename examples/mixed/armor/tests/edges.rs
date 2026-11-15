@@ -509,19 +509,47 @@ fn a_fault_in_either_part_faults_the_module_and_suspends_its_dependents() {
 }
 
 /// A script module of the test, `t.user`, whose capability `user.api.get` calls entry `twice`
-/// of the Rust part's table `t.edges.v1` with `x`.
+/// of the Rust part's table `t.edges.v1`, and `user.half.get` entry `half` of the TypeScript
+/// part's `t.edges.ts.v1`, with `x`.
 fn user(app: &mut App) {
     let manifest = "[module t.user]\nversion = \"0.1.0\"\n\
-                    uses.apis = [{name = \"t.edges.v1\", minor = 0}]\n\
+                    uses.apis = [{name = \"t.edges.v1\", minor = 0}, \
+                    {name = \"t.edges.ts.v1\", minor = 0}]\n\
                     grants.invoke = [\"edges\"]\n\n[requires t.edges version=\"^0.1\"]\n";
     let code = r#"import { api, capability } from "luna";
 export function load() {
   api.use("t.edges.v1");
+  api.use("t.edges.ts.v1");
   capability({ id: "user.api.get", effects: "read_only", summary: "Calls the Rust table.", args: { x: "number" } },
     (cx, { x }) => cx.api("t.edges.v1").twice({ x }));
+  capability({ id: "user.half.get", effects: "read_only", summary: "Calls the TypeScript table.", args: { x: "number" } },
+    (cx, { x }) => cx.api("t.edges.ts.v1").half({ x }));
 }
 "#;
     luna_script::load_files(app, manifest, "u.js", [("u.js", code)]).unwrap();
+}
+
+#[test]
+fn a_call_back_through_the_typescript_parts_api_table_is_wrong_phase_in_both_forms() {
+    // `edges.half.check` calls into `t.user`, which calls the TypeScript part's table back:
+    // compiled in the compiled form, refused before it runs in both.
+    let half = "edges.ts#load/api[t.edges.ts.v1].half";
+    for (form, name) in FORMS {
+        let mut app = edges(form);
+        user(&mut app);
+        assert_eq!(listed(&mut app, EDGES)["form"], name);
+        assert_eq!(form_of(&mut app, half), name);
+        let direct = app.invoke("user.half.get", json!({ "x": 3 })).unwrap();
+        assert_eq!(direct["x"].as_f64(), Some(1.5), "{name}");
+        let back = app.invoke("edges.half.check", json!({ "x": 3 }));
+        let back = back.unwrap_err();
+        assert_eq!(
+            back.status(),
+            luna_abi::status::WRONG_PHASE,
+            "{name}: {back:?}"
+        );
+        assert_eq!(app.module_state(EDGES), Some(ModuleState::Enabled));
+    }
 }
 
 #[test]

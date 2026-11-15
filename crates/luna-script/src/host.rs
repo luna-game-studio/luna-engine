@@ -424,19 +424,19 @@ impl Host {
         };
         let (entry, input, output) = (call.entry, call.input, &mut *call.output);
         let compiled = linked.get(entry as usize).and_then(Option::as_ref);
-        let r = match (compiled, self.library.get()) {
+        // Either form enters the module, so a call back into it from one of its own calls is
+        // refused before the entry runs.
+        let r = self.enter(Some(&mut scope), |e| match (compiled, self.library.get()) {
             (Some((id, captures)), Some(library)) if library.ready(*id) => {
                 // The context's slot, then the input record.
                 let args = [&0u32.to_le_bytes()[..], input].concat();
-                let scope: *mut Scope = &mut scope;
+                let scope = self.shared.current();
                 library
                     .call(self, scope, *id, captures, &args, output)
                     .map(drop)
             }
-            _ => self.enter(Some(&mut scope), |e| {
-                e.serve(index, entry, input, output, exclusive)
-            }),
-        };
+            _ => e.serve(index, entry, input, output, exclusive),
+        });
         drop(scope);
         self.served(r, cmds, call)
     }
