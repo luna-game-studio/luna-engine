@@ -210,7 +210,7 @@ pub(crate) struct Function {
     /// `None` for an interpreted function the library calls through the trampoline.
     fingerprint: Option<u64>,
     /// `system`, `handler`, `api_entry`, `helper` or `script`.
-    kind: String,
+    pub(crate) kind: String,
     pub(crate) id: u32,
     captures: Vec<(String, Type)>,
     params: Vec<Type>,
@@ -294,21 +294,63 @@ impl Function {
     }
 }
 
-/// A module's library, opened and linked against its source.
-pub(crate) struct Linked {
-    lib: NativeLibrary,
-    module: String,
-    /// The linked functions, by id.
-    functions: HashMap<u32, Function>,
-    /// The linked functions' ids, by key.
-    keys: HashMap<String, u32>,
+/// The first id of the functions the typed tier compiles; a library's are below it.
+pub(crate) const TIER_IDS: u32 = 0xC000_0000;
+
+/// Compiled code as a call into it uses it: a module library, or the typed tier's code.
+pub(crate) trait Code: Send + Sync {
+    /// Runs system `system` over `chunk` in the call `handle` names: 0 or a negative status.
+    fn run_chunk(&self, system: u32, handle: u64, chunk: &RawChunk) -> i32;
+    /// Runs function `function` with `args` encoded by its parameters: the length of its
+    /// encoded result in `out`, or a negative status.
+    fn call(&self, function: u32, handle: u64, args: &[u8], out: &mut [u8]) -> i32;
+    /// Whether its functions can run: the typed tier's do once their code landed.
+    fn ready(&self) -> bool {
+        true
+    }
+    /// At a frame boundary: links code that finished compiling.
+    fn land(&self, _module: &str) {}
+    fn unload(&mut self) {}
+}
+
+impl Code for NativeLibrary {
+    fn run_chunk(&self, system: u32, handle: u64, chunk: &RawChunk) -> i32 {
+        NativeLibrary::run_chunk(self, system, handle, chunk)
+    }
+
+    fn call(&self, function: u32, handle: u64, args: &[u8], out: &mut [u8]) -> i32 {
+        NativeLibrary::call(self, function, handle, args, out)
+    }
+
+    fn unload(&mut self) {
+        NativeLibrary::unload(self);
+    }
+}
+
+/// Code linked against a module's source, with what its description says of it.
+pub(crate) struct Part {
+    pub(crate) code: Box<dyn Code>,
+    /// The form of the functions it runs: `compiled` for a library, `jit` for the typed tier.
+    pub(crate) form: &'static str,
     /// Each fault site's frame, `    at <name> (<file>:<line>:<column>)`, if its function is
     /// in the source.
-    sites: Vec<Option<String>>,
-    /// The component and channel layouts the library was typed against.
-    layouts: Value,
+    pub(crate) sites: Vec<Option<String>>,
+    /// The component and channel layouts the code was typed against.
+    pub(crate) layouts: Value,
     /// Why the layouts differ from the Registry's, once compared.
-    differs: OnceLock<Option<String>>,
+    pub(crate) differs: OnceLock<Option<String>>,
+}
+
+/// A module's compiled code linked against its source: its library, the typed tier's code,
+/// or both.
+pub(crate) struct Linked {
+    pub(crate) module: String,
+    /// The linked functions, by id.
+    pub(crate) functions: HashMap<u32, Function>,
+    /// The linked functions' ids, by key.
+    pub(crate) keys: HashMap<String, u32>,
+    /// The library first.
+    pub(crate) parts: Vec<Part>,
 }
 
 /// A library that links nothing: the module runs interpreted and `script.list` says why.
@@ -345,10 +387,137 @@ fn frame_name(key: &str) -> &str {
     }
 }
 
-/// Opens and links module `module`'s library when the App names one: the library (none for a
-/// sandboxed module, whose code stays interpreted), the rewrites of the files whose functions
-/// it links, and what `script.list` and `script.describe` show of it.
+/// Whether the loads of a script module use the typed tier: never a sandboxed one's, and
+/// otherwise as `ScriptSettings.jit` says, in a build that carries it.
+pub(crate) fn tiered(registry: &Registry, sandboxed: bool) -> bool {
+    if !cfg!(all(feature = "jit", not(target_arch = "wasm32"))) || sandboxed {
+        return false;
+    }
+    match crate::testing::jit() {
+        Some(mode) => mode != crate::testing::Jit::Off,
+        None => match crate::settings(registry).jit {
+            crate::JIT_ON => true,
+            crate::JIT_OFF => false,
+            _ => cfg!(debug_assertions),
+        },
+    }
+}
+
+/// The module's functions as its source names them, in the order `luna-tsc` numbers them.
+pub(crate) fn source(program: &Program) -> Result<Vec<luna_tsc::front::Function>, String> {
+    let files: Vec<(&str, &str)> = (program.sources.iter())
+        .map(|(p, t)| (p.as_str(), t.as_str()))
+        .collect();
+    let relative = |name: &str| name.starts_with("./") || name.starts_with("../");
+    let resolve = |base: &str, name: &str| {
+        let file = relative(name).then(|| program.link(base, name)).flatten();
+        file.map(str::to_string)
+    };
+    luna_tsc::front::functions(&files, resolve).map_err(|why| format!("reading the source: {why}"))
+}
+
+/// The text of the program's file `file`.
+fn text<'p>(program: &'p Program, file: &str) -> Option<&'p String> {
+    let found = program.sources.iter().find(|(p, _)| p == file);
+    found.map(|(_, t)| t)
+}
+
+/// `script.describe`'s entry of source function `f`, which runs in `form`.
+pub(crate) fn listing(program: &Program, f: &luna_tsc::front::Function, form: &str) -> Value {
+    let at = text(program, &f.file).map(|t| crate::transform::line_col(t, f.start));
+    let at = at.map_or(String::new(), |(l, c)| format!("{}:{l}:{c}", f.file));
+    json!({ "key": f.key, "at": at, "form": form, "reason": null })
+}
+
+/// What linking `d`, the compiled body of source function `f` or the description of an
+/// interpreted one compiled code calls, changes in the function's file.
+pub(crate) fn rewrite(f: &luna_tsc::front::Function, d: &Function) -> Option<Rewrite> {
+    let names = || d.captures.iter().map(|(n, _)| n.clone()).collect();
+    // Declared inside another function: its key's path past the file is not a bare name.
+    let nested = f.key[f.file.len() + 1..].contains('/');
+    match (d.kind.as_str(), d.sig()) {
+        ("system" | "handler" | "api_entry", _) => Some(Rewrite::Tag {
+            start: f.start,
+            key: f.key.clone(),
+            captures: names(),
+        }),
+        ("helper", Some(sig)) => Some(Rewrite::Entry {
+            start: f.start,
+            id: d.id,
+            sig,
+            captures: names(),
+            nested,
+        }),
+        // Only a top-level function is in scope where the registration goes.
+        ("script", Some(sig)) if !nested => Some(Rewrite::Script {
+            id: d.id,
+            sig,
+            name: frame_name(&f.key).to_string(),
+        }),
+        _ => None,
+    }
+}
+
+/// The frame of each fault site `description` lists, by the functions of `source`.
+pub(crate) fn sites(
+    description: &Value,
+    source: &[luna_tsc::front::Function],
+    program: &Program,
+) -> Vec<Option<String>> {
+    let starts: HashMap<&str, (&str, u32)> = source
+        .iter()
+        .map(|f| (f.key.as_str(), (f.file.as_str(), f.start)))
+        .collect();
+    let sites = description["sites"].as_array().cloned().unwrap_or_default();
+    let sites = sites.iter().map(|s| {
+        let (key, offset) = (s[0].as_str()?, s[1].as_u64()? as u32);
+        let (file, start) = *starts.get(key)?;
+        let (line, col) = crate::transform::line_col(text(program, file)?, start + offset);
+        Some(format!(
+            "    at {} ({file}{KEEP}:{line}:{col})",
+            frame_name(key)
+        ))
+    });
+    sites.collect()
+}
+
+/// The functions `description` lists.
+pub(crate) fn described(description: &Value) -> Result<Vec<Function>, String> {
+    let functions = description["functions"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    functions.iter().map(Function::parse).collect()
+}
+
+/// Links module `module`'s compiled code: its library when the App names one, and with
+/// `tier` (the module as `luna-tsc` types it) the typed tier's code for the functions the
+/// library does not link. Gives the code (none for a sandboxed module, whose code stays
+/// interpreted), the rewrites of the files whose functions are linked, and what `script.list`
+/// and `script.describe` show of it.
 pub(crate) fn link(
+    registry: &Registry,
+    module: &str,
+    sandboxed: bool,
+    program: &Program,
+    tier: Option<luna_tsc::Module>,
+) -> (Option<Linked>, HashMap<String, Vec<Rewrite>>, Value) {
+    #[cfg_attr(
+        not(all(feature = "jit", not(target_arch = "wasm32"))),
+        allow(unused_mut)
+    )]
+    let (mut linked, mut plans, mut report) = link_library(registry, module, sandboxed, program);
+    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+    if let Some(typed) = tier {
+        crate::tier::link(&typed, program, &mut linked, &mut plans, &mut report);
+    }
+    #[cfg(not(all(feature = "jit", not(target_arch = "wasm32"))))]
+    let _ = tier;
+    (linked, plans, report)
+}
+
+/// Opens and links module `module`'s library when the App names one.
+fn link_library(
     registry: &Registry,
     module: &str,
     sandboxed: bool,
@@ -390,12 +559,8 @@ pub(crate) fn link(
         .ok_or("the library has no compiled functions".to_string());
     let described = described.and_then(|d| {
         let d: Value = serde_json::from_slice(d).map_err(|e| format!("its description: {e}"))?;
-        let functions = d["functions"].as_array().cloned().unwrap_or_default();
-        let functions = functions
-            .iter()
-            .map(Function::parse)
-            .collect::<Result<Vec<_>, _>>();
-        Ok((d, functions?))
+        let functions = self::described(&d)?;
+        Ok((d, functions))
     });
     let (description, functions) = match described {
         Ok(d) => d,
@@ -414,17 +579,9 @@ pub(crate) fn link(
         let why = format!("the library was built for module {built_for}, not `{module}`");
         return unlinked(library, why);
     }
-    let files: Vec<(&str, &str)> = (program.sources.iter())
-        .map(|(p, t)| (p.as_str(), t.as_str()))
-        .collect();
-    let relative = |name: &str| name.starts_with("./") || name.starts_with("../");
-    let resolve = |base: &str, name: &str| {
-        let file = relative(name).then(|| program.link(base, name)).flatten();
-        file.map(str::to_string)
-    };
-    let source = match luna_tsc::front::functions(&files, resolve) {
+    let source = match source(program) {
         Ok(f) => f,
-        Err(why) => return unlinked(library, format!("reading the source: {why}")),
+        Err(why) => return unlinked(library, why),
     };
     // A TypeScript-only library's load calls nothing: its scope refuses every host call.
     struct Refuse;
@@ -435,13 +592,6 @@ pub(crate) fn link(
     }
 
     let by_key: HashMap<&str, &Function> = functions.iter().map(|f| (f.key.as_str(), f)).collect();
-    let text = |file: &str| {
-        program
-            .sources
-            .iter()
-            .find(|(p, _)| p == file)
-            .map(|(_, t)| t)
-    };
     let mut plans: HashMap<String, Vec<Rewrite>> = HashMap::new();
     let mut linked = HashMap::new();
     let mut listed = Vec::new();
@@ -454,55 +604,18 @@ pub(crate) fn link(
             Some(_) => "stale",
             None => "interpreted",
         };
-        let at = text(&f.file).map(|t| crate::transform::line_col(t, f.start));
-        let at = at.map_or(String::new(), |(l, c)| format!("{}:{l}:{c}", f.file));
-        listed.push(json!({ "key": f.key, "at": at, "form": form, "reason": null }));
+        listed.push(listing(program, f, form));
         compiled += usize::from(form == "compiled");
         stale += usize::from(form == "stale");
         let Some(d) = ours.filter(|d| form == "compiled" || d.kind == "script") else {
             continue;
         };
-        let names = || d.captures.iter().map(|(n, _)| n.clone()).collect();
-        // Declared inside another function: its key's path past the file is not a bare name.
-        let nested = f.key[f.file.len() + 1..].contains('/');
-        let rewrite = match (d.kind.as_str(), d.sig()) {
-            ("system" | "handler" | "api_entry", _) => Some(Rewrite::Tag {
-                start: f.start,
-                key: f.key.clone(),
-                captures: names(),
-            }),
-            ("helper", Some(sig)) => Some(Rewrite::Entry {
-                start: f.start,
-                id: d.id,
-                sig,
-                captures: names(),
-                nested,
-            }),
-            // Only a top-level function is in scope where the registration goes.
-            ("script", Some(sig)) if !nested => Some(Rewrite::Script {
-                id: d.id,
-                sig,
-                name: frame_name(&f.key).to_string(),
-            }),
-            _ => None,
-        };
-        plans.entry(f.file.clone()).or_default().extend(rewrite);
+        plans
+            .entry(f.file.clone())
+            .or_default()
+            .extend(rewrite(f, d));
         linked.insert(d.id, (*d).clone());
     }
-    let starts: HashMap<&str, (&str, u32)> = source
-        .iter()
-        .map(|f| (f.key.as_str(), (f.file.as_str(), f.start)))
-        .collect();
-    let sites = description["sites"].as_array().cloned().unwrap_or_default();
-    let sites = sites.iter().map(|s| {
-        let (key, offset) = (s[0].as_str()?, s[1].as_u64()? as u32);
-        let (file, start) = *starts.get(key)?;
-        let (line, col) = crate::transform::line_col(text(file)?, start + offset);
-        Some(format!(
-            "    at {} ({file}{KEEP}:{line}:{col})",
-            frame_name(key)
-        ))
-    });
     let report = json!({
         "form": if compiled > 0 { "compiled" } else { "interpreted" },
         "library": library,
@@ -513,14 +626,18 @@ pub(crate) fn link(
         "interpreted": source.len() - compiled - stale,
         "functions": listed,
     });
+    let part = Part {
+        sites: sites(&description, &source, program),
+        layouts: description["layouts"].clone(),
+        differs: OnceLock::new(),
+        form: "compiled",
+        code: Box::new(lib),
+    };
     let linked = Linked {
-        lib,
         module: module.to_string(),
         keys: linked.values().map(|f| (f.key.clone(), f.id)).collect(),
         functions: linked,
-        sites: sites.collect(),
-        layouts: description["layouts"].clone(),
-        differs: OnceLock::new(),
+        parts: vec![part],
     };
     (Some(linked), plans, report)
 }
@@ -534,22 +651,10 @@ fn layout(d: &Value) -> Value {
     json!({ "name": d["name"], "size": d["size"], "align": d["align"], "fields": fields })
 }
 
-impl Linked {
-    /// Linked function `id` if the Registry's layouts are the ones the library was typed
-    /// against (compared at the first use).
-    pub(crate) fn function(&self, id: u32, registry: &Registry) -> Option<&Function> {
-        self.layout_error(registry)
-            .is_none()
-            .then(|| self.functions.get(&id))?
-    }
-
-    /// Linked function `key`, as [`Linked::function`].
-    pub(crate) fn by_key(&self, key: &str, registry: &Registry) -> Option<&Function> {
-        self.function(*self.keys.get(key)?, registry)
-    }
-
-    /// Why a layout the library was typed against differs from the Registry's.
-    pub(crate) fn layout_error(&self, registry: &Registry) -> Option<&String> {
+impl Part {
+    /// Why a layout the code was typed against differs from the Registry's (compared at the
+    /// first use).
+    fn layout_error(&self, registry: &Registry) -> Option<&String> {
         let differs = self.differs.get_or_init(|| {
             let all = ["components", "channels"].into_iter().flat_map(|k| {
                 let list = self.layouts[k].as_array().cloned().unwrap_or_default();
@@ -577,6 +682,55 @@ impl Linked {
         });
         differs.as_ref()
     }
+}
+
+impl Linked {
+    /// The part that holds function `id`: the typed tier's ids are the high ones.
+    fn part(&self, id: u32) -> Option<&Part> {
+        let tier = id >= TIER_IDS;
+        self.parts.iter().find(|p| (p.form == "jit") == tier)
+    }
+
+    /// Whether function `id`'s code can run now: the typed tier's can once it landed.
+    pub(crate) fn ready(&self, id: u32) -> bool {
+        self.part(id).is_some_and(|p| p.code.ready())
+    }
+
+    /// Linked function `id` if its code can run and the Registry's layouts are the ones it
+    /// was typed against.
+    pub(crate) fn function(&self, id: u32, registry: &Registry) -> Option<&Function> {
+        let part = self.part(id)?;
+        (part.code.ready() && part.layout_error(registry).is_none())
+            .then(|| self.functions.get(&id))?
+    }
+
+    /// Linked function `key`, for a registration: its code may still be compiling.
+    pub(crate) fn by_key(&self, key: &str, registry: &Registry) -> Option<&Function> {
+        let id = *self.keys.get(key)?;
+        (self.part(id)?.layout_error(registry).is_none()).then(|| self.functions.get(&id))?
+    }
+
+    /// Per part whose layouts differ from the Registry's, the form of its functions and why.
+    pub(crate) fn layout_errors(&self, registry: &Registry) -> Vec<(&'static str, &String)> {
+        let parts = self.parts.iter();
+        let differ = parts.filter_map(|p| Some((p.form, p.layout_error(registry)?)));
+        differ.collect()
+    }
+
+    /// At a frame boundary: links code that finished compiling.
+    pub(crate) fn land(&self) {
+        for p in &self.parts {
+            p.code.land(&self.module);
+        }
+    }
+
+    /// Function `id` run by `run`, which gets its code and the handle of `call`.
+    fn enter(&self, call: &mut Call, id: u32, run: impl FnOnce(&dyn Code, u64) -> i32) -> i32 {
+        match self.part(id) {
+            Some(p) => with_handle(call, |h| run(&*p.code, h)),
+            None => status::NOT_FOUND,
+        }
+    }
 
     /// Runs compiled system `system` over `chunk` in the call's scope, or in `part`'s for a
     /// parallel part, whose trampolines take the module's call lock.
@@ -597,7 +751,7 @@ impl Linked {
         call.part = part.is_some();
         call.clock = Some(clock);
         (call.marks, call.rows) = (chunk.marks, chunk.len);
-        let s = with_handle(&mut call, |h| self.lib.run_chunk(system, h, chunk));
+        let s = self.enter(&mut call, system, |c, h| c.run_chunk(system, h, chunk));
         if s < 0 {
             return Err(call.failure(self, system, s));
         }
@@ -616,7 +770,7 @@ impl Linked {
         out: &mut [u8],
     ) -> Result<usize, Fail> {
         let mut call = Call::new(scope, host, captures);
-        let s = with_handle(&mut call, |h| self.lib.call(function, h, args, out));
+        let s = self.enter(&mut call, function, |c, h| c.call(function, h, args, out));
         if s < 0 {
             return Err(call.failure(self, function, s));
         }
@@ -653,7 +807,9 @@ impl Linked {
 
 impl Drop for Linked {
     fn drop(&mut self) {
-        self.lib.unload();
+        for p in &mut self.parts {
+            p.code.unload();
+        }
     }
 }
 
@@ -723,7 +879,8 @@ impl<'h> Call<'h> {
                 } else {
                     msg
                 };
-                match linked.sites.get(site as usize) {
+                let sites = linked.part(function).map_or(&[][..], |p| &p.sites);
+                match sites.get(site as usize) {
                     Some(Some(at)) if s == status::PANIC => (s, format!("{msg}\n{at}")),
                     _ => (s, msg),
                 }

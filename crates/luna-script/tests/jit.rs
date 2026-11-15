@@ -1,0 +1,343 @@
+//! The typed tier: at a trusted script module's load, the functions that type completely are
+//! compiled in memory and linked as a module library's are, with the same Registry, events,
+//! faults and statuses as on the interpreter and from a library.
+
+#![cfg(not(target_arch = "wasm32"))]
+
+mod common;
+
+use std::sync::{Mutex, MutexGuard};
+
+use common::*;
+use luna_app::App;
+use luna_script::testing::{Jit, compiled_calls, jit_modules, with_jit};
+
+/// One test at a time: `jit_modules` counts the code of every thread.
+fn serial() -> MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The counter module without a library, installed for `test`.
+fn tiered(test: &str) -> App {
+    counter(&install(test).0, None)
+}
+
+#[cfg(not(feature = "jit"))]
+#[test]
+fn a_build_without_the_jit_feature_runs_typed_functions_interpreted() {
+    let _serial = serial();
+    with_jit(Jit::Wait, || {
+        let mut app = tiered("no-feature");
+        let before = compiled_calls();
+        play(&mut app);
+        assert_eq!(compiled_calls(), before);
+        assert_eq!(jit_modules(), 0);
+        let l = listed(&mut app, MODULE);
+        assert_eq!(l["form"], "interpreted");
+        assert!(l["jit"].is_null(), "{l}");
+    });
+}
+
+#[cfg(feature = "jit")]
+mod tier {
+    use std::path::Path;
+
+    use luna_app::ModuleState;
+    use luna_script::Library;
+    use luna_script::testing::{captures_encoded, trampolines};
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    #[test]
+    fn a_module_without_a_library_runs_its_typed_functions_through_the_typed_tier() {
+        let _serial = serial();
+        let mut tier = with_jit(Jit::Wait, || {
+            let mut app = tiered("tier");
+            for key in [INCREMENT, SCALE, CLOCK, SCALED, GAIN_SET] {
+                assert_eq!(function(&mut app, key)["form"], "jit", "{key}");
+            }
+            let before = compiled_calls();
+            play(&mut app);
+            // Two systems a frame, from the first frame boundary on.
+            assert!(compiled_calls() >= before + 20);
+            app
+        });
+        let mut interpreted = with_jit(Jit::Off, || tiered("tier-interpreted"));
+        let before = compiled_calls();
+        play(&mut interpreted);
+        assert_eq!(compiled_calls(), before);
+        assert_eq!(hash(&mut tier), hash(&mut interpreted));
+    }
+
+    #[test]
+    fn a_function_runs_interpreted_until_its_code_lands_and_switches_at_a_frame_boundary() {
+        let _serial = serial();
+        let before = compiled_calls();
+        let scaled = |app: &mut App| {
+            let args = json!({ "e": 7, "value": 6, "gain": 7 });
+            assert_eq!(
+                app.invoke("counter_js.scaled", args).unwrap(),
+                json!({ "v": 42 })
+            );
+        };
+        let mut app = with_jit(Jit::Hold, || {
+            let mut app = tiered("lands");
+            play(&mut app);
+            scaled(&mut app);
+            app
+        });
+        assert_eq!(compiled_calls(), before, "nothing landed");
+        with_jit(Jit::Wait, || {
+            // Between frames nothing is linked.
+            scaled(&mut app);
+            assert_eq!(compiled_calls(), before);
+            app.update();
+            let landed = compiled_calls();
+            assert!(landed > before, "the frame's systems ran the code");
+            scaled(&mut app);
+            assert_eq!(compiled_calls(), landed + 1);
+        });
+        // Eleven frames in two forms leave what eleven interpreted frames leave.
+        let mut interpreted = with_jit(Jit::Off, || tiered("lands-interpreted"));
+        play(&mut interpreted);
+        interpreted.update();
+        assert_eq!(hash(&mut app), hash(&mut interpreted));
+    }
+
+    #[test]
+    fn a_library_s_stale_function_goes_to_the_typed_tier_and_its_linked_ones_stay_compiled() {
+        let _serial = serial();
+        let (manifest, lib) = install("stale-to-tier");
+        edit(
+            &manifest,
+            "const v = value * gain;",
+            "const v = value * gain + 1;",
+        );
+        with_jit(Jit::Wait, || {
+            let mut app = counter(&manifest, Some(Library::File(lib)));
+            for key in [SCALED, SCALE] {
+                assert_eq!(function(&mut app, key)["form"], "jit", "{key}");
+            }
+            for key in [INCREMENT, GAIN_SET, SPAWN_COUNTER] {
+                assert_eq!(function(&mut app, key)["form"], "compiled", "{key}");
+            }
+            // A function the library never compiled goes to the typed tier too.
+            assert_eq!(function(&mut app, SCALED_SUM)["form"], "jit");
+            // The library's `relayed` is hand-written: `luna-tsc` does not type it, so the
+            // typed tier leaves it as the library's link left it.
+            assert_eq!(function(&mut app, "counter.ts#relayed")["form"], "stale");
+            let l = listed(&mut app, MODULE);
+            assert_eq!(
+                (&l["form"], &l["jit"], &l["stale"]),
+                (&json!("compiled"), &json!(3), &json!(1))
+            );
+            let e = spawned(&mut app);
+            app.invoke("counter_js.gain.set", json!({ "gain": 3 }))
+                .unwrap();
+            for _ in 0..10 {
+                app.update();
+            }
+            // Scaled in the fixed stage before the frame's step: (11 - 1) * 3, plus the
+            // edit's 1.
+            assert_eq!(
+                u32_of(&app, e, "example.counter_js::Scaled"),
+                Some(10 * 3 + 1)
+            );
+        });
+    }
+
+    #[test]
+    fn script_describe_gives_jit_as_the_form_of_a_function_the_typed_tier_compiled() {
+        let _serial = serial();
+        with_jit(Jit::Wait, || {
+            let mut app = tiered("describe");
+            let f = function(&mut app, SCALED);
+            assert_eq!((&f["form"], &f["reason"]), (&json!("jit"), &Value::Null));
+            assert!(f["at"].as_str().unwrap().starts_with("counter.ts:"), "{f}");
+            // A function that does not type runs interpreted, as with a library.
+            let d = app
+                .invoke("script.describe", json!({ "module": MODULE }))
+                .unwrap();
+            let forms = d["functions"].as_array().unwrap().iter();
+            let forms: Vec<&str> = forms.filter_map(|f| f["form"].as_str()).collect();
+            assert!(forms.contains(&"interpreted"), "{forms:?}");
+            assert!(!forms.contains(&"compiled"), "{forms:?}");
+        });
+    }
+
+    #[test]
+    fn script_list_counts_jit_functions() {
+        let _serial = serial();
+        with_jit(Jit::Wait, || {
+            let mut app = tiered("list");
+            let l = listed(&mut app, MODULE);
+            let d = app
+                .invoke("script.describe", json!({ "module": MODULE }))
+                .unwrap();
+            let all = d["functions"].as_array().unwrap();
+            let jit = all.iter().filter(|f| f["form"] == "jit").count();
+            assert!(jit >= 5, "{d}");
+            assert_eq!((&l["form"], &l["library"]), (&json!("jit"), &Value::Null));
+            assert_eq!(l["jit"], jit);
+            assert_eq!(l["interpreted"], all.len() - jit);
+        });
+        let mut app = with_jit(Jit::Off, || tiered("list-off"));
+        let l = listed(&mut app, MODULE);
+        assert_eq!(
+            (&l["form"], &l["jit"]),
+            (&json!("interpreted"), &Value::Null)
+        );
+    }
+
+    #[test]
+    fn a_sandboxed_module_and_script_eval_never_get_the_typed_tier() {
+        let _serial = serial();
+        let (before, modules) = (compiled_calls(), jit_modules());
+        with_jit(Jit::Wait, || {
+            let mut app = sandboxed_app();
+            let manifest = install("sandboxed").0;
+            luna_script::load(&mut app, &manifest).unwrap();
+            let l = listed(&mut app, MODULE);
+            assert_eq!(
+                (&l["form"], &l["jit"]),
+                (&json!("interpreted"), &Value::Null)
+            );
+            play(&mut app);
+
+            let mut app = eval_app();
+            let code = "function twice(x: number): number { return x * 2; }\n\
+                        let s = 0;\n\
+                        for (let i = 0; i < 100; i++) s += twice(i);\n\
+                        return s;";
+            let r = app.invoke("script.eval", json!({ "code": code })).unwrap();
+            assert_eq!(r["value"], 9900);
+            app.update();
+        });
+        assert_eq!((compiled_calls(), jit_modules()), (before, modules));
+    }
+
+    /// How many compiled calls, trampolines and capture records this thread made.
+    fn counts() -> [u64; 3] {
+        [compiled_calls(), trampolines(), captures_encoded()]
+    }
+
+    /// What the counter's checked entries, trampolines, captures and faults give, and how
+    /// many compiled calls, trampolines and capture records the load and each step took.
+    fn scenario(manifest: &Path, library: Option<&Path>) -> (Vec<String>, Vec<[u64; 3]>) {
+        let (mut log, mut took) = (Vec::new(), Vec::new());
+        let since = |before: [u64; 3]| [0, 1, 2].map(|k| counts()[k] - before[k]);
+        let before = counts();
+        let mut app = counter(manifest, library.map(|l| Library::File(l.into())));
+        // The typed tier's code lands.
+        app.update();
+        took.push(since(before));
+        let mut results = Vec::new();
+        let mut step = |app: &mut App, name: &str, args: Value| {
+            let before = counts();
+            let r = app.invoke(name, args.clone());
+            took.push(since(before));
+            results.push(format!("{name} {args} = {r:?}"));
+        };
+        step(&mut app, "counter_js.spawn", json!({ "count": 5 }));
+        step(
+            &mut app,
+            "counter_js.scaled",
+            json!({ "e": 7, "value": 6, "gain": 7 }),
+        );
+        for gain in [3, 5] {
+            step(&mut app, "counter_js.gain.set", json!({ "gain": gain }));
+        }
+        step(&mut app, "counter_js.gains", json!({}));
+        step(&mut app, "counter_js.relayed", json!({ "a": 1, "b": 2 }));
+        for k in [1, 3] {
+            step(&mut app, "counter_js.times", json!({ "k": k }));
+        }
+        step(&mut app, "counter_js.gain.set", json!({ "gain": -1 }));
+        for _ in 0..3 {
+            app.update();
+        }
+        let state = format!("{:x}", hash(&mut app));
+        // An argument of another type runs the interpreted body, whose throw faults.
+        let args = json!({ "e": "abc", "value": 4294967295u32, "gain": 2 });
+        step(&mut app, "counter_js.scaled", args);
+        log.extend(results);
+        log.push(state);
+        log.push(first_two_lines(&overflow_of(manifest, library)));
+        (log, took)
+    }
+
+    /// As `overflow`, after the frame the typed tier's code lands at.
+    fn overflow_of(manifest: &Path, library: Option<&Path>) -> String {
+        let mut app = counter(manifest, library.map(|l| Library::File(l.into())));
+        app.update();
+        app.invoke("counter_js.spawn", json!({ "count": 1 }))
+            .unwrap();
+        app.invoke("counter_js.gain.set", json!({ "gain": 4294967295u32 }))
+            .unwrap();
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(state(&app, MODULE), Some(ModuleState::Faulted));
+        error(&mut app, MODULE)
+    }
+
+    #[test]
+    fn checked_entries_trampolines_captures_and_faults_behave_as_with_a_compiled_library() {
+        let _serial = serial();
+        let (manifest, lib) = install("as-a-library");
+        let (library, _) = with_jit(Jit::Off, || scenario(&manifest, Some(&lib)));
+        let (interpreted, none) = with_jit(Jit::Off, || scenario(&manifest, None));
+        let (tier, took) = with_jit(Jit::Wait, || scenario(&manifest, None));
+        assert_eq!(tier, library);
+        assert_eq!(tier, interpreted);
+        assert!(none.iter().all(|t| *t == [0, 0, 0]), "{none:?}");
+        // What the steps are, so forms that all did nothing do not pass.
+        let has = |k: usize, text: &str| assert!(tier[k].contains(text), "{}", tier[k]);
+        has(1, "Object {\"v\": Number(42)}");
+        has(4, "Array [Number(3), Number(5)]");
+        has(5, "Object {\"v\": Number(3)}");
+        has(7, "Object {\"v\": Number(6)}");
+        has(8, "gain -1 is not a u32");
+        has(9, "counter abc times 2 overflows u32");
+        let fault = tier.last().unwrap();
+        assert!(fault.starts_with("PANIC: RangeError: counter "), "{fault}");
+        assert!(fault.contains("counter.ts:"), "{fault}");
+        // The library is written by hand and links functions `luna-tsc` does not type; the
+        // typed tier runs the ones it types. The load encodes its callbacks' capture
+        // records; the helper `scaled` is entered through its checked entry; each
+        // `gain.set` handler calls the interpreted `remember` through the trampoline; the
+        // handler that throws a status runs compiled too; an argument of another type runs
+        // the interpreted body.
+        assert!(took[0][2] >= 5, "{took:?}");
+        assert_eq!(took[2], [1, 0, 0]);
+        assert_eq!((took[3], took[4]), ([1, 1, 0], [1, 1, 0]));
+        assert_eq!(took[9], [1, 0, 0]);
+        assert_eq!(took[10], [0, 0, 0]);
+    }
+
+    #[test]
+    fn code_memory_is_freed_when_the_module_unloads_and_a_reload_compiles_again() {
+        let _serial = serial();
+        let before = jit_modules();
+        with_jit(Jit::Wait, || {
+            let mut app = tiered("freed");
+            app.update();
+            assert_eq!(jit_modules(), before + 1);
+            app.unload_module(MODULE).unwrap();
+            app.update();
+            assert_eq!(jit_modules(), before);
+            app.enable_module(MODULE).unwrap();
+            let calls = compiled_calls();
+            play(&mut app);
+            assert_eq!(jit_modules(), before + 1);
+            assert!(compiled_calls() >= calls + 20);
+            app.reload_module(MODULE).unwrap();
+            app.update();
+            assert_eq!(jit_modules(), before + 1);
+            drop(app);
+            assert_eq!(jit_modules(), before);
+        });
+    }
+}

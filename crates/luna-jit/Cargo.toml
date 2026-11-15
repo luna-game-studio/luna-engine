@@ -6,7 +6,6 @@ license.workspace = true
 description = "The typed tier: the functions luna-tsc types completely, lowered at run time from its typed IR to machine code through Cranelift natively and to WebAssembly on the web, as a module library in memory"
 
 [dependencies]
-libm = "0.2"
 luna-abi = { path = "../luna-abi" }
 luna-script-rt = { path = "../luna-script-rt" }
 luna-tsc = { path = "../luna-tsc" }

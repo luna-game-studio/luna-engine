@@ -2,6 +2,7 @@
 //! writable while it is compiled and executable after, freed when the code drops.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use cranelift_codegen::Context;
@@ -17,6 +18,9 @@ use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
 
 use crate::flat::{Bin, Callee, Func, Lowered, Mem, St, T, Un, X};
 use crate::rt::RT;
+
+/// How many modules' code is in memory.
+pub(crate) static LIVE: AtomicUsize = AtomicUsize::new(0);
 
 /// A module's generated code.
 pub(crate) struct Code {
@@ -39,6 +43,7 @@ impl Drop for Code {
             // SAFETY: the library that owns the code is dropped once nothing runs or links
             // its functions, so no address in `functions` is used again.
             unsafe { module.free_memory() };
+            LIVE.fetch_sub(1, Ordering::Relaxed);
         }
     }
 }
@@ -129,6 +134,7 @@ pub(crate) fn compile(l: &Lowered) -> Result<Code, String> {
         .iter()
         .map(|(id, _)| module.get_finalized_function(*id))
         .collect();
+    LIVE.fetch_add(1, Ordering::Relaxed);
     Ok(Code {
         module: Some(module),
         functions,

@@ -89,6 +89,17 @@ impl ContractModule {
         }
     }
 
+    /// The exports as `luna-tsc` types a module that imports them, for module `module`.
+    pub(crate) fn typed(&self, module: &str) -> luna_tsc::Contract {
+        let pair = |(n, _, d): &(String, u32, Value)| (n.clone(), d.clone());
+        luna_tsc::Contract {
+            module: module.to_string(),
+            components: self.components.iter().map(pair).collect(),
+            channels: self.channels.iter().map(pair).collect(),
+            apis: self.apis.clone(),
+        }
+    }
+
     /// The module's JavaScript.
     pub(crate) fn js(&self) -> String {
         let mut js = format!(

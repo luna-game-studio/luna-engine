@@ -28,6 +28,8 @@ mod raw;
 mod replica;
 mod source;
 pub mod testing;
+#[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+mod tier;
 mod transform;
 #[cfg(target_arch = "wasm32")]
 mod web;
@@ -69,12 +71,22 @@ pub const TRUST_OWN: u32 = 0;
 /// nor the `io_write` grant.
 pub const TRUST_NONE: u32 = 1;
 
+/// The build decides whether trusted script modules use the typed tier: builds with debug
+/// assertions do.
+pub const JIT_BY_BUILD: u32 = 0;
+/// Trusted script modules use the typed tier, in a build that carries it.
+pub const JIT_ON: u32 = 1;
+/// No script module uses the typed tier.
+pub const JIT_OFF: u32 = 2;
+
 luna_ecs::component! {
     /// How `luna.script` runs script modules, on its singleton: `trust` is [`TRUST_OWN`] or
-    /// [`TRUST_NONE`], read when a script module is added; `eval` is 0 (off) or 1.
+    /// [`TRUST_NONE`], read when a script module is added; `eval` is 0 (off) or 1; `jit` is
+    /// [`JIT_BY_BUILD`], [`JIT_ON`] or [`JIT_OFF`], read when a script module loads.
     pub struct ScriptSettings {
         pub trust: u32,
         pub eval: u32,
+        pub jit: u32,
     }
 }
 
@@ -83,6 +95,7 @@ impl Default for ScriptSettings {
         ScriptSettings {
             trust: TRUST_OWN,
             eval: 0,
+            jit: JIT_BY_BUILD,
         }
     }
 }
@@ -168,7 +181,7 @@ impl Module for ScriptHost {
             CapabilityDesc {
                 title: "List script modules".into(),
                 summary: "Lists the script modules with their state, backend, trust, entry \
-                          file, last error and form (compiled or interpreted)."
+                          file, last error and form (compiled, jit or interpreted)."
                     .into(),
                 keywords: vec!["script".into(), "error".into(), "fault".into()],
                 idempotent: true,

@@ -1,14 +1,21 @@
-#![allow(dead_code)]
+#![allow(dead_code, unused_imports)]
+
+mod counter;
+
+pub use counter::*;
 
 use luna_app::{App, ModuleError, ModuleState};
 use luna_ecs::{ComponentId, Entity};
 use luna_script::{ScriptHost, ScriptSettings, TRUST_NONE};
 use serde_json::{Value, json};
 
-/// An App with the script host.
+/// An App with the script host. Its script modules run interpreted or from a library unless
+/// a test turns the typed tier on with `with_jit`, so what runs is the same in every build.
 pub fn app() -> App {
     let mut app = App::new();
     app.add_module(ScriptHost).unwrap();
+    let e = app.registry.find_singleton(luna_script::MODULE).unwrap();
+    app.registry.get_mut::<ScriptSettings>(e).unwrap().jit = luna_script::JIT_OFF;
     app
 }
 
@@ -143,4 +150,46 @@ pub fn error(app: &mut App, name: &str) -> String {
         .as_str()
         .unwrap_or("")
         .to_string()
+}
+
+pub const COUNTER: &str = "../../examples/demo/assets/modules/counter";
+
+pub type MakeApp = fn() -> App;
+
+pub fn counter_app() -> App {
+    let mut app = app();
+    luna_script::load(&mut app, format!("{COUNTER}/counter.luna")).unwrap();
+    app
+}
+
+pub fn orbit_app() -> App {
+    let mut app = app();
+    luna_script::load(&mut app, "examples/orbit/orbit.luna").unwrap();
+    app
+}
+
+pub fn spin_app() -> App {
+    let mut app = eval_app();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    luna_script::load(&mut app, "examples/guide/spin.luna").unwrap();
+    app
+}
+
+pub fn turret_app() -> App {
+    let mut app = app();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    app.add_module(luna_physics_module::PhysicsModule::default())
+        .unwrap();
+    luna_script::load(&mut app, "examples/turret/turret.luna").unwrap();
+    app
+}
+
+/// The example script modules: the App each loads in, and its directory.
+pub fn example_modules() -> [(MakeApp, &'static str); 4] {
+    [
+        (counter_app, COUNTER),
+        (orbit_app, "examples/orbit"),
+        (spin_app, "examples/guide"),
+        (turret_app, "examples/turret"),
+    ]
 }

@@ -28,7 +28,7 @@ pub struct Library {
     ids: u32,
     entries: Vec<(Entry, Option<EntryFn>)>,
     texts: Vec<String>,
-    /// How long each function took to compile, and the bytes of the code.
+    /// How long each typed function took to compile, and the bytes of all the code.
     pub compile_times: Vec<Duration>,
     pub code_bytes: usize,
     /// The code's memory, freed when the library drops.
@@ -39,8 +39,21 @@ pub struct Library {
 /// Lowers every function of `typed` (its description's ids start at `ids`) to machine code.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn compile(typed: &luna_tsc::Typed, ids: u32) -> Result<Library, String> {
-    let lowered = lower::lower(typed, ids, flat::T::I64)?;
+    assemble(lower::lower(typed, ids, flat::T::I64)?, ids)
+}
+
+/// Turns functions lowered with 64-bit pointers into machine code; their ids start at `ids`.
+/// This is the part of [`compile`] that takes time, and it needs nothing but `lowered`, so it
+/// can run on another thread.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn assemble(lowered: flat::Lowered, ids: u32) -> Result<Library, String> {
     let code = native::compile(&lowered)?;
+    // A function's time is its own and its entry wrapper's.
+    let time = |(k, e): (usize, &Entry)| match e.func {
+        Some(w) if w != k => code.times[k] + code.times[w],
+        _ => code.times[k],
+    };
+    let compile_times = lowered.entries.iter().enumerate().map(time).collect();
     let entries = lowered.entries.into_iter().map(|e| {
         // SAFETY: an entry's function was generated with the entry signature.
         let f = e
@@ -52,10 +65,16 @@ pub fn compile(typed: &luna_tsc::Typed, ids: u32) -> Result<Library, String> {
         ids,
         entries: entries.collect(),
         texts: lowered.texts,
-        compile_times: code.times.clone(),
+        compile_times,
         code_bytes: code.bytes,
         _code: code,
     })
+}
+
+/// How many libraries' code is in memory in this process.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn live() -> usize {
+    native::LIVE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 impl Library {

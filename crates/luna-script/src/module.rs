@@ -55,7 +55,10 @@ impl ScriptModule {
         let name = &self.manifest.name;
         let failed = |why: String| ModuleError::Failed(format!("script module `{name}`: {why}"));
         let platform = self.manifest.determinism == Determinism::Platform;
-        let compiled = crate::library::ships(ctx.registry(), name);
+        let tiered = crate::library::tiered(ctx.registry(), self.sandboxed);
+        // With the typed tier the module's interpreted runs compute as its code does.
+        let compiled = tiered || crate::library::ships(ctx.registry(), name);
+        let mut contracts = Vec::new();
         let program = Program::build(&self.source, &self.entry, platform, compiled, |import| {
             let exports = ctx.dependency(import).ok_or_else(|| {
                 format!(
@@ -65,11 +68,21 @@ impl ScriptModule {
                      `uses.apis`)"
                 )
             })?;
-            Ok(ContractModule::new(ctx.registry(), &exports).js())
+            let contract = ContractModule::new(ctx.registry(), &exports);
+            let js = contract.js();
+            contracts.push(contract.typed(import));
+            Ok(js)
         });
         let mut program = program.map_err(failed)?;
+        // What the typed tier types the module against: the declarations of the running App.
+        let tier = tiered.then(|| luna_tsc::Module {
+            name: name.clone(),
+            files: program.sources.clone(),
+            contracts,
+            provides: self.provides(),
+        });
         let (library, plans, report) =
-            crate::library::link(ctx.registry(), name, self.sandboxed, &program);
+            crate::library::link(ctx.registry(), name, self.sandboxed, &program, tier);
         self.report = report;
         program.relink(&plans).map_err(failed)?;
         let program = Arc::new(program);
@@ -93,27 +106,49 @@ impl ScriptModule {
             unreachable!()
         };
         r.map_err(|(_, why)| failed(why))?;
-        if let Some(why) = host
-            .library
-            .get()
-            .and_then(|l| l.layout_error(ctx.registry()))
-        {
+        let differ = host.library.get().map(|l| l.layout_errors(ctx.registry()));
+        for (form, why) in differ.unwrap_or_default() {
             let r = &mut self.report;
-            r["form"] = json!("interpreted");
-            r["library_error"] = json!(why);
-            let compiled = r["compiled"].as_u64().unwrap_or(0);
-            r["interpreted"] = json!(r["interpreted"].as_u64().unwrap_or(0) + compiled);
-            r["compiled"] = json!(0);
+            let error = if form == "jit" {
+                "jit_error"
+            } else {
+                "library_error"
+            };
+            r[error] = json!(why);
+            let lost = r[form].as_u64().unwrap_or(0);
+            r["interpreted"] = json!(r["interpreted"].as_u64().unwrap_or(0) + lost);
+            r[form] = json!(0);
+            let left = ["compiled", "jit"]
+                .into_iter()
+                .find(|f| r[*f].as_u64() > Some(0));
+            r["form"] = json!(left.unwrap_or("interpreted"));
             let functions = r["functions"].as_array_mut().into_iter().flatten();
-            for f in functions.filter(|f| f["form"] == "compiled") {
+            for f in functions.filter(|f| f["form"] == form) {
                 f["form"] = json!("interpreted");
                 f["reason"] = json!(why);
             }
         }
         host.set_apis(apis);
         let _ = host.boundary.set(ctx.boundary(owned));
+        // A test that waits for the typed tier's code gets it linked by the end of the load.
+        if crate::testing::jit() == Some(crate::testing::Jit::Wait)
+            && let Some(l) = host.library.get()
+        {
+            l.land();
+        }
         self.host = Some(host);
         Ok(())
+    }
+
+    /// The descriptions of the API tables the manifest says the module provides, from their
+    /// files beside it; a file that does not read or parse is left to `api.provide`'s error.
+    fn provides(&self) -> Vec<Value> {
+        let tables = self.manifest.provides.apis.iter();
+        let described = tables.filter_map(|api| {
+            let text = self.source.read(&format!("api/{}.luna", api.name)).ok()?;
+            Some(luna_app::ApiDesc::parse(&text).ok()?.description().clone())
+        });
+        described.collect()
     }
 
     /// What `script.list` shows of the module, and `script.describe` of its functions.
@@ -159,6 +194,9 @@ impl Module for ScriptModule {
     fn begin_frame(&mut self) {
         if let Some(h) = &self.host {
             h.refuel();
+            if let Some(l) = h.library.get() {
+                l.land();
+            }
         }
     }
 }

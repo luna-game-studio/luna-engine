@@ -325,7 +325,7 @@ impl Host {
         let (entry, input, output) = (call.entry, call.input, &mut *call.output);
         let compiled = linked.get(entry as usize).and_then(Option::as_ref);
         let r = match (compiled, self.library.get()) {
-            (Some((id, captures)), Some(library)) => {
+            (Some((id, captures)), Some(library)) if library.ready(*id) => {
                 // The context's slot, then the input record.
                 let args = [&0u32.to_le_bytes()[..], input].concat();
                 let scope: *mut Scope = &mut scope;
@@ -602,7 +602,7 @@ impl ScriptSystem {
             return;
         }
         if let Some(library) = host.library.get()
-            && let Some((id, captures)) = self.compiled.take()
+            && let Some((id, captures)) = self.compiled.take_if(|(id, _)| library.ready(*id))
         {
             self.run_compiled(library, id, &captures, registry, query);
             self.compiled = Some((id, captures));

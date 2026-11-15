@@ -28,7 +28,11 @@ serde_json = "1"
 luna-docs-http = { path = "../luna-docs-http" }
 
 [features]
+default = ["jit"]
 vulkan = ["luna-renderer/vulkan"]
+# Script modules' typed functions compiled at load (the typed tier); a build that never wants
+# it leaves the feature out.
+jit = ["luna-script/jit"]
 
 [dev-dependencies]
 luna-data = { path = "../luna-data" }
