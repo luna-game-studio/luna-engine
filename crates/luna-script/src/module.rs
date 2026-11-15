@@ -56,6 +56,9 @@ impl ScriptModule {
         let failed = |why: String| ModuleError::Failed(format!("script module `{name}`: {why}"));
         let platform = self.manifest.determinism == Determinism::Platform;
         let compiled = crate::library::ships(ctx.registry(), name);
+        // The contract modules the files import, as a library of the module was typed
+        // against them.
+        let mut typed: Vec<luna_tsc::Contract> = Vec::new();
         let program = Program::build(&self.source, &self.entry, platform, compiled, |import| {
             let exports = ctx.dependency(import).ok_or_else(|| {
                 format!(
@@ -65,19 +68,27 @@ impl ScriptModule {
                      `uses.apis`)"
                 )
             })?;
-            Ok(ContractModule::new(ctx.registry(), &exports).js())
+            let contract = ContractModule::new(ctx.registry(), &exports);
+            typed.push(contract.typed(import));
+            Ok(contract.js())
         });
         let mut program = program.map_err(failed)?;
+        let contract = |import: &str| typed.iter().find(|c| c.module == import).cloned();
         let (library, plans, report) =
-            crate::library::link(ctx.registry(), name, self.sandboxed, &program);
+            crate::library::link(ctx.registry(), name, self.sandboxed, &program, &contract);
         self.report = report;
+        if let Some(why) = &program.map_error {
+            self.report["source_map_error"] = json!(why);
+        }
         program.relink(&plans).map_err(failed)?;
         let program = Arc::new(program);
         let invoke = self.manifest.grants.invoke.clone();
         let sandbox = self.sandboxed.then_some(&self.manifest.limits);
         let host = Host::new(name, program, self.backend, sandbox, invoke);
         let host = Arc::new(host.map_err(failed)?);
-        Host::adopt(&host, library.map(Arc::new));
+        let library = library.map(Arc::new);
+        library.iter().for_each(crate::library::watch);
+        Host::adopt(&host, library);
         let mut scope = Scope::Load {
             ctx,
             owned: &mut self.owned,
@@ -108,6 +119,26 @@ impl ScriptModule {
             for f in functions.filter(|f| f["form"] == "compiled") {
                 f["form"] = json!("interpreted");
                 f["reason"] = json!(why);
+            }
+        }
+        if let Some((errors, readers)) = host.library.get().and_then(|l| l.enum_errors()) {
+            let r = &mut self.report;
+            r["enum_errors"] = json!(errors);
+            let functions = r["functions"].as_array_mut().into_iter().flatten();
+            let compiled = |f: &&mut Value| {
+                f["form"] == "compiled" && readers.iter().any(|key| f["key"] == *key)
+            };
+            let mut interpreted = 0;
+            for f in functions.filter(compiled) {
+                f["form"] = json!("interpreted");
+                f["reason"] = json!(errors[0]);
+                interpreted += 1;
+            }
+            let compiled = r["compiled"].as_u64().unwrap_or(0) - interpreted;
+            r["interpreted"] = json!(r["interpreted"].as_u64().unwrap_or(0) + interpreted);
+            r["compiled"] = json!(compiled);
+            if compiled == 0 {
+                r["form"] = json!("interpreted");
             }
         }
         host.set_apis(apis);
@@ -146,6 +177,10 @@ impl Module for ScriptModule {
     fn unload(&mut self, registry: &mut Registry) {
         let Some(host) = self.host.take() else { return };
         host.unload();
+        // The library goes with the host: what `script.list` read from it is kept.
+        if let Some(missed) = host.library.get().and_then(|l| l.mismatches()) {
+            self.report["capture_mismatches"] = missed;
+        }
         let fault = host.fault.lock().unwrap().clone();
         if fault.is_some() {
             crate::record(registry, &self.manifest.name, self.status(fault));

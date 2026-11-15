@@ -89,6 +89,18 @@ impl ContractModule {
         }
     }
 
+    /// The contract as the compiler takes it, of module `module`: what a module that imports
+    /// it is typed against.
+    pub(crate) fn typed(&self, module: &str) -> luna_tsc::Contract {
+        let pair = |(n, _, d): &(String, u32, Value)| (n.clone(), d.clone());
+        luna_tsc::Contract {
+            module: module.to_string(),
+            components: self.components.iter().map(pair).collect(),
+            channels: self.channels.iter().map(pair).collect(),
+            apis: self.apis.clone(),
+        }
+    }
+
     /// The module's JavaScript.
     pub(crate) fn js(&self) -> String {
         let mut js = format!(

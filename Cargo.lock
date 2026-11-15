@@ -2672,6 +2672,14 @@ name = "luna-js"
 version = "0.1.0"
 dependencies = [
  "icu_properties",
+ "luna-js-num",
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_diagnostics",
+ "oxc_parser",
+ "oxc_semantic",
+ "oxc_span",
+ "oxc_syntax",
 ]
 
 [[package]]
@@ -2879,6 +2887,7 @@ dependencies = [
  "luna-abi",
  "luna-app",
  "luna-ecs",
+ "luna-logic",
  "luna-physics-module",
  "luna-scene",
  "luna-script-rt",
@@ -2962,6 +2971,9 @@ version = "0.1.0"
 dependencies = [
  "luna-app",
  "luna-ecs",
+ "luna-logic",
+ "luna-physics-module",
+ "luna-scene",
  "luna-script",
  "oxc_allocator",
  "oxc_ast",
@@ -2971,6 +2983,7 @@ dependencies = [
  "oxc_span",
  "oxc_syntax",
  "serde_json",
+ "toml 1.1.4+spec-1.1.0",
 ]
 
 [[package]]

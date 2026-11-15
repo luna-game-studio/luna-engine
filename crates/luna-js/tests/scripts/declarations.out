@@ -1,0 +1,15 @@
+undefined undefined undefined
+1 2 1 2 false false
+1
+5 true undefined
+inner 2
+undefined
+3
+inner
+top fixed undefined undefined
+3 2
+undefined 2
+0
+2
+1
+Uncaught TypeError: assignment to constant variable 'c' at 40:1

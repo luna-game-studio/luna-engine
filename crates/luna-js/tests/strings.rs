@@ -169,7 +169,7 @@ fn integer_keys_below_2_31_are_immediate_atoms_and_others_are_interned_once() {
         ("42", 42),
         ("2147483647", 2_147_483_647),
     ] {
-        let atom = atoms.intern(&JsString::from_str(&mut heap, text));
+        let atom = atoms.intern(&JsString::from_str(&mut heap, text)).atom();
         assert_eq!(atom.index(), Some(index), "{text}");
         assert_eq!(Atom::from_index(index), Some(atom));
         assert_eq!(
@@ -199,15 +199,18 @@ fn integer_keys_below_2_31_are_immediate_atoms_and_others_are_interned_once() {
         "héllo",
         "h€llo",
     ];
-    let mut seen = Vec::new();
+    let (mut seen, mut held) = (Vec::new(), Vec::new());
     for text in names {
         let string = JsString::from_str(&mut heap, text);
         let atom = atoms.intern(&string);
-        assert_eq!(atom.index(), None, "{text}");
+        assert_eq!(atom.atom().index(), None, "{text}");
+        let atom = atom.atom();
         assert!(atom.id() < 1 << 31);
         assert!(matches!(atoms.key(atom), Key::String(name) if *name == string));
         assert!(!seen.contains(&atom), "{text} has an atom of its own");
         seen.push(atom);
+        // What the table gives holds the string, so the atom lives as long as it.
+        held.push(string);
     }
     // Interned once: an equal string made anew has the same atom, and adds nothing.
     let interned = heap.accounted();
@@ -237,6 +240,22 @@ fn well_known_atoms_are_predefined_with_fixed_ids() {
         (Atom::TO_STRING, 11, "toString"),
         (Atom::VALUE_OF, 12, "valueOf"),
         (Atom::MESSAGE, 13, "message"),
+        (Atom::DEFAULT, 27, "default"),
+        (Atom::NUMBER, 28, "number"),
+        (Atom::STRING, 29, "string"),
+        (Atom::UNDEFINED, 30, "undefined"),
+        (Atom::OBJECT, 31, "object"),
+        (Atom::FUNCTION, 32, "function"),
+        (Atom::BOOLEAN, 33, "boolean"),
+        (Atom::SYMBOL, 34, "symbol"),
+        (Atom::BIGINT, 35, "bigint"),
+        (Atom::NULL, 36, "null"),
+        (Atom::TRUE, 37, "true"),
+        (Atom::FALSE, 38, "false"),
+        (Atom::NAN, 39, "NaN"),
+        (Atom::INFINITY, 40, "Infinity"),
+        (Atom::ARGUMENTS, 41, "arguments"),
+        (Atom::CALLEE, 42, "callee"),
     ];
     for (atom, id, text) in names {
         assert_eq!(atom.id(), id, "{text}");
@@ -272,25 +291,26 @@ fn well_known_atoms_are_predefined_with_fixed_ids() {
     // The first name a table is given takes the id after them, in every table; a string
     // that reads as a symbol's description is a name like any other.
     let first = atoms.intern(&JsString::from_str(&mut heap, "Symbol.iterator"));
-    assert_eq!(first.id(), 27);
+    assert_eq!(first.atom().id(), 43);
     assert_ne!(first, Atom::SYMBOL_ITERATOR);
     let mut other = AtomTable::new(&mut heap);
     assert_eq!(
         other
             .intern(&JsString::from_str(&mut heap, "anything"))
+            .atom()
             .id(),
-        27
+        43
     );
 
     // A symbol is an atom of its own each time, with the description it was given or none.
     let description = JsString::from_str(&mut heap, "mine");
     let (one, two) = (
-        atoms.symbol(Some(description.clone())),
-        atoms.symbol(Some(description.clone())),
+        atoms.symbol(&mut heap, Some(description.clone())).name(),
+        atoms.symbol(&mut heap, Some(description.clone())).name(),
     );
     assert_ne!(one, two);
     assert_ne!(one, atoms.intern(&description));
-    assert!(matches!(atoms.key(two), Key::Symbol(Some(name)) if *name == description));
-    let bare = atoms.symbol(None);
-    assert!(matches!(atoms.key(bare), Key::Symbol(None)));
+    assert!(matches!(atoms.key(two.atom()), Key::Symbol(Some(name)) if *name == description));
+    let bare = atoms.symbol(&mut heap, None).name();
+    assert!(matches!(atoms.key(bare.atom()), Key::Symbol(None)));
 }

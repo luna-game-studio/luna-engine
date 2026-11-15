@@ -297,7 +297,7 @@ fn a_throw_in_a_parallel_chunk_faults_the_module_and_applies_none_of_its_command
 }
 
 #[test]
-fn a_nan_stored_in_a_parallel_chunk_is_the_nan_literal() {
+fn a_nan_a_platform_module_stores_in_a_parallel_chunk_is_the_nan_literal() {
     for backend in backends() {
         let stored = on_threads(8, || {
             with_backend(backend, || {
@@ -305,7 +305,7 @@ fn a_nan_stored_in_a_parallel_chunk_is_the_nan_literal() {
                 script(
                     &mut app,
                     "t.pnan",
-                    "",
+                    "determinism = \"platform\"\n",
                     r#"
                     import { component, f32, f64, system } from "luna";
                     const Src = component("t.pnan::Src", { x: f64, y: f32 });

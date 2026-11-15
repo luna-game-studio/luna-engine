@@ -117,6 +117,11 @@ impl JsString {
         (0..self.len()).map_while(|index| self.unit(index))
     }
 
+    /// How many references the string's cell has, this one included.
+    pub(crate) fn references(&self) -> u32 {
+        self.0.count()
+    }
+
     /// A hash of the code units: equal strings have equal hashes. QuickJS's function.
     pub fn hash(&self) -> u32 {
         let fold = |hash: u32, unit: u16| hash.wrapping_mul(263).wrapping_add(u32::from(unit));

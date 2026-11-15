@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use luna_ecs::{ChannelId, EventCursor};
-use luna_script::testing::{backends, with_backend};
+use luna_script::testing::{Backend, backends, with_backend};
 
 #[test]
 fn a_chunk_callback_reads_and_writes_columns_in_place() {
@@ -285,12 +285,15 @@ export function load() {
 }
 "#;
 
-/// The distinct `Dst`s, `Marked`s and sent records, in hex, after a frame of `NANS` over `rows`
-/// entities whose `Src` holds a negative NaN with a payload in each field and whose `Dst` is
-/// `dst`.
-fn stored_nans(rows: usize, dst: &[u8; 16]) -> [Vec<String>; 3] {
+/// A manifest line: the module's bits are the same on every engine.
+const PLATFORM: &str = "determinism = \"platform\"\n";
+
+/// The distinct `Dst`s, `Marked`s and sent records, in hex, after a frame of `NANS` (its
+/// manifest ending in `extra`) over `rows` entities whose `Src` holds a negative NaN with a
+/// payload in each field and whose `Dst` is `dst`.
+fn stored_nans(extra: &str, rows: usize, dst: &[u8; 16]) -> [Vec<String>; 3] {
     let mut app = app();
-    script(&mut app, "t.nans", "", NANS).unwrap();
+    script(&mut app, "t.nans", extra, NANS).unwrap();
     let mut src = 0xfff8_0000_dead_beef_u64.to_ne_bytes().to_vec();
     src.extend(0xffc0_1234_u32.to_ne_bytes());
     src.extend([0; 4]);
@@ -307,7 +310,6 @@ fn stored_nans(rows: usize, dst: &[u8; 16]) -> [Vec<String>; 3] {
 
     app.update();
 
-    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
     let of = |c: &str| {
         let all = entities.iter().map(|&e| hex(&read(&app, e, c).unwrap()));
         let mut all: Vec<_> = all.collect();
@@ -321,16 +323,20 @@ fn stored_nans(rows: usize, dst: &[u8; 16]) -> [Vec<String>; 3] {
     [of("t.nans::Dst"), of("t.nans::Marked"), sent]
 }
 
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|x| format!("{x:02x}")).collect()
+}
+
 // The NaN literal, little-endian: an `f64`, then an `f32` and four bytes of zeros.
 const NAN_NAN: &str = "000000000000f87f0000c07f00000000";
 
 #[test]
-fn a_stored_nan_is_the_nan_literal_whatever_sign_and_payload_it_had() {
+fn a_nan_a_platform_module_stores_is_the_nan_literal_whatever_sign_and_payload_it_had() {
     for backend in backends() {
         with_backend(backend, || {
             // One row runs in a call of rows copied together, 300 in a call over their chunk.
             for rows in [1, 300] {
-                let [dst, marked, sent] = stored_nans(rows, &[0; 16]);
+                let [dst, marked, sent] = stored_nans(PLATFORM, rows, &[0; 16]);
                 let on = format!("{rows} rows on {}", backend.name());
                 assert_eq!(dst, [NAN_NAN], "{on}");
                 assert_eq!(marked, [NAN_NAN], "{on}");
@@ -341,7 +347,7 @@ fn a_stored_nan_is_the_nan_literal_whatever_sign_and_payload_it_had() {
 }
 
 #[test]
-fn a_nan_a_system_does_not_store_keeps_its_sign_and_payload() {
+fn a_nan_a_platform_module_does_not_store_keeps_its_sign_and_payload() {
     // Every field holds a NaN that is not the literal before the run; `kept` is never stored.
     let mut held = 0x7ff8_0000_0000_0001_u64.to_ne_bytes().to_vec();
     held.extend(0xffc0_0001_u32.to_ne_bytes());
@@ -349,11 +355,97 @@ fn a_nan_a_system_does_not_store_keeps_its_sign_and_payload() {
     for backend in backends() {
         with_backend(backend, || {
             for rows in [1, 300] {
-                let [dst, marked, sent] = stored_nans(rows, held[..].try_into().unwrap());
+                let held = held[..].try_into().unwrap();
+                let [dst, marked, sent] = stored_nans(PLATFORM, rows, held);
                 let on = format!("{rows} rows on {}", backend.name());
                 assert_eq!(dst, ["000000000000f87f0000c07f3412c07f"], "{on}");
                 assert_eq!(marked, [NAN_NAN], "{on}");
                 assert_eq!(sent, [NAN_NAN], "{on}");
+            }
+        });
+    }
+}
+
+#[test]
+fn a_nan_stored_in_a_column_has_the_engine_s_bits_in_a_module_neither_platform_nor_compiled() {
+    with_backend(Backend::QuickJs, || {
+        for rows in [1, 300] {
+            let [dst, marked, sent] = stored_nans("", rows, &[0; 16]);
+            // QuickJS-NG copies a NaN with its sign and payload, and negates the sign.
+            assert_eq!(dst, ["efbeadde0000f8ff3412c0ff00000000"], "{rows} rows");
+            assert_eq!(marked, ["efbeadde0000f87f3412c07f00000000"], "{rows} rows");
+            // A record's setters store the literal in every module.
+            assert_eq!(sent, [NAN_NAN], "{rows} rows");
+        }
+    });
+}
+
+/// `store` writes `Src`'s NaN in one field of each row, a different one from row to row, and
+/// infinities and numbers in the others: rows of three `f32`s, rows of two `f64`s, and rows
+/// of an `f32`, a `u32` it never stores and an `f64`.
+const AMONG: &str = r#"
+import { component, f32, f64, system, u32 } from "luna";
+const Src = component("t.among::Src", { x: f64 });
+const F3 = component("t.among::F3", { x: f32, y: f32, z: f32 });
+const D2 = component("t.among::D2", { x: f64, y: f64 });
+const Mixed = component("t.among::Mixed", { x: f32, n: u32, y: f64 });
+export function load() {
+  system({ name: "t.among.store", query: { read: [Src], write: [F3, D2, Mixed] }, run(chunk) {
+    const s = chunk.read(Src), f = chunk.write(F3), d = chunk.write(D2), m = chunk.write(Mixed);
+    for (let i = 0; i < chunk.len; i++) {
+      const k = (i + 2) % 3, nan = s.x(i);
+      f.setX(i, k === 0 ? nan : 1);
+      f.setY(i, k === 1 ? nan : 2);
+      f.setZ(i, k === 2 ? nan : 3);
+      d.setX(i, k === 0 ? nan : -Infinity);
+      d.setY(i, k === 1 ? nan : 1.5);
+      m.setX(i, k === 2 ? nan : Infinity);
+      m.setY(i, k === 0 ? nan : -Infinity);
+    }
+  }});
+}
+"#;
+
+#[test]
+fn a_nan_a_platform_module_stores_among_numbers_and_infinities_is_the_only_float_changed() {
+    let f32s = |v: [f32; 3]| v.iter().flat_map(|x| x.to_ne_bytes()).collect::<Vec<u8>>();
+    let f64s = |v: [f64; 2]| v.iter().flat_map(|x| x.to_ne_bytes()).collect::<Vec<u8>>();
+    for backend in backends() {
+        with_backend(backend, || {
+            // One row runs in a call of rows copied together, 301 in a call over their chunk:
+            // an odd number of `f32`s either way, the last of them the NaN.
+            for rows in [1, 301] {
+                let mut app = app();
+                script(&mut app, "t.among", PLATFORM, AMONG).unwrap();
+                let src = 0xfff8_0000_dead_beef_u64.to_ne_bytes();
+                // The `u32` holds a NaN's bits.
+                let mut mixed = vec![0; 4];
+                mixed.extend(0xffc0_1234_u32.to_ne_bytes());
+                mixed.extend([0; 8]);
+                let parts: [(&str, &[u8]); 4] = [
+                    ("t.among::Src", &src),
+                    ("t.among::F3", &[0; 12]),
+                    ("t.among::D2", &[0; 16]),
+                    ("t.among::Mixed", &mixed),
+                ];
+                let entities: Vec<_> = (0..rows).map(|_| spawn(&mut app, &parts)).collect();
+
+                app.update();
+
+                for (i, &e) in entities.iter().enumerate() {
+                    let on = format!("row {i} of {rows} on {}", backend.name());
+                    let k = (i + 2) % 3;
+                    let pick = |at: usize, other: f64| if k == at { f64::NAN } else { other };
+                    let f3 = [pick(0, 1.0), pick(1, 2.0), pick(2, 3.0)].map(|x| x as f32);
+                    let d2 = [pick(0, f64::NEG_INFINITY), pick(1, 1.5)];
+                    let mut mixed = (pick(2, f64::INFINITY) as f32).to_ne_bytes().to_vec();
+                    mixed.extend(0xffc0_1234_u32.to_ne_bytes());
+                    mixed.extend(pick(0, f64::NEG_INFINITY).to_ne_bytes());
+                    let read = |c: &str| hex(&read(&app, e, c).unwrap());
+                    assert_eq!(read("t.among::F3"), hex(&f32s(f3)), "{on}");
+                    assert_eq!(read("t.among::D2"), hex(&f64s(d2)), "{on}");
+                    assert_eq!(read("t.among::Mixed"), hex(&mixed), "{on}");
+                }
             }
         });
     }

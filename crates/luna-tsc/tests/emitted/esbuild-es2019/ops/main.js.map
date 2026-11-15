@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../../src/ops/main.ts"],
+  "sourcesContent": ["// Optional chaining and nullish coalescing, which tools write out for targets below ES2020.\n\nimport { component, f64, singleton, system, u32 } from \"luna\";\nimport type { Chunk } from \"luna\";\n\nconst P = component(\"t.ops::P\", { x: f64, y: f64 });\nconst G = component(\"t.ops::G\", { value: u32 });\n\nexport function load(): void {\n  const input = singleton(\"t.ops\");\n  system({\n    name: \"t.ops.step\",\n    query: { write: [P] },\n    reads: [G],\n    run(chunk: Chunk) {\n      const p = chunk.write(P);\n      const gain = chunk.get(input, G)?.value ?? 1;\n      const g = chunk.get(input, G);\n      const v = g?.value;\n      const w = v ?? 2;\n      for (let i = 0; i < chunk.len; i++) p.setX(i, p.x(i) * gain + w);\n    },\n  });\n}\n"],
+  "mappings": "AAEA,SAAS,WAAW,KAAK,WAAW,QAAQ,WAAW;AAGvD,MAAM,IAAI,UAAU,YAAY,EAAE,GAAG,KAAK,GAAG,IAAI,CAAC;AAClD,MAAM,IAAI,UAAU,YAAY,EAAE,OAAO,IAAI,CAAC;AAEvC,SAAS,OAAa;AAC3B,QAAM,QAAQ,UAAU,OAAO;AAC/B,SAAO;AAAA,IACL,MAAM;AAAA,IACN,OAAO,EAAE,OAAO,CAAC,CAAC,EAAE;AAAA,IACpB,OAAO,CAAC,CAAC;AAAA,IACT,IAAI,OAAc;AAdtB;AAeM,YAAM,IAAI,MAAM,MAAM,CAAC;AACvB,YAAM,QAAO,iBAAM,IAAI,OAAO,CAAC,MAAlB,mBAAqB,UAArB,YAA8B;AAC3C,YAAM,IAAI,MAAM,IAAI,OAAO,CAAC;AAC5B,YAAM,IAAI,uBAAG;AACb,YAAM,IAAI,gBAAK;AACf,eAAS,IAAI,GAAG,IAAI,MAAM,KAAK,IAAK,GAAE,KAAK,GAAG,EAAE,EAAE,CAAC,IAAI,OAAO,CAAC;AAAA,IACjE;AAAA,EACF,CAAC;AACH;",
+  "names": []
+}
