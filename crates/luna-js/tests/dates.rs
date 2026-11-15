@@ -320,3 +320,150 @@ fn to_string_to_utc_string_and_to_iso_string_print_ecma_262_s_formats() {
         "Wed Dec 31 1969 18:30:00 GMT-0530 12/31/1969, 06:30:00 PM 12/31/1969 06:30:00 PM\n"
     );
 }
+
+/// What `source` prints on Node in Europe/Berlin, with `print` as luna-js's test hosts have
+/// it and each `toString`'s zone name in parentheses left out, which luna-js does not
+/// write; `None` when Node is not installed.
+fn printed_by_node_in_berlin(source: &str) -> Option<String> {
+    let prelude = "globalThis.print = (...values) => console.log(values.map(String).join(' '));";
+    let ran = std::process::Command::new("node")
+        .env("TZ", "Europe/Berlin")
+        .arg("-e")
+        .arg(format!("{prelude}\n{source}"))
+        .output();
+    let Ok(ran) = ran else {
+        eprintln!("skipped: node is not installed");
+        return None;
+    };
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    let printed = String::from_utf8(ran.stdout).expect("UTF-8");
+    let mut kept = String::new();
+    for line in printed.lines() {
+        let mut line = line.to_string();
+        while let Some(start) = line.find(" (") {
+            let end = line[start..]
+                .find(')')
+                .map_or(line.len(), |end| start + end + 1);
+            line.replace_range(start..end, "");
+        }
+        kept.push_str(&line);
+        kept.push('\n');
+    }
+    Some(kept)
+}
+
+/// Local times, their fields and texts, and the setters, around the changes of the zone at
+/// the UTC times `changes` (in milliseconds).
+fn around_changes(changes: &[f64]) -> String {
+    let changes: Vec<String> = changes.iter().map(f64::to_string).collect();
+    format!(
+        r#"
+        var changes = [{}];
+        function show(d) {{
+            print(d.getTime(), d.toString(), d.toDateString(), d.toTimeString(), d.getTimezoneOffset(),
+                d.getFullYear(), d.getMonth(), d.getDate(), d.getDay(), d.getHours(), d.getMinutes());
+        }}
+        for (var i = 0; i < changes.length; i++) {{
+            var change = changes[i];
+            // Each UTC half hour from two hours before the change to two after.
+            for (var t = change - 7200000; t <= change + 7200000; t += 1800000) show(new Date(t));
+            // Each local half hour across the wall times the change skips or repeats.
+            var before = new Date(change - 7200000);
+            for (var k = 0; k < 9; k++) {{
+                var d = new Date(before.getFullYear(), before.getMonth(), before.getDate(), before.getHours(), 30 * k);
+                show(d);
+                print(Date.parse(d.toString()), Date.parse(d.toISOString().slice(0, 16)));
+            }}
+            // Setters that land in the skipped or repeated wall times, from a day before.
+            var day = new Date(change - 86400000);
+            var s = new Date(day); s.setDate(s.getDate() + 1); show(s);
+            s = new Date(day); s.setHours(s.getHours() + 24, 30); show(s);
+            s = new Date(day); s.setMinutes(s.getMinutes() + 24 * 60 + 15); show(s);
+            s = new Date(day); s.setTime(change); s.setMinutes(15); show(s);
+            s = new Date(change - 3600000); s.setSeconds(30 * 60); show(s);
+            s = new Date(change); s.setMonth(s.getMonth()); s.setFullYear(s.getFullYear() - 1); show(s);
+            s = new Date(change); s.setUTCHours(s.getUTCHours() + 1); show(s);
+        }}
+        "#,
+        changes.join(", ")
+    )
+}
+
+#[test]
+fn local_time_around_2022_s_changes_matches_node_in_europe_berlin() {
+    // 01:00 UTC on 27 March and 30 October 2022, and a winter and a summer day.
+    let changes = [
+        1648342800000.0,
+        1667091600000.0,
+        1641038400000.0,
+        1656676800000.0,
+    ];
+    let source = around_changes(&changes);
+    let Some(node) = printed_by_node_in_berlin(&source) else {
+        return;
+    };
+    let luna = printed_with(None, summer_time(), &source);
+    let first = luna.lines().zip(node.lines()).position(|(a, b)| a != b);
+    assert!(
+        first.is_none() && luna.lines().count() == node.lines().count(),
+        "first difference at line {first:?}:\n  luna-js: {:?}\n  node:    {:?}",
+        first.and_then(|n| luna.lines().nth(n)),
+        first.and_then(|n| node.lines().nth(n))
+    );
+}
+
+#[test]
+fn local_time_from_1900_on_matches_node_in_europe_berlin_s_zone() {
+    // Berlin's changes of offset from 1900 to 2037 as Node's zone data has them, found hour
+    // by hour, the zone of luna-js made of them.
+    let find = "
+        var last = new Date(Date.UTC(1900, 0, 1)).getTimezoneOffset(), out = [Date.UTC(1900, 0, 1) + ' ' + last];
+        for (var t = Date.UTC(1900, 0, 1); t < Date.UTC(2038, 0, 1); t += 3600000) {
+            var offset = new Date(t).getTimezoneOffset();
+            if (offset !== last) {
+                var at = t - 3600000;
+                while (new Date(at).getTimezoneOffset() === last) at += 60000;
+                out.push(at + ' ' + offset); last = offset;
+            }
+        }
+        print(out.join(','));";
+    let Some(found) = printed_by_node_in_berlin(find) else {
+        return;
+    };
+    let table: Vec<(f64, f64)> = found
+        .trim()
+        .split(',')
+        .map(|entry| {
+            let (at, offset) = entry.split_once(' ').unwrap();
+            (
+                at.parse().unwrap(),
+                -offset.parse::<f64>().unwrap() * 60_000.0,
+            )
+        })
+        .collect();
+    assert!(table.len() > 100, "{} changes", table.len());
+    let changes: Vec<f64> = table[1..].iter().map(|(at, _)| *at).collect();
+    let zone = std::sync::Arc::new(table);
+    let offset_at = move |t: f64| {
+        let after = zone.partition_point(|(at, _)| *at <= t);
+        zone[after.max(1) - 1].1
+    };
+    let source = around_changes(&changes);
+    let node = printed_by_node_in_berlin(&source).expect("node ran before");
+    let luna = printed_with(
+        None,
+        TimeZone::Varying(std::sync::Arc::new(offset_at)),
+        &source,
+    );
+    let first = luna.lines().zip(node.lines()).position(|(a, b)| a != b);
+    assert!(
+        first.is_none() && luna.lines().count() == node.lines().count(),
+        "first difference at line {first:?}:\n  luna-js: {:?}\n  node:    {:?}",
+        first.and_then(|n| luna.lines().nth(n)),
+        first.and_then(|n| node.lines().nth(n))
+    );
+}
