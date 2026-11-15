@@ -125,8 +125,9 @@ pub const MAX_REENTRIES: u32 = 256;
 pub const REENTRY_SLOTS: u32 = 256;
 
 /// The Rust stack a thread needs to run a runtime at its default limits: its deepest
-/// compile and [`MAX_REENTRIES`] re-entries.
-pub const NATIVE_STACK: usize = 2 << 20;
+/// compile (1.0 MiB measured on x86-64) and [`MAX_REENTRIES`] re-entries (2 KiB each at
+/// most), with room to spare. It fits the 2 MiB of Rust's spawned threads and of rayon's.
+pub const NATIVE_STACK: usize = 1792 << 10;
 
 /// The most code units a string may have, official QuickJS's bound: 2^30 - 1.
 pub const MAX_STRING_LENGTH: usize = (1 << 30) - 1;
