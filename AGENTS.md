@@ -77,9 +77,13 @@ pays only for the tests it can break:
 - **An integration branch** (`map-<issue>`, one per map) collects its map's slices. A slice merges
   into it on its own tests; the branch is tested once the work that belongs together is all there,
   and then merges into `dev`.
-- **`dev`** is where the maps' finished work meets. A merge into it runs nothing more.
+- **`dev`** is where the maps' finished work meets. Before an integration branch merges into it,
+  the workspace's suites that the merged changes can affect are run on the two together: the
+  changed crates and every crate that depends on them, clippy, fmt and the wasm32 build. Suites of
+  unrelated crates are left out.
 - **`main`** takes a merge of `dev` only when `main` itself is needed, and that merge runs
-  everything: `cargo test-all`, `cargo clippy-all`, fmt and the wasm32 build of the demo.
+  everything, related or not: `cargo test-all`, `cargo clippy-all`, fmt and the wasm32 build of
+  the demo.
 
 Software rendering and race or memory detection (Miri, sanitizers) are occasional checks: they run
 when a change touches what they check.
