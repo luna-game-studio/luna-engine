@@ -279,3 +279,17 @@ fn a_map_iterates_in_insertion_order_and_skips_entries_deleted_during_iteration(
         assert_eq!(out.join(";"), js(&code), "seed {seed}: {code}");
     }
 }
+
+#[test]
+fn two_objects_without_fields_are_two_objects() {
+    // `[{}, a, b].indexOf(b)` is 2: an object is itself only, with or without fields.
+    struct Empty;
+    // SAFETY: nothing to drop.
+    unsafe impl luna_script_rt::Held for Empty {}
+    let heap = Heap::new();
+    let (first, a, b) = (heap.alloc(Empty), heap.alloc(Empty), heap.alloc(Empty));
+    let list = JsArray::new(&heap, vec![first, a, b]);
+    assert_eq!(list.index_of(b, 0.0), 2.0);
+    assert_eq!(list.index_of(a, 0.0), 1.0);
+    assert!(list.includes(first, 0.0) && !list.includes(heap.alloc(Empty), 0.0));
+}

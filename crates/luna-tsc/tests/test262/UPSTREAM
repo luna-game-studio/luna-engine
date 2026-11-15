@@ -3,5 +3,7 @@ commit 2e58f87d8350ad51224617a041c6e041d52f8444 (2026-11-11)
 
 Unchanged from that commit: LICENSE, harness/assert.js, harness/sta.js, and under test/built-ins/
 the tests of the built-ins the compiled subset admits: Math's functions and constants, Number's
-constants, Number.isInteger, the Number conversions (S9.3*), Number.prototype.toString, and the
-typed-array store conversions (TypedArrayConstructors/internals/Set/conversion-operation*).
+constants, Number.isInteger, the Number conversions (S9.3*), Number.prototype.toString, the
+typed-array store conversions (TypedArrayConstructors/internals/Set/conversion-operation*), the
+Array.prototype methods fill, includes, indexOf, pop, push, slice and splice, and of Map its
+construction without an iterable and its prototype's delete, get, has, set and size.

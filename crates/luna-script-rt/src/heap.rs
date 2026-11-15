@@ -44,6 +44,15 @@ impl Heap {
             // SAFETY: `p` came from `Box::<T>::into_raw` and is dropped once, by the heap.
             drop(unsafe { Box::from_raw(p.cast::<T>()) });
         }
+        // An object is itself only, so each has an address of its own: a value without a size
+        // is boxed with a byte, which gives it one.
+        if size_of::<T>() == 0 {
+            let p = Box::into_raw(Box::new((v, 0u8)));
+            self.held.borrow_mut().push((p.cast(), drop_box::<(T, u8)>));
+            // SAFETY: as below; a value without a size is valid at any aligned address, and
+            // the pair is aligned as its first part.
+            return unsafe { &*p.cast::<T>() };
+        }
         let p = Box::into_raw(Box::new(v));
         self.held.borrow_mut().push((p.cast(), drop_box::<T>));
         // SAFETY: the box is freed only when the heap is dropped, which the borrow `'h` of the
