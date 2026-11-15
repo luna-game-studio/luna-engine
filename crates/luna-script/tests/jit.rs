@@ -130,9 +130,7 @@ mod tier {
             }
             // The library is hand-written: `luna-tsc` does not type its `relayed`, which stays
             // as the stale library left it.
-            for key in ["counter.ts#relayed"] {
-                assert_eq!(function(&mut app, key)["form"], "stale", "{key}");
-            }
+            assert_eq!(function(&mut app, "counter.ts#relayed")["form"], "stale");
             let l = listed(&mut app, MODULE);
             assert_eq!(
                 (&l["form"], &l["compiled"], &l["stale"]),

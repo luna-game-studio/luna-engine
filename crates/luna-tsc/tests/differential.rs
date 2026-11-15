@@ -179,7 +179,7 @@ fn check(batch: &Batch, built: &Built, all: bool) -> Result<(usize, u64), String
     let mut tier_calls = 0;
     loop {
         let only = |k: usize| !out.contains(&k);
-        let (compiled, calls) = counted(|| run(batch, Run::Library(lib), &only));
+        let compiled = run(batch, Run::Library(lib), &only);
         let mut others = vec![Run::Tier];
         others.extend(all.then_some(Run::Interpreted));
         for form in others {
