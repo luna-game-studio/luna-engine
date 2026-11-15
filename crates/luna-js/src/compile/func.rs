@@ -112,8 +112,7 @@ impl<'a> Compiler<'a, '_> {
         self.labels = labels;
         self.leave();
         let (code, captures) = compiled?;
-        let constant = self.f().b.constants.len() as u32;
-        self.f().b.constants.push(Constant::Code(code));
+        let constant = self.f().b.constant(Constant::Code(code));
         self.emit(Op::Closure, &[dst, constant]);
         for outer in captures {
             let cell = self.cell_of(outer);

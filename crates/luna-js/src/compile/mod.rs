@@ -256,30 +256,16 @@ impl<'a> Compiler<'a, '_> {
     fn name_const_utf16(&mut self, units: &[u16]) -> u32 {
         let string = JsString::from_utf16(&mut self.rt.heap, units);
         let name = self.rt.intern(&string);
-        let atom = name.atom();
-        let same =
-            |constant: &Constant| matches!(constant, Constant::Name(other) if other.atom() == atom);
-        self.f().b.constant(Constant::Name(name), same)
+        self.f().b.constant(Constant::Name(name))
     }
 
     fn string_const(&mut self, units: &[u16]) -> u32 {
         let string = JsString::from_utf16(&mut self.rt.heap, units);
-        let same = |constant: &Constant| match constant {
-            Constant::Value(value) => {
-                JsString::from_value(value).is_some_and(|other| other == string)
-            }
-            _ => false,
-        };
-        self.f()
-            .b
-            .constant(Constant::Value(string.clone().into()), same)
+        self.f().b.constant(Constant::Value(string.into()))
     }
 
     fn number_const(&mut self, number: f64) -> u32 {
-        let value = Value::number(number);
-        let bits = value.bits();
-        let same = |constant: &Constant| matches!(constant, Constant::Value(other) if other.bits() == bits);
-        self.f().b.constant(Constant::Value(value), same)
+        self.f().b.constant(Constant::Value(Value::number(number)))
     }
 
     /// Loads `number` into `dst`.

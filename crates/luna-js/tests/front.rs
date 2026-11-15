@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use luna_js::bytecode::{Code, Constant, Op, Operand, SlotKind, disassemble};
 use luna_js::front::{Goal, MAX_NESTING};
@@ -290,4 +291,32 @@ fn every_property_call_and_operator_site_has_a_feedback_slot() {
     );
     assert!(sites > 300, "{sites} sites");
     assert!(disassemble(&host.rt, &code).contains("#"));
+}
+
+#[test]
+fn a_constant_is_found_without_comparing_it_with_every_other() {
+    // How long a script of `count` statements takes to compile, each with a constant of
+    // its own.
+    let compile = |count: usize, statement: &dyn Fn(usize) -> String| {
+        let source: String = (0..count).map(statement).collect();
+        let mut host = Host::new();
+        let started = Instant::now();
+        assert!(host.rt.compile("test.js", &source, Goal::Script).is_ok());
+        started.elapsed()
+    };
+    let kinds: [(&str, &dyn Fn(usize) -> String); 3] = [
+        ("strings", &|index| format!("void 's{index}';\n")),
+        ("numbers", &|index| format!("{index}.5;\n")),
+        ("property names", &|index| format!("this.p{index};\n")),
+    ];
+    for (kind, statement) in kinds {
+        let (few, many) = (compile(25_000, statement), compile(100_000, statement));
+        // Four times the constants take about four times as long when each is looked up,
+        // and sixteen times when each is compared with all before it.
+        let bound = 10 * few.max(Duration::from_millis(20));
+        assert!(
+            many < bound,
+            "{kind}: 25,000 in {few:?}, 100,000 in {many:?}"
+        );
+    }
 }
