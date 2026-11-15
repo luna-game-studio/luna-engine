@@ -192,3 +192,54 @@ fn shortcut_key_names_come_from_the_tables() {
         "Chinese keeps the names"
     );
 }
+
+/// A fresh folder under the temp folder holding a folder `sub` and a file `a.txt`.
+fn folder(name: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("luna-strings-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("a.txt"), b"a").unwrap();
+    dir.to_str().unwrap().to_string()
+}
+
+#[test]
+fn the_file_dialog_titles_and_tooltips_follow_the_language() {
+    let dir = folder("titles");
+    let mut ui = ui_in("en");
+    let d = spawn(ui.registry(), "file_dialog", None).unwrap();
+    set_current_dir(ui.registry(), d, &dir).unwrap();
+    popup_centered(ui.registry(), d, [0.0; 2]).unwrap();
+    ui.step();
+    let refresh = ui.get::<UiFileDialogParts>(d).refresh.unwrap();
+    let said = |ui: &mut UiTestApp| {
+        let tree = ui.a11y_tree();
+        let title = tree.node(d).label().map(String::from);
+        (title, tree.node(refresh).tooltip().map(String::from))
+    };
+    let both = |title: &str, tip: &str| (Some(title.to_string()), Some(tip.to_string()));
+    assert_eq!(said(&mut ui), both("Save a File", "Refresh files."));
+    switch(&mut ui, "zh-Hans");
+    assert_eq!(said(&mut ui), both("保存文件", "刷新文件。"));
+    ui.get_mut::<UiFileDialog>(d).file_mode = FILE_MODE_OPEN_FILE;
+    ui.step();
+    assert_eq!(said(&mut ui), both("打开文件", "刷新文件。"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_native_file_dialog_is_given_the_resolved_title() {
+    let dir = folder("native");
+    let mut ui = ui_in("zh-Hans");
+    let d = spawn(ui.registry(), "file_dialog", None).unwrap();
+    ui.get_mut::<UiFileDialog>(d).file_mode = FILE_MODE_OPEN_DIR;
+    ui.get_mut::<UiFileDialog>(d).use_native = true;
+    set_current_dir(ui.registry(), d, &dir).unwrap();
+    popup_centered(ui.registry(), d, [0.0; 2]).unwrap();
+    ui.step();
+    let services = luna_platform_module::services(ui.registry()).unwrap();
+    let request = services
+        .file_dialog()
+        .expect("the system's dialog was asked");
+    assert_eq!(request.title, "打开文件夹");
+    std::fs::remove_dir_all(dir).unwrap();
+}

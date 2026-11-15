@@ -922,14 +922,20 @@ fn color_shape(registry: &Registry, e: Entity, n: &mut Node) -> bool {
     false
 }
 
+/// luna-ui's message `key` in the active language, without arguments.
+fn say(registry: &Registry, key: &str) -> String {
+    crate::text::message(registry, key, luna_i18n::Args::default())
+}
+
 fn file_dialog(registry: &Registry, e: Entity, n: &mut Node) -> bool {
     let Some(d) = registry.get::<file_dialog::UiFileDialog>(e) else {
         return false;
     };
     window(registry, e, n, Role::Dialog);
-    if n.label().is_none() {
-        let title = file_dialog::TITLES.get(d.file_mode as usize);
-        n.set_label(*title.unwrap_or(&""));
+    if n.label().is_none()
+        && let Some(title) = file_dialog::TITLES.get(d.file_mode as usize)
+    {
+        n.set_label(say(registry, title));
     }
     true
 }
@@ -939,7 +945,14 @@ fn file_entry(registry: &Registry, e: Entity, n: &mut Node) -> bool {
         return false;
     };
     list_item(registry, e, n);
-    n.set_description(if f.dir { "folder" } else { "file" });
+    n.set_description(say(
+        registry,
+        if f.dir {
+            "ui.a11y.folder"
+        } else {
+            "ui.a11y.file"
+        },
+    ));
     true
 }
 
