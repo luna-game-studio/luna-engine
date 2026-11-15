@@ -14,7 +14,7 @@ use crate::testing::{behind, check_file, messages};
 
 /// What reads the message keys a module binds in a Registry: `(where, key)` pairs, `where`
 /// naming what binds it (`entity hud/keys`, `window title`).
-pub type BoundKeys = fn(&Registry) -> Vec<(String, String)>;
+pub type BoundKeys = fn(&mut Registry) -> Vec<(String, String)>;
 
 static BOUND: Mutex<Vec<(&'static str, BoundKeys)>> = Mutex::new(Vec::new());
 
@@ -89,7 +89,7 @@ fn check(app: &mut App, args: Value) -> Result<Value, CapError> {
     }
     if module.is_none() {
         let bound = BOUND.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        for (at, key) in bound.iter().flat_map(|(_, of)| of(&app.registry)) {
+        for (at, key) in bound.iter().flat_map(|(_, of)| of(&mut app.registry)) {
             if key.is_empty() || english_ids.contains(&&key) {
                 continue;
             }

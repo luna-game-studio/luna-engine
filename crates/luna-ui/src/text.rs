@@ -1162,6 +1162,44 @@ fn resolve_bindings(registry: &mut Registry, t: &mut TextCache) {
     let _ = registry.read_changes(&mut t.bind_logs[0]);
 }
 
+/// The message keys bound in `registry`, for `i18n.check`: each `UiText`'s, and each tree
+/// column's through `text_keys`, with the entity that binds it (by its `Name`, else its bits).
+pub(crate) fn bound_keys(registry: &mut Registry) -> Vec<(String, String)> {
+    let at = |registry: &Registry, e: Entity| {
+        let name = registry.get::<luna_scene::Name>(e);
+        match name.and_then(|n| registry.symbol_name(Symbol(n.name))) {
+            Some(n) => format!("entity {n}"),
+            None => format!("entity {}", e.to_bits()),
+        }
+    };
+    let mut out = Vec::new();
+    for (e, t) in crate::all::<UiText>(registry) {
+        for s in [t.key, t.tooltip, t.name].into_iter().filter(|s| *s != 0) {
+            let key = registry.symbol_name(Symbol(s)).unwrap_or_default();
+            out.push((at(registry, e), key.to_string()));
+        }
+    }
+    let Some(blob) = registry.blob_id(TEXT_KEYS_BLOB) else {
+        return out;
+    };
+    let mut trees: Vec<Entity> = crate::all::<crate::widgets::tree::UiTreeItem>(registry)
+        .into_iter()
+        .map(|(e, _)| e)
+        .collect();
+    trees.extend(
+        crate::all::<crate::widgets::tree::UiTree>(registry)
+            .iter()
+            .map(|(e, _)| *e),
+    );
+    for e in trees {
+        let keys = registry.blob(e, blob).unwrap_or_default();
+        for k in keys.split(|&c| c == 0).filter(|k| !k.is_empty()) {
+            out.push((at(registry, e), String::from_utf8_lossy(k).into_owned()));
+        }
+    }
+    out
+}
+
 /// `e`'s bindings resolved in the active language.
 fn resolve_one(registry: &Registry, b: Blobs, e: Entity) -> Resolved {
     let ui = registry.get::<UiText>(e).copied().unwrap_or_default();

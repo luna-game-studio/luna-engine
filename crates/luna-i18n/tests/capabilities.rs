@@ -118,7 +118,7 @@ fn i18n_check_reports_counts_per_module_and_language_and_problems_with_positions
 
 #[test]
 fn i18n_check_fails_on_a_bound_key_english_lacks() {
-    fn bound(registry: &luna_ecs::Registry) -> Vec<(String, String)> {
+    fn bound(registry: &mut luna_ecs::Registry) -> Vec<(String, String)> {
         // Only the Registry this test marks binds anything.
         match registry.find_singleton("test.bound") {
             Some(_) => vec![

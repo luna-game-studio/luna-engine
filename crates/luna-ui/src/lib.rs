@@ -347,6 +347,7 @@ impl Module for UiModule {
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         self.caches = own_caches(ctx.registry());
         init(ctx.registry());
+        luna_i18n::check_bound_keys(UI, text::bound_keys);
         self.caches.push(input::own_hits(ctx.registry()));
         let w = ctx.registry();
         // The assets these blobs name stay loaded while their holders live.

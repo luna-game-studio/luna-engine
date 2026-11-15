@@ -272,6 +272,39 @@ fn a_key_english_lacks_shows_the_key() {
     assert_eq!(text::shown(ui.registry(), l), "demo.strat");
 }
 
+#[test]
+fn i18n_check_names_a_bound_key_english_lacks() {
+    let mut ui = ui();
+    let root = ui.root;
+    let l = ui.spawn("label", root);
+    let w = ui.registry();
+    text::set_text(w, l, msg("demo.strat"));
+    w.register::<luna_scene::Name>();
+    let name = w.intern("hud/start").0;
+    w.insert(l, (luna_scene::Name { name },));
+    let t = ui.spawn("tree", root);
+    let w = ui.registry();
+    let it = create_tree_item(w, t, None, -1).unwrap();
+    set_item_text(w, it, 0, msg("demo.cub")).unwrap();
+    set_column_title(w, t, 0, msg("demo.node")).unwrap();
+    ui.step();
+    let out = ui.app.invoke("i18n.check", serde_json::json!({})).unwrap();
+    assert_eq!(out["ok"], false, "{out:#}");
+    // The test's tables, written without `source`, have problems of their own.
+    let bound: Vec<&serde_json::Value> = (out["problems"].as_array().unwrap().iter())
+        .filter(|p| p["at"].as_str().unwrap().starts_with("entity "))
+        .collect();
+    assert_eq!(
+        serde_json::json!(bound),
+        serde_json::json!([
+            { "at": "entity hud/start", "message": "no message \"demo.strat\"; nearest: demo.start" },
+            { "at": format!("entity {}", it.to_bits()),
+              "message": "no message \"demo.cub\"; nearest: demo.cube" },
+        ]),
+        "{out:#}"
+    );
+}
+
 /// A node of `kind` at (100, 100), 50 × 50, under the screen root.
 fn placed(ui: &mut UiTestApp, kind: &str) -> Entity {
     let root = ui.root;
