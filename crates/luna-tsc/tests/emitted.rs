@@ -658,6 +658,10 @@ fn an_enum_that_a_file_hands_on_or_imports_as_a_default_keeps_its_readers_interp
     let tune = "import M from \"./mode.js\";\nM.Run = 9;";
     let files = [("mode.js", both.as_str()), ("tune.js", tune)];
     assert_eq!(interpreted(&compile_files(&main, &files), STEP), why);
+    // A dynamic import gives the file's namespace to code no rule follows.
+    let tune = "import(\"./mode.js\").then((m) => { m.Mode.Run = 9; });";
+    let files = [("mode.js", exported.as_str()), ("tune.js", tune)];
+    assert_eq!(interpreted(&compile_files(&main, &files), STEP), why);
     // A default import that only reads members changes nothing.
     let tune = "import M from \"./mode.js\";\nexport const run = M.Run;";
     let files = [("mode.js", both.as_str()), ("tune.js", tune)];

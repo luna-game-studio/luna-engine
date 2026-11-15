@@ -4025,7 +4025,8 @@ fn on_cycles(edges: impl Iterator<Item = (usize, usize)>) -> HashSet<usize> {
 /// that fills it, `var E;` and then the statement `(function (E) { … })(E || (E = {}));` or
 /// `var E = ((E2) => { …; return E2; })(E || {});`. An enum is its members' values wherever it
 /// is read only when every member is a number literal and every other use of the variable, in
-/// any file, reads a member by name.
+/// any file, reads a member by name; an exported one, also only when no file imports
+/// dynamically.
 pub(crate) fn enums(files: &[File]) -> Enums {
     let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
     let mut out = HashMap::new();
@@ -4081,11 +4082,17 @@ pub(crate) fn enums(files: &[File]) -> Enums {
                 .map(|(exported, _)| exported.as_str())
                 .collect();
             let elsewhere = files.iter().enumerate().filter(|(k, _)| *k != j);
+            // A dynamic import gives a file's namespace to code these rules do not follow.
+            let dynamic = |f: &File| {
+                let mut kinds = f.semantic.nodes().iter().map(|n| n.kind());
+                kinds.any(|k| matches!(k, AstKind::ImportExpression(_)))
+            };
             let untouched = only_reads_members(file, sym, &names, Some(call.span))
                 && (exported.is_empty()
-                    || elsewhere.into_iter().all(|(_, other)| {
-                        imports_only_read_members(other, &paths, &file.path, &exported, &names)
-                    }));
+                    || !files.iter().any(dynamic)
+                        && elsewhere.into_iter().all(|(_, other)| {
+                            imports_only_read_members(other, &paths, &file.path, &exported, &names)
+                        }));
             let members = match untouched {
                 true => Ok(members),
                 false => capture(written),
