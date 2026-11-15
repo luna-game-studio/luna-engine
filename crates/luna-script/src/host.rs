@@ -360,7 +360,8 @@ pub(crate) struct ScriptSystem {
     index: u32,
     /// Per query term: bytes per row, and whether the chunk only reads it.
     terms: Vec<(usize, bool)>,
-    /// Per query term the script writes: where in a row its `f32`s are, and its `f64`s.
+    /// Per query term the script writes: where in a row its `f32`s are, and its `f64`s. None in
+    /// a module that is neither `platform` nor shipped compiled, whose NaNs stay as stored.
     floats: Vec<[Vec<usize>; 2]>,
     access: SystemAccess,
     fixed: bool,
@@ -479,12 +480,12 @@ fn holds_other_nans<const FIX: bool>(
     found
 }
 
-/// Runs the interpreted `run` over `call` and leaves every NaN it stored in a column as the
-/// NaN literal, which is what compiled code stores: a NaN's sign and payload are whatever the
-/// last operation left, and differ between engines and compilers. Nothing reads the columns
-/// before the call returns, so the script stores floats as they are and the host makes the
-/// NaNs the literal after; when a column holds another NaN before the call, the script
-/// stores the literal itself (`nans`), so that a NaN it does not store keeps its bits.
+/// Runs the interpreted `run` over `call` and leaves every NaN it stored in a column of
+/// `floats` as the NaN literal, which is what compiled code stores: a NaN's sign and payload
+/// are whatever the last operation left, and differ between engines and compilers. Nothing
+/// reads the columns before the call returns, so the script stores floats as they are and the
+/// host makes the NaNs the literal after; when a column holds another NaN before the call, the
+/// script stores the literal itself (`nans`), so that a NaN it does not store keeps its bits.
 fn storing_nan_literals(
     floats: &[[Vec<usize>; 2]],
     terms: &[(usize, bool)],
@@ -549,9 +550,12 @@ impl ScriptSystem {
             Access::Write(id) | Access::WriteMarked(id) => (size(id), false),
         });
         let terms: Vec<_> = terms.collect();
+        // Only a module whose bits are the same on every engine and in both forms stores the
+        // NaN literal; any other's NaNs have its engine's bits, as its `Math.sin` has.
+        let literal = host.program.platform;
         let floats = desc.query.terms.iter().map(|t| {
             let mut at = [Vec::new(), Vec::new()];
-            let (Access::Write(id) | Access::WriteMarked(id)) = *t else {
+            let (true, Access::Write(id) | Access::WriteMarked(id)) = (literal, *t) else {
                 return at;
             };
             for f in registry.component_desc(id).map_or(&[][..], |d| &d.fields) {
