@@ -2551,6 +2551,7 @@ dependencies = [
  "luna-example-hot-counter",
  "luna-example-hot-jump",
  "luna-physics-module",
+ "luna-text",
  "luna-vgeo",
  "png",
  "rayon",

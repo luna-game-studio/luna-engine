@@ -1,0 +1,6 @@
+# The Chinese face `[fonts] zh-CN` names: Noto Sans CJK SC cut to GB 2312 and the tables'
+# characters, made by `python3 examples/demo/scripts/cut_chinese_font.py
+# /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc`.
+[import]
+id = "kzxwez5rts"
+importer = "luna.ui_import.font"

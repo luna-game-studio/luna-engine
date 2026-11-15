@@ -2,9 +2,12 @@
 //! menu, the window title, the starting language, `en-XA`, and the web pack's languages and
 //! cut Chinese font.
 
+use std::path::Path;
+
 use luna::luna_ecs::Symbol;
 use luna::luna_i18n::args;
 use luna::luna_renderer::{Backend, RendererConfig, Target};
+use luna::luna_scene::Pack;
 use luna::luna_ui::text;
 use luna::luna_ui::widgets::menu_button::option_items;
 use luna::luna_ui::{UiNode, set_screen_size};
@@ -309,4 +312,125 @@ fn the_panel_in_en_xa_shows_no_unbound_text() {
         .filter(|s| !s.starts_with('«') && s != "scene.json" && !code(s))
         .collect();
     assert!(unbound.is_empty(), "text outside the tables: {unbound:?}");
+}
+
+/// The demo's Chinese font, cut to GB 2312 and the tables' characters.
+const CHINESE_FONT: &str = "fonts/NotoSansSC-Regular.woff2";
+
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for item in std::fs::read_dir(from).unwrap().flatten() {
+        let target = to.join(item.file_name());
+        if item.file_name() == ".luna-cache" {
+            continue;
+        }
+        if item.file_type().unwrap().is_dir() {
+            copy(&item.path(), &target);
+        } else {
+            std::fs::copy(item.path(), target).unwrap();
+        }
+    }
+}
+
+/// Cooks the demo's `web` package from a copy of its project in `dir`: the pack and what
+/// `asset.pack` reported.
+fn cook_web(dir: &str) -> (Pack, Value) {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    let root = dir.join("assets");
+    copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"), &root);
+    let renderer = RendererConfig {
+        target: Target::Offscreen {
+            width: 64,
+            height: 48,
+        },
+        backend: Backend::Null,
+        ..RendererConfig::default()
+    };
+    let mut app = luna_demo::app_in(renderer, root.to_str().unwrap());
+    let out = app.invoke("asset.pack", json!({ "package": "web" }));
+    let out = out.unwrap_or_else(|e| panic!("{e}"));
+    let pack = Pack::read(std::fs::read(dir.join("web/pkg/demo.lpk")).unwrap()).unwrap();
+    (pack, out)
+}
+
+/// The font file the pack carries for `path`: what the game on the pack loads.
+fn packed_font(pack: &Pack, path: &str) -> Vec<u8> {
+    let mut game = App::new();
+    game.add_module(luna::luna_scene::SceneModule).unwrap();
+    let nowhere = concat!(env!("CARGO_TARGET_TMPDIR"), "/no-such-project");
+    let assets = luna::luna_scene::AssetsModule::new(nowhere).with_packs(vec![pack.clone()]);
+    game.add_module(assets).unwrap();
+    game.add_module(luna::luna_ui::UiModule::default()).unwrap();
+    let font = luna::luna_scene::load_path(&mut game.registry, path).unwrap();
+    let data = game.registry.blob_id(text::FONT_DATA_BLOB).unwrap();
+    game.registry.blob(font, data).unwrap().to_vec()
+}
+
+/// Which of `chars` the font file has a glyph for.
+fn has(font: &[u8], chars: &str) -> String {
+    let mut db = luna_text::FontDb::new();
+    let id = db.load(font.to_vec()).unwrap()[0];
+    chars
+        .chars()
+        .filter(|&c| db.glyph_index(id, c) != 0)
+        .collect()
+}
+
+#[test]
+fn the_web_pack_carries_both_languages_and_the_cut_chinese_font() {
+    let (pack, out) = cook_web("demo-web-languages");
+    let languages: Vec<&str> = (out["languages"].as_array().unwrap().iter())
+        .map(|l| l["language"].as_str().unwrap())
+        .collect();
+    assert_eq!(languages, ["en", "zh-CN"], "{out}");
+    let font = json!({ "key": "zh-CN", "font": CHINESE_FONT, "whole": false });
+    let fonts = out["fonts"].as_array().unwrap();
+    assert_eq!(fonts.len(), 1, "{fonts:?}");
+    for field in ["key", "font", "whole"] {
+        assert_eq!(fonts[0][field], font[field], "{fonts:?}");
+    }
+    // No message has a character the font lacks (the base set's tatweel it may).
+    assert_eq!(out["lacking"], json!([]));
+
+    let entries: Vec<(&str, &str)> = pack.entries().map(|e| (e.path, e.kind)).collect();
+    for entry in [
+        ("strings/en.strings.json", "strings"),
+        ("strings/zh-CN.strings.json", "strings"),
+        (CHINESE_FONT, "import"),
+        ("fonts/LICENSE.NotoSansSC.txt", "raw"),
+    ] {
+        assert!(entries.contains(&entry), "{entry:?} in {entries:?}");
+    }
+    // Cut: a character of GB 2312 that no table says is not packed.
+    let source = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/assets/fonts/NotoSansSC-Regular.woff2"
+    ));
+    assert_eq!(has(&source.unwrap(), "鼎"), "鼎");
+    assert_eq!(has(&packed_font(&pack, CHINESE_FONT), "鼎"), "");
+}
+
+#[test]
+fn every_chinese_character_of_the_tables_is_in_the_packed_font() {
+    let (pack, _) = cook_web("demo-web-characters");
+    let font = packed_font(&pack, CHINESE_FONT);
+    let ui = concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/luna-ui/strings");
+    let mut chars: Vec<char> = Vec::new();
+    for table in [
+        format!("{STRINGS}/zh-CN.strings.toml"),
+        format!("{ui}/zh-CN.strings.toml"),
+    ] {
+        let table = std::fs::read_to_string(table).unwrap();
+        for (_, m) in messages(&table) {
+            let forms = m.iter().filter(|(k, _)| *k != "source");
+            chars.extend(forms.flat_map(|(_, v)| v.as_str().unwrap_or("").chars()));
+        }
+    }
+    chars.retain(|c| !c.is_whitespace());
+    chars.sort();
+    chars.dedup();
+    let all: String = chars.into_iter().collect();
+    assert!(all.contains('渲') && all.contains('确'), "{all}");
+    assert_eq!(has(&font, &all), all, "the packed font has every character");
 }
