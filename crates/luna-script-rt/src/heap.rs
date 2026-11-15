@@ -413,12 +413,16 @@ impl MapKey for bool {
 }
 
 /// A JavaScript `Map`: entries in insertion order. A deleted entry leaves its place empty, so
-/// an iteration in progress skips it and still reaches every entry added after it began.
+/// an iteration in progress skips it and still reaches every entry added after it began; the
+/// empty places are taken out once they outnumber the entries, and each iteration in progress
+/// keeps its place.
 pub struct JsMap<K, V> {
     entries: RefCell<Vec<Option<(K, V)>>>,
     /// Where each key's entry is.
     places: RefCell<HashMap<u64, usize>>,
     size: Cell<usize>,
+    /// Where each iteration in progress is, the innermost last.
+    walks: RefCell<Vec<usize>>,
 }
 
 impl<K: MapKey, V: Copy> JsMap<K, V> {
@@ -428,6 +432,7 @@ impl<K: MapKey, V: Copy> JsMap<K, V> {
             entries: RefCell::new(Vec::new()),
             places: RefCell::new(HashMap::new()),
             size: Cell::new(0),
+            walks: RefCell::new(Vec::new()),
         })
     }
 
@@ -442,22 +447,45 @@ impl<K: MapKey, V: Copy> JsMap<K, V> {
         self.places.borrow().contains_key(&k.bits())
     }
 
-    /// `m.set(k, v)`.
+    /// `m.set(k, v)`: the map holds at most `MAX_LEN` entries.
     pub fn set(&self, site: u32, k: K, v: V) -> Result<(), Fault> {
-        let mut entries = self.entries.borrow_mut();
-        let mut places = self.places.borrow_mut();
-        match places.get(&k.bits()) {
-            Some(&at) => entries[at] = Some((k.kept(), v)),
-            None => {
-                if entries.len() >= MAX_LEN {
-                    return Err(too_long(site));
-                }
-                places.insert(k.bits(), entries.len());
-                entries.push(Some((k.kept(), v)));
-                self.size.set(self.size.get() + 1);
-            }
+        if let Some(&at) = self.places.borrow().get(&k.bits()) {
+            self.entries.borrow_mut()[at] = Some((k.kept(), v));
+            return Ok(());
         }
+        if self.size.get() >= MAX_LEN {
+            return Err(too_long(site));
+        }
+        if self.entries.borrow().len() > 2 * self.size.get() + 8 {
+            self.compact();
+        }
+        let mut entries = self.entries.borrow_mut();
+        self.places.borrow_mut().insert(k.bits(), entries.len());
+        entries.push(Some((k.kept(), v)));
+        self.size.set(self.size.get() + 1);
         Ok(())
+    }
+
+    /// Takes the empty places out: every entry and every iteration keeps its order.
+    fn compact(&self) {
+        let mut entries = self.entries.borrow_mut();
+        // How many entries are before each place.
+        let mut before = Vec::with_capacity(entries.len() + 1);
+        let mut n = 0;
+        for e in entries.iter() {
+            before.push(n);
+            n += usize::from(e.is_some());
+        }
+        before.push(n);
+        for at in self.walks.borrow_mut().iter_mut() {
+            *at = before[*at];
+        }
+        entries.retain(Option::is_some);
+        let mut places = self.places.borrow_mut();
+        for (at, e) in entries.iter().enumerate() {
+            let (k, _) = e.expect("an entry");
+            places.insert(k.bits(), at);
+        }
     }
 
     /// `m.delete(k)`: whether it held `k`.
@@ -475,15 +503,42 @@ impl<K: MapKey, V: Copy> JsMap<K, V> {
         self.size.get() as f64
     }
 
-    /// The next entry of an iteration at `*cursor`, which moves past it; `None` at the end.
-    pub fn next(&self, cursor: &mut usize) -> Option<(K, V)> {
-        let entries = self.entries.borrow();
-        while let Some(e) = entries.get(*cursor) {
-            *cursor += 1;
+    /// An iteration over the entries, from the first: `for (const [k, v] of m)`.
+    pub fn walk(&self) -> Walk<'_, K, V> {
+        let mut walks = self.walks.borrow_mut();
+        walks.push(0);
+        Walk {
+            map: self,
+            slot: walks.len() - 1,
+        }
+    }
+}
+
+/// An iteration over a map in progress. Iterations of one map end innermost first.
+pub struct Walk<'m, K, V> {
+    map: &'m JsMap<K, V>,
+    /// Which of the map's `walks` is this one's place.
+    slot: usize,
+}
+
+impl<K: MapKey, V: Copy> Walk<'_, K, V> {
+    /// The next entry, which the iteration moves past; `None` at the end.
+    #[allow(clippy::should_implement_trait)] // the map changes between two entries
+    pub fn next(&self) -> Option<(K, V)> {
+        let entries = self.map.entries.borrow();
+        let at = &mut self.map.walks.borrow_mut()[self.slot];
+        while let Some(e) = entries.get(*at) {
+            *at += 1;
             if e.is_some() {
                 return *e;
             }
         }
         None
+    }
+}
+
+impl<K, V> Drop for Walk<'_, K, V> {
+    fn drop(&mut self) {
+        self.map.walks.borrow_mut().truncate(self.slot);
     }
 }

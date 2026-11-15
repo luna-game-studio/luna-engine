@@ -360,8 +360,8 @@ impl Em<'_, '_> {
                 let map = self.expr(map);
                 let inner = indent(d + 1);
                 format!(
-                    "{i}{{\n{inner}let {m} = {map};\n{inner}let mut {at} = 0usize;\n\
-                     {inner}{label}: while let Some(({key}, {value})) = {m}.next(&mut {at}) {{\n\
+                    "{i}{{\n{inner}let {m} = {map};\n{inner}let {at} = {m}.walk();\n\
+                     {inner}{label}: while let Some(({key}, {value})) = {at}.next() {{\n\
                      {}{inner}}}\n{i}}}\n",
                     self.block(body, d + 2)
                 )

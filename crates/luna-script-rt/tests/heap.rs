@@ -253,8 +253,8 @@ fn a_map_iterates_in_insertion_order_and_skips_entries_deleted_during_iteration(
                         lit(gone),
                         lit(new)
                     );
-                    let (mut cursor, mut n) = (0, 0);
-                    while let Some((k, v)) = m.next(&mut cursor) {
+                    let (walk, mut n) = (m.walk(), 0);
+                    while let Some((k, v)) = walk.next() {
                         out.push(s(k));
                         out.push(s(v));
                         if n == 1 {
@@ -274,6 +274,60 @@ fn a_map_iterates_in_insertion_order_and_skips_entries_deleted_during_iteration(
         code += "out.join(';')";
         assert_eq!(out.join(";"), js(&code), "seed {seed}: {code}");
     }
+}
+
+#[test]
+fn a_map_s_limit_counts_the_entries_it_holds_and_deleted_ones_are_reclaimed() {
+    let hp = Heap::new();
+    let m: &JsMap<f64, f64> = JsMap::new(&hp);
+    m.set(0, 7.0, 7.0).unwrap();
+    for i in 0..=luna_script_rt::MAX_LEN {
+        m.set(0, 1.0, i as f64).unwrap();
+        assert!(m.delete(1.0));
+    }
+    assert_eq!((m.size(), m.get(7.0), m.get(1.0)), (1.0, Some(7.0), None));
+}
+
+#[test]
+fn an_iteration_keeps_its_place_while_deleted_entries_are_reclaimed() {
+    // Each entry is deleted and set again as it is reached, forty times, inside a second
+    // iteration that does the same: the places before both are reclaimed on the way.
+    let code = format!(
+        "{PRELUDE} const m = new Map(); for (let k = 0; k < 5; k++) m.set(k, k); let n = 0; \
+         for (const [a, b] of m) {{ out.push(s(a), s(b)); \
+         if (n++ < 40) {{ m.delete(a); m.set(a, b + 10); }} \
+         if (n === 3) for (const [k, v] of m) {{ out.push(s(k), s(v)); \
+         if (n++ < 30) {{ m.delete(k); m.set(k, v + 100); }} }} }} \
+         out.push(s(m.size)); out.join(';')"
+    );
+    let hp = Heap::new();
+    let m: &JsMap<f64, f64> = JsMap::new(&hp);
+    for k in 0..5 {
+        m.set(0, f64::from(k), f64::from(k)).unwrap();
+    }
+    let mut out = Vec::new();
+    let (outer, mut n) = (m.walk(), 0);
+    while let Some((a, b)) = outer.next() {
+        out.extend([s(a), s(b)]);
+        n += 1;
+        if n <= 40 {
+            m.delete(a);
+            m.set(0, a, b + 10.0).unwrap();
+        }
+        if n == 3 {
+            let inner = m.walk();
+            while let Some((k, v)) = inner.next() {
+                out.extend([s(k), s(v)]);
+                n += 1;
+                if n <= 30 {
+                    m.delete(k);
+                    m.set(0, k, v + 100.0).unwrap();
+                }
+            }
+        }
+    }
+    out.push(s(m.size()));
+    assert_eq!(out.join(";"), js(&code));
 }
 
 #[test]
