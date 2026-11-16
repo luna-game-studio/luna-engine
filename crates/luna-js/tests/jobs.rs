@@ -188,3 +188,67 @@ fn a_pending_promise_s_reactions_count_in_the_accounted_size() {
     let settled = host.rt.heap.accounted();
     assert!(waiting - settled > 100_000, "{waiting} then {settled}");
 }
+
+/// The global `name` as a number, 0 while it is `undefined`.
+fn number(host: &mut Host, name: &str) -> f64 {
+    let (global, key) = (host.rt.global(), host.rt.name(name));
+    let value = host.rt.get(&global, key.atom(), &global.clone().into());
+    value.unwrap().as_number().unwrap_or(0.0)
+}
+
+/// Five async calls of 300 arguments each, every one awaiting once: `returned` counts the
+/// calls that returned to the loop, `resumed` the bodies that went on after their `await`.
+fn awaiting_calls(call: &str) -> String {
+    format!(
+        "var a = []; for (var i = 0; i < 300; i++) a.push(i);
+         var returned = 0, resumed = 0;
+         async function f() {{ var x = arguments; await null; resumed++; }}
+         async function* g() {{ var x = arguments; await null; resumed++; yield 1; }}
+         for (var k = 0; k < 5; k++) {{ {call}; returned++; }}"
+    )
+}
+
+/// Runs `source` under `limit`, then, if a limit ended it, lifts the limits and drains the
+/// queue: every call that returned to the loop has gone on after its `await` by then.
+fn every_suspended_call_goes_on_once_the_limit_is_lifted(
+    source: &str,
+    limit: impl Fn(&mut Host),
+) -> bool {
+    let mut host = Host::new();
+    limit(&mut host);
+    let ended = host.run("calls.js", source);
+    let limited = matches!(&ended, Err(thrown) if thrown.terminated.is_some());
+    if limited {
+        host.rt.refuel(u64::MAX);
+        host.rt.heap.set_cap(None);
+        host.run("drain.js", "").unwrap();
+    }
+    assert!(!host.rt.has_jobs());
+    let (returned, resumed) = (number(&mut host, "returned"), number(&mut host, "resumed"));
+    // The call that suspended last may have returned with the loop stopped before it counted.
+    assert!(
+        resumed == returned || resumed == returned + 1.0,
+        "{returned} returned, {resumed} resumed"
+    );
+    limited
+}
+
+#[test]
+fn a_limit_that_ends_an_await_leaves_the_call_to_go_on_once_lifted() {
+    for call in ["f(...a)", "g(...a).next()"] {
+        let source = awaiting_calls(call);
+        let mut fuel = 1;
+        while every_suspended_call_goes_on_once_the_limit_is_lifted(&source, |host| {
+            host.rt.refuel(fuel)
+        }) {
+            fuel += 1;
+        }
+        let mut room = 0;
+        while every_suspended_call_goes_on_once_the_limit_is_lifted(&source, |host| {
+            let cap = host.rt.heap.accounted() + room;
+            host.rt.heap.set_cap(Some(cap));
+        }) {
+            room += 256;
+        }
+    }
+}

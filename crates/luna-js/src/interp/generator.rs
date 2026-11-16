@@ -124,10 +124,18 @@ pub(crate) enum Resumed {
 }
 
 impl Runtime {
+    /// Pays for moving the running frame, whose slots start at `base`, out of the stack:
+    /// a unit for each 64 of its slots. An instruction that suspends pays before it does
+    /// anything, so that a limit never ends it between its effects and the frame's saving.
+    pub(super) fn charge_suspend(&mut self, base: usize) -> Result<(), Exception> {
+        self.charge((self.stack.len() - base) as u64 / SLOTS_PER_UNIT)
+    }
+
     /// The generator of a generator function's running frame, whose prototype is the
     /// function's `prototype`, or `%GeneratorPrototype%` (`%AsyncGeneratorPrototype%`) of
     /// its realm when that is no object.
     pub(super) fn initial_yield(&mut self) -> Result<Step, Exception> {
+        self.charge_suspend(self.frame().base)?;
         let function = self.frame().function.clone();
         let (brand, default) = match self.frame().code.kind {
             CodeKind::AsyncGenerator => (Brand::AsyncGenerator, Intrinsic::AsyncGeneratorPrototype),
@@ -243,6 +251,11 @@ impl Runtime {
         }
     }
 
+    /// Whether `generator` holds its suspended frame.
+    pub(crate) fn saved(&mut self, generator: &Value) -> bool {
+        self.generator_data(generator).frame.is_some()
+    }
+
     pub(crate) fn set_generator_state(&mut self, generator: &Value, state: GeneratorState) {
         self.generator_data(generator).state = state;
     }
@@ -268,11 +281,9 @@ impl Runtime {
             return Err(self.range_error("Maximum call stack size exceeded"));
         }
         self.charge(1)?;
-        let mut saved = self
-            .generator_data(generator)
-            .frame
-            .take()
-            .expect("a suspended generator has its frame");
+        let Some(mut saved) = self.generator_data(generator).frame.take() else {
+            return Err(self.type_error("the generator is not suspended"));
+        };
         let base = self.stack.len();
         if base + saved.slots.len() > self.stack_limit() {
             self.generator_data(generator).frame = Some(saved);

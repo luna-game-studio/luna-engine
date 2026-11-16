@@ -454,7 +454,20 @@ impl Runtime {
                 } else {
                     Resume::Next
                 };
-                return self.resume(&state, how, argument).map(drop);
+                return match self.resume(&state, how, argument.clone()) {
+                    // A limit came before the frame was resumed: the job waits first in
+                    // the queue, so the call goes on once the queue is drained again.
+                    Err(exception) if exception.terminated.is_some() && self.saved(&state) => {
+                        let handler = Handler::Await(state);
+                        let reaction = Reaction {
+                            capability: None,
+                            handler,
+                        };
+                        self.requeue(Job::Reaction(reaction, rejected, argument));
+                        Err(exception)
+                    }
+                    resumed => resumed.map(drop),
+                };
             }
             Handler::AwaitReturn(generator) => {
                 return self.async_generator_return_settled(&generator, rejected, argument);

@@ -90,6 +90,18 @@ impl Runtime {
 
     pub(crate) fn enqueue(&mut self, job: Job) {
         self.jobs.queue.push_back(job);
+        self.queued();
+    }
+
+    /// Puts back first `job`, which a limit kept from starting, so that it runs first once
+    /// the queue is drained again.
+    pub(crate) fn requeue(&mut self, job: Job) {
+        self.jobs.queue.push_front(job);
+        self.queued();
+    }
+
+    /// Takes room for the queue as it is now, and tells the host a job is queued.
+    fn queued(&mut self) {
         let need = self.jobs.queue.len() as u64 * JOB_BYTES;
         if self
             .jobs
