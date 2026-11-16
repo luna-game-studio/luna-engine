@@ -651,6 +651,17 @@ impl Project {
     /// another found after it.
     fn load_modules(&self, app: &mut App) -> Result<(), String> {
         let tags = app.tags();
+        // A manifest that does not read fails the load, or with `keep_going` is reported and
+        // left out.
+        fn read<T>(manifest: Result<T, String>, keep_going: bool) -> Result<Option<T>, String> {
+            match manifest {
+                Err(e) if keep_going => {
+                    eprintln!("{e}");
+                    Ok(None)
+                }
+                m => m.map(Some),
+            }
+        }
         // Each manifest's path, the manifest, and whether a `[module."…"]` table lists it.
         let mut pending: Vec<(String, ModuleManifest, bool)> = Vec::new();
         for s in &self.module_sections {
@@ -658,8 +669,9 @@ impl Project {
             if app.module(&s.name).is_some() {
                 continue;
             }
-            let (path, manifest) = self.manifest_of(s, &tags)?;
-            pending.push((path, manifest, true));
+            if let Some((path, manifest)) = read(self.manifest_of(s, &tags), self.keep_going)? {
+                pending.push((path, manifest, true));
+            }
         }
         let file = match self.packs.is_empty() {
             true => "module.toml",
@@ -671,7 +683,9 @@ impl Project {
                 if path.rsplit('/').next() != Some(file) {
                     continue;
                 }
-                let manifest = self.manifest(&path, &tags)?;
+                let Some(manifest) = read(self.manifest(&path, &tags), self.keep_going)? else {
+                    continue;
+                };
                 if !self.module_sections.iter().any(|s| s.name == manifest.name) {
                     found.push((path, manifest, false));
                 }

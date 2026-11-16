@@ -456,6 +456,27 @@ fn luna_module_build_refreshes_contracts_generates_crates_and_builds_each_compil
 }
 
 #[test]
+fn luna_module_build_reports_a_manifest_that_does_not_read_and_builds_the_other_modules() {
+    let path = gameplay("bad-sibling");
+    let root = path.parent().unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    let text = text.replace("modules = [", "module_dirs = [\"mods\"]\nmodules = [");
+    std::fs::write(&path, text).unwrap();
+    let bad = "[module]\nname = \"t.bad\"\nversion = \"0.1.0\"\nscript = \"bad.ts\"\n\
+               grants.registry_wirte = [\"luna.physics\"]\n";
+    std::fs::create_dir_all(root.join("mods/bad")).unwrap();
+    std::fs::write(root.join("mods/bad/module.toml"), bad).unwrap();
+    std::fs::write(root.join("mods/bad/bad.ts"), "export function load() {}\n").unwrap();
+    let (ok, out) = build(&path);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("mods/bad/module.toml:5:8:") && out.contains("registry_write"),
+        "{out}"
+    );
+    assert!(out.contains("game.combat: 2 compiled"), "{out}");
+}
+
+#[test]
 fn luna_module_build_web_generates_the_linked_list() {
     let path = gameplay("web");
     let root = path.parent().unwrap();
