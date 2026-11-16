@@ -327,3 +327,31 @@ fn a_shared_buffers_bytes_are_accounted_once_in_each_runtime_that_holds_it() {
     assert!((1 << 20..(1 << 20) + 4096).contains(&held), "{held}");
     assert_eq!(host.rt.heap.accounted(), accounted);
 }
+
+#[test]
+fn an_overlapping_copy_between_two_buffers_over_one_block_reads_before_it_writes() {
+    let mut host = Host::new();
+    printed(&mut host, "var s1 = new SharedArrayBuffer(10000);");
+    let bytes = bytes_of(&mut host, "s1");
+    let s2 = host.rt.shared_array_buffer(&bytes);
+    let (global, key) = (host.rt.global(), host.rt.name("s2"));
+    let property = Descriptor::data(Value::from(s2), Flags::ALL);
+    host.rt
+        .define_own_property(&global, &key, &property)
+        .unwrap();
+    let source = "var a = new Uint8Array(s1), b = new Uint8Array(s2);
+                  function reset() { for (var i = 0; i < 10000; i++) a[i] = i & 255; }
+                  function wrong(shift) {
+                    var bad = 0;
+                    for (var i = shift; i < 8000 + shift; i++) if (a[i] !== ((i - shift) & 255)) bad++;
+                    return bad;
+                  }
+                  reset(); a.set(b.subarray(0, 8000), 1); print(wrong(1));
+                  var species = {}; species[Symbol.species] = function (n) { return new Uint8Array(s1, 1, n); };
+                  reset(); b.constructor = species; b.slice(0, 8000);
+                  var nonzero = 0; for (var i = 1; i < 8001; i++) if (a[i] !== 0) nonzero++;
+                  print(nonzero);";
+    // ECMA-262's slice copies a byte at a time from the first, so each byte it wrote is read
+    // again: every byte it copies is the first one, 0.
+    assert_eq!(printed(&mut host, source), "0\n0\n");
+}
