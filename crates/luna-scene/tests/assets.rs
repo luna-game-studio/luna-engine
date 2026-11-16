@@ -1207,7 +1207,7 @@ fn cooking_project(test: &str, package: &str) -> PathBuf {
                 "[module]\nname = \"m\"\nversion = \"0.1.0\"\nscript = \"m.ts\"\n",
             ),
             ("modules/m/m.ts", "export function load() {}\n"),
-            ("modules/m/docs/m.luna", "[docs]\n"),
+            ("modules/m/docs/m.md", "+++\nid = \"op.m.m\"\n+++\n"),
             ("packages/web.package.toml", package),
         ],
     )
@@ -1289,7 +1289,7 @@ fn include_paths_add_raw_files_and_exclude_paths_win() {
         "lines/two.line.toml"
     );
     assert!(
-        pack.get_path("modules/m/docs/m.luna").is_none(),
+        pack.get_path("modules/m/docs/m.md").is_none(),
         "a module's doc files never ship: its entries are docs/<module>.json"
     );
     for gone in ["docs/hidden.md", "lines/hidden.line.toml", "a.txt"] {

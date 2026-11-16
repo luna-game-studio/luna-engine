@@ -1618,7 +1618,6 @@ fn a_crate_with_two_modules_embeds_each_docs_directory_apart() {
     for file in [
         "docs/a.md",
         "docs/zh-CN.docs.toml",
-        "docs/two.luna",
         "docs/component/A.md",
         "docs/component/zh-CN.docs.toml",
         "docs/notes/skipped.md",

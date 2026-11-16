@@ -295,7 +295,7 @@ fn a_package_with_docs_holds_each_module_s_component_and_channel_entries_as_json
     assert_eq!(
         kind_of("docs.get"),
         None,
-        "reference entries of .luna files stay out"
+        "a capability's entry is generated from its descriptor, not packed"
     );
 }
 

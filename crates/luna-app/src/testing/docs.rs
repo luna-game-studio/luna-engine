@@ -129,7 +129,7 @@ fn descriptor(app: &App, kind: &str, id: &str) -> Value {
 /// App from `make_app`, and so do `eval` examples, through `script.eval`, when that App has it
 /// (with eval on); every translation table of its docs keeps a table's rules. For a static
 /// module, the `*.md` files of its docs directory and of its kind directories and its
-/// translation tables are exactly the files it embeds, and the directory holds no `*.luna` file.
+/// translation tables are exactly the files it embeds.
 ///
 /// Returns every problem found.
 pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<DocsReport, Vec<String>> {
@@ -449,8 +449,8 @@ fn run_eval(make_app: &impl Fn() -> App, code: &str) -> Result<(), String> {
 
 /// The embedded doc files must be the files at their paths under the workspace, so a docs root
 /// finds them, and every `*.md` file of each docs directory they are in (and of `dir`) and of
-/// its kind directories, and every translation table there, must be embedded. A `*.luna` file
-/// there, or an API entry's file outside a table's directory, is refused.
+/// its kind directories, and every translation table there, must be embedded. An API entry's
+/// file outside a table's directory is refused.
 #[cfg(not(target_arch = "wasm32"))]
 fn files_problems(dir: &str, files: &[crate::DocFile], problem: &mut impl FnMut(String)) {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -485,25 +485,6 @@ fn dir_problems(
         let names = names.map(|e| e.file_name().to_string_lossy().into_owned());
         names.map(|n| format!("{sub}{n}")).collect::<Vec<_>>()
     };
-    let mut subs = vec![String::new()];
-    for kind in luna_abi::docs::FILE_KINDS {
-        subs.push(format!("{kind}/"));
-    }
-    let tables = listed("api/").into_iter();
-    subs.extend(
-        tables
-            .filter(|t| root.join(dir).join(t).is_dir())
-            .map(|t| t + "/"),
-    );
-    let mut lunas: Vec<String> = subs.iter().flat_map(|s| listed(s)).collect();
-    lunas.retain(|n| n.ends_with(".luna"));
-    lunas.sort();
-    for luna in lunas {
-        problem(format!(
-            "doc file {dir}/{luna}: a docs directory holds Markdown files and `<lang>.docs.toml` \
-             tables, not this file"
-        ));
-    }
     for stray in listed("api/").iter().filter(|n| n.ends_with(".md")) {
         let name = stray.trim_start_matches("api/");
         problem(format!(
