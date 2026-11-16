@@ -7,46 +7,87 @@
 //! where their next entry went. Keys are found through a hash of their SameValueZero class.
 
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 
 use super::{HIDDEN, arg};
 use crate::atom::{Atom, Name};
 use crate::bigint::BigInt;
 use crate::heap::{Ref, Tracer, Value, Weak};
+use crate::limits::{BYTES_PER_UNIT, LIMB_OPS_PER_UNIT};
 use crate::object::{Call, Class, Completion, Descriptor, Flags, JsObject, Object};
 use crate::realm::Intrinsic;
 use crate::runtime::{Exception, Room, Runtime};
-use crate::string::JsString;
+use crate::string::{CodeUnits, JsString};
 
-/// What a key is found by: values that are SameValueZero have the same `Hashed`.
-#[derive(PartialEq, Eq, Hash)]
-enum Hashed {
-    /// A Number's bits, `-0` as `+0` and every NaN as one.
-    Number(u64),
-    String(JsString),
-    BigInt(Vec<u64>),
-    /// Anything else, by its bits: the same object, symbol or primitive.
-    Bits(u64),
+/// A canonical key as the index finds it: keys that are SameValueZero are equal and hash
+/// alike. A string hashes by its code units and a BigInt by its limbs, read where they are,
+/// through the table's own keyed hasher, so that no script can make keys that collide.
+struct Key(Value);
+
+impl Hash for Key {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let key = &self.0;
+        if let Some(number) = key.as_number() {
+            state.write_u8(0);
+            state.write_u64(number.to_bits());
+        } else if let Some(string) = JsString::from_value(key) {
+            // Equal strings are stored alike: one byte a unit when every unit fits one.
+            match string.code_units() {
+                CodeUnits::Latin1(units) => {
+                    state.write_u8(1);
+                    state.write(units);
+                }
+                CodeUnits::Utf16(units) => {
+                    state.write_u8(2);
+                    units.iter().for_each(|unit| state.write_u16(*unit));
+                }
+            }
+        } else if let Some(big) = BigInt::from_value(key) {
+            state.write_u8(3);
+            big.limbs().iter().for_each(|limb| state.write_u64(*limb));
+        } else {
+            state.write_u8(4);
+            state.write_u64(key.bits());
+        }
+    }
 }
 
-fn hashed(key: &Value) -> Hashed {
-    if let Some(number) = key.as_number() {
-        let number = if number == 0.0 { 0.0 } else { number };
-        let number = if number.is_nan() { f64::NAN } else { number };
-        return Hashed::Number(number.to_bits());
+impl PartialEq for Key {
+    fn eq(&self, other: &Key) -> bool {
+        let (a, b) = (&self.0, &other.0);
+        if let (Some(x), Some(y)) = (a.as_number(), b.as_number()) {
+            return x.to_bits() == y.to_bits();
+        }
+        if let (Some(x), Some(y)) = (JsString::from_value(a), JsString::from_value(b)) {
+            return x == y;
+        }
+        if let (Some(x), Some(y)) = (BigInt::from_value(a), BigInt::from_value(b)) {
+            return x.limbs() == y.limbs();
+        }
+        a.bits() == b.bits()
     }
+}
+
+impl Eq for Key {}
+
+/// The units of fuel finding `key` in a table costs: hashing it and comparing it with the
+/// entry of an equal key, a unit for each 64 code units of a string both ways, and for each
+/// [`LIMB_OPS_PER_UNIT`] limbs of a BigInt.
+pub(crate) fn key_units(key: &Value) -> u64 {
     if let Some(string) = JsString::from_value(key) {
-        return Hashed::String(string);
+        return 2 * string.len() as u64 / BYTES_PER_UNIT;
     }
-    if let Some(big) = BigInt::from_value(key) {
-        return Hashed::BigInt(big.limbs().into_owned());
+    match BigInt::from_value(key) {
+        Some(big) => 2 * big.limb_count() as u64 / LIMB_OPS_PER_UNIT,
+        None => 0,
     }
-    Hashed::Bits(key.bits())
 }
 
 /// ECMA-262's CanonicalizeKeyedCollectionKey: `-0` as `+0`.
 pub(crate) fn canonical(key: Value) -> Value {
     match key.as_number() {
         Some(0.0) => Value::int32(0),
+        Some(number) if number.is_nan() => Value::number(f64::NAN),
         _ => key,
     }
 }
@@ -58,7 +99,7 @@ pub struct Table {
     /// deleted.
     entries: Vec<Option<(Value, Value)>>,
     /// Where each key's entry is.
-    index: HashMap<Hashed, usize>,
+    index: HashMap<Key, usize>,
     /// How many entries are not holes.
     live: usize,
     /// The iterators over the table, so that a compaction moves them with their entries.
@@ -84,21 +125,21 @@ impl Table {
     }
 
     pub(crate) fn get(&self, key: &Value) -> Option<&Value> {
-        let position = *self.index.get(&hashed(key))?;
+        let position = *self.index.get(&Key(canonical(key.clone())))?;
         self.at(position).map(|(_, value)| value)
     }
 
     pub(crate) fn has(&self, key: &Value) -> bool {
-        self.index.contains_key(&hashed(key))
+        self.index.contains_key(&Key(canonical(key.clone())))
     }
 
     /// Sets the value of `key`, adding an entry at the end when it has none.
     pub(crate) fn set(&mut self, key: Value, value: Value) {
         let key = canonical(key);
-        match self.index.get(&hashed(&key)) {
+        match self.index.get(&Key(key.clone())) {
             Some(&position) => self.entries[position] = Some((key, value)),
             None => {
-                self.index.insert(hashed(&key), self.entries.len());
+                self.index.insert(Key(key.clone()), self.entries.len());
                 self.entries.push(Some((key, value)));
                 self.live += 1;
             }
@@ -107,7 +148,7 @@ impl Table {
 
     /// Deletes the entry of `key`, leaving a hole; whether there was one.
     pub(crate) fn delete(&mut self, key: &Value) -> bool {
-        let Some(position) = self.index.remove(&hashed(key)) else {
+        let Some(position) = self.index.remove(&Key(canonical(key.clone()))) else {
             return false;
         };
         self.entries[position] = None;
@@ -180,6 +221,18 @@ impl Runtime {
         }
     }
 
+    /// [`Runtime::table`], after charging for finding `key` in it.
+    pub(crate) fn keyed_table<'a>(
+        &'a mut self,
+        value: &'a Value,
+        set: bool,
+        method: &str,
+        key: &Value,
+    ) -> Result<&'a mut Table, Exception> {
+        self.charge(key_units(key))?;
+        self.table(value, set, method)
+    }
+
     fn table_of<'a>(&'a mut self, object: &'a Value) -> &'a mut Table {
         match self
             .heap
@@ -217,9 +270,11 @@ impl Runtime {
         }
         moved.push(kept);
         table.entries.retain(Option::is_some);
-        for (position, (key, _)) in table.entries.iter().flatten().enumerate() {
-            table.index.insert(hashed(key), position);
-        }
+        // The keys keep their places in the index, which only their positions change in.
+        table
+            .index
+            .values_mut()
+            .for_each(|position| *position = moved[*position]);
         let iterators: Vec<Value> = table.iterators.iter().filter_map(Weak::upgrade).collect();
         table.iterators.retain(Weak::is_alive);
         for iterator in iterators {
@@ -447,14 +502,14 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
 
 fn set(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     let rt = &mut *call.rt;
-    rt.table(&this, false, "set")?
+    rt.keyed_table(&this, false, "set", &arg(args, 0))?
         .set(arg(args, 0), arg(args, 1));
     rt.table_changed(&this);
     Ok(this)
 }
 
 fn get(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
-    let table = call.rt.table(&this, false, "get")?;
+    let table = call.rt.keyed_table(&this, false, "get", &arg(args, 0))?;
     Ok(table
         .get(&arg(args, 0))
         .cloned()
@@ -462,13 +517,15 @@ fn get(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
 }
 
 fn has(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
-    let table = call.rt.table(&this, false, "has")?;
+    let table = call.rt.keyed_table(&this, false, "has", &arg(args, 0))?;
     Ok(Value::boolean(table.has(&arg(args, 0))))
 }
 
 fn delete(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     let rt = &mut *call.rt;
-    let deleted = rt.table(&this, false, "delete")?.delete(&arg(args, 0));
+    let deleted = rt
+        .keyed_table(&this, false, "delete", &arg(args, 0))?
+        .delete(&arg(args, 0));
     rt.table_changed(&this);
     Ok(Value::boolean(deleted))
 }
@@ -647,6 +704,7 @@ fn group_by(
             drop(room.take());
             room = Some(rt.room(need + 4096 * Room::VALUE)?);
         }
+        rt.charge(key_units(&key))?;
         match found.get(&key).and_then(Value::as_int32) {
             Some(group) => groups[group as usize].1.push(value),
             None => {
@@ -666,7 +724,7 @@ fn map_group_by(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
         .alloc_object(&proto, Vec::new(), Vec::new(), Class::Map(Box::default()))
         .into();
     for (key, values) in groups {
-        rt.charge(1)?;
+        rt.charge(1 + key_units(&key))?;
         let array = rt.new_array(values);
         rt.table_of(&map).set(key, array.into());
     }

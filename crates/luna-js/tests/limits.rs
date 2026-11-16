@@ -1559,6 +1559,25 @@ const COLLECTION_WORKS: &[(&str, &str)] = &[
          function step() { if (n++ < 2000) { r.register({}, 0); Promise.resolve().then(step); } }",
         "i === 0 ? step() : 0",
     ),
+    // 16,384 keys whose hashes, official QuickJS's, are all equal: 119 times for 32,768
+    // before the table hashed what a key holds with a key of its own.
+    (
+        "var A = 'a\\u0200', B = 'b\\u00f9', ks = [''];
+         for (var d = 0; d < 14; d++) { var n = []; for (var j = 0; j < ks.length; j++) { n.push(ks[j] + A); n.push(ks[j] + B); } ks = n; }
+         var s = new Set(ks);",
+        "s.has(ks[i])",
+    ),
+    // A key of 4 Mi code units found through an equal string that is not the same: 55
+    // times before comparing it was charged.
+    (
+        "var a = 'x'.repeat(1 << 22), b = 'x'.repeat(1 << 22), m = new Map([[a, 1]]);",
+        "m.get(b)",
+    ),
+    // A BigInt of 1,048,000 bits: 18 times before its limbs were read in place.
+    (
+        "var b = (1n << 1048000n) + 7n, s = new Set([b]);",
+        "s.has(b)",
+    ),
 ];
 
 #[test]

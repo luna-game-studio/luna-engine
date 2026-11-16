@@ -3,7 +3,9 @@
 //! GetSetRecord does, and walk this set by position, so that entries a callback adds are
 //! visited and those it deletes are not.
 
-use super::map::{Table, add_from, canonical, for_each_of, made, set_entries, set_values, species};
+use super::map::{
+    Table, add_from, canonical, for_each_of, key_units, made, set_entries, set_values, species,
+};
 use super::{HIDDEN, arg};
 use crate::atom::{Atom, Name};
 use crate::heap::{Ref, Value};
@@ -67,20 +69,22 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
 
 fn add(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     let rt = &mut *call.rt;
-    rt.table(&this, true, "add")?
+    rt.keyed_table(&this, true, "add", &arg(args, 0))?
         .set(arg(args, 0), Value::UNDEFINED);
     rt.table_changed(&this);
     Ok(this)
 }
 
 fn has(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
-    let table = call.rt.table(&this, true, "has")?;
+    let table = call.rt.keyed_table(&this, true, "has", &arg(args, 0))?;
     Ok(Value::boolean(table.has(&arg(args, 0))))
 }
 
 fn delete(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     let rt = &mut *call.rt;
-    let deleted = rt.table(&this, true, "delete")?.delete(&arg(args, 0));
+    let deleted = rt
+        .keyed_table(&this, true, "delete", &arg(args, 0))?
+        .delete(&arg(args, 0));
     rt.table_changed(&this);
     Ok(Value::boolean(deleted))
 }
@@ -187,6 +191,7 @@ struct Building {
 
 impl Building {
     fn add(&mut self, rt: &mut Runtime, value: Value) -> Result<(), Exception> {
+        rt.charge(key_units(&value))?;
         self.table.set(value, Value::UNDEFINED);
         rt.room_for(&mut self.room, 6 * self.table.end() as u64)
     }
@@ -247,7 +252,7 @@ fn each_entry(
 }
 
 fn contains(rt: &mut Runtime, this: &Value, value: &Value) -> Result<bool, Exception> {
-    Ok(rt.table(this, true, "has")?.has(value))
+    Ok(rt.keyed_table(this, true, "has", value)?.has(value))
 }
 
 fn union(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
@@ -293,12 +298,14 @@ fn difference(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     if size as f64 <= other.size {
         each_entry(rt, &this, |rt, value| {
             if other.has(rt, &value)? {
+                rt.charge(key_units(&value))?;
                 result.table.delete(&value);
             }
             Ok(true)
         })?;
     } else {
-        each_key(rt, &other, |_, value| {
+        each_key(rt, &other, |rt, value| {
+            rt.charge(key_units(&value))?;
             result.table.delete(&value);
             Ok(true)
         })?;
@@ -314,6 +321,7 @@ fn symmetric_difference(call: &mut Call<'_>, this: Value, args: &[Value]) -> Com
     let mut result = copy(rt, &this)?;
     while let Some(value) = rt.iterator_step(&iterator, &next)? {
         let value = canonical(value);
+        rt.charge(key_units(&value))?;
         match contains(rt, &this, &value)? {
             true => {
                 result.table.delete(&value);
