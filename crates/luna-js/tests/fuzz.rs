@@ -168,11 +168,19 @@ fn generated_programs_reach_every_operator_with_every_edge_value() {
 }
 
 #[test]
-#[ignore = "runs both engines to their limits, about three minutes"]
-fn a_program_that_ends_on_neither_engine_is_not_a_difference() {
-    // This seed's program loops over an array that a function in the loop's body pushes
-    // to, so it meets luna-js's fuel and official QuickJS's interruption.
-    assert!(check(1_024_454, &mut quickjs).is_none());
+fn generated_programs_call_no_math_function_whose_result_is_the_math_library_s() {
+    // `Math.pow` is one: official QuickJS's math library and the correctly rounded square
+    // of a large base can differ in the last bit.
+    for seed in 0..BOUNDED * 10 {
+        let source = generate(seed).source();
+        assert!(!source.contains("Math.pow("), "seed {seed} calls Math.pow");
+    }
+}
+
+#[test]
+fn a_loop_over_an_array_its_body_pushes_to_ends() {
+    // This seed's program iterates an array that a function its loop calls pushes to.
+    assert!(run(&program(&generate(3_123_592).source())).is_ok());
 }
 
 /// An oracle that prints what `luna-js` does, but for its lines `edit` changes, and says

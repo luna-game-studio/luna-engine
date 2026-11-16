@@ -954,8 +954,9 @@ impl Generator {
             ),
             4 => {
                 let leave = ["", "break;", "continue;"][self.rng.below(3)];
+                // Eight turns at most: a function the body calls may push to the array.
                 format!(
-                    "for (const v{n} of {}) {{ out(v{n}); if ({}) {{ {leave} }} }}",
+                    "var w{n} = 0; for (const v{n} of {}) {{ if (++w{n} > 8) break; out(v{n}); if ({}) {{ {leave} }} }}",
                     self.iterable(),
                     self.expr(1)
                 )
@@ -977,7 +978,7 @@ impl Generator {
                 self.expr(1)
             ),
             _ => format!(
-                "out(Math.pow(...[{}, 2]), String(...{}));",
+                "out(Math.max(...[{}, 2]), String(...{}));",
                 self.expr(1),
                 self.iterable()
             ),
