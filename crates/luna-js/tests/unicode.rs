@@ -49,6 +49,57 @@ fn regenerating_the_tables_from_the_recorded_inputs_changes_no_byte() {
 }
 
 #[test]
+#[ignore = "reads the emoji sequence files from ~/.cache/luna/unicode"]
+fn the_sequence_property_tables_match_the_emoji_sequence_files() {
+    use std::collections::{BTreeMap, BTreeSet};
+    type Property = (BTreeSet<u32>, BTreeSet<Vec<u32>>);
+    let dir = unicode_gen::default_dir();
+    let mut expected: BTreeMap<String, Property> = BTreeMap::new();
+    for file in ["emoji-sequences.txt", "emoji-zwj-sequences.txt"] {
+        let text = std::fs::read_to_string(dir.join(file)).expect(file);
+        for line in text.lines() {
+            let line = line.split('#').next().unwrap();
+            let fields: Vec<&str> = line.split(';').map(str::trim).collect();
+            if fields.len() < 2 {
+                continue;
+            }
+            let hex = |text: &str| u32::from_str_radix(text, 16).unwrap();
+            for name in [fields[1], "RGI_Emoji"] {
+                let (codes, strings) = expected.entry(name.to_string()).or_default();
+                match fields[0].split_once("..") {
+                    Some((first, last)) => codes.extend(hex(first)..=hex(last)),
+                    None => {
+                        let string: Vec<u32> = fields[0].split_whitespace().map(hex).collect();
+                        match string[..] {
+                            [code] => drop(codes.insert(code)),
+                            _ => drop(strings.insert(string)),
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(expected.len(), 7, "{:?}", expected.keys());
+    for (name, (codes, strings)) in &expected {
+        let (set, found) = unicode::property_of_strings(name).expect(name);
+        let found_codes: BTreeSet<u32> = set
+            .ranges()
+            .iter()
+            .flat_map(|&(first, last)| first..=last)
+            .collect();
+        assert_eq!(&found_codes, codes, "{name}");
+        assert_eq!(
+            &found.into_iter().collect::<BTreeSet<_>>(),
+            strings,
+            "{name}"
+        );
+    }
+    for name in ["Emoji", "rgi_emoji", "RGI_Emoji_Sequence", ""] {
+        assert!(unicode::property_of_strings(name).is_none(), "{name}");
+    }
+}
+
+#[test]
 fn categories_scripts_and_binary_properties_are_found_by_every_name_they_have() {
     let category = |name: &str| unicode::general_category(name).expect(name);
     for name in [

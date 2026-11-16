@@ -6,7 +6,7 @@
 //!
 //! The directory defaults to `$HOME/.cache/luna/unicode/<version>`, where the files of
 //! `https://www.unicode.org/Public/<version>/ucd/` are kept (`emoji/emoji-data.txt` beside
-//! the others).
+//! the others), with the emoji sequence files of `https://www.unicode.org/Public/<version>/emoji/`.
 
 use std::collections::BTreeMap;
 use std::fmt::{Display, Write as _};
@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 pub const VERSION: &str = "17.0.0";
 
 /// The files the tables are generated from.
-pub const INPUTS: [&str; 11] = [
+pub const INPUTS: [&str; 13] = [
     "CaseFolding.txt",
     "CompositionExclusions.txt",
     "DerivedCoreProperties.txt",
@@ -28,6 +28,8 @@ pub const INPUTS: [&str; 11] = [
     "SpecialCasing.txt",
     "UnicodeData.txt",
     "emoji-data.txt",
+    "emoji-sequences.txt",
+    "emoji-zwj-sequences.txt",
 ];
 
 /// The files the tests of the tables read.
@@ -94,6 +96,17 @@ const PROPERTIES: [(&str, &str); 50] = [
     ("XID_Start", "XIDS"),
 ];
 
+/// The properties of strings, each listed by type in one of the emoji sequence files. The
+/// seventh, `RGI_Emoji`, is all of them together and has no table.
+const STRING_PROPERTIES: [&str; 6] = [
+    "Basic_Emoji",
+    "Emoji_Keycap_Sequence",
+    "RGI_Emoji_Flag_Sequence",
+    "RGI_Emoji_Modifier_Sequence",
+    "RGI_Emoji_Tag_Sequence",
+    "RGI_Emoji_ZWJ_Sequence",
+];
+
 /// The properties the engine itself looks up, which get a named index.
 const NAMED: [&str; 4] = ["Case_Ignorable", "Cased", "ID_Continue", "ID_Start"];
 
@@ -140,6 +153,16 @@ pub fn generate(dir: &Path) -> Output {
         "the files in {} are not Unicode {VERSION}",
         dir.display()
     );
+    for name in ["emoji-sequences.txt", "emoji-zwj-sequences.txt"] {
+        let major_minor = VERSION
+            .rsplit_once('.')
+            .map_or(VERSION, |(version, _)| version);
+        assert!(
+            texts[name].contains(&format!("\n# Version: {major_minor}\n")),
+            "{name} in {} is not of Unicode {VERSION}",
+            dir.display()
+        );
+    }
     let tables_rs = tables(&texts);
     Output {
         tables_rs,
@@ -583,6 +606,64 @@ fn tables(texts: &BTreeMap<&str, String>) -> String {
          /// lengths are.\n\
          pub static PROPERTY_RUNS: [&[u8]; {}] = [\n{property_runs}];\n\n",
         PROPERTIES.len()
+    )
+    .unwrap();
+
+    // The properties of strings: the code points and the sequences of each.
+    let mut string_properties: BTreeMap<&str, (Vec<(u32, u32)>, Vec<Vec<u32>>)> = BTreeMap::new();
+    for file in ["emoji-sequences.txt", "emoji-zwj-sequences.txt"] {
+        for fields in lines(&texts[file]) {
+            let (ranges, strings) = string_properties.entry(fields[1]).or_default();
+            match fields[0].contains(' ') {
+                true => strings.push(hexes(fields[0])),
+                false => ranges.push(range(fields[0])),
+            }
+        }
+    }
+    assert!(
+        string_properties.keys().eq(STRING_PROPERTIES.iter()),
+        "the emoji sequence files list {:?}",
+        string_properties.keys()
+    );
+    let mut string_tables = String::new();
+    for (name, (ranges, strings)) in &mut string_properties {
+        strings.sort_unstable();
+        let runs: Vec<String> = set_runs(&merged(ranges.clone()))
+            .iter()
+            .map(u8::to_string)
+            .collect();
+        // The sequences wrapped at a hundred columns, each line but the last ending in a
+        // space and a `\` that leaves out the next line's indent.
+        let mut text = String::new();
+        let mut line = String::new();
+        for string in strings.iter() {
+            let mut sequence = String::new();
+            for code in string {
+                write!(sequence, "\\u{{{code:X}}}").unwrap();
+            }
+            if !line.is_empty() && line.len() + sequence.len() > 90 {
+                writeln!(text, "{line} \\").unwrap();
+                line = String::from("        ");
+            } else if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(&sequence);
+        }
+        text.push_str(&line);
+        writeln!(
+            string_tables,
+            "    // {name}\n    (\"{name}\", &[{}], \"{text}\"),",
+            runs.join(", ")
+        )
+        .unwrap();
+    }
+    write!(
+        out,
+        "/// The properties of strings but `RGI_Emoji`, all of them together: each a name, its\n\
+         /// code points as runs written as `PROPERTY_RUNS`' are, and its sequences of several\n\
+         /// code points in order, a space between each two.\n\
+         pub static STRING_PROPERTIES: [(&str, &[u8], &str); {}] = [\n{string_tables}];\n\n",
+        STRING_PROPERTIES.len()
     )
     .unwrap();
 

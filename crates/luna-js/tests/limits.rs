@@ -1102,9 +1102,12 @@ fn a_unit_of_fuel_spent_on_case_or_normalization_takes_about_as_long_as_a_loop_s
 #[test]
 fn a_unit_of_fuel_spent_on_regular_expressions_takes_about_as_long_as_a_loop_s() {
     let plain = time_per_unit_of("i + 1");
-    let setup = "var text = 'ab'.repeat(50), wide = '\\u20ac'.repeat(100), pattern = '[a-z\\u0100-\\u017f]'.repeat(20), template = '$&$1$<n>$$'.repeat(4);";
+    let setup = "var text = 'ab'.repeat(50), wide = '\\u20ac'.repeat(100), pattern = '[a-z\\u0100-\\u017f]'.repeat(20), template = '$&$1$<n>$$'.repeat(4), emoji = /\\p{RGI_Emoji}/v;";
     for work in [
         "new RegExp(pattern, 'i')",
+        "new RegExp('\\\\p{RGI_Emoji}', 'v')",
+        "new RegExp('\\\\p{RGI_Emoji}', 'vi')",
+        "emoji.exec(text)",
         "/(a|b)*c/.exec(text)",
         "/b(?=a)|x/g[Symbol.match](text)",
         "text.replace(/(?<n>a)/g, template)",

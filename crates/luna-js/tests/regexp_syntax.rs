@@ -434,7 +434,7 @@ fn an_unknown_property_name_or_value_is_an_error_in_unicode_mode() {
 }
 
 #[test]
-fn a_property_of_strings_is_refused_until_its_tables_exist() {
+fn a_property_of_strings_needs_the_v_flag_and_cannot_be_negated() {
     for name in [
         "Basic_Emoji",
         "Emoji_Keycap_Sequence",
@@ -444,12 +444,7 @@ fn a_property_of_strings_is_refused_until_its_tables_exist() {
         "RGI_Emoji_ZWJ_Sequence",
         "RGI_Emoji",
     ] {
-        let error = compile(&format!("\\p{{{name}}}"), "v").unwrap_err();
-        assert_eq!(
-            error.message, "properties of strings are not supported yet",
-            "{name}"
-        );
-        // Without `v`, and negated, a property of strings is an error for good.
+        assert!(compile(&format!("\\p{{{name}}}"), "v").is_ok(), "{name}");
         for (pattern, flags) in [
             (format!("\\p{{{name}}}"), "u"),
             (format!("\\P{{{name}}}"), "v"),

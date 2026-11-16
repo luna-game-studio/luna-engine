@@ -253,6 +253,30 @@ pub fn binary_property(name: &str) -> Option<CharSet> {
     }
 }
 
+/// The code points and the sequences of several code points of the property of strings
+/// `name` (`RGI_Emoji`, `Basic_Emoji`), the sequences in no particular order.
+pub fn property_of_strings(name: &str) -> Option<(CharSet, Vec<Vec<u32>>)> {
+    let wanted = |property: &str| name == "RGI_Emoji" || name == property;
+    let mut found = None;
+    for &(property, runs, strings) in tables::STRING_PROPERTIES.iter() {
+        if !wanted(property) {
+            continue;
+        }
+        let (set, sequences) = found.get_or_insert_with(|| (CharSet::new(), Vec::new()));
+        let mut reader = Reader::new(runs);
+        let mut next = 0;
+        while !reader.done() {
+            next += reader.number();
+            let length = reader.number();
+            set.add(next, next + length - 1);
+            next += length;
+        }
+        let codes = |sequence: &str| sequence.chars().map(u32::from).collect();
+        sequences.extend(strings.split_whitespace().map(codes));
+    }
+    found
+}
+
 /// The code points a regular expression's `\p{name}` or `\p{name=value}` stands for: a
 /// general category, a script or a script's extensions by value, or alone a general
 /// category's value or a binary property. Names are exact. With the set comes how many

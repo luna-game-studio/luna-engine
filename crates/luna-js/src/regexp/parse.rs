@@ -18,17 +18,6 @@ const MAX_DEPTH: u32 = 256;
 /// How many groups a pattern may have.
 const MAX_GROUPS: usize = 0xFFFF;
 
-/// The properties of strings a `v` pattern can name.
-const STRING_PROPERTIES: [&str; 7] = [
-    "Basic_Emoji",
-    "Emoji_Keycap_Sequence",
-    "RGI_Emoji",
-    "RGI_Emoji_Flag_Sequence",
-    "RGI_Emoji_Modifier_Sequence",
-    "RGI_Emoji_Tag_Sequence",
-    "RGI_Emoji_ZWJ_Sequence",
-];
-
 /// A pattern's tree. Characters and sets that ignore case are already canonicalized.
 pub(super) enum Node {
     /// Matches the empty string.
@@ -907,7 +896,7 @@ impl Parser<'_> {
                 return Ok(Atom::Set(ClassSet::of(set)));
             }
             'p' | 'P' if self.unicode => {
-                return Ok(Atom::Set(ClassSet::of(self.property(unit == 0x50)?)));
+                return Ok(Atom::Set(self.property(unit == 0x50)?));
             }
             'f' => 0x0C,
             'n' => 0x0A,
@@ -975,10 +964,11 @@ impl Parser<'_> {
         Ok(Atom::Char(code))
     }
 
-    /// Reads the braces of `\p` or `\P`: the code points of the property they name. It costs
-    /// a unit for each byte of the tables read for it, for each range of the set, and for
-    /// each character of it that its canonical form replaces.
-    fn property(&mut self, negate: bool) -> Result<CharSet, Failure> {
+    /// Reads the braces of `\p` or `\P`: the code points of the property they name, or with
+    /// `v` the code points and strings of a property of strings. It costs a unit for each
+    /// byte of the tables read for it, for each range of the set, for each character of it
+    /// that its canonical form replaces, and for each code point of its strings.
+    fn property(&mut self, negate: bool) -> Result<ClassSet, Failure> {
         let start = self.at;
         let word = |parser: &mut Self| {
             let from = parser.at;
@@ -999,15 +989,18 @@ impl Parser<'_> {
             return self.fail("invalid property name");
         }
         let Some((mut set, read)) = unicode::property(&name, value.as_deref()) else {
-            let of_strings = value.is_none() && STRING_PROPERTIES.contains(&name.as_str());
-            let message = match of_strings {
-                true if self.unicode_sets && !negate => {
-                    "properties of strings are not supported yet"
-                }
-                true => "a property of strings needs the flag v and cannot be negated",
-                false => "unknown property name or value",
+            let strings = match value {
+                None => unicode::property_of_strings(&name),
+                Some(_) => None,
             };
-            return fail_at(message, start);
+            let Some((set, strings)) = strings else {
+                return fail_at("unknown property name or value", start);
+            };
+            if !self.unicode_sets || negate {
+                let message = "a property of strings needs the flag v and cannot be negated";
+                return fail_at(message, start);
+            }
+            return self.strings_property(set, strings);
         };
         // With `v` the complement is taken among the canonical characters; without it the
         // complement is canonicalized.
@@ -1022,7 +1015,33 @@ impl Parser<'_> {
             replaced = set.canonicalize(true);
         }
         self.gain(read + set.ranges().len() + replaced)?;
-        Ok(set)
+        Ok(ClassSet::of(set))
+    }
+
+    /// The class of a property of strings, canonicalized when case is ignored.
+    fn strings_property(
+        &mut self,
+        mut set: CharSet,
+        strings: Vec<Vec<u32>>,
+    ) -> Result<ClassSet, Failure> {
+        let mut replaced = 0;
+        if self.ignore_case {
+            replaced = set.canonicalize(true);
+        }
+        let mut class = ClassSet::of(set);
+        let mut codes = 0;
+        for mut string in strings {
+            codes += string.len();
+            if self.ignore_case {
+                for code in &mut string {
+                    *code = unicode::canonicalize(*code, true);
+                }
+            }
+            class.strings.insert(string);
+        }
+        class.may_contain_strings = true;
+        self.gain(class.set.ranges().len() + replaced + codes)?;
+        Ok(class)
     }
 
     /// Takes the fuel of `count` ranges a set gained, or of as much other work.

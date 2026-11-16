@@ -462,6 +462,76 @@ fn class_string_disjunctions_match_the_longest_string_first() {
 }
 
 #[test]
+fn a_property_of_strings_matches_a_whole_emoji_sequence_before_a_single_code_point() {
+    // A family of three, a flag, the flag of England and a thumbs up with a skin tone.
+    check(&[
+        (
+            "^\\p{RGI_Emoji}$",
+            "v",
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+            captures!["\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"],
+        ),
+        (
+            "\\p{RGI_Emoji}",
+            "v",
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}x",
+            captures!["\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"],
+        ),
+        (
+            "\\p{RGI_Emoji}",
+            "vi",
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}x",
+            captures!["\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"],
+        ),
+        (
+            "\\p{RGI_Emoji_ZWJ_Sequence}",
+            "v",
+            "x\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+            captures!["\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"],
+        ),
+        (
+            "\\p{RGI_Emoji_Flag_Sequence}",
+            "v",
+            "x\u{1F1EF}\u{1F1F5}x",
+            captures!["\u{1F1EF}\u{1F1F5}"],
+        ),
+        (
+            "(?<=\\p{RGI_Emoji_Flag_Sequence})x",
+            "v",
+            "\u{1F1EF}\u{1F1F5}x",
+            captures!["x"],
+        ),
+        (
+            "\\p{Emoji_Keycap_Sequence}",
+            "v",
+            "1#\u{FE0F}\u{20E3}",
+            captures!["#\u{FE0F}\u{20E3}"],
+        ),
+        (
+            "^\\p{RGI_Emoji_Tag_Sequence}$",
+            "v",
+            "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}",
+            captures!["\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"],
+        ),
+        (
+            "\\p{Basic_Emoji}",
+            "v",
+            "\u{A9}\u{FE0F}",
+            captures!["\u{A9}\u{FE0F}"],
+        ),
+        ("\\p{Basic_Emoji}", "v", "a\u{231A}", captures!["\u{231A}"]),
+        // A sequence taken out leaves its first code point, an emoji of its own.
+        (
+            "[\\p{RGI_Emoji}--\\q{\u{1F44D}\u{1F3FD}}]",
+            "v",
+            "\u{1F44D}\u{1F3FD}",
+            captures!["\u{1F44D}"],
+        ),
+        ("\\p{RGI_Emoji}", "v", "abc", None),
+    ]);
+}
+
+#[test]
 fn intersection_and_subtraction_apply_to_strings_and_code_points_alike() {
     check(&[
         ("[\\q{ab|cd}--\\q{ab}]", "v", "abcd", captures!["cd"]),
@@ -1161,8 +1231,12 @@ fn the_matches_test262_states_are_found() {
 #[test]
 #[ignore = "reads test262 from ~/.cache/luna/test262"]
 fn the_classes_of_test262_match_their_strings_and_no_others() {
-    let (mut checked, mut waiting, mut wrong) = (0, 0, Vec::new());
-    for path in test262::files("built-ins/RegExp/unicodeSets/generated") {
+    let (mut checked, mut wrong) = (0, Vec::new());
+    let strings = test262::files("built-ins/RegExp/property-escapes/generated/strings");
+    for path in test262::files("built-ins/RegExp/unicodeSets/generated")
+        .into_iter()
+        .chain(strings)
+    {
         let text = std::fs::read_to_string(&path).unwrap();
         let Some(literal) = text.split("regExp: ").nth(1) else {
             continue;
@@ -1172,24 +1246,28 @@ fn the_classes_of_test262_match_their_strings_and_no_others() {
         let compiled = Program::compile(&units(pattern), flags_set, &mut AMPLE.clone());
         let program = match compiled.expect("the budget is ample") {
             Ok(program) => program,
-            // The properties of strings wait for their tables.
-            Err(error) if error.message == "properties of strings are not supported yet" => {
-                waiting += 1;
-                continue;
-            }
             Err(error) => panic!("/{pattern}/{flags}: {error}"),
         };
+        // As test262's harness checks them: all the strings joined, and each alone only when
+        // the joined ones are not as the list says. Strings that must not match can match
+        // one after another: a ZWJ sequence then a skin tone are two emoji.
         for (list, matches) in [("matchStrings: ", true), ("nonMatchStrings: ", false)] {
-            let list = text.split(list).nth(1).expect("a list of strings");
+            let Some(list) = text.split(list).nth(1) else {
+                continue;
+            };
             let (strings, _) = test262::array(list).expect("an array of strings");
-            for string in strings.into_iter().flatten() {
+            let strings: Vec<Vec<u16>> = strings.into_iter().flatten().collect();
+            checked += strings.len();
+            if exec_units(&program, &strings.concat(), 0).is_some() == matches {
+                continue;
+            }
+            for string in strings {
                 if exec_units(&program, &string, 0).is_some() != matches {
                     wrong.push(format!(
                         "/{pattern}/{flags} on {:?} should be {matches}",
                         String::from_utf16_lossy(&string)
                     ));
                 }
-                checked += 1;
             }
         }
     }
@@ -1199,10 +1277,7 @@ fn the_classes_of_test262_match_their_strings_and_no_others() {
         wrong.len(),
         wrong.join("\n")
     );
-    assert!(
-        checked > 500 && waiting > 0,
-        "{checked} strings, {waiting} files waiting"
-    );
+    assert!(checked > 500, "{checked} strings");
 }
 
 #[test]
