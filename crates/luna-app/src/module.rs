@@ -27,7 +27,9 @@ pub enum Build {
 
 /// What a module promises about repeating its simulation: nothing, the same result for any
 /// thread count, or also across platforms.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Determinism {
     #[default]

@@ -189,7 +189,10 @@ fn with_when(mut table: Json) -> Json {
     let Some(properties) = table.get("properties").cloned() else {
         return table;
     };
-    let rest = table.get("additionalProperties").cloned().unwrap_or(json!(true));
+    let rest = table
+        .get("additionalProperties")
+        .cloned()
+        .unwrap_or(json!(true));
     table["properties"]["when"] = json!({
         "type": "object",
         "description": "Values for builds with the feature tags of each key (`web`, \
@@ -222,7 +225,11 @@ struct Parts {
     kinds: Vec<String>,
 }
 
-fn parts(registry: &Registry, docs: &BTreeMap<String, luna_app::DocEntry>, settings: &[String]) -> Parts {
+fn parts(
+    registry: &Registry,
+    docs: &BTreeMap<String, luna_app::DocEntry>,
+    settings: &[String],
+) -> Parts {
     let contracts = Contracts::of(registry);
     let mut scratch = Registry::new();
     let mut descs: Vec<ComponentDesc> = registry.components().map(|(_, d)| d.clone()).collect();
@@ -267,10 +274,14 @@ fn component(d: &ComponentDesc, doc: Option<&luna_app::DocEntry>) -> Json {
     let fields: Map<String, Json> = (d.fields.iter())
         .map(|f| {
             let described = doc.and_then(|e| e.fields.iter().find(|x| x.name == f.name));
-            (f.name.clone(), field(f, described.map_or("", |x| &x.summary)))
+            (
+                f.name.clone(),
+                field(f, described.map_or("", |x| &x.summary)),
+            )
         })
         .collect();
-    let mut schema = json!({ "type": "object", "properties": fields, "additionalProperties": false });
+    let mut schema =
+        json!({ "type": "object", "properties": fields, "additionalProperties": false });
     if let Some(summary) = doc.map(|e| &e.summary).filter(|s| !s.is_empty()) {
         schema["description"] = json!(summary);
     }
@@ -300,7 +311,10 @@ fn field(f: &FieldDesc, summary: &str) -> Json {
         FieldHint::Unit(u) => format!("Unit: {}.", u.name()),
         _ => String::new(),
     };
-    let description: Vec<&str> = [summary, &unit].into_iter().filter(|s| !s.is_empty()).collect();
+    let description: Vec<&str> = [summary, &unit]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect();
     if !description.is_empty() {
         schema["description"] = json!(description.join(" "));
     }
@@ -332,7 +346,10 @@ fn settings_table(parts: &Parts, preset: bool) -> Json {
     let mut properties = parts.settings.clone();
     properties.insert("id".into(), string(ID, "The asset's id."));
     let importer = "The importer, by name (`luna.render_import.image`).";
-    properties.insert("importer".into(), json!({ "type": "string", "description": importer }));
+    properties.insert(
+        "importer".into(),
+        json!({ "type": "string", "description": importer }),
+    );
     if !preset {
         let p = "The preset whose settings come before this file's.";
         properties.insert("preset".into(), string(ASSET, p));
@@ -346,7 +363,15 @@ fn settings_table(parts: &Parts, preset: bool) -> Json {
 
 /// The schema of import descriptions (`<source>.import.toml`) or, with `preset`, of presets.
 fn import_kind(parts: &Parts, preset: bool) -> Json {
-    let mut definitions = parts.definitions.clone();
+    // A preset holds settings alone; a description's entries take any component.
+    let named = |n: &String| {
+        let r = json!(format!("#/definitions/{n}"));
+        !preset || parts.settings.values().any(|s| s["$ref"] == r)
+    };
+    let mut definitions: Map<String, Json> = (parts.definitions.iter())
+        .filter(|(n, _)| named(n))
+        .map(|(n, d)| (n.clone(), d.clone()))
+        .collect();
     definitions.insert("root".into(), settings_table(parts, preset));
     let (kind, description) = match preset {
         false => (
@@ -394,32 +419,47 @@ fn shared_tables(parts: &Parts) -> Map<String, Json> {
     }));
     let fonts = json!({ "type": "array", "items": string(ASSET, "A font asset.") });
     let mut tables = Map::new();
-    tables.insert("importer".into(), json!({
-        "type": "object",
-        "description": "Default import settings, per importer (`luna.render_import.image`).",
-        "additionalProperties": importer,
-    }));
-    tables.insert("singleton".into(), json!({
-        "type": "object",
-        "description": "Components written to a module's singleton each time it loads, per \
-                        module.",
-        "additionalProperties": singleton,
-    }));
-    tables.insert("fonts".into(), json!({
-        "type": "object",
-        "description": "Per language tag or ISO 15924 script (`Hani`), the fonts that draw its \
-                        text.",
-        "additionalProperties": { "anyOf": [fonts.clone(), {
+    tables.insert(
+        "importer".into(),
+        json!({
             "type": "object",
-            "properties": { "fonts": fonts, "full": { "type": "boolean" } },
-            "additionalProperties": false,
-        }] },
-    }));
+            "description": "Default import settings, per importer (`luna.render_import.image`).",
+            "additionalProperties": importer,
+        }),
+    );
+    tables.insert(
+        "singleton".into(),
+        json!({
+            "type": "object",
+            "description": "Components written to a module's singleton each time it loads, per \
+                            module.",
+            "additionalProperties": singleton,
+        }),
+    );
+    tables.insert(
+        "fonts".into(),
+        json!({
+            "type": "object",
+            "description": "Per language tag or ISO 15924 script (`Hani`), the fonts that draw its \
+                            text.",
+            "additionalProperties": { "anyOf": [fonts.clone(), {
+                "type": "object",
+                "properties": { "fonts": fonts, "full": { "type": "boolean" } },
+                "additionalProperties": false,
+            }] },
+        }),
+    );
     tables
 }
 
 /// A file of kind table `[kind]` whose content `head` gives, beside `tables`.
-fn file(kind: &str, description: &str, head: Json, mut tables: Map<String, Json>, parts: &Parts) -> Json {
+fn file(
+    kind: &str,
+    description: &str,
+    head: Json,
+    mut tables: Map<String, Json>,
+    parts: &Parts,
+) -> Json {
     tables.insert(kind.into(), with_when(head));
     json!({
         "description": description,
@@ -438,8 +478,9 @@ pub fn schemas(registry: &Registry) -> Vec<(String, Json)> {
     let (docs, settings, project) = match database::get(registry) {
         Some(db) => {
             let d = lock(&db);
-            let settings: Vec<String> =
-                (d.importers.iter()).filter_map(|i| i.settings.clone()).collect();
+            let settings: Vec<String> = (d.importers.iter())
+                .filter_map(|i| i.settings.clone())
+                .collect();
             (d.component_docs.clone(), settings, d.project_schema.clone())
         }
         None => Default::default(),
@@ -466,7 +507,10 @@ pub fn schemas(registry: &Registry) -> Vec<(String, Json)> {
             "additionalProperties": with_when(section),
         }));
         let description = "A luna project (`luna.toml`): its modules, first scene and settings.";
-        out.push(("project".into(), file("project", description, head, tables, &parts)));
+        out.push((
+            "project".into(),
+            file("project", description, head, tables, &parts),
+        ));
     }
     let mut manifest = common(luna_app::ModuleManifest::file_schema(generator()).to_value());
     manifest["properties"]["module"] = with_when(manifest["properties"]["module"].take());
@@ -474,7 +518,13 @@ pub fn schemas(registry: &Registry) -> Vec<(String, Json)> {
         json!("A module manifest of luna (`module.toml`), read before any of its code runs.");
     out.push(("module".into(), manifest));
     let description = "A package of luna (`<name>.package.toml`): one build of the project.";
-    let package = file("package", description, schema_of::<crate::Package>(), shared_tables(&parts), &parts);
+    let package = file(
+        "package",
+        description,
+        schema_of::<crate::Package>(),
+        shared_tables(&parts),
+        &parts,
+    );
     out.push(("package".into(), package));
     out.push(("scene".into(), entity_kind("scene", &parts)));
     for kind in &parts.kinds {

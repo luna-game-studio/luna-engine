@@ -326,7 +326,10 @@ fn written_schemas(root: &Path) -> Vec<(String, serde_json::Value)> {
     for e in std::fs::read_dir(&dir).unwrap() {
         let path = e.unwrap().path();
         let name = path.file_name().unwrap().to_str().unwrap().to_string();
-        let kind = name.strip_suffix(".schema.json").expect("a schema file").to_string();
+        let kind = name
+            .strip_suffix(".schema.json")
+            .expect("a schema file")
+            .to_string();
         let text = std::fs::read_to_string(&path).unwrap();
         out.push((kind, serde_json::from_str(&text).unwrap()));
     }
@@ -413,7 +416,12 @@ fn violations(root: &Value, schema: &Value, value: &Value, at: &str, out: &mut V
         }
     }
     if let Value::Object(o) = value {
-        for r in schema.get("required").and_then(Value::as_array).into_iter().flatten() {
+        for r in schema
+            .get("required")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             if !o.contains_key(r.as_str().unwrap()) {
                 fail(format!("lacks {r}"));
             }
@@ -421,7 +429,10 @@ fn violations(root: &Value, schema: &Value, value: &Value, at: &str, out: &mut V
         let properties = schema.get("properties");
         for (k, v) in o {
             let at = format!("{at}/{k}");
-            match (properties.and_then(|p| p.get(k)), schema.get("additionalProperties")) {
+            match (
+                properties.and_then(|p| p.get(k)),
+                schema.get("additionalProperties"),
+            ) {
                 (Some(s), _) => violations(root, s, v, &at, out),
                 (None, Some(Value::Bool(false))) => out.push(format!("{at}: not allowed")),
                 (None, Some(s @ Value::Object(_))) => violations(root, s, v, &at, out),
@@ -431,10 +442,19 @@ fn violations(root: &Value, schema: &Value, value: &Value, at: &str, out: &mut V
     }
     if let Value::Array(a) = value {
         let n = a.len() as u64;
-        if schema.get("minItems").is_some_and(|m| n < m.as_u64().unwrap()) {
-            out.push(format!("{at}: {n} items, fewer than {}", schema["minItems"]));
+        if schema
+            .get("minItems")
+            .is_some_and(|m| n < m.as_u64().unwrap())
+        {
+            out.push(format!(
+                "{at}: {n} items, fewer than {}",
+                schema["minItems"]
+            ));
         }
-        if schema.get("maxItems").is_some_and(|m| n > m.as_u64().unwrap()) {
+        if schema
+            .get("maxItems")
+            .is_some_and(|m| n > m.as_u64().unwrap())
+        {
             out.push(format!("{at}: {n} items, more than {}", schema["maxItems"]));
         }
         if let Some(items) = schema.get("items") {
@@ -476,7 +496,12 @@ fn luna_files(repo: &Path) -> Vec<(String, String)> {
             if kind == "docs" || kind == "strings" {
                 continue;
             }
-            let rel = path.strip_prefix(repo).unwrap().to_str().unwrap().to_string();
+            let rel = path
+                .strip_prefix(repo)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_string();
             out.push((rel, kind.to_string()));
         }
     }
@@ -510,18 +535,29 @@ fn luna_asset_schemas_writes_schemas_and_a_taplo_config_when_missing() {
     assert_eq!(rule("project"), json!(["luna.toml"]));
     assert_eq!(rule("module"), json!(["**/module.toml"]));
     assert_eq!(rule("package"), json!(["**/*.package.toml"]));
-    assert!(text(&out.stdout).contains(".taplo.toml"), "{}", text(&out.stdout));
+    assert!(
+        text(&out.stdout).contains(".taplo.toml"),
+        "{}",
+        text(&out.stdout)
+    );
 }
 
 #[test]
 fn an_existing_taplo_config_is_left_alone() {
     let own = b"# Our own rules.\n[[rule]]\ninclude = [\"luna.toml\"]\n";
-    let root = project("taplo-kept", &[("luna.toml", PROJECT), (".taplo.toml", own)]);
+    let root = project(
+        "taplo-kept",
+        &[("luna.toml", PROJECT), (".taplo.toml", own)],
+    );
     let out = tool(&root, &["schemas"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(std::fs::read(root.join(".taplo.toml")).unwrap(), own);
     assert!(root.join(".luna-cache/schemas/scene.schema.json").is_file());
-    assert!(!text(&out.stdout).contains(".taplo.toml"), "{}", text(&out.stdout));
+    assert!(
+        !text(&out.stdout).contains(".taplo.toml"),
+        "{}",
+        text(&out.stdout)
+    );
 }
 
 #[test]
@@ -530,14 +566,23 @@ fn a_project_schema_comes_from_the_project_type() {
     let out = tool(&root, &["schemas"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     let schemas = written_schemas(&root);
-    let project = &schemas.iter().find(|s| s.0 == "project").expect("project").1;
+    let project = &schemas
+        .iter()
+        .find(|s| s.0 == "project")
+        .expect("project")
+        .1;
     for table in ["project", "singleton", "importer", "module", "fonts"] {
-        assert!(project["properties"].get(table).is_some(), "{table}: {project}");
+        assert!(
+            project["properties"].get(table).is_some(),
+            "{table}: {project}"
+        );
     }
     assert_eq!(project["additionalProperties"], false);
     let head = &project["properties"]["project"];
     let head = match head.get("$ref") {
-        Some(r) => &project["definitions"][r.as_str().unwrap().strip_prefix("#/definitions/").unwrap()],
+        Some(r) => {
+            &project["definitions"][r.as_str().unwrap().strip_prefix("#/definitions/").unwrap()]
+        }
         None => head,
     };
     assert_eq!(head["required"], json!(["name"]));
@@ -585,9 +630,9 @@ fn schemas_use_only_keywords_common_to_drafts_4_to_2020_12() {
                 continue;
             }
             match (k.as_str(), v) {
-                ("properties" | "definitions", Value::Object(m)) => {
-                    m.iter().for_each(|(n, s)| check(s, &format!("{at}/{n}"), out))
-                }
+                ("properties" | "definitions", Value::Object(m)) => m
+                    .iter()
+                    .for_each(|(n, s)| check(s, &format!("{at}/{n}"), out)),
                 ("additionalProperties", Value::Bool(_)) => {}
                 ("additionalProperties" | "items", s) => check(s, &at, out),
                 ("anyOf", Value::Array(a)) => {
@@ -605,7 +650,11 @@ fn schemas_use_only_keywords_common_to_drafts_4_to_2020_12() {
     }
     let root = engine_schemas("schema-keywords");
     let schemas = written_schemas(&root);
-    assert!(schemas.len() >= 8, "{:?}", schemas.iter().map(|s| &s.0).collect::<Vec<_>>());
+    assert!(
+        schemas.len() >= 8,
+        "{:?}",
+        schemas.iter().map(|s| &s.0).collect::<Vec<_>>()
+    );
     let mut wrong = Vec::new();
     for (kind, schema) in &schemas {
         check(schema, kind, &mut wrong);
@@ -620,7 +669,10 @@ fn every_toml_file_of_the_repository_validates_against_its_kind_s_schema() {
     let taplo = std::fs::read_to_string(root.join(".taplo.toml")).unwrap();
     let config = luna_data::toml::parse(&taplo).unwrap().to_json();
     let generated = config["rule"].as_array().unwrap().clone();
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
     let files = luna_files(&repo);
     assert!(files.len() > 40, "{files:?}");
     let mut wrong = Vec::new();
@@ -636,7 +688,9 @@ fn every_toml_file_of_the_repository_validates_against_its_kind_s_schema() {
             }
             _ => path.as_str(),
         };
-        let committed = dir.map(|d| repo.join(d).join(".taplo.toml")).filter(|t| t.is_file());
+        let committed = dir
+            .map(|d| repo.join(d).join(".taplo.toml"))
+            .filter(|t| t.is_file());
         let rules = match committed {
             Some(t) => {
                 let text = std::fs::read_to_string(t).unwrap();
@@ -646,11 +700,16 @@ fn every_toml_file_of_the_repository_validates_against_its_kind_s_schema() {
             None => generated.clone(),
         };
         let matched: Vec<&Value> = (rules.iter())
-            .filter(|r| (r["include"].as_array().unwrap().iter()).any(|g| glob_matches(g.as_str().unwrap(), rel)))
+            .filter(|r| {
+                (r["include"].as_array().unwrap().iter())
+                    .any(|g| glob_matches(g.as_str().unwrap(), rel))
+            })
             .collect();
         let expected = format!(".luna-cache/schemas/{kind}.schema.json");
         if matched.len() != 1 || matched[0]["schema"]["path"] != expected.as_str() {
-            wrong.push(format!("{path}: the rules matching {rel} are {matched:?}, not one naming {expected}"));
+            wrong.push(format!(
+                "{path}: the rules matching {rel} are {matched:?}, not one naming {expected}"
+            ));
             continue;
         }
         let Some((_, schema)) = schemas.iter().find(|s| s.0 == *kind) else {

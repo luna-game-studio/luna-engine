@@ -112,8 +112,12 @@ fn app(test: &str) -> App {
     app.add_module(AssetsModule::new(root.to_str().unwrap()))
         .unwrap();
     app.add_module(Bodies).unwrap();
-    app.registry.register_dynamic(single("game-a::Probe")).unwrap();
-    app.registry.register_dynamic(single("game-b::Probe")).unwrap();
+    app.registry
+        .register_dynamic(single("game-a::Probe"))
+        .unwrap();
+    app.registry
+        .register_dynamic(single("game-b::Probe"))
+        .unwrap();
     luna_scene::register_kind(&mut app.registry, "zone", "luna-scene::Timer").unwrap();
     app
 }
@@ -121,13 +125,17 @@ fn app(test: &str) -> App {
 fn schema(app: &App, kind: &str) -> Value {
     let all = luna_scene::schemas(&app.registry);
     let found = all.into_iter().find(|(k, _)| k == kind);
-    found.unwrap_or_else(|| panic!("no schema of kind {kind}")).1
+    found
+        .unwrap_or_else(|| panic!("no schema of kind {kind}"))
+        .1
 }
 
 /// The definition `$ref` `r` names in `schema`.
 fn definition<'s>(schema: &'s Value, r: &Value) -> &'s Value {
     let name = r["$ref"].as_str().expect("a $ref");
-    let name = name.strip_prefix("#/definitions/").expect("a $ref into definitions");
+    let name = name
+        .strip_prefix("#/definitions/")
+        .expect("a $ref into definitions");
     &schema["definitions"][name]
 }
 
@@ -176,7 +184,13 @@ fn a_scene_schema_lists_each_component_s_fields_with_types_lengths_and_names() {
     assert_eq!(fields["sensor"]["type"], "boolean");
     let shape = &fields["shape"];
     assert_eq!(shape["type"], "string");
-    for reference in ["&box", "&crate/lid", "@cube.lvgm#14xjzccnr6", "@a.scene.toml", ""] {
+    for reference in [
+        "&box",
+        "&crate/lid",
+        "@cube.lvgm#14xjzccnr6",
+        "@a.scene.toml",
+        "",
+    ] {
         assert!(matches(&shape["pattern"], reference), "{reference}");
     }
     for not in ["box", "@a#b", "&"] {
@@ -186,7 +200,11 @@ fn a_scene_schema_lists_each_component_s_fields_with_types_lengths_and_names() {
     let paint = &component(&scene, "Paint")["properties"];
     let array = |f: &Value, n: u32, items: &str| {
         assert_eq!(f["type"], "array", "{f}");
-        assert_eq!((&f["minItems"], &f["maxItems"]), (&json!(n), &json!(n)), "{f}");
+        assert_eq!(
+            (&f["minItems"], &f["maxItems"]),
+            (&json!(n), &json!(n)),
+            "{f}"
+        );
         assert_eq!(f["items"]["type"], items, "{f}");
     };
     array(&paint["tint"], 4, "number");
@@ -206,7 +224,10 @@ fn a_short_and_a_full_component_name_both_have_a_schema_entry() {
     let entity = definition(&scene, &scene["properties"]["entity"]["items"]);
     let names = &entity["properties"];
     assert_eq!(names["Body"], names["luna-scene::Body"]);
-    assert_eq!(names["Body"], json!({ "$ref": "#/definitions/luna-scene::Body" }));
+    assert_eq!(
+        names["Body"],
+        json!({ "$ref": "#/definitions/luna-scene::Body" })
+    );
     assert!(names.get("Transform").is_some() && names.get("luna-scene::Transform").is_some());
     // An ambiguous short name names nothing; each full name does.
     assert!(names.get("Probe").is_none(), "{names}");
@@ -224,9 +245,16 @@ fn field_descriptions_and_units_are_schema_descriptions() {
     let body = component(&scene, "Body");
     assert_eq!(body["description"], "A body the tests simulate.");
     let fields = &body["properties"];
-    assert_eq!(fields["mass"]["description"], "Mass of a dynamic body. Unit: kg.");
+    assert_eq!(
+        fields["mass"]["description"],
+        "Mass of a dynamic body. Unit: kg."
+    );
     assert_eq!(fields["radius"]["description"], "Unit: m.");
-    assert!(fields["sensor"].get("description").is_none(), "{}", fields["sensor"]);
+    assert!(
+        fields["sensor"].get("description").is_none(),
+        "{}",
+        fields["sensor"]
+    );
 }
 
 #[test]
@@ -240,7 +268,10 @@ fn enum_and_flag_fields_list_their_names() {
         "{motion}"
     );
     // A number without a name stays a number.
-    assert!(alternatives.contains(&json!({ "type": "integer" })), "{motion}");
+    assert!(
+        alternatives.contains(&json!({ "type": "integer" })),
+        "{motion}"
+    );
 
     let flags = &component(&scene, "Timer")["properties"]["flags"];
     let alternatives = flags["anyOf"].as_array().expect("anyOf");
