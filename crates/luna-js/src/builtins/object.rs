@@ -546,7 +546,10 @@ fn from_entries(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
             rt.create_data_property(&object, &key, value)
         })();
         if let Err(thrown) = added {
-            rt.iterator_close_quietly(&iterator)?;
+            // A limit that ends the call ends it without closing.
+            if thrown.terminated.is_none() {
+                rt.iterator_close_quietly(&iterator)?;
+            }
             return Err(thrown);
         }
     }

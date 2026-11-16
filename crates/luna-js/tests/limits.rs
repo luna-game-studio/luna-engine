@@ -1845,3 +1845,25 @@ fn the_same_script_counts_the_same_sizes_and_collects_at_the_same_points_in_ever
         assert_eq!(run(), first);
     }
 }
+
+#[test]
+fn a_built_in_that_iterates_closes_no_iterator_when_the_call_ends_out_of_memory() {
+    for call in ["Object.fromEntries(it);", "new AggregateError(it);"] {
+        let mut host = with_memory(4 << 20);
+        let source = format!(
+            "var closed = 0;
+             var it = {{
+                 [Symbol.iterator]() {{ return this; }},
+                 next() {{
+                     var grow = {{ toString() {{ var a = []; for (;;) a.push([1, 2, 3]); }} }};
+                     return {{ done: false, value: [grow, 1] }};
+                 }},
+                 return() {{ closed++; return {{}}; }},
+             }};
+             {call}"
+        );
+        let thrown = host.run("close.js", &source).unwrap_err();
+        assert_eq!(thrown.terminated, Some(Terminated::Memory), "{call}");
+        assert_eq!(global_number(&mut host, "closed"), 0.0, "{call}");
+    }
+}
