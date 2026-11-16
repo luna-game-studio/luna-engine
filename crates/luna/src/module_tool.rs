@@ -159,6 +159,9 @@ fn build(
         .collect();
     let chosen = |t: &&Target| only.is_empty() || only.contains(&t.section.name.as_str());
     let imports = |t: &Target| -> Result<Vec<String>, String> {
+        if !t.script {
+            return Ok(Vec::new());
+        }
         let manifest = root.join(&t.section.path);
         let sources =
             luna_tsc::sources(&manifest).map_err(|e| format!("`{}`: {e}", t.section.name))?;
@@ -176,14 +179,24 @@ fn build(
     }
     // Module crates load from their libraries, so they are built first: then the App that
     // types the rest has them, and their contracts. The web build compiles them itself, and
-    // needs here only those a script imports.
-    let crates: Vec<&Target> = (targets.iter())
-        .filter(|t| t.krate)
-        .filter(|t| match web {
-            false => chosen(t),
-            true => imported.contains(&t.section.name),
-        })
-        .collect();
+    // needs here only those a script imports, and those they import.
+    let mut crates: Vec<&Target> = Vec::new();
+    loop {
+        let more: Vec<&Target> = (targets.iter())
+            .filter(|t| t.krate && !crates.iter().any(|c| c.section.name == t.section.name))
+            .filter(|t| match web {
+                false => chosen(t),
+                true => imported.contains(&t.section.name),
+            })
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        for t in &more {
+            imported.extend(imports(t)?);
+        }
+        crates.extend(more);
+    }
     let rustflags = match cpu.as_deref() {
         Some("x86-64-v3") if !cfg!(target_arch = "x86_64") => {
             return Err(
@@ -198,26 +211,38 @@ fn build(
         release,
         rustflags,
     };
-    if !crates.is_empty() {
-        let built = native(&cargo, &crates)?;
-        install(&cargo, &crates, built)?;
+    // The App the engine's modules and every module that loads write their contracts in; a
+    // module crate is built once the modules it imports have loaded, and the App loads again
+    // with it.
+    let mut app = load(&project, linked)?;
+    let mut pending = crates;
+    while !pending.is_empty() {
+        let mut next = None;
+        for (i, t) in pending.iter().enumerate() {
+            let waits = imports(t)?;
+            let waits = waits
+                .iter()
+                .any(|m| pending.iter().any(|p| p.section.name == *m));
+            if !waits {
+                next = Some(i);
+                break;
+            }
+        }
+        let names: Vec<&str> = pending.iter().map(|t| t.section.name.as_str()).collect();
+        let t =
+            pending.remove(next.ok_or_else(|| {
+                format!("the module crates {} import each other", names.join(", "))
+            })?);
+        loaded(&app, t, &imports(t)?)?;
+        let built = native(&cargo, &[t])?;
+        install(&cargo, &[t], built)?;
+        drop(app);
+        app = load(&project, linked)?;
     }
 
-    let app = load(&project, linked)?;
     let contracts = root.join(".luna-cache/contracts");
     for t in &compiled {
-        // A module that did not load wrote no contract, or one of what it was before.
-        let loaded = |m: &String| {
-            use luna_app::ModuleState::{Core, Enabled};
-            matches!(app.module_state(m), Some(Enabled | Core))
-        };
-        if let Some(m) = imports(t)?.iter().find(|m| !loaded(m)) {
-            return Err(format!(
-                "`{}` imports `{m}`, which did not load in the project's App (see above): \
-                 what `{m}` is now is not known to type `{}` against",
-                t.section.name, t.section.name
-            ));
-        }
+        loaded(&app, t, &imports(t)?)?;
         let out = t.generated(&root);
         std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
         let manifest = root.join(&t.section.path);
@@ -231,6 +256,21 @@ fn build(
     let compiled: Vec<&Target> = compiled.into_iter().filter(chosen).collect();
     let built = native(&cargo, &compiled)?;
     install(&cargo, &compiled, built)
+}
+
+/// Whether every module of `imports`, which `t` imports, loaded in `app`: a module that did not
+/// wrote no contract, or one of what it was before, so `t` cannot be typed against it.
+fn loaded(app: &crate::App, t: &Target, imports: &[String]) -> Result<(), String> {
+    use luna_app::ModuleState::{Core, Enabled};
+    let ok = |m: &String| matches!(app.module_state(m), Some(Enabled | Core));
+    match imports.iter().find(|m| !ok(m)) {
+        Some(m) => Err(format!(
+            "`{}` imports `{m}`, which did not load in the project's App (see above): what \
+             `{m}` is now is not known to type `{}` against",
+            t.section.name, t.section.name
+        )),
+        None => Ok(()),
+    }
 }
 
 /// How luna-module runs cargo: for the project at `root`, in `release` or not, with
@@ -258,6 +298,12 @@ fn install(
         // temporary name and renamed.
         let to = dir.join(luna_scene::library_file(name));
         let bytes = std::fs::read(&library).map_err(|e| format!("{}: {e}", library.display()))?;
+        // Its CPU level first, which a loader reads before it opens the library.
+        let level = match cargo.rustflags {
+            Some(_) => "x86-64-v3\n",
+            None => "baseline\n",
+        };
+        write_if_changed(&luna_scene::library_cpu_file(&to), level)?;
         if std::fs::read(&to).ok().as_ref() != Some(&bytes) {
             let tmp = dir.join(format!(".{}.tmp", luna_scene::library_file(name)));
             std::fs::write(&tmp, &bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;

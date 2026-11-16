@@ -671,6 +671,10 @@ impl Project {
                 )));
             };
             let library = library.join(luna_scene::library_file(&name));
+            // Checked before the library opens: on a CPU without its level it would fault.
+            if let Some(why) = luna_scene::library_cpu_refused(&library) {
+                return Err(ModuleError::Failed(format!("`{name}`: {why}")));
+            }
             return app.load_hot_module_with(library, text, &self.root.join(dir));
         }
         let (prefix, ext) = (

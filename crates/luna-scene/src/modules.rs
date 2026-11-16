@@ -43,6 +43,28 @@ pub fn library_file(module: &str) -> String {
     format!("{prefix}{module}{suffix}")
 }
 
+/// The file beside library `library` that names the CPU level it was built for (`baseline` or
+/// `x86-64-v3`), which a loader reads before opening the library: `<library>.cpu`.
+pub fn library_cpu_file(library: &Path) -> PathBuf {
+    let mut name = library.as_os_str().to_owned();
+    name.push(".cpu");
+    PathBuf::from(name)
+}
+
+/// Why this CPU cannot run the library at `library`, from the level its
+/// [`library_cpu_file`] names; none without that file.
+pub fn library_cpu_refused(library: &Path) -> Option<String> {
+    let level = std::fs::read_to_string(library_cpu_file(library)).ok()?;
+    let level = level.trim();
+    (!luna_app::cpu::runs(level)).then(|| {
+        format!(
+            "its library {} was built for {level} (AVX2, FMA, BMI1, BMI2, LZCNT, MOVBE), which \
+             this CPU lacks: build it with `cpu = \"baseline\"`",
+            library.display()
+        )
+    })
+}
+
 /// Where `luna-module build` puts the libraries of the project at `root` built at `profile`
 /// (`debug` or `release`).
 pub fn library_dir(root: &Path, profile: &str) -> PathBuf {

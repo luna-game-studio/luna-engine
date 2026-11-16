@@ -1648,6 +1648,12 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                     .map_err(|e| CapError::Failed(format!("{}: {e}", from.display())))?;
                 database::write_whole(&to, &bytes)
                     .map_err(|e| CapError::Failed(format!("writing {}: {e}", to.display())))?;
+                // The CPU level it was built for goes beside it.
+                if let Ok(level) = std::fs::read(crate::library_cpu_file(from)) {
+                    let at = crate::library_cpu_file(&to);
+                    database::write_whole(&at, &level)
+                        .map_err(|e| CapError::Failed(format!("writing {}: {e}", at.display())))?;
+                }
                 libraries.push(to.to_string_lossy().into_owned());
             }
             Ok(json!({

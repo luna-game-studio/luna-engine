@@ -346,8 +346,12 @@ fn cook_in(
         match module_dir(s).as_str() {
             "" => {
                 own.push(s.path.clone());
-                let read = luna_tsc::sources(&Path::new(&root).join(&s.path));
-                own.extend(read.into_iter().flat_map(|r| r.files).map(|(p, _)| p));
+                // Cooking is native: the web build reads no project files.
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let read = luna_tsc::sources(&Path::new(&root).join(&s.path));
+                    own.extend(read.into_iter().flat_map(|r| r.files).map(|(p, _)| p));
+                }
             }
             dir => dirs.push(dir.to_string()),
         }
@@ -384,10 +388,13 @@ fn cook_in(
                 from.display(),
             ));
         }
-        let script = ["ts", "js"]
-            .iter()
-            .any(|e| manifest.with_extension(e).is_file());
-        if s.form == crate::Form::Compiled && script {
+        // A compiled script module's library must be of its files as they are.
+        #[cfg(not(target_arch = "wasm32"))]
+        if s.form == crate::Form::Compiled
+            && ["ts", "js"]
+                .iter()
+                .any(|e| manifest.with_extension(e).is_file())
+        {
             let contracts = Path::new(&root).join(".luna-cache/contracts");
             library_fits(&s.name, &manifest, &from, &contracts).map_err(|why| {
                 format!(
@@ -434,6 +441,7 @@ fn cook_in(
 
 /// Whether the library at `file` holds script module `module` as its manifest at `manifest`
 /// and its files are now, typed against the contract files in `contracts`: why not.
+#[cfg(not(target_arch = "wasm32"))]
 fn library_fits(
     module: &str,
     manifest: &Path,

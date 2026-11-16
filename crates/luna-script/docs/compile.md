@@ -21,17 +21,18 @@ module keeps running interpreted, and the module means the same in both forms.
    compiles it as it loads) or `interpreted`. A debug build runs it as `jit` unless a `[when]`
    section after it names the form.
 4. Run `luna-module build --release` (a game with modules of its own runs `luna::module_tool`
-   from its binary). It builds each module crate first, whose build script calls
-   `luna_tsc::build`; loads the project headless, so every module writes its contract file,
-   which types the scripts; builds each compiled module's library, and refuses a module that
+   from its binary). It loads the project headless, so every module writes its contract file,
+   which types the scripts; builds each module crate, whose build script calls `luna_tsc::build`,
+   once the modules it imports have loaded, and loads the project again; builds each compiled module's library, and refuses a module that
    imports one that did not load; prints each function that stays interpreted with its reason,
    which `luna-module report <module>` prints again; and writes the TypeScript declarations and
    a `tsconfig.json` to `.luna-cache/types/`. The project's App opens the libraries by module
    name; `luna-module build --web --release` writes instead the crate `luna-project-modules` to
    `linked-modules/`, whose `linked()` the web entry passes to `Project::run`. A compiled module
    whose library is missing, stale or built for a CPU this one is not runs in the typed tier
-   where the build has it, else interpreted, and `library_error` says why. Outside a project,
-   name the library with `luna_script::add_library` before `script.load`.
+   where the build has it, else interpreted, and `library_error` says why; a module crate of Rust
+   and TypeScript, whose Rust part runs only from its library, fails to load instead. Outside a
+   project, name the library with `luna_script::add_library` before `script.load`.
 5. Call `script.list`: the module's `form` is `compiled`, with how many functions are `compiled`,
    `interpreted` and `stale`. `script.describe` with `module` lists every function with its form
    and reason. `source_map_error` says why a `.js` file's source map was ignored.

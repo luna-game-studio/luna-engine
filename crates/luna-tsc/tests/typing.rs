@@ -930,3 +930,52 @@ fn a_module_is_typed_from_contract_files_without_an_app() {
     let err = luna_tsc::build_at(&manifest, None, &out, Some(&empty)).unwrap_err();
     assert!(err.contains("luna.core.json"), "{err}");
 }
+
+#[test]
+fn a_module_built_without_a_contracts_directory_watches_where_its_project_keeps_them() {
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("contracts-watched");
+    let _ = std::fs::remove_dir_all(&root);
+    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let combat = workspace.join("examples/gameplay/scripts/combat");
+    let copy = |dir: &std::path::Path| {
+        std::fs::create_dir_all(dir).unwrap();
+        for file in ["combat.luna", "combat.ts"] {
+            std::fs::copy(combat.join(file), dir.join(file)).unwrap();
+        }
+    };
+    let has = |lines: &[String], line: String| lines.iter().any(|l| *l == line);
+
+    // A fresh clone: the project is there, its contract files are not written yet. The module
+    // is typed without them, with a warning, and built again once they are.
+    let project = root.join("game");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(
+        project.join("project.luna"),
+        "[project]\nname = \"Fresh\"\n",
+    )
+    .unwrap();
+    let inside = project.join("scripts/combat");
+    copy(&inside);
+    let out = root.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let lines = luna_tsc::build_at(&inside.join("combat.luna"), None, &out, None).unwrap();
+    let watched = |p: std::path::PathBuf| format!("cargo:rerun-if-changed={}", p.display());
+    assert!(
+        has(&lines, watched(project.join("project.luna"))),
+        "{lines:#?}"
+    );
+    assert!(
+        has(&lines, watched(project.join(".luna-cache/contracts"))),
+        "{lines:#?}"
+    );
+    let warned = lines
+        .iter()
+        .any(|l| l.starts_with("cargo:warning=") && l.contains("luna-module build"));
+    assert!(warned, "{lines:#?}");
+
+    // No project above it: the directory a project file would be in is watched.
+    let alone = root.join("alone/combat");
+    copy(&alone);
+    let lines = luna_tsc::build_at(&alone.join("combat.luna"), None, &out, None).unwrap();
+    assert!(has(&lines, watched(alone.clone())), "{lines:#?}");
+}

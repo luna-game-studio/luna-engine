@@ -20,6 +20,12 @@ pub fn with_compiler<R>(compiler: &str, f: impl FnOnce() -> R) -> R {
     r
 }
 
+/// What [`crate::COMPILER`] is the hash of, for the crates below `crates` and the `Cargo.lock`
+/// text `lock`.
+pub fn compiler_hash(crates: &Path, lock: &str) -> String {
+    crate::compiler_hash::compiler_hash(crates, lock)
+}
+
 /// The compiler the fingerprints of this thread take: [`crate::COMPILER`] unless
 /// [`with_compiler`] runs.
 pub(crate) fn compiler() -> String {

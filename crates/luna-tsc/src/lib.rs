@@ -5,6 +5,7 @@
 //! load only when the module it loads has the library's fingerprint.
 
 mod check;
+mod compiler_hash;
 pub mod decl;
 mod emit;
 pub mod front;
@@ -427,14 +428,6 @@ pub fn build(manifest: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The contract files of the project directory `dir` is in: `.luna-cache/contracts/` beside
-/// the nearest `project.luna` at or above it.
-fn project_contracts(dir: &std::path::Path) -> Option<std::path::PathBuf> {
-    let dir = std::path::absolute(dir).ok()?;
-    let project = dir.ancestors().find(|d| d.join("project.luna").is_file())?;
-    Some(project.join(".luna-cache/contracts"))
-}
-
 /// [`build`] of the manifest at `path` into `out`, with the Rust part whose sources are in
 /// `src` if any, typed against the contract files in `contracts` (`<module>.json`) of the
 /// modules its files import, or else those of the project the manifest is in: the lines for
@@ -610,8 +603,11 @@ pub fn sources(path: &std::path::Path) -> Result<Sources, String> {
 }
 
 /// The contracts of `imports`, which module `name` in `dir` imports, from the contract files in
-/// `contracts`, or else those of the project `dir` is in; none without either. Adds a line for
-/// cargo per file read.
+/// `contracts`, or else those of the project `dir` is in (the nearest `project.luna` at or above
+/// it: a project nested in another uses its own). Adds the lines for cargo: a rerun when a file
+/// read changes, or the project file or its contracts directory, or, with no project, `dir`,
+/// where one would go. A project whose contract files are not written yet (a fresh clone) types
+/// the module without them, with a warning.
 fn typed_against(
     name: &str,
     dir: &std::path::Path,
@@ -619,12 +615,30 @@ fn typed_against(
     contracts: Option<&std::path::Path>,
     lines: &mut Vec<String>,
 ) -> Result<Vec<Contract>, String> {
-    let found = contracts
-        .is_none()
-        .then(|| project_contracts(dir))
-        .flatten();
-    let Some(contracts) = contracts.or(found.as_deref()) else {
-        return Ok(Vec::new());
+    let rerun = |p: &std::path::Path| format!("cargo:rerun-if-changed={}", p.display());
+    let found;
+    let contracts = match contracts {
+        Some(c) => c,
+        None => {
+            let dir = std::path::absolute(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            let Some(project) = dir.ancestors().find(|d| d.join("project.luna").is_file()) else {
+                lines.push(rerun(&dir));
+                return Ok(Vec::new());
+            };
+            found = project.join(".luna-cache/contracts");
+            lines.push(rerun(&project.join("project.luna")));
+            lines.push(rerun(&found));
+            if !found.is_dir() && !imports.is_empty() {
+                lines.push(format!(
+                    "cargo:warning=`{name}` is typed without the contract files of what it \
+                     imports, which {} does not hold yet: run `luna-module build` to type it \
+                     against them",
+                    found.display()
+                ));
+                return Ok(Vec::new());
+            }
+            &found
+        }
     };
     let mut typed = Vec::new();
     for module in imports {

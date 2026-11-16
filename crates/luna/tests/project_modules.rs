@@ -763,3 +763,97 @@ fn a_rust_module_crate_in_a_section_is_built_loaded_and_shipped_from_its_library
     let app = packaged.app(&[]).unwrap();
     assert!(app.module("counter").is_some());
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn a_rust_module_crate_built_for_a_cpu_level_this_cpu_lacks_is_refused_before_it_loads() {
+    let path = counter_crate_project("rust-crate-v3");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let text = text.replacen("[project]\n", "[project]\ncpu = \"x86-64-v3\"\n", 1);
+    std::fs::write(&path, text).unwrap();
+    let (ok, out) = build(&path);
+    assert!(ok, "{out}");
+    let refused = luna::luna_app::cpu::with_level("baseline", || {
+        Project::open(&path).unwrap().app(&[]).err()
+    });
+    let why = refused.expect("the library is refused");
+    assert!(
+        why.contains("`counter`") && why.contains("x86-64-v3"),
+        "{why}"
+    );
+}
+
+/// The Rust part of the module crate `game.plate`: nothing of its own.
+const PLATE_RUST: &str = "//! The Rust part of `game.plate`: nothing of its own.
+
+/// The module's Rust part.
+pub struct PlateRust;
+
+impl luna_abi::HotModule for PlateRust {
+    fn load(_: luna_abi::Host) -> Result<(), i32> {
+        Ok(())
+    }
+
+    fn run_chunk(_: u32, _: luna_abi::Chunk<'_>) -> Result<(), i32> {
+        Err(luna_abi::status::NOT_FOUND)
+    }
+
+    fn invoke(_: u32, _: luna_abi::Host, _: &str) -> Result<(), i32> {
+        Err(luna_abi::status::NOT_FOUND)
+    }
+}
+
+luna_abi::luna_module!(PlateRust, manifest = \"plate.luna\", script = \"plate.ts\");
+";
+
+#[test]
+fn one_build_of_a_clean_project_builds_module_crates_that_import_named_modules() {
+    let project = "[project]\nname = \"Crates\"\nmodules = [luna.script]\n\n\
+                   [module game.plate]\npath = \"modules/plate/plate.luna\"\nform = compiled\n\n\
+                   [when debug]\nform = compiled\n\n\
+                   [module game.armor]\npath = \"modules/armor/armor.luna\"\nform = compiled\n\n\
+                   [when debug]\nform = compiled\n";
+    let path = armor_project("crate-imports", project, &[]);
+    let root = path.parent().unwrap();
+    // `game.armor` imports an engine module, and `game.plate`, listed first, imports it.
+    let ts = root.join("modules/armor/armor.ts");
+    let text = std::fs::read_to_string(&ts).unwrap().replacen(
+        "import {",
+        "import { FixedTime } from \"luna.core\";\nvoid FixedTime;\nimport {",
+        1,
+    );
+    std::fs::write(&ts, text).unwrap();
+    let manifest = root.join("modules/armor/armor.luna");
+    let text =
+        std::fs::read_to_string(&manifest).unwrap() + "\n[requires luna.core version=\"*\"]\n";
+    std::fs::write(&manifest, text).unwrap();
+    let plate = root.join("modules/plate");
+    std::fs::create_dir_all(plate.join("src")).unwrap();
+    let cargo = std::fs::read_to_string(root.join("modules/armor/Cargo.toml"))
+        .unwrap()
+        .replace("luna-example-armor", "luna-example-plate");
+    let [manifest, script] = WEARER;
+    let files = [
+        ("Cargo.toml", cargo.as_str()),
+        (
+            "build.rs",
+            "fn main() {\n    luna_tsc::build(\"plate.luna\").unwrap();\n}\n",
+        ),
+        ("src/lib.rs", PLATE_RUST),
+        (
+            "plate.luna",
+            &manifest.1.replace("game.wearer", "game.plate"),
+        ),
+        ("plate.ts", &script.1.replace("game.wearer", "game.plate")),
+    ];
+    for (file, text) in files {
+        std::fs::write(plate.join(file), text).unwrap();
+    }
+    let (ok, out) = build(&path);
+    assert!(ok, "{out}");
+    let mut app = Project::open(&path).unwrap().app(&[]).unwrap();
+    for module in ["game.armor", "game.plate"] {
+        let entry = listed(&mut app, module);
+        assert_eq!(entry["form"], "compiled", "{entry}");
+    }
+}

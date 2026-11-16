@@ -6,6 +6,7 @@ mod boundary;
 mod cache;
 mod capability;
 mod core_module;
+pub mod cpu;
 mod docs;
 mod hot;
 mod invoke;

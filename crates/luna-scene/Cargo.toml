@@ -21,8 +21,6 @@ luna-platform = { path = "../luna-platform" }
 luna-data = { path = "../luna-data" }
 # The `.luna` text import descriptions, presets, projects and packages are still written in.
 luna-format = { path = "../luna-format" }
-# Whether a compiled module's library is of the module as it is, before a pack ships it.
-luna-tsc = { path = "../luna-tsc" }
 # The clock assets age on, shared with the VRAM cache.
 luna-resource = { path = "../luna-resource", default-features = false, features = ["contract"] }
 glam = "0.34"
@@ -31,6 +29,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Whether a compiled module's library is of the module as it is, before a pack ships it.
+luna-tsc = { path = "../luna-tsc" }
 # A packaged native build maps its pack.
 memmap2.workspace = true
 
