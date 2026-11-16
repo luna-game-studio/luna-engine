@@ -1,77 +1,11 @@
 # The tests of the sample (tests/test262.rs) that are in scope and fail, under what is
 # missing, each with the slice that brings it. A test listed here that passes fails the run.
 
-["the built-in function concat"]
-"test/built-ins/Array/prototype/concat/Array.prototype.concat_spreadable-string-wrapper.js" = "C"
-
-["the built-in function every"]
-"test/built-ins/Array/prototype/every/15.4.4.16-5-1.js" = "C"
-"test/built-ins/Array/prototype/every/15.4.4.16-7-c-ii-2.js" = "C"
-
 ["the built-in function filter"]
-"test/built-ins/Array/prototype/filter/15.4.4.20-5-2.js" = "C"
 "test/built-ins/Iterator/prototype/filter/predicate-args.js" = "C"
 
-["the built-in function find"]
-"test/intl402/FallbackSymbol/per-realm.js" = "C"
-
-["the built-in function flat"]
-"test/built-ins/Array/prototype/flat/empty-array-elements.js" = "C"
-
-["the built-in function forEach"]
-"test/intl402/Collator/test-option-numeric-and-caseFirst.js" = "C"
-"test/intl402/Date/prototype/throws-same-exceptions-as-DateTimeFormat.js" = "C"
-"test/intl402/DateTimeFormat/prototype/format/throws-value-non-finite.js" = "C"
-"test/intl402/DateTimeFormat/timezone-invalid.js" = "C"
-"test/intl402/DisplayNames/options-type-valid.js" = "C"
-"test/intl402/DurationFormat/prototype/format/negative-zero.js" = "C"
-"test/intl402/DurationFormat/prototype/formatToParts/formatToParts-style-short-en.js" = "C"
-"test/intl402/DurationFormat/prototype/formatToParts/negative-duration-with-leading-zero-style-long-en.js" = "C"
-"test/intl402/Intl/getCanonicalLocales/preferred-grandfathered.js" = "C"
-"test/intl402/Intl/getCanonicalLocales/unicode-ext-canonicalize-subdivision.js" = "C"
-"test/intl402/NumberFormat/casing-numbering-system-options.js" = "C"
-"test/intl402/NumberFormat/constructor-unit.js" = "C"
-"test/intl402/NumberFormat/prototype/format/format-rounding-increment-20.js" = "C"
-"test/intl402/NumberFormat/prototype/format/format-rounding-mode-floor.js" = "C"
-"test/intl402/NumberFormat/prototype/format/format-significant-digits.js" = "C"
-"test/intl402/NumberFormat/taint-Object-prototype.js" = "C"
-"test/intl402/PluralRules/prototype/select/non-finite.js" = "C"
-"test/intl402/RelativeTimeFormat/constructor/constructor/locales-invalid.js" = "C"
-"test/intl402/String/prototype/localeCompare/taint-Intl-Collator.js" = "C"
-"test/intl402/supportedLocalesOf-consistent-with-resolvedOptions.js" = "C"
-
-["the built-in function from"]
-"test/built-ins/Array/from/calling-from-valid-2.js" = "C"
-
 ["the built-in function includes"]
-"test/built-ins/Array/prototype/includes/sparse.js" = "C"
 "test/intl402/Intl/supportedValuesOf/currencies-accepted-by-DisplayNames.js" = "C"
-
-["the built-in function indexOf"]
-"test/built-ins/Array/prototype/indexOf/15.4.4.14-5-16.js" = "C"
-"test/built-ins/Array/prototype/indexOf/15.4.4.14-9-b-i-28.js" = "C"
-"test/built-ins/Object/property-order.js" = "C"
-
-["the built-in function lastIndexOf"]
-"test/built-ins/Array/prototype/lastIndexOf/15.4.4.15-1-6.js" = "C"
-"test/built-ins/Array/prototype/lastIndexOf/15.4.4.15-5-5.js" = "C"
-"test/built-ins/Array/prototype/lastIndexOf/15.4.4.15-8-b-ii-9.js" = "C"
-
-["the built-in function map"]
-"test/built-ins/Array/prototype/map/15.4.4.19-8-c-ii-1.js" = "C"
-
-["the built-in function reduceRight"]
-"test/built-ins/Array/prototype/reduceRight/15.4.4.22-8-b-iii-1-6.js" = "C"
-"test/built-ins/Array/prototype/reduceRight/15.4.4.22-9-c-ii-12.js" = "C"
-
-["the built-in function slice"]
-"test/built-ins/Array/prototype/slice/S15.4.4.10_A1.1_T5.js" = "C"
-
-["the built-in function some"]
-"test/built-ins/Array/prototype/some/15.4.4.17-7-c-iii-26.js" = "C"
-
-["the built-in function sort"]
-"test/built-ins/Array/prototype/sort/stability-513-elements.js" = "C"
 
 ["the built-in Reflect"]
 "test/built-ins/Reflect/ownKeys/target-is-not-object-throws.js" = "C10"
@@ -93,18 +27,6 @@
 
 ["the global WeakRef"]
 "test/built-ins/Object/seal/seal-weakref.js" = "C12"
-
-["the built-in Array"]
-"test/built-ins/Array/prototype/filter/15.4.4.20-1-10.js" = "C4"
-"test/built-ins/Array/prototype/filter/15.4.4.20-9-c-ii-19.js" = "C4"
-"test/built-ins/Array/prototype/forEach/15.4.4.18-3-21.js" = "C4"
-"test/built-ins/Array/prototype/forEach/15.4.4.18-7-c-i-21.js" = "C4"
-"test/built-ins/Array/prototype/pop/set-length-array-length-is-non-writable.js" = "C4"
-"test/built-ins/Array/prototype/reduce/15.4.4.21-3-23.js" = "C4"
-"test/built-ins/Array/prototype/reduce/15.4.4.21-9-c-ii-18.js" = "C4"
-"test/built-ins/Array/prototype/reduceRight/15.4.4.22-3-18.js" = "C4"
-"test/built-ins/Array/prototype/some/15.4.4.17-2-12.js" = "C4"
-"test/built-ins/Array/prototype/some/15.4.4.17-7-9.js" = "C4"
 
 ["the global ArrayBuffer"]
 "test/built-ins/ArrayBuffer/length.js" = "C5"
@@ -184,9 +106,6 @@
 "test/built-ins/Iterator/prototype/reduce/get-next-method-only-once.js" = "C9"
 "test/built-ins/Iterator/prototype/take/prop-desc.js" = "C9"
 
-["Intl.Segmenter"]
-"test/intl402/Segmenter/prototype/resolvedOptions/order.js" = "I3"
-
 ["Intl.NumberFormat"]
 "test/intl402/NumberFormat/prototype/format/unit-en-US.js" = "I2"
 
@@ -238,6 +157,9 @@
 "test/language/statementList/eval-class-arrow-function-assignment-expr.js" = "M2"
 "test/language/statements/class/elements/nested-direct-eval-err-contains-newtarget.js" = "M2"
 "test/language/statements/for-of/cptn-decl-itr.js" = "M2"
+
+["the host's createRealm"]
+"test/intl402/FallbackSymbol/per-realm.js" = "M2"
 
 ["the host's evalScript"]
 "test/language/global-code/script-decl-var-collision.js" = "M2"

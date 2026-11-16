@@ -33,6 +33,12 @@ impl Runtime {
         self.alloc_object(proto, vec![length], slots, Class::Array(Some(elements)))
     }
 
+    /// ECMA-262's IsArray: whether `value` is an array.
+    pub fn is_array(&mut self, value: &Value) -> Result<bool, Exception> {
+        let object = self.heap.payload::<JsObject>(value);
+        Ok(object.is_some_and(|object| matches!(object.class, Class::Array(_))))
+    }
+
     /// The `length` of an array.
     pub fn array_length(&self, array: &Object) -> u32 {
         let length = self.heap.get(array).slots[LENGTH as usize].as_number();

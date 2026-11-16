@@ -1,7 +1,7 @@
 // The own property keys, in order, of the global object and of every intrinsic of ECMA-262
 // clauses 19 and 20: Object, Function, Boolean, Symbol, Error, the native errors and
 // AggregateError, each with its prototype, and %ThrowTypeError%; and of those of the later
-// clauses luna-js has: Number, Math, BigInt, String, JSON, Date, RegExp; and ECMA-402's
+// clauses luna-js has: Number, Math, BigInt, String, JSON, Date, RegExp, Array; and ECMA-402's
 // Intl with its constructors. ECMA-262 orders an
 // object's keys by when each was created and leaves the order an implementation creates
 // an intrinsic's properties in to it; luna-js creates them in official QuickJS's order.
@@ -16,7 +16,8 @@
 //     Symbol.toStringTag, Symbol.dispose, Symbol.asyncDispose, Error.isError,
 //     Function.prototype's fileName, lineNumber and columnNumber, Math.sumPrecise,
 //     JSON.isRawJSON and JSON.rawJSON, Promise.allKeyed and Promise.allSettledKeyed, and the
-//     iterator helpers chunks, windows, includes and join with Iterator.prototype[Symbol.dispose]
+//     Array.fromAsync, the iterator helpers chunks, windows, includes and join with
+//     Iterator.prototype[Symbol.dispose]
 //     and AsyncIterator.prototype[Symbol.asyncDispose];
 //   - %IntlSegmentIteratorPrototype%'s Symbol.toStringTag, which ECMA-402 gives it and
 //     official QuickJS does not;
@@ -95,6 +96,11 @@ list("a regular expression", /a/g, [], []);
 list("%RegExpStringIteratorPrototype%", Object.getPrototypeOf(/a/[Symbol.matchAll]("")), [], []);
 list("String", String, [], []);
 list("String.prototype", String.prototype, [], []);
+list("Array", Array, ["fromAsync"], []);
+list("Array.prototype", Array.prototype, [], []);
+list("Array.prototype[Symbol.unscopables]", Array.prototype[Symbol.unscopables], [], []);
+list("%ArrayIteratorPrototype%", Object.getPrototypeOf([][Symbol.iterator]()), [], []);
+list("an array", [1, 2], [], []);
 
 // ECMA-402's: Intl and its constructors, each with its prototype. Never compared: what the
 // 13th edition adds to Intl.Locale (variants, firstDayOfWeek and the locale-info getters).

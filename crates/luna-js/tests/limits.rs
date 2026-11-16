@@ -739,6 +739,11 @@ fn long_work() -> Vec<(&'static str, String, String)> {
             "",
             "s.localeCompare(s + 'b');",
         ),
+        (
+            "Array's methods",
+            "var big = []; for (var i = 0; i < 1000000; i++) big.push(i);",
+            "big.indexOf(-1);",
+        ),
     ];
     cases
         .into_iter()
@@ -970,6 +975,54 @@ fn a_large_bigint_s_power_and_its_text_stop_on_a_small_budget() {
         ("var big = 7n ** 100000n;", "big.toString();"),
         ("var big = 7n ** 100000n;", "big.toString(3);"),
         ("var text = String(7n ** 100000n);", "BigInt(text);"),
+    ] {
+        let mut host = Host::new();
+        host.run("setup.js", setup).unwrap();
+        host.rt.refuel(10_000);
+        let thrown = host.run("work.js", work).unwrap_err();
+        assert_eq!(thrown.terminated, Some(Terminated::Fuel), "{work}");
+    }
+}
+
+#[test]
+fn array_methods_on_long_arrays_stop_on_a_small_budget() {
+    // A dense array, an array with holes and an array-like of a million elements; a sort of
+    // ten thousand, which compares about 130,000 times.
+    let setup = "var big = []; for (var i = 0; i < 1000000; i++) big.push(i);
+        var holey = big.slice(); holey[2000000] = 1; var like = { length: 1000000 };
+        var some = big.slice(0, 10000).reverse(); var nested = [big, [big]];
+        function id(x) { return x; }";
+    for work in [
+        "big.indexOf(-1);",
+        "big.lastIndexOf(-1);",
+        "big.includes(-1);",
+        "Array.prototype.indexOf.call(like, -1);",
+        "holey.indexOf(-1);",
+        "big.slice();",
+        "big.concat(big);",
+        "big.splice(0, 1);",
+        "big.reverse();",
+        "big.fill(0);",
+        "big.copyWithin(0, 1);",
+        "big.toReversed();",
+        "big.toSpliced(0, 1);",
+        "big.with(0, 1);",
+        "big.toSorted();",
+        "big.shift();",
+        "big.unshift(0);",
+        "big.flat();",
+        "nested.flat(Infinity);",
+        "Array.from(big);",
+        "Array.from(like);",
+        "Array.of.apply(null, big.slice(0, 60000));",
+        "Array.prototype.fill.call(like, 0);",
+        "Array.prototype.reverse.call(like);",
+        "Array.prototype.lastIndexOf.call(like, 1);",
+        "some.sort();",
+        "some.sort(function (a, b) { return a - b; });",
+        "like.length = 1e9; Array.prototype.includes.call(like, 1);",
+        "new Array(4294967295).join();",
+        "holey.length = 0;",
     ] {
         let mut host = Host::new();
         host.run("setup.js", setup).unwrap();

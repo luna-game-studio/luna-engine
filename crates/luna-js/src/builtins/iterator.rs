@@ -58,16 +58,6 @@ pub(super) fn install(rt: &mut Runtime) {
     rt.method(&array_iterator, "next", 0, array_iterator_next);
     to_string_tag(rt, &array_iterator, "Array Iterator");
 
-    let array_prototype = rt.intrinsic_object(Intrinsic::ArrayPrototype);
-    rt.methods(
-        &array_prototype,
-        &[("keys", 0, array_keys), ("entries", 0, array_entries)],
-    );
-    let values = rt.method(&array_prototype, "values", 0, array_values);
-    rt.set_intrinsic(Intrinsic::ArrayPrototypeValues, values.clone().into());
-    let key = Name::fixed(Atom::SYMBOL_ITERATOR);
-    rt.define(&array_prototype, &key, values.into(), HIDDEN);
-
     let string_iterator = rt.object_with_proto(&iterator_prototype.into());
     rt.set_intrinsic(
         Intrinsic::StringIteratorPrototype,
@@ -132,15 +122,15 @@ fn array_iterator_of(call: &mut Call<'_>, this: Value, kind: ListKind) -> Comple
     Ok(call.rt.array_iterator(object.into(), kind))
 }
 
-fn array_values(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
+pub(crate) fn array_values(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
     array_iterator_of(call, this, ListKind::Values)
 }
 
-fn array_keys(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
+pub(crate) fn array_keys(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
     array_iterator_of(call, this, ListKind::Keys)
 }
 
-fn array_entries(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
+pub(crate) fn array_entries(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
     array_iterator_of(call, this, ListKind::Entries)
 }
 
