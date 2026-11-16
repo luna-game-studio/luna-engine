@@ -206,6 +206,31 @@ fn a_manifest_with_neither_script_nor_library_is_an_error_naming_both_keys() {
     );
 }
 
+#[test]
+fn a_manifest_with_both_script_and_library_is_an_error_naming_both_keys() {
+    let path = project(
+        "module-both",
+        &[
+            (
+                "luna.toml",
+                "[project]\nname = \"Both\"\nmodules = [\"luna.script\"]\nmodule_dirs = [\"mods\"]\n",
+            ),
+            (
+                "mods/x/module.toml",
+                "[module]\nname = \"t.x\"\nversion = \"0.1.0\"\nscript = \"x.ts\"\nlibrary = \"x\"\n",
+            ),
+            ("mods/x/x.ts", "export function load() {}\n"),
+        ],
+    );
+    let err = Project::open(&path).unwrap().app(&[]).err().unwrap();
+    assert!(
+        err.contains("mods/x/module.toml")
+            && err.contains("both `script`")
+            && err.contains("`library`"),
+        "{err}"
+    );
+}
+
 /// 你好世界, from Droid Sans Fallback.
 const CJK: &[u8] = include_bytes!("../../luna-text/tests/fonts/cjk_subset.ttf");
 

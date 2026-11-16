@@ -728,6 +728,12 @@ impl Project {
     ) -> Result<String, ModuleError> {
         let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
         let name = &manifest.name;
+        if manifest.script.is_some() && manifest.library.is_some() {
+            return Err(ModuleError::Failed(format!(
+                "the manifest of `{name}` names both `script`, a script module's entry file, and \
+                 `library`, a native module's library; a module is one or the other"
+            )));
+        }
         if manifest.script.is_some() {
             if self.packs.is_empty() {
                 return luna_script::load(app, self.root.join(path));
