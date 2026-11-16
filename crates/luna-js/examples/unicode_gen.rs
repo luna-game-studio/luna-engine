@@ -610,7 +610,9 @@ fn tables(texts: &BTreeMap<&str, String>) -> String {
     .unwrap();
 
     // The properties of strings: the code points and the sequences of each.
-    let mut string_properties: BTreeMap<&str, (Vec<(u32, u32)>, Vec<Vec<u32>>)> = BTreeMap::new();
+    // Each property's ranges of code points and its sequences.
+    type Sequences = (Vec<(u32, u32)>, Vec<Vec<u32>>);
+    let mut string_properties: BTreeMap<&str, Sequences> = BTreeMap::new();
     for file in ["emoji-sequences.txt", "emoji-zwj-sequences.txt"] {
         for fields in lines(&texts[file]) {
             let (ranges, strings) = string_properties.entry(fields[1]).or_default();
