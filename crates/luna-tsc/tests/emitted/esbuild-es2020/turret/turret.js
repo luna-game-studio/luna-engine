@@ -1,4 +1,4 @@
-import { api, channel, component, entity, f32, system, u32, Status } from "luna";
+import { api, channel, component, entity, f32, record, system, u32, Status } from "luna";
 import { Transform } from "luna.scene";
 import { query } from "luna.physics";
 const Turret = component("game.turret::Turret", {
@@ -8,6 +8,18 @@ const Turret = component("game.turret::Turret", {
   shots: u32
 }, { default: { range: 20 } });
 const Fired = channel("game.turret::Fired", { turret: entity, target: entity }, { capacity: 256 });
+const TurretRef = record("game.turret.v1::TurretRef", { turret: entity });
+const TurretState = record("game.turret.v1::TurretState", {
+  target: entity,
+  shots: u32,
+  cooldown: f32
+});
+const Reload = record("game.turret.v1::Reload", { turret: entity, cooldown: f32 });
+const Shots = record("game.turret.v1::Shots", { shots: u32 });
+const TurretV1 = api("game.turret.v1", { minor: 0 }, {
+  state: { since: 0, thread: "chunk", status: ["OK", "NOT_FOUND"], input: TurretRef, output: TurretState },
+  reload: { since: 0, thread: "exclusive", status: ["OK", "NOT_FOUND"], input: Reload, output: Shots }
+});
 const COOLDOWN = 1;
 function turret(cx, e) {
   const t = cx.registry.get(e, Turret);
@@ -44,7 +56,7 @@ function load() {
       }
     }
   });
-  api.provide("game.turret.v1", {
+  api.provide(TurretV1, {
     state(cx, { turret: e }) {
       const t = turret(cx, e);
       return { target: t.target, shots: t.shots, cooldown: t.cooldown };
@@ -58,7 +70,12 @@ function load() {
 }
 export {
   Fired,
+  Reload,
+  Shots,
   Turret,
+  TurretRef,
+  TurretState,
+  TurretV1,
   load
 };
 //# sourceMappingURL=turret.js.map

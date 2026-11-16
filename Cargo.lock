@@ -3247,7 +3247,6 @@ dependencies = [
  "luna-app",
  "luna-data",
  "luna-ecs",
- "luna-format",
  "luna-logic",
  "luna-physics-module",
  "luna-scene",

@@ -194,3 +194,35 @@ fn a_rust_module_calls_a_script_api_through_a_facade() {
     assert_eq!(missing, Err(luna_abi::status::NOT_FOUND));
     assert_eq!(state(&app, "game.turret"), Some(ModuleState::Enabled));
 }
+
+#[test]
+fn a_script_table_must_match_its_lock_by_the_append_only_rules() {
+    let locks = std::path::Path::new("examples/turret/api");
+    luna_app::testing::check_api_locks(turret_app, "game.turret", locks).unwrap();
+
+    // The turret's table as a script that changed `reload`'s output since the lock.
+    let changed = || {
+        let mut app = app();
+        let js = r#"
+          import { api, entity, f32, record, u32 } from "luna";
+          const Ref = record("game.turret.v1::TurretRef", { turret: entity });
+          const State = record("game.turret.v1::TurretState", { target: entity, shots: u32, cooldown: f32 });
+          const Reload = record("game.turret.v1::Reload", { turret: entity, cooldown: f32 });
+          const T = api("game.turret.v1", { minor: 0 }, {
+            state: { since: 0, thread: "chunk", status: ["OK", "NOT_FOUND"], input: Ref, output: State },
+            reload: { since: 0, thread: "exclusive", status: ["OK", "NOT_FOUND"], input: Reload, output: State },
+          });
+          export function load() { api.provide(T, { state() {}, reload() {} }); }
+        "#;
+        script(
+            &mut app,
+            "game.turret",
+            "provides.apis = { \"game.turret.v1\" = 0 }\n",
+            js,
+        )
+        .unwrap();
+        app
+    };
+    let problems = luna_app::testing::check_api_locks(changed, "game.turret", locks).unwrap_err();
+    assert!(problems[0].contains("`reload` changed"), "{problems:?}");
+}

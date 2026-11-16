@@ -375,15 +375,10 @@ fn gather(
         let exports = app.exports(name)?;
         Some(crate::contract::ContractModule::new(&app.registry, &exports).typed(name))
     });
-    let provides = app
-        .exports(&found.module)
-        .map(|e| e.apis)
-        .unwrap_or_default();
     Ok(luna_tsc::Module {
         name: found.module.clone(),
         files: program.sources.clone(),
         contracts: contracts.collect(),
-        provides,
     })
 }
 

@@ -35,8 +35,6 @@ pub struct Module {
     pub files: Vec<(String, String)>,
     /// The contract modules its files import, by module name.
     pub contracts: Vec<Contract>,
-    /// The descriptions of the API tables it provides, as the host describes them.
-    pub provides: Vec<Value>,
 }
 
 /// What a module's contract module exports, by export name: component and channel descriptors
@@ -302,7 +300,7 @@ fn checked<R>(
         .cloned()
         .collect();
     typed_against.sort_by(|a, b| a.module.cmp(&b.module));
-    let mut cx = check::Ctx::new(files, &front, &module.contracts, &module.provides);
+    let mut cx = check::Ctx::new(files, &front, &module.contracts);
     // The functions the Rust part may call are typed by their annotations, as a compiled
     // caller types a helper.
     let (exports, warned) = match rust {
@@ -351,6 +349,9 @@ fn checked<R>(
             .collect(),
         ts,
         exports,
+        apis: (cx.files.iter())
+            .flat_map(|f| f.tables.iter().filter_map(|d| d.table.clone().ok()))
+            .collect(),
     };
     Ok(then(&cx, &typed, &m))
 }
@@ -444,14 +445,10 @@ pub fn build_at(
     let Sources {
         name,
         dir,
-        text,
         files,
         imports,
+        ..
     } = sources(path)?;
-    let manifest = path.display().to_string();
-    let read = |p: &std::path::Path| {
-        std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))
-    };
     let mut lines = vec![format!("cargo:rerun-if-changed={}", path.display())];
     for (file, _) in &files {
         lines.push(format!(
@@ -467,19 +464,10 @@ pub fn build_at(
         }
         contracts.push(part.contract);
     }
-    let mut provides = Vec::new();
-    for api in provided(&text).map_err(|why| format!("{manifest}: {why}"))? {
-        let file = dir.join("api").join(format!("{api}.luna"));
-        let table = read(&file)?;
-        let table = api_description(&table).map_err(|why| format!("{}: {why}", file.display()))?;
-        lines.push(format!("cargo:rerun-if-changed={}", file.display()));
-        provides.push(table);
-    }
     let output = compile(&Module {
         name,
         files,
         contracts,
-        provides,
     })?;
     lines.extend(output.warnings.iter().map(|w| format!("cargo:warning={w}")));
     // Written only when changed, so a build that watches the files rebuilds only then.
@@ -689,65 +677,6 @@ fn module_table(text: &str) -> Result<luna_data::Table, String> {
         .ok_or_else(|| "1:1: a module manifest has a `[module]` table".into())
 }
 
-/// The API tables manifest `text` says the module provides (`provides.apis`), by name.
-fn provided(text: &str) -> Result<Vec<String>, String> {
-    let module = module_table(text)?;
-    let apis = module
-        .get("provides")
-        .and_then(|p| p.as_table()?.get("apis"));
-    let Some(apis) = apis else {
-        return Ok(Vec::new());
-    };
-    let apis = apis
-        .as_table()
-        .ok_or("`provides.apis` is a table from API table name to minor")?;
-    Ok(apis.iter().map(|(k, _)| k.name.clone()).collect())
-}
-
-/// An API description file's `text` in the JSON form the host describes a table by: `{api:
-/// {name, minor}, functions: [{name, since, thread, status, input, output}]}`.
-pub fn api_description(text: &str) -> Result<Value, String> {
-    use luna_format::Value as V;
-    fn json(v: &V) -> Value {
-        match v {
-            V::Bool(b) => Value::Bool(*b),
-            V::Int(i) => serde_json::json!(i),
-            V::Float { value, .. } | V::Number { value, .. } => serde_json::json!(value),
-            V::Word(s) | V::Str(s) | V::Text(s) | V::Local(s) => Value::String(s.clone()),
-            V::Tuple(l) | V::List(l) => Value::Array(l.iter().map(json).collect()),
-            V::Map(m) => Value::Object(m.iter().map(|(k, v)| (k.clone(), json(v))).collect()),
-            _ => Value::Null,
-        }
-    }
-    /// `section`'s name, attributes and `key = value` lines (dotted keys nest).
-    fn object(section: &luna_format::Section) -> Value {
-        let mut o = serde_json::json!({ "name": section.name });
-        for (k, v) in &section.attrs {
-            o[k] = json(v);
-        }
-        for line in &section.lines {
-            let luna_format::Op::Set(v) = &line.op else {
-                continue;
-            };
-            let mut at = &mut o;
-            for key in line.key.split('.') {
-                at = &mut at[key];
-            }
-            *at = json(v);
-        }
-        o
-    }
-    let doc = luna_format::parse(text).map_err(|e| e.to_string())?;
-    let Some(api) = doc.sections.first().filter(|s| s.kind == "api") else {
-        return Err("an API description starts with `[api <table> minor=<n>]`".into());
-    };
-    let functions = doc.sections.iter().filter(|s| s.kind == "function");
-    Ok(serde_json::json!({
-        "api": object(api),
-        "functions": functions.map(object).collect::<Vec<_>>(),
-    }))
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
@@ -811,6 +740,36 @@ mod tests {
         let of = super::fingerprint(&loaded.name, &files, &[]);
         assert!(rust.contains(&format!("{of:016x}")), "no {of:016x}");
         assert!(dir.join("report.json").is_file());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_build_report_is_report_json() {
+        let dir = std::env::temp_dir().join(format!("luna-tsc-report-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |p: &str, t: &str| std::fs::write(dir.join(p), t).unwrap();
+        write(
+            "module.toml",
+            "[module]\nname = \"t.report\"\nversion = \"0.1.0\"\nscript = \"m.ts\"\n",
+        );
+        write(
+            "m.ts",
+            "export function twice(x: number): number { return x * 2; }\n\
+             export function load(): void { twice(1); }\n",
+        );
+        super::build_at(&dir.join("module.toml"), None, &dir, None).unwrap();
+        let text = std::fs::read_to_string(dir.join("report.json")).unwrap();
+        let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(report["module"], "t.report");
+        let counted = report["compiled"]
+            .as_u64()
+            .zip(report["interpreted"].as_u64());
+        assert_eq!(counted.map(|(c, i)| c + i), Some(2), "{report}");
+        let keys: Vec<&str> = (report["functions"].as_array().unwrap().iter())
+            .map(|f| f["key"].as_str().unwrap())
+            .collect();
+        assert_eq!(keys, ["m.ts#twice", "m.ts#load"]);
+        assert!(!dir.join("report.luna").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

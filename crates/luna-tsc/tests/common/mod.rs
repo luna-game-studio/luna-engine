@@ -19,7 +19,6 @@ pub fn build(name: &str, source: &str) -> Result<luna_tsc::testing::Built, Strin
         name: name.into(),
         files: vec![("main.ts".into(), source.into())],
         contracts: Vec::new(),
-        provides: Vec::new(),
     };
     luna_tsc::testing::build(&module, &manifest(name))
 }

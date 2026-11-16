@@ -524,7 +524,6 @@ fn compiled_library(name: &str, js: &str) -> std::path::PathBuf {
         name: name.into(),
         files: vec![("main.js".into(), js.into())],
         contracts: Vec::new(),
-        provides: Vec::new(),
     };
     let manifest = format!("[module]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
     let built = luna_tsc::testing::build(&module, &manifest).unwrap();
@@ -705,7 +704,6 @@ mod tier {
             name: name.into(),
             files: vec![("main.js".into(), js.into())],
             contracts: Vec::new(),
-            provides: Vec::new(),
         };
         let once = || {
             let start = Instant::now();

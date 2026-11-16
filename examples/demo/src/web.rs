@@ -114,24 +114,14 @@ export function load() {
 }
 "#;
 
-const DOUBLE: &str = r#"
-[api check.p.v1 minor=0]
-
-[function double since=0 thread=chunk]
-input.name = Number
-input.size = 4
-input.align = 4
-input.fields = [{name = value, offset = 0, kind = u32, count = 1}]
-output.name = Number
-output.size = 4
-output.align = 4
-output.fields = [{name = value, offset = 0, kind = u32, count = 1}]
-"#;
-
-/// Provides `check.p.v1`.
-const PROVIDER: &str = r#"import { api } from "luna";
+/// Provides `check.p.v1`, which it declares.
+const PROVIDER: &str = r#"import { api, record, u32 } from "luna";
+const Number = record("check.p.v1::Number", { value: u32 });
+const P = api("check.p.v1", { minor: 0 }, {
+  double: { since: 0, thread: "chunk", input: Number, output: Number },
+});
 export function load() {
-  api.provide("check.p.v1", { double(cx, { value }) { return { value: value * 2 }; } });
+  api.provide(P, { double(cx, { value }) { return { value: value * 2 }; } });
 }
 "#;
 
@@ -171,8 +161,7 @@ pub fn script_paths() -> String {
         .expect("luna.script module");
     let manifest = r#"{"module": {"name": "check.p", "version": "0.1.0", "script": "p.js",
         "provides": {"apis": {"check.p.v1": 0}}}}"#;
-    let files = [("p.js", PROVIDER), ("api/check.p.v1.luna", DOUBLE)];
-    luna::luna_script::load_files(&mut app, manifest, files).expect("the provider");
+    luna::luna_script::load_files(&mut app, manifest, [("p.js", PROVIDER)]).expect("the provider");
     let manifest = r#"{"module": {"name": "check.u", "version": "0.1.0", "script": "u.js",
         "uses": {"apis": {"check.p.v1": 0}}}}"#;
     luna::luna_script::load_files(&mut app, manifest, [("u.js", USER)]).expect("the user");

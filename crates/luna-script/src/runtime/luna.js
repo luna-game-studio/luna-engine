@@ -132,7 +132,7 @@ export function hint(t, h) {
 
 /** Lays `fields` out in declaration order with C alignment. */
 function layout(name, fields, opts) {
-  if (typeof name !== "string") throw new Status("INVALID", "a component or channel needs a string name");
+  if (typeof name !== "string") throw new Status("INVALID", "a component, channel or record needs a string name");
   let offset = 0, align = 1;
   const out = [];
   for (const field in fields) {
@@ -290,7 +290,7 @@ function cached(f) {
 function handle(desc, id) {
   const h = { name: desc.name, id, desc, fields: desc.fields.map((f) => ({ ...f, set: setter(f.name) })) };
   // The record `get` reads into: the host copies the row in, no buffer is made per call.
-  h.scratch = record(desc);
+  h.scratch = slot(desc);
   // The record sends, spawns and inserts write into, from the defaults on.
   h.encode = encoder(desc, 1);
   // A chunk's sends to it without payload, batched: `rows` records in `encode.buffer`.
@@ -333,7 +333,7 @@ function encoder(desc, rows) {
 /** One record of layout `desc` in a buffer of its own, for API calls: `put(values)` zeroes it
  *  and writes the given fields, `take(into)` reads every field into `into` (array fields into
  *  the arrays already there). */
-function record(desc) {
+function slot(desc) {
   const buffer = new ArrayBuffer(desc.size), bytes = new Uint8Array(buffer);
   const [w, bindW] = makeView(desc, WRITE, desc.name, true);
   const [r, bindR] = makeView(desc, READ, desc.name);
@@ -516,7 +516,7 @@ function wrap(name) {
   const { handle: h, description } = JSON.parse(check(raw.use_api(name)));
   const wrapper = {};
   description.functions.forEach((f, entry) => {
-    const input = record(f.input), output = record(f.output), out = {};
+    const input = slot(f.input), output = slot(f.output), out = {};
     wrapper[f.name] = (values) => {
       input.put(values);
       check(raw.api_call(h, entry, input.buffer, output.buffer));
@@ -528,41 +528,74 @@ function wrap(name) {
   return wrapper;
 }
 
-/** API tables: `use` the tables the manifest's `uses.apis` lists, `provide` those its
- *  `provides.apis` lists. */
-export const api = Object.freeze({
-  /** A wrapper over `table` (a contract module's constant, or the table's name): one function
-   *  per entry taking the input record and returning the output record, which the next call of
-   *  the same entry overwrites. A negative status throws `Status`. Valid only while the module
-   *  loads; the wrapper works in its chunks, capabilities and API entries. */
-  use(table) {
-    registering("api.use()");
-    const name = tableName(table, "api.use()");
-    if (!used.has(name)) used.set(name, wrap(name));
-    return used.get(name);
+/** The record `name` with `fields` (`{x: f32}`), laid out as `component()` lays out its fields:
+ *  an API entry's input or output. */
+export function record(name, fields) {
+  const desc = layout(name, fields);
+  const out = desc.fields.map(({ name, offset, kind, count }) => ({ name, offset, kind, count }));
+  return sealed({ ...desc, fields: out });
+}
+
+/** A frozen copy of `v`, all the way down: a declaration nobody can change after it is made. */
+const sealed = (v) => Object.freeze(Array.isArray(v) ? v.map(sealed)
+  : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, sealed(x)])) : v);
+
+const ENTRY = ["since", "thread", "status", "deprecated"];
+
+/** API tables: `api(name, { minor }, entries)` declares one, `use` takes the tables the
+ *  manifest's `uses.apis` lists, `provide` serves those its `provides.apis` lists. */
+export const api = Object.freeze(Object.assign(
+  /** Declares table `name` at `minor` with `entries` in order (ids 0, 1, …), each `{ since,
+   *  thread, status?, deprecated?, input, output }` over `record()`s: its description. */
+  function api(name, opts, entries) {
+    if (typeof name !== "string" || !opts || !entries) throw new Status("INVALID", "api(name, { minor }, entries)");
+    const functions = Object.keys(entries).map((entry) => {
+      const e = entries[entry], f = { name: entry };
+      for (const k of ENTRY) if (e[k] !== undefined) f[k] = e[k];
+      for (const k of ["input", "output"]) {
+        if (!e[k] || !Array.isArray(e[k].fields)) throw new Status("INVALID", `${name}: \`${entry}\` needs an ${k} record()`);
+        f[k] = e[k];
+      }
+      return f;
+    });
+    const minor = opts.minor ?? 0;
+    return sealed({ name, minor, description: { api: { name, minor }, functions } });
   },
-  /** Provides table `name`, described by `api/<name>.luna` beside the manifest, with one
-   *  function per entry in `impl`: `entry(cx, input)` returns the output record or fills
-   *  `cx.out`. A thrown `Status` is the caller's status. Valid only while the module loads. */
-  provide(name, impl) {
-    registering("api.provide()");
-    name = tableName(name, "api.provide()");
-    if (!impl || typeof impl !== "object") throw new Status("INVALID", `api.provide(\`${name}\`) needs an object of entry functions`);
-    const index = provided.length;
-    // The entries the module's library compiled, with what they capture.
-    const linked = {};
-    for (const k of Object.keys(impl)) {
-      const tag = typeof impl[k] === "function" ? tags.get(impl[k]) : undefined;
-      if (tag) linked[k] = { compiled: tag.key, captures: captureValues(tag.caps) };
-    }
-    const description = JSON.parse(check(raw.provide_api(name, index, JSON.stringify(linked))));
-    provided.push(description.functions.map((f) => {
-      const fn = impl[f.name];
-      if (typeof fn !== "function") throw new Status("INVALID", `api.provide(\`${name}\`) has no function for entry \`${f.name}\``);
-      return { fn, input: record(f.input), output: record(f.output) };
-    }));
+  {
+    /** A wrapper over `table` (a contract module's constant, or the table's name): one function
+     *  per entry taking the input record and returning the output record, which the next call of
+     *  the same entry overwrites. A negative status throws `Status`. Valid only while the module
+     *  loads; the wrapper works in its chunks, capabilities and API entries. */
+    use(table) {
+      registering("api.use()");
+      const name = tableName(table, "api.use()");
+      if (!used.has(name)) used.set(name, wrap(name));
+      return used.get(name);
+    },
+    /** Provides `table`, declared with `api()` and listed in the manifest's `provides.apis`, with
+     *  one function per entry in `impl`: `entry(cx, input)` returns the output record or fills
+     *  `cx.out`. A thrown `Status` is the caller's status. Valid only while the module loads. */
+    provide(table, impl) {
+      registering("api.provide()");
+      if (!table || !table.description) throw new Status("INVALID", "api.provide() takes a table declared with api()");
+      const name = table.name;
+      if (!impl || typeof impl !== "object") throw new Status("INVALID", `api.provide(\`${name}\`) needs an object of entry functions`);
+      const index = provided.length;
+      // The entries the module's library compiled, with what they capture.
+      const linked = {};
+      for (const k of Object.keys(impl)) {
+        const tag = typeof impl[k] === "function" ? tags.get(impl[k]) : undefined;
+        if (tag) linked[k] = { compiled: tag.key, captures: captureValues(tag.caps) };
+      }
+      const description = JSON.parse(check(raw.provide_api(JSON.stringify(table.description), index, JSON.stringify(linked))));
+      provided.push(description.functions.map((f) => {
+        const fn = impl[f.name];
+        if (typeof fn !== "function") throw new Status("INVALID", `api.provide(\`${name}\`) has no function for entry \`${f.name}\``);
+        return { fn, input: slot(f.input), output: slot(f.output) };
+      }));
+    },
   },
-});
+));
 
 function usedTable(table) {
   const name = tableName(table, "cx.api()");

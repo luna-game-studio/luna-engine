@@ -1,0 +1,96 @@
+{
+  "api": {
+    "minor": 0,
+    "name": "game.turret.v1"
+  },
+  "functions": [
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "turret",
+            "offset": 0
+          }
+        ],
+        "name": "game.turret.v1::TurretRef",
+        "size": 8
+      },
+      "name": "state",
+      "output": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "target",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "shots",
+            "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "f32",
+            "name": "cooldown",
+            "offset": 12
+          }
+        ],
+        "name": "game.turret.v1::TurretState",
+        "size": 16
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "thread": "chunk"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "turret",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "f32",
+            "name": "cooldown",
+            "offset": 8
+          }
+        ],
+        "name": "game.turret.v1::Reload",
+        "size": 16
+      },
+      "name": "reload",
+      "output": {
+        "align": 4,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "shots",
+            "offset": 0
+          }
+        ],
+        "name": "game.turret.v1::Shots",
+        "size": 4
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "thread": "exclusive"
+    }
+  ]
+}

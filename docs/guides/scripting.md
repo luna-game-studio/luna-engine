@@ -28,7 +28,7 @@ crates/luna-script/examples/guide/
   docs/component/Spin.md  the Spin component's docs; its fields come from component()
   docs/<name>.md          operations, as for any module
   docs/api/<table>/<e>.md an API entry's docs; its fields and statuses come from the table
-  api/<table>.luna        API tables it provides, with their .lock.luna (§7)
+  api/<table>.lock.json   the lock of each API table it provides (§7)
 ```
 
 The manifest is `module.toml`, with the same fields as a hot module's: a `[module]` table and a `[requires]` table from module name to semver range. It holds only what is read before any code runs and is not said by code: what the module registers is what its `load` registers, which the host records as the module's `owned` data (`module.list`). `script` names the entry file, relative to the manifest. `limits` applies only when the module runs sandboxed (§10):
@@ -164,7 +164,21 @@ Everything that must persist is in the Registry: components, blobs, singletons. 
 
 ## 7. API tables
 
-A table's description lives beside the manifest in `api/<name>.luna` with its lock file `api/<name>.lock.luna` (`[api <name> minor=<n>]` and a `[function]` section per entry). The manifest lists what it provides and uses, each table by name with its minor version:
+A module declares each table it provides in its code: `record(name, fields)` lays out an entry's input or output as `component()` lays out a component's fields, and `api(name, { minor }, entries)` lists the entries in order (their ids are 0, 1, …), each with the minor that added it (`since`), its `thread` (`chunk`, `exclusive` or `any`), the `status` codes it returns, an optional `deprecated` note, and its `input` and `output` records. The runtime builds the table's description from the call, in the shape a Rust table's has; doc comments are for readers of the code, and the entries' prose is in `docs/api/<table>/<entry>.md`. The manifest lists what the module provides and uses, each table by name with its minor version:
+
+```ts
+export const TurretRef = record("game.turret.v1::TurretRef", { turret: entity });
+export const TurretState = record("game.turret.v1::TurretState", {
+  target: entity, shots: u32, cooldown: f32,
+});
+export const Reload = record("game.turret.v1::Reload", { turret: entity, cooldown: f32 });
+export const Shots = record("game.turret.v1::Shots", { shots: u32 });
+
+export const TurretV1 = api("game.turret.v1", { minor: 0 }, {
+  state: { since: 0, thread: "chunk", status: ["OK", "NOT_FOUND"], input: TurretRef, output: TurretState },
+  reload: { since: 0, thread: "exclusive", status: ["OK", "NOT_FOUND"], input: Reload, output: Shots },
+});
+```
 
 ```toml
 provides.apis = { "game.turret.v1" = 0 }
@@ -180,10 +194,10 @@ uses.apis = { "luna.physics.query.v1" = 0 }
         });
 ```
 
-**Provide.** `api.provide(name, impl)` registers the table described by `api/<name>.luna`: `impl[entry](cx, input)` returns the output record or fills `cx.out`, and a thrown `luna.Status` is the caller's status, without a fault. A `chunk` entry's `cx.registry.get` reads only the module's own components (a parallel caller may be writing any other column); an `exclusive` entry also gets `cx.commands`, `cx.send` and `cx.api`, with its commands applied when it returns:
+**Provide.** `api.provide(table, impl)` registers a table `api()` declared, which the manifest's `provides.apis` lists: `impl[entry](cx, input)` returns the output record or fills `cx.out`, and a thrown `luna.Status` is the caller's status, without a fault. A `chunk` entry's `cx.registry.get` reads only the module's own components (a parallel caller may be writing any other column); an `exclusive` entry also gets `cx.commands`, `cx.send` and `cx.api`, with its commands applied when it returns:
 
 ```ts
-  api.provide("game.turret.v1", {
+  api.provide(TurretV1, {
     state(cx: ApiContext, { turret: e }: { turret: Entity }) {
       const t = turret(cx, e);
       return { target: t.target, shots: t.shots, cooldown: t.cooldown };
@@ -196,7 +210,7 @@ uses.apis = { "luna.physics.query.v1" = 0 }
   });
 ```
 
-Rust modules call a script's table through a `luna_app::api!` declaration of it exactly as any other provider's.
+Rust modules call a script's table through a `luna_app::api!` declaration of it exactly as any other provider's. Entries are append-only: a test calls `luna_app::testing::check_api_locks(make_app, module, dir)` with the module's `api/` directory, which compares each table with its lock `api/<table>.lock.json` and, run with `LUNA_UPDATE_LOCKS=1` at a release, writes the locks (module-authoring §6).
 
 ## 8. Capabilities
 

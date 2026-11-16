@@ -1,5 +1,5 @@
-# The example turret script module's manifest, read before any of its code runs. The table it
-# provides is described in `api/`.
+# The example turret script module's manifest, read before any of its code runs. Its table is
+# declared in `turret.ts`.
 [module]
 name = "game.turret"
 version = "0.1.0"

@@ -435,3 +435,25 @@ fn api_desc_parse_reads_json_only() {
     let refused = ApiDesc::parse(&with_doc.to_string()).unwrap_err();
     assert!(refused.contains("doc"), "{refused}");
 }
+
+#[test]
+fn a_record_field_outside_its_record_or_off_its_alignment_is_refused() {
+    let field = |offset: u32| {
+        let mut d = math::table().description().clone();
+        d["functions"][0]["input"]["fields"][0]["offset"] = json!(offset);
+        ApiDesc::parse(&d.to_string())
+    };
+    assert!(field(0).is_ok());
+    let outside = field(4096).unwrap_err();
+    assert!(outside.contains("outside"), "{outside}");
+    let mut d = math::table().description().clone();
+    d["functions"][0]["input"]["size"] = json!(8);
+    d["functions"][0]["input"]["fields"][0]["offset"] = json!(2);
+    let unaligned = ApiDesc::parse(&d.to_string()).unwrap_err();
+    assert!(unaligned.contains("aligned"), "{unaligned}");
+    // A count that reaches past the record is outside it too.
+    let mut d = math::table().description().clone();
+    d["functions"][0]["output"]["fields"][0]["count"] = json!(2);
+    let counted = ApiDesc::parse(&d.to_string()).unwrap_err();
+    assert!(counted.contains("outside"), "{counted}");
+}

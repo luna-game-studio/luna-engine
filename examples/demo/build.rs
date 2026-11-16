@@ -59,7 +59,6 @@ fn compile(module: &str, file: &str, path: &str, out: &str) {
         name: module.into(),
         files: vec![(file.into(), text)],
         contracts: Vec::new(),
-        provides: Vec::new(),
     };
     let rust = luna_tsc::compile(&module).unwrap().rust;
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join(out);

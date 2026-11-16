@@ -168,34 +168,23 @@ fn rows_of_small_and_large_chunks_are_written_on_every_backend() {
     }
 }
 
-const TABLE: &str = r#"
-[api t.add.v1 minor=0]
-
-[function add since=0 thread=chunk]
-input.name = Pair
-input.size = 8
-input.align = 4
-input.fields = [{name = a, offset = 0, kind = u32, count = 1}, {name = b, offset = 4, kind = u32, count = 1}]
-output.name = Sum
-output.size = 4
-output.align = 4
-output.fields = [{name = sum, offset = 0, kind = u32, count = 1}]
-"#;
-
 /// A provider script on `provider` and a user script on `user` that calls it from a chunk and
 /// from a capability.
 fn script_to_script(provider: Backend, user: Backend) {
     let mut app = app();
     with_backend(provider, || {
-        script_with(
+        script(
             &mut app,
             "t.add",
             "provides.apis = { \"t.add.v1\" = 0 }\n",
             r#"
-            import { api } from "luna";
-            export function load() { api.provide("t.add.v1", { add: (cx, { a, b }) => ({ sum: a + b }) }); }
+            import { api, record, u32 } from "luna";
+            const Add = api("t.add.v1", { minor: 0 }, {
+              add: { since: 0, thread: "chunk",
+                     input: record("Pair", { a: u32, b: u32 }), output: record("Sum", { sum: u32 }) },
+            });
+            export function load() { api.provide(Add, { add: (cx, { a, b }) => ({ sum: a + b }) }); }
             "#,
-            &[("api/t.add.v1.luna", TABLE)],
         )
         .unwrap()
     });

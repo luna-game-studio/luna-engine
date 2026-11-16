@@ -57,6 +57,9 @@ pub(crate) struct Module<'a> {
     pub(crate) ts: Vec<Layout>,
     /// The functions its entry file exports that the Rust part may call, with their keys.
     pub(crate) exports: Vec<(String, Export)>,
+    /// The descriptions of the API tables the module's files declare, which its entries were
+    /// typed against.
+    pub(crate) apis: Vec<Value>,
 }
 
 /// The library's Rust, and per compiled function its Rust.
@@ -1745,7 +1748,7 @@ pub(crate) fn description(m: &Module, ids: u32) -> String {
         "luna_tsc": 0, "build": "", "module": m.name,
         "fingerprint": format!("{:016x}", m.fingerprint), "contracts": m.contracts,
         "functions": functions, "interpreted": interpreted,
-        "sites": sites, "cells": cells, "layouts": { "components": components, "channels": channels },
+        "sites": sites, "cells": cells, "layouts": { "components": components, "channels": channels, "apis": m.apis },
         "enums": enums,
     });
     if let Some(rust) = m.rust {

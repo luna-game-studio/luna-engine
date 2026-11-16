@@ -1,10 +1,9 @@
 // What sets the code luna-tsc emits, hashed: its own sources, those of the crates that code
-// calls and whose layouts the host writes (`luna-script-rt`, `luna-abi`), of `luna-format`,
-// which reads its inputs, and the locked versions of the parser it is built with (`oxc_*`,
-// `syn`). Shared by the build script, which bakes it in, and the tests.
+// calls and whose layouts the host writes (`luna-script-rt`, `luna-abi`), and the locked
+// versions of the parser it is built with (`oxc_*`, `syn`). Shared by the build script, which bakes it in, and the tests.
 
 /// The crates whose sources the hash takes, below the engine's `crates/`.
-pub const HASHED: [&str; 4] = ["luna-tsc", "luna-script-rt", "luna-abi", "luna-format"];
+pub const HASHED: [&str; 3] = ["luna-tsc", "luna-script-rt", "luna-abi"];
 
 /// The hash of [`HASHED`]'s `src/` below `crates` and of the parser's versions `lock` (a
 /// `Cargo.lock`) names, 16 hex digits.
