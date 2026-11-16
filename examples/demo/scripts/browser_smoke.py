@@ -17,7 +17,7 @@ searches the page's own docs
 are listed with `build: linked` and run, checks the example counter script module runs on
 the browser backend in its script realm, compiled from the library linked in (pruned globals,
 reload, a fault at its TypeScript line,
-the 100k-row timing gate), checks the typed tier (the typed functions of the counter, the orbit,
+the 100k-row timing gate, `i18n.text` in a script module giving the Rust result), checks the typed tier (the typed functions of the counter, the orbit,
 `game.combat`, the gate and the heap fixture compiled by the page as WebAssembly: their tests, the
 orbit's snapshot hash and the heap fixture's rows against the interpreted run and the library
 linked into the module, and the 100k-row system and the heap fixture within 1.5 times that
@@ -602,6 +602,7 @@ GATE = "import('./pkg/luna_demo.js').then((m) => m.script_gate())"
 GROWTH = "import('./pkg/luna_demo.js').then((m) => m.script_memory_growth())"
 PATHS = "import('./pkg/luna_demo.js').then((m) => m.script_paths())"
 TESTS = "import('./pkg/luna_demo.js').then((m) => m.script_tests())"
+I18N = "import('./pkg/luna_demo.js').then((m) => m.script_i18n())"
 # The example counter's, orbit's and TypeScript gameplay module's two tests each, on the browser
 # backend and on QuickJS-NG.
 SCRIPT_TESTS = 20
@@ -720,6 +721,17 @@ def check_script(bridge, browser):
     # module (the gameplay module's damage zone, the mixed module `game.armor` compiled and
     # interpreted; the orbit's checks the hash its bodies reach
     # natively), and the `platform` orbit's snapshot hash the same on both.
+    # A script module's `i18n.text` on the browser backend: the Rust result, in English and in
+    # Chinese, as on QuickJS-NG.
+    i18n = page_json(js(I18N))
+    report["i18n"] = i18n
+    want = [("en", "12,345 keys"), ("zh-CN", "12,345 把钥匙")]
+    for backend in ("browser", "quickjs"):
+        got = [(a.get("language"), a.get("text")) for a in i18n.get(backend, [])]
+        same = all(a.get("text") == a.get("rust") and a.get("languages") == ["en", "zh-CN"] for a in i18n[backend])
+        if got != want or not same or i18n[backend][0].get("backend") != backend:
+            raise RuntimeError(f"i18n.text in a script module on {backend}: {i18n}")
+
     tests = page_json(js(TESTS))
     report["tests"] = tests
     orbit = tests.get("orbit") or {}

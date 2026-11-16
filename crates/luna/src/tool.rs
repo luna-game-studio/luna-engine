@@ -13,9 +13,11 @@ use crate::{AddLinked, Linked, Project};
 
 const USAGE: &str = "usage: luna-asset [--project <project.luna>] <command>
 commands:
-  check [fix]      check every file of the project; `fix` rewrites stale path hints
+  check [fix]      check every file of the project, and its string tables when it enables
+                   luna.i18n; `fix` rewrites stale path hints
   import           import every asset whose import cache entry is stale
-  pack <package>   cook the package `[package <package>]` into its pack
+  pack <package>   cook the package `[package <package>]` into its pack; prints the messages
+                   packed per language, the fonts cut, and the characters no font has
   id               print a new asset id";
 
 /// Runs the asset tool's command `args` (`--project <file>` picks another project than
@@ -104,7 +106,17 @@ fn run(app: &mut App, args: &[&str]) -> Result<bool, String> {
                     text("message")
                 );
             }
-            Ok(errors.is_empty())
+            if app.capabilities().get("i18n.check").is_none() {
+                return Ok(errors.is_empty());
+            }
+            let strings = app
+                .invoke("i18n.check", json!({}))
+                .map_err(|e| e.to_string())?;
+            for p in strings["problems"].as_array().into_iter().flatten() {
+                let text = |k: &str| p[k].as_str().unwrap_or_default().to_string();
+                eprintln!("{}: {}", text("at"), text("message"));
+            }
+            Ok(errors.is_empty() && strings["ok"] == true)
         }
         ["import"] => {
             let list = invoke("asset.list", json!({ "kind": "import" }))?;
@@ -126,6 +138,26 @@ fn run(app: &mut App, args: &[&str]) -> Result<bool, String> {
             let out = invoke("asset.pack", json!({ "package": package }))?;
             for p in out["imported"].as_array().into_iter().flatten() {
                 println!("imported {}", p.as_str().unwrap_or_default());
+            }
+            let list = |key: &str| out[key].as_array().cloned().unwrap_or_default();
+            let text = |v: &Value, key: &str| v[key].as_str().unwrap_or_default().to_string();
+            for l in list("languages") {
+                println!("{}: {} messages", text(&l, "language"), l["messages"]);
+            }
+            for f in list("fonts") {
+                let (key, font) = (text(&f, "key"), text(&f, "font"));
+                let (kept, lacking) = (&f["kept"], &f["lacking"]);
+                match f["whole"] == true {
+                    true => println!("{key} {font}: whole"),
+                    false => println!("{key} {font}: {kept} characters kept, {lacking} lacking"),
+                }
+            }
+            for l in list("lacking") {
+                let (language, message) = (text(&l, "language"), text(&l, "message"));
+                println!(
+                    "{language}: {} ({message}) is in no font",
+                    text(&l, "characters")
+                );
             }
             let output = out["output"].as_str().unwrap_or_default();
             println!("{output}: {} entries", out["entries"]);

@@ -6,6 +6,8 @@ use crate::table::Msg;
 
 const PLAIN: &str = "acdeghijklnorstuwyzACDEGHIJKLNORSTUWYZ";
 const ACCENTED: &str = "àçďéĝĥíĵķļñöŕšţüŵýžÀÇĎÉĜĤÍĴĶĻÑÖŔŠŢÜŴÝŽ";
+/// Every character `en-XA` adds to English text.
+pub(crate) const WRITTEN: &str = "àçďéĝĥíĵķļñöŕšţüŵýžÀÇĎÉĜĤÍĴĶĻÑÖŔŠŢÜŴÝŽ«»~";
 
 /// `text` in `en-XA`: letters accented, placeholders, braces and tags kept, `~` added for 40% of
 /// the other characters (rounded up), all inside `«…»`.
@@ -37,5 +39,18 @@ pub(crate) fn message(m: &Msg) -> Msg {
         text: pseudo(&m.text),
         plural: m.plural.each_ref().map(pseudo),
         ..m.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_characters_written_are_the_accented_letters_the_brackets_and_the_filler() {
+        assert_eq!(super::WRITTEN, format!("{}«»~", super::ACCENTED));
+        assert!(
+            super::text("Go")
+                .chars()
+                .all(|c| super::WRITTEN.contains(c))
+        );
     }
 }

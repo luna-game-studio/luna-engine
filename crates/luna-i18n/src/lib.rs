@@ -11,26 +11,31 @@
 //!   (the listed languages) and [`FONTS_BLOB`].
 //! - **Rust**: [`text`], [`args!`], [`msg`], [`Text`] and [`resolve`], [`language`],
 //!   [`languages`], [`set_language`], [`set_languages`], [`set_fonts`] and [`font_key`],
-//!   [`is_rtl`]; [`strings!`] embeds a static module's tables.
+//!   [`is_rtl`], [`drawn_characters`]; [`strings!`] embeds a static module's tables.
+//! - **Agents**: the capabilities `i18n.check` (also over the keys other modules bind, given by
+//!   [`check_bound_keys`]), `i18n.missing.list` and `i18n.language.set`.
 
 // Without `module`, code only the module runs is unused.
 #![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
 
+mod caps;
 mod format;
 mod message;
 mod module;
 mod pseudo;
+mod remap;
 mod table;
 pub mod testing;
 
-pub use format::is_rtl;
+pub use caps::{BoundKeys, check_bound_keys};
+pub use format::{drawn_characters, is_rtl};
 pub use luna_app::StringsFile;
 pub use luna_app::lang::LangError;
 pub use message::{Arg, Args, Message, Text, msg};
 pub use module::{
     FONTS_BLOB, FontKey, I18N, I18nModule, I18nSettings, I18nState, LANGUAGES_BLOB,
-    LanguageChanged, SWITCH, WATCH, font_key, language, languages, resolve, set_fonts,
-    set_language, set_languages, text,
+    LanguageChanged, REQUEST_BLOB, SWITCH, WATCH, font_key, language, languages, reached,
+    request_language, resolve, set_fonts, set_language, set_languages, text,
 };
 
 /// [`Args`] from `name: value` pairs, each value an integer, a float, a string or a [`Message`]:
@@ -43,13 +48,14 @@ macro_rules! args {
 }
 
 /// A static module's string tables, embedded as the JSON its build script wrote with
-/// `luna_data::build::json` for each path: `strings!("strings/en.strings.toml",
-/// "strings/zh-CN.strings.toml")` in its `Module::strings`.
+/// `luna_data::build::json` for each path: `strings!("crates/luna-ui": "strings/en.strings.toml",
+/// "strings/zh-CN.strings.toml")` in its `Module::strings`. The first literal is the module's
+/// directory from the root of its repository, so each table is named by the path an agent edits.
 #[macro_export]
 macro_rules! strings {
-    ($($path:literal),* $(,)?) => {
+    ($dir:literal : $($path:literal),* $(,)?) => {
         vec![$($crate::StringsFile::Embedded(
-            $path,
+            concat!($dir, "/", $path),
             include_str!(concat!(env!("OUT_DIR"), "/", $path, ".json")),
         )),*]
     };

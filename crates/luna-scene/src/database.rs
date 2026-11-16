@@ -13,7 +13,7 @@ use luna_platform::{AssetError, Assets};
 use luna_data::{Diagnostic, Item, Reference};
 
 use crate::asset_ref::AssetRef;
-use crate::assets::Asset;
+use crate::assets::{ASSETS, Asset, REMAPS_BLOB};
 use crate::index::{self, INDEX_FILE, Index, fnv1a_128, is_source};
 use crate::pack::{Pack, Packed};
 use crate::residency::{self, AssetResidency};
@@ -44,10 +44,21 @@ pub(crate) struct Database {
     pub mounts: Vec<Pack>,
     /// The text of the package being cooked: its `[importer]` sections replace the project's.
     pub package: Option<String>,
+    /// The string tables compiled into the enabled static modules: module, path
+    /// (`strings/zh-CN.strings.toml`) and JSON.
+    pub strings: Vec<(String, &'static str, &'static str)>,
+    /// By owner, what gives the characters a language is drawn with beyond its tables' text.
+    pub characters: Vec<(String, DrawnCharacters)>,
+    /// What reads a project file when a game starts, asked about the one a cook writes.
+    pub project_check: Option<ProjectCheck>,
     /// The sources being imported, each an `asset` dependency of the one before it.
     importing: Vec<String>,
     /// What the residency sweeps did, and what the next one needs.
     pub residency: residency::Counters,
+    /// The loaded assets that hold another asset's payload, a remap's: id to that asset's id.
+    pub remapped: HashMap<u64, u64>,
+    /// Counts the changes of what ids and paths name: scans, refreshes, mounts.
+    pub revision: u64,
 }
 
 /// An importer registered with `luna.assets.importer.v2`.
@@ -161,11 +172,13 @@ impl Database {
         self.index.id(path).or_else(imported)
     }
 
-    /// Whether the payload of asset `id` can be read back after it is unloaded: a mount holds
-    /// it, or its source was a file of the project when it loaded.
+    /// Whether the payload asset `id` holds can be read back after it is unloaded, its remap's
+    /// while it shows one: a mount holds it, or its source was a file of the project when it
+    /// loaded (the files watched are the remap's then).
     pub(crate) fn reloadable(&self, id: u64) -> bool {
+        let from = self.remapped.get(&id).copied().unwrap_or(id);
         let source = self.watched.get(&id).and_then(|w| w.files.first());
-        self.mounts.iter().any(|p| p.get(id).is_some()) || source.is_some_and(|f| f.1.is_some())
+        self.mounts.iter().any(|p| p.get(from).is_some()) || source.is_some_and(|f| f.1.is_some())
     }
 
     /// The newest mount holding asset `id`: a clone of its handle, so the entry is read where
@@ -197,6 +210,7 @@ impl Database {
             self.index = Index::parse(&text);
         }
         let scan = index::scan(root, &self.index);
+        self.revision += 1;
         for r in &scan.repairs {
             log::warn!("luna.assets: {r}");
         }
@@ -235,6 +249,7 @@ impl Database {
     /// Reads `path` again into the index after a tool wrote, moved or removed it.
     pub(crate) fn refresh(&mut self, path: &str) {
         index::refresh(Path::new(&self.root), path, &mut self.index);
+        self.revision += 1;
     }
 }
 
@@ -316,6 +331,67 @@ pub fn known(registry: &Registry, id: Option<u64>, path: &str) -> bool {
             || db.id_of(path).is_some()
     };
     id.is_some_and(|id| db.path_of(id).is_some()) || normalize(path).is_ok_and(|p| file(&p))
+}
+
+/// An asset a reference names: its id, its path, and its kind (`import` for a source).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedAsset {
+    pub id: u64,
+    pub path: String,
+    pub kind: String,
+}
+
+/// The asset reference `reference` (`@path#id`, `@path`) names in the project of `registry`,
+/// through the index and the mounted packs; an id names it over a path. An error says why it
+/// names none.
+pub fn named_asset(registry: &Registry, reference: &str) -> Result<NamedAsset, String> {
+    let none = || format!("{reference} names no asset of the project");
+    let Ok(Reference::Asset { path, id, .. }) = Reference::parse(reference) else {
+        return Err(format!("{reference} is no asset reference; write @path#id"));
+    };
+    let db = get(registry).ok_or("luna.assets is not loaded")?;
+    let d = lock(&db);
+    let id = match id {
+        Some(id) => id.bits(),
+        None => (normalize(&path).ok())
+            .and_then(|p| d.id_of(&p))
+            .ok_or_else(none)?,
+    };
+    let path = d.path_of(id).ok_or_else(none)?.to_string();
+    let kind = match d.mounts.iter().rev().find_map(|p| p.get(id)) {
+        Some(e) => e.kind.to_string(),
+        None if is_source(&path) => "import".to_string(),
+        None => d
+            .index
+            .get(&path)
+            .map_or_else(String::new, |e| e.kind.clone()),
+    };
+    Ok(NamedAsset { id, path, kind })
+}
+
+/// The name of the importer of source `path` (`luna.render_import.image`): its description's,
+/// else its extension's. None without one, or for a pack's asset.
+pub fn importer_name(registry: &Registry, path: &str) -> Option<String> {
+    let db = get(registry)?;
+    crate::import::importer_name(registry, &db, &normalize(path).ok()?)
+}
+
+/// A number that changes whenever the ids and paths of the project's assets may have: a scan, a
+/// file a tool wrote, a pack mounted. 0 while `luna.assets` is not loaded.
+pub fn index_revision(registry: &Registry) -> u64 {
+    get(registry).map_or(0, |db| lock(&db).revision)
+}
+
+/// The asset whose payload asset `id` loads with: the active language's remap of it
+/// ([`REMAPS_BLOB`]), else itself.
+pub(crate) fn remap_of(registry: &Registry, id: u64) -> u64 {
+    let blob = luna_app::state_blob(registry, ASSETS, REMAPS_BLOB).unwrap_or_default();
+    let records = blob.as_chunks::<16>().0;
+    let word = |b: &[u8]| u64::from_le_bytes(b.try_into().unwrap());
+    match records.binary_search_by_key(&id, |r| word(&r[..8])) {
+        Ok(i) => word(&records[i][8..]),
+        Err(_) => id,
+    }
 }
 
 /// The path in the project of the asset with id `id`.
@@ -412,6 +488,10 @@ pub fn load_asset(registry: &mut Registry, id: u64, hint: &str) -> Result<Entity
     let Some(db) = get(registry) else {
         return Err(format!("no entity holds the asset id {}", id_text(id)));
     };
+    let from = remap_of(registry, id);
+    if from != id {
+        return load_remapped(registry, &db, id, from, None);
+    }
     let pack = lock(&db).mounted(id);
     if let Some(entry) = pack.as_ref().and_then(|p| p.get(id)) {
         return load_mounted(registry, &db, entry);
@@ -437,6 +517,11 @@ pub fn load_path(registry: &mut Registry, path: &str) -> Result<Entity, String> 
     let path = normalize(path).map_err(|e| e.to_string())?;
     let db = get(registry).ok_or("luna.assets is not loaded")?;
     let id = lock(&db).id_of(&path);
+    if let Some(id) = id
+        && remap_of(registry, id) != id
+    {
+        return load_asset(registry, id, &path);
+    }
     if let Some(id) = id
         && let Some(e) = holder(registry, id)
     {
@@ -632,6 +717,8 @@ fn load_mounted(registry: &mut Registry, db: &Shared, entry: Packed) -> Result<E
         }
     }
     let root = resolve_new(registry, db, id, root, &loaded, path)?;
+    // Its own payload, whatever an entity despawned before held.
+    lock(db).remapped.remove(&id);
     if kind == "import" {
         let brought: BTreeSet<_> = (loaded.iter())
             .flat_map(|&e| registry.blobs_of(e).map(|(b, _)| b))
@@ -650,12 +737,105 @@ fn resident(registry: &mut Registry, id: u64, e: Entity) -> Result<Entity, Strin
     }
 }
 
-/// Writes the payload of stub `e`, asset `id`, back into its entities: from the newest mount
-/// holding it, else through its import ([`crate::import::reload`]: the import cache's entry
-/// while its files are unchanged).
-fn reload(registry: &mut Registry, db: &Shared, id: u64, e: Entity) -> Result<Entity, String> {
+/// Loads asset `id` with the payload of asset `from`, its remap, from the newest mount holding
+/// `from` or through `from`'s import: into `into` in place, else into a new entity. Either way
+/// the entity is asset `id`, and nothing that names it changes.
+fn load_remapped(
+    registry: &mut Registry,
+    db: &Shared,
+    id: u64,
+    from: u64,
+    into: Option<Entity>,
+) -> Result<Entity, String> {
+    let pack = lock(db).mounted(from);
+    let (scene, asset, watched) = match pack.as_ref().and_then(|p| p.get(from)) {
+        Some(entry) => (entry.data.to_vec(), None, None),
+        None => {
+            let path = lock(db).path_of(from).map(str::to_string);
+            let path = path.ok_or_else(|| format!("no file has the id {}", id_text(from)))?;
+            let (scene, asset, watched) =
+                crate::import::remapped(registry, db, &path).map_err(|e| e.to_string())?;
+            (scene, Some(asset), Some(watched))
+        }
+    };
+    let target = into.unwrap_or_else(|| registry.spawn((AssetId { id },)));
+    lock(db).record_loaded(id, target);
+    let loaded = load_into(registry, target, &scene, &mut |w, i, h| load_asset(w, i, h));
+    let brought = match loaded {
+        Ok((_, brought)) => brought,
+        Err(e) => {
+            if into.is_none() {
+                lock(db).forget_loaded(id);
+                registry.despawn(target);
+            }
+            return Err(format!("{}: {e}", id_text(from)));
+        }
+    };
+    let import = registry.intern("import").0;
+    let held = registry.get::<Asset>(target).copied();
+    let mut asset = asset.or(held).unwrap_or(Asset {
+        kind: import,
+        importer: u32::MAX,
+        ..Asset::default()
+    });
+    asset.state = Asset::READY;
+    registry.insert(target, (AssetId { id }, asset));
+    residency::loaded(registry, db, target, &brought);
+    let mut d = lock(db);
+    d.remapped.insert(id, from);
+    // While it shows the remap's payload, the files watched are the remap's: a change of its
+    // own source shows when it loads its own payload again.
+    match watched {
+        Some(w) => d.watched.insert(id, w),
+        None => d.watched.remove(&id),
+    };
+    Ok(target)
+}
+
+/// The bytes the payload asset `id` loads with now, its remap's while the active language
+/// remaps it: the newest pack entry holding it, else its import cache entry, else its source
+/// file; none when no file is at hand.
+pub(crate) fn payload_size(registry: &Registry, db: &Shared, id: u64) -> Option<u64> {
+    let from = remap_of(registry, id);
+    let d = lock(db);
+    if let Some(e) = d.mounts.iter().rev().find_map(|p| p.get(from)) {
+        return Some(e.data.len() as u64);
+    }
+    let source = || stat_of(&d.root, d.path_of(from)?).map(|s| s.0);
+    crate::cache::size(&d.root, from).or_else(source)
+}
+
+/// Writes the payload of asset `id`'s remap into its entity `e` again, after the remap's files
+/// changed; nothing when the active language no longer remaps it, which the reload list does.
+pub(crate) fn reload_remap(
+    registry: &mut Registry,
+    db: &Shared,
+    id: u64,
+    e: Entity,
+) -> Result<(), String> {
+    let from = remap_of(registry, id);
+    if from != id {
+        load_remapped(registry, db, id, from, Some(e))?;
+    }
+    Ok(())
+}
+
+/// Writes the payload of asset `id` back into its entity `e`, a stub or one whose remap changed:
+/// with its remap's payload ([`load_remapped`]), else its own, from the newest mount holding
+/// it, else through its import ([`crate::import::reload`]: the import cache's entry while its
+/// files are unchanged).
+pub(crate) fn reload(
+    registry: &mut Registry,
+    db: &Shared,
+    id: u64,
+    e: Entity,
+) -> Result<Entity, String> {
+    let from = remap_of(registry, id);
     let pack = lock(db).mounted(id);
     match pack.as_ref().and_then(|p| p.get(id)) {
+        _ if from != id => {
+            load_remapped(registry, db, id, from, Some(e))?;
+        }
         Some(entry) => {
             let mut resolve = |w: &mut Registry, id: u64, hint: &str| load_asset(w, id, hint);
             let (_, brought) = load_into(registry, e, entry.data, &mut resolve)
@@ -670,6 +850,9 @@ fn reload(registry: &mut Registry, db: &Shared, id: u64, e: Entity) -> Result<En
             let path = path.ok_or_else(|| format!("no file has the id {}", id_text(id)))?;
             crate::import::reload(registry, db, id, &path, e).map_err(|err| err.to_string())?;
         }
+    }
+    if from == id {
+        lock(db).remapped.remove(&id);
     }
     let bytes = registry.get::<AssetResidency>(e).map_or(0, |r| r.bytes);
     let mut d = lock(db);
@@ -687,7 +870,9 @@ pub fn mount(
 ) -> Result<(), String> {
     let db = get(registry).ok_or("luna.assets is not loaded")?;
     let pack = Pack::read(bytes)?;
-    lock(&db).mounts.push(pack);
+    let mut d = lock(&db);
+    d.mounts.push(pack);
+    d.revision += 1;
     Ok(())
 }
 
@@ -893,6 +1078,34 @@ pub(crate) fn entity_kind(path: &str) -> Result<String, CapError> {
         _ => Err(CapError::InvalidArgs(format!(
             "`{path}` is no entity file's name: a scene is `<name>.scene.toml`, a data asset `<name>.<kind>.toml`"
         ))),
+    }
+}
+
+/// Gives the characters a language (`fr`) is drawn with that no string table holds.
+pub type DrawnCharacters = fn(&str) -> String;
+
+/// Reads the text of a project file for feature tags as a game does when it starts, and gives
+/// why it would not open.
+pub type ProjectCheck = fn(&str, &[String]) -> Result<(), String>;
+
+/// Has every cook keep, in the fonts it cuts, the characters `of` returns for each language it
+/// packs: what `owner` draws in that language that no string table holds, as `luna.i18n` does
+/// the digits and separators of its numbers. Naming an owner again replaces its function.
+/// Nothing while `luna.assets` is not loaded.
+pub fn keep_characters(registry: &Registry, owner: &str, of: DrawnCharacters) {
+    if let Some(db) = get(registry) {
+        let characters = &mut lock(&db).characters;
+        characters.retain(|(o, _)| o != owner);
+        characters.push((owner.to_string(), of));
+    }
+}
+
+/// Has every cook ask `check` about the project file it wrote, with the feature tags it cooked
+/// for, and fail on its error: what reads the project when the packed game starts, so a pack
+/// that would not open is never written. Nothing while `luna.assets` is not loaded.
+pub fn check_packed_project(registry: &Registry, check: ProjectCheck) {
+    if let Some(db) = get(registry) {
+        lock(&db).project_check = Some(check);
     }
 }
 

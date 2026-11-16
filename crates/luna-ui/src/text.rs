@@ -1162,6 +1162,76 @@ fn resolve_bindings(registry: &mut Registry, t: &mut TextCache) {
     let _ = registry.read_changes(&mut t.bind_logs[0]);
 }
 
+/// The message keys bound in `registry`, for `i18n.check`: each `UiText`'s, each tree column's
+/// through `text_keys`, and the message arguments of their `text_args`, with the entity that
+/// binds it (by its `Name`, else its bits), in entity order. Reads only components that are
+/// registered.
+pub(crate) fn bound_keys(registry: &mut Registry) -> Vec<(String, String)> {
+    use luna_ecs::Component;
+    let registered = |r: &Registry, name: &str| r.component_id_by_name(name).is_some();
+    let mut bound: Vec<(Entity, Vec<String>)> = Vec::new();
+    if registered(registry, UiText::NAME) {
+        for (e, t) in crate::all::<UiText>(registry) {
+            let keys = [t.key, t.tooltip, t.name].into_iter().filter(|s| *s != 0);
+            let keys = keys.map(|s| {
+                registry
+                    .symbol_name(Symbol(s))
+                    .unwrap_or_default()
+                    .to_string()
+            });
+            bound.push((e, keys.collect()));
+        }
+    }
+    if let Some(blob) = registry.blob_id(TEXT_KEYS_BLOB) {
+        let mut trees = Vec::new();
+        if registered(registry, crate::widgets::tree::UiTreeItem::NAME) {
+            let items = crate::all::<crate::widgets::tree::UiTreeItem>(registry);
+            trees.extend(items.into_iter().map(|(e, _)| e));
+        }
+        if registered(registry, crate::widgets::tree::UiTree::NAME) {
+            let all = crate::all::<crate::widgets::tree::UiTree>(registry);
+            trees.extend(all.into_iter().map(|(e, _)| e));
+        }
+        for e in trees {
+            let keys = registry.blob(e, blob).unwrap_or_default();
+            let keys = keys.split(|&c| c == 0).filter(|k| !k.is_empty());
+            bound.push((
+                e,
+                keys.map(|k| String::from_utf8_lossy(k).into_owned())
+                    .collect(),
+            ));
+        }
+    }
+    // In entity order, whatever order the queries found them in.
+    bound.sort_by_key(|(e, _)| e.to_bits());
+    let args = registry.blob_id(TEXT_ARGS_BLOB);
+    let mut out = Vec::new();
+    for (e, mut keys) in bound {
+        // A message argument (`{"key": id}`) of the key's arguments or of a slot's (`@tooltip`).
+        let all = args_object(args.and_then(|b| registry.blob(e, b)));
+        let message = |v: &serde_json::Value| match v.as_object() {
+            Some(o) if o.len() == 1 => o
+                .get("key")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string),
+            _ => None,
+        };
+        for (name, v) in &all {
+            match (name.starts_with('@'), v.as_object()) {
+                (true, Some(slot)) => keys.extend(slot.values().filter_map(message)),
+                _ => keys.extend(message(v)),
+            }
+        }
+        let name = registry.get::<luna_scene::Name>(e);
+        let at = match name.and_then(|n| registry.symbol_name(Symbol(n.name))) {
+            Some(n) => format!("entity {n}"),
+            None => format!("entity {}", e.to_bits()),
+        };
+        out.extend(keys.into_iter().map(|k| (at.clone(), k)));
+    }
+    out
+}
+
 /// `e`'s bindings resolved in the active language.
 fn resolve_one(registry: &Registry, b: Blobs, e: Entity) -> Resolved {
     let ui = registry.get::<UiText>(e).copied().unwrap_or_default();

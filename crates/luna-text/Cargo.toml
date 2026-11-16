@@ -30,6 +30,11 @@ fdsm = { version = "0.8.0", optional = true }
 image = { version = "0.25.6", default-features = false, optional = true }
 nalgebra = { version = "0.34.1", optional = true }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Cuts a font to the characters a package ships: the cooker's, never the web module's. On the
+# fontations versions above.
+skera = "0.4.0"
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # The browser's Local Font Access API.
 js-sys = "0.3.107"
