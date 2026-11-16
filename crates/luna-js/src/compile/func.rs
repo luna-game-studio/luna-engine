@@ -149,7 +149,8 @@ impl<'a> Compiler<'a, '_> {
     /// How the code being compiled reaches `arguments`, when a function around it has one.
     pub(super) fn arguments_binding(&mut self) -> Option<Var> {
         let owner = self.funcs.iter().rev().find(|f| !f.kind.is_arrow())?;
-        if owner.kind == CodeKind::Script {
+        if owner.scope == self.scoping().root_scope_id() {
+            // A script's or a module's top level: `arguments` is a global's name there.
             return None;
         }
         let scope = owner.scope;

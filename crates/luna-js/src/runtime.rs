@@ -124,6 +124,8 @@ pub struct Runtime {
     pub(crate) holder_room: crate::builtins::weak::HolderRoom,
     /// What `WeakRef`s made or read in the current job keep alive until it ends.
     pub(crate) kept: crate::builtins::weak_ref::Kept,
+    /// The modules loaded.
+    pub(crate) modules: crate::module::Modules,
 }
 
 /// Room under the memory cap for a list native code builds outside the heap from what a
@@ -199,6 +201,7 @@ impl Runtime {
             weak_holders: HashMap::new(),
             holder_room: Default::default(),
             kept: Default::default(),
+            modules: Default::default(),
         };
         match limits.fuel {
             Fuel::Unlimited => rt.fuel = u64::MAX,
@@ -416,21 +419,35 @@ impl Runtime {
     /// a program throws a `SyntaxError` whose position is where it stops being one.
     pub fn compile(&mut self, name: &str, text: &str, goal: Goal) -> Result<Ref<Code>, Exception> {
         self.charge(text.len() as u64)?;
-        compile(self, name, text, goal).map_err(|(error, source)| {
-            if let Some(why) = error.stopped {
-                return Exception::terminated(why);
-            }
-            let (line, column) = source.position(error.offset);
-            let mut exception = self.syntax_error(&error.message);
-            exception.unsupported = error.unsupported;
-            let source = name.to_string();
-            exception.at = Some(Box::new(Position {
-                source,
-                line,
-                column,
-            }));
-            exception
-        })
+        compile(self, name, text, goal).map_err(|(error, source)| self.compile_error(name, error, &source))
+    }
+
+    /// Compiles `text`, the module called `name`: its body's code and its records' entries.
+    pub(crate) fn compile_module(
+        &mut self,
+        name: &str,
+        text: &str,
+    ) -> Result<(Ref<Code>, crate::module::ModuleInfo), Exception> {
+        self.charge(text.len() as u64)?;
+        crate::compile::compile_module(self, name, text)
+            .map_err(|(error, source)| self.compile_error(name, error, &source))
+    }
+
+    /// The exception of a compile that failed.
+    fn compile_error(&mut self, name: &str, error: crate::front::SyntaxError, source: &crate::bytecode::Source) -> Exception {
+        if let Some(why) = error.stopped {
+            return Exception::terminated(why);
+        }
+        let (line, column) = source.position(error.offset);
+        let mut exception = self.syntax_error(&error.message);
+        exception.unsupported = error.unsupported;
+        let source = name.to_string();
+        exception.at = Some(Box::new(Position {
+            source,
+            line,
+            column,
+        }));
+        exception
     }
 
     /// Runs `text`, the source called `name`, as a script of the current realm.

@@ -389,6 +389,10 @@ ops! {
     /// Gives the global `var` twin of a function declared in a block the value in the
     /// register, when the script's instantiation made the twin.
     SetGlobalTwin(Const, Reg);
+    /// `import(specifier, options)`: the result, the specifier, the options.
+    ImportCall(Reg, Reg, Reg);
+    /// `import.meta` of the module whose variable reference is in the second register.
+    ImportMeta(Reg, Reg);
 }
 
 impl Op {

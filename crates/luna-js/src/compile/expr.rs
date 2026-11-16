@@ -298,6 +298,24 @@ impl<'a> Compiler<'a, '_> {
                 self.name_callee(&new.callee);
             }
             Expression::NewTarget(_) => self.emit(Op::LoadNewTarget, &[dst]),
+            Expression::ImportMeta(_) => {
+                let module = self.module_register();
+                self.emit(Op::ImportMeta, &[dst, module]);
+            }
+            Expression::ImportExpression(import) => {
+                if import.phase.is_some() {
+                    return self.unsupported("an import phase", import.span);
+                }
+                let specifier = self.temp();
+                self.expr(&import.source, specifier)?;
+                let options = self.temp();
+                match &import.options {
+                    Some(options_expression) => self.expr(options_expression, options)?,
+                    None => self.emit(Op::LoadUndefined, &[options]),
+                }
+                self.position(import.span);
+                self.emit(Op::ImportCall, &[dst, specifier, options]);
+            }
             Expression::FunctionExpression(function) => {
                 self.function_object(function, CodeKind::Function, &[], function.span, dst)?;
             }

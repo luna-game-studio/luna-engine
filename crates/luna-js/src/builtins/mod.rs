@@ -19,7 +19,7 @@ mod function;
 mod generator;
 mod global;
 pub(crate) mod iterator;
-mod json;
+pub(crate) mod json;
 pub(crate) mod map;
 mod math;
 mod number;

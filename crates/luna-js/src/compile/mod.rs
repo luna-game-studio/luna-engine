@@ -12,6 +12,7 @@
 mod class;
 mod expr;
 mod func;
+mod module;
 mod pattern;
 mod stmt;
 
@@ -21,6 +22,7 @@ use oxc_semantic::{ScopeId, Scoping, Semantic, SymbolFlags, SymbolId};
 use oxc_span::Span;
 
 use crate::bytecode::{Builder, Code, CodeKind, Constant, Globals, Label, Op, Reg, Source};
+use crate::module::ModuleInfo;
 use crate::front::{self, Goal, SyntaxError};
 use crate::heap::{Ref, Value};
 use crate::runtime::Runtime;
@@ -175,6 +177,12 @@ struct Compiler<'a, 'r> {
     classes: Vec<Vec<(&'a str, u32)>>,
     /// The bindings of the names of the classes being compiled.
     class_names: Vec<SymbolId>,
+    /// In a module's function: the register of the variable reference of its `export
+    /// default` expression's binding, when it has one.
+    default_cell: Option<Reg>,
+    /// In a module: the hidden value that is the variable reference holding the module,
+    /// which `import.meta` reads.
+    module_cell: Option<u32>,
 }
 
 /// Compiles `text`, the source called `name`, to the code of a script or module.
@@ -184,14 +192,14 @@ pub(crate) fn compile(
     text: &str,
     goal: Goal,
 ) -> Result<Ref<Code>, (SyntaxError, Ref<Source>)> {
+    if goal == Goal::Module {
+        return compile_module(rt, name, text).map(|(code, _)| code);
+    }
     let source = rt.heap.alloc(Source::new(name, text));
     let allocator = Allocator::default();
     let compiled = (|| {
         let program = front::parse(&allocator, text, goal)?;
         let mut semantic = front::analyze(&program)?;
-        if goal == Goal::Module {
-            return Err(SyntaxError::unsupported("modules are", 0));
-        }
         let blocks = front::block_functions(semantic.scoping_mut(), &program);
         let symbols = semantic.scoping().symbols_len();
         let mut compiler = Compiler {
@@ -213,9 +221,53 @@ pub(crate) fn compile(
             hidden: Vec::new(),
             classes: Vec::new(),
             class_names: Vec::new(),
+            default_cell: None,
+            module_cell: None,
         };
         compiler.names_arguments = compiler.functions_naming_arguments();
         compiler.script(&program)
+    })();
+    compiled.map_err(|error| (error, source))
+}
+
+/// Compiles `text`, the module called `name`: the code of its body, and what its records
+/// need to know of it.
+pub(crate) fn compile_module(
+    rt: &mut Runtime,
+    name: &str,
+    text: &str,
+) -> Result<(Ref<Code>, ModuleInfo), (SyntaxError, Ref<Source>)> {
+    let source = rt.heap.alloc(Source::new(name, text));
+    let allocator = Allocator::default();
+    let compiled = (|| {
+        let program = front::parse(&allocator, text, Goal::Module)?;
+        let mut semantic = front::analyze(&program)?;
+        let blocks = front::block_functions(semantic.scoping_mut(), &program);
+        let symbols = semantic.scoping().symbols_len();
+        let mut compiler = Compiler {
+            rt,
+            semantic: &semantic,
+            blocks,
+            source: source.clone(),
+            captured: front::captured(semantic.scoping(), &program),
+            locs: vec![None; symbols],
+            initialized: vec![false; symbols],
+            uninit: vec![None; symbols],
+            late_params: vec![false; symbols],
+            callee_names: vec![false; symbols],
+            names_arguments: Vec::new(),
+            funcs: Vec::new(),
+            switches: Vec::new(),
+            labels: Vec::new(),
+            depth: 0,
+            hidden: Vec::new(),
+            classes: Vec::new(),
+            class_names: Vec::new(),
+            default_cell: None,
+            module_cell: None,
+        };
+        compiler.names_arguments = compiler.functions_naming_arguments();
+        compiler.module(&program)
     })();
     compiled.map_err(|error| (error, source))
 }
@@ -406,11 +458,18 @@ impl<'a> Compiler<'a, '_> {
         }
         let flags = self.scoping().symbol_flags(symbol);
         let (callee_name, strict) = (self.callee_names[symbol.index()], self.f().strict);
+        // An import binding is another module's, which may not be initialised yet.
+        let import = flags.contains(SymbolFlags::Import);
+        if import {
+            self.uninit[symbol.index()] = None;
+        }
         Resolved {
             var,
             name,
-            check,
-            constant: flags.contains(SymbolFlags::ConstVariable) || (callee_name && strict),
+            check: check || import,
+            constant: flags.contains(SymbolFlags::ConstVariable)
+                || (callee_name && strict)
+                || import,
             quiet: callee_name && !strict,
         }
     }
@@ -607,6 +666,18 @@ fn declared_function<'s, 'a>(
     match statement {
         Statement::FunctionDeclaration(function) => Some(function),
         Statement::LabeledStatement(labeled) => declared_function(&labeled.body),
+        Statement::ExportDeclaration(export) => match &export.declaration {
+            oxc_ast::ast::Declaration::FunctionDeclaration(function) => Some(function),
+            _ => None,
+        },
+        Statement::ExportDefaultDeclaration(export) => match &export.declaration {
+            oxc_ast::ast::ExportDefaultDeclarationKind::FunctionDeclaration(function)
+                if function.id.is_some() =>
+            {
+                Some(function)
+            }
+            _ => None,
+        },
         _ => None,
     }
 }

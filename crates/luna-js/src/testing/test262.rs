@@ -515,7 +515,9 @@ impl Run {
     ) -> Result<(), String> {
         let flag = |name: &str| metadata.flags.iter().any(|flag| flag == name);
         let mut host = Host::new();
-        host.rt.set_host(Box::new(super::SystemClock));
+        host.rt.set_host(Box::new(super::SystemClock {
+            root: Some(self.test262.clone()),
+        }));
         host.rt.refuel(FUEL);
         host.rt.set_can_block(!flag("CanBlockIsFalse"));
         host.install_262();
@@ -564,7 +566,7 @@ impl Run {
             source.to_string()
         };
         if let Some((phase, _)) = negative
-            && phase != "runtime"
+            && phase == "parse"
         {
             // The source is not a program: it fails before any of it runs.
             return match host.rt.compile(path, &source, goal) {
@@ -589,10 +591,7 @@ impl Run {
         }
         let ended = match goal {
             Goal::Script => host.run(path, &source),
-            Goal::Module => host
-                .rt
-                .compile(path, &source, goal)
-                .map(|_| Value::UNDEFINED),
+            Goal::Module => host.run_module(path, &source),
         };
         // An async test ends once its `waitAsync` promises are settled too.
         let ended = match ended {

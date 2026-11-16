@@ -199,6 +199,12 @@ impl<'a> Compiler<'a, '_> {
                 let constructor = self.temp();
                 self.class(class, super::class::ClassName::Units(&[]), constructor)?;
             }
+            Statement::ImportDeclaration(_)
+            | Statement::ExportAllDeclaration(_)
+            | Statement::ExportDefaultDeclaration(_)
+            | Statement::ExportDeclaration(_)
+            | Statement::ExportNamedDeclaration(_)
+            | Statement::ExportFromDeclaration(_) => self.module_statement(statement)?,
             Statement::ThrowStatement(throw) => {
                 let value = self.value(&throw.argument)?;
                 self.position(throw.span);
@@ -209,7 +215,7 @@ impl<'a> Compiler<'a, '_> {
         Ok(())
     }
 
-    fn declaration(&mut self, declaration: &VariableDeclaration<'a>) -> Compiled {
+    pub(super) fn declaration(&mut self, declaration: &VariableDeclaration<'a>) -> Compiled {
         for declarator in &declaration.declarations {
             let BindingPattern::BindingIdentifier(identifier) = &declarator.id else {
                 let mark = self.f().b.top;

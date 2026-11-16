@@ -49,14 +49,19 @@ fn enumerable_keys(rt: &mut Runtime, object: &Object) -> Result<Vec<Name>, Excep
     Ok(keys)
 }
 
+/// The value of the JSON text `text`, as `JSON.parse` without a reviver gives it.
+pub(crate) fn parse_text(rt: &mut Runtime, text: &JsString) -> Completion {
+    rt.charge(text.len() as u64 / 64)?;
+    match text.code_units() {
+        CodeUnits::Latin1(units) => Parser { units, at: 0 }.text(rt),
+        CodeUnits::Utf16(units) => Parser { units, at: 0 }.text(rt),
+    }
+}
+
 fn parse(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     let rt = &mut *call.rt;
     let text = rt.to_string(&arg(args, 0))?;
-    rt.charge(text.len() as u64 / 64)?;
-    let value = match text.code_units() {
-        CodeUnits::Latin1(units) => Parser { units, at: 0 }.text(rt)?,
-        CodeUnits::Utf16(units) => Parser { units, at: 0 }.text(rt)?,
-    };
+    let value = parse_text(rt, &text)?;
     let reviver = arg(args, 1);
     if !rt.is_callable(&reviver) {
         return Ok(value);

@@ -25,6 +25,11 @@ pub(crate) enum Job {
     },
     /// HostEnqueueFinalizationRegistryCleanupJob's job: the registry.
     Cleanup(Value),
+    /// What an `import()` does once its module and those it imports are loaded: links and
+    /// evaluates the module, then settles the promise with its namespace.
+    Import { promise: Value, module: Value },
+    /// What an `import()` does when a module it needs failed to load: rejects the promise.
+    ImportFailed { promise: Value, reason: Value },
 }
 
 /// What HostPromiseRejectionTracker tells the host about a promise.
@@ -89,6 +94,11 @@ impl Runtime {
                     then,
                 } => self.resolve_thenable(&promise, &thenable, &then),
                 Job::Cleanup(registry) => self.cleanup(&registry),
+                Job::Import { promise, module } => self.finish_import(&promise, &module),
+                Job::ImportFailed { promise, reason } => {
+                    self.reject_promise(&promise, reason);
+                    Ok(())
+                }
             };
             let ran = self.settle(ran.map(|()| Value::UNDEFINED));
             self.end_job();

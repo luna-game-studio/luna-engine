@@ -79,7 +79,8 @@ pub enum Class {
     IteratorHelper(Box<crate::builtins::iterator::Helper>),
     /// What `Iterator.from` wraps: an iterator and its `next`.
     WrappedIterator(Box<[Value; 2]>),
-    ModuleNamespace,
+    /// A module namespace object: its module and the names it exports, sorted.
+    ModuleNamespace(Box<crate::module::Namespace>),
     /// An object of an Intl constructor, with its internal slots.
     #[cfg(feature = "intl")]
     Intl(Box<crate::intl::Slots>),
@@ -117,6 +118,10 @@ impl JsObject {
         &mut self.class
     }
 
+    pub(crate) fn set_extensible(&mut self, extensible: bool) {
+        self.extensible = extensible;
+    }
+
     /// The elements, when the object is an array that keeps them out of its shape.
     pub fn fast_elements(&self) -> Option<&[Value]> {
         match &self.class {
@@ -150,6 +155,7 @@ impl Accounted for JsObject {
             Class::ArrayBuffer(buffer) => 40 + buffer.accounted(),
             Class::TypedArray(_) | Class::DataView(_) => 40,
             Class::FinalizationRegistry(registry) => registry.accounted(),
+            Class::ModuleNamespace(namespace) => 32 + 8 * namespace.names.len() as u64,
             #[cfg(feature = "intl")]
             Class::Intl(slots) => slots.accounted(),
             _ => 0,
@@ -194,6 +200,7 @@ impl Trace for JsObject {
             Class::WeakMap(table) | Class::WeakSet(table) => table.trace(tracer),
             Class::FinalizationRegistry(registry) => registry.trace(tracer),
             Class::TypedArray(view) | Class::DataView(view) => tracer.cell(&view.buffer),
+            Class::ModuleNamespace(namespace) => namespace.trace(tracer),
             #[cfg(feature = "intl")]
             Class::Intl(slots) => slots.trace(tracer),
             _ => {}
@@ -727,6 +734,11 @@ impl Runtime {
         if let Some((view, index)) = self.typed_key(object, atom) {
             return Ok(self.typed_own_property(&view, index));
         }
+        if self.namespace_key(object, atom) {
+            let value = self.namespace_value(object, atom)?;
+            let flags = Flags::WRITABLE.with(Flags::ENUMERABLE);
+            return Ok(value.map(|value| Descriptor::data(value, flags)));
+        }
         let own = self.own(object, atom);
         Ok(own.map(|own| self.describe_own(object, own)))
     }
@@ -741,6 +753,9 @@ impl Runtime {
         match self.heap.get(object).class {
             Class::Array(_) => self.array_define_own_property(object, key, descriptor),
             Class::Proxy(_) => self.proxy_define_own_property(object, key, descriptor),
+            Class::ModuleNamespace(_) if self.namespace_key(object, key.atom()) => {
+                self.namespace_define(object, key, descriptor)
+            }
             Class::TypedArray(_) => match self.typed_key(object, key.atom()) {
                 Some((view, index)) => self.typed_define(&view, index, descriptor),
                 None => Ok(self.ordinary_define_own_property(object, key, descriptor)),
@@ -893,6 +908,9 @@ impl Runtime {
             if let Some((view, index)) = self.typed_key(&current, atom) {
                 return Ok(self.valid_index(&view, index).is_some());
             }
+            if self.namespace_key(&current, atom) {
+                return Ok(self.namespace_has(&current, atom));
+            }
             if self.own(&current, atom).is_some() {
                 return Ok(true);
             }
@@ -914,6 +932,9 @@ impl Runtime {
             }
             if let Some((view, index)) = self.typed_key(&current, atom) {
                 return Ok(self.typed_get(&view, index));
+            }
+            if self.namespace_key(&current, atom) {
+                return Ok(self.namespace_value(&current, atom)?.unwrap_or(Value::UNDEFINED));
             }
             match self.own(&current, atom) {
                 Some(Own::Slot(slot, flags)) if flags.has(Flags::ACCESSOR) => {
@@ -951,6 +972,9 @@ impl Runtime {
         loop {
             if self.is_proxy(&current) {
                 return self.proxy_set(&current, key, value, receiver);
+            }
+            if matches!(self.heap.get(&current).class, Class::ModuleNamespace(_)) {
+                return Ok(false);
             }
             if let Some((view, index)) = self.typed_key(&current, key.atom()) {
                 if current.is(receiver) {
@@ -1027,6 +1051,9 @@ impl Runtime {
         if let Some((view, index)) = self.typed_key(object, atom) {
             return Ok(self.valid_index(&view, index).is_none());
         }
+        if self.namespace_key(object, atom) {
+            return Ok(!self.namespace_has(object, atom));
+        }
         if let Some(Own::Element(index)) = self.own(object, atom) {
             if let Class::Array(Some(elements)) = &mut self.heap.get_mut(object).class
                 && index as usize + 1 == elements.len()
@@ -1065,7 +1092,11 @@ impl Runtime {
             Class::TypedArray(_) => self.typed_element_count(payload),
             _ => payload.fast_elements().map_or(0, <[Value]>::len),
         } as u32;
-        let count = elements as u64 + self.heap.get(&payload.shape).props().len() as u64;
+        let exports = match &payload.class {
+            Class::ModuleNamespace(namespace) => namespace.names.len() as u64,
+            _ => 0,
+        };
+        let count = elements as u64 + exports + self.heap.get(&payload.shape).props().len() as u64;
         self.charge(count)?;
         let room = self.room(count * Room::KEY)?;
         let payload = self.heap.get(object);
@@ -1082,6 +1113,11 @@ impl Runtime {
             }
         }
         indices.sort_by_key(|(index, _)| *index);
+        if let Class::ModuleNamespace(namespace) = &payload.class {
+            // The exports, sorted, then the symbols.
+            strings.clone_from(&namespace.names);
+            indices.clear();
+        }
         let mut keys: Vec<Name> = (0..elements).filter_map(Name::index).collect();
         keys.extend(indices.into_iter().map(|(_, key)| key));
         keys.extend(strings);

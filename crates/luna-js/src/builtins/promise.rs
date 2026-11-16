@@ -78,6 +78,12 @@ pub(crate) enum Handler {
     /// An async-from-sync iterator's for a rejected value: closes this sync iterator, then
     /// throws the reason on.
     CloseSync(Value),
+    /// The modules waiting for this module, whose top-level `await`s are done, go on.
+    ModuleFulfilled(Value),
+    /// This module, whose evaluation threw, fails, and the modules waiting for it.
+    ModuleRejected(Value),
+    /// What an `import()` of this module, evaluated, gives: its namespace.
+    ImportNamespace(Value),
 }
 
 /// ECMA-262's PromiseReaction Record.
@@ -98,7 +104,10 @@ impl Reaction {
             Handler::Function(value)
             | Handler::Await(value)
             | Handler::AwaitReturn(value)
-            | Handler::CloseSync(value) => tracer.value(value),
+            | Handler::CloseSync(value)
+            | Handler::ModuleFulfilled(value)
+            | Handler::ModuleRejected(value)
+            | Handler::ImportNamespace(value) => tracer.value(value),
             Handler::Unwrap(_) => {}
         }
     }
@@ -477,6 +486,9 @@ impl Runtime {
                 self.iterator_close_quietly(&iterator)?;
                 Err(Exception::new(argument))
             }
+            Handler::ModuleFulfilled(module) => return self.module_fulfilled(&module),
+            Handler::ModuleRejected(module) => return self.module_rejected(&module, argument),
+            Handler::ImportNamespace(module) => self.module_namespace(&module),
         };
         let Some(capability) = reaction.capability else {
             return outcome.map(drop);

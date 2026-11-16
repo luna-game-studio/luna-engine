@@ -1154,6 +1154,14 @@ impl Runtime {
                 }
             }
             Op::SetGlobalTwin => self.set_global_twin(code.name(a[0]), get!(1))?,
+            Op::ImportCall => {
+                let referrer = code.source.name.clone();
+                set!(0, self.import_call(&referrer, &get!(1), &get!(2))?)
+            }
+            Op::ImportMeta => {
+                let module = self.load_ref(&get!(1), None)?;
+                set!(0, self.import_meta(&module)?)
+            }
             Op::SetLiteralProto => {
                 let proto = get!(1);
                 if proto.is_null() || proto.is::<JsObject>() {
