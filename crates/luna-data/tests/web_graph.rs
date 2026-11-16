@@ -104,11 +104,21 @@ fn no_crate_of_the_workspace_depends_on_luna_format() {
     );
     let metadata: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let packages = metadata["packages"].as_array().unwrap();
-    assert!(packages.iter().any(|p| p["name"] == "luna-data"), "{metadata}");
+    assert!(
+        packages.iter().any(|p| p["name"] == "luna-data"),
+        "{metadata}"
+    );
     for p in packages {
-        assert_ne!(p["name"], "luna-format", "luna-format is a crate of the workspace");
+        assert_ne!(
+            p["name"], "luna-format",
+            "luna-format is a crate of the workspace"
+        );
         for d in p["dependencies"].as_array().unwrap() {
-            assert_ne!(d["name"], "luna-format", "{} depends on luna-format", p["name"]);
+            assert_ne!(
+                d["name"], "luna-format",
+                "{} depends on luna-format",
+                p["name"]
+            );
         }
     }
 }

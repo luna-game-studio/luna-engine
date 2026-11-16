@@ -251,7 +251,9 @@ fn a_luna_file_in_a_project_is_not_an_asset_and_the_scan_says_so_once() {
     let _again = self::app(&root);
     let again = logged();
     assert!(
-        again.iter().all(|m| !m.contains("old.luna") && !m.contains("project.luna")),
+        again
+            .iter()
+            .all(|m| !m.contains("old.luna") && !m.contains("project.luna")),
         "said again: {again:?}"
     );
 }
@@ -763,7 +765,7 @@ fn asset_save_with_data_edits_the_file_and_with_text_writes_it_as_given() {
     );
     assert!(!root.join("bad.scene.toml").exists());
     let err = app
-        .invoke("asset.save", json!({ "path": "bad.luna", "data": {} }))
+        .invoke("asset.save", json!({ "path": "bad.txt", "data": {} }))
         .unwrap_err();
     assert_eq!(err.status(), status::INVALID);
 }
@@ -787,26 +789,6 @@ fn asset_save_writes_a_description_s_text_as_given_with_the_id_of_its_source() {
     let data = json!({ "path": "notes.txt.import.toml", "data": { "import": {} } });
     let err = app.invoke("asset.save", data).unwrap_err();
     assert_eq!(err.status(), status::INVALID, "a description takes text");
-    let old =
-        json!({ "path": "a.txt.luna", "text": "[import id=w84e430t70 importer=game.text]\n" });
-    let err = app.invoke("asset.save", old).unwrap_err();
-    assert_eq!(err.status(), status::INVALID, "{err}");
-    assert!(err.to_string().contains(".import.toml"), "{err}");
-}
-
-#[test]
-fn asset_save_refuses_a_luna_module_manifest_and_names_module_toml() {
-    let root = project("save-luna-module", &[]);
-    let mut app = app(&root);
-    let text = "[module name=game.x version=\"0.1.0\"]\n";
-    let args = json!({ "path": "modules/x/x.luna", "text": text });
-    let err = app.invoke("asset.save", args).unwrap_err();
-    assert_eq!(err.status(), status::INVALID, "{err}");
-    assert!(
-        err.to_string().contains("module manifests `module.toml`"),
-        "{err}"
-    );
-    assert!(!root.join("modules/x/x.luna").exists());
 }
 
 #[test]

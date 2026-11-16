@@ -1,15 +1,14 @@
 //! The project index: every file below the project root with its size, modification time and
 //! content hash, and for luna's files their kind and id. A `.toml` file is luna's by its name
 //! (`luna.toml`, `module.toml`, `<name>.<kind>.toml`), which gives its kind; its id is its kind
-//! table's, and an import description's (`<source>.import.toml`) is its source's. A `.luna`
-//! file's kind and id are its header's. A scan builds the index, written to
-//! `.luna-cache/index.json`, and repairs what moves outside the tools broke.
+//! table's, and an import description's (`<source>.import.toml`) is its source's. A scan builds
+//! the index, written to `.luna-cache/index.json`, and repairs what moves outside the tools
+//! broke.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use luna_data::{Diagnostic, Item, Pos, Reference, Table, Value as Model};
-use luna_format::{Document, Span, Value};
 use serde_json::json;
 
 use crate::import::{DESCRIPTION, description_path};
@@ -41,7 +40,7 @@ pub(crate) struct Index {
 /// Whether `path` is a source rather than one of luna's files. No `.toml` file is a source:
 /// one whose name is not luna's (`Cargo.toml`) is no file of the project at all.
 pub(crate) fn is_source(path: &str) -> bool {
-    !path.ends_with(".luna") && !path.ends_with(".toml")
+    !path.ends_with(".toml")
 }
 
 /// Whether `path` is a string table (`<lang>.strings.toml`) or a docs translation table
@@ -337,30 +336,6 @@ pub(crate) fn fnv1a_128(bytes: &[u8]) -> u128 {
         .fold(OFFSET, |h, &b| (h ^ b as u128).wrapping_mul(PRIME))
 }
 
-/// The kind and id of a `.luna` file's header line; an empty kind when it has none.
-pub(crate) fn header(text: &str) -> (String, u64) {
-    let line = text
-        .trim_start_matches('\u{feff}')
-        .lines()
-        .map(str::trim)
-        .find(|l| l.starts_with('['));
-    let section = line
-        .and_then(|l| luna_format::parse(l).ok())
-        .and_then(|d| d.sections.into_iter().next());
-    let Some(s) = section else {
-        return (String::new(), 0);
-    };
-    let id = s
-        .attrs
-        .iter()
-        .find(|a| a.0 == "id")
-        .and_then(|a| match &a.1 {
-            Value::Word(w) => luna_format::AssetId::parse(w).ok(),
-            _ => None,
-        });
-    (s.kind, id.map_or(0, |i| i.bits()))
-}
-
 /// The kind and id of a `.toml` file of luna's: the kind its name gives, the id its kind
 /// table's `id` (0 when it has none or does not parse).
 fn toml_header(path: &str, text: &str) -> (String, u64) {
@@ -379,10 +354,8 @@ pub(crate) fn entry(path: &str, bytes: &[u8], size: u64, mtime: u64) -> Entry {
     let text = || String::from_utf8_lossy(bytes);
     let (kind, id) = if is_source(path) || is_table(path) {
         (String::new(), 0)
-    } else if path.ends_with(".toml") {
-        toml_header(path, &text())
     } else {
-        header(&text())
+        toml_header(path, &text())
     };
     Entry {
         id,
@@ -400,12 +373,40 @@ pub(crate) fn stat(file: &Path) -> Option<(u64, u64)> {
     Some((meta.len(), mtime.map_or(0, |d| d.as_nanos() as u64)))
 }
 
-/// What a scan did beyond listing: files it read and hashed, and the repairs it made.
+/// What a scan did beyond listing: files it read and hashed, the repairs it made, and the
+/// files of the retired text format it found new or changed.
 #[derive(Default)]
 pub(crate) struct Scan {
     pub index: Index,
     pub hashed: usize,
     pub repairs: Vec<String>,
+    pub retired: Vec<String>,
+}
+
+/// What the scan says of a file of the retired text format `path`, holding `text`: the name
+/// its text has now, by the kind its header line (`[scene id=…]`) names.
+fn retired(path: &str, text: &str) -> String {
+    let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let stem = name.strip_suffix(".luna").unwrap_or(name);
+    let header = text.lines().map(str::trim).find(|l| l.starts_with('['));
+    let kind: String = header
+        .map_or("", |l| &l[1..])
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    let now = match kind.as_str() {
+        "project" => "luna.toml".to_string(),
+        "module" => "module.toml".to_string(),
+        "" => format!("{stem}.<kind>.toml"),
+        kind => format!("{stem}.{kind}.toml"),
+    };
+    let now = match dir {
+        "" => now,
+        dir => format!("{dir}/{now}"),
+    };
+    format!(
+        "`{path}` is in a text format luna no longer reads, so it is no asset; its text belongs in `{now}`"
+    )
 }
 
 /// Lists every file below `root` except under `.luna-cache/`, `target/` and dot-directories,
@@ -448,6 +449,10 @@ pub(crate) fn scan(root: &Path, old: &Index) -> Scan {
                         continue;
                     };
                     out.hashed += 1;
+                    if path.ends_with(".luna") {
+                        out.retired
+                            .push(retired(&path, &String::from_utf8_lossy(&bytes)));
+                    }
                     entry(&path, &bytes, size, mtime)
                 }
             };
@@ -511,15 +516,13 @@ fn repair(root: &Path, old: &Index, index: &mut Index) -> Vec<String> {
             let taken = |bits: u64| index.files.values().any(|e| e.id == bits);
             let new = luna_data::AssetId::new_random(taken);
             let file = root.join(other);
-            let Ok(text) = std::fs::read_to_string(&file) else {
+            let text = std::fs::read_to_string(&file).ok();
+            let kind = kind_of_name(other);
+            let Some(text) = text
+                .zip(kind)
+                .and_then(|(t, k)| set_id(&t, k, &new.to_string()))
+            else {
                 continue;
-            };
-            let text = match kind_of_name(other) {
-                Some(kind) => match set_id(&text, kind, &new.to_string()) {
-                    Some(t) => t,
-                    None => continue,
-                },
-                None => text.replacen(&format!("id={old_id}"), &format!("id={new}"), 1),
             };
             if std::fs::write(&file, &text).is_err() {
                 continue;
@@ -562,47 +565,9 @@ pub(crate) fn refresh(root: &Path, path: &str, index: &mut Index) {
     }
 }
 
-/// Calls `f` with the span of its line or section and the path and id of every asset
-/// reference in `doc` (in attributes, lines and nested values); `f` edits them in place and
-/// returns whether it did. Returns whether any was.
-pub(crate) fn edit_refs<F>(doc: &mut Document, f: &mut F) -> bool
-where
-    F: FnMut(Span, &mut String, &mut String) -> bool,
-{
-    fn value<F>(at: Span, v: &mut Value, f: &mut F) -> bool
-    where
-        F: FnMut(Span, &mut String, &mut String) -> bool,
-    {
-        match v {
-            Value::Asset {
-                path, id: Some(id), ..
-            } => f(at, path, id),
-            Value::Tuple(xs) | Value::List(xs) => {
-                xs.iter_mut().fold(false, |any, x| value(at, x, f) | any)
-            }
-            Value::Map(xs) => xs
-                .iter_mut()
-                .fold(false, |any, x| value(at, &mut x.1, f) | any),
-            _ => false,
-        }
-    }
-    let mut any = false;
-    for s in &mut doc.sections {
-        for a in &mut s.attrs {
-            any |= value(s.span, &mut a.1, f);
-        }
-        for l in &mut s.lines {
-            if let luna_format::Op::Set(v) = &mut l.op {
-                any |= value(l.span, v, f);
-            }
-        }
-    }
-    any
-}
-
 /// Rewrites the references of file `path` below `root` that `f` changes (it gets each one's
-/// path and id): a `.toml` file as edits of those strings ([`edit_toml_refs`]), a `.luna` file
-/// with [`edit_refs`]; writes the file only when one changed. Returns whether it did.
+/// path and id), as edits of those strings ([`edit_toml_refs`]); writes the file only when one
+/// changed. Returns whether it did.
 pub(crate) fn edit_file(
     root: &Path,
     path: &str,
@@ -611,13 +576,7 @@ pub(crate) fn edit_file(
     let Ok(text) = std::fs::read_to_string(root.join(path)) else {
         return false;
     };
-    let new = match path.ends_with(".toml") {
-        true => edit_toml_refs(&text, &mut f),
-        false => luna_format::parse(&text).ok().and_then(|mut doc| {
-            edit_refs(&mut doc, &mut |_, p, id| f(p, id)).then(|| luna_format::write(&doc))
-        }),
-    };
-    new.is_some_and(|new| std::fs::write(root.join(path), new).is_ok())
+    edit_toml_refs(&text, &mut f).is_some_and(|new| std::fs::write(root.join(path), new).is_ok())
 }
 
 #[cfg(test)]
@@ -635,13 +594,7 @@ mod tests {
         assert_eq!(kind_of_name("red.material.toml"), Some("material"));
         assert_eq!(kind_of_name("luna.toml"), Some("project"));
         assert_eq!(kind_of_name("mods/x/module.toml"), Some("module"));
-        for other in [
-            "Cargo.toml",
-            "rustfmt.toml",
-            ".taplo.toml",
-            "a.Scene.toml",
-            "a.scene.luna",
-        ] {
+        for other in ["Cargo.toml", "rustfmt.toml", ".taplo.toml", "a.Scene.toml"] {
             assert_eq!(kind_of_name(other), None, "{other}");
         }
     }

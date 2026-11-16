@@ -221,7 +221,7 @@ impl Database {
         }
         let scan = index::scan(root, &self.index);
         self.revision += 1;
-        for r in &scan.repairs {
+        for r in scan.repairs.iter().chain(&scan.retired) {
             log::warn!("luna.assets: {r}");
         }
         self.index = scan.index.clone();
@@ -901,34 +901,6 @@ pub(crate) fn has_id(registry: &Registry, kind: &str) -> bool {
         || crate::text::kinds(registry).iter().any(|k| k.0 == kind)
 }
 
-/// The id of a section's `id=`.
-pub(crate) fn attr_id(s: &luna_format::Section) -> Option<luna_format::AssetId> {
-    s.attrs
-        .iter()
-        .find(|a| a.0 == "id")
-        .and_then(|a| match &a.1 {
-            luna_format::Value::Word(w) => luna_format::AssetId::parse(w).ok(),
-            _ => None,
-        })
-}
-
-/// Points the references of `doc` at the paths where the project has their assets now.
-/// Returns whether one changed.
-pub(crate) fn refresh_hints(db: &Database, doc: &mut luna_format::Document) -> bool {
-    index::edit_refs(doc, &mut |_, p, rid| {
-        let now = luna_format::AssetId::parse(rid)
-            .ok()
-            .and_then(|i| db.path_of(i.bits()));
-        match now {
-            Some(now) if now != p => {
-                *p = now.to_string();
-                true
-            }
-            _ => false,
-        }
-    })
-}
-
 /// Points the asset references of model `item` (every string that is `@path#id`) at the paths
 /// where the project has their assets now.
 fn refresh_model(db: &Database, item: &mut Item) {
@@ -955,57 +927,6 @@ fn refresh_model(db: &Database, item: &mut Item) {
         }
         _ => {}
     }
-}
-
-/// Writes `.luna` file `path` (an API description or contract) of the project in canonical form
-/// and returns the path and the id it has. A kind with ids keeps the id of the file it replaces, else the document's
-/// unless another file has it, else gets a new one. References get the paths where the project
-/// has their assets now.
-pub(crate) fn save(
-    registry: &Registry,
-    db: &Shared,
-    path: &str,
-    mut doc: luna_format::Document,
-) -> Result<(String, Option<u64>), CapError> {
-    let path = normalize(path)?;
-    if !path.ends_with(".luna") {
-        return Err(CapError::InvalidArgs(format!(
-            "`{path}` is no `.luna` file; scenes and data assets are `<name>.<kind>.toml`"
-        )));
-    }
-    let root = lock(db).root.clone();
-    let old = read(&root, &path)
-        .ok()
-        .and_then(|b| luna_format::parse(&String::from_utf8_lossy(&b)).ok());
-    let header = doc
-        .sections
-        .first_mut()
-        .ok_or_else(|| CapError::InvalidArgs("the text has no header section".into()))?;
-    let mut id = None;
-    if has_id(registry, &header.kind) {
-        let d = lock(db);
-        let free = |id: &luna_format::AssetId| d.path_of(id.bits()).is_none_or(|p| p == path);
-        let kept = old
-            .as_ref()
-            .and_then(|o| o.sections.first())
-            .and_then(attr_id);
-        let chosen = kept
-            .or(attr_id(header).filter(free))
-            .unwrap_or_else(|| luna_format::AssetId::new_random(|b| d.path_of(b).is_some()));
-        header.attrs.retain(|a| a.0 != "id");
-        let id_attr = (
-            "id".to_string(),
-            luna_format::Value::Word(chosen.to_string()),
-        );
-        header.attrs.insert(0, id_attr);
-        id = Some(chosen.bits());
-    }
-    refresh_hints(&lock(db), &mut doc);
-    write(&root, &path, luna_format::write(&doc).as_bytes())?;
-    let mut d = lock(db);
-    d.refresh(&path);
-    d.save_index();
-    Ok((path, id))
 }
 
 /// The id `path` should get: the one the file it replaces has, else `wanted` unless another

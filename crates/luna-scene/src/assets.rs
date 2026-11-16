@@ -14,7 +14,6 @@ use luna_app::{
 };
 use luna_data::{Diagnostic, Item, Pos, Reference, Where};
 use luna_ecs::{Entity, QueryState, Registry, Stage, Symbol, SystemDesc, component};
-use luna_format::Span;
 use serde_json::{Value, json};
 
 use crate::SCENE;
@@ -833,74 +832,8 @@ fn refresh(db: &Database, p: &mut String, id: &str) -> bool {
     }
 }
 
-/// The diagnostics of `.luna` text as file `path` (an API description or contract): syntax, a
-/// kind it may have, then each reference whose path hint is not where the project has the asset. With
-/// `fix`, the hints are rewritten and the fixed text returned.
-fn check_luna(db: &Shared, path: &str, text: &str, fix: bool) -> (Vec<Value>, Option<String>) {
-    let mut doc = match luna_format::parse(text) {
-        Ok(doc) => doc,
-        Err(e) => return (vec![diagnostic(path, e.line, e.col, &e.message)], None),
-    };
-    let mut out = Vec::new();
-    let kind = doc.sections.first().map_or("", |s| s.kind.as_str());
-    if !LUNA_KINDS.contains(&kind) {
-        let message = format!(
-            "a `.luna` file is one of {}; scenes and data assets are `<name>.<kind>.toml`, \
-             import descriptions `<source>.import.toml`, presets `<name>.preset.toml` and \
-             module manifests `module.toml`",
-            LUNA_KINDS.join(", ")
-        );
-        out.push(diagnostic(path, 1, 1, &message));
-    }
-    let mut stale = Vec::new();
-    let db = lock(db);
-    index::edit_refs(
-        &mut doc,
-        &mut |at: Span, p: &mut String, id: &mut String| {
-            let mut now = p.clone();
-            if !refresh(&db, &mut now, id) {
-                return false;
-            }
-            stale.push((at, format!("`@{p}#{id}`: the asset is at `{now}` now")));
-            if fix {
-                *p = now;
-            }
-            fix
-        },
-    );
-    if !fix {
-        out.extend(
-            stale
-                .iter()
-                .map(|(at, m)| diagnostic(path, at.line, at.col, m)),
-        );
-    }
-    let fixed = (fix && !stale.is_empty()).then(|| luna_format::write(&doc));
-    (out, fixed)
-}
-
-/// The diagnostics of a project file's text, TOML or `.luna` by its name, and with `fix` its
-/// fixed text.
-fn check_text(
-    registry: &mut Registry,
-    db: &Shared,
-    path: &str,
-    text: &str,
-    fix: bool,
-) -> (Vec<Value>, Option<String>) {
-    match path.ends_with(".luna") {
-        true => check_luna(db, path, text, fix),
-        false => check_toml(registry, db, path, text, fix),
-    }
-}
-
 /// Kinds whose schema the engine owns rather than component descriptors.
-const SCHEMA_KINDS: [&str; 8] = [
-    "import", "preset", "project", "package", "module", "api", "contract", "index",
-];
-
-/// The kinds still written as `.luna` files.
-const LUNA_KINDS: [&str; 3] = ["api", "contract", "index"];
+const SCHEMA_KINDS: [&str; 5] = ["import", "preset", "project", "package", "module"];
 
 /// Every asset reference of a project file's text: id and path hint.
 fn references(path: &str, text: &str) -> Vec<(u64, String)> {
@@ -913,8 +846,6 @@ fn references(path: &str, text: &str) -> Vec<(u64, String)> {
     };
     if path.ends_with(".toml") {
         index::edit_toml_refs(text, &mut take);
-    } else if let Ok(mut doc) = luna_format::parse(text) {
-        index::edit_refs(&mut doc, &mut |_, p, id| take(p, id));
     }
     out
 }
@@ -942,12 +873,7 @@ fn refresh_project_hints(db: &mut Database, files: &[String]) -> Vec<String> {
             continue;
         };
         let text = String::from_utf8_lossy(&bytes);
-        let fixed = match p.ends_with(".toml") {
-            true => index::edit_toml_refs(&text, &mut |path, id| refresh(db, path, id)),
-            false => luna_format::parse(&text).ok().and_then(|mut doc| {
-                database::refresh_hints(db, &mut doc).then(|| luna_format::write(&doc))
-            }),
-        };
+        let fixed = index::edit_toml_refs(&text, &mut |path, id| refresh(db, path, id));
         if let Some(text) = fixed
             && database::write(&db.root, p, text.as_bytes()).is_ok()
         {
@@ -1280,21 +1206,12 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             let file = file_of(&path);
             let bytes = database::read(&d.root, &file)?;
             let text = String::from_utf8_lossy(&bytes).into_owned();
-            let (kind, id, data) = if file.ends_with(".toml") {
-                let model = database::parse_toml(&text).map_err(|e| {
-                    let lines: Vec<String> = e.iter().map(|e| format!("{file}:{e}")).collect();
-                    CapError::InvalidArgs(lines.join("\n"))
-                })?;
-                let kind = index::kind_of_name(&file).unwrap_or_default().to_string();
-                let id = toml_id(&text, &kind);
-                (kind, id, Some(model.to_json()))
-            } else {
-                let doc = luna_format::parse(&text)
-                    .map_err(|e| CapError::InvalidArgs(format!("{file}:{e}")))?;
-                let head = doc.sections.first();
-                let kind = head.map_or(String::new(), |s| s.kind.clone());
-                (kind, head.and_then(database::attr_id).map(|i| i.bits()), None)
-            };
+            let model = database::parse_toml(&text).map_err(|e| {
+                let lines: Vec<String> = e.iter().map(|e| format!("{file}:{e}")).collect();
+                CapError::InvalidArgs(lines.join("\n"))
+            })?;
+            let kind = index::kind_of_name(&file).unwrap_or_default().to_string();
+            let id = toml_id(&text, &kind);
             let refs: Vec<Value> = references(&file, &text)
                 .into_iter()
                 .map(|(id, p)| json!({ "id": id_text(id), "path": p }))
@@ -1308,9 +1225,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 "references": refs,
                 "referenced_by": by,
             });
-            if let Some(data) = data {
-                out["data"] = data;
-            }
+            out["data"] = model.to_json();
             Ok(out)
         },
     )?;
@@ -1330,8 +1245,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           is TOML, written as given. The file keeps the id of the file it \
                           replaces, else takes the one written unless another file has it, \
                           else gets a new one. An import description (`<source>.import.toml`) \
-                          or a preset (`<name>.preset.toml`) takes TOML `text`, a `.luna` file \
-                          (an API description or contract) `.luna` `text`. Returns \
+                          or a preset (`<name>.preset.toml`) takes TOML `text`. Returns \
                           `{path, id}`. INVALID when \
                           the file has errors, listed one per line as `path:line:col: message` \
                           (text) or `pointer: message` (data); FAILED in the browser, which has \
@@ -1363,17 +1277,6 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 CapError::InvalidArgs(lines.join("\n"))
             };
             let hint = |e: &&Value| !e["message"].as_str().unwrap_or("").contains("the asset is at");
-            if path.ends_with(".luna") {
-                let text = required(&args, "text")?;
-                let (errors, _) = check_text(&mut app.registry, &d, &path, text, false);
-                let errors: Vec<Value> = errors.iter().filter(hint).cloned().collect();
-                if !errors.is_empty() {
-                    return Err(refuse(&errors));
-                }
-                let doc = luna_format::parse(text).unwrap();
-                let (path, id) = database::save(&app.registry, &d, &path, doc)?;
-                return Ok(json!({ "path": path, "id": id.map(id_text) }));
-            }
             // Descriptions and presets take text: their entries and settings are read against
             // an importer, which a check without one cannot do.
             let settings = matches!(index::kind_of_name(&path), Some("import" | "preset"));
@@ -1399,7 +1302,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                     Ok(json!({ "path": path, "id": id_text(id) }))
                 }
                 (Value::Null, Some(text)) => {
-                    let (errors, _) = check_text(&mut app.registry, &d, &path, text, false);
+                    let (errors, _) = check_toml(&mut app.registry, &d, &path, text, false);
                     let errors: Vec<Value> = errors.iter().filter(hint).cloned().collect();
                     if !errors.is_empty() {
                         return Err(refuse(&errors));
@@ -1495,7 +1398,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             }
             if let Some(text) = string(&args, "text")? {
                 let at = path.as_deref().unwrap_or("text");
-                let (errors, fixed) = check_text(&mut app.registry, &d, at, text, fix);
+                let (errors, fixed) = check_toml(&mut app.registry, &d, at, text, fix);
                 let mut out = empty;
                 out["errors"] = json!(errors);
                 if fix {
@@ -1517,7 +1420,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             for p in &files {
                 let bytes = database::read(&root, p)?;
                 let text = String::from_utf8_lossy(&bytes);
-                let (e, new) = check_text(&mut app.registry, &d, p, &text, fix);
+                let (e, new) = check_toml(&mut app.registry, &d, p, &text, fix);
                 errors.extend(e);
                 if let Some(new) = new {
                     database::write(&root, p, new.as_bytes())?;
