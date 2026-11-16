@@ -23,6 +23,8 @@ pub(crate) enum Job {
         thenable: Value,
         then: Value,
     },
+    /// HostEnqueueFinalizationRegistryCleanupJob's job: the registry.
+    Cleanup(Value),
 }
 
 /// What HostPromiseRejectionTracker tells the host about a promise.
@@ -67,7 +69,10 @@ impl Runtime {
     /// Runs the queued jobs in order, and those they queue, until none is left. Stops at
     /// what ends a job: a limit, or an exception a job does not catch, which then fails the
     /// drain and leaves the rest queued.
+    /// What a `WeakRef` kept is let go when the script before the drain ends and when each
+    /// job ends.
     pub fn run_jobs(&mut self) -> Result<(), Exception> {
+        self.end_job();
         while let Some(job) = self.jobs.queue.pop_front() {
             if self.jobs.queue.is_empty() {
                 self.jobs.room = None;
@@ -81,11 +86,19 @@ impl Runtime {
                     thenable,
                     then,
                 } => self.resolve_thenable(&promise, &thenable, &then),
+                Job::Cleanup(registry) => self.cleanup(&registry),
             };
             let ran = self.settle(ran.map(|()| Value::UNDEFINED));
+            self.end_job();
             ran?;
         }
         Ok(())
+    }
+
+    /// Ends a job: lets go what it kept, and queues the cleanup jobs of what died.
+    fn end_job(&mut self) {
+        self.clear_kept();
+        self.forget_the_dead();
     }
 
     pub(crate) fn enqueue(&mut self, job: Job) {

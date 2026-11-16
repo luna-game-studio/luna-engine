@@ -2,7 +2,7 @@
 // clauses 19 and 20: Object, Function, Boolean, Symbol, Error, the native errors and
 // AggregateError, each with its prototype, and %ThrowTypeError%; and of those of the later
 // clauses luna-js has: Number, Math, BigInt, String, JSON, Date, RegExp, Array, Map, Set,
-// WeakMap, WeakSet, Reflect, Proxy; and ECMA-402's
+// WeakMap, WeakSet, Reflect, Proxy, WeakRef, FinalizationRegistry; and ECMA-402's
 // Intl with its constructors. ECMA-262 orders an
 // object's keys by when each was created and leaves the order an implementation creates
 // an intrinsic's properties in to it; luna-js creates them in official QuickJS's order.
@@ -62,8 +62,7 @@ list("globalThis", globalThis, [
     "ArrayBuffer", "SharedArrayBuffer",
     "Uint8ClampedArray", "Int8Array", "Uint8Array", "Int16Array", "Uint16Array",
     "Int32Array", "Uint32Array", "BigInt64Array", "BigUint64Array", "Float16Array",
-    "Float32Array", "Float64Array", "DataView", "Atomics", "WeakRef",
-    "FinalizationRegistry",
+    "Float32Array", "Float64Array", "DataView", "Atomics",
 ]);
 list("Object", Object, [], []);
 list("Object.prototype", Object.prototype, [], []);
@@ -117,6 +116,10 @@ list("WeakMap", WeakMap, [], []);
 list("WeakMap.prototype", WeakMap.prototype, upsert, []);
 list("WeakSet", WeakSet, [], []);
 list("WeakSet.prototype", WeakSet.prototype, [], []);
+list("WeakRef", WeakRef, [], []);
+list("WeakRef.prototype", WeakRef.prototype, [], []);
+list("FinalizationRegistry", FinalizationRegistry, [], []);
+list("FinalizationRegistry.prototype", FinalizationRegistry.prototype, [], []);
 
 // ECMA-402's: Intl and its constructors, each with its prototype. Never compared: what the
 // 13th edition adds to Intl.Locale (variants, firstDayOfWeek and the locale-info getters).

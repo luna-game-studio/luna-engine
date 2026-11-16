@@ -1,7 +1,8 @@
 //! `WeakMap` and `WeakSet` (ECMA-262 24.3 and 24.4): entries whose key is held weakly, an
 //! ephemeron of the cycle pass, so that an entry goes with its key and a value reachable
 //! only through its dead key goes with it. And what a runtime does when cells held weakly
-//! die: their entries leave the tables that held them.
+//! die: their entries leave the tables that held them, a `WeakRef` lets its target go, and
+//! a `FinalizationRegistry` gets a cleanup job.
 
 use std::collections::HashMap;
 
@@ -9,6 +10,7 @@ use super::arg;
 use super::map::{add_from, made};
 use crate::atom::Symbol;
 use crate::heap::{Heap, Tracer, Value, Weak};
+use crate::job::Job;
 use crate::object::{Call, Class, Completion, JsObject};
 use crate::realm::Intrinsic;
 use crate::runtime::{Exception, Runtime};
@@ -71,7 +73,8 @@ impl Runtime {
     }
 
     /// Tells the holders of each cell held weakly that died since the last time: a weak
-    /// table drops its entry.
+    /// table drops its entry, a `WeakRef` its target, and a `FinalizationRegistry` without a
+    /// cleanup job waiting gets one. Runs no script: a callback runs only as that job.
     pub(crate) fn forget_the_dead(&mut self) {
         while self.heap.has_died() {
             for id in self.heap.take_died() {
@@ -82,11 +85,29 @@ impl Runtime {
                     let Some(object) = self.heap.payload_mut::<JsObject>(&holder) else {
                         continue;
                     };
-                    if let Class::WeakMap(table) | Class::WeakSet(table) = object.class_mut() {
-                        table.forget(id);
-                    }
+                    let cleanup = match object.class_mut() {
+                        Class::WeakMap(table) | Class::WeakSet(table) => {
+                            table.forget(id);
+                            false
+                        }
+                        Class::WeakRef(target) => {
+                            if target
+                                .as_ref()
+                                .as_ref()
+                                .is_some_and(|weak| !weak.is_alive())
+                            {
+                                **target = None;
+                            }
+                            false
+                        }
+                        Class::FinalizationRegistry(registry) => registry.wants_cleanup(),
+                        _ => false,
+                    };
                     if let Some(object) = holder.to_ref::<JsObject>() {
                         self.heap.reaccount(&object);
+                    }
+                    if cleanup {
+                        self.enqueue(Job::Cleanup(holder));
                     }
                 }
             }

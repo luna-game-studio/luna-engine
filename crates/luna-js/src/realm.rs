@@ -98,6 +98,10 @@ pub enum Intrinsic {
     WeakMapPrototype,
     WeakSet,
     WeakSetPrototype,
+    WeakRef,
+    WeakRefPrototype,
+    FinalizationRegistry,
+    FinalizationRegistryPrototype,
     /// The `Intl` object and its constructors and prototypes, with the feature `intl`.
     Intl,
     IntlLocale,

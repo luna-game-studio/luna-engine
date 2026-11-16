@@ -11,6 +11,7 @@ mod boolean;
 pub(crate) mod date;
 mod date_parse;
 mod error;
+pub(crate) mod finalization_registry;
 mod function;
 mod generator;
 mod global;
@@ -29,6 +30,7 @@ mod string;
 mod symbol;
 mod uri;
 pub(crate) mod weak;
+pub(crate) mod weak_ref;
 
 use crate::atom::{Atom, Name};
 use crate::heap::{Ref, Value};
@@ -73,6 +75,8 @@ pub(crate) fn install(rt: &mut Runtime) {
     weak::install(rt);
     generator::install(rt);
     promise::install(rt);
+    weak_ref::install(rt);
+    finalization_registry::install(rt);
     async_::install(rt);
     number::install(rt);
     bigint::install(rt);

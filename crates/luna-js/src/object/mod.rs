@@ -62,8 +62,9 @@ pub enum Class {
     MapIterator(Box<crate::builtins::map::Iteration>),
     WeakMap(Box<crate::builtins::weak::WeakTable>),
     WeakSet(Box<crate::builtins::weak::WeakTable>),
-    WeakRef,
-    FinalizationRegistry,
+    /// A `WeakRef`: its target, until it dies.
+    WeakRef(Box<Option<crate::heap::Weak>>),
+    FinalizationRegistry(Box<crate::builtins::finalization_registry::Registry>),
     ArrayBuffer,
     SharedArrayBuffer,
     TypedArray,
@@ -141,6 +142,8 @@ impl Accounted for JsObject {
             Class::Map(table) | Class::Set(table) => table.accounted(),
             Class::MapIterator(_) => 40,
             Class::WeakMap(table) | Class::WeakSet(table) => table.accounted(),
+            Class::WeakRef(_) => 16,
+            Class::FinalizationRegistry(registry) => registry.accounted(),
             #[cfg(feature = "intl")]
             Class::Intl(slots) => slots.accounted(),
             _ => 0,
@@ -183,6 +186,7 @@ impl Trace for JsObject {
             Class::Map(table) | Class::Set(table) => table.trace(tracer),
             Class::MapIterator(state) => tracer.value(&state.target),
             Class::WeakMap(table) | Class::WeakSet(table) => table.trace(tracer),
+            Class::FinalizationRegistry(registry) => registry.trace(tracer),
             #[cfg(feature = "intl")]
             Class::Intl(slots) => slots.trace(tracer),
             _ => {}

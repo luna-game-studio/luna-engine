@@ -4,12 +4,6 @@
 ["the built-in function includes"]
 "test/intl402/Intl/supportedValuesOf/currencies-accepted-by-DisplayNames.js" = "C"
 
-["the built-in FinalizationRegistry"]
-"test/built-ins/FinalizationRegistry/prototype-from-newtarget-abrupt.js" = "C12"
-
-["the global WeakRef"]
-"test/built-ins/Object/seal/seal-weakref.js" = "C12"
-
 ["the global ArrayBuffer"]
 "test/built-ins/ArrayBuffer/length.js" = "C5"
 "test/built-ins/ArrayBuffer/prototype/slice/descriptor.js" = "C5"

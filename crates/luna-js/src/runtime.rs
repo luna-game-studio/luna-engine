@@ -118,6 +118,8 @@ pub struct Runtime {
     pub(crate) host: Box<dyn Host>,
     /// The objects that hold each cell held weakly, by the cell's id: told when it dies.
     pub(crate) weak_holders: HashMap<usize, Vec<crate::heap::Weak>>,
+    /// What `WeakRef`s made or read in the current job keep alive until it ends.
+    pub(crate) kept: crate::builtins::weak_ref::Kept,
 }
 
 /// Room under the memory cap for a list native code builds outside the heap from what a
@@ -190,6 +192,7 @@ impl Runtime {
             jobs: Default::default(),
             host: Box::new(NoHost),
             weak_holders: HashMap::new(),
+            kept: Default::default(),
         };
         match limits.fuel {
             Fuel::Unlimited => rt.fuel = u64::MAX,

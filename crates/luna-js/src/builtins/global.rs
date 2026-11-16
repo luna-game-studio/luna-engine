@@ -82,7 +82,14 @@ pub(super) fn install(rt: &mut Runtime) {
             ("WeakSet", Intrinsic::WeakSet),
         ],
     );
-    name(rt, &[("Promise", Intrinsic::Promise)]);
+    name(
+        rt,
+        &[
+            ("Promise", Intrinsic::Promise),
+            ("WeakRef", Intrinsic::WeakRef),
+            ("FinalizationRegistry", Intrinsic::FinalizationRegistry),
+        ],
+    );
     #[cfg(feature = "intl")]
     name(rt, &[("Intl", Intrinsic::Intl)]);
 }
