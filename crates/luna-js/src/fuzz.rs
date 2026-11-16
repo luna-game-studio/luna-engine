@@ -374,6 +374,8 @@ const PATTERN_PIECES: &[&str] = &[
     "[\\q{ab|c}]",
     "[\\w--b]",
     "[a-z&&\\p{L}]",
+    "\\p{RGI_Emoji}",
+    "[\\p{Emoji_Keycap_Sequence}\\p{RGI_Emoji_Flag_Sequence}--\\q{#\\uFE0F\\u20E3}]",
     "\\",
     "\\-",
     "\\a",
@@ -392,6 +394,8 @@ const PATTERN_INPUTS: &[&str] = &[
     "\"\"",
     "\"x\\u03b1\\u017F\\u212A\"",
     "\"ab\\u2028c\"",
+    // A family of three, a keycap and a flag.
+    "\"\\uD83D\\uDC68\\u200D\\uD83D\\uDC69\\u200D\\uD83D\\uDC67#\\uFE0F\\u20E3\\uD83C\\uDDEF\\uD83C\\uDDF5\"",
 ];
 /// What generated replacements substitute.
 const REPLACEMENTS: &[&str] = &[
