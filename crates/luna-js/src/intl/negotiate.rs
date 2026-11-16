@@ -363,7 +363,7 @@ pub fn supported_values(key: &str) -> Option<Vec<String>> {
     Some(values)
 }
 
-/// The current codes of ISO 4217 as ICU 77 lists them: the funds, the precious metals and the
+/// The current codes of ISO 4217 as ICU 78 lists them: the funds, the precious metals and the
 /// codes kept for testing left out.
 pub const CURRENCIES: [&str; 162] = [
     "AED", "AFN", "ALL", "AMD", "ANG", "AOA", "ARS", "AUD", "AWG", "AZN", "BAM", "BBD", "BDT",
