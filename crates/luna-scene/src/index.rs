@@ -388,7 +388,11 @@ pub(crate) struct Scan {
 fn retired(path: &str, text: &str) -> String {
     let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
     let stem = name.strip_suffix(".luna").unwrap_or(name);
-    let header = text.lines().map(str::trim).find(|l| l.starts_with('['));
+    let header = text
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim)
+        .find(|l| l.starts_with('['));
     let kind: String = header
         .map_or("", |l| &l[1..])
         .chars()
