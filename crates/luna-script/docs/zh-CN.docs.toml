@@ -45,7 +45,7 @@ steps = [
     "调用 `script.list`：模块的 `form` 为 `compiled`，并给出 `compiled`、`interpreted` 和 `stale` 的函数各有多少。带 `module` 调用 `script.describe` 会列出每个函数及其形式和原因。`source_map_error` 说明 `.js` 文件的源映射为什么被忽略。",
     "在作者的位置读取故障：工具构建的 `.js` 文件中的错误，在两种形式下都给出源映射对应的 TypeScript 文件、行和列。",
 ]
-source = "24ba1ac88fc49e28"
+source = "f62c431972068d1c"
 
 ["op.script.develop"]
 summary = "用类型化层开发脚本模块：保存文件，模块在下一帧重载，它的类型化函数无需构建即可运行编译代码。"

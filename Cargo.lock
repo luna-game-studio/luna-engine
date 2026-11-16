@@ -2753,6 +2753,7 @@ dependencies = [
  "luna-example-hot-counter",
  "luna-example-hot-jump",
  "luna-physics-module",
+ "luna-project-modules",
  "luna-script-rt",
  "luna-tsc",
  "luna-vgeo",
@@ -3044,6 +3045,14 @@ dependencies = [
  "luna-scene",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "luna-project-modules"
+version = "0.0.0"
+dependencies = [
+ "luna-abi",
+ "luna-script-rt",
 ]
 
 [[package]]

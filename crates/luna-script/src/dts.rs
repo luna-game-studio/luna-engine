@@ -262,12 +262,12 @@ pub fn declarations(app: &mut App) -> Vec<(String, String)> {
             (module, json!([format!("./{file}")]))
         })
         .collect();
-    let mut lib = Vec::new();
     #[cfg(not(target_arch = "wasm32"))]
-    {
-        files.push(("lib.luna.d.ts".to_string(), LIB_LUNA_D_TS.to_string()));
-        lib.push("lib.luna.d.ts");
-    }
+    files.push(("lib.luna.d.ts".to_string(), LIB_LUNA_D_TS.to_string()));
+    let lib: &[&str] = match cfg!(target_arch = "wasm32") {
+        true => &[],
+        false => &["lib.luna.d.ts"],
+    };
     let tsconfig = json!({
         "compilerOptions": {
             "target": "ES2022",
