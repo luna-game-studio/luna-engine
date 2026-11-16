@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use oxc_allocator::{Allocator, TakeIn};
 use oxc_ast::ast::{
     Argument, AssignmentExpression, AssignmentOperator, AssignmentTarget, BinaryExpression,
-    BinaryOperator, Expression, Function, ObjectExpression, ObjectProperty, ObjectPropertyKind,
-    Program, Statement, ThrowStatement,
+    BinaryOperator, Expression, Function, NewExpression, ObjectExpression, ObjectProperty,
+    ObjectPropertyKind, Program, SimpleAssignmentTarget, Statement, ThrowStatement,
+    VariableDeclarator,
 };
 use oxc_ast::builder::AstBuilder;
 use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
@@ -28,7 +29,7 @@ pub struct Transformed {
     pub imports: Vec<String>,
     /// Positions in `code` back to the source; `None` for JavaScript that runs as written.
     pub(crate) map: Option<SourceMap<'static>>,
-    /// The source's `throw` statements.
+    /// The source's `throw` statements and `new Array(…)` expressions.
     pub(crate) throws: Vec<Throw>,
     /// Line and column of the first `**` or `**=` in the source, which a `platform` module may
     /// not use: engines round it differently and it is no `Math` function to replace.
@@ -36,6 +37,23 @@ pub struct Transformed {
     /// Code built from a string (`eval`, `Function`) at `path:line:column`, which no script
     /// module may run.
     pub(crate) from_string: Option<String>,
+    /// The URL of the file's source map comment, when it has one.
+    pub(crate) map_url: Option<String>,
+}
+
+/// The URL in the last `//# sourceMappingURL=` comment after the code of `program`, whose text
+/// is `text`: the comment a tool leaves at the end of the file it wrote. The same text in a
+/// string or between statements names no map.
+fn map_url(program: &Program, text: &str) -> Option<String> {
+    let last = |spans: &mut dyn Iterator<Item = Span>| spans.last().map_or(0, |s| s.end);
+    let code = last(&mut program.directives.iter().map(|d| d.span))
+        .max(last(&mut program.body.iter().map(GetSpan::span)));
+    let after = program.comments.iter().rev();
+    after.take_while(|c| c.span.start >= code).find_map(|c| {
+        let comment = &text[c.span.start as usize..c.span.end as usize];
+        let url = comment.strip_prefix("//# sourceMappingURL=")?;
+        Some(url.trim().to_string())
+    })
 }
 
 /// Rewrites `a ** b` to `Math.pow(a, b)` and `x **= b` to `x = Math.pow(x, b)` for a variable
@@ -123,7 +141,8 @@ impl<'a> Visit<'a> for Power {
 
 /// A `throw` statement, by line and column (from 1): where it starts and ends, and where the
 /// value it throws starts. An error built while it runs names that position, in both forms,
-/// whatever position the engine records last within the statement.
+/// whatever position the engine records last within the statement. A `new Array(…)`, which
+/// throws for a length that is none, is one too, named by its start.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Throw {
     from: (usize, usize),
@@ -139,6 +158,13 @@ impl<'a> Visit<'a> for Throws {
         self.0
             .push((it.span.start, it.span.end, it.argument.span().start));
         walk::walk_throw_statement(self, it);
+    }
+
+    fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
+        if matches!(&it.callee, Expression::Identifier(id) if id.name == "Array") {
+            self.0.push((it.span.start, it.span.end, it.span.start));
+        }
+        walk::walk_new_expression(self, it);
     }
 }
 
@@ -207,13 +233,40 @@ pub(crate) enum Rewrite {
     },
     /// `__luna_script(id, sig, name)` after the file's code: the library calls `name` by `id`.
     Script { id: u32, sig: String, name: String },
+    /// The binding whose initialiser starts at `init` is module cell `index`: its initialiser
+    /// `v` becomes `__luna_cells[index] = v` and each use of it, starting at one of `uses`,
+    /// `__luna_cells[index]`.
+    Cell {
+        index: u32,
+        init: u32,
+        uses: Vec<u32>,
+    },
+    /// Each `return` of the function starting at `start` (not of a function inside it) gives
+    /// its value through `__luna_returns(value, code, name)`, which throws at the `return` when
+    /// the value is not of type `code` (`n` a number, `e` an entity, `b` a boolean, `v`
+    /// undefined): the function is exported to a module crate's Rust part, which calls it as
+    /// its annotations say.
+    Returns {
+        start: u32,
+        code: char,
+        name: String,
+    },
+    /// `__luna_enum(id, () => name, members)` after the file's code: the runtime checks the
+    /// object of the file's variable `name` against `members`, the JSON of the values the
+    /// library holds for enum `id`, `[name, value]` each.
+    Enum {
+        id: u32,
+        name: String,
+        members: String,
+    },
 }
 
 /// The runtime's glue a rewritten file imports.
 const GLUE: &str = "import { compiled as __luna_compiled, methods as __luna_methods, enter as \
-                    __luna_enter, script as __luna_script, cx as __luna_cx, f64 as __luna_f64, \
-                    view as __luna_view, out as __luna_out, outView as __luna_outv } from \
-                    \"luna:contract\";";
+                    __luna_enter, script as __luna_script, enumOf as __luna_enum, cx as \
+                    __luna_cx, f64 as __luna_f64, view as __luna_view, out as __luna_out, \
+                    outView as __luna_outv, cells as __luna_cells, returns as __luna_returns } \
+                    from \"luna:contract\";";
 
 /// Gives every node of parsed glue an empty span: it maps to nothing in the source.
 struct NoSpans;
@@ -244,14 +297,40 @@ struct Link<'a, 'p> {
     allocator: &'a Allocator,
     ast: AstBuilder<'a>,
     plan: &'p [Rewrite],
+    /// How many uses and initialisers of cells were rewritten.
+    cells: usize,
 }
 
-impl Link<'_, '_> {
+impl<'a> Link<'a, '_> {
     fn at(&self, start: u32) -> Option<&Rewrite> {
         self.plan.iter().find(|r| match r {
             Rewrite::Tag { start: s, .. } | Rewrite::Entry { start: s, .. } => *s == start,
-            Rewrite::Script { .. } => false,
+            Rewrite::Script { .. }
+            | Rewrite::Cell { .. }
+            | Rewrite::Enum { .. }
+            | Rewrite::Returns { .. } => false,
         })
+    }
+
+    /// `__luna_cells[k]` for the use of a cell that starts at `start`.
+    fn cell(&mut self, start: u32) -> Option<Expression<'a>> {
+        let index = self.plan.iter().find_map(|r| match r {
+            Rewrite::Cell { index, uses, .. } if uses.contains(&start) => Some(*index),
+            _ => None,
+        })?;
+        self.cells += 1;
+        Some(self.parsed(&format!("__luna_cells[{index}]")))
+    }
+
+    /// The expression `text`, which maps to nothing in the source.
+    fn parsed(&self, text: &str) -> Expression<'a> {
+        let text = self.allocator.alloc_str(text);
+        let parsed = Parser::new(self.allocator, text, SourceType::mjs()).parse_expression();
+        let Ok(mut e) = parsed else {
+            unreachable!("the glue parses")
+        };
+        NoSpans.visit_expression(&mut e);
+        e
     }
 
     /// `__luna_compiled(key, 0, captures)` for a tagged callback starting at `start`, its
@@ -305,6 +384,9 @@ impl<'a> VisitMut<'a> for Link<'a, '_> {
             Rewrite::Script { id, sig, name } => {
                 Some(format!("__luna_script({id}, {sig:?}, {name});"))
             }
+            Rewrite::Enum { id, name, members } => {
+                Some(format!("__luna_enum({id}, () => {name}, {members});"))
+            }
             _ => None,
         });
         let text = format!("{GLUE}\n{}", scripts.collect::<Vec<_>>().join("\n"));
@@ -320,6 +402,12 @@ impl<'a> VisitMut<'a> for Link<'a, '_> {
 
     fn visit_expression(&mut self, it: &mut Expression<'a>) {
         walk_mut::walk_expression(self, it);
+        if let Expression::Identifier(id) = it {
+            if let Some(cell) = self.cell(id.span.start) {
+                *it = cell;
+            }
+            return;
+        }
         let text = match it {
             Expression::FunctionExpression(f) => self.tag(f.span.start),
             Expression::ArrowFunctionExpression(f) => self.tag(f.span.start),
@@ -351,10 +439,69 @@ impl<'a> VisitMut<'a> for Link<'a, '_> {
             }
             _ => walk_mut::walk_object_property(self, it),
         }
+        // `{ name }` whose value became a cell is `{ name: cell }`.
+        it.shorthand &= matches!(it.value, Expression::Identifier(_));
+    }
+
+    fn visit_simple_assignment_target(&mut self, it: &mut SimpleAssignmentTarget<'a>) {
+        walk_mut::walk_simple_assignment_target(self, it);
+        let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = it else {
+            return;
+        };
+        if let Some(Expression::ComputedMemberExpression(m)) = self.cell(id.span.start) {
+            *it = SimpleAssignmentTarget::ComputedMemberExpression(m);
+        }
+    }
+
+    fn visit_variable_declarator(&mut self, it: &mut VariableDeclarator<'a>) {
+        walk_mut::walk_variable_declarator(self, it);
+        let Some(init) = &mut it.init else {
+            return;
+        };
+        let start = init.span().start;
+        let index = self.plan.iter().find_map(|r| match r {
+            Rewrite::Cell { index, init, .. } if *init == start => Some(*index),
+            _ => None,
+        });
+        let Some(index) = index else {
+            return;
+        };
+        let mut set = self.parsed(&format!("__luna_cells[{index}] = 0"));
+        if let Expression::AssignmentExpression(a) = &mut set {
+            a.right = init.take_in(&self.ast);
+        }
+        *init = set;
+        self.cells += 1;
     }
 
     fn visit_function(&mut self, it: &mut Function<'a>, flags: ScopeFlags) {
         walk_mut::walk_function(self, it, flags);
+        let checked = self.plan.iter().find_map(|r| match r {
+            Rewrite::Returns { start, code, name } if *start == it.span.start => {
+                Some((*code, name.clone()))
+            }
+            _ => None,
+        });
+        if let (Some((code, name)), Some(body)) = (checked, &mut it.body) {
+            let shown = serde_json::to_string(&name).expect("a string");
+            let mut returns = Returns {
+                link: self,
+                code,
+                name,
+            };
+            returns.visit_function_body(body);
+            // Ending without a `return` returns `undefined`, checked at the closing brace.
+            if code != 'v' {
+                let text = format!("__luna_returns(undefined, \"{code}\", {shown});");
+                let mut end = statements(self.allocator, &text);
+                if let Some(Statement::ExpressionStatement(e)) = end.first_mut()
+                    && let Expression::CallExpression(c) = &mut e.expression
+                {
+                    c.span = Span::new(body.span.end - 1, body.span.end);
+                }
+                body.statements.extend(end);
+            }
+        }
         let Some(Rewrite::Entry {
             id,
             sig,
@@ -380,6 +527,42 @@ impl<'a> VisitMut<'a> for Link<'a, '_> {
         };
         let entry = statements(self.allocator, &text);
         body.statements.splice(0..0, entry);
+    }
+}
+
+/// Wraps the value of each `return` of one function's body in `__luna_returns`, not those of
+/// the functions inside it.
+struct Returns<'l, 'a, 'p> {
+    link: &'l Link<'a, 'p>,
+    code: char,
+    name: String,
+}
+
+impl<'a> VisitMut<'a> for Returns<'_, 'a, '_> {
+    fn visit_function(&mut self, _: &mut Function<'a>, _: ScopeFlags) {}
+
+    fn visit_arrow_function_expression(
+        &mut self,
+        _: &mut oxc_ast::ast::ArrowFunctionExpression<'a>,
+    ) {
+    }
+
+    fn visit_class(&mut self, _: &mut oxc_ast::ast::Class<'a>) {}
+
+    fn visit_return_statement(&mut self, it: &mut oxc_ast::ast::ReturnStatement<'a>) {
+        let name = serde_json::to_string(&self.name).expect("a string");
+        let mut call = self.link.parsed(&format!(
+            "__luna_returns(undefined, \"{}\", {name})",
+            self.code
+        ));
+        if let Expression::CallExpression(c) = &mut call {
+            // The check throws where the `return` is.
+            c.span = it.span;
+            if let Some(value) = it.argument.take() {
+                c.arguments[0] = Argument::from(value);
+            }
+        }
+        it.argument = Some(call);
     }
 }
 
@@ -508,6 +691,7 @@ pub(crate) fn transform_with(
         let (line, col) = line_col(text, at);
         format!("{why}\n    at {path}:{line}:{col}")
     });
+    let map_url = map_url(&program, text);
     let as_written = |imports| Transformed {
         code: text.to_string(),
         imports,
@@ -515,6 +699,7 @@ pub(crate) fn transform_with(
         throws: throws.clone(),
         power,
         from_string: from_string.clone(),
+        map_url: map_url.clone(),
     };
     let scoping = if ts {
         first_error(path, text, semantic.diagnostics.errors())?;
@@ -550,12 +735,24 @@ pub(crate) fn transform_with(
         }
     }
     if !plan.is_empty() {
-        Link {
+        let mut link = Link {
             allocator: &allocator,
             ast: AstBuilder::new(&allocator),
             plan,
+            cells: 0,
+        };
+        link.visit_program(&mut program);
+        // Every use of a cell is a use of the one cell, or the forms would differ.
+        let cells = plan.iter().map(|r| match r {
+            Rewrite::Cell { uses, .. } => uses.len() + 1,
+            _ => 0,
+        });
+        if link.cells != cells.sum::<usize>() {
+            return Err(format!(
+                "{path}: a variable the module's library keeps as a module cell is used where \
+                 the cell cannot be"
+            ));
         }
-        .visit_program(&mut program);
     }
     let out = Codegen::new()
         .with_options(CodegenOptions {
@@ -570,15 +767,23 @@ pub(crate) fn transform_with(
         throws,
         power,
         from_string,
+        map_url,
     })
 }
 
 /// `text` with every `<path>:<line>:<col>` of the JavaScript of `path` replaced by the position
-/// in the source that `map` gives (the same, for JavaScript that runs as written), and a
-/// position within a `throw` statement by its thrown value's.
-pub(crate) fn remap(text: &str, path: &str, map: Option<&SourceMap>, throws: &[Throw]) -> String {
+/// in the source that `map` gives (the same, for JavaScript that runs as written), a position
+/// within a `throw` statement by its thrown value's, and that by the author's file and
+/// position when the file came with a tool's source map, `tool`.
+pub(crate) fn remap(
+    text: &str,
+    path: &str,
+    map: Option<&SourceMap>,
+    throws: &[Throw],
+    tool: Option<&ToolMap>,
+) -> String {
     let table = map.map(SourceMap::generate_lookup_table);
-    remap_with(text, path, |line, col| {
+    remap_to(text, path, |line, col| {
         let (line, col) = match (map, &table) {
             (Some(map), Some(table)) => {
                 let t =
@@ -588,17 +793,156 @@ pub(crate) fn remap(text: &str, path: &str, map: Option<&SourceMap>, throws: &[T
             _ => (line, col),
         };
         let (line, col) = snap(throws, line as usize, col as usize);
-        Some((line as u32, col as u32))
+        let (line, col) = (line as u32, col as u32);
+        Some(match tool.and_then(|t| author(t, line, col)) {
+            // Marked, so no file of the module that has the author's file's name maps it again.
+            Some((file, line, col)) => format!("{file}{}:{line}:{col}", crate::library::KEEP),
+            None => format!("{path}:{line}:{col}"),
+        })
     })
+}
+
+/// The source map a tool left for a `.js` file, and the file its relative sources are paths
+/// from: the map's own file, or the `.js` file for a map inside it.
+pub(crate) type ToolMap = (SourceMap<'static>, String);
+
+/// Where the author wrote `(line, col)` (both from 1) of a `.js` file that a tool made with the
+/// source map `tool`: the author's file, as a path from the module's directory, and the
+/// position in it. `None` where the map has nothing for that line.
+pub(crate) fn author(tool: &ToolMap, line: u32, col: u32) -> Option<(String, u32, u32)> {
+    let (tool, from) = tool;
+    let (line, col) = (line.checked_sub(1)?, col.saturating_sub(1));
+    // The last token at or before the position: tokens are in the order of the file.
+    let (mut low, mut high) = (0, tool.get_tokens().len() as u32);
+    while low < high {
+        let mid = (low + high) / 2;
+        let t = tool.get_token(mid)?;
+        if (t.get_dst_line(), t.get_dst_col()) <= (line, col) {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    let t = tool.get_token(low.checked_sub(1)?)?;
+    let source = tool.get_source(t.get_source_id()?)?;
+    if t.get_dst_line() != line {
+        return None;
+    }
+    // The root goes before the source as it is: `webpack:///` keeps its slashes.
+    let source = match tool.get_source_root() {
+        Some(root) if root.is_empty() || root.ends_with('/') => format!("{root}{source}"),
+        Some(root) => format!("{root}/{source}"),
+        None => source.to_string(),
+    };
+    // A relative source is a path from the map.
+    let file = if source.contains("://") || source.starts_with('/') {
+        source
+    } else {
+        let mut parts: Vec<&str> = from.split('/').collect();
+        parts.pop();
+        for p in source.split('/') {
+            match p {
+                "." | "" => {}
+                ".." if parts.last().is_some_and(|l| *l != "..") => {
+                    parts.pop();
+                }
+                p => parts.push(p),
+            }
+        }
+        parts.join("/")
+    };
+    Some((file, t.get_src_line() + 1, t.get_src_col() + 1))
+}
+
+/// The source map a tool left for a `.js` file whose source map comment gives `url`, with
+/// the file the map is in when it is one: `Err` when the map cannot be had. `read` reads the
+/// file a URL names, a path from the `.js` file, and gives its text and its path from the
+/// module's directory.
+pub(crate) fn tool_map(
+    url: &str,
+    read: impl FnOnce(&str) -> Result<(String, String), String>,
+) -> Result<(SourceMap<'static>, Option<String>), String> {
+    let (json, file, named) = match url.strip_prefix("data:") {
+        Some(data) => {
+            let payload = data
+                .strip_prefix("application/json;")
+                .and_then(|d| d.split_once("base64,"));
+            let bytes = payload.and_then(|(_, b)| base64(b));
+            let json = bytes.and_then(|b| String::from_utf8(b).ok());
+            let why = "its inline source map is not base64 JSON in a `data:` URL";
+            (json.ok_or(why)?, None, "inline source map".to_string())
+        }
+        None => {
+            let path = percent_decoded(url);
+            let (json, file) = read(&path).map_err(|why| format!("its source map: {why}"))?;
+            (json, Some(file), format!("source map `{path}`"))
+        }
+    };
+    match SourceMap::from_json_string(&json) {
+        Ok(map) => Ok((map.into_owned(), file)),
+        Err(e) => Err(format!("its {named} does not parse: {e}")),
+    }
+}
+
+/// `url` with its percent escapes decoded (`%2E` is a dot); as it is where that is no UTF-8.
+fn percent_decoded(url: &str) -> String {
+    let (mut out, mut rest) = (Vec::with_capacity(url.len()), url.as_bytes());
+    while let [b, tail @ ..] = rest {
+        let hex = |k: usize| (tail.get(k).copied().map(char::from)?.to_digit(16)).map(|d| d as u8);
+        match (b, hex(0), hex(1)) {
+            (b'%', Some(high), Some(low)) => {
+                out.push(high << 4 | low);
+                rest = &tail[2..];
+            }
+            _ => {
+                out.push(*b);
+                rest = tail;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| url.to_string())
+}
+
+/// The bytes of standard base64 `text`, padded or not; `None` for anything else.
+fn base64(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let (mut bits, mut have) = (0u32, 0);
+    for c in text.trim_end_matches('=').bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        bits = bits << 6 | u32::from(v);
+        have += 6;
+        if have >= 8 {
+            have -= 8;
+            out.push((bits >> have) as u8);
+        }
+    }
+    Some(out)
 }
 
 /// `text` with every `<path>:<line>:<col>` replaced by the position `to` gives for it (both
 /// from 1); positions `to` has none for stay.
+// Only the browser backend maps positions itself.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub(crate) fn remap_with(
     text: &str,
     path: &str,
     to: impl Fn(u32, u32) -> Option<(u32, u32)>,
 ) -> String {
+    remap_to(text, path, |line, col| {
+        to(line, col).map(|(l, c)| format!("{path}:{l}:{c}"))
+    })
+}
+
+/// `text` with every `<path>:<line>:<col>` (both from 1) replaced by the text `to` gives for
+/// it; positions `to` has none for stay.
+fn remap_to(text: &str, path: &str, to: impl Fn(u32, u32) -> Option<String>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     let pattern = format!("{path}:");
@@ -610,8 +954,7 @@ pub(crate) fn remap_with(
         let (n, tail) = after.split_at(digits(after));
         let pos = tail.strip_prefix(':').and_then(|t| {
             let (c, tail) = t.split_at(digits(t));
-            let (l, c) = to(n.parse::<u32>().ok()?, c.parse::<u32>().ok()?)?;
-            Some((format!("{pattern}{l}:{c}"), tail))
+            Some((to(n.parse::<u32>().ok()?, c.parse::<u32>().ok()?)?, tail))
         });
         match pos {
             Some((mapped, tail)) if whole => {

@@ -26,9 +26,18 @@ serde_json = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 luna-docs-http = { path = "../luna-docs-http" }
+# `luna-module` compiles script modules from their contract files.
+luna-tsc = { path = "../luna-tsc" }
 
 [features]
+default = ["jit"]
 vulkan = ["luna-renderer/vulkan"]
+# Script modules' typed functions compiled at load (the typed tier); a build that never wants
+# it leaves the feature out.
+jit = ["luna-script/jit"]
 
 [dev-dependencies]
 luna-data = { path = "../luna-data" }
+# Linked into the tests as a web build links its modules: a native module and a module library.
+luna-example-hot-counter = { path = "../../examples/hot-counter", features = ["linked"] }
+luna-test-counter-library = { path = "../luna-script/tests/library/counter", features = ["linked"] }

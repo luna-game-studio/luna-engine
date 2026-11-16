@@ -1,0 +1,766 @@
+//! The engine's memory: values, cells with their reference counts, the cycle pass and the
+//! accounted size. Every `unsafe` block of the crate is in this module.
+//!
+//! A cell is one allocation: a header (its count, its type, its heap, its accounted size) and
+//! a payload of some type that implements [`Trace`]. A [`Ref`] or a [`Value`] that refers to
+//! a cell owns one of its counts. When the last is given back the cell is freed at once, and
+//! what it referred to with it. Cells that refer to each other in a cycle never reach zero:
+//! the cycle pass ([`Heap::collect`]) finds and frees them, as QuickJS does, from the counts
+//! and the cells' contents alone, with no set of roots.
+//!
+//! The rest of the crate is safe code, so nothing here trusts it to be right: a `Trace` that
+//! names too few or too many children, or a payload whose `Drop` keeps a reference, leaks
+//! memory or leaves a cell without its payload, and reaching such a cell panics.
+
+mod value;
+
+use crate::limits::CELLS_PER_UNIT;
+use std::alloc::{Layout, dealloc};
+use std::any::TypeId;
+use std::cell::{Cell, RefCell};
+use std::marker::PhantomData;
+use std::ops::Deref;
+use std::ptr::{self, NonNull};
+
+pub use value::{Value, layout};
+
+/// The accounted size past which the first cycle pass runs, and the least the threshold is
+/// set to after one: QuickJS's first threshold.
+const FIRST_THRESHOLD: u64 = 256 * 1024;
+
+/// What a cell is, for code that does not know the type of its payload.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    /// A string.
+    String,
+    /// A symbol.
+    Symbol,
+    /// An object.
+    Object,
+    /// A BigInt.
+    BigInt,
+    /// A cell no script sees.
+    Internal,
+}
+
+/// The size a cell is counted as, for memory caps and for the cycle pass's trigger: the same
+/// number on every target, whatever the target's own layout is.
+pub trait Accounted {
+    /// The cell's size in the 64-bit layout, its header included. A 64-bit build refuses to
+    /// compile an allocation whose `SIZE` is not that; a 32-bit build counts the same number.
+    const SIZE: u64;
+
+    /// What this cell holds beyond `SIZE`, in bytes that do not depend on the target: a
+    /// string's code units, an object's slots. [`Heap::reaccount`] reads it again after the
+    /// payload has grown or shrunk.
+    fn extra(&self) -> u64 {
+        0
+    }
+}
+
+/// A type of cell payload: its kind, whether it can hold references, and which it holds.
+pub trait Trace: Accounted + 'static {
+    /// [`References`] when a cell of this type can refer to cells, else [`Nothing`].
+    type Holds: Holds;
+
+    /// What kind of cell this is.
+    const KIND: Kind;
+
+    /// Tells `tracer` every reference to a cell the payload owns, each once.
+    fn trace(&self, tracer: &mut Tracer<'_>);
+}
+
+/// What the cells of a type can hold: [`References`] or [`Nothing`].
+pub trait Holds: sealed::Sealed {}
+
+/// For [`Trace::Holds`]: the cells can refer to cells. Their payload is reached through their
+/// heap ([`Heap::get`], [`Heap::get_mut`]), and the cycle pass walks them.
+pub struct References;
+
+/// For [`Trace::Holds`]: the cells refer to no cell that holds references (a symbol may refer
+/// to its description, a string) and are not replaced once allocated. Their payload is read
+/// through a [`Ref`] alone, and the cycle pass never looks at them.
+pub struct Nothing;
+
+impl Holds for References {}
+impl Holds for Nothing {}
+
+mod sealed {
+    pub trait Sealed {
+        const LEAF: bool;
+    }
+    impl Sealed for super::References {
+        const LEAF: bool = false;
+    }
+    impl Sealed for super::Nothing {
+        const LEAF: bool = true;
+    }
+}
+
+/// What [`Trace::trace`] reports a payload's references to.
+pub struct Tracer<'a> {
+    /// Takes a reference and whether it is held weakly.
+    visit: &'a mut dyn FnMut(NonNull<Header>, bool),
+}
+
+impl Tracer<'_> {
+    /// Reports `value`, if it refers to a cell.
+    pub fn value(&mut self, value: &Value) {
+        if let Some(header) = value.header() {
+            (self.visit)(header, false);
+        }
+    }
+
+    /// Reports `cell`.
+    pub fn cell<T: Trace>(&mut self, cell: &Ref<T>) {
+        (self.visit)(cell.cell.cast(), false);
+    }
+
+    /// Reports `cell` as held weakly: the reference does not keep the cell. A cycle pass
+    /// frees a cell that only such references and cycles reach, and the holder then finds
+    /// it without its payload ([`Ref::has_payload`]) and gives its reference back.
+    pub fn weak<T: Trace>(&mut self, cell: &Ref<T>) {
+        (self.visit)(cell.cell.cast(), true);
+    }
+}
+
+/// What every cell starts with. 32 bytes in the 64-bit layout.
+#[repr(C)]
+struct Header {
+    /// How many `Ref`s and `Value`s refer to the cell, plus one while the heap itself keeps
+    /// the cell allocated (a free or a cycle pass in progress).
+    count: Cell<u32>,
+    /// Where the cell is in its heap's list of cells that hold references.
+    index: Cell<u32>,
+    vtable: &'static VTable,
+    /// The heap that counts the cell; null once the payload is dropped.
+    heap: Cell<*const Inner>,
+    /// What the heap counts the cell as.
+    size: Cell<u64>,
+}
+
+/// What the heap knows of a payload's type without naming it.
+struct VTable {
+    type_id: TypeId,
+    kind: Kind,
+    leaf: bool,
+    /// The layout of the whole cell.
+    layout: Layout,
+    drop_payload: unsafe fn(NonNull<Header>),
+    trace: unsafe fn(NonNull<Header>, &mut Tracer<'_>),
+}
+
+/// A header and its payload: what a `Ref` and a `Value` point to. The header comes first, so
+/// a pointer to the cell is a pointer to its header.
+#[repr(C)]
+struct CellBox<T> {
+    header: Header,
+    payload: T,
+}
+
+struct VTableOf<T>(PhantomData<T>);
+
+impl<T: Trace> VTableOf<T> {
+    const VTABLE: &'static VTable = &VTable {
+        type_id: TypeId::of::<T>(),
+        kind: T::KIND,
+        leaf: <T::Holds as sealed::Sealed>::LEAF,
+        layout: Layout::new::<CellBox<T>>(),
+        drop_payload: drop_payload::<T>,
+        trace: trace_payload::<T>,
+    };
+}
+
+/// Drops the payload in place.
+///
+/// # Safety
+/// `header` is the header of an allocated cell of payload type `T` whose payload has not
+/// been dropped and that nothing borrows.
+unsafe fn drop_payload<T>(header: NonNull<Header>) {
+    // SAFETY: the header is the first field of the `CellBox<T>` the caller describes, so the
+    // cast names that cell, and its payload is initialised and unborrowed.
+    unsafe { ptr::drop_in_place(&raw mut (*header.cast::<CellBox<T>>().as_ptr()).payload) }
+}
+
+/// Calls the payload's `trace`.
+///
+/// # Safety
+/// `header` is the header of an allocated cell of payload type `T` whose payload has not
+/// been dropped and that nothing borrows mutably.
+unsafe fn trace_payload<T: Trace>(header: NonNull<Header>, tracer: &mut Tracer<'_>) {
+    // SAFETY: as in `drop_payload`; a shared borrow is all `trace` takes.
+    unsafe {
+        (*header.cast::<CellBox<T>>().as_ptr())
+            .payload
+            .trace(tracer)
+    }
+}
+
+impl Header {
+    /// Takes one more count.
+    fn retain(&self) {
+        let count = self.count.get().checked_add(1);
+        self.count
+            .set(count.expect("fewer than 2^32 references to one cell"));
+    }
+}
+
+/// An owning reference to a cell whose payload is a `T`.
+pub struct Ref<T: Trace> {
+    cell: NonNull<CellBox<T>>,
+    _owns: PhantomData<CellBox<T>>,
+}
+
+impl<T: Trace> Ref<T> {
+    fn header(&self) -> &Header {
+        // SAFETY: the `Ref` owns a count, so the cell is allocated, and a header is only ever
+        // borrowed shared.
+        unsafe { &(*self.cell.as_ptr()).header }
+    }
+}
+
+impl<T: Trace> Ref<T> {
+    /// Whether both refer to the same cell.
+    pub fn ptr_eq(&self, other: &Ref<T>) -> bool {
+        self.cell == other.cell
+    }
+
+    /// Whether `value` refers to this cell.
+    pub fn is(&self, value: &Value) -> bool {
+        value.header() == Some(self.cell.cast())
+    }
+
+    /// Whether the cell still has its payload: a cycle pass may have freed it under a
+    /// reference its holder reports as weak.
+    pub fn has_payload(&self) -> bool {
+        !self.header().heap.get().is_null()
+    }
+
+    /// How many references the cell has, this one included.
+    pub fn count(&self) -> u32 {
+        self.header().count.get()
+    }
+}
+
+impl<T: Trace> Clone for Ref<T> {
+    fn clone(&self) -> Ref<T> {
+        self.header().retain();
+        Ref {
+            cell: self.cell,
+            _owns: PhantomData,
+        }
+    }
+}
+
+impl<T: Trace> Drop for Ref<T> {
+    fn drop(&mut self) {
+        // SAFETY: the `Ref` owns a count on an allocated cell, and gives it back once.
+        unsafe { release(self.cell.cast()) }
+    }
+}
+
+impl<T: Trace<Holds = Nothing>> Deref for Ref<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        // SAFETY: the `Ref` owns a count, so the cell is allocated. A cell that holds nothing
+        // keeps its payload until its count is zero (no cycle pass drops it earlier), and no
+        // `&mut` to it exists: `Heap::get_mut` takes cells that hold references only.
+        unsafe { &(*self.cell.as_ptr()).payload }
+    }
+}
+
+impl<T: Trace> From<Ref<T>> for Value {
+    /// The value owns the count the `Ref` owned.
+    fn from(cell: Ref<T>) -> Value {
+        let value = Value::from_cell(cell.cell.cast());
+        std::mem::forget(cell);
+        value
+    }
+}
+
+/// The state of a heap. It outlives the `Heap` while cells that hold nothing are still
+/// referenced, since they are counted here until they are freed.
+struct Inner {
+    /// Every cell that holds references and has its payload: what the cycle pass walks.
+    list: RefCell<Vec<NonNull<Header>>>,
+    /// Cells whose count reached zero, not freed yet: the outermost free empties it.
+    dead: RefCell<Vec<NonNull<Header>>>,
+    /// Whether a free is emptying `dead`.
+    freeing: Cell<bool>,
+    /// The accounted size of every cell that has its payload.
+    accounted: Cell<u64>,
+    /// The accounted size past which an allocation runs the cycle pass first.
+    threshold: Cell<u64>,
+    /// How many cycle passes have run.
+    passes: Cell<u64>,
+    /// How many cells, and references from them, the cycle passes walked that no fuel has
+    /// paid for yet.
+    walked: Cell<u64>,
+    /// The accounted size the cells may reach.
+    cap: Cell<u64>,
+    /// Whether an allocation took the accounted size past the cap, also after a pass.
+    over: Cell<bool>,
+    /// How many cells have their payload.
+    cells: Cell<usize>,
+    /// Whether the `Heap` exists.
+    open: Cell<bool>,
+}
+
+impl Inner {
+    /// Marks the heap over its cap when `size` more bytes would take the accounted size past
+    /// it, also after a cycle pass.
+    fn check_cap(&self, size: u64) {
+        if !self.over.get() && self.accounted.get().saturating_add(size) > self.cap.get() {
+            self.collect();
+            if self.accounted.get().saturating_add(size) > self.cap.get() {
+                self.over.set(true);
+            }
+        }
+    }
+
+    /// The cycle pass: frees every cell that holds references and is reached from no
+    /// reference outside the cells that hold references.
+    fn collect(&self) {
+        self.passes.set(self.passes.get() + 1);
+        let cells = self.hold();
+        self.walked.set(self.walked.get() + cells.len() as u64);
+        let reached = self.reached(&cells);
+        self.settle(cells, |index| reached[index] != 0);
+    }
+
+    /// Every cell that holds references, each with one more count: until `settle` gives it
+    /// back, none of them is freed and the list does not change, whatever a `trace` or a
+    /// `Drop` does meanwhile.
+    fn hold(&self) -> Vec<NonNull<Header>> {
+        let cells = self.list.borrow().clone();
+        for cell in &cells {
+            // SAFETY: the list holds allocated cells.
+            unsafe { cell.as_ref() }.retain();
+        }
+        cells
+    }
+
+    /// For each of `cells`, which `hold` returned, a number that is zero when nothing but
+    /// cells of a cycle no one else reaches refers to the cell.
+    ///
+    /// QuickJS subtracts and restores in the cells' own counts. Here the subtraction is done
+    /// in a copy, so that the counts stay right whatever a `trace` reports.
+    fn reached(&self, cells: &[NonNull<Header>]) -> Vec<u32> {
+        // The position among `cells` of a child that is one of them.
+        let position = |child: NonNull<Header>| {
+            // SAFETY: `trace` is given references that own a count, so `child` is allocated.
+            let header = unsafe { child.as_ref() };
+            let index = header.index.get() as usize;
+            (ptr::eq(header.heap.get(), self) && cells.get(index) == Some(&child)).then_some(index)
+        };
+        let trace = |cell: NonNull<Header>, visit: &mut dyn FnMut(NonNull<Header>, bool)| {
+            // SAFETY: a held cell of the list: allocated, with its payload, of the type its
+            // vtable was made for. Nothing borrows a payload mutably during a pass, which
+            // starts from `&mut Heap`.
+            unsafe { (cell.as_ref().vtable.trace)(cell, &mut Tracer { visit }) }
+        };
+
+        // The references to each cell, without the one `hold` took.
+        // SAFETY: held cells are allocated.
+        let counts = cells
+            .iter()
+            .map(|cell| unsafe { cell.as_ref() }.count.get() - 1);
+        let mut counts: Vec<u32> = counts.collect();
+        // Every reference traced is walked work, as every cell is.
+        let mut edges: u64 = 0;
+        // Take away the references the cells hold to each other (QuickJS's `gc_decref`),
+        // the weak ones too. What is left above zero is referred to from outside them.
+        for &cell in cells {
+            trace(cell, &mut |child, _| {
+                edges += 1;
+                if let Some(index) = position(child) {
+                    counts[index] = counts[index].saturating_sub(1);
+                }
+            });
+        }
+        // Whatever those reach is reached too (`gc_scan`), but not through a weak reference.
+        let above_zero = |index: &usize| counts[*index] != 0;
+        let mut reached: Vec<usize> = (0..cells.len()).filter(above_zero).collect();
+        while let Some(index) = reached.pop() {
+            trace(cells[index], &mut |child, weak| {
+                edges += 1;
+                if !weak
+                    && let Some(index) = position(child)
+                    && counts[index] == 0
+                {
+                    counts[index] = 1;
+                    reached.push(index);
+                }
+            });
+        }
+        self.walked.set(self.walked.get() + edges);
+        counts
+    }
+
+    /// Gives back the count `hold` took on each of `cells`, dropping first the payload of
+    /// those `keep` refuses, in the list's order (QuickJS's `gc_free_cycles`). A cell whose
+    /// payload is dropped is freed when its last reference is given back: by this, or by
+    /// the drop of the other payloads of its cycle.
+    fn settle(&self, cells: Vec<NonNull<Header>>, keep: impl Fn(usize) -> bool) {
+        for (index, cell) in cells.into_iter().enumerate() {
+            if keep(index) {
+                // SAFETY: allocated, and the count is the one `hold` took.
+                unsafe { release(cell) };
+            } else {
+                // SAFETY: a held cell of the list, so allocated, counted here and with its
+                // payload; the count is the one `hold` took; the pass starts from
+                // `&mut Heap`, so nothing borrows the payload.
+                unsafe { kill(self, cell) };
+            }
+        }
+    }
+
+    /// Frees the state once the `Heap` is dropped and no cell is counted in it.
+    ///
+    /// # Safety
+    /// `inner` is allocated, and nothing uses it after the call unless the heap is open, a
+    /// cell is counted or a free is in progress.
+    unsafe fn close(inner: NonNull<Inner>) {
+        // SAFETY: allocated, as the caller says.
+        let state = unsafe { inner.as_ref() };
+        if !state.open.get() && state.cells.get() == 0 && !state.freeing.get() {
+            // SAFETY: allocated by `Heap::new` as a `Box`, and neither the heap, a cell nor a
+            // free in progress refers to it any more.
+            drop(unsafe { Box::from_raw(inner.as_ptr()) });
+        }
+    }
+}
+
+/// Gives back one count of a cell, and frees the cell when it was the last.
+///
+/// # Safety
+/// `header` is the header of an allocated cell, and the caller owns one of its counts, which
+/// it does not use again.
+unsafe fn release(header: NonNull<Header>) {
+    let (inner, vtable) = {
+        // SAFETY: allocated, as the caller says.
+        let header = unsafe { header.as_ref() };
+        let count = header.count.get() - 1;
+        header.count.set(count);
+        if count != 0 {
+            return;
+        }
+        (header.heap.get(), header.vtable)
+    };
+    let Some(inner) = NonNull::new(inner.cast_mut()) else {
+        // The payload is dropped already and this was the last reference to what is left.
+        // SAFETY: the cell was allocated with this layout by `Heap::alloc`, and its count is
+        // zero, so nothing refers to it.
+        unsafe { dealloc(header.as_ptr().cast(), vtable.layout) };
+        return;
+    };
+    // SAFETY: a cell with its payload is counted in its heap's state, which is therefore
+    // allocated; `Inner::close` below is the only place that frees it.
+    let state = unsafe { inner.as_ref() };
+    // The free's own count, which `kill` gives back.
+    // SAFETY: allocated, as the caller says.
+    unsafe { header.as_ref() }.count.set(1);
+    // A cell's children are freed by the loop below, not by recursion: a chain of any length
+    // frees in constant stack. Last in, first out, as QuickJS frees them. Only the outermost
+    // free runs the loop and may close the state: one nested in it would close a state the
+    // outer one still uses.
+    if vtable.leaf {
+        // What a cell that holds nothing refers to (a symbol's description) is freed inside
+        // its own free, which nests no deeper than such cells refer to each other.
+        let nested = state.freeing.replace(true);
+        // SAFETY: an allocated cell of this heap with its payload, and the count just set.
+        unsafe { kill(state, header) };
+        if nested {
+            return;
+        }
+    } else {
+        state.dead.borrow_mut().push(header);
+        if state.freeing.replace(true) {
+            return;
+        }
+    }
+    loop {
+        let next = state.dead.borrow_mut().pop();
+        let Some(next) = next else { break };
+        // SAFETY: `dead` holds allocated cells of this heap with their payload, each with
+        // the one count set above, and each is taken from it once.
+        unsafe { kill(state, next) };
+    }
+    state.freeing.set(false);
+    // SAFETY: allocated; `state` is not used after this.
+    unsafe { Inner::close(inner) };
+}
+
+/// Drops a cell's payload and gives back the caller's count, which frees the cell's memory
+/// unless something still refers to it.
+///
+/// # Safety
+/// `header` is the header of an allocated cell, the caller owns one of its counts, and
+/// nothing borrows its payload. If the payload has not been dropped, the cell is counted in
+/// `state`.
+unsafe fn kill(state: &Inner, header: NonNull<Header>) {
+    // SAFETY: allocated, as the caller says.
+    let (heap, drop_payload) = {
+        let header = unsafe { header.as_ref() };
+        (header.heap.get(), header.vtable.drop_payload)
+    };
+    // A null heap: a payload's `Drop` dropped the heap while this cell waited its turn to be
+    // freed, and the heap dropped this payload with every other.
+    if !heap.is_null() {
+        // SAFETY: allocated, and counted in `state` since its payload is not dropped.
+        unlink(state, unsafe { header.as_ref() });
+        // SAFETY: the payload is initialised, since the heap was still set, and unborrowed,
+        // as the caller says; the cell's type is the one its vtable was made for.
+        unsafe { drop_payload(header) };
+    }
+    // SAFETY: the caller's count, given back once. With the heap cleared this frees the
+    // cell's memory, or leaves it to the last reference a wrong `Trace` or `Drop` kept.
+    unsafe { release(header) };
+}
+
+/// Takes a cell that is about to lose its payload out of its heap's list and accounts.
+fn unlink(state: &Inner, header: &Header) {
+    if !header.vtable.leaf {
+        let mut list = state.list.borrow_mut();
+        let index = header.index.get();
+        list.swap_remove(index as usize);
+        if let Some(moved) = list.get(index as usize) {
+            // SAFETY: the list holds allocated cells.
+            unsafe { moved.as_ref() }.index.set(index);
+        }
+    }
+    state
+        .accounted
+        .set(state.accounted.get() - header.size.get());
+    state.cells.set(state.cells.get() - 1);
+    // From here the cell is not this heap's: no one reaches its payload again.
+    header.heap.set(ptr::null());
+}
+
+/// A heap: the cells of one runtime, their accounted size and their cycle pass.
+pub struct Heap {
+    inner: NonNull<Inner>,
+}
+
+impl Heap {
+    /// An empty heap.
+    pub fn new() -> Heap {
+        let inner = Box::new(Inner {
+            list: RefCell::default(),
+            dead: RefCell::default(),
+            freeing: Cell::new(false),
+            accounted: Cell::new(0),
+            threshold: Cell::new(FIRST_THRESHOLD),
+            walked: Cell::new(0),
+            passes: Cell::new(0),
+            cap: Cell::new(u64::MAX),
+            over: Cell::new(false),
+            cells: Cell::new(0),
+            open: Cell::new(true),
+        });
+        Heap {
+            inner: Box::into_non_null(inner),
+        }
+    }
+
+    fn state(&self) -> &Inner {
+        // SAFETY: allocated by `new` and freed by `Inner::close`, never while the heap exists.
+        unsafe { self.inner.as_ref() }
+    }
+
+    /// Allocates a cell for `payload` and returns the only reference to it.
+    ///
+    /// When the cell can hold references and would take the accounted size past the
+    /// threshold, the cycle pass runs first. The threshold starts at 256 KiB, and after such
+    /// a pass is 1.5 times the size still accounted, or 256 KiB if that is more.
+    pub fn alloc<T: Trace>(&mut self, payload: T) -> Ref<T> {
+        #[cfg(target_pointer_width = "64")]
+        const {
+            assert!(
+                size_of::<CellBox<T>>() as u64 == T::SIZE,
+                "Accounted::SIZE is the cell's size in the 64-bit layout, its header included"
+            )
+        };
+        let state = self.state();
+        let size = T::SIZE + payload.extra();
+        let leaf = VTableOf::<T>::VTABLE.leaf;
+        // Only a cell that holds references can close a cycle, so only its allocation runs
+        // the pass, as in QuickJS only an object's does. The next pass waits until half as
+        // much again as what this one left alive is accounted.
+        if !leaf && state.accounted.get() + size > state.threshold.get() {
+            state.collect();
+            let live = state.accounted.get();
+            state.threshold.set((live + live / 2).max(FIRST_THRESHOLD));
+        }
+        state.check_cap(size);
+        let cell = Box::new(CellBox {
+            header: Header {
+                count: Cell::new(1),
+                index: Cell::new(0),
+                vtable: VTableOf::<T>::VTABLE,
+                heap: Cell::new(self.inner.as_ptr()),
+                size: Cell::new(size),
+            },
+            payload,
+        });
+        assert!(
+            (&raw const *cell).addr() as u64 <= layout::PAYLOAD,
+            "a cell's address fits a value's payload"
+        );
+        let cell = Box::into_non_null(cell);
+        if !leaf {
+            let mut list = state.list.borrow_mut();
+            let index = u32::try_from(list.len()).expect("fewer than 2^32 cells");
+            // SAFETY: allocated just above, and not yet shared.
+            unsafe { cell.as_ref() }.header.index.set(index);
+            list.push(cell.cast());
+        }
+        state.accounted.set(state.accounted.get() + size);
+        state.cells.set(state.cells.get() + 1);
+        Ref {
+            cell,
+            _owns: PhantomData,
+        }
+    }
+
+    /// Panics unless `header` is a cell of this heap that has its payload.
+    fn owns(&self, header: &Header) {
+        assert!(
+            ptr::eq(header.heap.get(), self.inner.as_ptr()),
+            "the cell was freed by a cycle pass or belongs to another heap"
+        );
+    }
+
+    /// The payload of `cell`.
+    pub fn get<'a, T: Trace<Holds = References>>(&'a self, cell: &'a Ref<T>) -> &'a T {
+        self.owns(cell.header());
+        // SAFETY: `cell` owns a count for `'a`, so the cell is allocated; it is this heap's,
+        // so its payload is not dropped; and a `&mut` to a payload borrows this heap
+        // mutably, which the shared borrow for `'a` excludes.
+        unsafe { &(*cell.cell.as_ptr()).payload }
+    }
+
+    /// The payload of `cell`, to change. Call [`Heap::reaccount`] after a change of what
+    /// [`Accounted::extra`] gives.
+    pub fn get_mut<'a, T: Trace<Holds = References>>(&'a mut self, cell: &'a Ref<T>) -> &'a mut T {
+        self.owns(cell.header());
+        // SAFETY: as in `get`; and every other borrow of a payload that holds references
+        // borrows this heap, which is borrowed mutably for `'a`, so this is the only one.
+        // What drops a payload either needs the heap (a cycle pass) or a count of zero.
+        unsafe { &mut (*cell.cell.as_ptr()).payload }
+    }
+
+    /// The payload of the cell `value` refers to, when that payload is a `T`.
+    pub fn payload<'a, T: Trace<Holds = References>>(&'a self, value: &'a Value) -> Option<&'a T> {
+        let cell = value.cell_of::<T>()?;
+        // SAFETY: `value` owns a count for `'a`, so the cell is allocated.
+        self.owns(unsafe { &(*cell.as_ptr()).header });
+        // SAFETY: as in `get`, with the count `value` owns in place of a `Ref`'s.
+        Some(unsafe { &(*cell.as_ptr()).payload })
+    }
+
+    /// The payload of the cell `value` refers to, to change, when that payload is a `T`. Call
+    /// [`Heap::reaccount`] after a change of what [`Accounted::extra`] gives.
+    pub fn payload_mut<'a, T: Trace<Holds = References>>(
+        &'a mut self,
+        value: &'a Value,
+    ) -> Option<&'a mut T> {
+        let cell = value.cell_of::<T>()?;
+        // SAFETY: `value` owns a count for `'a`, so the cell is allocated.
+        self.owns(unsafe { &(*cell.as_ptr()).header });
+        // SAFETY: as in `get_mut`, with the count `value` owns in place of a `Ref`'s.
+        Some(unsafe { &mut (*cell.as_ptr()).payload })
+    }
+
+    /// Counts `cell` at its current size, after its payload grew or shrank.
+    pub fn reaccount<T: Trace<Holds = References>>(&mut self, cell: &Ref<T>) {
+        let size = T::SIZE + self.get(cell).extra();
+        let (state, header) = (self.state(), cell.header());
+        if size > header.size.get() {
+            state.check_cap(size - header.size.get());
+        }
+        state
+            .accounted
+            .set(state.accounted.get() - header.size.get() + size);
+        header.size.set(size);
+    }
+
+    /// Bounds the accounted size: an allocation that would take it past `cap` runs a cycle
+    /// pass, and when that is not enough the heap is over its cap. No bound when `None`.
+    pub fn set_cap(&mut self, cap: Option<u64>) {
+        self.state().cap.set(cap.unwrap_or(u64::MAX));
+    }
+
+    /// How many more bytes fit under the cap as the heap is.
+    pub fn room_under_cap(&self) -> u64 {
+        let state = self.state();
+        state.cap.get().saturating_sub(state.accounted.get())
+    }
+
+    /// Whether `size` more bytes fit under the cap as the heap is.
+    pub fn within_cap(&self, size: u64) -> bool {
+        let state = self.state();
+        state.accounted.get().saturating_add(size) <= state.cap.get()
+    }
+
+    /// Whether the cycle passes owe a unit of fuel or more, or the heap is over its cap.
+    pub fn owes(&self) -> bool {
+        let state = self.state();
+        state.walked.get() >= CELLS_PER_UNIT || state.over.get()
+    }
+
+    /// The units of fuel the cycle passes owe for the cells they walked, one for each
+    /// [`CELLS_PER_UNIT`](crate::limits::CELLS_PER_UNIT); the cells short of a unit stay owed.
+    pub fn take_walked(&self) -> u64 {
+        let state = self.state();
+        let walked = state.walked.get();
+        state.walked.set(walked % CELLS_PER_UNIT);
+        walked / CELLS_PER_UNIT
+    }
+
+    /// Whether an allocation took the accounted size past the cap, also after a cycle pass,
+    /// since the last [`Heap::clear_over_cap`].
+    pub fn over_cap(&self) -> bool {
+        self.state().over.get()
+    }
+
+    /// Forgets that the cap was passed.
+    pub fn clear_over_cap(&mut self) {
+        self.state().over.set(false);
+    }
+
+    /// Runs the cycle pass: frees the cells that only cycles keep alive.
+    pub fn collect(&mut self) {
+        self.state().collect();
+    }
+
+    /// How many cycle passes have run, asked for or not.
+    pub fn passes(&self) -> u64 {
+        self.state().passes.get()
+    }
+
+    /// The accounted size of every cell alive in this heap.
+    pub fn accounted(&self) -> u64 {
+        self.state().accounted.get()
+    }
+}
+
+impl Default for Heap {
+    fn default() -> Heap {
+        Heap::new()
+    }
+}
+
+impl Drop for Heap {
+    fn drop(&mut self) {
+        let state = self.state();
+        // Without the heap no payload that holds references can be reached again, so each
+        // is dropped now: what still refers to such a cell keeps only its memory, and no
+        // cycle among them is left behind.
+        state.settle(state.hold(), |_| false);
+        state.open.set(false);
+        // SAFETY: allocated; the heap does not use its state again.
+        unsafe { Inner::close(self.inner) };
+    }
+}

@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../../src/bundle/main.ts", "../../src/bundle/lib/math.ts"],
+  "sourcesContent": ["// A module of two files for a bundler: each declares a `count`, and this one reads the\n// other's constant, enum and function.\n\nimport { component, f64, system } from \"luna\";\nimport type { Chunk } from \"luna\";\nimport { LIMIT, Mode, scale } from \"./lib/math\";\n\nconst count = 3;\n\nexport const P = component(\"t.bundle::P\", { x: f64, y: f64 });\n\nfunction clamp(v: number): number {\n  return v > LIMIT ? LIMIT : v;\n}\n\nexport function load(): void {\n  system({\n    name: \"t.bundle.step\",\n    query: { write: [P] },\n    run(chunk: Chunk) {\n      const p = chunk.write(P);\n      for (let i = 0; i < chunk.len; i++) {\n        p.setX(i, clamp(scale(p.x(i)) + count + Mode.Run));\n      }\n    },\n  });\n}\n", "const count = 2;\n\nexport const LIMIT = 100;\n\nexport enum Mode { Idle, Run = 4 }\n\nexport function scale(x: number): number {\n  return x * count;\n}\n"],
+  "mappings": ";AAGA,SAAS,WAAW,KAAK,cAAc;;;ACHvC,IAAM,QAAQ;AAEP,IAAM,QAAQ;AAId,SAAS,MAAM,GAAmB;AACvC,SAAO,IAAI;AACb;;;ADDA,IAAMA,SAAQ;AAEP,IAAM,IAAI,UAAU,eAAe,EAAE,GAAG,KAAK,GAAG,IAAI,CAAC;AAE5D,SAAS,MAAM,GAAmB;AAChC,SAAO,IAAI,QAAQ,QAAQ;AAC7B;AAEO,SAAS,OAAa;AAC3B,SAAO;AAAA,IACL,MAAM;AAAA,IACN,OAAO,EAAE,OAAO,CAAC,CAAC,EAAE;AAAA,IACpB,IAAI,OAAc;AAChB,YAAM,IAAI,MAAM,MAAM,CAAC;AACvB,eAAS,IAAI,GAAG,IAAI,MAAM,KAAK,KAAK;AAClC,UAAE,KAAK,GAAG,MAAM,MAAM,EAAE,EAAE,CAAC,CAAC,IAAIA,oBAAgB,CAAC;AAAA,MACnD;AAAA,IACF;AAAA,EACF,CAAC;AACH;",
+  "names": ["count"]
+}

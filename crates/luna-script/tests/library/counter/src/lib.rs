@@ -53,41 +53,46 @@ const RELAY: u32 = COMPILED_IDS + 10;
 const EDGES: u32 = COMPILED_IDS + 11;
 const TIMES: u32 = COMPILED_IDS + 12;
 
-const DESCRIPTION: &str = r#"{
+const DESCRIPTION: &str = concat!(
+    r#"{
   "luna_tsc": 0,
   "build": "5c1a2b3c4d5e6f70",
   "module": "example.counter_js",
+  "fingerprint": ""#,
+    env!("COUNTER_FINGERPRINT"),
+    r#"",
+  "contracts": [],
   "functions": [
-    {"key": "counter.ts#load/system[example.counter_js.increment].run", "fingerprint": "1677d75be4ef0327",
+    {"key": "counter.ts#load/system[example.counter_js.increment].run",
      "kind": "system", "id": 2147483648, "captures": [["Stepped", "handle"]]},
-    {"key": "counter.ts#load/system[example.counter_js.scale].run", "fingerprint": "5177b140ffc1ec83",
+    {"key": "counter.ts#load/system[example.counter_js.scale].run",
      "kind": "system", "id": 2147483649, "captures": [["input", "entity"], ["Gain", "handle"]]},
-    {"key": "counter.ts#load/system[example.counter_js.clock].run", "fingerprint": "82c0a63fb49c8e53",
+    {"key": "counter.ts#load/system[example.counter_js.clock].run",
      "kind": "system", "id": 2147483650, "captures": []},
-    {"key": "counter.ts#load/system[example.counter_js.fixed_clock].run", "fingerprint": "4f8e5dc21bb9228f",
+    {"key": "counter.ts#load/system[example.counter_js.fixed_clock].run",
      "kind": "system", "id": 2147483651, "captures": []},
-    {"key": "counter.ts#load/capability[counter_js.gain.set]", "fingerprint": "b80b9397d4e0ed69",
+    {"key": "counter.ts#load/capability[counter_js.gain.set]",
      "kind": "handler", "id": 2147483652, "captures": [["input", "entity"], ["Gain", "handle"]],
      "params": ["cx", {"record": [["gain", "num"]]}], "result": {"record": [["gain", "num"]]}},
-    {"key": "counter.ts#load/capability[counter_js.gain.get]", "fingerprint": "cb6393ae4a0b432a",
+    {"key": "counter.ts#load/capability[counter_js.gain.get]",
      "kind": "handler", "id": 2147483653, "captures": [["input", "entity"], ["Gain", "handle"]],
      "params": ["cx"], "result": {"record": [["gain", "num"]]}},
-    {"key": "counter.ts#scaled", "fingerprint": "2de60bebc4ea72ba",
+    {"key": "counter.ts#scaled",
      "kind": "helper", "id": 2147483654, "captures": [],
      "params": ["entity", "num", "num"], "result": "num"},
-    {"key": "counter.ts#spawnCounter", "fingerprint": "a3ec6bdf60259cc7",
+    {"key": "counter.ts#spawnCounter",
      "kind": "helper", "id": 2147483655, "captures": [["Counter", "handle"], ["Scaled", "handle"]],
      "params": ["cx"], "result": "entity"},
     {"key": "lib/memory.ts#remember", "kind": "script", "id": 2147483656,
      "params": ["num"], "result": "void"},
-    {"key": "counter.ts#relayed", "fingerprint": "b1d1eb3386e0a8b6",
+    {"key": "counter.ts#relayed",
      "kind": "helper", "id": 2147483657, "captures": [],
      "params": ["num", "num"], "result": "num"},
     {"key": "counter.ts#relay", "kind": "script", "id": 2147483658,
      "params": ["num"], "result": "void"},
-    {"key": "counter.ts#load/system[example.counter_js.edges].run", "fingerprint": "207779c9733eb958",
+    {"key": "counter.ts#load/system[example.counter_js.edges].run",
      "kind": "system", "id": 2147483659, "captures": [["zero", "num"], ["inf", "num"], ["nan", "num"]]},
-    {"key": "counter.ts#load/capability[counter_js.times]/times", "fingerprint": "72dc741f95c7cf97",
+    {"key": "counter.ts#load/capability[counter_js.times]/times",
      "kind": "helper", "id": 2147483660, "captures": [["k", "num"]],
      "params": ["num"], "result": "num"}
   ],
@@ -137,7 +142,8 @@ const DESCRIPTION: &str = r#"{
                   {"name": "value", "offset": 8, "kind": "u32", "count": 1}]}
     ]
   }
-}"#;
+}"#
+);
 
 /// The fallible sites, as `DESCRIPTION` lists them. A throw's site is the start of the value it
 /// throws (`new` in `scaled`), which the error names in both forms.

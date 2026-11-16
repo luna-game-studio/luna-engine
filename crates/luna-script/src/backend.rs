@@ -64,8 +64,10 @@ pub(crate) fn prelude(platform: bool) -> String {
 /// It also hands over the glue the files a module library links import (`luna:contract`).
 pub(crate) const CONTRACT: &str = "const handle = globalThis.__luna_handle;
 delete globalThis.__luna_handle;
-const { compiled, methods, enter, script, cx, f64, view, out, outView } = handle.glue;
-export { handle, compiled, methods, enter, script, cx, f64, view, out, outView };";
+const { compiled, methods, enter, script, enumOf, cx, f64, view, out, outView, cells, returns, rust,
+  registered } = handle.glue;
+export { handle, compiled, methods, enter, script, enumOf, cx, f64, view, out, outView, cells, returns,
+  rust, registered };";
 
 /// A JavaScript engine a script module runs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

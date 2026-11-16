@@ -61,7 +61,12 @@ pub fn asset_tool(args: &[String], project: &Path, linked: &Linked) -> ExitCode 
 
 /// The App of the project at `path` with the null renderer backend, without its main scene.
 fn headless(path: &Path, linked: &Linked) -> Result<App, String> {
-    let mut project = Project::open(path)?;
+    headless_app(&Project::open(path)?, linked)
+}
+
+/// The App of `project` with the null renderer backend, without its main scene.
+pub(crate) fn headless_app(project: &Project, linked: &Linked) -> Result<App, String> {
+    let mut project = project.clone();
     project.main_scene = None;
     let renderer = |app: &mut App| {
         app.add_module(RendererModule::new(RendererConfig {

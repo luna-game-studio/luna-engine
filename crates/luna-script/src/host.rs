@@ -216,6 +216,7 @@ impl Host {
         let _ = self.entry.set(entry.to_string());
         self.refuel();
         self.enter(Some(scope), |e| e.evaluate(entry))?;
+        scope.migrate_declared()?;
         self.enter(Some(scope), |e| e.load())
     }
 
@@ -275,6 +276,54 @@ impl Host {
             }
             e.invoke(index, &args.to_string())
         });
+        self.answer(r, cmds, app)
+    }
+
+    /// Runs capability `capability` of the module's Rust part with `args` on `app`'s Registry,
+    /// as [`Host::invoke`] runs one of the script's.
+    pub(crate) fn invoke_rust(
+        &self,
+        capability: u32,
+        app: &mut App,
+        args: Json,
+    ) -> Result<Json, CapError> {
+        if self.faulted() {
+            return Err(CapError::Failed(format!(
+                "script module `{}` faulted and is being unloaded",
+                self.name
+            )));
+        }
+        let boundary = self.boundary.get().expect("capabilities run after load");
+        let mut cmds = app.registry.commands();
+        let app: *mut App = app;
+        let mut scope = Scope::Invoke {
+            // SAFETY: as in `invoke`.
+            registry: unsafe { &mut (*app).registry },
+            app,
+            boundary,
+            cmds: &mut cmds,
+            eval: None,
+        };
+        // SAFETY: as in `invoke`.
+        let app = unsafe { &mut *app };
+        let r = self.enter(Some(&mut scope), |_| {
+            let library = self
+                .library
+                .get()
+                .expect("a module with a Rust part has its library");
+            library.invoke(self, self.shared.current(), capability, &args.to_string())
+        });
+        self.answer(r, cmds, app)
+    }
+
+    /// What an invoke's result `r` answers: its JSON, with its commands applied, or its error,
+    /// which faults the module for `PANIC` and `LIMIT`.
+    fn answer(
+        &self,
+        r: Result<String, Fail>,
+        cmds: luna_ecs::Commands,
+        app: &mut App,
+    ) -> Result<Json, CapError> {
         match r {
             Ok(text) => {
                 cmds.apply(&mut app.registry);
@@ -289,6 +338,57 @@ impl Host {
                 self.fault((code, why.clone()));
                 Err(CapError::from_status(code, why))
             }
+        }
+    }
+
+    /// Serves a call of entry of table `api` the module's Rust part provided, as
+    /// [`Host::serve`] serves one of the script's.
+    pub(crate) fn serve_rust(&self, api: u32, call: &mut ApiCall) -> i32 {
+        let Some(boundary) = self.boundary.get().filter(|_| !self.faulted()) else {
+            return status::FAILED;
+        };
+        let Some(library) = self.library.get() else {
+            return status::FAILED;
+        };
+        let mut cmds = call.registry.read().commands();
+        let mut scope = match &mut call.registry {
+            ApiRegistry::Chunk(w) => Scope::Read {
+                registry: *w,
+                owned: boundary.owned(),
+            },
+            ApiRegistry::Exclusive(w) => Scope::Invoke {
+                registry: &mut **w,
+                app: std::ptr::null_mut(),
+                boundary,
+                cmds: &mut cmds,
+                eval: None,
+            },
+        };
+        let (entry, input, output) = (call.entry, call.input, &mut *call.output);
+        // A call back into the module from one of its own calls is refused before the Rust
+        // part runs, as one into its TypeScript is.
+        let r = self.enter(Some(&mut scope), |_| {
+            library.serve(self, self.shared.current(), api, entry, input, output)
+        });
+        drop(scope);
+        self.served(r, cmds, call)
+    }
+
+    /// What a served call's result `r` returns: `OK` with an exclusive call's commands
+    /// applied, or its status, which faults the module for `PANIC` and `LIMIT`.
+    fn served(&self, r: Result<(), Fail>, cmds: luna_ecs::Commands, call: &mut ApiCall) -> i32 {
+        match r {
+            Ok(()) => {
+                if let ApiRegistry::Exclusive(w) = &mut call.registry {
+                    cmds.apply(w);
+                }
+                status::OK
+            }
+            Err((code, why)) if code == status::PANIC || code == status::LIMIT => {
+                self.fault((code, why));
+                code
+            }
+            Err((code, _)) => code,
         }
     }
 
@@ -324,33 +424,21 @@ impl Host {
         };
         let (entry, input, output) = (call.entry, call.input, &mut *call.output);
         let compiled = linked.get(entry as usize).and_then(Option::as_ref);
-        let r = match (compiled, self.library.get()) {
-            (Some((id, captures)), Some(library)) => {
+        // Either form enters the module, so a call back into it from one of its own calls is
+        // refused before the entry runs.
+        let r = self.enter(Some(&mut scope), |e| match (compiled, self.library.get()) {
+            (Some((id, captures)), Some(library)) if library.ready(*id) => {
                 // The context's slot, then the input record.
                 let args = [&0u32.to_le_bytes()[..], input].concat();
-                let scope: *mut Scope = &mut scope;
+                let scope = self.shared.current();
                 library
                     .call(self, scope, *id, captures, &args, output)
                     .map(drop)
             }
-            _ => self.enter(Some(&mut scope), |e| {
-                e.serve(index, entry, input, output, exclusive)
-            }),
-        };
+            _ => e.serve(index, entry, input, output, exclusive),
+        });
         drop(scope);
-        match r {
-            Ok(()) => {
-                if let ApiRegistry::Exclusive(w) = &mut call.registry {
-                    cmds.apply(w);
-                }
-                status::OK
-            }
-            Err((code, why)) if code == status::PANIC || code == status::LIMIT => {
-                self.fault((code, why));
-                code
-            }
-            Err((code, _)) => code,
-        }
+        self.served(r, cmds, call)
     }
 }
 
@@ -360,7 +448,8 @@ pub(crate) struct ScriptSystem {
     index: u32,
     /// Per query term: bytes per row, and whether the chunk only reads it.
     terms: Vec<(usize, bool)>,
-    /// Per query term the script writes: where in a row its `f32`s are, and its `f64`s.
+    /// Per query term the script writes: where in a row its `f32`s are, and its `f64`s. None in
+    /// a module that is neither `platform` nor shipped compiled, whose NaNs stay as stored.
     floats: Vec<[Vec<usize>; 2]>,
     access: SystemAccess,
     fixed: bool,
@@ -425,6 +514,44 @@ fn checked(shared: &Shared, r: Result<(), Fail>) -> Result<(), Fail> {
     }
 }
 
+/// Whether an `N`-byte float at `offsets` of a `size`-byte row of `column` has every exponent
+/// bit set, as a NaN and an infinity have; `run`: the rows are nothing but these floats.
+fn exponents_set<const N: usize>(column: &[u8], size: usize, offsets: &[usize], run: bool) -> bool {
+    // A word holds one f64 or two f32s. Adding the exponent's lowest bit to an exponent of all
+    // ones carries into the sign's place: three operations per word, and no compare.
+    let both = |half: u64| {
+        if N == 4 {
+            half << 32 | half
+        } else {
+            half << 32
+        }
+    };
+    let exponent = both(if N == 4 { 0x7f80_0000 } else { 0x7ff0_0000 });
+    let lowest = both(if N == 4 { 0x0080_0000 } else { 0x0010_0000 });
+    let carry = |word: u64| (word & exponent).wrapping_add(lowest);
+    let word = |float: &[u8]| {
+        let mut word = [0; 8];
+        word[..N].copy_from_slice(float);
+        u64::from_ne_bytes(word)
+    };
+    let mut seen = 0;
+    if run {
+        let (words, last) = column.as_chunks::<8>();
+        words
+            .iter()
+            .for_each(|w| seen |= carry(u64::from_ne_bytes(*w)));
+        let last = last.as_chunks::<N>().0.iter();
+        last.for_each(|f| seen |= carry(word(f)));
+    } else {
+        for &at in offsets {
+            for float in (at..column.len()).step_by(size) {
+                seen |= carry(word(&column[float..float + N]));
+            }
+        }
+    }
+    seen & both(0x8000_0000) != 0
+}
+
 /// Whether the `N`-byte floats at `offsets` of each `size`-byte row of `column` hold a NaN other
 /// than `nan`, the literal; with `FIX`, each becomes the literal.
 fn other_nans<const N: usize, const FIX: bool>(
@@ -434,8 +561,13 @@ fn other_nans<const N: usize, const FIX: bool>(
     nan: [u8; N],
     is_nan: impl Fn([u8; N]) -> bool,
 ) -> bool {
+    let run = offsets.len() * N == size && offsets.iter().enumerate().all(|(k, &at)| at == k * N);
+    // Most columns hold no NaN and no infinity, which takes less to see than a compare of each
+    // float: a fifth of the time in a browser's WebAssembly, where nothing checks several at once.
+    if !exponents_set::<N>(column, size, offsets, run) {
+        return false;
+    }
     let mut found = false;
-    // Looking alone takes no branch, so a run of floats is checked several at a time.
     let mut check = |float: &mut [u8; N]| {
         let other = is_nan(*float) & (*float != nan);
         found |= other;
@@ -443,8 +575,7 @@ fn other_nans<const N: usize, const FIX: bool>(
             *float = nan;
         }
     };
-    if offsets.len() * N == size && offsets.iter().enumerate().all(|(k, &at)| at == k * N) {
-        // Rows of nothing but these floats: the column is one run of them.
+    if run {
         column.as_chunks_mut().0.iter_mut().for_each(check);
     } else {
         for row in column.chunks_exact_mut(size) {
@@ -479,12 +610,12 @@ fn holds_other_nans<const FIX: bool>(
     found
 }
 
-/// Runs the interpreted `run` over `call` and leaves every NaN it stored in a column as the
-/// NaN literal, which is what compiled code stores: a NaN's sign and payload are whatever the
-/// last operation left, and differ between engines and compilers. Nothing reads the columns
-/// before the call returns, so the script stores floats as they are and the host makes the
-/// NaNs the literal after; when a column holds another NaN before the call, the script
-/// stores the literal itself (`nans`), so that a NaN it does not store keeps its bits.
+/// Runs the interpreted `run` over `call` and leaves every NaN it stored in a column of
+/// `floats` as the NaN literal, which is what compiled code stores: a NaN's sign and payload
+/// are whatever the last operation left, and differ between engines and compilers. Nothing
+/// reads the columns before the call returns, so the script stores floats as they are and the
+/// host makes the NaNs the literal after; when a column holds another NaN before the call, the
+/// script stores the literal itself (`nans`), so that a NaN it does not store keeps its bits.
 fn storing_nan_literals(
     floats: &[[Vec<usize>; 2]],
     terms: &[(usize, bool)],
@@ -549,9 +680,12 @@ impl ScriptSystem {
             Access::Write(id) | Access::WriteMarked(id) => (size(id), false),
         });
         let terms: Vec<_> = terms.collect();
+        // Only a module whose bits are the same on every engine and in both forms stores the
+        // NaN literal; any other's NaNs have its engine's bits, as its `Math.sin` has.
+        let literal = host.program.platform;
         let floats = desc.query.terms.iter().map(|t| {
             let mut at = [Vec::new(), Vec::new()];
-            let (Access::Write(id) | Access::WriteMarked(id)) = *t else {
+            let (true, Access::Write(id) | Access::WriteMarked(id)) = (literal, *t) else {
                 return at;
             };
             for f in registry.component_desc(id).map_or(&[][..], |d| &d.fields) {
@@ -602,7 +736,7 @@ impl ScriptSystem {
             return;
         }
         if let Some(library) = host.library.get()
-            && let Some((id, captures)) = self.compiled.take()
+            && let Some((id, captures)) = self.compiled.take_if(|(id, _)| library.ready(*id))
         {
             self.run_compiled(library, id, &captures, registry, query);
             self.compiled = Some((id, captures));

@@ -1,0 +1,31 @@
+[package]
+name = "luna-example-armor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "An example module of Rust and TypeScript in one crate, game.armor: armor that takes a share of each hit off"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# Linked into a binary that links other modules too: no unmangled entry points.
+linked = []
+
+[dependencies]
+luna-abi = { path = "../../../crates/luna-abi" }
+luna-script-rt = { path = "../../../crates/luna-script-rt" }
+
+[build-dependencies]
+# Compiles the TypeScript part, typed against the Rust part.
+luna-tsc = { path = "../../../crates/luna-tsc" }
+
+[dev-dependencies]
+luna-app = { path = "../../../crates/luna-app" }
+luna-ecs = { path = "../../../crates/luna-ecs" }
+luna-script = { path = "../../../crates/luna-script" }
+# A module of Rust and TypeScript at the edges of what crosses between the parts, linked in.
+luna-test-mixed-edges = { path = "tests/edges", features = ["linked"] }
+# Its build-time check of the layouts both parts declare.
+luna-tsc = { path = "../../../crates/luna-tsc" }
+serde_json = "1"

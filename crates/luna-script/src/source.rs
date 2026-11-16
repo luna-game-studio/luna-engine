@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use oxc_sourcemap::SourceMap;
 
-use crate::transform::{Rewrite, Throw, remap, transform_with};
+use crate::transform::{Rewrite, Throw, ToolMap, author, remap, tool_map, transform_with};
 
 #[derive(Clone)]
 pub(crate) enum Source {
@@ -80,6 +80,10 @@ pub(crate) struct Program {
     /// Per file, by path: its source map when its JavaScript is not the file as written, and
     /// its `throw` statements.
     maps: Vec<(String, Option<SourceMap<'static>>, Vec<Throw>)>,
+    /// The source maps the tools that made the module's `.js` files left for them, by path.
+    tools: HashMap<String, ToolMap>,
+    /// Why the first such map that could not be had is ignored, with its file.
+    pub(crate) map_error: Option<String>,
     /// The module's files as written, by path, in the order they were read.
     pub(crate) sources: Vec<(String, String)>,
     /// `Math`'s transcendental functions are `luna.math`'s: its module's manifest says
@@ -111,6 +115,8 @@ impl Program {
             code: HashMap::new(),
             links: HashMap::new(),
             maps: Vec::new(),
+            tools: HashMap::new(),
+            map_error: None,
             sources: Vec::new(),
             platform: platform || compiled,
             compiled: compiled && !platform,
@@ -124,6 +130,23 @@ impl Program {
             let t = transform_with(&path, &text, &[], program.compiled)?;
             if let Some(why) = &t.from_string {
                 return Err(why.clone());
+            }
+            if let (true, Some(url)) = (path.ends_with(".js"), &t.map_url) {
+                let beside = |url: &str| {
+                    let file = source.relative(&path, url);
+                    let outside = format!("`{url}` is not a file in the module's directory");
+                    let file = file.map_err(|_| outside)?;
+                    Ok((source.read(&file)?, file))
+                };
+                match tool_map(url, beside) {
+                    Ok((map, file)) => {
+                        let from = file.unwrap_or_else(|| path.clone());
+                        program.tools.insert(path.clone(), (map, from));
+                    }
+                    Err(why) => {
+                        program.map_error.get_or_insert(format!("{path}: {why}"));
+                    }
+                }
             }
             program.sources.push((path.clone(), text));
             if let (true, Some((line, col))) = (platform, t.power) {
@@ -175,6 +198,11 @@ impl Program {
         Ok(())
     }
 
+    /// Gives module `name`, which a file imports, the JavaScript `code`.
+    pub(crate) fn set_code(&mut self, name: &str, code: String) {
+        self.code.insert(name.to_string(), code);
+    }
+
     /// The JavaScript of module `name`.
     pub(crate) fn code(&self, name: &str) -> Option<&str> {
         self.code.get(name).map(String::as_str)
@@ -187,14 +215,26 @@ impl Program {
     }
 
     /// `text` with positions in the JavaScript of TypeScript files mapped back to the TypeScript,
-    /// and positions within a `throw` statement to its thrown value's; positions compiled code
-    /// gave, already in the TypeScript, stay.
+    /// positions within a `throw` statement to its thrown value's, and positions in a `.js`
+    /// file a tool made to the author's file; positions compiled code gave, already in the
+    /// source, stay.
     pub(crate) fn remap(&self, mut text: String) -> String {
         for (path, map, throws) in &self.maps {
-            if map.is_some() || !throws.is_empty() {
-                text = remap(&text, path, map.as_ref(), throws);
+            let tool = self.tools.get(path);
+            if map.is_some() || !throws.is_empty() || tool.is_some() {
+                text = remap(&text, path, map.as_ref(), throws, tool);
             }
         }
         text.replace(crate::library::KEEP, "")
+    }
+
+    /// Where the author wrote `(line, col)` (both from 1) of the file at `path` as written:
+    /// the file and position its tool's source map gives, else the same.
+    pub(crate) fn author(&self, path: &str, line: usize, col: usize) -> (String, usize, usize) {
+        let mapped = (self.tools.get(path)).and_then(|t| author(t, line as u32, col as u32));
+        match mapped {
+            Some((file, line, col)) => (file, line as usize, col as usize),
+            None => (path.to_string(), line, col),
+        }
     }
 }

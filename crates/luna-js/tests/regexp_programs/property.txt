@@ -1,0 +1,7 @@
+/\p{ASCII_Hex_Digit}\P{Any}/u
+flags "u", captures 1, registers 0
+   0: save_start 0
+   1: set '0'-'9' 'A'-'F' 'a'-'f'
+   2: set
+   3: save_end 0
+   4: match

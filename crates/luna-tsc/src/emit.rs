@@ -11,12 +11,20 @@ use std::fmt::Write as _;
 
 use serde_json::{Value, json};
 
-use crate::check::{PTy, always_exits};
+use crate::check::PTy;
 use crate::decl::{Kind as FieldKind, Layout};
 use crate::ir::{
     Arith, Base, Bits, Capture, Cmd, Cmp, E, Expr, Function, Kind, N, Param, Part, S, Shape,
-    Thrown, Ty,
+    Thrown, Ty, always_exits,
 };
+use crate::rust::{Export, RustFn, RustTy};
+
+mod heap;
+
+/// The target features of `x86-64-v3` (AVX2, FMA, BMI1/2, LZCNT, MOVBE) as a `cfg` predicate.
+const V3: &str = "all(target_arch = \"x86_64\", target_feature = \"avx2\", target_feature = \"fma\", \
+                  target_feature = \"bmi1\", target_feature = \"bmi2\", target_feature = \"lzcnt\", \
+                  target_feature = \"movbe\")";
 
 /// The first id of a compiled function, as `luna_abi::COMPILED_IDS`.
 const IDS: u32 = 0x8000_0000;
@@ -31,8 +39,24 @@ pub(crate) struct Module<'a> {
     /// key.
     pub(crate) scripts: Vec<(String, Vec<PTy>)>,
     pub(crate) sites: &'a [(String, u32)],
-    /// Fingerprints by key.
-    pub(crate) fingerprints: &'a HashMap<String, u64>,
+    /// The module's fingerprint.
+    pub(crate) fingerprint: u64,
+    /// The contract modules it was typed against, by module name, in the order the
+    /// fingerprint holds them.
+    pub(crate) contracts: Vec<&'a str>,
+    /// The module's cells: each one's name where it is declared, the key of the function that
+    /// declares it (none for the top level of its file), and that file.
+    pub(crate) cells: Vec<(String, Option<String>, String)>,
+    /// The functions that run interpreted: key, reason and detail.
+    pub(crate) interpreted: Vec<(String, &'static str, String)>,
+    /// The module's own Rust part, in a module crate of Rust and TypeScript.
+    pub(crate) rust: Option<&'a crate::Contract>,
+    /// The public functions of its Rust part, as `E::Rust` numbers them.
+    pub(crate) rust_fns: Vec<RustFn>,
+    /// The components the module's files declare.
+    pub(crate) ts: Vec<Layout>,
+    /// The functions its entry file exports that the Rust part may call, with their keys.
+    pub(crate) exports: Vec<(String, Export)>,
 }
 
 /// The library's Rust, and per compiled function its Rust.
@@ -73,6 +97,9 @@ pub(crate) fn emit(m: &Module) -> Emitted {
         temps: 0,
         result: Ty::Void,
         columns: HashMap::new(),
+        tries: 0,
+        cells: m.cells.len(),
+        cell_site: 0,
     };
     let mut out = String::new();
     let mut functions = BTreeMap::new();
@@ -89,10 +116,17 @@ pub(crate) fn emit(m: &Module) -> Emitted {
     lib.push_str(&em.captures());
     lib.push_str(&out);
     lib.push_str(&em.dispatch());
-    let description = em.description();
+    let parts = em.parts();
+    lib.push_str(&parts.0);
+    let description = description(m, IDS);
     let build = fnv(&format!("{description}{lib}"));
     let description = description.replace("\"build\":\"\"", &format!("\"build\":\"{build:016x}\""));
-    let hashes = "#".repeat(longest_hash_run(&description) + 1);
+    // The CPU level the library is built for, which only the build knows: the crate's own
+    // target features.
+    let description = description
+        .strip_prefix('{')
+        .expect("a description is an object");
+    let hashes = "#".repeat(longest_hash_run(description) + 1);
     let rust = format!(
         "// The module library of script module `{name}`, compiled from its TypeScript by\n\
          // luna-tsc. Generated: do not edit.\n\
@@ -103,11 +137,14 @@ pub(crate) fn emit(m: &Module) -> Emitted {
          use luna_abi::{{Compiled, Host, status}};\n\
          use luna_script_rt as rt;\n\n\
          pub const COMPILED: Compiled = Compiled {{ description: DESCRIPTION, run_chunk, call }};\n\n\
-         const DESCRIPTION: &str = r{hashes}\"{description}\"{hashes};\n\n\
+         #[cfg({V3})]\nmacro_rules! cpu {{\n    () => {{\n        \"x86-64-v3\"\n    }};\n}}\n\
+         #[cfg(not({V3}))]\nmacro_rules! cpu {{\n    () => {{\n        \"baseline\"\n    }};\n}}\n\n\
+         const DESCRIPTION: &str = concat!(\"{{\\\"cpu\\\":\\\"\", cpu!(), \"\\\",\", r{hashes}\"{description}\"{hashes});\n\n\
          {lib}}}\n\n\
          /// The functions `luna.script` links from this library.\n\
-         pub const COMPILED: luna_abi::Compiled = luna_compiled::COMPILED;\n",
+         pub const COMPILED: luna_abi::Compiled = luna_compiled::COMPILED;\n{ts}",
         name = m.name,
+        ts = parts.1,
     );
     Emitted {
         rust,
@@ -116,7 +153,7 @@ pub(crate) fn emit(m: &Module) -> Emitted {
     }
 }
 
-fn fnv(s: &str) -> u64 {
+pub(crate) fn fnv(s: &str) -> u64 {
     s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
     })
@@ -139,6 +176,13 @@ struct Em<'m, 'a> {
     result: Ty,
     /// The current function's columns: query term to shape.
     columns: HashMap<usize, usize>,
+    /// How many `try` blocks the statement being written is in: each is a closure, which a
+    /// `return` leaves with the value the function returns.
+    tries: usize,
+    /// How many cells the module has.
+    cells: usize,
+    /// The site of taking the cells in the function being written.
+    cell_site: u32,
 }
 
 /// A number literal.
@@ -158,6 +202,7 @@ fn lit(v: f64) -> String {
 
 /// `s`, a value of type `from`, as a value of type `to`, as JavaScript converts it.
 fn cv(s: String, from: &Ty, to: &Ty) -> String {
+    let (from, to) = (&from.real(), &to.real());
     match (from, to) {
         (Ty::Num(a), Ty::Num(b)) => {
             let f64v = || match a {
@@ -178,6 +223,8 @@ fn cv(s: String, from: &Ty, to: &Ty) -> String {
         (Ty::Opt(a), Ty::Opt(b)) if a != b => {
             format!("({s}).map(|__v| {})", cv("__v".into(), a, b))
         }
+        (Ty::Opt(_) | Ty::Void, _) => s,
+        (a, Ty::Opt(b)) => format!("Some({})", cv(s, a, b)),
         _ => s,
     }
 }
@@ -205,9 +252,21 @@ fn rust_type(shapes: &[Shape], ty: &Ty) -> String {
         Ty::Num(N::U32) => "u32".into(),
         Ty::Num(N::F32) => "f32".into(),
         Ty::Bool => "bool".into(),
+        Ty::Rec(s) if heap::borrows(shapes, ty) => format!("{}<'h>", shapes[*s].rust()),
         Ty::Rec(s) => shapes[*s].rust().to_string(),
         Ty::Opt(t) => format!("Option<{}>", rust_type(shapes, t)),
         Ty::Void => "()".into(),
+        Ty::Obj(s) => format!("&'h {}<'h>", shapes[*s].rust()),
+        Ty::Arr(t) => format!("&'h rt::JsArray<{}>", rust_type(shapes, t)),
+        Ty::Map(k, v) => format!(
+            "&'h rt::JsMap<{}, {}>",
+            rust_type(shapes, k),
+            rust_type(shapes, v)
+        ),
+        Ty::Var(v) => match v.get() {
+            Some(t) => rust_type(shapes, &t),
+            None => unreachable!("every type is known when a function is typed"),
+        },
     }
 }
 
@@ -224,7 +283,12 @@ fn block(lets: String, call: String) -> String {
 /// spawns.
 fn uses_cx(e: &Expr) -> bool {
     match &e.e {
-        E::Call { .. } | E::Script { .. } | E::Get { .. } | E::Api { .. } | E::Spawn { .. } => true,
+        E::Call { .. }
+        | E::Script { .. }
+        | E::Rust { .. }
+        | E::Get { .. }
+        | E::Api { .. }
+        | E::Spawn { .. } => true,
         E::Num(_)
         | E::Bool(_)
         | E::Undefined
@@ -253,17 +317,29 @@ fn uses_cx(e: &Expr) -> bool {
         E::Cond(c, a, b) => uses_cx(c) || uses_cx(a) || uses_cx(b),
         E::Math(_, args) => args.iter().any(uses_cx),
         E::Record { fields, .. } => fields.iter().flat_map(|(_, vs)| vs).any(uses_cx),
+        E::NewMap | E::EvLen(_) | E::EvNext(_) => false,
+        E::Cell(_) => true,
+        E::ToObj(a) | E::FieldArray(a, _) | E::EvHead(_, _, a) | E::EvField { row: a, .. } => {
+            uses_cx(a)
+        }
+        E::With { value, body, .. } => uses_cx(value) || uses_cx(body),
+        E::Filled { len, value, .. } => uses_cx(len) || uses_cx(value),
+        E::Object { fields, .. } => fields.iter().any(|(_, v)| uses_cx(v)),
+        E::Array(items) => items.iter().any(uses_cx),
+        E::Method { recv, args, .. } => uses_cx(recv) || args.iter().any(uses_cx),
     }
 }
 
 /// A type as the description names it.
 fn desc_type(shapes: &[Shape], ty: &Ty) -> Value {
-    match ty {
+    match &ty.real() {
         Ty::Num(_) => json!("num"),
         Ty::Bool => json!("bool"),
-        Ty::Void | Ty::Opt(_) => json!("void"),
-        Ty::Rec(s) => match &shapes[*s] {
-            Shape::Value { fields, .. } => {
+        Ty::Void | Ty::Opt(_) | Ty::Var(_) => json!("void"),
+        Ty::Arr(t) => json!({ "array": desc_type(shapes, t) }),
+        Ty::Map(k, v) => json!({ "map": [desc_type(shapes, k), desc_type(shapes, v)] }),
+        Ty::Rec(s) | Ty::Obj(s) => match &shapes[*s] {
+            Shape::Value { fields, .. } | Shape::Object { fields, .. } => {
                 let fs: Vec<Value> = fields
                     .iter()
                     .map(|(n, t)| json!([n, desc_type(shapes, t)]))
@@ -351,12 +427,18 @@ impl Em<'_, '_> {
                         .iter()
                         .map(|(n, t)| format!("    {}: {},", crate::check::ident(n), self.ty(t)))
                         .collect();
+                    let life = if fields.iter().any(|(_, t)| heap::borrows(self.m.shapes, t)) {
+                        "<'h>"
+                    } else {
+                        ""
+                    };
                     let _ = write!(
                         out,
-                        "#[derive(Clone, Copy)]\nstruct {rust} {{\n{}\n}}\n\n",
+                        "#[derive(Clone, Copy)]\nstruct {rust}{life} {{\n{}\n}}\n\n",
                         fs.join("\n")
                     );
                 }
+                Shape::Object { rust, fields } => out.push_str(&self.object_struct(rust, fields)),
             }
         }
         out
@@ -487,7 +569,10 @@ impl Em<'_, '_> {
 
     fn function(&mut self, k: usize, f: &Function) -> String {
         self.temps = 0;
-        let mut params = vec!["cx: &mut rt::Call".to_string()];
+        let mut params = vec![
+            "cx: &mut rt::Call".to_string(),
+            "hp: &'h rt::Heap".to_string(),
+        ];
         if f.kind == Kind::System {
             params.push("chunk: &rt::Chunk".into());
         }
@@ -499,7 +584,7 @@ impl Em<'_, '_> {
         }
         let (file, path) = f.key.split_once('#').unwrap_or(("", &f.key));
         let mut out = format!(
-            "/// {file} `{path}`\nfn {}({}) -> Result<{}, rt::Fault> {{\n",
+            "/// {file} `{path}`\nfn {}<'h>({}) -> Result<{}, rt::Fault> {{\n",
             self.names[k],
             params.join(", "),
             self.ty(&f.result)
@@ -507,6 +592,7 @@ impl Em<'_, '_> {
         if let Some(site) = f.time {
             let _ = writeln!(out, "    let (__dt, __step) = chunk.time({site})?;");
         }
+        self.cell_site = f.cells.as_ref().map_or(0, |(site, _)| *site);
         for (term, shape, written) in &f.columns {
             let rust = self.shape(*shape).rust().to_string();
             let how = if *written { "column_mut" } else { "column" };
@@ -627,10 +713,16 @@ impl Em<'_, '_> {
             }
             S::Break(l) => format!("{i}break {l};\n"),
             S::Continue(l) => format!("{i}continue {l};\n"),
+            S::Return(None) if self.tries > 0 => format!("{i}return Ok(Some(()));\n"),
             S::Return(None) => format!("{i}return Ok(());\n"),
             S::Return(Some(e)) => {
                 let result = self.result.clone();
-                format!("{i}return Ok({});\n", self.conv(e, &result))
+                let v = self.conv(e, &result);
+                if self.tries > 0 {
+                    format!("{i}return Ok(Some({v}));\n")
+                } else {
+                    format!("{i}return Ok({v});\n")
+                }
             }
             S::Throw {
                 site,
@@ -729,6 +821,7 @@ impl Em<'_, '_> {
                 format!("{i}{lets}cx.send({site}, cap.{channel}, rt::bytes(&{r}))?;\n")
             }
             S::Block(b) => format!("{i}{{\n{}{i}}}\n", self.block(b, d + 1)),
+            s => self.heap_stmt(s, d),
         }
     }
 
@@ -774,7 +867,7 @@ impl Em<'_, '_> {
             FieldKind::F64 => format!("rt::store_f64({})", self.num(v)),
             FieldKind::U64 | FieldKind::I64 => self.num(v),
             FieldKind::Entity => format!("rt::Entity::from_number({})", self.num(v)),
-            FieldKind::Bool if v.ty == Ty::Bool => format!("u8::from({})", self.expr(v)),
+            FieldKind::Bool if v.ty.real() == Ty::Bool => format!("u8::from({})", self.expr(v)),
             FieldKind::Bool => format!("u8::from(rt::truthy({}))", self.num(v)),
         }
     }
@@ -783,7 +876,7 @@ impl Em<'_, '_> {
         match &x.e {
             E::Num(v) => lit(*v),
             E::Bool(b) => b.to_string(),
-            E::Undefined => match x.ty {
+            E::Undefined => match x.ty.real() {
                 Ty::Opt(_) => "None".into(),
                 _ => "()".into(),
             },
@@ -791,7 +884,7 @@ impl Em<'_, '_> {
             E::Cap(n) => format!("cap.{n}"),
             E::Neg(a) => format!("(-{})", self.num(a)),
             E::Not(a) => format!("(!{})", self.expr(a)),
-            E::Truthy(a) => match a.ty {
+            E::Truthy(a) => match a.ty.real() {
                 Ty::Num(N::I32 | N::U32 | N::Index) => format!("({} != 0)", self.expr(a)),
                 _ => format!("rt::truthy({})", self.num(a)),
             },
@@ -875,7 +968,7 @@ impl Em<'_, '_> {
             }
             E::Coalesce(a, b) => {
                 let t = self.temp();
-                let Ty::Opt(inner) = &a.ty else {
+                let Ty::Opt(inner) = &a.ty.real() else {
                     unreachable!("an optional value")
                 };
                 let av = self.expr(a);
@@ -890,17 +983,17 @@ impl Em<'_, '_> {
                 format!("(if {c} {{ {av} }} else {{ {bv} }})")
             }
             E::Field(r, k) => {
-                let Ty::Rec(s) = r.ty else {
+                let (Ty::Rec(s) | Ty::Obj(s)) = r.ty.real() else {
                     unreachable!("a record")
                 };
                 let rv = self.expr(r);
                 self.field(format!("({rv})"), s, *k)
             }
             E::OptField(r, k) => {
-                let Ty::Opt(inner) = &r.ty else {
+                let Ty::Opt(inner) = &r.ty.real() else {
                     unreachable!("an optional record")
                 };
-                let Ty::Rec(s) = **inner else {
+                let (Ty::Rec(s) | Ty::Obj(s)) = **inner else {
                     unreachable!("an optional record")
                 };
                 let rv = self.expr(r);
@@ -948,7 +1041,11 @@ impl Em<'_, '_> {
                     })
                     .collect();
                 let fields: Vec<String> = caps.iter().map(|c| format!("{c}: cap.{c}")).collect();
-                let mut call = format!("{}(cx, &Cap{k} {{ {} }}", self.names[k], fields.join(", "));
+                let mut call = format!(
+                    "{}(cx, hp, &Cap{k} {{ {} }}",
+                    self.names[k],
+                    fields.join(", ")
+                );
                 let mut values: Vec<(bool, String)> = (args.iter().zip(&params))
                     .map(|(a, t)| (uses_cx(a), self.conv(a, t)))
                     .collect();
@@ -957,6 +1054,27 @@ impl Em<'_, '_> {
                     let _ = write!(call, ", {v}");
                 }
                 call.push_str(")?");
+                block(lets, call)
+            }
+            E::Rust { f, args } => {
+                let rf = self.m.rust_fns[*f].clone();
+                let mut values: Vec<(bool, String)> =
+                    args.iter().map(|a| (uses_cx(a), self.expr(a))).collect();
+                let lets = self.hoist(&mut values);
+                let mut call = Vec::new();
+                if rf.host {
+                    call.push("cx.host()".to_string());
+                }
+                for ((_, v), (_, t)) in values.into_iter().zip(&rf.params) {
+                    call.push(match t {
+                        RustTy::Layout { rust, .. } => self.layout_value(rust, &v),
+                        _ => v,
+                    });
+                }
+                let mut call = format!("crate::script::{}({})", raw(&rf.name), call.join(", "));
+                if rf.fallible {
+                    let _ = write!(call, ".map_err(|s| rt::Fault::rust({:?}, s))?", rf.name);
+                }
                 block(lets, call)
             }
             E::Script { id, args, site } => {
@@ -1034,6 +1152,7 @@ impl Em<'_, '_> {
                 fields,
                 base,
             } => self.record(*shape, fields, *base),
+            _ => self.heap_expr(x),
         }
     }
 
@@ -1041,6 +1160,9 @@ impl Em<'_, '_> {
     fn field(&self, r: String, s: usize, k: usize) -> String {
         match self.shape(s) {
             Shape::Value { fields, .. } => format!("{r}.{}", crate::check::ident(&fields[k].0)),
+            Shape::Object { fields, .. } => {
+                format!("{r}.{}.get()", crate::check::ident(&fields[k].0))
+            }
             Shape::Layout { layout, .. } => {
                 let f = &layout.fields[k];
                 read(format!("{r}.{}", crate::check::ident(&f.name)), f.kind)
@@ -1050,6 +1172,7 @@ impl Em<'_, '_> {
 
     fn record(&mut self, shape: usize, fields: &[(usize, Vec<Expr>)], base: Base) -> String {
         match self.shape(shape).clone() {
+            Shape::Object { .. } => unreachable!("an object is made by `E::Object`"),
             Shape::Value {
                 rust,
                 fields: names,
@@ -1079,6 +1202,10 @@ impl Em<'_, '_> {
                         } else {
                             format!("[{j}]")
                         };
+                        if let Ty::Opt(inner) = v.ty.real() {
+                            let _ = write!(out, " {}", self.store_element(&t, f, j, v, &inner));
+                            continue;
+                        }
                         let s = self.store(f.kind, v);
                         let _ = write!(out, " {t}.{name}{at} = {s};");
                     }
@@ -1139,12 +1266,12 @@ impl Em<'_, '_> {
             if f.kind == Kind::System {
                 let _ = writeln!(
                     chunks,
-                    "        {id} => Cap{k}::read(&cx, {site}).and_then(|cap| {name}(&mut cx, &chunk, &cap)),"
+                    "        {id} => Cap{k}::read(&cx, {site}).and_then(|cap| {name}(&mut cx, &hp, &chunk, &cap)),"
                 );
                 continue;
             }
             // Records reach a helper only from compiled code: no checked entry passes them.
-            let record = |t: &Ty| matches!(t, Ty::Rec(_));
+            let record = |t: &Ty| !matches!(t.real(), Ty::Num(_) | Ty::Bool | Ty::Void);
             let takes_record = f
                 .params
                 .iter()
@@ -1170,17 +1297,19 @@ impl Em<'_, '_> {
             let _ = write!(
                 calls,
                 "        {id} => {{\n            {}\n            \
-                 let r = Cap{k}::read(&cx, {site}).and_then(|cap| {name}(&mut cx, &cap{call_args}));\n            \
+                 let r = Cap{k}::read(&cx, {site}).and_then(|cap| {name}(&mut cx, &hp, &cap{call_args}));\n            \
                  let v = rt::finish(&cx, r)?;\n            {encode}\n        }}\n",
                 decode.join("\n            ")
             );
         }
+        calls.push_str(&self.rust_calls());
         let run_chunk = if chunks.is_empty() {
             "fn run_chunk(_: u32, _: luna_abi::Chunk<'_>) -> Result<(), i32> {\n    Err(status::NOT_FOUND)\n}\n".to_string()
         } else {
             format!(
                 "fn run_chunk(system: u32, chunk: luna_abi::Chunk<'_>) -> Result<(), i32> {{\n    \
                  let mut cx = rt::Call::new(chunk.host);\n    \
+                 let hp = rt::Heap::new();\n    \
                  let chunk = rt::Chunk::new(chunk);\n    \
                  let r = match system {{\n{chunks}        _ => return Err(status::NOT_FOUND),\n    }};\n    \
                  rt::finish(&cx, r)\n}}\n"
@@ -1191,14 +1320,260 @@ impl Em<'_, '_> {
         } else {
             format!(
                 "fn call(function: u32, host: Host, args: &[u8], out: &mut [u8]) -> Result<usize, i32> {{\n    \
+                 if function == rt::Writer::PENDING {{\n        return rt::Writer::pending(out);\n    }}\n    \
                  let mut cx = rt::Call::new(host);\n    \
+                 let hp = rt::Heap::new();\n    \
                  let mut args = rt::Reader::new(args);\n    \
                  let mut out = rt::Writer::new(out);\n    \
                  match function {{\n{calls}        _ => return Err(status::NOT_FOUND),\n    }}\n    \
-                 Ok(out.len())\n}}\n"
+                 Ok(out.finish())\n}}\n"
             )
         };
         format!("{run_chunk}\n{call}")
+    }
+
+    /// The id of the trampoline of exported function `e`.
+    fn export_id(&self, e: usize) -> u32 {
+        self.script_id((self.m.scripts.len() + e) as u32)
+    }
+
+    /// The id of public function `r` of the Rust part.
+    fn rust_id(&self, r: usize) -> u32 {
+        self.export_id(self.m.exports.len() + r)
+    }
+
+    /// `layout!` struct `rust` built field by field from `v`, a record of its layout.
+    fn layout_value(&self, rust: &str, v: &str) -> String {
+        let all = self.m.rust.iter().flat_map(|c| &c.components);
+        let desc = all.map(|(_, d)| d).find(|d| d["rust"] == rust);
+        let layout = desc.and_then(Layout::from_json);
+        let fields = layout
+            .iter()
+            .flat_map(|l| &l.fields)
+            .map(|f| format!("{}: __l.{}", f.name, crate::check::ident(&f.name)));
+        format!(
+            "{{ let __l = {v}; {rust} {{ {} }} }}",
+            fields.collect::<Vec<_>>().join(", ")
+        )
+    }
+
+    /// The dispatch's arms of the Rust part's public functions, which interpreted code calls
+    /// through their bindings.
+    fn rust_calls(&self) -> String {
+        let mut out = String::new();
+        for (r, f) in self.m.rust_fns.iter().enumerate() {
+            let id = self.rust_id(r);
+            let mut decode = Vec::new();
+            let mut args = Vec::new();
+            if f.host {
+                args.push("host".to_string());
+            }
+            for (j, (_, t)) in f.params.iter().enumerate() {
+                let read = match t {
+                    RustTy::Num("f64") => "args.number()?".to_string(),
+                    RustTy::Num("f32") => "(args.number()? as f32)".to_string(),
+                    RustTy::Num("i32") => "rt::to_int32(args.number()?)".to_string(),
+                    RustTy::Num(_) => "rt::to_uint32(args.number()?)".to_string(),
+                    RustTy::Bool => "args.boolean()?".to_string(),
+                    RustTy::Layout { rust, .. } => format!("args.record::<{rust}>()?"),
+                    RustTy::Unit => "()".to_string(),
+                };
+                decode.push(format!("let __p{j} = {read};"));
+                args.push(format!("__p{j}"));
+            }
+            let mut call = format!("crate::script::{}({})", raw(&f.name), args.join(", "));
+            if f.fallible {
+                let _ = write!(
+                    call,
+                    ".map_err(|s| rt::rust_failed(host, {:?}, s))?",
+                    f.name
+                );
+            }
+            let encode = match f.result {
+                RustTy::Num("f64") => "out.number(v)?;",
+                RustTy::Num(_) => "out.number(f64::from(v))?;",
+                RustTy::Bool => "out.boolean(v)?;",
+                _ => "let _ = v;",
+            };
+            let _ = write!(
+                out,
+                "        {id} => {{\n            {}\n            let v = {call};\n            {encode}\n        }}\n",
+                decode.join("\n            ")
+            );
+        }
+        out
+    }
+
+    /// For a module crate of Rust and TypeScript: what the library adds inside its module
+    /// (the records of the Rust part's layouts, the compiled bodies the Rust part calls) and
+    /// the module `ts` beside it (the TypeScript part's components and exported functions).
+    fn parts(&self) -> (String, String) {
+        let Some(rust) = self.m.rust else {
+            return Default::default();
+        };
+        let mut inner = String::new();
+        for (_, d) in &rust.components {
+            let path = d["rust"].as_str().unwrap_or_default();
+            let _ = writeln!(
+                inner,
+                "const _: () = luna_abi::is_layout::<{path}>();\n\
+                 // SAFETY: a `layout!` struct, which the line above checks, is scalars laid out\n\
+                 // without padding.\n\
+                 unsafe impl rt::Plain for {path} {{}}"
+            );
+        }
+        let mut ts = String::from(
+            "\n/// The TypeScript part as the Rust part uses it: its components as structs and its\n\
+             /// exported functions as functions.\n\
+             #[allow(clippy::all, unused_mut, unused_imports)]\npub mod ts {\n    use luna_script_rt as rt;\n",
+        );
+        for l in &self.m.ts {
+            if rust
+                .components
+                .iter()
+                .any(|(_, d)| d["name"] == l.name.as_str())
+            {
+                continue;
+            }
+            let name = l.name.rsplit("::").next().unwrap_or(&l.name);
+            let fields: Vec<String> = (l.fields.iter())
+                .map(|f| {
+                    let t = f.kind.rust();
+                    let t = if f.count == 1 {
+                        t.to_string()
+                    } else {
+                        format!("[{t}; {}]", f.count)
+                    };
+                    format!("        pub {}: {t},", crate::check::ident(&f.name))
+                })
+                .collect();
+            let mut desc = l.json();
+            desc["flags"] = serde_json::json!([]);
+            let _ = write!(
+                ts,
+                "\n    /// Component `{full}` of the TypeScript part.\n    #[repr(C)]\n    \
+                 #[derive(Clone, Copy, Debug, PartialEq)]\n    pub struct {name} {{\n{}\n    }}\n\n    \
+                 impl {name} {{\n        pub const NAME: &'static str = {full:?};\n\n        \
+                 /// The descriptor the TypeScript part registers it by, for the Rust part to\n        \
+                 /// register it first.\n        \
+                 pub fn descriptor() -> String {{\n            {desc:?}.to_string()\n        }}\n    }}\n",
+                fields.join("\n"),
+                full = l.name,
+                desc = desc.to_string(),
+            );
+        }
+        let rust_ty = |c: char| match c {
+            'b' => "bool",
+            'e' => "u64",
+            'v' => "()",
+            _ => "f64",
+        };
+        for (e, (key, x)) in self.m.exports.iter().enumerate() {
+            let params: Vec<String> = (x.params.iter())
+                .map(|(n, c)| format!("{}: {}", crate::check::ident(n), rust_ty(*c)))
+                .collect();
+            let names: Vec<String> = x
+                .params
+                .iter()
+                .map(|(n, _)| crate::check::ident(n))
+                .collect();
+            let result = rust_ty(x.result);
+            // The compiled body gives an entity's bits as a number, which the wrapper checks.
+            let body_result = if x.result == 'e' { "f64" } else { result };
+            let sig = format!(
+                "__host: luna_abi::Host{}",
+                params.iter().map(|p| format!(", {p}")).collect::<String>()
+            );
+            // The compiled body, called directly when the App runs this source compiled and
+            // the body needs nothing a call into the library sets up.
+            let direct = self.m.functions.iter().enumerate().find(|(_, (_, f))| {
+                let crossing = |t: &Ty, c: char| match c {
+                    'b' => *t == Ty::Bool,
+                    'v' => *t == Ty::Void,
+                    _ => matches!(t.real(), Ty::Num(_)),
+                };
+                f.key == *key
+                    && f.captures.is_empty()
+                    && f.enums.is_empty()
+                    && f.cells.is_none()
+                    && f.params.len() == x.params.len()
+                    && (f.params.iter().zip(&x.params))
+                        .all(|(p, (_, c))| matches!(p, Param::Value(_, t) if crossing(t, *c)))
+                    && crossing(&f.result, x.result)
+            });
+            if let Some((k, (_, f))) = direct {
+                let args: Vec<String> = (f.params.iter().zip(&x.params))
+                    .map(|(p, (n, c))| {
+                        let v = crate::check::ident(n);
+                        match (p, c) {
+                            (Param::Value(_, t), 'e') => cv(format!("({v} as f64)"), &Ty::NUM, t),
+                            (Param::Value(_, t), 'n') => cv(v, &Ty::NUM, t),
+                            _ => v,
+                        }
+                    })
+                    .collect();
+                let back = match x.result {
+                    'e' | 'n' => cv("v".into(), &f.result, &Ty::NUM),
+                    _ => "v".into(),
+                };
+                let _ = write!(
+                    inner,
+                    "\n/// `{key}` compiled, as the Rust part calls it.\n\
+                     pub(crate) fn ts_{e}({sig}) -> Result<{body_result}, i32> {{\n    \
+                     let mut cx = rt::Call::new(__host);\n    let hp = rt::Heap::new();\n    \
+                     let r = Cap{k}::read(&cx, {site}).and_then(|cap| {name}(&mut cx, &hp, &cap{args}));\n    \
+                     rt::finish(&cx, r).map(|v| {back})\n}}\n",
+                    site = f.entry_site,
+                    name = self.names[k],
+                    args = args.iter().map(|a| format!(", {a}")).collect::<String>(),
+                );
+            }
+            let puts: String = (x.params.iter())
+                .map(|(n, c)| {
+                    let v = crate::check::ident(n);
+                    match c {
+                        'b' => format!("__a.push(u8::from({v})); "),
+                        'e' => format!("__a.extend_from_slice(&({v} as f64).to_le_bytes()); "),
+                        _ => format!("__a.extend_from_slice(&{v}.to_le_bytes()); "),
+                    }
+                })
+                .collect();
+            let shown = serde_json::to_string(&x.name).expect("a string");
+            let take = match x.result {
+                'b' => "Ok(__o[0] != 0)".to_string(),
+                'e' => format!("rt::entity_result(__host, {shown}, f64::from_le_bytes(__o))"),
+                'v' => "Ok(())".to_string(),
+                _ => "Ok(f64::from_le_bytes(__o))".to_string(),
+            };
+            let checked = if x.result == 'e' {
+                format!(".and_then(|v| rt::entity_result(__host, {shown}, v))")
+            } else {
+                String::new()
+            };
+            let first = match direct {
+                Some(_) => format!(
+                    "        if __host.script_compiled() {{\n            \
+                     return super::luna_compiled::ts_{e}(__host{}){checked};\n        }}\n",
+                    names.iter().map(|n| format!(", {n}")).collect::<String>()
+                ),
+                None => String::new(),
+            };
+            let _ = write!(
+                ts,
+                "\n    /// The TypeScript part's exported function `{name}`: its compiled body when the \
+                 App runs\n    /// the module compiled, else the interpreted one through the trampoline.\n    \
+                 pub fn {name}({sig}) -> Result<{result}, i32> {{\n        \
+                 let _nested = rt::Nested::enter(__host, {shown})?;\n{first}        \
+                 let mut __a: Vec<u8> = Vec::new();\n        {puts}\n        \
+                 let mut __o = [0u8; 8];\n        \
+                 __host.call_script({id}, &__a, &mut __o)?;\n        {take}\n    }}\n",
+                name = crate::check::ident(&x.name),
+                id = self.export_id(e),
+            );
+            let _ = rust_ty;
+        }
+        ts.push_str("}\n");
+        (inner, ts)
     }
 
     /// A parameter of type `t` read from the arguments: a number, a boolean, a handler's
@@ -1215,17 +1590,45 @@ impl Em<'_, '_> {
                         .collect();
                     format!("{rust} {{ {} }}", fs.join(", "))
                 }
+                Shape::Object { .. } => unreachable!("an object does not cross"),
             },
             _ => "args.number()?".into(),
         }
     }
 
+    /// The value `v` of type `t` written to the output: a number, a boolean, or an array of
+    /// them as its length and its elements.
+    fn encode_value(&self, v: String, t: &Ty) -> String {
+        match &t.real() {
+            Ty::Bool => format!("out.boolean({v})?;"),
+            Ty::Arr(el) => {
+                let x = self.encode_value("__x".into(), el);
+                format!(
+                    "{{ let __a = {v}; out.id(__a.len() as u32)?; let mut __i = 0usize; \
+                     while let Some(__x) = __a.at(__i) {{ __i += 1; {x} }} }}"
+                )
+            }
+            t => format!("out.number({})?;", cv(v, t, &Ty::NUM)),
+        }
+    }
+
     /// The result `v` of type `t` written to the output.
     fn encode(&self, t: &Ty, kind: Kind) -> String {
-        match t {
+        match &t.real() {
             Ty::Void => "let _ = v;".into(),
-            Ty::Bool => "out.boolean(v)?;".into(),
-            Ty::Num(_) => format!("out.number({})?;", cv("v".into(), t, &Ty::NUM)),
+            Ty::Bool | Ty::Num(_) | Ty::Arr(_) => self.encode_value("v".into(), t),
+            Ty::Obj(s) => {
+                let Shape::Object { fields, .. } = self.shape(*s) else {
+                    unreachable!("an object's shape")
+                };
+                let fs: Vec<String> = fields
+                    .iter()
+                    .map(|(n, t)| {
+                        self.encode_value(format!("v.{}.get()", crate::check::ident(n)), t)
+                    })
+                    .collect();
+                fs.join(" ")
+            }
             Ty::Rec(s) => match self.shape(*s) {
                 Shape::Layout { .. } if kind == Kind::ApiEntry => "out.record(&v)?;".into(),
                 // As `desc_type` describes it: each field read as the interpreter reads it.
@@ -1242,88 +1645,142 @@ impl Em<'_, '_> {
                     .join(" "),
                 Shape::Value { fields, .. } => fields
                     .iter()
-                    .map(|(n, t)| {
-                        let f = format!("v.{}", crate::check::ident(n));
-                        match t {
-                            Ty::Bool => format!("out.boolean({f})?;"),
-                            t => format!("out.number({})?;", cv(f, t, &Ty::NUM)),
-                        }
-                    })
+                    .map(|(n, t)| self.encode_value(format!("v.{}", crate::check::ident(n)), t))
                     .collect::<Vec<_>>()
                     .join(" "),
+                Shape::Object { .. } => unreachable!("an object is held by reference"),
             },
-            Ty::Opt(_) => "let _ = v;".into(),
+            _ => "let _ = v;".into(),
         }
     }
+}
 
-    fn description(&self) -> String {
-        let shapes = self.m.shapes;
-        let mut functions = Vec::new();
-        for (k, (_, f)) in self.m.functions.iter().enumerate() {
-            let caps: Vec<Value> = f
-                .captures
-                .iter()
-                .map(|(n, c)| json!([n, capture_type(*c)]))
-                .collect();
-            let fp = self.m.fingerprints.get(&f.key).copied().unwrap_or(0);
-            let mut d = json!({
-                "key": f.key, "fingerprint": format!("{fp:016x}"), "kind": f.kind.name(),
-                "id": self.id(k), "captures": caps,
-            });
-            match f.kind {
-                Kind::System => {}
-                Kind::ApiEntry => {
-                    d["params"] = json!(["cx"]);
-                    d["result"] = json!("void");
-                }
-                _ => {
-                    let params: Vec<Value> = f
-                        .params
-                        .iter()
-                        .map(|p| match p {
-                            Param::Cx => json!("cx"),
-                            Param::Value(_, t) => desc_type(shapes, t),
-                        })
-                        .collect();
-                    d["params"] = json!(params);
-                    d["result"] = desc_type(shapes, &f.result);
-                }
-            }
-            functions.push(d);
-        }
-        for (j, (key, params)) in self.m.scripts.iter().enumerate() {
-            let params: Vec<Value> = params
-                .iter()
-                .map(|p| match p {
-                    PTy::Cx(_) => json!("cx"),
-                    PTy::Val(t) => desc_type(shapes, t),
-                })
-                .collect();
-            functions.push(json!({
-                "key": key, "kind": "script", "id": self.script_id(j as u32),
-                "params": params, "result": "void",
-            }));
-        }
-        let sites: Vec<Value> = self.m.sites.iter().map(|(k, o)| json!([k, o])).collect();
-        let (mut components, mut channels): (Vec<Value>, Vec<Value>) = (Vec::new(), Vec::new());
-        for (_, f) in self.m.functions {
-            for (l, channel) in &f.handles {
-                let list = if *channel {
-                    &mut channels
-                } else {
-                    &mut components
-                };
-                let j = l.json();
-                if !list.contains(&j) {
-                    list.push(j);
-                }
-            }
-        }
-        let d = json!({
-            "luna_tsc": 0, "build": "", "module": self.m.name, "functions": functions,
-            "sites": sites, "cells": [], "layouts": { "components": components, "channels": channels },
+/// The library's description, its functions numbered from `ids` up and the interpreted
+/// functions it calls after them.
+pub(crate) fn description(m: &Module, ids: u32) -> String {
+    let shapes = m.shapes;
+    let mut functions = Vec::new();
+    // The enums the functions were compiled against, each once, in the order met.
+    let mut enums: Vec<&crate::ir::Enum> = Vec::new();
+    for (k, (_, f)) in m.functions.iter().enumerate() {
+        let read = f.enums.iter().map(|e| {
+            let known = enums.iter().position(|x| *x == e);
+            known.unwrap_or_else(|| {
+                enums.push(e);
+                enums.len() - 1
+            })
         });
-        serde_json::to_string(&d).expect("JSON serializes")
+        let read: Vec<usize> = read.collect();
+        let caps: Vec<Value> = f
+            .captures
+            .iter()
+            .map(|(n, c)| json!([n, capture_type(*c)]))
+            .collect();
+        let mut d = json!({
+            "key": f.key, "kind": f.kind.name(),
+            "id": ids + k as u32, "captures": caps, "enums": read,
+        });
+        if let Some((_, used)) = &f.cells {
+            d["cells"] = json!(used);
+        }
+        match f.kind {
+            Kind::System => {}
+            Kind::ApiEntry => {
+                d["params"] = json!(["cx"]);
+                d["result"] = json!("void");
+            }
+            _ => {
+                let params: Vec<Value> = f
+                    .params
+                    .iter()
+                    .map(|p| match p {
+                        Param::Cx => json!("cx"),
+                        Param::Value(_, t) => desc_type(shapes, t),
+                    })
+                    .collect();
+                d["params"] = json!(params);
+                d["result"] = desc_type(shapes, &f.result);
+            }
+        }
+        functions.push(d);
+    }
+    for (j, (key, params)) in m.scripts.iter().enumerate() {
+        let params: Vec<Value> = params
+            .iter()
+            .map(|p| match p {
+                PTy::Cx(_) => json!("cx"),
+                PTy::Val(t) => desc_type(shapes, t),
+            })
+            .collect();
+        functions.push(json!({
+            "key": key, "kind": "script", "id": ids + (m.functions.len() + j) as u32,
+            "params": params, "result": "void",
+        }));
+    }
+    let sites: Vec<Value> = m.sites.iter().map(|(k, o)| json!([k, o])).collect();
+    let (mut components, mut channels): (Vec<Value>, Vec<Value>) = (Vec::new(), Vec::new());
+    for (_, f) in m.functions {
+        for (l, channel) in &f.handles {
+            let list = if *channel {
+                &mut channels
+            } else {
+                &mut components
+            };
+            let j = l.json();
+            if !list.contains(&j) {
+                list.push(j);
+            }
+        }
+    }
+    let cells: Vec<Value> = (m.cells.iter())
+        .map(|(name, function, file)| json!({ "name": name, "function": function, "file": file }))
+        .collect();
+    let interpreted: Vec<Value> = (m.interpreted.iter())
+        .map(|(key, reason, detail)| json!([key, reason, detail]))
+        .collect();
+    let enums: Vec<Value> = (enums.iter())
+        .map(|e| json!({ "file": e.file, "name": e.name, "members": e.members }))
+        .collect();
+    let mut d = json!({
+        "luna_tsc": 0, "build": "", "module": m.name,
+        "fingerprint": format!("{:016x}", m.fingerprint), "contracts": m.contracts,
+        "functions": functions, "interpreted": interpreted,
+        "sites": sites, "cells": cells, "layouts": { "components": components, "channels": channels },
+        "enums": enums,
+    });
+    if let Some(rust) = m.rust {
+        let first = ids + (m.functions.len() + m.scripts.len()) as u32;
+        let exports = m.exports.iter().enumerate().map(|(e, (key, x))| {
+            let params: String = x.params.iter().map(|(_, c)| *c).collect();
+            json!({
+                "key": key, "name": x.name, "id": first + e as u32,
+                "sig": format!("{params}:{}", x.result),
+            })
+        });
+        let first = first + m.exports.len() as u32;
+        let functions = m.rust_fns.iter().enumerate().map(|(r, f)| {
+            let doc = rust.functions.iter().find(|(n, _)| *n == f.name);
+            let params: Vec<Value> = f.params.iter().map(|(n, t)| json!([n, t.json()])).collect();
+            json!({
+                "name": f.name, "id": first + r as u32, "host": f.host, "params": params,
+                "result": f.result.json(), "fallible": f.fallible,
+                "doc": doc.map_or(&Value::Null, |(_, v)| &v["doc"]),
+            })
+        });
+        d["exports"] = Value::Array(exports.collect());
+        d["rust"] = json!({
+            "components": rust.components.iter().map(|(_, d)| d).collect::<Vec<_>>(),
+            "functions": functions.collect::<Vec<_>>(),
+        });
+    }
+    serde_json::to_string(&d).expect("JSON serializes")
+}
+
+/// The Rust part's function `name` as a path segment: raw when Rust reserves the word.
+fn raw(name: &str) -> String {
+    match crate::check::ident(name) == name {
+        true => name.to_string(),
+        false => format!("r#{name}"),
     }
 }
 

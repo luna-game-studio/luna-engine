@@ -23,7 +23,8 @@ use crate::source::{CONTRACT_RUNTIME, Program};
 /// How often QuickJS-NG calls the interrupt handler: every this many checkpoints.
 const CHECKPOINTS_PER_INTERRUPT: u64 = 10_000;
 /// QuickJS-NG's stack limit; wasm32 needs one, since QuickJS cannot find the stack's end there.
-const STACK: usize = 512 * 1024;
+/// Calls from a module's Rust part into its TypeScript leave room for it.
+const STACK: usize = luna_script_rt::SCRIPT_STACK;
 
 /// What a sandboxed module may still spend in this frame, in interrupts; shared by its
 /// replicas, so a frame's fuel is the module's whatever the thread count.

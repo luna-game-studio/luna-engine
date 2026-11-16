@@ -64,6 +64,8 @@ One Chinese term per luna term, in every entry. Luna's terms are defined in `GLO
 | capability area | 能力领域 | contract module | 契约模块 |
 | marker component ("tag" on a singleton) | 标记组件 | consumer (of a cache) | 使用方 |
 | pin, sweep (a cache) | 固定，清扫 | gameplay | 游戏玩法 |
+| typed tier (scripts compiled in memory) | 类型化层 | source map | 源映射 |
+| interpreted, compiled (a function's form) | 解释，编译 | stale (a library, a translation) | 过期 |
 | transition, evaluation (a state machine) | 转换，求值 | app state | 应用状态 |
 | mouse cursor | 光标 | caret (in text) | 文本光标 |
 | label (text, not an order point) | 文本标签 | an entity's bits | 实体的位表示 |

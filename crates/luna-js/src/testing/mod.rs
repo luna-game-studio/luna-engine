@@ -1,0 +1,170 @@
+//! What tests run scripts with: a host whose `print` collects what a script writes, the
+//! test262 runner, and the comparison with an oracle.
+
+#![forbid(unsafe_code)]
+
+pub mod oracle;
+pub mod test262;
+
+use std::cell::RefCell;
+
+use crate::atom::Atom;
+use crate::embed::{self, TimeZone};
+use crate::heap::{Accounted, Kind, Nothing, Ref, Trace, Tracer, Value};
+use crate::limits::Limits;
+use crate::object::{Call, Completion, Descriptor, Flags, JsObject, NativeFn};
+use crate::runtime::{Exception, Runtime};
+use crate::string::JsString;
+
+/// What `print` wrote.
+struct Printed(RefCell<String>);
+
+impl Accounted for Printed {
+    const SIZE: u64 = 64;
+}
+
+impl Trace for Printed {
+    type Holds = Nothing;
+    const KIND: Kind = Kind::Internal;
+
+    fn trace(&self, _: &mut Tracer<'_>) {}
+}
+
+/// `print(...values)`: a line of the values as strings, a space between them.
+fn print(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
+    let mut line = Vec::new();
+    for value in args {
+        line.push(text(&call.rt.to_string(value)?));
+    }
+    let printed: Ref<Printed> = call.data.to_ref().expect("print's data is its output");
+    let mut printed = printed.0.borrow_mut();
+    printed.push_str(&line.join(" "));
+    printed.push('\n');
+    Ok(Value::UNDEFINED)
+}
+
+/// The text of `string`, with U+FFFD for a surrogate without its other half.
+pub fn text(string: &JsString) -> String {
+    String::from_utf16_lossy(&string.units().collect::<Vec<_>>())
+}
+
+/// What the tests' embedder answers: a clock that stands still at a time, or none, and a
+/// time zone.
+pub struct Embedder {
+    pub now: Option<f64>,
+    pub zone: TimeZone,
+}
+
+impl embed::Host for Embedder {
+    fn now_ms(&mut self) -> Option<f64> {
+        self.now
+    }
+
+    fn time_zone(&mut self) -> TimeZone {
+        self.zone.clone()
+    }
+}
+
+/// test262's embedder: the system clock, and UTC.
+pub(crate) struct SystemClock;
+
+impl embed::Host for SystemClock {
+    fn now_ms(&mut self) -> Option<f64> {
+        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        since.ok().map(|since| since.as_millis() as f64)
+    }
+}
+
+/// A zone with summer time, the European Union's since 1996: an hour ahead of UTC, and two
+/// from 01:00 UTC on the last Sunday of March to 01:00 UTC on the last Sunday of October.
+pub fn summer_time() -> TimeZone {
+    use crate::builtins::date::{MS_PER_DAY, fields, make_day};
+    let hour = 3_600_000.0;
+    // 01:00 UTC on the last Sunday of the month (from 0) of the year.
+    let change = move |year: i64, month: i64| {
+        let first_of_next = make_day(year as f64, (month + 1) as f64, 1.0);
+        let last = first_of_next - 1.0;
+        let weekday = (last as i64 + 4).rem_euclid(7);
+        (last - weekday as f64) * MS_PER_DAY + hour
+    };
+    TimeZone::Varying(std::sync::Arc::new(move |t: f64| {
+        let year = fields(t).year;
+        let summer = change(year, 2) <= t && t < change(year, 9);
+        if summer { 2.0 * hour } else { hour }
+    }))
+}
+
+/// A runtime with one realm whose global object has `print`.
+pub struct Host {
+    /// The runtime.
+    pub rt: Runtime,
+    printed: Ref<Printed>,
+}
+
+impl Host {
+    /// A new runtime and realm.
+    pub fn new() -> Host {
+        Host::with_limits(Limits::default())
+    }
+
+    /// A new runtime that runs within `limits`, and its realm.
+    pub fn with_limits(limits: Limits) -> Host {
+        Host::printing(print, limits)
+    }
+
+    /// A new runtime and realm whose `print` is `print`, which writes what it is given to
+    /// its data.
+    fn printing(print: NativeFn, limits: Limits) -> Host {
+        let mut rt = Runtime::with_limits(limits);
+        rt.new_realm();
+        let printed = rt.heap.alloc(Printed(RefCell::default()));
+        let function = rt.native_function("print", 0, print, printed.clone().into());
+        let hidden = Flags::WRITABLE.with(Flags::CONFIGURABLE);
+        let (global, name) = (rt.global(), rt.name("print"));
+        let property = Descriptor::data(function.into(), hidden);
+        rt.define_own_property(&global, &name, &property)
+            .expect("the global object takes a property");
+        // Making `print` is the host's work, not a script's to pay for.
+        rt.forgive();
+        Host { rt, printed }
+    }
+
+    /// Runs `text`, the source called `name`, as a script.
+    pub fn run(&mut self, name: &str, text: &str) -> Completion {
+        self.rt.eval(name, text)
+    }
+
+    /// Everything `print` wrote so far, and nothing of it the next time.
+    pub fn take_output(&mut self) -> String {
+        std::mem::take(&mut self.printed.0.borrow_mut())
+    }
+
+    /// What an exception reads as: `Name: message` for an error object, else the thrown
+    /// value as a string.
+    pub fn describe(&mut self, exception: &Exception) -> String {
+        let value = &exception.value;
+        let field = |rt: &mut Runtime, key: Atom| {
+            let object = value.to_ref::<JsObject>()?;
+            let field = rt.get(&object, key, value).ok()?;
+            JsString::from_value(&field).map(|string| text(&string))
+        };
+        let (name, message) = (
+            field(&mut self.rt, Atom::NAME),
+            field(&mut self.rt, Atom::MESSAGE),
+        );
+        match (name, message) {
+            (Some(name), Some(message)) if message.is_empty() => name,
+            (Some(name), Some(message)) => format!("{name}: {message}"),
+            _ => match self.rt.to_string(value) {
+                Ok(string) => text(&string),
+                Err(_) => "a value that does not convert to a string".to_string(),
+            },
+        }
+    }
+}
+
+impl Default for Host {
+    fn default() -> Host {
+        Host::new()
+    }
+}

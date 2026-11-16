@@ -1,6 +1,6 @@
 //! The scripting guide: its example module works, and every code block of the guide is an
 //! excerpt of the example script modules or of this file, and so is every TypeScript block of
-//! the module-authoring guide.
+//! the module-authoring guide (the mixed module's among them).
 
 mod common;
 
@@ -53,6 +53,7 @@ fn every_code_block_of_the_scripting_guide_is_an_excerpt_of_the_examples() {
     files(&root.join("crates/luna-script/examples"), &mut paths);
     files(&root.join("examples/demo/assets/modules"), &mut paths);
     files(&root.join("examples/gameplay/scripts"), &mut paths);
+    files(&root.join("examples/mixed/armor"), &mut paths);
     paths.push(root.join("crates/luna-script/tests/guide.rs"));
     let sources: Vec<String> = paths
         .iter()

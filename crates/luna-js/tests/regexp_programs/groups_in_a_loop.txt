@@ -1,0 +1,16 @@
+/(?:(a)|(b))*/
+flags "", captures 3, registers 0
+   0: save_start 0
+   1: split_next_first 12
+   2: save_reset 1 2
+   3: split_next_first 8
+   4: save_start 1
+   5: char 'a'
+   6: save_end 1
+   7: goto 11
+   8: save_start 2
+   9: char 'b'
+  10: save_end 2
+  11: goto 1
+  12: save_end 0
+  13: match

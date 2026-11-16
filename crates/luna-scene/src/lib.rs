@@ -23,6 +23,7 @@ mod database;
 mod import;
 mod index;
 mod luna_text;
+mod modules;
 mod pack;
 mod residency;
 mod scene;
@@ -43,6 +44,10 @@ pub use database::{
     DrawnCharacters, NamedAsset, ProjectCheck, asset_path, check_packed_project, find, find_path,
     importer_name, index_revision, keep_characters, load_asset, load_path, mount, named_asset,
     project_files,
+};
+pub use modules::{
+    Form, ModuleSection, library_cpu_file, library_cpu_refused, library_dir, library_file,
+    module_sections,
 };
 pub use pack::{Pack, PackEntry, Packed, write_pack};
 pub use residency::{

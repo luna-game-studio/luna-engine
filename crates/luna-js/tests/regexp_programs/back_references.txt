@@ -1,0 +1,14 @@
+/(a)\1(?<n>b)\k<n>/i
+flags "i", captures 3, registers 0
+group 2 <n>
+   0: save_start 0
+   1: save_start 1
+   2: char_i 'A'
+   3: save_end 1
+   4: back_reference_i 1
+   5: save_start 2
+   6: char_i 'B'
+   7: save_end 2
+   8: back_reference_i 2
+   9: save_end 0
+  10: match

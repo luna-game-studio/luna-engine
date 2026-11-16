@@ -1,0 +1,31 @@
+[package]
+name = "luna-js"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "luna's JavaScript engine: the heap, objects, the compiler to bytecode, the interpreter, regular expressions and Unicode"
+
+[dependencies]
+luna-js-num = { path = "../luna-js-num" }
+oxc_allocator = "0.158"
+oxc_ast = "0.158"
+oxc_ast_visit = "0.158"
+oxc_diagnostics = "0.158"
+oxc_parser = "0.158"
+oxc_semantic = "0.158"
+oxc_span = "0.158"
+oxc_syntax = "0.158"
+
+[dev-dependencies]
+# Official QuickJS: what the corpus and the generated programs are compared with.
+luna-js-oracle = { path = "../luna-js-oracle" }
+# The Unicode data the rest of the engine links, which the tables of `unicode` are compared with.
+icu_properties = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+# What `Math`'s transcendentals are compared with, and the runtime compiled code calls them in.
+libm = "0.2.16"
+luna-script-rt = { path = "../luna-script-rt" }
+
+[[example]]
+# The counts of the limits, as a wasm32 module that `tests/cross_target.rs` runs under Node.
+name = "limits_probe"
+crate-type = ["cdylib"]

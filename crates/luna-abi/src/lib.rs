@@ -39,6 +39,15 @@ pub mod export {
 /// the [`HotModule`], which gets every id in a crate without one.
 pub const COMPILED_IDS: u32 = 0x8000_0000;
 
+/// The site `fail` takes for a status that a function of a module crate's Rust part returned:
+/// the reason is the host's when a host call of the same call failed (a trampoline into the
+/// module's TypeScript, say), else the message.
+pub const RUST_SITE: u32 = u32::MAX;
+
+/// The function `call_script` takes to answer whether the call's App runs the module's
+/// TypeScript compiled: 1 when it does ([`Host::script_compiled`]).
+pub const SCRIPT_COMPILED: u32 = u32::MAX;
+
 /// The status table shared by host functions, the C API, capability errors and the agent link:
 /// `0` is ok, negative is an error. Functions that return a size return it as a non-negative
 /// value.
@@ -273,8 +282,8 @@ pub type CompiledCall =
 /// The functions compiled from a script module's TypeScript, as `luna_module!(…, compiled = …)`
 /// takes them: what `luna.script` links and calls.
 pub struct Compiled {
-    /// The library's description (JSON): the module, the build and each compiled function's
-    /// key, fingerprint, kind, id, signature, captures, and the fallible sites.
+    /// The library's description (JSON): the module, its fingerprint, the build and each
+    /// compiled function's key, kind, id, signature, captures, and the fallible sites.
     pub description: &'static str,
     /// Runs compiled system `system` (an id from [`COMPILED_IDS`] up) over one chunk.
     pub run_chunk: fn(system: u32, chunk: Chunk<'_>) -> Result<(), i32>,
@@ -736,6 +745,21 @@ impl Host {
         Ok(n as usize)
     }
 
+    /// Whether the App this call runs in runs the module's TypeScript compiled: the library's
+    /// compiled functions are those of the module's source as loaded, so Rust may call them
+    /// directly. False in a host that runs no script part.
+    pub fn script_compiled(self) -> bool {
+        let none = std::ptr::null_mut();
+        let n = host!(call_script(self.0, SCRIPT_COMPILED, none, 0, none, 0));
+        n == 1
+    }
+
+    /// Inside `run_chunk`: marks `row` of the chunk written in every `write_marked` term of the
+    /// system's query.
+    pub fn mark_changed(self, row: usize) -> Result<(), i32> {
+        check(host!(mark_changed(self.0, row as u32)))
+    }
+
     /// Says why the call is about to return the negative `status`: fallible site `site` and
     /// `msg` (empty keeps the reason of the last host call that failed).
     pub fn fail(self, status: i32, site: u32, msg: &str) {
@@ -863,7 +887,7 @@ impl<'a> Chunk<'a> {
     /// Marks `row` written in every `write_marked` term of the system's query; unmarked rows
     /// keep their changed tick.
     pub fn mark_changed(&self, row: usize) -> Result<(), i32> {
-        check(host!(mark_changed(self.host.0, row as u32)))
+        self.host.mark_changed(row)
     }
 
     /// The column of a `write` or `write_marked` query term.
@@ -898,6 +922,16 @@ pub mod rt {
             Ok(Err(_)) => status::FAILED,
             Err(_) => status::PANIC,
         }
+    }
+
+    /// The handle of call `run` of the host whose table is `host`, for code that is given
+    /// neither by `luna_module_load`: the functions the engine generates at run time.
+    ///
+    /// # Safety
+    /// `host` must point to a host table that outlives every use of the handle.
+    pub unsafe fn host(host: *const LunaHostV2, run: u64) -> Host {
+        HOST_TABLE.store(host as *mut _, std::sync::atomic::Ordering::Release);
+        Host(run)
     }
 
     /// # Safety
@@ -1037,10 +1071,22 @@ pub mod rt {
 /// `compiled = TABLE`: the macro then exports `luna_module_compiled` and `luna_module_call`,
 /// and sends systems from [`COMPILED_IDS`] up to the table.
 ///
+/// A module crate of Rust and TypeScript, whose build script compiles the script part with
+/// `luna_tsc::build`, names its entry file instead, `script = "<entry>.ts"`: the macro includes
+/// `OUT_DIR/luna_compiled.rs` (the compiled functions, and the module `ts` of the script
+/// part's components and exported functions in Rust) and passes its table as `compiled`.
+///
 /// The entry points are exported unmangled, for the host to find in the shared library, except
 /// on wasm32 and with the crate's feature `linked`: modules linked into one binary would collide.
 #[macro_export]
 macro_rules! luna_module {
+    ($m:ty, manifest = $manifest:literal, script = $script:literal
+        $(, doc_files = $files:expr)? $(,)?) => {
+        include!(concat!(env!("OUT_DIR"), "/luna_compiled.rs"));
+        // The entry file is the crate's: a build without it fails here.
+        const _: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/", $script));
+        $crate::luna_module!($m, manifest = $manifest $(, doc_files = $files)?, compiled = COMPILED);
+    };
     ($m:ty, manifest = $manifest:literal
         $(, doc_files = $files:expr)? $(, compiled = $compiled:expr)? $(,)?) => {
         const LUNA_COMPILED: Option<&$crate::Compiled> = {
@@ -1170,6 +1216,99 @@ macro_rules! luna_module {
                 $crate::rt::api_call::<$m>(api, entry, run, input, input_len, output, output_cap)
             }
         }
+    };
+}
+
+/// A scalar a [`layout!`] field holds, by the descriptor's name of its kind.
+///
+/// # Safety
+/// Every bit pattern of the type's size is a value of it, and it has no padding: script code
+/// builds the records of a [`layout!`] from any bytes of the kind `KIND` names.
+///
+/// ```compile_fail
+/// #[derive(Clone, Copy)]
+/// struct Odd(bool);
+/// impl luna_abi::Scalar for Odd {
+///     const KIND: &'static str = "u8";
+/// }
+/// ```
+pub unsafe trait Scalar: Copy {
+    const KIND: &'static str;
+}
+
+macro_rules! scalars {
+    ($($t:ty),*) => {$(
+        // SAFETY: an integer or a float of every bit pattern, without padding.
+        unsafe impl Scalar for $t { const KIND: &'static str = stringify!($t); }
+    )*};
+}
+scalars!(u8, i8, u16, i16, u32, i32, u64, i64, f32, f64);
+
+/// A struct [`layout!`] declared: [`Scalar`] fields laid out without padding, so every bit
+/// pattern of it is a value. Code compiled from a module's script part builds such records
+/// from bytes, and requires the marker of each record it does.
+///
+/// # Safety
+/// Only [`layout!`] implements it.
+pub unsafe trait Layout: Copy {}
+
+/// Compiles only for a [`Layout`]: the check compiled code makes of a struct before it builds
+/// it from bytes.
+pub const fn is_layout<T: Layout>() {}
+
+/// A component's layout in Rust: a `#[repr(C)]` struct of scalars ([`Scalar`]), with its
+/// component name as `NAME` and the descriptor a module registers it by as `descriptor()`.
+/// The fields are laid out in order without padding (order them by size, largest first), so
+/// every byte of the struct is a field's. In a module crate with a script part, `luna-tsc`
+/// reads each `layout!` and gives the TypeScript a handle and declaration of it.
+///
+/// ```
+/// luna_abi::layout! {
+///     /// Damage taken is multiplied by `1 - reduction`.
+///     pub struct Armor = "game.armor::Armor" { reduction: f32 }
+/// }
+/// assert_eq!(Armor::NAME, "game.armor::Armor");
+/// ```
+#[macro_export]
+macro_rules! layout {
+    ($(#[$meta:meta])* $vis:vis struct $name:ident = $component:literal {
+        $($(#[$fmeta:meta])* $field:ident: $ty:ty),* $(,)?
+    }) => {
+        $(#[$meta])*
+        #[repr(C)]
+        #[derive(Clone, Copy, Debug, Default, PartialEq)]
+        $vis struct $name {
+            $($(#[$fmeta])* pub $field: $ty),*
+        }
+
+        impl $name {
+            /// The component's name.
+            pub const NAME: &'static str = $component;
+
+            /// The descriptor the component is registered by.
+            pub fn descriptor() -> String {
+                $crate::component_json(
+                    Self::NAME,
+                    size_of::<Self>(),
+                    align_of::<Self>(),
+                    &[$($crate::Field {
+                        name: stringify!($field),
+                        offset: std::mem::offset_of!(Self, $field),
+                        kind: <$ty as $crate::Scalar>::KIND,
+                        count: 1,
+                        hint: "",
+                    }),*],
+                )
+            }
+        }
+
+        const _: () = assert!(
+            size_of::<$name>() == 0 $(+ size_of::<$ty>())*,
+            concat!("`", stringify!($name), "` has padding: order its fields by size, largest first")
+        );
+
+        // SAFETY: `Scalar` fields without padding, which the assertion above checks.
+        unsafe impl $crate::Layout for $name {}
     };
 }
 

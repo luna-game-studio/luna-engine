@@ -3,8 +3,9 @@
 
 Builds the wasm demo (`build_web.sh`) and `luna-mcp`, serves `examples/demo/web` on a free
 localhost port, starts the bridge, opens the page in Chrome through `agent-browser` (hardware
-Vulkan, not SwiftShader; in a window when there is a display, since headless Chrome finds no
-hardware adapter; `--headless` forces it) and reports the page's WebGPU adapter, then speaks MCP
+Vulkan, not SwiftShader; in a window when there is a display, since headless Chrome draws no
+WebGPU canvas into a screenshot; `--headless` forces it, and runs every check before the first
+screenshot) and reports the page's WebGPU adapter, then speaks MCP
 over the bridge's stdio: waits for frames on
 the WebGPU backend, drops a box and follows it down with raycasts (`script.eval` spawning a
 `RigidBody` and calling `luna.physics.query.v1`), reads `physics.stats` and `render.stats`
@@ -14,8 +15,14 @@ pack's and loaded),
 searches the page's own docs
 (`luna_search` through `docs.search`, `docs.get`), checks the linked counter and jump modules
 are listed with `build: linked` and run, checks the example counter script module runs on
-the browser backend in its script realm (pruned globals, reload, a fault at its TypeScript line,
-the 100k-row timing gate, `i18n.text` in a script module giving the Rust result), performs one step through `script.eval` (spawns a body, lets the page
+the browser backend in its script realm, compiled from the library linked in (pruned globals,
+reload, a fault at its TypeScript line,
+the 100k-row timing gate, `i18n.text` in a script module giving the Rust result), checks the typed tier (the typed functions of the counter, the orbit,
+`game.combat`, the gate and the heap fixture compiled by the page as WebAssembly: their tests, the
+orbit's snapshot hash and the heap fixture's rows against the interpreted run and the library
+linked into the module, and the 100k-row system and the heap fixture within 1.5 times that
+library's; and a page that refuses the WebAssembly, which runs them interpreted and says
+why), performs one step through `script.eval` (spawns a body, lets the page
 step, reads the body's position), renames the page with
 `platform.title.set`, drives the hidden text field (IME focus, inputmode, a composition, a paste, a
 forwarded key, the CSS cursor, surrounding text with an autocorrection, Ctrl + wheel zoom, a dropped file, a
@@ -31,6 +38,9 @@ moves and screenshots it and the hair, then reads `render.stats` again for an er
 scene's pipelines raised.
 
     python3 examples/demo/scripts/browser_smoke.py [--skip-build] [--out target/browser-smoke]
+
+`--script-only` runs the script checks alone and waits for no rendered frame, so with `--headless`
+it needs no window and no GPU.
 
 Needs `agent-browser` (with its Chrome), the wasm32 target, a matching `wasm-bindgen` CLI, a
 Vulkan driver and Pillow.
@@ -585,8 +595,9 @@ REALM_GLOBALS = """(() => {
   });
 })()"""
 
-# 100k rows, two columns, in Chrome: 0.195 ms measured for the bench's pass, with a 2x margin.
-GATE_MS = 0.4
+# 100k rows, two columns, in Chrome: twice the 0.40 ms median measured on an Intel Core i5-14490F
+# (headless Chrome 155; 21 runs gave 0.39 to 0.43 ms).
+GATE_MS = 0.8
 GATE = "import('./pkg/luna_demo.js').then((m) => m.script_gate())"
 GROWTH = "import('./pkg/luna_demo.js').then((m) => m.script_memory_growth())"
 PATHS = "import('./pkg/luna_demo.js').then((m) => m.script_paths())"
@@ -594,7 +605,9 @@ TESTS = "import('./pkg/luna_demo.js').then((m) => m.script_tests())"
 I18N = "import('./pkg/luna_demo.js').then((m) => m.script_i18n())"
 # The example counter's, orbit's and TypeScript gameplay module's two tests each, on the browser
 # backend and on QuickJS-NG.
-SCRIPT_TESTS = 12
+SCRIPT_TESTS = 20
+# The mixed module's capability, by form: what its handler runs as, and what it returns.
+ARMOR = {form: {"handler": form, "taken": {"taken": 5}} for form in ("compiled", "interpreted")}
 
 
 def page_json(text):
@@ -608,7 +621,8 @@ def page_json(text):
 
 def check_script(bridge, browser):
     """The example counter script module, TypeScript that the page's App loads from its text and
-    transforms with oxc, runs on the browser backend in its script realm: it spawns a counter,
+    transforms with oxc, runs on the browser backend in its script realm, its typed functions
+    compiled from the library the project's modules link into the engine's module: it spawns a counter,
     steps it and scales it by the gain; the realm has no `Math.random` and `Date` while the
     page keeps them; a reload keeps the counter; a scaled value past u32 faults the module with
     the position of its `throw` in `counter.ts`; and it loads again. Then the 100k-row timing
@@ -648,6 +662,10 @@ def check_script(bridge, browser):
     script = listed()
     if script.get("error") or script.get("backend") != "browser":
         raise RuntimeError(f"script.list: {script}")
+    # The project lists the module compiled: its library is linked into the engine's module.
+    report["form"] = {k: script.get(k) for k in ("form", "library", "compiled", "interpreted")}
+    if script.get("form") != "compiled" or script.get("library") != name or not script.get("compiled", 0) > 0:
+        raise RuntimeError(f"{name} does not run compiled from the library linked in: {script}")
 
     globals_ = page_json(js(REALM_GLOBALS))
     report["globals"] = globals_
@@ -700,7 +718,8 @@ def check_script(bridge, browser):
         raise RuntimeError(f"the browser backend's host calls: {paths}")
 
     # The example modules' own tests on the browser backend and on QuickJS-NG in the engine
-    # module (the gameplay module's damage zone; the orbit's checks the hash its bodies reach
+    # module (the gameplay module's damage zone, the mixed module `game.armor` compiled and
+    # interpreted; the orbit's checks the hash its bodies reach
     # natively), and the `platform` orbit's snapshot hash the same on both.
     # A script module's `i18n.text` on the browser backend: the Rust result, in English and in
     # Chinese, as on QuickJS-NG.
@@ -718,11 +737,116 @@ def check_script(bridge, browser):
     orbit = tests.get("orbit") or {}
     if tests.get("problems") or tests.get("ran") != SCRIPT_TESTS or orbit.get("browser") != orbit.get("quickjs"):
         raise RuntimeError(f"the example script modules' tests in Chrome: {tests}")
+    # The mixed module: compiled, its TypeScript calls its Rust part in the library; interpreted,
+    # through the binding, and the Rust part calls back through the trampoline.
+    if tests.get("armor") != ARMOR:
+        raise RuntimeError(f"the mixed module game.armor in Chrome: {tests.get('armor')}")
     return report
 
 
 EVAL_READ = """import { Transform } from "luna.scene";
 return luna.registry.get(%d, Transform).translation;"""
+
+
+# The typed tier's page checks: started, polled while the browser compiles the WebAssembly, read.
+JIT_START = "import('./pkg/luna_demo.js').then((m) => m.script_jit_start(%d))"
+JIT_POLL = "import('./pkg/luna_demo.js').then((m) => m.script_jit_poll())"
+JIT_FINISH = "import('./pkg/luna_demo.js').then((m) => m.script_jit_finish())"
+# The 100k-row system and the heap fixture through the typed tier in Chrome take at most this
+# many times what the same system compiled and linked into the module takes (Intel Core
+# i5-14490F).
+JIT_GATE = 1.5
+# The counter's, the orbit's and `game.combat`'s two tests each, on the browser backend and on
+# QuickJS-NG.
+JIT_TESTS = 12
+# The loads whose code is linked: the gate, the orbit, three Apps per example module and
+# backend for the tests, and the heap fixture.
+JIT_COMPILES = 1 + 1 + 3 * 3 * 2 + 1
+# A page whose `WebAssembly.compile` rejects, as under a content security policy without
+# 'wasm-unsafe-eval' (which would not let the engine module itself start, so the policy cannot
+# be the page's): the engine module loads by `instantiateStreaming`, the typed tier compiles.
+REFUSE = """WebAssembly.compile = () =>
+  Promise.reject(new WebAssembly.CompileError("refused by the page's content security policy"));
+"""
+
+
+def script_jit(browser):
+    """Runs the typed tier's page checks in `browser`'s page: what `script_jit_finish` gives."""
+
+    def js(code):
+        return browser.run("eval", code, timeout=120).strip()
+
+    # The gate (the page's first compile), the orbit (a later one), the Apps of the tests, the
+    # heap fixture.
+    for stage in range(4):
+        js(JIT_START % stage)
+        wait_for("the page compiling the typed tier's WebAssembly", 60, lambda: (js(JIT_POLL) == "true", None))
+    return page_json(js(JIT_FINISH))
+
+
+def check_script_jit(browser):
+    """The typed tier on the web: the page compiles the typed functions of the counter, the
+    orbit, `game.combat`, the gate and the heap fixture as WebAssembly (`script.list` counts
+    them `jit`); the counter's, the orbit's and `game.combat`'s tests pass with that code
+    linked; the orbit's snapshot hash and the hash of the heap fixture's rows (objects, an
+    array, a map, captures, a module cell and `try`) are the same through the typed tier, from
+    the library linked into the module and interpreted; and the 100k-row system and the heap
+    fixture through the typed tier take at most `JIT_GATE` times what the linked library
+    takes."""
+    r = script_jit(browser)
+    for name, l in r["lists"].items():
+        if not l or not l.get("jit", 0) > 0 or l.get("jit_error"):
+            raise RuntimeError(f"script.list of {name} with the typed tier: {l}")
+    tests = r["tests"]
+    if tests["problems"] or tests["ran"] != JIT_TESTS or not tests["calls"] > 0 or len(r["compile_ms"]) != JIT_COMPILES:
+        raise RuntimeError(f"the example modules' tests through the typed tier: {tests}; compiles linked: {r['compile_ms']}")
+    if len(set(r["orbit"].values())) != 1:
+        raise RuntimeError(f"the orbit's snapshot hash by form: {r['orbit']}")
+    jit, compiled = r["gate"]["jit"], r["gate"]["compiled"]
+    forms = (jit["listed"].get("form"), compiled["listed"].get("form"))
+    ratio = jit["ms"] / compiled["ms"]
+    if forms != ("jit", "compiled") or not jit["x"] > 0 or ratio > JIT_GATE:
+        raise RuntimeError(f"script_jit_gate: the typed tier {jit['ms']} ms, compiled {compiled['ms']} ms ({forms}); the gate is {JIT_GATE}x")
+    heap = r["heap"]
+    forms = tuple(heap[f]["listed"].get("form") for f in ("jit", "compiled", "interpreted"))
+    hashes = {f: heap[f]["hash"] for f in heap}
+    heap_ratio = heap["jit"]["ms"] / heap["compiled"]["ms"]
+    if forms != ("jit", "compiled", "interpreted") or len(set(hashes.values())) != 1 or heap_ratio > JIT_GATE:
+        raise RuntimeError(f"the heap fixture by form: {forms}, hashes {hashes}, the typed tier {heap['jit']['ms']} ms, compiled {heap['compiled']['ms']} ms; the gate is {JIT_GATE}x")
+    return {
+        # The page's first compile (the gate's) and a later one (the orbit's); the tests' Apps
+        # are twelve loads in one call, whose compiles wait for it to return.
+        "compile_ms": {"first": round(r["compile_ms"][0], 1), "later": round(r["compile_ms"][1], 1)},
+        "jit": {name: l["jit"] for name, l in r["lists"].items()},
+        "tests": tests,
+        "orbit": r["orbit"],
+        "gate": {"jit_ms": jit["ms"], "compiled_ms": compiled["ms"], "ratio": round(ratio, 3)},
+        "heap": {
+            "hash": hashes["jit"], "jit_ms": heap["jit"]["ms"], "compiled_ms": heap["compiled"]["ms"],
+            "interpreted_ms": heap["interpreted"]["ms"], "ratio": round(heap_ratio, 3),
+        },
+    }
+
+
+def check_script_jit_refused(browser):
+    """A page that refuses the typed tier's WebAssembly runs the same modules interpreted: the
+    load whose compile it refused says why in `script.list`'s `jit_error`, once: the modules
+    loaded after it are not given to the tier. The tests pass without compiled code and the
+    orbit's snapshot hash is the other forms'."""
+    r = script_jit(browser)
+    first = r["lists"]["gate"]
+    if first.get("jit") != 0 or first.get("form") != "interpreted" or "refused" not in (first.get("jit_error") or ""):
+        raise RuntimeError(f"script.list of the module whose WebAssembly the page refused: {first}")
+    later = {"orbit": r["lists"]["orbit"], "counter": r["lists"]["counter"], "after": r["after"]}
+    for name, l in later.items():
+        if not l or l.get("jit") is not None or l.get("jit_error") or l.get("error") or l.get("form") != "interpreted":
+            raise RuntimeError(f"script.list of {name}, loaded after the page refused the typed tier: {l}")
+    tests = r["tests"]
+    if tests["problems"] or tests["ran"] != JIT_TESTS or tests["calls"] != 0:
+        raise RuntimeError(f"the counter's and the orbit's tests in a page that refuses WebAssembly: {tests}")
+    if len(set(r["orbit"].values())) != 1:
+        raise RuntimeError(f"the orbit's snapshot hash by form: {r['orbit']}")
+    return {"jit_error": first["jit_error"], "later": {name: l.get("form") for name, l in later.items()}}
 
 
 def check_eval(bridge):
@@ -772,12 +896,17 @@ def counter_js(bridge, entity):
     return run_eval(bridge, code % entity)
 
 
+class Done(Exception):
+    """The checks asked for are done."""
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(ROOT / "target" / "browser-smoke"))
     ap.add_argument("--skip-build", action="store_true", help="use the existing web/pkg and luna-mcp")
     ap.add_argument("--chrome-args", default=CHROME_ARGS, help="comma-separated Chrome flags")
     ap.add_argument("--headless", action="store_true", help="no browser window even with a display")
+    ap.add_argument("--script-only", action="store_true", help="the script checks alone, without waiting for rendered frames")
     args = ap.parse_args()
 
     if not args.skip_build:
@@ -790,13 +919,30 @@ def main():
     server = serve(WEB)
     bridge = Bridge(str(ROOT / "target" / "release" / "luna-mcp"))
     # Headless Chrome hands this page no hardware adapter on some Linux desktops (none, or
-    # SwiftShader whose device request fails); a window on the session display gets the GPU's.
+    # SwiftShader whose device request fails), and draws no WebGPU canvas into a screenshot; a
+    # window on the session display gets the GPU's adapter and shows the canvas.
     headed = not args.headless and bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+    if not headed:
+        # Without a Vulkan surface headless Chrome finds the GPU's adapter, and every check up
+        # to the screenshots runs; a screenshot of the WebGPU canvas is black there.
+        args.chrome_args += ",--disable-vulkan-surface"
     browser = Browser("webgpu", args.chrome_args, headed)
     # A page whose WebGPU adapter request never finishes, as on browsers that never yield a GPU.
     hang = out / "hang-request-adapter.js"
     hang.write_text("if (navigator.gpu) navigator.gpu.requestAdapter = () => new Promise(() => {});\n")
     no_gpu = Browser("no-gpu", args.chrome_args, headed, hang)
+    refuse = out / "refuse-wasm-compile.js"
+    refuse.write_text(REFUSE)
+    refused = Browser("refused", args.chrome_args, headed, refuse)
+
+    def script_checks():
+        report["script"] = check_script(bridge, browser)
+        report["script_jit"] = check_script_jit(browser)
+        # A page of its own, which the bridge does not speak to.
+        refused.run("open", url.split("?")[0])
+        report["script_jit_refused"] = check_script_jit_refused(refused)
+        refused.close()
+
     report = {}
     try:
         port = bridge.port()
@@ -812,6 +958,11 @@ def main():
         url = f"http://127.0.0.1:{server.server_address[1]}/?luna_mcp={port}"
         report["url"] = url
         browser.run("open", url)
+        if args.script_only:
+            wait_for("the page's engine answering through the bridge", 60, lambda: (not bridge.invoke("module.list")[0], None))
+            script_checks()
+            report["ok"] = True
+            raise Done
 
         def rendering():
             err, stats = bridge.invoke("render.stats")
@@ -868,7 +1019,7 @@ def main():
         if err or doc.get("module") != "luna.renderer":
             raise RuntimeError(f"docs.get in the page: {doc}")
         report["linked"] = check_linked(bridge)
-        report["script"] = check_script(bridge, browser)
+        script_checks()
         report["eval"] = check_eval(bridge)
 
         err, stats = bridge.invoke("render.stats")
@@ -942,6 +1093,8 @@ def main():
             raise RuntimeError(f"physics without a GPU: {physics}")
         report["no_gpu"]["physics_steps"] = physics["steps"]
         report["ok"] = True
+    except Done:
+        pass
     except Exception as e:  # noqa: BLE001 - every failure is reported the same way
         report["ok"] = False
         report["failure"] = str(e)
@@ -952,6 +1105,7 @@ def main():
     finally:
         browser.close()
         no_gpu.close()
+        refused.close()
         bridge.close()
         server.shutdown()
     print(json.dumps(report, indent=2))

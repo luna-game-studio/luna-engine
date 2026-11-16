@@ -1376,6 +1376,13 @@ fn scalar(w: &mut Registry, f: &FieldDesc, v: &Item) -> Result<Scalar, Option<St
         (Value::Int(i), _) if f.kind != Bool => Scalar::Int(*i),
         (Value::Float(x), _) if f.kind == F32 => Scalar::F32(nearest_f32(x)),
         (Value::Float(x), _) if f.kind == F64 => Scalar::F64(x.value),
+        // JSON spells the numbers it has not.
+        (Value::String(s), _) if matches!(&**s, "inf" | "-inf" | "nan") && f.kind == F32 => {
+            Scalar::F32(s.parse().unwrap())
+        }
+        (Value::String(s), _) if matches!(&**s, "inf" | "-inf" | "nan") && f.kind == F64 => {
+            Scalar::F64(s.parse().unwrap())
+        }
         (Value::String(s), FieldHint::Values(names)) => {
             let n = names.iter().find(|n| n.0 == *s).ok_or_else(|| {
                 Some(format!(

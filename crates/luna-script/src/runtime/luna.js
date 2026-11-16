@@ -181,8 +181,9 @@ const LITERAL = { set(a, k, v) { a[k] = v === v ? v : NaN; return true; } };
  *  last buffer are kept, so binding the same buffer again makes no new ones.
  *
  *  A float store writes a NaN as the NaN literal in a `record`'s view and in a column bound
- *  with `nans`. Any other column's NaNs the host makes the literal when the call returns, so
- *  the stores of a chunk's rows, which the transform inlines, take no check. */
+ *  with `nans`. The stores of a chunk's rows, which the transform inlines, take no check: the
+ *  host makes those NaNs the literal when the call returns, in a module that is `platform` or
+ *  shipped compiled; in any other they keep the bits the engine gave them. */
 function makeView(desc, mode, what, record) {
   const view = {};
   const binders = [];
@@ -745,6 +746,31 @@ const tags = new WeakMap();
 const scripts = new Map();
 /** The compiled helpers whose captures the host has. */
 const captured = new Set();
+/** Whether every file of the module has run its top level: the host then calls `load`. */
+let evaluated = false;
+/** The enums the module's library was compiled against: each one's number, how to read its
+ *  variable, and its members' compiled values, `[name, value]` each. */
+const enums = [];
+
+/** Keeps enum `id` of the library for the check when the module's top level has run. */
+function enumOf(id, get, members) {
+  enums.push({ id, get, members });
+}
+
+/** Why an enum's object is not the constants compiled code holds for it; null when it is:
+ *  every member is a data property of the object's own, of exactly the compiled value. */
+function enumDiffers({ get, members }) {
+  let object;
+  try { object = get(); } catch (e) { return `its variable cannot be read: ${e}`; }
+  if (object === null || typeof object !== "object") return `its variable holds ${object === null ? "null" : typeof object}`;
+  for (const [name, value] of members) {
+    const own = Object.getOwnPropertyDescriptor(object, name);
+    if (!own) return `it has no member \`${name}\` of its own`;
+    if (!("value" in own)) return `its member \`${name}\` is an accessor`;
+    if (!Object.is(own.value, value)) return `its member \`${name}\` is ${String(own.value)}, compiled as ${value}`;
+  }
+  return null;
+}
 // The arguments and result of a checked entry, by the boundary encoding (little-endian): the
 // transform writes them in place.
 const ARGS = new ArrayBuffer(4096), OUT = new ArrayBuffer(4096);
@@ -830,11 +856,18 @@ function failure(code, text) {
 
 /** A checked entry's call of compiled function `id` with the first `len` bytes of the argument
  *  buffer, reading what `caps` returns (at its first entry, or at every entry when `fresh`):
- *  its result's length in the result buffer, or -1 when it is not linked and the interpreted
- *  body runs. A failure throws as the interpreted body would. */
+ *  its result's length in the result buffer, or -1 when the interpreted body runs: it is not
+ *  linked, the module's top level has not finished, or its captures cannot be read or are not
+ *  what it was compiled for. A failure throws as the interpreted body would. */
 function enter(id, len, caps, fresh) {
+  // While a file's top level still runs, what a compiled body reads may not be there yet.
+  if (!evaluated) return -1;
   if (caps && (fresh || !captured.has(id))) {
-    const r = raw.capture(id, JSON.stringify(captureValues(caps)));
+    // A capture still in its temporal dead zone throws; the host takes what was thrown as a
+    // capture that is not what the body was compiled for.
+    let values;
+    try { values = captureValues(caps); } catch (e) { values = String(e); }
+    const r = raw.capture(id, JSON.stringify(values));
     if (r === undefined) return -1;
     check(r);
     captured.add(id);
@@ -843,6 +876,45 @@ function enter(id, len, caps, fresh) {
   if (r === undefined) return -1;
   if (r < 0) throw failure(r, raw.error());
   return r;
+}
+
+/** The module's cells: the captured numbers its compiled callbacks write, which the host
+ *  keeps for this load. A file its library links reads and writes cell `k` as `cells[k]`. */
+const cells = new Proxy({}, {
+  get(_, k) { return raw.cell_get(+k); },
+  set(_, k, v) {
+    if (typeof v !== "number") throw new TypeError("a module cell holds a number");
+    raw.cell_set(+k, v);
+    return true;
+  },
+});
+
+/** Calls function `id` of the module's Rust part with the first `len` bytes of the argument
+ *  buffer: its result's length in the result buffer. A status it returns throws. */
+function rust(id, len) {
+  const r = raw.call_compiled(id, len, ARGS, OUT);
+  if (r === undefined) throw new Status("NOT_FOUND", `the module's Rust part has no function ${id}`);
+  if (r < 0) throw failure(r, raw.error());
+  return r;
+}
+
+const TYPES = { n: "a number", e: "an entity", b: "a boolean", v: "nothing" };
+
+/** `v`, which function `name` returns, when it is of type `code`: the module's Rust part calls
+ *  the function as its annotations say. An entity is the bits of one: an integer from 0 to
+ *  2^64. */
+function returns(v, code, name) {
+  const ok = code === "b" ? typeof v === "boolean"
+    : code === "v" ? v === undefined
+    : code === "e" ? Number.isInteger(v) && v >= 0 && v < 18446744073709551616
+    : typeof v === "number";
+  if (!ok) throw new TypeError(`\`${name}\` returns ${TYPES[code]} to the module's Rust part, and returned ${shown(v)}`);
+  return v;
+}
+
+/** The handle of a component of the module's Rust part, registered if the Rust part did not. */
+function registered(desc) {
+  return handle(desc, check(raw.register_component(JSON.stringify(desc))));
 }
 
 /** Registers `fn`, which the library calls as `id` through the trampoline. */
@@ -873,6 +945,9 @@ raw.call_script = function (id, args) {
 // Entry points the host calls. `handle` makes the handles of contract modules.
 raw.handle = handle;
 raw.load = function (ns) {
+  evaluated = true;
+  // Before any compiled reader runs: what the module's top level made of each enum.
+  if (enums.length) raw.enums(JSON.stringify(enums.map((e) => [e.id, enumDiffers(e)])));
   loading = true;
   try {
     return typeof ns.load === "function" ? ns.load() : undefined;
@@ -932,7 +1007,8 @@ const registry = Object.freeze({ get });
 const cx = Object.freeze({ registry, commands, send, api: usedTable, invoke });
 // What the files a module library links import through `luna:contract`.
 handle.glue = Object.freeze({
-  compiled, methods, enter, script, cx, f64: argsF64, view: argsView, out: outF64, outView,
+  compiled, methods, enter, script, enumOf, cx, f64: argsF64, view: argsView, out: outF64, outView,
+  cells, returns, rust, registered,
 });
 raw.invoke = function (index, args) {
   return capabilities[index](cx, JSON.parse(args));

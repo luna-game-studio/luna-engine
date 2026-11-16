@@ -7,7 +7,12 @@ description = "What Rust compiled from a script module's TypeScript needs to mea
 
 [dependencies]
 libm = "0.2"
+luna-js-num = { path = "../luna-js-num" }
 luna-abi = { path = "../luna-abi" }
+
+# Where the thread's stack ends, so calls between a module's parts stop before it.
+[target.'cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 # The reference: what the interpreter makes of the same numbers.

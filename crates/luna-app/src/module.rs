@@ -546,6 +546,12 @@ impl ModuleContext<'_> {
         self.apis.insert(&m.name, desc, imp)
     }
 
+    /// The names of the module's dependencies: its `requires` and the providers of the APIs
+    /// it uses.
+    pub fn dependencies(&self) -> &[String] {
+        self.deps
+    }
+
     /// What dependency `name` (a module it requires, or the provider of an API it uses) offers
     /// it: the data its loads registered and the API tables it provides. `None` for a module
     /// that is not a dependency.

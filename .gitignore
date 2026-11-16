@@ -5,3 +5,6 @@
 __pycache__/
 /examples/demo/web/docs
 .luna-cache/
+# What `luna-module build --web` generates for a project's web build.
+linked-modules/
+/crates/luna-jit/tests/standin/Cargo.lock

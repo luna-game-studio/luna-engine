@@ -4,7 +4,7 @@
 
 mod common;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::OnceLock;
 
 use common::*;
@@ -15,116 +15,34 @@ use luna_script::testing::{
 };
 use serde_json::{Value, json};
 
-const MODULE: &str = "example.counter_js";
-const INCREMENT: &str = "counter.ts#load/system[example.counter_js.increment].run";
-const SCALE: &str = "counter.ts#load/system[example.counter_js.scale].run";
-const CLOCK: &str = "counter.ts#load/system[example.counter_js.clock].run";
-const EDGES: &str = "counter.ts#load/system[example.counter_js.edges].run";
-const GAIN_SET: &str = "counter.ts#load/capability[counter_js.gain.set]";
-const SCALED: &str = "counter.ts#scaled";
-const SPAWN_COUNTER: &str = "counter.ts#spawnCounter";
+/// Some of the functions the test library compiled, of every kind.
+const COMPILED: [&str; 7] = [
+    INCREMENT,
+    SCALE,
+    CLOCK,
+    EDGES,
+    GAIN_SET,
+    SCALED,
+    SPAWN_COUNTER,
+];
 /// Above the row count at which a parallel system goes to the pool.
 const ROWS: usize = 40_000;
 
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-/// The test library built as a shared library, once per test binary.
-fn built() -> &'static Path {
-    static BUILT: OnceLock<PathBuf> = OnceLock::new();
-    BUILT.get_or_init(|| {
-        let target = root().join("target/compiled-modules");
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        let status = std::process::Command::new(cargo)
-            .current_dir(root())
-            .args([
-                "build",
-                "-q",
-                "-p",
-                "luna-test-counter-library",
-                "--target-dir",
-            ])
-            .arg(&target)
-            .status()
-            .expect("cargo runs");
-        assert!(status.success(), "building the test library failed");
-        let (prefix, suffix) = (std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
-        target.join(format!("debug/{prefix}luna_test_counter_library{suffix}"))
-    })
-}
-
-/// The module's files and its library copied to `target/compiled-modules/tests/<test>/`: the
-/// manifest's path and the library's.
-fn install(test: &str) -> (PathBuf, PathBuf) {
-    let dir = root().join("target/compiled-modules/tests").join(test);
-    std::fs::create_dir_all(&dir).unwrap();
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/library/counter");
-    std::fs::create_dir_all(dir.join("lib")).unwrap();
-    for f in ["counter.luna", "counter.ts", "lib/memory.ts"] {
-        std::fs::copy(fixture.join(f), dir.join(f)).unwrap();
-    }
-    let lib = dir.join(format!("counter.{}", std::env::consts::DLL_EXTENSION));
-    std::fs::copy(built(), &lib).unwrap();
-    (dir.join("counter.luna"), lib)
-}
-
-/// An App with the counter module loaded from `manifest`, with `library` when given.
-fn counter(manifest: &Path, library: Option<Library>) -> App {
-    let mut app = app();
-    match library {
-        Some(l) => luna_script::add_library(&mut app, MODULE, l),
-        // The same blobs in the same order in both forms, for `hash`.
-        None => {
-            let host = app.registry.find_singleton(luna_script::MODULE).unwrap();
-            let b = app.registry.blob_id(luna_script::LIBRARIES).unwrap();
-            app.registry.set_blob(host, b, b"{}".to_vec());
-        }
-    }
-    luna_script::load(&mut app, manifest).unwrap();
-    app
-}
-
-/// `script.describe`'s entry for function `key` of the counter module.
-fn function(app: &mut App, key: &str) -> Value {
-    let d = app
-        .invoke("script.describe", json!({ "module": MODULE }))
-        .unwrap();
-    let all = d["functions"].as_array().cloned().unwrap_or_default();
-    let found = all.into_iter().find(|f| f["key"] == key);
-    found.unwrap_or_else(|| panic!("no function `{key}` in {d}"))
-}
-
-/// The hash of the Registry without the script host's own blobs, which name the form.
-fn hash(app: &mut App) -> u64 {
-    use std::hash::{DefaultHasher, Hash, Hasher};
-    let host = app.registry.find_singleton(luna_script::MODULE).unwrap();
-    for name in [luna_script::SCRIPTS, luna_script::LIBRARIES] {
-        if let Some(b) = app.registry.blob_id(name) {
-            app.registry.set_blob(host, b, Vec::new());
-        }
-    }
-    let mut h = DefaultHasher::new();
-    app.registry.snapshot(true).hash(&mut h);
-    h.finish()
-}
-
-/// Three counters with gain 3, then 10 frames.
-fn play(app: &mut App) {
-    app.invoke("counter_js.spawn", json!({ "count": 3 }))
-        .unwrap();
-    app.invoke("counter_js.gain.set", json!({ "gain": 3 }))
-        .unwrap();
-    for _ in 0..10 {
-        app.update();
-    }
-}
-
 #[test]
-fn a_system_whose_fingerprint_matches_runs_from_the_library() {
+fn a_library_built_from_the_module_as_it_is_loaded_runs_every_function_it_compiled() {
     let (manifest, lib) = install("runs");
     let mut compiled = counter(&manifest, Some(Library::File(lib)));
-    assert_eq!(function(&mut compiled, INCREMENT)["form"], "compiled");
+    // The test library is written by hand; its build script writes the fingerprint of
+    // `counter.ts` and `lib/memory.ts` into its description.
+    let listed = listed(&mut compiled, MODULE);
+    assert_eq!(listed["library_error"], Value::Null, "{listed}");
+    for key in COMPILED {
+        assert_eq!(function(&mut compiled, key)["form"], "compiled", "{key}");
+    }
+    assert_eq!(
+        (listed["compiled"].clone(), listed["stale"].clone()),
+        (json!(11), json!(0))
+    );
     let before = compiled_calls();
     play(&mut compiled);
     assert!(compiled_calls() >= before + 10);
@@ -133,12 +51,13 @@ fn a_system_whose_fingerprint_matches_runs_from_the_library() {
     assert_eq!(hash(&mut compiled), hash(&mut interpreted));
 }
 
-/// Replaces `from` with `to` in the installed `counter.ts` beside `manifest`.
-fn edit(manifest: &Path, from: &str, to: &str) {
-    let path = manifest.with_extension("ts");
-    let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.contains(from), "counter.ts has no {from:?}");
-    std::fs::write(&path, text.replacen(from, to, 1)).unwrap();
+#[test]
+fn a_library_built_by_another_compiler_is_stale() {
+    let (manifest, lib) = install("compiler");
+    let mut app = luna_tsc::testing::with_compiler("another compiler", || {
+        counter(&manifest, Some(Library::File(lib)))
+    });
+    all_stale(&mut app);
 }
 
 /// `counter.ts` with function `scaled` (and its doc comment) moved to the end of the file.
@@ -151,41 +70,33 @@ fn move_scaled_down(manifest: &Path) {
     std::fs::write(&path, moved).unwrap();
 }
 
-/// The module's fault after a counter's scaled value passes u32: one counter, gain
-/// 4294967295, three frames (the fixed stage scales before the counter steps).
-fn overflow(manifest: &Path, library: Option<Library>) -> String {
-    let mut app = counter(manifest, library);
-    app.invoke("counter_js.spawn", json!({ "count": 1 }))
-        .unwrap();
-    app.invoke("counter_js.gain.set", json!({ "gain": 4294967295u32 }))
-        .unwrap();
-    for _ in 0..3 {
-        app.update();
+/// Every function the library compiled is stale, and `script.list` says the library is.
+fn all_stale(app: &mut App) {
+    for key in COMPILED {
+        assert_eq!(function(app, key)["form"], "stale", "{key}");
     }
-    assert_eq!(state(&app, MODULE), Some(ModuleState::Faulted));
-    error(&mut app, MODULE)
-}
-
-/// The fault's message and the TypeScript position it names first.
-fn first_two_lines(fault: &str) -> String {
-    fault.lines().take(2).collect::<Vec<_>>().join("\n")
+    let listed = listed(app, MODULE);
+    assert_eq!(listed["form"], "interpreted", "{listed}");
+    assert_eq!(
+        (listed["compiled"].clone(), listed["stale"].clone()),
+        (json!(0), json!(11)),
+        "{listed}"
+    );
+    let why = listed["library_error"].as_str().unwrap_or_default();
+    assert!(why.starts_with("the library is stale"), "{listed}");
 }
 
 #[test]
-fn an_edited_function_and_its_callers_run_interpreted_and_the_rest_stays_compiled() {
+fn an_edit_of_one_function_makes_the_whole_library_stale() {
     let (manifest, lib) = install("edited");
     edit(
         &manifest,
         "const v = value * gain;",
         "const v = value * gain + 1;",
     );
+    let before = compiled_calls();
     let mut app = counter(&manifest, Some(Library::File(lib)));
-    for key in [SCALED, SCALE] {
-        assert_eq!(function(&mut app, key)["form"], "stale", "{key}");
-    }
-    for key in [INCREMENT, GAIN_SET, SPAWN_COUNTER] {
-        assert_eq!(function(&mut app, key)["form"], "compiled", "{key}");
-    }
+    all_stale(&mut app);
     let e = spawned(&mut app);
     app.invoke("counter_js.gain.set", json!({ "gain": 3 }))
         .unwrap();
@@ -197,26 +108,45 @@ fn an_edited_function_and_its_callers_run_interpreted_and_the_rest_stays_compile
         u32_of(&app, e, "example.counter_js::Scaled"),
         Some(10 * 3 + 1)
     );
-}
-
-/// A counter the spawn capability makes.
-fn spawned(app: &mut App) -> luna_ecs::Entity {
-    let r = app
-        .invoke("counter_js.spawn", json!({ "count": 1 }))
-        .unwrap();
-    app.update();
-    let bits = r["entities"][0].as_u64().unwrap();
-    luna_ecs::Entity::from_bits(bits).unwrap()
+    assert_eq!(compiled_calls(), before);
 }
 
 #[test]
-fn a_system_whose_query_changed_but_whose_run_did_not_runs_interpreted() {
+fn a_comment_a_space_or_an_edit_of_another_file_makes_the_whole_library_stale() {
+    // The fingerprint is of the files' bytes: what an edit means is not looked at.
+    let body = "const v = value * gain;";
+    let edits = [
+        (
+            "comment",
+            "counter.ts",
+            body,
+            "const v = value * gain; // scaled",
+        ),
+        ("space", "counter.ts", body, "const v = value  * gain;"),
+        ("other", "lib/memory.ts", "export", "/* kept */ export"),
+    ];
+    for (name, file, from, to) in edits {
+        let (manifest, lib) = install(name);
+        let path = manifest.with_file_name(file);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains(from), "{file} has no {from:?}");
+        std::fs::write(&path, text.replacen(from, to, 1)).unwrap();
+        let before = compiled_calls();
+        let mut app = counter(&manifest, Some(Library::File(lib)));
+        all_stale(&mut app);
+        play(&mut app);
+        assert_eq!(compiled_calls(), before, "{name}");
+    }
+}
+
+#[test]
+fn a_system_whose_query_changed_but_whose_run_did_not_makes_the_library_stale() {
     let (manifest, lib) = install("query");
     let clock = "name: \"example.counter_js.clock\",\n    query: { write: [Clock] },";
     let both = "name: \"example.counter_js.clock\",\n    query: { write: [Counter, Clock] },";
     edit(&manifest, clock, both);
     let mut app = counter(&manifest, Some(Library::File(lib)));
-    assert_eq!(function(&mut app, CLOCK)["form"], "stale");
+    all_stale(&mut app);
     let parts: [(&str, &[u8]); 2] = [
         ("example.counter_js::Counter", &[0; 4]),
         ("example.counter_js::Clock", &[0; 32]),
@@ -239,15 +169,18 @@ fn a_system_whose_query_changed_but_whose_run_did_not_runs_interpreted() {
 }
 
 #[test]
-fn a_function_moved_down_the_file_keeps_its_link_and_its_fault_positions() {
+fn a_function_moved_among_other_code_makes_the_library_stale() {
+    // The code around the compiled functions is no longer what the library was built from.
     let (manifest, lib) = install("moved");
     move_scaled_down(&manifest);
     let mut app = counter(&manifest, Some(Library::File(lib.clone())));
-    assert_eq!(function(&mut app, SCALED)["form"], "compiled");
-    let compiled = overflow(&manifest, Some(Library::File(lib)));
+    all_stale(&mut app);
+    let before = compiled_calls();
+    let linked = overflow(&manifest, Some(Library::File(lib)));
+    assert_eq!(compiled_calls(), before);
     let interpreted = overflow(&manifest, None);
-    assert!(compiled.contains("overflows u32"), "{compiled}");
-    assert_eq!(first_two_lines(&compiled), first_two_lines(&interpreted));
+    assert!(linked.contains("overflows u32"), "{linked}");
+    assert_eq!(first_two_lines(&linked), first_two_lines(&interpreted));
 }
 
 #[test]
@@ -528,13 +461,36 @@ unsafe extern "C" fn other_module(out_len: *mut u32) -> *const u8 {
     D.as_ptr()
 }
 
+/// The test library's description with `Gain`'s value an `f64`, as a library built when the
+/// component had that layout would describe it.
+unsafe extern "C" fn other_layout(out_len: *mut u32) -> *const u8 {
+    static DESCRIPTION: OnceLock<String> = OnceLock::new();
+    let d = DESCRIPTION.get_or_init(|| {
+        let real = luna_test_counter_library::linked()
+            .entries
+            .compiled
+            .unwrap();
+        let mut len = 0;
+        // SAFETY: the library's description is `len` bytes of UTF-8 that live as long as it.
+        let real = unsafe { std::slice::from_raw_parts(real(&mut len), len as usize) };
+        let real = std::str::from_utf8(real).unwrap();
+        let gain = "{\"name\": \"example.counter_js::Gain\", \"size\": 4, \"align\": 4,\n       \
+                    \"fields\": [{\"name\": \"value\", \"offset\": 0, \"kind\": \"u32\"";
+        assert!(real.contains(gain), "{real}");
+        let other = gain.replace("4", "8").replace("u32", "f64");
+        real.replacen(gain, &other, 1)
+    });
+    unsafe { *out_len = d.len() as u32 };
+    d.as_ptr()
+}
+
 #[test]
 fn a_library_typed_against_another_layout_runs_the_module_interpreted() {
-    let (manifest, lib) = install("layout");
-    let gain = "\"example.counter_js::Gain\", { value: u32 }";
-    edit(&manifest, gain, &gain.replace("u32", "f64"));
+    let (manifest, _) = install("layout");
+    let mut linked = luna_test_counter_library::linked();
+    linked.entries.compiled = Some(other_layout);
     let before = compiled_calls();
-    let mut app = counter(&manifest, Some(Library::File(lib)));
+    let mut app = counter(&manifest, Some(Library::Linked(linked)));
     let listed = listed(&mut app, MODULE);
     assert_eq!(listed["form"], "interpreted");
     let why = listed["library_error"].as_str().unwrap_or_default();

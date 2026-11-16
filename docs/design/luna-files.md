@@ -53,7 +53,7 @@ The engine is in development: nothing reads the old form after the last slice, a
 |---|---|---|---|
 | boolean | `true` | `true` | |
 | integer | `42`, `-3`, `0xff`, `1_000_000` | `42` | `i64` |
-| float | `0.5`, `-0.0`, `1e-7`, `inf`, `nan` | `0.5` | `f64` and, when read from text, the text itself (§2.3) |
+| float | `0.5`, `-0.0`, `1e-7`, `inf`, `nan` | `0.5`; `"inf"`, `"-inf"`, `"nan"` (§2.4) | `f64` and, when read from text, the text itself (§2.3) |
 | string | `"…"`, `'…'`, `"""…"""`, `'''…'''` | `"…"` | UTF-8 |
 | array | `[a, b]` | `[a, b]` | the only order in the model |
 | table | `[t]`, `t = { … }`, `t.k = …` | `{ … }` | keys unique; their order means nothing |
@@ -121,7 +121,7 @@ The `toml` and `toml_edit` parts are behind `cfg(not(target_arch = "wasm32"))` i
 
 - **Signatures.** `toml::write(&Table, Width) -> String`: a file's root is a table, and `Width::F32` or `Width::F64` is the width of every float the call writes. `Edit::open(text, Width)` takes the width once; then `apply(&Table)`, `set(path, &Item) -> Result<(), String>` and `remove(path) -> bool` over a path of keys and entry indices (`["entity", "3", "MeshInstance", "material"]`), and `push_entry(key, &Table) -> Result<(), String>`, which refuses a key that holds no array of tables. `set` adds a missing key at the end of its table. `AssetId::parse` returns a `Diagnostic`, whose `message` keeps today's callers compiling. `Reference::asset(path, id, part)` builds a reference and refuses a path that holds `#` or `:`. `Table` has `new`, `with_capacity`, `get`, `get_mut`, `insert`, `remove` and `iter`. Models compare equal whatever their positions, number text and key order (`Item: PartialEq`), and floats compare by their bits.
 - **Number text** is `DeFloat::as_str`, which drops `_` (`1_000.5` keeps `1000.5`).
-- **JSON.** `json::parse` reads into the model directly, keeping the key order, and refuses `null`, a key written twice and an integer above `i64::MAX`, each at its JSON Pointer. A syntax error is at its line and column. `json::write` and `Item::to_json` write `inf` and `nan` as JSON's `null`, since JSON has no such numbers, and reading refuses it. `Item` implements `Serialize`, so `serde_json::to_string_pretty(&item)` gives indented JSON.
+- **JSON.** `json::parse` reads into the model directly, keeping the key order, and refuses `null`, a key written twice and an integer above `i64::MAX`, each at its JSON Pointer. A syntax error is at its line and column. `json::write` and `Item::to_json` write `inf`, `-inf` and `nan` as the strings `"inf"`, `"-inf"` and `"nan"`, since JSON has no such numbers; reading keeps them as strings, and a float field of a component takes those three strings as its numbers, so a contract file's NaN default or an entity's infinite field read back as written. `Item` implements `Serialize`, so `serde_json::to_string_pretty(&item)` gives indented JSON.
 - **`from_item`** reads an enum only as the name of a unit variant. serde stops at its first error, so it returns one.
 - **`when`.** `when::conflicts` checks every two overrides of a table with as many tags, since a build with both their tags has both. A tie is reported even when an override with more tags also sets the key. An override that is not a table is an error.
 - **Edits** match entries only by `name`: an array of tables whose entries have none is written anew. A new header or entry prints after the table before it, with a blank line.

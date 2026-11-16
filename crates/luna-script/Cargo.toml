@@ -11,12 +11,16 @@ default = ["module"]
 contract = []
 # The running module: the script host's `Module` impl.
 module = ["contract"]
+# The typed tier: at each load of a trusted script module, the functions luna-tsc types
+# completely are compiled in memory and linked as a module library's are.
+jit = ["dep:luna-jit"]
 
 [dependencies]
 luna-abi = { path = "../luna-abi" }
 luna-tsc = { path = "../luna-tsc" }
 # Number::toString, which a compiled handler's numbers are read back through as JSON.
 luna-script-rt = { path = "../luna-script-rt" }
+luna-jit = { path = "../luna-jit", optional = true }
 luna-app = { path = "../luna-app" }
 luna-ecs = { path = "../luna-ecs" }
 # `luna.i18n` in scripts: messages, the language and a switch, resolved by the Rust functions.
@@ -49,6 +53,8 @@ luna-abi = { path = "../luna-abi" }
 luna-i18n = { path = "../luna-i18n" }
 # The Rust functions `luna.math` gives the same bits as.
 libm = "0.2"
+# The modules the example script modules import.
+luna-logic = { path = "../luna-logic" }
 luna-physics-module = { path = "../luna-physics-module" }
 luna-scene = { path = "../luna-scene" }
 # A module library linked into the test binary, as on the web.

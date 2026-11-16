@@ -1,0 +1,8 @@
+/a{3}/
+flags "", captures 1, registers 1
+   0: save_start 0
+   1: set_count r0 3
+   2: char 'a'
+   3: loop r0 2
+   4: save_end 0
+   5: match

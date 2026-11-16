@@ -351,11 +351,13 @@ A preset holds the settings of one importer and their `when` tables, and nothing
 | `modules` | static modules and plugins linked into the binary, by name, in load order |
 | `module_dirs` | directories below which native and script module manifests (`kind module`) are found and loaded |
 | `tags` | feature tags active in development, in addition to the built-in ones |
+| `cpu` | the x86-64 level native module libraries are built for: `baseline` (the default) or `x86-64-v3` (compiled-scripts §7.7) |
 
 | Section | Meaning |
 |---|---|
 | `[singleton <module>]` | component lines written to that module's singleton entity when the module loads (`ScriptSettings.eval = 1`). Module settings are Registry data (paradigm §3.4), so project settings are singleton components. |
 | `[importer <importer> preset=@…]` | the project's default settings for an importer (§7.2) |
+| `[module <name>]` | one of the game's own modules: `path`, its manifest from the root, and `form`, `compiled`, `jit` or `interpreted` (the default) in a release build; a debug build runs `jit` unless a `[when]` names the form. It loads before `module_dirs`, which no longer looks for it (compiled-scripts §7.7) |
 | `[when <tags>]` | overrides for the section before it (§4.9) |
 
 `luna::run_project(path)` builds the App from the project: it adds the listed modules, loads the module manifests below `module_dirs`, mounts the asset root (or the packs of a packaged build), applies the singleton sections, and loads `main_scene`.

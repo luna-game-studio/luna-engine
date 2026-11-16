@@ -1,11 +1,16 @@
 //! luna-engine facade: re-exports the engine crates, builds an [`App`] from a project file or a
-//! pack and runs it on the platform loop, and the asset tool (`luna-asset`).
+//! pack and runs it on the platform loop, the asset tool (`luna-asset`) and the module tool
+//! (`luna-module`).
 
+#[cfg(not(target_arch = "wasm32"))]
+mod module_tool;
 mod project;
 #[cfg(not(target_arch = "wasm32"))]
 mod tool;
 
 pub use luna_scene::Package;
+#[cfg(not(target_arch = "wasm32"))]
+pub use module_tool::module_tool;
 pub use project::{AddLinked, AddModule, Fonts, Linked, Project, modules, run_project};
 #[cfg(not(target_arch = "wasm32"))]
 pub use tool::asset_tool;

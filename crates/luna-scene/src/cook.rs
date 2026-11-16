@@ -2,8 +2,9 @@
 //! that build's pack. Its roots (the project's `main_scene`, the package's `include` and the
 //! assets its `include_paths` match) and everything they reference become binary scenes;
 //! files its `include_paths` match that are no asset ship raw; the project file, the module
-//! manifests below its `module_dirs` and their sources (and docs, when `docs` lists languages)
-//! ship as text. With `docs`, each enabled module's operations ship as `docs/<module>.json`, and
+//! manifests below its `module_dirs` and of its `[module]` sections and their sources (and
+//! docs, when `docs` lists languages) ship as text, and a native package's compiled modules'
+//! libraries beside the pack. With `docs`, each enabled module's operations ship as `docs/<module>.json`, and
 //! its translations into each other language listed as `docs/<module>.<lang>.json`. The string
 //! tables of the package's `languages` ship as JSON: the project's as
 //! `strings/<lang>.strings.json` and those of the modules below `module_dirs` as
@@ -155,13 +156,15 @@ impl Package {
 }
 
 /// A cooked package: the pack's bytes, the sources whose importer ran (none when the import
-/// cache held them all), per language packed, in the package's order, the messages of its
-/// packed tables, the fonts of `[fonts]` packed, and the characters no font of their language
-/// has.
+/// cache held them all), for a native package the libraries of its compiled modules, which
+/// ship beside the pack in `modules/` (each file's name there and where it is now), per
+/// language packed, in the package's order, the messages of its packed tables, the fonts of
+/// `[fonts]` packed, and the characters no font of their language has.
 #[derive(Debug)]
 pub struct Cooked {
     pub pack: Vec<u8>,
     pub imported: Vec<String>,
+    pub libraries: Vec<(String, std::path::PathBuf)>,
     pub languages: Vec<(String, usize)>,
     pub fonts: Vec<PackedFont>,
     pub lacking: Vec<Lacking>,
@@ -488,12 +491,81 @@ fn cook_in(
         path: path.into(),
         data: text.into_bytes(),
     };
-    let dirs = words(header_value(&resolved, "module_dirs"));
-    let dirs: Vec<&str> = dirs.iter().map(|d| d.trim_end_matches('/')).collect();
+    let dirs: Vec<String> = (words(header_value(&resolved, "module_dirs")).into_iter())
+        .map(|d| d.trim_end_matches('/').to_string())
+        .collect();
+    // The project's own modules ship with the files of their manifests' directories.
+    let sections = crate::modules::module_sections(&project_doc, &tags)
+        .map_err(|e| format!("project.luna:{e}"))?;
+    let mut dirs = dirs;
+    let module_dir =
+        |s: &crate::ModuleSection| s.path.rsplit_once('/').map_or("", |(d, _)| d).to_string();
+    // A module whose manifest is at the root ships its manifest and the files it reads alone.
+    let mut own = Vec::new();
+    for s in &sections {
+        match module_dir(s).as_str() {
+            "" => {
+                own.push(s.path.clone());
+                // Cooking is native: the web build reads no project files.
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let read = luna_tsc::sources(&Path::new(&root).join(&s.path));
+                    own.extend(read.into_iter().flat_map(|r| r.files).map(|(p, _)| p));
+                }
+            }
+            dir => dirs.push(dir.to_string()),
+        }
+    }
     let in_dirs = |p: &str| {
-        dirs.iter()
-            .any(|d| p.strip_prefix(d).is_some_and(|r| r.starts_with('/')))
+        own.iter().any(|o| o == p)
+            || dirs.iter().any(|d| {
+                d.is_empty()
+                    || p.strip_prefix(d.as_str())
+                        .is_some_and(|r| r.starts_with('/'))
+            })
     };
+    // A native build carries the library of each compiled module, and of each module crate
+    // of Rust and TypeScript, whose Rust part runs from it in every form; the web build links
+    // them in.
+    let mut libraries = Vec::new();
+    for s in sections.iter().filter(|_| package.platform != "web") {
+        let manifest = Path::new(&root).join(&s.path);
+        let dir = manifest.parent().unwrap_or(Path::new(""));
+        let in_crate = dir.join("Cargo.toml").is_file();
+        if s.form != crate::Form::Compiled && !in_crate {
+            continue;
+        }
+        let file = crate::library_file(&s.name);
+        let from = crate::library_dir(Path::new(&root), &package.profile).join(&file);
+        let build = match package.profile.as_str() {
+            "release" => "luna-module build --release",
+            _ => "luna-module build",
+        };
+        if !from.is_file() {
+            return Err(format!(
+                "`{}` ships compiled, and its library {} is not built: run `{build}`",
+                s.name,
+                from.display(),
+            ));
+        }
+        // A compiled script module's library must be of its files as they are.
+        #[cfg(not(target_arch = "wasm32"))]
+        if s.form == crate::Form::Compiled
+            && ["ts", "js"]
+                .iter()
+                .any(|e| manifest.with_extension(e).is_file())
+        {
+            let contracts = Path::new(&root).join(".luna-cache/contracts");
+            library_fits(&s.name, &manifest, &from, &contracts).map_err(|why| {
+                format!(
+                    "`{}` ships compiled, and its library {} {why}: run `{build}`",
+                    s.name,
+                    from.display()
+                )
+            })?;
+        }
+        libraries.push((file, from));
+    }
     let shipped = |p: &str| in_dirs(p) && !excluded(p);
 
     // The string tables: the project's, then those beside each module's manifest. `tables`
@@ -786,6 +858,7 @@ fn cook_in(
                 .push(Line::set("languages", Value::List(list)));
         }
         doc.sections.extend(sections_of(&project_doc, "singleton"));
+        doc.sections.extend(sections_of(&project_doc, "module"));
         doc.sections.extend(sections_of(&package_doc, "singleton"));
         if !fonts.is_empty() {
             // The fonts the packed game holds: the entries as cooked, for any tags.
@@ -831,10 +904,36 @@ fn cook_in(
     Ok(Cooked {
         pack: write_pack(entries),
         imported,
+        libraries,
         languages: counts,
         fonts: packed_fonts,
         lacking,
     })
+}
+
+/// Whether the library at `file` holds script module `module` as its manifest at `manifest`
+/// and its files are now, typed against the contract files in `contracts`: why not.
+#[cfg(not(target_arch = "wasm32"))]
+fn library_fits(
+    module: &str,
+    manifest: &Path,
+    file: &Path,
+    contracts: &Path,
+) -> Result<(), String> {
+    let lib = luna_app::NativeLibrary::open(file).map_err(|e| format!("does not open: {e}"))?;
+    let description = lib.compiled().ok_or("has no compiled functions")?;
+    let description: serde_json::Value = serde_json::from_slice(description)
+        .map_err(|e| format!("has a description that does not parse: {e}"))?;
+    if description["module"] != module {
+        return Err(format!("was built for module {}", description["module"]));
+    }
+    let ours = luna_tsc::fingerprint_at(manifest, Some(contracts))?;
+    if description["fingerprint"] != format!("{ours:016x}").as_str() {
+        return Err(
+            "is stale: it was built from other files or contracts than the module's".into(),
+        );
+    }
+    Ok(())
 }
 
 /// The binary scene of the import of source `path` (asset `id`) for the active tags, and

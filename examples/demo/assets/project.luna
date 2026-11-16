@@ -32,9 +32,20 @@ zh-CN = [@fonts/NotoSansCJKsc-Regular-subset.woff2#kzxwez5rts]
 // Agents drive the demo, so they may run code in it.
 ScriptSettings.eval = 1
 
+[when debug]
+// A saved script file reloads its module while the demo runs.
+ScriptSettings.watch_ms = 250
+
 // Default import settings for every image in the project.
 [importer luna.render_import.image]
 ImageImport.max_size = 4096px
 
 [when web]
 ImageImport.max_size = 2048px
+
+// The demo's own script module, compiled in a release build: natively its library from
+// `luna-demo module build --release`, on the web linked in. A debug build runs it through the
+// typed tier.
+[module example.counter_js]
+path = "modules/counter/counter.luna"
+form = compiled
