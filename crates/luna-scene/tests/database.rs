@@ -970,7 +970,8 @@ fn examples() -> App {
 fn asset_capabilities_pass_check_capabilities_and_check_docs() {
     luna_app::testing::check_module(examples, ASSETS).unwrap();
     luna_app::testing::check_capabilities(examples, ASSETS).unwrap();
-    luna_app::testing::check_docs(examples, ASSETS).unwrap();
+    let report = luna_app::testing::check_docs(examples, ASSETS).unwrap();
+    assert_eq!(report.translations, [], "every entry translated and fresh");
 }
 
 #[test]

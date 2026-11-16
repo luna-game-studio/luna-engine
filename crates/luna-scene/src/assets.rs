@@ -1256,7 +1256,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           replaces, else takes the one written unless another file has it, \
                           else gets a new one. An import description (`<source>.import.toml`) \
                           or a preset (`<name>.preset.toml`) takes TOML `text`, a `.luna` file \
-                          (a package) `.luna` `text`. Returns `{path, id}`. INVALID when \
+                          (a module manifest, API description or contract) `.luna` `text`. Returns `{path, id}`. INVALID when \
                           the file has errors, listed one per line as `path:line:col: message` \
                           (text) or `pointer: message` (data); FAILED in the browser, which has \
                           no project files."
