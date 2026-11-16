@@ -770,9 +770,12 @@ mod tests {
         write("lib/one.ts", "export const one = 1;\n");
         write("types.ts", "export type Count = number;\n");
         let lines = super::build_at(&dir.join("m.luna"), None, &dir, None).unwrap();
+        // With no project above it, the directory a project file would be in is watched.
+        let watched = format!("cargo:rerun-if-changed={}", dir.display());
+        assert!(lines.contains(&watched), "{lines:?}");
         let read: Vec<&String> = lines
             .iter()
-            .filter(|l| l.starts_with("cargo:rerun-if-changed="))
+            .filter(|l| l.starts_with("cargo:rerun-if-changed=") && **l != watched)
             .collect();
         // The manifest and the files the module runs: not the one it imports types from.
         assert_eq!(read.len(), 4, "{lines:?}");

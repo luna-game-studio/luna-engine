@@ -943,7 +943,7 @@ fn a_module_built_without_a_contracts_directory_watches_where_its_project_keeps_
             std::fs::copy(combat.join(file), dir.join(file)).unwrap();
         }
     };
-    let has = |lines: &[String], line: String| lines.iter().any(|l| *l == line);
+    let has = |lines: &[String], line: String| lines.contains(&line);
 
     // A fresh clone: the project is there, its contract files are not written yet. The module
     // is typed without them, with a warning, and built again once they are.
