@@ -191,10 +191,7 @@ impl Project {
     /// or with a JSON Pointer for a model without positions.
     pub fn from_item(file: &Item, tags: &[&str]) -> Result<Project, String> {
         let top = file.as_table().ok_or("a project file is a table")?;
-        for (key, _) in top
-            .iter()
-            .filter(|(k, _)| !TABLES.contains(&k.name.as_str()))
-        {
+        if let Some((key, _)) = top.iter().find(|(k, _)| !TABLES.contains(&k.name.as_str())) {
             let m = format!(
                 "`{}` is no table of a project; its tables are `project`, `singleton`, \
                  `importer`, `module` and `fonts`",
