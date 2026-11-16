@@ -63,11 +63,31 @@ pub enum Intrinsic {
     RegExpPrototype,
     IteratorPrototype,
     RegExpStringIteratorPrototype,
+    /// The `Intl` object and its constructors and prototypes, with the feature `intl`.
+    Intl,
+    IntlLocale,
+    IntlLocalePrototype,
+    IntlNumberFormat,
+    IntlNumberFormatPrototype,
+    IntlPluralRulesPrototype,
+    IntlCollator,
+    IntlCollatorPrototype,
+    IntlSegmenterPrototype,
+    IntlSegmentsPrototype,
+    IntlSegmentIteratorPrototype,
+    IntlDateTimeFormat,
+    IntlDateTimeFormatPrototype,
+    IntlListFormatPrototype,
+    IntlDisplayNamesPrototype,
+    IntlRelativeTimeFormatPrototype,
+    IntlDurationFormatPrototype,
+    /// %Intl%.[[FallbackSymbol]], the key a legacy-constructed format sits under.
+    IntlFallbackSymbol,
 }
 
 impl Intrinsic {
     /// How many intrinsics a realm's table has room for.
-    const COUNT: usize = Intrinsic::RegExpStringIteratorPrototype as usize + 1;
+    const COUNT: usize = Intrinsic::IntlFallbackSymbol as usize + 1;
 }
 
 /// The prototypes of `Error` and of the native errors.

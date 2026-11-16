@@ -169,7 +169,7 @@ pub struct Charge {
 
 /// The table of charges: every work whose time a script controls pays a unit of fuel for
 /// each step of it.
-pub const CHARGES: [Charge; 23] = [
+pub const CHARGES: [Charge; 24] = [
     Charge {
         work: "a loop's back-edge",
         per: "time round the loop",
@@ -261,5 +261,9 @@ pub const CHARGES: [Charge; 23] = [
     Charge {
         work: "case conversion and normalization",
         per: "code unit read, and written beyond those (toLowerCase, toUpperCase and their locale forms, normalize)",
+    },
+    Charge {
+        work: "Intl and the locale methods of String, Number and BigInt",
+        per: "part formatted, 64 digits formatted, 16 code units compared or segmented, locale or value of a list, and 64 units for the data a constructor loads",
     },
 ];

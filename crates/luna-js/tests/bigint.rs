@@ -228,11 +228,16 @@ fn bigint_to_string_matches_official_quickjs_in_every_radix() {
         print(refused.join(' '));"
     );
     assert_eq!(compare("radix.js", &source), None);
+    // With the feature `intl`, toLocaleString groups the digits as the default locale does.
+    let local = match cfg!(feature = "intl") {
+        true => "18,446,744,073,709,551,616",
+        false => "18446744073709551616",
+    };
     assert_eq!(
         printed(
             "print((2n ** 64n).toString(16), (-255n).toString(2), (35n).toString(36), BigInt.prototype[Symbol.toStringTag], (2n ** 64n).toLocaleString());"
         ),
-        "10000000000000000 -11111111 z BigInt 18446744073709551616\n"
+        format!("10000000000000000 -11111111 z BigInt {local}\n")
     );
 }
 

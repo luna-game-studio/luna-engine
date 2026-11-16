@@ -26,6 +26,8 @@ pub mod fuzz;
 #[allow(unsafe_code)]
 pub mod heap;
 pub mod interp;
+#[cfg(feature = "intl")]
+pub mod intl;
 pub mod limits;
 pub mod object;
 pub mod realm;

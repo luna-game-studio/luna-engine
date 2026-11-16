@@ -191,14 +191,18 @@ fn the_counting_allocator_counts_what_is_live_and_its_peak() {
     let _one = ONE_AT_A_TIME
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // The test harness's other threads allocate and free a little meanwhile: a few KiB
+    // against the MiB counted here.
+    const SIZE: usize = 1 << 20;
+    const SLACK: usize = 1 << 16;
     let before = LIVE.load(Ordering::Relaxed);
     PEAK.store(before, Ordering::Relaxed);
-    let mut bytes = vec![0u8; 1000];
-    bytes.resize(3000, 1);
-    assert!(LIVE.load(Ordering::Relaxed) >= before + 3000);
+    let mut bytes = vec![0u8; SIZE / 4];
+    bytes.resize(SIZE, 1);
+    assert!(LIVE.load(Ordering::Relaxed) + SLACK >= before + SIZE);
     drop(bytes);
-    assert!(PEAK.load(Ordering::Relaxed) >= before + 3000);
-    assert!(LIVE.load(Ordering::Relaxed) < before + 3000);
+    assert!(PEAK.load(Ordering::Relaxed) + SLACK >= before + SIZE);
+    assert!(LIVE.load(Ordering::Relaxed) < before + SLACK);
 }
 
 #[test]
@@ -256,6 +260,8 @@ fn case_conversion_and_normalization_stop_at_the_room_for_their_result() {
         &[
             "ligature.toUpperCase();",
             "dotted.toLowerCase();",
+            "ligature.toLocaleUpperCase('tr');",
+            "dotted.toLocaleLowerCase('lt');",
             "wide.normalize('NFKD');",
             "wide.normalize('NFKC');",
         ],
@@ -267,4 +273,143 @@ fn the_source_of_a_regexp_checks_the_room_as_it_grows() {
     // A class of 12 Mi line feeds, each written as two characters: 24 MiB.
     let setup = "var re = new RegExp('[' + '\\n'.repeat(12 << 20) + ']');";
     assert_bounded(setup, &["re.source;", "String(re);"]);
+}
+
+#[cfg(feature = "intl")]
+#[test]
+fn a_list_format_checks_the_room_for_its_list_and_parts() {
+    // Two million strings, from an array and from an iterator of four million.
+    let setup = "var lf = new Intl.ListFormat('en'), list = []; for (var i = 0; i < 2000000; i++) list.push('ab');
+        var n = 0, many = {}; many[Symbol.iterator] = function () { return { next: function () { n++; return n <= 4000000 ? { done: false, value: 'ab' } : { done: true }; } }; };";
+    assert_bounded(
+        setup,
+        &[
+            "lf.format(list);",
+            "lf.formatToParts(list);",
+            "lf.format(many);",
+        ],
+    );
+}
+
+#[cfg(feature = "intl")]
+#[test]
+fn a_locale_counts_by_its_size() {
+    // A tag of 900 KB, its locale several MiB in the host.
+    let setup =
+        "var tag = 'en-x-' + 'a-'.repeat(450000) + 'a', one = new Intl.Locale(tag), tags = [];
+        for (var i = 0; i < 40; i++) tags.push(tag + i);";
+    assert_bounded(
+        setup,
+        &[
+            "var kept = []; for (var i = 0; i < 200; i++) kept.push(new Intl.Locale(tag));",
+            "var kept = []; for (var i = 0; i < 200; i++) kept.push(one.maximize());",
+            "Intl.getCanonicalLocales(tags);",
+        ],
+    );
+}
+
+#[cfg(feature = "intl")]
+#[test]
+fn each_intl_object_is_accounted_at_least_what_the_host_holds_for_it() {
+    let makes = [
+        "new Intl.NumberFormat('en', { style: 'currency', currency: 'EUR', notation: 'compact' })",
+        "new Intl.NumberFormat('en', { style: 'unit', unit: 'kilometer-per-hour', unitDisplay: 'long' })",
+        "new Intl.PluralRules('en', { type: 'ordinal' })",
+        "new Intl.Collator('de', { numeric: true })",
+        "new Intl.DateTimeFormat('en', { dateStyle: 'full', timeStyle: 'full', timeZone: 'America/New_York' })",
+        "new Intl.DateTimeFormat('ja', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long', hour: 'numeric', minute: 'numeric', second: 'numeric', fractionalSecondDigits: 3, timeZoneName: 'long', era: 'short' })",
+        "new Intl.DateTimeFormat('zh-u-ca-chinese', { dateStyle: 'full', timeStyle: 'long', hourCycle: 'h11' })",
+        "new Intl.DateTimeFormat('ar-u-nu-arab', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', dayPeriod: 'long', timeZone: 'Asia/Kolkata', timeZoneName: 'shortGeneric' })",
+        "new Intl.ListFormat('en', { type: 'unit', style: 'narrow' })",
+        "new Intl.RelativeTimeFormat('en', { numeric: 'auto' })",
+        "new Intl.DisplayNames('en', { type: 'language' })",
+        "new Intl.DurationFormat('en', { style: 'long' })",
+        "new Intl.DurationFormat('fr', { style: 'digital' })",
+        "new Intl.DurationFormat('ja', { years: 'long', hours: 'numeric', fractionalDigits: 9 })",
+        "new Intl.Segmenter('th', { granularity: 'word' })",
+        "new Intl.Locale('en-Latn-US-u-ca-gregory-nu-latn')",
+    ];
+    let mut failed = Vec::new();
+    for make in makes {
+        let _one = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut host = Host::with_limits(Limits::default());
+        // One made first, so the data it loads once is not counted.
+        host.run("setup.js", &format!("var kept = [{make}];"))
+            .unwrap();
+        host.rt.collect();
+        let (live, accounted) = (LIVE.load(Ordering::Relaxed), host.rt.heap.accounted());
+        let work = format!("for (var i = 0; i < 2000; i++) kept.push({make});");
+        host.run("work.js", &work).unwrap();
+        host.rt.collect();
+        let held = LIVE.load(Ordering::Relaxed) - live;
+        let counted = host.rt.heap.accounted() - accounted;
+        println!(
+            "{make}: the host holds {} B each, {} B accounted",
+            held / 2000,
+            counted / 2000
+        );
+        if held as u64 > counted {
+            failed.push(format!("{make}: {held} B held, {counted} B accounted"));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+#[cfg(feature = "intl")]
+#[test]
+fn a_comparison_checks_the_room_for_what_the_collator_holds() {
+    // Two strings of 1 Mi code units each, of letters, marks, digits and contractions, and
+    // two of 128 Ki whose comparison fits.
+    let setup = "var c = new Intl.Collator('en'), n = new Intl.Collator('en', { numeric: true }), cs = new Intl.Collator('cs'), ja = new Intl.Collator('ja');
+        var plain = 'a'.repeat(1 << 20), marks = 'a' + '\\u0301\\u0316'.repeat(1 << 19), tibetan = 'a' + '\\u0f73'.repeat(1 << 20), digits = '1'.repeat(1 << 20), ch = 'c'.repeat(1 << 20), long = '\\u30ab' + '\\u30fc'.repeat(1 << 20);";
+    assert_bounded(
+        setup,
+        &[
+            "c.compare(plain, plain + 'b');",
+            "c.compare(marks, marks + 'b');",
+            "c.compare(tibetan, tibetan + 'b');",
+            "n.compare(digits, digits + '2');",
+            "cs.compare(ch, ch + 'h');",
+            "ja.compare(long, long + '\\u30ab');",
+            "plain.localeCompare(plain + 'b');",
+            "var m = marks.slice(0, 1 << 17); c.compare(m, m + 'b');",
+            "var t = tibetan.slice(0, 1 << 17); ja.compare(t, t + 'b');",
+        ],
+    );
+}
+
+#[cfg(feature = "intl")]
+#[test]
+fn a_list_format_holds_no_more_for_each_element_than_it_takes_room_for() {
+    // The room a list's format takes for each element of one code unit: two parts and two
+    // copies of the text. The parts' objects are the heap's, held as plain objects are: a
+    // script making as many is the measure of what they hold beyond what is accounted.
+    const ROOM: usize = 2 * 192 + 6;
+    const ELEMENTS: usize = 200_000;
+    let setup = "var lf = new Intl.ListFormat('en'), list = []; for (var i = 0; i < 200000; i++) list.push('a');";
+    let beyond = |work: &str| {
+        let _one = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut host = Host::with_limits(Limits::default());
+        host.run("setup.js", setup).unwrap();
+        host.rt.collect();
+        let (live, accounted) = (LIVE.load(Ordering::Relaxed), host.rt.heap.accounted());
+        PEAK.store(live, Ordering::Relaxed);
+        host.run("work.js", work).unwrap();
+        let held = PEAK.load(Ordering::Relaxed) - live;
+        let result = (host.rt.heap.accounted() - accounted) as usize;
+        held.saturating_sub(result) / ELEMENTS
+    };
+    let objects = beyond(
+        "var parts = []; for (var i = 0; i < 400000; i++) parts.push({ type: 'element', value: 'a' });",
+    );
+    let format = beyond("lf.format(list);");
+    let parts = beyond("lf.formatToParts(list);");
+    assert!(
+        format <= ROOM && parts.saturating_sub(objects) <= ROOM,
+        "format {format} B, formatToParts {parts} B, its objects {objects} B an element"
+    );
 }

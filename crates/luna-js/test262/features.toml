@@ -205,3 +205,22 @@
 
 # Tests kept out by their path: a later edition's addition that no tag separates.
 [paths]
+# ECMA-402 13th edition: `Intl.Locale`'s `variants`, as an option and a getter.
+"test/intl402/Locale/prototype/variants/" = "ECMA-402 13th edition"
+"test/intl402/Locale/constructor-options-variants-valid.js" = "ECMA-402 13th edition"
+"test/intl402/Locale/constructor-options-variants-invalid.js" = "ECMA-402 13th edition"
+"test/intl402/Locale/getters.js" = "ECMA-402 13th edition"
+"test/intl402/Locale/getters-missing.js" = "ECMA-402 13th edition"
+"test/intl402/Locale/getters-grandfathered.js" = "ECMA-402 13th edition"
+"test/intl402/Locale/constructor-getter-order.js" = "ECMA-402 13th edition"
+"test/intl402/Locale/constructor-options-throwing-getters.js" = "ECMA-402 13th edition"
+# ECMA-402 13th edition: `Intl.PluralRules`'s `notation` and `compactDisplay`.
+"test/intl402/PluralRules/notation.js" = "ECMA-402 13th edition"
+"test/intl402/PluralRules/prototype/select/notation.js" = "ECMA-402 13th edition"
+"test/intl402/PluralRules/compactDisplay-undefined-unless-notation-compact.js" = "ECMA-402 13th edition"
+"test/intl402/PluralRules/default-options-object-prototype.js" = "ECMA-402 13th edition"
+"test/intl402/PluralRules/constructor-option-read-order.js" = "ECMA-402 13th edition"
+"test/intl402/PluralRules/constructor-options-throwing-getters.js" = "ECMA-402 13th edition"
+"test/intl402/PluralRules/prototype/resolvedOptions/properties.js" = "ECMA-402 13th edition"
+"test/intl402/PluralRules/prototype/resolvedOptions/return-keys-order-default.js" = "ECMA-402 13th edition"
+"test/intl402/PluralRules/prototype/resolvedOptions/order.js" = "ECMA-402 13th edition"

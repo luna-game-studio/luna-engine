@@ -75,6 +75,8 @@ pub(super) fn install(rt: &mut Runtime) {
             ("JSON", Intrinsic::Json),
         ],
     );
+    #[cfg(feature = "intl")]
+    name(rt, &[("Intl", Intrinsic::Intl)]);
 }
 
 /// The argument at `index` as a string, charged a unit per 64 code units to read.

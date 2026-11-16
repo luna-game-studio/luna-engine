@@ -1,7 +1,8 @@
 // The own property keys, in order, of the global object and of every intrinsic of ECMA-262
 // clauses 19 and 20: Object, Function, Boolean, Symbol, Error, the native errors and
 // AggregateError, each with its prototype, and %ThrowTypeError%; and of those of the later
-// clauses luna-js has: Number, Math, BigInt, String, JSON, Date, RegExp. ECMA-262 orders an
+// clauses luna-js has: Number, Math, BigInt, String, JSON, Date, RegExp; and ECMA-402's
+// Intl with its constructors. ECMA-262 orders an
 // object's keys by when each was created and leaves the order an implementation creates
 // an intrinsic's properties in to it; luna-js creates them in official QuickJS's order.
 //
@@ -15,6 +16,8 @@
 //     Symbol.toStringTag, Symbol.dispose, Symbol.asyncDispose, Error.isError,
 //     Function.prototype's fileName, lineNumber and columnNumber, Math.sumPrecise,
 //     JSON.isRawJSON and JSON.rawJSON;
+//   - %IntlSegmentIteratorPrototype%'s Symbol.toStringTag, which ECMA-402 gives it and
+//     official QuickJS does not;
 //   - `stack`, a departure: luna-js gives an error an own `stack` in its own format, where
 //     QuickJS has an accessor on Error.prototype.
 //
@@ -54,7 +57,7 @@ list("globalThis", globalThis, [
     "Uint8ClampedArray", "Int8Array", "Uint8Array", "Int16Array", "Uint16Array",
     "Int32Array", "Uint32Array", "BigInt64Array", "BigUint64Array", "Float16Array",
     "Float32Array", "Float64Array", "DataView", "Atomics", "Promise", "WeakRef",
-    "FinalizationRegistry", "Intl",
+    "FinalizationRegistry",
 ]);
 list("Object", Object, [], ["groupBy"]);
 list("Object.prototype", Object.prototype, [], [
@@ -93,8 +96,25 @@ list("a regular expression", /a/g, [], []);
 list("%RegExpStringIteratorPrototype%", Object.getPrototypeOf(/a/[Symbol.matchAll]("")), [], []);
 list("String", String, [], []);
 list("String.prototype", String.prototype, [], [
-    "localeCompare", "[Symbol.iterator]",
+    "[Symbol.iterator]",
 ]);
+
+// ECMA-402's: Intl and its constructors, each with its prototype. Never compared: what the
+// 13th edition adds to Intl.Locale (variants, firstDayOfWeek and the locale-info getters).
+list("Intl", Intl, [], []);
+var localeInfo = ["variants", "firstDayOfWeek", "getCalendars", "getTimeZones", "getTextInfo",
+    "getWeekInfo", "getCollations", "getHourCycles", "getNumberingSystems"];
+var intlNames = ["Locale", "NumberFormat", "Collator", "DateTimeFormat", "PluralRules",
+    "ListFormat", "RelativeTimeFormat", "DisplayNames", "Segmenter", "DurationFormat"];
+for (var n = 0; n < intlNames.length; n++) {
+    list("Intl." + intlNames[n], Intl[intlNames[n]], [], []);
+    list("Intl." + intlNames[n] + ".prototype", Intl[intlNames[n]].prototype, localeInfo, []);
+}
+var segments = new Intl.Segmenter("en", { granularity: "word" }).segment("ab");
+list("%IntlSegmentsPrototype%", Object.getPrototypeOf(segments), [], []);
+list("%IntlSegmentIteratorPrototype%", Object.getPrototypeOf(segments[Symbol.iterator]()),
+    ["[Symbol.toStringTag]"], []);
+list("a segment", segments.containing(0), [], []);
 
 list("an error", new Error("m"), ["stack"], []);
 list("an error without a message", new Error(), ["stack"], []);
