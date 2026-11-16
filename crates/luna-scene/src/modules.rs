@@ -80,22 +80,23 @@ pub fn module_sections<T: AsRef<str>>(
     tags: &[T],
 ) -> Result<Vec<ModuleSection>, String> {
     // Read as written first, so a debug build reports what a release build would.
-    let written = read(project, tags)?;
+    let written = read(project, tags, Form::Interpreted)?;
     if !tags.iter().any(|t| t.as_ref() == "debug") {
         return Ok(written);
     }
+    // A debug build drops each table's own `form`, so only a `when` table's form is left.
     let mut project = project.clone();
     if let Value::Table(top) = &mut project.value
         && let Some(Value::Table(modules)) = top.get_mut("module").map(|m| &mut m.value)
     {
         let names: Vec<String> = modules.iter().map(|(k, _)| k.name.clone()).collect();
-        for name in names {
-            if let Some(Value::Table(t)) = modules.get_mut(&name).map(|m| &mut m.value) {
-                t.insert("form", Item::new(Value::String("jit".into())));
+        for name in names.iter().filter(|n| *n != "when") {
+            if let Some(Value::Table(t)) = modules.get_mut(name).map(|m| &mut m.value) {
+                t.remove("form");
             }
         }
     }
-    read(&project, tags)
+    read(&project, tags, Form::Jit)
 }
 
 /// `message` at `at`, as `line:col: message`.
@@ -103,7 +104,12 @@ fn at(at: Pos, message: impl Into<String>) -> String {
     Diagnostic::new(at, message).to_string()
 }
 
-fn read<T: AsRef<str>>(project: &Item, tags: &[T]) -> Result<Vec<ModuleSection>, String> {
+/// The module tables of `project` for `tags`; a table that names no form takes `default`.
+fn read<T: AsRef<str>>(
+    project: &Item,
+    tags: &[T],
+    default: Form,
+) -> Result<Vec<ModuleSection>, String> {
     let lines = |errors: Vec<Diagnostic>| {
         let lines: Vec<String> = errors.iter().map(Diagnostic::to_string).collect();
         lines.join("\n")
@@ -125,7 +131,7 @@ fn read<T: AsRef<str>>(project: &Item, tags: &[T]) -> Result<Vec<ModuleSection>,
             let m = format!("[module.\"{name}\"] is a table of `path` and `form`");
             return Err(at(key.at, m));
         };
-        let (mut path, mut form) = (None, Form::Interpreted);
+        let (mut path, mut form) = (None, default);
         for (k, v) in table.iter() {
             match (k.name.as_str(), &v.value) {
                 ("path", Value::String(p)) => {

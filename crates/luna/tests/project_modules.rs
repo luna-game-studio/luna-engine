@@ -72,6 +72,22 @@ fn module_tables_name_a_module_directory_and_its_form_per_build() {
 }
 
 #[test]
+fn a_module_added_by_a_when_table_loads_in_its_builds_only_and_runs_jit_in_debug() {
+    let text = "[project]\nname = \"Cheats\"\n\n\
+                [module.when.debug.\"game.cheats\"]\npath = \"cheats\"\n";
+    let sections = |tags: &[&str]| {
+        let project = Project::from_text(text, tags).unwrap();
+        let all = project.module_sections.into_iter();
+        all.map(|s| (s.name, s.path, s.form)).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        sections(&["native", "debug"]),
+        [("game.cheats".to_string(), "cheats".to_string(), Form::Jit)]
+    );
+    assert_eq!(sections(&["native", "release"]), []);
+}
+
+#[test]
 fn a_module_table_without_a_path_or_with_an_unknown_form_fails_at_its_line() {
     let text = "[project]\nname = \"Bad\"\n\n[module.\"game.x\"]\nform = \"compiled\"\n";
     let err = Project::from_text(text, &["native", "release"]).unwrap_err();
