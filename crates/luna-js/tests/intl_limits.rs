@@ -102,10 +102,13 @@ fn a_comparison_of_long_runs_of_non_starters_is_charged_as_it_runs() {
 fn negotiating_a_long_tag_is_charged_for_each_step() {
     let tag = "var tag = 'en-x-' + 'a-'.repeat(20000) + 'a';";
     let variants = "var parts = []; for (var i = 2000; i > 0; i--) parts.push((1679616 + i).toString(36)); var tag = 'en-' + parts.join('-');";
+    let many = "var parts = []; for (var i = 40000; i > 0; i--) parts.push((1679616 + i).toString(36)); var tag = 'en-' + parts.join('-');";
     assert_charged(&[
         (tag, "Intl.NumberFormat.supportedLocalesOf(tag);"),
         (tag, "new Intl.Collator(tag);"),
         (variants, "Intl.NumberFormat.supportedLocalesOf(tag);"),
+        (many, "new Intl.Locale(tag).language;"),
+        (many, "new Intl.NumberFormat(tag).resolvedOptions().locale;"),
         (
             "var list = []; for (var i = 0; i < 20000; i++) list.push('en-x-' + i.toString(36));",
             "Intl.getCanonicalLocales(list);",

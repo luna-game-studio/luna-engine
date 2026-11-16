@@ -379,3 +379,37 @@ fn a_comparison_checks_the_room_for_what_the_collator_holds() {
         ],
     );
 }
+
+#[cfg(feature = "intl")]
+#[test]
+fn a_list_format_holds_no_more_for_each_element_than_it_takes_room_for() {
+    // The room a list's format takes for each element of one code unit: two parts and two
+    // copies of the text. The parts' objects are the heap's, held as plain objects are: a
+    // script making as many is the measure of what they hold beyond what is accounted.
+    const ROOM: usize = 2 * 192 + 6;
+    const ELEMENTS: usize = 200_000;
+    let setup = "var lf = new Intl.ListFormat('en'), list = []; for (var i = 0; i < 200000; i++) list.push('a');";
+    let beyond = |work: &str| {
+        let _one = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut host = Host::with_limits(Limits::default());
+        host.run("setup.js", setup).unwrap();
+        host.rt.collect();
+        let (live, accounted) = (LIVE.load(Ordering::Relaxed), host.rt.heap.accounted());
+        PEAK.store(live, Ordering::Relaxed);
+        host.run("work.js", work).unwrap();
+        let held = PEAK.load(Ordering::Relaxed) - live;
+        let result = (host.rt.heap.accounted() - accounted) as usize;
+        held.saturating_sub(result) / ELEMENTS
+    };
+    let objects = beyond(
+        "var parts = []; for (var i = 0; i < 400000; i++) parts.push({ type: 'element', value: 'a' });",
+    );
+    let format = beyond("lf.format(list);");
+    let parts = beyond("lf.formatToParts(list);");
+    assert!(
+        format <= ROOM && parts.saturating_sub(objects) <= ROOM,
+        "format {format} B, formatToParts {parts} B, its objects {objects} B an element"
+    );
+}

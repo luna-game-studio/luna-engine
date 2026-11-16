@@ -10,7 +10,7 @@ use super::options;
 use super::{Member, Slots};
 use crate::atom::{Atom, Name};
 use crate::builtins::arg;
-use crate::heap::Value;
+use crate::heap::{Ref, Value};
 use crate::limits::BYTES_PER_UNIT;
 use crate::object::{Call, Class, Completion, JsObject, Object};
 use crate::realm::Intrinsic;
@@ -144,7 +144,22 @@ fn slots_of<'a>(
 /// StringListFromIterable: the strings `iterable` gives, a `TypeError` for anything else.
 /// An array and a string are walked directly while luna-js has no `Symbol.iterator` on
 /// them; any other object through its `Symbol.iterator`, closed when it gives a non-string.
-fn string_list(rt: &mut Runtime, iterable: &Value) -> Result<Vec<JsString>, Exception> {
+/// With the room the list takes, to be held as long as it is.
+fn string_list(
+    rt: &mut Runtime,
+    iterable: &Value,
+) -> Result<(Vec<JsString>, Ref<Room>), Exception> {
+    let mut room = rt.room(0)?;
+    let list = strings_of(rt, iterable, &mut room)?;
+    Ok((list, room))
+}
+
+/// The strings of [`string_list`], with `room` grown as the list grows.
+fn strings_of(
+    rt: &mut Runtime,
+    iterable: &Value,
+    room: &mut Ref<Room>,
+) -> Result<Vec<JsString>, Exception> {
     if iterable.is_undefined() {
         return Ok(Vec::new());
     }
@@ -154,11 +169,10 @@ fn string_list(rt: &mut Runtime, iterable: &Value) -> Result<Vec<JsString>, Exce
     };
     let mut list = Vec::new();
     // The list counts against the memory cap before it grows, for as long as it is held.
-    let mut _room = rt.room(0)?;
     let mut push = |rt: &mut Runtime, list: &mut Vec<JsString>, text: JsString| {
         list.push(text);
         if list.len().is_power_of_two() {
-            _room = rt.room(list.len() as u64 * 2 * Room::VALUE)?;
+            *room = rt.room(list.len() as u64 * 2 * Room::VALUE)?;
         }
         Ok::<(), Exception>(())
     };
@@ -280,33 +294,39 @@ impl PartsWrite for Collect {
     }
 }
 
-/// The bytes the host holds for each part while a list is formatted: its text's header in
-/// each of the three lists that hold it.
-const PART_BYTES: u64 = 96;
+/// The bytes the host holds for each part while a list is formatted and its parts made into
+/// objects: its text's header in each of the lists that hold it, and what an object holds
+/// beyond its accounted size, 173 a part measured.
+const PART_BYTES: u64 = 192;
 
 /// CreatePartsFromList: the parts of `list` as `slots` joins it, each element the string
 /// itself; charged a unit a part and a unit per 64 code units. The room for the parts, two
-/// for each element, and for two copies of their text is checked first.
+/// for each element, and for two copies of their text is taken first, and given back with
+/// the parts to be held as long as they are.
 fn partition(
     rt: &mut Runtime,
     slots_value: &Value,
     list: &[JsString],
-) -> Result<Vec<(&'static str, JsString)>, Exception> {
+) -> Result<(Vec<(&'static str, JsString)>, Ref<Room>), Exception> {
     let length: usize = list.iter().map(JsString::len).sum();
     rt.charge(2 * list.len() as u64 + length as u64 / BYTES_PER_UNIT)?;
-    let _room = rt.room(2 * list.len() as u64 * PART_BYTES + length as u64 * 6)?;
-    let texts: Vec<String> = list
-        .iter()
-        .map(|text| String::from_utf16_lossy(&text.units().collect::<Vec<_>>()))
-        .collect();
+    let room = rt.room(2 * list.len() as u64 * PART_BYTES + length as u64 * 6)?;
+    let mut texts: Vec<String> = Vec::with_capacity(list.len());
+    texts.extend(
+        list.iter()
+            .map(|text| String::from_utf16_lossy(&text.units().collect::<Vec<_>>())),
+    );
     let slots = slots_of(rt, slots_value, "format")?;
-    let mut sink = Collect::default();
+    let mut sink = Collect {
+        out: Vec::with_capacity(2 * list.len()),
+        ..Collect::default()
+    };
     let _ = slots
         .formatter
         .format(texts.iter().map(String::as_str))
         .write_to_parts(&mut sink);
     let mut elements = list.iter();
-    let mut parts = Vec::new();
+    let mut parts = Vec::with_capacity(sink.out.len());
     for (element, text) in sink.out {
         match element {
             true => {
@@ -316,13 +336,13 @@ fn partition(
             false => parts.push(("literal", rt.string(&text))),
         }
     }
-    Ok(parts)
+    Ok((parts, room))
 }
 
 fn format(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     slots_of(call.rt, &this, "format")?;
-    let list = string_list(call.rt, &arg(args, 0))?;
-    let parts = partition(call.rt, &this, &list)?;
+    let (list, _list_room) = string_list(call.rt, &arg(args, 0))?;
+    let (parts, _room) = partition(call.rt, &this, &list)?;
     let length: usize = parts.iter().map(|(_, text)| text.len()).sum();
     let bytes = call.rt.string_room(length, false)?;
     call.rt.charge(bytes / BYTES_PER_UNIT)?;
@@ -335,13 +355,21 @@ fn format(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
 
 fn format_to_parts(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     slots_of(call.rt, &this, "formatToParts")?;
-    let list = string_list(call.rt, &arg(args, 0))?;
-    let parts = partition(call.rt, &this, &list)?;
+    let (list, _list_room) = string_list(call.rt, &arg(args, 0))?;
+    let (parts, _room) = partition(call.rt, &this, &list)?;
     let mut objects = Vec::with_capacity(parts.len());
+    let (element, literal): (Value, Value) = (
+        call.rt.string("element").into(),
+        call.rt.string("literal").into(),
+    );
     for (kind, text) in parts {
         let object = call.rt.new_object();
-        let kind = call.rt.string(kind).into();
-        call.rt.put_named(&object, "type", kind)?;
+        let kind = if kind == "element" {
+            &element
+        } else {
+            &literal
+        };
+        call.rt.put_named(&object, "type", kind.clone())?;
         call.rt.put_named(&object, "value", text.into())?;
         objects.push(object.into());
     }

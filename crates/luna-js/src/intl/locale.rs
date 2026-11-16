@@ -200,6 +200,9 @@ pub(crate) fn locale_of(rt: &mut Runtime, value: &Value) -> Result<Option<Locale
     }
 }
 
+/// The characters of a requested tag a unit of fuel pays for.
+const CHARACTERS_PER_UNIT: u64 = 8;
+
 /// The bytes the host holds for a locale, at most, per character of its tag: a keyword of
 /// three characters is a key and a list of values.
 const BYTES_PER_CHARACTER: u64 = 12;
@@ -211,9 +214,11 @@ pub fn bytes(locale: &Locale) -> u64 {
 }
 
 /// The canonical locale `text` names, or `None` when it is not a structurally valid tag;
-/// the room for it is checked and its reading charged first.
+/// the room for it is checked and its reading charged first, a unit per 8 characters: a
+/// requested locale is parsed, canonicalized, hashed and copied as it is negotiated, which
+/// for a tag of 40,000 variants takes about four times a loop's unit per 16.
 pub(crate) fn read(rt: &mut Runtime, text: &str) -> Result<Option<Locale>, Exception> {
-    rt.charge(1 + text.len() as u64 / BYTES_PER_UNIT)?;
+    rt.charge(1 + text.len() as u64 / CHARACTERS_PER_UNIT)?;
     let _room = rt.room(size_of::<Locale>() as u64 + BYTES_PER_CHARACTER * text.len() as u64)?;
     Ok(canonical(text))
 }
