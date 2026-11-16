@@ -54,10 +54,12 @@ pub enum Class {
     RegExp(Ref<crate::builtins::regexp::Pattern>),
     /// A RegExp String Iterator, as `matchAll` makes one.
     RegExpStringIterator(Box<crate::builtins::regexp::RegExpIteration>),
-    Map,
-    Set,
-    WeakMap,
-    WeakSet,
+    Map(Box<crate::builtins::map::Table>),
+    Set(Box<crate::builtins::map::Table>),
+    /// A `Map` or `Set` iterator.
+    MapIterator(Box<crate::builtins::map::Iteration>),
+    WeakMap(Box<crate::builtins::weak::WeakTable>),
+    WeakSet(Box<crate::builtins::weak::WeakTable>),
     WeakRef,
     FinalizationRegistry,
     ArrayBuffer,
@@ -129,6 +131,9 @@ impl Accounted for JsObject {
             Class::Promise(promise) => promise.accounted(),
             Class::Record(values) => 8 * values.len() as u64,
             Class::RegExpStringIterator(_) => 40,
+            Class::Map(table) | Class::Set(table) => table.accounted(),
+            Class::MapIterator(_) => 40,
+            Class::WeakMap(table) | Class::WeakSet(table) => table.accounted(),
             #[cfg(feature = "intl")]
             Class::Intl(slots) => slots.accounted(),
             _ => 0,
@@ -165,6 +170,9 @@ impl Trace for JsObject {
             Class::Record(values) => values.iter().for_each(|value| tracer.value(value)),
             Class::RegExp(pattern) => tracer.cell(pattern),
             Class::RegExpStringIterator(iteration) => iteration.trace(tracer),
+            Class::Map(table) | Class::Set(table) => table.trace(tracer),
+            Class::MapIterator(state) => tracer.value(&state.target),
+            Class::WeakMap(table) | Class::WeakSet(table) => table.trace(tracer),
             #[cfg(feature = "intl")]
             Class::Intl(slots) => slots.trace(tracer),
             _ => {}

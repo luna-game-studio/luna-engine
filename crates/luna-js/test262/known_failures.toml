@@ -82,24 +82,6 @@
 ["the global Uint8ClampedArray"]
 "test/built-ins/TypedArrayConstructors/Uint8ClampedArray/length.js" = "C6"
 
-["the built-in WeakMap"]
-"test/built-ins/WeakMap/prototype/get/this-not-object-throw.js" = "C7"
-
-["the built-in WeakSet"]
-"test/built-ins/WeakSet/iterator-value-failure.js" = "C7"
-
-["the global Map"]
-"test/built-ins/Map/prototype/entries/entries.js" = "C7"
-"test/built-ins/Map/prototype/values/does-not-have-mapdata-internal-slot.js" = "C7"
-
-["the global Set"]
-"test/built-ins/Set/length.js" = "C7"
-"test/built-ins/Set/prototype/difference/has-is-callable.js" = "C7"
-"test/built-ins/Set/prototype/has/returns-true-when-value-present-number.js" = "C7"
-"test/built-ins/Set/prototype/isSubsetOf/subclass-receiver-methods.js" = "C7"
-"test/built-ins/Set/prototype/union/set-like-class-order.js" = "C7"
-"test/language/statements/for-of/set.js" = "C7"
-
 ["the global Iterator"]
 "test/built-ins/Iterator/prototype/drop/get-next-method-throws.js" = "C9"
 "test/built-ins/Iterator/prototype/flatMap/proto.js" = "C9"

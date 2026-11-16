@@ -18,6 +18,7 @@ use crate::limits::CELLS_PER_UNIT;
 use std::alloc::{Layout, dealloc};
 use std::any::TypeId;
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::ops::Deref;
 use std::ptr::{self, NonNull};
@@ -97,30 +98,126 @@ mod sealed {
     }
 }
 
+/// How a payload holds a reference it reports.
+#[derive(Clone, Copy)]
+enum Edge {
+    /// The reference keeps the cell.
+    Strong,
+    /// The reference is counted but does not keep the cell.
+    Weak,
+    /// The reference keeps the cell while the cell of this key lives.
+    Ephemeron(NonNull<Header>),
+}
+
 /// What [`Trace::trace`] reports a payload's references to.
 pub struct Tracer<'a> {
-    /// Takes a reference and whether it is held weakly.
-    visit: &'a mut dyn FnMut(NonNull<Header>, bool),
+    /// Takes a reference and how it is held.
+    visit: &'a mut dyn FnMut(NonNull<Header>, Edge),
 }
 
 impl Tracer<'_> {
     /// Reports `value`, if it refers to a cell.
     pub fn value(&mut self, value: &Value) {
         if let Some(header) = value.header() {
-            (self.visit)(header, false);
+            (self.visit)(header, Edge::Strong);
         }
     }
 
     /// Reports `cell`.
     pub fn cell<T: Trace>(&mut self, cell: &Ref<T>) {
-        (self.visit)(cell.cell.cast(), false);
+        (self.visit)(cell.cell.cast(), Edge::Strong);
     }
 
     /// Reports `cell` as held weakly: the reference does not keep the cell. A cycle pass
     /// frees a cell that only such references and cycles reach, and the holder then finds
     /// it without its payload ([`Ref::has_payload`]) and gives its reference back.
     pub fn weak<T: Trace>(&mut self, cell: &Ref<T>) {
-        (self.visit)(cell.cell.cast(), true);
+        (self.visit)(cell.cell.cast(), Edge::Weak);
+    }
+
+    /// Reports `value` as kept only while the cell `key` refers to lives: an entry of a weak
+    /// map. A cycle pass keeps the value when the key is kept by anything else, and frees it
+    /// with its key otherwise.
+    pub fn ephemeron(&mut self, key: &Weak, value: &Value) {
+        if let Some(header) = value.header() {
+            (self.visit)(header, Edge::Ephemeron(key.cell));
+        }
+    }
+}
+
+/// A reference to a cell that does not keep its payload: the payload goes when the last
+/// [`Ref`] or [`Value`] does, or when a cycle pass finds nothing else keeps it. The cell's
+/// memory stays while a `Weak` refers to it, so [`Weak::id`] names no other cell meanwhile.
+pub struct Weak {
+    cell: NonNull<Header>,
+    inner: NonNull<Inner>,
+}
+
+impl Weak {
+    fn header(&self) -> &Header {
+        // SAFETY: a cell is not deallocated while a `Weak` refers to it: its count is kept
+        // above zero, by its references or, once its payload is gone, by its heap's state.
+        unsafe { self.cell.as_ref() }
+    }
+
+    /// Whether the cell still has its payload.
+    pub fn is_alive(&self) -> bool {
+        !self.header().heap.get().is_null()
+    }
+
+    /// The cell as a value, while it has its payload.
+    pub fn upgrade(&self) -> Option<Value> {
+        if !self.is_alive() {
+            return None;
+        }
+        self.header().retain();
+        Some(Value::from_cell(self.cell))
+    }
+
+    /// What tells this cell from every other while a `Weak` refers to it: its address.
+    pub fn id(&self) -> usize {
+        self.cell.as_ptr().addr()
+    }
+
+    fn state(&self) -> &Inner {
+        // SAFETY: a heap's state is not freed while a `Weak` of it exists (`Inner::close`).
+        unsafe { self.inner.as_ref() }
+    }
+}
+
+impl Clone for Weak {
+    fn clone(&self) -> Weak {
+        self.state().weaken(self.cell);
+        Weak {
+            cell: self.cell,
+            inner: self.inner,
+        }
+    }
+}
+
+impl Drop for Weak {
+    fn drop(&mut self) {
+        let state = self.state();
+        let last = {
+            let mut weaks = state.weaks.borrow_mut();
+            let count = weaks
+                .get_mut(&self.cell)
+                .expect("a weak reference is counted");
+            *count -= 1;
+            let last = *count == 0;
+            if last {
+                weaks.remove(&self.cell);
+            }
+            last
+        };
+        state.weak_total.set(state.weak_total.get() - 1);
+        if last && !self.is_alive() {
+            // SAFETY: the count the state took when the payload went (`unlink`), given back
+            // once, by the last `Weak`.
+            unsafe { release(self.cell) };
+        }
+        // SAFETY: allocated; not used after this.
+        unsafe { Inner::close(self.inner) };
     }
 }
 
@@ -305,9 +402,21 @@ struct Inner {
     cells: Cell<usize>,
     /// Whether the `Heap` exists.
     open: Cell<bool>,
+    /// How many [`Weak`]s refer to each cell that has any.
+    weaks: RefCell<HashMap<NonNull<Header>, u32>>,
+    /// How many [`Weak`]s exist: the state stays while one does.
+    weak_total: Cell<usize>,
+    /// The ids of the cells with [`Weak`]s that lost their payload, in the order they did.
+    died: RefCell<Vec<usize>>,
 }
 
 impl Inner {
+    /// Counts one more [`Weak`] of `cell`.
+    fn weaken(&self, cell: NonNull<Header>) {
+        *self.weaks.borrow_mut().entry(cell).or_insert(0) += 1;
+        self.weak_total.set(self.weak_total.get() + 1);
+    }
+
     /// Marks the heap over its cap when `size` more bytes would take the accounted size past
     /// it, also after a cycle pass.
     fn check_cap(&self, size: u64) {
@@ -354,7 +463,7 @@ impl Inner {
             let index = header.index.get() as usize;
             (ptr::eq(header.heap.get(), self) && cells.get(index) == Some(&child)).then_some(index)
         };
-        let trace = |cell: NonNull<Header>, visit: &mut dyn FnMut(NonNull<Header>, bool)| {
+        let trace = |cell: NonNull<Header>, visit: &mut dyn FnMut(NonNull<Header>, Edge)| {
             // SAFETY: a held cell of the list: allocated, with its payload, of the type its
             // vtable was made for. Nothing borrows a payload mutably during a pass, which
             // starts from `&mut Heap`.
@@ -379,18 +488,41 @@ impl Inner {
                 }
             });
         }
-        // Whatever those reach is reached too (`gc_scan`), but not through a weak reference.
+        // Whatever those reach is reached too (`gc_scan`), but not through a weak reference,
+        // and through an entry of a weak map only once its key is reached: the values that
+        // wait for their key are reached with it, so chains of entries resolve.
         let above_zero = |index: &usize| counts[*index] != 0;
         let mut reached: Vec<usize> = (0..cells.len()).filter(above_zero).collect();
+        let mut waiting: HashMap<usize, Vec<NonNull<Header>>> = HashMap::new();
         while let Some(index) = reached.pop() {
-            trace(cells[index], &mut |child, weak| {
-                edges += 1;
-                if !weak
-                    && let Some(index) = position(child)
+            let mut mark = |child: NonNull<Header>, counts: &mut Vec<u32>| {
+                if let Some(index) = position(child)
                     && counts[index] == 0
                 {
                     counts[index] = 1;
                     reached.push(index);
+                }
+            };
+            for value in waiting.remove(&index).unwrap_or_default() {
+                mark(value, &mut counts);
+            }
+            trace(cells[index], &mut |child, edge| {
+                edges += 1;
+                match edge {
+                    Edge::Strong => mark(child, &mut counts),
+                    Edge::Weak => {}
+                    Edge::Ephemeron(key) => {
+                        // SAFETY: a `Weak` keeps the key's cell allocated.
+                        let dead = unsafe { key.as_ref() }.heap.get().is_null();
+                        match (dead, position(key)) {
+                            (true, _) => {}
+                            (false, Some(key)) if counts[key] == 0 => {
+                                waiting.entry(key).or_default().push(child);
+                            }
+                            // A key that is reached, or that the pass does not walk (a symbol).
+                            (false, _) => mark(child, &mut counts),
+                        }
+                    }
                 }
             });
         }
@@ -424,7 +556,8 @@ impl Inner {
     unsafe fn close(inner: NonNull<Inner>) {
         // SAFETY: allocated, as the caller says.
         let state = unsafe { inner.as_ref() };
-        if !state.open.get() && state.cells.get() == 0 && !state.freeing.get() {
+        let unused = state.cells.get() == 0 && state.weak_total.get() == 0;
+        if !state.open.get() && unused && !state.freeing.get() {
             // SAFETY: allocated by `Heap::new` as a `Box`, and neither the heap, a cell nor a
             // free in progress refers to it any more.
             drop(unsafe { Box::from_raw(inner.as_ptr()) });
@@ -536,6 +669,12 @@ fn unlink(state: &Inner, header: &Header) {
     state.cells.set(state.cells.get() - 1);
     // From here the cell is not this heap's: no one reaches its payload again.
     header.heap.set(ptr::null());
+    let cell = NonNull::from(header);
+    if state.weaks.borrow().contains_key(&cell) {
+        // Its `Weak`s keep its memory, through a count the last of them gives back.
+        header.retain();
+        state.died.borrow_mut().push(cell.as_ptr().addr());
+    }
 }
 
 /// A heap: the cells of one runtime, their accounted size and their cycle pass.
@@ -558,6 +697,9 @@ impl Heap {
             over: Cell::new(false),
             cells: Cell::new(0),
             open: Cell::new(true),
+            weaks: RefCell::default(),
+            weak_total: Cell::new(0),
+            died: RefCell::default(),
         });
         Heap {
             inner: Box::into_non_null(inner),
@@ -728,6 +870,36 @@ impl Heap {
     /// Forgets that the cap was passed.
     pub fn clear_over_cap(&mut self) {
         self.state().over.set(false);
+    }
+
+    /// A reference to the cell `value` refers to that does not keep its payload; `None` for
+    /// a value that is no cell.
+    pub fn downgrade(&self, value: &Value) -> Option<Weak> {
+        let cell = value.header()?;
+        self.state().weaken(cell);
+        Some(Weak {
+            cell,
+            inner: self.inner,
+        })
+    }
+
+    /// The [`Weak::id`] a weak reference to the cell `value` refers to has; `None` for a
+    /// value that is no cell.
+    pub fn id(value: &Value) -> Option<usize> {
+        value.header().map(|cell| cell.as_ptr().addr())
+    }
+
+    /// Whether a cell with [`Weak`]s lost its payload since the last [`Heap::take_died`].
+    pub fn has_died(&self) -> bool {
+        !self.state().died.borrow().is_empty()
+    }
+
+    /// The [`Weak::id`]s of the cells with [`Weak`]s that lost their payload since the last
+    /// call, in the order they did. A holder that finds an id here among its weak references
+    /// checks [`Weak::is_alive`]: the id may name a newer cell once every `Weak` of the dead
+    /// one is gone.
+    pub fn take_died(&self) -> Vec<usize> {
+        std::mem::take(&mut *self.state().died.borrow_mut())
     }
 
     /// Runs the cycle pass: frees the cells that only cycles keep alive.

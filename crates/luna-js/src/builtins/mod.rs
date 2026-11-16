@@ -16,14 +16,17 @@ mod generator;
 mod global;
 pub(crate) mod iterator;
 mod json;
+pub(crate) mod map;
 mod math;
 mod number;
 mod object;
 pub(crate) mod promise;
 pub(crate) mod regexp;
+mod set;
 mod string;
 mod symbol;
 mod uri;
+pub(crate) mod weak;
 
 use crate::atom::{Atom, Name};
 use crate::heap::{Ref, Value};
@@ -61,6 +64,9 @@ pub(crate) fn install(rt: &mut Runtime) {
     symbol::install(rt);
     math::install(rt);
     iterator::install(rt);
+    map::install(rt);
+    set::install(rt);
+    weak::install(rt);
     generator::install(rt);
     promise::install(rt);
     async_::install(rt);

@@ -22,6 +22,7 @@ pub(super) fn install(rt: &mut Runtime) {
             ("defineProperties", 2, define_properties),
             ("getOwnPropertyNames", 1, get_own_property_names),
             ("getOwnPropertySymbols", 1, get_own_property_symbols),
+            ("groupBy", 2, super::map::object_group_by),
             ("keys", 1, keys),
             ("values", 1, values),
             ("entries", 1, entries),

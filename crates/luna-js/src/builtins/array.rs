@@ -239,7 +239,11 @@ impl Runtime {
     }
 
     /// Room under the cap for `count` values of a list that grows, taken in steps of 4,096.
-    fn room_for(&mut self, room: &mut Option<Ref<Room>>, count: u64) -> Result<(), Exception> {
+    pub(crate) fn room_for(
+        &mut self,
+        room: &mut Option<Ref<Room>>,
+        count: u64,
+    ) -> Result<(), Exception> {
         let need = count.saturating_mul(Room::VALUE);
         if room.as_ref().is_none_or(|room| room.bytes() < need) {
             drop(room.take());

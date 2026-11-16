@@ -116,6 +116,8 @@ pub struct Runtime {
     pub(crate) jobs: crate::job::Jobs,
     /// What the embedder answers: the clock and the time zone.
     pub(crate) host: Box<dyn Host>,
+    /// The objects that hold each cell held weakly, by the cell's id: told when it dies.
+    pub(crate) weak_holders: HashMap<usize, Vec<crate::heap::Weak>>,
 }
 
 /// Room under the memory cap for a list native code builds outside the heap from what a
@@ -187,6 +189,7 @@ impl Runtime {
             words: Vec::new(),
             jobs: Default::default(),
             host: Box::new(NoHost),
+            weak_holders: HashMap::new(),
         };
         match limits.fuel {
             Fuel::Unlimited => rt.fuel = u64::MAX,
@@ -224,6 +227,7 @@ impl Runtime {
                 break;
             }
         }
+        self.forget_the_dead();
     }
 
     /// Gives the runtime `units` of fuel in place of what it has left, or, when it draws
@@ -247,6 +251,9 @@ impl Runtime {
     pub(crate) fn charge(&mut self, units: u64) -> Result<(), Exception> {
         if !self.charging {
             return Ok(());
+        }
+        if self.heap.has_died() {
+            self.forget_the_dead();
         }
         let owed = std::mem::take(&mut self.owed) + self.atoms.take_excess();
         let units = units + owed + self.shapes.take_excess() + self.heap.take_walked();
@@ -366,6 +373,7 @@ impl Runtime {
             || self.atoms.owes()
             || self.shapes.owes()
             || self.heap.owes()
+            || self.heap.has_died()
     }
 
     /// Forgets the work owed: what making a realm's intrinsics did.
