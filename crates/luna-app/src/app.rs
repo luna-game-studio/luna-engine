@@ -33,7 +33,12 @@ pub(crate) struct ModuleRecord {
 }
 
 impl ModuleRecord {
-    pub(crate) fn exports(&self, apis: &ApiBroker) -> ModuleExports {
+    pub(crate) fn exports(
+        &self,
+        apis: &ApiBroker,
+        caps: &CapabilityRegistry,
+        docs: &DocStore,
+    ) -> ModuleExports {
         let mut owned = self.owned.clone();
         if self.manifest.name == CORE {
             // What every Registry registers before any module loads belongs to the core.
@@ -56,6 +61,10 @@ impl ModuleRecord {
             owned,
             apis: apis.descriptions(&self.manifest.name),
             strings: self.module.strings(),
+            capabilities: caps.of_module(&self.manifest.name).cloned().collect(),
+            docs: docs
+                .home(&self.manifest.name)
+                .or(self.manifest.docs.clone()),
         }
     }
 }
@@ -584,6 +593,7 @@ impl App {
             deps: &rec.deps,
             earlier,
             hooks: Vec::new(),
+            docs: &mut self.docs,
         };
         let loaded = rec.module.load(&mut ctx);
         rec.systems = ctx.systems;
@@ -643,7 +653,7 @@ impl App {
             let mut hooks = std::mem::take(&mut self.modules[k].hooks);
             let heard = if k == i { &enabled[..] } else { &[i][..] };
             for &j in heard {
-                let exports = self.modules[j].exports(&self.apis);
+                let exports = self.modules[j].exports(&self.apis, &self.capabilities, &self.docs);
                 for hook in &mut hooks {
                     hook(&mut self.registry, &exports);
                 }
@@ -685,7 +695,7 @@ impl App {
     /// generated wherever the module runs.
     pub fn markdown_entries(&mut self) -> Vec<(String, Vec<crate::DocEntry>)> {
         let modules = self.docs.modules();
-        let entries = modules.map(|(m, d)| {
+        let entries = modules.filter(|(_, d)| d.enabled).map(|(m, d)| {
             let generated = ["capability", "singleton"];
             let list = (d.entries.iter()).filter(|e| !generated.contains(&e.kind.as_str()));
             (m.to_string(), list.cloned().collect::<Vec<_>>())
@@ -699,7 +709,7 @@ impl App {
     /// `fields.<name>`, `examples.<n>.title`) and its `source`.
     pub fn translations(&mut self, lang: &str) -> Vec<(String, serde_json::Value)> {
         let modules = self.docs.modules();
-        let tables = modules.map(|(m, d)| {
+        let tables = modules.filter(|(_, d)| d.enabled).map(|(m, d)| {
             let own = d.translations.iter().filter(|t| t.lang == lang);
             let table = own.map(|t| (t.entry.id.clone(), crate::docs::table(t)));
             (m.to_string(), table.collect::<serde_json::Map<_, _>>())
@@ -740,6 +750,7 @@ impl App {
             deps: &rec.deps,
             earlier,
             hooks: Vec::new(),
+            docs: &mut self.docs,
         };
         let r = f(&mut ctx);
         rec.systems.extend(ctx.systems);
@@ -773,11 +784,11 @@ impl App {
         }
         self.capabilities.remove_module(&rec.manifest.name);
         self.apis.remove_module(&rec.manifest.name);
-        self.docs.remove(&rec.manifest.name);
     }
 
     /// Unloads the module (removes its systems and capabilities, then runs its `unload`); its
-    /// enabled dependents are suspended first, in reverse dependency order. Registry data stays.
+    /// enabled dependents are suspended first, in reverse dependency order. Registry data stays,
+    /// and so do its docs, served with `enabled: false`.
     /// Disabling a suspended module keeps it unloaded when its dependencies come back.
     pub fn disable_module(&mut self, name: &str) -> Result<(), ModuleError> {
         let i = self.index(name)?;
@@ -813,6 +824,7 @@ impl App {
     fn unload_one(&mut self, i: usize, state: ModuleState) {
         self.remove_registrations(i);
         let rec = &mut self.modules[i];
+        self.docs.disable(&rec.manifest.name);
         rec.module.unload(&mut self.registry);
         rec.state = state;
     }
@@ -878,7 +890,7 @@ impl App {
     /// What module `name` offers the modules that depend on it.
     pub fn exports(&self, name: &str) -> Option<ModuleExports> {
         let rec = &self.modules[self.index(name).ok()?];
-        Some(rec.exports(&self.apis))
+        Some(rec.exports(&self.apis, &self.capabilities, &self.docs))
     }
 
     /// The enabled provider of API table `name`, for calls from outside any module (C).

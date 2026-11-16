@@ -25,7 +25,7 @@ pub use capability::{
 pub use core_module::CORE;
 #[cfg(not(target_arch = "wasm32"))]
 pub use docs::parse_operation;
-pub use docs::{DocEntry, DocError, DocExample, DocField, DocFile, tokenize};
+pub use docs::{DocEntry, DocError, DocExample, DocField, DocFile, NotLoadedDocs, tokenize};
 pub use hot::{HostScope, NativeLibrary, clock, host_table, parse_system, with_handle};
 pub use invoke::{
     Catalog, InvokeRequest, InvokeResult, catalog_async, catalog_version, invoke_async,
