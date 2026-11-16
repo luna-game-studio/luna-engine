@@ -2064,8 +2064,8 @@ struct GetArgs {
     lang: Option<String>,
 }
 
-/// `docs.get`: `{entry, module, enabled, capability?, refs?}`, the entry and its refs in the language
-/// `lang` resolves to, the capability's descriptor in English.
+/// `docs.get`: `{entry, module, enabled, capability?, refs?}`, the entry and its refs in the
+/// language `lang` resolves to, the capability's descriptor in English.
 pub(crate) fn get(
     store: &mut DocStore,
     caps: &CapabilityRegistry,

@@ -371,8 +371,8 @@ fn contract_files_hold_channels_and_api_descriptions() {
 const ARMOR_MD: &str = "+++\nid = \"guard::Armor\"\nsummary = \"Armor that soaks damage.\"\n+++\n\n\
                         ## Fields\n\n- `soak`: Damage taken off each hit.\n";
 
-const RAISE_MD: &str = "+++\nid = \"op.guard.raise\"\nsummary = \"Raise the shield before a hit.\"\n\
-                        +++\n\nThe guard takes less damage.\n\n1. Call `guard.raise`.\n";
+const RAISE_MD: &str = "+++\nid = \"op.guard.raise\"\n\
+                        summary = \"Raise the shield before a hit.\"\n+++\n\nThe guard takes less damage.\n\n1. Call `guard.raise`.\n";
 
 const ARMOR_ZH: &str =
     "[\"guard::Armor\"]\nsummary = \"抵消伤害的护甲。\"\nsource = \"0000000000000000\"\n";
