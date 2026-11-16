@@ -1064,10 +1064,10 @@ pub mod rt {
 /// luna_abi::luna_module!(CounterModule, manifest = "module.toml");
 /// ```
 ///
-/// The manifest's path is relative to the crate's directory, and the crate's build script
-/// writes its JSON form to `OUT_DIR/<path>.json` (`luna_data::build::json("module.toml")`), which
-/// the macro includes, so no TOML is read where the module is linked. Generated code that has
-/// the JSON at hand passes it instead, `manifest_json = include_str!("module.json")`.
+/// `manifest =` takes a path inside the crate's directory, and the crate's build script writes
+/// its JSON form to `OUT_DIR/<path>.json` (`luna_data::build::json("module.toml")`), which the
+/// macro includes, so no TOML is read where the module is linked. A manifest anywhere else, or
+/// JSON generated code has at hand, is passed as `manifest_json = include_str!(...)`.
 ///
 /// A crate whose build script lists its Markdown doc files and tables
 /// ([`docs::embed_files`]) passes them too, `doc_files = luna_abi::embedded_docs!()`.
