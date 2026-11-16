@@ -13,7 +13,7 @@ use crate::atom::{Atom, Name};
 use crate::heap::{Tracer, Value};
 use crate::limits::MAX_REENTRIES;
 use crate::object::Completion;
-use crate::runtime::{Exception, Room, Runtime};
+use crate::runtime::{Exception, Runtime};
 
 /// A proxy's target and handler, both `null` once it is revoked; and whether it is callable
 /// and constructible, which its target decided when it was made.
@@ -445,11 +445,14 @@ impl Runtime {
                 return Err(rt.type_error("ownKeys' trap gave no object"));
             };
             let length = rt.length_of(&array)?;
-            let room = rt.room(length.saturating_mul(Room::KEY))?;
+            // The keys and the set of them grow with what the trap gave, not its `length`:
+            // four values' room a key.
+            let mut growing = None;
             let mut keys = Vec::new();
             let mut seen = HashSet::new();
             for index in 0..length {
                 rt.charge(1)?;
+                rt.room_for(&mut growing, 4 * (keys.len() as u64 + 1))?;
                 let element = rt.element(&array, index)?;
                 let is_key = crate::string::JsString::from_value(&element).is_some()
                     || crate::atom::Symbol::from_value(&element).is_some();
@@ -464,6 +467,10 @@ impl Runtime {
                 }
                 keys.push(key);
             }
+            let room = match growing {
+                Some(room) => room,
+                None => rt.room(0)?,
+            };
             let extensible = rt.is_extensible(&target)?;
             let target_keys = rt.own_property_keys(&target)?;
             let (mut configurable, mut fixed) = (Vec::new(), Vec::new());

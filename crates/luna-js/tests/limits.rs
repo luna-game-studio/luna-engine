@@ -1610,3 +1610,13 @@ fn a_unit_of_fuel_spent_on_collections_and_weak_references_takes_about_as_long_a
     }
     assert!(slower.is_empty(), "{slower:#?}");
 }
+
+#[test]
+fn an_own_keys_trap_s_declared_length_takes_no_room_before_its_keys_are_read() {
+    let mut host = with_memory(baseline() + 16 * 1024 * 1024);
+    let source =
+        "var p = new Proxy({}, { ownKeys: function () { return { length: 2 ** 32 - 1 }; } });
+        try { Reflect.ownKeys(p); } catch (e) { print(e.name); }";
+    host.run("test.js", source).unwrap();
+    assert_eq!(host.take_output(), "TypeError\n");
+}
