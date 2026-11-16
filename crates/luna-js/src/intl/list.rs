@@ -193,7 +193,7 @@ fn strings_of(
             }
             return Ok(list);
         }
-        let array = match rt.is_array(&iterable)? {
+        let array = match rt.is_array(iterable)? {
             true => iterable.to_ref::<JsObject>(),
             false => None,
         };

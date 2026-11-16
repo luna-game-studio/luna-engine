@@ -52,7 +52,7 @@ pub(crate) fn can_be_held_weakly(rt: &Runtime, value: &Value) -> bool {
         return true;
     }
     match Symbol::from_value(value) {
-        Some(symbol) => rt.symbol_registry.1.get(&symbol.name().atom()).is_none(),
+        Some(symbol) => !rt.symbol_registry.1.contains_key(&symbol.name().atom()),
         None => false,
     }
 }

@@ -46,7 +46,7 @@ fn hashed(key: &Value) -> Hashed {
 /// ECMA-262's CanonicalizeKeyedCollectionKey: `-0` as `+0`.
 pub(crate) fn canonical(key: Value) -> Value {
     match key.as_number() {
-        Some(number) if number == 0.0 => Value::int32(0),
+        Some(0.0) => Value::int32(0),
         _ => key,
     }
 }
