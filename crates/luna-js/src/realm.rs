@@ -155,11 +155,13 @@ pub enum Intrinsic {
     IntlDurationFormatPrototype,
     /// %Intl%.[[FallbackSymbol]], the key a legacy-constructed format sits under.
     IntlFallbackSymbol,
+    /// `eval`: a call of it by that name is a direct eval.
+    Eval,
 }
 
 impl Intrinsic {
     /// How many intrinsics a realm's table has room for.
-    const COUNT: usize = Intrinsic::IntlFallbackSymbol as usize + 1;
+    const COUNT: usize = Intrinsic::Eval as usize + 1;
 }
 
 /// The prototypes of `Error` and of the native errors.
@@ -205,6 +207,8 @@ pub struct Realm {
     sites: usize,
     /// How many codes `templates` kept when it last let go of those nothing else holds.
     kept: usize,
+    /// Whether `eval` and the constructors of functions compile strings in the realm.
+    compile_strings: bool,
 }
 
 impl Realm {
@@ -254,7 +258,7 @@ impl Realm {
 }
 
 impl Accounted for Realm {
-    const SIZE: u64 = 184 + 8 * Intrinsic::COUNT as u64;
+    const SIZE: u64 = 192 + 8 * Intrinsic::COUNT as u64;
 
     fn extra(&self) -> u64 {
         40 * self.lexicals.len() as u64 + 48 * self.templates.len() as u64 + 24 * self.sites as u64
@@ -300,6 +304,7 @@ impl Runtime {
             template_index: HashMap::new(),
             sites: 0,
             kept: 0,
+            compile_strings: true,
         });
         let outer = self.enter(&realm);
 
@@ -344,6 +349,23 @@ impl Runtime {
             self.leave(outer);
         }
         realm
+    }
+
+    /// Lets `eval` and the constructors of functions compile strings in `realm`, or makes
+    /// them throw an `EvalError` there instead.
+    pub fn set_compile_strings(&mut self, realm: &Ref<Realm>, allowed: bool) {
+        self.heap.get_mut(realm).compile_strings = allowed;
+    }
+
+    /// An `EvalError` when the current realm compiles no strings.
+    pub(crate) fn can_compile_strings(&mut self) -> Result<(), Exception> {
+        match self.heap.get(&self.realm()).compile_strings {
+            true => Ok(()),
+            false => Err(Exception::new(self.error(
+                Intrinsic::EvalErrorPrototype,
+                "the realm does not compile code from strings",
+            ))),
+        }
     }
 
     /// The current realm: the one of the function that is running, or the first one made.
@@ -530,10 +552,12 @@ impl Runtime {
     }
 
     /// ECMA-262's CreateGlobalFunctionBinding for a script's function declaration.
+    /// An eval's declaration makes a binding that `delete` can take away: `deletable`.
     pub(crate) fn define_global_function(
         &mut self,
         name: &Name,
         function: Value,
+        deletable: bool,
     ) -> Result<(), Exception> {
         let global = self.global();
         let own = self.get_own_property(&global, name.atom())?;
@@ -542,6 +566,7 @@ impl Runtime {
                 value: Some(function.clone()),
                 ..Descriptor::default()
             },
+            _ if deletable => Descriptor::data(function.clone(), Flags::ALL),
             _ => Descriptor::data(function.clone(), Flags::WRITABLE.with(Flags::ENUMERABLE)),
         };
         if !self.define_own_property(&global, name, &binding)? {
@@ -591,7 +616,10 @@ impl Runtime {
                 return Err(cannot(self, name));
             }
         }
-        let flags = Flags::WRITABLE.with(Flags::ENUMERABLE);
+        let flags = match globals.deletable {
+            true => Flags::ALL,
+            false => Flags::WRITABLE.with(Flags::ENUMERABLE),
+        };
         let binding = Descriptor::data(Value::UNDEFINED, flags);
         // A function's property comes before a `var`'s: it is made here, and the script's
         // first instructions give it its function.

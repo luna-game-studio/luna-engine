@@ -102,7 +102,11 @@ fn top_level_await_evaluates_the_graph_in_ecma_262_s_asynchronous_order() {
     let right = "import './bottom.js'; print('right');";
     let main = "import './left.js'; import './right.js'; print('main');";
     let printed = run(
-        &[("bottom.js", bottom), ("left.js", left), ("right.js", right)],
+        &[
+            ("bottom.js", bottom),
+            ("left.js", left),
+            ("right.js", right),
+        ],
         main,
     )
     .unwrap();
@@ -264,4 +268,224 @@ fn a_load_error_from_the_host_reaches_the_importer_with_its_message() {
     assert!(failed.contains("no module called 'missing.js'"), "{failed}");
     let main = "import('./missing.js').catch(e => print(e.message));";
     assert_eq!(run(&[], main).unwrap(), "no module called 'missing.js'\n");
+}
+
+/// An embedder whose `import.meta` has `count` properties.
+#[derive(Clone)]
+struct Meta {
+    sources: Sources,
+    count: usize,
+}
+
+impl Embedder for Meta {
+    fn load_module(
+        &mut self,
+        referrer: &str,
+        specifier: &str,
+        attributes: &[(String, String)],
+    ) -> Result<ModuleSource, String> {
+        self.sources.load_module(referrer, specifier, attributes)
+    }
+
+    fn import_meta(&mut self, _: &str) -> Vec<(String, String)> {
+        (0..self.count)
+            .map(|n| (format!("p{n}"), String::new()))
+            .collect()
+    }
+}
+
+/// The fuel `main` takes as a module over `files`, its jobs and what it owes included,
+/// after `setup` ran as a script.
+fn fuel_of(files: &[(&str, String)], setup: &str, main: &str, meta: usize) -> u64 {
+    let limits = luna_js::limits::Limits {
+        fuel: luna_js::limits::Fuel::Units(1 << 40),
+        ..Default::default()
+    };
+    let mut host = Host::with_limits(limits);
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(name, text)| (*name, text.as_str()))
+        .collect();
+    let sources = Sources::with(&files);
+    host.rt.set_host(Box::new(Meta {
+        sources,
+        count: meta,
+    }));
+    host.run("setup.js", setup).unwrap();
+    host.run("empty.js", "").unwrap();
+    let before = host.rt.fuel_used();
+    // What the evaluation is rejected with does not matter here.
+    let _ = host.run_module("main.js", main);
+    host.run("empty.js", "").unwrap();
+    host.rt.fuel_used() - before
+}
+
+/// `count` module names and texts: `make(n)` is the text of the `n`th, `m{n}.js`.
+fn many(count: usize, make: impl Fn(usize) -> String) -> Vec<(String, String)> {
+    (0..count).map(|n| (format!("m{n}.js"), make(n))).collect()
+}
+
+fn borrowed(files: &[(String, String)]) -> Vec<(&str, String)> {
+    files
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.clone()))
+        .collect()
+}
+
+#[test]
+fn each_module_a_graph_loads_and_evaluates_costs_a_unit_for_each() {
+    // Empty modules: compiling them costs nothing. What is left is about 7.4 units each, a
+    // unit of it the load and a unit the evaluation.
+    const COUNT: usize = 1000;
+    let files = many(COUNT, |_| String::new());
+    let imports: String = (0..COUNT).map(|n| format!("import './m{n}.js';")).collect();
+    let loaded = fuel_of(&borrowed(&files), "", &imports, 0);
+    let unloaded = fuel_of(&borrowed(&files), "", &format!("/*{imports}*/"), 0);
+    let each = (loaded - unloaded) as f64 / COUNT as f64;
+    assert!(each >= 7.0, "{each} units for each module");
+}
+
+#[test]
+fn compiling_a_module_costs_a_unit_a_byte_of_its_text() {
+    const BYTES: usize = 1 << 20;
+    let long = [("m.js", format!("/*{}*/", "a".repeat(BYTES)))];
+    let short = [("m.js", "/**/".to_string())];
+    let main = "import './m.js';";
+    let compiled = fuel_of(&long, "", main, 0) - fuel_of(&short, "", main, 0);
+    assert!(compiled >= BYTES as u64, "{compiled}");
+}
+
+#[test]
+fn resolving_an_import_through_star_exports_costs_a_unit_a_module() {
+    const DEPTH: usize = 200;
+    let files = many(DEPTH + 1, |n| match n {
+        DEPTH => "export const x = 1;".to_string(),
+        n => format!("export * from './m{}.js';", n + 1),
+    });
+    let named = fuel_of(&borrowed(&files), "", "import { x } from './m0.js';", 0);
+    let plain = fuel_of(&borrowed(&files), "", "import       './m0.js';", 0);
+    assert!(named - plain >= DEPTH as u64, "{}", named - plain);
+}
+
+#[test]
+fn a_namespace_costs_a_unit_a_name_to_list_resolve_and_sort_and_its_keys_a_unit_each() {
+    const NAMES: usize = 1000;
+    let exports: Vec<String> = (0..NAMES).map(|n| format!("a{n} = {n}")).collect();
+    let files = [("m0.js", format!("export const {};", exports.join(", ")))];
+    let namespace = fuel_of(&files, "", "import * as ns from './m0.js';", 0);
+    let plain = fuel_of(&files, "", "import         './m0.js';     ", 0);
+    let made = namespace - plain;
+    assert!(made >= 3 * NAMES as u64, "{made}");
+    let keys = fuel_of(
+        &files,
+        "",
+        "import * as ns from './m0.js'; Reflect.ownKeys(ns);",
+        0,
+    );
+    let none = fuel_of(
+        &files,
+        "",
+        "import * as ns from './m0.js'; Reflect.ownKeys({});",
+        0,
+    );
+    assert!(keys - none >= NAMES as u64, "{}", keys - none);
+}
+
+#[test]
+fn binding_imports_costs_a_unit_an_import_and_a_unit_a_slot() {
+    const NAMES: usize = 1000;
+    let exports: Vec<String> = (0..NAMES).map(|n| format!("a{n} = {n}")).collect();
+    let files = [("m0.js", format!("export const {};", exports.join(", ")))];
+    let names: Vec<String> = (0..NAMES).map(|n| format!("a{n}")).collect();
+    let list = names.join(", ");
+    let imported = fuel_of(
+        &files,
+        "",
+        &format!("import {{ {list} }} from './m0.js';"),
+        0,
+    );
+    // The same text, compiled alike, with the names in a comment.
+    let plain = fuel_of(&files, "", &format!("import /*{list}*/ './m0.js';"), 0);
+    // A unit each to resolve, to bind and to make the binding's slot.
+    let bound = imported - plain;
+    assert!(bound >= 3 * NAMES as u64, "{bound}");
+}
+
+#[test]
+fn modules_an_awaiting_module_leaves_ready_cost_a_unit_each_when_it_settles() {
+    const PARENTS: usize = 2000;
+    let parents = |leaf: &str| {
+        let mut files = many(PARENTS, |_| "import './leaf.js';".to_string());
+        files.push(("leaf.js".to_string(), leaf.to_string()));
+        files
+    };
+    let imports: String = (0..PARENTS)
+        .map(|n| format!("import './m{n}.js';"))
+        .collect();
+    let fulfilled = fuel_of(&borrowed(&parents("await 0;")), "", &imports, 0);
+    let at_once = fuel_of(&borrowed(&parents("0;      ")), "", &imports, 0);
+    assert!(
+        fulfilled - at_once >= PARENTS as u64,
+        "{}",
+        fulfilled - at_once
+    );
+    let rejected = fuel_of(&borrowed(&parents("await 0; throw 1;")), "", &imports, 0);
+    let thrown = fuel_of(&borrowed(&parents("throw 1;         ")), "", &imports, 0);
+    // A unit each to reject, to evaluate and to leave ready.
+    assert!(
+        rejected - thrown >= 3 * PARENTS as u64 - 100,
+        "{}",
+        rejected - thrown
+    );
+}
+
+#[test]
+fn import_attributes_cost_a_unit_a_key_and_import_meta_a_unit_a_property() {
+    const KEYS: usize = 5000;
+    let files = [("m.js", String::new())];
+    let setup = format!(
+        "var big = {{}}; for (var i = 0; i < {KEYS}; i++) big['k' + i] = 'x'; var small = {{}};"
+    );
+    let many = fuel_of(
+        &files,
+        &setup,
+        "import('./m.js', { with: big }).catch(() => {});",
+        0,
+    );
+    let few = fuel_of(
+        &files,
+        &setup,
+        "import('./m.js', { with: small }).catch(() => {});",
+        0,
+    );
+    // A unit a key to list them, and a unit a key to read it; the source is shorter.
+    assert!(many - few >= 2 * KEYS as u64 - 100, "{}", many - few);
+    let meta = fuel_of(&files, "", "import.meta;", KEYS);
+    let none = fuel_of(&files, "", "0;          ", KEYS);
+    assert!(meta - none >= KEYS as u64, "{}", meta - none);
+}
+
+#[test]
+fn a_json_module_costs_a_unit_for_each_64_bytes_of_its_text() {
+    const BYTES: usize = 1 << 20;
+    let long = [("d.json", format!("\"{}\"", "a".repeat(BYTES)))];
+    let short = [("d.json", "\"\"".to_string())];
+    let main = "import d from './d.json' with { type: 'json' };";
+    let parsed = fuel_of(&long, "", main, 0) - fuel_of(&short, "", main, 0);
+    assert!(parsed >= (BYTES / 64) as u64, "{parsed}");
+}
+
+#[test]
+fn a_graph_deeper_than_the_re_entries_allowed_is_a_range_error() {
+    const DEPTH: usize = 400;
+    let files = many(DEPTH + 1, |n| match n {
+        DEPTH => "export const x = 1;".to_string(),
+        n => format!("export * from './m{}.js';", n + 1),
+    });
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(n, t)| (n.as_str(), t.as_str()))
+        .collect();
+    let failed = run(&files, "import { x } from './m0.js';").unwrap_err();
+    assert!(failed.starts_with("RangeError"), "{failed}");
 }

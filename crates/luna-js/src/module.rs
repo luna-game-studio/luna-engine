@@ -18,7 +18,9 @@ use crate::bytecode::Code;
 use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
 use crate::interp::VarRef;
 use crate::job::Job;
-use crate::object::{Class, Completion, Descriptor, Flags, FunctionKind, JsObject, Object, same_value};
+use crate::object::{
+    Class, Completion, Descriptor, Flags, FunctionKind, JsObject, Object, same_value,
+};
 use crate::realm::Realm;
 use crate::runtime::{Exception, Runtime};
 use crate::string::JsString;
@@ -138,7 +140,11 @@ impl Trace for Module {
     const KIND: Kind = Kind::Internal;
 
     fn trace(&self, tracer: &mut Tracer<'_>) {
-        let values = self.loaded.iter().chain(&self.env).chain(&self.async_parents);
+        let values = self
+            .loaded
+            .iter()
+            .chain(&self.env)
+            .chain(&self.async_parents);
         values.for_each(|value| tracer.value(value));
         let own = [
             &self.function,
@@ -181,9 +187,7 @@ pub(crate) struct Modules {
 
 impl Runtime {
     fn module<'a>(&'a self, value: &'a Value) -> &'a Module {
-        self.heap
-            .payload::<Module>(value)
-            .expect("a module record")
+        self.heap.payload::<Module>(value).expect("a module record")
     }
 
     fn module_mut<'a>(&'a mut self, value: &'a Value) -> &'a mut Module {
@@ -293,7 +297,11 @@ impl Runtime {
             let message = format!("the module type '{kind}' is not supported");
             return Err(self.type_error(&message));
         }
-        let key = (referrer.to_string(), request.specifier.clone(), kind.clone());
+        let key = (
+            referrer.to_string(),
+            request.specifier.clone(),
+            kind.clone(),
+        );
         if let Some(module) = self.modules.by_request.get(&key) {
             return Ok(module.clone());
         }
@@ -366,7 +374,10 @@ impl Runtime {
 
     /// Runs `step` one level deeper into a graph of modules, counted as a call from native
     /// code: a graph deeper than the re-entries a runtime allows ends in a `RangeError`.
-    fn deeper<T>(&mut self, step: impl FnOnce(&mut Self) -> Result<T, Exception>) -> Result<T, Exception> {
+    fn deeper<T>(
+        &mut self,
+        step: impl FnOnce(&mut Self) -> Result<T, Exception>,
+    ) -> Result<T, Exception> {
         if self.reentries == crate::limits::MAX_REENTRIES {
             return Err(self.range_error("Maximum call stack size exceeded"));
         }
@@ -402,7 +413,10 @@ impl Runtime {
                 .chain(info.indirect.iter().map(|(name, ..)| name.clone()))
                 .collect(),
         };
-        let stars: Vec<Value> = record.info.iter().flat_map(|info| &info.stars)
+        let stars: Vec<Value> = record
+            .info
+            .iter()
+            .flat_map(|info| &info.stars)
             .map(|request| record.loaded[*request as usize].clone())
             .collect();
         self.charge(1 + own.len() as u64)?;
@@ -502,7 +516,10 @@ impl Runtime {
         let mut names = Vec::new();
         for name in exported {
             let resolution = self.resolve_export(module, &name, &mut Vec::new())?;
-            if matches!(resolution, Resolution::Binding(..) | Resolution::Namespace(_)) {
+            if matches!(
+                resolution,
+                Resolution::Binding(..) | Resolution::Namespace(_)
+            ) {
                 names.push(name);
             }
         }
@@ -546,18 +563,32 @@ impl Runtime {
 
     /// The value of the export `atom` of the namespace object `object`: what its binding
     /// holds, or `None` when the namespace has no such export.
-    pub(crate) fn namespace_value(&mut self, object: &Object, atom: Atom) -> Result<Option<Value>, Exception> {
+    pub(crate) fn namespace_value(
+        &mut self,
+        object: &Object,
+        atom: Atom,
+    ) -> Result<Option<Value>, Exception> {
         let Class::ModuleNamespace(namespace) = self.heap.get(object).class() else {
             return Ok(None);
         };
-        let Some(name) = namespace.names.iter().find(|name| name.atom() == atom).cloned() else {
+        let Some(name) = namespace
+            .names
+            .iter()
+            .find(|name| name.atom() == atom)
+            .cloned()
+        else {
             return Ok(None);
         };
         let module = namespace.module.clone();
         match self.resolve_export(&module, &name, &mut Vec::new())? {
             Resolution::Binding(target, slot) => {
                 let cell = self.module(&target).env[slot as usize].clone();
-                let held = self.heap.payload::<VarRef>(&cell).expect("a binding").0.clone();
+                let held = self
+                    .heap
+                    .payload::<VarRef>(&cell)
+                    .expect("a binding")
+                    .0
+                    .clone();
                 if held.is_uninitialized() {
                     let message = format!(
                         "cannot access '{}' before initialization",
@@ -574,7 +605,12 @@ impl Runtime {
 
     /// `[[DefineOwnProperty]]` of a namespace object for a string key: no change but to
     /// what the export already is.
-    pub(crate) fn namespace_define(&mut self, object: &Object, key: &Name, descriptor: &Descriptor) -> Result<bool, Exception> {
+    pub(crate) fn namespace_define(
+        &mut self,
+        object: &Object,
+        key: &Name,
+        descriptor: &Descriptor,
+    ) -> Result<bool, Exception> {
         let Some(current) = self.get_own_property(object, key.atom())? else {
             return Ok(false);
         };
@@ -606,7 +642,12 @@ impl Runtime {
     }
 
     /// ECMA-262's InnerModuleLinking.
-    fn inner_link(&mut self, module: &Value, stack: &mut Vec<Value>, mut index: u32) -> Result<u32, Exception> {
+    fn inner_link(
+        &mut self,
+        module: &Value,
+        stack: &mut Vec<Value>,
+        mut index: u32,
+    ) -> Result<u32, Exception> {
         let record = self.module(module);
         if record.status != Status::Unlinked {
             return Ok(index);
@@ -644,7 +685,11 @@ impl Runtime {
     fn initialize_environment(&mut self, module: &Value) -> Result<(), Exception> {
         let record = self.module(module);
         let info = record.info.as_ref().expect("a module of JavaScript");
-        let indirect: Vec<Name> = info.indirect.iter().map(|(name, ..)| name.clone()).collect();
+        let indirect: Vec<Name> = info
+            .indirect
+            .iter()
+            .map(|(name, ..)| name.clone())
+            .collect();
         let imports = info.imports.clone();
         let (slots, init) = (info.slots.clone(), info.init.clone());
         let loaded = record.loaded.clone();
@@ -675,14 +720,22 @@ impl Runtime {
             let cell = self.module(module).env[at].clone();
             self.heap.payload_mut::<VarRef>(&cell).expect("a binding").0 = module.clone();
         }
-        let realm = self.module(module).realm.to_ref::<Realm>().expect("a realm");
+        let realm = self
+            .module(module)
+            .realm
+            .to_ref::<Realm>()
+            .expect("a realm");
         let outer = self.enter(&realm);
         let made = (|| {
             let env = self.module(module).env.clone();
             self.charge(env.len() as u64)?;
             let init = self.module_closure(init, &env);
             self.run_closure(&init, Value::UNDEFINED, Value::UNDEFINED, &[], false)?;
-            let body = self.module(module).body.clone().expect("a module of JavaScript");
+            let body = self
+                .module(module)
+                .body
+                .clone()
+                .expect("a module of JavaScript");
             let function = self.module_closure(body, &env);
             self.module_mut(module).function = function;
             Ok(())
@@ -744,7 +797,12 @@ impl Runtime {
     }
 
     /// ECMA-262's InnerModuleEvaluation.
-    fn inner_evaluate(&mut self, module: &Value, stack: &mut Vec<Value>, mut index: u32) -> Result<u32, Exception> {
+    fn inner_evaluate(
+        &mut self,
+        module: &Value,
+        stack: &mut Vec<Value>,
+        mut index: u32,
+    ) -> Result<u32, Exception> {
         let record = self.module(module);
         match record.status {
             Status::EvaluatingAsync | Status::Evaluated => {
@@ -779,7 +837,9 @@ impl Runtime {
             }
             if self.module(&required).async_evaluation {
                 self.module_mut(module).pending += 1;
-                self.module_mut(&required).async_parents.push(module.clone());
+                self.module_mut(&required)
+                    .async_parents
+                    .push(module.clone());
             }
         }
         let record = self.module(module);
@@ -826,7 +886,8 @@ impl Runtime {
     /// goes on with the modules that wait for it.
     fn execute_async(&mut self, module: &Value) -> Result<(), Exception> {
         let function = self.module(module).function.clone();
-        let promise = self.run_closure(&function, Value::UNDEFINED, Value::UNDEFINED, &[], false)?;
+        let promise =
+            self.run_closure(&function, Value::UNDEFINED, Value::UNDEFINED, &[], false)?;
         let (fulfilled, rejected) = (
             Handler::ModuleFulfilled(module.clone()),
             Handler::ModuleRejected(module.clone()),
@@ -898,7 +959,11 @@ impl Runtime {
     }
 
     /// ECMA-262's AsyncModuleExecutionRejected.
-    pub(crate) fn module_rejected(&mut self, module: &Value, error: Value) -> Result<(), Exception> {
+    pub(crate) fn module_rejected(
+        &mut self,
+        module: &Value,
+        error: Value,
+    ) -> Result<(), Exception> {
         if self.module(module).status == Status::Evaluated {
             return Ok(());
         }
@@ -920,7 +985,12 @@ impl Runtime {
 
     /// ECMA-262's EvaluateImportCall past the evaluation of its operands: the promise of the
     /// namespace of the module `specifier` names, imported by `referrer`.
-    pub(crate) fn import_call(&mut self, referrer: &str, specifier: &Value, options: &Value) -> Completion {
+    pub(crate) fn import_call(
+        &mut self,
+        referrer: &str,
+        specifier: &Value,
+        options: &Value,
+    ) -> Completion {
         let promise = self.new_promise();
         match self.import_request(specifier, options) {
             Ok(request) => match self.load_request(referrer, &request) {
@@ -993,7 +1063,11 @@ impl Runtime {
 
     /// The job of an `import()` whose module and those it imports are loaded: links and
     /// evaluates it, and settles `promise` with its namespace once it is evaluated.
-    pub(crate) fn finish_import(&mut self, promise: &Value, module: &Value) -> Result<(), Exception> {
+    pub(crate) fn finish_import(
+        &mut self,
+        promise: &Value,
+        module: &Value,
+    ) -> Result<(), Exception> {
         if let Err(thrown) = self.link_module(module) {
             if thrown.terminated.is_some() {
                 return Err(thrown);

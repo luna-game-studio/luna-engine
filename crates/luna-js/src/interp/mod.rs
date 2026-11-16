@@ -98,7 +98,7 @@ pub(crate) enum Args<'a> {
 impl Runtime {
     /// Pushes the frame of a call of the closure `function`, whose result goes to the value
     /// stack at `result`. Nothing is pushed when it fails.
-    fn enter_closure(
+    pub(crate) fn enter_closure(
         &mut self,
         function: &Value,
         this: Value,
@@ -123,7 +123,11 @@ impl Runtime {
                 "the class constructor {} cannot be called without 'new'",
                 crate::testing::text(&code.name)
             );
-            return Err(self.type_error(&message));
+            // An error of the constructor's realm.
+            let outer = self.enter(&realm);
+            let error = self.type_error(&message);
+            self.leave(outer);
+            return Err(error);
         }
         let (this, new_target) = match code.kind {
             kind if kind.is_arrow() => (kept_this.clone(), kept_target.clone()),
@@ -512,15 +516,25 @@ impl Runtime {
         if frame.code.kind != CodeKind::DerivedConstructor {
             return Ok(frame.this.clone());
         }
+        // The errors are of the caller's realm: the call has ended.
+        let caller = frame.caller_realm.clone();
+        let in_caller = |rt: &mut Runtime, error: fn(&mut Runtime, &str) -> Exception, message| {
+            let outer = caller.as_ref().map(|realm| rt.enter(realm));
+            let error = error(rt, message);
+            if let Some(outer) = outer {
+                rt.leave(outer);
+            }
+            error
+        };
         if !value.is_undefined() {
             let message = "a derived class's constructor may return only an object or undefined";
-            return Err(self.type_error(message));
+            return Err(in_caller(self, Runtime::type_error, message));
         }
         let cell = self.stack[frame.base + frame.code.params as usize].clone();
         let this = self.load_ref(&cell, None)?;
         if this.is_uninitialized() {
             let message = "a derived class's constructor returned before calling super()";
-            return Err(self.reference_error(message));
+            return Err(in_caller(self, Runtime::reference_error, message));
         }
         Ok(this)
     }
@@ -780,7 +794,10 @@ impl Runtime {
             Op::InitGlobal => self.init_global(code.name(a[0]), get!(1)),
             Op::HasGlobal => set!(0, Value::boolean(self.has_global(code.name(a[1]))?)),
             Op::DeleteGlobal => set!(0, Value::boolean(self.delete_global(code.name(a[1]))?)),
-            Op::DefineGlobalFunction => self.define_global_function(code.name(a[0]), get!(1))?,
+            Op::DefineGlobalFunction => {
+                let deletable = code.globals.deletable;
+                self.define_global_function(code.name(a[0]), get!(1), deletable)?
+            }
 
             Op::NewRef => set!(0, self.heap.alloc(VarRef(Value::UNDEFINED)).into()),
             Op::NewRefUninit => set!(0, self.heap.alloc(VarRef(Value::UNINITIALIZED)).into()),
@@ -1161,6 +1178,67 @@ impl Runtime {
             Op::ImportMeta => {
                 let module = self.load_ref(&get!(1), None)?;
                 set!(0, self.import_meta(&module)?)
+            }
+            Op::CallEval | Op::CallEvalArray => {
+                let function = get!(1);
+                let (args, scope) = match op {
+                    Op::CallEval => {
+                        let first = base + a[3] as usize;
+                        (self.stack[first..first + a[4] as usize].to_vec(), a[5])
+                    }
+                    _ => {
+                        let array = self
+                            .heap
+                            .payload::<JsObject>(&self.stack[base + a[3] as usize]);
+                        let elements = array.and_then(JsObject::fast_elements);
+                        let elements = elements.expect("the arguments' array is dense");
+                        (elements.to_vec(), a[4])
+                    }
+                };
+                match self.direct_eval(&function, &args, code, scope, base)? {
+                    crate::eval::Direct::Done(value) => set!(0, value),
+                    crate::eval::Direct::Enter(eval) => {
+                        self.frames.last_mut().expect("a frame is running").pc = next;
+                        self.enter_eval(&eval, base + a[0] as usize)?;
+                        return Ok(Step::Enter);
+                    }
+                    crate::eval::Direct::Call => {
+                        if !self.is_callable(&function) {
+                            return Err(self.type_error("'eval' is not a function"));
+                        }
+                        set!(0, self.call(&function, &get!(2), &args)?)
+                    }
+                }
+            }
+            Op::ScopeFind => {
+                if get!(0).is_undefined() && self.scope_has(&get!(1), code.name(a[2]))? {
+                    set!(0, get!(1))
+                }
+            }
+            Op::ScopeGet => set!(0, self.scope_get(&get!(1), code.name(a[2]), code.strict)?),
+            Op::ScopeSet => self.scope_set(&get!(0), code.name(a[1]), get!(2), code.strict)?,
+            Op::ScopeDelete => {
+                let object: crate::object::Object = get!(1).to_ref().expect("a scope's object");
+                set!(
+                    0,
+                    Value::boolean(self.delete(&object, code.name(a[2]).atom())?)
+                )
+            }
+            Op::ScopeThis => {
+                let found = get!(1);
+                let with = found.to_ref::<JsObject>().is_some_and(|object| {
+                    !matches!(self.heap.get(&object).class(), Class::VarScope)
+                });
+                set!(0, if with { found } else { Value::UNDEFINED })
+            }
+            Op::NewVarScope => set!(0, self.var_scope()),
+            Op::ScopeDeclare => self.scope_declare(&get!(0), code.name(a[1]))?,
+            Op::ScopeDefine => self.scope_define(&get!(0), code.name(a[1]), get!(2))?,
+            Op::WithObject => set!(0, self.to_object(&get!(1))?.into()),
+            Op::JumpIfNotEval => {
+                if get!(0).bits() != self.intrinsic(Intrinsic::Eval).bits() {
+                    return Ok(jump(a[1]));
+                }
             }
             Op::SetLiteralProto => {
                 let proto = get!(1);

@@ -21,6 +21,7 @@ mod builtins;
 pub mod bytecode;
 mod compile;
 pub mod embed;
+mod eval;
 pub mod front;
 pub mod fuzz;
 #[allow(unsafe_code)]

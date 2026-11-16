@@ -33,7 +33,9 @@ pub trait Host: Send {
         attributes: &[(String, String)],
     ) -> Result<ModuleSource, String> {
         let _ = (referrer, attributes);
-        Err(format!("cannot load the module '{specifier}': the host loads none"))
+        Err(format!(
+            "cannot load the module '{specifier}': the host loads none"
+        ))
     }
 
     /// The properties of the `import.meta` object of the module called `module`, each a

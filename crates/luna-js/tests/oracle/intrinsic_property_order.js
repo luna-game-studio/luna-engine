@@ -60,9 +60,7 @@ var built = [];
 list("globalThis", globalThis, [
     "InternalError", "SuppressedError", "DisposableStack", "AsyncDisposableStack",
     "[Symbol.toStringTag]",
-], [
-    "eval",
-]);
+], []);
 list("Object", Object, [], []);
 list("Object.prototype", Object.prototype, [], []);
 list("Function", Function, [], []);

@@ -419,7 +419,8 @@ impl Runtime {
     /// a program throws a `SyntaxError` whose position is where it stops being one.
     pub fn compile(&mut self, name: &str, text: &str, goal: Goal) -> Result<Ref<Code>, Exception> {
         self.charge(text.len() as u64)?;
-        compile(self, name, text, goal).map_err(|(error, source)| self.compile_error(name, error, &source))
+        compile(self, name, text, goal)
+            .map_err(|(error, source)| self.compile_error(name, error, &source))
     }
 
     /// Compiles `text`, the module called `name`: its body's code and its records' entries.
@@ -433,8 +434,41 @@ impl Runtime {
             .map_err(|(error, source)| self.compile_error(name, error, &source))
     }
 
+    /// Compiles `text`, the code of an eval, in the scope `scope` describes.
+    pub(crate) fn compile_eval(
+        &mut self,
+        name: &str,
+        text: &JsString,
+        scope: &crate::bytecode::EvalScope,
+        super_property: bool,
+    ) -> Result<Ref<Code>, Exception> {
+        self.charge(text.len() as u64)?;
+        // shortcut: a lone surrogate of the text reads as U+FFFD, until the front end
+        // takes UTF-16.
+        let text = crate::testing::text(text);
+        crate::compile::compile_eval(self, name, &text, scope, super_property)
+            .map_err(|(error, source)| self.compile_error(name, error, &source))
+    }
+
+    /// Compiles `text`, the source of a function the constructor of functions made.
+    pub(crate) fn compile_function(
+        &mut self,
+        text: &str,
+        kind: crate::bytecode::CodeKind,
+        parts: (u32, u32, u32),
+    ) -> Result<Ref<Code>, Exception> {
+        self.charge(text.len() as u64)?;
+        crate::compile::compile_function(self, text, kind, parts)
+            .map_err(|(error, source)| self.compile_error("anonymous", error, &source))
+    }
+
     /// The exception of a compile that failed.
-    fn compile_error(&mut self, name: &str, error: crate::front::SyntaxError, source: &crate::bytecode::Source) -> Exception {
+    fn compile_error(
+        &mut self,
+        name: &str,
+        error: crate::front::SyntaxError,
+        source: &crate::bytecode::Source,
+    ) -> Exception {
         if let Some(why) = error.stopped {
             return Exception::terminated(why);
         }

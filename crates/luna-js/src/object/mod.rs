@@ -44,6 +44,8 @@ pub enum Class {
     Function(Box<Function>),
     BoundFunction(Box<Bound>),
     Arguments,
+    /// The variables a sloppy direct eval declares in a function, which only names reach.
+    VarScope,
     Error,
     /// A wrapper of the boolean it holds; so the next four of their primitives.
     Boolean(Value),
@@ -934,7 +936,9 @@ impl Runtime {
                 return Ok(self.typed_get(&view, index));
             }
             if self.namespace_key(&current, atom) {
-                return Ok(self.namespace_value(&current, atom)?.unwrap_or(Value::UNDEFINED));
+                return Ok(self
+                    .namespace_value(&current, atom)?
+                    .unwrap_or(Value::UNDEFINED));
             }
             match self.own(&current, atom) {
                 Some(Own::Slot(slot, flags)) if flags.has(Flags::ACCESSOR) => {

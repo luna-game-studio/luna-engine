@@ -45,7 +45,7 @@ impl<'a> Compiler<'a, '_> {
         self.read(inner, value);
         let outer = self.symbol(twin);
         match outer.var {
-            Var::Global(name) if self.blocks.made.contains(&twin) => {
+            Var::Global(name) if self.blocks.made.contains(&twin) && outer.found.is_none() => {
                 self.emit(Op::SetGlobalTwin, &[name, value]);
             }
             _ => self.write(outer, value),
@@ -86,9 +86,11 @@ impl<'a> Compiler<'a, '_> {
 
     fn stmt_inner(&mut self, statement: &Statement<'a>) -> Compiled {
         match statement {
-            Statement::ExpressionStatement(statement) => {
-                self.value(&statement.expression)?;
-            }
+            Statement::ExpressionStatement(statement) => match self.f().completion {
+                // The value of the script or eval that the statement is last in.
+                Some(completion) => self.expr(&statement.expression, completion)?,
+                None => _ = self.value(&statement.expression)?,
+            },
             Statement::VariableDeclaration(declaration) => self.declaration(declaration)?,
             Statement::BlockStatement(block) => self.block(block)?,
             // Not in a list of statements, whose declarations are bound when it is entered:
@@ -102,9 +104,14 @@ impl<'a> Compiler<'a, '_> {
                     self.leave_function(value);
                 }
             },
-            Statement::TryStatement(statement) => self.try_statement(statement)?,
+            Statement::TryStatement(statement) => {
+                self.reset_completion();
+                self.try_statement(statement)?
+            }
+            Statement::WithStatement(with) => self.with(with)?,
             Statement::EmptyStatement(_) | Statement::DebuggerStatement(_) => {}
             Statement::IfStatement(first) => {
+                self.reset_completion();
                 // `else if` chains are as deep as they are long: a loop follows them.
                 let end = self.label();
                 let mut branch = &**first;
@@ -132,6 +139,7 @@ impl<'a> Compiler<'a, '_> {
                 self.bind(end);
             }
             Statement::WhileStatement(while_loop) => {
+                self.reset_completion();
                 let (top, done) = self.begin_loop();
                 self.bind(top);
                 let test = self.operand(&while_loop.test, true)?;
@@ -141,6 +149,7 @@ impl<'a> Compiler<'a, '_> {
                 self.end_loop(done);
             }
             Statement::DoWhileStatement(do_loop) => {
+                self.reset_completion();
                 let body = self.label();
                 let (test, done) = self.begin_loop();
                 self.bind(body);
@@ -150,9 +159,18 @@ impl<'a> Compiler<'a, '_> {
                 self.jump(Op::JumpIfTrue, Some(condition), body);
                 self.end_loop(done);
             }
-            Statement::ForStatement(for_loop) => self.for_loop(for_loop)?,
-            Statement::ForInStatement(for_in) => self.for_in(for_in)?,
-            Statement::ForOfStatement(for_of) => self.for_of(for_of)?,
+            Statement::ForStatement(for_loop) => {
+                self.reset_completion();
+                self.for_loop(for_loop)?
+            }
+            Statement::ForInStatement(for_in) => {
+                self.reset_completion();
+                self.for_in(for_in)?
+            }
+            Statement::ForOfStatement(for_of) => {
+                self.reset_completion();
+                self.for_of(for_of)?
+            }
             Statement::BreakStatement(statement) => {
                 let label = statement.label.as_ref().map(|label| label.name.as_str());
                 self.leave_to(label, false);
@@ -194,7 +212,10 @@ impl<'a> Compiler<'a, '_> {
                 self.f().control.pop();
                 self.bind(done);
             }
-            Statement::SwitchStatement(switch) => self.switch(switch)?,
+            Statement::SwitchStatement(switch) => {
+                self.reset_completion();
+                self.switch(switch)?
+            }
             Statement::ClassDeclaration(class) => {
                 let constructor = self.temp();
                 self.class(class, super::class::ClassName::Units(&[]), constructor)?;
@@ -232,7 +253,7 @@ impl<'a> Compiler<'a, '_> {
             let (symbol, binding) = self.binding(identifier);
             let mark = self.f().b.top;
             match (&declarator.init, binding.var) {
-                (Some(init), super::Var::Reg(register)) => {
+                (Some(init), super::Var::Reg(register)) if binding.found.is_none() => {
                     self.expr_into_binding(init, identifier.name.as_str(), register)?;
                     self.initialize(symbol, binding, register);
                 }

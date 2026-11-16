@@ -154,6 +154,7 @@ impl<'a> Compiler<'a, '_> {
             && let resolved = self.reference(identifier)
             && let Var::Reg(register) = resolved.var
             && !resolved.check
+            && resolved.found.is_none()
         {
             return Ok(register);
         }
@@ -360,6 +361,9 @@ impl<'a> Compiler<'a, '_> {
         if let Expression::Super(_) = call.callee {
             return self.super_call(call, dst);
         }
+        if let Some(&site) = self.eval_calls.get(&call.span.start) {
+            return self.eval_call(call, site, dst);
+        }
         let (callee, this) = self.callee_parts(call)?;
         match self.arguments(&call.arguments, false)? {
             Arguments::Registers(first) => {
@@ -399,7 +403,7 @@ impl<'a> Compiler<'a, '_> {
     }
 
     /// Evaluates what a call calls and its `this`.
-    fn callee_parts(&mut self, call: &CallExpression<'a>) -> Compiled<(Reg, Reg)> {
+    pub(super) fn callee_parts(&mut self, call: &CallExpression<'a>) -> Compiled<(Reg, Reg)> {
         let (callee, this) = (self.temp(), self.temp());
         match call.callee.as_member_expression().map(member) {
             // A method call: the object is `this`.
@@ -428,6 +432,16 @@ impl<'a> Compiler<'a, '_> {
                     self.bind(short);
                     self.emit(Op::LoadUndefined, &[callee]);
                     self.bind(end);
+                }
+                // A name a `with` object has: the object is `this`.
+                Expression::Identifier(identifier) => {
+                    let resolved = self.reference(identifier);
+                    self.position(identifier.span);
+                    self.read(resolved, callee);
+                    match resolved.found {
+                        Some(found) => self.emit(Op::ScopeThis, &[this, found]),
+                        None => self.emit(Op::LoadUndefined, &[this]),
+                    }
                 }
                 _ => {
                     self.expr(&call.callee, callee)?;
@@ -815,10 +829,18 @@ impl<'a> Compiler<'a, '_> {
             UnaryOperator::BitwiseNot => Op::BitNot,
             UnaryOperator::Typeof => {
                 // A name that resolves to nothing has the type "undefined".
-                if let Expression::Identifier(identifier) = &unary.argument
-                    && let Var::Global(name) = self.reference(identifier).var
-                {
-                    self.emit(Op::GetGlobalOrUndefined, &[dst, name]);
+                if let Expression::Identifier(identifier) = &unary.argument {
+                    let resolved = self.reference(identifier);
+                    let name = resolved.name;
+                    self.position(identifier.span);
+                    self.branch(
+                        resolved.found,
+                        |c, object| c.emit(Op::ScopeGet, &[dst, object, name]),
+                        |c| match resolved.var {
+                            Var::Global(name) => c.emit(Op::GetGlobalOrUndefined, &[dst, name]),
+                            _ => c.read_here(resolved, dst),
+                        },
+                    );
                     self.emit(Op::TypeOf, &[dst, dst]);
                     return Ok(());
                 }
@@ -854,11 +876,19 @@ impl<'a> Compiler<'a, '_> {
                     }
                 }
             }
-            Expression::Identifier(identifier) => match self.reference(identifier).var {
-                Var::Global(name) => self.emit(Op::DeleteGlobal, &[dst, name]),
-                // A declared binding is never deleted.
-                _ => self.emit(Op::LoadFalse, &[dst]),
-            },
+            Expression::Identifier(identifier) => {
+                let resolved = self.reference(identifier);
+                let name = resolved.name;
+                self.branch(
+                    resolved.found,
+                    |c, object| c.emit(Op::ScopeDelete, &[dst, object, name]),
+                    |c| match resolved.var {
+                        Var::Global(name) => c.emit(Op::DeleteGlobal, &[dst, name]),
+                        // A declared binding is never deleted.
+                        _ => c.emit(Op::LoadFalse, &[dst]),
+                    },
+                );
+            }
             Expression::ChainExpression(chain) => {
                 return self.unsupported("delete of an optional chain", chain.span);
             }
@@ -976,7 +1006,12 @@ impl<'a> Compiler<'a, '_> {
             && let AssignmentTarget::AssignmentTargetIdentifier(identifier) = &assignment.left
         {
             let found = self.temp();
-            self.emit(Op::HasGlobal, &[found, global]);
+            let object = binding.found;
+            self.branch(
+                object,
+                |c, _| c.emit(Op::LoadTrue, &[found]),
+                |c| c.emit(Op::HasGlobal, &[found, global]),
+            );
             unresolved = Some((found, format!("{} is not defined", identifier.name)));
         }
         if operator != AssignmentOperator::Assign {

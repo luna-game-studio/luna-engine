@@ -1,0 +1,279 @@
+//! `eval`, direct and indirect, the `with` statement, and the constructors that make
+//! functions from text.
+
+use luna_js::bytecode::{Code, Constant, disassemble};
+use luna_js::front::Goal;
+use luna_js::heap::Ref;
+use luna_js::testing::Host;
+
+/// Runs `source` as a script and gives what it printed.
+fn run(source: &str) -> String {
+    let mut host = Host::new();
+    if let Err(thrown) = host.run("eval.js", source) {
+        panic!("{}", host.describe(&thrown));
+    }
+    host.take_output()
+}
+
+#[test]
+fn direct_eval_declares_vars_in_the_callers_function_in_sloppy_mode() {
+    let printed = run("var x = 'global';
+         function f() {
+             eval('var x = \"local\"; var y = 1; function g() { return 2; }');
+             print(x, y, g(), delete y, typeof y);
+         }
+         f();
+         print(x, typeof g);
+         function shadow() { var x = 'own'; eval('var x = \"changed\"'); return x; }
+         print(shadow());");
+    assert_eq!(
+        printed,
+        "local 1 2 true undefined\nglobal undefined\nchanged\n"
+    );
+}
+
+#[test]
+fn direct_eval_in_strict_code_keeps_its_declarations_in_its_own_scope() {
+    let printed = run("'use strict';
+         var x = 'global';
+         function f() { eval('var x = 1; var y = 2;'); return [x, typeof y]; }
+         print(f());
+         print(eval('var z = 3; z'), typeof z);
+         function g() { eval('\"use strict\"; var w = 1'); return typeof w; }
+         print(g());");
+    assert_eq!(printed, "global,undefined\n3 undefined\nundefined\n");
+}
+
+#[test]
+fn a_direct_eval_whose_var_conflicts_with_a_lexical_binding_throws_a_syntax_error_before_running() {
+    let printed = run("var ran = false;
+         function f() {
+             let x = 1;
+             { try { eval('ran = true; var x;'); } catch (e) { print(e.constructor.name, ran); } }
+         }
+         f();
+         let top = 1;
+         try { eval('ran = true; var top;'); } catch (e) { print(e.constructor.name, ran); }
+         try { (0, eval)('ran = true; function top() {}'); } catch (e) { print(e.constructor.name, ran); }
+         function caught() { try { throw 0; } catch (e) { eval('var e = 2'); return e; } }
+         print(caught());");
+    assert_eq!(
+        printed,
+        "SyntaxError false\nSyntaxError false\nSyntaxError false\n2\n"
+    );
+}
+
+#[test]
+fn indirect_eval_runs_in_the_global_scope_of_its_realm() {
+    let printed = run("var x = 'global';
+         function f() {
+             var x = 'local';
+             var indirect = eval;
+             return [indirect('x'), (0, eval)('var made = 1; this === globalThis')];
+         }
+         print(f(), made, Object.getOwnPropertyDescriptor(globalThis, 'made').configurable);
+         print(eval('1; if (true) {}'), eval('2; {}'), eval('3; var v = 4;'), eval(5), eval());");
+    assert_eq!(printed, "global,true 1 true\nundefined 2 3 5 undefined\n");
+}
+
+/// The code of the function called `name` among the constants of `code`, at any depth.
+fn function(code: &Ref<Code>, name: &str) -> Option<Ref<Code>> {
+    for constant in code.constants.iter() {
+        if let Constant::Code(inner) = constant {
+            let named = String::from_utf16_lossy(&inner.name.units().collect::<Vec<u16>>());
+            if named == name {
+                return Some(inner.clone());
+            }
+            if let Some(found) = function(inner, name) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+#[test]
+fn a_function_containing_direct_eval_resolves_its_names_at_run_time_and_others_at_compile_time() {
+    let mut host = Host::new();
+    let source = "function outer() {
+             var a = 1;
+             function evaluating(s) { eval(s); return a + b; }
+             function plain() { return a + b; }
+             return [evaluating, plain];
+         }";
+    let code = host.rt.compile("names.js", source, Goal::Script).unwrap();
+    let listing = |name: &str| disassemble(&host.rt, &function(&code, name).unwrap());
+    let (evaluating, plain) = (listing("evaluating"), listing("plain"));
+    // A name an eval may declare is looked for in the function's own variables first.
+    assert!(evaluating.contains("ScopeFind"), "{evaluating}");
+    assert!(evaluating.contains("CallEval"), "{evaluating}");
+    assert!(!plain.contains("ScopeFind"), "{plain}");
+    assert!(plain.contains("GetGlobal"), "{plain}");
+}
+
+#[test]
+fn with_reads_and_writes_through_the_object_and_skips_unscopables() {
+    let printed = run("var x = 'global', y = 'global y';
+         var o = { x: 'object', y: 'object y', f: function () { return this === o; } };
+         o[Symbol.unscopables] = { y: true };
+         with (o) {
+             print(x, y, f());
+             x = 'assigned';
+             var y = 'declared';
+         }
+         print(o.x, x, o.y, y);
+         with ([]) { print(typeof keys, typeof push); }");
+    assert_eq!(
+        printed,
+        "object global y true\nassigned global object y declared\nundefined function\n"
+    );
+}
+
+#[test]
+fn a_with_object_s_binding_changes_between_two_reads_of_the_same_name() {
+    let printed = run("var x = 'global';
+         var o = {};
+         function read() { return x; }
+         with (o) {
+             var inner = function () { return x; };
+             print(x, inner());
+             o.x = 'object';
+             print(x, inner(), read());
+             delete o.x;
+             print(x);
+         }
+         var p = { x: 1 };
+         with (p) { x = (delete p.x, 2); }
+         print(p.x, x);");
+    assert_eq!(
+        printed,
+        "global global\nobject object global\nglobal\n2 global\n"
+    );
+}
+
+#[test]
+fn the_function_constructor_parses_parameters_and_body_separately_and_rejects_a_body_that_closes_the_parameters()
+ {
+    let printed = run("print(Function('a', 'b', 'return a + b')(1, 2));
+         print(new Function('a, b', 'c', 'return a + b + c')(1, 2, 3));
+         var errors = [];
+         for (var args of [['a){ return 1; }; (function(', ''], ['/*', '*/){'],
+                           ['', '}); (function() {'], ['a', 'b', '}']]) {
+             try { Function.apply(null, args); errors.push('none'); }
+             catch (e) { errors.push(e.constructor.name); }
+         }
+         print(errors);
+         print(Function('return typeof anonymous')());");
+    assert_eq!(
+        printed,
+        "3\n6\nSyntaxError,SyntaxError,SyntaxError,SyntaxError\nundefined\n"
+    );
+}
+
+#[test]
+fn a_dynamic_function_takes_its_prototype_from_new_target_s_realm() {
+    let mut host = Host::new();
+    host.install_262();
+    let printed = host.run(
+        "realms.js",
+        "var other = $262.createRealm().global;
+         var C = new other.Function();
+         C.prototype = null;
+         var f = Reflect.construct(Function, [], C);
+         print(Object.getPrototypeOf(f) === other.Function.prototype);
+         var GeneratorFunction = Object.getPrototypeOf(function* () {}).constructor;
+         var g = Reflect.construct(GeneratorFunction, ['yield 1'], C);
+         print(Object.getPrototypeOf(g) === Object.getPrototypeOf(other.eval('(function* () {})')));
+         print(Object.getPrototypeOf(g.prototype) === GeneratorFunction.prototype.prototype);",
+    );
+    if let Err(thrown) = printed {
+        panic!("{}", host.describe(&thrown));
+    }
+    assert_eq!(host.take_output(), "true\ntrue\ntrue\n");
+}
+
+#[test]
+fn function_to_string_of_a_dynamic_function_is_the_synthesized_source() {
+    let printed = run(
+        "print(JSON.stringify(Function('a', 'b', 'return a').toString()));
+         var AsyncFunction = (async function () {}).constructor;
+         var AsyncGeneratorFunction = (async function* () {}).constructor;
+         print(JSON.stringify(AsyncFunction('await 1').toString()));
+         print(JSON.stringify(AsyncGeneratorFunction('x', '').toString()));
+         print(Function().name, Function('').length);",
+    );
+    assert_eq!(
+        printed,
+        "\"function anonymous(a,b\\n) {\\nreturn a\\n}\"\n\
+         \"async function anonymous(\\n) {\\nawait 1\\n}\"\n\
+         \"async function* anonymous(x\\n) {\\n\\n}\"\n\
+         anonymous 0\n"
+    );
+}
+
+#[test]
+fn eval_and_functions_from_text_are_refused_in_a_realm_that_does_not_compile_strings() {
+    let mut host = Host::new();
+    let realm = host.rt.realm();
+    host.rt.set_compile_strings(&realm, false);
+    let printed = host.run(
+        "refused.js",
+        "for (var make of [function () { return eval('1'); }, function () { return (0, eval)('1'); },
+                           function () { return Function('return 1'); },
+                           function () { return (function () {}).constructor('return 1'); },
+                           function () { return (function* () {}).constructor('yield 1'); }]) {
+             try { make(); print('made'); } catch (e) { print(e.constructor.name); }
+         }",
+    );
+    if let Err(thrown) = printed {
+        panic!("{}", host.describe(&thrown));
+    }
+    assert_eq!(
+        host.take_output(),
+        "EvalError\nEvalError\nEvalError\nEvalError\nEvalError\n"
+    );
+}
+
+/// The fuel `work` takes after `setup`, what it owes included.
+fn fuel_of(setup: &str, work: &str) -> u64 {
+    let limits = luna_js::limits::Limits {
+        fuel: luna_js::limits::Fuel::Units(1 << 40),
+        ..Default::default()
+    };
+    let mut host = Host::with_limits(limits);
+    host.run("setup.js", setup).unwrap();
+    host.run("empty.js", "").unwrap();
+    let before = host.rt.fuel_used();
+    host.run("work.js", work).unwrap();
+    host.run("empty.js", "").unwrap();
+    host.rt.fuel_used() - before
+}
+
+#[test]
+fn eval_and_the_function_constructors_cost_a_unit_a_byte_of_the_text_they_compile() {
+    const BYTES: usize = 100_000;
+    let setup = format!("var text = '{}', empty = '';", " ".repeat(BYTES));
+    for (long, short) in [
+        ("eval(text);", "eval(empty);"),
+        ("(0, eval)(text);", "(0, eval)(empty);"),
+        ("Function(text);", "Function(empty);"),
+        (
+            "(function* () {}).constructor(text);",
+            "(function* () {}).constructor(empty);",
+        ),
+    ] {
+        let compiled = fuel_of(&setup, long) - fuel_of(&setup, short);
+        assert!(compiled >= BYTES as u64 - 100, "{long}: {compiled}");
+    }
+}
+
+#[test]
+fn each_direct_eval_costs_a_unit_as_a_call_does() {
+    const CALLS: u64 = 10_000;
+    let evals = fuel_of("", &format!("for (var i = 0; i < {CALLS}; i++) eval('');"));
+    let none = fuel_of(
+        "",
+        &format!("for (var i = 0; i < {CALLS}; i++) i + '';    "),
+    );
+    assert!(evals - none >= CALLS - 100, "{}", evals - none);
+}

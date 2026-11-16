@@ -122,31 +122,34 @@ impl<'a> Compiler<'a, '_> {
 
         // The records' entries.
         let mut requests: Vec<Request> = Vec::new();
-        let mut request = |source: &StringLiteral, with: &Option<oxc_allocator::Box<WithClause>>| {
-            let mut attributes: Vec<(String, String)> = with
-                .iter()
-                .flat_map(|with| &with.with_entries)
-                .map(|entry| {
-                    let key = match &entry.key {
-                        ImportAttributeKey::Identifier(name) => name.name.to_string(),
-                        ImportAttributeKey::StringLiteral(text) => js_text(text.value.encode_utf16()),
-                    };
-                    (key, js_text(entry.value.value.encode_utf16()))
-                })
-                .collect();
-            attributes.sort();
-            let request = Request {
-                specifier: js_text(source.value.encode_utf16()),
-                attributes,
-            };
-            match requests.iter().position(|r| *r == request) {
-                Some(at) => at as u32,
-                None => {
-                    requests.push(request);
-                    requests.len() as u32 - 1
+        let mut request =
+            |source: &StringLiteral, with: &Option<oxc_allocator::Box<WithClause>>| {
+                let mut attributes: Vec<(String, String)> = with
+                    .iter()
+                    .flat_map(|with| &with.with_entries)
+                    .map(|entry| {
+                        let key = match &entry.key {
+                            ImportAttributeKey::Identifier(name) => name.name.to_string(),
+                            ImportAttributeKey::StringLiteral(text) => {
+                                js_text(text.value.encode_utf16())
+                            }
+                        };
+                        (key, js_text(entry.value.value.encode_utf16()))
+                    })
+                    .collect();
+                attributes.sort();
+                let request = Request {
+                    specifier: js_text(source.value.encode_utf16()),
+                    attributes,
+                };
+                match requests.iter().position(|r| *r == request) {
+                    Some(at) => at as u32,
+                    None => {
+                        requests.push(request);
+                        requests.len() as u32 - 1
+                    }
                 }
-            }
-        };
+            };
         let mut imports = Vec::new();
         // The import of each import binding: its request and the name it imports.
         let mut imported: Vec<(SymbolId, u32, Option<Name>)> = Vec::new();

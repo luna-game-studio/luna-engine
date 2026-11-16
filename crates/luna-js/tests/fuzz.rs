@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use luna_js::fuzz::{EDGES, OPERATORS, check, generate, operands, reduce};
-use luna_js::testing::oracle::{Ended, Outcome, program, run};
+use luna_js::testing::oracle::{Ended, MODULE_MARK, Outcome, program, run};
 use quickjs::quickjs;
 
 /// The seeds of the bounded run.
@@ -184,6 +184,8 @@ fn generated_programs_compile() {
     let mut host = luna_js::testing::Host::new();
     for seed in 0..BOUNDED * 5 {
         let source = program(&generate(seed).source());
+        // The script before the modules, which are compiled when they are run.
+        let source = source.split(MODULE_MARK).next().unwrap_or_default();
         let compiled = host
             .rt
             .compile("program.js", &source, luna_js::front::Goal::Script);

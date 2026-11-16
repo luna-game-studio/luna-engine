@@ -355,17 +355,23 @@ impl<'a> Compiler<'a, '_> {
     /// Defines a field on the object in `this`.
     fn field(&mut self, this: Reg, key: &FieldKey<'_>, value: Option<&Expression<'a>>) -> Compiled {
         let register = self.temp();
-        match (value, key) {
-            (None, _) => self.emit(Op::LoadUndefined, &[register]),
+        self.f().in_field = true;
+        let value = (|| match (value, key) {
+            (None, _) => {
+                self.emit(Op::LoadUndefined, &[register]);
+                Ok(())
+            }
             (Some(value), FieldKey::Computed(id)) => {
                 let key = self.hidden(*id);
-                self.keyed(value, key, register)?;
+                self.keyed(value, key, register)
             }
-            (Some(value), FieldKey::Name(units)) => self.named(value, units, register)?,
+            (Some(value), FieldKey::Name(units)) => self.named(value, units, register),
             (Some(value), FieldKey::Private(name, _)) => {
-                self.named(value, &utf16(&format!("#{name}")), register)?;
+                self.named(value, &utf16(&format!("#{name}")), register)
             }
-        }
+        })();
+        self.f().in_field = false;
+        value?;
         match key {
             FieldKey::Name(units) => {
                 let key = self.temp();
@@ -412,8 +418,7 @@ impl<'a> Compiler<'a, '_> {
         self.emit(Op::LoadNewTarget, &[target]);
         self.position(call.span);
         self.emit(Op::SuperConstruct, &[dst, parent, target, args]);
-        let index = self.funcs.iter().rposition(|f| !f.kind.is_arrow());
-        let owner = &self.funcs[index.expect("a constructor")];
+        let owner = &self.funcs[self.this_function()];
         let id = owner
             .this_cell
             .expect("the analysis allows super() in a derived constructor");

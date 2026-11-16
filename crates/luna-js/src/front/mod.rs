@@ -9,11 +9,11 @@ mod depth;
 mod nesting;
 
 use oxc_allocator::Allocator;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use oxc_ast::ast::{
-    ArrowFunctionExpression, Function, IdentifierReference, Program, PropertyDefinition,
-    StaticBlock,
+    ArrowFunctionExpression, CallExpression, Function, IdentifierReference, Program,
+    PropertyDefinition, StaticBlock,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_diagnostics::OxcDiagnostic;
@@ -92,6 +92,74 @@ pub(crate) fn parse<'a>(
     text: &'a str,
     goal: Goal,
 ) -> Result<Program<'a>, SyntaxError> {
+    parse_in(allocator, text, goal, &Context::default())
+}
+
+/// What the code around an eval lets the eval's code use, which a script may not.
+#[derive(Default)]
+pub(crate) struct Context {
+    /// `new.target`: the eval is called in a function.
+    pub new_target: bool,
+    /// `super.x`: the eval is called in a method.
+    pub super_property: bool,
+    /// `super()`: the eval is called in a derived class's constructor.
+    pub super_call: bool,
+    /// The private names of the classes around the call.
+    pub private: Vec<String>,
+}
+
+impl Context {
+    /// Whether `diagnostic` is no error in this context: what the code around lets the
+    /// eval's code use, outside the functions in it that are not arrows, which `spans` are.
+    fn allows(&self, diagnostic: &OxcDiagnostic, spans: &[(u32, u32)]) -> bool {
+        let message = diagnostic.message.as_ref();
+        let offset = diagnostic.labels.first();
+        let offset = offset.map_or(0, |label| label.offset() as u32);
+        let outside = || {
+            !spans
+                .iter()
+                .any(|(start, end)| *start < offset && offset < *end)
+        };
+        match message {
+            "Unexpected new.target expression" => self.new_target,
+            "'super' can only be referenced in members of derived classes or object literal expressions." => {
+                self.super_property && outside()
+            }
+            _ if message.starts_with("Super calls are not permitted") => {
+                self.super_call && outside()
+            }
+            _ => self.private.iter().any(|name| {
+                message == format!("Private field '#{name}' must be declared in an enclosing class")
+                    || message
+                        == format!(
+                            "Private identifier '#{name}' is not allowed outside class bodies"
+                        )
+            }),
+        }
+    }
+}
+
+/// The spans of the functions in `program` that are not arrows.
+fn function_spans(program: &Program) -> Vec<(u32, u32)> {
+    struct Spans(Vec<(u32, u32)>);
+    impl<'a> Visit<'a> for Spans {
+        fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
+            self.0.push((it.span.start, it.span.end));
+            walk::walk_function(self, it, flags);
+        }
+    }
+    let mut spans = Spans(Vec::new());
+    spans.visit_program(program);
+    spans.0
+}
+
+/// Parses `text` as [`parse`] does, in `context`.
+pub(crate) fn parse_in<'a>(
+    allocator: &'a Allocator,
+    text: &'a str,
+    goal: Goal,
+    context: &Context,
+) -> Result<Program<'a>, SyntaxError> {
     nesting::check(text, goal)?;
     let source_type = match goal {
         Goal::Script => SourceType::script(),
@@ -107,7 +175,12 @@ pub(crate) fn parse<'a>(
     let parsed = Parser::new(allocator, text, source_type)
         .with_options(options)
         .parse();
-    match parsed.diagnostics.errors().next() {
+    let spans = match parsed.diagnostics.errors().next() {
+        Some(_) => function_spans(&parsed.program),
+        None => Vec::new(),
+    };
+    let mut errors = parsed.diagnostics.errors();
+    match errors.find(|error| parsed.fatal_error || !context.allows(error, &spans)) {
         Some(error) => Err(SyntaxError::from_oxc(error)),
         None if parsed.fatal_error => Err(SyntaxError::new("the source is not a program", 0)),
         None => {
@@ -120,10 +193,26 @@ pub(crate) fn parse<'a>(
 /// The scopes, symbols and references of `program`, with the early errors the parser
 /// leaves to this pass.
 pub(crate) fn analyze<'a>(program: &'a Program<'a>) -> Result<Semantic<'a>, SyntaxError> {
+    analyze_in(program, &Context::default())
+}
+
+/// Analyzes `program` as [`analyze`] does, in `context`.
+pub(crate) fn analyze_in<'a>(
+    program: &'a Program<'a>,
+    context: &Context,
+) -> Result<Semantic<'a>, SyntaxError> {
     let built = SemanticBuilder::new()
         .with_check_syntax_error(true)
         .build(program);
-    match built.diagnostics.errors().next() {
+    let spans = match built.diagnostics.errors().next() {
+        Some(_) => function_spans(program),
+        None => Vec::new(),
+    };
+    match built
+        .diagnostics
+        .errors()
+        .find(|error| !context.allows(error, &spans))
+    {
         Some(error) => Err(SyntaxError::from_oxc(error)),
         None => Ok(built.semantic),
     }
@@ -150,7 +239,12 @@ pub(crate) fn captured(scoping: &Scoping, program: &Program) -> Vec<bool> {
     };
     fields.visit_program(program);
     let is_captured = |symbol: SymbolId| {
-        let home = function_scope(scoping, scoping.symbol_scope_id(symbol));
+        let scope = scoping.symbol_scope_id(symbol);
+        // A direct eval in the scope, or in one inside it, may reach the binding.
+        if scoping.scope_flags(scope).contains_direct_eval() {
+            return true;
+        }
+        let home = function_scope(scoping, scope);
         let mut references = scoping.get_resolved_reference_ids(symbol).iter();
         references.any(|id| {
             let reference = scoping.get_reference(*id);
@@ -158,6 +252,38 @@ pub(crate) fn captured(scoping: &Scoping, program: &Program) -> Vec<bool> {
         })
     };
     scoping.symbol_ids().map(is_captured).collect()
+}
+
+/// The scope of each call of `program` that may be a direct eval, by where the call starts.
+pub(crate) fn eval_calls(program: &Program) -> HashMap<u32, ScopeId> {
+    struct Calls {
+        scopes: Vec<ScopeId>,
+        calls: HashMap<u32, ScopeId>,
+    }
+    impl<'a> Visit<'a> for Calls {
+        fn enter_scope(&mut self, _: ScopeFlags, scope: &std::cell::Cell<Option<ScopeId>>) {
+            self.scopes
+                .push(scope.get().expect("the analysis numbers each scope"));
+        }
+
+        fn leave_scope(&mut self) {
+            self.scopes.pop();
+        }
+
+        fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+            if !it.optional && it.callee.is_specific_id("eval") {
+                let scope = *self.scopes.last().expect("a call is in a scope");
+                self.calls.insert(it.span.start, scope);
+            }
+            walk::walk_call_expression(self, it);
+        }
+    }
+    let mut calls = Calls {
+        scopes: Vec::new(),
+        calls: HashMap::new(),
+    };
+    calls.visit_program(program);
+    calls.calls
 }
 
 /// The references in class field initializers that no function inside them makes.

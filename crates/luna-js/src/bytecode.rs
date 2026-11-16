@@ -393,6 +393,37 @@ ops! {
     ImportCall(Reg, Reg, Reg);
     /// `import.meta` of the module whose variable reference is in the second register.
     ImportMeta(Reg, Reg);
+    /// A call of what a name `eval` resolves to: the result, the function, `this`, the
+    /// first argument's register, their count, and the constant that describes the scope
+    /// of the call for the code a direct eval compiles.
+    CallEval(Reg, Reg, Reg, Reg, Count, Const);
+    /// `CallEval` with the arguments in an array, for a call with a spread argument.
+    CallEvalArray(Reg, Reg, Reg, Reg, Const);
+    /// Where a name is found among the objects of `with` statements and the variables an
+    /// eval declared: the first register, while it holds `undefined`, becomes the object in
+    /// the second when that has the named binding.
+    ScopeFind(Reg, Reg, Const);
+    /// Reads the named binding of the object in the second register, which `ScopeFind`
+    /// found: `undefined`, or in strict code a `ReferenceError`, once it is gone.
+    ScopeGet(Reg, Reg, Const);
+    /// Assigns the named binding of the object in the first register.
+    ScopeSet(Reg, Const, Reg);
+    /// `delete name` for a binding of the object in the second register.
+    ScopeDelete(Reg, Reg, Const);
+    /// The `this` of a call of a name found in the object in the second register: the
+    /// object of a `with` statement, else `undefined`.
+    ScopeThis(Reg, Reg);
+    /// A new object for the variables a sloppy direct eval declares in a function.
+    NewVarScope(Reg);
+    /// Declares a variable of an eval's in the object of its function's variables, as
+    /// `undefined` unless it has the variable already.
+    ScopeDeclare(Reg, Const);
+    /// Binds a function an eval declares in the object of its function's variables.
+    ScopeDefine(Reg, Const, Reg);
+    /// The object a `with` statement is about: a `TypeError` for `null` and `undefined`.
+    WithObject(Reg, Reg);
+    /// Jumps unless the register holds the current realm's `eval`.
+    JumpIfNotEval(Reg, Jump);
 }
 
 impl Op {
@@ -413,6 +444,63 @@ pub enum Constant {
     /// A tagged template's strings: each cooked one (`None` where an escape is invalid), and
     /// each raw one.
     Template(Box<[Option<JsString>]>, Box<[JsString]>),
+    /// The scope a direct eval runs in.
+    Eval(Box<EvalScope>),
+}
+
+/// The scope of a direct eval's call, as the code the eval compiles reaches it: every
+/// binding visible there, the objects names may be found in, and where the eval's own
+/// variables go.
+pub struct EvalScope {
+    /// Whether the code that calls is strict: then so is the eval's.
+    pub strict: bool,
+    /// The registers of the calling frame whose values the eval's code captures: variable
+    /// references, and the objects of `with` statements and of eval's variables.
+    pub regs: Vec<u32>,
+    /// What a name may resolve to, the innermost first.
+    pub entries: Vec<EvalEntry>,
+    /// How many of `entries` are in the variable scope of the call: a lexical one of those
+    /// a `var` of the eval's may not have the name of.
+    pub var_region: usize,
+    /// In sloppy code in a function: the capture of the object that takes the variables
+    /// the eval declares; `None` when they are the global object's.
+    pub var_object: Option<u32>,
+    /// In a derived class's constructor: the capture of the variable reference of `this`.
+    pub this_cell: Option<u32>,
+    /// In a function that is not an arrow: the capture of the function, whose home object
+    /// `super` starts from.
+    pub callee: Option<u32>,
+    /// Whether `new.target` may be used: the call is in a function.
+    pub new_target: bool,
+    /// Whether `super()` may be called: the call is in a derived class's constructor.
+    pub super_call: bool,
+    /// The private names of the classes around the call, each with its capture.
+    pub private: Vec<(Name, u32)>,
+    /// Whether the call is in the parameters of a function that has an `arguments`
+    /// object, which a `var` of the eval's may not name then.
+    pub parameters: bool,
+    /// Whether the call is in the value of a class's field, where the eval's code may not
+    /// name `arguments`.
+    pub field: bool,
+}
+
+/// What a name may resolve to in an eval's scope.
+pub enum EvalEntry {
+    /// A binding in the variable reference that is the capture `slot`.
+    Binding {
+        name: Name,
+        slot: u32,
+        /// A `let`, `const` or class: not initialised before its declaration runs, and no
+        /// `var` of an eval in its scope may have its name.
+        lexical: bool,
+        /// Assigning to it throws.
+        constant: bool,
+        /// Assigning to it does nothing: the name of a function expression in sloppy code.
+        quiet: bool,
+    },
+    /// The object of a `with` statement or of a function's eval variables, the capture
+    /// `slot`.
+    Object { slot: u32 },
 }
 
 /// Where an instruction range hands an exception to.
@@ -501,12 +589,17 @@ pub enum CodeKind {
     AsyncArrow,
     /// An async generator function or method.
     AsyncGenerator,
+    /// The code of an eval: `this` and `new.target` are those of where it is called.
+    Eval,
 }
 
 impl CodeKind {
     /// Whether the code is an arrow's: `this` and `new.target` are where it was made.
     pub fn is_arrow(self) -> bool {
-        matches!(self, CodeKind::Arrow | CodeKind::AsyncArrow)
+        matches!(
+            self,
+            CodeKind::Arrow | CodeKind::AsyncArrow | CodeKind::Eval
+        )
     }
 
     /// Whether a call of the code gives a promise its frame settles.
@@ -592,10 +685,12 @@ pub struct Globals {
     /// each made only where no global lexical binding has the name and the global object
     /// can take it, and skipped, with no error, otherwise.
     pub twins: Vec<Name>,
+    /// Whether the bindings may be deleted: those an eval declares.
+    pub deletable: bool,
 }
 
 impl Accounted for Code {
-    const SIZE: u64 = 264;
+    const SIZE: u64 = 272;
 
     fn extra(&self) -> u64 {
         let tables = 16 * self.constants.len() + 16 * self.handlers.len();
@@ -751,6 +846,9 @@ pub fn disassemble(rt: &Runtime, code: &Code) -> String {
                         Some(string) => write!(text, "{separator}{string:?}"),
                         None => write!(text, "{separator}{value:?}"),
                     },
+                    Constant::Eval(scope) => {
+                        write!(text, "{separator}eval scope of {}", scope.entries.len())
+                    }
                 },
             };
         }
@@ -922,7 +1020,7 @@ impl Builder {
                 Some(string) => ConstantKey::String(string),
                 None => ConstantKey::Bits(value.bits()),
             },
-            Constant::Code(_) | Constant::Template(..) => {
+            Constant::Code(_) | Constant::Template(..) | Constant::Eval(_) => {
                 self.constants.push(constant);
                 return self.constants.len() as u32 - 1;
             }
