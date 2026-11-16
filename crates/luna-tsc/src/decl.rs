@@ -362,7 +362,12 @@ fn args<'b, 'a>(e: &'b Expression<'a>, name: &str) -> Option<Vec<&'b Expression<
         return None;
     };
     let named = matches!(&c.callee, Expression::Identifier(id) if id.name == name);
-    named.then(|| c.arguments.iter().filter_map(|a| a.as_expression().map(bare)).collect())
+    named.then(|| {
+        c.arguments
+            .iter()
+            .filter_map(|a| a.as_expression().map(bare))
+            .collect()
+    })
 }
 
 /// A field type, `u32`, `array(t, n)` or `hint(t, …)`, by the names `luna` exports them as.
@@ -419,8 +424,10 @@ pub fn tables(program: &Program) -> Vec<(String, Value)> {
             Expression::Identifier(id) => bindings.iter().find(|(n, _)| id.name == *n)?.1,
             e => e,
         };
-        let [Expression::StringLiteral(name), Expression::ObjectExpression(fields)] =
-            args(e, "record")?.as_slice()
+        let [
+            Expression::StringLiteral(name),
+            Expression::ObjectExpression(fields),
+        ] = args(e, "record")?.as_slice()
         else {
             return None;
         };
@@ -430,8 +437,11 @@ pub fn tables(program: &Program) -> Vec<(String, Value)> {
         Some(Layout::literal(name.value.as_str()?, &fields?, None).json())
     };
     let table = |e: &Expression| -> Option<Value> {
-        let [Expression::StringLiteral(name), Expression::ObjectExpression(opts), Expression::ObjectExpression(entries)] =
-            args(e, "api")?.as_slice()
+        let [
+            Expression::StringLiteral(name),
+            Expression::ObjectExpression(opts),
+            Expression::ObjectExpression(entries),
+        ] = args(e, "api")?.as_slice()
         else {
             return None;
         };

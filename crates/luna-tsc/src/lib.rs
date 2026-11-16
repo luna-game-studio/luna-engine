@@ -739,4 +739,34 @@ mod tests {
         assert!(dir.join("report.json").is_file());
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn the_build_report_is_report_json() {
+        let dir = std::env::temp_dir().join(format!("luna-tsc-report-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |p: &str, t: &str| std::fs::write(dir.join(p), t).unwrap();
+        write(
+            "module.toml",
+            "[module]\nname = \"t.report\"\nversion = \"0.1.0\"\nscript = \"m.ts\"\n",
+        );
+        write(
+            "m.ts",
+            "export function twice(x: number): number { return x * 2; }\n\
+             export function load(): void { twice(1); }\n",
+        );
+        super::build_at(&dir.join("module.toml"), None, &dir, None).unwrap();
+        let text = std::fs::read_to_string(dir.join("report.json")).unwrap();
+        let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(report["module"], "t.report");
+        assert_eq!(
+            (report["compiled"].as_u64(), report["interpreted"].as_u64()),
+            (Some(1), Some(1))
+        );
+        let keys: Vec<&str> = (report["functions"].as_array().unwrap().iter())
+            .map(|f| f["key"].as_str().unwrap())
+            .collect();
+        assert_eq!(keys, ["m.ts#twice", "m.ts#load"]);
+        assert!(!dir.join("report.luna").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

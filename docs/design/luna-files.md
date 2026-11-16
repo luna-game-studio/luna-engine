@@ -1551,6 +1551,14 @@ export function load(): void {
 - **Two tests are deleted.** `luna-physics-module/tests/query.rs`'s `the_table_describes_the_entries_rust_calls` and `luna-renderer/tests/module.rs`'s `the_procedural_table_describes_the_entries_rust_calls` compared hand-written descriptions with the Rust types; the description is now made from those types.
 - **Updating locks.** `LUNA_UPDATE_LOCKS=1` writes a table's lock only when the lock it would replace allows the change by the append-only rules, or there is none; otherwise it keeps the lock and reports the change.
 
+**As built (F11).** Where the code departs from §9.3, §9.4 and §10.3, or says more:
+
+- **What `api()` and `record()` return.** `api(name, { minor }, entries)` returns `{ name, minor, description }`, the shape of a contract module's table constant, so `api.use` takes either. `record(name, fields)` returns the layout `component()` would give the fields, each field with only `name`, `offset`, `kind` and `count`: a hint is dropped, since a Rust table's records carry none. An entry's keys other than `since`, `thread`, `status`, `deprecated`, `input` and `output` are not passed on.
+- **`api.provide` takes only a declared table.** A table's name throws `INVALID`; the manifest's `provides.apis` is checked by `ModuleContext::provide`, as for every module.
+- **What `luna-tsc` reads.** The `api()` calls bound to a top-level `const` of the file that provides them, with their records bound to top-level `const`s of the same file or written in place, matched by binding name. `luna_tsc::Module` has no `provides`: the tables come from the files, which the fingerprint already covers. `luna_tsc::api_description`, the `luna-format` dependency and `provide_rust_api`'s `.luna` fallback are gone.
+- **Locks.** No script-module wrapper of `check_api_locks`: `luna_app::testing::check_api_locks` checks every table a module in the App provides, a script module's included, and the turret's test calls it on `examples/turret/api`. The lock is written key-sorted, as `LUNA_UPDATE_LOCKS=1` writes every lock.
+- **Reports and updates.** The build report was `report.json` from #396 T2 on. #396 T9's signed update was not built, so no update file exists to convert.
+
 ## 10. Generated files are JSON
 
 Every file a tool writes and only tools read is the data model as JSON (decision 11), read with serde_json on every target and never edited by hand:

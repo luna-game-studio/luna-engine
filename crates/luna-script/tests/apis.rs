@@ -307,7 +307,9 @@ fn api_and_record_declare_a_table_with_the_description_shape_of_a_rust_table() {
     );
     script(&mut app, "t.shape", PROVIDES_SHAPE, &js).unwrap();
 
-    let provided = app.api("t.shape.v1").expect("the script provides the table");
+    let provided = app
+        .api("t.shape.v1")
+        .expect("the script provides the table");
     assert_eq!(provided.description(), shape::table().description());
     let entries = provided.description()["functions"].as_array().unwrap();
     assert!(entries.iter().all(|f| f.get("id").is_none()), "{entries:?}");
@@ -334,7 +336,10 @@ fn record_lays_out_fields_as_component_does() {
     )
     .unwrap();
 
-    let desc = app.registry.component_desc(id(&app, "t.lay::Laid")).unwrap();
+    let desc = app
+        .registry
+        .component_desc(id(&app, "t.lay::Laid"))
+        .unwrap();
     let mut component = luna_app::reflect::describe(desc);
     for f in component["fields"].as_array_mut().unwrap() {
         f.as_object_mut().unwrap().remove("hint");
@@ -347,7 +352,9 @@ fn record_lays_out_fields_as_component_does() {
 #[test]
 fn api_provide_takes_the_declared_table_and_checks_the_manifest_lists_it() {
     let provide = |table: &str| {
-        format!("{SHAPE}export function load() {{ api.provide({table}, {{ look() {{}}, poke() {{}} }}); }}")
+        format!(
+            "{SHAPE}export function load() {{ api.provide({table}, {{ look() {{}}, poke() {{}} }}); }}"
+        )
     };
     let mut unlisted_app = app();
     let unlisted = script(&mut unlisted_app, "t.shape", "", &provide("Shape")).unwrap_err();
@@ -357,7 +364,12 @@ fn api_provide_takes_the_declared_table_and_checks_the_manifest_lists_it() {
     );
 
     let mut app = app();
-    let named = script(&mut app, "t.shape", PROVIDES_SHAPE, &provide("\"t.shape.v1\""));
+    let named = script(
+        &mut app,
+        "t.shape",
+        PROVIDES_SHAPE,
+        &provide("\"t.shape.v1\""),
+    );
     let why = named.unwrap_err().to_string();
     assert!(why.contains("a table declared with api()"), "{why}");
     assert!(app.api("t.shape.v1").is_none());

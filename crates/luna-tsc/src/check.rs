@@ -261,9 +261,10 @@ impl<'a> File<'a> {
                             if m.property.name == "provide"
                                 && matches!(&m.object, Expression::Identifier(o) if o.name == "api") =>
                         {
-                            if let (Some(t), Some(Expression::ObjectExpression(o))) =
-                                (arg(0).and_then(|t| crate::decl::table_name(&self.tables, t)), arg(1))
-                            {
+                            if let (Some(t), Some(Expression::ObjectExpression(o))) = (
+                                arg(0).and_then(|t| crate::decl::table_name(&self.tables, t)),
+                                arg(1),
+                            ) {
                                 for (entry, s) in props(o) {
                                     regs.push((
                                         s,

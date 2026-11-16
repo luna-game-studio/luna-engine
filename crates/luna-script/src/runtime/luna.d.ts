@@ -180,8 +180,8 @@ export type Events<W> = W & {
   payload(i: number): Uint8Array;
 };
 
-/** An API table of a contract module: its name, minor version and description. `E` is its
- *  entries' signatures. */
+/** An API table of a contract module or declared with `api()`: its name, minor version and
+ *  description. `E` is its entries' signatures. */
 export interface ApiTable<E = any> {
   readonly name: string;
   readonly minor: number;
@@ -216,6 +216,40 @@ export declare function channel<F extends Record<string, FieldType>>(
   fields: F,
   opts?: { capacity?: number; payloadBytes?: number; default?: Partial<Values<F>> },
 ): ChannelHandle<Values<F>, View<F>>;
+
+/** An API entry's input or output record, laid out as `component()` lays out its fields; `V`
+ *  is its values. */
+export interface RecordDesc<V = any> extends LayoutDesc {
+  /** Types only: the record's values. */
+  readonly __values?: V;
+}
+
+/** The record `name` (`<table>::<Type>`) with `fields` in declaration order. */
+export declare function record<F extends Record<string, FieldType>>(
+  name: string,
+  fields: F,
+): RecordDesc<Values<F>>;
+
+/** An entry of a table `api()` declares. */
+export interface ApiEntryDecl {
+  /** The table's minor version that added it. */
+  since: number;
+  /** Where callers may call it: `chunk` from any chunk, `exclusive` from exclusive code. */
+  thread: "chunk" | "exclusive" | "any";
+  /** The statuses it returns. */
+  status?: readonly ("OK" | StatusName)[];
+  /** Why it is deprecated, and what to call instead. */
+  deprecated?: string;
+  input: RecordDesc;
+  output: RecordDesc;
+}
+
+/** The wrappers' signatures of the entries `D` declares. */
+export type DeclaredEntries<D> = {
+  [K in keyof D]: D[K] extends { input: RecordDesc<infer I>; output: RecordDesc<infer O> }
+    ? (input: Partial<I>) => O
+    : never;
+};
 
 /** A blob name. */
 export interface BlobHandle {
@@ -341,8 +375,17 @@ export interface ApiContext {
   readonly out: any;
 }
 
-/** API tables. */
+/** API tables: `api(name, { minor }, entries)` declares one, `use` takes one, `provide` serves
+ *  one. */
 export declare const api: {
+  /** Declares table `name` at `minor` with `entries` in order (ids 0, 1, …): its description,
+   *  which `api.provide` serves. Doc comments are for readers of the code; the entries' prose is
+   *  in their doc files. */
+  <D extends Record<string, ApiEntryDecl>>(
+    name: string,
+    opts: { minor: number },
+    entries: D,
+  ): ApiTable<DeclaredEntries<D>>;
   /** A wrapper over `table` (a contract module's constant, or the table's name) whose entries
    *  take the input record and return the output record, which the next call of the same
    *  entry overwrites; a negative status throws `Status`. The table must be in `uses.apis`.
@@ -350,10 +393,17 @@ export declare const api: {
   use<N extends keyof ApiTables>(table: N): ApiTables[N];
   use<E>(table: ApiTable<E>): E;
   use(table: string): any;
-  /** Provides table `name`, described by `api/<name>.luna` beside the manifest and listed in
-   *  `provides.apis`: `impl[entry](cx, input)` returns the output record or fills `cx.out`; a
-   *  thrown `Status` is the caller's status. Valid only while the module loads. */
-  provide(name: string, impl: Record<string, (cx: ApiContext, input: any) => object | void | Promise<object | void>>): void;
+  /** Provides `table`, declared with `api()` and listed in `provides.apis`:
+   *  `impl[entry](cx, input)` returns the output record or fills `cx.out`; a thrown `Status`
+   *  is the caller's status. Valid only while the module loads. */
+  provide<E>(
+    table: ApiTable<E>,
+    impl: {
+      [K in keyof E]: E[K] extends (input: Partial<infer I>) => infer O
+        ? (cx: ApiContext, input: I) => O | void | Promise<O | void>
+        : never;
+    },
+  ): void;
 };
 
 /** A capability's descriptor. `args` is a JSON schema or the short form `{name: type}`, every

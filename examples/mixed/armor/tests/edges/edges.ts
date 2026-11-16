@@ -1,7 +1,7 @@
 // The TypeScript part of `t.edges`. Each probe's `op` picks what its row calls in the Rust
 // part, which calls back into what this file exports.
 
-import { api, capability, component, f32, Status, system } from "luna";
+import { api, capability, component, f32, f64, record, Status, system } from "luna";
 import type { ApiContext, CapabilityContext, Chunk, Entity } from "luna";
 import {
   Probe, bounce, bounce_pad, checked, ended, guarded, labelled, native_only, owned, registered, retried, widest, zoom,
@@ -115,7 +115,7 @@ export function load(): void {
     args: { x: "number" },
   }, (cx: CapabilityContext, { x }: { x: number }) => cx.invoke("user.half.get", { x }));
 
-  api.provide("t.edges.ts.v1", {
+  api.provide(EdgesTsV1, {
     half(cx: ApiContext, { x }: { x: number }) {
       return { x: x / 2 };
     },
@@ -126,3 +126,10 @@ export function load(): void {
     args: { x: "number" },
   }, (cx: CapabilityContext, { x }: { x: number }) => ({ y: native_only(x) }));
 }
+
+const X = record("t.edges.ts.v1::X", { x: f64 });
+
+/** The TypeScript part's table. */
+const EdgesTsV1 = api("t.edges.ts.v1", { minor: 0 }, {
+  half: { since: 0, thread: "exclusive", status: ["OK"], input: X, output: X },
+});

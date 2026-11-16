@@ -423,7 +423,7 @@ luna_script::load(&mut app, "examples/mixed/armor/module.toml")?;
 
 Use capabilities for agents and tools (JSON, between frames). Use API tables for per-frame calls.
 
-- **Declare**: `luna_app::api!` over `component!` records (`luna_abi::api!` over `record!` or `layout!` structs in a hot module). Entries are numbered from 0 in order, since an entry's index is its id, and each says its `since`, its thread class (`chunk`, `exclusive` or `any`), its statuses and, once deprecated, `#[deprecated(note = "…")]`. The macro generates `NAME`, a typed call per entry and `table()`, the description: sizes and offsets are the compiler's. Doc comments are for readers of the code.
+- **Declare**: `luna_app::api!` over `component!` records (`luna_abi::api!` over `record!` or `layout!` structs in a hot module; `api()` over `record()`s in a script module, scripting §7). Entries are numbered from 0 in order, since an entry's index is its id, and each says its `since`, its thread class (`chunk`, `exclusive` or `any`), its statuses and, once deprecated, `#[deprecated(note = "…")]`. The macro generates `NAME`, a typed call per entry and `table()`, the description: sizes and offsets are the compiler's. Doc comments are for readers of the code.
 
 ```rust
 luna_app::api! {

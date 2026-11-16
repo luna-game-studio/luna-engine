@@ -86,20 +86,6 @@ pub fn write_manifest(dir: &std::path::Path, toml: &str, entry: &str) -> std::pa
     path
 }
 
-/// Adds script module `name` with `main.js` as its entry, `extra` appended to its manifest, and
-/// the other files `files` by path.
-pub fn script_with(
-    app: &mut App,
-    name: &str,
-    extra: &str,
-    js: &str,
-    files: &[(&str, &str)],
-) -> Result<String, ModuleError> {
-    let manifest = format!("[module]\nname = \"{name}\"\nversion = \"0.1.0\"\n{extra}");
-    let all = files.iter().copied().chain([("main.js", js)]);
-    load_toml(app, &manifest, "main.js", all)
-}
-
 /// Builds the hot counter example as a shared library and copies it with its manifest and
 /// docs to `target/hot-modules/tests/<test>/`; returns the library's path there.
 pub fn counter_library(test: &str) -> std::path::PathBuf {
