@@ -86,7 +86,7 @@ impl Slots {
     /// it keeps.
     pub(crate) fn accounted(&self) -> u64 {
         match self {
-            Slots::Locale(_) => 128,
+            Slots::Locale(slots) => locale::bytes(&slots.locale),
             Slots::NumberFormat(_) => 2048,
             Slots::PluralRules(_) => 512,
             Slots::Collator(_) => 512,

@@ -374,3 +374,17 @@ fn each_format_is_charged_for_the_parts_it_makes() {
         );
     }
 }
+
+#[test]
+fn an_end_of_the_run_inside_an_iterators_return_ends_list_format_too() {
+    let mut host = Host::new();
+    let setup = r#"
+        var it = { next: function () { return { done: false, value: 2 }; }, "return": function () { for (;;) {} } };
+        var iterable = {}; iterable[Symbol.iterator] = function () { return it; };
+    "#;
+    host.run("setup.js", setup).unwrap();
+    host.rt.refuel(100_000);
+    let work = "try { new Intl.ListFormat('en').format(iterable); } catch (e) {}";
+    let thrown = host.run("work.js", work).unwrap_err();
+    assert_eq!(thrown.terminated, Some(luna_js::limits::Terminated::Fuel));
+}

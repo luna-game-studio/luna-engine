@@ -270,3 +270,36 @@ fn the_source_of_a_regexp_checks_the_room_as_it_grows() {
     let setup = "var re = new RegExp('[' + '\\n'.repeat(12 << 20) + ']');";
     assert_bounded(setup, &["re.source;", "String(re);"]);
 }
+
+#[cfg(feature = "intl")]
+#[test]
+fn a_list_format_checks_the_room_for_its_list_and_parts() {
+    // Two million strings, from an array and from an iterator of four million.
+    let setup = "var lf = new Intl.ListFormat('en'), list = []; for (var i = 0; i < 2000000; i++) list.push('ab');
+        var n = 0, many = {}; many[Symbol.iterator] = function () { return { next: function () { n++; return n <= 4000000 ? { done: false, value: 'ab' } : { done: true }; } }; };";
+    assert_bounded(
+        setup,
+        &[
+            "lf.format(list);",
+            "lf.formatToParts(list);",
+            "lf.format(many);",
+        ],
+    );
+}
+
+#[cfg(feature = "intl")]
+#[test]
+fn a_locale_counts_by_its_size() {
+    // A tag of 900 KB, its locale several MiB in the host.
+    let setup =
+        "var tag = 'en-x-' + 'a-'.repeat(450000) + 'a', one = new Intl.Locale(tag), tags = [];
+        for (var i = 0; i < 40; i++) tags.push(tag + i);";
+    assert_bounded(
+        setup,
+        &[
+            "var kept = []; for (var i = 0; i < 200; i++) kept.push(new Intl.Locale(tag));",
+            "var kept = []; for (var i = 0; i < 200; i++) kept.push(one.maximize());",
+            "Intl.getCanonicalLocales(tags);",
+        ],
+    );
+}

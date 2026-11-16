@@ -10,6 +10,7 @@ use super::options::{self, Options};
 use super::{Member, Slots};
 use crate::builtins::arg;
 use crate::heap::Value;
+use crate::limits::BYTES_PER_UNIT;
 use crate::object::{Call, Completion, JsObject, Object};
 use crate::realm::Intrinsic;
 use crate::runtime::{Exception, Runtime};
@@ -179,12 +180,42 @@ pub(super) fn install(rt: &mut Runtime, intl: &Object) {
     rt.set_intrinsic(Intrinsic::IntlLocale, constructor.into());
 }
 
-/// The locale of an `Intl.Locale`, when `value` is one.
-pub(crate) fn locale_of(rt: &Runtime, value: &Value) -> Option<Locale> {
+/// Whether `value` is an `Intl.Locale`.
+pub(crate) fn is_locale(rt: &Runtime, value: &Value) -> bool {
+    matches!(rt.intl_slots(value), Some(Slots::Locale(_)))
+}
+
+/// The locale of an `Intl.Locale`, when `value` is one; the copy is charged by its size,
+/// and the room for it checked first.
+pub(crate) fn locale_of(rt: &mut Runtime, value: &Value) -> Result<Option<Locale>, Exception> {
+    let size = match rt.intl_slots(value) {
+        Some(Slots::Locale(slots)) => bytes(&slots.locale),
+        _ => return Ok(None),
+    };
+    rt.charge(1 + size / BYTES_PER_UNIT)?;
+    let _room = rt.room(size)?;
     match rt.intl_slots(value) {
-        Some(Slots::Locale(slots)) => Some(slots.locale.clone()),
-        _ => None,
+        Some(Slots::Locale(slots)) => Ok(Some(slots.locale.clone())),
+        _ => Ok(None),
     }
+}
+
+/// The bytes the host holds for a locale, at most, per character of its tag: a keyword of
+/// three characters is a key and a list of values.
+const BYTES_PER_CHARACTER: u64 = 12;
+
+/// The bytes the host holds for `locale`, its own and what its subtags take, at most.
+pub fn bytes(locale: &Locale) -> u64 {
+    let length = writeable::Writeable::writeable_length_hint(locale).capacity();
+    size_of::<Locale>() as u64 + BYTES_PER_CHARACTER * length as u64
+}
+
+/// The canonical locale `text` names, or `None` when it is not a structurally valid tag;
+/// the room for it is checked and its reading charged first.
+pub(crate) fn read(rt: &mut Runtime, text: &str) -> Result<Option<Locale>, Exception> {
+    rt.charge(1 + text.len() as u64 / BYTES_PER_UNIT)?;
+    let _room = rt.room(size_of::<Locale>() as u64 + BYTES_PER_CHARACTER * text.len() as u64)?;
+    Ok(canonical(text))
 }
 
 /// `new Intl.Locale(tag, options)`.
@@ -195,13 +226,15 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     if tag.to_ref::<JsObject>().is_none() && crate::string::JsString::from_value(&tag).is_none() {
         return Err(rt.type_error("Intl.Locale takes a string or an object"));
     }
-    let text = match locale_of(rt, &tag) {
+    let text = match locale_of(rt, &tag)? {
         Some(locale) => locale.to_string(),
         None => {
             let string = rt.to_string(&tag)?;
             rt.ascii(&string)?.unwrap_or_default()
         }
     };
+    rt.charge(1 + text.len() as u64 / BYTES_PER_UNIT)?;
+    let _room = rt.room(size_of::<Locale>() as u64 + BYTES_PER_CHARACTER * text.len() as u64)?;
     let options = options::coerce_options_to_object(rt, &arg(args, 1))?;
     let mut locale = update_language_id(rt, &text, &options)?;
     for (key, option, values) in KEYWORDS {
@@ -269,7 +302,7 @@ fn update_language_id(rt: &mut Runtime, tag: &str, options: &Options) -> Result<
 
 /// The locale of `this`, an `Intl.Locale`.
 fn this_locale(rt: &mut Runtime, this: &Value, method: &str) -> Result<Locale, Exception> {
-    match locale_of(rt, this) {
+    match locale_of(rt, this)? {
         Some(locale) => Ok(locale),
         None => Err(rt.type_error(&format!(
             "Intl.Locale.prototype.{method} needs an Intl.Locale"

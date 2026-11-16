@@ -14,7 +14,7 @@ use crate::heap::Value;
 use crate::limits::BYTES_PER_UNIT;
 use crate::object::{Call, Class, Completion, JsObject, Object};
 use crate::realm::Intrinsic;
-use crate::runtime::{Exception, Runtime};
+use crate::runtime::{Exception, Room, Runtime};
 use crate::string::{JsString, StringBuilder};
 
 /// What a `ListFormat` holds.
@@ -153,8 +153,18 @@ fn string_list(rt: &mut Runtime, iterable: &Value) -> Result<Vec<JsString>, Exce
         false => rt.get_v(iterable, Name::fixed(Atom::SYMBOL_ITERATOR).atom())?,
     };
     let mut list = Vec::new();
+    // The list counts against the memory cap before it grows, for as long as it is held.
+    let mut _room = rt.room(0)?;
+    let mut push = |rt: &mut Runtime, list: &mut Vec<JsString>, text: JsString| {
+        list.push(text);
+        if list.len().is_power_of_two() {
+            _room = rt.room(list.len() as u64 * 2 * Room::VALUE)?;
+        }
+        Ok::<(), Exception>(())
+    };
     if method.is_undefined() || method.is_null() {
         if let Some(text) = JsString::from_value(iterable) {
+            let _copy = rt.room(2 * text.len() as u64)?;
             let units: Vec<u16> = text.units().collect();
             let mut at = 0;
             while at < units.len() {
@@ -163,7 +173,8 @@ fn string_list(rt: &mut Runtime, iterable: &Value) -> Result<Vec<JsString>, Exce
                     _ => 1,
                 };
                 rt.charge(1)?;
-                list.push(JsString::from_utf16(&mut rt.heap, &units[at..at + width]));
+                let text = JsString::from_utf16(&mut rt.heap, &units[at..at + width]);
+                push(rt, &mut list, text)?;
                 at += width;
             }
             return Ok(list);
@@ -179,7 +190,7 @@ fn string_list(rt: &mut Runtime, iterable: &Value) -> Result<Vec<JsString>, Exce
             rt.charge(1)?;
             let element = rt.element(&array, index)?;
             match JsString::from_value(&element) {
-                Some(text) => list.push(text),
+                Some(text) => push(rt, &mut list, text)?,
                 None => return Err(rt.type_error("a list holds strings only")),
             }
         }
@@ -208,18 +219,23 @@ fn string_list(rt: &mut Runtime, iterable: &Value) -> Result<Vec<JsString>, Exce
         let value_key = rt.name("value");
         let value = rt.get_v(&result, value_key.atom())?;
         match JsString::from_value(&value) {
-            Some(text) => list.push(text),
+            Some(text) => push(rt, &mut list, text)?,
             None => {
                 let error = rt.type_error("a list holds strings only");
                 // IteratorClose: the iterator's return runs, and the error stands whatever it
-                // does.
+                // does, but for an end of the run, which ends the call as well.
                 let return_key = rt.name("return");
-                if let Ok(close) = rt.get_v(&iterator, return_key.atom())
-                    && rt.is_callable(&close)
-                {
-                    let _ = rt.call(&close, &iterator, &[]);
-                }
-                return Err(error);
+                let closed = match rt.get_v(&iterator, return_key.atom()) {
+                    Ok(close) if rt.is_callable(&close) => {
+                        rt.call(&close, &iterator, &[]).map(drop)
+                    }
+                    Ok(_) => Ok(()),
+                    Err(thrown) => Err(thrown),
+                };
+                return match closed {
+                    Err(thrown) if thrown.terminated.is_some() => Err(thrown),
+                    _ => Err(error),
+                };
             }
         }
     }
@@ -264,8 +280,13 @@ impl PartsWrite for Collect {
     }
 }
 
+/// The bytes the host holds for each part while a list is formatted: its text's header in
+/// each of the three lists that hold it.
+const PART_BYTES: u64 = 96;
+
 /// CreatePartsFromList: the parts of `list` as `slots` joins it, each element the string
-/// itself; charged a unit a part and a unit per 64 code units.
+/// itself; charged a unit a part and a unit per 64 code units. The room for the parts, two
+/// for each element, and for two copies of their text is checked first.
 fn partition(
     rt: &mut Runtime,
     slots_value: &Value,
@@ -273,7 +294,7 @@ fn partition(
 ) -> Result<Vec<(&'static str, JsString)>, Exception> {
     let length: usize = list.iter().map(JsString::len).sum();
     rt.charge(2 * list.len() as u64 + length as u64 / BYTES_PER_UNIT)?;
-    let _room = rt.room(length as u64 * 4)?;
+    let _room = rt.room(2 * list.len() as u64 * PART_BYTES + length as u64 * 6)?;
     let texts: Vec<String> = list
         .iter()
         .map(|text| String::from_utf16_lossy(&text.units().collect::<Vec<_>>()))

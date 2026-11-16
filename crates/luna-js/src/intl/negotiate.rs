@@ -3,6 +3,8 @@
 //! `supportedLocalesOf`; with the default locale the host gives and the values
 //! `Intl.supportedValuesOf` lists.
 
+use std::collections::HashSet;
+
 use icu_locale_core::LanguageIdentifier;
 use icu_locale_core::extensions::unicode::Unicode;
 use icu_provider::prelude::*;
@@ -53,7 +55,8 @@ pub fn data_available(locale: &Locale) -> bool {
 }
 
 /// CanonicalizeLocaleList: the canonical locales `locales` names, each once, in order.
-/// Reading each element is charged a unit, and the list counts against the memory cap.
+/// Reading each element is charged a unit and its tag's length, and each locale kept counts
+/// against the memory cap by its size.
 pub fn canonicalize_locale_list(
     rt: &mut Runtime,
     locales: &Value,
@@ -61,14 +64,14 @@ pub fn canonicalize_locale_list(
     if locales.is_undefined() {
         return Ok(Vec::new());
     }
-    let single =
-        JsString::from_value(locales).is_some() || locale::locale_of(rt, locales).is_some();
+    let single = JsString::from_value(locales).is_some() || locale::is_locale(rt, locales);
     let object = match single {
         true => rt.new_array(vec![locales.clone()]),
         false => rt.to_object(locales)?,
     };
     let length = rt.length_of(&object)?;
-    let mut seen: Vec<Locale> = Vec::new();
+    let mut seen: HashSet<Locale> = HashSet::new();
+    let mut list: Vec<Locale> = Vec::new();
     let mut rooms: Vec<crate::heap::Ref<Room>> = Vec::new();
     for index in 0..length {
         rt.charge(1)?;
@@ -80,23 +83,25 @@ pub fn canonicalize_locale_list(
         if value.to_ref::<JsObject>().is_none() && JsString::from_value(&value).is_none() {
             return Err(rt.type_error("a locale is to be a string or an object"));
         }
-        let locale = match locale::locale_of(rt, &value) {
+        let locale = match locale::locale_of(rt, &value)? {
             Some(locale) => locale,
             None => {
                 let tag = rt.to_string(&value)?;
                 let text = rt.ascii(&tag)?;
-                match text.as_deref().and_then(locale::canonical) {
+                match locale::read(rt, text.as_deref().unwrap_or("_"))? {
                     Some(locale) => locale,
                     None => return Err(rt.range_error("a locale is not a valid language tag")),
                 }
             }
         };
         if !seen.contains(&locale) {
-            rooms.push(rt.room(Room::KEY)?);
-            seen.push(locale);
+            // Kept twice: in the set and in the list.
+            rooms.push(rt.room(Room::KEY + 2 * locale::bytes(&locale))?);
+            seen.insert(locale.clone());
+            list.push(locale);
         }
     }
-    Ok(seen)
+    Ok(list)
 }
 
 /// What a matcher found: the available locale, and the Unicode extension of the requested
@@ -115,22 +120,22 @@ fn without_unicode(locale: &Locale) -> Locale {
 }
 
 /// BestAvailableLocale: `locale`, or the longest of its prefixes that ends before a
-/// subtag, without a singleton left at its end, that `available` has.
+/// subtag, without a singleton left at its end, that `available` has. `available` has no
+/// locale with variants or extensions, so the prefixes walked are the locale's language,
+/// script and region.
 pub fn best_available(available: Available, locale: &Locale) -> Option<Locale> {
-    let mut candidate = locale.to_string();
-    loop {
-        if let Some(found) = Locale::try_from_str(&candidate)
-            .ok()
-            .filter(|found| available(found))
-        {
-            return Some(found);
-        }
-        let mut cut = candidate.rfind('-')?;
-        if cut >= 2 && candidate.as_bytes()[cut - 2] == b'-' {
-            cut -= 2;
-        }
-        candidate.truncate(cut);
+    if available(locale) {
+        return Some(locale.clone());
     }
+    let id = &locale.id;
+    let prefixes = [(id.script, id.region), (id.script, None), (None, None)];
+    prefixes.into_iter().find_map(|(script, region)| {
+        let mut prefix = LanguageIdentifier::from(id.language);
+        prefix.script = script;
+        prefix.region = region;
+        let prefix = Locale::from(prefix);
+        available(&prefix).then_some(prefix)
+    })
 }
 
 /// LookupMatcher: the first requested locale available or one of its prefixes, else the
