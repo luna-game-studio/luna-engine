@@ -271,22 +271,30 @@ fn strings(table: Option<&Table>, key: &str) -> Vec<String> {
         .collect()
 }
 
-/// Removes from `table`, and from every `when` table in it, the values `over` sets, so that
-/// `over` merged in afterwards wins over them for any tags.
-fn forget(table: &mut Table, over: &Table) {
+/// Removes from `table`'s `when` tables, and from `table` itself when `leaves`, the values
+/// `over` sets; the values `over`'s own `when` tables set leave only `table`'s `when` tables.
+/// So `over` merged in afterwards wins over `table` for any tags, as if written after it.
+fn forget(table: &mut Table, over: &Table, leaves: bool) {
     if let Some(luna_data::Value::Table(when)) = table.get_mut("when").map(|w| &mut w.value) {
         let tags: Vec<String> = when.iter().map(|(k, _)| k.name.clone()).collect();
         for tag in tags {
             if let Some(luna_data::Value::Table(t)) = when.get_mut(&tag).map(|t| &mut t.value) {
-                forget(t, over);
+                forget(t, over, true);
+            }
+        }
+    }
+    if let Some(luna_data::Value::Table(when)) = over.get("when").map(|w| &w.value) {
+        for (_, w) in when.iter() {
+            if let luna_data::Value::Table(w) = &w.value {
+                forget(table, w, false);
             }
         }
     }
     for (k, o) in over.iter().filter(|(k, _)| k.name != "when") {
         match (table.get_mut(&k.name).map(|t| &mut t.value), &o.value) {
-            (Some(luna_data::Value::Table(t)), luna_data::Value::Table(o)) => forget(t, o),
-            (Some(_), _) => _ = table.remove(&k.name),
-            (None, _) => {}
+            (Some(luna_data::Value::Table(t)), luna_data::Value::Table(o)) => forget(t, o, leaves),
+            (Some(_), _) if leaves => _ = table.remove(&k.name),
+            _ => {}
         }
     }
 }
@@ -971,7 +979,7 @@ fn packed_project(
         .unwrap_or_default();
     if let Some(theirs) = package.model.get("singleton").and_then(Item::as_table) {
         // The package's values win over the project's, whatever tags the game runs with.
-        forget(&mut singletons, theirs);
+        forget(&mut singletons, theirs, true);
         luna_data::when::merge(&mut singletons, theirs);
     }
     if !singletons.is_empty() {

@@ -572,3 +572,32 @@ fn two_package_files_of_one_name_are_refused_naming_both() {
         "{message}"
     );
 }
+
+#[test]
+fn a_package_s_when_table_wins_over_the_project_s_when_tables_in_the_pack() {
+    let project = "[project]\nname = \"Game\"\n\n[singleton.\"luna.assets\"]\n\
+                   AssetSettings = { idle_ms = 1 }\n\n\
+                   [singleton.\"luna.assets\".when.web]\nAssetSettings = { idle_ms = 2, sweep_ms = 20 }\n";
+    let package =
+        format!("{WEB}\n[singleton.\"luna.assets\".when.release]\nAssetSettings.idle_ms = 5\n");
+    let (root, mut app) = project_at("pack-when-over-when", project, &package);
+    let pack = Pack::read(pack_bytes(&root, &mut app)).unwrap();
+    let text = std::str::from_utf8(pack.get_path("luna.json").unwrap().data).unwrap();
+    let model = luna_data::json::parse(text).unwrap();
+    let settings = |tags: &[&str], key: &str| {
+        let game = luna_data::when::resolve(&model, tags).unwrap();
+        let t = game
+            .as_table()
+            .unwrap()
+            .get("singleton")
+            .unwrap()
+            .as_table()
+            .unwrap();
+        let t = t.get("luna.assets").unwrap().as_table().unwrap();
+        let t = t.get("AssetSettings").unwrap().as_table().unwrap();
+        t.get(key).unwrap().value.clone()
+    };
+    use luna_data::Value::Int;
+    assert_eq!(settings(&["web", "release"], "idle_ms"), Int(5), "{text}");
+    assert_eq!(settings(&["web", "release"], "sweep_ms"), Int(20), "{text}");
+}
