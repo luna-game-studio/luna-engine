@@ -758,10 +758,10 @@ fn disabling_luna_assets_drops_the_docs_it_served_for_modules_that_are_not_loade
 fn cook_ships_each_compiled_modules_library_and_files() {
     let root = root("cook-modules");
     let project = "[project]\nname = \"Modules\"\n\n\
-                   [module t.fast]\npath = \"scripts/fast/fast.luna\"\nform = compiled\n\n\
-                   [module t.slow]\npath = \"scripts/slow/slow.luna\"\n";
+                   [module.\"t.fast\"]\npath = \"scripts/fast\"\nform = \"compiled\"\n\n\
+                   [module.\"t.slow\"]\npath = \"scripts/slow\"\n";
     let files = [
-        ("project.luna", project),
+        ("luna.toml", project),
         (
             "scripts/fast/fast.luna",
             "[module t.fast]\nversion = \"0.1.0\"\n",
@@ -773,12 +773,12 @@ fn cook_ships_each_compiled_modules_library_and_files() {
         ),
         ("scripts/slow/slow.ts", "export function load() {}\n"),
         (
-            "packages/linux.luna",
-            "[package linux]\nplatform = linux\nprofile = release\noutput = \"out/game.lpk\"\n",
+            "packages/linux.package.toml",
+            "[package]\nplatform = \"linux\"\nprofile = \"release\"\noutput = \"out/game.lpk\"\n",
         ),
         (
-            "packages/web.luna",
-            "[package web]\nplatform = web\nprofile = release\noutput = \"web/game.lpk\"\n",
+            "packages/web.package.toml",
+            "[package]\nplatform = \"web\"\nprofile = \"release\"\noutput = \"web/game.lpk\"\n",
         ),
     ];
     for (path, text) in files {
@@ -787,7 +787,8 @@ fn cook_ships_each_compiled_modules_library_and_files() {
     }
     let mut app = App::new();
     app.add_module(SceneModule).unwrap();
-    let assets = AssetsModule::new(root.to_str().unwrap()).with_project(project.to_string());
+    let project = luna_data::toml::parse(project).unwrap();
+    let assets = AssetsModule::new(root.to_str().unwrap()).with_project(project);
     app.add_module(assets).unwrap();
     let pack =
         |app: &mut App, package: &str| app.invoke("asset.pack", json!({ "package": package }));
@@ -814,11 +815,11 @@ fn cook_ships_each_compiled_modules_library_and_files() {
     // A module crate of Rust and TypeScript ships its library in every form, for its Rust part;
     // a module whose manifest is at the root ships its own files and no others.
     let project = "[project]\nname = \"Modules\"\n\n\
-                   [module t.crate]\npath = \"modules/crate/crate.luna\"\nform = interpreted\n\n\
-                   [module t.slow]\npath = \"scripts/slow/slow.luna\"\n\n\
-                   [module t.root]\npath = \"root.luna\"\n";
+                   [module.\"t.crate\"]\npath = \"modules/crate\"\nform = \"interpreted\"\n\n\
+                   [module.\"t.slow\"]\npath = \"scripts/slow\"\n\n\
+                   [module.\"t.root\"]\npath = \".\"\n";
     let files = [
-        ("project.luna", project),
+        ("luna.toml", project),
         (
             "modules/crate/crate.luna",
             "[module t.crate]\nversion = \"0.1.0\"\n",
@@ -847,7 +848,8 @@ fn cook_ships_each_compiled_modules_library_and_files() {
     std::fs::write(library.join(&crate_file), b"the crate's library").unwrap();
     let mut app = App::new();
     app.add_module(SceneModule).unwrap();
-    let assets = AssetsModule::new(root.to_str().unwrap()).with_project(project.to_string());
+    let project = luna_data::toml::parse(project).unwrap();
+    let assets = AssetsModule::new(root.to_str().unwrap()).with_project(project);
     app.add_module(assets).unwrap();
     let out = pack(&mut app, "linux").unwrap();
     let shipped = root.join("out/modules").join(&crate_file);
@@ -872,9 +874,10 @@ fn cook_ships_each_compiled_modules_library_and_files() {
     ] {
         assert!(lpk.get_path(path).is_none(), "{path} does not ship");
     }
-    let shipped_project = String::from_utf8_lossy(lpk.get_path("project.luna").unwrap().data);
+    let shipped_project = String::from_utf8_lossy(lpk.get_path("luna.json").unwrap().data);
     assert!(
-        shipped_project.contains("[module t.crate]"),
+        shipped_project
+            .contains(r#""module":{"t.crate":{"form":"interpreted","path":"modules/crate"}"#),
         "{shipped_project}"
     );
 

@@ -46,9 +46,6 @@ pub const LACKING_CHARS_BLOB: &str = "luna-scene::lacking_chars";
 pub const IMPORT_ERROR_BLOB: &str = "luna-scene::import_error";
 /// Label of the system that imports or reads again the files of loaded assets that changed.
 pub const WATCH: &str = "luna.assets.watch";
-/// Blob on the `luna.assets` singleton holding the text of the project file (`project.luna`),
-/// whose `[importer]` and `[singleton]` sections `luna.assets` applies.
-pub const PROJECT_BLOB: &str = "luna-scene::project";
 /// Blob on the `luna.assets` singleton, written by `luna.i18n` on every switch: the active
 /// language's remaps, 16-byte records sorted by the first, an asset's id (`u64`) and the id of
 /// the asset whose payload it loads with instead (`u64`). The asset keeps its entity and id.
@@ -205,7 +202,7 @@ api_facade! {
 /// The `luna.assets` static module over the project below its root.
 pub struct AssetsModule {
     root: String,
-    project: String,
+    project: Option<luna_data::Item>,
     packs: Vec<crate::Pack>,
 }
 
@@ -215,7 +212,7 @@ impl AssetsModule {
     pub fn new(root: impl Into<String>) -> Self {
         AssetsModule {
             root: root.into(),
-            project: String::new(),
+            project: None,
             packs: Vec::new(),
         }
     }
@@ -227,53 +224,59 @@ impl AssetsModule {
         self
     }
 
-    /// The text of the project file, kept in blob [`PROJECT_BLOB`]: its `[importer]` sections
-    /// are the default settings of imports, and the lines of its `[singleton <module>]`
-    /// sections are written to the module's singleton each time the module loads, `[when]`
-    /// sections applied for the App's feature tags.
-    pub fn with_project(mut self, text: impl Into<String>) -> Self {
-        self.project = text.into();
+    /// The project's model (`luna.toml`, or a pack's `luna.json`), `when` tables kept: its
+    /// `[importer."<importer>"]` tables are the default settings of imports, and the components
+    /// of its `[singleton."<module>"]` tables are written to the module's singleton each time
+    /// the module loads, `when` tables applied for the App's feature tags.
+    pub fn with_project(mut self, project: luna_data::Item) -> Self {
+        self.project = Some(project);
         self
     }
 }
 
-/// The sections of the project file of kind `kind` named `name`, `[when]` sections applied for
-/// the App's feature tags.
-pub(crate) fn project_sections(
-    registry: &Registry,
+/// Table `[<kind>."<name>"]` of model `file`, its `when` tables resolved for `tags`.
+pub(crate) fn table_of(
+    file: &Item,
     kind: &str,
     name: &str,
-) -> Vec<luna_format::Section> {
-    let Some(text) = luna_app::state_blob(registry, ASSETS, PROJECT_BLOB) else {
-        return Vec::new();
+    tags: &[String],
+) -> Result<Option<luna_data::Table>, Vec<Diagnostic>> {
+    let Some(table) = (file.as_table()).and_then(|t| t.get(kind)?.as_table()?.get(name)) else {
+        return Ok(None);
     };
-    let doc = match luna_format::parse(&String::from_utf8_lossy(text)) {
-        Ok(doc) => doc.resolve(&luna_app::tags(registry)),
-        Err(e) => {
-            log::error!("luna.assets: project.luna:{e}");
-            return Vec::new();
-        }
-    };
-    let named = |s: &luna_format::Section| s.kind == kind && s.name.as_deref() == Some(name);
-    doc.sections.into_iter().filter(named).collect()
+    let resolved = luna_data::when::resolve(table, tags)?;
+    match resolved.value {
+        luna_data::Value::Table(t) => Ok(Some(t)),
+        _ => Err(vec![Diagnostic::new(
+            table.at,
+            format!("[{kind}.\"{name}\"] is a table"),
+        )]),
+    }
 }
 
-/// Writes the lines of the project's `[singleton <module>]` sections to the module's singleton.
+/// Writes the components of the project's `[singleton."<module>"]` table to the module's
+/// singleton.
 fn write_singleton(registry: &mut Registry, module: &str) {
-    for s in project_sections(registry, "singleton", module) {
-        let Some(e) = registry.find_singleton(module) else {
-            log::error!(
-                "project.luna:{}:{}: `{module}` has no singleton",
-                s.span.line,
-                s.span.col
-            );
-            continue;
-        };
-        let components = crate::luna_text::components_of(registry, &s.lines);
-        if let Err(errors) = crate::text::write_fields(registry, e, &components) {
+    let Some(project) = database::get(registry).and_then(|db| lock(&db).project.clone()) else {
+        return;
+    };
+    let components = match table_of(&project, "singleton", module, &luna_app::tags(registry)) {
+        Ok(Some(t)) => t,
+        Ok(None) => return,
+        Err(errors) => {
             for e in errors {
-                log::error!("project.luna:{e}");
+                log::error!("luna.toml:{e}");
             }
+            return;
+        }
+    };
+    let Some(e) = registry.find_singleton(module) else {
+        log::error!("luna.toml: [singleton.\"{module}\"]: `{module}` has no singleton");
+        return;
+    };
+    if let Err(errors) = crate::text::write_fields(registry, e, &components) {
+        for e in errors {
+            log::error!("luna.toml:{e}");
         }
     }
 }
@@ -322,7 +325,6 @@ impl Module for AssetsModule {
                 DEPS_BLOB,
                 KINDS_BLOB,
                 CONTRACTS_BLOB,
-                PROJECT_BLOB,
                 PAYLOAD_BLOB,
                 KEEP_CHARS_BLOB,
                 LACKING_CHARS_BLOB,
@@ -355,6 +357,7 @@ impl Module for AssetsModule {
         registry.register_blob(REMAPS_BLOB);
         let db = Shared::default();
         lock(&db).root.clone_from(&self.root);
+        lock(&db).project.clone_from(&self.project);
         registry.register_blob(CONTRACTS_BLOB);
         if self.packs.is_empty() {
             lock(&db).scan();
@@ -364,16 +367,6 @@ impl Module for AssetsModule {
         let singleton = ctx.singleton();
         ctx.registry()
             .insert(singleton, (AssetSettings::default(),));
-        let registry = ctx.registry();
-        registry.register_blob(PROJECT_BLOB);
-        if !self.project.is_empty() {
-            set_state_blob(
-                registry,
-                ASSETS,
-                PROJECT_BLOB,
-                self.project.clone().into_bytes(),
-            );
-        }
         let d = db.clone();
         ctx.on_module_enabled(move |registry, exports| {
             let name = &exports.manifest.name;
@@ -766,7 +759,7 @@ fn refresh(db: &Database, p: &mut String, id: &str) -> bool {
     }
 }
 
-/// The diagnostics of `.luna` text as file `path` (a package, a project): syntax, a kind it may
+/// The diagnostics of `.luna` text as file `path` (a module manifest): syntax, a kind it may
 /// have, then each reference whose path hint is not where the project has the asset. With
 /// `fix`, the hints are rewritten and the fixed text returned.
 fn check_luna(db: &Shared, path: &str, text: &str, fix: bool) -> (Vec<Value>, Option<String>) {
@@ -832,7 +825,7 @@ const SCHEMA_KINDS: [&str; 8] = [
 ];
 
 /// The kinds still written as `.luna` files.
-const LUNA_KINDS: [&str; 6] = ["project", "package", "module", "api", "contract", "index"];
+const LUNA_KINDS: [&str; 4] = ["module", "api", "contract", "index"];
 
 /// Every asset reference of a project file's text: id and path hint.
 fn references(path: &str, text: &str) -> Vec<(u64, String)> {
@@ -936,7 +929,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             description: "Imports the source file at `path` (relative to the project root) \
                           through its description `<path>.import.toml`: the importer it names, \
                           its settings (the importer's settings component: its default, then \
-                          the project's `[importer]` defaults, then the description's `preset`, \
+                          the project's `[importer.\"<importer>\"]` defaults, then the description's `preset`, \
                           then the description's own, each with the `when` tables of the active \
                           tags) and its `[[entity]]` entries, applied after every import as a \
                           variant's are. The source is the file's bytes, `bytes` when \
@@ -1263,7 +1256,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           replaces, else takes the one written unless another file has it, \
                           else gets a new one. An import description (`<source>.import.toml`) \
                           or a preset (`<name>.preset.toml`) takes TOML `text`, a `.luna` file \
-                          (a package) `.luna` `text`. Returns `{path, id}`. INVALID when \
+                          (a module manifest, API description or contract) `.luna` `text`. Returns `{path, id}`. INVALID when \
                           the file has errors, listed one per line as `path:line:col: message` \
                           (text) or `pointer: message` (data); FAILED in the browser, which has \
                           no project files."
@@ -1591,27 +1584,28 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
         CapabilityDesc {
             title: "Pack package".into(),
             summary: "Cooks a package of the project into its pack file.".into(),
-            description: "Cooks the package named `package` (the `.luna` file of kind `package` \
-                          whose header is `[package <name>]`, conventionally \
-                          `packages/<name>.luna`) into one pack (`.lpk`) and writes it to the \
+            description: "Cooks the package named `package` (the file `<name>.package.toml` \
+                          anywhere in the project, conventionally `packages/<name>.package.toml`) \
+                          into one pack (`.lpk`) and writes it to the \
                           package's `output`, relative to the project root. While cooking, the \
                           package's feature tags are active (its platform's, its profile and its \
-                          `tags`) and its `[importer]` sections replace the project's. The pack \
+                          `tags`) and its `[importer.\"…\"]` tables replace the project's. The pack \
                           holds the binary scene of the project's `main_scene`, of the package's \
                           `include` references and of the assets its `include_paths` globs \
                           match, and of everything they reference; the other files those globs \
-                          match, raw; the project file (with the package's `[singleton]` \
-                          sections added), the manifests, API descriptions and script sources of \
-                          the modules below the project's `module_dirs` and of its `[module]` \
-                          sections, and, when the package's \
-                          `docs` lists languages (`[en, zh-CN]`), their docs, every enabled \
+                          match, raw; the project as `luna.json`, its model as sorted JSON (its \
+                          `[project]`, `[module.\"…\"]` and `[singleton.\"…\"]` tables with the \
+                          package's singleton tables merged in), the manifests, API descriptions \
+                          and script sources of the modules below the project's `module_dirs` \
+                          and in the directories of its `[module.\"…\"]` tables, and, when the \
+                          package's `docs` lists languages (`[\"en\", \"zh-CN\"]`), their docs, every enabled \
                           module's operations (`docs/<module>.json`) and its translations into \
                           each other language listed (`docs/<module>.<lang>.json`). Of the \
-                          package's `languages` (`[en, zh-CN]`, each one of the project's; the \
+                          package's `languages` (`[\"en\", \"zh-CN\"]`, each one of the project's; the \
                           project's when left out) it holds the string tables as JSON without \
                           their descriptions, the project's as `strings/<lang>.strings.json` and \
                           those beside a module's manifest as \
-                          `strings/<module>/<lang>.strings.json`, and its project file lists \
+                          `strings/<module>/<lang>.strings.json`, and its `luna.json` lists \
                           those languages. The fonts `[fonts]` names for those languages and for \
                           scripts are in it, the package's `[fonts]` entries in place of the \
                           project's for their keys: each cut to the characters of the packed \
@@ -1623,7 +1617,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           a font that cannot be cut without losing what it draws with (CFF \
                           outlines, a collection of several faces, kerning outside `GPOS`, SVG \
                           glyphs) fails the cook, naming `full = true`, and so does a font of \
-                          `[fonts]` that `exclude_paths` leaves out and a project file the \
+                          `[fonts]` that `exclude_paths` leaves out and a project the \
                           packed game could not open. \
                           `exclude_paths` globs win. Sources, import descriptions, \
                           presets and settings never ship. A native package's compiled modules \
@@ -1673,24 +1667,29 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                     .collect();
                 (d.root.clone(), packages)
             };
-            let mut found = None;
-            for p in &packages {
-                let text = String::from_utf8_lossy(&database::read(&root, p)?).into_owned();
-                let head = luna_format::parse(&text)
-                    .ok()
-                    .and_then(|d| d.sections.into_iter().next());
-                if head.and_then(|h| h.name).as_deref() == Some(name) {
-                    found = Some((p.clone(), text));
+            // A package is named by its file: `web` is `**/web.package.toml`.
+            let file_name = format!("{name}.package.toml");
+            let named = |p: &&String| p.rsplit('/').next() == Some(file_name.as_str());
+            let file = match packages.iter().filter(named).collect::<Vec<_>>()[..] {
+                [file] => file.clone(),
+                [] => {
+                    return Err(CapError::NotFound(format!(
+                        "no package is named `{name}`; package files: {}",
+                        packages.join(", ")
+                    )));
                 }
-            }
-            let Some((file, text)) = found else {
-                return Err(CapError::NotFound(format!(
-                    "no package is named `{name}`; package files: {}",
-                    packages.join(", ")
-                )));
+                ref files => {
+                    let files: Vec<&str> = files.iter().map(|f| f.as_str()).collect();
+                    return Err(CapError::InvalidArgs(format!(
+                        "two package files are named `{name}`: {}",
+                        files.join(", ")
+                    )));
+                }
             };
-            let package = crate::Package::from_text(&text)
+            let text = String::from_utf8_lossy(&database::read(&root, &file)?).into_owned();
+            let mut package = crate::Package::from_text(&text)
                 .map_err(|e| CapError::InvalidArgs(format!("{file}:{e}")))?;
+            package.file = file.clone();
             let operations = match package.docs.is_empty() {
                 true => Vec::new(),
                 false => app.markdown_entries(),

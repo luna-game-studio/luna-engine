@@ -591,7 +591,7 @@ importer = "luna.render_import.image"
 
 ## 6. The project and packages
 
-`luna.toml` (`examples/demo/assets/project.luna`):
+`luna.toml` (`examples/demo/assets/luna.toml`, which adds to it):
 
 ```toml
 # The luna demo's project: the modules it runs, its first scene and the settings it starts with.
@@ -660,7 +660,7 @@ form = "interpreted"
 
 `when` sub-tables may sit in any of them. A project file inside a pack is the model as JSON at `luna.json` (§10.4); `Project::from_text` becomes `Project::from_item` over either.
 
-`packages/web.package.toml` (`examples/demo/assets/packages/web.luna`):
+`packages/web.package.toml` (`examples/demo/assets/packages/web.package.toml`):
 
 ```toml
 # The demo's web build: one pack the page fetches, cooked with the tags `web` and `release`.
@@ -679,6 +679,16 @@ ImageImport = { max_size = 1024 }
 ```
 
 The package's name is its file name's stem (`web`); the `[package web]` header that held it and the `name` field of `luna_scene::Package` (`luna-scene/src/cook.rs:24-52`) go, and `asset.pack { package: "web" }` finds `**/web.package.toml`. `include` takes references (strings that are parsed again today, `cook.rs:201`). `docs`, a boolean today (`cook.rs:43-45`), lists the languages whose docs the pack carries, English first: `["en"]`, `["en", "zh-CN"]` for Chinese too, none when left out (§8.7.8).
+
+**As built (F4).** Where the code departs from §6 and §10.4, or says more:
+
+- **`[module."<name>"]`'s `path`** names the module's directory already (`"."` for the root), so the project files need no change when manifests become `module.toml`. Until F5 the manifest is the `.luna` file directly in that directory whose header is `[module <name>]` (`luna_scene::module_manifest`, a marked shortcut); a directory holding another module's manifest, or none, is an error naming both.
+- **Reading.** `Project::from_item(file, tags)` reads the model; `Project::from_text` (native only) is the TOML reader over it, and `Project::from_pack` reads `luna.json` with the JSON reader. The project's own `tags` are read before its `when` tables resolve, then every `when` table resolves for the build's tags and those. A top-level table other than `project`, `singleton`, `importer`, `module` and `fonts` is an error at its key; an unknown key of `[project]` is the data model's error, with the nearest known keys. `main_scene` may be path-only (`"@scenes/main.scene.toml"`) and is checked as the file is read, at its value. `Project::open` refuses a file not named `luna.toml`.
+- **`luna.assets` holds the model**, not text: `AssetsModule::with_project(Item)`, and blob `luna-scene::project` is gone. Singleton and importer tables resolve their own `when` tables for the App's tags; their errors name `luna.toml` (or the package's file) with the position. `check_packed_project`'s function takes the model.
+- **`luna.json`** holds the `[project]` table with its `when` tables (when the cook packs languages, the packed list replaces `languages` there and in every `when` table), the `[module."…"]` tables, the `[singleton."…"]` tables with the package's merged into them table by table, and `[fonts]` as cooked (the package's entries over the project's, keys spelled as `luna.i18n` reads them); importer tables stay out. Its text is `json::write_sorted`, so two cooks of one project write the same bytes, and comments or key order in `luna.toml` change nothing.
+- **Packages.** `Package::from_text`/`from_item`; `platform` and `profile` errors point at their values. `asset.pack { package: "web" }` takes the one `web.package.toml` of the index, and refuses two of that name, naming both; the package's errors and its `[importer."…"]` errors name that file.
+- **`luna-tsc`** finds a module's project as the nearest directory holding `luna.toml`; `luna-asset` and `luna-module` default to `luna.toml`.
+- **Conversion.** The five project and package files (the demo's two, the design example's two, `examples/gameplay`) were converted by a throwaway converter that kept the comments: `//` became `#`, words and references strings, unit suffixes plain numbers, `[when …]` the `when` table of the table before it, and a component set by one line an inline table. The test texts of `luna`, `luna-scene`, `luna-tsc` and the demo were converted the same way and checked by hand. `examples/mixed` holds no project file.
 
 ## 7. Module manifests
 

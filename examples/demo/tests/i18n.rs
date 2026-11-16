@@ -477,12 +477,10 @@ fn the_language_menu_lists_the_languages_the_project_lists() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("demo-english-only");
     let _ = std::fs::remove_dir_all(&dir);
     copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"), &dir);
-    let project = std::fs::read_to_string(dir.join("project.luna")).unwrap();
-    let project = project.replace("languages = [en, zh-CN]", "languages = [en]");
-    let project = project
-        .replace("[fonts]\n", "")
-        .replace("zh-CN = [@fonts/", "// [@fonts/");
-    std::fs::write(dir.join("project.luna"), project).unwrap();
+    let project = std::fs::read_to_string(dir.join("luna.toml")).unwrap();
+    let project = project.replace("languages = [\"en\", \"zh-CN\"]", "languages = [\"en\"]");
+    let project = project.replace("[fonts]\nzh-CN = [", "# [");
+    std::fs::write(dir.join("luna.toml"), project).unwrap();
     luna::luna_i18n::testing::set_system_languages(&["en-US"]);
     let mut app = luna_demo::app_in(null_renderer(), dir.to_str().unwrap());
     for _ in 0..3 {

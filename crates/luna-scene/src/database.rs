@@ -42,14 +42,17 @@ pub(crate) struct Database {
     /// The mounted packs, oldest first: a later one wins for the same id or path, and every
     /// one over the project's files.
     pub mounts: Vec<Pack>,
-    /// The text of the package being cooked: its `[importer]` sections replace the project's.
-    pub package: Option<String>,
+    /// The project's model (`luna.toml`, or a pack's `luna.json`), `when` tables kept.
+    pub project: Option<Item>,
+    /// The file name and model of the package being cooked: its `[importer."…"]` tables
+    /// replace the project's.
+    pub package: Option<(String, Item)>,
     /// The string tables compiled into the enabled static modules: module, path
     /// (`strings/zh-CN.strings.toml`) and JSON.
     pub strings: Vec<(String, &'static str, &'static str)>,
     /// By owner, what gives the characters a language is drawn with beyond its tables' text.
     pub characters: Vec<(String, DrawnCharacters)>,
-    /// What reads a project file when a game starts, asked about the one a cook writes.
+    /// What reads the project when a game starts, asked about the one a cook writes.
     pub project_check: Option<ProjectCheck>,
     /// The sources being imported, each an `asset` dependency of the one before it.
     importing: Vec<String>,
@@ -947,7 +950,7 @@ fn refresh_model(db: &Database, item: &mut Item) {
     }
 }
 
-/// Writes `.luna` file `path` (a package) of the project in canonical form and returns the path
+/// Writes `.luna` file `path` (a module manifest, API description or contract) of the project in canonical form and returns the path
 /// and the id it has. A kind with ids keeps the id of the file it replaces, else the document's
 /// unless another file has it, else gets a new one. References get the paths where the project
 /// has their assets now.
@@ -1084,9 +1087,9 @@ pub(crate) fn entity_kind(path: &str) -> Result<String, CapError> {
 /// Gives the characters a language (`fr`) is drawn with that no string table holds.
 pub type DrawnCharacters = fn(&str) -> String;
 
-/// Reads the text of a project file for feature tags as a game does when it starts, and gives
-/// why it would not open.
-pub type ProjectCheck = fn(&str, &[String]) -> Result<(), String>;
+/// Reads the model of a project for feature tags as a game does when it starts, and gives why
+/// it would not open.
+pub type ProjectCheck = fn(&Item, &[String]) -> Result<(), String>;
 
 /// Has every cook keep, in the fonts it cuts, the characters `of` returns for each language it
 /// packs: what `owner` draws in that language that no string table holds, as `luna.i18n` does
@@ -1100,7 +1103,7 @@ pub fn keep_characters(registry: &Registry, owner: &str, of: DrawnCharacters) {
     }
 }
 
-/// Has every cook ask `check` about the project file it wrote, with the feature tags it cooked
+/// Has every cook ask `check` about the project it packs, with the feature tags it cooked
 /// for, and fail on its error: what reads the project when the packed game starts, so a pack
 /// that would not open is never written. Nothing while `luna.assets` is not loaded.
 pub fn check_packed_project(registry: &Registry, check: ProjectCheck) {

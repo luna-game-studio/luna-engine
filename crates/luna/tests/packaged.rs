@@ -64,8 +64,7 @@ fn id(text: &str) -> u64 {
 #[test]
 fn a_packaged_project_runs_from_a_mapped_pack() {
     let texels: Vec<u8> = (0..8u32 << 20).map(|i| i as u8).collect();
-    let project = "[project]\nname = \"Packed\"\nmain_scene = @demo.scene.toml#4nqfxpn5nv\n\
-                   modules = [luna.scene, luna.assets]\n";
+    let project = r#"{"project":{"name":"Packed","main_scene":"@demo.scene.toml#4nqfxpn5nv","modules":["luna.scene","luna.assets"]}}"#;
     let entry = |id, kind: &str, path: &str, data| PackEntry {
         id,
         kind: kind.into(),
@@ -73,7 +72,7 @@ fn a_packaged_project_runs_from_a_mapped_pack() {
         data,
     };
     let pack = write_pack(vec![
-        entry(0, "project", "project.luna", project.into()),
+        entry(0, "project", "luna.json", project.into()),
         entry(
             id("4nqfxpn5nv"),
             "scene",
@@ -125,7 +124,7 @@ fn docs_get_in_a_packed_project_returns_operations_from_the_pack() {
         steps: vec!["Call `docs.get`.".into()],
         ..Default::default()
     };
-    let project = "[project]\nname = \"Packed\"\nmodules = [luna.scene, luna.assets]\n";
+    let project = r#"{"project":{"name":"Packed","modules":["luna.scene","luna.assets"]}}"#;
     let entry = |kind: &str, path: &str, data: Vec<u8>| PackEntry {
         id: 0,
         kind: kind.into(),
@@ -133,7 +132,7 @@ fn docs_get_in_a_packed_project_returns_operations_from_the_pack() {
         data,
     };
     let pack = write_pack(vec![
-        entry("project", "project.luna", project.into()),
+        entry("project", "luna.json", project.into()),
         entry(
             "docs",
             "docs/luna.scene.json",
@@ -172,7 +171,7 @@ fn a_packed_project_serves_component_entries_from_the_pack() {
         }],
         ..Default::default()
     };
-    let project = "[project]\nname = \"Packed\"\nmodules = [luna.scene, luna.assets]\n";
+    let project = r#"{"project":{"name":"Packed","modules":["luna.scene","luna.assets"]}}"#;
     let entry = |kind: &str, path: &str, data: Vec<u8>| PackEntry {
         id: 0,
         kind: kind.into(),
@@ -180,7 +179,7 @@ fn a_packed_project_serves_component_entries_from_the_pack() {
         data,
     };
     let pack = write_pack(vec![
-        entry("project", "project.luna", project.into()),
+        entry("project", "luna.json", project.into()),
         entry(
             "docs",
             "docs/luna.scene.json",
@@ -212,12 +211,12 @@ fn docs_get_in_a_packed_project_serves_translations_from_the_pack() {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("packed-translations");
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("packages")).unwrap();
-    let project = "[project]\nname = \"Packed\"\nmodules = [luna.scene, luna.assets]\n";
-    std::fs::write(root.join("project.luna"), project).unwrap();
-    let package = "[package web]\nplatform = web\nprofile = release\noutput = \"web.lpk\"\n\
-                   docs = [en, zh-CN]\n";
-    std::fs::write(root.join("packages/web.luna"), package).unwrap();
-    let mut native = Project::open(root.join("project.luna"))
+    let project = "[project]\nname = \"Packed\"\nmodules = [\"luna.scene\", \"luna.assets\"]\n";
+    std::fs::write(root.join("luna.toml"), project).unwrap();
+    let package = "[package]\nplatform = \"web\"\nprofile = \"release\"\noutput = \"web.lpk\"\n\
+                   docs = [\"en\", \"zh-CN\"]\n";
+    std::fs::write(root.join("packages/web.package.toml"), package).unwrap();
+    let mut native = Project::open(root.join("luna.toml"))
         .unwrap()
         .app(&[])
         .unwrap();
@@ -248,7 +247,7 @@ fn docs_get_in_a_packed_project_serves_translations_from_the_pack() {
 #[test]
 #[ignore = "run by a_broken_docs_file_in_a_pack_is_reported, which reads its stderr"]
 fn reads_broken_docs_files_from_a_pack() {
-    let project = "[project]\nname = \"Packed\"\nmodules = [luna.scene, luna.assets]\n";
+    let project = r#"{"project":{"name":"Packed","modules":["luna.scene","luna.assets"]}}"#;
     let entry = |kind: &str, path: &str, data: &[u8]| PackEntry {
         id: 0,
         kind: kind.into(),
@@ -256,7 +255,7 @@ fn reads_broken_docs_files_from_a_pack() {
         data: data.to_vec(),
     };
     let pack = write_pack(vec![
-        entry("project", "project.luna", project.as_bytes()),
+        entry("project", "luna.json", project.as_bytes()),
         entry("docs", "docs/luna.scene.json", b"[{\"id\": \"op.cut"),
         entry(
             "docs",
@@ -302,7 +301,7 @@ fn an_example_index_past_the_english_examples_refuses_its_pack_file() {
         }],
         ..Default::default()
     };
-    let project = "[project]\nname = \"Packed\"\nmodules = [luna.scene, luna.assets]\n";
+    let project = r#"{"project":{"name":"Packed","modules":["luna.scene","luna.assets"]}}"#;
     let entry = |kind: &str, path: &str, data: Vec<u8>| PackEntry {
         id: 0,
         kind: kind.into(),
@@ -320,7 +319,7 @@ fn an_example_index_past_the_english_examples_refuses_its_pack_file() {
         let table = serde_json::json!({ "op.packed.wave": {
             "summary": "挥手。", "source": "0000000000000000", "examples": examples } });
         let pack = write_pack(vec![
-            entry("project", "project.luna", project.into()),
+            entry("project", "luna.json", project.into()),
             entry(
                 "docs",
                 "docs/luna.scene.json",
@@ -401,14 +400,15 @@ fn a_translation_with_a_body_comes_back_from_a_pack_as_it_was_served() {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("packed-body");
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("packages")).unwrap();
-    let project = "[project]\nname = \"Packed\"\nmodules = [luna.scene, luna.assets, game.ops]\n";
-    std::fs::write(root.join("project.luna"), project).unwrap();
-    let package = "[package web]\nplatform = web\nprofile = release\noutput = \"web.lpk\"\n\
-                   docs = [en, zh-CN]\n";
-    std::fs::write(root.join("packages/web.luna"), package).unwrap();
+    let project =
+        "[project]\nname = \"Packed\"\nmodules = [\"luna.scene\", \"luna.assets\", \"game.ops\"]\n";
+    std::fs::write(root.join("luna.toml"), project).unwrap();
+    let package = "[package]\nplatform = \"web\"\nprofile = \"release\"\noutput = \"web.lpk\"\n\
+                   docs = [\"en\", \"zh-CN\"]\n";
+    std::fs::write(root.join("packages/web.package.toml"), package).unwrap();
     let add = |app: &mut luna::App| app.add_module(Ops);
     let linked: [(&str, luna::AddLinked); 1] = [("game.ops", &add)];
-    let mut native = Project::open(root.join("project.luna"))
+    let mut native = Project::open(root.join("luna.toml"))
         .unwrap()
         .app(&linked)
         .unwrap();
@@ -441,4 +441,43 @@ fn a_translation_with_a_body_comes_back_from_a_pack_as_it_was_served() {
         e["examples"][1]["code"], "wave\nwave\n",
         "example code stays English"
     );
+}
+
+#[test]
+fn project_from_pack_reads_luna_json() {
+    let project = serde_json::json!({
+        "project": {
+            "name": "Packed",
+            "version": "0.1.0",
+            "modules": ["luna.scene", "luna.assets"],
+            "when": { "native": { "version": "0.2.0" }, "web": { "version": "0.3.0" } },
+        },
+        "singleton": { "luna.assets": { "AssetSettings": { "idle_ms": 1234 } } },
+    });
+    let entry = |path: &str, data: Vec<u8>| PackEntry {
+        id: 0,
+        kind: "project".into(),
+        path: path.into(),
+        data,
+    };
+    let pack = write_pack(vec![entry("luna.json", project.to_string().into())]);
+    let project = Project::from_pack(pack).unwrap();
+    assert_eq!(
+        (project.name.as_str(), project.version.as_str()),
+        ("Packed", "0.2.0"),
+        "read with the build's tags"
+    );
+    let app = project.app(&[]).unwrap();
+    let assets = app.registry.find_singleton("luna.assets").unwrap();
+    let settings = app.registry.get::<luna::luna_scene::AssetSettings>(assets);
+    assert_eq!(
+        settings.unwrap().idle_ms,
+        1234,
+        "its singleton tables apply"
+    );
+
+    let text = "[project]\nname = \"Packed\"\n";
+    let pack = write_pack(vec![entry("luna.toml", text.into())]);
+    let err = Project::from_pack(pack).unwrap_err();
+    assert!(err.contains("luna.json"), "a pack holds no TOML: {err}");
 }

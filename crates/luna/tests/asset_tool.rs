@@ -16,7 +16,7 @@ fn project(test: &str, files: &[(&str, &[u8])]) -> PathBuf {
 }
 
 fn tool(root: &Path, args: &[&str]) -> Output {
-    let project = root.join("project.luna");
+    let project = root.join("luna.toml");
     Command::new(env!("CARGO_BIN_EXE_luna-asset"))
         .arg("--project")
         .arg(&project)
@@ -29,14 +29,14 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-const PROJECT: &[u8] = b"[project]\nname = \"Tool\"\nmodules = [luna.scene, luna.assets]\n";
+const PROJECT: &[u8] = b"[project]\nname = \"Tool\"\nmodules = [\"luna.scene\", \"luna.assets\"]\n";
 
 #[test]
 fn luna_asset_check_reports_errors_with_positions_and_exits_nonzero() {
     let root = project(
         "check",
         &[
-            ("project.luna", PROJECT),
+            ("luna.toml", PROJECT),
             (
                 "scenes/good.scene.toml",
                 b"[scene]\nid = \"4nqfxpn5nv\"\nTransform = {}\n",
@@ -65,7 +65,7 @@ fn luna_asset_check_runs_i18n_check_when_the_project_enables_luna_i18n() {
     let en = b"[menu.start]\ntext = \"Start\"\n";
     let zh = "[menu.start]\ntext = \"开始\"\nsource = \"87e8621085cbb69a\"\n\n[menu.strat]\ntext = \"x\"\nsource = \"87e8621085cbb69a\"\n";
     let files: [(&str, &[u8]); 3] = [
-        ("project.luna", PROJECT),
+        ("luna.toml", PROJECT),
         ("strings/en.strings.toml", en),
         ("strings/zh-CN.strings.toml", zh.as_bytes()),
     ];
@@ -74,8 +74,9 @@ fn luna_asset_check_runs_i18n_check_when_the_project_enables_luna_i18n() {
     let out = tool(&root, &["check"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
 
-    let with_i18n = b"[project]\nname = \"Tool\"\nmodules = [luna.scene, luna.assets, luna.i18n]\n";
-    std::fs::write(root.join("project.luna"), with_i18n).unwrap();
+    let with_i18n =
+        b"[project]\nname = \"Tool\"\nmodules = [\"luna.scene\", \"luna.assets\", \"luna.i18n\"]\n";
+    std::fs::write(root.join("luna.toml"), with_i18n).unwrap();
     let out = tool(&root, &["check"]);
     let err = text(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{err}");
@@ -102,9 +103,9 @@ fn luna_asset_pack_reuses_the_import_cache_and_id_prints_a_new_id() {
         "pack",
         &[
             (
-                "project.luna",
-                b"[project]\nname = \"Tool\"\nmodules = [luna.scene, luna.assets, luna.renderer, \
-                  luna.render_import]\n",
+                "luna.toml",
+                b"[project]\nname = \"Tool\"\nmodules = [\"luna.scene\", \"luna.assets\", \
+                  \"luna.renderer\", \"luna.render_import\"]\n",
             ),
             ("checker.png", &checker.unwrap()),
             (
@@ -112,8 +113,8 @@ fn luna_asset_pack_reuses_the_import_cache_and_id_prints_a_new_id() {
                 b"[import]\nid = \"7n6g68cgg2\"\nimporter = \"luna.render_import.image\"\n",
             ),
             (
-                "packages/web.luna",
-                b"[package web]\nplatform = web\nprofile = release\ninclude_paths = [\"*.png\"]\n\
+                "packages/web.package.toml",
+                b"[package]\nplatform = \"web\"\nprofile = \"release\"\ninclude_paths = [\"*.png\"]\n\
                   output = \"out/web.lpk\"\n",
             ),
         ],
@@ -152,10 +153,10 @@ fn luna_asset_pack_prints_what_it_packed_per_language_and_the_pack_runs_with_its
         "pack-languages",
         &[
             (
-                "project.luna",
-                "[project]\nname = \"Tool\"\nmodules = [luna.scene, luna.assets, luna.ui, \
-                 luna.ui_import]\nlanguages = [en, zh-CN, fr]\n\n[fonts]\n\
-                 zh-CN = [@fonts/cjk.ttf]\nHani = { fonts = [@fonts/whole.ttf], full = true }\n"
+                "luna.toml",
+                "[project]\nname = \"Tool\"\nmodules = [\"luna.scene\", \"luna.assets\", \"luna.ui\", \
+                 \"luna.ui_import\"]\nlanguages = [\"en\", \"zh-CN\", \"fr\"]\n\n[fonts]\n\
+                 zh-CN = [\"@fonts/cjk.ttf\"]\nHani = { fonts = [\"@fonts/whole.ttf\"], full = true }\n"
                     .as_bytes(),
             ),
             ("fonts/cjk.ttf", cjk),
@@ -173,8 +174,8 @@ fn luna_asset_pack_prints_what_it_packed_per_language_and_the_pack_runs_with_its
                 "[menu.start]\ntext = \"Départ\"\n".as_bytes(),
             ),
             (
-                "packages/web.luna",
-                b"[package web]\nplatform = web\nprofile = release\nlanguages = [en, zh-CN]\n\
+                "packages/web.package.toml",
+                b"[package]\nplatform = \"web\"\nprofile = \"release\"\nlanguages = [\"en\", \"zh-CN\"]\n\
                   output = \"out/web.lpk\"\n",
             ),
         ],
@@ -218,16 +219,17 @@ fn the_packed_game_offers_only_the_package_s_languages() {
         "pack-offers",
         &[
             (
-                "project.luna",
-                b"[project]\nname = \"Tool\"\nmodules = [luna.scene, luna.assets, luna.i18n]\n\
-                  languages = [en, zh-CN, fr]\n\n[when native]\nlanguages = [en, fr, zh-CN]\n",
+                "luna.toml",
+                b"[project]\nname = \"Tool\"\nmodules = [\"luna.scene\", \"luna.assets\", \"luna.i18n\"]\n\
+                  languages = [\"en\", \"zh-CN\", \"fr\"]\n\n\
+                  [project.when.native]\nlanguages = [\"en\", \"fr\", \"zh-CN\"]\n",
             ),
             ("strings/en.strings.toml", table),
             ("strings/zh-CN.strings.toml", table),
             ("strings/fr.strings.toml", table),
             (
-                "packages/web.luna",
-                b"[package web]\nplatform = web\nprofile = release\nlanguages = [en, zh-CN]\n\
+                "packages/web.package.toml",
+                b"[package]\nplatform = \"web\"\nprofile = \"release\"\nlanguages = [\"en\", \"zh-CN\"]\n\
                   output = \"out/web.lpk\"\n",
             ),
         ],
@@ -247,18 +249,18 @@ fn luna_asset_pack_fails_on_a_project_the_packed_game_could_not_open() {
         "pack-unopenable",
         &[
             (
-                "project.luna",
-                b"[project]\nname = \"Tool\"\nmodules = [luna.scene, luna.assets, luna.ui, \
-                  luna.ui_import]\nlanguages = [en, zh-CN]\n",
+                "luna.toml",
+                b"[project]\nname = \"Tool\"\nmodules = [\"luna.scene\", \"luna.assets\", \"luna.ui\", \
+                  \"luna.ui_import\"]\nlanguages = [\"en\", \"zh-CN\"]\n",
             ),
             (
                 "fonts/cjk.ttf",
                 include_bytes!("../../luna-text/tests/fonts/cjk_subset.ttf"),
             ),
             (
-                "packages/web.luna",
-                b"[package web]\nplatform = web\nprofile = release\noutput = \"out/web.lpk\"\n\n\
-                  [fonts]\nHans = [@fonts/cjk.ttf]\n",
+                "packages/web.package.toml",
+                b"[package]\nplatform = \"web\"\nprofile = \"release\"\noutput = \"out/web.lpk\"\n\n\
+                  [fonts]\nHans = [\"@fonts/cjk.ttf\"]\n",
             ),
         ],
     );
@@ -266,8 +268,45 @@ fn luna_asset_pack_fails_on_a_project_the_packed_game_could_not_open() {
     assert!(!packed.status.success());
     let err = text(&packed.stderr);
     assert!(
-        err.contains("the packed project.luna would not open: ") && err.contains("`Hani`"),
+        err.contains("the packed luna.json would not open: ") && err.contains("`Hani`"),
         "{err}"
     );
     assert!(!root.join("out/web.lpk").exists());
+}
+
+#[test]
+fn a_package_is_named_by_its_file_name_and_asset_pack_finds_it_by_that_name() {
+    let web = b"[package]\nplatform = \"web\"\nprofile = \"release\"\noutput = \"out/web.lpk\"\n";
+    let linux =
+        b"[package]\nplatform = \"linux\"\nprofile = \"debug\"\noutput = \"out/linux.lpk\"\n";
+    let root = project(
+        "package-names",
+        &[
+            ("luna.toml", PROJECT),
+            ("packages/web.package.toml", web),
+            ("builds/linux.package.toml", linux),
+        ],
+    );
+    for name in ["web", "linux"] {
+        let out = tool(&root, &["pack", name]);
+        assert!(out.status.success(), "{name}: {}", text(&out.stderr));
+        assert!(root.join(format!("out/{name}.lpk")).is_file(), "{name}");
+    }
+    let out = tool(&root, &["pack", "mac"]);
+    let err = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("no package is named `mac`") && err.contains("packages/web.package.toml"),
+        "{err}"
+    );
+
+    // The file names the package, so the package does not.
+    let named = b"[package]\nname = \"web\"\nplatform = \"web\"\nprofile = \"release\"\n\
+                  output = \"out/web.lpk\"\n";
+    std::fs::write(root.join("packages/web.package.toml"), named).unwrap();
+    let err = text(&tool(&root, &["pack", "web"]).stderr);
+    assert!(
+        err.contains("packages/web.package.toml:2:1: unknown key `name`"),
+        "{err}"
+    );
 }

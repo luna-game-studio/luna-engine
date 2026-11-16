@@ -109,7 +109,7 @@ fn the_scan_takes_toml_files_by_their_names_and_leaves_cargo_toml_alone() {
             ("paint/red.paint.toml", RED_FILE),
             ("notes.txt", "hello"),
             ("notes.txt.import.toml", NOTES),
-            ("project.luna", "[project]\n"),
+            ("luna.toml", "[project]\n"),
             ("Cargo.toml", "[package]\nname = \"game\"\n"),
             ("tools/rustfmt.toml", "edition = \"2024\"\n"),
             (
@@ -141,10 +141,10 @@ fn the_scan_takes_toml_files_by_their_names_and_leaves_cargo_toml_alone() {
         paths,
         [
             "level.scene.toml",
+            "luna.toml",
             "notes.txt",
             "notes.txt.import.toml",
             "paint/red.paint.toml",
-            "project.luna",
         ],
         "neither Cargo.toml nor rustfmt.toml is a file of the project"
     );
@@ -970,7 +970,8 @@ fn examples() -> App {
 fn asset_capabilities_pass_check_capabilities_and_check_docs() {
     luna_app::testing::check_module(examples, ASSETS).unwrap();
     luna_app::testing::check_capabilities(examples, ASSETS).unwrap();
-    luna_app::testing::check_docs(examples, ASSETS).unwrap();
+    let report = luna_app::testing::check_docs(examples, ASSETS).unwrap();
+    assert_eq!(report.translations, [], "every entry translated and fresh");
 }
 
 #[test]

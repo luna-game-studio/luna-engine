@@ -356,6 +356,7 @@ fn app_with_project(root: &Path, project: &str, tags: &[&str]) -> App {
     let mut app = App::new();
     app.add_tags(tags);
     app.add_module(SceneModule).unwrap();
+    let project = luna_data::toml::parse(project).unwrap();
     let assets = AssetsModule::new(root.to_str().unwrap()).with_project(project);
     app.add_module(assets).unwrap();
     app.add_module(TextImporter).unwrap();
@@ -385,7 +386,7 @@ fn import_settings_merge_from_defaults_project_preset_and_description_in_that_or
         ],
     );
     let project = "[project]\nname = \"defaults\"\n\n\
-                   [importer game.text]\nTextImport.upper = true\nTextImport.repeat = 5\n";
+                   [importer.\"game.text\"]\nTextImport.upper = true\nTextImport.repeat = 5\n";
     let mut app = app_with_project(&root, project, &[]);
     let expected = TextImport {
         upper: true,
@@ -563,9 +564,9 @@ fn when_overrides_follow_the_active_tags() {
         ],
     );
     let project = "[project]\nname = \"when\"\n\n\
-                   [importer game.text]\nTextImport.limit = 1\n\n[when loud]\nTextImport.limit = 2\n\n\
-                   [when loud native]\nTextImport.limit = 3\n\n[when web]\nTextImport.limit = 4\n\n\
-                   [singleton game.text_import]\nRuns.n = 10\n\n[when loud]\nRuns.n = 20\n";
+                   [importer.\"game.text\"]\nTextImport.limit = 1\n\n[importer.\"game.text\".when.loud]\nTextImport.limit = 2\n\n\
+                   [importer.\"game.text\".when.\"loud+native\"]\nTextImport.limit = 3\n\n[importer.\"game.text\".when.web]\nTextImport.limit = 4\n\n\
+                   [singleton.\"game.text_import\"]\nRuns.n = 10\n\n[singleton.\"game.text_import\".when.loud]\nRuns.n = 20\n";
     let mut app = app_with_project(&root, project, &["loud"]);
     assert!(app.tags().iter().any(|t| t == "loud"), "{:?}", app.tags());
     assert!(app.tags().iter().any(|t| t == "native"), "{:?}", app.tags());
@@ -586,11 +587,35 @@ fn when_overrides_follow_the_active_tags() {
 }
 
 #[test]
-fn singleton_sections_reach_the_module_singletons_when_they_load() {
+fn project_importer_tables_are_the_import_defaults_with_their_when_tables() {
+    let root = project(
+        "project-importer",
+        &[
+            ("a.txt", "ab"),
+            ("a.txt.import.toml", &description("2jcsb9g1a3", "")),
+        ],
+    );
+    let project = "[project]\nname = \"defaults\"\n\n\
+                   [importer.\"game.text\"]\nTextImport = { repeat = 2 }\n\n\
+                   [importer.\"game.text\".when.web]\nTextImport = { repeat = 3, upper = true }\n";
+    let native = settings_of(&mut app_with_project(&root, project, &[]), "a.txt");
+    assert_eq!((native.repeat, native.upper), (2, false));
+    let web = settings_of(&mut app_with_project(&root, project, &["web"]), "a.txt");
+    assert_eq!((web.repeat, web.upper), (3, true));
+
+    // An error in them names the project file, its line and its column.
+    let bad = "[project]\nname = \"bad\"\n\n[importer.\"game.text\"]\nTextImport = { loud = 1 }\n";
+    let err = import(&mut app_with_project(&root, bad, &[]), "a.txt").unwrap_err();
+    assert_eq!(err.status(), status::INVALID, "{err}");
+    assert!(err.to_string().contains("luna.toml:5:16:"), "{err}");
+}
+
+#[test]
+fn singleton_tables_reach_the_module_singletons_when_they_load() {
     let root = project("singletons", &[]);
     let project = "[project]\nname = \"singletons\"\n\n\
-                   [singleton luna.assets]\nAssetSettings.watch_ms = 0\n\n\
-                   [singleton game.text_import]\nRuns.n = 7\n";
+                   [singleton.\"luna.assets\"]\nAssetSettings.watch_ms = 0\n\n\
+                   [singleton.\"game.text_import\"]\nRuns.n = 7\n";
     let mut app = app_with_project(&root, project, &[]);
     let assets = app.registry.find_singleton(ASSETS).unwrap();
     assert_eq!(
@@ -606,7 +631,7 @@ fn singleton_sections_reach_the_module_singletons_when_they_load() {
     assert_eq!(runs(&app), 7);
 
     // A line naming no field of the component leaves the singleton as it was.
-    let bad = "[project]\nname = \"bad\"\n\n[singleton game.text_import]\nRuns.m = 7\n";
+    let bad = "[project]\nname = \"bad\"\n\n[singleton.\"game.text_import\"]\nRuns.m = 7\n";
     let app = app_with_project(&root, bad, &[]);
     assert_eq!(runs(&app), 0);
 }
@@ -1173,17 +1198,18 @@ fn cooking_project(test: &str, package: &str) -> PathBuf {
             ("modules/m/m.luna", "[module m]\nversion = \"0.1.0\"\n"),
             ("modules/m/m.ts", "export function load() {}\n"),
             ("modules/m/docs/m.luna", "[docs]\n"),
-            ("packages/web.luna", package),
+            ("packages/web.package.toml", package),
         ],
     )
 }
 
-const COOKING: &str = "[project]\nname = \"cook\"\nmain_scene = @scenes/main.scene.toml#4nqfxpn5nv\n\
+const COOKING: &str = "[project]\nname = \"cook\"\nmain_scene = \"@scenes/main.scene.toml#4nqfxpn5nv\"\n\
                        module_dirs = [\"modules\"]\n\n\
-                       [importer game.text]\nTextImport.repeat = 2\n\n\
-                       [when web]\nTextImport.repeat = 3\n";
+                       [importer.\"game.text\"]\nTextImport.repeat = 2\n\n\
+                       [importer.\"game.text\".when.web]\nTextImport.repeat = 3\n";
 
-const WEB: &str = "[package web]\nplatform = web\nprofile = release\noutput = \"out/web.lpk\"\n";
+const WEB: &str =
+    "[package]\nplatform = \"web\"\nprofile = \"release\"\noutput = \"out/web.lpk\"\n";
 
 /// Cooks package `web` of the project at `root` through `asset.pack`: the pack and the sources
 /// whose importer ran.
@@ -1211,9 +1237,9 @@ fn cooking_collects_the_main_scene_and_everything_it_references() {
     assert_eq!(
         kinds,
         [
+            ("luna.json", "project"),
             ("modules/m/m.luna", "module"),
             ("modules/m/m.ts", "raw"),
-            ("project.luna", "project"),
             ("a.txt", "import"),
             ("scenes/main.scene.toml", "scene"),
             ("lines/one.line.toml", "line"),
@@ -1222,10 +1248,10 @@ fn cooking_collects_the_main_scene_and_everything_it_references() {
     );
     assert_eq!(pack.get(id("2jcsb9g1a3")).unwrap().path, "a.txt");
     assert_eq!(imported, ["a.txt"]);
-    let project = std::str::from_utf8(pack.get_path("project.luna").unwrap().data).unwrap();
-    assert!(
-        project.starts_with("[project]\nname = \"cook\"\n"),
-        "{project}"
+    let project = std::str::from_utf8(pack.get_path("luna.json").unwrap().data).unwrap();
+    assert_eq!(
+        project,
+        r#"{"project":{"main_scene":"@scenes/main.scene.toml#4nqfxpn5nv","module_dirs":["modules"],"name":"cook"}}"#
     );
 
     let mut again = app_with_project(&root, COOKING, &[]);
@@ -1239,9 +1265,9 @@ fn cooking_collects_the_main_scene_and_everything_it_references() {
 #[test]
 fn include_paths_add_raw_files_and_exclude_paths_win() {
     let package = format!(
-        "{WEB}include = [@lines/two.line.toml#8r9s0t1v2w]\n\
+        "{WEB}include = [\"@lines/two.line.toml#8r9s0t1v2w\"]\n\
          include_paths = [\"docs/**\", \"lines/*.toml\"]\n\
-         exclude_paths = [\"**/hidden*\", \"a.txt\"]\ndocs = [en]\n"
+         exclude_paths = [\"**/hidden*\", \"a.txt\"]\ndocs = [\"en\"]\n"
     );
     let root = cooking_project("cook-paths", &package);
     let mut app = app_with_project(&root, COOKING, &[]);
@@ -1278,7 +1304,7 @@ fn sources_descriptions_and_settings_are_not_in_the_pack() {
     assert!(has(b"HELLO\nWORD"), "the import");
     assert!(!has(b"upper = true"), "the preset");
     assert!(!has(b"limit = 7"), "the description");
-    assert!(!has(b"[importer"), "the project's importer defaults");
+    assert!(!has(b"\"importer\""), "the project's importer defaults");
 }
 
 /// An App with the text importers and `pack` mounted, over a root without files.
@@ -1293,10 +1319,10 @@ fn packed_app(pack: luna_scene::Pack) -> App {
 }
 
 #[test]
-fn package_tags_select_when_sections_and_importer_defaults() {
+fn a_package_s_importer_tables_replace_the_project_s() {
     let package = format!(
-        "{WEB}\n[importer game.text]\nTextImport.repeat = 4\n\n\
-         [when debug]\nTextImport.repeat = 5\n"
+        "{WEB}\n[importer.\"game.text\"]\nTextImport.repeat = 4\n\n\
+         [importer.\"game.text\".when.debug]\nTextImport.repeat = 5\n"
     );
     let root = cooking_project("cook-tags", &package);
     let mut app = app_with_project(&root, COOKING, &[]);
@@ -1312,7 +1338,7 @@ fn package_tags_select_when_sections_and_importer_defaults() {
 
     let mut packed = packed_app(pack);
     let a = luna_scene::load_asset(&mut packed.registry, id("2jcsb9g1a3"), "").unwrap();
-    // The package's defaults replace the project's (2, or 3 for `web`), its `[when debug]` is
+    // The package's defaults replace the project's (2, or 3 for `web`), its `when.debug` is
     // off in a release build, and the description's `when.release` is on.
     let settings = TextImport {
         upper: true,
@@ -1326,7 +1352,7 @@ fn package_tags_select_when_sections_and_importer_defaults() {
 #[test]
 fn a_packaged_scene_loads_into_the_same_registry_as_its_text() {
     // The same settings as the project's for `web` and `release`, which this App adds.
-    let package = format!("{WEB}\n[importer game.text]\nTextImport.repeat = 3\n");
+    let package = format!("{WEB}\n[importer.\"game.text\"]\nTextImport.repeat = 3\n");
     let root = cooking_project("cook-same", &package);
     let mut app = app_with_project(&root, COOKING, &["web", "release"]);
     let (pack, _) = cook(&mut app, &root);
