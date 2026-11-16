@@ -606,7 +606,7 @@ fn cook_in(
         }
         // A compiled script module's library must be of its files as they are.
         #[cfg(not(target_arch = "wasm32"))]
-        if s.form == crate::Form::Compiled && luna_tsc::sources(&manifest).is_ok() {
+        if s.form == crate::Form::Compiled && names_script(&manifest, &tags)? {
             let contracts = Path::new(&root).join(".luna-cache/contracts");
             library_fits(&s.name, &manifest, &from, &contracts).map_err(|why| {
                 format!(
@@ -1010,6 +1010,17 @@ fn packed_project(
 /// Whether the library at `file` holds script module `module` as its manifest at `manifest`
 /// and its files are now, typed against the contract files in `contracts`: why not.
 #[cfg(not(target_arch = "wasm32"))]
+/// Whether the manifest at `path` names a `script`.
+#[cfg(not(target_arch = "wasm32"))]
+fn names_script(path: &Path, tags: &[String]) -> Result<bool, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let manifest = luna_app::ModuleManifest::from_text(&text, tags);
+    Ok(manifest
+        .map_err(|e| format!("{}:{e}", path.display()))?
+        .script
+        .is_some())
+}
+
 fn library_fits(
     module: &str,
     manifest: &Path,

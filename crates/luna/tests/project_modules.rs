@@ -477,6 +477,35 @@ fn luna_module_build_reports_a_manifest_that_does_not_read_and_builds_the_other_
 }
 
 #[test]
+fn a_compiled_script_module_whose_sources_no_longer_read_ships_no_library() {
+    let path = gameplay("outside-import");
+    let root = path.parent().unwrap();
+    let (profile, _) = profile();
+    let package = format!(
+        "[package]\nplatform = \"linux\"\nprofile = \"{profile}\"\noutput = \"out/game.lpk\"\n"
+    );
+    std::fs::create_dir_all(root.join("packages")).unwrap();
+    std::fs::write(root.join("packages/linux.package.toml"), package).unwrap();
+    let (ok, out) = build(&path);
+    assert!(ok, "{out}");
+    // After the App loaded it, the script imports a file outside the module's directory.
+    let mut app = Project::open(&path).unwrap().app(&[]).unwrap();
+    let ts = root.join("scripts/combat/combat.ts");
+    let text =
+        "import { up } from \"../up\";\n".to_string() + &std::fs::read_to_string(&ts).unwrap();
+    std::fs::write(&ts, text).unwrap();
+    let err = app
+        .invoke("asset.pack", serde_json::json!({ "package": "linux" }))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("`game.combat` ships compiled")
+            && err.contains("`../up` leaves the module's directory"),
+        "{err}"
+    );
+}
+
+#[test]
 fn luna_module_build_web_generates_the_linked_list() {
     let path = gameplay("web");
     let root = path.parent().unwrap();
