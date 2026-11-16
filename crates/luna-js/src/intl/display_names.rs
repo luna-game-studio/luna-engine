@@ -182,9 +182,14 @@ fn canonical_code(kind: &str, code: &str) -> Option<String> {
     let alpha = |text: &str| text.bytes().all(|b| b.is_ascii_alphabetic());
     match kind {
         "language" => {
-            let locale = locale::canonical(code)?;
+            let (held, language) = held_language(code);
+            let locale = locale::canonical(&held)?;
             let four_letters = code.split('-').next().is_some_and(|l| l.len() == 4);
-            (locale.extensions.is_empty() && !four_letters).then(|| locale.to_string())
+            let canonical = locale.to_string();
+            (locale.extensions.is_empty() && !four_letters).then(|| match language {
+                Some(language) => canonical.replacen(HELD, &language, 1),
+                None => canonical,
+            })
         }
         "region" => {
             let digits = code.len() == 3 && code.bytes().all(|b| b.is_ascii_digit());
@@ -207,14 +212,42 @@ fn canonical_code(kind: &str, code: &str) -> Option<String> {
     }
 }
 
-/// The name of the canonical `code` in the data, when it has one.
+/// A language of private use, which CLDR names nothing, held in the place of a language
+/// subtag of five to eight letters: ICU4X parses two or three.
+const HELD: &str = "qaa";
+
+/// `code` with a language subtag of five to eight letters replaced by [`HELD`], and that
+/// subtag, lowercase.
+fn held_language(code: &str) -> (String, Option<String>) {
+    let (first, rest) = code.split_once('-').unwrap_or((code, ""));
+    match (5..=8).contains(&first.len()) && first.bytes().all(|b| b.is_ascii_alphabetic()) {
+        true => {
+            let rest = if rest.is_empty() {
+                String::new()
+            } else {
+                format!("-{rest}")
+            };
+            (format!("{HELD}{rest}"), Some(first.to_ascii_lowercase()))
+        }
+        false => (code.to_string(), None),
+    }
+}
+
+/// The name of the canonical `code` in the data, when it has one: a language without a name
+/// of its own has one only for the fallback "code", which writes its code in the place of
+/// its name.
 fn name_of(slots: &DisplayNamesSlots, code: &str) -> Option<String> {
     match &slots.names {
         Names::Language(names) => {
-            let locale = locale::Locale::try_from_str(code).ok()?;
+            let (held, language) = held_language(code);
+            let locale = locale::Locale::try_from_str(&held).ok()?;
+            let bare = locale::Locale::from(locale.id.language);
+            let named = names.of(&bare) != locale.id.language.as_str();
             let name = names.of(&locale);
+            let language = language.unwrap_or_else(|| locale.id.language.to_string());
+            let name = name.replacen(HELD, &language, 1);
             // ICU4X writes the code of a language it has no name for.
-            (name != code && name != locale.id.language.as_str()).then(|| name.into_owned())
+            (name != code && name != language && (named || slots.fallback_code)).then_some(name)
         }
         Names::Region(names) => names
             .of(Region::try_from_str(code).ok()?)

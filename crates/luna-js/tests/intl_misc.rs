@@ -146,6 +146,20 @@ fn display_names_fallback_none_returns_undefined_for_an_unknown_code() {
 }
 
 #[test]
+fn display_names_take_languages_of_five_to_eight_letters() {
+    let source = r#"
+        var names = dn("en", { type: "language" }), none = dn("en", { type: "language", fallback: "none" });
+        print(names.of("abcde"), "|", names.of("ABCDEFGH"), "|", names.of("abcde-US"), "|", names.of("abcde-Latn-us"), "|", none.of("abcde"), "|", none.of("abcde-US"), "|", none.of("qaa-US"), "|", names.of("qaa-US"));
+        show(function () { return names.of("abcdefghi"); });
+        show(function () { return names.of("abcd"); });
+    "#;
+    assert_eq!(
+        printed(source),
+        "abcde | abcdefgh | abcde (United States) | abcde (Latin, United States) | undefined | undefined | undefined | qaa (United States)\nRangeError\nRangeError\n"
+    );
+}
+
+#[test]
 fn display_names_reject_an_ill_formed_code_with_a_range_error() {
     let source = r#"
         var bad = [["language", "en-u-ca-gregory"], ["language", "root"], ["language", "en_US"], ["region", "A"], ["region", "1234"], ["script", "Lat"], ["currency", "EU"], ["currency", "EUR1"]];
