@@ -290,7 +290,10 @@ fn component(d: &ComponentDesc, doc: Option<&luna_app::DocEntry>) -> Json {
 
 /// The schema of field `f`, described by `summary` and its unit.
 fn field(f: &FieldDesc, summary: &str) -> Json {
-    let names = |n: &[(String, u64)]| json!({ "enum": n.iter().map(|x| &x.0).collect::<Vec<_>>() });
+    let names = |n: &[(String, u64)]| {
+        let names: Vec<&String> = n.iter().map(|x| &x.0).collect();
+        json!({ "enum": names })
+    };
     let one = match (&f.hint, f.kind) {
         (_, ScalarKind::Bool) => json!({ "type": "boolean" }),
         (_, ScalarKind::Entity) => json!({ "type": "string", "pattern": REFERENCE }),
