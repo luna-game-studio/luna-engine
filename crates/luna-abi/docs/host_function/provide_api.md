@@ -3,7 +3,7 @@ id = "provide_api"
 summary = "Provides the API table described by `json` (`{api: {name, minor}, functions: [...]}`)."
 +++
 
-Provides the API table described by `json` (`{api: {name, minor}, functions: [{name, since, thread, input, output}]}`, `input` and `output` layout descriptors; an entry's index is its id); the host calls `luna_module_api_call(api, entry, ..)` for its entries. `INVALID` for a bad description, `CONFLICT` if an enabled module already provides the name.
+Provides the API table described by `json` (`{api: {name, minor}, functions: [{name, since, thread, status, deprecated, input, output}]}`, `status` and `deprecated` optional, `input` and `output` layout descriptors; an entry's index is its id, which the description does not carry); the host calls `luna_module_api_call(api, entry, ..)` for its entries. `luna_abi::api!` writes the description from the module's declaration. `INVALID` for a bad description, one with a key it does not know (`doc`, `id`) included; `CONFLICT` if an enabled module already provides the name.
 
 ## Params
 

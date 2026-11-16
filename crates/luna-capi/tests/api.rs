@@ -48,7 +48,7 @@ fn call(app: *mut LunaApp, api: &str, input: &[u8], output: &mut [u8]) -> LunaSt
 }
 
 #[test]
-fn a_c_module_provides_a_table_from_a_json_description() {
+fn c_calls_a_table_a_module_provides_from_a_json_description() {
     let mut app = ptr::null_mut();
     assert_eq!(unsafe { luna_app_create(&mut app) }, LUNA_OK);
     let mut out = [0u8; 4];
