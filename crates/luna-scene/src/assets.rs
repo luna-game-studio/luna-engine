@@ -1569,8 +1569,9 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           entries, imported, libraries}`: the pack's path, its entry count, the \
                           sources whose importer ran and the libraries written beside it. \
                           NOT_FOUND for an unknown package; INVALID for errors in it or the files \
-                          it ships, or a library that is not built; FAILED in the browser, which \
-                          has no project files."
+                          it ships, a library that is not built, or a compiled module's library \
+                          that is not of the module as it is (stale: built from other files or \
+                          contracts); FAILED in the browser, which has no project files."
                 .into(),
             keywords: ["asset", "pack", "package", "cook", "build", "export", "lpk"]
                 .map(String::from)

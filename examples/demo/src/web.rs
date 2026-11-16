@@ -5,15 +5,14 @@ use luna::LinkedModule;
 use wasm_bindgen::prelude::wasm_bindgen;
 
 /// The module crates the web build links in, dependencies first: the counter and jump example
-/// modules, which natively load as shared libraries, and the project's compiled modules
-/// (`luna-module build --web --release` writes their crate).
+/// modules, which natively load as shared libraries, and the library of the project's compiled
+/// module `example.counter_js`.
 pub fn linked() -> Vec<LinkedModule> {
-    let mut all = vec![
+    vec![
         luna_example_hot_counter::linked(),
         luna_example_hot_jump::linked(),
-    ];
-    all.extend(luna_project_modules::linked());
-    all
+        counter_library::linked(),
+    ]
 }
 
 /// Runs the demo from its web pack, which the page fetched (`pkg/demo.lpk`).
@@ -74,6 +73,11 @@ compiled!(
     "../../crates/luna-script/examples/orbit/orbit.luna"
 );
 compiled!(heap_library, "heap_compiled.rs", "src/heap/heap.luna");
+compiled!(
+    counter_library,
+    "counter_compiled.rs",
+    "assets/modules/counter/counter.luna"
+);
 
 #[wasm_bindgen]
 extern "C" {

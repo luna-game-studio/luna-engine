@@ -38,6 +38,9 @@ pub enum Library {
     File(PathBuf),
     /// A library linked into this binary (`linked()` of its `luna_module!`), as on the web.
     Linked(LinkedModule),
+    /// None: the build has no library for the module, for the reason given, which
+    /// `script.list` shows as its `library_error`.
+    Missing(String),
 }
 
 /// The linked libraries `add_library` was given, by the number the blob names.
@@ -68,6 +71,7 @@ impl Library {
                 all.push(m);
                 json!({ "linked": all.len() - 1 })
             }
+            Library::Missing(why) => json!({ "missing": why }),
         }
     }
 }
@@ -797,11 +801,11 @@ fn link_library(
     contract: &dyn Fn(&str) -> Option<luna_tsc::Contract>,
 ) -> (Option<Linked>, HashMap<String, Vec<Rewrite>>, Value) {
     let Some(entry) = named(registry, module) else {
-        return (
-            None,
-            HashMap::new(),
-            json!({ "form": "interpreted", "library": null }),
-        );
+        let mut report = json!({ "form": "interpreted", "library": null });
+        if let Some(why) = entry(registry, module).filter(|e| e["missing"].is_string()) {
+            report["library_error"] = why["missing"].clone();
+        }
+        return (None, HashMap::new(), report);
     };
     let linked = entry["linked"].as_u64();
     let linked = linked.and_then(|n| LINKED.lock().unwrap().get(n as usize).copied());

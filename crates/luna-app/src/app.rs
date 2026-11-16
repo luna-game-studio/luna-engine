@@ -256,6 +256,28 @@ impl App {
         self.add_hot(manifest, Source::File(path.to_path_buf()))
     }
 
+    /// [`App::load_hot_module`] of the library at `path` with the manifest `text` instead of
+    /// its sidecar, whose relative paths (`docs`) are from directory `dir`: a module crate a
+    /// project builds elsewhere than its manifest.
+    pub fn load_hot_module_with(
+        &mut self,
+        path: impl AsRef<Path>,
+        text: &str,
+        dir: &Path,
+    ) -> Result<String, ModuleError> {
+        let path = path.as_ref();
+        if cfg!(target_arch = "wasm32") {
+            return self.load_hot_module(path);
+        }
+        let mut manifest = ModuleManifest::from_text(text, &self.tags())
+            .map_err(|e| ModuleError::Failed(format!("{}: {e}", path.display())))?;
+        if let Some(docs) = &manifest.docs {
+            manifest.docs = Some(dir.join(docs).display().to_string());
+        }
+        manifest.build = Build::Native;
+        self.add_hot(manifest, Source::File(path.to_path_buf()))
+    }
+
     /// Adds a module crate linked into the binary (its `luna_module!`'s `linked()`) and enables
     /// it; returns its name. It is resolved from its manifest like a loaded hot module and runs
     /// through the same host and checks, without loading a library; its `build` is `linked`.

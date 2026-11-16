@@ -4,9 +4,7 @@
 /examples/demo/web/pkg
 __pycache__/
 /examples/demo/web/docs
-**/.luna-cache/*
-# The crate a project's web build links its compiled modules from is source that build needs.
-!**/.luna-cache/modules/
-**/.luna-cache/modules/*
-!**/.luna-cache/modules/linked/
+.luna-cache/
+# What `luna-module build --web` generates for a project's web build.
+linked-modules/
 /crates/luna-jit/tests/standin/Cargo.lock

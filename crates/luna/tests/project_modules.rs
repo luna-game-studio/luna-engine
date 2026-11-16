@@ -218,7 +218,7 @@ fn project_run_adds_linked_modules_before_loading_script_modules() {
 }
 
 #[test]
-fn a_compiled_module_whose_library_is_missing_runs_interpreted_and_says_so() {
+fn a_compiled_module_whose_library_is_missing_runs_in_the_typed_tier_and_says_why() {
     let mut files = vec![(
         "project.luna",
         "[project]\nname = \"Missing\"\nmodules = [luna.script]\n\n\
@@ -230,7 +230,12 @@ fn a_compiled_module_whose_library_is_missing_runs_interpreted_and_says_so() {
     let path = project("missing", &files);
     let mut app = Project::open(&path).unwrap().app(&[]).unwrap();
     let entry = listed(&mut app, "example.counter_js");
-    assert_eq!(entry["form"], "interpreted", "{entry}");
+    // A build that has the typed tier runs it there instead.
+    let form = match luna::luna_script::testing::TIER {
+        true => "jit",
+        false => "interpreted",
+    };
+    assert_eq!(entry["form"], form, "{entry}");
     let profile = if cfg!(debug_assertions) {
         "debug"
     } else {
@@ -245,6 +250,30 @@ fn a_compiled_module_whose_library_is_missing_runs_interpreted_and_says_so() {
     assert_eq!(entry["library"], file.display().to_string(), "{entry}");
     let why = entry["library_error"].as_str().unwrap_or_default();
     assert!(!why.is_empty(), "{entry}");
+}
+
+#[test]
+fn a_compiled_module_of_a_pack_read_from_memory_says_its_library_is_not_linked() {
+    let (manifest, ts) = script("t.packed");
+    let project = "[project]\nname = \"Packed\"\nmodules = [luna.script]\n\n\
+                   [module t.packed]\npath = \"scripts/packed/packed.luna\"\nform = compiled\n\n\
+                   [when debug]\nform = compiled\n";
+    let packed = |kind: &str, path: &str, data: &str| luna::luna_scene::PackEntry {
+        id: 0,
+        kind: kind.into(),
+        path: path.into(),
+        data: data.as_bytes().to_vec(),
+    };
+    let pack = luna::luna_scene::write_pack(vec![
+        packed("project", "project.luna", project),
+        packed("module", "scripts/packed/packed.luna", &manifest),
+        packed("raw", "scripts/packed/packed.ts", ts),
+    ]);
+    let mut app = Project::from_pack(pack).unwrap().app(&[]).unwrap();
+    let listed = listed(&mut app, "t.packed");
+    assert_ne!(listed["form"], "compiled", "{listed}");
+    let why = listed["library_error"].as_str().unwrap_or_default();
+    assert!(why.contains("not linked into this build"), "{listed}");
 }
 
 #[test]
@@ -415,22 +444,26 @@ fn luna_module_build_web_generates_the_linked_list() {
 
     let (ok, out) = luna_module(&path, &["build", "--web", "--release"], &[]);
     assert!(ok, "{out}");
-    let linked = root.join(".luna-cache/modules/linked");
+    // Source the web build compiles: beside the project, in no cache.
+    let linked = root.join("linked-modules");
     let cargo = std::fs::read_to_string(linked.join("Cargo.toml")).unwrap();
     assert!(cargo.contains("name = \"luna-project-modules\""), "{cargo}");
     assert!(
-        cargo.contains("t-mixed = { path = \"../../../modules/mixed\", features = [\"linked\"] }"),
+        cargo.contains("t-mixed = { path = \"../modules/mixed\", features = [\"linked\"] }"),
         "{cargo}"
     );
+    let all = "vec![m_luna_module_game_combat::linked(), t_mixed::linked()]";
     let lib = std::fs::read_to_string(linked.join("src/lib.rs")).unwrap();
+    assert!(lib.contains(all), "{lib}");
     assert!(
-        lib.contains("vec![m_luna_module_game_combat::linked(), t_mixed::linked()]"),
+        lib.contains("manifest = \"../scripts/combat/combat.luna\""),
         "{lib}"
     );
-    assert!(
-        lib.contains("manifest = \"../../../scripts/combat/combat.luna\""),
-        "{lib}"
-    );
+    // Building one module keeps the others in the list.
+    let (ok, out) = luna_module(&path, &["build", "--web", "--release", "game.combat"], &[]);
+    assert!(ok, "{out}");
+    let lib = std::fs::read_to_string(linked.join("src/lib.rs")).unwrap();
+    assert!(lib.contains(all), "{lib}");
     let compiled = linked.join("src/m_luna_module_game_combat.rs");
     let compiled = std::fs::read_to_string(compiled).unwrap();
     assert!(compiled.contains("pub const COMPILED: luna_abi::Compiled"));
@@ -441,44 +474,57 @@ fn luna_module_build_web_generates_the_linked_list() {
 
 #[cfg(all(unix, target_arch = "x86_64"))]
 #[test]
-fn the_cpu_setting_reaches_the_build_of_native_module_libraries() {
+fn the_cpu_setting_of_the_build_reaches_the_library_alone() {
     use std::os::unix::fs::PermissionsExt;
-    let flags = |cpu: &str, test: &str| {
+    // What cargo is given when the project says `cpu` and luna-module builds with `args`: its
+    // arguments, then RUSTFLAGS.
+    let given = |cpu: &str, args: &[&str], test: &str| {
         let path = gameplay(test);
         let root = path.parent().unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        let text = text.replacen("[project]\n", &format!("[project]\n{cpu}"), 1);
+        let text = text.replacen("\n\n[module", &format!("\n\n{cpu}\n[module"), 1);
         std::fs::write(&path, text).unwrap();
-        // A cargo that writes down the flags it was given and builds nothing.
+        // A cargo that writes down what it was given and builds nothing.
         let cargo = root.join("cargo.sh");
-        let log = root.join("rustflags");
+        let log = root.join("given");
         let script = format!(
-            "#!/bin/sh\necho \"$RUSTFLAGS\" >> '{}'\nexit 1\n",
-            log.display()
+            "#!/bin/sh\necho \"$*\" >> '{log}'\necho \"RUSTFLAGS=$RUSTFLAGS\" >> '{log}'\nexit 1\n",
+            log = log.display()
         );
         std::fs::write(&cargo, script).unwrap();
         std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let (ok, out) = luna_module(&path, &["build"], &[("CARGO", &cargo)]);
+        let (ok, out) = luna_module(&path, args, &[("CARGO", &cargo)]);
         assert!(!ok, "{out}");
         std::fs::read_to_string(log).unwrap()
     };
-    let v3 = flags("cpu = \"x86-64-v3\"\n", "cpu-v3");
-    assert!(v3.contains("-C target-cpu=x86-64-v3"), "{v3}");
-    let baseline = flags("cpu = \"baseline\"\n", "cpu-baseline");
+    let v3 = given("cpu = \"x86-64-v3\"", &["build"], "cpu-v3");
+    // The library's crate alone is built for it, and the flags cargo is configured with stay.
+    assert!(
+        v3.contains("rustc") && v3.contains("-- -C target-cpu=x86-64-v3"),
+        "{v3}"
+    );
+    assert!(!v3.contains("RUSTFLAGS=-C"), "{v3}");
+    let baseline = given("cpu = \"baseline\"", &["build"], "cpu-baseline");
     assert!(!baseline.contains("target-cpu"), "{baseline}");
+    // `cpu` as the build's tags read it, not the tool's.
+    let release = "[when release]\ncpu = \"x86-64-v3\"\n";
+    let built = given(release, &["build", "--release"], "cpu-release");
+    assert!(built.contains("target-cpu=x86-64-v3"), "{built}");
+    let built = given(release, &["build"], "cpu-debug");
+    assert!(!built.contains("target-cpu"), "{built}");
 }
 
-#[test]
-fn a_mixed_module_s_library_is_built_again_after_an_edit_of_its_rust_alone() {
-    let path = project(
-        "mixed",
-        &[(
-            "project.luna",
-            "[project]\nname = \"Mixed\"\nmodules = [luna.script]\n\n\
-             [module game.armor]\npath = \"modules/armor/armor.luna\"\nform = compiled\n\n\
-             [when debug]\nform = compiled\n",
-        )],
+/// A project with the module crate `game.armor` (the mixed example, its crate on its own
+/// outside the repository's workspace) at `modules/armor/`, and `project`, its file, which
+/// names it; a package `linux` of this test's profile writes `out/game.lpk`.
+fn armor_project(test: &str, project: &str, files: &[(&str, &str)]) -> PathBuf {
+    let (profile, _) = profile();
+    let package = format!(
+        "[package linux]\nplatform = linux\nprofile = {profile}\noutput = \"out/game.lpk\"\n"
     );
+    let mut all = vec![("project.luna", project), ("packages/linux.luna", &package)];
+    all.extend(files);
+    let path = self::project(test, &all);
     let root = path.parent().unwrap();
     let armor = root.join("modules/armor");
     for dir in ["src", "docs"] {
@@ -488,7 +534,6 @@ fn a_mixed_module_s_library_is_built_again_after_an_edit_of_its_rust_alone() {
         let from = workspace().join("examples/mixed/armor").join(file);
         std::fs::copy(from, armor.join(file)).unwrap();
     }
-    // The example's crate on its own, outside the repository's workspace.
     let crates = workspace().join("crates");
     let cargo = format!(
         "[package]\nname = \"luna-example-armor\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
@@ -499,13 +544,30 @@ fn a_mixed_module_s_library_is_built_again_after_an_edit_of_its_rust_alone() {
         c = crates.display()
     );
     std::fs::write(armor.join("Cargo.toml"), cargo).unwrap();
+    path
+}
 
-    let (profile, flags) = profile();
+/// `luna-module build` in this test's profile.
+fn build(path: &Path) -> (bool, String) {
     let mut args = vec!["build"];
-    args.extend(flags);
-    let library = luna::luna_scene::library_dir(root, profile)
+    args.extend(profile().1);
+    luna_module(path, &args, &[])
+}
+
+#[test]
+fn a_mixed_module_s_library_is_built_again_after_an_edit_of_its_rust_alone() {
+    let path = armor_project(
+        "mixed",
+        "[project]\nname = \"Mixed\"\nmodules = [luna.script]\n\n\
+         [module game.armor]\npath = \"modules/armor/armor.luna\"\nform = compiled\n\n\
+         [when debug]\nform = compiled\n",
+        &[],
+    );
+    let root = path.parent().unwrap();
+    let armor = root.join("modules/armor");
+    let library = luna::luna_scene::library_dir(root, profile().0)
         .join(luna::luna_scene::library_file("game.armor"));
-    let (ok, out) = luna_module(&path, &args, &[]);
+    let (ok, out) = build(&path);
     assert!(ok, "{out}");
     let first = std::fs::read(&library).unwrap();
     assert!(out.contains("game.armor: 3 compiled"), "{out}");
@@ -515,7 +577,7 @@ fn a_mixed_module_s_library_is_built_again_after_an_edit_of_its_rust_alone() {
     let text = std::fs::read_to_string(&script).unwrap()
         + "\n/// Twice `x`.\npub fn twice(x: f64) -> f64 {\n    x * 2.0\n}\n";
     std::fs::write(&script, text).unwrap();
-    let (ok, out) = luna_module(&path, &args, &[]);
+    let (ok, out) = build(&path);
     assert!(ok, "{out}");
     assert_ne!(
         std::fs::read(&library).unwrap(),
@@ -526,4 +588,178 @@ fn a_mixed_module_s_library_is_built_again_after_an_edit_of_its_rust_alone() {
     let mut app = Project::open(&path).unwrap().app(&[]).unwrap();
     let entry = listed(&mut app, "game.armor");
     assert_eq!(entry["form"], "compiled", "{entry}");
+}
+
+/// A script module that reads `game.armor`'s `Health`, which it imports.
+const WEARER: [(&str, &str); 2] = [
+    (
+        "scripts/wearer/wearer.luna",
+        "[module game.wearer]\nversion = \"0.1.0\"\n\n[requires game.armor version=\"*\"]\n",
+    ),
+    (
+        "scripts/wearer/wearer.ts",
+        "import { system } from \"luna\";\nimport type { Chunk } from \"luna\";\n\
+         import { Health } from \"game.armor\";\n\n\
+         export function load(): void {\n  system({\n    name: \"game.wearer.tally\",\n    \
+         query: { read: [Health] },\n    run(chunk: Chunk) {\n      \
+         const health = chunk.read(Health);\n      let total = 0;\n      \
+         for (let i = 0; i < chunk.len; i++) total += health.current(i);\n    \
+         },\n  });\n}\n",
+    ),
+];
+
+/// The armor project with `game.wearer`, both in `form` in every build.
+fn wearer_project(form: &str) -> String {
+    format!(
+        "[project]\nname = \"Wearer\"\nmodules = [luna.script]\n\n\
+         [module game.armor]\npath = \"modules/armor/armor.luna\"\nform = {form}\n\n\
+         [when debug]\nform = {form}\n\n\
+         [module game.wearer]\npath = \"scripts/wearer/wearer.luna\"\nform = {form}\n\n\
+         [when debug]\nform = {form}\n"
+    )
+}
+
+#[test]
+fn one_build_of_a_clean_project_compiles_a_module_that_imports_a_module_crate() {
+    let path = armor_project("wearer", &wearer_project("compiled"), &WEARER);
+    let root = path.parent().unwrap();
+    // The module crate is built and loaded first, so its contract types the module after it.
+    let (ok, out) = build(&path);
+    assert!(ok, "{out}");
+    assert!(out.contains("game.wearer: 1 compiled"), "{out}");
+    let mut app = Project::open(&path).unwrap().app(&[]).unwrap();
+    for module in ["game.armor", "game.wearer"] {
+        let entry = listed(&mut app, module);
+        assert_eq!(entry["form"], "compiled", "{entry}");
+    }
+    let pack =
+        |app: &mut luna::App| app.invoke("asset.pack", serde_json::json!({ "package": "linux" }));
+    let out = pack(&mut app).unwrap();
+    assert_eq!(out["libraries"].as_array().unwrap().len(), 2, "{out}");
+
+    // An edit after the build: the library is stale, and no pack ships it.
+    let ts = root.join("scripts/wearer/wearer.ts");
+    let text = std::fs::read_to_string(&ts).unwrap() + "// healed every frame\n";
+    std::fs::write(&ts, text).unwrap();
+    let err = pack(&mut app).unwrap_err().to_string();
+    assert!(
+        err.contains("`game.wearer`") && err.contains("luna-module build"),
+        "{err}"
+    );
+
+    // Interpreted, a module crate still runs its Rust part from its library, which ships.
+    std::fs::write(&path, wearer_project("interpreted")).unwrap();
+    let mut app = Project::open(&path).unwrap().app(&[]).unwrap();
+    let entry = listed(&mut app, "game.armor");
+    assert_eq!(entry["form"], "interpreted", "{entry}");
+    assert!(entry["library"].is_string(), "{entry}");
+    let out = pack(&mut app).unwrap();
+    let shipped = out["libraries"].as_array().unwrap();
+    let armor = luna::luna_scene::library_file("game.armor");
+    assert!(
+        shipped.len() == 1 && shipped[0].as_str().unwrap().ends_with(&armor),
+        "{out}"
+    );
+}
+
+#[test]
+fn luna_module_build_refuses_to_type_a_module_against_one_that_did_not_load() {
+    let broken = "[module t.broken]\nversion = \"0.1.0\"\n";
+    let user = "[module t.user]\nversion = \"0.1.0\"\n\n[requires t.broken version=\"*\"]\n";
+    let path = project(
+        "refused",
+        &[
+            (
+                "project.luna",
+                "[project]\nname = \"Refused\"\nmodules = [luna.script]\n\n\
+                 [module t.broken]\npath = \"scripts/broken/broken.luna\"\n\n\
+                 [module t.user]\npath = \"scripts/user/user.luna\"\nform = compiled\n\n\
+                 [when debug]\nform = compiled\n",
+            ),
+            ("scripts/broken/broken.luna", broken),
+            ("scripts/broken/broken.ts", "syntax error ("),
+            ("scripts/user/user.luna", user),
+            (
+                "scripts/user/user.ts",
+                "import { Thing } from \"t.broken\";\nexport function load() {}\n",
+            ),
+            // A contract file an earlier load left, which no longer says what `t.broken` is.
+            (
+                ".luna-cache/contracts/t.broken.json",
+                "{\"contract\":\"t.broken\",\"components\":[],\"channels\":[],\"apis\":[]}",
+            ),
+        ],
+    );
+    let (ok, out) = build(&path);
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains("`t.user`") && out.contains("`t.broken`") && out.contains("did not load"),
+        "{out}"
+    );
+}
+
+/// The project with the Rust module crate `counter` (the hot-counter example, its crate on its
+/// own) at `modules/counter/`.
+fn counter_crate_project(test: &str) -> PathBuf {
+    let (profile, _) = profile();
+    let package = format!(
+        "[package linux]\nplatform = linux\nprofile = {profile}\noutput = \"out/game.lpk\"\n"
+    );
+    let path = project(
+        test,
+        &[
+            (
+                "project.luna",
+                "[project]\nname = \"Native\"\n\n\
+                 [module counter]\npath = \"modules/counter/counter.luna\"\n",
+            ),
+            ("packages/linux.luna", &package),
+        ],
+    );
+    let counter = path.parent().unwrap().join("modules/counter");
+    for dir in ["src", "docs", "api"] {
+        copy_dir(&format!("examples/hot-counter/{dir}"), &counter.join(dir));
+    }
+    for file in ["counter.luna", "build.rs"] {
+        let from = workspace().join("examples/hot-counter").join(file);
+        std::fs::copy(from, counter.join(file)).unwrap();
+    }
+    let crates = workspace().join("crates");
+    let cargo = format!(
+        "[package]\nname = \"luna-example-hot-counter\"\nversion = \"0.1.0\"\n\
+         edition = \"2024\"\n\n[lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n\n\
+         [features]\nv2 = []\nwide = []\nundeclared = []\nstep_api = []\nold_abi = []\n\
+         linked = []\n\n[dependencies]\nluna-abi = {{ path = \"{c}/luna-abi\" }}\n\n\
+         [build-dependencies]\nluna-abi = {{ path = \"{c}/luna-abi\" }}\n\n[workspace]\n",
+        c = crates.display()
+    );
+    std::fs::write(counter.join("Cargo.toml"), cargo).unwrap();
+    path
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_rust_module_crate_in_a_section_is_built_loaded_and_shipped_from_its_library() {
+    let path = counter_crate_project("rust-crate");
+    let root = path.parent().unwrap();
+    let (ok, out) = build(&path);
+    assert!(ok, "{out}");
+    let library = luna::luna_scene::library_dir(root, profile().0)
+        .join(luna::luna_scene::library_file("counter"));
+    assert!(library.is_file(), "{out}");
+    let mut app = Project::open(&path).unwrap().app(&[]).unwrap();
+    assert!(app.module("counter").is_some());
+    let out = app
+        .invoke("asset.pack", serde_json::json!({ "package": "linux" }))
+        .unwrap();
+    let shipped = root
+        .join("out/modules")
+        .join(luna::luna_scene::library_file("counter"));
+    assert_eq!(
+        out["libraries"],
+        serde_json::json!([shipped.to_string_lossy()])
+    );
+    let packaged = Project::open(&root.join("out/game.lpk")).unwrap();
+    let app = packaged.app(&[]).unwrap();
+    assert!(app.module("counter").is_some());
 }

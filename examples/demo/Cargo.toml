@@ -30,8 +30,6 @@ luna-example-hot-counter = { path = "../hot-counter" }
 luna-example-hot-jump = { path = "../hot-jump" }
 # The mixed module `game.armor`, its Rust part and its TypeScript compiled, run in both forms.
 luna-example-armor = { path = "../mixed/armor" }
-# The project's compiled modules, which `luna-demo module build --web --release` generates.
-luna-project-modules = { path = "assets/.luna-cache/modules/linked" }
 # What the script modules compiled by the build script and linked into the web build use.
 luna-abi = { path = "../../crates/luna-abi" }
 luna-script-rt = { path = "../../crates/luna-script-rt" }
@@ -44,8 +42,6 @@ luna-vgeo = { path = "../../crates/luna-vgeo", features = ["builder"] }
 
 [dev-dependencies]
 luna-vgeo = { path = "../../crates/luna-vgeo" }
-# Checks the checked-in crate of the web build's compiled modules against the scripts.
-luna-tsc = { path = "../../crates/luna-tsc" }
 luna-example-gameplay = { path = "../gameplay" }
 png = "0.18"
 rayon.workspace = true

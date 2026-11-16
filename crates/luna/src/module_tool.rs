@@ -64,14 +64,24 @@ struct Target {
     section: ModuleSection,
     /// The directory of its manifest, absolute.
     dir: PathBuf,
-    /// A module crate of Rust and TypeScript: the crate's directory is the manifest's.
-    mixed: bool,
+    /// A module crate: the crate's directory is the manifest's.
+    krate: bool,
+    /// It has a script (`<stem>.ts` or `.js` beside its manifest): a module crate without one
+    /// is all Rust.
+    script: bool,
 }
 
 impl Target {
     /// The generated crate of a script module, and where its build report goes.
     fn generated(&self, root: &Path) -> PathBuf {
         root.join(".luna-cache/modules").join(&self.section.name)
+    }
+
+    /// Its build report: the generated crate's, or a module crate's copy; none for a crate
+    /// all of Rust.
+    fn report(&self, root: &Path) -> Option<PathBuf> {
+        self.script
+            .then(|| self.generated(root).join("report.json"))
     }
 }
 
@@ -82,6 +92,20 @@ fn crate_name(module: &str) -> String {
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
     format!("luna-module-{name}")
+}
+
+/// The headless App of `project`, whose modules write their contract files as they load, and
+/// the declarations of what it loaded written to `.luna-cache/types/`.
+fn load(project: &Project, linked: &Linked) -> Result<crate::App, String> {
+    let mut app = crate::tool::headless_app(project, linked)?;
+    let types = project.root.join(".luna-cache/types");
+    std::fs::create_dir_all(&types).map_err(|e| e.to_string())?;
+    for (file, text) in luna_script::declarations(&mut app) {
+        let at = types.join(&file);
+        std::fs::create_dir_all(at.parent().unwrap()).map_err(|e| e.to_string())?;
+        write_if_changed(&at, &text)?;
+    }
+    Ok(app)
 }
 
 fn build(
@@ -96,18 +120,8 @@ fn build(
         return Err("a packaged build's project has no modules to build".into());
     }
     project.root = std::path::absolute(&project.root).map_err(|e| e.to_string())?;
-    let root = project.root.clone();
-    // The App writes every loaded module's contract file, which types the scripts below.
     project.keep_going = true;
-    let mut app = crate::tool::headless_app(&project, linked)?;
-    let types = root.join(".luna-cache/types");
-    std::fs::create_dir_all(&types).map_err(|e| e.to_string())?;
-    for (file, text) in luna_script::declarations(&mut app) {
-        let at = types.join(&file);
-        std::fs::create_dir_all(at.parent().unwrap()).map_err(|e| e.to_string())?;
-        write_if_changed(&at, &text)?;
-    }
-    drop(app);
+    let root = project.root.clone();
 
     let profile = if release { "release" } else { "debug" };
     let mut tags = vec![if web { "web" } else { "native" }];
@@ -117,6 +131,7 @@ fn build(
     }
     tags.push(profile);
     let sections = project.module_sections_for(&tags)?;
+    let cpu = project.cpu_for(&tags)?;
     if let Some(m) = only
         .iter()
         .find(|m| !sections.iter().any(|s| s.name == **m))
@@ -125,36 +140,119 @@ fn build(
     }
     let targets: Vec<Target> = sections
         .into_iter()
-        .filter(|s| only.is_empty() || only.contains(&s.name.as_str()))
         .filter_map(|section| {
             let manifest = root.join(&section.path);
             let dir = manifest.parent()?.to_path_buf();
-            let mixed = dir.join("Cargo.toml").is_file();
+            let krate = dir.join("Cargo.toml").is_file();
+            let script = ["ts", "js"]
+                .iter()
+                .any(|e| manifest.with_extension(e).is_file());
             // A module crate's Rust part runs from its library in every form.
-            let builds = section.form == Form::Compiled || mixed;
+            let builds = section.form == Form::Compiled || krate;
             builds.then_some(Target {
                 section,
                 dir,
-                mixed,
+                krate,
+                script,
             })
         })
         .collect();
+    let chosen = |t: &&Target| only.is_empty() || only.contains(&t.section.name.as_str());
+    let imports = |t: &Target| -> Result<Vec<String>, String> {
+        let manifest = root.join(&t.section.path);
+        let sources =
+            luna_tsc::sources(&manifest).map_err(|e| format!("`{}`: {e}", t.section.name))?;
+        Ok(sources.imports)
+    };
+    // The script modules luna-module compiles itself: those asked for, and on the web any
+    // other the list links whose compiled functions are not written yet.
+    let compiled: Vec<&Target> = (targets.iter())
+        .filter(|t| !t.krate)
+        .filter(|t| chosen(t) || (web && !t.generated(&root).join("luna_compiled.rs").is_file()))
+        .collect();
+    let mut imported = Vec::new();
+    for t in &compiled {
+        imported.extend(imports(t)?);
+    }
+    // Module crates load from their libraries, so they are built first: then the App that
+    // types the rest has them, and their contracts. The web build compiles them itself, and
+    // needs here only those a script imports.
+    let crates: Vec<&Target> = (targets.iter())
+        .filter(|t| t.krate)
+        .filter(|t| match web {
+            false => chosen(t),
+            true => imported.contains(&t.section.name),
+        })
+        .collect();
+    let rustflags = match cpu.as_deref() {
+        Some("x86-64-v3") if !cfg!(target_arch = "x86_64") => {
+            return Err(
+                "`cpu = \"x86-64-v3\"` builds for x86-64, which this machine is not".into(),
+            );
+        }
+        Some("x86-64-v3") if !web => Some("-C target-cpu=x86-64-v3"),
+        _ => None,
+    };
+    let cargo = Cargo {
+        root: &root,
+        release,
+        rustflags,
+    };
+    if !crates.is_empty() {
+        let built = native(&cargo, &crates)?;
+        install(&cargo, &crates, built)?;
+    }
+
+    let app = load(&project, linked)?;
     let contracts = root.join(".luna-cache/contracts");
-    // The script parts luna-module compiles itself; a module crate's build script does its own.
-    for t in targets.iter().filter(|t| !t.mixed) {
+    for t in &compiled {
+        // A module that did not load wrote no contract, or one of what it was before.
+        let loaded = |m: &String| {
+            use luna_app::ModuleState::{Core, Enabled};
+            matches!(app.module_state(m), Some(Enabled | Core))
+        };
+        if let Some(m) = imports(t)?.iter().find(|m| !loaded(m)) {
+            return Err(format!(
+                "`{}` imports `{m}`, which did not load in the project's App (see above): \
+                 what `{m}` is now is not known to type `{}` against",
+                t.section.name, t.section.name
+            ));
+        }
         let out = t.generated(&root);
         std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
         let manifest = root.join(&t.section.path);
         luna_tsc::build_at(&manifest, None, &out, Some(&contracts))
             .map_err(|e| format!("`{}`: {e}", t.section.name))?;
     }
+    drop(app);
     if web {
         return linked_crate(&root, &targets);
     }
-    let libraries = native(&project, &targets, release)?;
-    let dir = luna_scene::library_dir(&root, profile);
+    let compiled: Vec<&Target> = compiled.into_iter().filter(chosen).collect();
+    let built = native(&cargo, &compiled)?;
+    install(&cargo, &compiled, built)
+}
+
+/// How luna-module runs cargo: for the project at `root`, in `release` or not, with
+/// `rustflags` for the libraries' own crates.
+struct Cargo<'a> {
+    root: &'a Path,
+    release: bool,
+    rustflags: Option<&'a str>,
+}
+
+/// Copies each of `targets`' library, `built`, where the App looks for it, with its build
+/// report beside its generated crate, and prints the report.
+fn install(
+    cargo: &Cargo,
+    targets: &[&Target],
+    built: Vec<(PathBuf, Option<PathBuf>)>,
+) -> Result<(), String> {
+    let root = cargo.root;
+    let profile = if cargo.release { "release" } else { "debug" };
+    let dir = luna_scene::library_dir(root, profile);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    for (t, (library, report)) in targets.iter().zip(libraries) {
+    for (t, (library, report)) in targets.iter().zip(built) {
         let name = &t.section.name;
         // A running App watches the file: it is written only when it changed, whole under a
         // temporary name and renamed.
@@ -165,12 +263,14 @@ fn build(
             std::fs::write(&tmp, &bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
             std::fs::rename(&tmp, &to).map_err(|e| e.to_string())?;
         }
-        let copied = t.generated(&root).join("report.json");
-        if let Some(report) = report.filter(|r| *r != copied) {
-            std::fs::create_dir_all(t.generated(&root)).map_err(|e| e.to_string())?;
-            std::fs::copy(&report, &copied).map_err(|e| format!("{}: {e}", report.display()))?;
+        if let Some(copied) = t.report(root) {
+            if let Some(report) = report.filter(|r| *r != copied) {
+                std::fs::create_dir_all(t.generated(root)).map_err(|e| e.to_string())?;
+                std::fs::copy(&report, &copied)
+                    .map_err(|e| format!("{}: {e}", report.display()))?;
+            }
+            print_report(name, &copied, false)?;
         }
-        print_report(name, &copied, false)?;
         println!("{name}: {}", to.display());
     }
     Ok(())
@@ -178,18 +278,15 @@ fn build(
 
 /// Builds each target's shared library with cargo: the generated crates in one workspace below
 /// `.luna-cache/modules/`, each module crate from its own manifest, all into one target
-/// directory. The library file of each target, and the build report of a module crate.
-fn native(
-    project: &Project,
-    targets: &[Target],
-    release: bool,
-) -> Result<Vec<(PathBuf, Option<PathBuf>)>, String> {
-    let root = &project.root;
+/// directory, the library's own crate alone with the `rustflags`. The library file of each
+/// target, and the build report of a module crate with a script.
+fn native(cargo: &Cargo, targets: &[&Target]) -> Result<Vec<(PathBuf, Option<PathBuf>)>, String> {
+    let root = cargo.root;
     let modules = root.join(".luna-cache/modules");
     let target_dir = modules.join("target");
     let engine = engine_crates()?;
     let mut members = Vec::new();
-    for t in targets.iter().filter(|t| !t.mixed) {
+    for t in targets.iter().filter(|t| !t.krate) {
         let dir = t.generated(root);
         let manifest = relative(&dir, &root.join(&t.section.path));
         let rel = relative(&dir, &engine);
@@ -216,8 +313,17 @@ fn native(
             manifest = slashes(&manifest),
         );
         write_if_changed(&dir.join("lib.rs"), &lib)?;
-        members.push(format!("{:?}", t.section.name));
     }
+    // Every generated crate is a member, so one built alone keeps the others' lock and target.
+    if let Ok(read) = std::fs::read_dir(&modules) {
+        for entry in read.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if entry.path().join("lib.rs").is_file() {
+                members.push(format!("{name:?}"));
+            }
+        }
+    }
+    members.sort();
     let workspace = format!(
         "# The crates luna-module generates for the project's compiled script modules.\n\
          [workspace]\nresolver = \"3\"\nmembers = [{}]\n",
@@ -226,65 +332,54 @@ fn native(
     std::fs::create_dir_all(&modules).map_err(|e| e.to_string())?;
     write_if_changed(&modules.join("Cargo.toml"), &workspace)?;
 
-    let rustflags = match project.cpu.as_deref() {
-        Some("x86-64-v3") if !cfg!(target_arch = "x86_64") => {
-            return Err(
-                "`cpu = \"x86-64-v3\"` builds for x86-64, which this machine is not".into(),
-            );
-        }
-        Some("x86-64-v3") => Some("-C target-cpu=x86-64-v3"),
-        _ => None,
-    };
-    let cargo = |manifest: &Path, packages: &[String]| -> Result<Vec<Value>, String> {
+    let mut out = Vec::new();
+    for t in targets {
+        let (manifest, package) = match t.krate {
+            true => (t.dir.join("Cargo.toml"), None),
+            false => (
+                modules.join("Cargo.toml"),
+                Some(crate_name(&t.section.name)),
+            ),
+        };
+        // `cargo rustc` gives the flags to the library's crate alone: its dependencies and
+        // build scripts are built as cargo is configured.
         let mut c = Command::new(std::env::var_os("CARGO").unwrap_or("cargo".into()));
-        c.arg("build")
-            .arg("--lib")
-            .arg("--manifest-path")
-            .arg(manifest);
-        c.arg("--target-dir").arg(&target_dir);
-        c.arg("--message-format=json-render-diagnostics");
-        for p in packages {
+        c.arg(if cargo.rustflags.is_some() {
+            "rustc"
+        } else {
+            "build"
+        })
+        .arg("--lib")
+        .arg("--manifest-path")
+        .arg(&manifest)
+        .arg("--target-dir")
+        .arg(&target_dir)
+        .arg("--message-format=json-render-diagnostics");
+        if let Some(p) = &package {
             c.args(["-p", p]);
         }
-        if release {
+        if cargo.release {
             c.arg("--release");
         }
         c.env("LUNA_CONTRACTS", root.join(".luna-cache/contracts"));
-        if let Some(flags) = rustflags {
-            let all = std::env::var("RUSTFLAGS").unwrap_or_default();
-            c.env("RUSTFLAGS", format!("{all} {flags}").trim());
+        if let Some(flags) = cargo.rustflags {
+            c.arg("--").args(flags.split(' '));
         }
-        let out = c.output().map_err(|e| format!("running cargo: {e}"))?;
-        if !out.status.success() {
-            let err = String::from_utf8_lossy(&out.stderr);
+        let run = c.output().map_err(|e| format!("running cargo: {e}"))?;
+        if !run.status.success() {
+            let err = String::from_utf8_lossy(&run.stderr);
             return Err(format!(
-                "cargo build of {} failed:\n{err}",
+                "cargo build of `{}` ({}) failed:\n{err}",
+                t.section.name,
                 manifest.display()
             ));
         }
-        let text = String::from_utf8_lossy(&out.stdout);
-        Ok(text
-            .lines()
+        let text = String::from_utf8_lossy(&run.stdout);
+        let messages: Vec<Value> = (text.lines())
             .filter_map(|l| serde_json::from_str(l).ok())
-            .collect())
-    };
-    let mut messages = Vec::new();
-    let generated: Vec<String> = targets
-        .iter()
-        .filter(|t| !t.mixed)
-        .map(|t| crate_name(&t.section.name))
-        .collect();
-    if !generated.is_empty() {
-        messages.extend(cargo(&modules.join("Cargo.toml"), &generated)?);
-    }
-    for t in targets.iter().filter(|t| t.mixed) {
-        messages.extend(cargo(&t.dir.join("Cargo.toml"), &[])?);
-    }
-
-    let mut out = Vec::new();
-    for t in targets {
-        let manifest = match t.mixed {
-            true => t.dir.join("Cargo.toml"),
+            .collect();
+        let manifest = match t.krate {
+            true => manifest,
             false => t.generated(root).join("Cargo.toml"),
         };
         let manifest = manifest.canonicalize().map_err(|e| e.to_string())?;
@@ -306,7 +401,7 @@ fn native(
             .find(|f| f.ends_with(suffix))
             .ok_or_else(|| format!("cargo built no shared library of `{}`", t.section.name))?;
         // A module crate's build script writes its report beside the compiled Rust.
-        let report = match t.mixed {
+        let report = match t.krate && t.script {
             false => None,
             true => messages
                 .iter()
@@ -341,12 +436,12 @@ impl luna_abi::HotModule for Library {
 }
 ";
 
-/// Writes the crate `luna-project-modules` to `.luna-cache/modules/linked/`, which a web build
-/// links in: the compiled functions of each compiled script module, each module crate by
-/// path, and `linked()`, their libraries, which the game's web entry passes to
+/// Writes the crate `luna-project-modules` to `linked-modules/` beside the project file, which
+/// a web build links in: the compiled functions of each compiled script module, each module
+/// crate by path, and `linked()`, their libraries, which the game's web entry passes to
 /// [`Project::run`](crate::Project::run).
 fn linked_crate(root: &Path, targets: &[Target]) -> Result<(), String> {
-    let dir = root.join(".luna-cache/modules/linked");
+    let dir = root.join("linked-modules");
     let src = dir.join("src");
     std::fs::create_dir_all(&src).map_err(|e| e.to_string())?;
     let engine = engine_crates()?;
@@ -355,7 +450,7 @@ fn linked_crate(root: &Path, targets: &[Target]) -> Result<(), String> {
     let (mut modules, mut list) = (String::new(), Vec::new());
     for t in targets {
         let name = &t.section.name;
-        if t.mixed {
+        if t.krate {
             let text =
                 std::fs::read_to_string(t.dir.join("Cargo.toml")).map_err(|e| e.to_string())?;
             let package = text.lines().find_map(|l| {
@@ -408,11 +503,9 @@ fn linked_crate(root: &Path, targets: &[Target]) -> Result<(), String> {
     );
     write_if_changed(&src.join("lib.rs"), &lib)?;
     for t in targets {
-        print_report(
-            &t.section.name,
-            &t.generated(root).join("report.json"),
-            true,
-        )?;
+        if let Some(report) = t.report(root) {
+            print_report(&t.section.name, &report, true)?;
+        }
     }
     println!("luna-project-modules: {}", dir.display());
     Ok(())
