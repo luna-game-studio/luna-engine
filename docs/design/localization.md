@@ -210,7 +210,7 @@ Static modules' tables are compiled in and never packed. Only the languages the 
 
 - **Tags are BCP 47**, parsed by `icu_locale_core` through `luna_app::lang::parse`, the function the docs' `lang` uses (luna-files §8.7.3). A POSIX spelling (`zh_CN`) or a tag that does not parse is refused with a message naming the BCP 47 form (`write the language as a BCP 47 tag: zh-CN`).
 - **The project lists its languages**: `[project] languages = ["en", "zh-CN"]`, English first and required; a list without it, or with it elsewhere, fails the project's load. A package may list fewer (§12). Without a project (tests, tools) the languages are English and every language a loaded table is in.
-- **`luna::Project` reads the list** and writes it to `luna.i18n`'s singleton as the blob `luna-i18n::languages` (the tags, one per line), after enabling the modules; tests call `luna_i18n::set_languages`. Until map #406's F4 converts the project to `luna.toml`, the `.luna` form spells the same key (`languages = [en, zh-CN]`), and whichever of F4 and this work lands later converts the other's lines.
+- **`luna::Project` reads the list** and writes it to `luna.i18n`'s singleton as the blob `luna-i18n::languages` (the tags, one per line), after enabling the modules; tests call `luna_i18n::set_languages`.
 
 ### 3.2 The fallback chain
 
@@ -556,7 +556,7 @@ zh-CN = ["@fonts/NotoSansSC-Regular.ttf"]
 
 - **A key is a language tag or a four-letter ISO 15924 script** (`Hani`, `Arab`). A value is an array of font references, or a table with `fonts` and `full` (decision 6's `full = true`).
 - **A package's `[fonts]`** replaces the project's entry for each key it names, so a desktop package can keep a font whole that the web package cuts.
-- `luna::Project` loads each referenced font and writes the records of `luna-i18n::fonts` (§5.1); tests call `luna_i18n::set_fonts`. Until F4 the `.luna` project spells the same section.
+- `luna::Project` loads each referenced font and writes the records of `luna-i18n::fonts` (§5.1); tests call `luna_i18n::set_fonts`.
 
 ### 7.2 At run time
 
@@ -567,7 +567,7 @@ zh-CN = ["@fonts/NotoSansSC-Regular.ttf"]
 ### 7.3 Cutting fonts in the cooker
 
 - **What a font keeps**: the characters of every table the package carries (the project's and its script and hot modules' from their files, and the static modules' compiled in, which `luna.assets` keeps from `ModuleExports.strings` as `luna.i18n` does), in every packed language, plus a base set: ASCII `U+0020–007E`, CJK symbols and punctuation `U+3000–303F`, full-width forms `U+FF01–FF5E` and `‘’“”…·—` (260 characters). Every language's characters go into every cut font, so a language name or a quoted word in another script draws wherever the font has it.
-- **How**: the cooker imports each font with blob `luna-scene::keep_chars` (UTF-8) on the import's settings entity (`api/luna.assets.importer.v2.luna`: entry 0 takes `luna-scene::Import { asset, source, settings }`). The font importer (`luna.ui_import.font`, `luna-ui/src/import.rs:62`) decodes WOFF and WOFF2 with `wuff` (in the lock), cuts with `luna_text::cut(bytes, face, &chars)` (native only), and stores the sfnt in `font_data`. It writes the requested characters the font lacks to `luna-scene::lacking_chars` on the asset. The import key hashes `keep_chars` with the settings, so each character set is a cache entry of its own.
+- **How**: the cooker imports each font with blob `luna-scene::keep_chars` (UTF-8) on the import's settings entity (`luna.assets.importer.v2`'s entry 0 takes `luna-scene::Import { asset, source, settings }`). The font importer (`luna.ui_import.font`, `luna-ui/src/import.rs:62`) decodes WOFF and WOFF2 with `wuff` (in the lock), cuts with `luna_text::cut(bytes, face, &chars)` (native only), and stores the sfnt in `font_data`. It writes the requested characters the font lacks to `luna-scene::lacking_chars` on the asset. The import key hashes `keep_chars` with the settings, so each character set is a cache entry of its own.
 - **The cutter is `skera` 0.4.0**, the fontations project's port of HarfBuzz's subsetter: it keeps `cmap`, `GSUB`, `GPOS`, `GDEF`, `glyf`, `gvar`, `hmtx`, `name`, `OS/2` and `post` and passes `fvar`, `avar` and `STAT` through, with HarfBuzz's default layout features, so the cut font shapes as the whole one. It depends on `skrifa` 0.44 and `write-fonts` 0.50, the fontations line luna-text already links (`skrifa` 0.44, `read-fonts` 0.41), so no second copy comes in. Decision 6's first candidate, `subsetter` (typst), writes fonts "most likely unusable in any other contexts than PDF writing" (its README); a shaper needs the layout tables it drops.
 - **TrueType outlines only.** `skera` cuts CFF and CFF2 from 0.10.0, which is on fontations' `read-fonts` 0.47, ahead of the 0.41 that parley pins. A font with CFF outlines in a cut language fails the cook: `fonts/NotoSansCJK-Regular.otf: CFF outlines cannot be cut yet; use a TrueType build of the font or keep it whole (full = true)`. Noto Sans SC from Google Fonts is TrueType with a weight axis (`ofl/notosanssc/NotoSansSC[wght].ttf`).
 - **Coverage**: for each cut language, the characters of its tables that none of its fonts has, from `lacking_chars`, are listed in the cook's result per language and message (`zh-CN: 渲 (demo.layout.rendering) is in no font`); `luna-asset pack` prints them. GB 2312's 3,755 most common hanzi lack `渲`, so a font cut to them before it reaches the project shows the check working on the demo's own text.
@@ -725,7 +725,7 @@ docs = ["en"]
 output = "../web/pkg/demo.lpk"
 ```
 
-- **`languages`** lists the languages the pack carries, English first, a subset of the project's; left out, the project's (decision 11). The pack's project (`luna.json`, or `project.luna` before F4) lists the package's languages, so the packaged game offers exactly those.
+- **`languages`** lists the languages the pack carries, English first, a subset of the project's; left out, the project's (decision 11). The pack's project (`luna.json`) lists the package's languages, so the packaged game offers exactly those.
 - **The pack carries**, per listed language: the project's and script and hot modules' tables as JSON (§2.6), the fonts of `[fonts]` for those languages and scripts, cut or whole (§7.3), and the targets of their remaps (§8). `docs` is the docs' own list and independent (luna-files §8.7.8).
 - **The cook's report** gains per language the messages packed and the characters each cut font kept and lacks.
 
