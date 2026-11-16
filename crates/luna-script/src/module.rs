@@ -68,7 +68,7 @@ impl ScriptModule {
         let name = &self.manifest.name;
         let failed = |why: String| ModuleError::Failed(format!("script module `{name}`: {why}"));
         let platform = self.manifest.determinism == Determinism::Platform;
-        let tiered = crate::library::tiered(ctx.registry(), self.sandboxed);
+        let tiered = crate::library::tiered(ctx.registry(), self.sandboxed, name);
         // With the typed tier the module's interpreted runs compute as its code does.
         let compiled = tiered || crate::library::ships(ctx.registry(), name);
         // The contract modules the files import, as a library of the module and the typed

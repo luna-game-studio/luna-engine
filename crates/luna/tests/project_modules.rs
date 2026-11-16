@@ -84,3 +84,178 @@ fn a_module_section_without_a_path_or_with_an_unknown_form_fails_at_its_line() {
     let err = Project::from_text(text, &["native", "release"]).unwrap_err();
     assert!(err.starts_with("6:1:") && err.contains("compiled, jit or interpreted"), "{err}");
 }
+
+/// The `script.list` entry of script module `name`.
+fn listed(app: &mut luna::App, name: &str) -> serde_json::Value {
+    let all = app.invoke("script.list", serde_json::json!({})).unwrap();
+    let all = all["scripts"].as_array().unwrap().iter();
+    all.cloned().find(|s| s["name"] == name).expect("listed")
+}
+
+/// A script module's manifest and an entry that registers nothing.
+fn script(name: &str) -> (String, &'static str) {
+    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
+    (manifest, "export function load() {}\n")
+}
+
+#[test]
+fn a_module_in_a_section_is_not_looked_for_in_module_dirs() {
+    let (listed, entry) = script("t.listed");
+    let (own, _) = script("t.own");
+    // A second manifest of `t.listed` in the module directory, which would fail its load.
+    let broken = "[module t.listed]\nversion = \"0.2.0\"\n";
+    let path = project(
+        "listed",
+        &[
+            (
+                "project.luna",
+                "[project]\nname = \"Listed\"\nmodules = [luna.script]\n\
+                 module_dirs = [\"mods\"]\n\n\
+                 [module t.listed]\npath = \"mods/listed/listed.luna\"\n\n\
+                 [module t.own]\npath = \"scripts/own/own.luna\"\n",
+            ),
+            ("mods/listed/listed.luna", &listed),
+            ("mods/listed/listed.ts", entry),
+            ("mods/other/listed.luna", broken),
+            ("mods/other/listed.ts", "syntax error ("),
+            ("scripts/own/own.luna", &own),
+            ("scripts/own/own.ts", entry),
+        ],
+    );
+    let app = Project::open(&path).unwrap().app(&[]).unwrap();
+    assert_eq!(app.module("t.listed").unwrap().manifest.version, "0.1.0");
+    assert!(app.module("t.own").is_some());
+}
+
+#[test]
+fn a_section_whose_manifest_names_another_module_fails_the_load() {
+    let (other, entry) = script("t.other");
+    let path = project(
+        "misnamed",
+        &[
+            (
+                "project.luna",
+                "[project]\nname = \"Misnamed\"\nmodules = [luna.script]\n\n\
+                 [module t.listed]\npath = \"scripts/x/x.luna\"\n",
+            ),
+            ("scripts/x/x.luna", &other),
+            ("scripts/x/x.ts", entry),
+        ],
+    );
+    let err = Project::open(&path).unwrap().app(&[]).err().unwrap();
+    assert!(err.contains("[module t.listed]") && err.contains("`t.other`"), "{err}");
+}
+
+#[test]
+fn module_dirs_still_load_dropped_in_modules_interpreted() {
+    let (dropped, entry) = script("t.dropped");
+    let path = project(
+        "dropped",
+        &[
+            (
+                "project.luna",
+                "[project]\nname = \"Dropped\"\nmodules = [luna.script]\n\
+                 module_dirs = [\"mods\"]\n",
+            ),
+            ("mods/dropped/dropped.luna", &dropped),
+            ("mods/dropped/dropped.ts", entry),
+        ],
+    );
+    let mut app = Project::open(&path).unwrap().app(&[]).unwrap();
+    let entry = listed(&mut app, "t.dropped");
+    assert_eq!(entry["form"], "interpreted", "{entry}");
+    assert!(entry["library"].is_null(), "{entry}");
+}
+
+/// The test counter library's script module: its manifest and files, which its library was
+/// built from.
+const COUNTER_FILES: [(&str, &str); 3] = [
+    (
+        "scripts/counter/counter.luna",
+        include_str!("../../luna-script/tests/library/counter/counter.luna"),
+    ),
+    (
+        "scripts/counter/counter.ts",
+        include_str!("../../luna-script/tests/library/counter/counter.ts"),
+    ),
+    (
+        "scripts/counter/lib/memory.ts",
+        include_str!("../../luna-script/tests/library/counter/lib/memory.ts"),
+    ),
+];
+
+#[test]
+fn project_run_adds_linked_modules_before_loading_script_modules() {
+    // `t.user` requires the native module `counter`, which the build links.
+    let user = "[module t.user]\nversion = \"0.1.0\"\n\n[requires counter version=\"*\"]\n";
+    let mut files = vec![
+        (
+            "project.luna",
+            "[project]\nname = \"Web\"\nmodules = [luna.script]\n\n\
+             [module t.user]\npath = \"scripts/user/user.luna\"\n\n\
+             [module example.counter_js]\npath = \"scripts/counter/counter.luna\"\n\
+             form = compiled\n\n\
+             [when debug]\nform = compiled\n",
+        ),
+        ("scripts/user/user.luna", user),
+        ("scripts/user/user.ts", "export function load() {}\n"),
+    ];
+    files.extend(COUNTER_FILES);
+    let path = project("linked", &files);
+    let natives = [
+        luna_example_hot_counter::linked(),
+        luna_test_counter_library::linked(),
+    ];
+    let project = Project::open(&path).unwrap();
+    let mut app = project.app_with(&[], &natives).unwrap();
+    assert!(app.module("t.user").is_some());
+    // The module library linked in is the counter script module's, and runs compiled.
+    let entry = listed(&mut app, "example.counter_js");
+    assert_eq!(entry["form"], "compiled", "{entry}");
+    assert_eq!(entry["library"], "example.counter_js", "{entry}");
+}
+
+#[test]
+fn a_compiled_module_whose_library_is_missing_runs_interpreted_and_says_so() {
+    let mut files = vec![(
+        "project.luna",
+        "[project]\nname = \"Missing\"\nmodules = [luna.script]\n\n\
+         [module example.counter_js]\npath = \"scripts/counter/counter.luna\"\n\
+         form = compiled\n\n\
+         [when debug]\nform = compiled\n",
+    )];
+    files.extend(COUNTER_FILES);
+    let path = project("missing", &files);
+    let mut app = Project::open(&path).unwrap().app(&[]).unwrap();
+    let entry = listed(&mut app, "example.counter_js");
+    assert_eq!(entry["form"], "interpreted", "{entry}");
+    let profile = if cfg!(debug_assertions) { "debug" } else { "release" };
+    let file = path.parent().unwrap().join(".luna-cache/libraries").join(profile);
+    let file = file.join(luna::luna_scene::library_file("example.counter_js"));
+    assert_eq!(entry["library"], file.display().to_string(), "{entry}");
+    let why = entry["library_error"].as_str().unwrap_or_default();
+    assert!(!why.is_empty(), "{entry}");
+}
+
+#[test]
+fn a_module_s_form_sets_whether_the_typed_tier_compiles_it() {
+    let form = |form: &str| {
+        let text = format!(
+            "[project]\nname = \"Forms\"\nmodules = [luna.script]\n\n\
+             [module example.counter_js]\npath = \"scripts/counter/counter.luna\"\n\
+             form = {form}\n\n\
+             [when debug]\nform = {form}\n"
+        );
+        let mut files = vec![("project.luna", text.as_str())];
+        files.extend(COUNTER_FILES);
+        let path = project(&format!("form-{form}"), &files);
+        let mut app = Project::open(&path).unwrap().app(&[]).unwrap();
+        listed(&mut app, "example.counter_js")
+    };
+    let jit = form("jit");
+    assert_eq!(jit["form"], "jit", "{jit}");
+    assert!(jit["jit"].as_u64() > Some(0), "{jit}");
+    let interpreted = form("interpreted");
+    assert_eq!(interpreted["form"], "interpreted", "{interpreted}");
+    assert_eq!(interpreted["jit"].as_u64().unwrap_or(0), 0, "{interpreted}");
+}

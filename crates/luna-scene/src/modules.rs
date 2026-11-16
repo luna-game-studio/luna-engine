@@ -1,6 +1,8 @@
 //! A project's own modules: its `[module <name>]` sections, each with the path of the module's
 //! manifest and the form the module takes in the build the tags describe.
 
+use std::path::{Path, PathBuf};
+
 use luna_format::{Document, Line, Op, Value};
 
 /// The form a project's script module takes in one build.
@@ -32,6 +34,19 @@ pub struct ModuleSection {
     /// Its manifest, relative to the project root.
     pub path: String,
     pub form: Form,
+}
+
+/// The file name of script module `module`'s library on this platform (`libgame.combat.so`):
+/// in a project below [`library_dir`], in a packaged build in `modules/` beside the pack.
+pub fn library_file(module: &str) -> String {
+    let (prefix, suffix) = (std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
+    format!("{prefix}{module}{suffix}")
+}
+
+/// Where `luna-module build` puts the libraries of the project at `root` built at `profile`
+/// (`debug` or `release`).
+pub fn library_dir(root: &Path, profile: &str) -> PathBuf {
+    root.join(".luna-cache").join("libraries").join(profile)
 }
 
 /// The `[module]` sections of project `doc`, read with its `[when]` sections for `tags`: `form`

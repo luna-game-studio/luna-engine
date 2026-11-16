@@ -54,7 +54,7 @@ use serde_json::json;
 
 pub use backend::Backend;
 pub use dts::{LUNA_D_TS, contract_declarations, declarations};
-pub use library::{Form, LIBRARIES, Library, add_library, set_form};
+pub use library::{Form, LIBRARIES, Library, add_library, set_form, set_jit};
 pub use module::ScriptModule;
 use source::Source;
 pub use transform::{Transformed, transform};
