@@ -7,9 +7,9 @@ use luna_js::testing::Host;
 #[cfg_attr(feature = "intl", ignore = "runs without the feature intl")]
 fn intl_is_absent_without_the_intl_feature() {
     let mut host = Host::new();
-    let source = "print(typeof Intl, (1234.5).toLocaleString(), (12n).toLocaleString())";
+    let source = "print(typeof Intl, (1234.5).toLocaleString(), (12n).toLocaleString(), 'ä'.localeCompare('z'), 'a'.localeCompare('b'), 'istanbul'.toLocaleUpperCase('tr'), 'ΑΣ'.toLocaleLowerCase())";
     host.run("test.js", source).unwrap();
-    assert_eq!(host.take_output(), "undefined 1234.5 12\n");
+    assert_eq!(host.take_output(), "undefined 1234.5 12 1 -1 ISTANBUL ας\n");
 }
 
 #[cfg(feature = "intl")]

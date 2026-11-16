@@ -659,12 +659,19 @@ fn long_work() -> Vec<(&'static str, String, String)> {
             "var text = '[' + '1,'.repeat(1 << 20) + '1]';",
             "JSON.parse(text);",
         ),
+        (
+            "Intl and the locale methods of String, Number and BigInt",
+            "",
+            "s.localeCompare(s + 'b');",
+        ),
     ];
     cases
         .into_iter()
         .map(|(name, setup, work)| {
             let (setup, work) = match name {
-                "a concatenation" => (double("s", "a"), work.to_string()),
+                "a concatenation" | "Intl and the locale methods of String, Number and BigInt" => {
+                    (double("s", "a"), work.to_string())
+                }
                 "ToNumber of a string" | "parseInt and parseFloat" => {
                     (double("s", " ") + " s += '1';", work.to_string())
                 }

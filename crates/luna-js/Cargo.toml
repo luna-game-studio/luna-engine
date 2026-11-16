@@ -20,6 +20,9 @@ intl = [
     "dep:fixed_decimal",
     "dep:icu_experimental",
     "dep:writeable",
+    "dep:icu_collator",
+    "dep:icu_casemap",
+    "dep:icu_segmenter",
 ]
 
 [dependencies]
@@ -37,6 +40,10 @@ fixed_decimal = { version = "0.7.3", default-features = false, optional = true }
 icu_experimental = { version = "0.7.0", default-features = false, features = ["compiled_data"], optional = true }
 writeable = { version = "0.6.4", default-features = false, features = ["alloc"], optional = true }
 icu_list = { version = "2.4.0", default-features = false, features = ["compiled_data", "alloc"], optional = true }
+icu_collator = { version = "2.4.0", default-features = false, features = ["compiled_data"], optional = true }
+icu_casemap = { version = "2.4.0", default-features = false, features = ["compiled_data"], optional = true }
+# Word segmentation by dictionary, without the LSTM models of `auto`.
+icu_segmenter = { version = "2.4.0", default-features = false, features = ["compiled_data"], optional = true }
 oxc_allocator = "0.158"
 oxc_ast = "0.158"
 oxc_ast_visit = "0.158"

@@ -378,13 +378,8 @@
 ["Intl.NumberFormat"]
 "test/intl402/DurationFormat/prototype/format/mixed-short-and-numeric.js" = "I2"
 
-["Intl.Collator"]
-"test/intl402/Collator/prop-desc.js" = "I3"
-
 ["Intl.Segmenter"]
-"test/intl402/Segmenter/constructor/constructor/options-order.js" = "I3"
 "test/intl402/Segmenter/prototype/resolvedOptions/order.js" = "I3"
-"test/intl402/Segmenter/prototype/segment/containing/prop-desc.js" = "I3"
 
 ["Intl.DateTimeFormat"]
 "test/intl402/DateTimeFormat/constructor-default-value.js" = "I4"
@@ -408,9 +403,6 @@
 "test/intl402/RelativeTimeFormat/prototype/resolvedOptions/caching.js" = "I5"
 
 ["Intl conformance"]
-"test/intl402/Collator/prototype/compare/name.js" = "I7"
-"test/intl402/Collator/prototype/resolvedOptions/length.js" = "I7"
-"test/intl402/Collator/prototype/toStringTag/toString.js" = "I7"
 "test/intl402/DateTimeFormat/prototype/constructor/prop-desc.js" = "I7"
 "test/intl402/DateTimeFormat/prototype/formatRangeToParts/length.js" = "I7"
 "test/intl402/DateTimeFormat/prototype/formatToParts/this-is-not-object-throws.js" = "I7"
@@ -427,8 +419,6 @@
 "test/intl402/ListFormat/prototype/resolvedOptions/name.js" = "I7"
 "test/intl402/RelativeTimeFormat/prototype/constructor/prop-desc.js" = "I7"
 "test/intl402/RelativeTimeFormat/prototype/format/prop-desc.js" = "I7"
-"test/intl402/Segmenter/constructor/supportedLocalesOf/length.js" = "I7"
-"test/intl402/String/prototype/toLocaleUpperCase/validates-all-locale-identifiers.js" = "I7"
 
 ["a module's syntax"]
 "test/language/expressions/dynamic-import/namespace/promise-then-ns-has-property-sym-found.js" = "M1"

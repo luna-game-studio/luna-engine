@@ -16,12 +16,15 @@
 
 #![forbid(unsafe_code)]
 
+pub mod case;
+pub mod collator;
 pub mod decimal;
 pub mod locale;
 pub mod negotiate;
 pub mod number;
 pub mod options;
 pub mod plural;
+pub mod segmenter;
 
 use crate::atom::{Atom, Name};
 use crate::heap::{Tracer, Value};
@@ -39,6 +42,10 @@ pub enum Slots {
     Locale(locale::LocaleSlots),
     NumberFormat(Box<number::NumberFormatSlots>),
     PluralRules(Box<plural::PluralRulesSlots>),
+    Collator(Box<collator::CollatorSlots>),
+    Segmenter(segmenter::SegmenterSlots),
+    Segments(Box<segmenter::SegmentsSlots>),
+    SegmentIterator(segmenter::SegmentIteratorSlots),
 }
 
 impl Slots {
@@ -46,7 +53,10 @@ impl Slots {
     pub(crate) fn trace(&self, tracer: &mut Tracer<'_>) {
         match self {
             Slots::NumberFormat(slots) => slots.trace(tracer),
-            Slots::Locale(_) | Slots::PluralRules(_) => {}
+            Slots::Collator(slots) => slots.trace(tracer),
+            Slots::Segments(slots) => slots.trace(tracer),
+            Slots::SegmentIterator(slots) => slots.trace(tracer),
+            Slots::Locale(_) | Slots::PluralRules(_) | Slots::Segmenter(_) => {}
         }
     }
 
@@ -57,6 +67,9 @@ impl Slots {
             Slots::Locale(_) => 128,
             Slots::NumberFormat(_) => 2048,
             Slots::PluralRules(_) => 512,
+            Slots::Collator(_) => 512,
+            Slots::Segmenter(_) | Slots::SegmentIterator(_) => 64,
+            Slots::Segments(slots) => 128 + slots.accounted(),
         }
     }
 }
@@ -74,7 +87,9 @@ pub(crate) fn install(rt: &mut Runtime) {
     );
     locale::install(rt, &intl);
     number::install(rt, &intl);
+    collator::install(rt, &intl);
     plural::install(rt, &intl);
+    segmenter::install(rt, &intl);
     // Last, as official QuickJS has it.
     let tag = rt.string("Intl").into();
     rt.define(

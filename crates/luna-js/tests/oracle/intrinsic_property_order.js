@@ -16,6 +16,8 @@
 //     Symbol.toStringTag, Symbol.dispose, Symbol.asyncDispose, Error.isError,
 //     Function.prototype's fileName, lineNumber and columnNumber, Math.sumPrecise,
 //     JSON.isRawJSON and JSON.rawJSON;
+//   - %IntlSegmentIteratorPrototype%'s Symbol.toStringTag, which ECMA-402 gives it and
+//     official QuickJS does not;
 //   - `stack`, a departure: luna-js gives an error an own `stack` in its own format, where
 //     QuickJS has an accessor on Error.prototype.
 //
@@ -91,22 +93,26 @@ list("Date.prototype", Date.prototype, [], []);
 list("String", String, [], []);
 list("String.prototype", String.prototype, [], [
     "match", "matchAll", "search", "split", "replace", "replaceAll", "toLowerCase",
-    "toUpperCase", "toLocaleLowerCase", "toLocaleUpperCase", "normalize", "localeCompare",
-    "[Symbol.iterator]",
+    "toUpperCase", "normalize", "[Symbol.iterator]",
 ]);
 
 // ECMA-402's: Intl and its constructors, each with its prototype. Never compared: what the
 // 13th edition adds to Intl.Locale (variants, firstDayOfWeek and the locale-info getters).
-var intlLater = ["Collator", "DateTimeFormat", "ListFormat",
-    "RelativeTimeFormat", "DisplayNames", "Segmenter", "DurationFormat"];
+var intlLater = ["DateTimeFormat", "ListFormat", "RelativeTimeFormat", "DisplayNames",
+    "DurationFormat"];
 list("Intl", Intl, [], intlLater);
 var localeInfo = ["variants", "firstDayOfWeek", "getCalendars", "getTimeZones", "getTextInfo",
     "getWeekInfo", "getCollations", "getHourCycles", "getNumberingSystems"];
-var intlNames = ["Locale", "NumberFormat", "PluralRules"];
+var intlNames = ["Locale", "NumberFormat", "Collator", "PluralRules", "Segmenter"];
 for (var n = 0; n < intlNames.length; n++) {
     list("Intl." + intlNames[n], Intl[intlNames[n]], [], []);
     list("Intl." + intlNames[n] + ".prototype", Intl[intlNames[n]].prototype, localeInfo, []);
 }
+var segments = new Intl.Segmenter("en", { granularity: "word" }).segment("ab");
+list("%IntlSegmentsPrototype%", Object.getPrototypeOf(segments), [], []);
+list("%IntlSegmentIteratorPrototype%", Object.getPrototypeOf(segments[Symbol.iterator]()),
+    ["[Symbol.toStringTag]"], []);
+list("a segment", segments.containing(0), [], []);
 
 list("an error", new Error("m"), ["stack"], []);
 list("an error without a message", new Error(), ["stack"], []);

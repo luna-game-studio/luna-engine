@@ -10,9 +10,9 @@
 // above maximumFractionDigits, does not lower the case of a numberingSystem option before
 // comparing it, leaves the significant digits out of resolvedOptions when no option gave
 // them though they take part in the rounding (compact notation's default, a roundingPriority
-// other than "auto"), reports the default fraction
-// digits beside significant digits that alone decide the rounding, and resolves PluralRules' roundingMode to "halfEven" and its significant
-// digits to none.
+// other than "auto"), reports the default fraction digits beside significant digits that
+// alone decide the rounding, and resolves PluralRules' roundingMode to "halfEven" and its
+// significant digits to none.
 
 function kind(what, operation) {
     try {

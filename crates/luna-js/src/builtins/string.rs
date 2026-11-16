@@ -1,5 +1,6 @@
 //! `String`: the function, `fromCharCode`, `fromCodePoint` and `raw`, and the prototype's
-//! methods but those of regular expressions, case mapping, normalization and locales. A
+//! methods but those of regular expressions, case mapping and normalization; the locale
+//! methods stand on Intl with the feature `intl`. A
 //! method reads the code units where they are stored, a byte or two each, and makes a string
 //! a byte per unit while every unit fits one.
 
@@ -64,10 +65,73 @@ pub(super) fn install(rt: &mut Runtime) {
     }
     rt.methods(
         &prototype,
-        &[("toString", 0, this_string), ("valueOf", 0, this_string)],
+        &[
+            ("toString", 0, this_string),
+            ("valueOf", 0, this_string),
+            ("toLocaleLowerCase", 0, to_locale_lower_case),
+            ("toLocaleUpperCase", 0, to_locale_upper_case),
+        ],
     );
     annex_b::install_html_methods(rt, &prototype);
     rt.link(&string, &prototype);
+    rt.method(&prototype, "localeCompare", 1, locale_compare);
+}
+
+fn to_locale_lower_case(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
+    locale_case(call.rt, &this, args, false)
+}
+
+fn to_locale_upper_case(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
+    locale_case(call.rt, &this, args, true)
+}
+
+/// `toLocaleUpperCase` and `toLocaleLowerCase`: with the feature `intl`, the mapping of the
+/// first requested locale's language; without it, Unicode's default conversion.
+fn locale_case(rt: &mut Runtime, this: &Value, args: &[Value], upper: bool) -> Completion {
+    let method = if upper {
+        "toLocaleUpperCase"
+    } else {
+        "toLocaleLowerCase"
+    };
+    let text = this_text(rt, this, method)?;
+    #[cfg(feature = "intl")]
+    {
+        crate::intl::case::transform(rt, &text, &arg(args, 0), upper)
+    }
+    #[cfg(not(feature = "intl"))]
+    {
+        let _ = args;
+        rt.charge(text.len() as u64 / 64)?;
+        let units: Vec<u16> = text.units().collect();
+        let mapped = match upper {
+            true => unicode::to_upper_case(&units),
+            false => unicode::to_lower_case(&units),
+        };
+        room(rt, mapped.len(), false)?;
+        Ok(JsString::from_utf16(&mut rt.heap, &mapped).into())
+    }
+}
+
+/// `localeCompare(that, locales, options)`: with the feature `intl`, the order of a
+/// collator for `locales` and `options`; without it, the order of the code units.
+fn locale_compare(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
+    let rt = &mut *call.rt;
+    let text = this_text(rt, &this, "localeCompare")?;
+    let that = rt.to_string(&arg(args, 0))?;
+    #[cfg(feature = "intl")]
+    {
+        crate::intl::collator::locale_compare(rt, &text, &that, &arg(args, 1), &arg(args, 2))
+    }
+    #[cfg(not(feature = "intl"))]
+    {
+        rt.charge(1 + (text.len() + that.len()) as u64 / 64)?;
+        let order = match text.units().cmp(that.units()) {
+            std::cmp::Ordering::Less => -1.0,
+            std::cmp::Ordering::Equal => 0.0,
+            std::cmp::Ordering::Greater => 1.0,
+        };
+        Ok(Value::number(order))
+    }
 }
 
 /// `String(value)`: the value as a string, a symbol as its description.
