@@ -386,20 +386,19 @@ impl Runtime {
         self.get(&global, name.atom(), &receiver).map(Some)
     }
 
-    /// Assigns the global binding `name`. Without one, sloppy code makes a property of the
-    /// global object and strict code throws.
-    /// Gives a function declared in a block its global twin's value, when the twin was
-    /// made: no lexical binding has the name and the global object has the property.
+    /// Gives a function declared in a block its global twin's value, as sloppy code
+    /// assigns it. Where instantiation did not make the twin, a lexical binding has the
+    /// name, or the global object neither has the property nor takes one, so the
+    /// assignment does nothing either.
     pub(crate) fn set_global_twin(&mut self, name: &Name, value: Value) -> Result<(), Exception> {
-        let global = self.global();
-        if self.lexical(name.atom()).is_some()
-            || self.get_own_property(&global, name.atom())?.is_none()
-        {
+        if self.lexical(name.atom()).is_some() {
             return Ok(());
         }
         self.set_global(name, value, false)
     }
 
+    /// Assigns the global binding `name`. Without one, sloppy code makes a property of the
+    /// global object and strict code throws.
     pub(crate) fn set_global(
         &mut self,
         name: &Name,

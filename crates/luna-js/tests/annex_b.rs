@@ -43,3 +43,12 @@ fn a_twin_the_global_object_can_take_is_made_and_updated() {
     ]);
     assert_eq!(output, "undefined\nmade\ntrue false\n");
 }
+
+#[test]
+fn a_twin_made_at_instantiation_is_set_even_when_its_property_was_deleted_since() {
+    let output = printed(&[
+        "globalThis.zz = 'pre';",
+        "delete globalThis.zz; { function zz() {} } print(typeof zz, typeof globalThis.zz);",
+    ]);
+    assert_eq!(output, "function function\n");
+}
