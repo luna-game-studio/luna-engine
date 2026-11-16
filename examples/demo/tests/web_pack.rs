@@ -58,8 +58,8 @@ fn cook() -> Vec<u8> {
 
 #[test]
 fn the_web_package_is_the_examples_package() {
-    let demo = include_str!("../assets/packages/web.luna");
-    let example = include_str!("../../../docs/design/assets-examples/packages/web.luna");
+    let demo = include_str!("../assets/packages/web.package.toml");
+    let example = include_str!("../../../docs/design/assets-examples/packages/web.package.toml");
     assert_eq!(demo, example);
 }
 
@@ -77,7 +77,7 @@ fn the_demo_runs_from_its_web_pack_alone() {
         ("fonts/Inter_Regular.woff2", "import"),
         ("fonts/LICENSE.Inter.txt", "raw"),
         ("video/clip.ogv", "import"),
-        ("project.luna", "project"),
+        ("luna.json", "project"),
         ("modules/counter/counter.luna", "module"),
         ("modules/counter/counter.ts", "raw"),
         ("docs/example.counter_js.json", "docs"),

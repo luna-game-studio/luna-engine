@@ -22,7 +22,6 @@ mod cook;
 mod database;
 mod import;
 mod index;
-mod luna_text;
 mod modules;
 mod pack;
 mod residency;
@@ -36,7 +35,7 @@ pub use asset_ref::ASSET_REFS_BLOB;
 pub use assets::{
     ASSETS, Asset, AssetEntity, AssetKey, AssetPath, AssetSettings, AssetsModule, DEPS_BLOB,
     IMPORT_ERROR_BLOB, Import, ImporterName, KEEP_CHARS_BLOB, KindName, LACKING_CHARS_BLOB, Mount,
-    PROJECT_BLOB, REMAPS_BLOB, SOURCE_BLOB, WATCH, assets_api, importer_api, register_kind,
+    REMAPS_BLOB, SOURCE_BLOB, WATCH, assets_api, importer_api, register_kind,
 };
 pub use contract::{CODECS_BLOB, CONTRACTS_BLOB};
 pub use cook::{Cooked, Lacking, Package, PackedFont, base_set, cook};
@@ -47,7 +46,7 @@ pub use database::{
 };
 pub use modules::{
     Form, ModuleSection, library_cpu_file, library_cpu_refused, library_dir, library_file,
-    module_sections,
+    module_manifest, module_manifest_at, module_sections,
 };
 pub use pack::{Pack, PackEntry, Packed, write_pack};
 pub use residency::{

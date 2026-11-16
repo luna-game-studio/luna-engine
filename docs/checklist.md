@@ -405,7 +405,7 @@
 - [x] F1 新 crate `luna-data`：数据模型、带位置的 TOML 读取、JSON、保留注释的编辑、规范写出、`when`、哈希、引用、诊断 — #420
 - [x] F2 实体文件（场景、预制体、数据资产）改 TOML，扫描与 `index.json`，契约文件改 JSON，`scene.load` 与 `asset.*` 收数据模型 — #421
 - [x] F3 导入描述与预设改 TOML，`Asset.key` 由数据模型算 — #422
-- [ ] F4 项目 `luna.toml` 与 `*.package.toml`，包内条目改 JSON（在 #396 T6 之后） — #423
+- [x] F4 项目 `luna.toml` 与 `*.package.toml`，包内条目改 JSON（在 #396 T6 之后） — #423
 - [ ] F5 模块清单 `module.toml`，只留代码运行前要读、代码里又没说的字段；链接模块在 `build.rs` 里转 JSON — #424
 - [x] F6 操作文档改 Markdown 加 TOML 元数据，翻译机制（`lang`、`stale`、按语言建索引、检查与报告）与操作的中文译文 — #425
 - [x] F7a 翻译表：每个文档目录每种语言一张 `<lang>.docs.toml`，读取、检查与报告，F6 的 22 个译文文件搬进表后删除；文本表文件名用 `lang::spelling` 检查，扫描把两种表都列为 luna 的文件而非资产（在 F15 之后） — #456

@@ -11,12 +11,12 @@ use serde_json::{Value, json};
 
 use crate::{AddLinked, Linked, Project};
 
-const USAGE: &str = "usage: luna-asset [--project <project.luna>] <command>
+const USAGE: &str = "usage: luna-asset [--project <luna.toml>] <command>
 commands:
   check [fix]      check every file of the project, and its string tables when it enables
                    luna.i18n; `fix` rewrites stale path hints
   import           import every asset whose import cache entry is stale
-  pack <package>   cook the package `[package <package>]` into its pack; prints the messages
+  pack <package>   cook the package <package>.package.toml into its pack; prints the messages
                    packed per language, the fonts cut, and the characters no font has
   id               print a new asset id";
 
@@ -171,10 +171,10 @@ fn run(app: &mut App, args: &[&str]) -> Result<bool, String> {
                 .flatten()
                 .filter_map(|a| a["id"].as_str())
                 .collect();
-            let id = luna_format::AssetId::new_random(|b| {
+            let id = luna_data::AssetId::new_random(|b| {
                 taken
                     .iter()
-                    .any(|t| luna_format::AssetId::parse(t).is_ok_and(|i| i.bits() == b))
+                    .any(|t| luna_data::AssetId::parse(t).is_ok_and(|i| i.bits() == b))
             });
             println!("{id}");
             Ok(true)

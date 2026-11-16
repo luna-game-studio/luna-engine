@@ -603,7 +603,7 @@ pub fn sources(path: &std::path::Path) -> Result<Sources, String> {
 }
 
 /// The contracts of `imports`, which module `name` in `dir` imports, from the contract files in
-/// `contracts`, or else those of the project `dir` is in (the nearest `project.luna` at or above
+/// `contracts`, or else those of the project `dir` is in (the nearest `luna.toml` at or above
 /// it: a project nested in another uses its own). Adds the lines for cargo: a rerun when a file
 /// read changes, or the project file or its contracts directory, or, with no project, `dir`,
 /// where one would go. A project whose contract files are not written yet (a fresh clone) types
@@ -621,12 +621,12 @@ fn typed_against(
         Some(c) => c,
         None => {
             let dir = std::path::absolute(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-            let Some(project) = dir.ancestors().find(|d| d.join("project.luna").is_file()) else {
+            let Some(project) = dir.ancestors().find(|d| d.join("luna.toml").is_file()) else {
                 lines.push(rerun(&dir));
                 return Ok(Vec::new());
             };
             found = project.join(".luna-cache/contracts");
-            lines.push(rerun(&project.join("project.luna")));
+            lines.push(rerun(&project.join("luna.toml")));
             lines.push(rerun(&found));
             if !found.is_dir() && !imports.is_empty() {
                 lines.push(format!(

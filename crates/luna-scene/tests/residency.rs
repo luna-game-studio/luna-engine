@@ -964,15 +964,15 @@ fn a_development_reload_after_a_source_changed_imports_it_again() {
 
 #[test]
 fn a_cache_entry_cooked_for_another_platform_is_not_taken_by_the_fast_path() {
-    let package = "[package web]\nplatform = web\nprofile = release\noutput = \"out/web.lpk\"\n\
-                   include = [@a.txt#w84e430t70]\n\n[importer game.text]\nShout.upper = true\n";
+    let package = "[package]\nplatform = \"web\"\nprofile = \"release\"\noutput = \"out/web.lpk\"\n\
+                   include = [\"@a.txt#w84e430t70\"]\n\n[importer.\"game.text\"]\nShout.upper = true\n";
     let files = [
         ("a.txt", "hello"),
         (
             "a.txt.import.toml",
             "[import]\nid = \"w84e430t70\"\nimporter = \"game.text\"\n",
         ),
-        ("packages/web.luna", package),
+        ("packages/web.package.toml", package),
     ];
     let root = project("cooked", &files);
     let mut app = app(&root);

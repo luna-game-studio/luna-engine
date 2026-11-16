@@ -20,13 +20,13 @@ use serde_json::{Value, json};
 
 const PROJECT: &str = r#"[project]
 name = "Scene switch"
-modules = [luna.scene, luna.assets, luna.resource, luna.renderer, luna.render_import]
+modules = ["luna.scene", "luna.assets", "luna.resource", "luna.renderer", "luna.render_import"]
 "#;
 
-const PACKAGE: &str = r#"[package linux]
-platform = linux
-profile = release
-include = [@a.scene.toml#q5p7tre7gk, @b.scene.toml#6x7v05xdyj]
+const PACKAGE: &str = r#"[package]
+platform = "linux"
+profile = "release"
+include = ["@a.scene.toml#q5p7tre7gk", "@b.scene.toml#6x7v05xdyj"]
 output = "switch.lpk"
 "#;
 
@@ -79,8 +79,8 @@ fn pack() -> &'static Path {
         let _ = std::fs::remove_dir_all(&root);
         let sphere = include_bytes!(concat!(env!("OUT_DIR"), "/sphere.lvgm"));
         let files: [(&str, Vec<u8>); 10] = [
-            ("project.luna", PROJECT.into()),
-            ("packages/linux.luna", PACKAGE.into()),
+            ("luna.toml", PROJECT.into()),
+            ("packages/linux.package.toml", PACKAGE.into()),
             ("texture.png", png(2048)),
             (
                 "texture.png.import.toml",

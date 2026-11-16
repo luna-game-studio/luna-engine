@@ -113,11 +113,9 @@ fn without_chinese_font(dir: &std::path::Path) -> String {
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"),
         &root,
     );
-    let project = std::fs::read_to_string(root.join("project.luna")).unwrap();
-    let project = project
-        .replace("[fonts]\n", "")
-        .replace("zh-CN = [@fonts/", "// [@fonts/");
-    std::fs::write(root.join("project.luna"), project).unwrap();
+    let project = std::fs::read_to_string(root.join("luna.toml")).unwrap();
+    let project = project.replace("[fonts]\nzh-CN = [", "# [");
+    std::fs::write(root.join("luna.toml"), project).unwrap();
     root.to_str().unwrap().to_string()
 }
 

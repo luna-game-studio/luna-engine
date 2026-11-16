@@ -16,7 +16,7 @@ Imports nothing uses give their bytes back, the ones in use stay, and one that c
 again into the same entities.
 
 1. Set `luna-scene::AssetSettings` on the `luna.assets` singleton with `script.eval` and
-   `luna.registry.set`, or in a `[singleton luna.assets]` section of the project: `ram_budget_mb`
+   `luna.registry.set`, or in a `[singleton."luna.assets"]` table of the project: `ram_budget_mb`
    (0: no budget), `idle_ms` (0: no unloading by idle time), `sweep_ms` (0 turns residency off),
    `reload_mb` (how many MiB of stubs a field write brings back a frame).
 2. An import is in use while a live entity outside every asset tree names it, or a part of it, in an

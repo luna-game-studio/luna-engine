@@ -10,7 +10,7 @@ Before packaging, every file of a luna game is written in one text format: scene
 
 | File | Shows |
 |---|---|
-| `project.luna` | the demo's project: modules, main scene, a singleton setting, importer defaults with `[when web]` |
+| `luna.toml` | the demo's project: modules, main scene, a singleton setting, importer defaults with `when.web` |
 | `demo.scene.toml` | the demo scene (`examples/demo/assets/scene.json`, 48 KB, then `scene.luna`, 15 KB) as TOML: defaults left out, enums, colours, local and asset references, blobs through the physics codec |
 | `sphere.lvgm.import.toml`, `cube.lvgm.import.toml`, `checker.png.import.toml` | import descriptions with nothing but an id and an importer |
 | `textures/crate_albedo.png.import.toml`, `presets/props.preset.toml` | a PNG description with a preset and a setting; a preset with a `when.web` override |
@@ -20,7 +20,7 @@ Before packaging, every file of a luna game is written in one text format: scene
 | `scenes/warehouse.scene.toml` | prefab instances with overrides, removed parts and components, an added entity, an instance of an import's part |
 | `modules/combat/combat.luna`, `modules/combat/docs/combat.luna` | the gameplay example's module manifest and docs, translated from TOML |
 | `modules/combat/damage_zone.scene.toml` | the gameplay example's damage zone, translated from JSON, then from `.luna` |
-| `packages/web.luna` | the demo's web build |
+| `packages/web.package.toml` | the demo's web build |
 
 ## 0. The design in twelve points
 

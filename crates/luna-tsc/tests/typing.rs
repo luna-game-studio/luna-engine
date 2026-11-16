@@ -913,7 +913,7 @@ fn a_module_is_typed_from_contract_files_without_an_app() {
 
     // A module inside a project, built without a directory named, is typed against the
     // project's contract files, as a module crate's build script builds it.
-    std::fs::write(root.join("project.luna"), "[project]\nname = \"Typed\"\n").unwrap();
+    std::fs::write(root.join("luna.toml"), "[project]\nname = \"Typed\"\n").unwrap();
     let inside = root.join("scripts/combat");
     std::fs::create_dir_all(&inside).unwrap();
     for file in ["combat.luna", "combat.ts"] {
@@ -950,7 +950,7 @@ fn a_module_built_without_a_contracts_directory_watches_where_its_project_keeps_
     let project = root.join("game");
     std::fs::create_dir_all(&project).unwrap();
     std::fs::write(
-        project.join("project.luna"),
+        project.join("luna.toml"),
         "[project]\nname = \"Fresh\"\n",
     )
     .unwrap();
@@ -961,7 +961,7 @@ fn a_module_built_without_a_contracts_directory_watches_where_its_project_keeps_
     let lines = luna_tsc::build_at(&inside.join("combat.luna"), None, &out, None).unwrap();
     let watched = |p: std::path::PathBuf| format!("cargo:rerun-if-changed={}", p.display());
     assert!(
-        has(&lines, watched(project.join("project.luna"))),
+        has(&lines, watched(project.join("luna.toml"))),
         "{lines:#?}"
     );
     assert!(

@@ -274,7 +274,7 @@ fn check_alone(
 }
 
 /// The resolved settings of an import: the settings component's default, then the project's
-/// `[importer]` section for the importer (its preset's settings, then its own), then the
+/// (or the package's) `[importer."<name>"]` table (its preset's settings, then its own), then the
 /// description's preset's, then the description's, each with the `when` tables of the active
 /// tags resolved in its own file and each merging the component's fields over the ones before;
 /// on a scratch entity, with their bytes; none for an importer without settings. Also the
@@ -288,11 +288,11 @@ fn settings(
 ) -> Result<(Settings, Option<String>), CapError> {
     let mut layers = Vec::new();
     let (defaults, from) = importer_defaults(registry, db, importer.name())?;
-    for (preset, own) in defaults {
+    if let Some((preset, own)) = defaults {
         if let Some(p) = preset {
-            layers.push(preset_settings(registry, db, importer, p, from)?.0);
+            layers.push(preset_settings(registry, db, importer, p, &from)?.0);
         }
-        check_alone(registry, importer, &own, from)?;
+        check_alone(registry, importer, &own, &from)?;
         layers.push(own);
     }
     let mut preset = None;
@@ -316,47 +316,37 @@ fn settings(
     Ok((Some(read), preset))
 }
 
-/// The settings of the `[importer <name>]` sections that give an importer's defaults, each
-/// with the preset its `preset=` names, `[when]` sections applied for the App's tags; and the
-/// file they are in: the package being cooked, else the project.
+/// The `[importer."<name>"]` table that gives an importer's defaults, with the preset its
+/// `preset` names, `when` tables resolved for the App's tags; and the file it is in: the package
+/// being cooked, else the project.
 #[allow(clippy::type_complexity)]
 fn importer_defaults(
     registry: &Registry,
     db: &Shared,
     name: &str,
-) -> Result<(Vec<(Option<(u64, String)>, Table)>, &'static str), CapError> {
-    let package = lock(db).package.clone();
-    let (sections, from) = match package {
-        None => (
-            crate::assets::project_sections(registry, "importer", name),
-            "project.luna",
-        ),
-        Some(text) => {
-            let doc = luna_format::parse(&text).unwrap_or_default();
-            let doc = doc.resolve(&luna_app::tags(registry));
-            let named =
-                |s: &luna_format::Section| s.kind == "importer" && s.name.as_deref() == Some(name);
-            (doc.sections.into_iter().filter(named).collect(), "package")
+) -> Result<(Option<(Option<(u64, String)>, Table)>, String), CapError> {
+    let (package, project) = {
+        let d = lock(db);
+        (d.package.clone(), d.project.clone())
+    };
+    let (file, from) = match package {
+        Some((from, file)) => (Some(file), from),
+        None => (project, "luna.toml".to_string()),
+    };
+    let tags = luna_app::tags(registry);
+    let table = file.map(|f| crate::assets::table_of(&f, "importer", name, &tags));
+    let Some(mut table) = table.transpose().map_err(|e| errors_in(&from, &e))?.flatten() else {
+        return Ok((None, from));
+    };
+    let preset = match table.remove("preset") {
+        None => None,
+        Some(v) => {
+            let ids = |p: &str| database::id_by_path(registry, p);
+            let r = crate::text::asset_ref(&v, "preset", &ids).map_err(|m| invalid(&from, v.at, m))?;
+            Some((r.id, r.path))
         }
     };
-    let mut out = Vec::new();
-    for s in sections {
-        let at = Pos {
-            line: s.span.line,
-            col: s.span.col,
-        };
-        let mut preset = None;
-        for (key, v) in &s.attrs {
-            if key != "preset" {
-                let m = format!("`{key}=` is not an attribute of an `[importer]` section");
-                return Err(invalid(from, at, m));
-            }
-            let r = crate::luna_text::asset_ref(v, "preset").map_err(|m| invalid(from, at, m))?;
-            preset = Some((r.id, r.path));
-        }
-        out.push((preset, crate::luna_text::components_of(registry, &s.lines)));
-    }
-    Ok((out, from))
+    Ok((Some((preset, table)), from))
 }
 
 /// What one import holds while it runs: the source entity with its dependencies, the settings

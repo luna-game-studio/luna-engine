@@ -144,7 +144,7 @@ fn a_section_whose_manifest_names_another_module_fails_the_load() {
     );
     let err = Project::open(&path).unwrap().app(&[]).err().unwrap();
     assert!(
-        err.contains("[module t.listed]") && err.contains("`t.other`"),
+        err.contains("[module.\"t.listed\"]") && err.contains("`t.other`"),
         "{err}"
     );
 }
