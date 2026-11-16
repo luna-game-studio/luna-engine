@@ -268,21 +268,26 @@ fn bound_compare(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     Ok(order(slots.collator.compare_utf16(&x, &y)))
 }
 
-/// Two strings' code units, and the room their copies take.
+/// Two strings' code units, and the room comparing them takes.
 type Pair = (Vec<u16>, Vec<u16>, Ref<Room>);
 
 /// The code units of the strings CompareStrings compares, stream-safe. Comparing them is
 /// charged a unit per [`super::TEXT_UNITS`] code units and per [`NON_STARTERS_PER_UNIT`]
-/// non-starters, and the copies count against the
-/// memory cap while they are kept.
+/// non-starters, and [`HELD_PER_UNIT`] bytes a code unit count against the memory cap while
+/// they are compared.
 fn read_pair(rt: &mut Runtime, x: &JsString, y: &JsString) -> Result<Pair, Exception> {
     let length = (x.len() + y.len()) as u64;
     rt.charge(1 + length / super::TEXT_UNITS)?;
-    let room = rt.room(length * 2)?;
+    let room = rt.room(length * HELD_PER_UNIT)?;
     let ((x, x_marks), (y, y_marks)) = (stream_safe(x), stream_safe(y));
     rt.charge((x_marks + y_marks) as u64 / NON_STARTERS_PER_UNIT)?;
     Ok((x, y, room))
 }
+
+/// The bytes the host holds for each code unit of two strings it compares, at most: their
+/// copies, and what ICU4X's collator keeps of the text it steps back over and looks ahead
+/// at, 37 bytes a unit measured on a run of marks.
+const HELD_PER_UNIT: u64 = 40;
 
 /// The non-starters a unit of fuel pays for beside the code units: ICU4X reorders a run of
 /// them and looks for contractions across it.

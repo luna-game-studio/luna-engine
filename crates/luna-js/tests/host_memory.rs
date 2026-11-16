@@ -356,3 +356,26 @@ fn each_intl_object_is_accounted_at_least_what_the_host_holds_for_it() {
     }
     assert!(failed.is_empty(), "{failed:#?}");
 }
+
+#[cfg(feature = "intl")]
+#[test]
+fn a_comparison_checks_the_room_for_what_the_collator_holds() {
+    // Two strings of 1 Mi code units each, of letters, marks, digits and contractions, and
+    // two of 128 Ki whose comparison fits.
+    let setup = "var c = new Intl.Collator('en'), n = new Intl.Collator('en', { numeric: true }), cs = new Intl.Collator('cs'), ja = new Intl.Collator('ja');
+        var plain = 'a'.repeat(1 << 20), marks = 'a' + '\\u0301\\u0316'.repeat(1 << 19), tibetan = 'a' + '\\u0f73'.repeat(1 << 20), digits = '1'.repeat(1 << 20), ch = 'c'.repeat(1 << 20), long = '\\u30ab' + '\\u30fc'.repeat(1 << 20);";
+    assert_bounded(
+        setup,
+        &[
+            "c.compare(plain, plain + 'b');",
+            "c.compare(marks, marks + 'b');",
+            "c.compare(tibetan, tibetan + 'b');",
+            "n.compare(digits, digits + '2');",
+            "cs.compare(ch, ch + 'h');",
+            "ja.compare(long, long + '\\u30ab');",
+            "plain.localeCompare(plain + 'b');",
+            "var m = marks.slice(0, 1 << 17); c.compare(m, m + 'b');",
+            "var t = tibetan.slice(0, 1 << 17); ja.compare(t, t + 'b');",
+        ],
+    );
+}
