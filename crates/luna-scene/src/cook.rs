@@ -1007,9 +1007,6 @@ fn packed_project(
     Ok(luna_data::json::write_sorted(&model))
 }
 
-/// Whether the library at `file` holds script module `module` as its manifest at `manifest`
-/// and its files are now, typed against the contract files in `contracts`: why not.
-#[cfg(not(target_arch = "wasm32"))]
 /// Whether the manifest at `path` names a `script`.
 #[cfg(not(target_arch = "wasm32"))]
 fn names_script(path: &Path, tags: &[String]) -> Result<bool, String> {
@@ -1021,6 +1018,9 @@ fn names_script(path: &Path, tags: &[String]) -> Result<bool, String> {
         .is_some())
 }
 
+/// Whether the library at `file` holds script module `module` as its manifest at `manifest`
+/// and its files are now, typed against the contract files in `contracts`: why not.
+#[cfg(not(target_arch = "wasm32"))]
 fn library_fits(
     module: &str,
     manifest: &Path,
