@@ -115,6 +115,33 @@ fn hour_cycle_and_hour12_resolve_as_the_spec_orders_them() {
 }
 
 #[test]
+fn the_cycle_h24_writes_midnight_as_24() {
+    // Node writes plain spaces around a range's dash, where CLDR has thin ones.
+    let source = r#"
+        var midnight = new Date(Date.UTC(2024, 2, 5, 0, 7, 9)), three = new Date(Date.UTC(2024, 2, 5, 3, 0, 0));
+        var f = dtf("en", { hour: "numeric", minute: "numeric", hourCycle: "h24", timeZone: "UTC" });
+        print(f.format(midnight), "|", dtf("en-u-hc-h24", { timeStyle: "short", timeZone: "UTC" }).format(midnight), "|", dtf("ar-u-nu-arab", { hour: "2-digit", minute: "2-digit", hourCycle: "h24", timeZone: "UTC" }).format(midnight), "|", f.format(three));
+        print(parts(f.formatRangeToParts(midnight, three)));
+    "#;
+    assert_eq!(
+        printed(source),
+        "24:07 | 24:07 | \u{662}\u{664}:\u{660}\u{667} | 03:00\n\
+         hour:24/startRange|literal::/startRange|minute:07/startRange|literal:\u{2009}–\u{2009}/shared|hour:03/endRange|literal::/endRange|minute:00/endRange\n"
+    );
+}
+
+#[test]
+fn resolved_options_report_the_era_asked_for() {
+    // ICU4X writes an era at the width of the rest of the pattern: "AD" for all three.
+    let source = r#"
+        var eras = ["narrow", "short", "long"], out = [];
+        for (var i = 0; i < 3; i++) out.push(dtf("en", { era: eras[i], year: "numeric" }).resolvedOptions().era);
+        print(out.join());
+    "#;
+    assert_eq!(printed(source), "narrow,short,long\n");
+}
+
+#[test]
 fn options_are_read_in_the_order_the_spec_lists_them() {
     let source = r#"
         var read = [], o = {}, names = ["weekday", "era", "year", "month", "day", "dayPeriod", "hour", "minute", "second", "fractionalSecondDigits", "timeZoneName", "hour12", "hourCycle", "timeZone", "calendar", "numberingSystem", "localeMatcher", "formatMatcher", "dateStyle", "timeStyle"];

@@ -136,6 +136,45 @@ impl DateTimeFormatSlots {
     pub(crate) fn trace(&self, tracer: &mut Tracer<'_>) {
         tracer.value(&self.bound_format);
     }
+
+    /// The parts of `input`, formatted.
+    fn parts(&self, input: &Zoned) -> Vec<DatePart> {
+        let mut sink = Collect::new(false);
+        let _ = self.formatter.format(input).write_to_parts(&mut sink);
+        let mut parts = sink.out;
+        self.midnight_24(&mut parts, input, input);
+        parts
+    }
+
+    /// In the cycle h24, which ICU4X writes as h23, the hour of midnight written 24: the hour
+    /// of `x`, or of `y` on the end of a range.
+    fn midnight_24(&self, parts: &mut [DatePart], x: &Zoned, y: &Zoned) {
+        if self.hour_cycle != Some("h24") {
+            return;
+        }
+        for (kind, text, source) in parts.iter_mut() {
+            let at = if *source == Some("endRange") { y } else { x };
+            if *kind == "hour"
+                && at.time.hour.number() == 0
+                && let Some(zero) = text.chars().last()
+            {
+                *text = twenty_four(zero);
+            }
+        }
+    }
+}
+
+/// 24 in the digits whose zero is `zero`: the digits of a numbering system follow its zero,
+/// but for `hanidec`'s.
+fn twenty_four(zero: char) -> String {
+    const HANIDEC: [char; 5] = ['\u{3007}', '\u{4e00}', '\u{4e8c}', '\u{4e09}', '\u{56db}'];
+    if zero == HANIDEC[0] {
+        return [HANIDEC[2], HANIDEC[4]].iter().collect();
+    }
+    [2, 4]
+        .iter()
+        .filter_map(|digit| char::from_u32(zero as u32 + digit))
+        .collect()
 }
 
 pub(super) fn install(rt: &mut Runtime, intl: &Object) {
@@ -435,6 +474,9 @@ pub(crate) fn create(
         _ => None,
     });
     let asked = asked_day_period(&components);
+    let asked_era = components
+        .iter()
+        .find_map(|(name, value)| (*name == "era").then(|| value.clone()).flatten());
     let components = match date_style.is_some() || time_style.is_some() {
         true => Vec::new(),
         false => COMPONENTS
@@ -446,6 +488,11 @@ pub(crate) fn create(
             // A day period shows only where the options asked for one.
             .filter(|name| *name != "dayPeriod" || asked)
             .filter_map(|name| shown.iter().find(|(n, _)| *n == name).cloned())
+            // An era shows at the pattern's width, and reports the width asked for.
+            .map(|(name, shown)| match (name, &asked_era) {
+                ("era", Some(asked)) => (name, asked.clone()),
+                _ => (name, shown),
+            })
             .collect(),
     };
     Ok(DateTimeFormatSlots {
@@ -835,11 +882,9 @@ fn partition(
     slots: &DateTimeFormatSlots,
     t: f64,
 ) -> Result<Vec<DatePart>, Exception> {
-    let input = zoned(&slots.zone, t);
-    let mut sink = Collect::new(false);
-    let _ = slots.formatter.format(&input).write_to_parts(&mut sink);
-    charge(rt, &sink.out)?;
-    Ok(sink.out)
+    let parts = slots.parts(&zoned(&slots.zone, t));
+    charge(rt, &parts)?;
+    Ok(parts)
 }
 
 fn charge(rt: &mut Runtime, parts: &[DatePart]) -> Result<(), Exception> {
@@ -874,22 +919,18 @@ fn bound_format(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     let format = call.data.clone();
     let t = time_value(call.rt, &arg(args, 0))?;
     let slots = slots_of(call.rt, &format).expect("bound to a DateTimeFormat");
-    let input = zoned(&slots.zone, t);
-    let mut sink = Collect::new(false);
-    let _ = slots.formatter.format(&input).write_to_parts(&mut sink);
-    charge(call.rt, &sink.out)?;
-    join(call.rt, &sink.out)
+    let parts = slots.parts(&zoned(&slots.zone, t));
+    charge(call.rt, &parts)?;
+    join(call.rt, &parts)
 }
 
 fn format_to_parts(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     this_slots(call.rt, &this, "formatToParts")?;
     let t = time_value(call.rt, &arg(args, 0))?;
     let slots = slots_of(call.rt, &this).expect("a DateTimeFormat");
-    let input = zoned(&slots.zone, t);
-    let mut sink = Collect::new(false);
-    let _ = slots.formatter.format(&input).write_to_parts(&mut sink);
-    charge(call.rt, &sink.out)?;
-    super::number::parts_array(call.rt, &sink.out)
+    let parts = slots.parts(&zoned(&slots.zone, t));
+    charge(call.rt, &parts)?;
+    super::number::parts_array(call.rt, &parts)
 }
 
 /// The parts of the range from `x` to `y`, every part's source marked.
@@ -945,7 +986,8 @@ fn range_parts(
             });
         }
     }
-    let parts = mark_shared(sink.out);
+    let mut parts = mark_shared(sink.out);
+    slots.midnight_24(&mut parts, &x, &y);
     charge(call.rt, &parts)?;
     Ok(parts)
 }
