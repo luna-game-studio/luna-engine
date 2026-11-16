@@ -460,7 +460,7 @@
 - [x] 包 3 语言（B1–B5）：解构、展开、迭代、模板与计算键；类与私有名；生成器；Promise、任务队列、async 函数与异步迭代；Annex B 的语言部分与非严格模式 — #469
 - [x] 包 4 数字与文本（C1、C2、C3、C8、C11）：`Number` 与 `Math`（`dtoa` 移植进 `luna-js-num`）、`BigInt`、`String`（不含正则）与 URI 函数、`JSON`、`Date` — #474
 - [x] 包 5 集合、迭代与反射（C4、C7、C9、C10、C12）：`Array`；`Map`、`Set`、`WeakMap`、`WeakSet` 与 `groupBy`；`Iterator` 及其辅助方法；`Reflect` 与 `Proxy`；`WeakRef` 与 `FinalizationRegistry` — #477
-- [ ] 包 6 二进制数据与共享内存（C5、C6、M3）：`ArrayBuffer`、`SharedArrayBuffer` 与 `DataView`；类型化数组与 `Float16Array`；agent 与 `Atomics` — #478
+- [x] 包 6 二进制数据与共享内存（C5、C6、M3）：`ArrayBuffer`、`SharedArrayBuffer` 与 `DataView`；类型化数组与 `Float16Array`；agent 与 `Atomics` — #478
 - [x] 包 7 Unicode 与正则（R1–R4）：移植 `libunicode`（大小写映射、规范化、表）和 `libregexp`（解析、编译、匹配），`RegExp` 与 `String` 的正则方法，字符串属性、`v` 标志的集合与 Annex B 的正则 — #486
 - [ ] 包 8 模块、realm 与符合度收尾（M1、M2、M4）：模块记录、链接、顶层 `await`、attributes、JSON 模块、`import()`；realm、`eval`、`with` 与动态函数；符合度扫尾到 ES2025 范围的 99.0% — #490
 - [ ] 包 9 嵌入与切换（H2、H3、H4、Q1、Q2）：嵌入 API 与上下文模板；`luna.script` 的 `Backend::Luna`（原生与网页模块）；`luna-js` 成为默认、编译器的参照随之迁移；移除 QuickJS-NG — #495
