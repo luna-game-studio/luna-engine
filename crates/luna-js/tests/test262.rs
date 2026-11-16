@@ -389,7 +389,14 @@ fn the_sample_runs() {
 #[test]
 #[ignore = "the whole of test262 in scope: minutes"]
 fn the_full_run() {
-    let run = Run::at_the_pin().unwrap();
+    let mut run = Run::at_the_pin().unwrap();
+    // Only the tests under the paths `LUNA_JS_ONLY` names, with commas between them.
+    if let Ok(only) = std::env::var("LUNA_JS_ONLY") {
+        let prefixes: Vec<&str> = only.split(',').filter(|p| !p.is_empty()).collect();
+        let scope = run.scope().unwrap();
+        let within = |path: &String| prefixes.iter().any(|prefix| path.starts_with(prefix));
+        run.only = Some(scope.into_iter().filter(within).collect());
+    }
     let started = Instant::now();
     let report = match run.run(threads()) {
         Ok(report) => report,

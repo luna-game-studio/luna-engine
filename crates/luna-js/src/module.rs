@@ -378,33 +378,43 @@ impl Runtime {
 
     // Exports.
 
-    /// ECMA-262's GetExportedNames.
-    fn exported_names(&mut self, module: &Value, visited: &mut Vec<u64>) -> Result<Vec<Name>, Exception> {
+    /// ECMA-262's GetExportedNames, into `names`, which `seen` keeps the atoms of: what
+    /// `module` exports, and what the modules it exports all of export but `default`.
+    fn exported_names(
+        &mut self,
+        module: &Value,
+        visited: &mut Vec<u64>,
+        names: &mut Vec<Name>,
+        seen: &mut std::collections::HashSet<Atom>,
+        top: bool,
+    ) -> Result<(), Exception> {
         if visited.contains(&module.bits()) {
-            return Ok(Vec::new());
+            return Ok(());
         }
         visited.push(module.bits());
-        self.charge(1)?;
         let record = self.module(module);
-        let Some(info) = &record.info else {
-            return Ok(vec![Name::fixed(Atom::DEFAULT)]);
+        let own: Vec<Name> = match &record.info {
+            None => vec![Name::fixed(Atom::DEFAULT)],
+            Some(info) => info
+                .locals
+                .iter()
+                .map(|(name, _)| name.clone())
+                .chain(info.indirect.iter().map(|(name, ..)| name.clone()))
+                .collect(),
         };
-        let mut names: Vec<Name> = info.locals.iter().map(|(name, _)| name.clone()).collect();
-        names.extend(info.indirect.iter().map(|(name, ..)| name.clone()));
-        let stars: Vec<Value> = info
-            .stars
-            .iter()
+        let stars: Vec<Value> = record.info.iter().flat_map(|info| &info.stars)
             .map(|request| record.loaded[*request as usize].clone())
             .collect();
-        for star in stars {
-            for name in self.deeper(|rt| rt.exported_names(&star, visited))? {
-                self.charge(1)?;
-                if name.atom() != Atom::DEFAULT && !names.iter().any(|n| n.atom() == name.atom()) {
-                    names.push(name);
-                }
+        self.charge(1 + own.len() as u64)?;
+        for name in own {
+            if (top || name.atom() != Atom::DEFAULT) && seen.insert(name.atom()) {
+                names.push(name);
             }
         }
-        Ok(names)
+        for star in stars {
+            self.deeper(|rt| rt.exported_names(&star, visited, names, seen, false))?;
+        }
+        Ok(())
     }
 
     /// ECMA-262's ResolveExport.
@@ -487,23 +497,24 @@ impl Runtime {
         if !made.is_undefined() {
             return Ok(made);
         }
+        let (mut exported, mut seen) = (Vec::new(), std::collections::HashSet::new());
+        self.exported_names(module, &mut Vec::new(), &mut exported, &mut seen, true)?;
         let mut names = Vec::new();
-        for name in self.exported_names(module, &mut Vec::new())? {
+        for name in exported {
             let resolution = self.resolve_export(module, &name, &mut Vec::new())?;
             if matches!(resolution, Resolution::Binding(..) | Resolution::Namespace(_)) {
                 names.push(name);
             }
         }
+        // Sorted by code units; a comparison of two names is paid by their length.
         self.charge(names.len() as u64)?;
-        let text = |rt: &Runtime, name: &Name| match rt.atoms.key(name.atom()) {
+        let atoms = &self.atoms;
+        let text = |name: &Name| match atoms.key(name.atom()) {
             Key::String(string) => string.units().collect::<Vec<u16>>(),
             Key::Index(index) => index.to_string().encode_utf16().collect(),
             Key::Symbol(_) => Vec::new(),
         };
-        let mut keyed: Vec<(Vec<u16>, Name)> =
-            names.into_iter().map(|name| (text(self, &name), name)).collect();
-        keyed.sort_by(|a, b| a.0.cmp(&b.0));
-        let names = keyed.into_iter().map(|(_, name)| name).collect();
+        names.sort_by(|a, b| text(a).cmp(&text(b)));
         let class = Class::ModuleNamespace(Box::new(Namespace {
             module: module.clone(),
             names,
@@ -895,12 +906,12 @@ impl Runtime {
         record.error = Some(error.clone());
         (record.status, record.async_evaluation) = (Status::Evaluated, false);
         let (parents, capability) = (record.async_parents.clone(), record.capability.clone());
+        if !capability.is_undefined() {
+            self.reject_promise(&capability, error.clone());
+        }
         for parent in parents {
             self.charge(1)?;
             self.deeper(|rt| rt.module_rejected(&parent, error.clone()))?;
-        }
-        if !capability.is_undefined() {
-            self.reject_promise(&capability, error);
         }
         Ok(())
     }

@@ -213,9 +213,10 @@ impl<'a> Compiler<'a, '_> {
                             return Err(crate::front::SyntaxError::new(message, local.span.start));
                         };
                         match imported.iter().find(|(s, ..)| *s == symbol) {
-                            // A re-export of an import of a binding is the other module's.
-                            Some((_, at, Some(name))) => indirect.push((exported, *at, Some(name.clone()))),
-                            _ => locals.push((exported, slot_of(symbol))),
+                            // A re-export of an import is the other module's binding, or
+                            // its namespace.
+                            Some((_, at, name)) => indirect.push((exported, *at, name.clone())),
+                            None => locals.push((exported, slot_of(symbol))),
                         }
                     }
                 }

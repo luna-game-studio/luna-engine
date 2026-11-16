@@ -133,9 +133,47 @@ fn constructor_of(rt: &mut Runtime, thrown: &Value) -> String {
     name
 }
 
+/// The line that starts each module of a program of modules: `//# module <name>`, after a
+/// line break. What comes before the first runs as a script, then the first module, which
+/// imports the others as `./<name>`.
+pub const MODULE_MARK: &str = "\n//# module ";
+
+/// A program's modules, each called by the name its mark gives.
+struct Sections(Vec<(String, String)>);
+
+impl Sections {
+    fn of(source: &str) -> Sections {
+        let parts = source.split(MODULE_MARK).skip(1);
+        let named = parts.map(|part| {
+            let (name, text) = part.split_once('\n').unwrap_or((part, ""));
+            (name.to_string(), format!("\n{text}"))
+        });
+        Sections(named.collect())
+    }
+}
+
+impl crate::embed::Host for Sections {
+    fn load_module(
+        &mut self,
+        _: &str,
+        specifier: &str,
+        _: &[(String, String)],
+    ) -> Result<crate::embed::ModuleSource, String> {
+        let name = specifier.trim_start_matches("./");
+        match self.0.iter().find(|(named, _)| named == name) {
+            Some((name, text)) => Ok(crate::embed::ModuleSource {
+                name: name.clone(),
+                text: text.clone(),
+            }),
+            None => Err(format!("no module called '{name}'")),
+        }
+    }
+}
+
 /// Runs `source` as a script of a new realm of `luna-js` whose global object has `print`
 /// and `gc`, which lets go what `WeakRef`s kept and runs the cycle pass: what official
-/// QuickJS, which keeps nothing, frees at its `gc`. Fails when the program did not end.
+/// QuickJS, which keeps nothing, frees at its `gc`; and then its modules, when it has
+/// some ([`MODULE_MARK`]). Fails when the program did not end.
 pub fn run(source: &str) -> Result<Outcome, String> {
     let mut host = Host::printing(print, Default::default());
     let function = host.rt.native_function("gc", 0, gc, Value::UNDEFINED);
@@ -144,6 +182,11 @@ pub fn run(source: &str) -> Result<Outcome, String> {
     host.rt.define(&global, &key, function.into(), hidden);
     host.rt.forgive();
     let name = "program.js";
+    let sections = Sections::of(source);
+    let source = match source.find(MODULE_MARK) {
+        Some(first) => &source[..first],
+        None => source,
+    };
     if host.rt.compile(name, source, Goal::Script).is_err() {
         let (printed, ended) = (String::new(), Ended::SyntaxError);
         return Ok(Outcome {
@@ -154,7 +197,14 @@ pub fn run(source: &str) -> Result<Outcome, String> {
         });
     }
     host.rt.refuel(FUEL);
-    let completion = host.rt.eval(name, source);
+    let mut completion = host.rt.eval(name, source);
+    // Then the first module, whose evaluation the jobs settle.
+    let mut evaluated = None;
+    if let (Ok(_), Some((entry, text))) = (&completion, sections.0.first().cloned()) {
+        host.rt.set_host(Box::new(sections));
+        completion = host.rt.run_module(&entry, &text);
+        evaluated = completion.as_ref().ok().cloned();
+    }
     let never = "the program did not end on luna-js";
     if completion
         .as_ref()
@@ -172,6 +222,14 @@ pub fn run(source: &str) -> Result<Outcome, String> {
             Err(_) => job_errors += 1,
         }
     }
+    let rejected = evaluated.and_then(|promise| match host.rt.promise_state(&promise) {
+        Some((crate::PromiseState::Rejected, reason)) => Some(reason),
+        _ => None,
+    });
+    let completion = match rejected {
+        Some(reason) => Err(crate::Exception::new(reason)),
+        None => completion,
+    };
     let ended = match completion {
         Ok(_) => Ended::Normal,
         Err(thrown) => Ended::Threw {

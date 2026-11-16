@@ -11,18 +11,6 @@
 "test/intl402/DateTimeFormat/prototype/formatRange/date-same-returns-single-date.js" = "I4"
 "test/intl402/DateTimeFormat/prototype/formatToParts/dayPeriod-short-en.js" = "I4"
 
-["a module's syntax"]
-"test/language/expressions/dynamic-import/catch/nested-async-function-specifier-tostring-abrupt-rejects.js" = "M1"
-"test/language/expressions/dynamic-import/namespace/promise-then-ns-has-property-sym-found.js" = "M1"
-"test/language/expressions/dynamic-import/syntax/valid/nested-arrow-import-attributes-trailing-comma-first.js" = "M1"
-"test/language/expressions/dynamic-import/usage/nested-else-import-then-eval-script-code-host-resolves-module-code.js" = "M1"
-
-["modules"]
-"test/language/module-code/import-attributes/import-attribute-key-string-double.js" = "M1"
-"test/language/module-code/top-level-await/dynamic-import-rejection.js" = "M1"
-"test/language/module-code/top-level-await/syntax/export-lex-decl-await-expr-template-literal.js" = "M1"
-"test/language/module-code/top-level-await/syntax/if-expr-await-expr-this.js" = "M1"
-
 ["a function made from text"]
 "test/built-ins/Array/prototype/find/resizable-buffer-grow-mid-iteration.js" = "M2"
 "test/built-ins/AsyncGeneratorFunction/instance-prototype.js" = "M2"
