@@ -239,7 +239,6 @@ pub(crate) fn link(
     let linked = linked.get_or_insert_with(|| Linked::new(&typed.name));
     linked.enums = crate::library::enums(&description, plans);
     linked.cells = cells;
-    report["link"] = json!(linked.link);
     for f in tiered {
         linked.keys.insert(f.key.clone(), f.id);
         linked.functions.insert(f.id, f);

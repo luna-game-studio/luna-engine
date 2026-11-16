@@ -492,8 +492,7 @@ fn list(app: &App) -> Vec<Value> {
                 // `script.describe` of the module gives them.
                 o.remove("functions");
                 // What changed since the module loaded is read from its library.
-                let link = o.remove("link").and_then(|id| id.as_u64());
-                let missed = link.and_then(library::mismatches);
+                let missed = library::mismatches(w.id(), &m.manifest.name);
                 o.extend(missed.map(|m| ("capture_mismatches".to_string(), m)));
             }
             v["name"] = json!(m.manifest.name);
