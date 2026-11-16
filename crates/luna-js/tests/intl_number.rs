@@ -256,6 +256,20 @@ fn bigint_and_string_decimals_format_without_losing_digits() {
 }
 
 #[test]
+fn a_string_of_more_digits_than_a_decimal_keeps_rounds_as_its_value() {
+    let source = r#"
+        var zeros = "0".repeat(33000);
+        print(nf("en").format("0." + "1".repeat(33000)), nf("en", { maximumFractionDigits: 2, roundingMode: "ceil" }).format("0.001" + zeros + "1"), nf("en", { maximumFractionDigits: 0, roundingMode: "halfEven" }).format("0.5" + zeros + "1"), nf("en", { maximumFractionDigits: 0, roundingMode: "halfEven" }).format("0.5" + zeros));
+        print(nf("en").format("0x" + "f".repeat(20)), nf("en").format("0b" + "1".repeat(64)), nf("en").format("0o" + "7".repeat(30)));
+    "#;
+    assert_eq!(
+        printed(source),
+        "0.111 0.01 1 0\n\
+         1,208,925,819,614,629,174,706,175 18,446,744,073,709,551,615 1,237,940,039,285,380,274,899,124,223\n"
+    );
+}
+
+#[test]
 fn plural_rules_select_cardinal_and_ordinal_categories() {
     let source = r#"
         var c = new Intl.PluralRules("en"), o = new Intl.PluralRules("en", { type: "ordinal" });

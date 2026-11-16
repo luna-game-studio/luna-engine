@@ -91,9 +91,11 @@ fn negotiating_a_long_tag_is_charged_for_each_step() {
 
 #[test]
 fn a_number_written_in_another_radix_is_charged_for_its_digits() {
-    let nf = "var nf = new Intl.NumberFormat('en'), hex = '0x' + 'f'.repeat(40000), binary = '0b' + '1'.repeat(40000), octal = '0o' + '7'.repeat(40000);";
+    // Past about 24,900 hexadecimal digits a value has more digits than a decimal keeps.
+    let nf = "var nf = new Intl.NumberFormat('en'), hex = '0x' + 'f'.repeat(40000), binary = '0b' + '1'.repeat(40000), octal = '0o' + '7'.repeat(40000), kept = '0x' + 'f'.repeat(24000);";
     assert_charged(&[
         (nf, "nf.format(hex);"),
+        (nf, "nf.format(kept);"),
         (nf, "nf.format(binary);"),
         (nf, "nf.format(octal);"),
         (

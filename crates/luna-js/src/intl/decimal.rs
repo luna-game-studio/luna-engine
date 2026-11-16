@@ -122,27 +122,37 @@ fn digits(limbs: &[u64]) -> String {
     }
 }
 
-/// The value of a StringNumericLiteral, exact: `None` when `text` is not one (NaN).
-pub fn parse(text: &str) -> Option<Mv> {
-    let text = text.trim_matches(|c: char| {
+/// `text` without the white space a StringNumericLiteral may have around it.
+fn trimmed(text: &str) -> &str {
+    text.trim_matches(|c: char| {
         c.is_whitespace()
             || c == '\u{feff}'
             || (c as u32) < 0x10000 && crate::interp::is_white_space(c as u16)
-    });
+    })
+}
+
+/// The digits and radix of a StringNumericLiteral written in hexadecimal, octal or binary.
+fn radix_literal(text: &str) -> Option<(&str, u32)> {
+    let text = trimmed(text);
+    let (prefix, digits) = (text.get(..2)?, &text[2..]);
+    let radix = match prefix {
+        "0x" | "0X" => 16,
+        "0o" | "0O" => 8,
+        "0b" | "0B" => 2,
+        _ => return None,
+    };
+    Some((digits, radix))
+}
+
+/// The value of a StringNumericLiteral, exact: `None` when `text` is not one (NaN). Digits
+/// past those any format reads are rounded to one that keeps whether they were zeros.
+pub fn parse(text: &str) -> Option<Mv> {
+    if let Some((digits, radix)) = radix_literal(text) {
+        return radix_integer(digits, radix);
+    }
+    let text = trimmed(text);
     if text.is_empty() {
         return Some(Mv::Finite(Decimal::from(0)));
-    }
-    for (prefix, radix) in [
-        ("0x", 16),
-        ("0X", 16),
-        ("0o", 8),
-        ("0O", 8),
-        ("0b", 2),
-        ("0B", 2),
-    ] {
-        if let Some(digits) = text.strip_prefix(prefix) {
-            return radix_integer(digits, radix).map(Mv::Finite);
-        }
     }
     let (negative, unsigned) = match text.as_bytes()[0] {
         b'-' => (true, &text[1..]),
@@ -202,6 +212,23 @@ pub fn parse(text: &str) -> Option<Mv> {
     if magnitude < -i64::from(MAX_MAGNITUDE) {
         return zero();
     }
+    // A format reads 21 significant digits at most, or 100 fraction digits; a digit past both
+    // only decides a rounding, which a single 1 in its place decides alike.
+    let kept = (magnitude + KEPT_PAST_FRACTION).max(KEPT_SIGNIFICANT) as usize;
+    let rounded;
+    let (digits, shift) = match digits.get(kept..) {
+        Some(past) if !past.is_empty() => {
+            let sticky = if past.bytes().all(|b| b == b'0') {
+                ""
+            } else {
+                "1"
+            };
+            rounded = format!("{}{sticky}", &digits[..kept]);
+            let dropped = (digits.len() - rounded.len()) as i64;
+            (rounded.as_str(), shift + dropped)
+        }
+        _ => (digits, shift),
+    };
     let mut decimal = Decimal::try_from_str(digits).ok()?;
     decimal.absolute.multiply_pow10(shift as i16);
     decimal.absolute.trim_end();
@@ -211,29 +238,44 @@ pub fn parse(text: &str) -> Option<Mv> {
     Some(Mv::Finite(decimal))
 }
 
-/// The integer `digits` writes in `radix`, exactly.
-fn radix_integer(digits: &str, radix: u32) -> Option<Decimal> {
-    if digits.is_empty() {
+/// The digits a string's value keeps past its most significant: more than a format reads as
+/// significant digits.
+const KEPT_SIGNIFICANT: i64 = 30;
+
+/// The digits a string's value keeps past its decimal point: more than a format reads as
+/// fraction digits.
+const KEPT_PAST_FRACTION: i64 = 110;
+
+/// Whether the integer `digits` writes in `radix` (2, 8 or 16) has more decimal digits than
+/// a decimal keeps; with the limb operations its conversion takes otherwise.
+fn radix_cost(digits: &str, radix: u32) -> (bool, u64) {
+    let significant = digits.trim_start_matches('0');
+    let Some(first) = significant.chars().next().and_then(|c| c.to_digit(radix)) else {
+        return (false, 0);
+    };
+    let bits = (significant.len() as u64 - 1) * u64::from(radix.trailing_zeros())
+        + u64::from(32 - first.leading_zeros());
+    if (bits - 1) as f64 * core::f64::consts::LOG10_2 >= f64::from(MAX_MAGNITUDE) {
+        return (true, 0);
+    }
+    let limbs = bits.div_ceil(64) as usize;
+    let cost = crate::bigint::from_digits_cost(radix, significant.len())
+        + crate::bigint::to_string_cost(limbs);
+    (false, cost)
+}
+
+/// The integer `digits` writes in `radix` (2, 8 or 16), exactly, or infinity past the
+/// magnitudes a decimal keeps.
+fn radix_integer(digits: &str, radix: u32) -> Option<Mv> {
+    if digits.is_empty() || !digits.chars().all(|c| c.is_digit(radix)) {
         return None;
     }
-    let mut limbs = vec![0u64];
-    for c in digits.chars() {
-        let digit = c.to_digit(radix)?;
-        multiply(&mut limbs, u64::from(radix));
-        let mut carry = u64::from(digit);
-        for limb in limbs.iter_mut() {
-            let sum = *limb + carry;
-            *limb = sum % BASE;
-            carry = sum / BASE;
-            if carry == 0 {
-                break;
-            }
-        }
-        if carry > 0 {
-            limbs.push(carry);
-        }
+    if radix_cost(digits, radix).0 {
+        return Some(Mv::Infinity { negative: false });
     }
-    Decimal::try_from_str(&self::digits(&limbs)).ok()
+    let limbs = crate::bigint::from_digits(radix, digits.as_bytes()).ok()?;
+    let text = crate::bigint::to_string(&limbs, 10);
+    Decimal::try_from_str(&text).ok().map(Mv::Finite)
 }
 
 impl Runtime {
@@ -252,6 +294,10 @@ impl Runtime {
             self.charge(length / BYTES_PER_UNIT)?;
             let _room = self.room(length.saturating_mul(Room::VALUE))?;
             let text: String = String::from_utf16_lossy(&string.units().collect::<Vec<_>>());
+            if let Some((digits, radix)) = radix_literal(&text) {
+                let (_, cost) = radix_cost(digits, radix);
+                self.charge_limb_ops(cost)?;
+            }
             return Ok(parse(&text).unwrap_or(Mv::Nan));
         }
         let x = self.to_number(&primitive)?;
