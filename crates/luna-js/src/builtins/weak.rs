@@ -100,7 +100,7 @@ impl Runtime {
                             }
                             false
                         }
-                        Class::FinalizationRegistry(registry) => registry.wants_cleanup(),
+                        Class::FinalizationRegistry(registry) => registry.target_died(id),
                         _ => false,
                     };
                     if let Some(object) = holder.to_ref::<JsObject>() {

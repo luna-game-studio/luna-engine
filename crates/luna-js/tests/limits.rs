@@ -1547,3 +1547,31 @@ fn popping_an_array_empty_takes_fuel_linear_in_its_length() {
         assert!(long < 5 * short, "{work}: {short} and {long}");
     }
 }
+
+/// Setups and works of the collections, weak references and registries whose cost could
+/// grow with what a script built before, each a unit of fuel's worth of time or less.
+const COLLECTION_WORKS: &[(&str, &str)] = &[
+    // A registry of 100,000 live cells, a target of it dying in each of 2,000 jobs, each
+    // job's cleanup before the next: 370 times before the cleanup found its cells.
+    (
+        "var r = new FinalizationRegistry(function () {}), keep = [], n = 0;
+         for (var i = 0; i < 100000; i++) { var o = {}; keep.push(o); r.register(o, i); }
+         function step() { if (n++ < 2000) { r.register({}, 0); Promise.resolve().then(step); } }",
+        "i === 0 ? step() : 0",
+    ),
+];
+
+#[test]
+fn a_unit_of_fuel_spent_on_collections_and_weak_references_takes_about_as_long_as_a_loop_s() {
+    let plain = time_per_unit_of("i + 1");
+    let mut slower = Vec::new();
+    for (setup, work) in COLLECTION_WORKS {
+        let unit = time_per_unit_after(setup, work);
+        println!("{work}: {:.2} times a loop's", unit / plain);
+        // Measured on the build machine, an AMD Ryzen 9 9950X: see each case.
+        if unit >= 4.0 * plain {
+            slower.push(format!("{work}: {:.1} times a loop's unit", unit / plain));
+        }
+    }
+    assert!(slower.is_empty(), "{slower:#?}");
+}

@@ -173,3 +173,23 @@ fn frees_and_callbacks_happen_at_the_same_points_in_every_run() {
     assert!(first.contains("cleaned 198"), "{first}");
     assert_eq!(first, run());
 }
+
+#[test]
+fn a_cleanup_callback_that_throws_leaves_the_other_cells_to_a_cleanup_queued_again() {
+    let mut host = Host::new();
+    let source = "var f = new FinalizationRegistry(function (held) {
+            print('cleaned', held); if (held === 'a') throw new Error('from ' + held);
+        });
+        var ts = [{}, {}, {}];
+        for (var i = 0; i < 3; i++) ts[i].all = ts;
+        f.register(ts[0], 'a'); f.register(ts[1], 'b'); f.register(ts[2], 'c');
+        ts = null;";
+    eval(&mut host, source);
+    end_job(&mut host);
+    host.rt.collect();
+    let thrown = host.rt.run_jobs().expect_err("the callback throws");
+    assert_eq!(host.describe(&thrown), "Error: from a");
+    assert_eq!(host.take_output(), "cleaned a\n");
+    assert!(host.rt.has_jobs());
+    assert_eq!(end_job(&mut host), "cleaned b\ncleaned c\n");
+}
