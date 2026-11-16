@@ -1578,6 +1578,22 @@ const COLLECTION_WORKS: &[(&str, &str)] = &[
         "var b = (1n << 1048000n) + 7n, s = new Set([b]);",
         "s.has(b)",
     ),
+    // A map with 100,000 open iterators: 123 times for a new one and 63 times for a set
+    // and a delete before the list of them was pruned only as it doubled.
+    (
+        "var m = new Map([[1, 1]]), its = []; for (var i = 0; i < 100000; i++) its.push(m.keys());",
+        "m.keys()",
+    ),
+    (
+        "var m = new Map([[1, 1]]), its = []; for (var i = 0; i < 100000; i++) its.push(m.keys());",
+        "(m.set(i + 10, 1), m.delete(i + 10))",
+    ),
+    // 30,000 weak references to one object: 27 times for one more before the list of
+    // them was pruned only as it doubled.
+    (
+        "var k = {}, ws = []; for (var i = 0; i < 30000; i++) ws.push(new WeakRef(k));",
+        "new WeakRef(k)",
+    ),
 ];
 
 #[test]

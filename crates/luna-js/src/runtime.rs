@@ -117,7 +117,7 @@ pub struct Runtime {
     /// What the embedder answers: the clock and the time zone.
     pub(crate) host: Box<dyn Host>,
     /// The objects that hold each cell held weakly, by the cell's id: told when it dies.
-    pub(crate) weak_holders: HashMap<usize, Vec<crate::heap::Weak>>,
+    pub(crate) weak_holders: HashMap<usize, crate::builtins::weak::Holders>,
     /// What `WeakRef`s made or read in the current job keep alive until it ends.
     pub(crate) kept: crate::builtins::weak_ref::Kept,
 }

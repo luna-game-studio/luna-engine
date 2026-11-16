@@ -102,8 +102,11 @@ pub struct Table {
     index: HashMap<Key, usize>,
     /// How many entries are not holes.
     live: usize,
-    /// The iterators over the table, so that a compaction moves them with their entries.
+    /// The iterators over the table, so that a compaction moves them with their entries;
+    /// those that died are taken out each time the list doubles.
     iterators: Vec<Weak>,
+    /// How many iterators were left the last time the dead ones were taken out.
+    pruned: usize,
     /// How many native walks over the table are in progress: none may compact it.
     walks: u32,
 }
@@ -249,7 +252,9 @@ impl Runtime {
     pub(crate) fn table_changed(&mut self, object: &Value) {
         let table = self.table_of(object);
         let holes = table.entries.len() - table.live;
-        if table.walks == 0 && holes > 8 && holes > table.live {
+        // A compaction walks the entries and the iterators: the holes it takes out pay.
+        let compacts = holes > 8 && holes > table.live && holes > table.iterators.len();
+        if table.walks == 0 && compacts {
             self.compact(object);
         }
         if let Some(object) = object.to_ref::<JsObject>() {
@@ -275,8 +280,9 @@ impl Runtime {
             .index
             .values_mut()
             .for_each(|position| *position = moved[*position]);
-        let iterators: Vec<Value> = table.iterators.iter().filter_map(Weak::upgrade).collect();
         table.iterators.retain(Weak::is_alive);
+        table.pruned = table.iterators.len();
+        let iterators: Vec<Value> = table.iterators.iter().filter_map(Weak::upgrade).collect();
         for iterator in iterators {
             if let Some(Class::MapIterator(state)) = self
                 .heap
@@ -297,9 +303,13 @@ impl Runtime {
         match table.walks {
             0 => {
                 table.entries.clear();
+                table.iterators.retain(Weak::is_alive);
+                table.pruned = table.iterators.len();
+                // Each open iterator is moved to the start: a unit of fuel each.
+                self.owed += table.iterators.len() as u64;
+                let table = self.table_of(object);
                 let iterators: Vec<Value> =
                     table.iterators.iter().filter_map(Weak::upgrade).collect();
-                table.iterators.retain(Weak::is_alive);
                 for iterator in iterators {
                     if let Some(Class::MapIterator(state)) = self
                         .heap
@@ -365,8 +375,13 @@ impl Runtime {
             .into();
         let weak = self.heap.downgrade(&iterator).expect("an object");
         let table = self.table_of(&target);
-        table.iterators.retain(Weak::is_alive);
-        table.iterators.push(weak);
+        if table.iterators.len() >= 2 * table.pruned.max(8) {
+            let walked = table.iterators.len() as u64;
+            table.iterators.retain(Weak::is_alive);
+            table.pruned = table.iterators.len();
+            self.owed += walked;
+        }
+        self.table_of(&target).iterators.push(weak);
         iterator
     }
 }

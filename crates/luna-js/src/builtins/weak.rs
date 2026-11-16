@@ -45,6 +45,14 @@ impl WeakTable {
     }
 }
 
+/// The objects that hold a cell weakly, told when it dies; and how many there were the
+/// last time the dead ones were taken out.
+#[derive(Default)]
+pub(crate) struct Holders {
+    list: Vec<Weak>,
+    pruned: usize,
+}
+
 /// Whether `value` can be a weak key, a weak reference's target or a finalization
 /// registry's: an object, or a symbol `Symbol.for` did not make.
 pub(crate) fn can_be_held_weakly(rt: &Runtime, value: &Value) -> bool {
@@ -67,8 +75,18 @@ impl Runtime {
             .expect("a key held weakly is a cell");
         let holder = self.heap.downgrade(holder).expect("a holder is an object");
         let holders = self.weak_holders.entry(weak.id()).or_default();
-        holders.retain(|other| other.is_alive() && other.id() != holder.id());
-        holders.push(holder);
+        // The holders that died are taken out each time the list doubles, a unit each.
+        if holders.list.len() >= 2 * holders.pruned.max(8) {
+            let walked = holders.list.len() as u64;
+            holders.list.retain(Weak::is_alive);
+            holders.pruned = holders.list.len();
+            self.owed += walked;
+        }
+        self.weak_holders
+            .get_mut(&weak.id())
+            .expect("made above")
+            .list
+            .push(holder);
         weak
     }
 
@@ -81,7 +99,7 @@ impl Runtime {
                 let Some(holders) = self.weak_holders.remove(&id) else {
                     continue;
                 };
-                for holder in holders.iter().filter_map(Weak::upgrade) {
+                for holder in holders.list.iter().filter_map(Weak::upgrade) {
                     let Some(object) = self.heap.payload_mut::<JsObject>(&holder) else {
                         continue;
                     };
