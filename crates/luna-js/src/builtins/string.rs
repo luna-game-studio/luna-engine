@@ -7,6 +7,7 @@ use super::{HIDDEN, annex_b, arg, regexp};
 use crate::atom::Symbol;
 use crate::atom::{Atom, Name};
 use crate::heap::Value;
+use crate::limits::{MAX_STRING_LENGTH, Terminated};
 use crate::object::{Call, Class, Completion, JsObject};
 use crate::realm::Intrinsic;
 use crate::runtime::{Exception, Room, Runtime};
@@ -482,9 +483,10 @@ fn replaced(rt: &mut Runtime, this: &Value, args: &[Value], all: bool) -> Comple
     if positions.is_empty() {
         return Ok(text.into());
     }
-    let (mut out, mut built, mut end) = (StringBuilder::new(), 0, 0);
+    // The result is counted against the cap while the replacer runs.
+    let (mut out, mut end) = (regexp::Growing::new(), 0);
     for position in positions {
-        regexp::push_part(&mut out, &text, end, position);
+        out.push_part(rt, &text, end, position)?;
         match &template {
             None => {
                 let arguments = [
@@ -493,18 +495,17 @@ fn replaced(rt: &mut Runtime, this: &Value, args: &[Value], all: bool) -> Comple
                     text.clone().into(),
                 ];
                 let value = rt.call(&replacer, &Value::UNDEFINED, &arguments)?;
-                out.push_string(&rt.to_string(&value)?);
+                let replacement = rt.to_string(&value)?;
+                out.push_string(rt, &replacement)?;
             }
             Some(template) => {
                 regexp::substitute(rt, &mut out, &pattern, &text, position, &[], None, template)?;
             }
         }
         end = position + pattern.len();
-        regexp::grown(rt, &out, &mut built)?;
     }
-    regexp::push_part(&mut out, &text, end, text.len());
-    room(rt, out.len(), out.is_latin1())?;
-    Ok(out.finish(&mut rt.heap).into())
+    out.push_part(rt, &text, end, text.len())?;
+    Ok(out.finish(rt)?.into())
 }
 
 /// `split(separator, limit)`: the separator's `[Symbol.split]`, or the parts between the
@@ -728,24 +729,44 @@ fn wide_units(rt: &mut Runtime, text: &JsString) -> Result<Vec<u16>, Exception> 
     Ok(text.units().collect())
 }
 
-/// `units` as a new string, after checking that it may be made.
-fn from_units(rt: &mut Runtime, units: Vec<u16>) -> Completion {
-    room(rt, units.len(), units.iter().all(|unit| *unit < 0x100))?;
-    Ok(JsString::from_utf16(&mut rt.heap, &units).into())
+/// `text` converted by `convert`, given the longest a string may be and the bytes left
+/// under the cap for what it makes, which it does not make when they do not fit: then once
+/// more after a cycle pass, and else the call is out of memory.
+fn converted(
+    rt: &mut Runtime,
+    text: &JsString,
+    convert: impl Fn(&[u16], usize, usize) -> Result<Vec<u16>, unicode::Passed>,
+) -> Completion {
+    let units = wide_units(rt, text)?;
+    let left = |rt: &Runtime| usize::try_from(rt.heap.room_under_cap()).unwrap_or(usize::MAX);
+    let mut out = convert(&units, MAX_STRING_LENGTH, left(rt));
+    if out == Err(unicode::Passed::Room) {
+        rt.collect();
+        rt.charge(units.len() as u64)?;
+        out = convert(&units, MAX_STRING_LENGTH, left(rt));
+    }
+    match out {
+        Ok(units) => {
+            room(rt, units.len(), units.iter().all(|unit| *unit < 0x100))?;
+            Ok(JsString::from_utf16(&mut rt.heap, &units).into())
+        }
+        Err(unicode::Passed::Length) => {
+            Err(rt.range_error("the string would be longer than 2^30 - 1 code units"))
+        }
+        Err(unicode::Passed::Room) => Err(Exception::terminated(Terminated::Memory)),
+    }
 }
 
 fn to_lower_case(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
     let rt = &mut *call.rt;
     let text = this_text(rt, &this, "toLowerCase")?;
-    let units = wide_units(rt, &text)?;
-    from_units(rt, unicode::to_lower_case(&units))
+    converted(rt, &text, unicode::to_lower_case_within)
 }
 
 fn to_upper_case(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
     let rt = &mut *call.rt;
     let text = this_text(rt, &this, "toUpperCase")?;
-    let units = wide_units(rt, &text)?;
-    from_units(rt, unicode::to_upper_case(&units))
+    converted(rt, &text, unicode::to_upper_case_within)
 }
 
 fn normalize(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
@@ -771,8 +792,9 @@ fn normalize(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
             }
         }
     };
-    let units = wide_units(rt, &text)?;
-    from_units(rt, unicode::normalize(&units, form))
+    converted(rt, &text, |units, max_units, room| {
+        unicode::normalize_within(units, form, max_units, room)
+    })
 }
 
 fn trim(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {

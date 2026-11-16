@@ -10,7 +10,7 @@
 use super::{HIDDEN, arg};
 use crate::atom::{Atom, Name};
 use crate::heap::{Accounted, Kind, Nothing, Ref, Trace, Tracer, Value};
-use crate::limits::{BYTES_PER_UNIT, Terminated};
+use crate::limits::{BYTES_PER_UNIT, MAX_STRING_LENGTH, Terminated};
 use crate::object::{
     Call, Class, Completion, Descriptor, Flags, JsObject, NativeFn, Object, same_value,
 };
@@ -590,12 +590,13 @@ fn source(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
     }
     rt.charge(text.len() as u64 / BYTES_PER_UNIT)?;
     // EscapeRegExpPattern: a slash outside a class, and the line terminators, escaped or
-    // not, as the escapes that match them.
-    let units: Vec<u16> = text.units().collect();
+    // not, as the escapes that match them. The room is checked as the text grows, each
+    // character written as up to six.
+    let unit_at = |at: usize| text.unit(at).expect("inside the source");
     let (mut out, mut at, mut in_class) = (StringBuilder::new(), 0, false);
-    while at < units.len() {
-        let escaped = units[at] == 0x5C && at + 1 < units.len();
-        let unit = units[at + usize::from(escaped)];
+    while at < text.len() {
+        let escaped = unit_at(at) == 0x5C && at + 1 < text.len();
+        let unit = unit_at(at + usize::from(escaped));
         match unit {
             0x0A => out.push_str("\\n"),
             0x0D => out.push_str("\\r"),
@@ -617,6 +618,7 @@ fn source(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
             _ => out.push(unit),
         }
         at += 1 + usize::from(escaped);
+        rt.string_room(out.len(), out.is_latin1())?;
     }
     super::string::room(rt, out.len(), out.is_latin1())?;
     Ok(out.finish(&mut rt.heap).into())
@@ -1070,17 +1072,87 @@ pub(super) fn push_part(out: &mut StringBuilder, text: &JsString, start: usize, 
     }
 }
 
-/// Checks the room for what `out` holds, and charges for the bytes it gained since the last
-/// check: a string that grows as it is built ends once it is too long.
-pub(super) fn grown(
-    rt: &mut Runtime,
-    out: &StringBuilder,
-    before: &mut usize,
-) -> Result<(), Exception> {
-    let bytes = rt.string_room(out.len(), out.is_latin1())? as usize;
-    rt.charge((bytes.saturating_sub(*before) / BYTES_PER_UNIT as usize) as u64)?;
-    *before = bytes - bytes % BYTES_PER_UNIT as usize;
-    Ok(())
+/// A string built while scripts may run, as `replace` builds its result: each piece is
+/// charged a unit per 64 bytes and checked against the cap and the longest string before it
+/// is appended, and what is built stays counted against the cap, in steps of 64 KiB, until
+/// the string is made.
+pub(super) struct Growing {
+    out: StringBuilder,
+    room: Option<Ref<Room>>,
+    /// The bytes charged for so far.
+    charged: u64,
+}
+
+impl Growing {
+    /// How much more than it holds the room is taken for at a time.
+    const STEP: u64 = 64 << 10;
+
+    pub(super) fn new() -> Growing {
+        Growing {
+            out: StringBuilder::new(),
+            room: None,
+            charged: 0,
+        }
+    }
+
+    /// Charges and makes room for `more` code units, of one byte each when `latin1`.
+    fn reserve(&mut self, rt: &mut Runtime, more: usize, latin1: bool) -> Result<(), Exception> {
+        let length = self.out.len().saturating_add(more);
+        let latin1 = latin1 && self.out.is_latin1();
+        let bytes = length as u64 * if latin1 { 1 } else { 2 };
+        let units = bytes.saturating_sub(self.charged) / BYTES_PER_UNIT;
+        if units > 0 {
+            rt.charge(units)?;
+            self.charged += units * BYTES_PER_UNIT;
+        }
+        if length > MAX_STRING_LENGTH || self.room.as_ref().is_none_or(|room| room.bytes() < bytes)
+        {
+            drop(self.room.take());
+            rt.string_room(length, latin1)?;
+            let room = match rt.room(bytes + Self::STEP) {
+                Ok(room) => room,
+                Err(_) => rt.room(bytes)?,
+            };
+            self.room = Some(room);
+        }
+        Ok(())
+    }
+
+    pub(super) fn push_string(
+        &mut self,
+        rt: &mut Runtime,
+        string: &JsString,
+    ) -> Result<(), Exception> {
+        self.reserve(rt, string.len(), string.is_latin1())?;
+        self.out.push_string(string);
+        Ok(())
+    }
+
+    /// Appends the code units of `text` from `start` to `end`.
+    pub(super) fn push_part(
+        &mut self,
+        rt: &mut Runtime,
+        text: &JsString,
+        start: usize,
+        end: usize,
+    ) -> Result<(), Exception> {
+        self.reserve(rt, end.saturating_sub(start), text.is_latin1())?;
+        push_part(&mut self.out, text, start, end);
+        Ok(())
+    }
+
+    fn push_units(&mut self, rt: &mut Runtime, units: &[u16]) -> Result<(), Exception> {
+        self.reserve(rt, units.len(), units.iter().all(|unit| *unit < 0x100))?;
+        units.iter().for_each(|unit| self.out.push(*unit));
+        Ok(())
+    }
+
+    /// The string built, made once the room held for it is given back.
+    pub(super) fn finish(mut self, rt: &mut Runtime) -> Result<JsString, Exception> {
+        drop(self.room.take());
+        rt.string_room(self.out.len(), self.out.is_latin1())?;
+        Ok(self.out.finish(&mut rt.heap))
+    }
 }
 
 /// ECMA-262's GetSubstitution: `template` with its `$` forms replaced, appended to `out`.
@@ -1088,7 +1160,7 @@ pub(super) fn grown(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn substitute(
     rt: &mut Runtime,
-    out: &mut StringBuilder,
+    out: &mut Growing,
     matched: &JsString,
     text: &JsString,
     position: usize,
@@ -1106,29 +1178,32 @@ pub(super) fn substitute(
     };
     let mut at = 0;
     while at < units.len() {
-        let unit = units[at];
-        if unit != u16::from(b'$') || at + 1 == units.len() {
-            out.push(unit);
-            at += 1;
+        let dollar = units[at..]
+            .iter()
+            .position(|unit| *unit == u16::from(b'$'))
+            .map_or(units.len(), |found| at + found);
+        if dollar > at || dollar + 1 == units.len() {
+            let end = dollar.max(at + 1);
+            out.push_units(rt, &units[at..end])?;
+            at = end;
             continue;
         }
-        let next = units[at + 1];
-        match next {
+        match units[at + 1] {
             0x24 => {
-                out.push(next);
+                out.push_units(rt, &units[at..at + 1])?;
                 at += 2;
             }
             0x60 => {
-                push_part(out, text, 0, position);
+                out.push_part(rt, text, 0, position)?;
                 at += 2;
             }
             0x26 => {
-                out.push_string(matched);
+                out.push_string(rt, matched)?;
                 at += 2;
             }
             0x27 => {
                 let tail = (position + matched.len()).min(text.len());
-                push_part(out, text, tail, text.len());
+                out.push_part(rt, text, tail, text.len())?;
                 at += 2;
             }
             0x30..=0x39 => {
@@ -1143,14 +1218,11 @@ pub(super) fn substitute(
                 };
                 match (1..=captures.len()).contains(&index) {
                     true => {
-                        let capture = &captures[index - 1];
-                        if let Some(capture) = JsString::from_value(capture) {
-                            out.push_string(&capture);
+                        if let Some(capture) = JsString::from_value(&captures[index - 1]) {
+                            out.push_string(rt, &capture)?;
                         }
                     }
-                    false => units[at..at + length]
-                        .iter()
-                        .for_each(|unit| out.push(*unit)),
+                    false => out.push_units(rt, &units[at..at + length])?,
                 }
                 at += length;
             }
@@ -1165,18 +1237,19 @@ pub(super) fn substitute(
                         let key = rt.intern(&name);
                         let capture = rt.get(groups, key.atom(), &groups.clone().into())?;
                         if !capture.is_undefined() {
-                            out.push_string(&rt.to_string(&capture)?);
+                            let capture = rt.to_string(&capture)?;
+                            out.push_string(rt, &capture)?;
                         }
                         at += close + 3;
                     }
                     _ => {
-                        out.push_str("$<");
+                        out.push_units(rt, &units[at..at + 2])?;
                         at += 2;
                     }
                 }
             }
             _ => {
-                out.push(unit);
+                out.push_units(rt, &units[at..at + 1])?;
                 at += 1;
             }
         }
@@ -1222,7 +1295,8 @@ fn symbol_replace(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completio
             set_last_index(rt, &object, index_value(advance(&text, index, unicode)))?;
         }
     }
-    let (mut out, mut built) = (StringBuilder::new(), 0);
+    // The result is counted against the cap while the replacer runs.
+    let mut out = Growing::new();
     let mut next_position = 0;
     for result in &results {
         rt.charge(1)?;
@@ -1247,7 +1321,9 @@ fn symbol_replace(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completio
         }
         let key = rt.name("groups");
         let groups = rt.get_v(result, key.atom())?;
-        let replacement = match &template {
+        // A replacement before the end of the last one is made and left out.
+        let kept = position >= next_position;
+        match &template {
             None => {
                 let mut arguments = vec![matched.clone().into()];
                 arguments.extend(captures);
@@ -1257,17 +1333,28 @@ fn symbol_replace(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completio
                     arguments.push(groups);
                 }
                 let value = rt.call(&replacer, &Value::UNDEFINED, &arguments)?;
-                rt.to_string(&value)?
+                let replacement = rt.to_string(&value)?;
+                if kept {
+                    out.push_part(rt, &text, next_position, position)?;
+                    out.push_string(rt, &replacement)?;
+                }
             }
             Some(template) => {
                 let groups = match groups.is_undefined() {
                     true => None,
                     false => Some(rt.to_object(&groups)?),
                 };
-                let (mut replacement, mut grown_by) = (StringBuilder::new(), 0);
+                let mut left_out = Growing::new();
+                let into = match kept {
+                    true => {
+                        out.push_part(rt, &text, next_position, position)?;
+                        &mut out
+                    }
+                    false => &mut left_out,
+                };
                 substitute(
                     rt,
-                    &mut replacement,
+                    into,
                     &matched,
                     &text,
                     position,
@@ -1275,20 +1362,14 @@ fn symbol_replace(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completio
                     groups.as_ref(),
                     template,
                 )?;
-                grown(rt, &replacement, &mut grown_by)?;
-                replacement.finish(&mut rt.heap)
             }
-        };
-        if position >= next_position {
-            push_part(&mut out, &text, next_position, position);
-            out.push_string(&replacement);
+        }
+        if kept {
             next_position = position + matched.len();
-            grown(rt, &out, &mut built)?;
         }
     }
     if next_position < text.len() {
-        push_part(&mut out, &text, next_position, text.len());
+        out.push_part(rt, &text, next_position, text.len())?;
     }
-    super::string::room(rt, out.len(), out.is_latin1())?;
-    Ok(out.finish(&mut rt.heap).into())
+    Ok(out.finish(rt)?.into())
 }

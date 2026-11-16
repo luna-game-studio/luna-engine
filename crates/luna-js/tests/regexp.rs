@@ -458,6 +458,26 @@ fn class_string_disjunctions_match_the_longest_string_first() {
         ("(?<=[\\q{abc}])d", "v", "abcd", captures!["d"]),
         ("(?<=[\\q{abc|bc}])d", "v", "xbcd", captures!["d"]),
         ("(?<=^[\\q{bc|abc}])d", "v", "abcd", captures!["d"]),
+        // Strings of more than four first characters, read forwards and backwards.
+        (
+            "(?<=([\\q{ab|xab|cd|ef|gh|ij}]))c",
+            "v",
+            "xabc",
+            captures!["c", "xab"],
+        ),
+        (
+            "[\\q{Ab|cd|ef|gh|ij|k}]+",
+            "vi",
+            "aBCDk!",
+            captures!["aBCDk"],
+        ),
+        ("[\\q{ab|abc|cd|ef|gh|ij}]", "v", "abcd", captures!["abc"]),
+        (
+            "(?<=[\\q{ab|abc|cd|ef|gh|ij}x])y",
+            "v",
+            "zxy",
+            captures!["y"],
+        ),
     ]);
 }
 

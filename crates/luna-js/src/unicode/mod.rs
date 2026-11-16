@@ -11,8 +11,10 @@ mod normalize;
 #[rustfmt::skip]
 mod tables;
 
-pub use case::{canonicalize, to_lower_case, to_upper_case};
-pub use normalize::{Form, normalize};
+pub use case::{
+    canonicalize, to_lower_case, to_lower_case_within, to_upper_case, to_upper_case_within,
+};
+pub use normalize::{Form, normalize, normalize_within};
 pub use tables::UNICODE_VERSION;
 
 /// The last code point.
@@ -400,6 +402,19 @@ fn code_points(units: &[u16]) -> impl Iterator<Item = u32> + '_ {
 }
 
 /// Appends `code` to `out` as one or two code units.
+/// Why a conversion within bounds made nothing: its result would be longer than it may be,
+/// or what it makes would take more bytes than it may.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Passed {
+    Length,
+    Room,
+}
+
+/// The code units a code point takes.
+fn width(code: u32) -> usize {
+    if code > 0xFFFF { 2 } else { 1 }
+}
+
 fn push_code_point(out: &mut Vec<u16>, code: u32) {
     match u16::try_from(code) {
         Ok(unit) => out.push(unit),

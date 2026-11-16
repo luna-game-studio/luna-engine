@@ -1,7 +1,7 @@
 //! Case conversion: the full mappings `toUpperCase` and `toLowerCase` use, and the
 //! canonicalization a regular expression that ignores case compares characters by.
 
-use super::{CharSet, has_property, push_code_point, tables};
+use super::{CharSet, Passed, has_property, push_code_point, tables, width};
 
 /// GREEK CAPITAL LETTER SIGMA, whose lower case depends on where it stands in a word.
 const SIGMA: u32 = 0x3A3;
@@ -55,40 +55,111 @@ fn special(table: &'static [[u16; 4]], code: u32) -> Option<&'static [u16]> {
     )
 }
 
+/// Where a conversion writes: a count of the code units, or the code units.
+enum Sink {
+    Count(usize),
+    Fill(Vec<u16>),
+}
+
+impl Sink {
+    fn units(&mut self, units: &[u16]) {
+        match self {
+            Sink::Count(count) => *count += units.len(),
+            Sink::Fill(out) => out.extend_from_slice(units),
+        }
+    }
+
+    fn code(&mut self, code: u32) {
+        match self {
+            Sink::Count(count) => *count += width(code),
+            Sink::Fill(out) => push_code_point(out, code),
+        }
+    }
+}
+
+/// Converts `units` by `convert`, once to count the result and once to write it, unless it
+/// would be longer than `max_units` or take more than `room` bytes.
+fn within(
+    units: &[u16],
+    max_units: usize,
+    room: usize,
+    convert: fn(&[u16], &mut Sink),
+) -> Result<Vec<u16>, Passed> {
+    let mut count = Sink::Count(0);
+    convert(units, &mut count);
+    let Sink::Count(length) = count else {
+        unreachable!("a count")
+    };
+    if length > max_units {
+        return Err(Passed::Length);
+    }
+    if length.saturating_mul(2) > room {
+        return Err(Passed::Room);
+    }
+    let mut fill = Sink::Fill(Vec::with_capacity(length));
+    convert(units, &mut fill);
+    match fill {
+        Sink::Fill(out) => Ok(out),
+        Sink::Count(_) => unreachable!("the code units"),
+    }
+}
+
 /// `units` in upper case by Unicode's default conversion: the simple mappings, and the
 /// mappings to several characters that hold in every language and context.
 pub fn to_upper_case(units: &[u16]) -> Vec<u16> {
-    let mut out = Vec::with_capacity(units.len());
+    to_upper_case_within(units, usize::MAX, usize::MAX).expect("no bound")
+}
+
+/// `units` in upper case as [`to_upper_case`] converts them, unless the result would be
+/// longer than `max_units` code units or take more than `room` bytes.
+pub fn to_upper_case_within(
+    units: &[u16],
+    max_units: usize,
+    room: usize,
+) -> Result<Vec<u16>, Passed> {
+    within(units, max_units, room, upper)
+}
+
+fn upper(units: &[u16], out: &mut Sink) {
     for code in super::code_points(units) {
         match special(&tables::UPPER_SPECIAL, code) {
-            Some(several) => out.extend_from_slice(several),
-            None => push_code_point(&mut out, mapped(&tables::UPPER, code)),
+            Some(several) => out.units(several),
+            None => out.code(mapped(&tables::UPPER, code)),
         }
     }
-    out
 }
 
 /// `units` in lower case by Unicode's default conversion. A capital sigma becomes the final
 /// form at the end of a word and the other form elsewhere.
 pub fn to_lower_case(units: &[u16]) -> Vec<u16> {
-    let mut out = Vec::with_capacity(units.len());
+    to_lower_case_within(units, usize::MAX, usize::MAX).expect("no bound")
+}
+
+/// `units` in lower case as [`to_lower_case`] converts them, unless the result would be
+/// longer than `max_units` code units or take more than `room` bytes.
+pub fn to_lower_case_within(
+    units: &[u16],
+    max_units: usize,
+    room: usize,
+) -> Result<Vec<u16>, Passed> {
+    within(units, max_units, room, lower)
+}
+
+fn lower(units: &[u16], out: &mut Sink) {
     let mut at = 0;
     while at < units.len() {
         let (code, next) = code_point_at(units, at);
         if code == SIGMA {
-            out.push(if final_sigma(units, at, next) {
-                0x3C2
-            } else {
-                0x3C3
-            });
+            // Both forms are one code unit: a count need not tell them apart.
+            let final_form = matches!(out, Sink::Fill(_)) && final_sigma(units, at, next);
+            out.code(if final_form { 0x3C2 } else { 0x3C3 });
         } else if let Some(several) = special(&tables::LOWER_SPECIAL, code) {
-            out.extend_from_slice(several);
+            out.units(several);
         } else {
-            push_code_point(&mut out, mapped(&tables::LOWER, code));
+            out.code(mapped(&tables::LOWER, code));
         }
         at = next;
     }
-    out
 }
 
 /// Whether the sigma from `start` to `end` ends a word: a cased letter comes before it, with

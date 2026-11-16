@@ -289,10 +289,15 @@ impl Runtime {
     /// left when that is less, after the checks and debts of a charge. Fails when nothing is
     /// left; what is taken and not used goes back by [`Runtime::refund`].
     pub(crate) fn draw(&mut self, wanted: u64) -> Result<u64, Exception> {
-        // A draw takes this many at least, so the checks run a draw in this many units.
+        // A draw takes this many at least, so the checks run a draw in this many units; on a
+        // pool a batch, so that other runtimes find the rest there.
         const DRAW: u64 = 1 << 16;
         self.charge(0)?;
-        let taken = wanted.max(DRAW);
+        let least = match self.pool {
+            Some(_) => BATCH,
+            None => DRAW,
+        };
+        let taken = wanted.max(least);
         self.fill(taken);
         let taken = taken.min(self.fuel);
         self.fuel -= taken;
@@ -303,10 +308,17 @@ impl Runtime {
         }
     }
 
-    /// Gives back fuel [`Runtime::draw`] took and the work did not use.
+    /// Gives back fuel [`Runtime::draw`] took and the work did not use; on a pool what
+    /// the runtime then holds beyond a batch goes back to it.
     pub(crate) fn refund(&mut self, units: u64) {
         self.fuel += units;
         self.used -= units;
+        if let Some(pool) = &self.pool
+            && self.fuel > BATCH
+        {
+            pool.give_back(self.fuel - BATCH);
+            self.fuel = BATCH;
+        }
     }
 
     /// What the outermost call into the runtime ends with: a stop is over once it ended a

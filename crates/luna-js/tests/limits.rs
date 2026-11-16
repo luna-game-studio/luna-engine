@@ -4,8 +4,8 @@
 use luna_js::Completion;
 use luna_js::heap::Value;
 use luna_js::limits::{
-    CHARGES, Fuel, FuelPool, Limits, MAX_REENTRIES, NATIVE_STACK, REENTRY_SLOTS, STACK_FRAMES,
-    STACK_NAME_LENGTH, STACK_SLOTS, Terminated,
+    BATCH, CHARGES, Fuel, FuelPool, Limits, MAX_REENTRIES, NATIVE_STACK, REENTRY_SLOTS,
+    STACK_FRAMES, STACK_NAME_LENGTH, STACK_SLOTS, Terminated,
 };
 use luna_js::object::{Descriptor, Flags};
 use luna_js::testing::Host;
@@ -118,6 +118,23 @@ fn runtimes_sharing_a_fuel_pool_stop_within_one_batch_each_of_its_budget() {
     });
     host.run("test.js", "for (;;) {}").unwrap_err();
     assert_eq!(host.rt.fuel_used(), 25_000);
+}
+
+#[test]
+fn a_runtime_on_a_pool_holds_at_most_a_batch_after_a_regexp_draws_its_fuel() {
+    let budget = 1_000_000;
+    let pool = FuelPool::new(budget);
+    let mut host = Host::with_limits(Limits {
+        fuel: Fuel::Pool(pool.clone()),
+        ..Limits::default()
+    });
+    host.run(
+        "test.js",
+        "/a*b/.test('a'.repeat(100)); 'ab'.replace(/b/, 'c');",
+    )
+    .unwrap();
+    let held = budget - pool.remaining() - host.rt.fuel_used();
+    assert!(held <= BATCH, "{held} units held");
 }
 
 #[test]
@@ -282,7 +299,7 @@ fn near_the_cap_a_unit_of_fuel_takes_about_as_long_as_far_from_it() {
 
 /// Built-ins that hold a list the script made while they call back into it, re-entered
 /// until the stack is full: 256 lists at once.
-const NESTED_LISTS: [&str; 8] = [
+const NESTED_LISTS: [&str; 10] = [
     "var props = {}; for (var i = 0; i < 200000; i++) props['k' + i] = {};
      Object.defineProperty(props, 'k0', { enumerable: true, get: function () {
          depth++; Object.defineProperties({}, props); return {}; } });
@@ -311,6 +328,12 @@ const NESTED_LISTS: [&str; 8] = [
     "var fake = { exec: function () { return fake.done ? null : (fake.done = true, { length: 1e7, index: 0, 0: 'a' }); } };
      function f() { depth++; fake.done = false; RegExp.prototype[Symbol.replace].call(fake, 'a', f); return ''; }
      f();",
+    "var big = 'x'.repeat(1 << 16), s = 'a'.repeat(48);
+     function f(m, at) { if (at === 47) { depth++; s.replace(/a/g, f); } return big; }
+     s.replace(/a/g, f);",
+    "var big = 'x'.repeat(1 << 16), s = 'a'.repeat(48);
+     function f(m, at) { if (at === 47) { depth++; s.replaceAll('a', f); } return big; }
+     s.replaceAll('a', f);",
 ];
 
 #[test]
@@ -677,8 +700,8 @@ fn long_work() -> Vec<(&'static str, String, String)> {
         ),
         (
             "String.prototype.replace and RegExp.prototype[Symbol.replace]",
-            "var text = 'a'.repeat(1 << 16);",
-            "text.replace(/a/g, '$&$&');",
+            "var text = 'a'.repeat(1 << 16), template = '$&'.repeat(1 << 14);",
+            "text.replace(text, template);",
         ),
         (
             "String.prototype.split and RegExp.prototype[Symbol.split]",
@@ -1102,7 +1125,7 @@ fn a_unit_of_fuel_spent_on_case_or_normalization_takes_about_as_long_as_a_loop_s
 #[test]
 fn a_unit_of_fuel_spent_on_regular_expressions_takes_about_as_long_as_a_loop_s() {
     let plain = time_per_unit_of("i + 1");
-    let setup = "var text = 'ab'.repeat(50), wide = '\\u20ac'.repeat(100), pattern = '[a-z\\u0100-\\u017f]'.repeat(20), template = '$&$1$<n>$$'.repeat(4), emoji = /\\p{RGI_Emoji}/v;";
+    let setup = "var text = 'ab'.repeat(50), wide = '\\u20ac'.repeat(100), pattern = '[a-z\\u0100-\\u017f]'.repeat(20), template = '$&$1$<n>$$'.repeat(4), emoji = /\\p{RGI_Emoji}/v, all = '$&'.repeat(64);";
     for work in [
         "new RegExp(pattern, 'i')",
         "new RegExp('\\\\p{RGI_Emoji}', 'v')",
@@ -1111,6 +1134,7 @@ fn a_unit_of_fuel_spent_on_regular_expressions_takes_about_as_long_as_a_loop_s()
         "/(a|b)*c/.exec(text)",
         "/b(?=a)|x/g[Symbol.match](text)",
         "text.replace(/(?<n>a)/g, template)",
+        "text.replace(/.+/, all)",
         "text.replace(/a/g, function (m) { return m; })",
         "text.replaceAll('a', template)",
         "text.split(/(?:)/)",
@@ -1126,6 +1150,29 @@ fn a_unit_of_fuel_spent_on_regular_expressions_takes_about_as_long_as_a_loop_s()
             "{work}: {unit:e} s a unit, {plain:e} s for a loop's"
         );
     }
+}
+
+#[test]
+fn a_search_for_a_property_of_strings_costs_about_what_one_for_a_property_does() {
+    let cost = |host: &mut Host, work: &str| {
+        let before = host.rt.fuel_used();
+        let done = host
+            .run("work.js", work)
+            .map(drop)
+            .map_err(|thrown| thrown.terminated);
+        (done, host.rt.fuel_used() - before)
+    };
+    let mut host = Host::new();
+    let setup = "var s = 'x'.repeat(40000) + '\\u{1F468}\\u200D\\u{1F469}',
+        emoji = /\\p{RGI_Emoji}/v, plain = /\\p{Emoji}/u;";
+    host.run("setup.js", setup).unwrap();
+    let (done, plain) = cost(&mut host, "plain.test(s);");
+    assert_eq!(done, Ok(()));
+    // Within a few times as much, or the search stops.
+    host.rt.refuel(4 * plain);
+    let (done, emoji) = cost(&mut host, "emoji.test(s);");
+    println!("{emoji} units where a property takes {plain}");
+    assert_eq!(done, Ok(()), "{emoji} units where a property takes {plain}");
 }
 
 #[test]

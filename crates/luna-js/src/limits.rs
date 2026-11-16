@@ -73,6 +73,11 @@ impl FuelPool {
         self.units.store(units, Ordering::Relaxed);
     }
 
+    /// Puts back units a runtime drew and did not use.
+    pub(crate) fn give_back(&self, units: u64) {
+        self.units.fetch_add(units, Ordering::Relaxed);
+    }
+
     /// Takes up to `wanted` units: fewer when the pool holds fewer, none when it is empty.
     pub(crate) fn draw(&self, wanted: u64) -> u64 {
         let mut held = self.units.load(Ordering::Relaxed);
@@ -239,7 +244,7 @@ pub const CHARGES: [Charge; 23] = [
     },
     Charge {
         work: "a regular expression's compile",
-        per: "code unit of the pattern, and range a set of it gains",
+        per: "code unit of the pattern, range a set of it gains, and character of a class's strings",
     },
     Charge {
         work: "a regular expression's match",
@@ -247,7 +252,7 @@ pub const CHARGES: [Charge; 23] = [
     },
     Charge {
         work: "String.prototype.replace and RegExp.prototype[Symbol.replace]",
-        per: "match, capture read, 64 code units of the template read, and 64 bytes of the result",
+        per: "match, capture read, 64 code units of the template read, and 64 bytes of the result as each piece is appended",
     },
     Charge {
         work: "String.prototype.split and RegExp.prototype[Symbol.split]",

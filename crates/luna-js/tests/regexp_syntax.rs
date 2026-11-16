@@ -595,14 +595,15 @@ fn compiling_costs_a_unit_of_fuel_for_each_range_a_set_gains() {
     assert_eq!(gains("\\P{AHex}", "iv"), 3 + 6);
     // With `v` a class used as an operand is the ranges and the strings it holds, a string
     // of one character is a range, and the result of each `&&` and `--` is what it holds.
+    // The class a pattern matches by costs each character of its strings as well.
     assert_eq!(gains("[a[b]]", "v"), 1 + 1 + 1);
     assert_eq!(gains("[a[bd][^e]]", "v"), 1 + 2 + 2 + 1 + 2);
-    assert_eq!(gains("[\\q{a|bc|d|}]", "v"), 2);
-    assert_eq!(gains("[x[\\q{a|bc|d|}]]", "v"), 1 + 2 + (2 + 2));
+    assert_eq!(gains("[\\q{a|bc|d|}]", "v"), 2 + 2);
+    assert_eq!(gains("[x[\\q{a|bc|d|}]]", "v"), 1 + 2 + (2 + 2) + 2);
     assert_eq!(gains("[[a-z]--m]", "v"), (1 + 1) + 1 + 2);
     assert_eq!(gains("[[a-z]--m--q]", "v"), (1 + 1) + 1 + 2 + 1 + 3);
     assert_eq!(gains("[[ab]&&[bc]]", "v"), (2 + 1) + (2 + 1) + 1);
-    assert_eq!(gains("[\\q{ab|cd|e}--\\q{ab}]", "v"), 1 + (1 + 1));
+    assert_eq!(gains("[\\q{ab|cd|e}--\\q{ab}]", "v"), 1 + (1 + 1) + 2);
     // A group's name costs nothing while it is ASCII. Its first character outside ASCII
     // costs the ranges of the characters that may start a name, and the first after that
     // the ranges of those that may follow; they are searched from then on.
