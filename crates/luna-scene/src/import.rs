@@ -335,14 +335,19 @@ fn importer_defaults(
     };
     let tags = luna_app::tags(registry);
     let table = file.map(|f| crate::assets::table_of(&f, "importer", name, &tags));
-    let Some(mut table) = table.transpose().map_err(|e| errors_in(&from, &e))?.flatten() else {
+    let Some(mut table) = table
+        .transpose()
+        .map_err(|e| errors_in(&from, &e))?
+        .flatten()
+    else {
         return Ok((None, from));
     };
     let preset = match table.remove("preset") {
         None => None,
         Some(v) => {
             let ids = |p: &str| database::id_by_path(registry, p);
-            let r = crate::text::asset_ref(&v, "preset", &ids).map_err(|m| invalid(&from, v.at, m))?;
+            let r =
+                crate::text::asset_ref(&v, "preset", &ids).map_err(|m| invalid(&from, v.at, m))?;
             Some((r.id, r.path))
         }
     };

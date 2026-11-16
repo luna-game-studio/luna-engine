@@ -191,7 +191,10 @@ impl Project {
     /// or with a JSON Pointer for a model without positions.
     pub fn from_item(file: &Item, tags: &[&str]) -> Result<Project, String> {
         let top = file.as_table().ok_or("a project file is a table")?;
-        for (key, _) in top.iter().filter(|(k, _)| !TABLES.contains(&k.name.as_str())) {
+        for (key, _) in top
+            .iter()
+            .filter(|(k, _)| !TABLES.contains(&k.name.as_str()))
+        {
             let m = format!(
                 "`{}` is no table of a project; its tables are `project`, `singleton`, \
                  `importer`, `module` and `fonts`",
@@ -214,9 +217,12 @@ impl Project {
         let module_sections = luna_scene::module_sections(file, &all)?;
         let resolved = luna_data::when::resolve(file, &all).map_err(|e| lines(&e))?;
         let mut project = head(&resolved)?;
-        let table = resolved.as_table().and_then(|t| t.get("project")?.as_table());
+        let table = resolved
+            .as_table()
+            .and_then(|t| t.get("project")?.as_table());
         let table = table.cloned().unwrap_or_default();
-        let key_at = |key: &str| (table.iter().find(|(k, _)| k.name == key)).map(|(k, v)| (k.at, v.at));
+        let key_at =
+            |key: &str| (table.iter().find(|(k, _)| k.name == key)).map(|(k, v)| (k.at, v.at));
         if let Some(cpu) = project.cpu.as_deref().filter(|c| !CPUS.contains(c)) {
             let message = format!("`cpu` is {}, not `{cpu}`", CPUS.join(" or "));
             return Err(at(key_at("cpu").map_or(Pos::NONE, |k| k.1), message));
@@ -556,7 +562,9 @@ impl Project {
             .collect();
         paths.sort();
         paths.dedup();
-        let found = paths.into_iter().filter_map(|p| Some((p.to_string(), self.read(p)?)));
+        let found = paths
+            .into_iter()
+            .filter_map(|p| Some((p.to_string(), self.read(p)?)));
         luna_scene::module_manifest(section, found)
     }
 
@@ -811,8 +819,10 @@ fn read_fonts(fonts: &Item, languages: &[String]) -> Result<BTreeMap<String, Fon
                         ("fonts", _) => fonts.fonts = refs(v).ok_or_else(wrong)?,
                         ("full", Value::Bool(b)) => fonts.full = *b,
                         _ => {
-                            let message =
-                                format!("`{}` takes `fonts` and `full`, not `{}`", key.name, k.name);
+                            let message = format!(
+                                "`{}` takes `fonts` and `full`, not `{}`",
+                                key.name, k.name
+                            );
                             return Err(at(k.at, message));
                         }
                     }

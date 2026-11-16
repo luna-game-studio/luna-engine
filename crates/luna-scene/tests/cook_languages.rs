@@ -8,7 +8,8 @@ use luna_app::{App, Module, ModuleContext, ModuleError, ModuleManifest, StringsF
 use luna_scene::{AssetsModule, Pack, Package, SceneModule};
 use serde_json::{Value, json};
 
-const WEB: &str = "[package]\nplatform = \"web\"\nprofile = \"release\"\noutput = \"out/web.lpk\"\n";
+const WEB: &str =
+    "[package]\nplatform = \"web\"\nprofile = \"release\"\noutput = \"out/web.lpk\"\n";
 
 const PROJECT: &str = "[project]\nname = \"Game\"\nlanguages = [\"en\", \"zh-CN\", \"fr\"]\n\
                        module_dirs = [\"modules\"]\n";
@@ -221,8 +222,14 @@ fn a_package_language_the_project_does_not_list_fails_the_cook() {
             "[\"en\", \"zh-Hans\"]",
             "`languages` lists `zh-Hans`: write `zh-CN`",
         ),
-        ("[\"en\", \"zh_CN\"]", "`languages` lists `zh_CN`: write `zh-CN`"),
-        ("[\"en\", \"fr\", \"zh-CN\", \"fr\"]", "`languages` lists `fr` twice"),
+        (
+            "[\"en\", \"zh_CN\"]",
+            "`languages` lists `zh_CN`: write `zh-CN`",
+        ),
+        (
+            "[\"en\", \"fr\", \"zh-CN\", \"fr\"]",
+            "`languages` lists `fr` twice",
+        ),
     ] {
         let refused = Package::from_text(&format!("{WEB}languages = {list}\n")).unwrap_err();
         assert!(refused.starts_with("5:1: "), "{refused}");
@@ -241,7 +248,9 @@ const HELLO: &str = "[menu.start]\ntext = \"你好\"\n";
 
 /// A project of English and Chinese with `fonts` as its `[fonts]` lines.
 fn project(fonts: &str) -> String {
-    format!("[project]\nname = \"Game\"\nlanguages = [\"en\", \"zh-CN\", \"fr\"]\n\n[fonts]\n{fonts}")
+    format!(
+        "[project]\nname = \"Game\"\nlanguages = [\"en\", \"zh-CN\", \"fr\"]\n\n[fonts]\n{fonts}"
+    )
 }
 
 /// The files of a project with the three fonts, English, French, and `zh` as its Chinese.
@@ -415,8 +424,9 @@ fn a_cut_is_cached_per_character_set() {
 #[test]
 fn a_font_marked_full_is_packed_whole() {
     let root = root("full", WEB, &files(HELLO));
-    let text =
-        project("zh-CN = { fonts = [\"@fonts/cjk.ttf\"], full = true }\nLatn = [\"@fonts/inter.woff2\"]\n");
+    let text = project(
+        "zh-CN = { fonts = [\"@fonts/cjk.ttf\"], full = true }\nLatn = [\"@fonts/inter.woff2\"]\n",
+    );
     let (pack, out) = cook(&mut app(&root, &text), &root);
     assert_eq!(packed_font(&pack, "fonts/cjk.ttf"), CJK);
     assert_eq!(
@@ -430,15 +440,17 @@ fn a_font_marked_full_is_packed_whole() {
     );
 
     // Whole under one key is whole, whatever another key says.
-    let text =
-        project("zh-CN = { fonts = [\"@fonts/cjk.ttf\"], full = true }\nHani = [\"@fonts/cjk.ttf\"]\n");
+    let text = project(
+        "zh-CN = { fonts = [\"@fonts/cjk.ttf\"], full = true }\nHani = [\"@fonts/cjk.ttf\"]\n",
+    );
     let (pack, _) = cook(&mut app(&root, &text), &root);
     assert_eq!(packed_font(&pack, "fonts/cjk.ttf"), CJK);
 }
 
 #[test]
 fn a_package_fonts_entry_replaces_the_project_s_for_its_key() {
-    let package = format!("{WEB}\n[fonts]\nzh-cn = {{ fonts = [\"@fonts/sc.ttf\"], full = true }}\n");
+    let package =
+        format!("{WEB}\n[fonts]\nzh-cn = {{ fonts = [\"@fonts/sc.ttf\"], full = true }}\n");
     let mut files = files(HELLO);
     files.push(("fonts/sc.ttf", CJK));
     let root = root("override", &package, &files);
@@ -471,7 +483,8 @@ fn a_package_fonts_entry_replaces_the_project_s_for_its_key() {
     );
 
     // A package names fonts for its own languages only.
-    let package = format!("{WEB}languages = [\"en\", \"fr\"]\n\n[fonts]\nzh-CN = [\"@fonts/sc.ttf\"]\n");
+    let package =
+        format!("{WEB}languages = [\"en\", \"fr\"]\n\n[fonts]\nzh-CN = [\"@fonts/sc.ttf\"]\n");
     std::fs::write(root.join("packages/web.package.toml"), package).unwrap();
     let refused = app(&root, &text).invoke("asset.pack", json!({ "package": "web" }));
     assert_eq!(
@@ -537,8 +550,10 @@ fn a_cut_font_keeps_what_is_drawn_beside_the_tables_text() {
     let mut files = files(HELLO);
     files.push(("scenes/ui.scene.toml", scene.as_bytes()));
     let root = root("beside", &package, &files);
-    let text = project("Hani = [\"@fonts/cjk.ttf\"]\nLatn = [\"@fonts/inter.woff2\"]\n")
-        .replace(r#"["en", "zh-CN", "fr"]"#, r#"["en", "zh-CN", "fr", "en-XA"]"#);
+    let text = project("Hani = [\"@fonts/cjk.ttf\"]\nLatn = [\"@fonts/inter.woff2\"]\n").replace(
+        r#"["en", "zh-CN", "fr"]"#,
+        r#"["en", "zh-CN", "fr", "en-XA"]"#,
+    );
     let mut app = app(&root, &text);
     app.add_module(luna_i18n::I18nModule::default()).unwrap();
     let (pack, _) = cook(&mut app, &root);
@@ -568,15 +583,22 @@ fn fonts_a_packed_game_could_not_load_fail_the_cook() {
     };
     // A field the project's reader does not know.
     assert_eq!(
-        refused(WEB, "zh-CN = { fonts = [\"@fonts/cjk.ttf\"], ful = true }\n"),
+        refused(
+            WEB,
+            "zh-CN = { fonts = [\"@fonts/cjk.ttf\"], ful = true }\n"
+        ),
         "luna.toml:6:39: `zh-CN` takes `fonts` and `full`, not `ful`"
     );
     assert_eq!(
-        refused(WEB, "zh-CN = { fonts = [\"@fonts/cjk.ttf\"], full = \"yes\" }\n"),
+        refused(
+            WEB,
+            "zh-CN = { fonts = [\"@fonts/cjk.ttf\"], full = \"yes\" }\n"
+        ),
         "luna.toml:6:1: `zh-CN` takes an array of font references ([\"@fonts/…\"]) or a table \
          of `fonts` and `full`"
     );
-    let package = format!("{WEB}\n[fonts]\nzh-CN = {{ fonts = [\"@fonts/cjk.ttf\"], cut = false }}\n");
+    let package =
+        format!("{WEB}\n[fonts]\nzh-CN = {{ fonts = [\"@fonts/cjk.ttf\"], cut = false }}\n");
     assert_eq!(
         refused(&package, "Latn = [\"@fonts/inter.woff2\"]\n"),
         "packages/web.package.toml:7:39: `zh-CN` takes `fonts` and `full`, not `cut`"

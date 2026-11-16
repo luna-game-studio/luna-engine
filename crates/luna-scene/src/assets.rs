@@ -241,9 +241,7 @@ pub(crate) fn table_of(
     name: &str,
     tags: &[String],
 ) -> Result<Option<luna_data::Table>, Vec<Diagnostic>> {
-    let Some(table) = (file.as_table())
-        .and_then(|t| t.get(kind)?.as_table()?.get(name))
-    else {
+    let Some(table) = (file.as_table()).and_then(|t| t.get(kind)?.as_table()?.get(name)) else {
         return Ok(None);
     };
     let resolved = luna_data::when::resolve(table, tags)?;

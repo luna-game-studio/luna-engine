@@ -150,8 +150,9 @@ const CJK: &[u8] = include_bytes!("../../luna-text/tests/fonts/cjk_subset.ttf");
 
 /// A project of luna.ui and its font importer whose file ends in `tail`, with `fonts/cjk.ttf`.
 fn chinese_project(test: &str, tail: &str) -> PathBuf {
-    let text =
-        format!("[project]\nname = \"Chinese\"\nmodules = [\"luna.ui\", \"luna.ui_import\"]\n{tail}");
+    let text = format!(
+        "[project]\nname = \"Chinese\"\nmodules = [\"luna.ui\", \"luna.ui_import\"]\n{tail}"
+    );
     let path = project(test, &[("luna.toml", &text)]);
     let fonts = path.parent().unwrap().join("fonts");
     std::fs::create_dir_all(&fonts).unwrap();
@@ -213,7 +214,10 @@ fn a_language_list_without_english_first_fails_the_load() {
     for (languages, why) in [
         ("[\"zh-CN\", \"en\"]", "starts with en"),
         ("[\"zh-CN\"]", "starts with en"),
-        ("[\"en\", \"zh_CN\"]", "write the language as a BCP 47 tag: zh-CN"),
+        (
+            "[\"en\", \"zh_CN\"]",
+            "write the language as a BCP 47 tag: zh-CN",
+        ),
     ] {
         let text = format!("[project]\nname = \"Bad\"\nlanguages = {languages}\n");
         let err = Project::from_text(&text, &[]).err().unwrap();

@@ -1208,7 +1208,8 @@ const COOKING: &str = "[project]\nname = \"cook\"\nmain_scene = \"@scenes/main.s
                        [importer.\"game.text\"]\nTextImport.repeat = 2\n\n\
                        [importer.\"game.text\".when.web]\nTextImport.repeat = 3\n";
 
-const WEB: &str = "[package]\nplatform = \"web\"\nprofile = \"release\"\noutput = \"out/web.lpk\"\n";
+const WEB: &str =
+    "[package]\nplatform = \"web\"\nprofile = \"release\"\noutput = \"out/web.lpk\"\n";
 
 /// Cooks package `web` of the project at `root` through `asset.pack`: the pack and the sources
 /// whose importer ran.

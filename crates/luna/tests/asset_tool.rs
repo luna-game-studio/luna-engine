@@ -277,7 +277,8 @@ fn luna_asset_pack_fails_on_a_project_the_packed_game_could_not_open() {
 #[test]
 fn a_package_is_named_by_its_file_name_and_asset_pack_finds_it_by_that_name() {
     let web = b"[package]\nplatform = \"web\"\nprofile = \"release\"\noutput = \"out/web.lpk\"\n";
-    let linux = b"[package]\nplatform = \"linux\"\nprofile = \"debug\"\noutput = \"out/linux.lpk\"\n";
+    let linux =
+        b"[package]\nplatform = \"linux\"\nprofile = \"debug\"\noutput = \"out/linux.lpk\"\n";
     let root = project(
         "package-names",
         &[

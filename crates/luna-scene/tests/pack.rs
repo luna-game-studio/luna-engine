@@ -32,7 +32,10 @@ fn a_pack_round_trips_and_finds_assets_by_id_and_path() {
     assert_eq!(pack.get_path("a.png").unwrap().id, 3);
     let raw = pack.get_path("fonts/LICENSE.txt").unwrap();
     assert_eq!((raw.id, raw.kind, raw.data), (0, "raw", &b"license"[..]));
-    assert_eq!(pack.get_path("luna.json").unwrap().data, b"{\"project\":{}}");
+    assert_eq!(
+        pack.get_path("luna.json").unwrap().data,
+        b"{\"project\":{}}"
+    );
     assert!(pack.get_path("b.png").is_none());
     let order: Vec<(u64, &str)> = pack.entries().map(|e| (e.id, e.path)).collect();
     assert_eq!(
@@ -487,9 +490,8 @@ fn pack_bytes(root: &std::path::Path, app: &mut luna_app::App) -> Vec<u8> {
 
 #[test]
 fn the_pack_holds_the_project_as_json_and_two_cooks_write_the_same_bytes() {
-    let package = format!(
-        "{WEB}\n[singleton.\"luna.assets\".when.web]\nAssetSettings.sweep_ms = 250\n"
-    );
+    let package =
+        format!("{WEB}\n[singleton.\"luna.assets\".when.web]\nAssetSettings.sweep_ms = 250\n");
     let (root, mut app) = project_at("pack-project", GAME, &package);
     let bytes = pack_bytes(&root, &mut app);
     let pack = Pack::read(bytes.clone()).unwrap();
@@ -503,7 +505,11 @@ fn the_pack_holds_the_project_as_json_and_two_cooks_write_the_same_bytes() {
     );
     let paths: Vec<&str> = pack.entries().map(|e| e.path).collect();
     assert_eq!(paths, ["luna.json"], "no TOML");
-    assert_eq!(pack_bytes(&root, &mut app), bytes, "the same project, the same bytes");
+    assert_eq!(
+        pack_bytes(&root, &mut app),
+        bytes,
+        "the same project, the same bytes"
+    );
 }
 
 #[test]
@@ -511,9 +517,10 @@ fn a_comment_in_luna_toml_does_not_change_the_pack() {
     let (root, mut app) = project_at("pack-uncommented", GAME, WEB);
     let plain = pack_bytes(&root, &mut app);
     // Comments, and the name after the version.
-    let commented = GAME
-        .replace("name = \"Game\"\nversion = \"0.1.0\"\n", "version = \"0.1.0\" # first\nname = \"Game\"\n")
-        + "# The end.\n";
+    let commented = GAME.replace(
+        "name = \"Game\"\nversion = \"0.1.0\"\n",
+        "version = \"0.1.0\" # first\nname = \"Game\"\n",
+    ) + "# The end.\n";
     assert_ne!(commented, GAME);
     let (root, mut app) = project_at("pack-commented", &commented, WEB);
     assert_eq!(pack_bytes(&root, &mut app), plain);

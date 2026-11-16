@@ -488,7 +488,8 @@ fn cook_ships_each_compiled_modules_library_and_files() {
     }
     let shipped_project = String::from_utf8_lossy(lpk.get_path("luna.json").unwrap().data);
     assert!(
-        shipped_project.contains(r#""module":{"t.crate":{"form":"interpreted","path":"modules/crate"}"#),
+        shipped_project
+            .contains(r#""module":{"t.crate":{"form":"interpreted","path":"modules/crate"}"#),
         "{shipped_project}"
     );
 

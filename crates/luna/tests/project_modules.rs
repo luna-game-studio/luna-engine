@@ -528,7 +528,10 @@ fn armor_project(test: &str, project: &str, files: &[(&str, &str)]) -> PathBuf {
     let package = format!(
         "[package]\nplatform = \"linux\"\nprofile = \"{profile}\"\noutput = \"out/game.lpk\"\n"
     );
-    let mut all = vec![("luna.toml", project), ("packages/linux.package.toml", &package)];
+    let mut all = vec![
+        ("luna.toml", project),
+        ("packages/linux.package.toml", &package),
+    ];
     all.extend(files);
     let path = self::project(test, &all);
     let root = path.parent().unwrap();

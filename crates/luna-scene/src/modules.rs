@@ -175,7 +175,9 @@ pub fn module_manifest(
 ) -> Result<(String, String), String> {
     let mut others = Vec::new();
     for (path, text) in manifests {
-        let first = luna_format::parse(&text).ok().and_then(|d| d.sections.into_iter().next());
+        let first = luna_format::parse(&text)
+            .ok()
+            .and_then(|d| d.sections.into_iter().next());
         match first {
             Some(s) if s.kind == "module" && s.name.as_deref() == Some(&section.name) => {
                 return Ok((path, text));
@@ -187,17 +189,24 @@ pub fn module_manifest(
     let (name, dir) = (&section.name, &section.path);
     let dir = if dir.is_empty() { "." } else { dir };
     Err(match others.first() {
-        Some(other) => format!(
-            "[module.\"{name}\"]: `{dir}` holds the manifest of `{other}`, not of `{name}`"
-        ),
+        Some(other) => {
+            format!("[module.\"{name}\"]: `{dir}` holds the manifest of `{other}`, not of `{name}`")
+        }
         None => format!("[module.\"{name}\"]: `{dir}` holds no module manifest"),
     })
 }
 
 /// [`module_manifest`] of `section` in the project at `root`, read from its files.
-pub fn module_manifest_at(root: &Path, section: &ModuleSection) -> Result<(String, String), String> {
+pub fn module_manifest_at(
+    root: &Path,
+    section: &ModuleSection,
+) -> Result<(String, String), String> {
     let mut found = Vec::new();
-    for item in std::fs::read_dir(root.join(&section.path)).into_iter().flatten().flatten() {
+    for item in std::fs::read_dir(root.join(&section.path))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
         let file = item.file_name().to_string_lossy().into_owned();
         if !file.ends_with(".luna") || !item.path().is_file() {
             continue;

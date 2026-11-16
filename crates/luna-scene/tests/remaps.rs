@@ -459,8 +459,12 @@ fn the_cook_packs_each_listed_language_s_remap_targets() {
         ),
     ]);
     let root = project("cook", &files);
-    let assets = AssetsModule::new(root.to_str().unwrap())
-        .with_project(luna_data::toml::parse("[project]\nname = \"Game\"\nlanguages = [\"en\", \"zh-CN\", \"fr\"]\n").unwrap());
+    let assets = AssetsModule::new(root.to_str().unwrap()).with_project(
+        luna_data::toml::parse(
+            "[project]\nname = \"Game\"\nlanguages = [\"en\", \"zh-CN\", \"fr\"]\n",
+        )
+        .unwrap(),
+    );
     let mut app = with(assets);
     app.invoke("asset.pack", json!({ "package": "web" }))
         .unwrap_or_else(|e| panic!("{e}"));
@@ -648,8 +652,10 @@ fn cook_project(test: &str, zh: &str) -> PathBuf {
 }
 
 fn cook_app(root: &Path) -> App {
-    let assets = AssetsModule::new(root.to_str().unwrap())
-        .with_project(luna_data::toml::parse("[project]\nname = \"Game\"\nlanguages = [\"en\", \"zh-CN\"]\n").unwrap());
+    let assets = AssetsModule::new(root.to_str().unwrap()).with_project(
+        luna_data::toml::parse("[project]\nname = \"Game\"\nlanguages = [\"en\", \"zh-CN\"]\n")
+            .unwrap(),
+    );
     with(assets)
 }
 

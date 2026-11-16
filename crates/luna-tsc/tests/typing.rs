@@ -949,11 +949,7 @@ fn a_module_built_without_a_contracts_directory_watches_where_its_project_keeps_
     // is typed without them, with a warning, and built again once they are.
     let project = root.join("game");
     std::fs::create_dir_all(&project).unwrap();
-    std::fs::write(
-        project.join("luna.toml"),
-        "[project]\nname = \"Fresh\"\n",
-    )
-    .unwrap();
+    std::fs::write(project.join("luna.toml"), "[project]\nname = \"Fresh\"\n").unwrap();
     let inside = project.join("scripts/combat");
     copy(&inside);
     let out = root.join("out");

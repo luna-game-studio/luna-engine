@@ -470,7 +470,11 @@ fn project_from_pack_reads_luna_json() {
     let app = project.app(&[]).unwrap();
     let assets = app.registry.find_singleton("luna.assets").unwrap();
     let settings = app.registry.get::<luna::luna_scene::AssetSettings>(assets);
-    assert_eq!(settings.unwrap().idle_ms, 1234, "its singleton tables apply");
+    assert_eq!(
+        settings.unwrap().idle_ms,
+        1234,
+        "its singleton tables apply"
+    );
 
     let text = "[project]\nname = \"Packed\"\n";
     let pack = write_pack(vec![entry("luna.toml", text.into())]);

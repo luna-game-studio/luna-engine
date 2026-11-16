@@ -96,7 +96,10 @@ impl Package {
         }
         let head = |file: &Item| -> Result<Package, String> {
             let Some(head) = file.as_table().and_then(|t| t.get("package")) else {
-                return Err(at(Pos { line: 1, col: 1 }, "a package file has a [package] table".into()));
+                return Err(at(
+                    Pos { line: 1, col: 1 },
+                    "a package file has a [package] table".into(),
+                ));
             };
             luna_data::from_item(head).map_err(|e| lines(&e))
         };
@@ -119,9 +122,12 @@ impl Package {
             let m = format!("`profile` is debug or release, not `{}`", own.profile);
             return Err(at(value_at("profile"), m));
         }
-        let resolved = luna_data::when::resolve(file, &own.feature_tags()).map_err(|e| lines(&e))?;
+        let resolved =
+            luna_data::when::resolve(file, &own.feature_tags()).map_err(|e| lines(&e))?;
         let mut package = head(&resolved)?;
-        let table = resolved.as_table().and_then(|t| t.get("package")?.as_table());
+        let table = resolved
+            .as_table()
+            .and_then(|t| t.get("package")?.as_table());
         // Spelled as the docs' and the tables' file names spell it, so `zh-Hans` is not packed
         // as nothing.
         for (key, list) in [("docs", &package.docs), ("languages", &package.languages)] {
@@ -261,7 +267,8 @@ fn strings(table: Option<&Table>, key: &str) -> Vec<String> {
         _ => None,
     });
     let list = list.into_iter().flatten();
-    list.filter_map(|i| i.as_str().map(str::to_string)).collect()
+    list.filter_map(|i| i.as_str().map(str::to_string))
+        .collect()
 }
 
 /// Writes `over` into `table`, table by table, its values in place of `table`'s.
@@ -334,7 +341,10 @@ fn read_fonts(file: &Item, from: &str, into: &mut BTreeMap<String, Fonts>) -> Re
         return Ok(());
     };
     let Some(table) = table.as_table() else {
-        return Err(at(table.at, "[fonts] is a table of languages and scripts".into()));
+        return Err(at(
+            table.at,
+            "[fonts] is a table of languages and scripts".into(),
+        ));
     };
     for (key, entry) in table.iter() {
         let wrong = || {
@@ -482,7 +492,9 @@ fn cook_in(
         Some(p) => luna_data::when::resolve(p, &tags).map_err(|e| in_project(&e))?,
         None => Item::new(luna_data::Value::Table(Table::new())),
     };
-    let head = resolved.as_table().and_then(|t| t.get("project")?.as_table());
+    let head = resolved
+        .as_table()
+        .and_then(|t| t.get("project")?.as_table());
     let excluded = |p: &str| package.exclude_paths.iter().any(|g| glob(g, p));
     let included = |p: &str| package.include_paths.iter().any(|g| glob(g, p));
     let (root, files) = {
@@ -519,7 +531,9 @@ fn cook_in(
         .collect();
     // The project's own modules ship with the files of their directories.
     let sections = match &project {
-        Some(p) => crate::modules::module_sections(p, &tags).map_err(|e| format!("luna.toml:{e}"))?,
+        Some(p) => {
+            crate::modules::module_sections(p, &tags).map_err(|e| format!("luna.toml:{e}"))?
+        }
         None => Vec::new(),
     };
     let mut manifests = Vec::new();
@@ -869,7 +883,11 @@ fn cook_in(
     }
 
     if let Some(top) = project.as_ref().and_then(Item::as_table) {
-        entries.push(text("luna.json", packed_project(db, top, package, &languages, &fonts, &tags)?, "project"));
+        entries.push(text(
+            "luna.json",
+            packed_project(db, top, package, &languages, &fonts, &tags)?,
+            "project",
+        ));
     }
     for (path, e) in files.iter().filter(|(p, _)| shipped(p)) {
         let ships = match e.kind.as_str() {
@@ -942,7 +960,11 @@ fn packed_project(
         }
         out.insert("project", head);
     }
-    let mut singletons = top.get("singleton").and_then(Item::as_table).cloned().unwrap_or_default();
+    let mut singletons = top
+        .get("singleton")
+        .and_then(Item::as_table)
+        .cloned()
+        .unwrap_or_default();
     if let Some(theirs) = package.model.get("singleton").and_then(Item::as_table) {
         merge(&mut singletons, theirs);
     }
