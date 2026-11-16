@@ -134,11 +134,11 @@ title = "加载热模块"
 summary = "从原生共享库加载一个热模块并启用它。"
 keywords = ["热模块", "加载模块", "动态库", "共享库"]
 details = '''
-模块名是去掉扩展名和 `lib` 前缀的文件名。它的系统和能力立即出现；它的组件按名称加入 Registry。热模块是原生共享库；web 构建以静态方式链接源码模块，并通过脚本进一步扩展。
+它的清单是库所在目录中的 `module.toml`；没有清单时，模块以去掉扩展名和 `lib` 前缀的文件名命名。它的系统和能力立即出现；它的组件按名称加入 Registry。热模块是原生共享库；web 构建以静态方式链接源码模块，并通过脚本进一步扩展。
 '''
 params.path = ".so/.dll/.dylib 文件的路径"
 examples.1.title = "加载 counter 模块"
-source = "277dac34e65c1002"
+source = "9cf64a7a3a786591"
 
 ["module.reload"]
 title = "重载模块"

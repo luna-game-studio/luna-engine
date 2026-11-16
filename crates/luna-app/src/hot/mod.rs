@@ -36,7 +36,7 @@ pub(crate) enum Source {
 
 /// A hot module as the App's module list sees it.
 pub(crate) struct HotModule {
-    /// From the sidecar, with `build` set by the host.
+    /// From its `module.toml` or JSON form, with `build` set by the host.
     manifest: ModuleManifest,
     source: Source,
     code: Option<Arc<Code>>,

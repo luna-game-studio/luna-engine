@@ -186,8 +186,8 @@ pub fn replicas(module: &str) -> usize {
     crate::replica::live(module)
 }
 
-/// Checks the script module in directory `dir` (its manifest is the one `<stem>.luna` beside a
-/// `<stem>.ts` or `<stem>.js`) on every backend of [`backends`], in the Apps `make_app` builds,
+/// Checks the script module in directory `dir` (its manifest is the `module.toml` there, whose
+/// `script` names its entry file) on every backend of [`backends`], in the Apps `make_app` builds,
 /// which add it: `check_module`,
 /// `check_docs`, `check_capabilities` if it registers capabilities, and its tests, the
 /// `test_*` exports of its `*.test.ts` and `*.test.js` files (see [`run_script_tests`]). Each

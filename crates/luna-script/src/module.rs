@@ -17,7 +17,8 @@ use crate::source::{Program, Source};
 /// import, evaluates them in a fresh context on its backend and calls the entry module's `load()`;
 /// `unload` drops the context.
 pub struct ScriptModule {
-    /// From the sidecar, with `build = "script"` and a requirement on `luna.script`.
+    /// From its `module.toml` or JSON form, with `build = "script"` and a requirement on
+    /// `luna.script`.
     manifest: ModuleManifest,
     source: Source,
     /// The entry file, relative to the module's directory.
