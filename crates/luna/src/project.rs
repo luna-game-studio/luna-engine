@@ -413,6 +413,7 @@ impl Project {
             .add_module(luna_scene::SceneModule)
             .and_then(|()| app.add_module(assets));
         added.map_err(|e| format!("adding luna.scene and luna.assets: {e}"))?;
+        luna_scene::set_project_schema(&app.registry, luna_scene::schema_of::<Project>());
         // A cook writes no pack whose project a game could not read.
         luna_scene::check_packed_project(&app.registry, |file, tags| {
             let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
