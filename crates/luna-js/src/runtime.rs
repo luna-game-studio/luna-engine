@@ -128,6 +128,23 @@ pub struct Runtime {
     pub(crate) modules: crate::module::Modules,
 }
 
+/// `message` with each word longer than 64 characters cut to its first 64, as a name in a
+/// message is: the source's names the parser's messages quote can be any length.
+fn shortened(message: &str) -> String {
+    const SHOWN: usize = 64;
+    let (mut shown, mut word) = (String::with_capacity(message.len().min(1024)), 0);
+    for c in message.chars() {
+        let ends = c.is_whitespace() || matches!(c, '`' | '\'' | '"');
+        word = if ends { 0 } else { word + 1 };
+        match word {
+            n if n <= SHOWN => shown.push(c),
+            n if n == SHOWN + 1 => shown.push_str("..."),
+            _ => {}
+        }
+    }
+    shown
+}
+
 /// The bytes of room a compile of a script's text takes for each byte: the syntax tree,
 /// the analysis and the code being made, outside the heap until the compile ends. Measured
 /// (release, Intel Core i5-14490F): at most 217 bytes a byte of the process's peak, for 4 MB
@@ -481,7 +498,7 @@ impl Runtime {
             return Exception::terminated(why);
         }
         let (line, column) = source.position(error.offset);
-        let mut exception = self.syntax_error(&error.message);
+        let mut exception = self.syntax_error(&shortened(&error.message));
         exception.unsupported = error.unsupported;
         let source = name.to_string();
         exception.at = Some(Box::new(Position {

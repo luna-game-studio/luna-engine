@@ -157,7 +157,7 @@ impl Accounted for JsObject {
             Class::ArrayBuffer(buffer) => 40 + buffer.accounted(),
             Class::TypedArray(_) | Class::DataView(_) => 40,
             Class::FinalizationRegistry(registry) => registry.accounted(),
-            Class::ModuleNamespace(namespace) => 32 + 8 * namespace.names.len() as u64,
+            Class::ModuleNamespace(namespace) => namespace.size(),
             #[cfg(feature = "intl")]
             Class::Intl(slots) => slots.accounted(),
             _ => 0,

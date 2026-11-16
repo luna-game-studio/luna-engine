@@ -98,3 +98,62 @@ fn realms_nothing_keeps_are_freed_with_everything_they_made() {
     let after = host.rt.heap.accounted();
     assert!(after <= before + 1024, "{before} then {after}");
 }
+
+/// An embedder that serves `leaf.js`, whose array is made in the realm that loads it.
+struct Leaf;
+
+impl luna_js::embed::Host for Leaf {
+    fn load_module(
+        &mut self,
+        _: &str,
+        specifier: &str,
+        _: &[(String, String)],
+    ) -> Result<luna_js::embed::ModuleSource, String> {
+        Ok(luna_js::embed::ModuleSource {
+            name: specifier.trim_start_matches("./").to_string(),
+            text: "export const array = [];".to_string(),
+        })
+    }
+}
+
+#[test]
+fn each_realm_loads_its_own_modules() {
+    let mut host = Host::new();
+    host.install_262();
+    host.rt.set_host(Box::new(Leaf));
+    host.run(
+        "realms.js",
+        "var r1 = $262.createRealm(), r2 = $262.createRealm(), a1, a2;
+         r1.evalScript('import(\"./leaf.js\")').then(ns => { a1 = ns.array; });
+         r2.evalScript('import(\"./leaf.js\")').then(ns => { a2 = ns.array; });",
+    )
+    .unwrap();
+    host.run(
+        "show.js",
+        "print(a1 === a2, a2 instanceof r2.global.Array, a2 instanceof r1.global.Array);",
+    )
+    .unwrap();
+    assert_eq!(host.take_output(), "false true false\n");
+}
+
+#[test]
+fn realms_that_imported_a_module_are_freed_under_a_cap() {
+    let limits = luna_js::limits::Limits {
+        memory: Some(64 << 20),
+        ..Default::default()
+    };
+    let mut host = Host::with_limits(limits);
+    host.install_262();
+    host.rt.set_host(Box::new(Leaf));
+    // Each run drains the jobs, which hold the realm until its import is done.
+    for made in 0..10_000 {
+        let realm = format!("$262.createRealm().evalScript('import(\"./leaf{made}.js\")');");
+        if let Err(thrown) = host.run("realm.js", &realm) {
+            panic!(
+                "realm {made}: {:?} {}",
+                thrown.terminated,
+                host.describe(&thrown)
+            );
+        }
+    }
+}

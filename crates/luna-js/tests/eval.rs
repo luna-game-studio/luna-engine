@@ -329,3 +329,12 @@ fn the_names_each_function_with_an_eval_sees_cost_a_unit_each_and_count_in_its_s
     let counted = compiled_size(&evals) - compiled_size(&calls);
     assert!(counted >= 8 * (NAMES * FUNCTIONS) as u64, "{counted}");
 }
+
+#[test]
+fn a_syntax_error_of_an_eval_shows_at_most_the_start_of_a_long_name() {
+    let printed = run("var long = 'k'.repeat(100000);
+         try { eval('let ' + long + ' = 1; let ' + long + ' = 2;'); } catch (e) {
+             print(e.name, e.message.length < 400);
+         }");
+    assert_eq!(printed, "SyntaxError true\n");
+}

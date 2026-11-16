@@ -1,7 +1,8 @@
 //! Modules: ECMA-262's Source Text Module Records (§16.2.1.6), with the cyclic linking and
 //! the evaluation with top-level `await` of §16.2.1.5, and JSON modules. The embedder gives a
-//! module's text through [`Host::load_module`](crate::embed::Host::load_module); a runtime
-//! keeps each module it loaded by its name and its `type` attribute.
+//! module's text through [`Host::load_module`](crate::embed::Host::load_module); a realm
+//! keeps each module it loaded by its name and its `type` attribute, and a module record
+//! the module each of its requests loaded.
 //!
 //! A module's bindings are variable references, one for each binding of its top-level scope:
 //! its compiled body and the function that makes its function declarations capture them in
@@ -10,7 +11,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::atom::{Atom, Key, Name};
 use crate::builtins::promise::{Handler, PromiseState};
@@ -104,6 +105,10 @@ pub struct Module {
     /// The compiled body of a module of JavaScript; `None` for a JSON module.
     body: Option<Ref<Code>>,
     info: Option<Box<ModuleInfo>>,
+    /// The slot of each export of a binding of its own, by name.
+    locals: HashMap<Atom, u32>,
+    /// Where in its information's indirect exports each is, by name.
+    indirect: HashMap<Atom, usize>,
     /// The module of each request, once loaded.
     loaded: Vec<Value>,
     /// The variable reference of each slot.
@@ -127,11 +132,12 @@ pub struct Module {
 }
 
 impl Accounted for Module {
-    const SIZE: u64 = 232;
+    const SIZE: u64 = 328;
 
     fn extra(&self) -> u64 {
         let lists = self.loaded.len() + self.env.len() + self.async_parents.len();
-        8 * lists as u64 + self.name.len() as u64
+        let indexes = self.locals.len() + self.indirect.len();
+        8 * lists as u64 + 24 * indexes as u64 + self.name.len() as u64
     }
 }
 
@@ -161,28 +167,50 @@ impl Trace for Module {
     }
 }
 
-/// A namespace object's exports, sorted: each name and what it resolves to, read when a
-/// script reads it.
+/// A namespace object's exports: their names, sorted, and what each resolves to, found
+/// when the namespace is made.
 pub struct Namespace {
-    module: Value,
     pub(crate) names: Vec<Name>,
+    exports: HashMap<Atom, Export>,
+}
+
+/// What an export of a namespace is.
+enum Export {
+    /// The binding in this variable reference.
+    Binding(Value),
+    /// The namespace object of this module.
+    Namespace(Value),
 }
 
 impl Namespace {
     pub(crate) fn trace(&self, tracer: &mut Tracer<'_>) {
-        tracer.value(&self.module);
+        for export in self.exports.values() {
+            match export {
+                Export::Binding(value) | Export::Namespace(value) => tracer.value(value),
+            }
+        }
+    }
+
+    /// The bytes it is counted as.
+    pub(crate) fn size(&self) -> u64 {
+        32 + 8 * self.names.len() as u64 + 32 * self.exports.len() as u64
     }
 }
 
-/// The modules a runtime loaded: by name and `type` attribute, by the request that loaded
-/// each, and by the source of their code.
+/// What a runtime keeps of modules besides its realms' tables.
 #[derive(Default)]
 pub(crate) struct Modules {
-    by_name: HashMap<(String, Option<String>), Value>,
-    by_request: HashMap<(String, String, Option<String>), Value>,
-    by_source: HashMap<u64, Value>,
     /// The last [[AsyncEvaluationOrder]] given.
     async_count: u64,
+}
+
+/// What a message shows of a name or specifier a script chose: its first 64 characters.
+fn shown(text: &str) -> String {
+    const SHOWN: usize = 64;
+    match text.char_indices().nth(SHOWN) {
+        Some((end, _)) => format!("{}...", &text[..end]),
+        None => text.to_string(),
+    }
 }
 
 impl Runtime {
@@ -198,30 +226,39 @@ impl Runtime {
 
     /// Runs `text`, the module called `name`, in the current realm: loads the modules it
     /// imports through the host, links them and evaluates it. Gives the promise of its
-    /// evaluation, which the jobs settle.
+    /// evaluation, which the jobs settle. A module of that name loaded in the realm before
+    /// is a `TypeError`.
     pub fn run_module(&mut self, name: &str, text: &str) -> Completion {
         let completion = self.load_and_evaluate(name, text);
         self.settle(completion)
     }
 
     fn load_and_evaluate(&mut self, name: &str, text: &str) -> Completion {
+        let realm = self.realm();
         let key = (name.to_string(), None);
-        let module = match self.modules.by_name.get(&key) {
-            Some(module) => module.clone(),
-            None => {
-                let module = self.source_module(name, text)?;
-                self.modules.by_name.insert(key, module.clone());
-                module
-            }
-        };
+        if self.heap.get(&realm).modules.contains_key(&key) {
+            let message = format!("the module '{}' is loaded already", shown(name));
+            return Err(self.type_error(&message));
+        }
+        let module = self.source_module(&realm, name, text)?;
+        self.keep_module(&realm, key, &module);
         self.load_requested(&module)?;
         self.link_module(&module)?;
         self.evaluate_module(&module)
     }
 
-    /// A module record of the JavaScript `text`.
-    fn source_module(&mut self, name: &str, text: &str) -> Completion {
+    /// Keeps `module` in `realm`'s table under `key`.
+    fn keep_module(&mut self, realm: &Ref<Realm>, key: (String, Option<String>), module: &Value) {
+        let record = self.heap.get_mut(realm);
+        record.module_names += key.0.len() as u64;
+        record.modules.insert(key, module.clone());
+        self.heap.reaccount(realm);
+    }
+
+    /// A module record of the JavaScript `text`, of `realm`.
+    fn source_module(&mut self, realm: &Ref<Realm>, name: &str, text: &str) -> Completion {
         let (body, info) = self.compile_module(name, text)?;
+        self.charge((info.locals.len() + info.indirect.len()) as u64)?;
         let env = info
             .slots
             .iter()
@@ -233,28 +270,43 @@ impl Runtime {
                 Value::from(self.heap.alloc(VarRef(held)))
             })
             .collect();
-        let source: Value = body.source.clone().into();
-        let module = self.new_module(name, Some(body), Some(Box::new(info)), env);
-        self.modules.by_source.insert(source.bits(), module.clone());
+        let locals = info
+            .locals
+            .iter()
+            .map(|(name, slot)| (name.atom(), *slot))
+            .collect();
+        let indirect = info
+            .indirect
+            .iter()
+            .enumerate()
+            .map(|(at, (name, ..))| (name.atom(), at))
+            .collect();
+        let module = self.new_module(realm, name, Some(body), Some(Box::new(info)), env);
+        let record = self.module_mut(&module);
+        (record.locals, record.indirect) = (locals, indirect);
+        self.heap
+            .reaccount::<Module>(&module.to_ref().expect("a module record"));
         Ok(module)
     }
 
-    /// A JSON module of `text`: its one export, `default`, is the parsed value.
-    fn json_module(&mut self, name: &str, text: &str) -> Completion {
+    /// A JSON module of `text`, of `realm`: its one export, `default`, is the parsed value.
+    fn json_module(&mut self, realm: &Ref<Realm>, name: &str, text: &str) -> Completion {
         let string = JsString::from_str(&mut self.heap, text);
-        let value = crate::builtins::json::parse_text(self, &string)?;
-        let cell = Value::from(self.heap.alloc(VarRef(value)));
-        Ok(self.new_module(name, None, None, vec![cell]))
+        let outer = self.enter(realm);
+        let value = crate::builtins::json::parse_text(self, &string);
+        self.leave(outer);
+        let cell = Value::from(self.heap.alloc(VarRef(value?)));
+        Ok(self.new_module(realm, name, None, None, vec![cell]))
     }
 
     fn new_module(
         &mut self,
+        realm: &Ref<Realm>,
         name: &str,
         body: Option<Ref<Code>>,
         info: Option<Box<ModuleInfo>>,
         env: Vec<Value>,
     ) -> Value {
-        let realm = self.realm().into();
         let status = match info {
             Some(_) => Status::New,
             None => Status::Evaluated,
@@ -263,10 +315,12 @@ impl Runtime {
             name: name.to_string(),
             body,
             info,
+            locals: HashMap::new(),
+            indirect: HashMap::new(),
             loaded: Vec::new(),
             env,
             function: Value::UNDEFINED,
-            realm,
+            realm: realm.clone().into(),
             status,
             dfs_index: 0,
             dfs_ancestor: 0,
@@ -285,25 +339,23 @@ impl Runtime {
 
     // Loading.
 
-    /// The module `request` of the module or script called `referrer` names: the one a
-    /// request like it loaded before, or one the host gives.
-    fn load_request(&mut self, referrer: &str, request: &Request) -> Completion {
+    /// The module `request` of the module or script called `referrer` names in `realm`:
+    /// the one of the name the host resolves it to that the realm loaded before, or a new
+    /// one of the text the host gives.
+    fn load_request(
+        &mut self,
+        realm: &Ref<Realm>,
+        referrer: &str,
+        request: &Request,
+    ) -> Completion {
         if let Some((key, _)) = request.attributes.iter().find(|(key, _)| key != "type") {
-            let message = format!("the import attribute '{key}' is not supported");
+            let message = format!("the import attribute '{}' is not supported", shown(key));
             return Err(self.syntax_error(&message));
         }
         let kind = request.kind();
         if let Some(kind) = kind.as_deref().filter(|kind| *kind != "json") {
-            let message = format!("the module type '{kind}' is not supported");
+            let message = format!("the module type '{}' is not supported", shown(kind));
             return Err(self.type_error(&message));
-        }
-        let key = (
-            referrer.to_string(),
-            request.specifier.clone(),
-            kind.clone(),
-        );
-        if let Some(module) = self.modules.by_request.get(&key) {
-            return Ok(module.clone());
         }
         self.charge(1)?;
         let attributes: Vec<(String, String)> = kind
@@ -317,28 +369,28 @@ impl Runtime {
             Ok(source) => source,
             Err(message) => return Err(self.type_error(&message)),
         };
-        let by_name = (source.name.clone(), kind.clone());
-        let module = match self.modules.by_name.get(&by_name) {
-            Some(module) => module.clone(),
-            None => {
-                let module = match kind {
-                    Some(_) => self.json_module(&source.name, &source.text)?,
-                    None => self.source_module(&source.name, &source.text)?,
-                };
-                self.modules.by_name.insert(by_name, module.clone());
-                module
-            }
+        let key = (source.name.clone(), kind.clone());
+        if let Some(module) = self.heap.get(realm).modules.get(&key) {
+            return Ok(module.clone());
+        }
+        let module = match kind {
+            Some(_) => self.json_module(realm, &source.name, &source.text)?,
+            None => self.source_module(realm, &source.name, &source.text)?,
         };
-        self.modules.by_request.insert(key, module.clone());
+        self.keep_module(realm, key, &module);
         Ok(module)
     }
 
     /// ECMA-262's LoadRequestedModules, with a host that loads at once: every module the
-    /// graph from `root` requests, depth first in the order of the requests. A module whose
-    /// requests are all loaded is unlinked; one whose load failed is asked for again by the
-    /// next import that reaches it.
+    /// graph from `root` requests, depth first in the order of the requests, a unit each.
+    /// Only a module that is new is walked into: one whose requests are all loaded is
+    /// unlinked; one whose load failed is asked for again by the next import that reaches
+    /// it.
     fn load_requested(&mut self, root: &Value) -> Result<(), Exception> {
-        let mut visited = vec![root.bits()];
+        if self.module(root).status != Status::New {
+            return Ok(());
+        }
+        let mut visited = HashSet::from([root.bits()]);
         let mut stack = vec![(root.clone(), 0)];
         while let Some((module, at)) = stack.last().cloned() {
             let record = self.module(&module);
@@ -359,13 +411,14 @@ impl Runtime {
                 Some(required) => required.clone(),
                 None => {
                     let (name, request) = (record.name.clone(), info.requests[at].clone());
-                    let required = self.load_request(&name, &request)?;
+                    let realm = record.realm.to_ref::<Realm>().expect("a realm");
+                    let required = self.load_request(&realm, &name, &request)?;
                     self.module_mut(&module).loaded.push(required.clone());
                     required
                 }
             };
-            if !visited.contains(&required.bits()) {
-                visited.push(required.bits());
+            if self.module(&required).status == Status::New && visited.insert(required.bits()) {
+                self.charge(1)?;
                 stack.push((required, 0));
             }
         }
@@ -394,15 +447,14 @@ impl Runtime {
     fn exported_names(
         &mut self,
         module: &Value,
-        visited: &mut Vec<u64>,
+        visited: &mut HashSet<u64>,
         names: &mut Vec<Name>,
-        seen: &mut std::collections::HashSet<Atom>,
+        seen: &mut HashSet<Atom>,
         top: bool,
     ) -> Result<(), Exception> {
-        if visited.contains(&module.bits()) {
+        if !visited.insert(module.bits()) {
             return Ok(());
         }
-        visited.push(module.bits());
         let record = self.module(module);
         let own: Vec<Name> = match &record.info {
             None => vec![Name::fixed(Atom::DEFAULT)],
@@ -436,7 +488,7 @@ impl Runtime {
         &mut self,
         module: &Value,
         name: &Name,
-        set: &mut Vec<(u64, Atom)>,
+        set: &mut HashSet<(u64, Atom)>,
     ) -> Result<Resolution, Exception> {
         self.charge(1)?;
         let record = self.module(module);
@@ -446,16 +498,17 @@ impl Runtime {
                 false => Resolution::None,
             });
         };
-        if set.contains(&(module.bits(), name.atom())) {
+        if !set.insert((module.bits(), name.atom())) {
             // A circular import request.
             return Ok(Resolution::None);
         }
-        set.push((module.bits(), name.atom()));
-        if let Some((_, slot)) = info.locals.iter().find(|(n, _)| n.atom() == name.atom()) {
+        if let Some(slot) = record.locals.get(&name.atom()) {
             return Ok(Resolution::Binding(module.clone(), *slot));
         }
-        if let Some((_, request, imported)) =
-            info.indirect.iter().find(|(n, ..)| n.atom() == name.atom())
+        if let Some((_, request, imported)) = record
+            .indirect
+            .get(&name.atom())
+            .map(|at| &info.indirect[*at])
         {
             let target = record.loaded[*request as usize].clone();
             return match imported.clone() {
@@ -494,48 +547,40 @@ impl Runtime {
 
     /// ResolveExport, where nothing or more than one binding is a `SyntaxError`.
     fn resolve_or_throw(&mut self, module: &Value, name: &Name) -> Result<Resolution, Exception> {
-        match self.resolve_export(module, name, &mut Vec::new())? {
+        match self.resolve_export(module, name, &mut HashSet::new())? {
             Resolution::None | Resolution::Ambiguous => {
-                let shown = self.describe(name.atom());
-                let target = self.module(module).name.clone();
-                let message = format!("the module '{target}' has no single export '{shown}'");
+                let shown_name = self.describe(name.atom());
+                let target = shown(&self.module(module).name);
+                let message = format!("the module '{target}' has no single export '{shown_name}'");
                 Err(self.syntax_error(&message))
             }
             resolution => Ok(resolution),
         }
     }
 
-    /// ECMA-262's GetModuleNamespace.
+    /// ECMA-262's GetModuleNamespace. Each export is resolved once, as the namespace is
+    /// made.
     pub(crate) fn module_namespace(&mut self, module: &Value) -> Completion {
         let made = self.module(module).namespace.clone();
         if !made.is_undefined() {
             return Ok(made);
         }
-        let (mut exported, mut seen) = (Vec::new(), std::collections::HashSet::new());
-        self.exported_names(module, &mut Vec::new(), &mut exported, &mut seen, true)?;
-        let mut names = Vec::new();
+        let (mut exported, mut seen) = (Vec::new(), HashSet::new());
+        self.exported_names(module, &mut HashSet::new(), &mut exported, &mut seen, true)?;
+        let (mut names, mut exports) = (Vec::new(), HashMap::new());
         for name in exported {
-            let resolution = self.resolve_export(module, &name, &mut Vec::new())?;
-            if matches!(
-                resolution,
-                Resolution::Binding(..) | Resolution::Namespace(_)
-            ) {
-                names.push(name);
-            }
+            let export = match self.resolve_export(module, &name, &mut HashSet::new())? {
+                Resolution::Binding(owner, slot) => {
+                    Export::Binding(self.module(&owner).env[slot as usize].clone())
+                }
+                Resolution::Namespace(owner) => Export::Namespace(owner),
+                Resolution::None | Resolution::Ambiguous => continue,
+            };
+            exports.insert(name.atom(), export);
+            names.push(name);
         }
-        // Sorted by code units; a comparison of two names is paid by their length.
-        self.charge(names.len() as u64)?;
-        let atoms = &self.atoms;
-        let text = |name: &Name| match atoms.key(name.atom()) {
-            Key::String(string) => string.units().collect::<Vec<u16>>(),
-            Key::Index(index) => index.to_string().encode_utf16().collect(),
-            Key::Symbol(_) => Vec::new(),
-        };
-        names.sort_by_key(text);
-        let class = Class::ModuleNamespace(Box::new(Namespace {
-            module: module.clone(),
-            names,
-        }));
+        self.sort_names(&mut names)?;
+        let class = Class::ModuleNamespace(Box::new(Namespace { names, exports }));
         let object = self.alloc_object(&Value::NULL, Vec::new(), Vec::new(), class);
         let tag = self.name("Module");
         let tag = Descriptor::data(tag_value(self, &tag), Flags::NONE);
@@ -544,6 +589,44 @@ impl Runtime {
         let namespace: Value = object.into();
         self.module_mut(module).namespace = namespace.clone();
         Ok(namespace)
+    }
+
+    /// Sorts the names of a namespace's exports by their code units, a unit for each name
+    /// and for each 64 code units the comparisons read.
+    fn sort_names(&mut self, names: &mut [Name]) -> Result<(), Exception> {
+        enum Text {
+            String(JsString),
+            Index(Vec<u16>),
+        }
+        let texts: HashMap<Atom, Text> = names
+            .iter()
+            .map(|name| {
+                let text = match self.atoms.key(name.atom()) {
+                    Key::String(string) => Text::String(string.clone()),
+                    Key::Index(index) => Text::Index(index.to_string().encode_utf16().collect()),
+                    Key::Symbol(_) => Text::Index(Vec::new()),
+                };
+                (name.atom(), text)
+            })
+            .collect();
+        let read = std::cell::Cell::new(0_u64);
+        names.sort_by(|a, b| {
+            let units = |name: &Name| -> Box<dyn Iterator<Item = u16> + '_> {
+                match &texts[&name.atom()] {
+                    Text::String(string) => Box::new(string.units()),
+                    Text::Index(units) => Box::new(units.iter().copied()),
+                }
+            };
+            let (mut a, mut b) = (units(a), units(b));
+            loop {
+                read.set(read.get() + 1);
+                match (a.next(), b.next()) {
+                    (Some(x), Some(y)) if x == y => {}
+                    (x, y) => return x.cmp(&y),
+                }
+            }
+        });
+        self.charge(names.len() as u64 + read.get() / 64)
     }
 
     /// Whether `atom` is a string key of the namespace object `object`, which its exports
@@ -556,7 +639,7 @@ impl Runtime {
     /// Whether the namespace object `object` exports `atom`.
     pub(crate) fn namespace_has(&self, object: &Object, atom: Atom) -> bool {
         match self.heap.get(object).class() {
-            Class::ModuleNamespace(namespace) => namespace.names.iter().any(|n| n.atom() == atom),
+            Class::ModuleNamespace(namespace) => namespace.exports.contains_key(&atom),
             _ => false,
         }
     }
@@ -571,18 +654,9 @@ impl Runtime {
         let Class::ModuleNamespace(namespace) = self.heap.get(object).class() else {
             return Ok(None);
         };
-        let Some(name) = namespace
-            .names
-            .iter()
-            .find(|name| name.atom() == atom)
-            .cloned()
-        else {
-            return Ok(None);
-        };
-        let module = namespace.module.clone();
-        match self.resolve_export(&module, &name, &mut Vec::new())? {
-            Resolution::Binding(target, slot) => {
-                let cell = self.module(&target).env[slot as usize].clone();
+        match namespace.exports.get(&atom) {
+            Some(Export::Binding(cell)) => {
+                let cell = cell.clone();
                 let held = self
                     .heap
                     .payload::<VarRef>(&cell)
@@ -598,8 +672,11 @@ impl Runtime {
                 }
                 Ok(Some(held))
             }
-            Resolution::Namespace(target) => self.module_namespace(&target).map(Some),
-            Resolution::None | Resolution::Ambiguous => Ok(None),
+            Some(Export::Namespace(target)) => {
+                let target = target.clone();
+                self.module_namespace(&target).map(Some)
+            }
+            None => Ok(None),
         }
     }
 
@@ -896,26 +973,32 @@ impl Runtime {
         Ok(())
     }
 
-    /// ECMA-262's GatherAvailableAncestors.
-    fn gather_ancestors(&mut self, module: &Value, list: &mut Vec<Value>) -> Result<(), Exception> {
-        let parents = self.module(module).async_parents.clone();
-        for parent in parents {
-            let root = self.module(&parent).cycle_root.clone();
-            let failed = !root.is_undefined() && self.module(&root).error.is_some();
-            if list.iter().any(|m| m.bits() == parent.bits()) || failed {
-                continue;
-            }
-            let record = self.module_mut(&parent);
-            record.pending -= 1;
-            if record.pending == 0 {
-                let has_await = record.info.as_ref().is_some_and(|info| info.has_await);
-                list.push(parent.clone());
-                if !has_await {
-                    self.deeper(|rt| rt.gather_ancestors(&parent, list))?;
+    /// ECMA-262's GatherAvailableAncestors, with a list of the modules still to look at
+    /// in place of the recursion.
+    fn gather_ancestors(&mut self, module: &Value) -> Vec<Value> {
+        let (mut list, mut listed) = (Vec::new(), HashSet::new());
+        let mut waiting = vec![module.clone()];
+        while let Some(module) = waiting.pop() {
+            let parents = self.module(&module).async_parents.clone();
+            for parent in parents {
+                let root = self.module(&parent).cycle_root.clone();
+                let failed = !root.is_undefined() && self.module(&root).error.is_some();
+                if listed.contains(&parent.bits()) || failed {
+                    continue;
+                }
+                let record = self.module_mut(&parent);
+                record.pending -= 1;
+                if record.pending == 0 {
+                    let has_await = record.info.as_ref().is_some_and(|info| info.has_await);
+                    listed.insert(parent.bits());
+                    list.push(parent.clone());
+                    if !has_await {
+                        waiting.push(parent);
+                    }
                 }
             }
         }
-        Ok(())
+        list
     }
 
     /// ECMA-262's AsyncModuleExecutionFulfilled.
@@ -929,8 +1012,8 @@ impl Runtime {
         if !capability.is_undefined() {
             self.resolve_promise(&capability, Value::UNDEFINED)?;
         }
-        let mut list = Vec::new();
-        self.gather_ancestors(module, &mut list)?;
+        let mut list = self.gather_ancestors(module);
+        self.charge(list.len() as u64)?;
         list.sort_by_key(|m| self.module(m).async_order);
         for ready in list {
             self.charge(1)?;
@@ -958,25 +1041,28 @@ impl Runtime {
         Ok(())
     }
 
-    /// ECMA-262's AsyncModuleExecutionRejected.
+    /// ECMA-262's AsyncModuleExecutionRejected, with a list of the modules still to
+    /// reject in place of the recursion.
     pub(crate) fn module_rejected(
         &mut self,
         module: &Value,
         error: Value,
     ) -> Result<(), Exception> {
-        if self.module(module).status == Status::Evaluated {
-            return Ok(());
-        }
-        let record = self.module_mut(module);
-        record.error = Some(error.clone());
-        (record.status, record.async_evaluation) = (Status::Evaluated, false);
-        let (parents, capability) = (record.async_parents.clone(), record.capability.clone());
-        if !capability.is_undefined() {
-            self.reject_promise(&capability, error.clone());
-        }
-        for parent in parents {
-            self.charge(1)?;
-            self.deeper(|rt| rt.module_rejected(&parent, error.clone()))?;
+        let mut rejecting = vec![module.clone()];
+        while let Some(module) = rejecting.pop() {
+            if self.module(&module).status == Status::Evaluated {
+                continue;
+            }
+            let record = self.module_mut(&module);
+            record.error = Some(error.clone());
+            (record.status, record.async_evaluation) = (Status::Evaluated, false);
+            let (parents, capability) = (record.async_parents.clone(), record.capability.clone());
+            if !capability.is_undefined() {
+                self.reject_promise(&capability, error.clone());
+            }
+            self.charge(parents.len() as u64)?;
+            // The first parent is rejected first, as the recursion does.
+            rejecting.extend(parents.into_iter().rev());
         }
         Ok(())
     }
@@ -993,7 +1079,7 @@ impl Runtime {
     ) -> Completion {
         let promise = self.new_promise();
         match self.import_request(specifier, options) {
-            Ok(request) => match self.load_request(referrer, &request) {
+            Ok(request) => match self.load_request(&self.realm(), referrer, &request) {
                 Ok(module) => {
                     let loaded = self.load_requested(&module).map(|()| module);
                     let job = match loaded {

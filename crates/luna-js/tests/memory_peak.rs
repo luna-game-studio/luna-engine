@@ -88,3 +88,40 @@ fn one_call_over_a_large_array_stays_within_a_few_caps_of_memory() {
     }
     assert!(grew.is_empty(), "{grew:#?}");
 }
+
+/// An embedder that resolves every specifier to one small module.
+struct OneModule;
+
+impl luna_js::embed::Host for OneModule {
+    fn load_module(
+        &mut self,
+        _: &str,
+        _: &str,
+        _: &[(String, String)],
+    ) -> Result<luna_js::embed::ModuleSource, String> {
+        Ok(luna_js::embed::ModuleSource {
+            name: "leaf.js".to_string(),
+            text: "export const x = 0;".to_string(),
+        })
+    }
+}
+
+#[test]
+fn the_specifiers_of_imports_are_not_kept() {
+    const ROOM: u64 = 32 << 20;
+    let mut host = Host::new();
+    host.rt.set_host(Box::new(OneModule));
+    host.run("setup.js", "var base = './'.repeat(25000);")
+        .unwrap();
+    host.rt.collect();
+    host.rt.heap.set_cap(Some(host.rt.heap.accounted() + ROOM));
+    reset_peak();
+    let before = status("VmHWM:").max(status("VmRSS:"));
+    // 5,000 specifiers of 50 KB, each another one.
+    let imports =
+        "var p = base; for (var i = 0; i < 5000; i++) { p = './' + p; import(p + 'leaf.js'); }";
+    host.run("imports.js", imports).unwrap();
+    let grown = status("VmHWM:").saturating_sub(before) << 10;
+    // Measured: 250 MB when a table of the requests kept each specifier.
+    assert!(grown < 4 * ROOM, "{} MiB", grown >> 20);
+}

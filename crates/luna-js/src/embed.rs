@@ -33,8 +33,14 @@ pub trait Host: Send {
         attributes: &[(String, String)],
     ) -> Result<ModuleSource, String> {
         let _ = (referrer, attributes);
+        let shown: String = specifier.chars().take(64).collect();
+        let cut = if shown.len() < specifier.len() {
+            "..."
+        } else {
+            ""
+        };
         Err(format!(
-            "cannot load the module '{specifier}': the host loads none"
+            "cannot load the module '{shown}{cut}': the host loads none"
         ))
     }
 

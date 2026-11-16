@@ -209,6 +209,10 @@ pub struct Realm {
     kept: usize,
     /// Whether `eval` and the constructors of functions compile strings in the realm.
     compile_strings: bool,
+    /// The modules loaded in the realm, by their names and `type` attributes.
+    pub(crate) modules: HashMap<(String, Option<String>), Value>,
+    /// The bytes of the names of `modules`.
+    pub(crate) module_names: u64,
 }
 
 impl Realm {
@@ -258,10 +262,14 @@ impl Realm {
 }
 
 impl Accounted for Realm {
-    const SIZE: u64 = 192 + 8 * Intrinsic::COUNT as u64;
+    const SIZE: u64 = 248 + 8 * Intrinsic::COUNT as u64;
 
     fn extra(&self) -> u64 {
-        40 * self.lexicals.len() as u64 + 48 * self.templates.len() as u64 + 24 * self.sites as u64
+        40 * self.lexicals.len() as u64
+            + 48 * self.templates.len() as u64
+            + 24 * self.sites as u64
+            + 64 * self.modules.len() as u64
+            + self.module_names
     }
 }
 
@@ -275,6 +283,9 @@ impl Trace for Realm {
         self.lexicals
             .iter()
             .for_each(|lexical| tracer.value(&lexical.cell));
+        self.modules
+            .values()
+            .for_each(|module| tracer.value(module));
         for (code, sites) in &self.templates {
             tracer.cell(code);
             sites
@@ -305,6 +316,8 @@ impl Runtime {
             sites: 0,
             kept: 0,
             compile_strings: true,
+            modules: HashMap::new(),
+            module_names: 0,
         });
         let outer = self.enter(&realm);
 

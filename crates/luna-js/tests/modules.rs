@@ -213,7 +213,7 @@ fn dynamic_import_resolves_through_the_host_with_its_referrer_and_settles_in_a_j
 }
 
 #[test]
-fn the_host_loads_each_module_once_per_specifier_and_attributes() {
+fn each_load_asks_the_host_and_a_name_the_realm_loaded_is_the_same_module() {
     let sources = Sources::with(&[
         ("m.js", "print('evaluated'); export default 1;"),
         ("d.json", "{\"a\": 1}"),
@@ -225,10 +225,13 @@ fn the_host_loads_each_module_once_per_specifier_and_attributes() {
                 print(a === b, j === k, again.default);";
     let printed = run_with(sources.clone(), main).unwrap();
     assert_eq!(printed, "evaluated\ntrue true 1\n");
-    assert_eq!(
-        sources.loads(),
-        ["main.js -> ./m.js ", "main.js -> ./d.json type=json"]
-    );
+    // A module's requests are asked for once; `import()` asks again.
+    let loads = [
+        "main.js -> ./m.js ",
+        "main.js -> ./d.json type=json",
+        "main.js -> ./m.js ",
+    ];
+    assert_eq!(sources.loads(), loads);
 }
 
 #[test]
@@ -488,4 +491,173 @@ fn a_graph_deeper_than_the_re_entries_allowed_is_a_range_error() {
         .collect();
     let failed = run(&files, "import { x } from './m0.js';").unwrap_err();
     assert!(failed.starts_with("RangeError"), "{failed}");
+}
+
+/// A runtime with fuel to count, whose embedder serves `files`.
+fn counted(files: &[(String, String)]) -> Host {
+    let limits = luna_js::limits::Limits {
+        fuel: luna_js::limits::Fuel::Units(1 << 40),
+        ..Default::default()
+    };
+    let mut host = Host::with_limits(limits);
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(n, t)| (n.as_str(), t.as_str()))
+        .collect();
+    host.rt.set_host(Box::new(Sources::with(&files)));
+    host
+}
+
+/// The fuel and the time `main`, a module, takes on `host`.
+fn spent(host: &mut Host, name: &str, main: &str) -> (u64, std::time::Duration) {
+    let (before, started) = (host.rt.fuel_used(), std::time::Instant::now());
+    host.run_module(name, main).unwrap();
+    (host.rt.fuel_used() - before, started.elapsed())
+}
+
+/// `count` leaves, `m{n}.js` exporting `x{n}`, and `star.js`, which exports all of them.
+fn stars(count: usize) -> Vec<(String, String)> {
+    let mut files = many(count, |n| format!("export const x{n} = {n};"));
+    let star: String = (0..count)
+        .map(|n| format!("export * from './m{n}.js';\n"))
+        .collect();
+    files.push(("star.js".to_string(), star));
+    files
+}
+
+#[test]
+fn a_namespace_over_many_star_exports_takes_time_in_step_with_its_charge() {
+    let mut host = counted(&stars(3000));
+    let main = "import * as ns from './star.js'; print(Object.keys(ns).length);";
+    let (fuel, time) = spent(&mut host, "main.js", main);
+    assert_eq!(host.take_output(), "3000\n");
+    let each = time.as_nanos() as f64 / fuel as f64;
+    // Measured: about 0.4 µs a unit when each walk looked in a list of the modules seen.
+    assert!(each < 150.0, "{each} ns a unit over {fuel} units");
+}
+
+#[test]
+fn reading_an_export_of_a_namespace_resolves_nothing_again() {
+    const READS: u64 = 5000;
+    let mut host = counted(&stars(2000));
+    host.run_module(
+        "main.js",
+        "import * as ns from './star.js'; globalThis.ns = ns;",
+    )
+    .unwrap();
+    let mut fuel = |work: &str| {
+        let before = host.rt.fuel_used();
+        host.run("reads.js", work).unwrap();
+        host.rt.fuel_used() - before
+    };
+    let reads = fuel(&format!("for (var i = 0; i < {READS}; i++) ns.x1999;"));
+    let plain = fuel(&format!(
+        "var o = {{ x1999: 0 }}; for (var i = 0; i < {READS}; i++) o.x1999;"
+    ));
+    assert!(reads < plain + 10 * READS, "{reads} against {plain}");
+}
+
+#[test]
+fn importing_a_loaded_graph_again_walks_none_of_it() {
+    const LEAVES: usize = 5000;
+    let mut files = many(LEAVES, |n| format!("export const x{n} = {n};"));
+    let wide: String = (0..LEAVES)
+        .map(|n| format!("import './m{n}.js';\n"))
+        .collect();
+    files.push(("wide.js".to_string(), wide));
+    let mut host = counted(&files);
+    host.run_module("main.js", "await import('./wide.js');")
+        .unwrap();
+    let started = std::time::Instant::now();
+    host.run(
+        "again.js",
+        "for (var i = 0; i < 300; i++) import('./wide.js');",
+    )
+    .unwrap();
+    let time = started.elapsed();
+    // Measured: about 0.6 s when each import walked the graph again.
+    assert!(time.as_millis() < 100, "{time:?}");
+}
+
+#[test]
+fn modules_waiting_in_a_chain_longer_than_the_re_entries_allowed_settle() {
+    // A chain of 200 under an awaiting module, then 100 more over it: none is deeper than the
+    // re-entries allowed, but 300 wait for the one at the bottom.
+    let chains = |bottom: &str| {
+        let mut files = many(200, |n| match n {
+            0 => bottom.to_string(),
+            n => format!(
+                "import {{ v as w }} from './m{}.js'; export const v = w + 1;",
+                n - 1
+            ),
+        });
+        for n in 0..100 {
+            let below = match n {
+                0 => "m199".to_string(),
+                n => format!("b{}", n - 1),
+            };
+            let text = format!("import {{ v as w }} from './{below}.js'; export const v = w + 1;");
+            files.push((format!("b{n}.js"), text));
+        }
+        files
+    };
+    let main = "var shown = ns => print('v', ns.v), failed = e => print('rejected', e.message);
+                import('./m199.js').then(shown, failed);
+                import('./b99.js').then(shown, failed);";
+    let mut host = counted(&chains("await 0; export const v = 0;"));
+    host.run_module("main.js", main).unwrap();
+    assert_eq!(host.take_output(), "v 199\nv 299\n");
+    let mut host = counted(&chains(
+        "await 0; throw new Error('bottom'); export const v = 0;",
+    ));
+    host.run_module("main.js", main).unwrap();
+    assert_eq!(host.take_output(), "rejected bottom\nrejected bottom\n");
+}
+
+#[test]
+fn the_namespace_s_sort_costs_a_unit_for_each_64_code_units_it_compares() {
+    const NAMES: usize = 1000;
+    const LENGTH: usize = 2000;
+    let prefix = "a".repeat(LENGTH);
+    // Out of order, so that the sort compares about log2(1000) times a name.
+    let exports: String = (0..NAMES)
+        .map(|n| format!("export const {prefix}{:04} = 0;\n", n * 7919 % NAMES))
+        .collect();
+    let files = [("m0.js", exports)];
+    let namespace = fuel_of(&files, "", "import * as ns from './m0.js';", 0);
+    let plain = fuel_of(&files, "", "import         './m0.js';     ", 0);
+    // At least 8 comparisons a name, each of 2,000 code units.
+    let compared = (NAMES * 8 * LENGTH / 64) as u64;
+    assert!(namespace - plain >= compared, "{}", namespace - plain);
+}
+
+#[test]
+fn running_a_module_with_the_name_of_a_loaded_one_is_an_error() {
+    let mut host = Host::new();
+    host.rt.set_host(Box::new(Sources::with(&[])));
+    host.run_module("main.js", "print('first');").unwrap();
+    let thrown = host.run_module("main.js", "print('second');").unwrap_err();
+    let described = host.describe(&thrown);
+    assert!(described.starts_with("TypeError"), "{described}");
+    assert_eq!(host.take_output(), "first\n");
+}
+
+#[test]
+fn messages_show_at_most_the_start_of_a_long_specifier_or_attribute() {
+    let mut host = Host::new();
+    host.run(
+        "long.js",
+        "var long = 'k'.repeat(100000), lengths = [];
+         var keep = e => lengths.push(e.message.length);
+         import(long).catch(keep);
+         import('x', { with: { [long]: 'v' } }).catch(keep);
+         import('x', { with: { type: long } }).catch(keep);",
+    )
+    .unwrap();
+    host.run(
+        "show.js",
+        "print(lengths.length, Math.max(...lengths) < 400);",
+    )
+    .unwrap();
+    assert_eq!(host.take_output(), "3 true\n");
 }
