@@ -128,6 +128,12 @@ pub struct Runtime {
     pub(crate) modules: crate::module::Modules,
 }
 
+/// The bytes of room a compile of a script's text takes for each byte: the syntax tree,
+/// the analysis and the code being made, outside the heap until the compile ends. Measured
+/// (release, Intel Core i5-14490F): at most 217 bytes a byte of the process's peak, for 4 MB
+/// of `_=>0;`; 30 to 180 for other statements.
+const COMPILE_ROOM: u64 = 256;
+
 /// Room under the memory cap for a list native code builds outside the heap from what a
 /// script gave it, counted in the accounted size for as long as it is held.
 pub(crate) struct Room(u64);
@@ -443,6 +449,7 @@ impl Runtime {
         super_property: bool,
     ) -> Result<(Ref<Code>, Vec<u32>), Exception> {
         self.charge(text.len() as u64)?;
+        let _room = self.room(COMPILE_ROOM * text.len() as u64)?;
         // shortcut: a lone surrogate of the text reads as U+FFFD, until the front end
         // takes UTF-16.
         let text = crate::testing::text(text);
@@ -458,6 +465,7 @@ impl Runtime {
         parts: (u32, u32, u32),
     ) -> Result<Ref<Code>, Exception> {
         self.charge(text.len() as u64)?;
+        let _room = self.room(COMPILE_ROOM * text.len() as u64)?;
         crate::compile::compile_function(self, text, kind, parts)
             .map_err(|(error, source)| self.compile_error("anonymous", error, &source))
     }

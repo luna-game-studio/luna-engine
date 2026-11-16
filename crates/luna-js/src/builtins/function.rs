@@ -96,13 +96,17 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
         _ => ("function", CodeKind::Function, Intrinsic::FunctionPrototype),
     };
     let rt = &mut *call.rt;
-    let mut texts = Vec::with_capacity(args.len());
+    let mut strings = Vec::with_capacity(args.len());
     for arg in args {
-        texts.push(crate::testing::text(&rt.to_string(arg)?));
+        strings.push(rt.to_string(arg)?);
     }
+    rt.can_compile_strings()?;
+    // The text is made outside the heap: its room is taken before.
+    let length: usize = strings.iter().map(|string| 3 * string.len() + 1).sum();
+    let _room = rt.room(2 * length as u64 + 64)?;
+    let mut texts: Vec<String> = strings.iter().map(crate::testing::text).collect();
     let body = texts.pop().unwrap_or_default();
     let params = texts.join(",");
-    rt.can_compile_strings()?;
     let head = format!("{prefix} anonymous(");
     let open = head.len() as u32 - 1;
     let close = (head.len() + params.len() + 2) as u32;

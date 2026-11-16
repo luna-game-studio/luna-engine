@@ -68,5 +68,23 @@ fn one_call_over_a_large_array_stays_within_a_few_caps_of_memory() {
             grew.push(format!("{work} {} MiB", grown >> 20));
         }
     }
+    // Compiling text: the parse, the analysis and the code of 20 MB of statements.
+    for work in ["eval(text);", "(0, eval)(text);", "Function(text);"] {
+        let mut host = Host::new();
+        let setup = "var text = 'a=[1,2,3];'.repeat(2e6);";
+        host.run("setup.js", setup).unwrap();
+        host.rt.collect();
+        host.rt.heap.set_cap(Some(host.rt.heap.accounted() + ROOM));
+        reset_peak();
+        let before = status("VmHWM:").max(status("VmRSS:"));
+        let ended = host.run("work.js", work);
+        let grown = status("VmHWM:").saturating_sub(before) << 10;
+        let thrown = ended.expect_err(work);
+        assert_eq!(thrown.terminated, Some(Terminated::Memory), "{work}");
+        println!("{work} grew the peak by {} MiB", grown >> 20);
+        if grown >= 4 * ROOM {
+            grew.push(format!("{work} {} MiB", grown >> 20));
+        }
+    }
     assert!(grew.is_empty(), "{grew:#?}");
 }
