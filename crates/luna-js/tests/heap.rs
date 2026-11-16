@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use luna_js::heap::{Accounted, Heap, Kind, Nothing, Ref, References, Trace, Tracer, Value};
+use luna_js::heap::{Accounted, Heap, Kind, Nothing, Ref, References, Trace, Tracer, Value, Weak};
 
 /// The ids of the freed nodes, in the order they were freed.
 type Log = Rc<RefCell<Vec<u32>>>;
@@ -572,4 +572,136 @@ fn a_reference_reported_as_weak_does_not_keep_a_cell_through_a_pass() {
     assert_eq!(alive(&heap), [false, false]);
     drop(watcher);
     assert_eq!(heap.accounted(), 0);
+}
+
+/// What a weak map is to the heap: entries whose key is held weakly and whose value is
+/// kept only while the key lives.
+struct Table(Vec<(Weak, Value)>);
+
+impl Accounted for Table {
+    const SIZE: u64 = 56;
+}
+
+impl Trace for Table {
+    type Holds = References;
+    const KIND: Kind = Kind::Internal;
+
+    fn trace(&self, tracer: &mut Tracer<'_>) {
+        for (key, value) in &self.0 {
+            tracer.ephemeron(key, value);
+        }
+    }
+}
+
+fn table(heap: &mut Heap, entries: Vec<(&Ref<Node>, Value)>) -> Ref<Table> {
+    let entries = entries.into_iter().map(|(key, value)| {
+        let key = heap.downgrade(&key.clone().into()).expect("a cell");
+        (key, value)
+    });
+    let entries = entries.collect();
+    heap.alloc(Table(entries))
+}
+
+#[test]
+fn a_weak_map_value_reachable_only_through_its_dead_key_is_freed() {
+    let log = Log::default();
+    let mut heap = Heap::new();
+    let key = node(&mut heap, &log, 1, vec![]);
+    // The value refers to its key: a cycle through the table only.
+    let value = node(&mut heap, &log, 2, vec![key.clone().into()]);
+    let map = table(&mut heap, vec![(&key, value.into())]);
+    let id = heap.get(&map).0[0].0.id();
+    drop(key);
+    assert_eq!(freed(&log), [], "the value's reference keeps the key");
+    heap.collect();
+    assert_eq!(freed(&log), [1, 2]);
+    assert_eq!(heap.take_died(), [id]);
+    let entry = &heap.get(&map).0[0];
+    assert!(!entry.0.is_alive() && entry.0.upgrade().is_none());
+    heap.get_mut(&map).0.clear();
+    drop(map);
+    assert_eq!(heap.accounted(), 0);
+}
+
+#[test]
+fn a_weak_map_entry_whose_key_lives_keeps_its_value_alive_through_a_cycle_pass() {
+    let log = Log::default();
+    let mut heap = Heap::new();
+    let key = node(&mut heap, &log, 1, vec![]);
+    // The value refers to its key, and only the table refers to the value.
+    let value = node(&mut heap, &log, 2, vec![key.clone().into()]);
+    let map = table(&mut heap, vec![(&key, value.into())]);
+    heap.collect();
+    assert_eq!(freed(&log), [], "the live key keeps its value");
+    assert!(heap.take_died().is_empty());
+    drop(key);
+    assert_eq!(freed(&log), [], "the value's reference keeps the key");
+    heap.collect();
+    assert_eq!(freed(&log), [1, 2]);
+    heap.get_mut(&map).0.clear();
+    drop(map);
+    assert_eq!(heap.accounted(), 0);
+}
+
+#[test]
+fn ephemeron_chains_resolve_to_a_fixed_point() {
+    let log = Log::default();
+    let mut heap = Heap::new();
+    // a -> (map one) -> b -> (map two) -> c, and the maps listed before what they hold, so
+    // that one sweep in list order would not see the chain.
+    let (a, b, c) = (
+        node(&mut heap, &log, 1, vec![]),
+        node(&mut heap, &log, 2, vec![]),
+        node(&mut heap, &log, 3, vec![]),
+    );
+    let two = table(&mut heap, vec![(&b, c.clone().into())]);
+    let one = table(&mut heap, vec![(&a, b.clone().into())]);
+    let maps = node(&mut heap, &log, 4, vec![two.into(), one.into()]);
+    drop((b, c));
+    heap.collect();
+    assert_eq!(freed(&log), [], "a lives, so b, so c");
+    drop(a);
+    heap.collect();
+    let mut gone = freed(&log);
+    gone.sort();
+    assert_eq!(gone, [1, 2, 3]);
+    drop(maps);
+    assert_eq!(heap.accounted(), 0);
+}
+
+#[test]
+fn a_weak_set_drops_an_entry_when_its_key_is_freed_by_reference_count() {
+    let log = Log::default();
+    let mut heap = Heap::new();
+    let key = node(&mut heap, &log, 1, vec![]);
+    let set = table(&mut heap, vec![(&key, Value::UNDEFINED)]);
+    let weak = heap.get(&set).0[0].0.clone();
+    assert_eq!(
+        weak.upgrade().map(|value| value.bits()),
+        Some(Value::from(key.clone()).bits())
+    );
+    drop(key);
+    // No pass: the count reached zero, so the key is freed at once and its death reported.
+    assert_eq!(freed(&log), [1]);
+    assert_eq!(heap.passes(), 0);
+    assert_eq!(heap.take_died(), [weak.id()]);
+    assert!(!weak.is_alive());
+    assert!(heap.take_died().is_empty(), "each death is reported once");
+    heap.get_mut(&set).0.clear();
+    drop((weak, set));
+    assert_eq!(heap.accounted(), 0);
+}
+
+#[test]
+fn a_weak_reference_outlives_its_heap_and_its_cell() {
+    let log = Log::default();
+    let mut heap = Heap::new();
+    let key = node(&mut heap, &log, 1, vec![]);
+    let weak = heap.downgrade(&key.clone().into()).unwrap();
+    let again = weak.clone();
+    drop(heap);
+    assert_eq!(freed(&log), [1]);
+    assert!(weak.upgrade().is_none());
+    drop((key, weak));
+    assert!(!again.is_alive());
 }

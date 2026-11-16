@@ -52,7 +52,8 @@ static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 const CAP: u64 = 16 * 1024 * 1024;
 
-/// Runs `setup`, then `work` under a cap of 16 MiB over what the setup left; returns how
+/// Runs `setup`, then `work` under a cap of 16 MiB over what the setup left and 50 million
+/// units of fuel, which a work ends long before when what it holds counts; returns how
 /// the work ended and the most the host allocated during it, over what it held before.
 fn peak_during(setup: &str, work: &str) -> (Result<(), Option<Terminated>>, usize) {
     let _one = ONE_AT_A_TIME
@@ -63,6 +64,7 @@ fn peak_during(setup: &str, work: &str) -> (Result<(), Option<Terminated>>, usiz
     host.rt.collect();
     let cap = host.rt.heap.accounted() + CAP;
     host.rt.heap.set_cap(Some(cap));
+    host.rt.refuel(50_000_000);
     let before = LIVE.load(Ordering::Relaxed);
     PEAK.store(before, Ordering::Relaxed);
     let ended = host
@@ -412,4 +414,56 @@ fn a_list_format_holds_no_more_for_each_element_than_it_takes_room_for() {
         format <= ROOM && parts.saturating_sub(objects) <= ROOM,
         "format {format} B, formatToParts {parts} B, its objects {objects} B an element"
     );
+}
+
+#[test]
+fn collections_and_what_holds_cells_weakly_count_what_they_hold_against_the_cap() {
+    assert_bounded(
+        "",
+        &[
+            "var m = new Map(); for (var i = 0; ; i++) m.set(i, i);",
+            "var s = new Set(); for (var i = 0; ; i++) s.add('k' + i);",
+            "var s = new Set([1]); s.union({ size: 1, has: function () {}, keys: function () {
+                var n = 0; return { next: function () { return { value: n++, done: false }; } }; } });",
+            "var n = 0; Object.groupBy({ [Symbol.iterator]: function () { return { next: function () {
+                return { value: n, done: false }; } }; } }, function (v, i) { return i; });",
+            "var n = 0; Map.groupBy({ [Symbol.iterator]: function () { return { next: function () {
+                return { value: n, done: false }; } }; } }, function (v, i) { return i; });",
+            "var keep = []; for (;;) { var k = {}; keep.push(k); new WeakMap().set(k, 1); }",
+            "var keep = []; for (;;) { var k = {}; keep.push(k); new WeakRef(k); }",
+            "var r = new FinalizationRegistry(function () {}), keep = [];
+             for (;;) { var k = {}; keep.push(k); r.register(k, 1, k); }",
+            // Weak maps whose 20,000 keys died, each left with the table it grew.
+            "var maps = [];
+             for (;;) {
+                 var wm = new WeakMap(), keys = [];
+                 for (var i = 0; i < 20000; i++) { var k = {}; keys.push(k); wm.set(k, 1); }
+                 maps.push(wm); keys = null;
+             }",
+            // Registries whose 20,000 targets died, their cleanups never run.
+            "var registries = [];
+             for (;;) {
+                 var r = new FinalizationRegistry(function () {}), keys = [];
+                 for (var i = 0; i < 20000; i++) { var k = {}; keys.push(k); r.register(k, 1); }
+                 registries.push(r); keys = null;
+             }",
+        ],
+    );
+}
+
+#[test]
+fn arrays_emptied_by_pop_splice_or_a_lower_length_hold_no_more_than_they_count() {
+    let mut failed = Vec::new();
+    for empty in ["while (a.length) a.pop();", "a.splice(0);", "a.length = 0;"] {
+        let work = format!(
+            "var keep = [];
+             for (;;) {{ var a = []; for (var i = 0; i < 100000; i++) a.push(i); {empty} keep.push(a); }}"
+        );
+        // Out of fuel or of memory, either way with the host holding less than twice the cap.
+        let (_, peak) = peak_during("", &work);
+        if peak >= 2 * CAP as usize {
+            failed.push(format!("{empty}: the host held {} MiB more", peak >> 20));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
 }

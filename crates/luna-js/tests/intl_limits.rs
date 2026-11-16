@@ -109,6 +109,15 @@ fn negotiating_a_long_tag_is_charged_for_each_step() {
         (variants, "Intl.NumberFormat.supportedLocalesOf(tag);"),
         (many, "new Intl.Locale(tag).language;"),
         (many, "new Intl.NumberFormat(tag).resolvedOptions().locale;"),
+        (many, "Intl.getCanonicalLocales(tag);"),
+        (
+            many,
+            "new Intl.DisplayNames('en', { type: 'language' }).of(tag);",
+        ),
+        (
+            &many.replace("'en-'", "'en-u-'"),
+            "Intl.getCanonicalLocales(tag);",
+        ),
         (
             "var list = []; for (var i = 0; i < 20000; i++) list.push('en-x-' + i.toString(36));",
             "Intl.getCanonicalLocales(list);",

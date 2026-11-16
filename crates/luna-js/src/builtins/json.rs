@@ -49,11 +49,6 @@ fn enumerable_keys(rt: &mut Runtime, object: &Object) -> Result<Vec<Name>, Excep
     Ok(keys)
 }
 
-fn is_array(rt: &Runtime, value: &Value) -> bool {
-    let object = rt.heap.payload::<JsObject>(value);
-    object.is_some_and(|object| matches!(object.class(), Class::Array(_)))
-}
-
 fn parse(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     let rt = &mut *call.rt;
     let text = rt.to_string(&arg(args, 0))?;
@@ -335,7 +330,7 @@ impl Walk {
     fn start(rt: &mut Runtime, holder: Object, key: Name) -> Result<Walk, Exception> {
         let value = rt.get(&holder, key.atom(), &holder.clone().into())?;
         let members = match value.to_ref::<JsObject>() {
-            Some(object) if is_array(rt, &value) => Members::Indices(rt.length_of(&object)?),
+            Some(object) if rt.is_array(&value)? => Members::Indices(rt.length_of(&object)?),
             Some(object) => Members::keys(rt, &object)?,
             None => Members::Indices(0),
         };
@@ -431,9 +426,8 @@ fn stringify(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     };
     if rt.is_callable(&replacer) {
         state.replacer = Some(replacer);
-    } else if let Some(array) = replacer
-        .to_ref::<JsObject>()
-        .filter(|_| is_array(rt, &replacer))
+    } else if let Some(array) = replacer.to_ref::<JsObject>()
+        && rt.is_array(&replacer)?
     {
         let list = property_list(rt, &array)?;
         state.listed = Some(rt.room(list.len() as u64 * Room::KEY)?);
@@ -612,7 +606,7 @@ impl Stringify {
             if !self.open.insert(value.bits()) {
                 return Err(rt.type_error("JSON.stringify: the value refers to itself"));
             }
-            let array = is_array(rt, &value);
+            let array = rt.is_array(&value)?;
             let members = match (array, &self.list) {
                 (true, _) => Members::Indices(rt.length_of(&object)?),
                 (false, Some(_)) => Members::Listed,

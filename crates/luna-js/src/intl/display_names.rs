@@ -17,6 +17,7 @@ use super::options;
 use super::{Member, Slots, locale};
 use crate::builtins::arg;
 use crate::heap::Value;
+use crate::limits::BYTES_PER_UNIT;
 use crate::object::{Call, Completion, Object};
 use crate::realm::Intrinsic;
 use crate::runtime::{Exception, Runtime};
@@ -296,6 +297,7 @@ fn of(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     let code = rt.to_string(&arg(args, 0))?;
     let code = rt.ascii(&code)?.unwrap_or_default();
     let kind = slots_of(rt, &this, "of")?.kind;
+    rt.charge(1 + code.len() as u64 / BYTES_PER_UNIT + locale::sorting_units(&code))?;
     let Some(code) = canonical_code(kind, &code) else {
         return Err(rt.range_error(&format!("the code is not a well-formed {kind} code")));
     };

@@ -12,7 +12,7 @@ use crate::atom::{Atom, Name};
 use crate::builtins::arg;
 use crate::heap::{Ref, Value};
 use crate::limits::BYTES_PER_UNIT;
-use crate::object::{Call, Class, Completion, JsObject, Object};
+use crate::object::{Call, Completion, JsObject, Object};
 use crate::realm::Intrinsic;
 use crate::runtime::{Exception, Room, Runtime};
 use crate::string::{JsString, StringBuilder};
@@ -193,9 +193,10 @@ fn strings_of(
             }
             return Ok(list);
         }
-        let array = iterable
-            .to_ref::<JsObject>()
-            .filter(|object| matches!(rt.heap.get(object).class(), Class::Array(_)));
+        let array = match rt.is_array(iterable)? {
+            true => iterable.to_ref::<JsObject>(),
+            false => None,
+        };
         let Some(array) = array else {
             return Err(rt.type_error("the list is not iterable"));
         };

@@ -1,9 +1,11 @@
 //! Arrays: their `length`, and the elements of a fast array.
 //!
 //! An array's `length` is its first property. A fast array keeps its elements in a vector
-//! beside its slots; it becomes an ordinary array, whose elements are properties like any
-//! other, as soon as it would have a hole, an accessor, an element with other attributes
-//! than an assignment gives, a read-only `length`, or stops being extensible.
+//! beside its slots, and its `length` may be past the last of them: the indices between are
+//! holes, as an array made with a length or one whose last element was deleted has. It
+//! becomes an ordinary array, whose elements are properties like any other, as soon as it
+//! would have a hole before its last element, an accessor, an element with other
+//! attributes than an assignment gives, a read-only `length`, or stops being extensible.
 
 use super::{Class, Descriptor, Flags, JsObject, Object, length_value};
 use crate::atom::{Atom, Name};
@@ -31,6 +33,18 @@ impl Runtime {
         let count = u32::try_from(elements.len()).expect("an array's length is below 2^32");
         let slots = vec![length_value(count)];
         self.alloc_object(proto, vec![length], slots, Class::Array(Some(elements)))
+    }
+
+    /// ECMA-262's IsArray: whether `value` is an array.
+    pub fn is_array(&mut self, value: &Value) -> Result<bool, Exception> {
+        let mut value = value.clone();
+        // Through a chain of proxies, a step at a time.
+        while self.proxy(&value).is_some() {
+            self.charge(1)?;
+            value = self.proxy_parts(&value)?.0.into();
+        }
+        let object = self.heap.payload::<JsObject>(&value);
+        Ok(object.is_some_and(|object| matches!(object.class, Class::Array(_))))
     }
 
     /// The `length` of an array.
@@ -112,7 +126,8 @@ impl Runtime {
             let fits = Atom::from_index(index + 1).is_some();
             if index == count && fits && !descriptor.is_accessor() && same_attributes(&appends) {
                 elements.push(descriptor.value.clone().unwrap_or(Value::UNDEFINED));
-                self.set_array_length(array, count + 1);
+                let length = self.array_length(array).max(count + 1);
+                self.set_array_length(array, length);
                 self.heap.reaccount(array);
                 return Ok(true);
             }
@@ -160,10 +175,7 @@ impl Runtime {
             ..descriptor.clone()
         };
         if new_length >= old_length {
-            if new_length > old_length {
-                // Holes up to the new length.
-                self.array_to_ordinary_properties(array)?;
-            }
+            // A fast array keeps the holes up to the new length past its elements.
             return Ok(self.ordinary_define_own_property(array, key, &with_length(new_length)));
         }
         if !self.length_is_writable(array) {
@@ -180,6 +192,7 @@ impl Runtime {
         let mut reached = new_length;
         if let Some(elements) = self.fast_elements_mut(array) {
             elements.truncate(new_length as usize);
+            fit(elements);
             self.heap.reaccount(array);
         } else {
             // From the last element down, stopping at the first that cannot be deleted.
@@ -218,5 +231,13 @@ impl Runtime {
         } else {
             f64::NAN
         })
+    }
+}
+
+/// Gives back what a fast array's vector holds once it shrank below a quarter of it,
+/// keeping room for twice what it has: the copy is paid for by the elements taken out.
+pub(crate) fn fit(elements: &mut Vec<Value>) {
+    if elements.capacity() > 64 && elements.len() < elements.capacity() / 4 {
+        elements.shrink_to(2 * elements.len());
     }
 }

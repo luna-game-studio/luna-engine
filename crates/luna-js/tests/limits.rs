@@ -305,7 +305,7 @@ fn near_the_cap_a_unit_of_fuel_takes_about_as_long_as_far_from_it() {
 
 /// Built-ins that hold a list the script made while they call back into it, re-entered
 /// until the stack is full: 256 lists at once.
-const NESTED_LISTS: [&str; 10] = [
+const NESTED_LISTS: [&str; 12] = [
     "var props = {}; for (var i = 0; i < 200000; i++) props['k' + i] = {};
      Object.defineProperty(props, 'k0', { enumerable: true, get: function () {
          depth++; Object.defineProperties({}, props); return {}; } });
@@ -340,6 +340,15 @@ const NESTED_LISTS: [&str; 10] = [
     "var big = 'x'.repeat(1 << 16), s = 'a'.repeat(48);
      function f(m, at) { if (at === 47) { depth++; s.replaceAll('a', f); } return big; }
      s.replaceAll('a', f);",
+    "var named = {}; for (var i = 0; i < 200000; i++) named['k' + i] = i;
+     var keys = Object.keys(named);
+     var target = new Proxy({}, { isExtensible: function () {
+         depth++; Reflect.ownKeys(p); return true; } });
+     var p = new Proxy(target, { ownKeys: function () { return keys; } });
+     Reflect.ownKeys(p);",
+    "var big = []; for (var i = 0; i < 200000; i++) big.push(i);
+     function f(a, b) { depth++; big.sort(f); return 0; }
+     big.sort(f);",
 ];
 
 #[test]
@@ -739,6 +748,22 @@ fn long_work() -> Vec<(&'static str, String, String)> {
             "",
             "s.localeCompare(s + 'b');",
         ),
+        (
+            "Array's methods",
+            "var big = []; for (var i = 0; i < 1000000; i++) big.push(i);",
+            "big.indexOf(-1);",
+        ),
+        (
+            "the methods of Map and Set, and groupBy",
+            "var big = new Set(); for (var i = 0; i < 1000000; i++) big.add(i);",
+            "big.union(new Set([1]));",
+        ),
+        (
+            "a proxy's traps",
+            "var keys = []; for (var i = 0; i < 1000000; i++) keys.push('k' + i);
+             var p = new Proxy({}, { ownKeys: function () { return keys; } });",
+            "Reflect.ownKeys(p);",
+        ),
     ];
     cases
         .into_iter()
@@ -777,6 +802,11 @@ fn fuel_of(setup: &str, work: &str, length: u32) -> u64 {
 
 #[test]
 fn a_walk_along_a_chain_of_prototypes_or_of_bound_functions_takes_a_unit_a_step() {
+    // A chain of proxies and bound functions GetFunctionRealm walks: the `prototype` the
+    // outermost gives is no object.
+    let proxies = "var p = function () {};
+        for (var i = 0; i < LENGTH; i++) p = new Proxy(p.bind(), {});
+        var top = new Proxy(p.bind(), { get: function () {} });";
     let prototypes = "var o = {}; for (var i = 0; i < LENGTH; i++) o = Object.create(o);
         var F = function () {};";
     let bound = "var f = function () {}; for (var i = 0; i < LENGTH; i++) f = f.bind();
@@ -792,6 +822,8 @@ fn a_walk_along_a_chain_of_prototypes_or_of_bound_functions_takes_a_unit_a_step(
         (bound, "f();"),
         (bound, "new f();"),
         (bound, "o instanceof f;"),
+        (proxies, "Reflect.construct(Object, [], top);"),
+        (proxies, "var a = []; a.constructor = top; a.map(Math.abs);"),
     ];
     for (setup, work) in cases {
         let (short, long) = (fuel_of(setup, work, 1000), fuel_of(setup, work, 2000));
@@ -942,6 +974,139 @@ fn every_long_built_in_stops_on_a_small_budget() {
     }
 }
 
+/// Walks whose steps no other charge pays: the keys an `ownKeys` trap gives before one it
+/// gave already (20,000 names that exist, whose lookups cost about a tenth of a unit each),
+/// the holes of a table before its first entry, a chain of proxies, the cells of a token,
+/// the cells of a cleanup whose callback throws, a key compared or grouped by its content, the positions a clear empties
+/// while a walk keeps them.
+const UNPAID_STEPS: &[(&str, &str)] = &[
+    (
+        "var named = {}; for (var i = 0; i < 20000; i++) named['k' + i] = i;
+         var keys = Object.keys(named); keys.push('k0');
+         var p = new Proxy({}, { ownKeys: function () { return keys; } });",
+        "try { Reflect.ownKeys(p); } catch (e) {}",
+    ),
+    (
+        "var m = new Map(); for (var i = 0; i < 200000; i++) m.set(i, i);
+         for (var i = 0; i < 100000; i++) m.delete(i);",
+        "try { m.forEach(function () { throw 0; }); } catch (e) {}",
+    ),
+    (
+        "var m = new Map(); for (var i = 0; i < 200000; i++) m.set(i, i);
+         for (var i = 0; i < 100000; i++) m.delete(i);",
+        "m.keys().next();",
+    ),
+    (
+        "var s = new Set(); for (var i = 0; i < 200000; i++) s.add(i);
+         for (var i = 0; i < 100000; i++) s.delete(i);",
+        "try { s.isSubsetOf({ size: Infinity, has: function () { throw 0; }, keys: function () {} }); }
+         catch (e) {}",
+    ),
+    (
+        "var p = []; for (var i = 0; i < 100000; i++) p = new Proxy(p, {});",
+        "Array.isArray(p);",
+    ),
+    (
+        "var r = new FinalizationRegistry(function () {}), t = {}, keep = [];
+         for (var i = 0; i < 200000; i++) { var o = {}; keep.push(o); r.register(o, 0, t); }",
+        "r.unregister(t);",
+    ),
+    (
+        "var r = new FinalizationRegistry(function () { throw 0; }), keep = [];
+         for (var i = 0; i < 200000; i++) { var o = {}; keep.push(o); r.register(o, 0); }",
+        "keep = null;",
+    ),
+    (
+        "var a = 'x'.repeat(1 << 22), b = 'x'.repeat(1 << 22), m = new Map([[a, 1]]);",
+        "m.get(b);",
+    ),
+    (
+        "var big = 'x'.repeat(1 << 22), list = []; for (var i = 0; i < 100; i++) list.push(i);",
+        "try { Map.groupBy(list, function (v, i) { if (i === 99) throw 0; return big; }); }
+         catch (e) {}",
+    ),
+    (
+        "var m = new Map(); for (var i = 0; i < 100000; i++) m.set(i, i);",
+        "try { m.forEach(function () { for (var j = 0; j < 1000; j++) m.clear(); throw 0; }); }
+         catch (e) {}",
+    ),
+];
+
+#[test]
+fn every_step_no_other_charge_pays_stops_on_a_small_budget() {
+    for (setup, work) in UNPAID_STEPS {
+        let mut host = Host::new();
+        host.run("setup.js", setup).unwrap();
+        host.rt.refuel(10_000);
+        let thrown = host.run("work.js", work).unwrap_err();
+        assert_eq!(thrown.terminated, Some(Terminated::Fuel), "{work}");
+    }
+}
+
+#[test]
+fn a_sort_charges_each_comparison() {
+    // A sorted array of 65,536 Numbers: about n log n = 1 million comparisons, each a unit,
+    // where reading and writing the elements back take two units an element.
+    let mut host = with_fuel(1 << 40);
+    host.run(
+        "setup.js",
+        "var big = []; for (var i = 0; i < 65536; i++) big.push(i);",
+    )
+    .unwrap();
+    let before = host.rt.fuel_used();
+    host.run("work.js", "big.sort();").unwrap();
+    let used = host.rt.fuel_used() - before;
+    assert!(used > 16 * 65536 / 2, "{used}");
+}
+
+#[test]
+fn what_churns_through_a_table_its_iterators_a_holder_list_or_a_registry_stays_small() {
+    // Each runs out of its 4 million units of fuel under a cap of 4 MiB: what it leaves
+    // behind is taken out as it goes.
+    for script in [
+        "var m = new Map(); for (var i = 0; ; i++) { m.set(i, i); m.delete(i); }",
+        "var m = new Map([[1, 1]]); for (;;) m.keys();",
+        "var k = {}; for (;;) new WeakRef(k);",
+        "var r = new FinalizationRegistry(function () {}), k = {}, t = {};
+         for (;;) { r.register(k, 0, t); r.unregister(t); }",
+        "var wm = new WeakMap(); for (;;) wm.set({}, [1, 2, 3, 4, 5, 6, 7, 8]);",
+        "var wm = new WeakMap(), k = {}; for (;;) { wm.set(k, 1); wm.delete(k); }",
+    ] {
+        let mut host = Host::with_limits(Limits {
+            fuel: Fuel::Units(4_000_000),
+            memory: Some(baseline() + 4 * 1024 * 1024),
+            ..Limits::default()
+        });
+        let thrown = host.run("test.js", script).unwrap_err();
+        assert_eq!(thrown.terminated, Some(Terminated::Fuel), "{script}");
+    }
+}
+
+#[test]
+fn what_a_job_keeps_and_the_arrays_flat_is_inside_count_against_the_cap() {
+    // 100,000 objects kept by `deref`, four values' room each, and arrays 300,000 deep,
+    // four values' room a level: each passes a cap of 2 MiB over what the setup left.
+    for (setup, work) in [
+        (
+            "var objects = [], refs = [];
+             for (var i = 0; i < 100000; i++) { var o = {}; objects.push(o); refs.push(new WeakRef(o)); }",
+            "for (var i = 0; i < refs.length; i++) refs[i].deref();",
+        ),
+        (
+            "var deep = []; for (var i = 0; i < 300000; i++) deep = [deep];",
+            "deep.flat(Infinity);",
+        ),
+    ] {
+        let mut host = Host::new();
+        host.run("setup.js", setup).unwrap();
+        host.rt.collect();
+        let cap = host.rt.heap.accounted() + 2 * 1024 * 1024;
+        host.rt.heap.set_cap(Some(cap));
+        let thrown = host.run("work.js", work).unwrap_err();
+        assert_eq!(thrown.terminated, Some(Terminated::Memory), "{work}");
+    }
+}
+
 #[test]
 fn the_values_a_rest_element_collects_while_its_iterator_runs_count_against_the_cap() {
     // Each iterator, at its 20,000th value, is the source of another rest element: 256
@@ -970,6 +1135,80 @@ fn a_large_bigint_s_power_and_its_text_stop_on_a_small_budget() {
         ("var big = 7n ** 100000n;", "big.toString();"),
         ("var big = 7n ** 100000n;", "big.toString(3);"),
         ("var text = String(7n ** 100000n);", "BigInt(text);"),
+    ] {
+        let mut host = Host::new();
+        host.run("setup.js", setup).unwrap();
+        host.rt.refuel(10_000);
+        let thrown = host.run("work.js", work).unwrap_err();
+        assert_eq!(thrown.terminated, Some(Terminated::Fuel), "{work}");
+    }
+}
+
+#[test]
+fn array_methods_on_long_arrays_stop_on_a_small_budget() {
+    // A dense array, an array with holes and an array-like of a million elements; a sort of
+    // ten thousand, which compares about 130,000 times.
+    let setup = "var big = []; for (var i = 0; i < 1000000; i++) big.push(i);
+        var holey = big.slice(); holey[2000000] = 1; var like = { length: 1000000 };
+        var some = big.slice(0, 10000).reverse(); var nested = [big, [big]];
+        function id(x) { return x; }";
+    for work in [
+        "big.indexOf(-1);",
+        "big.lastIndexOf(-1);",
+        "big.includes(-1);",
+        "Array.prototype.indexOf.call(like, -1);",
+        "holey.indexOf(-1);",
+        "big.slice();",
+        "big.concat(big);",
+        "big.splice(0, 1);",
+        "big.reverse();",
+        "big.fill(0);",
+        "big.copyWithin(0, 1);",
+        "big.toReversed();",
+        "big.toSpliced(0, 1);",
+        "big.with(0, 1);",
+        "big.toSorted();",
+        "big.shift();",
+        "big.unshift(0);",
+        "big.flat();",
+        "nested.flat(Infinity);",
+        "Array.from(big);",
+        "Array.from(like);",
+        "Array.of.apply(null, big.slice(0, 60000));",
+        "Array.prototype.fill.call(like, 0);",
+        "Array.prototype.reverse.call(like);",
+        "Array.prototype.lastIndexOf.call(like, 1);",
+        "some.sort();",
+        "some.sort(function (a, b) { return a - b; });",
+        "like.length = 1e9; Array.prototype.includes.call(like, 1);",
+        "new Array(4294967295).join();",
+        "holey.length = 0;",
+    ] {
+        let mut host = Host::new();
+        host.run("setup.js", setup).unwrap();
+        host.rt.refuel(10_000);
+        let thrown = host.run("work.js", work).unwrap_err();
+        assert_eq!(thrown.terminated, Some(Terminated::Fuel), "{work}");
+    }
+}
+
+#[test]
+fn iterator_helpers_over_endless_iterators_stop_on_a_small_budget() {
+    // An endless iterator of native steps: no call of a script's function charges for it.
+    let setup = "var endless = [0].values(); endless.next = function () { return { value: 1, done: false }; };
+        var native = Iterator.from({ next: Array.prototype.at.bind([{ value: 1, done: false }], 0) });
+        function no() { return false; }";
+    for work in [
+        "native.toArray();",
+        "native.reduce(Math.max);",
+        "native.forEach(Math.abs);",
+        "native.some(Number.isNaN);",
+        "native.every(Boolean);",
+        "native.find(Number.isNaN);",
+        "native.drop(Infinity).next();",
+        "native.filter(Number.isNaN).next();",
+        "native.flatMap(Array.of.bind(null)).toArray();",
+        "endless.map(no).toArray();",
     ] {
         let mut host = Host::new();
         host.run("setup.js", setup).unwrap();
@@ -1408,4 +1647,152 @@ fn a_realm_keeps_a_tagged_template_s_object_only_while_its_script_lives() {
         print(first === site());";
     host.run("site.js", source).unwrap();
     assert_eq!(host.take_output(), "true\n");
+}
+
+#[test]
+fn a_long_array_shrinks_and_is_copied_as_a_fast_array_under_a_cap_it_fits() {
+    // 1,500,000 elements are 12 MB as a fast array and 72 MB as ordinary properties.
+    let setup = "var a = []; for (var i = 0; i < 1500000; i++) a.push(i);";
+    let mut failed = Vec::new();
+    for work in [
+        "a.pop();",
+        "a.shift();",
+        "a.splice(0, 1);",
+        "a.splice(1499990, 10);",
+        "a.length = 10;",
+        "a.length = 2000000; a[1500000] = 1;",
+        "a.slice(1);",
+        "a.map(function (v) { return v; });",
+        "a.filter(function (v) { return true; });",
+        "a.toReversed();",
+        "a.with(0, 1);",
+        "a.toSpliced(0, 1);",
+        "a.concat([1]);",
+        "Array.from({ length: 1500000 });",
+        "Array.of.apply(null, a.slice(0, 60000));",
+        "new Array(1500000).fill(0);",
+    ] {
+        let mut host = with_memory(baseline() + 64 * 1024 * 1024);
+        host.run("setup.js", setup).unwrap();
+        if let Err(thrown) = host.run("work.js", work) {
+            failed.push(format!("{work}: {:?}", thrown.terminated));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+#[test]
+fn popping_an_array_empty_takes_fuel_linear_in_its_length() {
+    let setup = "var a = []; for (var i = 0; i < LENGTH; i++) a.push(i);";
+    for work in ["while (a.length) a.pop();", "while (a.length) a.length--;"] {
+        let (short, long) = (fuel_of(setup, work, 10_000), fuel_of(setup, work, 40_000));
+        assert!(long < 5 * short, "{work}: {short} and {long}");
+    }
+}
+
+/// Setups and works of the collections, weak references and registries whose cost could
+/// grow with what a script built before, each a unit of fuel's worth of time or less.
+const COLLECTION_WORKS: &[(&str, &str)] = &[
+    // A registry of 100,000 live cells, a target of it dying in each of 2,000 jobs, each
+    // job's cleanup before the next: 370 times before the cleanup found its cells.
+    (
+        "var r = new FinalizationRegistry(function () {}), keep = [], n = 0;
+         for (var i = 0; i < 100000; i++) { var o = {}; keep.push(o); r.register(o, i); }
+         function step() { if (n++ < 2000) { r.register({}, 0); Promise.resolve().then(step); } }",
+        "i === 0 ? step() : 0",
+    ),
+    // 16,384 keys whose hashes, official QuickJS's, are all equal: 119 times for 32,768
+    // before the table hashed what a key holds with a key of its own.
+    (
+        "var A = 'a\\u0200', B = 'b\\u00f9', ks = [''];
+         for (var d = 0; d < 14; d++) { var n = []; for (var j = 0; j < ks.length; j++) { n.push(ks[j] + A); n.push(ks[j] + B); } ks = n; }
+         var s = new Set(ks);",
+        "s.has(ks[i])",
+    ),
+    // A key of 4 Mi code units found through an equal string that is not the same: 55
+    // times before comparing it was charged.
+    (
+        "var a = 'x'.repeat(1 << 22), b = 'x'.repeat(1 << 22), m = new Map([[a, 1]]);",
+        "m.get(b)",
+    ),
+    // A BigInt of 1,048,000 bits: 18 times before its limbs were read in place.
+    (
+        "var b = (1n << 1048000n) + 7n, s = new Set([b]);",
+        "s.has(b)",
+    ),
+    // A map with 100,000 open iterators: 123 times for a new one and 63 times for a set
+    // and a delete before the list of them was pruned only as it doubled.
+    (
+        "var m = new Map([[1, 1]]), its = []; for (var i = 0; i < 100000; i++) its.push(m.keys());",
+        "m.keys()",
+    ),
+    (
+        "var m = new Map([[1, 1]]), its = []; for (var i = 0; i < 100000; i++) its.push(m.keys());",
+        "(m.set(i + 10, 1), m.delete(i + 10))",
+    ),
+    // 30,000 weak references to one object: 27 times for one more before the list of
+    // them was pruned only as it doubled.
+    (
+        "var k = {}, ws = []; for (var i = 0; i < 30000; i++) ws.push(new WeakRef(k));",
+        "new WeakRef(k)",
+    ),
+];
+
+#[test]
+fn a_unit_of_fuel_spent_on_collections_and_weak_references_takes_about_as_long_as_a_loop_s() {
+    let plain = time_per_unit_of("i + 1");
+    let mut slower = Vec::new();
+    for (setup, work) in COLLECTION_WORKS {
+        let unit = time_per_unit_after(setup, work);
+        println!("{work}: {:.2} times a loop's", unit / plain);
+        // Measured on the build machine, an AMD Ryzen 9 9950X: see each case.
+        if unit >= 4.0 * plain {
+            slower.push(format!("{work}: {:.1} times a loop's unit", unit / plain));
+        }
+    }
+    assert!(slower.is_empty(), "{slower:#?}");
+}
+
+#[test]
+fn an_own_keys_trap_s_declared_length_takes_no_room_before_its_keys_are_read() {
+    let mut host = with_memory(baseline() + 16 * 1024 * 1024);
+    let source =
+        "var p = new Proxy({}, { ownKeys: function () { return { length: 2 ** 32 - 1 }; } });
+        try { Reflect.ownKeys(p); } catch (e) { print(e.name); }";
+    host.run("test.js", source).unwrap();
+    assert_eq!(host.take_output(), "TypeError\n");
+}
+
+#[test]
+fn the_same_script_counts_the_same_sizes_and_collects_at_the_same_points_in_every_run() {
+    // Tables that grow and shrink, weak ones and a registry; the first cycle pass is seen
+    // through weak references to objects in cycles.
+    let script = "
+        var refs = [];
+        (function () { for (var i = 0; i < 20000; i++) {
+            var a = {}, b = { a: a }; a.b = b; refs.push(new WeakRef(a)); } })();
+        var m = new Map(), s = new Set(), w = new WeakMap(), keys = [], keep = [], at = -1, j = 0;
+        var r = new FinalizationRegistry(function () {});
+        for (var i = 0; i < 100000 && at < 0; i++) {
+            m.set('k' + i, i); s.add(i); if (i >= 3000) { m.delete('k' + (i - 3000)); s.delete(i - 3000); }
+            var k = {}; keys.push(k); w.set(k, i); r.register(k, i, k);
+            if (i >= 1000) { w.delete(keys[i - 1000]); r.unregister(keys[i - 1000]); keys[i - 1000] = null; }
+            keep.push({});
+            if (i % 20 === 0 && refs[j++].deref() === undefined) at = i;
+        }
+        print(at);";
+    let run = || {
+        let mut host = with_fuel(1 << 40);
+        host.run("test.js", script).unwrap();
+        (
+            host.take_output(),
+            host.rt.fuel_used(),
+            host.rt.heap.accounted(),
+            host.rt.heap.passes(),
+        )
+    };
+    let first = run();
+    for _ in 0..19 {
+        assert_eq!(run(), first);
+    }
 }

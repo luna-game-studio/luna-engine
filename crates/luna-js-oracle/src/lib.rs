@@ -40,11 +40,14 @@ pub struct Outcome {
     /// When QuickJS met one of its limits (its memory, its stack, the length of a string),
     /// caught or not: how many lines were printed before the first.
     pub limit: Option<usize>,
+    /// How many of the jobs after the program threw.
+    pub job_errors: usize,
 }
 
 /// Runs `source` as a script of a new realm of official QuickJS whose global object has
-/// `print`. Fails when this crate was built without QuickJS's sources, naming the script
-/// that fetches them, and when the program did not end.
+/// `print` and `gc`, which runs the cycle collector. Fails when this crate was built
+/// without QuickJS's sources, naming the script that fetches them, and when the program
+/// did not end.
 pub fn run(source: &str) -> Result<Outcome, String> {
     quickjs::run(source)
 }
@@ -99,6 +102,7 @@ mod quickjs {
         constructor: Text,
         limited: c_int,
         limit_lines: usize,
+        job_errors: usize,
     }
 
     unsafe extern "C" {
@@ -136,7 +140,10 @@ mod quickjs {
             raw.assume_init_mut()
         };
         let printed = raw.printed.text();
-        let limit = (raw.limited != 0).then_some(raw.limit_lines);
+        let (limit, job_errors) = (
+            (raw.limited != 0).then_some(raw.limit_lines),
+            raw.job_errors,
+        );
         let ended = match raw.ended {
             0 => Ok(Ended::Normal),
             1 => Ok(Ended::Threw {
@@ -151,6 +158,7 @@ mod quickjs {
             printed,
             ended: ended?,
             limit,
+            job_errors,
         })
     }
 }

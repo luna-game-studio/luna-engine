@@ -77,6 +77,9 @@ pub struct Outcome {
     /// string), caught or not: how many lines it had printed before the first. What it
     /// printed after, and how it ended, are not compared. Never set for `luna-js`.
     pub limit: Option<usize>,
+    /// How many of the jobs after the program threw: a cleanup callback's exception
+    /// reaches the host, and the queue goes on.
+    pub job_errors: usize,
 }
 
 /// The program both engines run for `source`: the printer, then `source`.
@@ -95,6 +98,12 @@ fn escape(line: &mut String, string: &JsString) {
 }
 
 /// `print(...values)`: a line of the values as strings, a space between them.
+fn gc(call: &mut Call<'_>, _: Value, _: &[Value]) -> Completion {
+    call.rt.clear_kept();
+    call.rt.collect();
+    Ok(Value::UNDEFINED)
+}
+
 fn print(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     let mut line = String::new();
     for (index, value) in args.iter().enumerate() {
@@ -124,10 +133,16 @@ fn constructor_of(rt: &mut Runtime, thrown: &Value) -> String {
     name
 }
 
-/// Runs `source` as a script of a new realm of `luna-js` whose global object has `print`.
-/// Fails when the program did not end.
+/// Runs `source` as a script of a new realm of `luna-js` whose global object has `print`
+/// and `gc`, which lets go what `WeakRef`s kept and runs the cycle pass: what official
+/// QuickJS, which keeps nothing, frees at its `gc`. Fails when the program did not end.
 pub fn run(source: &str) -> Result<Outcome, String> {
     let mut host = Host::printing(print, Default::default());
+    let function = host.rt.native_function("gc", 0, gc, Value::UNDEFINED);
+    let (global, key) = (host.rt.global(), host.rt.name("gc"));
+    let hidden = crate::object::Flags::WRITABLE.with(crate::object::Flags::CONFIGURABLE);
+    host.rt.define(&global, &key, function.into(), hidden);
+    host.rt.forgive();
     let name = "program.js";
     if host.rt.compile(name, source, Goal::Script).is_err() {
         let (printed, ended) = (String::new(), Ended::SyntaxError);
@@ -135,12 +150,30 @@ pub fn run(source: &str) -> Result<Outcome, String> {
             printed,
             ended,
             limit: None,
+            job_errors: 0,
         });
     }
     host.rt.refuel(FUEL);
-    let ended = match host.run(name, source) {
+    let completion = host.rt.eval(name, source);
+    let never = "the program did not end on luna-js";
+    if completion
+        .as_ref()
+        .is_err_and(|thrown| thrown.terminated.is_some())
+    {
+        Err(never)?;
+    }
+    // Then the jobs, and those they queue: what a job throws (a cleanup callback's
+    // exception) is not the program's end, but counted, as on the oracle.
+    let mut job_errors = 0;
+    loop {
+        match host.rt.run_jobs() {
+            Ok(()) => break,
+            Err(thrown) if thrown.terminated.is_some() => Err(never)?,
+            Err(_) => job_errors += 1,
+        }
+    }
+    let ended = match completion {
         Ok(_) => Ended::Normal,
-        Err(thrown) if thrown.terminated.is_some() => Err("the program did not end on luna-js")?,
         Err(thrown) => Ended::Threw {
             constructor: constructor_of(&mut host.rt, &thrown.value),
         },
@@ -150,6 +183,7 @@ pub fn run(source: &str) -> Result<Outcome, String> {
         printed,
         ended,
         limit: None,
+        job_errors,
     })
 }
 
@@ -256,8 +290,16 @@ pub fn difference(name: &str, luna: &Outcome, oracle: &Outcome) -> Option<String
             }
         }
     }
-    (luna.ended != oracle.ended).then(|| {
+    if luna.ended != oracle.ended {
         let (ours, theirs) = (&luna.ended, &oracle.ended);
-        format!("{name}: the program ended differently\n  luna-js: {ours:?}\n  oracle:  {theirs:?}")
+        return Some(format!(
+            "{name}: the program ended differently\n  luna-js: {ours:?}\n  oracle:  {theirs:?}"
+        ));
+    }
+    (luna.job_errors != oracle.job_errors).then(|| {
+        let (ours, theirs) = (luna.job_errors, oracle.job_errors);
+        format!(
+            "{name}: jobs threw differently\n  luna-js: {ours} threw\n  oracle:  {theirs} threw"
+        )
     })
 }

@@ -21,6 +21,12 @@ pub(super) fn install(rt: &mut Runtime) {
         Intrinsic::AsyncFunctionPrototype,
         async_function.clone().into(),
     );
+    super::function::from_text(
+        rt,
+        "AsyncFunction",
+        &async_function,
+        Intrinsic::AsyncFunction,
+    );
     to_string_tag(rt, &async_function, "AsyncFunction");
 
     let object_prototype = rt.intrinsic(Intrinsic::ObjectPrototype);
@@ -42,6 +48,12 @@ pub(super) fn install(rt: &mut Runtime) {
     rt.set_intrinsic(
         Intrinsic::AsyncGeneratorFunctionPrototype,
         async_generator_function.clone().into(),
+    );
+    super::function::from_text(
+        rt,
+        "AsyncGeneratorFunction",
+        &async_generator_function,
+        Intrinsic::AsyncGeneratorFunction,
     );
     let async_generator = rt.object_with_proto(&async_iterator.clone().into());
     rt.set_intrinsic(

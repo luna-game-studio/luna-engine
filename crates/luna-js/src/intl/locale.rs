@@ -213,12 +213,30 @@ pub fn bytes(locale: &Locale) -> u64 {
     size_of::<Locale>() as u64 + BYTES_PER_CHARACTER * length as u64
 }
 
+/// The entries ICU4X moves while it parses a tag that a unit of fuel pays for.
+const MOVES_PER_UNIT: u64 = 2048;
+
+/// The fuel parsing `text` takes for the entries it moves. ICU4X keeps a tag's variants
+/// and the attributes of its Unicode extension sorted, inserting each where it goes, so `n`
+/// of them in descending order move `n²/2` entries: 40,000 variants took 136 ms where the
+/// same in ascending order took 5 ms (Intel Core i5-14490F). Each subtag of three to eight
+/// characters before a private-use part may be one, and is counted as if it moved every
+/// one before it.
+pub(crate) fn sorting_units(text: &str) -> u64 {
+    let sorted = text
+        .split('-')
+        .take_while(|subtag| !subtag.eq_ignore_ascii_case("x"))
+        .filter(|subtag| (3..=8).contains(&subtag.len()))
+        .count() as u64;
+    sorted * sorted / 2 / MOVES_PER_UNIT
+}
+
 /// The canonical locale `text` names, or `None` when it is not a structurally valid tag;
-/// the room for it is checked and its reading charged first, a unit per 8 characters: a
-/// requested locale is parsed, canonicalized, hashed and copied as it is negotiated, which
-/// for a tag of 40,000 variants takes about four times a loop's unit per 16.
+/// the room for it is checked and its reading charged first, a unit per 8 characters and
+/// the entries its parse moves: a requested locale is parsed, canonicalized, hashed and
+/// copied as it is negotiated.
 pub(crate) fn read(rt: &mut Runtime, text: &str) -> Result<Option<Locale>, Exception> {
-    rt.charge(1 + text.len() as u64 / CHARACTERS_PER_UNIT)?;
+    rt.charge(1 + text.len() as u64 / CHARACTERS_PER_UNIT + sorting_units(text))?;
     let _room = rt.room(size_of::<Locale>() as u64 + BYTES_PER_CHARACTER * text.len() as u64)?;
     Ok(canonical(text))
 }
@@ -238,7 +256,7 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
             rt.ascii(&string)?.unwrap_or_default()
         }
     };
-    rt.charge(1 + text.len() as u64 / BYTES_PER_UNIT)?;
+    rt.charge(1 + text.len() as u64 / BYTES_PER_UNIT + sorting_units(&text))?;
     let _room = rt.room(size_of::<Locale>() as u64 + BYTES_PER_CHARACTER * text.len() as u64)?;
     let options = options::coerce_options_to_object(rt, &arg(args, 1))?;
     let mut locale = update_language_id(rt, &text, &options)?;

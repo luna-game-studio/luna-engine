@@ -13,7 +13,19 @@
 //! is given a string: official QuickJS throws for `null` and `undefined`, where ECMA-262
 //! writes them. A `Date` is made from a value, never from the clock, which the generated
 //! program's host does not have. A count `repeat` and a length `padStart` take is kept
-//! small, so that no string made is long: making one costs luna-js fuel per byte.
+//! small, so that no string made is long: making one costs luna-js fuel per byte. The String
+//! wrapper whose keys are listed is made of what `flat` gives, so that the list of its keys
+//! never comes back as a longer string, round after round.
+//!
+//! It also uses `Array`'s methods, `Map`, `Set`, `WeakMap` and `groupBy`, iterator helpers
+//! over a generator, proxies that log their traps or break an invariant, and weak
+//! references and finalization registries. A proxy is never given to `toSorted`,
+//! `toReversed`, `toSpliced` or `with`, where official QuickJS asks `has` before each
+//! `get`. A weak reference's target and a registered target die only in a cycle, made in a
+//! function that returned, and `gc()` runs before anything tells whether they did: official
+//! QuickJS frees a target whose count reaches zero at once, where luna-js keeps a
+//! dereferenced one to the end of the job, and queues a callback for each cell where
+//! luna-js queues one cleanup for its registry.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -284,7 +296,7 @@ const CALLS: &[&str] = &[
     "String.fromCodePoint(@)",
     "String.raw({ raw: [@, @] }, @)",
     "new String(@).length",
-    "Object.getOwnPropertyNames(new String(@))",
+    "Object.getOwnPropertyNames(new String(flat(@)))",
     "encodeURIComponent(@)",
     "encodeURI(@)",
     "decodeURIComponent(@)",
@@ -693,7 +705,8 @@ impl Generator {
     fn array(&mut self) -> String {
         let array = self.rng.pick(&self.arrays).clone();
         let index = self.rng.below(8);
-        match self.rng.below(8) {
+        let (i, j) = (self.rng.below(6) as i64 - 2, self.rng.below(6) as i64 - 1);
+        match self.rng.below(32) {
             0 => format!("out({array}.push(flat({})));", self.expr(3)),
             1 => format!(
                 "out({array}.push(flat({}), flat({})));",
@@ -705,8 +718,240 @@ impl Generator {
             4 => format!("out(delete {array}[{index}]);"),
             5 => format!("{array}[near({})] = flat({});", self.expr(2), self.expr(2)),
             6 => format!("out({array}.join(), Object.keys({array}));"),
+            7 => {
+                let x = self.expr(2);
+                format!(
+                    "out({array}.indexOf({x}), {array}.lastIndexOf({x}, {i}), {array}.includes({x}, {j}));"
+                )
+            }
+            8 => format!(
+                "out({array}.slice({i}, {}), {array}.at({}));",
+                self.expr(1),
+                self.expr(1)
+            ),
+            9 => format!(
+                "out({array}.splice({i}, {j}, flat({})), {array});",
+                self.expr(2)
+            ),
+            10 => format!(
+                "out({array}.concat([flat({})], flat({}), {array}));",
+                self.expr(2),
+                self.expr(2)
+            ),
+            11 => format!("out({array}.reverse(), {array}.toReversed());"),
+            12 => format!("out({array}.sort(), {array}.length);"),
+            13 => format!(
+                "out({array}.sort(function (x, y) {{ return (x > y) - (x < y); }}), {array}.toSorted(function (x, y) {{ return {}; }}));",
+                self.expr(1)
+            ),
+            14 => format!("out({array}.with({i}, flat({})));", self.expr(2)),
+            15 => format!(
+                "out({array}.toSpliced({i}, {j}, flat({}), 7));",
+                self.expr(2)
+            ),
+            16 => format!("out({array}.fill(flat({}), {i}, {j}));", self.expr(2)),
+            17 => format!(
+                "out({array}.copyWithin({i}, {j}), {array}.copyWithin({j}, {i}, {}));",
+                self.expr(1)
+            ),
+            18 => format!(
+                "out({array}.flat(), [{array}, [{array}, [flat({})]]].flat({}).length, {array}.flatMap(function (v, k) {{ return [v, k]; }}));",
+                self.expr(1),
+                self.rng.below(4)
+            ),
+            19 => format!(
+                "out({array}.map(function (v, k) {{ return [typeof v, k, {}]; }}), {array}.filter(function (v, k) {{ return {}; }}));",
+                self.expr(1),
+                self.expr(1)
+            ),
+            20 => format!(
+                "out({array}.reduce(function (s, v, k) {{ return s + k; }}, 0), {array}.reduceRight(function (s, v) {{ return s + typeof v; }}, \"\"));"
+            ),
+            21 => format!(
+                "out({array}.every(function (v) {{ return {}; }}), {array}.some(function (v) {{ return v === {}; }}));",
+                self.expr(1),
+                self.expr(1)
+            ),
+            22 => {
+                let x = self.expr(1);
+                format!(
+                    "out({array}.find(function (v) {{ return v == {x}; }}), {array}.findIndex(function (v) {{ return v == {x}; }}), {array}.findLast(function (v, k) {{ return k; }}), {array}.findLastIndex(Boolean));"
+                )
+            }
+            23 => format!(
+                "out({array}.shift(), {array}.pop(), {array}.unshift(flat({}), 1), {array});",
+                self.expr(2)
+            ),
+            24 => format!(
+                "out([...{array}.keys()], [...{array}.entries()].length, Array.from({array}, function (v) {{ return typeof v; }}), [...{array}.values()].length);"
+            ),
+            25 => format!(
+                "out(Array.of(flat({}), {i}), Array.from({{ length: {index}, 0: flat({}) }}), Array.from(String({})));",
+                self.expr(2),
+                self.expr(2),
+                self.expr(1)
+            ),
+            26 => format!(
+                "out({array}.join(cap(String({}))), String({array}));",
+                self.expr(1)
+            ),
+            27 => format!(
+                "var al = {{ 0: flat({}), 2: flat({}), length: {index} }}; out(Array.prototype.push.call(al, 1), Array.prototype.join.call(al), Array.prototype.indexOf.call(al, 1), Array.prototype.map.call(al, function (v) {{ return typeof v; }}));",
+                self.expr(2),
+                self.expr(2)
+            ),
+            28 => format!(
+                "out(Array.isArray({array}), Array.prototype.slice.call(String({}), {i}));",
+                self.expr(1)
+            ),
+            29 => format!(
+                "for (var k in {array}) {{ out(k); if (k > 3) break; }} out({array}.lastIndexOf(flat({})));",
+                self.expr(1)
+            ),
+            30 => format!("out({array}.entries().next(), {array}.keys().next().value);"),
             _ => format!("out({array}, {array}.length);"),
         }
+    }
+
+    /// A `Map`, a `Set`, a `WeakMap` and `groupBy` over values the program has: the order
+    /// of entries, SameValueZero keys, entries added while walking, and the set methods.
+    fn collection(&mut self) -> String {
+        let n = self.next;
+        self.next += 1;
+        let (a, b, c, d, e) = (
+            self.expr(1),
+            self.expr(1),
+            self.expr(1),
+            self.expr(1),
+            self.expr(1),
+        );
+        let key = match self.objects.is_empty() {
+            true => "{}".to_string(),
+            false => self.rng.pick(&self.objects).clone(),
+        };
+        let body = match self.rng.below(5) {
+            0 => format!(
+                "var m{n} = new Map([[{a}, flat({b})], [{c}, flat({d})]]); m{n}.set({e}, 1).set({a}, 2); \
+                 out(m{n}.size, m{n}.get({c}), m{n}.has({e}), m{n}.delete({c}), [...m{n}.keys()].map(flat), [...m{n}.values()].map(flat)); \
+                 var w{n} = 0; m{n}.forEach(function (v, k, m) {{ if (++w{n} < 4) m.set(\"k\" + w{n}, v); out(flat(k), flat(v)); }}); \
+                 out([...m{n}.entries()].length, m{n}.get(NaN), m{n}.get(-0));"
+            ),
+            1 => format!(
+                "var s{n} = new Set([{a}, {b}, {c}, {a}]); out(s{n}.size, [...s{n}].map(flat), s{n}.has({d})); \
+                 out([...s{n}.union(new Set([{d}]))].map(flat), [...s{n}.intersection(new Set([{a}, {d}]))].map(flat), \
+                 [...s{n}.difference(new Set([{b}]))].map(flat), [...s{n}.symmetricDifference(new Set([{c}, {e}]))].map(flat)); \
+                 out(s{n}.isSubsetOf(new Set([{a}, {b}, {c}, {d}])), s{n}.isSupersetOf(new Set([{a}])), s{n}.isDisjointFrom(new Set([{e}])), \
+                 s{n}.union(new Map([[{d}, 1]])).size);"
+            ),
+            2 => format!(
+                "var s{n} = new Set([{a}, {b}, {c}]), w{n} = 0; for (var v of s{n}) {{ if (++w{n} > 6) break; out(flat(v)); \
+                 s{n}.delete(v); if (w{n} < 3) s{n}.add(\"x\" + w{n}); }} out([...s{n}].map(flat), s{n}.size); \
+                 var it{n} = s{n}.entries(); s{n}.clear(); out(it{n}.next().done, [...new Set(String({d}).length ? [] : [{e}])].length);"
+            ),
+            3 => format!(
+                "out(Object.groupBy([{a}, {b}, {c}, {d}], function (v, k) {{ return typeof v; }}), \
+                 [...Map.groupBy([{a}, {b}, {c}], function (v) {{ return v === {e}; }})].map(function (e) {{ return [e[0], e[1].length]; }}));"
+            ),
+            _ => format!(
+                "var wm{n} = new WeakMap([[{key}, flat({a})]]), ws{n} = new WeakSet([{key}]); wm{n}.set({{}}, 1); \
+                 out(wm{n}.get({key}), wm{n}.has({key}), wm{n}.has({{}}), ws{n}.has({key}), wm{n}.delete({key}), wm{n}.get({key}), \
+                 ws{n}.delete({key}), ws{n}.has({key})); wm{n}.set({b}, 1);"
+            ),
+        };
+        guarded(&body)
+    }
+
+    /// A generator stepped through iterator helpers, each closing it where ECMA-262 says.
+    fn helpers(&mut self) -> String {
+        let n = self.next;
+        self.next += 1;
+        let (a, b, c, d) = (self.expr(1), self.expr(1), self.expr(1), self.expr(1));
+        let take = self.rng.below(4);
+        let body = format!(
+            "function* H{n}() {{ try {{ yield {a}; yield {b}; yield {c}; yield {d}; }} finally {{ out(\"closed{n}\"); }} }} \
+             out(H{n}().map(function (v, k) {{ return [flat(v), k]; }}).toArray()); \
+             out(H{n}().filter(function (v) {{ return v; }}).take({take}).toArray(), H{n}().drop({take}).toArray().length); \
+             out(H{n}().flatMap(function (v) {{ return [flat(v), \"x\"]; }}).take(3).toArray()); \
+             out(H{n}().reduce(function (s, v) {{ return s + typeof v; }}, \"\"), H{n}().some(function (v) {{ return v === {c}; }}), \
+             H{n}().every(Boolean), H{n}().find(function (v) {{ return typeof v === \"number\"; }})); \
+             H{n}().forEach(function (v) {{ out(\"each\", flat(v)); }}); \
+             out(Iterator.from({{ next: function () {{ return {{ done: true }}; }} }}).toArray(), Iterator.from([{a}, {b}]).map(flat).toArray());"
+        );
+        guarded(&body)
+    }
+
+    /// A proxy that logs its traps, over an object or an array of the program, through an
+    /// operation; or one whose trap breaks an invariant.
+    fn proxy(&mut self) -> String {
+        let n = self.next;
+        self.next += 1;
+        let target = match (
+            self.rng.below(2),
+            self.objects.is_empty(),
+            self.arrays.is_empty(),
+        ) {
+            (0, false, _) | (_, false, true) => self.rng.pick(&self.objects).clone(),
+            (_, _, false) => self.rng.pick(&self.arrays).clone(),
+            _ => "{}".to_string(),
+        };
+        let property = *self.rng.pick(PROPERTIES);
+        let handler = format!(
+            "var log{n} = []; function L{n}(name) {{ return function (t, k) {{ log{n}.push(name + \" \" + String(k)); \
+             return Reflect[name].apply(null, arguments); }}; }} \
+             var p{n} = new Proxy({target}, {{ get: L{n}(\"get\"), set: L{n}(\"set\"), has: L{n}(\"has\"), \
+             deleteProperty: L{n}(\"deleteProperty\"), defineProperty: L{n}(\"defineProperty\"), \
+             getOwnPropertyDescriptor: L{n}(\"getOwnPropertyDescriptor\"), ownKeys: L{n}(\"ownKeys\") }});"
+        );
+        let operation = match self.rng.below(12) {
+            0 => format!("p{n}.{property}"),
+            1 => format!("\"{property}\" in p{n}"),
+            2 => format!("p{n}.{property} = flat({})", self.expr(2)),
+            3 => format!("delete p{n}.{property}"),
+            4 => format!("Object.keys(p{n})"),
+            5 => format!("JSON.stringify(p{n})"),
+            6 => format!("Object.assign({{}}, p{n})"),
+            7 => format!("({{ ...p{n} }})"),
+            8 => format!("Object.entries(p{n}).length"),
+            // A target whose `length` an edge value set would be walked for minutes, logging
+            // each step: such a walk is left out, after its length is read.
+            9 => format!(
+                "Array.prototype.indexOf.call(p{n}.length > 64 ? [] : p{n}, {})",
+                self.expr(1)
+            ),
+            10 => format!("Array.prototype.join.call(p{n}.length > 64 ? [] : p{n})"),
+            _ => {
+                let breaking = format!(
+                    "new Proxy(Object.freeze({{ a: 1 }}), {{ get: function () {{ return {}; }}, has: function () {{ return false; }}, \
+                     ownKeys: function () {{ return [\"b\"]; }} }})",
+                    self.expr(1)
+                );
+                let operation = ["x.a", "\"a\" in x", "Object.keys(x)", "Reflect.ownKeys(x)"]
+                    [self.rng.below(4)];
+                return guarded(&format!("var x = {breaking}; out({operation});"));
+            }
+        };
+        guarded(&format!(
+            "{handler} var r{n} = {operation}; out(r{n}, log{n});"
+        ))
+    }
+
+    /// A weak reference and a finalization registry over an object that dies in a cycle
+    /// and one the program keeps, with `gc()` run before what tells them apart.
+    fn weak(&mut self) -> String {
+        let n = self.next;
+        self.next += 1;
+        let kept = match self.objects.is_empty() {
+            true => "Object".to_string(),
+            false => self.rng.pick(&self.objects).clone(),
+        };
+        let (a, b) = (self.expr(1), self.expr(2));
+        let body = format!(
+            "var f{n} = new FinalizationRegistry(function (held) {{ out(\"fin{n}\", flat(held)); }}); \
+             var w{n} = (function () {{ var t = {{ v: {a} }}; t.self = t; f{n}.register(t, {b}); return new WeakRef(t); }})(); \
+             var x{n} = new WeakRef({kept}); f{n}.register({kept}, 1, {kept}); out(f{n}.unregister({kept}), f{n}.unregister({{}})); \
+             gc(); gc(); out(typeof w{n}.deref(), x{n}.deref() === {kept});"
+        );
+        guarded(&body)
     }
 
     /// A pattern of a few pieces, as a literal writes it.
@@ -1169,7 +1414,11 @@ pub fn generate(seed: u64) -> Generated {
     }
     for _ in 0..25 + g.rng.below(25) {
         match g.rng.below(100) {
-            0..=51 => statements.push(g.simple()),
+            0..=45 => statements.push(g.simple()),
+            46 | 47 => statements.push(g.collection()),
+            48 | 49 => statements.push(g.proxy()),
+            50 => statements.push(g.helpers()),
+            51 => statements.push(g.weak()),
             52 | 53 => statements.push(g.annex_b()),
             54 | 55 => statements.push(g.asynchronous()),
             56 | 57 => statements.push(g.generator()),
@@ -1254,6 +1503,7 @@ fn before_a_limit(luna: &Outcome, oracle: &Outcome) -> Option<(Outcome, Outcome)
             .collect(),
         ended: Ended::Normal,
         limit: None,
+        job_errors: 0,
     };
     Some((cut(luna), cut(oracle)))
 }

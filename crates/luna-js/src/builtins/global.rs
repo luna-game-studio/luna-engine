@@ -35,6 +35,7 @@ pub(super) fn install(rt: &mut Runtime) {
             ("Array", Intrinsic::Array),
             ("Object", Intrinsic::Object),
             ("Function", Intrinsic::Function),
+            ("Iterator", Intrinsic::Iterator),
         ],
     );
     name(
@@ -61,6 +62,7 @@ pub(super) fn install(rt: &mut Runtime) {
             ("Boolean", Intrinsic::Boolean),
             ("String", Intrinsic::String),
             ("Math", Intrinsic::Math),
+            ("Reflect", Intrinsic::Reflect),
             ("Symbol", Intrinsic::Symbol),
         ],
     );
@@ -73,9 +75,21 @@ pub(super) fn install(rt: &mut Runtime) {
             ("Date", Intrinsic::Date),
             ("RegExp", Intrinsic::RegExp),
             ("JSON", Intrinsic::Json),
+            ("Proxy", Intrinsic::Proxy),
+            ("Map", Intrinsic::Map),
+            ("Set", Intrinsic::Set),
+            ("WeakMap", Intrinsic::WeakMap),
+            ("WeakSet", Intrinsic::WeakSet),
         ],
     );
-    name(rt, &[("Promise", Intrinsic::Promise)]);
+    name(
+        rt,
+        &[
+            ("Promise", Intrinsic::Promise),
+            ("WeakRef", Intrinsic::WeakRef),
+            ("FinalizationRegistry", Intrinsic::FinalizationRegistry),
+        ],
+    );
     #[cfg(feature = "intl")]
     name(rt, &[("Intl", Intrinsic::Intl)]);
 }

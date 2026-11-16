@@ -22,6 +22,7 @@ pub(super) fn install(rt: &mut Runtime) {
             ("defineProperties", 2, define_properties),
             ("getOwnPropertyNames", 1, get_own_property_names),
             ("getOwnPropertySymbols", 1, get_own_property_symbols),
+            ("groupBy", 2, super::map::object_group_by),
             ("keys", 1, keys),
             ("values", 1, values),
             ("entries", 1, entries),
@@ -258,6 +259,11 @@ impl Runtime {
         let object = self.to_object(object)?;
         let mut keys = self.own_property_keys(&object)?;
         keys.retain(|key| matches!(self.atoms.key(key.atom()), Key::Symbol(_)) == symbols);
+        self.key_values(&keys)
+    }
+
+    /// An array of `keys` as values.
+    pub(crate) fn key_values(&mut self, keys: &[Name]) -> Completion {
         let _room = self.room(keys.len() as u64 * Room::VALUE)?;
         let mut values = Vec::with_capacity(keys.len());
         for key in keys.iter() {
@@ -562,10 +568,11 @@ pub(super) fn to_string(call: &mut Call<'_>, this: Value, _: &[Value]) -> Comple
     }
     let object = rt.to_object(&this)?;
     let receiver: Value = object.clone().into();
+    let array = rt.is_array(&receiver)?;
     let builtin = match rt.heap.get(&object).class() {
-        Class::Array(_) => "Array",
+        _ if array => "Array",
         Class::Arguments => "Arguments",
-        Class::Function(_) | Class::BoundFunction(_) => "Function",
+        _ if rt.is_callable(&receiver) => "Function",
         Class::Error => "Error",
         Class::Boolean(_) => "Boolean",
         Class::Number(_) => "Number",

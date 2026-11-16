@@ -27,6 +27,8 @@ typedef struct {
     /* Whether QuickJS met one of its limits, and how many lines were printed then. */
     int limited;
     size_t limit_lines;
+    /* How many of the jobs after the program threw. */
+    size_t job_errors;
 } Outcome;
 
 static void push(Text *text, const char *bytes, size_t len)
@@ -83,6 +85,13 @@ void luna_oracle_limit(JSContext *ctx)
     outcome->limited = 1;
     for (i = 0; i < outcome->printed.len; i++)
         outcome->limit_lines += outcome->printed.bytes[i] == '\n';
+}
+
+/* gc(): runs the cycle collector. */
+static JSValue gc(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    JS_RunGC(JS_GetRuntime(ctx));
+    return JS_UNDEFINED;
 }
 
 /* print(...values): a line of the values as strings, a space between them. */
@@ -147,6 +156,7 @@ void luna_oracle_run(const char *source, size_t len, Outcome *outcome)
     JS_SetContextOpaque(ctx, outcome);
     global = JS_GetGlobalObject(ctx);
     JS_SetPropertyStr(ctx, global, "print", JS_NewCFunction(ctx, print, "print", 0));
+    JS_SetPropertyStr(ctx, global, "gc", JS_NewCFunction(ctx, gc, "gc", 0));
     JS_FreeValue(ctx, global);
 
     program = JS_Eval(ctx, source, len, "program.js",
@@ -168,7 +178,7 @@ void luna_oracle_run(const char *source, size_t len, Outcome *outcome)
         }
         JS_FreeValue(ctx, result);
         /* Then the jobs the program queued, and those they queue, unless it did not end.
-           What a job throws is not the program's end. */
+           What a job throws is not the program's end, but counted. */
         while (outcome->ended != ENDED_NEVER) {
             JSContext *job_ctx;
             int ran = JS_ExecutePendingJob(rt, &job_ctx);
@@ -177,6 +187,8 @@ void luna_oracle_run(const char *source, size_t len, Outcome *outcome)
             if (ran < 0) {
                 if (times > ASKED_MOST) {
                     outcome->ended = ENDED_NEVER;
+                } else {
+                    outcome->job_errors++;
                 }
                 JS_FreeValue(ctx, JS_GetException(ctx));
             }

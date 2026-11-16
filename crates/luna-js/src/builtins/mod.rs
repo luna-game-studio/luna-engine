@@ -11,19 +11,26 @@ mod boolean;
 pub(crate) mod date;
 mod date_parse;
 mod error;
+pub(crate) mod finalization_registry;
 mod function;
 mod generator;
 mod global;
 pub(crate) mod iterator;
 mod json;
+pub(crate) mod map;
 mod math;
 mod number;
 mod object;
 pub(crate) mod promise;
+mod proxy;
+mod reflect;
 pub(crate) mod regexp;
+mod set;
 mod string;
 mod symbol;
 mod uri;
+pub(crate) mod weak;
+pub(crate) mod weak_ref;
 
 use crate::atom::{Atom, Name};
 use crate::heap::{Ref, Value};
@@ -60,9 +67,16 @@ pub(crate) fn install(rt: &mut Runtime) {
     boolean::install(rt);
     symbol::install(rt);
     math::install(rt);
+    reflect::install(rt);
+    proxy::install(rt);
     iterator::install(rt);
+    map::install(rt);
+    set::install(rt);
+    weak::install(rt);
     generator::install(rt);
     promise::install(rt);
+    weak_ref::install(rt);
+    finalization_registry::install(rt);
     async_::install(rt);
     number::install(rt);
     bigint::install(rt);
@@ -189,7 +203,11 @@ impl Runtime {
             return Err(self.type_error("the list of values is not an object"));
         };
         let too_long = |rt: &mut Runtime| rt.range_error("too many arguments in a function call");
-        if let Some(elements) = self.heap.get(&object).fast_elements() {
+        let dense =
+            |rt: &Runtime, elements: &[Value]| elements.len() as u32 == rt.array_length(&object);
+        if let Some(elements) = self.heap.get(&object).fast_elements()
+            && dense(self, elements)
+        {
             if elements.len() > max {
                 return Err(too_long(self));
             }

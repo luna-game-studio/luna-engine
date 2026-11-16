@@ -1,7 +1,8 @@
 // The own property keys, in order, of the global object and of every intrinsic of ECMA-262
 // clauses 19 and 20: Object, Function, Boolean, Symbol, Error, the native errors and
 // AggregateError, each with its prototype, and %ThrowTypeError%; and of those of the later
-// clauses luna-js has: Number, Math, BigInt, String, JSON, Date, RegExp; and ECMA-402's
+// clauses luna-js has: Number, Math, BigInt, String, JSON, Date, RegExp, Array, Map, Set,
+// WeakMap, WeakSet, Reflect, Proxy, WeakRef, FinalizationRegistry; and ECMA-402's
 // Intl with its constructors. ECMA-262 orders an
 // object's keys by when each was created and leaves the order an implementation creates
 // an intrinsic's properties in to it; luna-js creates them in official QuickJS's order.
@@ -16,10 +17,13 @@
 //     Symbol.toStringTag, Symbol.dispose, Symbol.asyncDispose, Error.isError,
 //     Function.prototype's fileName, lineNumber and columnNumber, Math.sumPrecise,
 //     JSON.isRawJSON and JSON.rawJSON, Promise.allKeyed and Promise.allSettledKeyed, and the
-//     iterator helpers chunks, windows, includes and join with Iterator.prototype[Symbol.dispose]
+//     Array.fromAsync, Iterator.concat, Iterator.zip and Iterator.zipKeyed, Map's and WeakMap's getOrInsert and getOrInsertComputed, the iterator
+//     helpers chunks, windows, includes and join with
+//     Iterator.prototype[Symbol.dispose]
 //     and AsyncIterator.prototype[Symbol.asyncDispose];
 //   - %IntlSegmentIteratorPrototype%'s Symbol.toStringTag, which ECMA-402 gives it and
 //     official QuickJS does not;
+//   - Set.groupBy, which official QuickJS gives Set as well as Map and ECMA-262 does not;
 //   - `stack`, a departure: luna-js gives an error an own `stack` in its own format, where
 //     QuickJS has an accessor on Error.prototype.
 //
@@ -54,14 +58,13 @@ list("globalThis", globalThis, [
     "InternalError", "SuppressedError", "DisposableStack", "AsyncDisposableStack",
     "[Symbol.toStringTag]",
 ], [
-    "Iterator", "eval", "Reflect",
-    "Proxy", "Map", "Set", "WeakMap", "WeakSet", "ArrayBuffer", "SharedArrayBuffer",
+    "eval",
+    "ArrayBuffer", "SharedArrayBuffer",
     "Uint8ClampedArray", "Int8Array", "Uint8Array", "Int16Array", "Uint16Array",
     "Int32Array", "Uint32Array", "BigInt64Array", "BigUint64Array", "Float16Array",
-    "Float32Array", "Float64Array", "DataView", "Atomics", "WeakRef",
-    "FinalizationRegistry",
+    "Float32Array", "Float64Array", "DataView", "Atomics",
 ]);
-list("Object", Object, [], ["groupBy"]);
+list("Object", Object, [], []);
 list("Object.prototype", Object.prototype, [], []);
 list("Function", Function, [], []);
 list("Function.prototype", Function.prototype, ["fileName", "lineNumber", "columnNumber"], []);
@@ -84,6 +87,8 @@ list("a bound function", (function f(a, b) {}).bind(null, 1), [], []);
 list("Number", Number, [], []);
 list("Number.prototype", Number.prototype, [], []);
 list("Math", Math, ["sumPrecise"], []);
+list("Reflect", Reflect, [], []);
+list("Proxy", Proxy, [], []);
 list("BigInt", BigInt, [], []);
 list("BigInt.prototype", BigInt.prototype, [], []);
 list("JSON", JSON, ["isRawJSON", "rawJSON"], []);
@@ -95,6 +100,26 @@ list("a regular expression", /a/g, [], []);
 list("%RegExpStringIteratorPrototype%", Object.getPrototypeOf(/a/[Symbol.matchAll]("")), [], []);
 list("String", String, [], []);
 list("String.prototype", String.prototype, [], []);
+list("Array", Array, ["fromAsync"], []);
+list("Array.prototype", Array.prototype, [], []);
+list("Array.prototype[Symbol.unscopables]", Array.prototype[Symbol.unscopables], [], []);
+list("%ArrayIteratorPrototype%", Object.getPrototypeOf([][Symbol.iterator]()), [], []);
+list("an array", [1, 2], [], []);
+var upsert = ["getOrInsert", "getOrInsertComputed"];
+list("Map", Map, [], []);
+list("Map.prototype", Map.prototype, upsert, []);
+list("%MapIteratorPrototype%", Object.getPrototypeOf(new Map().keys()), [], []);
+list("Set", Set, ["groupBy"], []);
+list("Set.prototype", Set.prototype, [], []);
+list("%SetIteratorPrototype%", Object.getPrototypeOf(new Set().keys()), [], []);
+list("WeakMap", WeakMap, [], []);
+list("WeakMap.prototype", WeakMap.prototype, upsert, []);
+list("WeakSet", WeakSet, [], []);
+list("WeakSet.prototype", WeakSet.prototype, [], []);
+list("WeakRef", WeakRef, [], []);
+list("WeakRef.prototype", WeakRef.prototype, [], []);
+list("FinalizationRegistry", FinalizationRegistry, [], []);
+list("FinalizationRegistry.prototype", FinalizationRegistry.prototype, [], []);
 
 // ECMA-402's: Intl and its constructors, each with its prototype. Never compared: what the
 // 13th edition adds to Intl.Locale (variants, firstDayOfWeek and the locale-info getters).
@@ -120,18 +145,21 @@ list("an AggregateError", new AggregateError([], "m", { cause: 1 }), ["stack"], 
 list("Promise", Promise, ["allKeyed", "allSettledKeyed"], []);
 list("Promise.prototype", Promise.prototype, [], []);
 var GeneratorFunction = Object.getPrototypeOf(function* () {});
-list("%GeneratorFunction.prototype%", GeneratorFunction, [], ["constructor"]);
+list("%GeneratorFunction.prototype%", GeneratorFunction, [], []);
+list("GeneratorFunction", GeneratorFunction.constructor, [], []);
 list("%GeneratorPrototype%", GeneratorFunction.prototype, [], []);
 list("%IteratorPrototype%", Object.getPrototypeOf(GeneratorFunction.prototype), [
     "chunks", "windows", "includes", "join", "[Symbol.dispose]",
-], [
-    "drop", "filter", "flatMap", "map", "take", "every", "find", "forEach", "some", "reduce",
-    "toArray", "constructor", "[Symbol.toStringTag]",
-]);
+], []);
+list("Iterator", Iterator, ["concat", "zip", "zipKeyed"], []);
+list("%IteratorHelperPrototype%", Object.getPrototypeOf([].values().map(String)), [], []);
+list("%WrapForValidIteratorPrototype%", Object.getPrototypeOf(Iterator.from({ next: 0 })), [], []);
 var AsyncFunction = Object.getPrototypeOf(async function () {});
-list("%AsyncFunction.prototype%", AsyncFunction, [], ["constructor"]);
+list("%AsyncFunction.prototype%", AsyncFunction, [], []);
+list("AsyncFunction", AsyncFunction.constructor, [], []);
 var AsyncGeneratorFunction = Object.getPrototypeOf(async function* () {});
-list("%AsyncGeneratorFunction.prototype%", AsyncGeneratorFunction, [], ["constructor"]);
+list("%AsyncGeneratorFunction.prototype%", AsyncGeneratorFunction, [], []);
+list("AsyncGeneratorFunction", AsyncGeneratorFunction.constructor, [], []);
 list("%AsyncGeneratorPrototype%", AsyncGeneratorFunction.prototype, [], []);
 list("%AsyncIteratorPrototype%", Object.getPrototypeOf(AsyncGeneratorFunction.prototype), ["[Symbol.asyncDispose]"], []);
 list("a generator function", function* g(a) {}, [], []);

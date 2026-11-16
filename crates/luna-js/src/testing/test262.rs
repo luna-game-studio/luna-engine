@@ -591,13 +591,15 @@ impl Run {
 }
 
 impl Host {
-    /// Gives the global object `$262`, test262's host object, with `global` and `gc`.
-    fn install_262(&mut self) {
+    /// Gives the global object `$262`, test262's host object, with `global` and `gc`, which
+    /// lets go what `WeakRef`s kept and runs the cycle pass.
+    pub fn install_262(&mut self) {
         fn gc(
             call: &mut crate::object::Call<'_>,
             _: Value,
             _: &[Value],
         ) -> crate::object::Completion {
+            call.rt.clear_kept();
             call.rt.collect();
             Ok(Value::UNDEFINED)
         }
