@@ -1373,6 +1373,20 @@ macro_rules! record {
 ///     assert!(counter::table().starts_with(r#"{"api":{"name":"counter.v1","minor":0}"#));
 /// }
 /// ```
+///
+/// A status is one of the codes, not another item of [`status`]:
+///
+/// ```compile_fail
+/// luna_abi::record! { pub struct V = "t.v1::V" { value: u32 } }
+/// luna_abi::api! {
+///     pub mod t = "t.v1", minor 0 {
+///         0 => #[since(0)] #[thread(chunk)] #[status(OK, name)] fn get(V) -> V;
+///     }
+/// }
+/// fn main() {
+///     t::table();
+/// }
+/// ```
 #[macro_export]
 macro_rules! api {
     ($(#[$m:meta])* $vis:vis mod $module:ident = $name:literal, minor $minor:literal {
@@ -1392,7 +1406,7 @@ macro_rules! api {
 
             /// The table's description.
             pub fn table() -> String {
-                $($($(let _ = $crate::status::$st;)*)?)*
+                $($($(let _: i32 = $crate::status::$st;)*)?)*
                 $crate::api_json($name, $minor, &[$($crate::ApiEntry {
                     name: stringify!($f),
                     since: $since,

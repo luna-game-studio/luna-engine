@@ -467,7 +467,7 @@ macro_rules! api {
 
             /// The table's description.
             pub fn table() -> $crate::ApiDesc {
-                $($($(let _ = $crate::__status::$st;)*)?)*
+                $($($(let _: i32 = $crate::__status::$st;)*)?)*
                 $crate::ApiDesc::__declared($name, $minor, vec![$(
                     $crate::__declared_entry::<$in, $out>(
                         stringify!($f),
