@@ -467,3 +467,85 @@ fn arrays_emptied_by_pop_splice_or_a_lower_length_hold_no_more_than_they_count()
     }
     assert!(failed.is_empty(), "{failed:#?}");
 }
+
+#[test]
+fn each_wait_async_is_accounted_at_least_what_the_host_holds_for_it() {
+    // Waits on one lane, and each on a lane of its own.
+    let mut failed = Vec::new();
+    for lane in ["0", "i"] {
+        let _one = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut host = Host::with_limits(Limits::default());
+        let setup =
+            "var ia = new Int32Array(new SharedArrayBuffer(1 << 20)); Atomics.waitAsync(ia, 0, 0);";
+        host.run("setup.js", setup).unwrap();
+        host.rt.collect();
+        let (live, accounted) = (LIVE.load(Ordering::Relaxed), host.rt.heap.accounted());
+        let work = format!("for (var i = 1; i < 20001; i++) Atomics.waitAsync(ia, {lane}, 0);");
+        host.run("work.js", &work).unwrap();
+        host.rt.collect();
+        let held = LIVE.load(Ordering::Relaxed) - live;
+        let counted = host.rt.heap.accounted() - accounted;
+        println!(
+            "lane {lane}: the host holds {} B a wait, {} B accounted",
+            held / 20000,
+            counted / 20000
+        );
+        if held as u64 > counted {
+            failed.push(format!("lane {lane}: {held} B held, {counted} B accounted"));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+#[test]
+fn waits_without_end_stop_within_the_cap() {
+    let (ended, peak) = peak_during(
+        "var ia = new Int32Array(new SharedArrayBuffer(1 << 20));",
+        "for (var i = 0; ; i++) Atomics.waitAsync(ia, i & 0x3ffff, 0);",
+    );
+    assert_eq!(ended, Err(Some(Terminated::Memory)));
+    assert!(
+        peak < CAP as usize + (CAP as usize >> 3),
+        "{} MiB",
+        peak >> 20
+    );
+}
+
+#[test]
+fn buffers_and_typed_arrays_check_the_room_before_they_allocate() {
+    // A buffer made, resized, transferred or grown past the cap, and the lists a conversion,
+    // a sort, a filter and `from` hold: each ends out of memory before the host holds more
+    // than the cap.
+    let works = [
+        ("", "new ArrayBuffer(64 << 20);"),
+        (
+            "var b = new ArrayBuffer(0, { maxByteLength: 64 << 20 });",
+            "b.resize(64 << 20);",
+        ),
+        ("var b = new ArrayBuffer(8);", "b.transfer(64 << 20);"),
+        ("", "new SharedArrayBuffer(8, { maxByteLength: 64 << 20 });"),
+        (
+            "var u = new Uint8Array(4 << 20), f = new Float64Array(4 << 20);",
+            "f.set(u);",
+        ),
+        ("var u = new Uint8Array(4 << 20);", "u.sort();"),
+        (
+            "var u = new Uint8Array(4 << 20);",
+            "u.filter(Number.isInteger);",
+        ),
+        ("var u = new Uint8Array(4 << 20);", "Uint8Array.from(u);"),
+        // A list that fits, held while the array it fills is made.
+        ("var u = new Uint8Array(3 << 19);", "Float64Array.from(u);"),
+    ];
+    let mut failed = Vec::new();
+    for (setup, work) in works {
+        let (ended, peak) = peak_during(setup, work);
+        // A list grows by doubling, so it may reach the cap before its room fails.
+        if ended != Err(Some(Terminated::Memory)) || peak >= CAP as usize * 5 / 4 {
+            failed.push(format!("{work}: {ended:?}, {} MiB", peak >> 20));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}

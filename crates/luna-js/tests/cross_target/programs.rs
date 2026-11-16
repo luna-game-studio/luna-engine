@@ -188,3 +188,23 @@ pub fn jobs() -> Vec<u64> {
         global(&mut host, "total"),
     ]
 }
+
+/// Shared memory in a runtime that asks to block: whether `Atomics.wait` threw, whether
+/// `$262.agent` exists, and what `Atomics` operations and a grown shared buffer give.
+pub fn shared_memory() -> Vec<u64> {
+    let mut host = Host::new();
+    host.rt.set_can_block(true);
+    host.install_262();
+    let source = "
+        var a = new Int32Array(new SharedArrayBuffer(8, { maxByteLength: 16 }));
+        var threw = 0; try { Atomics.wait(a, 0, 1, 0); } catch (e) { threw = e instanceof TypeError ? 1 : 2; }
+        var agent = typeof $262.agent === 'undefined' ? 0 : 1;
+        Atomics.add(a, 0, 5); Atomics.store(a, 1, 7); a.buffer.grow(16);
+        var sum = Atomics.load(a, 0) + Atomics.exchange(a, 1, 0) * 10 + a.length * 100;";
+    host.run("program.js", source).unwrap();
+    vec![
+        global(&mut host, "threw"),
+        global(&mut host, "agent"),
+        global(&mut host, "sum"),
+    ]
+}

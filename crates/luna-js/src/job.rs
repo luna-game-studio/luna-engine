@@ -70,9 +70,11 @@ impl Runtime {
     /// what ends a job: a limit, or an exception a job does not catch, which then fails the
     /// drain and leaves the rest queued.
     /// What a `WeakRef` kept is let go when the script before the drain ends and when each
-    /// job ends.
+    /// job ends. The `Atomics.waitAsync` waits notified or timed out since are settled
+    /// before the first job and after each.
     pub fn run_jobs(&mut self) -> Result<(), Exception> {
         self.end_job();
+        self.take_settlements();
         while let Some(job) = self.jobs.queue.pop_front() {
             if self.jobs.queue.is_empty() {
                 self.jobs.room = None;
@@ -91,6 +93,7 @@ impl Runtime {
             let ran = self.settle(ran.map(|()| Value::UNDEFINED));
             self.end_job();
             ran?;
+            self.take_settlements();
         }
         Ok(())
     }

@@ -764,6 +764,22 @@ fn long_work() -> Vec<(&'static str, String, String)> {
              var p = new Proxy({}, { ownKeys: function () { return keys; } });",
             "Reflect.ownKeys(p);",
         ),
+        (
+            "ArrayBuffer, SharedArrayBuffer and DataView",
+            "var b = new ArrayBuffer(4 << 20, { maxByteLength: 8 << 20 });",
+            "b.resize(8 << 20);",
+        ),
+        (
+            "typed arrays' methods",
+            "var big = new Float64Array(1 << 20);",
+            "big.map(function (x) { return x; }).indexOf(1);",
+        ),
+        (
+            "Atomics.notify",
+            "var lane = new Int32Array(new SharedArrayBuffer(4));
+             for (var i = 0; i < 20000; i++) Atomics.waitAsync(lane, 0, 0);",
+            "Atomics.notify(lane, 0);",
+        ),
     ];
     cases
         .into_iter()
@@ -1029,6 +1045,39 @@ const UNPAID_STEPS: &[(&str, &str)] = &[
         "var m = new Map(); for (var i = 0; i < 100000; i++) m.set(i, i);",
         "try { m.forEach(function () { for (var j = 0; j < 1000; j++) m.clear(); throw 0; }); }
          catch (e) {}",
+    ),
+    // Each walk of buffers and typed arrays alone: their bytes filled, reversed, copied,
+    // allocated or copied a byte at a time, and their elements converted, sorted (by the
+    // default order, and by a native comparator, whose calls cost nothing more), searched,
+    // copied into a new array, read from an array-like or walked with a native callback.
+    // (A callback's or comparator's call is charged as a call besides.)
+    ("var u = new Uint8Array(1 << 20);", "u.fill(1);"),
+    ("var u = new Uint8Array(1 << 20);", "u.reverse();"),
+    ("var u = new Uint8Array(1 << 20), v = new Uint8Array(1 << 20);", "v.set(u);"),
+    ("", "new ArrayBuffer(1 << 20);"),
+    ("var u = new Uint8Array(1 << 18), f = new Float32Array(1 << 18);", "f.set(u);"),
+    ("var u = new Uint8Array(2048);", "u.sort();"),
+    ("var u = new Uint8Array(2048);", "u.sort(Math.min);"),
+    ("var u = new Uint8Array(1 << 18);", "u.indexOf(1);"),
+    ("var u = new Uint8Array(1 << 18);", "u.includes(1);"),
+    ("var u = new Uint8Array(1 << 18);", "u.lastIndexOf(1);"),
+    ("var u = new Uint8Array(1 << 18);", "u.with(0, 1);"),
+    ("var u = new Uint8Array(1 << 18);", "u.toReversed();"),
+    // An array-like whose elements are its own, so reading one walks no prototype.
+    ("var like = { length: 1 << 18 }; for (var i = 0; i < 1 << 18; i++) like[i] = 0;", "new Uint8Array(like);"),
+    (
+        "var u = new Uint8Array(1 << 18), like = { length: 1 << 18 };
+         for (var i = 0; i < 1 << 18; i++) like[i] = 0;",
+        "u.set(like);",
+    ),
+    ("var like = { length: 1 << 18 }; for (var i = 0; i < 1 << 18; i++) like[i] = 0;", "Uint8Array.from(like);"),
+    ("var u = new Uint8Array(1 << 18);", "u.forEach(Math.abs);"),
+    ("var u = new Uint8Array(1 << 18);", "u.reduce(Math.max);"),
+    (
+        "var s = new Uint8Array(1 << 20), c = {};
+         c[Symbol.species] = function (n) { return new Uint8Array(s.buffer, 1, n); };
+         s.constructor = c;",
+        "s.slice(0, (1 << 20) - 1);",
     ),
 ];
 

@@ -26,6 +26,16 @@
 //! QuickJS frees a target whose count reaches zero at once, where luna-js keeps a
 //! dereferenced one to the end of the job, and queues a callback for each cell where
 //! luna-js queues one cleanup for its registry.
+//!
+//! It also uses `ArrayBuffer`, `SharedArrayBuffer`, `DataView`, typed arrays and `Atomics`
+//! on one thread, where it stores no NaN (the bits of a stored NaN are the engine's), never
+//! grows a shared buffer (official QuickJS, run without a host's allocator for shared
+//! buffers, allocates only their first length and reads past it once they grow), never
+//! resizes a buffer that is not resizable or transfers one past its maximum, and starts a
+//! view that tracks a resizable buffer at 0: in each of these official QuickJS throws
+//! another error than ECMA-262's. Nor does it ask an `Int8Array` for `lastIndexOf`, where
+//! official QuickJS compares a negative value with the element's unsigned byte and never
+//! finds it.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -436,6 +446,10 @@ const START: &[&str] = &[
     "function cap(x) { return typeof x === \"string\" && x.length > 40 ? \"long\" + x.length : x; }",
     "function flat(x) { return Array.isArray(x) ? x.length : cap(x); }",
     "function near(x) { if (typeof x === \"symbol\") return x; x = \"\" + x; return x === \"length\" || +x > 16 ? \"far\" : x; }",
+    "function nonan(x) { try { var n = +x; } catch (e) { return x; } return n !== n ? 0 : x; }",
+    "function grow(b, n) { return b.resize && b.resizable ? b.resize(n) : 0; }",
+    "function small(x) { return typeof x === \"number\" && x > 64 ? 64 : x; }",
+    "function bytes(b) { try { var d = new DataView(b), r = []; for (var i = 0; i < d.byteLength; i++) r.push(d.getUint8(i)); return r.join(); } catch (e) { return e.constructor.name; } }",
     "function shown(m) { return m === null ? m : [m.index, m.length, m[0], m[1], m[2], m.groups === undefined ? \"none\" : Object.keys(m.groups), m.groups && m.groups.n, m.indices === undefined ? \"none\" : m.indices[0]]; }",
 ];
 
@@ -954,6 +968,209 @@ impl Generator {
         guarded(&body)
     }
 
+    /// An `ArrayBuffer`, resizable or not, or a `SharedArrayBuffer`, and a `DataView` over
+    /// it: stores and loads of every type in both byte orders, resizes, slices, transfers,
+    /// and a buffer detached or shrunk by a conversion in the middle of a store. Every length
+    /// a program gives is at most 64, through `small`.
+    fn buffer(&mut self) -> String {
+        const TYPES: &[&str] = &[
+            "Int8",
+            "Uint8",
+            "Int16",
+            "Uint16",
+            "Int32",
+            "Uint32",
+            "Float16",
+            "Float32",
+            "Float64",
+            "BigInt64",
+            "BigUint64",
+        ];
+        let n = self.next;
+        self.next += 1;
+        let (value, index, length) = (self.expr(1), self.expr(1), self.expr(1));
+        // The bits of a NaN stored are the engine's to choose: none is stored.
+        let value = format!("nonan({value})");
+        let kind = *self.rng.pick(TYPES);
+        let other = *self.rng.pick(TYPES);
+        let little = self.boolean();
+        let (len, max, offset) = (
+            self.rng.below(17),
+            16 + self.rng.below(17),
+            self.rng.below(9),
+        );
+        // A view that tracks a resizable buffer starts at 0: official QuickJS throws a
+        // `RangeError` where one that starts past the buffer's end is out of bounds, which
+        // ECMA-262 makes a `TypeError`.
+        let (options, offset) = match self.rng.below(3) {
+            0 => (String::new(), offset),
+            _ => (format!(", {{ maxByteLength: {max} }}"), 0),
+        };
+        let make = match self.rng.below(4) {
+            0 => format!("new SharedArrayBuffer({len}{options})"),
+            _ => format!("new ArrayBuffer({len}{options})"),
+        };
+        let setup = format!(
+            "var b{n} = {make}, d{n} = new DataView(b{n}, {offset} > b{n}.byteLength ? 0 : {offset});"
+        );
+        let body = match self.rng.below(7) {
+            0 => format!(
+                "d{n}.set{kind}(small({index}), {value}, {little}); \
+                 out(d{n}.get{kind}(small({index}), {little}), d{n}.get{other}(0, {}), bytes(b{n}));",
+                !little
+            ),
+            1 => format!(
+                "d{n}.set{kind}(0, {value}); grow(b{n}, small({length})); \
+                 out(b{n}.byteLength, d{n}.byteLength, d{n}.byteOffset, bytes(b{n})); out(d{n}.get{kind}(0));"
+            ),
+            2 => format!(
+                "d{n}.set{kind}(0, {value}); var s{n} = b{n}.slice({index}, small({length})); \
+                 out(s{n}.byteLength, Object.prototype.toString.call(s{n}), bytes(s{n}), bytes(b{n}));"
+            ),
+            // Within the maximum: official QuickJS throws a `TypeError` for a resizable
+            // buffer's transfer past it, which ECMA-262 makes a `RangeError`.
+            3 => format!(
+                "d{n}.set{kind}(0, {value}); var t{n} = b{n}.transfer{}({}); \
+                 out(b{n}.detached, b{n}.byteLength, t{n}.byteLength, t{n}.resizable, t{n}.maxByteLength, bytes(t{n})); \
+                 out(d{n}.byteLength, d{n}.byteOffset); out(d{n}.get{kind}(0));",
+                if self.boolean() { "" } else { "ToFixedLength" },
+                match self.rng.below(17) {
+                    16 => String::new(),
+                    len => len.to_string(),
+                }
+            ),
+            4 => format!(
+                "d{n}.set{kind}(0, {{ valueOf: function () {{ b{n}.transfer ? b{n}.transfer() : 0; return 1; }} }}); \
+                 out(b{n}.byteLength, d{n}.byteLength, bytes(b{n}));"
+            ),
+            5 => format!(
+                "d{n}.set{kind}({index}, {{ valueOf: function () {{ grow(b{n}, b{n}.resize ? 1 : small({length})); return 1n; }} }}); \
+                 out(b{n}.byteLength, d{n}.byteLength, bytes(b{n}));"
+            ),
+            _ => format!(
+                "out(b{n}.byteLength, b{n}.maxByteLength, b{n}.resizable, b{n}.growable, b{n}.detached, \
+                 ArrayBuffer.isView(d{n}), ArrayBuffer.isView(b{n}), d{n}.buffer === b{n}); \
+                 out(new DataView(b{n}, small({index}), small({length})).byteLength);"
+            ),
+        };
+        guarded(&format!("{setup} {body}"))
+    }
+
+    /// A typed array of any kind, over a fixed, resizable or shared buffer: stores with
+    /// each kind's conversion, its methods, keys that are numbers' texts or not, copies to
+    /// another kind, and a buffer shrunk, grown or detached in the middle of a method.
+    fn typed(&mut self) -> String {
+        const KINDS: &[&str] = &[
+            "Int8Array",
+            "Uint8Array",
+            "Uint8ClampedArray",
+            "Int16Array",
+            "Uint16Array",
+            "Int32Array",
+            "Uint32Array",
+            "Float16Array",
+            "Float32Array",
+            "Float64Array",
+            "BigInt64Array",
+            "BigUint64Array",
+        ];
+        let n = self.next;
+        self.next += 1;
+        let kind = *self.rng.pick(KINDS);
+        let other = *self.rng.pick(KINDS);
+        let big = kind.starts_with("Big");
+        let [a, b, c, v] = [0; 4].map(|_| {
+            let value = self.expr(1);
+            // A kind of BigInts is mostly given BigInts, so that more than its errors run.
+            match big && self.rng.chance(70) {
+                true => format!(
+                    "BigInt.asIntN(64, BigInt(typeof ({value}) === \"bigint\" ? {value} : 3))"
+                ),
+                false => format!("nonan({value})"),
+            }
+        });
+        let index = self.expr(1);
+        let last_index_of = match kind {
+            "Int8Array" => "\"not asked\"".to_string(),
+            _ => format!("t{n}.lastIndexOf({b})"),
+        };
+        let key = *self.rng.pick(&[
+            "\"-0\"",
+            "\"1.5\"",
+            "\"01\"",
+            "\"1e1\"",
+            "-1",
+            "1",
+            "\"1\"",
+            "4294967296",
+            "\"Infinity\"",
+        ]);
+        let (len, max) = (2 + self.rng.below(6), 8 + self.rng.below(9));
+        let buffer = match self.rng.below(4) {
+            0 => format!(
+                "new ArrayBuffer({len} * {kind}.BYTES_PER_ELEMENT, {{ maxByteLength: {max} * {kind}.BYTES_PER_ELEMENT }})"
+            ),
+            1 => format!(
+                "new SharedArrayBuffer({len} * {kind}.BYTES_PER_ELEMENT, {{ maxByteLength: {max} * {kind}.BYTES_PER_ELEMENT }})"
+            ),
+            _ => format!("new ArrayBuffer({len} * {kind}.BYTES_PER_ELEMENT)"),
+        };
+        let setup = format!(
+            "var b{n} = {buffer}, t{n} = new {kind}(b{n}); t{n}.set([{a}, {b}, {c}].slice(0, t{n}.length)); \
+             function show{n}(t) {{ try {{ return [t.length, Array.from(t)]; }} catch (e) {{ return e; }} }}"
+        );
+        let body = match self.rng.below(11) {
+            0 => format!(
+                "t{n}[small({index})] = {v}; t{n}[{key}] = {v}; out(show{n}(t{n}), t{n}[{key}], {key} in t{n}, Object.keys(t{n}), \
+                 Reflect.defineProperty(t{n}, {key}, {{ value: {v} }}), delete t{n}[{key}], Object.getOwnPropertyDescriptor(t{n}, {key}));"
+            ),
+            1 => format!(
+                "out(t{n}.at(-1), t{n}.indexOf({a}), {last_index_of}, t{n}.includes({c}), t{n}.join(\"|\"), \
+                 show{n}(t{n}.with(0, {v})), show{n}(t{n}.toReversed()), show{n}(t{n}.toSorted()), [...t{n}.entries()].length);"
+            ),
+            2 => format!(
+                "out(show{n}(t{n}.map(function (x, i) {{ return i % 2 ? x : {v}; }})), show{n}(t{n}.filter(function (x) {{ return x == {a}; }})), \
+                 t{n}.reduce(function (s, x) {{ return s + \",\" + x; }}, \"\"), t{n}.findLast(function (x) {{ return x == {b}; }}), \
+                 t{n}.findIndex(function (x) {{ return x == {c}; }}), t{n}.every(function (x) {{ return x == x; }}));"
+            ),
+            3 => format!(
+                "t{n}.fill({v}, small({index})); t{n}.reverse(); t{n}.copyWithin(1, 0); out(show{n}(t{n}), show{n}(t{n}.subarray(1)), show{n}(t{n}.slice(-2)));"
+            ),
+            4 => format!(
+                "var o{n} = new {other}(t{n}.length + 1); o{n}.set(t{n}, 1); out(show{n}(o{n}), show{n}(new {other}(t{n})), show{n}({kind}.from([{a}, {b}])), show{n}({kind}.of({c})));"
+            ),
+            5 => format!(
+                "out(show{n}(t{n}.map(function (x, i) {{ if (i === 0) grow(b{n}, b{n}.resize ? {kind}.BYTES_PER_ELEMENT : {max} * {kind}.BYTES_PER_ELEMENT); return x; }})), show{n}(t{n}), t{n}.byteLength, t{n}.byteOffset);"
+            ),
+            6 => format!(
+                "t{n}.fill({{ valueOf: function () {{ b{n}.transfer ? b{n}.transfer() : 0; return 1; }} }}); out(show{n}(t{n}), t{n}.byteLength);"
+            ),
+            7 => format!(
+                "t{n}.sort(function (x, y) {{ return x < y ? 1 : x > y ? -1 : 0; }}); out(show{n}(t{n})); \
+                 grow(b{n}, b{n}.resize ? {kind}.BYTES_PER_ELEMENT : {max} * {kind}.BYTES_PER_ELEMENT); out(show{n}(t{n}), t{n}[0], t{n}[1], 1 in t{n});"
+            ),
+            8 => format!(
+                "var s{n} = new {kind}(b{n}, {kind}.BYTES_PER_ELEMENT); var f{n} = new {kind}(b{n}, 0, 1); grow(b{n}, small({index})); \
+                 out(show{n}(s{n}), show{n}(f{n}), s{n}.byteOffset, f{n}.length, Object.isExtensible(t{n}));"
+            ),
+            9 => format!(
+                "[function () {{ return Atomics.add(t{n}, small({index}), {a}); }}, function () {{ return Atomics.sub(t{n}, 0, {b}); }}, \
+                 function () {{ return Atomics.and(t{n}, 1, {c}); }}, function () {{ return Atomics.or(t{n}, 0, {v}); }}, \
+                 function () {{ return Atomics.xor(t{n}, 1, {a}); }}, function () {{ return Atomics.exchange(t{n}, 0, {b}); }}, \
+                 function () {{ return Atomics.compareExchange(t{n}, 0, {c}, {v}); }}, function () {{ return Atomics.load(t{n}, {key}); }}, \
+                 function () {{ return Atomics.store(t{n}, 1, {v}); }}, function () {{ return Atomics.notify(t{n}, 0, {index}); }}, \
+                 function () {{ return JSON.stringify(Atomics.waitAsync(t{n}, 0, {a}, 0)); }}, \
+                 function () {{ return Atomics.isLockFree({kind}.BYTES_PER_ELEMENT); }}].forEach(function (f) {{ \
+                 try {{ out(f()); }} catch (e) {{ out(e); }} }}); out(show{n}(t{n}));"
+            ),
+            _ => format!(
+                "var k{n} = []; for (var p in t{n}) k{n}.push(p); out(k{n}, Object.prototype.toString.call(t{n}), t{n}[Symbol.toStringTag], \
+                 {kind}.BYTES_PER_ELEMENT, t{n}.toString(), String(t{n}.toLocaleString()).length > 0);"
+            ),
+        };
+        guarded(&format!("{setup} {body}"))
+    }
+
     /// A pattern of a few pieces, as a literal writes it.
     fn pattern(&mut self) -> String {
         let mut pieces: Vec<&str> = Vec::new();
@@ -1432,6 +1649,13 @@ pub fn generate(seed: u64) -> Generated {
             98 if g.rng.chance(25) => statements.push(format!("throw {};", g.expr(2))),
             _ => statements.push(g.simple()),
         }
+    }
+    // After the others, so that the statements before are what the seed gave before.
+    for _ in 0..g.rng.below(3) {
+        statements.push(g.buffer());
+    }
+    for _ in 0..g.rng.below(4) {
+        statements.push(g.typed());
     }
     statements.push(guarded(&format!("out({});", g.names.join(", "))));
     Generated {

@@ -159,7 +159,16 @@ fn array_iterator_next(call: &mut Call<'_>, this: Value, _: &[Value]) -> Complet
     let Some(object) = target.to_ref::<JsObject>() else {
         return Ok(rt.iterator_result(Value::UNDEFINED, true));
     };
-    let length = rt.length_of(&object)?;
+    // A typed array's length is read from its view, out of bounds a `TypeError`.
+    let length = match rt.typed_view(&object) {
+        Some(view) => match rt.typed_length(&view) {
+            Some(length) => length as u64,
+            None => {
+                return Err(rt.type_error("the typed array's buffer is detached or too short"));
+            }
+        },
+        None => rt.length_of(&object)?,
+    };
     if index >= length {
         if let Some(state) = array_state(rt, &this) {
             state.target = Value::UNDEFINED;

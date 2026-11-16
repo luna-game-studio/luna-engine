@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+mod agent;
 pub mod oracle;
 pub mod test262;
 
@@ -72,6 +73,19 @@ impl embed::Host for SystemClock {
     fn now_ms(&mut self) -> Option<f64> {
         let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         since.ok().map(|since| since.as_millis() as f64)
+    }
+
+    /// Fires the timer on a thread of its own after `after_ms`; never past a test's time.
+    fn timer(&mut self, after_ms: f64, timer: embed::Timer) {
+        let after = std::time::Duration::try_from_secs_f64(after_ms / 1000.0);
+        if let Ok(after) = after
+            && after <= test262::TIME_LIMIT
+        {
+            std::thread::spawn(move || {
+                std::thread::sleep(after);
+                timer.fire();
+            });
+        }
     }
 }
 

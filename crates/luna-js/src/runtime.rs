@@ -114,6 +114,8 @@ pub struct Runtime {
     pub(crate) words: Vec<(&'static str, Name)>,
     /// The jobs waiting, and the host's hooks for them.
     pub(crate) jobs: crate::job::Jobs,
+    /// Whether `Atomics.wait` may block, and the pending `Atomics.waitAsync` promises.
+    pub(crate) waits: crate::builtins::atomics::Waits,
     /// What the embedder answers: the clock and the time zone.
     pub(crate) host: Box<dyn Host>,
     /// The objects that hold each cell held weakly, by the cell's id: told when it dies.
@@ -192,6 +194,7 @@ impl Runtime {
             symbol_registry: Default::default(),
             words: Vec::new(),
             jobs: Default::default(),
+            waits: Default::default(),
             host: Box::new(NoHost),
             weak_holders: HashMap::new(),
             holder_room: Default::default(),

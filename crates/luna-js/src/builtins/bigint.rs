@@ -47,15 +47,6 @@ fn construct(call: &mut Call<'_>, _: Value, _: &[Value]) -> Completion {
     Err(call.rt.type_error("BigInt is not a constructor"))
 }
 
-/// ECMA-262's ToIndex.
-fn to_index(rt: &mut Runtime, value: &Value) -> Result<u64, Exception> {
-    let integer = rt.to_integer_or_infinity(value)?;
-    if !(0.0..=9_007_199_254_740_991.0).contains(&integer) {
-        return Err(rt.range_error("the index must be from 0 to 2^53 - 1"));
-    }
-    Ok(integer as u64)
-}
-
 fn as_int_n(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     wrap(call, args, bigint::as_int_n)
 }
@@ -68,7 +59,7 @@ type Wrap = fn(&[u64], u64) -> Result<bigint::Limbs, bigint::TooLarge>;
 
 fn wrap(call: &mut Call<'_>, args: &[Value], wrap: Wrap) -> Completion {
     let rt = &mut *call.rt;
-    let bits = to_index(rt, &arg(args, 0))?;
+    let bits = rt.to_index(&arg(args, 0))?;
     let big = rt.to_bigint(&arg(args, 1))?;
     let limbs = big.limbs();
     rt.charge_limb_ops(limbs.len() as u64)?;
