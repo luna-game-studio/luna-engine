@@ -326,8 +326,6 @@ impl Module for UiModule {
             .provides_api(widgets::graph::graph_api::NAME, 1)
             .provides_api(widgets::color_picker::color_picker_api::NAME, 0)
             .provides_api(window_api::NAME, 0)
-            .provides_label(LAYOUT)
-            .provides_label(DRAW)
             .docs_dir("crates/luna-ui/docs")
     }
 

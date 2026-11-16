@@ -310,8 +310,9 @@ mod tier {
     fn module(test: &str, source: &str) -> std::path::PathBuf {
         let dir = root().join("target/compiled-modules/tests").join(test);
         std::fs::create_dir_all(&dir).unwrap();
-        let manifest = dir.join("resaved.luna");
-        std::fs::write(&manifest, "[module t.resaved]\nversion = \"0.1.0\"\n").unwrap();
+        let manifest = dir.join("module.toml");
+        let text = "[module]\nname = \"t.resaved\"\nversion = \"0.1.0\"\nscript = \"resaved.ts\"\n";
+        std::fs::write(&manifest, text).unwrap();
         std::fs::write(dir.join("resaved.ts"), source).unwrap();
         manifest
     }

@@ -25,4 +25,6 @@ linked = []
 luna-abi = { path = "../../crates/luna-abi" }
 
 [build-dependencies]
+# Writes the manifest's JSON form, which the module embeds.
+luna-data = { path = "../../crates/luna-data" }
 luna-abi = { path = "../../crates/luna-abi" }

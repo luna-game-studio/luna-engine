@@ -55,7 +55,7 @@ impl Module for Math {
     }
 }
 
-const USES_MATH: &str = "uses.apis = [{name = \"t.math.v1\", minor = 0}]\n";
+const USES_MATH: &str = "uses.apis = { \"t.math.v1\" = 0 }\n";
 
 #[test]
 fn a_script_calls_a_chunk_entry_from_a_chunk_and_an_exclusive_one_from_a_capability() {
@@ -151,7 +151,7 @@ fn a_script_calls_a_native_modules_api() {
     script(
         &mut app,
         "t.watch",
-        "uses.apis = [{name = \"counter.v1\", minor = 0}]\n",
+        "uses.apis = { \"counter.v1\" = 0 }\n",
         r#"
         import { api, capability, component, entity, system, u32 } from "luna";
         import { counter, Counter } from "counter";
@@ -243,7 +243,7 @@ fn the_provider_script_faulting_suspends_its_users() {
     script_with(
         &mut app,
         "t.boom",
-        "provides.apis = [{name = \"t.boom.v1\", minor = 0}]\n",
+        "provides.apis = { \"t.boom.v1\" = 0 }\n",
         r#"
         import { api } from "luna";
         export function load() {
@@ -262,7 +262,7 @@ fn the_provider_script_faulting_suspends_its_users() {
     script(
         &mut app,
         "t.also",
-        "uses.apis = [{name = \"t.boom.v1\", minor = 0}]\n",
+        "uses.apis = { \"t.boom.v1\" = 0 }\n",
         r#"import { api } from "luna"; export function load() { api.use("t.boom.v1"); }"#,
     )
     .unwrap();
@@ -287,7 +287,7 @@ fn a_provided_table_needs_its_description_beside_the_manifest() {
     let r = script(
         &mut app,
         "t.boom",
-        "provides.apis = [{name = \"t.boom.v1\", minor = 0}]\n",
+        "provides.apis = { \"t.boom.v1\" = 0 }\n",
         r#"import { api } from "luna"; export function load() { api.provide("t.boom.v1", {}); }"#,
     );
     let why = r.unwrap_err().to_string();

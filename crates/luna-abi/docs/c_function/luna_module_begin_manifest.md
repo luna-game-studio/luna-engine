@@ -3,7 +3,7 @@ id = "luna_module_begin_manifest"
 summary = "Opens the C module the manifest JSON describes, creating and enabling it if it does not exist."
 +++
 
-Opens the C module the manifest JSON describes, creating and enabling it if it does not exist: the manifest is a hot module's `<stem>.luna` manifest in JSON (`name`, `version`, `requires` as `[{name, version}]`, `provides`, `uses`, `contract`, `grants`, ...; unknown keys are invalid) and is resolved like any other module's, so a missing required module fails. A module created earlier is reopened and keeps its first manifest. Otherwise as `luna_module_begin`.
+Opens the C module the manifest JSON describes, creating and enabling it if it does not exist: the manifest is a hot module's `module.toml` in its JSON form, `{"module": {"name", "version", "provides": {"apis": {<table>: <minor>}}, "uses", "grants", ...}, "requires": {<module>: <version range>}}` (unknown keys are invalid), and is resolved like any other module's, so a missing required module fails. A module created earlier is reopened and keeps its first manifest. Otherwise as `luna_module_begin`.
 
 ## Params
 

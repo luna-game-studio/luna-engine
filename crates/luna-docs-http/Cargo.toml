@@ -25,3 +25,4 @@ luna-abi = { path = "../luna-abi" }
 [dev-dependencies]
 # The hot-module test helpers it shares with luna-app also add the counter linked.
 luna-example-hot-counter = { path = "../../examples/hot-counter", features = ["linked"] }
+luna-data = { path = "../luna-data" }

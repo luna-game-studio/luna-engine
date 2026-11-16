@@ -33,8 +33,8 @@ pub use invoke::{
 };
 pub use luna_abi::LinkedModule;
 pub use module::{
-    ApiRef, Build, Contract, Determinism, Grants, Limits, Module, ModuleContext, ModuleError,
-    ModuleExports, ModuleInfo, ModuleManifest, ModuleState, Plugin, Provides, Requirement,
-    StringsFile, TAGS_BLOB, Uses, builtin_tags, set_state_blob, set_tags, state_blob, tags,
+    Apis, Build, Contract, Determinism, Grants, Limits, Module, ModuleContext, ModuleError,
+    ModuleExports, ModuleInfo, ModuleManifest, ModuleState, Plugin, Provides, StringsFile,
+    TAGS_BLOB, Uses, builtin_tags, set_state_blob, set_tags, state_blob, tags,
 };
 pub use parking_lot::RwLock;

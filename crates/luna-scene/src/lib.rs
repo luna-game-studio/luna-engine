@@ -46,7 +46,7 @@ pub use database::{
 };
 pub use modules::{
     Form, ModuleSection, library_cpu_file, library_cpu_refused, library_dir, library_file,
-    module_manifest, module_manifest_at, module_sections,
+    module_manifest, module_manifest_at, module_manifest_path, module_sections,
 };
 pub use pack::{Pack, PackEntry, Packed, write_pack};
 pub use residency::{
@@ -266,20 +266,6 @@ impl Module for SceneModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(SCENE, env!("CARGO_PKG_VERSION"))
             .docs_dir("crates/luna-scene/docs")
-            .provides_label(PROPAGATE)
-            .provides_label(INTERPOLATE)
-            .contract_components(&[
-                Transform::NAME,
-                GlobalTransform::NAME,
-                RenderTransform::NAME,
-                Visibility::NAME,
-                InheritedVisibility::NAME,
-                Interpolated::NAME,
-                AssetId::NAME,
-                Name::NAME,
-                PrefabInstance::NAME,
-            ])
-            .contract_blobs(&[SCENE_BLOB, VALUE_BLOB, CODECS_BLOB])
             .provides_api(scene_api::NAME, 0)
             .provides_api(codec_api::NAME, 0)
     }

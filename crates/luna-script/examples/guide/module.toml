@@ -1,0 +1,14 @@
+# The example spin script module's manifest, read before any of its code runs.
+[module]
+name = "game.spin"
+version = "0.1.0"
+script = "spin.ts"
+# Transform is an input of luna.scene.
+grants.registry_write = ["luna.scene"]
+# Applied when luna.script sandboxes its script modules.
+limits.fuel_per_frame = 10000000
+limits.memory_mb = 16
+docs = "docs"
+
+[requires]
+"luna.scene" = "^0.1"

@@ -128,7 +128,7 @@ fn compiles_all(out: &Output) {
 fn emitted_code_compiles_without_warnings() {
     let built = luna_tsc::testing::build(
         &module("t.emit.build"),
-        "[module t.emit.build]\nversion = \"0.1.0\"\n",
+        "[module]\nname = \"t.emit.build\"\nversion = \"0.1.0\"\n",
     )
     .unwrap_or_else(|e| panic!("{e}"));
     compiles_all(&built.output);

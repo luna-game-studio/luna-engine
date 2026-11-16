@@ -1,0 +1,12 @@
+# The combat module's manifest, read by the host before the module's code loads. It sits in the
+# library's directory, next to `libcombat.so`.
+[module]
+name = "game.combat"
+version = "0.1.0"
+abi = "2.5"
+library = "combat"
+docs = "docs"
+
+[requires]
+"luna.physics" = "^0.1"
+"luna.logic" = "^0.1"

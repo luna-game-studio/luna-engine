@@ -438,14 +438,14 @@ fn a_panicking_capability_faults_its_module_and_suspends_dependents() {
 luna_ecs::component! { pub struct Spin { pub speed: f32 } }
 luna_ecs::component! { pub struct Stray { pub v: u32 } }
 
-/// Registers `Spin`, and `Stray` too when `stray` is set; its contract lists only `Spin`.
+/// Registers `Spin`, and `Stray` too when `stray` is set.
 struct Spinner {
     stray: bool,
 }
 
 impl Module for Spinner {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new("game.spin", "0.1.0").contract_components(&["Spin"])
+        ModuleManifest::new("game.spin", "0.1.0")
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         ctx.registry().register::<Spin>();
@@ -457,24 +457,38 @@ impl Module for Spinner {
 }
 
 #[test]
-fn undeclared_registration_is_rejected() {
+fn a_load_that_registers_data_its_manifest_never_listed_succeeds() {
+    let mut app = App::new();
+    app.add_module(Spinner { stray: true }).unwrap();
+    assert_eq!(app.module_state("game.spin"), Some(ModuleState::Enabled));
+    let owned = app.module("game.spin").unwrap().owned.components;
+    assert_eq!(owned, ["luna-app::Spin", "luna-app::Stray"]);
+}
+
+#[test]
+fn module_list_shows_what_a_module_registered_as_owned() {
     let mut app = App::new();
     app.add_module(Spinner { stray: false }).unwrap();
-
-    let mut app = App::new();
-    let err = app.add_module(Spinner { stray: true }).unwrap_err();
+    app.disable_module("game.spin").unwrap();
+    let list = app.invoke("module.list", json!({})).unwrap();
+    let spin = list["modules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["name"] == "game.spin")
+        .unwrap()
+        .clone();
+    // What a module registered stays its own while it is unloaded.
+    assert_eq!(spin["state"], "disabled");
     assert_eq!(
-        err,
-        ModuleError::Undeclared {
-            module: "game.spin".into(),
-            name: "luna-app::Stray".into(),
-        }
+        spin["owned"],
+        json!({ "components": ["luna-app::Spin"], "channels": [], "blobs": [] })
     );
-    assert_eq!(app.module_state("game.spin"), Some(ModuleState::Disabled));
-    assert!(
-        app.enable_module("game.spin").is_err(),
-        "the stray name stays the module's on a second try"
+    assert_eq!(
+        (&spin["build"], &spin["requires"]),
+        (&json!("static"), &json!({}))
     );
+    assert!(spin.get("contract").is_none(), "{spin}");
 }
 
 /// Counts updates in a cache it owns and leaves the count as a state blob on unload.
@@ -579,6 +593,10 @@ fn module_list_reports_manifest_plugin_state_and_owned_registrations() {
             state: ModuleState::Enabled,
             systems: vec!["count".into()],
             capabilities: vec!["counter.get".into()],
+            owned: luna_app::Contract {
+                components: vec!["luna-app::Count".into()],
+                ..Default::default()
+            },
         }
     );
     let a = app

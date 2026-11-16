@@ -91,8 +91,6 @@ impl Module for CombatModule {
         ModuleManifest::new("game.combat", env!("CARGO_PKG_VERSION"))
             .requires("luna.physics", "^0.1")
             .requires("luna.logic", "^0.1")
-            .contract_components(&[Health::NAME, DamageZone::NAME, Inside::NAME])
-            .contract_channels(&[HitEvent::NAME])
             .docs_dir("examples/gameplay/docs")
     }
 

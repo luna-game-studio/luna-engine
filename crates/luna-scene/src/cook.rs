@@ -3,8 +3,8 @@
 //! and the assets its `include_paths` match) and everything they reference become binary scenes;
 //! files its `include_paths` match that are no asset ship raw; the project ships as `luna.json`,
 //! the model as sorted JSON; the module manifests below its `module_dirs` and in the directories
-//! of its `[module."…"]` tables and their sources (and docs, when `docs` lists languages) ship as
-//! text, and a native package's compiled modules' libraries beside the pack. With `docs`, each
+//! of its `[module."…"]` tables ship as `<dir>/module.json`, sorted JSON of their model, and
+//! their sources (and docs, when `docs` lists languages) as text, and a native package's compiled modules' libraries beside the pack. With `docs`, each
 //! enabled module's operations ship as `docs/<module>.json`, and its translations into each other
 //! language listed as `docs/<module>.<lang>.json`. The string tables of the package's `languages`
 //! ship as JSON: the project's as `strings/<lang>.strings.json` and those of the modules below
@@ -550,7 +550,7 @@ fn cook_in(
     };
     let mut manifests = Vec::new();
     for s in &sections {
-        let (manifest, _) = crate::modules::module_manifest_at(Path::new(&root), s)
+        let manifest = crate::modules::module_manifest_at(Path::new(&root), s)
             .map_err(|e| format!("luna.toml: {e}"))?;
         manifests.push(manifest);
     }
@@ -606,11 +606,7 @@ fn cook_in(
         }
         // A compiled script module's library must be of its files as they are.
         #[cfg(not(target_arch = "wasm32"))]
-        if s.form == crate::Form::Compiled
-            && ["ts", "js"]
-                .iter()
-                .any(|e| manifest.with_extension(e).is_file())
-        {
+        if s.form == crate::Form::Compiled && luna_tsc::sources(&manifest).is_ok() {
             let contracts = Path::new(&root).join(".luna-cache/contracts");
             library_fits(&s.name, &manifest, &from, &contracts).map_err(|why| {
                 format!(
@@ -913,6 +909,13 @@ fn cook_in(
         let body = String::from_utf8_lossy(&bytes).into_owned();
         entries.push(match e.kind.as_str() {
             "" => text(path, body, "raw"),
+            // The web build reads no TOML: a manifest ships as its model in JSON.
+            "module" => {
+                let file = parse_toml(&body).map_err(|e| format!("{path}:{}", e[0]))?;
+                let json = luna_data::json::write_sorted(&file);
+                let dir = path.strip_suffix("module.toml").unwrap_or_default();
+                text(&format!("{dir}module.json"), json, "module")
+            }
             kind => text(path, canonical(path, &body)?, kind),
         });
     }

@@ -13,7 +13,7 @@ use luna_app::{
     ModuleManifest, api_facade, set_state_blob,
 };
 use luna_data::{Diagnostic, Item, Pos, Reference, Where};
-use luna_ecs::{Component, Entity, QueryState, Registry, Stage, Symbol, SystemDesc, component};
+use luna_ecs::{Entity, QueryState, Registry, Stage, Symbol, SystemDesc, component};
 use luna_format::Span;
 use serde_json::{Value, json};
 
@@ -204,6 +204,8 @@ pub struct AssetsModule {
     root: String,
     project: Option<luna_data::Item>,
     packs: Vec<crate::Pack>,
+    /// The static modules the build has, when known.
+    statics: Option<Vec<String>>,
 }
 
 impl AssetsModule {
@@ -214,6 +216,7 @@ impl AssetsModule {
             root: root.into(),
             project: None,
             packs: Vec::new(),
+            statics: None,
         }
     }
 
@@ -230,6 +233,13 @@ impl AssetsModule {
     /// the module loads, `when` tables applied for the App's feature tags.
     pub fn with_project(mut self, project: luna_data::Item) -> Self {
         self.project = Some(project);
+        self
+    }
+
+    /// The static and linked modules the build has, by name: a contract file of one it lacks
+    /// serves no docs. Unnamed, every one's does.
+    pub fn with_static_modules(mut self, names: Vec<String>) -> Self {
+        self.statics = Some(names);
         self
     }
 }
@@ -314,25 +324,6 @@ impl Module for AssetsModule {
         ModuleManifest::new(ASSETS, env!("CARGO_PKG_VERSION"))
             .docs_dir("crates/luna-scene/docs/assets")
             .requires(SCENE, "*")
-            .contract_components(&[
-                Asset::NAME,
-                AssetSettings::NAME,
-                AssetResidency::NAME,
-                Preload::NAME,
-            ])
-            .contract_blobs(&[
-                SOURCE_BLOB,
-                DEPS_BLOB,
-                KINDS_BLOB,
-                CONTRACTS_BLOB,
-                PAYLOAD_BLOB,
-                KEEP_CHARS_BLOB,
-                LACKING_CHARS_BLOB,
-                IMPORT_ERROR_BLOB,
-                REMAPS_BLOB,
-            ])
-            .provides_label(WATCH)
-            .provides_label(RESIDENCY)
             .provides_api(assets_api::NAME, 2)
             .provides_api(importer_api::NAME, 0)
     }
@@ -380,7 +371,7 @@ impl Module for AssetsModule {
                 }
             }
         });
-        follow_contracts(ctx, &self.root, &db);
+        follow_contracts(ctx, &self.root, &db, self.statics.as_deref());
         let d = db.clone();
         ctx.provide_api(include_str!("../api/luna.assets.v1.luna"), move |call| {
             assets_entry(&d, call)
@@ -502,17 +493,21 @@ fn assets_entry(_db: &Shared, call: &mut ApiCall) -> i32 {
 }
 
 /// Lists the contract files below `root` in blob [`CONTRACTS_BLOB`] and serves the docs of the
-/// modules they describe until those load, then, as each module is
-/// enabled, writes its contract file and drops it from the list: from then on the Registry holds
-/// the module's descriptors, which stay registered when it unloads.
-fn follow_contracts(ctx: &mut ModuleContext, root: &str, db: &Shared) {
+/// modules they describe that the project can still load (see [`loadable`]) until those load,
+/// then, as each module is enabled, writes its contract file and drops it from the list: from
+/// then on the Registry holds the module's descriptors, which stay registered when it unloads.
+fn follow_contracts(ctx: &mut ModuleContext, root: &str, db: &Shared, statics: Option<&[String]>) {
     // The browser has no files, and loads the modules whose data its scenes hold.
     if cfg!(target_arch = "wasm32") {
         return;
     }
+    let tags = luna_app::tags(ctx.registry());
+    let manifests = manifested(db, &tags);
     let mut lines = Vec::new();
-    for (module, l, docs) in contract::files::read_all(root) {
-        ctx.serve_not_loaded_docs(&module, docs);
+    for (module, l, docs, build) in contract::files::read_all(root) {
+        if loadable(&module, &build, manifests.as_deref(), statics) {
+            ctx.serve_not_loaded_docs(&module, docs);
+        }
         lines.extend(l);
     }
     set_state_blob(
@@ -539,6 +534,68 @@ fn follow_contracts(ctx: &mut ModuleContext, root: &str, db: &Shared) {
         let lines = lines.join("\n").into_bytes();
         set_state_blob(registry, ASSETS, CONTRACTS_BLOB, lines);
     });
+}
+
+/// Whether the project can still load module `module`, built as `build` when its contract file
+/// was written: a hot or script one whose manifest is one of `manifests` (unknown without a
+/// project), a static or linked one that `statics` names (unknown when not given).
+fn loadable(
+    module: &str,
+    build: &str,
+    manifests: Option<&[String]>,
+    statics: Option<&[String]>,
+) -> bool {
+    let known = match build {
+        "native" | "script" => manifests,
+        _ => statics,
+    };
+    known.is_none_or(|names| names.iter().any(|n| n == module))
+}
+
+/// The modules whose manifests the project gives, for `tags`: those its `[module."…"]` tables
+/// name, and those of the `module.toml` files below its `module_dirs`. None without a project.
+fn manifested(db: &Shared, tags: &[String]) -> Option<Vec<String>> {
+    let d = lock(db);
+    let project = d.project.as_ref()?;
+    let mut names: Vec<String> = crate::modules::module_sections(project, tags)
+        .map(|s| s.into_iter().map(|s| s.name).collect())
+        .unwrap_or_default();
+    let resolved = luna_data::when::resolve(project, tags).ok()?;
+    let head = resolved
+        .as_table()
+        .and_then(|t| t.get("project")?.as_table());
+    let dirs = head
+        .and_then(|h| h.get("module_dirs"))
+        .and_then(|d| match &d.value {
+            luna_data::Value::Array(a) => {
+                Some(a.iter().filter_map(Item::as_str).collect::<Vec<_>>())
+            }
+            _ => None,
+        });
+    let dirs = dirs.unwrap_or_default();
+    let below = |p: &str| {
+        dirs.iter().any(|d| {
+            let d = d.trim_end_matches('/');
+            p.strip_prefix(d).is_some_and(|r| r.starts_with('/'))
+        })
+    };
+    for (path, e) in d.index.files() {
+        if e.kind != "module" || !below(path) {
+            continue;
+        }
+        let text = database::read(&d.root, path).ok();
+        let file = text.and_then(|t| database::parse_toml(&String::from_utf8_lossy(&t)).ok());
+        let name = file.as_ref().and_then(|f| {
+            f.as_table()?
+                .get("module")?
+                .as_table()?
+                .get("name")?
+                .as_str()
+                .map(str::to_string)
+        });
+        names.extend(name);
+    }
+    Some(names)
 }
 
 fn register_importer(db: &Shared, call: &mut ApiCall) -> i32 {

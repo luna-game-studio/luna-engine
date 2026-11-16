@@ -24,8 +24,14 @@ pub fn build(name: &str, source: &str) -> Result<luna_tsc::testing::Built, Strin
     luna_tsc::testing::build(&module, &manifest(name))
 }
 
+/// The manifest of module `name` whose entry is `main.ts`.
 pub fn manifest(name: &str) -> String {
-    format!("[module {name}]\nversion = \"0.1.0\"\n")
+    format!("[module]\nname = \"{name}\"\nversion = \"0.1.0\"\nscript = \"main.ts\"\n")
+}
+
+/// [`manifest`] in its JSON form, which `luna_script::load_files` takes.
+pub fn manifest_json(name: &str) -> String {
+    luna_data::json::write(&luna_data::toml::parse(&manifest(name)).unwrap())
 }
 
 /// The form a module runs in.
@@ -72,7 +78,7 @@ pub fn app_in(name: &str, source: &str, form: Run) -> App {
         Jit::Off
     };
     with_jit(jit, || {
-        luna_script::load_files(&mut app, &manifest(name), "main.ts", [("main.ts", source)])
+        luna_script::load_files(&mut app, &manifest_json(name), [("main.ts", source)])
             .unwrap_or_else(|e| panic!("loading `{name}`: {e}\n{source}"))
     });
     // A tier that compiles nothing leaves the module interpreted: not the form asked for.

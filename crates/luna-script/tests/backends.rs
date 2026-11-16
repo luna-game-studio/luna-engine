@@ -62,15 +62,15 @@ fn check_script_module_runs_every_example_in_every_form_of_the_build() {
     type Setup = fn(&mut App);
     let examples: [(&str, Setup); 4] = [
         (
-            "../../examples/demo/assets/modules/counter/counter.luna",
+            "../../examples/demo/assets/modules/counter/module.toml",
             |_| {},
         ),
-        ("examples/orbit/orbit.luna", |_| {}),
-        ("examples/guide/spin.luna", |app| {
+        ("examples/orbit/module.toml", |_| {}),
+        ("examples/guide/module.toml", |app| {
             enable_eval(app);
             app.add_module(luna_scene::SceneModule).unwrap();
         }),
-        ("examples/turret/turret.luna", |app| {
+        ("examples/turret/module.toml", |app| {
             app.add_module(luna_scene::SceneModule).unwrap();
             let physics = luna_physics_module::PhysicsModule::default();
             app.add_module(physics).unwrap();
@@ -190,7 +190,7 @@ fn script_to_script(provider: Backend, user: Backend) {
         script_with(
             &mut app,
             "t.add",
-            "provides.apis = [{name = \"t.add.v1\", minor = 0}]\n",
+            "provides.apis = { \"t.add.v1\" = 0 }\n",
             r#"
             import { api } from "luna";
             export function load() { api.provide("t.add.v1", { add: (cx, { a, b }) => ({ sum: a + b }) }); }
@@ -216,7 +216,7 @@ fn script_to_script(provider: Backend, user: Backend) {
         script(
             &mut app,
             "t.user",
-            "uses.apis = [{name = \"t.add.v1\", minor = 0}]\n",
+            "uses.apis = { \"t.add.v1\" = 0 }\n",
             user_js,
         )
         .unwrap()

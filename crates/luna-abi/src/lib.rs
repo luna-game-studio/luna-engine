@@ -312,7 +312,8 @@ macro_rules! embedded_docs {
 /// A module crate linked into the App's binary, as `linked()` of [`luna_module!`] returns it.
 #[derive(Clone, Copy, Debug)]
 pub struct LinkedModule {
-    /// The text of the module's manifest file.
+    /// The module's manifest in its JSON form, which the crate's build script wrote from its
+    /// `module.toml`.
     pub manifest: &'static str,
     /// The Markdown files and translation tables its build script lists, by docs directory,
     /// natively; none on wasm32, where docs come from the pack.
@@ -1057,12 +1058,16 @@ pub mod rt {
 }
 
 /// Generates the `luna_module_*` entry points for a type implementing [`HotModule`], and
-/// `pub fn linked() -> LinkedModule` with them and the manifest (its path relative to the crate's
-/// directory):
+/// `pub fn linked() -> LinkedModule` with them and the manifest:
 ///
 /// ```ignore
-/// luna_abi::luna_module!(CounterModule, manifest = "counter.luna");
+/// luna_abi::luna_module!(CounterModule, manifest = "module.toml");
 /// ```
+///
+/// The manifest's path is relative to the crate's directory, and the crate's build script
+/// writes its JSON form to `OUT_DIR/<path>.json` (`luna_data::build::json("module.toml")`), which
+/// the macro includes, so no TOML is read where the module is linked. Generated code that has
+/// the JSON at hand passes it instead, `manifest_json = include_str!("module.json")`.
 ///
 /// A crate whose build script lists its Markdown doc files and tables
 /// ([`docs::embed_files`]) passes them too, `doc_files = luna_abi::embedded_docs!()`.
@@ -1088,6 +1093,12 @@ macro_rules! luna_module {
         $crate::luna_module!($m, manifest = $manifest $(, doc_files = $files)?, compiled = COMPILED);
     };
     ($m:ty, manifest = $manifest:literal
+        $(, doc_files = $files:expr)? $(, compiled = $compiled:expr)? $(,)?) => {
+        $crate::luna_module!($m,
+            manifest_json = include_str!(concat!(env!("OUT_DIR"), "/", $manifest, ".json"))
+            $(, doc_files = $files)? $(, compiled = $compiled)?);
+    };
+    ($m:ty, manifest_json = $manifest:expr
         $(, doc_files = $files:expr)? $(, compiled = $compiled:expr)? $(,)?) => {
         const LUNA_COMPILED: Option<&$crate::Compiled> = {
             let c: Option<&$crate::Compiled> = None;
@@ -1123,7 +1134,7 @@ macro_rules! luna_module {
         /// The module linked into this binary: its manifest, docs and entry points.
         pub fn linked() -> $crate::LinkedModule {
             $crate::LinkedModule {
-                manifest: include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/", $manifest)),
+                manifest: $manifest,
                 doc_files: {
                     let f: $crate::DocFiles = &[];
                     $(let f: $crate::DocFiles = $files;)?

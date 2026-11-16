@@ -38,8 +38,8 @@ pub struct ScriptModule {
 pub(crate) fn not_required(name: &str, import: &str) -> String {
     format!(
         "a script module imports only `luna`, its own files by relative paths and the contract \
-         modules of the modules it requires; `{name}` does not require `{import}` (add a \
-         `[requires {import}]` section, or use one of its API tables in `uses.apis`)"
+         modules of the modules it requires; `{name}` does not require `{import}` (add \
+         `\"{import}\"` to its `[requires]` table, or use one of its API tables in `uses.apis`)"
     )
 }
 
@@ -213,9 +213,9 @@ impl ScriptModule {
     /// The descriptions of the API tables the manifest says the module provides, from their
     /// files beside it; a file that does not read or parse is left to `api.provide`'s error.
     fn provides(&self) -> Vec<Value> {
-        let tables = self.manifest.provides.apis.iter();
+        let tables = self.manifest.provides.apis.keys();
         let described = tables.filter_map(|api| {
-            let text = self.source.read(&format!("api/{}.luna", api.name)).ok()?;
+            let text = self.source.read(&format!("api/{api}.luna")).ok()?;
             Some(luna_app::ApiDesc::parse(&text).ok()?.description().clone())
         });
         described.collect()

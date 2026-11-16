@@ -1,8 +1,0 @@
-// The GPU counter module's manifest, read by the host before the module's code loads. It sits
-// beside the built file as `gpu_counter.luna`. The grant `gpu` lets it create GPU data and passes.
-[module gpu_counter]
-version = "0.1.0"
-abi = "2.4"
-grants.gpu = true
-
-[requires luna.renderer version="*"]

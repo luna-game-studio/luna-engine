@@ -75,11 +75,9 @@ struct Spinner {
 impl Module for Spinner {
     fn manifest(&self) -> ModuleManifest {
         if self.sloppy {
-            ModuleManifest::new("Game Spin", "one").contract_components(&["Spin", "Gone"])
+            ModuleManifest::new("Game Spin", "one")
         } else {
             ModuleManifest::new("game.spin", "0.1.0")
-                .provides_label("game.spin.rotate")
-                .contract_components(&["Spin"])
         }
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -116,8 +114,6 @@ fn the_module_check_reports_every_broken_rule() {
         [
             "`Game Spin`: name must be `<owner>.<area>` using only a-z, 0-9 and _",
             "`Game Spin`: version `one` is not semver",
-            "`Game Spin`: contract lists `Gone`, which it does not register",
-            "`Game Spin`: system `game.spin.rotate` has label `game.spin.rotate`, which `provides.labels` does not list",
             "`Game Spin`: 3 exclusive systems; at most 2 may skip declaring their access",
         ]
     );
@@ -132,7 +128,7 @@ fn the_core_capabilities_pass_the_capability_check() {
     let root = built.parent().unwrap();
     std::fs::create_dir_all(root.join("modules")).unwrap();
     std::fs::copy(&built, root.join("modules/libcounter.so")).unwrap();
-    std::fs::write(root.join("modules/counter.luna"), common::manifest_text("")).unwrap();
+    std::fs::write(root.join("modules/module.toml"), common::manifest_text("")).unwrap();
     std::env::set_current_dir(root).unwrap();
     check_capabilities(core_fixture, "luna.core").unwrap();
 }

@@ -763,13 +763,13 @@ fn cook_ships_each_compiled_modules_library_and_files() {
     let files = [
         ("luna.toml", project),
         (
-            "scripts/fast/fast.luna",
-            "[module t.fast]\nversion = \"0.1.0\"\n",
+            "scripts/fast/module.toml",
+            "[module]\nname = \"t.fast\"\nversion = \"0.1.0\"\nscript = \"fast.ts\"\n",
         ),
         ("scripts/fast/fast.ts", "export function load() {}\n"),
         (
-            "scripts/slow/slow.luna",
-            "[module t.slow]\nversion = \"0.1.0\"\n",
+            "scripts/slow/module.toml",
+            "[module]\nname = \"t.slow\"\nversion = \"0.1.0\"\nscript = \"slow.ts\"\n",
         ),
         ("scripts/slow/slow.ts", "export function load() {}\n"),
         (
@@ -821,15 +821,18 @@ fn cook_ships_each_compiled_modules_library_and_files() {
     let files = [
         ("luna.toml", project),
         (
-            "modules/crate/crate.luna",
-            "[module t.crate]\nversion = \"0.1.0\"\n",
+            "modules/crate/module.toml",
+            "[module]\nname = \"t.crate\"\nversion = \"0.1.0\"\nscript = \"crate.ts\"\n",
         ),
         ("modules/crate/crate.ts", "export function load() {}\n"),
         (
             "modules/crate/Cargo.toml",
             "[package]\nname = \"t-crate\"\n",
         ),
-        ("root.luna", "[module t.root]\nversion = \"0.1.0\"\n"),
+        (
+            "module.toml",
+            "[module]\nname = \"t.root\"\nversion = \"0.1.0\"\nscript = \"root.ts\"\n",
+        ),
         (
             "root.ts",
             "import { half } from \"./half\";\nexport function load() {}\n",
@@ -857,11 +860,11 @@ fn cook_ships_each_compiled_modules_library_and_files() {
     assert_eq!(std::fs::read(&shipped).unwrap(), b"the crate's library");
     let lpk = lpk();
     for path in [
-        "modules/crate/crate.luna",
+        "modules/crate/module.json",
         "modules/crate/crate.ts",
-        "scripts/slow/slow.luna",
+        "scripts/slow/module.json",
         "scripts/slow/slow.ts",
-        "root.luna",
+        "module.json",
         "root.ts",
         "half.ts",
     ] {
@@ -884,4 +887,60 @@ fn cook_ships_each_compiled_modules_library_and_files() {
     // The web build links its modules into the engine's module: no library ships.
     let out = pack(&mut app, "web").unwrap();
     assert_eq!(out["libraries"], json!([]));
+}
+
+/// `luna.scene` and `luna.assets` rooted at `root` over project `luna_toml`, whose build has the
+/// static modules `statics`.
+fn project_app(root: &Path, luna_toml: &str, statics: &[&str]) -> App {
+    std::fs::write(root.join("luna.toml"), luna_toml).unwrap();
+    let mut app = App::new();
+    app.add_module(SceneModule).unwrap();
+    let assets = AssetsModule::new(root.to_str().unwrap())
+        .with_project(luna_data::toml::parse(luna_toml).unwrap())
+        .with_static_modules(statics.iter().map(|s| s.to_string()).collect());
+    app.add_module(assets).unwrap();
+    app
+}
+
+#[test]
+fn a_contract_file_serves_docs_only_for_a_module_the_project_can_still_load() {
+    let root = root("ghosts");
+    app(&root, vec![Box::new(Guard::new(&root)), Box::new(Wards)]);
+    let manifest = "[module]\nname = \"game.guard\"\nversion = \"0.1.0\"\nscript = \"guard.ts\"\n";
+    let project = "[project]\nname = \"ghosts\"\nversion = \"0.1.0\"\nmodule_dirs = [\"mods\"]\n";
+
+    // Its manifest is below `module_dirs`, and the build has `game.wards`.
+    std::fs::create_dir_all(root.join("mods/guard")).unwrap();
+    std::fs::write(root.join("mods/guard/module.toml"), manifest).unwrap();
+    let mut kept = project_app(&root, project, &["game.wards"]);
+    assert_eq!(
+        doc(&mut kept, "guard::Armor").unwrap()["loaded"],
+        json!(false)
+    );
+    kept.set_docs_root(Some(root.join("checkout")));
+    let dir = root.join("checkout/examples/wards/docs/component");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("Ward.md"), WARD_MD).unwrap();
+    assert_eq!(
+        doc(&mut kept, "wards::Ward").unwrap()["module"],
+        json!("game.wards")
+    );
+
+    // A `[module."…"]` table names it.
+    std::fs::remove_dir_all(root.join("mods/guard")).unwrap();
+    std::fs::create_dir_all(root.join("game/guard")).unwrap();
+    std::fs::write(root.join("game/guard/module.toml"), manifest).unwrap();
+    let listed = format!("{project}\n[module.\"game.guard\"]\npath = \"game/guard\"\n");
+    let mut listed = project_app(&root, &listed, &[]);
+    assert_eq!(
+        doc(&mut listed, "guard::Armor").unwrap()["module"],
+        json!("game.guard")
+    );
+
+    // Removed, renamed, or a static module the build does not have: no docs.
+    std::fs::remove_dir_all(root.join("game/guard")).unwrap();
+    let mut gone = project_app(&root, project, &[]);
+    gone.set_docs_root(Some(root.join("checkout")));
+    assert!(doc(&mut gone, "guard::Armor").is_err());
+    assert!(doc(&mut gone, "wards::Ward").is_err());
 }

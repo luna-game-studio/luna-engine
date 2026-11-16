@@ -230,7 +230,7 @@ fn api_call_us(backend: Backend) -> f64 {
         script(
             &mut app,
             "t.calls",
-            "uses.apis = [{name = \"t.math.v1\", minor = 0}]\n",
+            "uses.apis = { \"t.math.v1\" = 0 }\n",
             r#"
             import { api, component, f32, system } from "luna";
             const N = component("t.calls::N", { value: f32 });
@@ -523,7 +523,7 @@ fn compiled_library(name: &str, js: &str) -> std::path::PathBuf {
         contracts: Vec::new(),
         provides: Vec::new(),
     };
-    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
+    let manifest = format!("[module]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
     let built = luna_tsc::testing::build(&module, &manifest).unwrap();
     for e in &built.output.report.functions {
         let load = e.key.ends_with("#load");

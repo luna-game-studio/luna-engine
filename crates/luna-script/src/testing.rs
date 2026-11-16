@@ -303,36 +303,28 @@ struct Found {
     tests: Vec<String>,
 }
 
-/// The script module in `dir`: its manifest is the one `<stem>.luna` beside a `<stem>.ts` or
-/// `<stem>.js`.
+/// The script module in `dir`: its manifest is its `module.toml`, its entry the file the
+/// manifest's `script` names.
 fn find(dir: &Path) -> Result<Found, String> {
-    let mut manifests = Vec::new();
+    let file = dir.join("module.toml");
+    let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let manifest = ModuleManifest::from_text(&text, &luna_app::builtin_tags())
+        .map_err(|e| format!("{}:{e}", file.display()))?;
+    let entry = (manifest.script.clone())
+        .ok_or_else(|| format!("{}: `[module]` names no `script`", file.display()))?;
     let mut tests = Vec::new();
     let entries = std::fs::read_dir(dir).map_err(|e| e.to_string())?;
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let stem = name.strip_suffix(".luna").unwrap_or_default();
-        let entry = |e: &str| dir.join(format!("{stem}{e}")).is_file();
-        if !stem.is_empty() && (entry(".ts") || entry(".js")) {
-            let file = if entry(".ts") { ".ts" } else { ".js" };
-            manifests.push((name.clone(), format!("{stem}{file}")));
-        } else if name.ends_with(".test.ts") || name.ends_with(".test.js") {
+        if name.ends_with(".test.ts") || name.ends_with(".test.js") {
             tests.push(name);
         }
     }
-    let [(manifest, entry)] = manifests.as_slice() else {
-        let names: Vec<&String> = manifests.iter().map(|(m, _)| m).collect();
-        return Err(format!(
-            "a script module's directory has one manifest, not {names:?}"
-        ));
-    };
-    let text = std::fs::read_to_string(dir.join(manifest)).map_err(|e| e.to_string())?;
-    let module = ModuleManifest::from_text(&text, &luna_app::builtin_tags())?.name;
     tests.sort();
     Ok(Found {
         manifest: text,
-        module,
-        entry: entry.clone(),
+        module: manifest.name,
+        entry,
         tests,
     })
 }

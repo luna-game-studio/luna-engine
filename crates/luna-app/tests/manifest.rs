@@ -1,69 +1,89 @@
-//! Module manifests in their text form: a `[module <name>]` header with the manifest's fields,
-//! and a `[requires <module> version=…]` section per requirement.
+//! Module manifests: `module.toml`, a `[module]` table with the manifest's fields and a
+//! `[requires]` table from module name to version range, read from TOML natively and from its
+//! JSON form everywhere.
 
 use luna_app::{ModuleManifest, builtin_tags};
 
-const EXAMPLE: &str =
-    include_str!("../../../docs/design/assets-examples/modules/combat/combat.luna");
+const TURRET: &str = "\
+# The turret's manifest.
+[module]
+name = \"game.turret\"
+version = \"0.1.0\"
+script = \"turret.ts\"
+docs = \"docs\"
+provides.apis = { \"game.turret.v1\" = 2 }
+uses.apis = { \"luna.physics.query.v1\" = 0 }
+limits = { fuel_per_frame = 10_000_000, memory_mb = 16 }
+
+[requires]
+\"luna.scene\" = \"*\"
+\"luna.physics\" = \"^0.1\"
+";
 
 #[test]
-fn a_manifest_round_trips_through_its_text() {
-    let m = ModuleManifest::from_text(EXAMPLE, &builtin_tags()).unwrap();
-    let mut expected = ModuleManifest::new("game.combat", "0.1.0")
-        .contract_components(&[
-            "luna-example-gameplay::Health",
-            "luna-example-gameplay::DamageZone",
-            "luna-example-gameplay::Inside",
-        ])
-        .contract_channels(&["luna-example-gameplay::HitEvent"])
-        .docs_dir("docs")
+fn requires_provides_and_uses_are_tables_keyed_by_name() {
+    let m = ModuleManifest::from_text(TURRET, &builtin_tags()).unwrap();
+    assert_eq!(m.name, "game.turret");
+    assert_eq!(m.script.as_deref(), Some("turret.ts"));
+    assert_eq!(m.library, None);
+    assert_eq!(m.requires["luna.scene"], "*");
+    assert_eq!(m.requires["luna.physics"], "^0.1");
+    assert_eq!(m.provides.apis["game.turret.v1"], 2);
+    assert_eq!(m.uses.apis["luna.physics.query.v1"], 0);
+    assert_eq!(
+        (m.limits.fuel_per_frame, m.limits.memory_mb),
+        (10_000_000, 16)
+    );
+    let built = ModuleManifest::new("game.turret", "0.1.0")
+        .requires("luna.scene", "*")
         .requires("luna.physics", "^0.1")
-        .requires("luna.logic", "^0.1");
-    expected.abi = Some("2.5".into());
-    assert_eq!(m, expected);
+        .provides_api("game.turret.v1", 2)
+        .uses_api("luna.physics.query.v1", 0);
+    assert_eq!(
+        (&m.requires, &m.provides, &m.uses),
+        (&built.requires, &built.provides, &built.uses)
+    );
 
-    // Written back, it is the example without its comments: defaults are left out.
-    let uncommented: String = EXAMPLE
-        .lines()
-        .filter(|l| !l.starts_with("//"))
-        .map(|l| format!("{l}\n"))
-        .collect();
-    assert_eq!(m.to_text(), uncommented);
+    // The JSON form is the same tree.
+    let json = r#"{"module": {"name": "game.turret", "version": "0.1.0", "script": "turret.ts",
+        "docs": "docs", "provides": {"apis": {"game.turret.v1": 2}},
+        "uses": {"apis": {"luna.physics.query.v1": 0}},
+        "limits": {"fuel_per_frame": 10000000, "memory_mb": 16}},
+        "requires": {"luna.scene": "*", "luna.physics": "^0.1"}}"#;
+    assert_eq!(ModuleManifest::from_json(json, &builtin_tags()).unwrap(), m);
+}
 
-    let full = ModuleManifest::new("game.full", "1.2.0")
-        .provides_label("game.full.move")
-        .provides_api("game.full.v1", 2)
-        .uses_api("luna.physics.query.v1", 0)
-        .contract_blobs(&["game.full::path"]);
-    let mut full = full;
-    full.grants.registry_write = vec!["luna.physics".into()];
-    full.grants.gpu = true;
-    full.limits.memory_mb = 16;
-    let text = full.to_text();
+#[test]
+fn an_unknown_manifest_key_names_its_line_and_the_nearest_keys() {
+    let text = "[module]\nname = \"game.x\"\nversion = \"0.1.0\"\n\
+                grants.registry_wirte = [\"luna.physics\"]\n";
+    let e = ModuleManifest::from_text(text, &builtin_tags()).unwrap_err();
+    assert!(e.starts_with("4:8: "), "{e}");
+    assert!(e.contains("nearest known: `registry_write`"), "{e}");
+
+    // The contract lists and labels are gone from the file.
+    let text = "[module]\nname = \"game.x\"\nversion = \"0.1.0\"\n\
+                contract.components = [\"Spin\"]\n";
+    let e = ModuleManifest::from_text(text, &builtin_tags()).unwrap_err();
+    assert!(e.starts_with("4:1: unknown key `contract`"), "{e}");
+
+    // So is anything but `[module]` and `[requires]` at the top.
+    let text = "[module]\nname = \"game.x\"\nversion = \"0.1.0\"\n\n[require]\n\"a.b\" = \"*\"\n";
+    let e = ModuleManifest::from_text(text, &builtin_tags()).unwrap_err();
     assert!(
-        text.contains("provides.apis = [{name = game.full.v1, minor = 2}]\n"),
-        "{text}"
-    );
-    assert_eq!(
-        ModuleManifest::from_text(&text, &builtin_tags()).unwrap(),
-        full
-    );
-
-    // A contract that lists nothing still is one: the module may register nothing.
-    let empty = ModuleManifest::new("game.empty", "0.1.0").contract_components(&[]);
-    assert_eq!(
-        ModuleManifest::from_text(&empty.to_text(), &builtin_tags()).unwrap(),
-        empty
+        e.starts_with("5:2: unknown key `require`; nearest known: `requires`"),
+        "{e}"
     );
 }
 
 #[test]
-fn an_unknown_manifest_key_is_an_error_with_its_line() {
-    let e = ModuleManifest::from_text(
-        "[module game.combat]\nversion = \"0.1.0\"\ngrants.wrold_write = [luna.physics]\n",
-        &builtin_tags(),
-    )
-    .unwrap_err();
-    assert!(e.starts_with("3:1: "), "{e}");
-    assert!(e.contains("wrold_write"), "{e}");
+fn a_when_table_in_a_manifest_applies_for_its_tags() {
+    let text = "[module]\nname = \"game.x\"\nversion = \"0.1.0\"\nlimits.memory_mb = 64\n\n\
+                [module.when.web]\nlimits.memory_mb = 16\n\n[requires.when.debug]\n\"a.b\" = \"*\"\n";
+    let native = ModuleManifest::from_text(text, &["native", "release"]).unwrap();
+    assert_eq!(native.limits.memory_mb, 64);
+    assert!(native.requires.is_empty());
+    let web = ModuleManifest::from_text(text, &["web", "debug"]).unwrap();
+    assert_eq!(web.limits.memory_mb, 16);
+    assert_eq!(web.requires["a.b"], "*");
 }

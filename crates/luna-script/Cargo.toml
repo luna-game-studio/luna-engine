@@ -50,6 +50,8 @@ wasm-bindgen = "0.2.130"
 luna-abi = { path = "../luna-abi" }
 
 [dev-dependencies]
+# Turns the tests' TOML manifests into the JSON form `load_files` takes.
+luna-data = { path = "../luna-data" }
 luna-i18n = { path = "../luna-i18n" }
 # The Rust functions `luna.math` gives the same bits as.
 libm = "0.2"

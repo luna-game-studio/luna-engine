@@ -146,4 +146,4 @@ impl luna_abi::HotModule for EdgesRust {
     }
 }
 
-luna_abi::luna_module!(EdgesRust, manifest = "edges.luna", script = "edges.ts");
+luna_abi::luna_module!(EdgesRust, manifest = "module.toml", script = "edges.ts");

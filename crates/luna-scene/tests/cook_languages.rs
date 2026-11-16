@@ -107,8 +107,8 @@ fn a_package_packs_the_tables_of_its_languages_as_sorted_json_without_descriptio
     let mut files = TABLES.to_vec();
     files.extend([
         (
-            "modules/hud/hud.luna",
-            &b"[module game.hud]\nversion = \"0.1.0\"\n"[..],
+            "modules/hud/module.toml",
+            &b"[module]\nname = \"game.hud\"\nversion = \"0.1.0\"\n"[..],
         ),
         ("modules/hud/strings/en.strings.toml", hud.as_bytes()),
         ("modules/hud/strings/fr.strings.toml", hud.as_bytes()),
@@ -319,8 +319,8 @@ fn a_language_font_is_packed_cut_to_every_packed_table_s_characters_and_the_base
     let mut files = files(HELLO);
     files.extend([
         (
-            "modules/hud/hud.luna",
-            &b"[module game.hud]\nversion = \"0.1.0\"\n"[..],
+            "modules/hud/module.toml",
+            &b"[module]\nname = \"game.hud\"\nversion = \"0.1.0\"\n"[..],
         ),
         (
             "modules/hud/strings/en.strings.toml",

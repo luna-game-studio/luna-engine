@@ -337,14 +337,14 @@ fn modules_linked_into_the_library_are_added_by_name() {
 #[test]
 fn a_c_module_begins_with_a_manifest_that_is_resolved_like_any_other() {
     let app = App::new();
-    let manifest = json!({"name": "c.combat", "version": "0.3.1",
-        "requires": [{"name": "luna.logic", "version": "*"}]});
+    let manifest = json!({"module": {"name": "c.combat", "version": "0.3.1"},
+        "requires": {"luna.logic": "*"}});
     assert_eq!(begin_manifest(&app, manifest.clone()), LUNA_ERR_FAILED);
     assert!(last_error().contains("luna.logic"), "{}", last_error());
     assert_eq!(
         begin_manifest(
             &app,
-            json!({"name": "c.x", "version": "1.0.0", "colour": 1})
+            json!({"module": {"name": "c.x", "version": "1.0.0", "colour": 1}})
         ),
         LUNA_ERR_INVALID
     );
@@ -354,7 +354,7 @@ fn a_c_module_begins_with_a_manifest_that_is_resolved_like_any_other() {
     let listed = app.module("c.combat");
     assert_eq!(listed["state"], json!("enabled"));
     assert_eq!(listed["version"], json!("0.3.1"));
-    assert_eq!(listed["requires"][0]["name"], json!("luna.logic"));
+    assert_eq!(listed["requires"]["luna.logic"], json!("*"));
 }
 
 impl App {

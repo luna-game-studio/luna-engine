@@ -30,7 +30,7 @@ fn counter(compiled: bool) -> App {
             Library::File(counter_library()),
         );
     }
-    luna_script::load(&mut app, format!("{COUNTER}/counter.luna")).unwrap();
+    luna_script::load(&mut app, format!("{COUNTER}/module.toml")).unwrap();
     app
 }
 
@@ -264,7 +264,7 @@ fn build_ts(name: &str, code: &str) -> luna_tsc::testing::Built {
         contracts: vec![],
         provides: vec![],
     };
-    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
+    let manifest = format!("[module]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
     luna_tsc::testing::build(&module, &manifest).unwrap_or_else(|e| panic!("{e}"))
 }
 
@@ -2257,13 +2257,13 @@ fn script_list_counts_compiled_interpreted_and_stale() {
 #[test]
 fn a_library_built_for_a_cpu_level_this_cpu_lacks_runs_interpreted_and_says_so() {
     let module = luna_script::testing::module(counter_app, COUNTER).unwrap();
-    let manifest = std::fs::read_to_string(format!("{COUNTER}/counter.luna")).unwrap();
+    let manifest = std::fs::read_to_string(format!("{COUNTER}/module.toml")).unwrap();
     let built = luna_tsc::testing::build_for(&module, &manifest, Some("x86-64-v3")).unwrap();
     let load = || {
         let mut app = app();
         let library = Library::File(built.library.clone());
         luna_script::add_library(&mut app, "example.counter_js", library);
-        luna_script::load(&mut app, format!("{COUNTER}/counter.luna")).unwrap();
+        luna_script::load(&mut app, format!("{COUNTER}/module.toml")).unwrap();
         listed(&mut app, "example.counter_js")
     };
     use std::arch::is_x86_feature_detected as has;

@@ -126,23 +126,27 @@ type Example = (&'static str, &'static str, fn(&mut App));
 const EXAMPLES: [Example; 5] = [
     (
         "counter",
-        "examples/demo/assets/modules/counter/counter.luna",
+        "examples/demo/assets/modules/counter/module.toml",
         |_| {},
     ),
     (
         "orbit",
-        "crates/luna-script/examples/orbit/orbit.luna",
+        "crates/luna-script/examples/orbit/module.toml",
         |_| {},
     ),
-    ("spin", "crates/luna-script/examples/guide/spin.luna", scene),
+    (
+        "spin",
+        "crates/luna-script/examples/guide/module.toml",
+        scene,
+    ),
     (
         "turret",
-        "crates/luna-script/examples/turret/turret.luna",
+        "crates/luna-script/examples/turret/module.toml",
         physics,
     ),
     (
         "game.combat",
-        "examples/gameplay/scripts/combat/combat.luna",
+        "examples/gameplay/scripts/combat/module.toml",
         logic,
     ),
 ];

@@ -1224,47 +1224,7 @@ impl Module for RendererModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(RENDERER, env!("CARGO_PKG_VERSION"))
             .docs_dir("crates/luna-renderer/docs")
-            .contract_components(&[
-                "Camera",
-                "MeshInstance",
-                "DirectionalLight",
-                "PointLight",
-                "SpotLight",
-                "Mesh",
-                "Material",
-                "MaterialSlots",
-                "Decal",
-                "NoDecals",
-                "Probe",
-                "Sky",
-                "Fog",
-                "Texture",
-                "RenderSettings",
-                "BloomSettings",
-                "ExposureSettings",
-                "ToneMappingSettings",
-                "ColorGradingSettings",
-                "CameraArtifactsSettings",
-                "DepthOfFieldSettings",
-                "MotionBlurSettings",
-                "AntialiasingSettings",
-                "AmbientOcclusionSettings",
-                "ReflectionSettings",
-                "PostFxVolume",
-                "GpuBuffer",
-                "GpuTexture",
-                "GpuReadback",
-                "RenderPass",
-                "LineSet",
-                "DebugBatch",
-                "DynamicMesh",
-                "StrandSet",
-                "UiDrawList",
-                "UiDrawTexture",
-                "UiDrawTarget",
-            ])
-            .contract_blobs(&BLOBS)
-            .contract_gpu(&["GpuBuffer", "GpuTexture", "GpuReadback", "RenderPass"])
+            .open_to_gpu(&["GpuBuffer", "GpuTexture", "GpuReadback", "RenderPass"])
             .provides_api(PROCEDURAL, 0)
     }
 

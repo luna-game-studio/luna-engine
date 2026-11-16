@@ -1,0 +1,11 @@
+# The GPU counter module's manifest, read by the host before the module's code loads. It sits in
+# the library's directory. The grant `gpu` lets it create GPU data and passes.
+[module]
+name = "gpu_counter"
+version = "0.1.0"
+abi = "2.4"
+library = "gpu_counter"
+grants.gpu = true
+
+[requires]
+"luna.renderer" = "*"

@@ -1,0 +1,8 @@
+# A module of Rust and TypeScript the armor example's tests run at the edges of what crosses
+# between its parts.
+[module]
+name = "t.edges"
+version = "0.1.0"
+script = "edges.ts"
+grants.invoke = ["caller", "user"]
+provides.apis = { "t.edges.v1" = 0, "t.edges.ts.v1" = 0 }

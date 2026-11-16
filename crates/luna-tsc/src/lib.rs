@@ -404,13 +404,13 @@ fn refuse_eval(path: &str, text: &str, semantic: &Semantic) -> Result<(), String
 }
 
 /// Compiles, in the `build.rs` of a module crate of Rust and TypeScript, the TypeScript of the
-/// script module whose manifest is `manifest` (a path from the crate's directory; its entry is
-/// the `.ts` or `.js` file of the same stem), typed against the crate's Rust part as
+/// script module whose manifest is `manifest` (`module.toml`, a path from the crate's directory;
+/// its entry is the file its `script` names), typed against the crate's Rust part as
 /// [`rust::read`] reads it from `src/` and, when the environment names a directory of contract
 /// files in `LUNA_CONTRACTS` (as `luna-module build` does) or else those of the project the
 /// crate is in, the contract modules it imports:
-/// writes `luna_compiled.rs` to `OUT_DIR` (`luna_module!(…, script = "<entry>")` includes it)
-/// and `report.json` beside it, prints a `cargo:warning=` per fallback and
+/// writes `luna_compiled.rs` to `OUT_DIR` (`luna_module!(…, script = "<entry>")` includes it),
+/// `report.json` beside it and the manifest's JSON form (`luna_data::build::json`), prints a `cargo:warning=` per fallback and
 /// `cargo:rerun-if-changed=` for every file it read. The module's own declarations type it. A
 /// component both parts declare with different layouts is an error (`CONFLICT`).
 pub fn build(manifest: &str) -> Result<(), String> {
@@ -425,6 +425,7 @@ pub fn build(manifest: &str) -> Result<(), String> {
     for line in build_at(&root.join(manifest), Some(&src), &out, contracts.as_deref())? {
         println!("{line}");
     }
+    luna_data::build::json(manifest);
     Ok(())
 }
 
@@ -507,29 +508,23 @@ pub struct Sources {
     pub imports: Vec<String>,
 }
 
-/// The sources of the script module whose manifest is at `path`: its entry is the `.ts` or
-/// `.js` file of the same stem beside it.
+/// The sources of the script module whose manifest (`module.toml`) is at `path`: its entry is
+/// the file its `script` names.
 pub fn sources(path: &std::path::Path) -> Result<Sources, String> {
     use std::path::Path;
     let manifest = path.display().to_string();
     let root = Path::new("");
     let read = |p: &Path| std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()));
     let text = read(path)?;
-    let name = text
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("[module ")?.split([' ', ']']).next())
-        .ok_or_else(|| format!("{manifest}: no `[module <name>]` section"))?
+    let module = module_table(&text).map_err(|why| format!("{manifest}:{why}"))?;
+    let field = |key: &str| module.get(key).and_then(luna_data::Item::as_str);
+    let name = field("name")
+        .ok_or_else(|| format!("{manifest}: its `[module]` table has no `name`"))?
         .to_string();
     let dir = path.parent().unwrap_or(root).to_path_buf();
-    let stem = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or_default();
-    let entry = [".ts", ".js"]
-        .map(|e| format!("{stem}{e}"))
-        .into_iter()
-        .find(|e| dir.join(e).is_file())
-        .ok_or_else(|| format!("{manifest}: no `{stem}.ts` or `{stem}.js` beside it"))?;
+    let entry = field("script")
+        .ok_or_else(|| format!("{manifest}: `[module]` names no `script`, its entry file"))?
+        .to_string();
     // The entry and every file it reaches by relative imports, as `luna.script` reads the
     // module: the same files under the same paths, so the library holds the fingerprint of
     // the module the host loads. An `import type` reaches nothing.
@@ -672,37 +667,28 @@ pub fn fingerprint_at(
     Ok(fingerprint(&s.name, &files, &typed))
 }
 
+/// The `[module]` table of manifest `text`; errors start with their `line:col`.
+fn module_table(text: &str) -> Result<luna_data::Table, String> {
+    let file = luna_data::toml::parse(text).map_err(|e| e[0].to_string())?;
+    let module = file.as_table().and_then(|t| t.get("module")?.as_table());
+    module
+        .cloned()
+        .ok_or_else(|| " a module manifest has a `[module]` table".into())
+}
+
 /// The API tables manifest `text` says the module provides (`provides.apis`), by name.
 fn provided(text: &str) -> Result<Vec<String>, String> {
-    let doc = luna_format::parse(text).map_err(|e| e.to_string())?;
-    let module = doc.sections.iter().find(|s| s.kind == "module");
-    let lines = module.into_iter().flat_map(|s| &s.lines);
-    let Some(apis) = lines
-        .filter(|l| l.key == "provides.apis")
-        .find_map(|l| match &l.op {
-            luna_format::Op::Set(v) => Some(v),
-            _ => None,
-        })
-    else {
+    let module = module_table(text)?;
+    let apis = module
+        .get("provides")
+        .and_then(|p| p.as_table()?.get("apis"));
+    let Some(apis) = apis else {
         return Ok(Vec::new());
     };
-    let luna_format::Value::List(apis) = apis else {
-        return Err("`provides.apis` is a list of `{name, minor}`".into());
-    };
-    let name = |api: &luna_format::Value| match api {
-        luna_format::Value::Map(m) => {
-            m.iter()
-                .find(|(k, _)| k == "name")
-                .and_then(|(_, v)| match v {
-                    luna_format::Value::Word(n) | luna_format::Value::Str(n) => Some(n.clone()),
-                    _ => None,
-                })
-        }
-        _ => None,
-    };
-    (apis.iter())
-        .map(|api| name(api).ok_or_else(|| "a table of `provides.apis` has no `name`".into()))
-        .collect()
+    let apis = apis
+        .as_table()
+        .ok_or("`provides.apis` is a table from API table name to minor")?;
+    Ok(apis.iter().map(|(k, _)| k.name.clone()).collect())
 }
 
 /// An API description file's `text` in the JSON form the host describes a table by: `{api:
@@ -756,7 +742,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("luna-tsc-build-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("lib")).unwrap();
         let write = |p: &str, t: &str| std::fs::write(dir.join(p), t).unwrap();
-        write("m.luna", "[module t.build]\nversion = \"0.1.0\"\n");
+        write(
+            "module.toml",
+            "[module]\nname = \"t.build\"\nversion = \"0.1.0\"\nscript = \"m.ts\"\n",
+        );
         write(
             "m.ts",
             "import { twice } from \"./lib/math\";\nimport type { Count } from \"./types\";\n\
@@ -769,7 +758,7 @@ mod tests {
         );
         write("lib/one.ts", "export const one = 1;\n");
         write("types.ts", "export type Count = number;\n");
-        let lines = super::build_at(&dir.join("m.luna"), None, &dir, None).unwrap();
+        let lines = super::build_at(&dir.join("module.toml"), None, &dir, None).unwrap();
         // With no project above it, the directory a project file would be in is watched.
         let watched = format!("cargo:rerun-if-changed={}", dir.display());
         assert!(lines.contains(&watched), "{lines:?}");
