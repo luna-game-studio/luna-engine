@@ -52,6 +52,14 @@ const CHROME: &[(&str, &str)] = &[
         "此译文早于当前的英文原文。",
     ),
     ("Read the English", "阅读英文原文"),
+    (
+        "This module is disabled: enable it with module.enable.",
+        "此模块已禁用：用 module.enable 启用它。",
+    ),
+    (
+        "This module is not loaded: add it to the project and build it.",
+        "此模块未加载：把它加入项目并构建。",
+    ),
 ];
 
 /// `en`, the chrome's English, in `lang`.
@@ -597,7 +605,8 @@ fn fields_table(title: &str, fields: &Value, l: &str) -> String {
 }
 
 /// An entry's page. On a page in another language than the entry's, the entry's text says which
-/// it is in; a stale translation has a note linking the English page.
+/// it is in; a stale translation has a note linking the English page, and an entry of a module
+/// that is disabled or not loaded a note saying so.
 fn entry_page(at: &At, v: &Value) -> String {
     let e = &v["entry"];
     let s = |k: &str| e[k].as_str().unwrap_or("");
@@ -613,6 +622,16 @@ fn entry_page(at: &At, v: &Value) -> String {
             esc(&at.path),
             tr(lang, "Read the English")
         );
+    }
+    let state = match (&v["enabled"], &v["loaded"]) {
+        (_, Value::Bool(false)) => {
+            Some("This module is not loaded: add it to the project and build it.")
+        }
+        (Value::Bool(false), _) => Some("This module is disabled: enable it with module.enable."),
+        _ => None,
+    };
+    if let Some(note) = state {
+        let _ = write!(b, "<p class=\"stale\">{}</p>", tr(lang, note));
     }
     let m = esc(v["module"].as_str().unwrap_or(""));
     let of = tr(lang, "{kind} of {module}").replace("{kind}", &esc(s("kind")));
