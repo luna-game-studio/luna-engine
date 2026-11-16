@@ -529,8 +529,8 @@ fn a_module_that_is_not_loaded_is_found_through_the_docs_directory_its_contract_
     let mut offline = app(&root, vec![]);
     let got = doc(&mut offline, "guard::Armor").unwrap();
     assert_eq!(
-        (&got["module"], &got["enabled"]),
-        (&json!("game.guard"), &json!(false))
+        (&got["module"], &got["enabled"], &got["loaded"]),
+        (&json!("game.guard"), &json!(false), &json!(false))
     );
     assert_eq!(got["entry"]["summary"], "Armor that soaks damage.");
     assert_eq!(
@@ -543,8 +543,8 @@ fn a_module_that_is_not_loaded_is_found_through_the_docs_directory_its_contract_
         .unwrap();
     let hit = &found["hits"][0];
     assert_eq!(
-        (&hit["id"], &hit["enabled"]),
-        (&json!("op.guard.raise"), &json!(false))
+        (&hit["id"], &hit["enabled"], &hit["loaded"]),
+        (&json!("op.guard.raise"), &json!(false), &json!(false))
     );
 }
 
@@ -631,6 +631,127 @@ fn a_loaded_module_s_entry_wins_over_one_from_a_contract_file() {
         .collect();
     assert_eq!(armors.len(), 1);
     assert_eq!(armors[0]["module"], "game.guardian");
+}
+
+/// Static module `game.guard2`: registers capability `guard.raise` and nothing else.
+struct Guard2;
+
+impl Module for Guard2 {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("game.guard2", "0.1.0")
+    }
+
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let mut d = raise();
+        d.summary = "The replacement's raise.".into();
+        ctx.capability(d, |_, _| Ok(json!({})))
+    }
+}
+
+#[test]
+fn a_disabled_module_s_capability_entry_yields_to_an_enabled_module_s_of_the_same_id() {
+    let root = root("shadow-capability");
+    let mut app = app(&root, vec![Box::new(Guard::new(&root))]);
+    app.disable_module("game.guard").unwrap();
+    app.add_module(Guard2).unwrap();
+    let got = doc(&mut app, "guard.raise").unwrap();
+    assert_eq!(
+        (&got["module"], &got["enabled"], &got["entry"]["summary"]),
+        (
+            &json!("game.guard2"),
+            &json!(true),
+            &json!("The replacement's raise.")
+        )
+    );
+    let found = app
+        .invoke("docs.search", json!({ "query": "guard.raise" }))
+        .unwrap();
+    let hit = &found["hits"][0];
+    assert_eq!(
+        (&hit["module"], &hit["enabled"]),
+        (&json!("game.guard2"), &json!(true))
+    );
+}
+
+#[test]
+fn a_disabled_module_s_component_entry_yields_to_an_enabled_module_s_of_the_same_id() {
+    let root = root("shadow-component");
+    let mut app = app(&root, vec![Box::new(Guard::new(&root))]);
+    app.disable_module("game.guard").unwrap();
+    app.add_module(Guardian).unwrap();
+    let got = doc(&mut app, "guard::Armor").unwrap();
+    assert_eq!(
+        (&got["module"], &got["enabled"]),
+        (&json!("game.guardian"), &json!(true))
+    );
+}
+
+#[test]
+fn a_contract_s_docs_directory_outside_the_project_is_not_read() {
+    let root = root("docs-escape");
+    app(&root, vec![Box::new(Guard::new(&root))]);
+    let outside = root.parent().unwrap().join("docs-escape-outside");
+    let _ = std::fs::remove_dir_all(&outside);
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(
+        outside.join("secret.md"),
+        "+++\nid = \"op.secret\"\nsummary = \"Outside the project.\"\n+++\n\nIt is.\n\n1. Read it.\n",
+    )
+    .unwrap();
+    let mut relative = contract(&root, "game.guard");
+    relative["contract"] = json!("evil.relative");
+    relative["docs"] = json!("../docs-escape-outside");
+    relative["capabilities"] = json!([]);
+    let mut absolute = relative.clone();
+    absolute["contract"] = json!("evil.absolute");
+    absolute["docs"] = json!(outside.display().to_string());
+    std::fs::write(contract_path(&root, "evil.relative"), relative.to_string()).unwrap();
+    std::fs::write(contract_path(&root, "evil.absolute"), absolute.to_string()).unwrap();
+    std::fs::remove_file(contract_path(&root, "game.guard")).unwrap();
+    let mut offline = app(&root, vec![]);
+    let got = doc(&mut offline, "op.secret");
+    assert!(got.is_err(), "{got:?}");
+    // The same holds for a static module's directory under the docs root.
+    let mut stat = relative.clone();
+    stat["contract"] = json!("evil.static");
+    stat["build"] = json!("static");
+    std::fs::write(contract_path(&root, "evil.static"), stat.to_string()).unwrap();
+    let mut offline = app(&root, vec![]);
+    offline.set_docs_root(Some(root.clone()));
+    let got = doc(&mut offline, "op.secret");
+    assert!(got.is_err(), "{got:?}");
+}
+
+#[test]
+fn reloading_luna_assets_keeps_a_disabled_module_s_entries() {
+    let root = root("reload-assets");
+    let mut app = app(&root, vec![Box::new(Guard::new(&root))]);
+    app.disable_module("game.guard").unwrap();
+    app.reload_module("luna.assets").unwrap();
+    let got = doc(&mut app, "guard::Armor").unwrap();
+    assert_eq!(
+        (&got["enabled"], &got["loaded"]),
+        (&json!(false), &json!(true))
+    );
+    app.enable_module("game.guard").unwrap();
+    let got = doc(&mut app, "guard::Armor").unwrap();
+    assert_eq!(got["enabled"], true);
+    let found = app
+        .invoke("docs.search", json!({ "query": "", "kind": "component" }))
+        .unwrap();
+    let hits = found["hits"].as_array().unwrap().iter();
+    assert_eq!(hits.filter(|h| h["id"] == "guard::Armor").count(), 1);
+}
+
+#[test]
+fn disabling_luna_assets_drops_the_docs_it_served_for_modules_that_are_not_loaded() {
+    let root = root("assets-off");
+    app(&root, vec![Box::new(Guard::new(&root))]);
+    let mut offline = app(&root, vec![]);
+    assert!(doc(&mut offline, "guard::Armor").is_ok());
+    offline.disable_module("luna.assets").unwrap();
+    let got = doc(&mut offline, "guard::Armor");
+    assert!(got.is_err(), "{got:?}");
 }
 
 #[test]

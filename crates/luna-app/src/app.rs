@@ -825,6 +825,7 @@ impl App {
         self.remove_registrations(i);
         let rec = &mut self.modules[i];
         self.docs.disable(&rec.manifest.name);
+        self.docs.drop_served_by(&rec.manifest.name);
         rec.module.unload(&mut self.registry);
         rec.state = state;
     }

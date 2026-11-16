@@ -222,10 +222,9 @@ pub(crate) fn descriptor(
     Ok(desc)
 }
 
-/// The module a contract file describes and its lines for [`CONTRACTS_BLOB`]; an error for a
-/// file that is no valid contract.
-pub(crate) fn index(text: &str) -> Result<(String, Vec<String>), String> {
-    let file = luna_data::json::parse(text).map_err(|e| e[0].to_string())?;
+/// The module contract file `file` describes and its lines for [`CONTRACTS_BLOB`]; an error for
+/// a file that is no valid contract.
+pub(crate) fn index(file: &Item) -> Result<(String, Vec<String>), String> {
     let top = file.as_table().ok_or("a contract file is a JSON object")?;
     let module = top
         .get("contract")
@@ -276,12 +275,11 @@ pub(crate) fn index(text: &str) -> Result<(String, Vec<String>), String> {
     Ok((module, lines))
 }
 
-/// The docs of the module contract file `text` describes, for a docs store while the module is
+/// The docs of the module contract file `file` describes, for a docs store while the module is
 /// not loaded: its docs directory (a hot or script module's below project root `root`, a
-/// static module's under the docs root) and its descriptors. Descriptors that do not parse are
-/// left out.
-pub(crate) fn docs(text: &str, root: &str) -> NotLoadedDocs {
-    let file: Json = serde_json::from_str(text).unwrap_or_default();
+/// static module's under the docs root) and its descriptors. A directory that is not a relative
+/// path staying inside its root is not read; descriptors that do not parse are left out.
+pub(crate) fn docs(file: &Json, root: &str) -> NotLoadedDocs {
     let list = |key: &str| file[key].as_array().cloned().unwrap_or_default();
     // A field's own default is not the descriptor's; the docs need neither.
     let plain = |d: &Json| {
@@ -290,10 +288,17 @@ pub(crate) fn docs(text: &str, root: &str) -> NotLoadedDocs {
         luna_app::reflect::parse_descriptor(&d).ok()
     };
     let under_docs_root = !matches!(file["build"].as_str(), Some("native" | "script"));
-    let dir = file["docs"].as_str().map(|d| match under_docs_root {
-        true => d.into(),
-        false => std::path::Path::new(root).join(d),
-    });
+    let inside = |d: &&str| {
+        let mut parts = std::path::Path::new(d).components().peekable();
+        parts.peek().is_some() && parts.all(|c| matches!(c, std::path::Component::Normal(_)))
+    };
+    let dir = file["docs"]
+        .as_str()
+        .filter(inside)
+        .map(|d| match under_docs_root {
+            true => d.into(),
+            false => std::path::Path::new(root).join(d),
+        });
     NotLoadedDocs {
         dir,
         under_docs_root,
@@ -398,7 +403,11 @@ pub(crate) mod files {
         let mut out = Vec::new();
         for p in paths {
             let read = std::fs::read_to_string(&p).map_err(|e| e.to_string());
-            match read.and_then(|t| Ok((super::index(&t)?, super::docs(&t, root)))) {
+            let parsed =
+                read.and_then(|t| luna_data::json::parse(&t).map_err(|e| e[0].to_string()));
+            let found =
+                parsed.and_then(|f| Ok((super::index(&f)?, super::docs(&f.to_json(), root))));
+            match found {
                 Ok(((module, lines), docs)) => out.push((module, lines, docs)),
                 Err(e) => eprintln!("skipping contract file {}: {e}", p.display()),
             }

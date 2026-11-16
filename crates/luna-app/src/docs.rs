@@ -1348,8 +1348,8 @@ struct ModuleDocs {
     /// not loaded.
     enabled: bool,
     /// A module that is not loaded: its docs directory, under the docs root when the flag is set,
-    /// listed when its docs are parsed.
-    not_loaded: Option<(Option<PathBuf>, bool)>,
+    /// listed when its docs are parsed, and the module that served it.
+    not_loaded: Option<(Option<PathBuf>, bool, String)>,
     files: Vec<Text>,
     /// What its reference files are joined with, and its generated entries.
     declared: Declared,
@@ -1375,6 +1375,8 @@ pub(crate) struct Parsed {
     pub(crate) errors: Vec<String>,
     /// Its module is loaded and enabled.
     pub(crate) enabled: bool,
+    /// Its module is in the App, enabled or not.
+    pub(crate) loaded: bool,
 }
 
 impl Parsed {
@@ -1408,24 +1410,25 @@ impl DocStore {
         declared: Declared,
     ) {
         self.remove(module);
-        // A loaded module's entries win over those of modules that are not loaded.
-        let at = (self.modules.iter().position(|m| m.not_loaded.is_some()))
-            .unwrap_or(self.modules.len());
-        self.modules.insert(
-            at,
-            ModuleDocs {
-                module: module.to_string(),
-                enabled: true,
-                not_loaded: None,
-                declared: Declared {
-                    data: data(&files, registry),
-                    home: home(declared.home.clone(), &files),
-                    ..declared
-                },
-                files,
-                parsed: None,
+        self.modules.push(ModuleDocs {
+            module: module.to_string(),
+            enabled: true,
+            not_loaded: None,
+            declared: Declared {
+                data: data(&files, registry),
+                home: home(declared.home.clone(), &files),
+                ..declared
             },
-        );
+            files,
+            parsed: None,
+        });
+        self.order();
+    }
+
+    /// Orders the modules enabled, then disabled, then not loaded, so an entry of an enabled
+    /// module wins over one with the same id of a module that is not.
+    fn order(&mut self) {
+        (self.modules).sort_by_key(|m| (!m.enabled, m.not_loaded.is_some()));
         self.version += 1;
     }
 
@@ -1459,12 +1462,12 @@ impl DocStore {
             m.enabled = false;
             m.parsed.iter_mut().for_each(|p| p.enabled = false);
         }
-        self.version += 1;
+        self.order();
     }
 
-    /// Serves `module`, which is not loaded, from `docs`, unless a loaded module of that name has
-    /// docs here.
-    pub(crate) fn not_loaded(&mut self, module: &str, docs: crate::NotLoadedDocs) {
+    /// Serves `module`, which is not loaded, from `docs` on behalf of module `by`, unless a loaded
+    /// module of that name has docs here.
+    pub(crate) fn not_loaded(&mut self, module: &str, docs: crate::NotLoadedDocs, by: &str) {
         let loaded = |m: &ModuleDocs| m.module == module && m.not_loaded.is_none();
         if self.modules.iter().any(loaded) {
             return;
@@ -1482,7 +1485,7 @@ impl DocStore {
         self.modules.push(ModuleDocs {
             module: module.to_string(),
             enabled: false,
-            not_loaded: Some((docs.dir, docs.under_docs_root)),
+            not_loaded: Some((docs.dir, docs.under_docs_root, by.to_string())),
             files: Vec::new(),
             declared: Declared {
                 data: data.collect(),
@@ -1493,6 +1496,13 @@ impl DocStore {
             },
             parsed: None,
         });
+        self.order();
+    }
+
+    /// Drops the docs module `by` served for modules that are not loaded.
+    pub(crate) fn drop_served_by(&mut self, by: &str) {
+        (self.modules).retain(|m| m.not_loaded.as_ref().is_none_or(|n| n.2 != by));
+        self.version += 1;
     }
 
     /// The docs directory of loaded module `module`'s files, whose tables translate its
@@ -1502,9 +1512,11 @@ impl DocStore {
         m.filter(|m| m.not_loaded.is_none())?.declared.home.clone()
     }
 
-    /// Whether `module` is loaded and enabled; true for one without docs here.
-    fn enabled(&mut self, module: &str) -> bool {
-        self.module(module).is_none_or(|d| d.enabled)
+    /// Whether `module` is enabled, and whether it is in the App; both true for one without docs
+    /// here.
+    fn state(&mut self, module: &str) -> (bool, bool) {
+        self.module(module)
+            .map_or((true, true), |d| (d.enabled, d.loaded))
     }
 
     pub(crate) fn set_root(&mut self, root: Option<PathBuf>) {
@@ -1784,6 +1796,7 @@ fn parse_files(m: &ModuleDocs, root: Option<&Path>, markdown: bool) -> Parsed {
         entries: m.declared.generated.clone(),
         home: m.declared.home.clone(),
         enabled: m.enabled,
+        loaded: m.not_loaded.is_none(),
         ..Default::default()
     };
     // A module that is not loaded has the files of its docs directory now, if it can be read: a
@@ -1791,7 +1804,7 @@ fn parse_files(m: &ModuleDocs, root: Option<&Path>, markdown: bool) -> Parsed {
     let listed: Vec<Text>;
     let files = match &m.not_loaded {
         None => &m.files,
-        Some((dir, under_docs_root)) => {
+        Some((dir, under_docs_root, _)) => {
             let dir = match (dir, *under_docs_root) {
                 (Some(dir), true) => root.map(|r| r.join(dir)),
                 (dir, _) => dir.clone(),
@@ -1995,8 +2008,9 @@ struct SearchArgs {
 const DEFAULT_LIMIT: usize = 8;
 const MAX_LIMIT: usize = 50;
 
-/// `docs.search`: `{hits: [{id, kind, module, title, summary, score, lang, stale?, enabled}],
-/// total}`; `enabled` is false for an entry of a module that is disabled or not loaded.
+/// `docs.search`: `{hits: [{id, kind, module, title, summary, score, lang, stale?, enabled,
+/// loaded}], total}`; `enabled` is false for an entry of a module that is disabled or not
+/// loaded, `loaded` false for one of a module that is not in the App.
 pub(crate) fn search(
     store: &mut DocStore,
     caps: &CapabilityRegistry,
@@ -2064,7 +2078,7 @@ struct GetArgs {
     lang: Option<String>,
 }
 
-/// `docs.get`: `{entry, module, enabled, capability?, refs?}`, the entry and its refs in the
+/// `docs.get`: `{entry, module, enabled, loaded, capability?, refs?}`, the entry and its refs in the
 /// language `lang` resolves to, the capability's descriptor in English.
 pub(crate) fn get(
     store: &mut DocStore,
@@ -2087,8 +2101,8 @@ pub(crate) fn get(
     if entry.deprecated.is_none() {
         entry.deprecated = cap.and_then(|d| d.deprecated.clone());
     }
-    let enabled = store.enabled(&module);
-    let mut out = json!({ "entry": entry, "module": module, "enabled": enabled });
+    let (enabled, loaded) = store.state(&module);
+    let mut out = json!({ "entry": entry, "module": module, "enabled": enabled, "loaded": loaded });
     if let Some(d) = cap {
         out["capability"] = d.to_json();
     }
@@ -2187,6 +2201,8 @@ pub(crate) struct Indexed {
     stale: bool,
     /// Its module is loaded and enabled.
     enabled: bool,
+    /// Its module is in the App.
+    loaded: bool,
     /// Field-boosted term frequencies.
     tf: HashMap<String, f64>,
     len: f64,
@@ -2206,6 +2222,7 @@ impl Indexed {
             lang: String::new(),
             stale: false,
             enabled: self.enabled,
+            loaded: self.loaded,
             tf: HashMap::new(),
             len: 0.0,
         }
@@ -2240,14 +2257,15 @@ impl Index {
         modules: impl Iterator<Item = (&'a str, &'a Parsed)>,
         caps: &CapabilityRegistry,
     ) -> Self {
-        let mut work: Vec<(&str, Cow<DocEntry>, Option<&CapabilityDesc>, bool)> = Vec::new();
+        let mut work: Vec<(&str, Cow<DocEntry>, Option<&CapabilityDesc>, (bool, bool))> =
+            Vec::new();
         let mut translations: Vec<&Translation> = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for (module, docs) in modules {
             let mut won = std::collections::HashSet::new();
             for e in docs.entries.iter().filter(|e| seen.insert(e.id.as_str())) {
                 let cap = (e.kind == "capability").then(|| caps.get(&e.id)).flatten();
-                work.push((module, Cow::Borrowed(e), cap, docs.enabled));
+                work.push((module, Cow::Borrowed(e), cap, (docs.enabled, docs.loaded)));
                 won.insert(e.id.as_str());
             }
             // A translation goes with its module's entry: an id another module won is not its.
@@ -2258,10 +2276,15 @@ impl Index {
             );
         }
         for (module, d) in caps.iter().filter(|(_, d)| !seen.contains(d.id.as_str())) {
-            work.push((module, Cow::Owned(capability_entry(d)), Some(d), true));
+            work.push((
+                module,
+                Cow::Owned(capability_entry(d)),
+                Some(d),
+                (true, true),
+            ));
         }
-        let entries = par_map(&work, |(module, e, cap, enabled)| {
-            indexed(module, e, *cap, *enabled)
+        let entries = par_map(&work, |(module, e, cap, state)| {
+            indexed(module, e, *cap, *state)
         });
         let at: HashMap<&str, usize> = (work.iter().enumerate())
             .map(|(i, w)| (w.1.id.as_str(), i))
@@ -2369,7 +2392,7 @@ impl Index {
             let mut hit = json!({ "id": e.id, "kind": e.kind, "module": e.module,
                                   "title": e.title, "summary": e.summary,
                                   "score": (score * 1000.0).round() / 1000.0, "lang": e.lang,
-                                  "enabled": e.enabled });
+                                  "enabled": e.enabled, "loaded": e.loaded });
             if e.stale {
                 hit["stale"] = json!(true);
             }
@@ -2393,7 +2416,13 @@ impl Index {
     }
 }
 
-fn indexed(module: &str, e: &DocEntry, cap: Option<&CapabilityDesc>, enabled: bool) -> Indexed {
+/// `(enabled, loaded)` is its module's state.
+fn indexed(
+    module: &str,
+    e: &DocEntry,
+    cap: Option<&CapabilityDesc>,
+    (enabled, loaded): (bool, bool),
+) -> Indexed {
     let mut i = Indexed {
         id: e.id.clone(),
         kind: e.kind.clone(),
@@ -2408,6 +2437,7 @@ fn indexed(module: &str, e: &DocEntry, cap: Option<&CapabilityDesc>, enabled: bo
         lang: "en".into(),
         stale: false,
         enabled,
+        loaded,
         tf: HashMap::new(),
         len: 0.0,
     };

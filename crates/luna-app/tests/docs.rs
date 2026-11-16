@@ -397,6 +397,8 @@ fn search_hits_and_docs_get_carry_enabled() {
     let found = hits(&mut app, json!({ "query": "", "module": "game.spin" }));
     assert!(!found.is_empty());
     assert!(found.iter().all(|h| h["enabled"] == false), "{found:?}");
+    assert!(found.iter().all(|h| h["loaded"] == true), "{found:?}");
+    assert_eq!(get(&mut app, "spin.get").unwrap()["loaded"], true);
     let core = hits(&mut app, json!({ "query": "docs.get" }));
     assert_eq!(
         (&core[0]["id"], &core[0]["enabled"]),

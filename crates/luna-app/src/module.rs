@@ -454,10 +454,10 @@ impl ModuleContext<'_> {
     }
 
     /// Serves the docs of module `module`, which is not loaded, from `docs` with `enabled:
-    /// false`, until a module of that name is enabled. Nothing changes for a loaded module that
-    /// has docs.
+    /// false` and `loaded: false`, until a module of that name is enabled or this module is
+    /// unloaded. Nothing changes for a loaded module that has docs.
     pub fn serve_not_loaded_docs(&mut self, module: &str, docs: crate::NotLoadedDocs) {
-        self.docs.not_loaded(module, docs);
+        self.docs.not_loaded(module, docs, &self.manifest.name);
     }
 
     pub fn registry(&mut self) -> &mut Registry {
