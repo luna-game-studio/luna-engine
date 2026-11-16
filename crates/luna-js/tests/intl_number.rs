@@ -280,6 +280,24 @@ fn a_string_of_more_digits_than_a_decimal_keeps_rounds_as_its_value() {
 }
 
 #[test]
+fn scientific_notation_keeps_every_fraction_digit_of_a_long_string() {
+    let source = r#"
+        var tiny = "0." + "0".repeat(400) + "1234567".repeat(30);
+        print(nf("en", { notation: "scientific", maximumFractionDigits: 100 }).format("1." + "2".repeat(200) + "5"));
+        print(nf("en", { notation: "scientific", maximumFractionDigits: 60 }).format(tiny));
+        print(nf("en", { notation: "compact", maximumFractionDigits: 100 }).format("12345." + "6".repeat(150)));
+        print(nf("en", { notation: "engineering", maximumFractionDigits: 100 }).format("9".repeat(300)), nf("en", { notation: "engineering", maximumFractionDigits: 40 }).format("12345678".repeat(20)), nf("en", { notation: "scientific", maximumFractionDigits: 50 }).format("3".repeat(60) + ".5"));
+    "#;
+    assert_eq!(
+        printed(source),
+        "1.2222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222E0\n\
+         1.234567123456712345671234567123456712345671234567123456712346E-401\n\
+         12.3456666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666667K\n\
+         1E300 1.2345678123456781234567812345678123456781E159 3.33333333333333333333333333333333333333333333333333E59\n"
+    );
+}
+
+#[test]
 fn nan_is_written_with_the_locales_symbol() {
     let source = r#"
         var tags = ["zh-TW", "ar", "fa", "ru", "de", "kk", "zh", "yue-Hans", "ja"], out = [];

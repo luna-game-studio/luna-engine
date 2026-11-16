@@ -212,8 +212,9 @@ pub fn parse(text: &str) -> Option<Mv> {
     if magnitude < -i64::from(MAX_MAGNITUDE) {
         return zero();
     }
-    // A format reads 21 significant digits at most, or 100 fraction digits; a digit past both
-    // only decides a rounding, which a single 1 in its place decides alike.
+    // A format reads 101 significant digits at most (scientific notation's 100 fraction
+    // digits), or 100 fraction digits; a digit past both only decides a rounding, which a
+    // single 1 in its place decides alike.
     let kept = (magnitude + KEPT_PAST_FRACTION).max(KEPT_SIGNIFICANT) as usize;
     let rounded;
     let (digits, shift) = match digits.get(kept..) {
@@ -239,8 +240,8 @@ pub fn parse(text: &str) -> Option<Mv> {
 }
 
 /// The digits a string's value keeps past its most significant: more than a format reads as
-/// significant digits.
-const KEPT_SIGNIFICANT: i64 = 30;
+/// significant digits, scientific notation's 100 fraction digits among them.
+const KEPT_SIGNIFICANT: i64 = 110;
 
 /// The digits a string's value keeps past its decimal point: more than a format reads as
 /// fraction digits.
