@@ -203,7 +203,11 @@ impl Runtime {
             return Err(self.type_error("the list of values is not an object"));
         };
         let too_long = |rt: &mut Runtime| rt.range_error("too many arguments in a function call");
-        if let Some(elements) = self.heap.get(&object).fast_elements() {
+        let dense =
+            |rt: &Runtime, elements: &[Value]| elements.len() as u32 == rt.array_length(&object);
+        if let Some(elements) = self.heap.get(&object).fast_elements()
+            && dense(self, elements)
+        {
             if elements.len() > max {
                 return Err(too_long(self));
             }

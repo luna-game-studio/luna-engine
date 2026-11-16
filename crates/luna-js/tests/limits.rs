@@ -1499,3 +1499,44 @@ fn a_realm_keeps_a_tagged_template_s_object_only_while_its_script_lives() {
     host.run("site.js", source).unwrap();
     assert_eq!(host.take_output(), "true\n");
 }
+
+#[test]
+fn a_long_array_shrinks_and_is_copied_as_a_fast_array_under_a_cap_it_fits() {
+    // 1,500,000 elements are 12 MB as a fast array and 72 MB as ordinary properties.
+    let setup = "var a = []; for (var i = 0; i < 1500000; i++) a.push(i);";
+    let mut failed = Vec::new();
+    for work in [
+        "a.pop();",
+        "a.shift();",
+        "a.splice(0, 1);",
+        "a.splice(1499990, 10);",
+        "a.length = 10;",
+        "a.length = 2000000; a[1500000] = 1;",
+        "a.slice(1);",
+        "a.map(function (v) { return v; });",
+        "a.filter(function (v) { return true; });",
+        "a.toReversed();",
+        "a.with(0, 1);",
+        "a.toSpliced(0, 1);",
+        "a.concat([1]);",
+        "Array.from({ length: 1500000 });",
+        "Array.of.apply(null, a.slice(0, 60000));",
+        "new Array(1500000).fill(0);",
+    ] {
+        let mut host = with_memory(baseline() + 64 * 1024 * 1024);
+        host.run("setup.js", setup).unwrap();
+        if let Err(thrown) = host.run("work.js", work) {
+            failed.push(format!("{work}: {:?}", thrown.terminated));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+#[test]
+fn popping_an_array_empty_takes_fuel_linear_in_its_length() {
+    let setup = "var a = []; for (var i = 0; i < LENGTH; i++) a.push(i);";
+    for work in ["while (a.length) a.pop();", "while (a.length) a.length--;"] {
+        let (short, long) = (fuel_of(setup, work, 10_000), fuel_of(setup, work, 40_000));
+        assert!(long < 5 * short, "{work}: {short} and {long}");
+    }
+}

@@ -1,9 +1,11 @@
 //! Arrays: their `length`, and the elements of a fast array.
 //!
 //! An array's `length` is its first property. A fast array keeps its elements in a vector
-//! beside its slots; it becomes an ordinary array, whose elements are properties like any
-//! other, as soon as it would have a hole, an accessor, an element with other attributes
-//! than an assignment gives, a read-only `length`, or stops being extensible.
+//! beside its slots, and its `length` may be past the last of them: the indices between are
+//! holes, as an array made with a length or one whose last element was deleted has. It
+//! becomes an ordinary array, whose elements are properties like any other, as soon as it
+//! would have a hole before its last element, an accessor, an element with other
+//! attributes than an assignment gives, a read-only `length`, or stops being extensible.
 
 use super::{Class, Descriptor, Flags, JsObject, Object, length_value};
 use crate::atom::{Atom, Name};
@@ -124,7 +126,8 @@ impl Runtime {
             let fits = Atom::from_index(index + 1).is_some();
             if index == count && fits && !descriptor.is_accessor() && same_attributes(&appends) {
                 elements.push(descriptor.value.clone().unwrap_or(Value::UNDEFINED));
-                self.set_array_length(array, count + 1);
+                let length = self.array_length(array).max(count + 1);
+                self.set_array_length(array, length);
                 self.heap.reaccount(array);
                 return Ok(true);
             }
@@ -172,10 +175,7 @@ impl Runtime {
             ..descriptor.clone()
         };
         if new_length >= old_length {
-            if new_length > old_length {
-                // Holes up to the new length.
-                self.array_to_ordinary_properties(array)?;
-            }
+            // A fast array keeps the holes up to the new length past its elements.
             return Ok(self.ordinary_define_own_property(array, key, &with_length(new_length)));
         }
         if !self.length_is_writable(array) {

@@ -99,17 +99,33 @@ fn a_dense_array_stays_fast_and_a_hole_converts_it_to_ordinary_properties() {
     );
     assert_eq!(get(&mut rt, &array, 5.0), Some(15));
 
-    // So do a deleted element, which leaves the length as it was, and a longer length.
+    // So does a deleted element before the last, which leaves the length as it was.
+    let array = ints(&mut rt, &[1, 2, 3]);
+    let one = index(&mut rt, 1.0);
+    assert!(rt.delete(&array, one.atom()).unwrap());
+    assert!(!is_fast(&rt, &array));
+    assert_eq!(rt.array_length(&array), 3);
+    assert_eq!(keys(&mut rt, &array), ["0", "2", "length"]);
+
+    // A deleted last element and a longer length leave holes past the elements, which
+    // the array keeps fast; an element written at the first of them fills it.
     let array = ints(&mut rt, &[1, 2, 3]);
     let two = index(&mut rt, 2.0);
     assert!(rt.delete(&array, two.atom()).unwrap());
-    assert!(!is_fast(&rt, &array));
+    assert!(is_fast(&rt, &array));
     assert_eq!(rt.array_length(&array), 3);
     assert_eq!(keys(&mut rt, &array), ["0", "1", "length"]);
+    assert_eq!(get(&mut rt, &array, 2.0), None);
     let array = ints(&mut rt, &[1]);
     assert!(set_length(&mut rt, &array, 4.0));
-    assert!(!is_fast(&rt, &array));
+    assert!(is_fast(&rt, &array));
     assert_eq!(keys(&mut rt, &array), ["0", "length"]);
+    assert!(set(&mut rt, &array, 1.0, 7));
+    assert!(is_fast(&rt, &array));
+    assert_eq!(rt.array_length(&array), 4);
+    assert!(set(&mut rt, &array, 3.0, 9));
+    assert!(!is_fast(&rt, &array));
+    assert_eq!(keys(&mut rt, &array), ["0", "1", "3", "length"]);
 
     // An array that is no longer extensible is ordinary too, and takes no new element.
     let array = ints(&mut rt, &[1]);

@@ -987,7 +987,15 @@ impl Runtime {
         if self.is_proxy(object) {
             return self.proxy_delete(object, atom);
         }
-        if let Some(Own::Element(_)) = self.own(object, atom) {
+        if let Some(Own::Element(index)) = self.own(object, atom) {
+            if let Class::Array(Some(elements)) = &mut self.heap.get_mut(object).class
+                && index as usize + 1 == elements.len()
+            {
+                // The last element: a hole past the others, which the array keeps fast.
+                elements.pop();
+                self.heap.reaccount(object);
+                return Ok(true);
+            }
             // A hole: the array keeps its other elements as ordinary properties.
             self.array_to_ordinary_properties(object)?;
         }
