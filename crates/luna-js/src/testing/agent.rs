@@ -23,6 +23,9 @@ use crate::runtime::Runtime;
 /// stopped.
 const POLL: Duration = Duration::from_millis(10);
 
+/// The most bytes of reports nobody has read yet: a report past them is a `RangeError`.
+const REPORT_BYTES: usize = 16 << 20;
+
 /// The agents of one test, and what passes between them and the main script.
 #[derive(Default)]
 pub(crate) struct Agents {
@@ -33,8 +36,9 @@ pub(crate) struct Agents {
 #[derive(Default)]
 struct State {
     agents: Vec<Slot>,
-    /// What agents reported, the oldest first.
+    /// What agents reported, the oldest first, and its bytes.
     reports: VecDeque<String>,
+    reported: usize,
     threads: Vec<JoinHandle<()>>,
     /// Whether the main script ended: an agent that starts after stops at once.
     closing: bool,
@@ -285,18 +289,30 @@ fn receive_broadcast(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completio
     Ok(Value::UNDEFINED)
 }
 
-/// `$262.agent.report(value)`: adds the value, as a string, to what the main script reads.
+/// `$262.agent.report(value)`: adds the value, as a string, to what the main script reads,
+/// up to [`REPORT_BYTES`] unread.
 fn report(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     let (agents, _) = role(call);
     let report = text(&call.rt.to_string(&arg(args, 0))?);
-    agents.lock().reports.push_back(report);
+    let mut state = agents.lock();
+    if state.reported + report.len() > REPORT_BYTES {
+        drop(state);
+        return Err(call.rt.range_error("too many reports nobody read"));
+    }
+    state.reported += report.len();
+    state.reports.push_back(report);
     Ok(Value::UNDEFINED)
 }
 
 /// `$262.agent.getReport()`: the oldest report not read yet, or `null`.
 fn get_report(call: &mut Call<'_>, _: Value, _: &[Value]) -> Completion {
     let (agents, _) = role(call);
-    let report = agents.lock().reports.pop_front();
+    let report = {
+        let mut state = agents.lock();
+        let report = state.reports.pop_front();
+        state.reported -= report.as_ref().map_or(0, String::len);
+        report
+    };
     Ok(match report {
         Some(report) => call.rt.string(&report).into(),
         None => Value::NULL,
@@ -382,5 +398,27 @@ impl Host {
         let agents = Arc::new(Agents::default());
         install(&mut self.rt, agents.clone(), None);
         agents
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reports_nobody_reads_stop_at_a_bound() {
+        let limits = crate::limits::Limits {
+            fuel: crate::limits::Fuel::Units(2_000_000),
+            ..Default::default()
+        };
+        let mut host = Host::with_limits(limits);
+        host.install_262();
+        let agents = host.install_agents();
+        let source = "var n = 0;
+                      try { for (;;) { $262.agent.report('x'.repeat(1 << 16)); n++; } }
+                      catch (e) { print(e.constructor.name, n); }";
+        host.run("test.js", source).unwrap();
+        assert_eq!(host.take_output(), "RangeError 256\n");
+        assert_eq!(agents.lock().reports.len(), 256);
     }
 }

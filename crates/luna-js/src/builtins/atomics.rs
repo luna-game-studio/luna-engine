@@ -71,14 +71,22 @@ fn waiters() -> MutexGuard<'static, BTreeMap<Lane, VecDeque<Waiter>>> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Wakes the threads of the runtime whose stop flag is `stop`, which was just set.
+/// The blocked thread of each runtime that has one, by where its stop flag is: a runtime
+/// blocks one thread at a time. Changed only under the list's lock, after it.
+static BLOCKED: Mutex<BTreeMap<usize, Arc<Sleeper>>> = Mutex::new(BTreeMap::new());
+
+fn blocked() -> MutexGuard<'static, BTreeMap<usize, Arc<Sleeper>>> {
+    BLOCKED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Wakes the blocked thread of the runtime whose stop flag is `stop`, which was just set.
+/// The list's lock is taken first, so a thread about to block sees the flag or the wake.
 pub(crate) fn wake_stopped(stop: &Arc<AtomicBool>) {
-    for waiter in waiters().values().flatten() {
-        if let Waiter::Blocked(sleeper) = waiter
-            && Arc::ptr_eq(&sleeper.stop, stop)
-        {
-            sleeper.woken.notify_one();
-        }
+    let _waiters = waiters();
+    if let Some(sleeper) = blocked().get(&Arc::as_ptr(stop).addr()) {
+        sleeper.woken.notify_one();
     }
 }
 
@@ -283,9 +291,11 @@ impl Runtime {
         let deadline = Duration::try_from_secs_f64(timeout / 1000.0)
             .ok()
             .and_then(|timeout| Instant::now().checked_add(timeout));
+        let flag = Arc::as_ptr(&sleeper.stop).addr();
+        blocked().insert(flag, sleeper.clone());
         let woken = loop {
             if sleeper.notified.load(Ordering::Relaxed) {
-                return Woken::Notified;
+                break Woken::Notified;
             }
             if sleeper.stop.load(Ordering::Relaxed) {
                 break Woken::Stopped;
@@ -301,6 +311,7 @@ impl Runtime {
             }
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         };
+        blocked().remove(&flag);
         if let Some(list) = waiters.get_mut(&lane) {
             list.retain(|waiter| !matches!(waiter, Waiter::Blocked(s) if Arc::ptr_eq(s, sleeper)));
             if list.is_empty() {

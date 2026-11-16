@@ -153,9 +153,10 @@ impl External {
     ///
     /// # Safety
     ///
-    /// Until the `External` is dropped, `start` must point to `len` bytes that are valid for
-    /// reads, and for writes too unless `read_only`, on whatever thread uses the `External`;
-    /// and nothing else may read or write them while the runtime that holds it runs code.
+    /// Until the `External` is dropped, `start` must point to `len` initialized bytes that
+    /// are valid for reads, and for writes too unless `read_only`, on whatever thread uses
+    /// the `External`; and nothing else may read or write them while the runtime that holds
+    /// it runs code.
     pub unsafe fn new(start: *mut u8, len: usize, read_only: bool) -> External {
         let start = match len {
             0 => NonNull::dangling(),

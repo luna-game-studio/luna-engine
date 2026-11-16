@@ -367,3 +367,27 @@ fn an_overlapping_copy_between_two_buffers_over_one_block_reads_before_it_writes
     // again: every byte it copies is the first one, 0.
     assert_eq!(printed(&mut host, source), "0\n0\n");
 }
+
+#[test]
+fn stopping_a_runtime_does_not_walk_the_other_waits_of_the_process() {
+    // 200,000 waits of another runtime are pending while this one is stopped: the stop finds
+    // this runtime's blocked thread without walking them (3 ms with them walked).
+    let mut others = Host::new();
+    let source = "var ia = new Int32Array(new SharedArrayBuffer(4 << 20));
+                  for (var i = 0; i < 200000; i++) Atomics.waitAsync(ia, i, 0);";
+    printed(&mut others, source);
+    let mut host = Host::new();
+    let terminator = host.rt.terminator();
+    let mut fastest = Duration::MAX;
+    for _ in 0..5 {
+        let stopping = Instant::now();
+        terminator.stop();
+        fastest = fastest.min(stopping.elapsed());
+    }
+    assert!(fastest < Duration::from_micros(500), "{fastest:?}");
+    assert_eq!(
+        host.run("test.js", "1").unwrap_err().terminated,
+        Some(Terminated::Stopped)
+    );
+    drop(others);
+}
