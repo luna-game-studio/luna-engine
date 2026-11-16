@@ -271,14 +271,61 @@ fn bound_compare(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
 /// Two strings' code units, and the room their copies take.
 type Pair = (Vec<u16>, Vec<u16>, Ref<Room>);
 
-/// The code units of the strings CompareStrings compares. Comparing them is charged a unit
-/// per [`super::TEXT_UNITS`] code units, and the copies count against the memory cap while
-/// they are kept.
+/// The code units of the strings CompareStrings compares, stream-safe. Comparing them is
+/// charged a unit per [`super::TEXT_UNITS`] code units and per [`NON_STARTERS_PER_UNIT`]
+/// non-starters, and the copies count against the
+/// memory cap while they are kept.
 fn read_pair(rt: &mut Runtime, x: &JsString, y: &JsString) -> Result<Pair, Exception> {
     let length = (x.len() + y.len()) as u64;
     rt.charge(1 + length / super::TEXT_UNITS)?;
     let room = rt.room(length * 2)?;
-    Ok((x.units().collect(), y.units().collect(), room))
+    let ((x, x_marks), (y, y_marks)) = (stream_safe(x), stream_safe(y));
+    rt.charge((x_marks + y_marks) as u64 / NON_STARTERS_PER_UNIT)?;
+    Ok((x, y, room))
+}
+
+/// The non-starters a unit of fuel pays for beside the code units: ICU4X reorders a run of
+/// them and looks for contractions across it.
+const NON_STARTERS_PER_UNIT: u64 = 4;
+
+/// The most non-starters in a row a compared text keeps, as UAX #15's stream-safe text format
+/// has it: ICU4X's collator reorders and matches contractions across a run whole, in time
+/// that grows with the square of its length.
+const MAX_NON_STARTERS: usize = 30;
+
+/// `text`'s code units with U+034F COMBINING GRAPHEME JOINER, which collation ignores, before
+/// each non-starter that would make a run longer than [`MAX_NON_STARTERS`]. A non-starter
+/// is counted as its canonical decomposition has it: U+0344 and three Tibetan vowel signs
+/// decompose to two. With the count of non-starters.
+fn stream_safe(text: &JsString) -> (Vec<u16>, usize) {
+    let units: Vec<u16> = text.units().collect();
+    let mut out = Vec::with_capacity(units.len());
+    let (mut at, mut run, mut marks) = (0, 0, 0);
+    while at < units.len() {
+        let (code, width) = match (units[at], units.get(at + 1)) {
+            (high @ 0xD800..=0xDBFF, Some(&low @ 0xDC00..=0xDFFF)) => {
+                let code = 0x10000 + ((u32::from(high) - 0xD800) << 10) + (u32::from(low) - 0xDC00);
+                (code, 2)
+            }
+            (unit, _) => (u32::from(unit), 1),
+        };
+        let non_starters = match code {
+            0x0344 | 0x0F73 | 0x0F75 | 0x0F81 => 2,
+            code if crate::unicode::combining_class(code) != 0 => 1,
+            _ => 0,
+        };
+        if non_starters == 0 {
+            run = 0;
+        } else if run + non_starters > MAX_NON_STARTERS {
+            out.push(0x034F);
+            run = 0;
+        }
+        run += non_starters;
+        marks += non_starters;
+        out.extend_from_slice(&units[at..at + width]);
+        at += width;
+    }
+    (out, marks)
 }
 
 /// -1, 0 or 1.

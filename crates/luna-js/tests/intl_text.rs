@@ -65,6 +65,18 @@ fn collator_sensitivity_base_accent_case_and_variant_compare_as_the_spec_lists()
 }
 
 #[test]
+fn collator_breaks_a_run_of_more_than_30_non_starters() {
+    // A run of 30 non-starters or fewer reorders as canonical equivalence has it; a longer
+    // one is broken after 30 as UAX #15's stream-safe format does, and marks on either side
+    // of the break keep their places (Node gives 0 for the last).
+    let source = r#"
+        var c = new Intl.Collator("en"), t = "ཱི".repeat(100);
+        print(c.compare("a" + t, "a" + t + "b"), c.compare("a" + t, "a" + t), c.compare("a" + "́".repeat(20) + "̖", "a̖" + "́".repeat(20)), c.compare("a" + "́".repeat(40) + "̖", "a̖" + "́".repeat(40)) !== 0);
+    "#;
+    assert_eq!(printed(source), "-1 0 0 true\n");
+}
+
+#[test]
 fn collator_numeric_orders_digit_runs_by_value() {
     let source = r#"
         var items = ["item10", "item2", "item1"];

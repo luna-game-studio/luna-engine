@@ -75,6 +75,30 @@ fn a_comparison_of_long_strings_is_charged_as_it_runs() {
 }
 
 #[test]
+fn a_comparison_of_long_runs_of_non_starters_is_charged_as_it_runs() {
+    // Tibetan vowel signs decompose to non-starters that begin contractions.
+    let pair = |mark: &str| {
+        format!(
+            "var c = new Intl.Collator('en'); var a = 'a' + '{mark}'.repeat(1 << 14), b = a + 'b';"
+        )
+    };
+    let cases: Vec<(String, &str)> = vec![
+        (pair("\\u0f73"), "c.compare(a, b);"),
+        (pair("\\u0f75"), "c.compare(a, b);"),
+        (pair("\\u0f81"), "c.compare(a, b);"),
+        (pair("\\u0f71"), "c.compare(a, b);"),
+        (pair("\\u0f71\\u0f72"), "c.compare(a, b);"),
+        (pair("\\u0344"), "c.compare(a, b);"),
+        (pair("\\u0f73"), "a.localeCompare(b);"),
+    ];
+    let cases: Vec<(&str, &str)> = cases
+        .iter()
+        .map(|(setup, work)| (setup.as_str(), *work))
+        .collect();
+    assert_charged(&cases);
+}
+
+#[test]
 fn negotiating_a_long_tag_is_charged_for_each_step() {
     let tag = "var tag = 'en-x-' + 'a-'.repeat(20000) + 'a';";
     let variants = "var parts = []; for (var i = 2000; i > 0; i--) parts.push((1679616 + i).toString(36)); var tag = 'en-' + parts.join('-');";
