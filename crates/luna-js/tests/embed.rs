@@ -135,3 +135,35 @@ fn a_store_into_a_read_only_host_buffer_throws_a_type_error() {
     assert_eq!(printed(&mut host, source), expected);
     assert_eq!(memory, [3, 1, 2, 4]);
 }
+
+#[test]
+fn a_species_result_over_a_read_only_host_buffer_throws_a_type_error() {
+    let mut memory = vec![3u8, 1, 2, 4];
+    let mut host = Host::new();
+    // SAFETY: `memory` outlives the runtime, which only reads it.
+    let buffer = host
+        .rt
+        .external_buffer(unsafe { External::new(memory.as_mut_ptr(), 4, true) });
+    lend(&mut host, &buffer);
+    let source = "function over(offset) {
+                    var c = {}; c[Symbol.species] = function (n) { return new Uint8Array(ext, offset, n); };
+                    return c;
+                  }
+                  var a = new Uint8Array([9, 9, 9, 9]), r = new Uint8Array(ext);
+                  var b = new ArrayBuffer(4), species = {};
+                  species[Symbol.species] = function () { return ext; };
+                  b.constructor = species;
+                  var tries = [function () { a.constructor = over(0); a.slice(0, 2); },
+                    function () { r.constructor = over(1); r.slice(0, 2); },
+                    function () { a.constructor = over(0); a.map(function (x) { return x; }); },
+                    function () { a.constructor = over(0); a.filter(function () { return true; }); },
+                    function () { var i = new Int8Array(2); i.constructor = over(0); i.slice(0, 2); },
+                    function () { Uint8Array.from.call(function (n) { return new Uint8Array(ext, 0, n); }, [1]); },
+                    function () { b.slice(0, 2); }];
+                  for (var t of tries) {
+                    try { t(); print('stored'); } catch (x) { print(x.constructor.name); }
+                  }";
+    let expected = "TypeError\n".repeat(7);
+    assert_eq!(printed(&mut host, source), expected);
+    assert_eq!(memory, [3, 1, 2, 4]);
+}

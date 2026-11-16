@@ -348,8 +348,17 @@ impl Runtime {
         Ok(())
     }
 
+    /// Whether the buffers `a` and `b` hold the same bytes: one object, or two shared buffers
+    /// over one block.
+    pub(crate) fn same_bytes(&self, a: &Object, b: &Object) -> bool {
+        Object::ptr_eq(a, b)
+            || matches!((&self.buffer(a).data, &self.buffer(b).data),
+                (Data::Shared(a), Data::Shared(b)) if Arc::ptr_eq(a, b))
+    }
+
     /// Copies `count` bytes from `from` at `from_at` to `to` at `to_at`, both buffers that
-    /// have them, a chunk at a time: the ranges may overlap within one buffer.
+    /// have them, a chunk at a time: the ranges may overlap within the same bytes. A target
+    /// the host lent read-only throws a `TypeError` before anything is copied.
     pub(crate) fn copy_bytes(
         &mut self,
         from: &Object,
@@ -358,9 +367,12 @@ impl Runtime {
         to_at: usize,
         count: usize,
     ) -> Result<(), Exception> {
+        if self.buffer(to).is_read_only() {
+            return Err(self.type_error("the target buffer is read-only"));
+        }
         self.charge_bytes(count as u64)?;
         let mut chunk = [0; CHUNK];
-        let backwards = Object::ptr_eq(from, to) && to_at > from_at;
+        let backwards = self.same_bytes(from, to) && to_at > from_at;
         let starts = (0..count).step_by(CHUNK);
         let mut copy = |rt: &mut Runtime, start: usize| {
             let part = &mut chunk[..CHUNK.min(count - start)];

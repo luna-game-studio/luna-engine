@@ -926,6 +926,7 @@ fn slice(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     let count = end.saturating_sub(start);
     let (made, made_view, _) = species_create(rt, &object, &view, &[number(count as f64)])?;
     if count > 0 {
+        rt.writable_view(&made_view)?;
         let Some(length) = rt.typed_length(&view) else {
             return Err(rt.type_error("the typed array's buffer is detached or too short"));
         };
@@ -941,7 +942,7 @@ fn slice(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
                         .saturating_sub(made_view.offset),
                 );
                 let to = made_view.offset;
-                match Object::ptr_eq(&view.buffer, &made_view.buffer)
+                match rt.same_bytes(&view.buffer, &made_view.buffer)
                     && from < to
                     && to < from + bytes
                 {

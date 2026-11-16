@@ -5,7 +5,7 @@
 use super::array_buffer::{Data, max_byte_length_option, relative, this_buffer};
 use super::{arg, map::species, number};
 use crate::heap::Value;
-use crate::object::{Call, Completion, Object};
+use crate::object::{Call, Completion};
 use crate::realm::Intrinsic;
 use crate::runtime::Runtime;
 
@@ -103,7 +103,7 @@ fn slice(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
         true,
         "SharedArrayBuffer.prototype.slice's species",
     )?;
-    if same_block(rt, &target, &buffer) {
+    if rt.same_bytes(&target, &buffer) {
         return Err(rt.type_error("the species constructor gave the same SharedArrayBuffer"));
     }
     if (rt.buffer(&target).len() as u64) < new_len {
@@ -111,12 +111,4 @@ fn slice(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     }
     rt.copy_bytes(&buffer, first as usize, &target, 0, new_len as usize)?;
     Ok(made)
-}
-
-/// Whether two shared buffers hold one block.
-fn same_block(rt: &Runtime, a: &Object, b: &Object) -> bool {
-    match (&rt.buffer(a).data, &rt.buffer(b).data) {
-        (Data::Shared(a), Data::Shared(b)) => std::sync::Arc::ptr_eq(a, b),
-        _ => false,
-    }
 }
