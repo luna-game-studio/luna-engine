@@ -134,9 +134,19 @@ impl Runtime {
         self.link(&constructor, &proto);
         let tag = format!("Intl.{name}");
         let tag = self.string(&tag).into();
-        self.define(&proto, &Name::fixed(Atom::SYMBOL_TO_STRING_TAG), tag, Flags::CONFIGURABLE);
+        self.define(
+            &proto,
+            &Name::fixed(Atom::SYMBOL_TO_STRING_TAG),
+            tag,
+            Flags::CONFIGURABLE,
+        );
         let key = self.name(name);
-        self.define(intl, &key, constructor.clone().into(), crate::builtins::HIDDEN);
+        self.define(
+            intl,
+            &key,
+            constructor.clone().into(),
+            crate::builtins::HIDDEN,
+        );
         constructor
     }
 
@@ -150,7 +160,9 @@ impl Runtime {
             return Ok(None);
         }
         let _room = self.room(length)?;
-        Ok(Some(string.units().map(|unit| unit as u8 as char).collect()))
+        Ok(Some(
+            string.units().map(|unit| unit as u8 as char).collect(),
+        ))
     }
 
     /// A property of `object` by its name.

@@ -124,11 +124,18 @@ mod with_intl {
         let matched = negotiate::lookup(&zh, &[locale("zh-x-private")], &default);
         assert_eq!(matched.locale, locale("zh"));
         // The Unicode extension of the locale requested is kept beside what was found.
-        let matched = negotiate::lookup(&zh, &[locale("fr"), locale("zh-Hans-CN-u-nu-hanidec")], &default);
+        let matched = negotiate::lookup(
+            &zh,
+            &[locale("fr"), locale("zh-Hans-CN-u-nu-hanidec")],
+            &default,
+        );
         assert_eq!(matched.locale, locale("zh"));
         assert_eq!(matched.extension.unwrap().to_string(), "u-nu-hanidec");
         // Nothing available: the default.
-        assert_eq!(negotiate::lookup(&zh, &[locale("de")], &default).locale, default);
+        assert_eq!(
+            negotiate::lookup(&zh, &[locale("de")], &default).locale,
+            default
+        );
     }
 
     #[test]
@@ -149,14 +156,26 @@ mod with_intl {
         let data = negotiate::data_available;
         let values = |key: &str, _: &Locale| -> Vec<String> {
             match key {
-                "nu" => vec!["latn".to_string(), "arab".to_string(), "hanidec".to_string()],
+                "nu" => vec![
+                    "latn".to_string(),
+                    "arab".to_string(),
+                    "hanidec".to_string(),
+                ],
                 "kn" => vec!["false".to_string(), "true".to_string()],
                 _ => Vec::new(),
             }
         };
         let default = locale("en-US");
         let requested = [locale("de-u-nu-hanidec-ca-buddhist-kn-co-phonebk")];
-        let resolved = negotiate::resolve(&data, &requested, "best fit", &["nu", "kn"], &[], &values, &default);
+        let resolved = negotiate::resolve(
+            &data,
+            &requested,
+            "best fit",
+            &["nu", "kn"],
+            &[],
+            &values,
+            &default,
+        );
         assert_eq!(resolved.locale.to_string(), "de-u-kn-nu-hanidec");
         assert_eq!(resolved.data_locale.to_string(), "de");
         assert_eq!(resolved.value("nu"), "hanidec");
@@ -164,12 +183,28 @@ mod with_intl {
         // A value the service lacks is dropped; an option that differs replaces the keyword.
         let requested = [locale("de-u-nu-thai")];
         let options = [("nu", Some("arab".to_string()))];
-        let resolved = negotiate::resolve(&data, &requested, "lookup", &["nu"], &options, &values, &default);
+        let resolved = negotiate::resolve(
+            &data,
+            &requested,
+            "lookup",
+            &["nu"],
+            &options,
+            &values,
+            &default,
+        );
         assert_eq!(resolved.locale.to_string(), "de");
         assert_eq!(resolved.value("nu"), "arab");
         // An option equal to the keyword keeps the keyword.
         let requested = [locale("de-u-nu-arab")];
-        let resolved = negotiate::resolve(&data, &requested, "lookup", &["nu"], &options, &values, &default);
+        let resolved = negotiate::resolve(
+            &data,
+            &requested,
+            "lookup",
+            &["nu"],
+            &options,
+            &values,
+            &default,
+        );
         assert_eq!(resolved.locale.to_string(), "de-u-nu-arab");
     }
 

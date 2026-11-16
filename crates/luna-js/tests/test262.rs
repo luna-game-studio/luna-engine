@@ -11,7 +11,13 @@ use luna_js::testing::test262::{Counts, Later, Run, at_pin, metadata, pruned, sa
 fn checkout(name: &str, tests: &[(&str, &str)]) -> PathBuf {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = fs::remove_dir_all(&root);
-    for directory in ["harness", "test/annexB", "test/built-ins", "test/intl402", "test/language"] {
+    for directory in [
+        "harness",
+        "test/annexB",
+        "test/built-ins",
+        "test/intl402",
+        "test/language",
+    ] {
         fs::create_dir_all(root.join(directory)).unwrap();
     }
     for file in ["assert.js", "sta.js", "doneprintHandle.js"] {
@@ -250,10 +256,7 @@ fn a_checkout_at_another_commit_fails_naming_the_pinned_one() {
 #[test]
 fn every_intl402_feature_tag_is_classified() {
     let tests = [
-        (
-            "test/intl402/a/known.js",
-            "/*---\nfeatures: [let]\n---*/\n",
-        ),
+        ("test/intl402/a/known.js", "/*---\nfeatures: [let]\n---*/\n"),
         (
             "test/intl402/a/unknown.js",
             "/*---\nfeatures: [Intl.Made-up]\n---*/\n",
@@ -268,7 +271,9 @@ fn every_intl402_feature_tag_is_classified() {
     );
     // At the pin every tag of ECMA-402's tests is classified, and their scope is counted.
     let scope = Run::at_the_pin().unwrap().scope().unwrap();
-    let intl = scope.iter().filter(|path| path.starts_with("test/intl402/"));
+    let intl = scope
+        .iter()
+        .filter(|path| path.starts_with("test/intl402/"));
     assert!(intl.count() > 1000);
 }
 
@@ -278,10 +283,20 @@ fn temporal_dependent_intl_tests_are_out_of_scope() {
     let scope = run.scope().unwrap();
     let mentions_temporal = |path: &&String| {
         let source = fs::read_to_string(run.test262.join(path.as_str())).unwrap();
-        metadata(&source).features.iter().any(|tag| tag == "Temporal")
+        metadata(&source)
+            .features
+            .iter()
+            .any(|tag| tag == "Temporal")
     };
-    let intl: Vec<&String> = scope.iter().filter(|path| path.starts_with("test/intl402/")).collect();
-    assert!(!intl.iter().any(|path| path.starts_with("test/intl402/Temporal/")));
+    let intl: Vec<&String> = scope
+        .iter()
+        .filter(|path| path.starts_with("test/intl402/"))
+        .collect();
+    assert!(
+        !intl
+            .iter()
+            .any(|path| path.starts_with("test/intl402/Temporal/"))
+    );
     assert!(!intl.iter().any(mentions_temporal));
     // And a later edition's tests that no tag separates are out by their paths.
     for path in [

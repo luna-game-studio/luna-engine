@@ -55,7 +55,9 @@ pub fn get_string(
     let text = rt.ascii(&string)?;
     match text {
         Some(text) if values.is_empty() || values.contains(&text.as_str()) => Ok(Some(text)),
-        _ => Err(rt.range_error(&format!("the option {property} has a value it does not take"))),
+        _ => Err(rt.range_error(&format!(
+            "the option {property} has a value it does not take"
+        ))),
     }
 }
 
@@ -116,7 +118,9 @@ pub fn get_boolean_or_string(
     let string = rt.to_string(&value)?;
     match rt.ascii(&string)? {
         Some(text) if values.contains(&text.as_str()) => Ok(BooleanOrString::String(text)),
-        _ => Err(rt.range_error(&format!("the option {property} has a value it does not take"))),
+        _ => Err(rt.range_error(&format!(
+            "the option {property} has a value it does not take"
+        ))),
     }
 }
 

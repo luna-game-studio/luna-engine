@@ -23,7 +23,10 @@ pub type Available<'a> = &'a dyn Fn(&Locale) -> bool;
 /// and every language's word for "and" differs from the root locale's comma, so its data is
 /// never folded into the root's as identical data is.
 pub fn data_available(locale: &Locale) -> bool {
-    if !locale.extensions.is_empty() || !locale.id.variants.is_empty() || locale.id.language.is_unknown() {
+    if !locale.extensions.is_empty()
+        || !locale.id.variants.is_empty()
+        || locale.id.language.is_unknown()
+    {
         return false;
     }
     let requested = DataLocale::from(&locale.id);
@@ -51,11 +54,15 @@ pub fn data_available(locale: &Locale) -> bool {
 
 /// CanonicalizeLocaleList: the canonical locales `locales` names, each once, in order.
 /// Reading each element is charged a unit, and the list counts against the memory cap.
-pub fn canonicalize_locale_list(rt: &mut Runtime, locales: &Value) -> Result<Vec<Locale>, Exception> {
+pub fn canonicalize_locale_list(
+    rt: &mut Runtime,
+    locales: &Value,
+) -> Result<Vec<Locale>, Exception> {
     if locales.is_undefined() {
         return Ok(Vec::new());
     }
-    let single = JsString::from_value(locales).is_some() || locale::locale_of(rt, locales).is_some();
+    let single =
+        JsString::from_value(locales).is_some() || locale::locale_of(rt, locales).is_some();
     let object = match single {
         true => rt.new_array(vec![locales.clone()]),
         false => rt.to_object(locales)?,
@@ -112,7 +119,10 @@ fn without_unicode(locale: &Locale) -> Locale {
 pub fn best_available(available: Available, locale: &Locale) -> Option<Locale> {
     let mut candidate = locale.to_string();
     loop {
-        if let Some(found) = Locale::try_from_str(&candidate).ok().filter(|found| available(found)) {
+        if let Some(found) = Locale::try_from_str(&candidate)
+            .ok()
+            .filter(|found| available(found))
+        {
             return Some(found);
         }
         let mut cut = candidate.rfind('-')?;
@@ -195,7 +205,8 @@ pub fn resolve(
         let mut addition = None;
         if let Some(extension) = &matched.extension {
             let keyword = icu_locale_core::extensions::unicode::Key::try_from_str(key).ok();
-            let requested = keyword.and_then(|keyword| extension.keywords.get(&keyword).map(ToString::to_string));
+            let requested = keyword
+                .and_then(|keyword| extension.keywords.get(&keyword).map(ToString::to_string));
             match requested {
                 Some(requested) if !requested.is_empty() => {
                     if key_values.contains(&requested) {
@@ -230,7 +241,11 @@ pub fn resolve(
     }
     let data_locale = found.clone();
     for (key, value) in supported {
-        locale::set_keyword(&mut found, key, Some(if value.is_empty() { "true" } else { &value }));
+        locale::set_keyword(
+            &mut found,
+            key,
+            Some(if value.is_empty() { "true" } else { &value }),
+        );
     }
     locale::canonicalize(&mut found);
     Resolved {
@@ -269,7 +284,13 @@ pub fn supported_locales(
 
 /// The option `localeMatcher`: "lookup" or "best fit".
 pub fn matcher(rt: &mut Runtime, options: &Options) -> Result<String, Exception> {
-    let matcher = options::get_string(rt, options, "localeMatcher", &["lookup", "best fit"], Some("best fit"))?;
+    let matcher = options::get_string(
+        rt,
+        options,
+        "localeMatcher",
+        &["lookup", "best fit"],
+        Some("best fit"),
+    )?;
     Ok(matcher.unwrap_or_default())
 }
 
@@ -292,7 +313,11 @@ impl Runtime {
         let tag = self.host.default_locale();
         let locale = locale::canonical(&tag).map(|locale| without_unicode(&locale));
         let found = locale.and_then(|locale| best_available(&data_available, &locale));
-        found.unwrap_or_else(|| Locale::from(LanguageIdentifier::from(icu_locale_core::subtags::language!("en"))))
+        found.unwrap_or_else(|| {
+            Locale::from(LanguageIdentifier::from(
+                icu_locale_core::subtags::language!("en"),
+            ))
+        })
     }
 }
 
@@ -343,21 +368,60 @@ pub const COLLATIONS: [&str; 12] = [
 /// The numbering systems with simple digits: ECMA-402's Table 1 as CLDR 47 has it.
 pub const NUMBERING_SYSTEMS: [&str; 78] = [
     "adlm", "ahom", "arab", "arabext", "bali", "beng", "bhks", "brah", "cakm", "cham", "deva",
-    "diak", "fullwide", "gara", "gong", "gonm", "gujr", "gukh", "guru", "hanidec", "hmng",
-    "hmnp", "java", "kali", "kawi", "khmr", "knda", "krai", "lana", "lanatham", "laoo", "latn",
-    "lepc", "limb", "mathbold", "mathdbl", "mathmono", "mathsanb", "mathsans", "mlym", "modi",
-    "mong", "mroo", "mtei", "mymr", "mymrepka", "mymrpao", "mymrshan", "mymrtlng", "nagm",
-    "newa", "nkoo", "olck", "onao", "orya", "osma", "outlined", "rohg", "saur", "segment",
-    "shrd", "sind", "sinh", "sora", "sund", "sunu", "takr", "talu", "tamldec", "telu", "thai",
-    "tibt", "tirh", "tnsa", "tols", "vaii", "wara", "wcho"
+    "diak", "fullwide", "gara", "gong", "gonm", "gujr", "gukh", "guru", "hanidec", "hmng", "hmnp",
+    "java", "kali", "kawi", "khmr", "knda", "krai", "lana", "lanatham", "laoo", "latn", "lepc",
+    "limb", "mathbold", "mathdbl", "mathmono", "mathsanb", "mathsans", "mlym", "modi", "mong",
+    "mroo", "mtei", "mymr", "mymrepka", "mymrpao", "mymrshan", "mymrtlng", "nagm", "newa", "nkoo",
+    "olck", "onao", "orya", "osma", "outlined", "rohg", "saur", "segment", "shrd", "sind", "sinh",
+    "sora", "sund", "sunu", "takr", "talu", "tamldec", "telu", "thai", "tibt", "tirh", "tnsa",
+    "tols", "vaii", "wara", "wcho",
 ];
 
 /// The units ECMA-402 sanctions for `NumberFormat` (Table 2).
 pub const UNITS: [&str; 45] = [
-    "acre", "bit", "byte", "celsius", "centimeter", "day", "degree", "fahrenheit",
-    "fluid-ounce", "foot", "gallon", "gigabit", "gigabyte", "gram", "hectare", "hour", "inch",
-    "kilobit", "kilobyte", "kilogram", "kilometer", "liter", "megabit", "megabyte", "meter",
-    "microsecond", "mile", "mile-scandinavian", "milliliter", "millimeter", "millisecond",
-    "minute", "month", "nanosecond", "ounce", "percent", "petabyte", "pound", "second", "stone",
-    "terabit", "terabyte", "week", "yard", "year",
+    "acre",
+    "bit",
+    "byte",
+    "celsius",
+    "centimeter",
+    "day",
+    "degree",
+    "fahrenheit",
+    "fluid-ounce",
+    "foot",
+    "gallon",
+    "gigabit",
+    "gigabyte",
+    "gram",
+    "hectare",
+    "hour",
+    "inch",
+    "kilobit",
+    "kilobyte",
+    "kilogram",
+    "kilometer",
+    "liter",
+    "megabit",
+    "megabyte",
+    "meter",
+    "microsecond",
+    "mile",
+    "mile-scandinavian",
+    "milliliter",
+    "millimeter",
+    "millisecond",
+    "minute",
+    "month",
+    "nanosecond",
+    "ounce",
+    "percent",
+    "petabyte",
+    "pound",
+    "second",
+    "stone",
+    "terabit",
+    "terabyte",
+    "week",
+    "yard",
+    "year",
 ];

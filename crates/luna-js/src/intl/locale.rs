@@ -2,12 +2,12 @@
 //! given their likely subtags with `icu_locale`, and `Intl.Locale` (clause 15).
 
 use icu_locale::{LocaleCanonicalizer, LocaleExpander};
+pub use icu_locale_core::Locale;
 use icu_locale_core::extensions::unicode::{Key, Value as KeyValue};
 use icu_locale_core::subtags::{Language, Region, Script};
-pub use icu_locale_core::Locale;
 
-use super::{Member, Slots};
 use super::options::{self, Options};
+use super::{Member, Slots};
 use crate::builtins::arg;
 use crate::heap::Value;
 use crate::object::{Call, Completion, JsObject, Object};
@@ -86,7 +86,10 @@ pub fn maximized(locale: &Locale) -> Locale {
     let mut maximized = locale.clone();
     EXPANDER.maximize(&mut maximized.id);
     // CLDR's likely subtags take `und` alone to `en-Latn-US`.
-    if maximized.id.language.is_unknown() && maximized.id.script.is_none() && maximized.id.region.is_none() {
+    if maximized.id.language.is_unknown()
+        && maximized.id.script.is_none()
+        && maximized.id.region.is_none()
+    {
         maximized.id.language = icu_locale_core::subtags::language!("en");
         EXPANDER.maximize(&mut maximized.id);
     }
@@ -215,7 +218,9 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     canonicalize(&mut locale);
     rt.charge(super::DATA_UNITS)?;
     let slots = Slots::Locale(LocaleSlots { locale });
-    Ok(rt.new_intl(&new_target, Intrinsic::IntlLocalePrototype, slots)?.into())
+    Ok(rt
+        .new_intl(&new_target, Intrinsic::IntlLocalePrototype, slots)?
+        .into())
 }
 
 /// UpdateLanguageId: `tag` with the language, script and region the options give, then
@@ -266,7 +271,9 @@ fn update_language_id(rt: &mut Runtime, tag: &str, options: &Options) -> Result<
 fn this_locale(rt: &mut Runtime, this: &Value, method: &str) -> Result<Locale, Exception> {
     match locale_of(rt, this) {
         Some(locale) => Ok(locale),
-        None => Err(rt.type_error(&format!("Intl.Locale.prototype.{method} needs an Intl.Locale"))),
+        None => Err(rt.type_error(&format!(
+            "Intl.Locale.prototype.{method} needs an Intl.Locale"
+        ))),
     }
 }
 
@@ -281,7 +288,9 @@ fn text(rt: &mut Runtime, text: Option<String>) -> Value {
 fn new_locale(rt: &mut Runtime, locale: Locale) -> Completion {
     let constructor = rt.intrinsic(Intrinsic::IntlLocale);
     let slots = Slots::Locale(LocaleSlots { locale });
-    Ok(rt.new_intl(&constructor, Intrinsic::IntlLocalePrototype, slots)?.into())
+    Ok(rt
+        .new_intl(&constructor, Intrinsic::IntlLocalePrototype, slots)?
+        .into())
 }
 
 fn maximize(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
@@ -325,7 +334,10 @@ keyword_getters! {
 
 fn numeric(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
     let locale = this_locale(call.rt, &this, "numeric")?;
-    Ok(Value::boolean(matches!(keyword(&locale, "kn").as_deref(), Some("" | "true"))))
+    Ok(Value::boolean(matches!(
+        keyword(&locale, "kn").as_deref(),
+        Some("" | "true")
+    )))
 }
 
 fn language(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
