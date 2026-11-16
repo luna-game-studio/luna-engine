@@ -22,7 +22,8 @@ use crate::source::Program;
 use crate::transform::Rewrite;
 
 /// The blob on the `luna.script` singleton that names each script module's library, as a JSON
-/// object by module name: `{"file": path}` or `{"linked": n}`.
+/// object by module name: `{"file": path}` or `{"linked": n}`, with the `form` it runs in, and
+/// `jit`, whether its loads use the typed tier, for a module that has it set.
 pub const LIBRARIES: &str = "luna-script::libraries";
 
 /// Marks a position compiled code reported, already in the TypeScript: source maps leave it.
@@ -37,6 +38,9 @@ pub enum Library {
     File(PathBuf),
     /// A library linked into this binary (`linked()` of its `luna_module!`), as on the web.
     Linked(LinkedModule),
+    /// None: the build has no library for the module, for the reason given, which
+    /// `script.list` shows as its `library_error`.
+    Missing(String),
 }
 
 /// The linked libraries `add_library` was given, by the number the blob names.
@@ -67,6 +71,7 @@ impl Library {
                 all.push(m);
                 json!({ "linked": all.len() - 1 })
             }
+            Library::Missing(why) => json!({ "missing": why }),
         }
     }
 }
@@ -95,6 +100,12 @@ pub fn set_form(app: &mut App, module: &str, form: Form) -> Result<(), String> {
     Ok(())
 }
 
+/// Has the loads of script module `module` use the typed tier, or not, whatever
+/// `ScriptSettings.jit` says, in a build that carries the tier. `luna.script` must be added.
+pub fn set_jit(app: &mut App, module: &str, on: bool) {
+    update_entry(app, module, |e| e["jit"] = json!(on));
+}
+
 /// Changes module `module`'s entry of the `LIBRARIES` blob with `f`.
 fn update_entry(app: &mut App, module: &str, f: impl FnOnce(&mut Value)) {
     let registry = &mut app.registry;
@@ -108,10 +119,14 @@ fn update_entry(app: &mut App, module: &str, f: impl FnOnce(&mut Value)) {
     let mut all: serde_json::Map<String, Value> = old.unwrap_or_default();
     let entry = all.entry(module).or_insert_with(|| json!({}));
     let form = entry.get("form").cloned();
+    let jit = entry.get("jit").cloned();
     f(entry);
-    // A library named after the form keeps it.
+    // A library named after the form or the tier keeps them.
     if let (Some(form), None) = (form, entry.get("form")) {
         entry["form"] = form;
+    }
+    if let (Some(jit), None) = (jit, entry.get("jit")) {
+        entry["jit"] = jit;
     }
     registry.set_blob(
         host,
@@ -514,12 +529,18 @@ fn unlinked(library: Value, why: String) -> (Option<Linked>, HashMap<String, Vec
 /// What the `LIBRARIES` blob names as module `module`'s library, or the check in progress
 /// gives it.
 fn named(registry: &Registry, module: &str) -> Option<Value> {
-    let named = (registry.find_singleton(crate::MODULE))
+    let named = entry(registry, module).filter(|e| !e["file"].is_null() || !e["linked"].is_null());
+    named.or_else(|| crate::testing::library(module))
+}
+
+/// Module `module`'s entry of the `LIBRARIES` blob, which may set its typed tier and name no
+/// library.
+fn entry(registry: &Registry, module: &str) -> Option<Value> {
+    (registry.find_singleton(crate::MODULE))
         .zip(registry.blob_id(LIBRARIES))
         .and_then(|(e, b)| registry.blob(e, b))
         .and_then(|b| serde_json::from_slice::<Value>(b).ok())
-        .and_then(|all| all.get(module).cloned());
-    named.or_else(|| crate::testing::library(module))
+        .and_then(|all| all.get(module).cloned())
 }
 
 /// The library file the `LIBRARIES` blob names for script module `module`, if it names one.
@@ -563,9 +584,10 @@ const TIER_TARGET: bool = cfg!(any(
     )
 ));
 
-/// Whether the loads of a script module use the typed tier: never a sandboxed one's, and
-/// otherwise as `ScriptSettings.jit` says, in a build that carries it for its target.
-pub(crate) fn tiered(registry: &Registry, sandboxed: bool) -> bool {
+/// Whether the loads of script module `module` use the typed tier: never a sandboxed one's,
+/// and otherwise as [`set_jit`] set for it or else `ScriptSettings.jit` says, in a build that
+/// carries it for its target.
+pub(crate) fn tiered(registry: &Registry, sandboxed: bool, module: &str) -> bool {
     if !cfg!(feature = "jit") || !TIER_TARGET || sandboxed {
         return false;
     }
@@ -574,8 +596,10 @@ pub(crate) fn tiered(registry: &Registry, sandboxed: bool) -> bool {
     if crate::web::tier_refused() {
         return false;
     }
+    let set = entry(registry, module).and_then(|e| e["jit"].as_bool());
     match crate::testing::jit() {
         Some(mode) => mode != crate::testing::Jit::Off,
+        None if set.is_some() => set == Some(true),
         None => match crate::settings(registry).jit {
             crate::JIT_ON => true,
             crate::JIT_OFF => false,
@@ -764,11 +788,11 @@ fn link_library(
     contract: &dyn Fn(&str) -> Option<luna_tsc::Contract>,
 ) -> (Option<Linked>, HashMap<String, Vec<Rewrite>>, Value) {
     let Some(entry) = named(registry, module) else {
-        return (
-            None,
-            HashMap::new(),
-            json!({ "form": "interpreted", "library": null }),
-        );
+        let mut report = json!({ "form": "interpreted", "library": null });
+        if let Some(why) = entry(registry, module).filter(|e| e["missing"].is_string()) {
+            report["library_error"] = why["missing"].clone();
+        }
+        return (None, HashMap::new(), report);
     };
     let linked = entry["linked"].as_u64();
     let linked = linked.and_then(|n| LINKED.lock().unwrap().get(n as usize).copied());
@@ -818,6 +842,12 @@ fn link_library(
     if built_for != module {
         let why = format!("the library was built for module {built_for}, not `{module}`");
         return unlinked(library, why);
+    }
+    // Checked before any of its code runs: on a CPU without them it would fault.
+    if !luna_app::cpu::runs(description["cpu"].as_str().unwrap_or("baseline")) {
+        let why = "the library was built for x86-64-v3 (AVX2, FMA, BMI1, BMI2, LZCNT, MOVBE), \
+                   which this CPU lacks: build it with `cpu = \"baseline\"` to run it compiled";
+        return unlinked(library, why.into());
     }
     let files: Vec<(&str, &str)> = (program.sources.iter())
         .map(|(p, t)| (p.as_str(), t.as_str()))

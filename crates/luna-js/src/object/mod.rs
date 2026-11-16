@@ -70,7 +70,9 @@ pub enum Class {
     AsyncGenerator,
     IteratorHelper,
     ModuleNamespace,
-    Intl,
+    /// An object of an Intl constructor, with its internal slots.
+    #[cfg(feature = "intl")]
+    Intl(Box<crate::intl::Slots>),
     ArrayIterator(Box<crate::builtins::iterator::ArrayIteration>),
     StringIterator(Box<crate::builtins::iterator::StringIteration>),
     /// What only the engine reads: what a native function keeps for one promise or call.
@@ -127,6 +129,8 @@ impl Accounted for JsObject {
             Class::Promise(promise) => promise.accounted(),
             Class::Record(values) => 8 * values.len() as u64,
             Class::RegExpStringIterator(_) => 40,
+            #[cfg(feature = "intl")]
+            Class::Intl(slots) => slots.accounted(),
             _ => 0,
         };
         8 * self.slots.len() as u64 + class
@@ -161,6 +165,8 @@ impl Trace for JsObject {
             Class::Record(values) => values.iter().for_each(|value| tracer.value(value)),
             Class::RegExp(pattern) => tracer.cell(pattern),
             Class::RegExpStringIterator(iteration) => iteration.trace(tracer),
+            #[cfg(feature = "intl")]
+            Class::Intl(slots) => slots.trace(tracer),
             _ => {}
         }
     }

@@ -296,3 +296,18 @@ fn arguments_read_and_write_as_json_objects() {
         "an integral number below 2^53 is an integer, another a number; other values are no argument"
     );
 }
+
+#[test]
+fn a_language_names_the_characters_it_draws_beside_its_tables_text() {
+    let of = luna_i18n::drawn_characters;
+    let has = |language: &str, all: &str| all.chars().all(|c| of(language).contains(c));
+    assert!(has("en", "0123456789-,."), "{:?}", of("en"));
+    assert!(of("en").is_ascii(), "{:?}", of("en"));
+    // French groups with a narrow no-break space, Swedish writes a minus sign, Persian its own
+    // digits and separators.
+    assert!(has("fr", "0123456789\u{202f},"), "{:?}", of("fr"));
+    assert!(has("sv", "\u{2212}"), "{:?}", of("sv"));
+    assert!(has("fa", "۰۱۲۳۴۵۶۷۸۹٫٬"), "{:?}", of("fa"));
+    // The pseudo-locale writes English numbers and every letter it accents, in its brackets.
+    assert!(has("en-XA", "0123456789-,.àžÀŽ«»~"), "{:?}", of("en-XA"));
+}

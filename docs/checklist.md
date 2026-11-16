@@ -385,7 +385,7 @@
 - [-] 编译形式的浮点写入回到 T2 的成本（不做：2026-11-15 决定在基线 x86-64 上接受这 0.06 ms，门槛 0.3 ms 仍通过；按 x86-64-v3 构建模块库留给 T6 的工程构建选项）：10 万行系统仍是 0.29 ms（T2 为 0.230 ms，i5-14490F），因为每次写入都检查 NaN。#518 量过：在基线 x86-64（SSE2）上，保持现有承诺的写法都进不了 10%（按位选择、整数比较：0.287 ms，能向量化但不更快；用 `is_nan` 的选择会被 LLVM 对平方根折叠掉；写入不检查、由宿主在调用前后处理：约 0.265–0.277 ms，还要每个系统多编一份）；要达到 0.255 ms 需要先决定：模块库按 x86-64-v3 构建或加载时二选一（选择只多 6%，循环快 1.7 倍），或收窄“没写入的 NaN 保留原位”的承诺（`compiled-scripts.md` §11.5） — #518
 - [x] T4 记录（每次调用的 arena）、对象展开、数组、`Map`、闭包与模块单元、`try`；示例模块的每个回调和辅助函数都编译；回退在 `script.describe`、`script.list`、构建警告和报告里都有 — #414
 - [x] T5 混合模块：`layout!`、`luna_module!(…, script = …)`、`src/script.rs`、`"<module>/rust"`，双向调用、模块内重入、一个契约和一个故障范围、两部分一起重载；示例 `examples/mixed/armor`，原生和网页上两种形式都跑；Rust 部分也注册系统、能力和 API 表，两部分互相调用最多嵌套 64 层（参数类型不含实体、切片和 `Vec`，见 `compiled-scripts.md` §6.5） — #415
-- [ ] T6 工程：`[module]` 节与每个构建的形式，契约文件加上通道和 API 描述，`luna-module build`，生成的 crate，去掉被裁掉全局量的 `lib`，`Project::run` 的加载顺序，打包带上库，网页演示在 Chrome 里跑编译的模块 — #416
+- [x] T6 工程：`[module]` 节与每个构建的形式（`compiled`、`jit`、`interpreted`，调试构建默认 `jit`），`[project]` 的 `cpu`（`x86-64-v3`），契约文件加上通道和 API 描述，`luna-module build`（原生每个模块一个库，Rust 或 TypeScript 改动都重建；`--web` 生成 `luna-project-modules`），去掉被裁掉全局量的 `lib.luna.d.ts` 和 `"noLib": true` 的 `tsconfig.json`，`Project::run` 先加链接模块再加载 `[module]` 节，打包带上库，网页演示在 Chrome 里跑编译的 `example.counter_js`（`compiled-scripts.md` §7.7） — #416
 - [-] T7 保存即编译：`watch_ms`、后台构建、构建完成后在帧边界链接、构建错误；编辑循环的门槛（i5-14490F）（不做：由类型层 JIT 的编辑循环 J2 取代，见 C28 与 ADR 0051） — #417
 - [-] T8 移除 V8：特性、依赖、后端、测试、门槛和文档（不在这里做：由 C28 的 E0 完成，不等 T4、T7，见 ADR 0050） — #418
 - [-] T9 签名的差分热更新：改动的函数解释执行，其余仍用发布时的库；布局、API 集合和清单不许变（不做：2026-11-14 关闭，决定见 #396；现在的方向是 luna 自己的引擎（C28），需要时在那里重新提出） — #419
@@ -440,11 +440,12 @@
 - [x] L3 luna-ui 的内置文字改成 123 条 `ui.*` 消息，带英文和中文 — #450
 - [x] L4 运行时按语言选字体：项目的 `[fonts]` 与 `languages` — #451
 - [x] 简体中文统一写作 `zh-CN`：文件名、语言列表、键、文档网站路径只认这一种写法，请求语言时 `zh`、`zh-Hans`、`zh-SG` 都解析到它（在 F7a 和 L4 之后） — #457
-- [ ] L5 打包：包的 `languages`，表进包，用 skera 裁字体，整字体可选，覆盖报告 — #452
-- [ ] L6 TypeScript 的 `luna.i18n`、三个能力、`luna-asset check`、窗口标题 — #453
-- [ ] L7 demo 中英双语与语言菜单、中文字体、网页包、截图 — #454
-- [ ] L8 按语言替换资产，走驻留的重新加载路径 — #455
-- [ ] 读屏器听到的、由代码拼出的文字在游戏运行中修改翻译表后也跟着更新（现在只在切换语言或节点变化时更新） — #517
+- [x] L5 打包：包的 `languages`，表进包，用 skera 裁字体，整字体可选，覆盖报告 — #452
+- [x] L6 TypeScript 的 `luna.i18n`、三个能力、`luna-asset check`、窗口标题 — #453
+- [x] L7 demo 中英双语与语言菜单、中文字体、网页包 — #454
+- [x] L7 英文、中文和 `en-XA` 的截图贴到工单 — #454
+- [x] L8 按语言替换资产，走驻留的重新加载路径 — #455
+- [x] 读屏器听到的、由代码拼出的文字在游戏运行中修改翻译表后也跟着更新（现在只在切换语言或节点变化时更新） — #517
 
 ### C28 luna 自己的 JavaScript 引擎（地图 #396）
 
@@ -464,6 +465,7 @@
 - [ ] 包 8 模块、realm 与符合度收尾（M1、M2、M4）：模块记录、链接、顶层 `await`、attributes、JSON 模块、`import()`；realm、`eval`、`with` 与动态函数；符合度扫尾到 ES2025 范围的 99.0% — #490
 - [ ] 包 9 嵌入与切换（H2、H3、H4、Q1、Q2）：嵌入 API 与上下文模板；`luna.script` 的 `Backend::Luna`（原生与网页模块）；`luna-js` 成为默认、编译器的参照随之迁移；移除 QuickJS-NG — #495
 - [ ] 包 10 Intl（I1–I7）：locale 与协商、`Intl.Locale`；`NumberFormat` 与 `PluralRules`；`Collator`、`Segmenter`；`DateTimeFormat`；`ListFormat`、`DisplayNames`、`RelativeTimeFormat`、`DurationFormat`；构建里的 Intl 数据与 `luna.script` 里的 Intl；Intl 符合度扫尾 — #500
+  - 已建 I1–I5，及 I7 中属于它们自身代码的扫尾（分支 `t500`）：ECMA-402 第 12 版的每个构造器都已存在，`intl402` 在范围内全量通过 591/1178（50.17%）；其余失败大多等包 3 和包 5。I6（构建里的 Intl 数据、`luna.script` 里的 Intl）与 I7 的其余部分未做，所以本项不勾
 - [ ] 包 11 提速（P1–P3）：内联缓存与反馈；快速路径与分发；无类型脚本的耗时与 V8-v7 门槛 — #507
 - [x] 包 12 类型层（J1–J5）：Cranelift 降级与 `Library::Jit`；类型层上的编辑循环与带它的构建；网页上降到 WebAssembly；T4 的构造进两种降级（在 T4 之后） — #510
 - [ ] 包 13 编译器读 JavaScript（K1、K2）：工具产出的 JavaScript 作为输入与组合的 source map；`luna-js` 上的编译形式（在包 9 和 T4 之后） — #515

@@ -1,5 +1,6 @@
 //! `Array`, as far as test262's harness needs it to load and an array needs to convert to
-//! a string: the constructor, `isArray`, and `join`, `push` and `toString` of the prototype.
+//! a string: the constructor, `isArray`, and `join`, `push`, `toLocaleString` and
+//! `toString` of the prototype.
 
 use super::arg;
 use crate::atom::{Atom, Name};
@@ -21,6 +22,7 @@ pub(super) fn install(rt: &mut Runtime) {
         &[
             ("join", 1, join),
             ("push", 1, push),
+            ("toLocaleString", 0, to_locale_string),
             ("toString", 0, to_string),
         ],
     );
@@ -70,6 +72,34 @@ fn join(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
         separator if separator.is_undefined() => rt.string(","),
         separator => rt.to_string(&separator)?,
     };
+    joined(rt, &object, length, &separator, None)
+}
+
+/// `Array.prototype.toLocaleString(locales, options)`: each element's `toLocaleString`,
+/// given the locales and the options with the feature `intl` (ECMA-402) and nothing without
+/// it (ECMA-262), joined by commas.
+fn to_locale_string(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
+    let rt = &mut *call.rt;
+    let object = rt.to_object(&this)?;
+    let length = rt.length_of(&object)?;
+    let separator = rt.string(",");
+    let given: &[Value] = match cfg!(feature = "intl") {
+        true => &[arg(args, 0), arg(args, 1)],
+        false => &[],
+    };
+    joined(rt, &object, length, &separator, Some(given))
+}
+
+/// The elements of `object` as strings joined by `separator`, an element that is
+/// `undefined` or `null` as the empty string; each converted by its `toLocaleString` called
+/// with `locale_args` when they are given.
+fn joined(
+    rt: &mut Runtime,
+    object: &crate::object::Object,
+    length: u64,
+    separator: &JsString,
+    locale_args: Option<&[Value]>,
+) -> Completion {
     let mut joined = StringBuilder::new();
     // The string being made stays counted against the cap while elements' `toString` run,
     // in steps of 64 KiB.
@@ -88,10 +118,18 @@ fn join(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     for index in 0..length {
         rt.charge(1)?;
         if index > 0 {
-            append(rt, &separator)?;
+            append(rt, separator)?;
         }
-        let element = rt.element(&object, index)?;
+        let element = rt.element(object, index)?;
         if !element.is_undefined() && !element.is_null() {
+            let element = match locale_args {
+                Some(args) => {
+                    let key = rt.name("toLocaleString");
+                    let method = rt.get_v(&element, key.atom())?;
+                    rt.call(&method, &element, args)?
+                }
+                None => element,
+            };
             let piece = rt.to_string(&element)?;
             append(rt, &piece)?;
         }

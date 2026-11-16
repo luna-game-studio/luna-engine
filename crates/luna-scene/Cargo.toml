@@ -29,6 +29,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Whether a compiled module's library is of the module as it is, before a pack ships it.
+luna-tsc = { path = "../luna-tsc" }
 # A packaged native build maps its pack.
 memmap2.workspace = true
 
@@ -38,3 +40,7 @@ luna-abi = { path = "../luna-abi" }
 [dev-dependencies]
 # Tests run the module whose clock they move.
 luna-resource = { path = "../luna-resource" }
+# The cook cuts fonts through luna-ui's font importer, and a packed game reads its tables.
+luna-ui = { path = "../luna-ui", default-features = false, features = ["module"] }
+luna-i18n = { path = "../luna-i18n" }
+luna-text = { path = "../luna-text" }

@@ -35,11 +35,24 @@ pub const SOURCE_BLOB: &str = "luna-scene::source";
 /// Blob an importer's `scan` entry writes on the source: one `file <path>` or `asset <path>`
 /// per line, relative to the source.
 pub const DEPS_BLOB: &str = "luna-scene::deps";
+/// Blob a cook puts on an import's settings entity: the characters (UTF-8) a font is cut to.
+/// An importer that cuts keeps those and no others; any other importer leaves it alone.
+pub const KEEP_CHARS_BLOB: &str = "luna-scene::keep_chars";
+/// Blob an importer that cuts writes on the asset: the characters of
+/// [`KEEP_CHARS_BLOB`] its source lacks (UTF-8).
+pub const LACKING_CHARS_BLOB: &str = "luna-scene::lacking_chars";
+/// Blob an importer that fails may write on the asset: why (UTF-8), which the import's error
+/// then says after the source's path.
+pub const IMPORT_ERROR_BLOB: &str = "luna-scene::import_error";
 /// Label of the system that imports or reads again the files of loaded assets that changed.
 pub const WATCH: &str = "luna.assets.watch";
 /// Blob on the `luna.assets` singleton holding the text of the project file (`project.luna`),
 /// whose `[importer]` and `[singleton]` sections `luna.assets` applies.
 pub const PROJECT_BLOB: &str = "luna-scene::project";
+/// Blob on the `luna.assets` singleton, written by `luna.i18n` on every switch: the active
+/// language's remaps, 16-byte records sorted by the first, an asset's id (`u64`) and the id of
+/// the asset whose payload it loads with instead (`u64`). The asset keeps its entity and id.
+pub const REMAPS_BLOB: &str = "luna-scene::asset_remaps";
 
 component! {
     /// An asset: an entity loaded from a file of the project, or imported from a source. `kind`
@@ -311,6 +324,10 @@ impl Module for AssetsModule {
                 CONTRACTS_BLOB,
                 PROJECT_BLOB,
                 PAYLOAD_BLOB,
+                KEEP_CHARS_BLOB,
+                LACKING_CHARS_BLOB,
+                IMPORT_ERROR_BLOB,
+                REMAPS_BLOB,
             ])
             .provides_label(WATCH)
             .provides_label(RESIDENCY)
@@ -332,6 +349,10 @@ impl Module for AssetsModule {
         registry.register_blob(SOURCE_BLOB);
         registry.register_blob(DEPS_BLOB);
         registry.register_blob(KINDS_BLOB);
+        registry.register_blob(KEEP_CHARS_BLOB);
+        registry.register_blob(LACKING_CHARS_BLOB);
+        registry.register_blob(IMPORT_ERROR_BLOB);
+        registry.register_blob(REMAPS_BLOB);
         let db = Shared::default();
         lock(&db).root.clone_from(&self.root);
         registry.register_blob(CONTRACTS_BLOB);
@@ -353,8 +374,18 @@ impl Module for AssetsModule {
                 self.project.clone().into_bytes(),
             );
         }
-        ctx.on_module_enabled(|registry, exports| {
-            write_singleton(registry, &exports.manifest.name)
+        let d = db.clone();
+        ctx.on_module_enabled(move |registry, exports| {
+            let name = &exports.manifest.name;
+            write_singleton(registry, name);
+            // A cook counts the characters of the tables compiled into the binary.
+            let tables = &mut lock(&d).strings;
+            tables.retain(|(module, _, _)| module != name);
+            for table in &exports.strings {
+                if let luna_app::StringsFile::Embedded(path, json) = table {
+                    tables.push((name.clone(), path, json));
+                }
+            }
         });
         follow_contracts(ctx, &self.root, &db);
         let d = db.clone();
@@ -1000,9 +1031,11 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           good when it cannot be read back), \
                           `unloaded` (a stub: its entities stay, its payload went; loading it \
                           brings it back), `failed` or `not_loaded` (no entity yet); an import \
-                          with an entity also gets `bytes`, its payload's size. `kind` keeps \
-                          only that kind; `under` only paths below that directory. Sorted by \
-                          path."
+                          with an entity also gets `bytes`, its payload's size, and one that \
+                          holds the active language's remap of it (`[assets]` in a string \
+                          table) `remapped_from`, the path of the asset whose payload it shows \
+                          in place of its own. `kind` keeps only that kind; `under` only paths \
+                          below that directory. Sorted by path."
                 .into(),
             keywords: ["asset", "list", "file", "project", "id", "path"]
                 .map(String::from)
@@ -1062,6 +1095,13 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 if e.is_some() && kind == "import" {
                     v["bytes"] = json!(held.map_or(0, |r| r.bytes));
                 }
+                let from = d
+                    .remapped
+                    .get(&id)
+                    .filter(|_| matches!(state, "ready" | "warm"));
+                if let Some(from) = from {
+                    v["remapped_from"] = json!(d.path_of(*from));
+                }
                 v
             };
             let list: Vec<Value> = assets
@@ -1102,8 +1142,11 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           kind of asset holds; the counters since the module loaded: `unloads` \
                           (`unloads_idle`, `unloads_budget`), `reloads`, `reload_bytes`, \
                           `reloads_deferred` (stubs found in use that waited for a later frame \
-                          under `reload_mb`, each counted once) and `warm_hits` (a warm import \
-                          found in use again, read from nothing); and the last mark's \
+                          under `reload_mb`, each counted once), `remap_reloads` (resident \
+                          imports written over in place with another payload when a language \
+                          switch changed their remap, counted among `reloads` too) and \
+                          `warm_hits` (a warm import found in use again, read from nothing); and \
+                          the last mark's \
                           `mark_ms` and `mark_rows`. Entity files are never unloaded and are \
                           not counted. Change the policy with `luna.registry.set` in \
                           `script.eval`."
@@ -1555,16 +1598,48 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           match, and of everything they reference; the other files those globs \
                           match, raw; the project file (with the package's `[singleton]` \
                           sections added), the manifests, API descriptions and script sources of \
-                          the modules below the project's `module_dirs`, and, when the package's \
+                          the modules below the project's `module_dirs` and of its `[module]` \
+                          sections, and, when the package's \
                           `docs` lists languages (`[en, zh-CN]`), their docs, every enabled \
                           module's operations (`docs/<module>.json`) and its translations into \
-                          each other language listed (`docs/<module>.<lang>.json`). \
+                          each other language listed (`docs/<module>.<lang>.json`). Of the \
+                          package's `languages` (`[en, zh-CN]`, each one of the project's; the \
+                          project's when left out) it holds the string tables as JSON without \
+                          their descriptions, the project's as `strings/<lang>.strings.json` and \
+                          those beside a module's manifest as \
+                          `strings/<module>/<lang>.strings.json`, and its project file lists \
+                          those languages. The fonts `[fonts]` names for those languages and for \
+                          scripts are in it, the package's `[fonts]` entries in place of the \
+                          project's for their keys: each cut to the characters of the packed \
+                          tables, of the tables compiled into the enabled modules, of the \
+                          packed scene and entity files, of what modules draw in each packed \
+                          language (`luna.i18n`: the digits and separators of its numbers), \
+                          their capitals, and a base set of ASCII, CJK punctuation and what the \
+                          engine draws by itself, or whole when its entry says `full = true`; \
+                          a font that cannot be cut without losing what it draws with (CFF \
+                          outlines, a collection of several faces, kerning outside `GPOS`, SVG \
+                          glyphs) fails the cook, naming `full = true`, and so does a font of \
+                          `[fonts]` that `exclude_paths` leaves out and a project file the \
+                          packed game could not open. \
                           `exclude_paths` globs win. Sources, import descriptions, \
-                          presets and settings never ship. Imports reuse the import cache's \
-                          entries whose key matches. Returns `{output, entries, imported}`: the \
-                          pack's path, its entry count and the sources whose importer ran. \
+                          presets and settings never ship. A native package's compiled modules \
+                          (and module crates of Rust and TypeScript) ship their libraries, which \
+                          `luna-module build` put below `.luna-cache/libraries/<profile>/`, in \
+                          `modules/` beside the pack; a web build links them in. Imports reuse \
+                          the import cache's entries whose key matches. Returns `{output, \
+                          entries, imported, libraries, languages, fonts, lacking}`: the pack's \
+                          path, its entry count, the sources whose importer ran, the libraries \
+                          written beside it, per language `{language, messages}` (the \
+                          messages packed), per font of `[fonts]` `{key, font, whole, kept, \
+                          lacking}` (its key, its path, whether it is packed whole and, when \
+                          cut, how many of the characters asked for it has and lacks), and per \
+                          message `{language, message, characters}` the characters of its text, \
+                          placeholders and markup tags aside, that none of its language's cut \
+                          fonts has. \
                           NOT_FOUND for an unknown package; INVALID for errors in it or the files \
-                          it ships; FAILED in the browser, which has no project files."
+                          it ships, a library that is not built, or a compiled module's library \
+                          that is not of the module as it is (stale: built from other files or \
+                          contracts); FAILED in the browser, which has no project files."
                 .into(),
             keywords: ["asset", "pack", "package", "cook", "build", "export", "lpk"]
                 .map(String::from)
@@ -1633,10 +1708,33 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             let out = Path::new(&root).join(&package.output);
             database::write_whole(&out, &cooked.pack)
                 .map_err(|e| CapError::Failed(format!("writing {}: {e}", out.display())))?;
+            let modules = out.parent().unwrap_or(Path::new("")).join("modules");
+            let mut libraries = Vec::new();
+            for (file, from) in &cooked.libraries {
+                let to = modules.join(file);
+                let bytes = std::fs::read(from)
+                    .map_err(|e| CapError::Failed(format!("{}: {e}", from.display())))?;
+                database::write_whole(&to, &bytes)
+                    .map_err(|e| CapError::Failed(format!("writing {}: {e}", to.display())))?;
+                // The CPU level it was built for goes beside it.
+                if let Ok(level) = std::fs::read(crate::library_cpu_file(from)) {
+                    let at = crate::library_cpu_file(&to);
+                    database::write_whole(&at, &level)
+                        .map_err(|e| CapError::Failed(format!("writing {}: {e}", at.display())))?;
+                }
+                libraries.push(to.to_string_lossy().into_owned());
+            }
+            let languages: Vec<Value> = (cooked.languages.iter())
+                .map(|(language, messages)| json!({ "language": language, "messages": messages }))
+                .collect();
             Ok(json!({
                 "output": out.to_string_lossy(),
                 "entries": entries.entries().count(),
                 "imported": cooked.imported,
+                "libraries": libraries,
+                "languages": languages,
+                "fonts": cooked.fonts,
+                "lacking": cooked.lacking,
             }))
         },
     )?;

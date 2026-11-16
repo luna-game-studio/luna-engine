@@ -35,6 +35,46 @@ export const math = {};
   }
 }
 
+/** The game's text in the active language, resolved by the engine's Rust on every target, so a
+ *  script gets the plurals and numbers Rust code gets. */
+export const i18n = Object.freeze({
+  /** Message `key` with `args`: numbers, strings and `{ key }` (another message); the key when
+   *  no language has it. */
+  text(key, args) {
+    if (typeof key !== "string") throw new Status("INVALID", "i18n.text(key, args) takes a string key");
+    if (args === undefined) args = {};
+    if (args === null || typeof args !== "object" || Array.isArray(args)) {
+      throw new Status("INVALID", "a message's arguments are an object");
+    }
+    const out = {};
+    for (const name of Object.keys(args)) {
+      const v = args[name];
+      const t = typeof v;
+      // JSON holds no NaN, Infinity or -0: they go tagged, and the host reads them as numbers.
+      // What JSON would drop goes as null, which the host refuses naming the argument.
+      out[name] = t === "number" && (!Number.isFinite(v) || Object.is(v, -0))
+        ? { "#number": Object.is(v, -0) ? "-0" : String(v) }
+        : v === undefined || t === "function" || t === "symbol" || t === "bigint" ? null : v;
+    }
+    return check(raw.i18n_text(key, JSON.stringify(out)));
+  },
+  /** The active language. */
+  language() {
+    return check(raw.i18n_language());
+  },
+  /** The languages the game lists, English first. */
+  languages() {
+    return JSON.parse(check(raw.i18n_languages()));
+  },
+  /** Asks for language `tag`, any BCP 47 form (empty for the player's), from the next frame,
+   *  and returns the language it reaches; throws `INVALID` for a tag that is not BCP 47
+   *  (`zh_CN`). A write of `luna.i18n`'s settings: in a system it is deferred to the stage's end. */
+  setLanguage(tag) {
+    if (typeof tag !== "string") throw new Status("INVALID", "i18n.setLanguage(tag) takes a string");
+    return check(raw.i18n_set_language(tag));
+  },
+});
+
 const CODES = raw.statuses;
 const NAMES = {};
 for (const k in CODES) NAMES[CODES[k]] = k;

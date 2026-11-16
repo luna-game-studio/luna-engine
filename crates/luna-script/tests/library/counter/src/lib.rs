@@ -53,11 +53,14 @@ const RELAY: u32 = COMPILED_IDS + 10;
 const EDGES: u32 = COMPILED_IDS + 11;
 const TIMES: u32 = COMPILED_IDS + 12;
 
-const DESCRIPTION: &str = r#"{
+const DESCRIPTION: &str = concat!(
+    r#"{
   "luna_tsc": 0,
   "build": "5c1a2b3c4d5e6f70",
   "module": "example.counter_js",
-  "fingerprint": "9255f78280bad605",
+  "fingerprint": ""#,
+    env!("COUNTER_FINGERPRINT"),
+    r#"",
   "contracts": [],
   "functions": [
     {"key": "counter.ts#load/system[example.counter_js.increment].run",
@@ -139,7 +142,8 @@ const DESCRIPTION: &str = r#"{
                   {"name": "value", "offset": 8, "kind": "u32", "count": 1}]}
     ]
   }
-}"#;
+}"#
+);
 
 /// The fallible sites, as `DESCRIPTION` lists them. A throw's site is the start of the value it
 /// throws (`new` in `scaled`), which the error names in both forms.

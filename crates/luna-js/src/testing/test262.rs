@@ -1,8 +1,9 @@
 //! The test262 runner: reads each test's front matter, runs it with its harness files in
 //! every mode it asks for, and counts the outcomes per directory.
 //!
-//! In scope are the tests of `test/built-ins`, `test/language` and `test/annexB` whose
-//! every feature tag `features.toml` calls "in". A test in scope passes, fails, or is a
+//! In scope are the tests of `test/built-ins`, `test/language`, `test/annexB` and
+//! `test/intl402` whose every feature tag `features.toml` calls "in", and that no path of
+//! its `paths` table keeps out. A test in scope passes, fails, or is a
 //! known failure: one `known_failures.toml` lists with its reason. A listed test that
 //! passes fails the run, so the list only shrinks.
 
@@ -26,7 +27,7 @@ use crate::string::JsString;
 /// The script that fetches test262 and official QuickJS at the pinned commits.
 const FETCH: &str = "tools/fetch-js-sources.sh";
 /// The directories of `test/` that are in scope.
-const DIRECTORIES: [&str; 3] = ["annexB", "built-ins", "language"];
+const DIRECTORIES: [&str; 4] = ["annexB", "built-ins", "intl402", "language"];
 /// The fuel a test may use: one that loops for ever fails instead.
 const FUEL: u64 = 50_000_000;
 /// The stack of a thread that runs tests.

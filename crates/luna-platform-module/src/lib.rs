@@ -42,8 +42,12 @@ pub struct PlatformHost {
     services: Services,
     frame: Mutex<Option<PlatformFrame>>,
     exit: AtomicBool,
-    /// The main window's title as last set, kept while headless too.
+    /// The main window's title as shown, kept while headless too.
     title: Mutex<String>,
+    /// The message the title shows, resolved again when its text in the active language changes.
+    title_message: Mutex<Option<luna_i18n::Message>>,
+    /// Whether `set_title` gave this host its title, which `attach` then carries over.
+    titled: AtomicBool,
 }
 
 impl PlatformHost {
@@ -54,14 +58,25 @@ impl PlatformHost {
             frame: Mutex::new(None),
             exit: AtomicBool::new(false),
             title: Mutex::new(luna_platform::DEFAULT_TITLE.into()),
+            title_message: Mutex::new(None),
+            titled: AtomicBool::new(false),
         })
     }
 }
 
 static HOST: ModuleCache<PlatformHost> = ModuleCache::new();
 
-/// Makes `host` the one `registry`'s modules see; the caller keeps it alive.
+/// Makes `host` the one `registry`'s modules see; the caller keeps it alive. A title set on the
+/// host it replaces (while modules loaded, before the window opened) carries over and shows; a
+/// host replaced before any title was set leaves the new one's (the page's own) as it is.
 pub fn attach(registry: &Registry, host: &Arc<PlatformHost>) {
+    let old = self::host(registry).filter(|old| !Arc::ptr_eq(old, host));
+    if let Some(old) = old.filter(|old| old.titled.load(Ordering::Relaxed)) {
+        *host.title_message.lock().unwrap() = old.title_message.lock().unwrap().clone();
+        let title = old.title.lock().unwrap().clone();
+        show_title(host, &title);
+        host.titled.store(true, Ordering::Relaxed);
+    }
     HOST.set(registry, host);
 }
 
@@ -216,18 +231,84 @@ fn info(app: &mut App, _: Value) -> Result<Value, CapError> {
     }))
 }
 
-fn set_title(app: &mut App, args: Value) -> Result<Value, CapError> {
-    let title = args
-        .get("title")
-        .and_then(Value::as_str)
-        .ok_or_else(|| invalid("`title` must be a string"))?;
-    if let Some(window) = main_window(&app.registry) {
-        luna_platform::set_title(&window, title);
+/// Shows `title` on the main window (and as the page title in the browser): plain text as
+/// written, or a message in the active language, shown again in each language it switches to.
+pub fn set_title(registry: &Registry, title: impl Into<luna_i18n::Text>) {
+    let Some(h) = host(registry) else { return };
+    let title = title.into();
+    h.titled.store(true, Ordering::Relaxed);
+    *h.title_message.lock().unwrap() = match &title {
+        luna_i18n::Text::Message(m) => Some(m.clone()),
+        luna_i18n::Text::Plain(_) => None,
+    };
+    show_title(&h, &luna_i18n::resolve(registry, &title));
+}
+
+fn show_title(h: &PlatformHost, title: &str) {
+    if let Some(window) = &h.window {
+        luna_platform::set_title(window, title);
     }
-    if let Some(h) = host(&app.registry) {
-        *h.title.lock().unwrap() = title.into();
+    *h.title.lock().unwrap() = title.into();
+}
+
+/// Shows a message title again after a `LanguageChanged` (a switch, or the active language's
+/// tables read again). `switches` is where the channel was read to, once `luna.i18n` registered it.
+fn retitle(registry: &mut Registry, switches: &mut Option<luna_ecs::EventCursor>) {
+    use luna_ecs::Component;
+    let changed = match switches {
+        Some(c) => registry
+            .read_events(c)
+            .map_or(true, |mut e| e.next().is_some()),
+        None => {
+            let id = registry.channel_id(luna_i18n::LanguageChanged::NAME);
+            *switches = id.map(|id| registry.channel_cursor(id));
+            switches.is_some()
+        }
+    };
+    let Some(h) = host(registry).filter(|_| changed) else {
+        return;
+    };
+    let Some(m) = h.title_message.lock().unwrap().clone() else {
+        return;
+    };
+    let text = luna_i18n::resolve(registry, &luna_i18n::Text::Message(m));
+    if *h.title.lock().unwrap() != text {
+        show_title(&h, &text);
     }
-    Ok(json!({ "title": title }))
+}
+
+/// The message keys the window title binds, its arguments' included, for `i18n.check`.
+fn title_key(registry: &mut Registry) -> Vec<(String, String)> {
+    let Some(m) = host(registry).and_then(|h| h.title_message.lock().unwrap().clone()) else {
+        return Vec::new();
+    };
+    let args = m.args.iter().filter_map(|(_, a)| match a {
+        luna_i18n::Arg::Message(k) => Some(k.clone()),
+        _ => None,
+    });
+    let keys = std::iter::once(m.key.clone()).chain(args);
+    keys.map(|k| ("window title".to_string(), k)).collect()
+}
+
+fn set_title_capability(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let title: luna_i18n::Text = match (args.get("title"), args.get("key"), args.get("args")) {
+        (Some(Value::String(t)), None, None) => t.as_str().into(),
+        (None, Some(Value::String(k)), message_args) => {
+            let message_args = match message_args {
+                None => luna_i18n::Args::default(),
+                Some(a) => luna_i18n::Args::try_from_json(a).map_err(invalid)?,
+            };
+            luna_i18n::msg(k).with(message_args).into()
+        }
+        _ => {
+            return Err(invalid(
+                "give `title`, a string, or `key`, a message id, with its `args`",
+            ));
+        }
+    };
+    set_title(&app.registry, title);
+    let shown = host(&app.registry).map(|h| h.title.lock().unwrap().clone());
+    Ok(json!({ "title": shown }))
 }
 
 fn sorted(names: impl Iterator<Item = String>) -> Vec<String> {
@@ -611,8 +692,13 @@ impl Module for PlatformModule {
             let _owner = &own;
             ingest(w, &mut ingesting.lock().unwrap(), &mut natives)
         });
+        // Held by the system, so the title's keys leave the check when the module unloads.
+        let title_keys = luna_i18n::check_bound_keys(ctx.registry(), PLATFORM, title_key);
+        let mut switches = None;
         ctx.add_system(Stage::Last, "luna.platform.windows", move |w| {
-            windows::request(w, &mut asked)
+            let _held = &title_keys;
+            windows::request(w, &mut asked);
+            retitle(w, &mut switches);
         });
         let step = SystemDesc {
             labels: vec!["luna.platform.step_input".into()],
@@ -994,21 +1080,30 @@ impl Module for PlatformModule {
         ctx.capability(
             CapabilityDesc {
                 title: "Set window title".into(),
-                summary: "Renames the main window (the page title in the browser).".into(),
+                summary: "Renames the main window (the page title in the browser): plain text, \
+                          or a message key with arguments that follows the language."
+                    .into(),
+                description: "Give `title`, shown as written, or `key`, a message id with its \
+                              `args`, shown in the active language and again after each switch. \
+                              Returns the title shown."
+                    .into(),
                 keywords: vec!["window".into(), "title".into(), "caption".into()],
                 input_schema: json!({
                     "type": "object",
-                    "properties": { "title": { "type": "string" } },
-                    "required": ["title"]
+                    "properties": {
+                        "title": { "type": "string", "description": "The title as written." },
+                        "key": { "type": "string", "description": "A message id: the title in the active language." },
+                        "args": { "type": "object", "description": "The message's arguments: numbers, strings and `{ \"key\": id }`." }
+                    }
                 }),
                 idempotent: true,
-                examples: vec![Example::new(
-                    json!({ "title": "luna demo" }),
-                    "show the scene name in the title bar",
-                )],
+                examples: vec![
+                    Example::new(json!({ "title": "luna demo" }), "show the scene name in the title bar"),
+                    Example::new(json!({ "key": "ui.dialog.ok" }), "title the window with a message"),
+                ],
                 ..CapabilityDesc::new("platform.title.set", Effects::Mutating)
             },
-            set_title,
+            set_title_capability,
         )?;
         ctx.capability(
             CapabilityDesc {

@@ -12,14 +12,40 @@
 "test/built-ins/Array/prototype/filter/15.4.4.20-5-2.js" = "C"
 "test/built-ins/Iterator/prototype/filter/predicate-args.js" = "C"
 
+["the built-in function find"]
+"test/intl402/FallbackSymbol/per-realm.js" = "C"
+
 ["the built-in function flat"]
 "test/built-ins/Array/prototype/flat/empty-array-elements.js" = "C"
+
+["the built-in function forEach"]
+"test/intl402/Collator/test-option-numeric-and-caseFirst.js" = "C"
+"test/intl402/Date/prototype/throws-same-exceptions-as-DateTimeFormat.js" = "C"
+"test/intl402/DateTimeFormat/prototype/format/throws-value-non-finite.js" = "C"
+"test/intl402/DateTimeFormat/timezone-invalid.js" = "C"
+"test/intl402/DisplayNames/options-type-valid.js" = "C"
+"test/intl402/DurationFormat/prototype/format/negative-zero.js" = "C"
+"test/intl402/DurationFormat/prototype/formatToParts/formatToParts-style-short-en.js" = "C"
+"test/intl402/DurationFormat/prototype/formatToParts/negative-duration-with-leading-zero-style-long-en.js" = "C"
+"test/intl402/Intl/getCanonicalLocales/preferred-grandfathered.js" = "C"
+"test/intl402/Intl/getCanonicalLocales/unicode-ext-canonicalize-subdivision.js" = "C"
+"test/intl402/NumberFormat/casing-numbering-system-options.js" = "C"
+"test/intl402/NumberFormat/constructor-unit.js" = "C"
+"test/intl402/NumberFormat/prototype/format/format-rounding-increment-20.js" = "C"
+"test/intl402/NumberFormat/prototype/format/format-rounding-mode-floor.js" = "C"
+"test/intl402/NumberFormat/prototype/format/format-significant-digits.js" = "C"
+"test/intl402/NumberFormat/taint-Object-prototype.js" = "C"
+"test/intl402/PluralRules/prototype/select/non-finite.js" = "C"
+"test/intl402/RelativeTimeFormat/constructor/constructor/locales-invalid.js" = "C"
+"test/intl402/String/prototype/localeCompare/taint-Intl-Collator.js" = "C"
+"test/intl402/supportedLocalesOf-consistent-with-resolvedOptions.js" = "C"
 
 ["the built-in function from"]
 "test/built-ins/Array/from/calling-from-valid-2.js" = "C"
 
 ["the built-in function includes"]
 "test/built-ins/Array/prototype/includes/sparse.js" = "C"
+"test/intl402/Intl/supportedValuesOf/currencies-accepted-by-DisplayNames.js" = "C"
 
 ["the built-in function indexOf"]
 "test/built-ins/Array/prototype/indexOf/15.4.4.14-5-16.js" = "C"
@@ -56,6 +82,8 @@
 "test/built-ins/Proxy/defineProperty/trap-is-not-callable.js" = "C10"
 "test/built-ins/Proxy/has/call-in-prototype-index.js" = "C10"
 "test/built-ins/Proxy/revocable/builtin.js" = "C10"
+"test/intl402/DateTimeFormat/constructor-options-order.js" = "C10"
+"test/intl402/DurationFormat/constructor-options-order.js" = "C10"
 
 ["the global Reflect"]
 "test/built-ins/Reflect/defineProperty/length.js" = "C10"
@@ -156,6 +184,16 @@
 "test/built-ins/Iterator/prototype/reduce/get-next-method-only-once.js" = "C9"
 "test/built-ins/Iterator/prototype/take/prop-desc.js" = "C9"
 
+["Intl.Segmenter"]
+"test/intl402/Segmenter/prototype/resolvedOptions/order.js" = "I3"
+
+["Intl.NumberFormat"]
+"test/intl402/NumberFormat/prototype/format/unit-en-US.js" = "I2"
+
+["Intl.DateTimeFormat"]
+"test/intl402/DateTimeFormat/prototype/formatRange/date-same-returns-single-date.js" = "I4"
+"test/intl402/DateTimeFormat/prototype/formatToParts/dayPeriod-short-en.js" = "I4"
+
 ["a module's syntax"]
 "test/language/expressions/dynamic-import/catch/nested-async-function-specifier-tostring-abrupt-rejects.js" = "M1"
 "test/language/expressions/dynamic-import/namespace/promise-then-ns-has-property-sym-found.js" = "M1"
@@ -170,6 +208,7 @@
 
 ["a function made from text"]
 "test/built-ins/AsyncGeneratorFunction/instance-prototype.js" = "M2"
+"test/intl402/Segmenter/ctor-custom-prototype.js" = "M2"
 "test/language/expressions/dynamic-import/eval-rqstd-once.js" = "M2"
 "test/language/statements/class/subclass/builtin-objects/GeneratorFunction/super-must-be-called.js" = "M2"
 

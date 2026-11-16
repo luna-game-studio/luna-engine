@@ -1,7 +1,8 @@
 //! The `luna.ui_import` module: the `luna.assets` importer of font files, so rich text names
 //! fonts by asset path, and the entity-file codec of `text_args`, so a file writes a binding's
 //! arguments as a table. An imported font is a font entity (`UiFont` and its `font_data`), and
-//! importing it again reloads its face.
+//! importing it again reloads its face. A cook that hands the importer characters to keep gets
+//! the font cut to them.
 
 use luna_abi::status;
 use luna_app::{ApiCall, Module, ModuleContext, ModuleError, ModuleManifest};
@@ -115,7 +116,7 @@ fn import_font(call: &mut ApiCall) -> i32 {
     let Ok(Import {
         asset: Some(asset),
         source: Some(source),
-        ..
+        settings,
     }) = call.input::<Import>()
     else {
         return status::INVALID;
@@ -127,9 +128,40 @@ fn import_font(call: &mut ApiCall) -> i32 {
     let Some(bytes) = w.blob(source, blob).map(<[u8]>::to_vec) else {
         return status::NOT_FOUND;
     };
-    if luna_text::FontDb::new().load(bytes.clone()).is_err() {
+    let Ok(faces) = luna_text::FontDb::new().load(bytes.clone()) else {
         return status::INVALID;
-    }
+    };
+    // The browser cooks nothing, so nothing hands it characters to keep.
+    #[cfg(target_arch = "wasm32")]
+    let _ = (settings, faces);
+    #[cfg(not(target_arch = "wasm32"))]
+    let bytes = {
+        let keep = w.blob_id(luna_scene::KEEP_CHARS_BLOB);
+        let keep = (keep.zip(settings))
+            .and_then(|(blob, settings)| w.blob(settings, blob))
+            .map(|chars| String::from_utf8_lossy(chars).into_owned());
+        // A cut holds one face, so a collection would lose the others a font entity can name.
+        let cut = keep.map(|chars| match faces.len() {
+            1 => luna_text::cut(&bytes, 0, &chars).map_err(|e| e.to_string()),
+            n => Err(format!(
+                "a collection of {n} faces cannot be cut, which would keep one of them; keep \
+                 it whole (full = true)"
+            )),
+        });
+        match cut {
+            None => bytes,
+            Some(Ok(cut)) => {
+                let lacking = w.register_blob(luna_scene::LACKING_CHARS_BLOB);
+                w.set_blob(asset, lacking, cut.lacking.into_bytes());
+                cut.data
+            }
+            Some(Err(e)) => {
+                let why = w.register_blob(luna_scene::IMPORT_ERROR_BLOB);
+                w.set_blob(asset, why, e.into_bytes());
+                return status::INVALID;
+            }
+        }
+    };
     if w.get::<UiFont>(asset).is_none() {
         w.insert(asset, (UiFont::default(),));
     }

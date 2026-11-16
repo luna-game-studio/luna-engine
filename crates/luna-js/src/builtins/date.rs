@@ -1,8 +1,9 @@
 //! `Date`: time values in milliseconds, local time through the embedder's time zone, the
 //! current time through its clock; the constructor, `now`, `parse` and `UTC`; the
 //! prototype's getters, setters and formats, with Annex B's `getYear`, `setYear` and
-//! `toGMTString`. The formats are official QuickJS's, and `toLocaleString` and its kin are
-//! its format without Intl.
+//! `toGMTString`. The formats are official QuickJS's; `toLocaleString` and its kin format
+//! through `Intl.DateTimeFormat` with the feature `intl`, and as QuickJS does without Intl
+//! otherwise.
 
 use super::{arg, date_parse, number};
 use crate::atom::Atom;
@@ -181,7 +182,7 @@ impl Runtime {
     }
 
     /// The current time, from the embedder's clock.
-    fn now(&mut self) -> Result<f64, Exception> {
+    pub(crate) fn now(&mut self) -> Result<f64, Exception> {
         match self.host.now_ms() {
             Some(now) => Ok(now),
             None => Err(self.type_error("the host gives no clock")),
@@ -521,8 +522,11 @@ enum Format {
     Utc,
     Iso,
     /// Official QuickJS's without Intl, in local time.
+    #[cfg(not(feature = "intl"))]
     Locale,
+    #[cfg(not(feature = "intl"))]
     LocaleDate,
+    #[cfg(not(feature = "intl"))]
     LocaleTime,
 }
 
@@ -554,10 +558,6 @@ fn text_of(rt: &mut Runtime, t: f64, format: Format) -> String {
         minutes / 60,
         minutes % 60
     );
-    let locale_date = format!("{:02}/{:02}/{}", f.month + 1, f.date, year_text(f.year));
-    let hour12 = (f.hours + 11) % 12 + 1;
-    let half = if f.hours < 12 { 'A' } else { 'P' };
-    let locale_time = format!("{hour12:02}:{:02}:{:02} {half}M", f.minutes, f.seconds);
     match format {
         Format::Full => format!("{date} {time}"),
         Format::Date => date,
@@ -585,9 +585,18 @@ fn text_of(rt: &mut Runtime, t: f64, format: Format) -> String {
                 f.ms
             )
         }
-        Format::Locale => format!("{locale_date}, {locale_time}"),
-        Format::LocaleDate => locale_date,
-        Format::LocaleTime => locale_time,
+        #[cfg(not(feature = "intl"))]
+        Format::Locale | Format::LocaleDate | Format::LocaleTime => {
+            let locale_date = format!("{:02}/{:02}/{}", f.month + 1, f.date, year_text(f.year));
+            let hour12 = (f.hours + 11) % 12 + 1;
+            let half = if f.hours < 12 { 'A' } else { 'P' };
+            let locale_time = format!("{hour12:02}:{:02}:{:02} {half}M", f.minutes, f.seconds);
+            match format {
+                Format::LocaleDate => locale_date,
+                Format::LocaleTime => locale_time,
+                _ => format!("{locale_date}, {locale_time}"),
+            }
+        }
     }
 }
 
@@ -611,9 +620,35 @@ formats! {
     to_time_string "toTimeString" Time
     to_utc_string "toUTCString" Utc
     to_iso_string "toISOString" Iso
+}
+
+#[cfg(not(feature = "intl"))]
+formats! {
     to_locale_string "toLocaleString" Locale
     to_locale_date_string "toLocaleDateString" LocaleDate
     to_locale_time_string "toLocaleTimeString" LocaleTime
+}
+
+/// The locale methods with the feature `intl`: the time as a `DateTimeFormat` made for the
+/// arguments formats it, with the components each method requires and defaults to.
+#[cfg(feature = "intl")]
+macro_rules! locale_formats {
+    ($($function:ident $name:literal $required:ident $defaults:ident)*) => {$(
+        fn $function(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
+            use crate::intl::datetime::{Defaults, Required, to_locale_string};
+            let rt = &mut *call.rt;
+            let t = this_time(rt, &this, $name)?;
+            let (locales, options) = (super::arg(args, 0), super::arg(args, 1));
+            to_locale_string(rt, t, &locales, &options, Required::$required, Defaults::$defaults)
+        }
+    )*};
+}
+
+#[cfg(feature = "intl")]
+locale_formats! {
+    to_locale_string "toLocaleString" Any All
+    to_locale_date_string "toLocaleDateString" Date Date
+    to_locale_time_string "toLocaleTimeString" Time Time
 }
 
 /// `toJSON(key)`: `toISOString()`, or `null` for a time that is not finite.

@@ -108,10 +108,20 @@ fn to_string(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     rt.bigint_to_string(&big, radix as u32).map(Value::from)
 }
 
-/// Without Intl: as `toString()`.
-fn to_locale_string(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
+/// Formatted by a new `Intl.NumberFormat` of the locales and options given; without Intl,
+/// as `toString()`.
+fn to_locale_string(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     let big = this_bigint(call.rt, &this, "toLocaleString")?;
-    call.rt.bigint_to_string(&big, 10).map(Value::from)
+    #[cfg(feature = "intl")]
+    {
+        let (locales, options) = (super::arg(args, 0), super::arg(args, 1));
+        crate::intl::number::to_locale_string(call.rt, &Value::from(big), &locales, &options)
+    }
+    #[cfg(not(feature = "intl"))]
+    {
+        let _ = args;
+        call.rt.bigint_to_string(&big, 10).map(Value::from)
+    }
 }
 
 fn value_of(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {

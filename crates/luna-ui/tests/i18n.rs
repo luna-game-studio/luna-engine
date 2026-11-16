@@ -272,6 +272,85 @@ fn a_key_english_lacks_shows_the_key() {
     assert_eq!(text::shown(ui.registry(), l), "demo.strat");
 }
 
+#[test]
+fn i18n_check_names_a_bound_key_english_lacks() {
+    let mut ui = ui();
+    let root = ui.root;
+    let l = ui.spawn("label", root);
+    let w = ui.registry();
+    text::set_text(w, l, msg("demo.strat"));
+    w.register::<luna_scene::Name>();
+    let name = w.intern("hud/start").0;
+    w.insert(l, (luna_scene::Name { name },));
+    let t = ui.spawn("tree", root);
+    let w = ui.registry();
+    let it = create_tree_item(w, t, None, -1).unwrap();
+    set_item_text(w, it, 0, msg("demo.cub")).unwrap();
+    set_column_title(w, t, 0, msg("demo.node")).unwrap();
+    // A message argument is a key too.
+    let s = ui.spawn("label", root);
+    let w = ui.registry();
+    text::set_text(
+        w,
+        s,
+        msg("demo.settings").with(args! { title: msg("demo.physcs") }),
+    );
+    ui.step();
+    let out = ui.app.invoke("i18n.check", serde_json::json!({})).unwrap();
+    assert_eq!(out["ok"], false, "{out:#}");
+    // The test's tables, written without `source`, have problems of their own.
+    let bound: Vec<&serde_json::Value> = (out["problems"].as_array().unwrap().iter())
+        .filter(|p| p["at"].as_str().unwrap().starts_with("entity "))
+        .collect();
+    assert_eq!(
+        serde_json::json!(bound),
+        serde_json::json!([
+            { "at": "entity hud/start", "message": "no message \"demo.strat\"; nearest: demo.start" },
+            { "at": format!("entity {}", it.to_bits()),
+              "message": "no message \"demo.cub\"; nearest: demo.cube" },
+            { "at": format!("entity {}", s.to_bits()),
+              "message": "no message \"demo.physcs\"; nearest: demo.physics" },
+        ]),
+        "{out:#}"
+    );
+}
+
+/// The `entity …` problems of `i18n.check` in `app`.
+fn bound_problems(app: &mut luna_app::App) -> Vec<serde_json::Value> {
+    let out = app.invoke("i18n.check", serde_json::json!({})).unwrap();
+    let problems = out["problems"].as_array().unwrap().iter();
+    problems
+        .filter(|p| p["at"].as_str().unwrap().starts_with("entity "))
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn the_bound_key_check_is_each_app_s_own_and_ends_with_luna_ui() {
+    let mut ui = ui();
+    let root = ui.root;
+    let l = ui.spawn("label", root);
+    text::set_text(ui.registry(), l, msg("demo.strat"));
+    ui.step();
+    let before = bound_problems(&mut ui.app);
+    assert_eq!(before.len(), 1, "{before:?}");
+
+    // Another App in the same process, without luna.ui: no luna.ui keys, no component gained.
+    let mut other = luna_app::App::new();
+    other.add_module(I18nModule::default()).unwrap();
+    let components = other.registry.components().count();
+    assert_eq!(bound_problems(&mut other), Vec::<serde_json::Value>::new());
+    assert_eq!(other.registry.components().count(), components);
+    assert_eq!(
+        bound_problems(&mut ui.app),
+        before,
+        "the order is the App's own"
+    );
+
+    ui.app.unload_module(UI).unwrap();
+    assert_eq!(bound_problems(&mut ui.app), Vec::<serde_json::Value>::new());
+}
+
 /// A node of `kind` at (100, 100), 50 × 50, under the screen root.
 fn placed(ui: &mut UiTestApp, kind: &str) -> Entity {
     let root = ui.root;

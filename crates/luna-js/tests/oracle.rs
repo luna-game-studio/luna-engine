@@ -36,6 +36,10 @@ fn every_corpus_program_gives_the_oracles_values_and_exception_kinds() {
         let name = file.file_name().expect("a file name").to_string_lossy();
         let source = std::fs::read_to_string(&file).expect("a corpus file is text");
         assert!(source.starts_with("//"), "{name} says what it covers");
+        // A program that reaches Intl runs only when luna-js has it, as official QuickJS does.
+        if !cfg!(feature = "intl") && source.contains("Intl") {
+            continue;
+        }
         differences.extend(compare(&name, &source));
     }
     assert!(differences.is_empty(), "{}", differences.join("\n"));
@@ -85,6 +89,7 @@ fn a_difference_names_the_corpus_file_and_the_first_differing_line() {
 }
 
 #[test]
+#[cfg(feature = "intl")]
 fn a_name_the_corpus_leaves_for_later_is_one_luna_js_does_not_have() {
     let file = corpus().join("intrinsic_property_order.js");
     let source = std::fs::read_to_string(file).expect("a corpus file is text");

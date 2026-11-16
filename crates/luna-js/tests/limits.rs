@@ -734,12 +734,19 @@ fn long_work() -> Vec<(&'static str, String, String)> {
             "var text = '\\u1E9B\\u0323'.repeat(1 << 18);",
             "text.normalize('NFKD');",
         ),
+        (
+            "Intl and the locale methods of String, Number and BigInt",
+            "",
+            "s.localeCompare(s + 'b');",
+        ),
     ];
     cases
         .into_iter()
         .map(|(name, setup, work)| {
             let (setup, work) = match name {
-                "a concatenation" => (double("s", "a"), work.to_string()),
+                "a concatenation" | "Intl and the locale methods of String, Number and BigInt" => {
+                    (double("s", "a"), work.to_string())
+                }
                 "ToNumber of a string" | "parseInt and parseFloat" => {
                     (double("s", " ") + " s += '1';", work.to_string())
                 }
@@ -1150,6 +1157,8 @@ fn a_unit_of_fuel_spent_on_case_or_normalization_takes_about_as_long_as_a_loop_s
         "greek.toLowerCase()",
         "greek.toUpperCase()",
         "wide.toLowerCase()",
+        "greek.toLocaleUpperCase('el')",
+        "wide.toLocaleLowerCase('tr')",
         "wide.normalize('NFC')",
         "wide.normalize('NFD')",
         "wide.normalize('NFKC')",

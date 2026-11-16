@@ -14,7 +14,7 @@ mod tables;
 pub use case::{
     canonicalize, to_lower_case, to_lower_case_within, to_upper_case, to_upper_case_within,
 };
-pub use normalize::{Form, normalize, normalize_within};
+pub use normalize::{Form, combining_class, normalize, normalize_within};
 pub use tables::UNICODE_VERSION;
 
 /// The last code point.

@@ -1,6 +1,7 @@
 //! Writes what editors need to type-check the script modules in `<dir>`: `types/luna.d.ts`,
-//! `types/<module>.d.ts` for every module of the App and a `tsconfig.json` mapping each module
-//! name to its declarations.
+//! `types/<module>.d.ts` for every module of the App, `types/lib.luna.d.ts` and
+//! `types/tsconfig.json`, which maps each module name to its declarations, and a
+//! `tsconfig.json` that extends it with the scripts.
 //!
 //! `cargo run -p luna-script --example luna-script-types -- <dir>`
 //!
@@ -52,25 +53,16 @@ fn main() {
     }
 
     let types = dir.join("types");
-    fs::create_dir_all(&types).expect("create the types directory");
-    let mut paths = serde_json::Map::new();
+    let mut modules = 0;
     for (file, text) in luna_script::declarations(&mut app) {
-        fs::write(types.join(&file), text).expect("write a declaration file");
-        let module = file.trim_end_matches(".d.ts").to_string();
-        paths.insert(module, json!([format!("./types/{file}")]));
+        let at = types.join(&file);
+        fs::create_dir_all(at.parent().unwrap()).expect("create the types directory");
+        fs::write(at, text).expect("write a declaration file");
+        modules += usize::from(file.ends_with(".d.ts") && file != "lib.luna.d.ts");
     }
-    let modules = paths.len();
+    // The scripts below `dir`, typed by the declarations' own `tsconfig.json`.
     let tsconfig = json!({
-        "compilerOptions": {
-            "target": "ES2022",
-            "module": "ES2022",
-            "moduleResolution": "bundler",
-            "allowImportingTsExtensions": true,
-            "strict": true,
-            "noEmit": true,
-            "types": [],
-            "paths": paths,
-        },
+        "extends": "./types/tsconfig.json",
         "include": ["**/*.ts"],
         "exclude": ["types"],
     });

@@ -230,7 +230,7 @@ A singleton's summary is generated as "Singleton of `<module>`." in every App; i
 | container, separation | 容器，间隔 | logical units, physical pixels | 逻辑单位，物理像素 |
 | theme, theme type, variation | 主题，主题类型，变体 | theme constant, style box | 主题常量，样式框 |
 | icon, font, face (of a font) | 图标，字体，字体面 | resource entity (Godot's resource) | 资源实体 |
-| button, toggle, check box, radio button | 按钮，切换，复选框，单选按钮 | button group | 按钮组 |
+| button, toggle, check box, radio button | 按钮，切换，复选框，单选按钮 | button group, check button (a switch) | 按钮组，开关按钮 |
 | line edit, text edit, code edit | 单行文本框，多行文本框，代码编辑框 | spin box | 数字输入框 |
 | slider, grabber, scroll bar | 滑动条，滑块，滚动条 | scroll container, progress bar | 滚动容器，进度条 |
 | popup, popup menu, menu item, submenu | 弹出窗口，弹出菜单，菜单项，子菜单 | menu bar, menu button, option button | 菜单栏，菜单按钮，选项按钮 |
@@ -247,6 +247,7 @@ A singleton's summary is generated as "Singleton of `<module>`." in every App; i
 | nine-patch | 九宫格 | virtual joystick, dead zone | 虚拟摇杆，死区 |
 | view panner, world panel, quad | 视图平移器，世界面板，四边形 | video player, image sequence | 视频播放器，图像序列 |
 | message (`luna.i18n`), active language | 消息，当前语言 | key (of a message) | 键 |
+| string table, watch (of tables) | 字符串表，监视 | remap (an asset per language), cut (a font) | 重映射，裁剪 |
 
 Their repeated sentences:
 

@@ -861,3 +861,121 @@ fn a_function_nested_deeper_than_the_typer_follows_runs_interpreted_and_says_so(
     assert!(deepest + 8 >= luna_tsc::NESTING, "{deepest} terms");
     assert!(!compiles(deepest + 1));
 }
+
+#[test]
+fn a_module_is_typed_from_contract_files_without_an_app() {
+    use luna_app::App;
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("typed-from-contracts");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let modules = |app: &mut App| {
+        if app.module("luna.scene").is_none() {
+            app.add_module(luna_scene::SceneModule).unwrap();
+        }
+        app.add_module(luna_logic::LogicModule).unwrap();
+        app.add_module(luna_physics_module::PhysicsModule::default())
+            .unwrap();
+        app.add_module(luna_script::ScriptHost).unwrap();
+    };
+    // The modules `game.combat` imports write their contract files as they load.
+    let mut app = App::new();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    app.add_module(luna_scene::AssetsModule::new(root.to_str().unwrap()))
+        .unwrap();
+    modules(&mut app);
+    drop(app);
+
+    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let manifest = workspace.join("examples/gameplay/scripts/combat/combat.luna");
+    let out = root.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let contracts = root.join(".luna-cache/contracts");
+    luna_tsc::build_at(&manifest, None, &out, Some(&contracts)).unwrap();
+    let built = std::fs::read_to_string(out.join("luna_compiled.rs")).unwrap();
+
+    // The same module typed against the running modules: the same Rust, fingerprint included.
+    let make_app = || {
+        let mut app = App::new();
+        modules(&mut app);
+        luna_script::load(&mut app, &manifest).unwrap();
+        app
+    };
+    let module = luna_script::testing::module(make_app, manifest.parent().unwrap()).unwrap();
+    assert_eq!(
+        module.contracts.len(),
+        3,
+        "luna.core, luna.logic and luna.physics"
+    );
+    let expected = luna_tsc::compile(&module).unwrap();
+    assert!(expected.rust == built, "the Rust differs");
+    let compiled = expected.report.functions.iter();
+    assert_eq!(compiled.filter(|e| e.form == Form::Compiled).count(), 2);
+
+    // A module inside a project, built without a directory named, is typed against the
+    // project's contract files, as a module crate's build script builds it.
+    std::fs::write(root.join("project.luna"), "[project]\nname = \"Typed\"\n").unwrap();
+    let inside = root.join("scripts/combat");
+    std::fs::create_dir_all(&inside).unwrap();
+    for file in ["combat.luna", "combat.ts"] {
+        std::fs::copy(manifest.parent().unwrap().join(file), inside.join(file)).unwrap();
+    }
+    let found = root.join("found");
+    std::fs::create_dir_all(&found).unwrap();
+    luna_tsc::build_at(&inside.join("combat.luna"), None, &found, None).unwrap();
+    let found = std::fs::read_to_string(found.join("luna_compiled.rs")).unwrap();
+    assert!(found == built, "the Rust differs");
+
+    // A module whose import has no contract file says which file it looked for.
+    let empty = root.join("none");
+    let err = luna_tsc::build_at(&manifest, None, &out, Some(&empty)).unwrap_err();
+    assert!(err.contains("luna.core.json"), "{err}");
+}
+
+#[test]
+fn a_module_built_without_a_contracts_directory_watches_where_its_project_keeps_them() {
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("contracts-watched");
+    let _ = std::fs::remove_dir_all(&root);
+    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let combat = workspace.join("examples/gameplay/scripts/combat");
+    let copy = |dir: &std::path::Path| {
+        std::fs::create_dir_all(dir).unwrap();
+        for file in ["combat.luna", "combat.ts"] {
+            std::fs::copy(combat.join(file), dir.join(file)).unwrap();
+        }
+    };
+    let has = |lines: &[String], line: String| lines.contains(&line);
+
+    // A fresh clone: the project is there, its contract files are not written yet. The module
+    // is typed without them, with a warning, and built again once they are.
+    let project = root.join("game");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(
+        project.join("project.luna"),
+        "[project]\nname = \"Fresh\"\n",
+    )
+    .unwrap();
+    let inside = project.join("scripts/combat");
+    copy(&inside);
+    let out = root.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let lines = luna_tsc::build_at(&inside.join("combat.luna"), None, &out, None).unwrap();
+    let watched = |p: std::path::PathBuf| format!("cargo:rerun-if-changed={}", p.display());
+    assert!(
+        has(&lines, watched(project.join("project.luna"))),
+        "{lines:#?}"
+    );
+    assert!(
+        has(&lines, watched(project.join(".luna-cache/contracts"))),
+        "{lines:#?}"
+    );
+    let warned = lines
+        .iter()
+        .any(|l| l.starts_with("cargo:warning=") && l.contains("luna-module build"));
+    assert!(warned, "{lines:#?}");
+
+    // No project above it: the directory a project file would be in is watched.
+    let alone = root.join("alone/combat");
+    copy(&alone);
+    let lines = luna_tsc::build_at(&alone.join("combat.luna"), None, &out, None).unwrap();
+    assert!(has(&lines, watched(alone.clone())), "{lines:#?}");
+}

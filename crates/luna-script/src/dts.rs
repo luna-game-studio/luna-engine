@@ -10,6 +10,12 @@ use crate::contract::ContractModule;
 /// The declarations of the `luna` module.
 pub const LUNA_D_TS: &str = include_str!("runtime/luna.d.ts");
 
+/// ECMAScript 2022's library declarations without the globals script modules do not have
+/// (`Date`, `Math.random`, `eval`, `Function`'s constructor, `SharedArrayBuffer`, `Atomics`,
+/// `WeakRef`, `FinalizationRegistry`), which a `tsconfig.json` with `"noLib": true` lists.
+#[cfg(not(target_arch = "wasm32"))]
+pub const LIB_LUNA_D_TS: &str = include_str!("runtime/lib.luna.d.ts");
+
 /// `text` as a doc comment indented by `indent`, or nothing for empty text.
 fn doc(text: &str, indent: &str) -> String {
     let text = text.trim().replace("*/", "*\\/");
@@ -220,9 +226,12 @@ fn rust_declarations(app: &mut App, module: &str, rust: &Value) -> String {
     s
 }
 
-/// `luna.d.ts` and `<module>.d.ts` for every enabled module of `app`, and
-/// `<module>/rust.d.ts` for the Rust part of each module crate of Rust and TypeScript, by file
-/// name.
+/// `luna.d.ts` and `<module>.d.ts` for every enabled module of `app`, `<module>/rust.d.ts`
+/// for the Rust part of each module crate of Rust and TypeScript, natively `lib.luna.d.ts`
+/// ([`LIB_LUNA_D_TS`]), and a `tsconfig.json` beside them that sets `"noLib": true`, lists
+/// `lib.luna.d.ts` and maps each module name to its declarations, by file name. A project's
+/// own `tsconfig.json` extends it and names its scripts in `include`, so `tsc --noEmit`
+/// reports the use of what scripts do not have.
 pub fn declarations(app: &mut App) -> Vec<(String, String)> {
     let mut files = vec![("luna.d.ts".to_string(), LUNA_D_TS.to_string())];
     let modules = app.modules().into_iter();
@@ -247,5 +256,33 @@ pub fn declarations(app: &mut App) -> Vec<(String, String)> {
             files.push((format!("{name}/rust.d.ts"), text));
         }
     }
+    let paths: serde_json::Map<String, Value> = (files.iter())
+        .map(|(file, _)| {
+            let module = file.trim_end_matches(".d.ts").to_string();
+            (module, json!([format!("./{file}")]))
+        })
+        .collect();
+    #[cfg(not(target_arch = "wasm32"))]
+    files.push(("lib.luna.d.ts".to_string(), LIB_LUNA_D_TS.to_string()));
+    let lib: &[&str] = match cfg!(target_arch = "wasm32") {
+        true => &[],
+        false => &["lib.luna.d.ts"],
+    };
+    let tsconfig = json!({
+        "compilerOptions": {
+            "target": "ES2022",
+            "module": "ES2022",
+            "moduleResolution": "bundler",
+            "allowImportingTsExtensions": true,
+            "strict": true,
+            "noEmit": true,
+            "noLib": true,
+            "types": [],
+            "paths": paths,
+        },
+        "files": lib,
+    });
+    let tsconfig = serde_json::to_string_pretty(&tsconfig).expect("JSON serializes") + "\n";
+    files.push(("tsconfig.json".to_string(), tsconfig));
     files
 }

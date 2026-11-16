@@ -15,6 +15,11 @@ pub fn set_system_languages(tags: &[&str]) {
     SYSTEM.with(|s| *s.borrow_mut() = Some(tags.iter().map(|t| t.to_string()).collect()));
 }
 
+/// A number argument as a message in `language` writes it.
+pub fn number(language: &str, arg: &crate::Arg) -> String {
+    Format::new(language).number(arg)
+}
+
 /// The player's languages in preference order: the system's, or the browser's.
 pub(crate) fn system_languages() -> Vec<String> {
     SYSTEM
@@ -90,7 +95,7 @@ pub(crate) fn behind(owner: &str, files: &[File]) -> Vec<LanguageReport> {
 }
 
 /// The messages of `files` in `language`, each id once.
-fn messages<'a>(files: &'a [File], language: &str) -> Vec<&'a Msg> {
+pub(crate) fn messages<'a>(files: &'a [File], language: &str) -> Vec<&'a Msg> {
     let mut out: Vec<&Msg> = Vec::new();
     for f in files.iter().filter(|f| f.language == language) {
         for m in &f.messages {
@@ -147,6 +152,15 @@ pub fn check_strings(
     }
 }
 
+/// Checks the `[assets]` of every table loaded in `registry` against its project: a pair in
+/// English, a reference that names no asset, an asset that is no import, and two imports by
+/// different importers, each at its `path:line:col`.
+pub fn check_remaps(registry: &luna_ecs::Registry) -> Vec<String> {
+    let mut all = Vec::new();
+    crate::module::each_source(registry, |_, files| all.extend(files.iter().cloned()));
+    crate::remap::check(registry, &all.iter().collect::<Vec<_>>())
+}
+
 /// The placeholders and tags of a message, each as often as the form that holds it most.
 fn marks(m: &Msg) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -182,7 +196,7 @@ fn more(marks: &[String], other: &[String]) -> Vec<String> {
 }
 
 /// The problems of table `f` against the English messages.
-fn check_file(f: &File, english: &[&Msg]) -> Vec<String> {
+pub(crate) fn check_file(f: &File, english: &[&Msg]) -> Vec<String> {
     let lang = f.language.as_str();
     let rules = Format::new(lang);
     let selects = rules.categories();
@@ -191,6 +205,9 @@ fn check_file(f: &File, english: &[&Msg]) -> Vec<String> {
         names.join(", ")
     };
     let mut out = Vec::new();
+    if lang == "en" {
+        out.extend(f.assets.iter().map(|r| crate::remap::english(&f.path, r)));
+    }
     for m in &f.messages {
         let mut problem = |why: String| out.push(table::located(&f.path, m.at, why));
         let id = &m.id;
@@ -232,7 +249,7 @@ fn check_file(f: &File, english: &[&Msg]) -> Vec<String> {
             continue;
         };
         let hash = format!("{:016x}", e.view);
-        if m.description {
+        if m.description.is_some() {
             problem(format!(
                 "{id}: description is English's; remove it from the translation"
             ));

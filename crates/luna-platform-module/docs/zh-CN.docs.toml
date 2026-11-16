@@ -253,10 +253,17 @@ source = "89dab434f13aa982"
 
 ["platform.title.set"]
 title = "设置窗口标题"
-summary = "重命名主窗口（在浏览器中为页面标题）。"
+summary = "重命名主窗口（在浏览器中为页面标题）：纯文本，或带参数、随语言变化的消息键。"
 keywords = ["窗口标题", "标题栏"]
+details = '''
+给出 `title`，按原样显示；或给出 `key`，即带 `args` 的消息 id，以当前语言显示，并在每次切换语言后重新显示。返回显示的标题。
+'''
+params.title = "按原样显示的标题。"
+params.key = "一个消息 id：以当前语言显示的标题。"
+params.args = '消息的参数：数字、字符串和 `{ "key": id }`。'
 examples.1.title = "在标题栏中显示场景名"
-source = "6f95164fcda49693"
+examples.2.title = "用消息作窗口标题"
+source = "d43fe31f6fb245a8"
 
 ["platform.uri.open"]
 title = "打开 URI"

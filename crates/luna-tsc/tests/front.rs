@@ -106,3 +106,68 @@ fn a_module_s_fingerprint_is_of_its_name_every_byte_of_its_files_and_the_contrac
     all.dedup();
     assert_eq!(all.len(), others.len() + 1, "{others:?} and {of}");
 }
+
+#[test]
+fn a_module_s_fingerprint_changes_with_the_compiler_that_types_it() {
+    let files = [("main.ts", MAIN), ("util.ts", UTIL)];
+    let of = fingerprint("t.front", &files, &[]);
+    // What the compiler emits is set by its sources, not by its crate's version.
+    assert_ne!(luna_tsc::COMPILER, env!("CARGO_PKG_VERSION"));
+    let another = luna_tsc::testing::with_compiler("another compiler", || {
+        fingerprint("t.front", &files, &[])
+    });
+    assert_ne!(of, another);
+    assert_eq!(of, fingerprint("t.front", &files, &[]));
+}
+
+#[test]
+fn the_compiler_s_part_of_a_fingerprint_takes_the_runtime_its_code_calls() {
+    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let crates = workspace.join("crates");
+    let lock = std::fs::read_to_string(workspace.join("Cargo.lock")).unwrap();
+    assert_eq!(
+        luna_tsc::COMPILER,
+        luna_tsc::testing::compiler_hash(&crates, &lock)
+    );
+    // A copy of the crates it reads, with a change to the runtime's source alone.
+    let copy = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("compiler-crates");
+    let _ = std::fs::remove_dir_all(&copy);
+    for krate in ["luna-tsc", "luna-script-rt", "luna-abi", "luna-format"] {
+        copy_dir(
+            &crates.join(krate).join("src"),
+            &copy.join(krate).join("src"),
+        );
+    }
+    assert_eq!(
+        luna_tsc::testing::compiler_hash(&copy, &lock),
+        luna_tsc::COMPILER
+    );
+    let call = copy.join("luna-script-rt/src/lib.rs");
+    let text = std::fs::read_to_string(&call).unwrap() + "\n// another runtime\n";
+    std::fs::write(&call, text).unwrap();
+    assert_ne!(
+        luna_tsc::testing::compiler_hash(&copy, &lock),
+        luna_tsc::COMPILER
+    );
+    // And the versions of the parser it is built with.
+    let older = lock.replacen(
+        "name = \"oxc_parser\"\nversion = \"",
+        "name = \"oxc_parser\"\nversion = \"0.",
+        1,
+    );
+    assert_ne!(
+        luna_tsc::testing::compiler_hash(&crates, &older),
+        luna_tsc::COMPILER
+    );
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for item in std::fs::read_dir(from).unwrap().flatten() {
+        let path = item.path();
+        match path.is_dir() {
+            true => copy_dir(&path, &to.join(item.file_name())),
+            false => drop(std::fs::copy(&path, to.join(item.file_name())).unwrap()),
+        }
+    }
+}

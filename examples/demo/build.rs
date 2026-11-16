@@ -21,6 +21,15 @@ fn main() {
         compile("gate", "gate.js", "src/gate/gate.js", "gate_compiled.rs");
         compile("example.orbit", "orbit.ts", orbit, "orbit_compiled.rs");
         compile("heap", "heap.js", "src/heap/heap.js", "heap_compiled.rs");
+        // The project's compiled module (`[module example.counter_js]` of
+        // `assets/project.luna`), which the web build runs from its library.
+        let counter = "assets/modules/counter/counter.ts";
+        compile(
+            "example.counter_js",
+            "counter.ts",
+            counter,
+            "counter_compiled.rs",
+        );
     }
     luna_abi::docs::embed_files(&["docs/bodies", "docs/ui"]);
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());

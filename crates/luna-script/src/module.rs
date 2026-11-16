@@ -68,7 +68,7 @@ impl ScriptModule {
         let name = &self.manifest.name;
         let failed = |why: String| ModuleError::Failed(format!("script module `{name}`: {why}"));
         let platform = self.manifest.determinism == Determinism::Platform;
-        let tiered = crate::library::tiered(ctx.registry(), self.sandboxed);
+        let tiered = crate::library::tiered(ctx.registry(), self.sandboxed, name);
         // With the typed tier the module's interpreted runs compute as its code does.
         let compiled = tiered || crate::library::ships(ctx.registry(), name);
         // The contract modules the files import, as a library of the module and the typed
@@ -270,6 +270,23 @@ impl Module for ScriptModule {
         let status = self.status(r.as_ref().err().map(|e| e.to_string()));
         crate::record(ctx.registry(), &self.manifest.name, status);
         r
+    }
+
+    /// The `*.strings.toml` files in `strings/` beside the manifest. A module read from a pack
+    /// has none here: `luna.i18n` reads its tables from the pack's `strings/<module>/`.
+    fn strings(&self) -> Vec<luna_app::StringsFile> {
+        let Source::Dir(dir) = &self.source else {
+            return Vec::new();
+        };
+        let Ok(read) = std::fs::read_dir(dir.join("strings")) else {
+            return Vec::new();
+        };
+        let mut files: Vec<std::path::PathBuf> = read
+            .filter_map(|e| Some(e.ok()?.path()))
+            .filter(|p| p.to_string_lossy().ends_with(".strings.toml"))
+            .collect();
+        files.sort();
+        files.into_iter().map(luna_app::StringsFile::File).collect()
     }
 
     fn unload(&mut self, registry: &mut Registry) {

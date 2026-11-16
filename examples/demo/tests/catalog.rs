@@ -60,6 +60,10 @@ const KEEP: &[&str] = &[
     "asset.pack",
     "scene.load",
     "scene.save",
+    // Translations: the tables' checks, what a language lacks, and the language shown.
+    "i18n.check",
+    "i18n.missing.list",
+    "i18n.language.set",
     // The window and the operating system.
     "platform.get",
     "platform.input.get",

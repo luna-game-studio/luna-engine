@@ -6,6 +6,8 @@
 
 use std::f32::consts::FRAC_PI_4;
 
+use luna::luna_ecs::EventCursor;
+use luna::luna_i18n::{LanguageChanged, Text, args, msg};
 use luna::luna_renderer::{Camera, GpuTexture};
 use luna::luna_scene::Transform;
 use luna::luna_ui::text::{self, UiLabel, UiLabelSettings};
@@ -16,21 +18,24 @@ use luna::luna_ui::widgets::menu::{
     CHECKABLE_CHECK_BOX, CHECKABLE_RADIO, UiMenuItem, add_check_item, add_item, add_separator,
     add_submenu_item,
 };
-use luna::luna_ui::widgets::menu_button::{button_popup, menu_bar_add_menu, option_add_item};
+use luna::luna_ui::widgets::menu_button::{
+    UiOptionButton, button_popup, menu_bar_add_menu, option_add_item, option_clear, option_select,
+};
 use luna::luna_ui::widgets::range::{FILL_CLOCKWISE, UiProgress, UiRange, UiTextureProgress};
 use luna::luna_ui::widgets::visuals;
 use luna::luna_ui::{
-    self, CELL_MODE_CHECK, GraphSlot, NAME_BLOB, SIZE_EXPAND, SIZE_FILL, UiAspect, UiColorRect,
-    UiFileDialog, UiFlow, UiFoldableGroup, UiGraphEdit, UiGraphElement, UiGrid, UiListItem,
-    UiNinePatch, UiPlace, UiReferenceRect, UiRichText, UiScroll, UiSubViewportHost, UiTextEdit,
-    UiTextureRect, UiTree, UiVideo, add_tab, attach_graph_element_to_frame, connect_graph_nodes,
-    container_bar, create_tree_item, draw, item_cell, screen_root, select_item, set_cell_mode,
-    set_column_title, set_current_tab, set_foldable_group, set_folded, set_graph_element_selected,
-    set_graph_slot, set_item_cell, set_item_checked, set_item_text, set_scroll, set_selected_cell,
-    set_size_flags, set_split_offset, set_tree_columns, style, text_edit,
+    self, CELL_MODE_CHECK, GraphSlot, SIZE_EXPAND, SIZE_FILL, UiAspect, UiColorRect, UiFileDialog,
+    UiFlow, UiFoldableGroup, UiGraphEdit, UiGraphElement, UiGrid, UiListItem, UiNinePatch, UiPlace,
+    UiReferenceRect, UiRichText, UiScroll, UiSubViewportHost, UiTextEdit, UiTextureRect, UiTree,
+    UiVideo, add_tab, attach_graph_element_to_frame, connect_graph_nodes, container_bar,
+    create_tree_item, draw, item_cell, screen_root, select_item, set_cell_mode, set_column_title,
+    set_current_tab, set_foldable_group, set_folded, set_graph_element_selected, set_graph_slot,
+    set_item_cell, set_item_checked, set_item_text, set_scroll, set_selected_cell, set_size_flags,
+    set_split_offset, set_tree_columns, style, text_edit,
 };
 use luna::{
-    Component, Entity, Module, ModuleContext, ModuleError, ModuleManifest, Registry, component,
+    Component, Entity, Module, ModuleContext, ModuleError, ModuleManifest, Registry, Stage,
+    component,
 };
 
 /// Name of the module and of its singleton.
@@ -56,6 +61,7 @@ component! {
         pub panel: Option<Entity>,
         pub tabs: Option<Entity>,
         pub tab_bar: Option<Entity>,
+        pub language: Option<Entity>,
         pub button: Option<Entity>,
         pub check_box: Option<Entity>,
         pub option_button: Option<Entity>,
@@ -84,6 +90,7 @@ component! {
         pub visuals: Option<Entity>,
         pub labels: Option<Entity>,
         pub containers: Option<Entity>,
+        pub flow: Option<Entity>,
         pub scroll: Option<Entity>,
         pub split: Option<Entity>,
         pub foldables: Option<Entity>,
@@ -101,6 +108,7 @@ impl Module for UiPanelModule {
         ModuleManifest::new(DEMO_UI, env!("CARGO_PKG_VERSION"))
             .docs_dir("examples/demo/docs/ui")
             .requires("luna.ui", "*")
+            .requires("luna.platform", "*")
             .contract_components(&[DemoUi::NAME])
     }
 
@@ -117,8 +125,116 @@ impl Module for UiPanelModule {
             let ui = panel(registry).map_err(ModuleError::Failed)?;
             registry.insert(s, (ui,));
         }
+        luna::luna_platform_module::set_title(registry, msg("demo.title"));
+        let mut follow = Follow::default();
+        ctx.add_system(Stage::Update, "demo.ui.language", move |w| {
+            follow.run(w, s);
+        });
         Ok(())
     }
+}
+
+/// What `demo.ui.language` keeps between frames.
+#[derive(Default)]
+struct Follow {
+    /// Read to the end of the `UiEvent` channel.
+    picks: Option<EventCursor>,
+    /// Read to the end of `LanguageChanged`; none before the first run.
+    switches: Option<EventCursor>,
+    /// The language of each item of the menu.
+    tags: Vec<String>,
+}
+
+impl Follow {
+    /// The language menu's choice asks for that language. A language change, and the first run
+    /// (a switch before it is not in the channel it starts reading), rebuild the text code built
+    /// from messages (the flow's buttons). The menu lists the game's languages, and the active
+    /// one by its tag when the game does not list it, and shows the active one.
+    fn run(&mut self, registry: &mut Registry, s: Entity) {
+        let Some(ui) = registry.get::<DemoUi>(s).copied() else {
+            return;
+        };
+        let picks = (self.picks).get_or_insert_with(|| luna_ui::events::cursor(registry));
+        let picked = luna_ui::events::read(registry, picks).unwrap_or_default();
+        let selected = registry.intern("item_selected").0;
+        for (ev, _) in picked {
+            if ev.kind == selected && ev.source == ui.language {
+                let tag = usize::try_from(ev.i[0]).ok().and_then(|i| self.tags.get(i));
+                if let Some(tag) = tag {
+                    let _ = luna::luna_i18n::set_language(registry, tag);
+                }
+            }
+        }
+        let changed = match &mut self.switches {
+            Some(c) => registry
+                .read_events(c)
+                .map_or(true, |mut e| e.next().is_some()),
+            None => {
+                let id = registry.channel_id(LanguageChanged::NAME);
+                self.switches = id.map(|id| registry.channel_cursor(id));
+                true
+            }
+        };
+        if changed && let Some(flow) = ui.flow {
+            let _ = flow_buttons(registry, flow);
+        }
+        let Some(menu) = ui.language else {
+            return;
+        };
+        let active = luna::luna_i18n::language(registry);
+        let mut tags = luna::luna_i18n::languages(registry);
+        if !tags.contains(&active) {
+            tags.push(active.clone());
+        }
+        if tags != self.tags {
+            let _ = language_items(registry, menu, &tags);
+            self.tags = tags;
+        }
+        let at = self.tags.iter().position(|l| *l == active);
+        let at = at.map_or(-1, |i| i as i32);
+        if registry
+            .get::<UiOptionButton>(menu)
+            .is_some_and(|o| o.selected != at)
+        {
+            let _ = option_select(registry, menu, at);
+        }
+    }
+}
+
+/// The menu's items: each listed language by its own name, one the game does not list by its
+/// tag.
+fn language_items(registry: &mut Registry, menu: Entity, tags: &[String]) -> Result<(), String> {
+    option_clear(registry, menu)?;
+    let listed = luna::luna_i18n::languages(registry);
+    for (i, tag) in tags.iter().enumerate() {
+        let name: Text = match listed.contains(tag) {
+            true => msg(format!("demo.language.{tag}")).into(),
+            false => tag.as_str().into(),
+        };
+        option_add_item(registry, menu, name, None, i as i64)?;
+    }
+    Ok(())
+}
+
+/// The flow's buttons, one per word of `demo.containers.flow` in the active language, in place
+/// of the ones it had.
+fn flow_buttons(registry: &mut Registry, flow: Entity) -> Result<(), String> {
+    for old in luna_ui::tree::children(registry, flow) {
+        registry.despawn(old);
+    }
+    let words = luna::luna_i18n::text(registry, "demo.containers.flow", args! {});
+    for word in words.split_whitespace() {
+        add_text(registry, "button", flow, word)?;
+    }
+    Ok(())
+}
+
+/// A row under the panel's heading: a label and an option button listing the game's languages,
+/// which `demo.ui.language` fills.
+fn language_menu(registry: &mut Registry, body: Entity) -> Result<Entity, String> {
+    let row = add(registry, "hbox", body)?;
+    add_text(registry, "label", row, msg("demo.language"))?;
+    add(registry, "option_button", row)
 }
 
 /// Spawns `kind` last under `parent`.
@@ -126,12 +242,12 @@ fn add(registry: &mut Registry, kind: &str, parent: Entity) -> Result<Entity, St
     luna_ui::spawn(registry, kind, Some(parent))
 }
 
-/// Spawns `kind` under `parent` showing `text`.
+/// Spawns `kind` under `parent` showing `s`.
 fn add_text(
     registry: &mut Registry,
     kind: &str,
     parent: Entity,
-    s: &str,
+    s: impl Into<Text>,
 ) -> Result<Entity, String> {
     let e = add(registry, kind, parent)?;
     text::set_text(registry, e, s);
@@ -150,10 +266,8 @@ fn fill(registry: &mut Registry, e: Entity, axis: usize) -> Result<(), String> {
 
 /// A tab page of `tabs` named `name`: a vertical scroll over a flow of sections, which stack in
 /// a narrow panel and sit side by side in a wide one.
-fn page(registry: &mut Registry, tabs: Entity, name: &str) -> Result<Entity, String> {
-    let p = add(registry, "scroll_container", tabs)?;
-    let blob = registry.register_blob(NAME_BLOB);
-    registry.set_blob(p, blob, name.as_bytes().to_vec());
+fn page(registry: &mut Registry, tabs: Entity, name: impl Into<Text>) -> Result<Entity, String> {
+    let p = add_text(registry, "scroll_container", tabs, name)?;
     registry.get_mut::<UiScroll>(p).unwrap().horizontal_mode = luna_ui::SCROLL_MODE_DISABLED;
     let flow = add(registry, "hflow", p)?;
     fill(registry, flow, 0)?;
@@ -161,7 +275,11 @@ fn page(registry: &mut Registry, tabs: Entity, name: &str) -> Result<Entity, Str
 }
 
 /// A titled box of widgets in a page.
-fn section(registry: &mut Registry, page: Entity, title: &str) -> Result<Entity, String> {
+fn section(
+    registry: &mut Registry,
+    page: Entity,
+    title: impl Into<Text>,
+) -> Result<Entity, String> {
     let s = add(registry, "vbox", page)?;
     min_size(registry, s, [SECTION, 0.0]);
     fill(registry, s, 0)?;
@@ -185,45 +303,50 @@ fn checker(registry: &mut Registry, size: u32, cells: u32, a: [u8; 4], b: [u8; 4
 fn panel(registry: &mut Registry) -> Result<DemoUi, String> {
     let root = screen_root(registry).ok_or("no screen root")?;
     let panel = add(registry, "panel_container", root)?;
-    // Along the right edge, `WIDTH` wide, `MARGIN` from the screen's edges.
+    // Along the right edge, `WIDTH` wide, `MARGIN` from the screen's edges; wider text (a longer
+    // language) widens it leftward, so it stays on the screen.
     let place = registry.get_mut::<UiPlace>(panel).unwrap();
     place.anchors = [1.0, 0.0, 1.0, 1.0];
     place.offsets = [-WIDTH - MARGIN, MARGIN, -MARGIN, -MARGIN];
+    place.grow[0] = luna_ui::GROW_BEGIN;
     let body = add(registry, "vbox", panel)?;
-    add_text(registry, "label", body, "luna UI")?;
+    add_text(registry, "label", body, msg("demo.panel.title"))?;
+    let language = language_menu(registry, body)?;
     let tabs = add(registry, "tab_container", body)?;
     fill(registry, tabs, 1)?;
     let mut ui = DemoUi {
         panel: Some(panel),
         tabs: Some(tabs),
         tab_bar: Some(container_bar(registry, tabs)),
+        language: Some(language),
         ..DemoUi::default()
     };
     let light = [200, 200, 210, 255];
     let dark = [70, 80, 100, 255];
     let tex = checker(registry, 64, 8, light, dark);
 
-    let p = page(registry, tabs, "Controls")?;
+    let p = page(registry, tabs, msg("demo.tab.controls"))?;
     controls(registry, &mut ui, p, tex)?;
-    let p = page(registry, tabs, "Static")?;
+    let p = page(registry, tabs, msg("demo.tab.static"))?;
     statics(registry, &mut ui, p, tex)?;
-    let p = page(registry, tabs, "Layout")?;
+    let p = page(registry, tabs, msg("demo.tab.layout"))?;
     layout(registry, &mut ui, p)?;
-    let p = page(registry, tabs, "Lists")?;
+    let p = page(registry, tabs, msg("demo.tab.lists"))?;
     lists(registry, &mut ui, p, tex)?;
-    let p = page(registry, tabs, "Text")?;
+    let p = page(registry, tabs, msg("demo.tab.texts"))?;
     texts(registry, &mut ui, p)?;
-    let p = page(registry, tabs, "Graph")?;
+    let p = page(registry, tabs, msg("demo.tab.graph"))?;
     graph(registry, &mut ui, p)?;
-    let p = page(registry, tabs, "Views")?;
+    let p = page(registry, tabs, msg("demo.tab.views"))?;
     views(registry, &mut ui, p)?;
-    let colour = page(registry, tabs, "Colour")?;
+    let colour = page(registry, tabs, msg("demo.tab.colour"))?;
     let picker = add(registry, "color_picker", colour)?;
     registry.get_mut::<UiColorPicker>(picker).unwrap().color = [0.25, 0.6, 0.95, 1.0];
     ui.color_picker = Some(picker);
 
     let dialog = luna_ui::spawn(registry, "confirmation_dialog", None)?;
-    text::set_text(registry, dialog, "Drop 20 more spheres into the scene?");
+    let question = msg("demo.dialog.drop_spheres").with(args! { count: 20 });
+    text::set_text(registry, dialog, question);
     ui.dialog = Some(dialog);
     let files = luna_ui::spawn(registry, "file_dialog", None)?;
     registry.get_mut::<UiFileDialog>(files).unwrap().file_mode = luna_ui::FILE_MODE_OPEN_FILE;
@@ -237,17 +360,28 @@ fn controls(
     page: Entity,
     tex: Entity,
 ) -> Result<(), String> {
-    let s = section(registry, page, "Buttons")?;
+    let s = section(registry, page, msg("demo.controls.buttons"))?;
     ui.buttons = Some(s);
-    ui.button = Some(add_text(registry, "button", s, "Press me")?);
-    ui.check_box = Some(add_text(registry, "check_box", s, "Check box")?);
-    let on = add_text(registry, "check_button", s, "Check button")?;
+    ui.button = Some(add_text(registry, "button", s, msg("demo.controls.press"))?);
+    let check_box = msg("demo.controls.check_box");
+    ui.check_box = Some(add_text(registry, "check_box", s, check_box)?);
+    let on = add_text(
+        registry,
+        "check_button",
+        s,
+        msg("demo.controls.check_button"),
+    )?;
     set_pressed(registry, on, true);
-    add_text(registry, "link_button", s, "A link button")?;
+    add_text(registry, "link_button", s, msg("demo.controls.link"))?;
     let row = add(registry, "hbox", s)?;
     let group = registry.spawn((UiButtonGroup::default(),));
-    for (i, name) in ["Low", "Mid", "High"].into_iter().enumerate() {
-        let r = add_text(registry, "check_box", row, name)?;
+    for (i, name) in ["low", "mid", "high"].into_iter().enumerate() {
+        let r = add_text(
+            registry,
+            "check_box",
+            row,
+            msg(format!("demo.controls.{name}")),
+        )?;
         registry.get_mut::<UiPressable>(r).unwrap().group = Some(group);
         if i == 1 {
             set_pressed(registry, r, true);
@@ -259,7 +393,7 @@ fn controls(
     (b.normal, b.hover, b.pressed) = (Some(tex), Some(pressed), Some(pressed));
     min_size(registry, tb, [32.0, 32.0]);
 
-    let s = section(registry, page, "Ranges")?;
+    let s = section(registry, page, msg("demo.controls.ranges"))?;
     ui.ranges = Some(s);
     let slider = add(registry, "hslider", s)?;
     registry.get_mut::<UiRange>(slider).unwrap().value = 40.0;
@@ -287,46 +421,49 @@ fn controls(
     ui.slider = Some(slider);
     ui.progress = Some(progress);
 
-    let s = section(registry, page, "Text fields")?;
+    let s = section(registry, page, msg("demo.controls.fields"))?;
     ui.inputs = Some(s);
     ui.spin_box = Some(add(registry, "spin_box", s)?);
-    let line_edit = add(registry, "line_edit", s)?;
-    let placeholder = registry.register_blob(luna_ui::widgets::line_edit::PLACEHOLDER_BLOB);
-    registry.set_blob(line_edit, placeholder, b"Type here".to_vec());
+    // A text field's message is its placeholder; what the player types is never translated.
+    let line_edit = add_text(registry, "line_edit", s, msg("demo.controls.type_here"))?;
     ui.line_edit = Some(line_edit);
 
-    let s = section(registry, page, "Menus")?;
+    let s = section(registry, page, msg("demo.controls.menus"))?;
     ui.menus = Some(s);
     let bar = add(registry, "menu_bar", s)?;
     for (title, items) in [
-        ("Scene", ["New", "Open", "Save"]),
-        ("View", ["Wireframe", "Lights", "Physics"]),
+        ("scene", ["new", "open", "save"]),
+        ("view", ["wireframe", "lights", "physics"]),
     ] {
-        let menu = menu_bar_add_menu(registry, bar, title)?;
+        let menu = menu_bar_add_menu(registry, bar, msg(format!("demo.menu.{title}")))?;
         let popup = button_popup(registry, menu)?;
         for item in items {
-            add_item(registry, popup, item, -1)?;
+            add_item(registry, popup, msg(format!("demo.menu.{item}")), -1)?;
         }
         ui.menu_bar_menu.get_or_insert(menu);
     }
     let option_button = add(registry, "option_button", s)?;
-    for (id, item) in ["Small", "Medium", "Large"].into_iter().enumerate() {
+    for (id, item) in ["small", "medium", "large"].into_iter().enumerate() {
+        let item = msg(format!("demo.controls.{item}"));
         option_add_item(registry, option_button, item, None, id as i64)?;
     }
     ui.option_button = Some(option_button);
-    let menu_button = add_text(registry, "menu_button", s, "Menu button")?;
+    let menu_button = add_text(registry, "menu_button", s, msg("demo.controls.menu_button"))?;
     let popup = button_popup(registry, menu_button)?;
-    add_item(registry, popup, "Drop a box", -1)?;
-    let grid = add_check_item(registry, popup, "Show grid", -1, CHECKABLE_CHECK_BOX)?;
+    add_item(registry, popup, msg("demo.controls.drop_box"), -1)?;
+    let show_grid = msg("demo.controls.show_grid");
+    let grid = add_check_item(registry, popup, show_grid, -1, CHECKABLE_CHECK_BOX)?;
     registry.get_mut::<UiMenuItem>(grid).unwrap().checked = true;
-    add_separator(registry, popup, "Quality", -1)?;
-    for q in ["Fast", "Fine"] {
-        let r = add_check_item(registry, popup, q, -1, CHECKABLE_RADIO)?;
-        registry.get_mut::<UiMenuItem>(r).unwrap().checked = q == "Fine";
+    add_separator(registry, popup, msg("demo.controls.quality"), -1)?;
+    for q in ["fast", "fine"] {
+        let item = msg(format!("demo.controls.{q}"));
+        let r = add_check_item(registry, popup, item, -1, CHECKABLE_RADIO)?;
+        registry.get_mut::<UiMenuItem>(r).unwrap().checked = q == "fine";
     }
     let recent = luna_ui::spawn(registry, "popup_menu", None)?;
+    // A file name, shown as written in every language.
     add_item(registry, recent, "scene.json", -1)?;
-    add_submenu_item(registry, popup, "Recent", recent, -1)?;
+    add_submenu_item(registry, popup, msg("demo.controls.recent"), recent, -1)?;
     ui.menu_button = Some(menu_button);
     let color_button = add(registry, "color_picker_button", s)?;
     min_size(registry, color_button, [0.0, 24.0]);
@@ -344,7 +481,7 @@ fn statics(
     page: Entity,
     tex: Entity,
 ) -> Result<(), String> {
-    let s = section(registry, page, "Static widgets")?;
+    let s = section(registry, page, msg("demo.static.widgets"))?;
     ui.visuals = Some(s);
     let row = add(registry, "hbox", s)?;
     let c = add(registry, "color_rect", row)?;
@@ -374,14 +511,9 @@ fn statics(
     min_size(registry, n, [80.0, 48.0]);
     add(registry, "hseparator", s)?;
 
-    let s = section(registry, page, "Labels")?;
+    let s = section(registry, page, msg("demo.static.labels"))?;
     ui.labels = Some(s);
-    let wrapped = add_text(
-        registry,
-        "label",
-        s,
-        "A label wraps its words to the width it gets, with an outline and a shadow.",
-    )?;
+    let wrapped = add_text(registry, "label", s, msg("demo.static.wrapped"))?;
     let look = registry.spawn((UiLabelSettings {
         outline_size: 3.0,
         outline_color: [0.1, 0.1, 0.3, 1.0],
@@ -392,17 +524,12 @@ fn statics(
     },));
     let l = registry.get_mut::<UiLabel>(wrapped).unwrap();
     (l.autowrap, l.settings) = (text::AUTOWRAP_WORD_SMART, Some(look));
-    let cut = add_text(
-        registry,
-        "label",
-        s,
-        "A label too long for its line ends in an ellipsis instead of overflowing.",
-    )?;
+    let cut = add_text(registry, "label", s, msg("demo.static.cut"))?;
     registry.get_mut::<UiLabel>(cut).unwrap().overrun = text::OVERRUN_TRIM_ELLIPSIS;
     registry.get_mut::<UiLabel>(cut).unwrap().clip_text = true;
     min_size(registry, cut, [1.0, 0.0]);
 
-    let s = section(registry, page, "Containers")?;
+    let s = section(registry, page, msg("demo.containers"))?;
     ui.containers = Some(s);
     let margin = add(registry, "margin", s)?;
     for side in ["margin_left", "margin_top", "margin_right", "margin_bottom"] {
@@ -412,13 +539,13 @@ fn statics(
     let grid = add(registry, "grid", boxed)?;
     registry.get_mut::<UiGrid>(grid).unwrap().columns = 3;
     for i in 0..6 {
-        add_text(registry, "button", grid, &format!("Grid {i}"))?;
+        let label = msg("demo.containers.grid_button").with(args! { index: i });
+        add_text(registry, "button", grid, label)?;
     }
     let flow = add(registry, "hflow", s)?;
     registry.get_mut::<UiFlow>(flow).unwrap().alignment = 1;
-    for word in ["Flow", "wraps", "its", "children", "onto", "more", "lines"] {
-        add_text(registry, "button", flow, word)?;
-    }
+    flow_buttons(registry, flow)?;
+    ui.flow = Some(flow);
     let aspect = add(registry, "aspect", s)?;
     registry.get_mut::<UiAspect>(aspect).unwrap().ratio = 2.0;
     min_size(registry, aspect, [0.0, 60.0]);
@@ -428,46 +555,44 @@ fn statics(
 }
 
 fn layout(registry: &mut Registry, ui: &mut DemoUi, page: Entity) -> Result<(), String> {
-    let s = section(registry, page, "Scroll container")?;
+    let s = section(registry, page, msg("demo.layout.scroll"))?;
     ui.scroll = Some(s);
     let sc = add(registry, "scroll_container", s)?;
     min_size(registry, sc, [0.0, 110.0]);
     let inner = add(registry, "vbox", sc)?;
     for i in 0..12 {
-        add_text(
-            registry,
-            "label",
-            inner,
-            &format!("Row {i} of a long list that scrolls"),
-        )?;
+        let row = msg("demo.layout.row").with(args! { index: i });
+        add_text(registry, "label", inner, row)?;
     }
     set_scroll(registry, sc, 1, 60)?;
 
-    let s = section(registry, page, "Split container")?;
+    let s = section(registry, page, msg("demo.layout.split"))?;
     ui.split = Some(s);
     let split = add(registry, "hsplit", s)?;
     min_size(registry, split, [0.0, 80.0]);
-    for side in ["Left pane", "Right pane"] {
+    for side in ["left", "right"] {
         let p = add(registry, "panel_container", split)?;
-        add_text(registry, "label", p, side)?;
+        add_text(registry, "label", p, msg(format!("demo.layout.{side}")))?;
     }
     set_split_offset(registry, split, 0, 40)?;
 
-    let s = section(registry, page, "Foldable containers")?;
+    let s = section(registry, page, msg("demo.layout.foldables"))?;
     ui.foldables = Some(s);
     let group = registry.spawn((UiFoldableGroup::default(),));
-    for (title, folded) in [("Physics", false), ("Rendering", true), ("Audio", true)] {
-        let f = add_text(registry, "foldable", s, title)?;
-        add_text(registry, "label", f, &format!("{title} settings"))?;
+    for (title, folded) in [("physics", false), ("rendering", true), ("audio", true)] {
+        let title = msg(format!("demo.layout.{title}"));
+        let f = add_text(registry, "foldable", s, title.clone())?;
+        let body = msg("demo.layout.settings").with(args! { title: title });
+        add_text(registry, "label", f, body)?;
         set_foldable_group(registry, f, Some(group))?;
         set_folded(registry, f, folded)?;
     }
 
-    let s = section(registry, page, "Tab bar")?;
+    let s = section(registry, page, msg("demo.layout.tab_bar"))?;
     ui.tab_strip = Some(s);
     let bar = add(registry, "tab_bar", s)?;
-    for title in ["Scene", "Physics", "Lights"] {
-        add_tab(registry, bar, title)?;
+    for title in ["scene", "physics", "lights"] {
+        add_tab(registry, bar, msg(format!("demo.layout.tab.{title}")))?;
     }
     set_current_tab(registry, bar, 1)?;
     Ok(())
@@ -479,12 +604,17 @@ fn lists(
     page: Entity,
     tex: Entity,
 ) -> Result<(), String> {
-    let s = section(registry, page, "Item list")?;
+    let s = section(registry, page, msg("demo.lists.item_list"))?;
     let item_list = add(registry, "item_list", s)?;
     min_size(registry, item_list, [0.0, 120.0]);
     let mut items = vec![];
-    for item in ["Sphere", "Box", "Capsule", "Cloth", "Hair"] {
-        let it = add_text(registry, "list_item", item_list, item)?;
+    for item in ["sphere", "box", "capsule", "cloth", "hair"] {
+        let it = add_text(
+            registry,
+            "list_item",
+            item_list,
+            msg(format!("demo.lists.{item}")),
+        )?;
         registry.get_mut::<UiListItem>(it).unwrap().icon = Some(tex);
         registry.get_mut::<UiListItem>(it).unwrap().icon_region = [0.0, 0.0, 16.0, 16.0];
         items.push(it);
@@ -492,7 +622,7 @@ fn lists(
     select_item(registry, item_list, items[1], true)?;
     ui.item_list = Some(item_list);
 
-    let s = section(registry, page, "Tree")?;
+    let s = section(registry, page, msg("demo.lists.tree"))?;
     let tree = add(registry, "tree", s)?;
     min_size(registry, tree, [0.0, 250.0]);
     set_tree_columns(registry, tree, 2)?;
@@ -500,29 +630,29 @@ fn lists(
         .get_mut::<UiTree>(tree)
         .unwrap()
         .column_titles_visible = true;
-    set_column_title(registry, tree, 0, "Node")?;
-    set_column_title(registry, tree, 1, "Visible")?;
-    // Every name can be renamed in place.
+    set_column_title(registry, tree, 0, msg("demo.lists.node"))?;
+    set_column_title(registry, tree, 1, msg("demo.lists.visible"))?;
+    // Every name can be renamed in place; a renamed one keeps what the player wrote.
     let item =
         |registry: &mut Registry, parent: Option<Entity>, name: &str| -> Result<Entity, String> {
             let it = create_tree_item(registry, tree, parent, -1)?;
-            set_item_text(registry, it, 0, name)?;
+            set_item_text(registry, it, 0, msg(format!("demo.lists.{name}")))?;
             let mut cell = item_cell(registry, it, 0)?;
             cell.editable = true;
             set_item_cell(registry, it, 0, cell)?;
             Ok(it)
         };
-    let scene = item(registry, None, "Scene")?;
+    let scene = item(registry, None, "scene")?;
     for (group, kids) in [
-        ("Bodies", ["Ground", "Pyramid"]),
-        ("Lights", ["Sun", "Lamps"]),
+        ("bodies", ["ground", "pyramid"]),
+        ("lights", ["sun", "lamps"]),
     ] {
         let g = item(registry, Some(scene), group)?;
         for k in kids {
             let c = item(registry, Some(g), k)?;
             set_cell_mode(registry, c, 1, CELL_MODE_CHECK)?;
-            set_item_checked(registry, c, 1, k != "Lamps")?;
-            if k == "Sun" {
+            set_item_checked(registry, c, 1, k != "lamps")?;
+            if k == "sun" {
                 set_selected_cell(registry, c, 0)?;
             }
         }
@@ -532,29 +662,20 @@ fn lists(
 }
 
 fn texts(registry: &mut Registry, ui: &mut DemoUi, page: Entity) -> Result<(), String> {
-    let s = section(registry, page, "Rich text")?;
+    let s = section(registry, page, msg("demo.texts.rich"))?;
     let rich_text = add(registry, "rich_text_label", s)?;
     registry.get_mut::<UiRichText>(rich_text).unwrap().bbcode = true;
     min_size(registry, rich_text, [0.0, 120.0]);
-    let bbcode = format!(
-        "[b]luna[/b] draws its own [color=#7fd4ff]rich text[/color]: \
-         [img width=32]{PICTURE}[/img] a picture and [font={FONT}]an imported font[/font]."
-    );
-    text::set_text(registry, rich_text, &bbcode);
+    // Its message names `PICTURE` and `FONT`.
+    text::set_text(registry, rich_text, msg("demo.rich_text"));
     ui.rich_text = Some(rich_text);
     let table = add(registry, "rich_text_label", s)?;
     registry.get_mut::<UiRichText>(table).unwrap().bbcode = true;
     min_size(registry, table, [0.0, 110.0]);
-    text::set_text(
-        registry,
-        table,
-        "[table=2][cell bg=#334466 border=#8888ff]Body[/cell][cell bg=#334466 border=#8888ff]Mass[/cell]\
-         [cell]Sphere[/cell][cell]1.0[/cell][cell]Box[/cell][cell]2.5[/cell][/table]\n\
-         [wave amp=40 freq=4]waving[/wave] [rainbow]rainbow[/rainbow] [u]underlined[/u] [s]struck[/s]",
-    );
+    text::set_text(registry, table, msg("demo.rich_table"));
     ui.rich_table = Some(table);
 
-    let s = section(registry, page, "Text edit")?;
+    let s = section(registry, page, msg("demo.texts.text_edit"))?;
     let text_edit_e = add(registry, "text_edit", s)?;
     min_size(registry, text_edit_e, [0.0, 90.0]);
     text_edit(registry, text_edit_e, |t| {
@@ -569,7 +690,7 @@ fn texts(registry: &mut Registry, ui: &mut DemoUi, page: Entity) -> Result<(), S
         .caret_force_displayed = true;
     ui.text_edit = Some(text_edit_e);
 
-    let s = section(registry, page, "Code edit")?;
+    let s = section(registry, page, msg("demo.texts.code_edit"))?;
     let code = add(registry, "code_edit", s)?;
     min_size(registry, code, [0.0, 130.0]);
     registry.insert(
@@ -602,13 +723,15 @@ fn graph(registry: &mut Registry, ui: &mut DemoUi, page: Entity) -> Result<(), S
     fill(registry, graph, 0)?;
     registry.get_mut::<UiGraphEdit>(graph).unwrap().show_menu = false;
     let mut nodes = vec![];
-    for (i, title) in ["Input", "Mix", "Output"].into_iter().enumerate() {
-        let n = add_text(registry, "graph_node", graph, title)?;
+    for (i, title) in ["input", "mix", "output"].into_iter().enumerate() {
+        let title = msg(format!("demo.graph.{title}"));
+        let n = add_text(registry, "graph_node", graph, title.clone())?;
         registry
             .get_mut::<UiGraphElement>(n)
             .unwrap()
             .position_offset = [30.0 + 150.0 * i as f32, 60.0 + 50.0 * (i % 2) as f32];
-        add_text(registry, "label", n, &format!("{title} port"))?;
+        let port = msg("demo.graph.port").with(args! { title: title });
+        add_text(registry, "label", n, port)?;
         let slot = GraphSlot {
             enable_left: i > 0,
             enable_right: i < 2,
@@ -619,7 +742,7 @@ fn graph(registry: &mut Registry, ui: &mut DemoUi, page: Entity) -> Result<(), S
     }
     connect_graph_nodes(registry, graph, nodes[0], 0, nodes[1], 0, false)?;
     connect_graph_nodes(registry, graph, nodes[1], 0, nodes[2], 0, false)?;
-    let frame = add_text(registry, "graph_frame", graph, "Sources")?;
+    let frame = add_text(registry, "graph_frame", graph, msg("demo.graph.sources"))?;
     attach_graph_element_to_frame(registry, nodes[0], frame)?;
     set_graph_element_selected(registry, nodes[1], true)?;
     ui.graph = Some(graph);
@@ -627,7 +750,7 @@ fn graph(registry: &mut Registry, ui: &mut DemoUi, page: Entity) -> Result<(), S
 }
 
 fn views(registry: &mut Registry, ui: &mut DemoUi, page: Entity) -> Result<(), String> {
-    let s = section(registry, page, "Sub-viewport: a second camera")?;
+    let s = section(registry, page, msg("demo.views.sub_viewport"))?;
     let target = registry.spawn((GpuTexture {
         width: 320,
         height: 180,
@@ -651,7 +774,7 @@ fn views(registry: &mut Registry, ui: &mut DemoUi, page: Entity) -> Result<(), S
     min_size(registry, host, [SECTION, 168.0]);
     ui.sub_viewport = Some(host);
 
-    let s = section(registry, page, "Video player")?;
+    let s = section(registry, page, msg("demo.views.video"))?;
     let video = add(registry, "video_player", s)?;
     // Its stream is the clip's asset, which the App points it at once the clip is imported.
     let v = registry.get_mut::<UiVideo>(video).unwrap();
@@ -659,7 +782,7 @@ fn views(registry: &mut Registry, ui: &mut DemoUi, page: Entity) -> Result<(), S
     min_size(registry, video, [240.0, 136.0]);
     ui.video = Some(video);
 
-    let s = section(registry, page, "Virtual joystick")?;
+    let s = section(registry, page, msg("demo.views.joystick"))?;
     let joystick = add(registry, "virtual_joystick", s)?;
     min_size(registry, joystick, [150.0, 150.0]);
     ui.joystick = Some(joystick);

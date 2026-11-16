@@ -136,7 +136,7 @@ fn decompose(out: &mut impl FnMut(u32), code: u32, compat: bool) {
 }
 
 /// The canonical combining class of `code`.
-fn combining_class(code: u32) -> u8 {
+pub fn combining_class(code: u32) -> u8 {
     let runs = &tables::COMBINING_RUNS;
     let after = runs.partition_point(|run| run.0 <= code);
     match after.checked_sub(1).map(|index| runs[index]) {

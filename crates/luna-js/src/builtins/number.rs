@@ -184,10 +184,20 @@ fn to_string(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     text(rt, x, Form::Radix(radix as u32))
 }
 
-/// Without Intl: as `toString()`.
-fn to_locale_string(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
+/// Formatted by a new `Intl.NumberFormat` of the locales and options given; without Intl,
+/// as `toString()`.
+fn to_locale_string(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     let x = this_number(call.rt, &this, "toLocaleString")?;
-    text(call.rt, x, Form::Shortest)
+    #[cfg(feature = "intl")]
+    {
+        let (locales, options) = (super::arg(args, 0), super::arg(args, 1));
+        crate::intl::number::to_locale_string(call.rt, &Value::number(x), &locales, &options)
+    }
+    #[cfg(not(feature = "intl"))]
+    {
+        let _ = args;
+        text(call.rt, x, Form::Shortest)
+    }
 }
 
 fn value_of(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {

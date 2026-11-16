@@ -129,8 +129,7 @@ fn character_tags_insert_their_characters() {
         parse("[zwj][shy][lrm]").parsed_text(),
         "\u{200d}\u{ad}\u{200e}"
     );
-    // Godot's table maps `rli` to U+2027.
-    assert_eq!(parse("[rli]").parsed_text(), "\u{2027}");
+    assert_eq!(parse("[rli]").parsed_text(), "\u{2067}");
     assert_eq!(parse("a[br]b").parsed_text(), "a\rb");
 }
 

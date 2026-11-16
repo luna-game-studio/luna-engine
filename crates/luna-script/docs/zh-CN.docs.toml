@@ -40,12 +40,12 @@ luna 能完整推断类型的脚本模块函数以原生代码运行；模块的
 steps = [
     "用 TypeScript 编写模块，或用你自己的工具把它构建为 JavaScript。`.js` 入口（清单同名、扩展名为 `.js`，且旁边没有 `.ts`）的编译方式与它所来自的 TypeScript 相同：为旧目标写出的 `var`、`void 0`、可选链和空值合并，`tsc` 和 esbuild 写出的枚举，以及打包产物中重命名的绑定和导出列表。",
     "用工具构建 JavaScript 时，保留 ES 模块和源映射：`tsc --module es2020 --target es2020 --sourceMap`（或更新的 module 和 target），或 `esbuild --format=esm --target=es2020 --sourcemap`。把每个 `.js.map` 放在模块目录内它的 `.js` 旁边，或让工具把源映射写进文件（`--inlineSourceMap`、`--sourcemap=inline`）。",
-    '构建模块的库：一个 crate，它的 `build.rs` 调用 `luna_tsc::build("<manifest>")`，它的 `lib.rs` 包含该调用写出的 `luna_compiled.rs`，并把其中的 `COMPILED` 传给 `luna_module!`。构建对每个保持解释的函数警告一次并给出原因，并写出 `report.json`。',
-    "在模块加载前用 `luna_script::add_library` 指定库，然后用清单调用 `script.load`。",
+    "在项目中用 `[module <name>]` 节列出模块：`path` 是它的清单相对项目根目录的路径，`form` 是发布构建中的形式：`compiled`、`jit`（类型化层在加载时编译它）或 `interpreted`。调试构建以 `jit` 运行它，除非它后面的 `[when]` 节指定了形式。",
+    "运行 `luna-module build --release`（自带模块的游戏从自己的二进制文件运行 `luna::module_tool`）。它以无头方式加载项目，让每个模块写出契约文件，脚本的类型来自这些文件；每个模块 crate（其构建脚本调用 `luna_tsc::build`）在它导入的模块加载之后构建，随后再次加载项目；它构建每个编译模块的库，导入了未能加载的模块的模块则拒绝构建；它列出每个保持解释的函数及原因，`luna-module report <module>` 可再次列出；它还把 TypeScript 声明和一个 `tsconfig.json` 写到 `.luna-cache/types/`。项目的 App 按模块名打开这些库；`luna-module build --web --release` 则把 crate `luna-project-modules` 写到 `linked-modules/`，网页入口把它的 `linked()` 传给 `Project::run`。库缺失、过期或为本机 CPU 不支持的级别构建的编译模块，在构建带有类型化层时由类型化层运行，否则以解释方式运行，`library_error` 说明原因；Rust 与 TypeScript 合一的模块 crate 的 Rust 部分只能从它的库运行，因此这时它加载失败。在项目之外，先用 `luna_script::add_library` 指定库，再调用 `script.load`。",
     "调用 `script.list`：模块的 `form` 为 `compiled`，并给出 `compiled`、`interpreted` 和 `stale` 的函数各有多少。带 `module` 调用 `script.describe` 会列出每个函数及其形式和原因。`source_map_error` 说明 `.js` 文件的源映射为什么被忽略。",
     "在作者的位置读取故障：工具构建的 `.js` 文件中的错误，在两种形式下都给出源映射对应的 TypeScript 文件、行和列。",
 ]
-source = "24ba1ac88fc49e28"
+source = "ae5c13e287e46ae0"
 
 ["op.script.develop"]
 summary = "用类型化层开发脚本模块：保存文件，模块在下一帧重载，它的类型化函数无需构建即可运行编译代码。"
@@ -109,10 +109,10 @@ title = "列出脚本模块"
 summary = "列出脚本模块及其状态、后端、信任级别、入口文件、最近的错误和形式（编译、jit 或解释）。"
 keywords = ["脚本模块", "脚本错误", "故障"]
 details = '''
-每一项：`name`、`state`（enabled、disabled、faulted、suspended）、`entry`、`backend`（`quickjs`；web 构建中受信任的模块为 `browser`）、`trust`（`own` 或 `none`）、`error`：上次加载失败或模块故障的原因，带有脚本的文件、行、列和调用栈，或为 null；`form`（库链接了某个函数时为 `compiled`，否则类型化层编译了某个函数时为 `jit`，否则为 `interpreted`）以及 `library`（库的路径；库链接进二进制文件时为模块名；没有库时为 null）。有库时还给出 `shadow`（模块运行所用的库文件副本，仅当模块运行其中的代码时）、`build`，`compiled`、`interpreted` 和 `stale`（由一个从与模块不同的文件构建的库编译：任何文件的任何编辑都会让库的每个函数过期，直到重新构建）的函数各有多少，以及 `library_error`：库为什么什么都没有链接（App 启用了沙箱、是另一个模块的库、布局已改变、库已过期）。编译过的辅助函数因为捕获的变量无法读取、或类型与编译时不同而以解释方式运行其函数体时，给出 `capture_mismatches`：每个辅助函数的 `key`、`calls` 和最近的 `reason`。模块的文件运行完后，若某个枚举的对象不是库为它保存的常量，给出 `enum_errors`：读取它的函数以解释方式运行。`.js` 文件指明的源映射（`//# sourceMappingURL=` 注释：旁边的文件，或内联的 `data:` URL）无法读取或无法解析时，给出 `source_map_error`：源映射被忽略，该文件中的位置是 JavaScript 的位置。使用类型化层的模块给出 `jit`（加载时在内存中编译；在它们的代码于帧边界就位之前以解释方式运行）和 `interpreted` 的函数各有多少，以及 `jit_error`：类型化层为什么什么都没有编译，或者它的代码为什么没有到达（这时它统计的函数计为解释）。
+每一项：`name`、`state`（enabled、disabled、faulted、suspended）、`entry`、`backend`（`quickjs`；web 构建中受信任的模块为 `browser`）、`trust`（`own` 或 `none`）、`error`：上次加载失败或模块故障的原因，带有脚本的文件、行、列和调用栈，或为 null；`form`（库链接了某个函数时为 `compiled`，否则类型化层编译了某个函数时为 `jit`，否则为 `interpreted`）以及 `library`（库的路径；库链接进二进制文件时为模块名；没有库时为 null）。有库时还给出 `shadow`（模块运行所用的库文件副本，仅当模块运行其中的代码时）、`build`，`compiled`、`interpreted` 和 `stale`（由一个从与模块不同的文件构建的库编译：任何文件的任何编辑都会让库的每个函数过期，直到重新构建）的函数各有多少，以及 `library_error`：库为什么什么都没有链接（App 启用了沙箱、是另一个模块的库、布局已改变、库已过期、库所需的 CPU 级别本机 CPU 不具备）。App 为模块指定了库、而本构建没有这个库时，给出 `library_error`，`library` 为 null。编译过的辅助函数因为捕获的变量无法读取、或类型与编译时不同而以解释方式运行其函数体时，给出 `capture_mismatches`：每个辅助函数的 `key`、`calls` 和最近的 `reason`。模块的文件运行完后，若某个枚举的对象不是库为它保存的常量，给出 `enum_errors`：读取它的函数以解释方式运行。`.js` 文件指明的源映射（`//# sourceMappingURL=` 注释：旁边的文件，或内联的 `data:` URL）无法读取或无法解析时，给出 `source_map_error`：源映射被忽略，该文件中的位置是 JavaScript 的位置。使用类型化层的模块给出 `jit`（加载时在内存中编译；在它们的代码于帧边界就位之前以解释方式运行）和 `interpreted` 的函数各有多少，以及 `jit_error`：类型化层为什么什么都没有编译，或者它的代码为什么没有到达（这时它统计的函数计为解释）。
 '''
 examples.1.title = "列出脚本模块"
-source = "ce2e7b5d989c2b7c"
+source = "525d3fb6584833c7"
 
 ["script.load"]
 title = "加载脚本模块"
