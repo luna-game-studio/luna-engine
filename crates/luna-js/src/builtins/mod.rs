@@ -59,6 +59,8 @@ pub(crate) fn install(rt: &mut Runtime) {
     bigint::install(rt);
     json::install(rt);
     date::install(rt);
+    #[cfg(feature = "intl")]
+    crate::intl::install(rt);
     // Last: the global object names what the others made.
     global::install(rt);
 }

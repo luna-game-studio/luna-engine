@@ -1,0 +1,205 @@
+//! ECMA-402 12th edition over ICU4X: the `Intl` object, its constructors, and what the
+//! locale-sensitive methods of `String`, `Number`, `BigInt` and `Date` call.
+//!
+//! Each Intl object keeps its resolved options and the ICU4X formatter it made in its class,
+//! [`Slots`]. ICU4X's data is the crates' compiled data: a constructor that loads data is
+//! charged [`DATA_UNITS`] units of fuel, and what it keeps counts in the object's accounted
+//! size. Every formatter is charged as it works: a unit for each code unit it reads in blocks
+//! of 64, each part it makes, each comparison.
+//!
+//! Which of `NumberFormat`'s options and which constructors stand on ICU4X's experimental
+//! components (`icu_experimental` and the `unstable` parts of the 2.4 crates), so that the next
+//! ICU4X update knows what to test again: compact notation (`icu_decimal`'s compact formatter),
+//! the currency, percent and unit patterns of `NumberFormat`, plural ranges for
+//! `PluralRules.prototype.selectRange` (`icu_plurals`), and the data of `DisplayNames`,
+//! `RelativeTimeFormat` and `DurationFormat`.
+
+#![forbid(unsafe_code)]
+
+pub mod locale;
+pub mod negotiate;
+pub mod options;
+
+use crate::atom::{Atom, Name};
+use crate::heap::{Tracer, Value};
+use crate::limits::BYTES_PER_UNIT;
+use crate::object::{Call, Class, Completion, Flags, JsObject, NativeFn, Object};
+use crate::realm::Intrinsic;
+use crate::runtime::{Exception, Runtime};
+use crate::string::JsString;
+
+/// The fuel a constructor pays for the data it loads.
+pub const DATA_UNITS: u64 = 64;
+
+/// What an Intl object holds: its kind and its internal slots.
+pub enum Slots {
+    Locale(locale::LocaleSlots),
+}
+
+impl Slots {
+    /// The values the slots keep alive.
+    pub(crate) fn trace(&self, _tracer: &mut Tracer<'_>) {
+        match self {
+            Slots::Locale(_) => {}
+        }
+    }
+
+    /// The bytes the slots add to the object's accounted size: the formatter and the data
+    /// it keeps.
+    pub(crate) fn accounted(&self) -> u64 {
+        match self {
+            Slots::Locale(_) => 128,
+        }
+    }
+}
+
+/// Makes `Intl` and its constructors, and records it as the intrinsic `%Intl%`.
+pub(crate) fn install(rt: &mut Runtime) {
+    let intl = rt.new_object();
+    rt.set_intrinsic(Intrinsic::Intl, intl.clone().into());
+    rt.methods(
+        &intl,
+        &[
+            ("getCanonicalLocales", 1, get_canonical_locales),
+            ("supportedValuesOf", 1, supported_values_of),
+        ],
+    );
+    locale::install(rt, &intl);
+    // Last, as official QuickJS has it.
+    let tag = rt.string("Intl").into();
+    rt.define(
+        &intl,
+        &Name::fixed(Atom::SYMBOL_TO_STRING_TAG),
+        tag,
+        Flags::CONFIGURABLE,
+    );
+}
+
+/// A property of an Intl prototype: a method, or an accessor with a getter.
+pub(crate) enum Member {
+    Method(&'static str, u32, NativeFn),
+    Getter(&'static str, NativeFn),
+}
+
+impl Runtime {
+    /// The Intl slots of `value`, when it is an Intl object.
+    pub(crate) fn intl_slots<'a>(&'a self, value: &'a Value) -> Option<&'a Slots> {
+        match self.heap.payload::<JsObject>(value).map(JsObject::class) {
+            Some(Class::Intl(slots)) => Some(slots),
+            _ => None,
+        }
+    }
+
+    /// A new Intl object whose prototype is that of `new_target`, or the intrinsic
+    /// `default`, with `slots`: the work of loading its data is charged first.
+    pub(crate) fn new_intl(
+        &mut self,
+        new_target: &Value,
+        default: Intrinsic,
+        slots: Slots,
+    ) -> Result<Object, Exception> {
+        let proto = self.prototype_from_constructor(new_target, default)?;
+        Ok(self.alloc_object(&proto, Vec::new(), Vec::new(), Class::Intl(Box::new(slots))))
+    }
+
+    /// Gives `intl` a constructor called `name`, which `new` runs `construct` for and a
+    /// call `call`, with the static methods `statics`, and whose prototype, the intrinsic
+    /// `prototype`, has `members`. The keys are in official QuickJS's order: the statics
+    /// before `prototype`, and the members before `constructor` and the tag.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn intl_constructor(
+        &mut self,
+        intl: &Object,
+        name: &str,
+        length: u32,
+        call: Option<NativeFn>,
+        construct: NativeFn,
+        prototype: Intrinsic,
+        statics: &[(&str, u32, NativeFn)],
+        members: &[Member],
+    ) -> Object {
+        let proto = self.new_object();
+        self.set_intrinsic(prototype, proto.clone().into());
+        let call = call.unwrap_or(needs_new);
+        let constructor = self.native_constructor(name, length, call, construct, Value::UNDEFINED);
+        self.methods(&constructor, statics);
+        for member in members {
+            match member {
+                Member::Method(name, length, method) => {
+                    self.method(&proto, name, *length, *method);
+                }
+                Member::Getter(name, get) => self.getter(&proto, name, *get),
+            }
+        }
+        self.link(&constructor, &proto);
+        let tag = format!("Intl.{name}");
+        let tag = self.string(&tag).into();
+        self.define(&proto, &Name::fixed(Atom::SYMBOL_TO_STRING_TAG), tag, Flags::CONFIGURABLE);
+        let key = self.name(name);
+        self.define(intl, &key, constructor.clone().into(), crate::builtins::HIDDEN);
+        constructor
+    }
+
+    /// The text of a string an Intl operation reads as ASCII (a tag, a code, an option's
+    /// value): `None` when it has a unit outside ASCII. Reading it is charged a unit per
+    /// 64 code units, and the copy is counted against the memory cap while it is made.
+    pub(crate) fn ascii(&mut self, string: &JsString) -> Result<Option<String>, Exception> {
+        let length = string.len() as u64;
+        self.charge(length / BYTES_PER_UNIT)?;
+        if string.units().any(|unit| unit >= 0x80) {
+            return Ok(None);
+        }
+        let _room = self.room(length)?;
+        Ok(Some(string.units().map(|unit| unit as u8 as char).collect()))
+    }
+
+    /// A property of `object` by its name.
+    pub(crate) fn get_named(&mut self, object: &Object, name: &str) -> Completion {
+        let key = self.name(name);
+        self.get(object, key.atom(), &object.clone().into())
+    }
+
+    /// Gives `object` the data property `name`, writable, enumerable and configurable.
+    pub(crate) fn put_named(
+        &mut self,
+        object: &Object,
+        name: &str,
+        value: Value,
+    ) -> Result<(), Exception> {
+        let key = self.name(name);
+        self.create_data_property(object, &key, value)
+    }
+
+    /// An array of strings.
+    pub(crate) fn string_array(&mut self, texts: &[String]) -> Object {
+        let values = texts.iter().map(|text| self.string(text).into()).collect();
+        self.new_array(values)
+    }
+}
+
+/// The constructors of Intl throw when called without `new`, but `DateTimeFormat`,
+/// `NumberFormat` and `Collator`, which take their own call.
+fn needs_new(call: &mut Call<'_>, _: Value, _: &[Value]) -> Completion {
+    Err(call.rt.type_error("an Intl constructor needs new"))
+}
+
+/// `Intl.getCanonicalLocales(locales)`.
+fn get_canonical_locales(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
+    let rt = &mut *call.rt;
+    let list = negotiate::canonicalize_locale_list(rt, &crate::builtins::arg(args, 0))?;
+    let texts: Vec<String> = list.iter().map(ToString::to_string).collect();
+    Ok(rt.string_array(&texts).into())
+}
+
+/// `Intl.supportedValuesOf(key)`.
+fn supported_values_of(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
+    let rt = &mut *call.rt;
+    let key = rt.to_string(&crate::builtins::arg(args, 0))?;
+    let key = rt.ascii(&key)?.unwrap_or_default();
+    let Some(values) = negotiate::supported_values(&key) else {
+        return Err(rt.range_error("Intl.supportedValuesOf takes calendar, collation, currency, numberingSystem, timeZone or unit"));
+    };
+    let texts: Vec<String> = values.iter().map(ToString::to_string).collect();
+    rt.charge(texts.len() as u64)?;
+    Ok(rt.string_array(&texts).into())
+}

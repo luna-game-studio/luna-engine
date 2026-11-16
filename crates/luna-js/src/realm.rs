@@ -59,11 +59,29 @@ pub enum Intrinsic {
     Json,
     Date,
     DatePrototype,
+    /// The `Intl` object and its constructors and prototypes, with the feature `intl`.
+    Intl,
+    IntlLocale,
+    IntlLocalePrototype,
+    IntlNumberFormat,
+    IntlNumberFormatPrototype,
+    IntlPluralRulesPrototype,
+    IntlCollator,
+    IntlCollatorPrototype,
+    IntlSegmenterPrototype,
+    IntlSegmentsPrototype,
+    IntlSegmentIteratorPrototype,
+    IntlDateTimeFormat,
+    IntlDateTimeFormatPrototype,
+    IntlListFormatPrototype,
+    IntlDisplayNamesPrototype,
+    IntlRelativeTimeFormatPrototype,
+    IntlDurationFormatPrototype,
 }
 
 impl Intrinsic {
     /// How many intrinsics a realm's table has room for.
-    const COUNT: usize = Intrinsic::DatePrototype as usize + 1;
+    const COUNT: usize = Intrinsic::IntlDurationFormatPrototype as usize + 1;
 }
 
 /// The prototypes of `Error` and of the native errors.

@@ -5,8 +5,21 @@ edition.workspace = true
 license.workspace = true
 description = "luna's JavaScript engine: the heap, objects, the compiler to bytecode, the interpreter, regular expressions and Unicode"
 
+[features]
+default = ["intl"]
+# ECMA-402 over ICU4X 2.4 and its compiled data: the `Intl` object and the locale-sensitive
+# methods of `String`, `Number`, `BigInt` and `Date`. Without it those methods keep
+# ECMA-262's behaviour.
+intl = ["dep:icu_locale_core", "dep:icu_locale", "dep:icu_provider", "dep:icu_plurals", "dep:icu_list"]
+
 [dependencies]
 luna-js-num = { path = "../luna-js-num" }
+icu_locale_core = { version = "2.4.0", default-features = false, features = ["alloc"], optional = true }
+icu_locale = { version = "2.4.0", default-features = false, features = ["compiled_data"], optional = true }
+# Intl's objects live in a runtime that moves between threads.
+icu_provider = { version = "2.4.0", default-features = false, features = ["sync"], optional = true }
+icu_plurals = { version = "2.4.0", default-features = false, features = ["compiled_data"], optional = true }
+icu_list = { version = "2.4.0", default-features = false, features = ["compiled_data", "alloc"], optional = true }
 oxc_allocator = "0.158"
 oxc_ast = "0.158"
 oxc_ast_visit = "0.158"

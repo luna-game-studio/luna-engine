@@ -65,7 +65,9 @@ pub enum Class {
     AsyncGenerator,
     IteratorHelper,
     ModuleNamespace,
-    Intl,
+    /// An object of an Intl constructor, with its internal slots.
+    #[cfg(feature = "intl")]
+    Intl(Box<crate::intl::Slots>),
 }
 
 /// An object.
@@ -113,6 +115,8 @@ impl Accounted for JsObject {
             Class::Array(Some(elements)) => 8 * elements.len() as u64,
             Class::Function(function) => function.accounted(),
             Class::BoundFunction(bound) => 56 + 8 * bound.args.len() as u64,
+            #[cfg(feature = "intl")]
+            Class::Intl(slots) => slots.accounted(),
             _ => 0,
         };
         8 * self.slots.len() as u64 + class
@@ -140,6 +144,8 @@ impl Trace for JsObject {
             | Class::String(value)
             | Class::Symbol(value)
             | Class::BigInt(value) => tracer.value(value),
+            #[cfg(feature = "intl")]
+            Class::Intl(slots) => slots.trace(tracer),
             _ => {}
         }
     }

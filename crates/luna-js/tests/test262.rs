@@ -11,7 +11,7 @@ use luna_js::testing::test262::{Counts, Later, Run, at_pin, metadata, pruned, sa
 fn checkout(name: &str, tests: &[(&str, &str)]) -> PathBuf {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = fs::remove_dir_all(&root);
-    for directory in ["harness", "test/annexB", "test/built-ins", "test/language"] {
+    for directory in ["harness", "test/annexB", "test/built-ins", "test/intl402", "test/language"] {
         fs::create_dir_all(root.join(directory)).unwrap();
     }
     for file in ["assert.js", "sta.js", "doneprintHandle.js"] {
@@ -73,7 +73,7 @@ fn a_tag_features_toml_does_not_classify_fails_the_run_naming_it() {
             "/*---\nnegative:\n  phase: parse\n  type: SyntaxError\n---*/\nvar a = 1;\n",
         ),
         ("test/built-ins/b/wrong_FIXTURE.js", "throw 1;\n"),
-        ("test/intl402/c/unlisted.js", "throw 1;\n"),
+        ("test/intl402/c/counted.js", "throw 1;\n"),
     ];
     let run = run(checkout("classified", &tests), FEATURES, "");
     let report = run.run(2).unwrap();
@@ -86,8 +86,9 @@ fn a_tag_features_toml_does_not_classify_fails_the_run_naming_it() {
     assert_eq!(report.directories["language/a"], counts(1, 1, 1));
     assert_eq!(report.directories["language/later"], counts(0, 0, 1));
     assert_eq!(report.directories["built-ins/b"], counts(1, 1, 0));
-    assert_eq!(report.counts("").scope(), 4);
-    assert_eq!(run.scope().unwrap().len(), 4);
+    assert_eq!(report.directories["intl402/c"], counts(0, 1, 0));
+    assert_eq!(report.counts("").scope(), 5);
+    assert_eq!(run.scope().unwrap().len(), 5);
     let failures: Vec<&str> = report
         .failures
         .iter()
@@ -97,13 +98,14 @@ fn a_tag_features_toml_does_not_classify_fails_the_run_naming_it() {
         failures,
         [
             "test/built-ins/b/not-negative.js",
+            "test/intl402/c/counted.js",
             "test/language/a/throws.js"
         ]
     );
     assert!(
-        report.failures[1].1.starts_with("strict: 1"),
+        report.failures[2].1.starts_with("strict: 1"),
         "{:?}",
-        report.failures[1]
+        report.failures[2]
     );
     assert!(
         report.json().contains(
@@ -246,6 +248,52 @@ fn a_checkout_at_another_commit_fails_naming_the_pinned_one() {
 }
 
 #[test]
+fn every_intl402_feature_tag_is_classified() {
+    let tests = [
+        (
+            "test/intl402/a/known.js",
+            "/*---\nfeatures: [let]\n---*/\n",
+        ),
+        (
+            "test/intl402/a/unknown.js",
+            "/*---\nfeatures: [Intl.Made-up]\n---*/\n",
+        ),
+    ];
+    let failed = run(checkout("intl-unclassified", &tests), FEATURES, "")
+        .scope()
+        .unwrap_err();
+    assert!(
+        failed.contains("'Intl.Made-up'") && failed.contains("test/intl402/a/unknown.js"),
+        "{failed}"
+    );
+    // At the pin every tag of ECMA-402's tests is classified, and their scope is counted.
+    let scope = Run::at_the_pin().unwrap().scope().unwrap();
+    let intl = scope.iter().filter(|path| path.starts_with("test/intl402/"));
+    assert!(intl.count() > 1000);
+}
+
+#[test]
+fn temporal_dependent_intl_tests_are_out_of_scope() {
+    let run = Run::at_the_pin().unwrap();
+    let scope = run.scope().unwrap();
+    let mentions_temporal = |path: &&String| {
+        let source = fs::read_to_string(run.test262.join(path.as_str())).unwrap();
+        metadata(&source).features.iter().any(|tag| tag == "Temporal")
+    };
+    let intl: Vec<&String> = scope.iter().filter(|path| path.starts_with("test/intl402/")).collect();
+    assert!(!intl.iter().any(|path| path.starts_with("test/intl402/Temporal/")));
+    assert!(!intl.iter().any(mentions_temporal));
+    // And a later edition's tests that no tag separates are out by their paths.
+    for path in [
+        "test/intl402/Locale/prototype/variants/name.js",
+        "test/intl402/PluralRules/notation.js",
+        "test/intl402/Locale/prototype/getWeekInfo/name.js",
+    ] {
+        assert!(!scope.iter().any(|listed| listed == path), "{path}");
+    }
+}
+
+#[test]
 fn front_matter_is_read_in_both_list_forms() {
     let read = metadata(
         "/*---\ndescription: |\n  flags: [not, these]\nincludes: [a.js, b.js]\nflags:\n  - onlyStrict\n  - async\nfeatures: [let]\nnegative:\n  phase: runtime\n  type: TypeError\n---*/\n",
@@ -281,12 +329,16 @@ fn show(name: &str, counts: Counts) {
     );
 }
 
-/// The sample: 500 tests in scope, evenly spaced through the sorted list of them at the pin.
+/// The sample: 500 tests of ECMA-262's scope and 100 of ECMA-402's, each evenly spaced
+/// through the sorted list of them at the pin.
 #[test]
 fn the_sample_runs() {
     let mut run = Run::at_the_pin().unwrap();
     let scope = run.scope().unwrap();
-    run.only = Some(sample(&scope, 500));
+    let (intl, ecma262): (Vec<String>, Vec<String>) = scope
+        .into_iter()
+        .partition(|path| path.starts_with("test/intl402/"));
+    run.only = Some([sample(&ecma262, 500), sample(&intl, 100)].concat());
     if std::env::var_os("LUNA_JS_PRUNE_KNOWN").is_some() {
         // Rewrites the list without the tests that pass now, the others under what each
         // waits for. A failing test the list does not have is not added: it fails below.
@@ -299,7 +351,8 @@ fn the_sample_runs() {
     }
     let report = run.run(threads()).unwrap();
     show("the sample", report.counts(""));
-    for directory in ["language", "built-ins", "annexB"] {
+    show("intl402", report.counts("intl402"));
+    for directory in ["language", "built-ins", "annexB", "intl402"] {
         show(directory, report.counts(directory));
     }
     for (path, why) in &report.failures {
@@ -339,7 +392,7 @@ fn the_full_run() {
         threads()
     );
     show("everything", report.counts(""));
-    for directory in ["language", "built-ins", "annexB"] {
+    for directory in ["language", "built-ins", "annexB", "intl402"] {
         show(directory, report.counts(directory));
     }
     // Deeper directories, named by `LUNA_JS_COUNT` with commas between them.
