@@ -69,6 +69,7 @@ fn a_difference_names_the_corpus_file_and_the_first_differing_line() {
         printed: printed.to_string(),
         ended,
         limit: None,
+        job_errors: 0,
     };
     let constructor = "TypeError".to_string();
     let (ours, theirs) = (
@@ -106,6 +107,7 @@ fn a_number_written_in_fewer_digits_that_read_back_alike_is_no_difference() {
         printed: printed.to_string(),
         ended: Ended::Normal,
         limit: None,
+        job_errors: 0,
     };
     let (ours, theirs) = (
         outcome("[5.960464477539063e-8, \"x\"] -5.960464477539063e-8\n"),
@@ -180,4 +182,28 @@ fn long_numeric_texts_read_as_quickjs_reads_them() {
             try { print(BigInt(t) % 1000n); } catch (e) { print(e.name); }
         }";
     assert_eq!(compare("long_numbers.js", source), None);
+}
+
+#[test]
+fn the_jobs_that_throw_are_counted_on_both_engines_and_compared() {
+    // Two cleanup callbacks that throw, after the program ended; a third that does not.
+    let source =
+        "var f = new FinalizationRegistry(function (held) { out(held); if (held) throw held; });
+        (function () { var t = {}; t.self = t; f.register(t, 1); })();
+        (function () { var t = {}; t.self = t; f.register(t, 2); })();
+        (function () { var t = {}; t.self = t; f.register(t, 0); })();
+        gc(); gc();";
+    let program = program(source);
+    let (ours, theirs) = (run(&program).unwrap(), quickjs(&program).unwrap());
+    assert_eq!((ours.job_errors, theirs.job_errors), (2, 2));
+    assert_eq!(difference("jobs.js", &ours, &theirs), None);
+    let fewer = Outcome {
+        job_errors: 1,
+        ..ours.clone()
+    };
+    let found = difference("jobs.js", &fewer, &theirs).expect("the counts differ");
+    assert!(
+        found.starts_with("jobs.js: jobs threw differently"),
+        "{found}"
+    );
 }

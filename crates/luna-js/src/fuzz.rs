@@ -1498,6 +1498,7 @@ fn before_a_limit(luna: &Outcome, oracle: &Outcome) -> Option<(Outcome, Outcome)
             .collect(),
         ended: Ended::Normal,
         limit: None,
+        job_errors: 0,
     };
     Some((cut(luna), cut(oracle)))
 }

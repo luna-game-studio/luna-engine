@@ -77,6 +77,9 @@ pub struct Outcome {
     /// string), caught or not: how many lines it had printed before the first. What it
     /// printed after, and how it ended, are not compared. Never set for `luna-js`.
     pub limit: Option<usize>,
+    /// How many of the jobs after the program threw: a cleanup callback's exception
+    /// reaches the host, and the queue goes on.
+    pub job_errors: usize,
 }
 
 /// The program both engines run for `source`: the printer, then `source`.
@@ -147,6 +150,7 @@ pub fn run(source: &str) -> Result<Outcome, String> {
             printed,
             ended,
             limit: None,
+            job_errors: 0,
         });
     }
     host.rt.refuel(FUEL);
@@ -159,12 +163,13 @@ pub fn run(source: &str) -> Result<Outcome, String> {
         Err(never)?;
     }
     // Then the jobs, and those they queue: what a job throws (a cleanup callback's
-    // exception) is not the program's end, as on the oracle.
+    // exception) is not the program's end, but counted, as on the oracle.
+    let mut job_errors = 0;
     loop {
         match host.rt.run_jobs() {
             Ok(()) => break,
             Err(thrown) if thrown.terminated.is_some() => Err(never)?,
-            Err(_) => continue,
+            Err(_) => job_errors += 1,
         }
     }
     let ended = match completion {
@@ -178,6 +183,7 @@ pub fn run(source: &str) -> Result<Outcome, String> {
         printed,
         ended,
         limit: None,
+        job_errors,
     })
 }
 
@@ -284,8 +290,16 @@ pub fn difference(name: &str, luna: &Outcome, oracle: &Outcome) -> Option<String
             }
         }
     }
-    (luna.ended != oracle.ended).then(|| {
+    if luna.ended != oracle.ended {
         let (ours, theirs) = (&luna.ended, &oracle.ended);
-        format!("{name}: the program ended differently\n  luna-js: {ours:?}\n  oracle:  {theirs:?}")
+        return Some(format!(
+            "{name}: the program ended differently\n  luna-js: {ours:?}\n  oracle:  {theirs:?}"
+        ));
+    }
+    (luna.job_errors != oracle.job_errors).then(|| {
+        let (ours, theirs) = (luna.job_errors, oracle.job_errors);
+        format!(
+            "{name}: jobs threw differently\n  luna-js: {ours} threw\n  oracle:  {theirs} threw"
+        )
     })
 }

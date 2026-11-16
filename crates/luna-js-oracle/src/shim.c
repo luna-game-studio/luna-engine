@@ -27,6 +27,8 @@ typedef struct {
     /* Whether QuickJS met one of its limits, and how many lines were printed then. */
     int limited;
     size_t limit_lines;
+    /* How many of the jobs after the program threw. */
+    size_t job_errors;
 } Outcome;
 
 static void push(Text *text, const char *bytes, size_t len)
@@ -176,7 +178,7 @@ void luna_oracle_run(const char *source, size_t len, Outcome *outcome)
         }
         JS_FreeValue(ctx, result);
         /* Then the jobs the program queued, and those they queue, unless it did not end.
-           What a job throws is not the program's end. */
+           What a job throws is not the program's end, but counted. */
         while (outcome->ended != ENDED_NEVER) {
             JSContext *job_ctx;
             int ran = JS_ExecutePendingJob(rt, &job_ctx);
@@ -185,6 +187,8 @@ void luna_oracle_run(const char *source, size_t len, Outcome *outcome)
             if (ran < 0) {
                 if (times > ASKED_MOST) {
                     outcome->ended = ENDED_NEVER;
+                } else {
+                    outcome->job_errors++;
                 }
                 JS_FreeValue(ctx, JS_GetException(ctx));
             }

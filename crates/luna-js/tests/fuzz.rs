@@ -280,6 +280,7 @@ fn a_program_a_limit_ended_is_compared_up_to_the_limit() {
             printed,
             ended: Ended::Threw { constructor },
             limit: Some(lines),
+            job_errors: 0,
         })
     };
     assert!(check(7, &mut { differs }).is_some());
