@@ -173,20 +173,26 @@ fn read<T: AsRef<str>>(
 
 /// The manifest of `section`'s module among `manifests`, the path and text of the `.luna` files
 /// directly in its directory: the one whose header is `[module <name>]`.
+/// When none is, a file that does not parse is the error, at its `<file>:<line>:<col>`; two
+/// that are are refused by name.
 // shortcut: a manifest is found by its header while manifests are `.luna` files; once they are
 // `module.toml`, it is that file of the directory.
 pub fn module_manifest(
     section: &ModuleSection,
     manifests: impl IntoIterator<Item = (String, String)>,
 ) -> Result<(String, String), String> {
-    let mut others = Vec::new();
+    let (mut found, mut others, mut broken) = (Vec::new(), Vec::new(), None);
     for (path, text) in manifests {
-        let first = luna_format::parse(&text)
-            .ok()
-            .and_then(|d| d.sections.into_iter().next());
+        let first = match luna_format::parse(&text) {
+            Ok(d) => d.sections.into_iter().next(),
+            Err(e) => {
+                broken.get_or_insert(format!("{path}:{e}"));
+                continue;
+            }
+        };
         match first {
             Some(s) if s.kind == "module" && s.name.as_deref() == Some(&section.name) => {
-                return Ok((path, text));
+                found.push((path, text));
             }
             Some(s) if s.kind == "module" => others.extend(s.name),
             _ => {}
@@ -194,11 +200,22 @@ pub fn module_manifest(
     }
     let (name, dir) = (&section.name, &section.path);
     let dir = if dir.is_empty() { "." } else { dir };
-    Err(match others.first() {
-        Some(other) => {
+    if found.len() > 1 {
+        let paths: Vec<&str> = found.iter().map(|(p, _)| p.as_str()).collect();
+        let paths = paths.join("` and `");
+        return Err(format!(
+            "[module.\"{name}\"]: `{paths}` are both its manifest"
+        ));
+    }
+    if let Some(one) = found.pop() {
+        return Ok(one);
+    }
+    Err(match (broken, others.first()) {
+        (Some(broken), _) => broken,
+        (None, Some(other)) => {
             format!("[module.\"{name}\"]: `{dir}` holds the manifest of `{other}`, not of `{name}`")
         }
-        None => format!("[module.\"{name}\"]: `{dir}` holds no module manifest"),
+        (None, None) => format!("[module.\"{name}\"]: `{dir}` holds no module manifest"),
     })
 }
 
