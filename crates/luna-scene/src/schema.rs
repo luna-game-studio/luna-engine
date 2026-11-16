@@ -7,7 +7,7 @@
 //! manifests come from the Rust types that read them. Only the keywords drafts 4 to 2020-12
 //! share are written, so every editor's validator reads them alike.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use luna_ecs::{ComponentDesc, FieldDesc, FieldHint, Registry, ScalarKind};
@@ -238,7 +238,7 @@ fn parts(
     );
     descs.sort_by(|a, b| a.name.cmp(&b.name));
     let short = |n: &str| n.rsplit_once("::").map_or(n, |(_, s)| s).to_string();
-    let mut shorts: HashMap<String, usize> = HashMap::new();
+    let mut shorts: BTreeMap<String, usize> = BTreeMap::new();
     for d in &descs {
         *shorts.entry(short(&d.name)).or_default() += 1;
     }

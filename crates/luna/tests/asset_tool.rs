@@ -395,15 +395,15 @@ fn violations(root: &Value, schema: &Value, value: &Value, at: &str, out: &mut V
             return fail(format!("{value} is no {types:?}"));
         }
     }
-    if let Some(list) = schema.get("enum") {
-        if !list.as_array().unwrap().contains(value) {
-            fail(format!("{value} is none of {list}"));
-        }
+    if let Some(list) = schema.get("enum")
+        && !list.as_array().unwrap().contains(value)
+    {
+        fail(format!("{value} is none of {list}"));
     }
-    if let (Some(p), Some(s)) = (schema.get("pattern"), value.as_str()) {
-        if !regex::Regex::new(p.as_str().unwrap()).unwrap().is_match(s) {
-            fail(format!("\"{s}\" does not match {p}"));
-        }
+    if let (Some(p), Some(s)) = (schema.get("pattern"), value.as_str())
+        && !regex::Regex::new(p.as_str().unwrap()).unwrap().is_match(s)
+    {
+        fail(format!("\"{s}\" does not match {p}"));
     }
     if let Some(any) = schema.get("anyOf") {
         let fits = any.as_array().unwrap().iter().any(|s| {
