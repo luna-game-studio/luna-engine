@@ -586,7 +586,11 @@ fn cook_in(
         if package.platform == "web" {
             continue;
         }
+        // Cooking is native: the web build never checks a library against its files.
+        #[cfg(not(target_arch = "wasm32"))]
         let manifest = Path::new(&root).join(manifest);
+        #[cfg(target_arch = "wasm32")]
+        let _ = manifest;
         let in_crate = Path::new(&root).join(&s.path).join("Cargo.toml").is_file();
         if s.form != crate::Form::Compiled && !in_crate {
             continue;
