@@ -39,7 +39,7 @@ pub struct Module {
 }
 
 /// What a module's contract module exports, by export name: component and channel descriptors
-/// and API table descriptions, as the host describes them.
+/// and API table descriptions, as the host describes them, each in the order of its full name.
 #[derive(Clone, Debug, Default)]
 pub struct Contract {
     pub module: String,
@@ -49,6 +49,77 @@ pub struct Contract {
     /// The functions of a module crate's Rust part, by name: their signatures as
     /// [`rust::read`] gives them. Only the contract `"<module>/rust"` has any.
     pub functions: Vec<(String, Value)>,
+}
+
+impl Contract {
+    /// The contract module of the module whose contract file (`.luna-cache/contracts/
+    /// <module>.json`, which `luna.assets` writes as a module loads) is `text`: exported as the
+    /// host exports them when a script imports the module.
+    pub fn from_file(text: &str) -> Result<Contract, String> {
+        let file: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let module =
+            (file["contract"].as_str()).ok_or("a contract file names its module in `contract`")?;
+        let list = |key: &str| file[key].as_array().cloned().unwrap_or_default();
+        let mut used = std::collections::HashSet::new();
+        let mut fresh = |name: String| used.insert(name.clone()).then_some(name);
+        let mut c = Contract {
+            module: module.to_string(),
+            ..Contract::default()
+        };
+        for mut d in list("components") {
+            // The fields' defaults are entity files'; the descriptor's own is the script's.
+            for f in d["fields"].as_array_mut().into_iter().flatten() {
+                f.as_object_mut().map(|f| f.remove("default"));
+            }
+            let name = d["name"].as_str().ok_or("a component has a `name`")?;
+            c.components.extend(fresh(data_name(name)).map(|n| (n, d)));
+        }
+        for d in list("channels") {
+            let name = d["name"].as_str().ok_or("a channel has a `name`")?;
+            c.channels
+                .extend(fresh(data_name(name)).map(|n| (n, d["record"].clone())));
+        }
+        for d in list("apis") {
+            let table = d["api"]["name"].as_str().ok_or("an API table has a name")?;
+            c.apis
+                .extend(fresh(api_name(module, table)).map(|n| (n, d)));
+        }
+        Ok(c)
+    }
+}
+
+/// `name` as a JavaScript identifier: other characters become `_`.
+fn ident(name: &str) -> String {
+    let mut s: String = name
+        .chars()
+        .map(|c| match c.is_alphanumeric() || c == '_' || c == '$' {
+            true => c,
+            false => '_',
+        })
+        .collect();
+    if s.is_empty() || s.starts_with(|c: char| c.is_ascii_digit()) {
+        s.insert(0, '_');
+    }
+    s
+}
+
+/// The name a contract module exports a component or channel by: its name after the crate
+/// prefix (`Transform` for `luna-scene::Transform`).
+pub fn data_name(name: &str) -> String {
+    ident(name.rsplit_once("::").map_or(name, |(_, short)| short))
+}
+
+/// The name a contract module exports an API table by: its name without the `.v<n>` suffix and
+/// the provider's name in front (`query` for `luna.physics.query.v1` of `luna.physics`), else
+/// its last part (`scene` for `luna.scene.v1`).
+pub fn api_name(module: &str, table: &str) -> String {
+    let base = match table.rsplit_once(".v") {
+        Some((base, v)) if !v.is_empty() && v.chars().all(|c| c.is_ascii_digit()) => base,
+        _ => table,
+    };
+    let inner = base.strip_prefix(module).and_then(|s| s.strip_prefix('.'));
+    let name = inner.unwrap_or_else(|| base.rsplit('.').next().unwrap_or(base));
+    ident(name)
 }
 
 /// A compiled module.
@@ -143,9 +214,9 @@ pub fn typed(module: &Module, ids: u32) -> Result<Typed, String> {
 
 /// The fingerprint of a module as the compiler takes it: the 64-bit FNV-1a of this compiler's
 /// version, the module's `name`, every byte of its `files` (path and text, in the order of
-/// their paths) and the `contracts` it is typed against, in the order given. What a library
-/// holds of a module is true of exactly this, so a library is used only for a module with its
-/// fingerprint: a changed comment is another module. The API tables a module provides are
+/// their paths) and the `contracts` it is typed against, in the order of their modules. What a
+/// library holds of a module is true of exactly this, so a library is used only for a module
+/// with its fingerprint: a changed comment is another module. The API tables a module provides are
 /// what its own files register, so the files stand for them.
 pub fn fingerprint(name: &str, files: &[(&str, &str)], contracts: &[Contract]) -> u64 {
     let mut h = 0xcbf2_9ce4_8422_2325u64;
@@ -165,6 +236,8 @@ pub fn fingerprint(name: &str, files: &[(&str, &str)], contracts: &[Contract]) -
         part(path.as_bytes());
         part(text.as_bytes());
     }
+    let mut contracts: Vec<&Contract> = contracts.iter().collect();
+    contracts.sort_by(|a, b| a.module.cmp(&b.module));
     for c in contracts {
         let typed = serde_json::json!([c.module, c.components, c.channels, c.apis]);
         part(typed.to_string().as_bytes());
@@ -219,10 +292,11 @@ fn checked<R>(
     // A module crate's own Rust part is built with its library: no fingerprint holds it.
     let own = rust::specifier(&module.name);
     let rust = module.contracts.iter().find(|c| c.module == own);
-    let typed_against: Vec<Contract> = (module.contracts.iter())
+    let mut typed_against: Vec<Contract> = (module.contracts.iter())
         .filter(|c| c.module != own)
         .cloned()
         .collect();
+    typed_against.sort_by(|a, b| a.module.cmp(&b.module));
     let mut cx = check::Ctx::new(files, &front, &module.contracts, &module.provides);
     // The functions the Rust part may call are typed by their annotations, as a compiled
     // caller types a helper.
@@ -327,29 +401,36 @@ fn refuse_eval(path: &str, text: &str, semantic: &Semantic) -> Result<(), String
 /// Compiles, in the `build.rs` of a module crate of Rust and TypeScript, the TypeScript of the
 /// script module whose manifest is `manifest` (a path from the crate's directory; its entry is
 /// the `.ts` or `.js` file of the same stem), typed against the crate's Rust part as
-/// [`rust::read`] reads it from `src/`: writes `luna_compiled.rs` to `OUT_DIR`
-/// (`luna_module!(…, script = "<entry>")` includes it) and `report.json` beside it, prints a
-/// `cargo:warning=` per fallback and `cargo:rerun-if-changed=` for every file it read. The
-/// module's own declarations type it. A component both parts declare with different layouts
-/// is an error (`CONFLICT`).
+/// [`rust::read`] reads it from `src/` and, when the environment names a directory of contract
+/// files in `LUNA_CONTRACTS` (as `luna-module build` does), the contract modules it imports:
+/// writes `luna_compiled.rs` to `OUT_DIR` (`luna_module!(…, script = "<entry>")` includes it)
+/// and `report.json` beside it, prints a `cargo:warning=` per fallback and
+/// `cargo:rerun-if-changed=` for every file it read. The module's own declarations type it. A
+/// component both parts declare with different layouts is an error (`CONFLICT`).
 pub fn build(manifest: &str) -> Result<(), String> {
     use std::path::PathBuf;
     let var =
         |k: &str| std::env::var(k).map_err(|_| format!("`{k}` is not set: run from build.rs"));
     let root = PathBuf::from(var("CARGO_MANIFEST_DIR")?);
     let out = PathBuf::from(var("OUT_DIR")?);
-    for line in build_at(&root.join(manifest), Some(&root.join("src")), &out)? {
+    println!("cargo:rerun-if-env-changed=LUNA_CONTRACTS");
+    let contracts = std::env::var_os("LUNA_CONTRACTS").map(PathBuf::from);
+    let src = root.join("src");
+    for line in build_at(&root.join(manifest), Some(&src), &out, contracts.as_deref())? {
         println!("{line}");
     }
     Ok(())
 }
 
 /// [`build`] of the manifest at `path` into `out`, with the Rust part whose sources are in
-/// `src` if any: the lines for cargo.
+/// `src` if any, typed against the contract files in `contracts` (`<module>.json`) of the
+/// modules its files import, when given: the lines for cargo. Files `out` already holds as
+/// they would be written are left as they are.
 pub fn build_at(
     path: &std::path::Path,
     src: Option<&std::path::Path>,
     out: &std::path::Path,
+    contracts: Option<&std::path::Path>,
 ) -> Result<Vec<String>, String> {
     use std::path::Path;
     let manifest = path.display().to_string();
@@ -375,6 +456,9 @@ pub fn build_at(
     // module: the same files under the same paths, so the library holds the fingerprint of
     // the module the host loads. An `import type` reaches nothing.
     let mut files: Vec<(String, String)> = Vec::new();
+    // The modules the files import by name, whose contract modules type them.
+    let mut imported: Vec<String> = Vec::new();
+    let rust_part = rust::specifier(&name);
     let mut queue = vec![entry];
     while let Some(file) = queue.pop() {
         if files.iter().any(|(p, _)| *p == file) {
@@ -390,7 +474,14 @@ pub fn build_at(
         let parsed = Parser::new(&allocator, &text, ty.with_module(true)).parse();
         for (spec, uses) in &parsed.module_record.requested_modules {
             let relative = spec.starts_with("./") || spec.starts_with("../");
-            if !relative || uses.iter().all(|u| u.is_type) {
+            if uses.iter().all(|u| u.is_type) {
+                continue;
+            }
+            if !relative {
+                let named = spec.as_str() != "luna" && spec.as_str() != rust_part;
+                if named && !imported.iter().any(|i| i == spec.as_str()) {
+                    imported.push(spec.to_string());
+                }
                 continue;
             }
             // The path from the module's directory, without `.` and `..`.
@@ -430,7 +521,22 @@ pub fn build_at(
             dir.join(file).display()
         ));
     }
-    let mut contracts = Vec::new();
+    imported.sort();
+    let mut typed = Vec::new();
+    for module in imported.iter().filter(|_| contracts.is_some()) {
+        let file = contracts.unwrap_or(root).join(format!("{module}.json"));
+        let text = read(&file).map_err(|e| {
+            format!(
+                "{e}: the contract file of `{module}`, which `{name}` imports, is written when \
+                 `{module}` loads in the project's App"
+            )
+        })?;
+        let contract =
+            Contract::from_file(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+        lines.push(format!("cargo:rerun-if-changed={}", file.display()));
+        typed.push(contract);
+    }
+    let mut contracts = typed;
     if let Some(src) = src {
         let part = rust::read(&name, src)?;
         for file in &part.files {
@@ -453,9 +559,17 @@ pub fn build_at(
         provides,
     })?;
     lines.extend(output.warnings.iter().map(|w| format!("cargo:warning={w}")));
-    std::fs::write(out.join("luna_compiled.rs"), &output.rust).map_err(|e| e.to_string())?;
+    // Written only when changed, so a build that watches the files rebuilds only then.
+    let write = |file: &str, text: &str| {
+        let path = out.join(file);
+        if std::fs::read_to_string(&path).is_ok_and(|t| t == text) {
+            return Ok(());
+        }
+        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
+    };
+    write("luna_compiled.rs", &output.rust)?;
     let report = serde_json::to_string_pretty(&output.report.json()).expect("JSON serializes");
-    std::fs::write(out.join("report.json"), report).map_err(|e| e.to_string())?;
+    write("report.json", &report)?;
     Ok(lines)
 }
 

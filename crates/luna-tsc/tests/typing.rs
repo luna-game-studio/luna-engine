@@ -861,3 +861,58 @@ fn a_function_nested_deeper_than_the_typer_follows_runs_interpreted_and_says_so(
     assert!(deepest + 8 >= luna_tsc::NESTING, "{deepest} terms");
     assert!(!compiles(deepest + 1));
 }
+
+#[test]
+fn a_module_is_typed_from_contract_files_without_an_app() {
+    use luna_app::App;
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("typed-from-contracts");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let modules = |app: &mut App| {
+        if app.module("luna.scene").is_none() {
+            app.add_module(luna_scene::SceneModule).unwrap();
+        }
+        app.add_module(luna_logic::LogicModule).unwrap();
+        app.add_module(luna_physics_module::PhysicsModule::default())
+            .unwrap();
+        app.add_module(luna_script::ScriptHost).unwrap();
+    };
+    // The modules `game.combat` imports write their contract files as they load.
+    let mut app = App::new();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    app.add_module(luna_scene::AssetsModule::new(root.to_str().unwrap()))
+        .unwrap();
+    modules(&mut app);
+    drop(app);
+
+    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let manifest = workspace.join("examples/gameplay/scripts/combat/combat.luna");
+    let out = root.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let contracts = root.join(".luna-cache/contracts");
+    luna_tsc::build_at(&manifest, None, &out, Some(&contracts)).unwrap();
+    let built = std::fs::read_to_string(out.join("luna_compiled.rs")).unwrap();
+
+    // The same module typed against the running modules: the same Rust, fingerprint included.
+    let make_app = || {
+        let mut app = App::new();
+        modules(&mut app);
+        luna_script::load(&mut app, &manifest).unwrap();
+        app
+    };
+    let module = luna_script::testing::module(make_app, manifest.parent().unwrap()).unwrap();
+    assert_eq!(
+        module.contracts.len(),
+        3,
+        "luna.core, luna.logic and luna.physics"
+    );
+    let expected = luna_tsc::compile(&module).unwrap();
+    assert!(expected.rust == built, "the Rust differs");
+    let compiled = expected.report.functions.iter();
+    assert_eq!(compiled.filter(|e| e.form == Form::Compiled).count(), 2);
+
+    // A module whose import has no contract file says which file it looked for.
+    let empty = root.join("none");
+    let err = luna_tsc::build_at(&manifest, None, &out, Some(&empty)).unwrap_err();
+    assert!(err.contains("luna.core.json"), "{err}");
+}

@@ -13,7 +13,9 @@ oxc_parser = "0.158"
 oxc_semantic = "0.158"
 oxc_span = "0.158"
 oxc_syntax = "0.158"
-serde_json = "1"
+# Contract files' numbers read back exactly as the host wrote them: a fingerprint is of their
+# text.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 # Reads the descriptions of the API tables a module crate provides.
 luna-format = { path = "../luna-format" }
 # Reads the Rust part of a module crate of Rust and TypeScript.
