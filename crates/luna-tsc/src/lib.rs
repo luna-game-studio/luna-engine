@@ -425,6 +425,7 @@ pub fn build(manifest: &str) -> Result<(), String> {
     for line in build_at(&root.join(manifest), Some(&src), &out, contracts.as_deref())? {
         println!("{line}");
     }
+    #[cfg(not(target_arch = "wasm32"))]
     luna_data::build::json(manifest);
     Ok(())
 }
@@ -667,9 +668,21 @@ pub fn fingerprint_at(
     Ok(fingerprint(&s.name, &files, &typed))
 }
 
+/// The model of manifest `text`, a `module.toml`; errors start with their `line:col`. Build
+/// scripts and tools read it natively; the web build reads no TOML.
+pub(crate) fn manifest_model(text: &str) -> Result<luna_data::Item, String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return luna_data::toml::parse(text).map_err(|e| e[0].to_string());
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = text;
+        Err("the web build reads no TOML".into())
+    }
+}
+
 /// The `[module]` table of manifest `text`; errors start with their `line:col`.
 fn module_table(text: &str) -> Result<luna_data::Table, String> {
-    let file = luna_data::toml::parse(text).map_err(|e| e[0].to_string())?;
+    let file = manifest_model(text)?;
     let module = file.as_table().and_then(|t| t.get("module")?.as_table());
     module
         .cloned()

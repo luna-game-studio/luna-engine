@@ -1,19 +1,19 @@
-//! Cooking: a package (`<name>.package.toml`) describes one build, and [`cook`] turns the
-//! project into that build's pack. Its roots (the project's `main_scene`, the package's `include`
-//! and the assets its `include_paths` match) and everything they reference become binary scenes;
-//! files its `include_paths` match that are no asset ship raw; the project ships as `luna.json`,
-//! the model as sorted JSON; the module manifests below its `module_dirs` and in the directories
-//! of its `[module."…"]` tables ship as `<dir>/module.json`, sorted JSON of their model, and
-//! their sources (and docs, when `docs` lists languages) as text, and a native package's compiled modules' libraries beside the pack. With `docs`, each
-//! enabled module's operations ship as `docs/<module>.json`, and its translations into each other
-//! language listed as `docs/<module>.<lang>.json`. The string tables of the package's `languages`
-//! ship as JSON: the project's as `strings/<lang>.strings.json` and those of the modules below
-//! `module_dirs` as `strings/<module>/<lang>.strings.json`. The fonts `[fonts]` names for those
-//! languages and for scripts are roots too, each cut to the characters the pack's text is drawn
-//! with (the packed tables', the tables' compiled into the enabled modules, the packed scene and
-//! entity files', their capitals, what modules add for each language, and a base set), unless
-//! its entry says `full = true`. Sources, import descriptions, presets, packages and settings
-//! never ship.
+//! Cooking: a package (`<name>.package.toml`) describes one build, and [`cook`] turns the project
+//! into that build's pack. Its roots (the project's `main_scene`, the package's `include` and the
+//! assets its `include_paths` match) and everything they reference become binary scenes; files its
+//! `include_paths` match that are no asset ship raw; the project ships as `luna.json`, the model as
+//! sorted JSON; the module manifests below its `module_dirs` and in the directories of its
+//! `[module."…"]` tables ship as `<dir>/module.json`, sorted JSON of their model, and their sources
+//! (and docs, when `docs` lists languages) as text, and a native package's compiled modules'
+//! libraries beside the pack. With `docs`, each enabled module's operations ship as
+//! `docs/<module>.json`, and its translations into each other language listed as
+//! `docs/<module>.<lang>.json`. The string tables of the package's `languages` ship as JSON: the
+//! project's as `strings/<lang>.strings.json` and those of the modules below `module_dirs` as
+//! `strings/<module>/<lang>.strings.json`. The fonts `[fonts]` names for those languages and for
+//! scripts are roots too, each cut to the characters the pack's text is drawn with (the packed
+//! tables', the tables' compiled into the enabled modules, the packed scene and entity files',
+//! their capitals, what modules add for each language, and a base set), unless its entry says
+//! `full = true`. Sources, import descriptions, presets, packages and settings never ship.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;

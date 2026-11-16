@@ -107,7 +107,7 @@ pub fn build_for(module: &Module, manifest: &str, cpu: Option<&str>) -> Result<B
         // The workspace's versions, so the build is offline and the same.
         let _ = std::fs::copy(root.join("Cargo.lock"), &lock);
     }
-    let file = luna_data::toml::parse(manifest).map_err(|e| format!("the manifest:{}", e[0]))?;
+    let file = crate::manifest_model(manifest).map_err(|e| format!("the manifest:{e}"))?;
     write(&src.join("module.json"), &luna_data::json::write(&file))?;
     write(&src.join("luna_compiled.rs"), &output.rust)?;
     write(

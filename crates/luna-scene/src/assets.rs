@@ -816,8 +816,8 @@ fn refresh(db: &Database, p: &mut String, id: &str) -> bool {
     }
 }
 
-/// The diagnostics of `.luna` text as file `path` (a module manifest): syntax, a kind it may
-/// have, then each reference whose path hint is not where the project has the asset. With
+/// The diagnostics of `.luna` text as file `path` (an API description or contract): syntax, a
+/// kind it may have, then each reference whose path hint is not where the project has the asset. With
 /// `fix`, the hints are rewritten and the fixed text returned.
 fn check_luna(db: &Shared, path: &str, text: &str, fix: bool) -> (Vec<Value>, Option<String>) {
     let mut doc = match luna_format::parse(text) {
@@ -829,7 +829,8 @@ fn check_luna(db: &Shared, path: &str, text: &str, fix: bool) -> (Vec<Value>, Op
     if !LUNA_KINDS.contains(&kind) {
         let message = format!(
             "a `.luna` file is one of {}; scenes and data assets are `<name>.<kind>.toml`, \
-             import descriptions `<source>.import.toml` and presets `<name>.preset.toml`",
+             import descriptions `<source>.import.toml`, presets `<name>.preset.toml` and \
+             module manifests `module.toml`",
             LUNA_KINDS.join(", ")
         );
         out.push(diagnostic(path, 1, 1, &message));
@@ -882,7 +883,7 @@ const SCHEMA_KINDS: [&str; 8] = [
 ];
 
 /// The kinds still written as `.luna` files.
-const LUNA_KINDS: [&str; 4] = ["module", "api", "contract", "index"];
+const LUNA_KINDS: [&str; 3] = ["api", "contract", "index"];
 
 /// Every asset reference of a project file's text: id and path hint.
 fn references(path: &str, text: &str) -> Vec<(u64, String)> {
@@ -1313,7 +1314,8 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           replaces, else takes the one written unless another file has it, \
                           else gets a new one. An import description (`<source>.import.toml`) \
                           or a preset (`<name>.preset.toml`) takes TOML `text`, a `.luna` file \
-                          (a module manifest, API description or contract) `.luna` `text`. Returns `{path, id}`. INVALID when \
+                          (an API description or contract) `.luna` `text`. Returns \
+                          `{path, id}`. INVALID when \
                           the file has errors, listed one per line as `path:line:col: message` \
                           (text) or `pointer: message` (data); FAILED in the browser, which has \
                           no project files."
