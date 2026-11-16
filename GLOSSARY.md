@@ -252,7 +252,7 @@ _Avoid_: Loader, asset processor
 
 **Luna File**:
 A file luna reads before packaging, its kind in its name: TOML for data (`luna.toml`, `module.toml`, `<name>.<kind>.toml`, `<source>.import.toml`) and Markdown for an Operation.
-_Avoid_: Resource file, config file, `.luna` file (retired)
+_Avoid_: Resource file, config file
 
 **Data Model**:
 The tree every Luna File holds and every tool sends: tables, arrays, strings, integers, floats and booleans, without null or dates; key order means nothing and order lives in arrays. A TOML file and its JSON form are one Data Model.
