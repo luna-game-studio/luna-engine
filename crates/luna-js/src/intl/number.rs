@@ -871,12 +871,14 @@ fn unit_patterns(locale: &Locale, unit: &str, width: &str) -> UnitPatterns {
         Some((numerator, denominator)) => (numerator, Some(denominator)),
         None => (unit, None),
     };
-    let numerator_patterns = unit_names(locale, numerator, width).unwrap_or_else(|| {
-        vec![(
-            icu_plurals::PluralCategory::Other,
-            (String::new(), format!(" {numerator}")),
-        )]
-    });
+    let numerator_patterns = unit_names(locale, numerator, width)
+        .or_else(|| percent_affixes(locale, numerator, width))
+        .unwrap_or_else(|| {
+            vec![(
+                icu_plurals::PluralCategory::Other,
+                (String::new(), format!(" {numerator}")),
+            )]
+        });
     let per = denominator.map(|denominator| {
         let names = unit_names(locale, denominator, width);
         let name = names
@@ -898,6 +900,30 @@ fn unit_patterns(locale: &Locale, unit: &str, width: &str) -> UnitPatterns {
         numerator: numerator_patterns,
         per,
     }
+}
+
+/// The short and narrow `percent`, which ICU4X 2.4's unit data lacks: the text around the
+/// number in the locale's percent pattern.
+fn percent_affixes(
+    locale: &Locale,
+    unit: &str,
+    width: &str,
+) -> Option<Vec<(icu_plurals::PluralCategory, (String, String))>> {
+    if unit != "percent" || width == "long" {
+        return None;
+    }
+    let seven = Decimal::from(7);
+    let digit = DecimalFormatter::try_new(locale.into(), Default::default())
+        .ok()?
+        .format_to_string(&seven);
+    let text = PercentFormatter::try_new(locale.into(), Default::default())
+        .ok()?
+        .format(&seven)
+        .write_to_string()
+        .into_owned();
+    let (before, after) = text.split_once(digit.as_str())?;
+    let other = icu_plurals::PluralCategory::Other;
+    Some(vec![(other, (before.to_string(), after.to_string()))])
 }
 
 /// The names of the simple unit `unit` for each plural category, as the text before and

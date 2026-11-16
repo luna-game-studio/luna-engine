@@ -354,3 +354,22 @@ fn number_format_called_on_one_of_its_instances_chains_through_a_symbol() {
          de 1.234,5\nTypeError\ntrue\nfalse\nTypeError\n"
     );
 }
+
+#[test]
+fn the_unit_percent_short_and_narrow_take_the_locales_percent_pattern() {
+    // ICU4X 2.4's unit data has no percent: its long name is the identifier in every locale,
+    // where Node writes "-123 Prozent" in German. ICU4X's French percent pattern has a
+    // no-break space where Node's has a narrow one (U+202F).
+    let source = r#"
+        var u = function (l, d) { return new Intl.NumberFormat(l, { style: "unit", unit: "percent", unitDisplay: d }); };
+        print(u("en-US").format(-123), "|", u("en-US", "narrow").format(-123), "|", u("en-US", "long").format(-123), "|", JSON.stringify(u("de").format(-123)), "|", JSON.stringify(u("fr", "narrow").format(5)));
+        var p = u("en-US").formatToParts(-123), out = [];
+        for (var i = 0; i < p.length; i++) out.push(p[i].type + ":" + p[i].value);
+        print(out.join("|"));
+    "#;
+    assert_eq!(
+        printed(source),
+        "-123% | -123% | -123 percent | \"-123\u{a0}%\" | \"5\u{a0}%\"\n\
+         minusSign:-|integer:123|unit:%\n"
+    );
+}
