@@ -234,6 +234,9 @@ impl App {
     /// source modules statically and extends further through scripts.
     pub fn load_hot_module(&mut self, path: impl AsRef<Path>) -> Result<String, ModuleError> {
         let path = path.as_ref();
+        if cfg!(target_arch = "wasm32") {
+            return Err(web_refuses(path));
+        }
         let dir = path.parent().unwrap_or(Path::new(""));
         let file = dir.join("module.toml");
         let manifest = match std::fs::read_to_string(&file) {
@@ -262,11 +265,7 @@ impl App {
     ) -> Result<String, ModuleError> {
         let path = path.as_ref();
         if cfg!(target_arch = "wasm32") {
-            return Err(ModuleError::Failed(format!(
-                "cannot load {}: the web build links source modules statically and extends \
-                 further through scripts",
-                path.display()
-            )));
+            return Err(web_refuses(path));
         }
         if let Some(docs) = &manifest.docs {
             manifest.docs = Some(dir.join(docs).display().to_string());
@@ -913,4 +912,13 @@ impl App {
         self.unload_faulted();
         r
     }
+}
+
+/// The web build's refusal of the hot module library at `path`.
+fn web_refuses(path: &Path) -> ModuleError {
+    ModuleError::Failed(format!(
+        "cannot load {}: the web build links source modules statically and extends further \
+         through scripts",
+        path.display()
+    ))
 }
