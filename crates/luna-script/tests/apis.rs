@@ -198,20 +198,6 @@ fn a_script_calls_a_native_modules_api() {
     assert_eq!(u32_of(&app, counted, "counter::Counter"), Some(now + 10));
 }
 
-const BOOM: &str = r#"
-[api t.boom.v1 minor=0]
-
-[function poke since=0 thread=chunk]
-input.name = Number
-input.size = 4
-input.align = 4
-input.fields = [{name = value, offset = 0, kind = u32, count = 1}]
-output.name = Number
-output.size = 4
-output.align = 4
-output.fields = [{name = value, offset = 0, kind = u32, count = 1}]
-"#;
-
 luna_app::api! {
     mod boom = "t.boom.v1", minor 0 {
         0 => #[since(0)] #[thread(chunk)] fn poke(Number) -> Number;
@@ -243,14 +229,18 @@ impl Module for Poker {
 #[test]
 fn the_provider_script_faulting_suspends_its_users() {
     let mut app = app();
-    script_with(
+    script(
         &mut app,
         "t.boom",
         "provides.apis = { \"t.boom.v1\" = 0 }\n",
         r#"
-        import { api } from "luna";
+        import { api, record, u32 } from "luna";
+        const Number = record("Number", { value: u32 });
+        const Boom = api("t.boom.v1", { minor: 0 }, {
+          poke: { since: 0, thread: "chunk", input: Number, output: Number },
+        });
         export function load() {
-          api.provide("t.boom.v1", {
+          api.provide(Boom, {
             poke(cx, { value }) {
               if (value === 13) throw new Error("unlucky");
               return { value: value + 1 };
@@ -258,7 +248,6 @@ fn the_provider_script_faulting_suspends_its_users() {
           });
         }
         "#,
-        &[("api/t.boom.v1.luna", BOOM)],
     )
     .unwrap();
     app.add_module(Poker).unwrap();
@@ -284,17 +273,128 @@ fn the_provider_script_faulting_suspends_its_users() {
     assert!(error.starts_with("PANIC: Error: unlucky"), "{error}");
 }
 
+luna_ecs::component! {
+    #[derive(Default)]
+    pub struct Probe { pub small: u8, pub at: [f32; 3], pub big: f64, pub who: Option<luna_ecs::Entity> }
+}
+
+luna_app::api! {
+    mod shape = "t.shape.v1", minor 1 {
+        0 => #[since(0)] #[thread(chunk)] #[status(OK, NOT_FOUND)] fn look(Probe) -> Number;
+        1 => #[since(1)] #[thread(exclusive)] #[deprecated(note = "look instead")]
+            fn poke(Number) -> Probe;
+    }
+}
+
+/// `t.shape.v1` as a script declares it: the records and entries `shape` declares in Rust.
+const SHAPE: &str = r#"
+  import { api, array, entity, f32, f64, record, u8, u32 } from "luna";
+  const Probe = record("luna-script::Probe", { small: u8, at: array(f32, 3), big: f64, who: entity });
+  const Number = record("luna-script::Number", { value: u32 });
+  const Shape = api("t.shape.v1", { minor: 1 }, {
+    look: { since: 0, thread: "chunk", status: ["OK", "NOT_FOUND"], input: Probe, output: Number },
+    poke: { since: 1, thread: "exclusive", deprecated: "look instead", input: Number, output: Probe },
+  });
+"#;
+
+const PROVIDES_SHAPE: &str = "provides.apis = { \"t.shape.v1\" = 1 }\n";
+
 #[test]
-fn a_provided_table_needs_its_description_beside_the_manifest() {
+fn api_and_record_declare_a_table_with_the_description_shape_of_a_rust_table() {
     let mut app = app();
-    let r = script(
-        &mut app,
-        "t.boom",
-        "provides.apis = { \"t.boom.v1\" = 0 }\n",
-        r#"import { api } from "luna"; export function load() { api.provide("t.boom.v1", {}); }"#,
+    let js = format!(
+        "{SHAPE}export function load() {{ api.provide(Shape, {{ look() {{}}, poke() {{}} }}); }}"
     );
-    let why = r.unwrap_err().to_string();
-    assert!(why.contains("api/t.boom.v1.luna"), "{why}");
+    script(&mut app, "t.shape", PROVIDES_SHAPE, &js).unwrap();
+
+    let provided = app.api("t.shape.v1").expect("the script provides the table");
+    assert_eq!(provided.description(), shape::table().description());
+    let entries = provided.description()["functions"].as_array().unwrap();
+    assert!(entries.iter().all(|f| f.get("id").is_none()), "{entries:?}");
+}
+
+#[test]
+fn record_lays_out_fields_as_component_does() {
+    let mut app = app();
+    script(
+        &mut app,
+        "t.lay",
+        "provides.apis = { \"t.lay.v1\" = 0 }\n",
+        r#"
+        import { api, array, bool, component, entity, f32, f64, hint, i16, record, u8, u64 } from "luna";
+        const fields = { on: bool, at: array(f32, 3), small: u8, wide: f64, tilt: i16,
+                         who: entity, mass: hint(f32, { unit: "kg" }), big: u64 };
+        const C = component("t.lay::Laid", fields);
+        const R = record("t.lay::Laid", fields);
+        const Lay = api("t.lay.v1", { minor: 0 }, {
+          lay: { since: 0, thread: "chunk", input: R, output: R },
+        });
+        export function load() { api.provide(Lay, { lay() {} }); }
+        "#,
+    )
+    .unwrap();
+
+    let desc = app.registry.component_desc(id(&app, "t.lay::Laid")).unwrap();
+    let mut component = luna_app::reflect::describe(desc);
+    for f in component["fields"].as_array_mut().unwrap() {
+        f.as_object_mut().unwrap().remove("hint");
+    }
+    let table = app.api("t.lay.v1").unwrap();
+    assert_eq!(table.description()["functions"][0]["input"], component);
+    assert_eq!(component["size"], 64, "{component}");
+}
+
+#[test]
+fn api_provide_takes_the_declared_table_and_checks_the_manifest_lists_it() {
+    let provide = |table: &str| {
+        format!("{SHAPE}export function load() {{ api.provide({table}, {{ look() {{}}, poke() {{}} }}); }}")
+    };
+    let mut unlisted_app = app();
+    let unlisted = script(&mut unlisted_app, "t.shape", "", &provide("Shape")).unwrap_err();
+    assert!(
+        unlisted.to_string().contains("provides does not list"),
+        "{unlisted}"
+    );
+
+    let mut app = app();
+    let named = script(&mut app, "t.shape", PROVIDES_SHAPE, &provide("\"t.shape.v1\""));
+    let why = named.unwrap_err().to_string();
+    assert!(why.contains("a table declared with api()"), "{why}");
+    assert!(app.api("t.shape.v1").is_none());
+}
+
+#[test]
+fn jsdoc_on_api_entries_is_not_read_into_the_description() {
+    let mut app = app();
+    script(
+        &mut app,
+        "t.doc",
+        "provides.apis = { \"t.doc.v1\" = 0 }\n",
+        r#"
+        import { api, record, u32 } from "luna";
+        /** A number. */
+        const N = record("t.doc::N", { /** Its value. */ value: u32 });
+        /** Doubles numbers. */
+        const Doc = api("t.doc.v1", { minor: 0 }, {
+          /** Doubles `value`. */
+          double: { since: 0, thread: "any", input: N, output: N },
+        });
+        export function load() {
+          api.provide(Doc, { double(cx, { value }) { return { value: value * 2 }; } });
+        }
+        "#,
+    )
+    .unwrap();
+
+    let n = json!({ "name": "t.doc::N", "size": 4, "align": 4,
+                    "fields": [{ "name": "value", "offset": 0, "kind": "u32", "count": 1 }] });
+    assert_eq!(
+        app.api("t.doc.v1").unwrap().description(),
+        &json!({
+            "api": { "name": "t.doc.v1", "minor": 0 },
+            "functions": [{ "name": "double", "since": 0, "thread": "any", "input": n, "output": n }],
+        })
+    );
 }
 
 #[test]

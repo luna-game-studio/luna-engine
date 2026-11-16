@@ -210,7 +210,6 @@ fn the_example_modules_built_by_tsc_and_esbuild_compile_as_their_typescript_does
                 name: typescript.name.clone(),
                 files: vec![(entry.clone(), text)],
                 contracts: typescript.contracts.clone(),
-                provides: typescript.provides.clone(),
             });
             let emitted = emitted.unwrap();
             assert_eq!(forms(&emitted), forms(&expected), "{name} built by {tool}");
@@ -242,7 +241,6 @@ fn compile_module(files: &[(&str, &str)]) -> Output {
         name: "t.emitted".into(),
         files: files.map(|(p, t)| (p.to_string(), t.to_string())).collect(),
         contracts: Vec::new(),
-        provides: Vec::new(),
     };
     luna_tsc::compile(&module).unwrap_or_else(|e| panic!("{e}"))
 }

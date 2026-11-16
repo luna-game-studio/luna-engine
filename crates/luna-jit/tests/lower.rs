@@ -52,7 +52,6 @@ fn the_deepest_function_the_typer_takes_lowers_compiles_and_runs_on_a_1_mib_stac
                 name: "t.deep".into(),
                 files: vec![("main.ts".into(), source(terms))],
                 contracts: Vec::new(),
-                provides: Vec::new(),
             };
             let typed = luna_tsc::typed(&module, IDS).unwrap();
             // The description lists the functions that run interpreted too, with why.

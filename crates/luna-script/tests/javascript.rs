@@ -263,7 +263,6 @@ fn a_compiled_site_in_tool_emitted_javascript_names_the_author_s_position_in_bot
             name: NAME.into(),
             files: vec![("main.js".into(), files[0].1.into())],
             contracts: Vec::new(),
-            provides: Vec::new(),
         };
         let manifest = format!("[module]\nname = \"{NAME}\"\nversion = \"0.1.0\"\n");
         let built = luna_tsc::testing::build(&module, &manifest).unwrap();
@@ -381,7 +380,6 @@ fn a_typescript_file_luna_transforms_keeps_its_annotation_warnings_and_a_javascr
             name: NAME.into(),
             files: vec![(path.into(), text.into())],
             contracts: Vec::new(),
-            provides: Vec::new(),
         };
         luna_tsc::compile(&module).unwrap()
     };
@@ -500,7 +498,6 @@ fn library(name: &str, built: &[(&str, &str)]) -> luna_tsc::testing::Built {
             .map(|(p, t)| (p.to_string(), t.to_string()))
             .collect(),
         contracts: Vec::new(),
-        provides: Vec::new(),
     };
     let manifest = format!("[module]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
     luna_tsc::testing::build(&module, &manifest).unwrap_or_else(|e| panic!("{e}"))

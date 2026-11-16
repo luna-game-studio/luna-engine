@@ -94,6 +94,7 @@ pub fn functions(files: &[(&str, &str)]) -> Result<Vec<Function>, String> {
     for (path, text) in files {
         let parsed = File::parse(&allocator, path, text)?;
         let mut v = Walk {
+            tables: parsed.tables.clone(),
             path: path.to_string(),
             names: HashMap::new(),
             stack: Vec::new(),
@@ -242,6 +243,8 @@ fn early(nodes: &oxc_semantic::AstNodes, load: u32, at: u32) -> bool {
 
 /// Walks one file: names functions and keeps the stack of keyed functions around each node.
 struct Walk {
+    /// The API tables the file declares, by binding.
+    tables: Vec<(String, serde_json::Value)>,
     path: String,
     /// Names given to function nodes by where they appear, by the node's start.
     names: HashMap<u32, String>,
@@ -344,9 +347,8 @@ impl<'a> Visit<'a> for Walk {
                 if m.property.name == "provide"
                     && matches!(&m.object, Expression::Identifier(o) if o.name == "api") =>
             {
-                if let (Some(table), Some(Expression::ObjectExpression(o))) =
-                    (arg(0).and_then(literal), arg(1))
-                {
+                let table = arg(0).and_then(|t| crate::decl::table_name(&self.tables, t));
+                if let (Some(table), Some(Expression::ObjectExpression(o))) = (table, arg(1)) {
                     self.properties(o, &format!("api[{table}]"));
                 }
             }

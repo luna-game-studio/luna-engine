@@ -21,7 +21,6 @@ use serde_json::{Value as Json, json};
 use crate::host::Host;
 use crate::library::Linked;
 use crate::replica::Logged;
-use crate::source::Source;
 
 /// A failing raw call: its status and why.
 pub(crate) type Fail = (i32, String);
@@ -49,11 +48,6 @@ fn parse(json: &str) -> Result<Json, Fail> {
     serde_json::from_str(json).map_err(|e| invalid(format!("invalid JSON: {e}")))
 }
 
-/// A script module's API description text (`api/<table>.luna`) as the table it describes.
-pub(crate) fn script_table(text: &str) -> Result<ApiDesc, String> {
-    ApiDesc::parse(&luna_tsc::api_description(text)?.to_string())
-}
-
 pub(crate) fn entity(bits: f64) -> Result<Entity, Fail> {
     let valid = bits >= 0.0 && bits.fract() == 0.0 && bits < 9_007_199_254_740_992.0;
     valid
@@ -69,8 +63,6 @@ pub(crate) enum Scope<'a, 'c> {
         /// The components the module's registrations created, kept across reloads.
         owned: &'a mut Vec<ComponentId>,
         host: Arc<Host>,
-        /// Where `api/<name>.luna` of a table the module provides is read from.
-        source: &'a Source,
         /// The tables `api.use` took, by handle.
         apis: Vec<Api>,
         /// The new layouts of components the module owns, while its parts declare their
@@ -548,16 +540,13 @@ impl Scope<'_, '_> {
         Ok(0.0)
     }
 
-    /// Provides the table `text` describes (JSON, or the `.luna` text of a table file) for the
-    /// Rust part of a module crate of Rust and TypeScript: its calls go to the library's
-    /// `api_call` with id `api`.
-    pub(crate) fn provide_rust_api(&mut self, text: &str, api: u32) -> Result<f64, Fail> {
+    /// Provides the table `json` describes for the Rust part of a module crate of Rust and
+    /// TypeScript: its calls go to the library's `api_call` with id `api`.
+    pub(crate) fn provide_rust_api(&mut self, json: &str, api: u32) -> Result<f64, Fail> {
         let Scope::Load { ctx, host, .. } = self else {
             return Err(phase("api.provide()"));
         };
-        // shortcut: a Rust part may still describe its table in `.luna` text, until the
-        // TypeScript build reads tables from their declarations.
-        let desc = ApiDesc::parse(text).or_else(|_| script_table(text));
+        let desc = ApiDesc::parse(json);
         let host = host.clone();
         ctx.provide(desc.map_err(invalid)?, move |call| {
             host.serve_rust(api, call)
@@ -566,29 +555,15 @@ impl Scope<'_, '_> {
         Ok(0.0)
     }
 
-    /// Provides the table described by `api/<name>.luna`; calls of its entries go to the
-    /// runtime's table `index`, or to the library for the entries `tags` names (JSON, by entry:
-    /// `{compiled, captures}`) that it links. Returns the description in JSON.
-    fn provide_api(&mut self, name: &str, index: u32, tags: &str) -> Result<String, Fail> {
-        let Scope::Load {
-            ctx, host, source, ..
-        } = self
-        else {
+    /// Provides the table `json` describes, as the runtime builds it from the module's `api()`
+    /// declaration; calls of its entries go to the runtime's table `index`, or to the library
+    /// for the entries `tags` names (JSON, by entry: `{compiled, captures}`) that it links.
+    /// Returns the description in JSON.
+    fn provide_api(&mut self, json: &str, index: u32, tags: &str) -> Result<String, Fail> {
+        let Scope::Load { ctx, host, .. } = self else {
             return Err(phase("api.provide()"));
         };
-        if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
-            return Err(invalid(format!("`{name}` is not an API table name")));
-        }
-        let path = format!("api/{name}.luna");
-        let text = source.read(&path).map_err(|why| {
-            let why = format!("api.provide(`{name}`): {why}; a provided table is described in {path} beside the module's manifest");
-            (status::NOT_FOUND, why)
-        })?;
-        let described = script_table(&text).map_err(|e| invalid(format!("{path}: {e}")))?;
-        if described.name != name {
-            let other = &described.name;
-            return Err(invalid(format!("{path} describes the table `{other}`")));
-        }
+        let described = ApiDesc::parse(json).map_err(invalid)?;
         let description = described.description().clone();
         let mut tags: Json = serde_json::from_str(tags).unwrap_or_default();
         let entries = description["functions"]

@@ -93,7 +93,6 @@ impl ScriptModule {
             name: name.clone(),
             files: program.sources.clone(),
             contracts: typed.clone(),
-            provides: self.provides(),
         });
         let contract = |import: &str| typed.iter().find(|c| c.module == import).cloned();
         let (library, plans, report) = crate::library::link(
@@ -143,7 +142,6 @@ impl ScriptModule {
             ctx,
             owned: &mut self.owned,
             host: host.clone(),
-            source: &self.source,
             apis: Vec::new(),
             pending: Some(Vec::new()),
         };
@@ -209,17 +207,6 @@ impl ScriptModule {
         }
         self.host = Some(host);
         Ok(())
-    }
-
-    /// The descriptions of the API tables the manifest says the module provides, from their
-    /// files beside it; a file that does not read or parse is left to `api.provide`'s error.
-    fn provides(&self) -> Vec<Value> {
-        let tables = self.manifest.provides.apis.keys();
-        let described = tables.filter_map(|api| {
-            let text = self.source.read(&format!("api/{api}.luna")).ok()?;
-            Some(crate::raw::script_table(&text).ok()?.description().clone())
-        });
-        described.collect()
     }
 
     /// What `script.list` shows of the module, and `script.describe` of its functions.

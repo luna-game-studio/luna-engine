@@ -13,22 +13,20 @@ fn try_compile(main: &str) -> Result<Output, String> {
         name: "t.typing".into(),
         files: vec![("main.ts".into(), main.into())],
         contracts: Vec::new(),
-        provides: vec![table()],
     })
 }
 
-/// `t.typing.v1`, which the module may provide: `peek` from any chunk and `poke` from
-/// exclusive code, each taking an entity and giving a number.
-fn table() -> serde_json::Value {
-    let input = serde_json::json!({ "name": "t.typing.v1::In", "size": 8, "align": 8,
-        "fields": [{ "name": "e", "offset": 0, "kind": "entity", "count": 1 }] });
-    let output = serde_json::json!({ "name": "t.typing.v1::Out", "size": 8, "align": 8,
-        "fields": [{ "name": "v", "offset": 0, "kind": "f64", "count": 1 }] });
-    serde_json::json!({ "api": { "name": "t.typing.v1" }, "functions": [
-        { "name": "peek", "thread": "chunk", "input": input, "output": output },
-        { "name": "poke", "thread": "exclusive", "input": input, "output": output },
-    ] })
-}
+/// `t.typing.v1`, which a module may declare after its `load` to provide it: `peek` from any
+/// chunk and `poke` from exclusive code, each taking an entity and giving a number. Its file
+/// imports `api`, `entity`, `f64` and `record`.
+const TABLE: &str = r#"
+const In = record("t.typing.v1::In", { e: entity });
+const Out = record("t.typing.v1::Out", { v: f64 });
+const TypingV1 = api("t.typing.v1", { minor: 0 }, {
+  peek: { since: 0, thread: "chunk", input: In, output: Out },
+  poke: { since: 0, thread: "exclusive", input: In, output: Out },
+});
+"#;
 
 /// A module whose system `t.typing.step` runs `body` over `query`, with the components
 /// `P { x: f64, y: f64 }`, `U { a: u32, b: u32 }` and `F { x: f32, y: f32 }`.
@@ -215,14 +213,14 @@ fn as_any_and_non_null_keep_a_function_interpreted_unless_luna_proves_them() {
     assert!(detail.contains("'as' at main.ts:13:20"), "{detail}");
 
     let out = compile(
-        r#"import { api, capability, component, f64 } from "luna";
+        &(r#"import { api, capability, component, entity, f64, record } from "luna";
 import type { ApiContext, CapabilityContext, Entity } from "luna";
 const P = component("t.typing::P", { x: f64, y: f64 });
 export function load(): void {
   capability({ id: "t.typing.x", args: { e: "entity" } }, (cx: CapabilityContext, { e }: { e: Entity }) => {
     return { x: cx.registry.get(e, P)!.x };
   });
-  api.provide("t.typing.v1", {
+  api.provide(TypingV1, {
     peek(cx: ApiContext, { e }: { e: Entity }) {
       return { v: cx.registry.get(e, P)?.x ?? 0 };
     },
@@ -232,7 +230,9 @@ export function load(): void {
     },
   });
 }
-"#,
+"#
+        .to_string()
+            + TABLE),
     );
     let (reason, detail) = interpreted(&out, "main.ts#load/capability[t.typing.x]");
     assert_eq!(reason, Reason::Unsound);
@@ -240,6 +240,32 @@ export function load(): void {
     compiled(&out, "main.ts#load/api[t.typing.v1].peek");
     let rust = compiled(&out, "main.ts#load/api[t.typing.v1].poke");
     assert!(rust.contains("cx.insert("), "{rust}");
+}
+
+#[test]
+fn luna_tsc_types_api_provide_from_the_declaration() {
+    let out = compile(
+        r#"import { api, component, entity, f64, record, u32 } from "luna";
+import type { ApiContext, Entity } from "luna";
+const P = component("t.decl::P", { x: f64 });
+const Ref = record("t.decl.v1::Ref", { e: entity, n: u32 });
+export const DeclV1 = api("t.decl.v1", { minor: 0 }, {
+  /** Reads `x` of `e`, plus `n`. */
+  read: { since: 0, thread: "chunk", status: ["OK"], input: Ref, output: record("t.decl.v1::X", { x: f64 }) },
+});
+export function load(): void {
+  api.provide(DeclV1, {
+    read(cx: ApiContext, { e, n }: { e: Entity; n: number }) {
+      const x = cx.registry.get(e, P)?.x ?? 0;
+      return { x: x + n };
+    },
+  });
+}
+"#,
+    );
+    let key = "main.ts#load/api[t.decl.v1].read";
+    compiled(&out, key);
+    assert_eq!(out.type_of(key, "x"), Some("num"));
 }
 
 #[test]
@@ -418,10 +444,10 @@ fn a_record_that_is_only_read_stays_a_value() {
 #[test]
 fn an_input_record_written_through_another_name_is_one_object_of_the_heap() {
     let out = compile(
-        r#"import { api } from "luna";
+        &(r#"import { api, entity, f64, record } from "luna";
 import type { ApiContext, Entity } from "luna";
 export function load(): void {
-  api.provide("t.typing.v1", {
+  api.provide(TypingV1, {
     peek(cx: ApiContext, input: { e: Entity }) {
       return { v: input.e };
     },
@@ -432,7 +458,9 @@ export function load(): void {
     },
   });
 }
-"#,
+"#
+        .to_string()
+            + TABLE),
     );
     // Only read: the record the host handed over, by value.
     let rust = compiled(&out, "main.ts#load/api[t.typing.v1].peek");

@@ -262,7 +262,6 @@ fn build_ts(name: &str, code: &str) -> luna_tsc::testing::Built {
         name: name.into(),
         files: vec![("main.ts".into(), code.into())],
         contracts: vec![],
-        provides: vec![],
     };
     let manifest = format!("[module]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
     luna_tsc::testing::build(&module, &manifest).unwrap_or_else(|e| panic!("{e}"))

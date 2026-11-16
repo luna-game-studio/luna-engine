@@ -127,6 +127,8 @@ pub(crate) struct File<'a> {
     /// The calls that make enums as tools write them, by the variable each fills; `None` for
     /// a variable two calls fill.
     enums: HashMap<SymbolId, Option<(NodeId, &'a CallExpression<'a>)>>,
+    /// The API tables the file declares, by binding: their descriptions.
+    pub(crate) tables: Vec<(String, Value)>,
 }
 
 impl<'a> File<'a> {
@@ -169,6 +171,7 @@ impl<'a> File<'a> {
             bound: HashMap::new(),
             exports,
             enums: HashMap::new(),
+            tables: crate::decl::tables(program),
         };
         file.collect();
         Ok(file)
@@ -258,18 +261,14 @@ impl<'a> File<'a> {
                             if m.property.name == "provide"
                                 && matches!(&m.object, Expression::Identifier(o) if o.name == "api") =>
                         {
-                            if let (
-                                Some(Expression::StringLiteral(t)),
-                                Some(Expression::ObjectExpression(o)),
-                            ) = (arg(0), arg(1))
-                                && let Some(table) = t.value.as_str()
+                            if let (Some(t), Some(Expression::ObjectExpression(o))) =
+                                (arg(0).and_then(|t| crate::decl::table_name(&self.tables, t)), arg(1))
                             {
                                 for (entry, s) in props(o) {
-                                    let table = table.to_string();
                                     regs.push((
                                         s,
                                         Reg::Api {
-                                            table,
+                                            table: t.clone(),
                                             entry,
                                             call: c.span,
                                         },
@@ -497,7 +496,7 @@ pub(crate) struct Ctx<'a> {
     pub(crate) funs: Vec<Fun<'a>>,
     by_start: HashMap<(usize, u32), usize>,
     contracts: &'a [Contract],
-    /// Contracts' tables, then the provided ones.
+    /// Contracts' tables, then those the module's files declare.
     tables: Vec<Table>,
     /// Record shapes: only ever added to, so an index means the same in every round.
     pub(crate) shapes: Vec<Shape>,
@@ -534,7 +533,6 @@ impl<'a> Ctx<'a> {
         files: Vec<File<'a>>,
         front: &[crate::front::Function],
         contracts: &'a [Contract],
-        provides: &[Value],
     ) -> Ctx<'a> {
         let mut funs = Vec::new();
         let mut by_start = HashMap::new();
@@ -567,7 +565,8 @@ impl<'a> Ctx<'a> {
             });
         }
         let used = contracts.iter().flat_map(|c| c.apis.iter().map(|(_, d)| d));
-        let tables = used.chain(provides).filter_map(Table::from_json).collect();
+        let declared = files.iter().flat_map(|f| f.tables.iter().map(|(_, d)| d));
+        let tables = used.chain(declared).filter_map(Table::from_json).collect();
         let mut cells = Vec::new();
         for (i, file) in files.iter().enumerate() {
             for c in crate::front::cells(&file.path, file.text, front) {

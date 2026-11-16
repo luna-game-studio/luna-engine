@@ -4,7 +4,8 @@
 
 use oxc_ast::ast::{
     AssignmentExpression, AssignmentOperator, AssignmentTarget, BindingPattern, CallExpression,
-    Expression, IdentifierReference, LogicalOperator, Statement, UnaryOperator,
+    Declaration, Expression, IdentifierReference, LogicalOperator, ObjectExpression,
+    ObjectPropertyKind, Program, Statement, UnaryOperator,
 };
 use serde_json::{Value, json};
 
@@ -341,4 +342,129 @@ impl Table {
             entries: entries.collect::<Option<_>>()?,
         })
     }
+}
+
+/// The properties of object literal `o` with static names, in order.
+fn props<'b, 'a>(o: &'b ObjectExpression<'a>) -> Vec<(String, &'b Expression<'a>)> {
+    (o.properties.iter())
+        .filter_map(|p| match p {
+            ObjectPropertyKind::ObjectProperty(p) => {
+                Some((p.key.static_name()?.as_str()?.to_string(), &p.value))
+            }
+            ObjectPropertyKind::SpreadProperty(_) => None,
+        })
+        .collect()
+}
+
+/// The arguments of `e` when it calls the function named `name`.
+fn args<'b, 'a>(e: &'b Expression<'a>, name: &str) -> Option<Vec<&'b Expression<'a>>> {
+    let Expression::CallExpression(c) = bare(e) else {
+        return None;
+    };
+    let named = matches!(&c.callee, Expression::Identifier(id) if id.name == name);
+    named.then(|| c.arguments.iter().filter_map(|a| a.as_expression().map(bare)).collect())
+}
+
+/// A field type, `u32`, `array(t, n)` or `hint(t, …)`, by the names `luna` exports them as.
+fn field_type(e: &Expression) -> Option<(Kind, u32)> {
+    if let Expression::Identifier(id) = bare(e) {
+        return Some((Kind::parse(&id.name)?, 1));
+    }
+    if let Some(a) = args(e, "hint") {
+        return field_type(a.first()?);
+    }
+    match args(e, "array")?.as_slice() {
+        [t, Expression::NumericLiteral(n)] => Some((field_type(t)?.0, n.value as u32)),
+        _ => None,
+    }
+}
+
+/// A literal's value: a string, an integer or an array of them; `null` otherwise.
+fn literal(e: &Expression) -> Value {
+    match bare(e) {
+        Expression::StringLiteral(s) => json!(s.value.as_str()),
+        Expression::NumericLiteral(n) if n.value.fract() == 0.0 => json!(n.value as i64),
+        Expression::ArrayExpression(a) => (a.elements.iter())
+            .map(|x| x.as_expression().map_or(Value::Null, literal))
+            .collect(),
+        _ => Value::Null,
+    }
+}
+
+/// The API tables `program` declares at its top level, `const T = api(name, { minor },
+/// entries)` over records `record(name, fields)` (bound to a top-level `const` or written in
+/// place), by binding: each table's description as the runtime builds it from the call. A
+/// declaration luna cannot read from its literals is left out.
+// shortcut: a record or table is found only in the file that uses it, by binding name; upgrade
+// when a module declares them in one file and provides them from another.
+pub fn tables(program: &Program) -> Vec<(String, Value)> {
+    let mut bindings = Vec::new();
+    for s in &program.body {
+        let d = match s {
+            Statement::VariableDeclaration(d) => &**d,
+            Statement::ExportDeclaration(e) => match &e.declaration {
+                Declaration::VariableDeclaration(d) => &**d,
+                _ => continue,
+            },
+            _ => continue,
+        };
+        for v in &d.declarations {
+            if let (Some(id), Some(init)) = (v.id.get_binding_identifier(), &v.init) {
+                bindings.push((id.name.as_str(), init));
+            }
+        }
+    }
+    let record = |e: &Expression| -> Option<Value> {
+        let e = match bare(e) {
+            Expression::Identifier(id) => bindings.iter().find(|(n, _)| id.name == *n)?.1,
+            e => e,
+        };
+        let [Expression::StringLiteral(name), Expression::ObjectExpression(fields)] =
+            args(e, "record")?.as_slice()
+        else {
+            return None;
+        };
+        let fields: Option<Vec<(String, Kind, u32)>> = (props(fields).into_iter())
+            .map(|(n, t)| field_type(t).map(|(k, c)| (n, k, c)))
+            .collect();
+        Some(Layout::literal(name.value.as_str()?, &fields?, None).json())
+    };
+    let table = |e: &Expression| -> Option<Value> {
+        let [Expression::StringLiteral(name), Expression::ObjectExpression(opts), Expression::ObjectExpression(entries)] =
+            args(e, "api")?.as_slice()
+        else {
+            return None;
+        };
+        let minor = props(opts).into_iter().find(|(k, _)| k == "minor");
+        let minor = minor.map_or(json!(0), |(_, v)| literal(v));
+        let mut functions = Vec::new();
+        for (entry, e) in props(entries) {
+            let Expression::ObjectExpression(e) = bare(e) else {
+                return None;
+            };
+            let mut f = json!({ "name": entry });
+            for (k, v) in props(e) {
+                f[&k] = match k.as_str() {
+                    "input" | "output" => record(v)?,
+                    "since" | "thread" | "status" | "deprecated" => literal(v),
+                    _ => continue,
+                };
+            }
+            functions.push(f);
+        }
+        let name = name.value.as_str()?;
+        Some(json!({ "api": { "name": name, "minor": minor }, "functions": functions }))
+    };
+    (bindings.iter())
+        .filter_map(|(binding, init)| Some((binding.to_string(), table(init)?)))
+        .collect()
+}
+
+/// The name of the table `e` names: a binding of one of `tables`, as [`tables`] gives them.
+pub(crate) fn table_name(tables: &[(String, Value)], e: &Expression) -> Option<String> {
+    let Expression::Identifier(id) = bare(e) else {
+        return None;
+    };
+    let (_, d) = tables.iter().find(|(b, _)| id.name == b.as_str())?;
+    Some(d["api"]["name"].as_str()?.to_string())
 }

@@ -301,7 +301,6 @@ fn classify(tests: &[Test]) -> Vec<Result<String, String>> {
                 name: MODULE.into(),
                 files: vec![("main.ts".into(), source)],
                 contracts: Vec::new(),
-                provides: Vec::new(),
             };
             let out = luna_tsc::compile(&m).map_err(|e| {
                 let first = e.lines().next().unwrap_or_default().to_string();
