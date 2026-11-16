@@ -1,4 +1,5 @@
-//! The project file: the modules a game runs, its module directories and its first scene.
+//! The project file, `luna.toml`: the modules a game runs, its module directories, its first
+//! scene and the settings its modules start with.
 
 use std::path::{Path, PathBuf};
 
@@ -6,7 +7,7 @@ use luna::luna_ecs::Symbol;
 use luna::luna_scene::{KINDS_BLOB, Name};
 use luna::{App, ModuleError, Project};
 
-/// A fresh project directory named after `test` holding `files`; returns its `project.luna`.
+/// A fresh project directory named after `test` holding `files`; returns its `luna.toml`.
 fn project(test: &str, files: &[(&str, &str)]) -> PathBuf {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("project-{test}"));
     let _ = std::fs::remove_dir_all(&root);
@@ -15,7 +16,7 @@ fn project(test: &str, files: &[(&str, &str)]) -> PathBuf {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, text).unwrap();
     }
-    root.join("project.luna")
+    root.join("luna.toml")
 }
 
 /// Builds the example counter hot module and returns the library.
@@ -62,11 +63,11 @@ fn a_project_adds_its_modules_and_loads_its_main_scene() {
         "main",
         &[
             (
-                "project.luna",
+                "luna.toml",
                 "[project]\nname = \"Main\"\nversion = \"0.1.0\"\n\
-                 main_scene = @scenes/main.scene.toml#4nqfxpn5nv\n\
-                 // listed before the modules it needs, which load first all the same\n\
-                 modules = [luna.platform, luna.logic, luna.scene, luna.assets]\n",
+                 main_scene = \"@scenes/main.scene.toml#4nqfxpn5nv\"\n\
+                 # listed before the modules it needs, which load first all the same\n\
+                 modules = [\"luna.platform\", \"luna.logic\", \"luna.scene\", \"luna.assets\"]\n",
             ),
             (
                 "scenes/main.scene.toml",
@@ -89,7 +90,7 @@ fn a_project_adds_its_modules_and_loads_its_main_scene() {
 
 #[test]
 fn enabling_luna_ui_adds_luna_i18n() {
-    let text = "[project]\nname = \"Ui\"\nmodules = [luna.ui]\n";
+    let text = "[project]\nname = \"Ui\"\nmodules = [\"luna.ui\"]\n";
     let project = Project::from_text(text, &luna::luna_app::builtin_tags()).unwrap();
     let app = project.app(&[]).unwrap();
     assert!(app.module("luna.i18n").is_some());
@@ -98,7 +99,7 @@ fn enabling_luna_ui_adds_luna_i18n() {
 
 #[test]
 fn an_unknown_module_name_in_a_project_is_an_error_listing_the_linked_ones() {
-    let text = "[project]\nname = \"Unknown\"\nmodules = [luna.scene, luna.nope]\n";
+    let text = "[project]\nname = \"Unknown\"\nmodules = [\"luna.scene\", \"luna.nope\"]\n";
     let project = Project::from_text(text, &luna::luna_app::builtin_tags()).unwrap();
     let game = |app: &mut App| -> Result<(), ModuleError> {
         app.add_module(luna::luna_logic::LogicModule)
@@ -124,9 +125,9 @@ fn module_dirs_load_native_and_script_module_manifests() {
         "module-dirs",
         &[
             (
-                "project.luna",
-                "[project]\nname = \"Dirs\"\ntags = [tested]\nmodules = [luna.script]\n\n\
-                 [when tested]\nmodule_dirs = [\"modules\"]\n",
+                "luna.toml",
+                "[project]\nname = \"Dirs\"\ntags = [\"tested\"]\nmodules = [\"luna.script\"]\n\n\
+                 [project.when.tested]\nmodule_dirs = [\"modules\"]\n",
             ),
             ("modules/script/script.luna", script_manifest),
             ("modules/script/script.ts", "export function load() {}\n"),
@@ -150,8 +151,8 @@ const CJK: &[u8] = include_bytes!("../../luna-text/tests/fonts/cjk_subset.ttf");
 /// A project of luna.ui and its font importer whose file ends in `tail`, with `fonts/cjk.ttf`.
 fn chinese_project(test: &str, tail: &str) -> PathBuf {
     let text =
-        format!("[project]\nname = \"Chinese\"\nmodules = [luna.ui, luna.ui_import]\n{tail}");
-    let path = project(test, &[("project.luna", &text)]);
+        format!("[project]\nname = \"Chinese\"\nmodules = [\"luna.ui\", \"luna.ui_import\"]\n{tail}");
+    let path = project(test, &[("luna.toml", &text)]);
     let fonts = path.parent().unwrap().join("fonts");
     std::fs::create_dir_all(&fonts).unwrap();
     std::fs::write(fonts.join("cjk.ttf"), CJK).unwrap();
@@ -181,7 +182,7 @@ fn font_records(app: &App) -> Vec<(luna::luna_ecs::Entity, String, [u8; 4])> {
 fn languages_and_fonts_are_read_from_the_project_and_given_to_luna_i18n() {
     let path = chinese_project(
         "languages",
-        "languages = [en, zh-cn]\n\n[fonts]\nzh-CN = [@fonts/cjk.ttf]\nHani = [@fonts/cjk.ttf]\n",
+        "languages = [\"en\", \"zh-cn\"]\n\n[fonts]\nzh-CN = [\"@fonts/cjk.ttf\"]\nHani = [\"@fonts/cjk.ttf\"]\n",
     );
     let project = Project::open(&path).unwrap();
     assert_eq!(project.languages, ["en", "zh-CN"]);
@@ -210,9 +211,9 @@ fn languages_and_fonts_are_read_from_the_project_and_given_to_luna_i18n() {
 #[test]
 fn a_language_list_without_english_first_fails_the_load() {
     for (languages, why) in [
-        ("[zh-CN, en]", "starts with en"),
-        ("[zh-CN]", "starts with en"),
-        ("[en, zh_CN]", "write the language as a BCP 47 tag: zh-CN"),
+        ("[\"zh-CN\", \"en\"]", "starts with en"),
+        ("[\"zh-CN\"]", "starts with en"),
+        ("[\"en\", \"zh_CN\"]", "write the language as a BCP 47 tag: zh-CN"),
     ] {
         let text = format!("[project]\nname = \"Bad\"\nlanguages = {languages}\n");
         let err = Project::from_text(&text, &[]).err().unwrap();
@@ -231,7 +232,7 @@ fn a_language_list_naming_chinese_otherwise_than_by_its_region_fails_the_load() 
         ("zh-Hans-CN", "zh-CN"),
         ("zh-Hant", "zh-TW"),
     ] {
-        let text = format!("[project]\nname = \"Bad\"\nlanguages = [en, {listed}]\n");
+        let text = format!("[project]\nname = \"Bad\"\nlanguages = [\"en\", \"{listed}\"]\n");
         let err = Project::from_text(&text, &[]).err().unwrap();
         let why = format!("write the language as {spelled}");
         assert!(
@@ -245,8 +246,8 @@ fn a_language_list_naming_chinese_otherwise_than_by_its_region_fails_the_load() 
 fn a_fonts_entry_may_be_a_table_with_fonts_and_full() {
     let path = chinese_project(
         "fonts-table",
-        "languages = [en, zh-CN]\n\n[fonts]\n\
-         zh-CN = { fonts = [@fonts/cjk.ttf], full = true }\nHani = [@fonts/cjk.ttf]\n",
+        "languages = [\"en\", \"zh-CN\"]\n\n[fonts]\n\
+         zh-CN = { fonts = [\"@fonts/cjk.ttf\"], full = true }\nHani = [\"@fonts/cjk.ttf\"]\n",
     );
     let project = Project::open(&path).unwrap();
     let fonts = &project.fonts;
@@ -256,10 +257,10 @@ fn a_fonts_entry_may_be_a_table_with_fonts_and_full() {
     let app = project.app(&[]).unwrap();
     assert_eq!(font_records(&app).len(), 2);
 
-    let bad =
-        "[project]\nname = \"Bad\"\n\n[fonts]\nzh-CN = { fonts = [@fonts/cjk.ttf], cut = true }\n";
+    let bad = "[project]\nname = \"Bad\"\n\n[fonts]\n\
+               zh-CN = { fonts = [\"@fonts/cjk.ttf\"], cut = true }\n";
     let err = Project::from_text(bad, &[]).err().unwrap();
-    assert!(err.starts_with("5:1:") && err.contains("`cut`"), "{err}");
+    assert!(err.starts_with("5:39:") && err.contains("`cut`"), "{err}");
 }
 
 #[test]
@@ -270,16 +271,107 @@ fn a_fonts_key_no_text_would_use_fails_at_its_line() {
         ("fr", "not a language the game lists (en, zh-CN, zh-TW)"),
     ] {
         let text = format!(
-            "[project]\nname = \"Bad\"\nlanguages = [en, zh-CN, zh-TW]\n\n[fonts]\n\
-             zh-TW = [@fonts/tc.ttf]\n{key} = [@fonts/sc.ttf]\n"
+            "[project]\nname = \"Bad\"\nlanguages = [\"en\", \"zh-CN\", \"zh-TW\"]\n\n[fonts]\n\
+             zh-TW = [\"@fonts/tc.ttf\"]\n{key} = [\"@fonts/sc.ttf\"]\n"
         );
         let err = Project::from_text(&text, &[]).err().unwrap();
         assert!(err.starts_with("7:1:") && err.contains(why), "{key}: {err}");
     }
     // Keys are kept as luna.i18n reads them.
-    let text = "[project]\nname = \"Ok\"\nlanguages = [en, zh-CN]\n\n[fonts]\n\
-                zh-cn = [@fonts/sc.ttf]\nhani = [@fonts/sc.ttf]\n";
+    let text = "[project]\nname = \"Ok\"\nlanguages = [\"en\", \"zh-CN\"]\n\n[fonts]\n\
+                zh-cn = [\"@fonts/sc.ttf\"]\nhani = [\"@fonts/sc.ttf\"]\n";
     let project = Project::from_text(text, &[]).unwrap();
     let keys: Vec<&str> = project.fonts.keys().map(String::as_str).collect();
     assert_eq!(keys, ["Hani", "zh-CN"]);
+}
+
+#[test]
+fn luna_toml_is_the_project_and_its_directory_the_root() {
+    let path = project(
+        "root",
+        &[
+            (
+                "luna.toml",
+                "[project]\nname = \"Rooted\"\nmodules = [\"luna.scene\", \"luna.assets\"]\n",
+            ),
+            ("scenes/a.scene.toml", "[scene]\nid = \"4nqfxpn5nv\"\n"),
+        ],
+    );
+    let project = Project::open(&path).unwrap();
+    assert_eq!(project.name, "Rooted");
+    assert_eq!(project.root, path.parent().unwrap());
+    let app = project.app(&[]).unwrap();
+    let id = luna_data::AssetId::parse("4nqfxpn5nv").unwrap().bits();
+    assert_eq!(
+        luna::luna_scene::asset_path(&app.registry, id).as_deref(),
+        Some("scenes/a.scene.toml"),
+        "the files below its directory are the project's"
+    );
+    // A project file has its kind in its name.
+    let other = path.with_file_name("game.toml");
+    std::fs::copy(&path, &other).unwrap();
+    let err = Project::open(&other).unwrap_err();
+    assert!(err.contains("luna.toml"), "{err}");
+}
+
+#[test]
+fn an_unknown_project_key_names_its_line_and_the_nearest_keys() {
+    let text = "[project]\nname = \"Typo\"\nmodule_dir = [\"mods\"]\n";
+    let err = Project::from_text(text, &[]).unwrap_err();
+    assert!(
+        err.starts_with("3:1: unknown key `module_dir`; nearest known: `module_dirs`"),
+        "{err}"
+    );
+    let text = "[project]\nname = \"Typo\"\n\n[singletons.\"luna.script\"]\n";
+    let err = Project::from_text(text, &[]).unwrap_err();
+    assert!(
+        err.starts_with("4:2:") && err.contains("`singletons`") && err.contains("`singleton`"),
+        "{err}"
+    );
+}
+
+#[test]
+fn main_scene_takes_a_path_only_reference() {
+    let path = project(
+        "path-only",
+        &[
+            (
+                "luna.toml",
+                "[project]\nname = \"Main\"\nmain_scene = \"@scenes/main.scene.toml\"\n\
+                 modules = [\"luna.scene\", \"luna.assets\"]\n",
+            ),
+            (
+                "scenes/main.scene.toml",
+                "[scene]\nid = \"4nqfxpn5nv\"\n\n[[entity]]\nname = \"marker\"\nTransform = {}\n",
+            ),
+        ],
+    );
+    let mut app = Project::open(&path).unwrap().app(&[]).unwrap();
+    assert_eq!(named(&mut app, "marker"), 1, "the main scene is loaded");
+
+    let text = "[project]\nname = \"Bad\"\nmain_scene = \"scenes/main.scene.toml\"\n";
+    let err = Project::from_text(text, &[]).unwrap_err();
+    assert!(
+        err.starts_with("3:14:") && err.contains("`main_scene`"),
+        "{err}"
+    );
+}
+
+#[test]
+fn singleton_tables_are_applied_each_time_their_module_loads() {
+    use luna::luna_script::ScriptSettings;
+    let text = "[project]\nname = \"Settings\"\ntags = [\"watching\"]\nmodules = [\"luna.script\"]\n\n\
+                [singleton.\"luna.script\"]\nScriptSettings = { eval = 1 }\n\n\
+                [singleton.\"luna.script\".when.watching]\nScriptSettings.watch_ms = 250\n";
+    let mut app = Project::from_text(text, &[]).unwrap().app(&[]).unwrap();
+    let settings = |app: &App| {
+        let s = app.registry.find_singleton("luna.script").unwrap();
+        let s = app.registry.get::<ScriptSettings>(s).unwrap();
+        (s.eval, s.watch_ms)
+    };
+    assert_eq!(settings(&app), (1, 250), "the table and its `when` table");
+    let s = app.registry.find_singleton("luna.script").unwrap();
+    app.registry.get_mut::<ScriptSettings>(s).unwrap().eval = 0;
+    app.reload_module("luna.script").unwrap();
+    assert_eq!(settings(&app), (1, 250), "written again as it loads again");
 }
