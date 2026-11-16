@@ -147,10 +147,7 @@ fn the_catalog_holds_only_the_keep_list() {
 fn every_eval_example_runs_on_the_demo() {
     let mut app = demo();
     let listed = app.invoke("docs.search", json!({ "query": "" })).unwrap();
-    // Entries of modules that are not loaded, found through their contract files, run nowhere
-    // here.
     let ids: Vec<String> = (listed["hits"].as_array().unwrap().iter())
-        .filter(|h| h["enabled"] == true)
         .map(|h| h["id"].as_str().unwrap().to_string())
         .collect();
     let mut problems = Vec::new();
