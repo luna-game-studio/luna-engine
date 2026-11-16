@@ -264,6 +264,6 @@ pub const CHARGES: [Charge; 24] = [
     },
     Charge {
         work: "Intl and the locale methods of String, Number and BigInt",
-        per: "64 code units compared or segmented, digit or part formatted, locale or value of a list, and 64 units for the data a constructor loads",
+        per: "part formatted, 64 digits formatted, 16 code units compared or segmented, locale or value of a list, and 64 units for the data a constructor loads",
     },
 ];

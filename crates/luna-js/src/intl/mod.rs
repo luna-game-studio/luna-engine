@@ -43,6 +43,10 @@ use crate::string::JsString;
 /// The fuel a constructor pays for the data it loads.
 pub const DATA_UNITS: u64 = 64;
 
+/// The code units a unit of fuel pays for where ICU4X walks a text: a comparison or a
+/// segmentation, whose worst inputs take a few times a loop's unit per 64.
+pub const TEXT_UNITS: u64 = 16;
+
 /// What an Intl object holds: its kind and its internal slots.
 pub enum Slots {
     Locale(locale::LocaleSlots),

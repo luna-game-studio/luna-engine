@@ -14,7 +14,6 @@ use super::options;
 use super::{Member, Slots};
 use crate::builtins::arg;
 use crate::heap::{Ref, Tracer, Value};
-use crate::limits::BYTES_PER_UNIT;
 use crate::object::{Call, Class, Completion, JsObject};
 use crate::realm::Intrinsic;
 use crate::runtime::{Exception, Room, Runtime};
@@ -272,11 +271,12 @@ fn bound_compare(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
 /// Two strings' code units, and the room their copies take.
 type Pair = (Vec<u16>, Vec<u16>, Ref<Room>);
 
-/// The code units of the strings CompareStrings compares. Reading them is charged a unit
-/// per 64 code units, and the copies count against the memory cap while they are kept.
+/// The code units of the strings CompareStrings compares. Comparing them is charged a unit
+/// per [`super::TEXT_UNITS`] code units, and the copies count against the memory cap while
+/// they are kept.
 fn read_pair(rt: &mut Runtime, x: &JsString, y: &JsString) -> Result<Pair, Exception> {
     let length = (x.len() + y.len()) as u64;
-    rt.charge(1 + length / BYTES_PER_UNIT)?;
+    rt.charge(1 + length / super::TEXT_UNITS)?;
     let room = rt.room(length * 2)?;
     Ok((x.units().collect(), y.units().collect(), room))
 }

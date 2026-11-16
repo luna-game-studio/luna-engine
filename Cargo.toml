@@ -2,6 +2,8 @@
 resolver = "3"
 # `examples/mixed` holds modules of Rust and TypeScript, each a crate of its own.
 members = ["crates/*", "examples/[!m]*", "examples/mixed/*"]
+# Dependencies patched in this repository, built as the crates they replace.
+exclude = ["third_party/*"]
 
 [workspace.package]
 version = "0.1.0"
@@ -36,3 +38,8 @@ debug = false
 # the range without the field and luna-js formats the two dates apart instead.
 [profile.dev.package.icu_datetime]
 debug-assertions = false
+
+# icu_collator 2.4.0 with one change: a comparison that steps back over a long common prefix
+# prepends what it stepped over in linear time, not one insertion at the front at a time.
+[patch.crates-io]
+icu_collator = { path = "third_party/icu_collator" }
