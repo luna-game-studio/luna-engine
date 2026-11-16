@@ -793,6 +793,11 @@ fn fuel_of(setup: &str, work: &str, length: u32) -> u64 {
 
 #[test]
 fn a_walk_along_a_chain_of_prototypes_or_of_bound_functions_takes_a_unit_a_step() {
+    // A chain of proxies and bound functions GetFunctionRealm walks: the `prototype` the
+    // outermost gives is no object.
+    let proxies = "var p = function () {};
+        for (var i = 0; i < LENGTH; i++) p = new Proxy(p.bind(), {});
+        var top = new Proxy(p.bind(), { get: function () {} });";
     let prototypes = "var o = {}; for (var i = 0; i < LENGTH; i++) o = Object.create(o);
         var F = function () {};";
     let bound = "var f = function () {}; for (var i = 0; i < LENGTH; i++) f = f.bind();
@@ -808,6 +813,8 @@ fn a_walk_along_a_chain_of_prototypes_or_of_bound_functions_takes_a_unit_a_step(
         (bound, "f();"),
         (bound, "new f();"),
         (bound, "o instanceof f;"),
+        (proxies, "Reflect.construct(Object, [], top);"),
+        (proxies, "var a = []; a.constructor = top; a.map(Math.abs);"),
     ];
     for (setup, work) in cases {
         let (short, long) = (fuel_of(setup, work, 1000), fuel_of(setup, work, 2000));

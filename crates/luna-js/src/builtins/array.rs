@@ -193,7 +193,7 @@ impl Runtime {
         }
         let mut constructor = self.get(original, Atom::CONSTRUCTOR, &original.clone().into())?;
         if self.is_constructor(&constructor)
-            && let Some(realm) = self.function_realm(&constructor)
+            && let Some(realm) = self.function_realm(&constructor)?
             && !Ref::ptr_eq(&realm, &self.realm())
             && self.heap.get(&realm).intrinsic(Intrinsic::Array).bits() == constructor.bits()
         {

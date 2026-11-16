@@ -106,7 +106,10 @@ fn a_native_function_carries_its_host_data_and_its_realm() {
         host.bits(),
         "the very value it was created with"
     );
-    assert!(Ref::ptr_eq(&rt.function_realm(&function).unwrap(), &first));
+    assert!(Ref::ptr_eq(
+        &rt.function_realm(&function).unwrap().unwrap(),
+        &first
+    ));
 
     // A constructor is given `new.target`, and a call is not.
     let constructor = Value::from(rt.native_constructor("Made", 0, data, made, host));
@@ -134,7 +137,7 @@ fn a_native_function_carries_its_host_data_and_its_realm() {
         function
     };
     assert!(Ref::ptr_eq(
-        &rt.function_realm(&in_second).unwrap(),
+        &rt.function_realm(&in_second).unwrap().unwrap(),
         &second
     ));
     let object: Object = rt

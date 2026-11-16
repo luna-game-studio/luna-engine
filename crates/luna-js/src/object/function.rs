@@ -232,15 +232,20 @@ impl Runtime {
         }
     }
 
-    /// The realm the function `value` belongs to: a bound function's or a proxy's is its
-    /// target's.
-    pub fn function_realm(&self, value: &Value) -> Option<Ref<Realm>> {
+    /// ECMA-262's GetFunctionRealm: the realm the function `value` belongs to, a bound
+    /// function's or a proxy's its target's, a unit of fuel a proxy along the way; `None`
+    /// for what has none, which the current realm stands for. A revoked proxy is a
+    /// `TypeError`.
+    pub fn function_realm(&mut self, value: &Value) -> Result<Option<Ref<Realm>>, Exception> {
         let mut target = self.bound_target(value);
-        while let Some(proxy) = self.proxy(&target) {
-            target = self.bound_target(&proxy.target.clone());
+        while self.proxy(&target).is_some() {
+            self.charge(1)?;
+            let (inner, _) = self.proxy_parts(&target)?;
+            target = self.bound_target(&inner.into());
         }
-        self.function(&target)
-            .map(|function| function.realm.clone())
+        Ok(self
+            .function(&target)
+            .map(|function| function.realm.clone()))
     }
 
     /// A function that calls `target` with `this` as its receiver and `args` before the
@@ -496,7 +501,7 @@ impl Runtime {
         if proto.is::<JsObject>() {
             return Ok(proto);
         }
-        let realm = self.function_realm(new_target);
+        let realm = self.function_realm(new_target)?;
         let realm = realm.unwrap_or_else(|| self.realm());
         Ok(self.heap.get(&realm).intrinsic(default))
     }
