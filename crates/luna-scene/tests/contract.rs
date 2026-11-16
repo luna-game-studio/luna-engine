@@ -110,6 +110,41 @@ impl Module for Medic {
     }
 }
 
+/// Module `game.events`: channel `game::Hit { amount: f32 }` and API table `game.events.v1`,
+/// whose entry `damage` takes an entity and gives a number.
+struct Events;
+
+const EVENTS_API: &str = r#"{"api": {"name": "game.events.v1", "minor": 0}, "functions": [
+  {"name": "damage", "since": 0, "thread": "chunk",
+   "input": {"name": "game.events.v1::In", "size": 8, "align": 8,
+             "fields": [{"name": "e", "offset": 0, "kind": "entity", "count": 1}]},
+   "output": {"name": "game.events.v1::Out", "size": 4, "align": 4,
+              "fields": [{"name": "v", "offset": 0, "kind": "f32", "count": 1}]}}]}"#;
+
+impl Module for Events {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("game.events", "0.1.0").provides_api("game.events.v1", 0)
+    }
+
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let mut record = ComponentDesc::opaque("game::Hit", 4, 4);
+        record.fields.push(FieldDesc {
+            name: "amount".into(),
+            offset: 0,
+            kind: ScalarKind::F32,
+            count: 1,
+            hint: FieldHint::None,
+        });
+        let channel = luna_ecs::ChannelDesc {
+            record,
+            capacity: 64,
+            payload_bytes: 0,
+        };
+        ctx.registry().register_channel(channel).unwrap();
+        ctx.provide_api(EVENTS_API, |_| luna_abi::status::NOT_FOUND)
+    }
+}
+
 /// A fresh project root named after `test`.
 fn root(test: &str) -> PathBuf {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("contract-{test}"));
@@ -260,4 +295,26 @@ fn a_codec_blob_of_an_unloaded_module_is_checked_for_syntax_only() {
     check(&offline, "[scene]\nnote = \"hello\"\n").unwrap();
     let err = check(&offline, "[scene]\nnote = { a = 1 }\n").unwrap_err();
     assert!(err.contains("has no codec"), "{err}");
+}
+
+#[test]
+fn contract_files_hold_channels_and_api_descriptions() {
+    let root = root("channels");
+    let app = app(&root, vec![Box::new(Events), Box::new(Combat)]);
+    let written = contract(&root, "game.events");
+    let id = app.registry.channel_id("game::Hit").unwrap();
+    let record = luna_app::reflect::describe(&app.registry.channel_desc(id).unwrap().record);
+    assert_eq!(
+        written["channels"],
+        json!([{ "name": "game::Hit", "record": record, "capacity": 64, "payload_bytes": 0 }])
+    );
+    let exports = app.exports("game.events").unwrap();
+    assert_eq!(written["apis"], json!(exports.apis));
+    assert_eq!(written["apis"][0]["functions"][0]["name"], "damage");
+    // A component keeps its descriptor's default beside its fields' defaults, as a script's
+    // types take it.
+    let combat = contract(&root, "game.combat");
+    let id = app.registry.component_id_by_name("game::Health").unwrap();
+    let described = luna_app::reflect::describe(app.registry.component_desc(id).unwrap());
+    assert_eq!(combat["components"][0]["default"], described["default"]);
 }
