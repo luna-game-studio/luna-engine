@@ -107,6 +107,24 @@ mod tier {
     }
 
     #[test]
+    fn every_app_of_a_process_that_loads_the_module_records_the_same_statuses() {
+        let _serial = serial();
+        let (manifest, lib) = install("statuses");
+        let statuses = |library: Option<&Path>| {
+            let app = counter(&manifest, library.map(|l| Library::File(l.into())));
+            let host = app.registry.find_singleton(luna_script::MODULE).unwrap();
+            let blob = app.registry.blob_id(luna_script::SCRIPTS).unwrap();
+            String::from_utf8(app.registry.blob(host, blob).unwrap().to_vec()).unwrap()
+        };
+        with_jit(Jit::Wait, || {
+            for library in [None, Some(lib.as_path())] {
+                let first = statuses(library);
+                assert_eq!(first, statuses(library), "{}", library.is_some());
+            }
+        });
+    }
+
+    #[test]
     fn a_stale_library_links_nothing_and_every_function_luna_tsc_types_goes_to_the_typed_tier() {
         let _serial = serial();
         let (manifest, lib) = install("stale-to-tier");
