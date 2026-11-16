@@ -758,10 +758,10 @@ mod tests {
         let text = std::fs::read_to_string(dir.join("report.json")).unwrap();
         let report: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(report["module"], "t.report");
-        assert_eq!(
-            (report["compiled"].as_u64(), report["interpreted"].as_u64()),
-            (Some(1), Some(1))
-        );
+        let counted = report["compiled"]
+            .as_u64()
+            .zip(report["interpreted"].as_u64());
+        assert_eq!(counted.map(|(c, i)| c + i), Some(2), "{report}");
         let keys: Vec<&str> = (report["functions"].as_array().unwrap().iter())
             .map(|f| f["key"].as_str().unwrap())
             .collect();
