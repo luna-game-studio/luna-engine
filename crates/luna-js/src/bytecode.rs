@@ -182,8 +182,8 @@ ops! {
     SetGlobal(Const, Reg, Slot): Global;
     /// Initialises a global `let`, `const` or class binding.
     InitGlobal(Const, Reg);
-    /// A `ReferenceError` when no global binding has the name.
-    CheckGlobal(Const);
+    /// Whether a global binding has the name.
+    HasGlobal(Reg, Const);
     DeleteGlobal(Reg, Const);
     /// Binds a function declaration of global code.
     DefineGlobalFunction(Const, Reg);
@@ -244,6 +244,151 @@ ops! {
     ForInStart(Reg, Reg);
     /// The next key of the walk in the second register, or a jump when there is none left.
     ForInNext(Reg, Reg, Jump);
+
+    /// An iterator record in three registers from the first one on (the iterator, its
+    /// `next`, whether it is done) for the iterable in the second.
+    GetIterator(Reg, Reg);
+    /// The next value of the iterator record in the second register, or `undefined` once
+    /// it is done.
+    IteratorStep(Reg, Reg);
+    /// The next value of the iterator record in the second register, or a jump when it is
+    /// done.
+    IteratorNext(Reg, Reg, Jump);
+    /// Closes the iterator record unless it is done, after a normal completion.
+    IteratorClose(Reg);
+    /// Closes the iterator record unless it is done, after a throw: what closing throws is
+    /// ignored.
+    IteratorCloseQuietly(Reg);
+    /// An array of the values the iterator record in the second register still gives.
+    IteratorRest(Reg, Reg);
+    /// Appends every value of the iterable in the second register to an array literal.
+    ArraySpread(Reg, Reg);
+    /// The result, the function, `this`, an array of the arguments.
+    CallArray(Reg, Reg, Reg, Reg, Slot): Call;
+    /// The result, the constructor, an array of the arguments.
+    ConstructArray(Reg, Reg, Reg, Slot): Call;
+    /// Copies the own enumerable properties of the second register's value to the object
+    /// in the first, but for the keys in the count of registers from the third on.
+    CopyDataProperties(Reg, Reg, Reg, Count);
+    /// A `TypeError` when the register holds `null` or `undefined`: what an object pattern
+    /// destructures.
+    CheckObjectCoercible(Reg);
+    /// Names the function in the first register after the property key in the second, with
+    /// `get ` (1) or `set ` (2) before it.
+    SetFunctionName(Reg, Reg, Int);
+    /// The template object of a tagged template's site.
+    GetTemplate(Reg, Const);
+
+    /// Makes the object in the second register the home object of the method in the first.
+    SetHome(Reg, Reg);
+    /// The instance initializer of the class constructor in the second register, or
+    /// `undefined`.
+    GetFields(Reg, Reg);
+    /// Gives the class constructor in the first register its instance initializer.
+    SetFields(Reg, Reg);
+    /// For a class's heritage in the third register: the prototype of its prototype in the
+    /// first, and the prototype of its constructor in the second.
+    ClassHeritage(Reg, Reg, Reg);
+    /// Makes the function in the first register a class constructor whose prototype is the
+    /// second register's value and whose `prototype` is the object in the third.
+    MakeClass(Reg, Reg, Reg);
+    /// A new object whose prototype is the second register's value.
+    NewObjectProto(Reg, Reg);
+    /// A class's method on the object in the first register, under the key in the second:
+    /// the function in the third as a method (0), getter (1) or setter (2), not enumerable.
+    DefineMethod(Reg, Reg, Reg, Int);
+    /// A class's field: the object, the key, the value; a `TypeError` when it cannot be.
+    InitField(Reg, Reg, Reg);
+    /// A new private name, described by the constant.
+    NewPrivateName(Reg, Const);
+    /// `result = object.#name`: the result, the object, the name.
+    GetPrivate(Reg, Reg, Reg);
+    /// `object.#name = value`: the object, the name, the value.
+    SetPrivate(Reg, Reg, Reg);
+    /// `#name in object`: the result, the name, the object.
+    HasPrivate(Reg, Reg, Reg);
+    /// Adds a private field: the object, the name, the value.
+    AddPrivate(Reg, Reg, Reg);
+    /// Adds a private method (0), getter (1) or setter (2): the object, the name, the
+    /// function.
+    AddPrivateMethod(Reg, Reg, Reg, Int);
+    /// The prototype of the home object of the method in the second register: where
+    /// `super.x` is looked up.
+    SuperBase(Reg, Reg);
+    /// `super[key]`: the result, the base, the key, `this`.
+    GetSuper(Reg, Reg, Reg, Reg);
+    /// `super[key] = value`: the base, the key, the value, `this`.
+    SetSuper(Reg, Reg, Reg, Reg);
+    /// The prototype of the constructor in the second register: what `super()` constructs.
+    SuperConstructor(Reg, Reg);
+    /// `super(...)`: the result, the constructor, `new.target`, an array of the arguments.
+    SuperConstruct(Reg, Reg, Reg, Reg);
+    /// Binds the `this` the variable reference in the first register holds to the value in
+    /// the second: a `ReferenceError` when it is bound already.
+    InitThis(Reg, Reg);
+    /// Throws a `ReferenceError` that the constant says.
+    ThrowReferenceError(Const);
+
+    /// Makes the generator object of a generator function's running frame, which then
+    /// suspends with it as the call's result.
+    InitialYield();
+    /// Suspends the generator with `{ value, done: false }` of the second register; once
+    /// resumed, the first holds the value sent in and the register after it how it was
+    /// resumed: 0 `next`, 1 `throw`, 2 `return`.
+    Yield(Reg, Reg);
+    /// As `Yield`, with the iterator result in the second register given as it is.
+    YieldResult(Reg, Reg);
+    /// After a `yield` that left the sent value in the register: goes on for `next`, throws
+    /// it for `throw`, and jumps for `return`.
+    ResumeAbrupt(Reg, Jump);
+    /// A step of `yield*` with the iterator record in the second register and the sent
+    /// value and how in the third and the one after it: the inner iterator's result in the
+    /// first, to yield; or its value in the first and a jump to the first target when it is
+    /// done, or to the second when the generator is to return it.
+    YieldStar(Reg, Reg, Reg, Jump, Jump);
+
+    /// Starts an async function's call: the promise it gives, which its frame settles.
+    AsyncStart();
+    /// `await` of the value in the second register: suspends until it settles; once
+    /// resumed, the first holds its value and the register after it 0, or the reason and 1.
+    Await(Reg, Reg);
+    /// An async generator's `yield` of the value in the second register, awaited already:
+    /// settles the oldest request, then goes on with the next one or suspends; the first
+    /// register and the one after it receive how, as for `Yield`.
+    AsyncYield(Reg, Reg);
+    /// Throws a `TypeError` that the constant says.
+    ThrowTypeError(Const);
+    /// The iterator record of `for await` and an async generator's `yield*` in the three
+    /// registers from the first, for the value in the second: from `[Symbol.asyncIterator]`,
+    /// or a sync iterator made async.
+    GetAsyncIterator(Reg, Reg);
+    /// Calls the record's `next` (in the second register's record) into the first register,
+    /// marking the record done until a value comes.
+    IteratorCall(Reg, Reg);
+    /// The value of the iterator result in the second register, into the first; a jump when
+    /// it is done, and the record in the third no longer done when it is not.
+    IteratorValue(Reg, Reg, Reg, Jump);
+    /// For closing an async iterator: calls the record's `return` into the first register,
+    /// or jumps when the record is done or has no `return`.
+    AsyncCloseCall(Reg, Reg, Jump);
+    /// A `TypeError` unless the register holds an object.
+    CheckObject(Reg);
+    /// A step of an async generator's `yield*`: as `YieldStar` up to the call, whose result
+    /// is then awaited; jumps to the first target for a `throw` the inner iterator has no
+    /// method for, to the second for a `return` it has none for.
+    YieldStarCall(Reg, Reg, Reg, Jump, Jump);
+    /// After the awaited result of `YieldStarCall` in the first register: its value in the
+    /// first, and a jump to the first target when it is done after `next` or `throw`, to
+    /// the second after `return`; the register in the second and the one after it are how.
+    YieldStarResult(Reg, Reg, Jump, Jump);
+    /// Jumps when the generator was resumed with `return`, its value in the register.
+    JumpIfReturned(Reg, Jump);
+    /// `__proto__: value` in an object literal: the prototype of the new object in the first
+    /// register becomes the second's value when that is an object or `null`.
+    SetLiteralProto(Reg, Reg);
+    /// Gives the global `var` twin of a function declared in a block the value in the
+    /// register, when the script's instantiation made the twin.
+    SetGlobalTwin(Const, Reg);
 }
 
 impl Op {
@@ -261,6 +406,9 @@ pub enum Constant {
     Name(Name),
     /// A nested function.
     Code(Ref<Code>),
+    /// A tagged template's strings: each cooked one (`None` where an escape is invalid), and
+    /// each raw one.
+    Template(Box<[Option<JsString>]>, Box<[JsString]>),
 }
 
 /// Where an instruction range hands an exception to.
@@ -337,6 +485,56 @@ pub enum CodeKind {
     Arrow,
     /// A method, a getter or a setter: called, never constructed.
     Method,
+    /// The constructor of a class without `extends`: constructed, never called.
+    BaseConstructor,
+    /// The constructor of a class with `extends`: `this` is bound by `super()`.
+    DerivedConstructor,
+    /// A generator function or method: a call makes a generator object.
+    Generator,
+    /// An async function or method: a call gives a promise.
+    Async,
+    /// An async arrow function.
+    AsyncArrow,
+    /// An async generator function or method.
+    AsyncGenerator,
+}
+
+impl CodeKind {
+    /// Whether the code is an arrow's: `this` and `new.target` are where it was made.
+    pub fn is_arrow(self) -> bool {
+        matches!(self, CodeKind::Arrow | CodeKind::AsyncArrow)
+    }
+
+    /// Whether a call of the code gives a promise its frame settles.
+    pub fn is_async(self) -> bool {
+        matches!(self, CodeKind::Async | CodeKind::AsyncArrow)
+    }
+
+    /// Whether a call of the code makes a generator object.
+    pub fn is_generator(self) -> bool {
+        matches!(self, CodeKind::Generator | CodeKind::AsyncGenerator)
+    }
+
+    /// Whether the code's frame may suspend and move off the value stack.
+    pub fn suspends(self) -> bool {
+        self.is_async() || self.is_generator()
+    }
+
+    /// Whether `new` can be applied to a function of this code.
+    pub fn constructs(self) -> bool {
+        matches!(
+            self,
+            CodeKind::Function | CodeKind::BaseConstructor | CodeKind::DerivedConstructor
+        )
+    }
+
+    /// Whether the code is a class's constructor, which a call without `new` refuses.
+    pub fn is_class_constructor(self) -> bool {
+        matches!(
+            self,
+            CodeKind::BaseConstructor | CodeKind::DerivedConstructor
+        )
+    }
 }
 
 /// The compiled form of a function or a script.
@@ -386,10 +584,14 @@ pub struct Globals {
     pub functions: Vec<Name>,
     /// The `let`, `const` and class names, and whether each is a constant.
     pub lexicals: Vec<(Name, bool)>,
+    /// The names of the `var` twins of functions declared in blocks (ECMA-262 B.3.2.2):
+    /// each made only where no global lexical binding has the name and the global object
+    /// can take it, and skipped, with no error, otherwise.
+    pub twins: Vec<Name>,
 }
 
 impl Accounted for Code {
-    const SIZE: u64 = 240;
+    const SIZE: u64 = 264;
 
     fn extra(&self) -> u64 {
         let tables = 16 * self.constants.len() + 16 * self.handlers.len();
@@ -427,6 +629,14 @@ impl Code {
         match &self.constants[index as usize] {
             Constant::Code(code) => code,
             _ => panic!("the constant is a function"),
+        }
+    }
+
+    /// The strings of the tagged template at `index` of the constant pool.
+    pub fn template(&self, index: u32) -> (&[Option<JsString>], &[JsString]) {
+        match &self.constants[index as usize] {
+            Constant::Template(cooked, raw) => (cooked, raw),
+            _ => panic!("the constant is a template"),
         }
     }
 
@@ -528,6 +738,10 @@ pub fn disassemble(rt: &Runtime, code: &Code) -> String {
                     Constant::Name(name) => write!(text, "{separator}{}", rt.describe(name.atom())),
                     Constant::Code(nested) => {
                         write!(text, "{separator}function {:?}", text_of(&nested.name))
+                    }
+                    Constant::Template(_, raw) => {
+                        let raw: Vec<String> = raw.iter().map(text_of).collect();
+                        write!(text, "{separator}template {raw:?}")
                     }
                     Constant::Value(value) => match JsString::from_value(value) {
                         Some(string) => write!(text, "{separator}{string:?}"),
@@ -704,7 +918,7 @@ impl Builder {
                 Some(string) => ConstantKey::String(string),
                 None => ConstantKey::Bits(value.bits()),
             },
-            Constant::Code(_) => {
+            Constant::Code(_) | Constant::Template(..) => {
                 self.constants.push(constant);
                 return self.constants.len() as u32 - 1;
             }

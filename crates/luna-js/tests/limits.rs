@@ -68,8 +68,14 @@ fn a_loop_without_calls_runs_out_of_fuel_at_its_back_edges() {
     // A unit per time round the loop.
     assert_eq!(counts[1] - counts[0], 100.0);
     // Compiling charged a unit per byte of the source first; the increment after the last
-    // back-edge that had its unit ran too.
-    assert_eq!(counts[0], (10_000 - source.len() + 1) as f64);
+    // back-edge that had its unit ran too. A few units go to lookups that probed far in the
+    // tables of atoms and shapes, which depend on what else the realm holds.
+    let most = (10_000 - source.len() + 1) as f64;
+    assert!(
+        (most - 8.0..=most).contains(&counts[0]),
+        "{} rounds, not just below {most}",
+        counts[0]
+    );
 }
 
 #[test]
@@ -656,6 +662,21 @@ fn long_work() -> Vec<(&'static str, String, String)> {
             colliding,
             "for (var n = 0; n < 4096; n++) o[names[n]];",
         ),
+        (
+            "a step of an iterator",
+            "var a = []; a.length = 100000;",
+            "[...a];",
+        ),
+        (
+            "CopyDataProperties",
+            "var o = {}; for (var i = 0; i < 100000; i++) o['k' + i] = i;",
+            "({ ...o });",
+        ),
+        (
+            "Promise.all, allSettled, any and race",
+            "var a = []; a.length = 100000;",
+            "Promise.all(a);",
+        ),
         // The walk's units are owed, and the call after it pays them.
         (
             "a walk along a prototype chain",
@@ -919,6 +940,27 @@ fn every_long_built_in_stops_on_a_small_budget() {
         let thrown = host.run("work.js", &work).unwrap_err();
         assert_eq!(thrown.terminated, Some(Terminated::Fuel), "{name}");
     }
+}
+
+#[test]
+fn the_values_a_rest_element_collects_while_its_iterator_runs_count_against_the_cap() {
+    // Each iterator, at its 20,000th value, is the source of another rest element: 256
+    // lists at once until the stack is full, unless they count.
+    let script = "
+        function make() {
+            var n = 0;
+            return { [Symbol.iterator]: function () { return this; },
+                     next: function () {
+                         if (++n === 20000) { depth++; var [...rest] = make(); }
+                         return { value: n, done: n > 20000 };
+                     } };
+        }
+        var [...rest] = make();";
+    let mut host = with_memory(baseline() + 2 * 1024 * 1024);
+    let source = format!("var depth = 0; try {{ {script} }} catch (e) {{ print(e.message); }}");
+    let thrown = host.run("test.js", &source).unwrap_err();
+    assert_eq!(thrown.terminated, Some(Terminated::Memory));
+    assert!(global_number(&mut host, "depth") < 200.0);
 }
 
 #[test]
@@ -1306,4 +1348,64 @@ fn a_compile_that_owes_more_than_the_fuel_left_stops_out_of_fuel() {
     // Stopped before the first key is read; all three were read and written, 2.4 s in a
     // debug build here (Intel Core i5-14490F), before the fuel was checked.
     assert!(took.as_secs_f64() < 0.5, "{took:?}");
+}
+
+#[test]
+fn a_spread_call_takes_at_most_as_many_arguments_as_apply() {
+    let mut host = Host::new();
+    let source = "var at = []; at.length = 65535; var over = []; over.length = 65536;
+        function count() { return arguments.length; }
+        print(Object.is(...at), count(...at), new Array(...at).length);
+        for (var call of [() => Object.is(...over), () => count(...over), () => new Array(...over),
+                          () => Math.max.apply(null, over)]) {
+            try { call(); print('called'); } catch (error) { print(error.constructor.name); }
+        }";
+    host.run("test.js", source).unwrap();
+    assert_eq!(
+        host.take_output(),
+        "true 65535 65535\nRangeError\nRangeError\nRangeError\nRangeError\n"
+    );
+}
+
+#[test]
+fn a_spread_call_s_list_of_arguments_takes_room_under_the_cap() {
+    // The compiler's array of 65,535 arguments is 512 KiB, and so is the list copied from it.
+    for (room, ended) in [(768, Some(Terminated::Memory)), (2048, None)] {
+        let mut host = Host::new();
+        host.run("setup.js", "var at = []; at.length = 65535;")
+            .unwrap();
+        host.rt.collect();
+        let cap = host.rt.heap.accounted() + room * 1024;
+        host.rt.heap.set_cap(Some(cap));
+        let result = host.run("work.js", "Object.is(...at);");
+        assert_eq!(
+            result.err().and_then(|thrown| thrown.terminated),
+            ended,
+            "{room} KiB"
+        );
+    }
+}
+
+#[test]
+fn a_realm_keeps_a_tagged_template_s_object_only_while_its_script_lives() {
+    let mut host = Host::new();
+    host.run("setup.js", "function tag(strings) { return strings; }")
+        .unwrap();
+    let mut accounted = Vec::new();
+    for round in 0..2 {
+        for script in 0..1000 {
+            let source = format!("tag`round {round} script {script} ${{1}}`;");
+            host.run("tagged.js", &source).unwrap();
+        }
+        host.rt.collect();
+        accounted.push(host.rt.heap.accounted());
+    }
+    // A script, its code and its template object are more than 400 bytes.
+    assert!(accounted[1] < accounted[0] + 100_000, "{accounted:?}");
+    // While its function lives, a site gives the same object each time it runs.
+    let source = "function site() { return tag`kept`; } var first = site();
+        for (var i = 0; i < 2000; i++) tag`gone ${i}`;
+        print(first === site());";
+    host.run("site.js", source).unwrap();
+    assert_eq!(host.take_output(), "true\n");
 }

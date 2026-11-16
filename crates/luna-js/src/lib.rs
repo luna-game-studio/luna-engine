@@ -28,6 +28,7 @@ pub mod heap;
 pub mod interp;
 #[cfg(feature = "intl")]
 pub mod intl;
+mod job;
 pub mod limits;
 pub mod object;
 pub mod realm;
@@ -38,5 +39,6 @@ pub mod string;
 pub mod testing;
 pub mod unicode;
 
+pub use job::Rejection;
 pub use object::Completion;
 pub use runtime::{Exception, Position, Runtime};

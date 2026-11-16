@@ -4,7 +4,9 @@
 #![forbid(unsafe_code)]
 
 use crate::atom::{Atom, Name};
-use crate::bytecode::Globals;
+use std::collections::HashMap;
+
+use crate::bytecode::{Code, Globals};
 use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
 use crate::interp::VarRef;
 use crate::object::{
@@ -59,9 +61,24 @@ pub enum Intrinsic {
     Json,
     Date,
     DatePrototype,
+    IteratorPrototype,
+    ArrayIteratorPrototype,
+    StringIteratorPrototype,
+    /// `Array.prototype.values`: also an `arguments` object's `[Symbol.iterator]`.
+    ArrayPrototypeValues,
+    /// `%GeneratorFunction.prototype%`: what a generator function inherits from.
+    GeneratorFunctionPrototype,
+    /// `%GeneratorPrototype%`: what a generator object inherits from.
+    GeneratorPrototype,
+    Promise,
+    PromisePrototype,
+    AsyncFunctionPrototype,
+    AsyncGeneratorFunctionPrototype,
+    AsyncGeneratorPrototype,
+    AsyncIteratorPrototype,
+    AsyncFromSyncIteratorPrototype,
     RegExp,
     RegExpPrototype,
-    IteratorPrototype,
     RegExpStringIteratorPrototype,
     /// The `Intl` object and its constructors and prototypes, with the feature `intl`.
     Intl,
@@ -110,6 +127,9 @@ struct Lexical {
     constant: bool,
 }
 
+/// The template objects of one code's tagged templates: each site's constant and object.
+type Sites = Vec<(u32, Value)>;
+
 /// A realm.
 pub struct Realm {
     /// Each intrinsic, or `undefined` until it is created.
@@ -120,6 +140,16 @@ pub struct Realm {
     lexicals: Vec<Lexical>,
     /// Where in `lexicals` each name is.
     lexical_index: AtomMap<u32>,
+    /// The template objects of the tagged templates' sites that ran in the realm, by the
+    /// code they are in: the code, and each site's constant and object. The code is held so
+    /// that its address, which finds it in `template_index`, is not another code's; its
+    /// entry goes once nothing else holds it, when none of its sites can run again.
+    templates: Vec<(Ref<Code>, Sites)>,
+    template_index: HashMap<u64, usize>,
+    /// How many sites `templates` has.
+    sites: usize,
+    /// How many codes `templates` kept when it last let go of those nothing else holds.
+    kept: usize,
 }
 
 impl Realm {
@@ -133,6 +163,35 @@ impl Realm {
         self.global.clone()
     }
 
+    /// The template object of the site `key`: the bits of its code as a value, and its
+    /// constant.
+    pub(crate) fn template(&self, (code, site): (u64, u32)) -> Option<Value> {
+        let index = *self.template_index.get(&code)?;
+        let sites = &self.templates[index].1;
+        let (_, found) = sites.iter().find(|(index, _)| *index == site)?;
+        Some(found.clone())
+    }
+
+    pub(crate) fn add_template(&mut self, code: Ref<Code>, index: u32, template: Value) {
+        if self.templates.len() >= 2 * self.kept.max(32) {
+            self.templates.retain(|(code, _)| code.count() > 1);
+            self.sites = self.templates.iter().map(|(_, sites)| sites.len()).sum();
+            self.kept = self.templates.len();
+            self.template_index.clear();
+            for (at, (code, _)) in self.templates.iter().enumerate() {
+                let key: Value = code.clone().into();
+                self.template_index.insert(key.bits(), at);
+            }
+        }
+        let key: Value = code.clone().into();
+        let at = *self.template_index.entry(key.bits()).or_insert_with(|| {
+            self.templates.push((code, Vec::new()));
+            self.templates.len() - 1
+        });
+        self.templates[at].1.push((index, template));
+        self.sites += 1;
+    }
+
     /// Records `value` as the intrinsic `which`.
     pub fn set_intrinsic(&mut self, which: Intrinsic, value: Value) {
         self.intrinsics[which as usize] = value;
@@ -140,10 +199,10 @@ impl Realm {
 }
 
 impl Accounted for Realm {
-    const SIZE: u64 = 96 + 8 * Intrinsic::COUNT as u64;
+    const SIZE: u64 = 184 + 8 * Intrinsic::COUNT as u64;
 
     fn extra(&self) -> u64 {
-        40 * self.lexicals.len() as u64
+        40 * self.lexicals.len() as u64 + 48 * self.templates.len() as u64 + 24 * self.sites as u64
     }
 }
 
@@ -157,6 +216,12 @@ impl Trace for Realm {
         self.lexicals
             .iter()
             .for_each(|lexical| tracer.value(&lexical.cell));
+        for (code, sites) in &self.templates {
+            tracer.cell(code);
+            sites
+                .iter()
+                .for_each(|(_, template)| tracer.value(template));
+        }
     }
 }
 
@@ -176,6 +241,10 @@ impl Runtime {
             global: Value::UNDEFINED,
             lexicals: Vec::new(),
             lexical_index: AtomMap::default(),
+            templates: Vec::new(),
+            template_index: HashMap::new(),
+            sites: 0,
+            kept: 0,
         });
         let outer = self.enter(&realm);
 
@@ -337,6 +406,17 @@ impl Runtime {
         self.get(&global, name.atom(), &receiver).map(Some)
     }
 
+    /// Gives a function declared in a block its global twin's value, as sloppy code
+    /// assigns it. Where instantiation did not make the twin, a lexical binding has the
+    /// name, or the global object neither has the property nor takes one, so the
+    /// assignment does nothing either.
+    pub(crate) fn set_global_twin(&mut self, name: &Name, value: Value) -> Result<(), Exception> {
+        if self.lexical(name.atom()).is_some() {
+            return Ok(());
+        }
+        self.set_global(name, value, false)
+    }
+
     /// Assigns the global binding `name`. Without one, sloppy code makes a property of the
     /// global object and strict code throws.
     pub(crate) fn set_global(
@@ -471,6 +551,12 @@ impl Runtime {
                 return Err(cannot(self, name));
             }
             if !has {
+                self.define_own_property(&global, name, &binding)?;
+            }
+        }
+        for name in &globals.twins {
+            let has = self.get_own_property(&global, name.atom())?.is_some();
+            if self.lexical(name.atom()).is_none() && !has && extensible {
                 self.define_own_property(&global, name, &binding)?;
             }
         }

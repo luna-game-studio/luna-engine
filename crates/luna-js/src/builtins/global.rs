@@ -75,6 +75,7 @@ pub(super) fn install(rt: &mut Runtime) {
             ("JSON", Intrinsic::Json),
         ],
     );
+    name(rt, &[("Promise", Intrinsic::Promise)]);
     #[cfg(feature = "intl")]
     name(rt, &[("Intl", Intrinsic::Intl)]);
 }

@@ -7,6 +7,7 @@
 
 mod array;
 mod function;
+mod private;
 
 use crate::atom::{Atom, Key, Name, array_index};
 use crate::bigint::BigInt;
@@ -19,6 +20,7 @@ use crate::string::{JsString, comparison_units};
 pub use crate::shape::Flags;
 pub use function::{Bound, Call, Completion, Function, NativeFn};
 pub(crate) use function::{Callee, FunctionKind, function_to_string, throw_type_error};
+pub(crate) use private::PrivateKind;
 
 /// A reference to an object.
 pub type Object = Ref<JsObject>;
@@ -62,15 +64,19 @@ pub enum Class {
     SharedArrayBuffer,
     TypedArray,
     DataView,
-    Promise,
+    Promise(Box<crate::builtins::promise::PromiseData>),
     Proxy,
-    Generator,
+    Generator(Box<crate::interp::generator::GeneratorData>),
     AsyncGenerator,
     IteratorHelper,
     ModuleNamespace,
     /// An object of an Intl constructor, with its internal slots.
     #[cfg(feature = "intl")]
     Intl(Box<crate::intl::Slots>),
+    ArrayIterator(Box<crate::builtins::iterator::ArrayIteration>),
+    StringIterator(Box<crate::builtins::iterator::StringIteration>),
+    /// What only the engine reads: what a native function keeps for one promise or call.
+    Record(Box<Vec<Value>>),
 }
 
 /// An object.
@@ -118,6 +124,10 @@ impl Accounted for JsObject {
             Class::Array(Some(elements)) => 8 * elements.len() as u64,
             Class::Function(function) => function.accounted(),
             Class::BoundFunction(bound) => 56 + 8 * bound.args.len() as u64,
+            Class::ArrayIterator(_) | Class::StringIterator(_) => 24,
+            Class::Generator(generator) => generator.accounted(),
+            Class::Promise(promise) => promise.accounted(),
+            Class::Record(values) => 8 * values.len() as u64,
             Class::RegExpStringIterator(_) => 40,
             #[cfg(feature = "intl")]
             Class::Intl(slots) => slots.accounted(),
@@ -148,6 +158,11 @@ impl Trace for JsObject {
             | Class::String(value)
             | Class::Symbol(value)
             | Class::BigInt(value) => tracer.value(value),
+            Class::ArrayIterator(state) => tracer.value(&state.target),
+            Class::StringIterator(state) => tracer.value(&state.string),
+            Class::Generator(generator) => generator.trace(tracer),
+            Class::Promise(promise) => promise.trace(tracer),
+            Class::Record(values) => values.iter().for_each(|value| tracer.value(value)),
             Class::RegExp(pattern) => tracer.cell(pattern),
             Class::RegExpStringIterator(iteration) => iteration.trace(tracer),
             #[cfg(feature = "intl")]
@@ -950,6 +965,8 @@ impl Runtime {
         let (mut indices, mut strings, mut symbols) = (Vec::new(), Vec::new(), Vec::new());
         for prop in self.heap.get(&payload.shape).props() {
             match self.atoms.key(prop.key.atom()) {
+                // A class's private names are no keys of the object's.
+                Key::Symbol(_) if prop.key.symbol().is_some_and(|symbol| symbol.is_private()) => {}
                 Key::Symbol(_) => symbols.push(prop.key.clone()),
                 _ => match self.array_index(prop.key.atom()) {
                     Some(index) => indices.push((index, prop.key.clone())),

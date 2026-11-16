@@ -5,17 +5,21 @@
 
 mod annex_b;
 mod array;
+mod async_;
 mod bigint;
 mod boolean;
 pub(crate) mod date;
 mod date_parse;
 mod error;
 mod function;
+mod generator;
 mod global;
+pub(crate) mod iterator;
 mod json;
 mod math;
 mod number;
 mod object;
+pub(crate) mod promise;
 pub(crate) mod regexp;
 mod string;
 mod symbol;
@@ -56,6 +60,10 @@ pub(crate) fn install(rt: &mut Runtime) {
     boolean::install(rt);
     symbol::install(rt);
     math::install(rt);
+    iterator::install(rt);
+    generator::install(rt);
+    promise::install(rt);
+    async_::install(rt);
     number::install(rt);
     bigint::install(rt);
     json::install(rt);

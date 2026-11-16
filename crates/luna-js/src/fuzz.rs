@@ -18,6 +18,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use crate::regexp::{Budget, Flags, Program};
 use crate::testing::oracle::{Ended, Outcome, difference, program, run};
 
 /// The edge values operands take, as JavaScript writes them.
@@ -243,9 +244,9 @@ const CALLS: &[&str] = &[
     "BigInt.asUintN(@, @)",
     "BigInt(@).toString(@)",
     "BigInt(@).toString(36)",
-    "Object(@) + 1n",
-    "-(@) * (@ - 3n)",
-    "(@) ** 3n",
+    "(Object(@) + 1n)",
+    "(-(@) * (@ - 3n))",
+    "((@) ** 3n)",
     "String(@).at(@)",
     "String(@).charAt(@)",
     "String(@).charCodeAt(@)",
@@ -296,8 +297,8 @@ const CALLS: &[&str] = &[
     "JSON.stringify({ a: @, b: @, c: @ }, [\"c\", \"a\"])",
     "JSON.stringify([@, @], function (k, v) { return typeof v === \"number\" ? v + 1 : v; })",
     "JSON.parse(String(@))",
-    "JSON.parse(JSON.stringify([@, { k: @ }]))",
-    "JSON.parse(JSON.stringify({ a: @, b: [@] }), function (k, v) { return typeof v === \"string\" ? k + v : v; })",
+    "JSON.parse(JSON.stringify([flat(@), { k: flat(@) }]))",
+    "JSON.parse(JSON.stringify({ a: flat(@), b: [flat(@)] }), function (k, v) { return typeof v === \"string\" ? k + v : v; })",
     "new Date(@).getTime()",
     "new Date(@, @).toISOString()",
     "new Date(@, @, @, @).toString()",
@@ -461,6 +462,20 @@ fn apply(operator: usize, left: &str, right: &str) -> String {
             (_, sign) => format!("(t = ({left}), [t{sign}, t])"),
         },
     }
+}
+
+/// Whether `pattern` compiles with `flags`, as a literal's must.
+fn compiles(pattern: &str, flags: &str) -> bool {
+    let flags: Vec<u16> = flags.encode_utf16().collect();
+    let Ok(flags) = Flags::parse(&flags) else {
+        return false;
+    };
+    let pattern: Vec<u16> = pattern.encode_utf16().collect();
+    let mut budget = Budget {
+        fuel: u64::MAX,
+        memory: u64::MAX,
+    };
+    matches!(Program::compile(&pattern, flags, &mut budget), Ok(Ok(_)))
 }
 
 /// The statement `body`, with what it throws printed.
@@ -713,12 +728,11 @@ impl Generator {
 
     /// A statement over a generated regular expression: `exec` twice with `lastIndex`, or
     /// one of `String.prototype`'s methods of regular expressions. Seldom the expression is
-    /// a literal, which a wrong pattern makes an early error of the whole program.
+    /// a literal, and only of a pattern that compiles: a wrong one would make the whole
+    /// program an early error, where `new RegExp` throws a `SyntaxError` the program prints.
     fn regexp(&mut self) -> String {
         let (pattern, flags) = (self.pattern(), *self.rng.pick(PATTERN_FLAGS));
-        // A literal whose last backslash would escape its closing slash is not written.
-        let open = pattern.len() - pattern.trim_end_matches('\\').len();
-        let made = match self.rng.chance(3) && open % 2 == 0 {
+        let made = match self.rng.chance(3) && compiles(&pattern, flags) {
             true => format!("/{}/{flags}", pattern.replace('/', "\\/")),
             false => format!(
                 "new RegExp(\"{}\", \"{flags}\")",
@@ -911,6 +925,157 @@ impl Generator {
         [declaration, guarded(&call)]
     }
 
+    /// A value an iteration or a pattern takes: an array, a string, or any expression.
+    fn iterable(&mut self) -> String {
+        match self.rng.below(4) {
+            0 if !self.arrays.is_empty() => self.rng.pick(&self.arrays).clone(),
+            1 => format!(
+                "\"{}\"",
+                ["", "ab", "a\\uD83D\\uDE00b", "\\uDC00x"][self.rng.below(4)]
+            ),
+            2 => format!("[{}, , {}]", self.expr(2), self.expr(2)),
+            _ => self.expr(2),
+        }
+    }
+
+    /// A statement of the syntax ES2015 and later add: destructuring, spread, iteration,
+    /// templates and computed keys.
+    fn modern(&mut self) -> String {
+        let n = self.next;
+        self.next += 1;
+        let body = match self.rng.below(9) {
+            0 => {
+                let (value, default) = (self.iterable(), self.expr(2));
+                format!("var [p{n}, , q{n} = {default}, ...r{n}] = {value}; out(p{n}, q{n}, r{n});")
+            }
+            1 => {
+                let (value, default) = (self.expr(2), self.expr(2));
+                let key = self.rng.pick(PROPERTIES);
+                format!(
+                    "var {{ {key}: p{n}, b: q{n} = {default}, ...r{n} }} = keyed({value}); out(p{n}, q{n}, r{n});"
+                )
+            }
+            2 => format!(
+                "out([{}, ...{}, {}]);",
+                self.expr(2),
+                self.iterable(),
+                self.expr(1)
+            ),
+            3 => format!(
+                "out({{ a: {}, ...keyed({}), b: 1 }});",
+                self.expr(2),
+                self.expr(2)
+            ),
+            4 => {
+                let leave = ["", "break;", "continue;"][self.rng.below(3)];
+                // Eight turns at most: a function the body calls may push to the array.
+                format!(
+                    "var w{n} = 0; for (const v{n} of {}) {{ if (++w{n} > 8) break; out(v{n}); if ({}) {{ {leave} }} }}",
+                    self.iterable(),
+                    self.expr(1)
+                )
+            }
+            5 if self.assignable.len() > 1 => {
+                let a = self.rng.pick(&self.assignable).clone();
+                let b = self.rng.pick(&self.assignable).clone();
+                format!("[{a}, {b}] = [{b}, {a}]; out({a}, {b});")
+            }
+            6 => format!(
+                "out(((s, ...v) => [s, s.raw, v])`x${{{}}}y\\n${{{}}}`);",
+                self.expr(2),
+                self.expr(2)
+            ),
+            7 => format!(
+                "out({{ [{}]: {}, [\"k\" + {}]: () => 0 }});",
+                self.expr(1),
+                self.expr(2),
+                self.expr(1)
+            ),
+            _ => format!(
+                "out(Math.max(...[{}, 2]), String(...{}));",
+                self.expr(1),
+                self.iterable()
+            ),
+        };
+        guarded(&body)
+    }
+
+    /// A class with public, private and static fields, methods and accessors, and a class
+    /// that extends it, used at once.
+    fn class(&mut self) -> String {
+        let n = self.next;
+        self.next += 1;
+        let (a, b, c) = (self.expr(2), self.expr(2), self.expr(2));
+        let base = format!(
+            "class C{n} {{ #p = {a}; q = this.#p; static s = {b}; \
+             constructor(x) {{ this.x = x; }} m(y) {{ return [this.#p, this.x, y]; }} \
+             get g() {{ return this.#p; }} set g(v) {{ this.#p = v; }} \
+             #h() {{ return this.q; }} h() {{ return this.#h(); }} \
+             static has(o) {{ return #p in o; }} }}"
+        );
+        let derived = format!(
+            "class D{n} extends C{n} {{ #r = 1; constructor(x) {{ super(x); this.#r = x; }} \
+             m(y) {{ return [super.m(y), this.#r]; }} static {{ this.t = super.s; }} }}"
+        );
+        let uses = format!(
+            "var d{n} = new D{n}({c}); out(d{n}.m({a}), d{n}.g, d{n}.h(), C{n}.has(d{n}), \
+             C{n}.has({{}}), D{n}.t); d{n}.g = {b}; out(d{n}.g, Object.keys(d{n}));"
+        );
+        guarded(&format!("{base} {derived} {uses}"))
+    }
+
+    /// A generator with `yield`, `yield*` and a `finally`, stepped, spread and closed.
+    fn generator(&mut self) -> String {
+        let n = self.next;
+        self.next += 1;
+        let (b, c, d, e) = (self.expr(2), self.expr(2), self.expr(2), self.expr(2));
+        let body = format!(
+            "function* G{n}(a) {{ var s = yield a; yield* [s, {b}]; \
+             try {{ yield {c}; }} finally {{ out(\"f{n}\"); }} return a; }} \
+             var i{n} = G{n}({d}); var r{n} = i{n}.next(); out(r{n}.value, r{n}.done); \
+             r{n} = i{n}.next({e}); out(r{n}.value, r{n}.done); out([...G{n}({b})]); \
+             r{n} = i{n}.return({c}); out(r{n}.value, r{n}.done); out(i{n}.next().done);"
+        );
+        guarded(&body)
+    }
+
+    /// An async function with `await`, a chain of promises and an async generator read by
+    /// `for await`, whose output comes in the order the job queue runs them.
+    fn asynchronous(&mut self) -> String {
+        let n = self.next;
+        self.next += 1;
+        let (b, c, d, e) = (self.expr(2), self.expr(2), self.expr(2), self.expr(2));
+        let body = format!(
+            "async function A{n}(a) {{ out(\"a{n}\", a); var s = await a; \
+             try {{ await Promise.reject({b}); }} catch (x) {{ out(\"c{n}\", x, s); }} \
+             return {c}; }} \
+             async function* G{n}(a) {{ yield a; yield* [{b}, Promise.resolve({c})]; \
+             try {{ yield await {d}; }} finally {{ out(\"f{n}\"); }} }} \
+             A{n}({d}).then(v => out(\"t{n}\", v)); \
+             Promise.resolve({e}).then(v => {{ out(\"p{n}\", v); throw {b}; }}) \
+             .catch(x => out(\"r{n}\", x)).finally(() => out(\"z{n}\")); \
+             (async () => {{ for await (var v of G{n}({e})) out(\"g{n}\", v); }})(); \
+             Promise.all([{b}, A{n}({c})]).then(v => out(\"l{n}\", v)); out(\"s{n}\");"
+        );
+        guarded(&body)
+    }
+
+    /// Sloppy code's Annex B: functions declared in blocks and as an `if` clause, read
+    /// before and after, `__proto__` in a literal, and legacy octal literals and escapes.
+    fn annex_b(&mut self) -> String {
+        let n = self.next;
+        self.next += 1;
+        let (a, b, c) = (self.expr(2), self.expr(2), self.expr(2));
+        let condition = self.boolean();
+        let body = format!(
+            "out(typeof B{n}); {{ out(typeof B{n}); function B{n}() {{ return {a}; }} }} \
+             out(B{n}()); if ({condition}) function I{n}() {{ return {b}; }} out(typeof I{n}); \
+             var P{n} = {{ __proto__: {{ p: {c} }}, q: 010 }}; out(P{n}.p, P{n}.q, \"\\101\\7\" === \"A\\x07\"); \
+             {{ let L{n} = {a}; {{ function L{n}() {{}} }} out(L{n}); }}"
+        );
+        format!("try {{ {body} }} catch (e) {{ out(e); }}")
+    }
+
     /// A declaration of a variable, an object or an array.
     fn declaration(&mut self) -> String {
         let n = self.next;
@@ -1004,10 +1169,15 @@ pub fn generate(seed: u64) -> Generated {
     }
     for _ in 0..25 + g.rng.below(25) {
         match g.rng.below(100) {
-            0..=59 => statements.push(g.simple()),
+            0..=51 => statements.push(g.simple()),
+            52 | 53 => statements.push(g.annex_b()),
+            54 | 55 => statements.push(g.asynchronous()),
+            56 | 57 => statements.push(g.generator()),
+            58 | 59 => statements.push(g.class()),
             60..=79 => statements.push(g.compound()),
             80..=88 if g.functions < 4 => statements.extend(g.function()),
-            89..=96 => statements.push(g.declaration()),
+            89..=92 => statements.push(g.modern()),
+            93..=96 => statements.push(g.declaration()),
             // Seldom, what a statement throws ends the program.
             97 => statements.push(format!("out({});", g.expr(3))),
             98 if g.rng.chance(25) => statements.push(format!("throw {};", g.expr(2))),
@@ -1101,6 +1271,8 @@ pub fn check(seed: u64, oracle: &mut dyn FnMut(&str) -> Result<Outcome, String>)
                 Some((luna, oracle)) => difference(&name, &luna, &oracle),
                 None => difference(&name, &luna, &oracle),
             },
+            // Neither ended: each met its limit.
+            (Err(_), Err(_)) => None,
             (Err(failed), _) | (_, Err(failed)) => Some(format!("{name}: {failed}")),
         }
     };

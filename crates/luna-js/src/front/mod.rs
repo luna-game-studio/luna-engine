@@ -4,17 +4,27 @@
 
 #![forbid(unsafe_code)]
 
+mod annex_b;
 mod depth;
 mod nesting;
 
 use oxc_allocator::Allocator;
-use oxc_ast::ast::Program;
+use std::collections::HashSet;
+
+use oxc_ast::ast::{
+    ArrowFunctionExpression, Function, IdentifierReference, Program, PropertyDefinition,
+    StaticBlock,
+};
+use oxc_ast_visit::{Visit, walk};
 use oxc_diagnostics::OxcDiagnostic;
 use oxc_parser::{ParseOptions, Parser};
-use oxc_semantic::{ScopeFlags, ScopeId, Scoping, Semantic, SemanticBuilder, SymbolId};
+use oxc_semantic::{
+    ReferenceId, ScopeFlags, ScopeId, Scoping, Semantic, SemanticBuilder, SymbolId,
+};
 use oxc_span::SourceType;
 
 use crate::limits::Terminated;
+pub(crate) use annex_b::{BlockFunctions, block_functions};
 
 pub use depth::{FUNCTION_UNITS, MAX_DEPTH};
 pub use nesting::MAX_NESTING;
@@ -131,12 +141,64 @@ pub(crate) fn function_scope(scoping: &Scoping, scope: ScopeId) -> ScopeId {
 }
 
 /// For each symbol, whether a function other than the one that declares it refers to it:
-/// such a binding lives in a variable reference, the others in registers.
-pub(crate) fn captured(scoping: &Scoping) -> Vec<bool> {
+/// such a binding lives in a variable reference, the others in registers. A class field's
+/// initializer is a function of its own, though the analysis puts it in the class's scope.
+pub(crate) fn captured(scoping: &Scoping, program: &Program) -> Vec<bool> {
+    let mut fields = Initializers {
+        inside: false,
+        references: HashSet::new(),
+    };
+    fields.visit_program(program);
     let is_captured = |symbol: SymbolId| {
         let home = function_scope(scoping, scoping.symbol_scope_id(symbol));
-        let mut references = scoping.get_resolved_references(symbol);
-        references.any(|reference| function_scope(scoping, reference.scope_id()) != home)
+        let mut references = scoping.get_resolved_reference_ids(symbol).iter();
+        references.any(|id| {
+            let reference = scoping.get_reference(*id);
+            function_scope(scoping, reference.scope_id()) != home || fields.references.contains(id)
+        })
     };
     scoping.symbol_ids().map(is_captured).collect()
+}
+
+/// The references in class field initializers that no function inside them makes.
+struct Initializers {
+    inside: bool,
+    references: HashSet<ReferenceId>,
+}
+
+impl Initializers {
+    fn within(&mut self, inside: bool, walk: impl FnOnce(&mut Self)) {
+        let outer = std::mem::replace(&mut self.inside, inside);
+        walk(self);
+        self.inside = outer;
+    }
+}
+
+impl<'a> Visit<'a> for Initializers {
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        if self.inside
+            && let Some(id) = it.reference_id.get()
+        {
+            self.references.insert(id);
+        }
+    }
+
+    fn visit_property_definition(&mut self, it: &PropertyDefinition<'a>) {
+        self.visit_property_key(&it.key);
+        if let Some(value) = &it.value {
+            self.within(true, |v| v.visit_expression(value));
+        }
+    }
+
+    fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
+        self.within(false, |v| walk::walk_function(v, it, flags));
+    }
+
+    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+        self.within(false, |v| walk::walk_arrow_function_expression(v, it));
+    }
+
+    fn visit_static_block(&mut self, it: &StaticBlock<'a>) {
+        self.within(false, |v| walk::walk_static_block(v, it));
+    }
 }

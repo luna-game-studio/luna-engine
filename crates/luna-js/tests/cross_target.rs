@@ -1,7 +1,7 @@
 //! The limits count the same natively and as wasm32 under Node: fuel, the depth of a
-//! recursion, the accounted size and the cycle passes, and where memory runs out; and the
-//! tests of a value's layout pass on wasm32's 32-bit pointers. Skipped when Node or the
-//! wasm32 target is missing.
+//! recursion, the accounted size and the cycle passes, where memory runs out, and what
+//! generators and the job queue count; and the tests of a value's layout pass on wasm32's
+//! 32-bit pointers. Skipped when Node or the wasm32 target is missing.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -120,6 +120,18 @@ fn out_of_memory_happens_at_the_same_allocation_natively_and_in_wasm32() {
         in_wasm32(module, "out_of_memory"),
         programs::out_of_memory()
     );
+}
+
+#[test]
+fn generators_count_the_same_natively_and_in_wasm32() {
+    let Some(module) = module() else { return };
+    assert_eq!(in_wasm32(module, "generators"), programs::generators());
+}
+
+#[test]
+fn the_job_queue_counts_the_same_natively_and_in_wasm32() {
+    let Some(module) = module() else { return };
+    assert_eq!(in_wasm32(module, "jobs"), programs::jobs());
 }
 
 #[test]

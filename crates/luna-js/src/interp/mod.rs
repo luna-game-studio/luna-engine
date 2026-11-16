@@ -4,8 +4,12 @@
 #![forbid(unsafe_code)]
 
 mod bigint;
+mod class;
 mod convert;
 mod for_in;
+pub(crate) mod generator;
+mod iterate;
+mod literals;
 
 use luna_js_num::{to_int32, to_uint32};
 
@@ -13,15 +17,16 @@ use crate::atom::{Atom, Key, Name};
 use crate::bytecode::{Code, CodeKind, Op};
 use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
 use crate::limits::{
-    BYTES_PER_UNIT, MAX_REENTRIES, REENTRY_SLOTS, STACK_FRAMES, STACK_NAME_LENGTH,
+    BYTES_PER_UNIT, MAX_ARGUMENTS, MAX_REENTRIES, REENTRY_SLOTS, STACK_FRAMES, STACK_NAME_LENGTH,
 };
 use crate::object::{
-    Callee, Class, Completion, Descriptor, Flags, FunctionKind, JsObject, length_value,
+    Callee, Class, Completion, Descriptor, Flags, FunctionKind, JsObject, PrivateKind, length_value,
 };
 use crate::realm::{Intrinsic, Realm};
-use crate::runtime::{Exception, Position, Runtime};
+use crate::runtime::{Exception, Position, Room, Runtime};
 use crate::shape::Prop;
 use crate::string::STRING_SIZE;
+use generator::GeneratorState;
 
 pub(crate) use convert::shown;
 pub use convert::{Hint, is_white_space, number_to_string, string_to_number};
@@ -63,6 +68,8 @@ pub(crate) struct Frame {
     pub(crate) construct: bool,
     /// The realm that was current before the call.
     pub(crate) caller_realm: Option<Ref<Realm>>,
+    /// The generator object whose frame this is, or `undefined`.
+    pub(crate) generator: Value,
 }
 
 /// What an instruction leaves the loop to do.
@@ -75,6 +82,10 @@ enum Step {
     Enter,
     /// The running frame returns this.
     Return(Value),
+    /// The running frame, a generator's, suspends in this state and gives this to its
+    /// caller; once resumed, the `yield` or `await` at this register receives the value
+    /// sent in.
+    Suspend(Value, Option<u32>, GeneratorState),
 }
 
 /// Where a call's arguments are.
@@ -107,8 +118,15 @@ impl Runtime {
             unreachable!("a closure");
         };
         let (code, realm) = (code.clone(), callee.realm.clone());
+        if code.kind.is_class_constructor() && !construct {
+            let message = format!(
+                "the class constructor {} cannot be called without 'new'",
+                crate::testing::text(&code.name)
+            );
+            return Err(self.type_error(&message));
+        }
         let (this, new_target) = match code.kind {
-            CodeKind::Arrow => (kept_this.clone(), kept_target.clone()),
+            kind if kind.is_arrow() => (kept_this.clone(), kept_target.clone()),
             _ if code.strict || this.is::<JsObject>() => (this, new_target),
             // Sloppy code never sees a `this` that is not an object.
             _ if this.is_undefined() || this.is_null() => {
@@ -152,6 +170,7 @@ impl Runtime {
             argc: count as u32,
             construct,
             caller_realm,
+            generator: Value::UNDEFINED,
         });
         Ok(())
     }
@@ -229,6 +248,9 @@ impl Runtime {
         slots.push(length_value(args.len() as u32));
         let proto = self.intrinsic(Intrinsic::ObjectPrototype);
         let object = self.alloc_object(&proto, props, slots, Class::Arguments);
+        let values = self.intrinsic(Intrinsic::ArrayPrototypeValues);
+        let iterator = Descriptor::data(values, hidden);
+        self.define_own_property(&object, &Name::fixed(Atom::SYMBOL_ITERATOR), &iterator)?;
         // Sloppy code reads its function there; other code may not ask.
         let callee = match cells {
             Some(_) => Descriptor::data(callee, hidden),
@@ -343,6 +365,10 @@ impl Runtime {
             {
                 // A loop went round.
                 step = self.charge(1).map(|()| Step::Goto(target));
+            } else if let Ok(Step::Suspend(..)) = step {
+                // The instruction paid for the move before it did anything; what it owes,
+                // or a cap it passed, ends the call at the next charge, once the frame is
+                // saved where its promise's reactions will look for it.
             } else if step.is_ok() && self.owes() {
                 // What the instruction owes is paid before the next one runs.
                 step = self.charge(0).and(step);
@@ -352,11 +378,27 @@ impl Runtime {
                 Ok(Step::Goto(target)) => pc = target,
                 Ok(Step::Enter) => (code, base, pc) = running(self),
                 Ok(Step::Return(value)) => {
+                    let returned = self.returned(value);
                     let frame = self.pop_frame();
-                    let value = match frame.construct && !value.is::<JsObject>() {
-                        true => frame.this,
-                        false => value,
-                    };
+                    match returned {
+                        Ok(value) if self.frames.len() < entry => return Ok(value),
+                        Ok(value) => self.stack[frame.result] = value,
+                        // What a constructor's result throws, its caller's call throws.
+                        Err(exception) if self.frames.len() < entry => return Err(exception),
+                        Err(exception) => {
+                            let thrower = self.frame().pc - 1;
+                            if let Some((value, result)) = self.unwind(exception, thrower, entry)? {
+                                if self.frames.len() < entry {
+                                    return Ok(value);
+                                }
+                                self.stack[result] = value;
+                            }
+                        }
+                    }
+                    (code, base, pc) = running(self);
+                }
+                Ok(Step::Suspend(value, resume, state)) => {
+                    let frame = self.suspend(pc, resume, state);
                     if self.frames.len() < entry {
                         return Ok(value);
                     }
@@ -367,29 +409,120 @@ impl Runtime {
                     if exception.at.is_none() {
                         exception.at = Some(Box::new(self.position(at)));
                     }
-                    // The innermost handler around the instruction that threw, or around
-                    // the call each caller is waiting for.
-                    let mut thrower = at;
-                    loop {
-                        let frame = self.frames.last_mut().expect("a frame is running");
-                        let handler = frame.code.handler_at(thrower as u32);
-                        if let Some(handler) = handler.filter(|_| exception.terminated.is_none()) {
-                            frame.pc = handler.target as usize;
-                            let register = frame.base + handler.register as usize;
-                            self.caught = exception.at.map(|at| (exception.value.bits(), at));
-                            self.stack[register] = exception.value;
-                            break;
-                        }
-                        self.pop_frame();
+                    if let Some((value, result)) = self.unwind(exception, at, entry)? {
                         if self.frames.len() < entry {
-                            return Err(exception);
+                            return Ok(value);
                         }
-                        thrower = self.frame().pc - 1;
+                        self.stack[result] = value;
                     }
                     (code, base, pc) = running(self);
                 }
             }
         }
+    }
+
+    /// Gives `exception` to the innermost handler around the instruction at `thrower` of
+    /// the running frame, or around the call each caller is waiting for; frames without one
+    /// are left. An async function's frame without one rejects its promise, an async
+    /// generator's its request, and returns: what it returns, with where its caller wants
+    /// it. Fails with the exception when it leaves the frames this run entered.
+    fn unwind(
+        &mut self,
+        mut exception: Exception,
+        mut thrower: usize,
+        entry: usize,
+    ) -> Result<Option<(Value, usize)>, Exception> {
+        loop {
+            let frame = self.frames.last_mut().expect("a frame is running");
+            let handler = frame.code.handler_at(thrower as u32);
+            if let Some(handler) = handler.filter(|_| exception.terminated.is_none()) {
+                frame.pc = handler.target as usize;
+                let register = frame.base + handler.register as usize;
+                self.caught = exception.at.map(|at| (exception.value.bits(), at));
+                self.stack[register] = exception.value;
+                return Ok(None);
+            }
+            let settles = frame.code.kind.is_async() || frame.code.kind == CodeKind::AsyncGenerator;
+            if settles && !frame.generator.is_undefined() && exception.terminated.is_none() {
+                match self.async_threw(exception.value.clone()) {
+                    Ok(value) => {
+                        let frame = self.pop_frame();
+                        return Ok(Some((value, frame.result)));
+                    }
+                    Err(other) => {
+                        exception = other;
+                        continue;
+                    }
+                }
+            }
+            self.pop_frame();
+            if self.frames.len() < entry {
+                return Err(exception);
+            }
+            thrower = self.frame().pc - 1;
+        }
+    }
+
+    /// What the running frame's call gives for `value`, its returned value: an async
+    /// function's call its promise, which it resolves with the value; an async generator
+    /// settles its request; and see [`Runtime::constructed`].
+    fn returned(&mut self, value: Value) -> Completion {
+        let frame = self.frame();
+        let (kind, generator) = (frame.code.kind, frame.generator.clone());
+        match kind {
+            kind if kind.is_async() => {
+                let promise = self.generator_promise(&generator);
+                self.resolve_promise(&promise, value)?;
+                Ok(promise)
+            }
+            CodeKind::AsyncGenerator => {
+                self.async_generator_finish(&generator, Ok(value))?;
+                Ok(Value::UNDEFINED)
+            }
+            _ => self.constructed(value),
+        }
+    }
+
+    /// What the running frame, an async function's or an async generator's, does with
+    /// `reason`, which it throws: as [`Runtime::returned`], rejected.
+    fn async_threw(&mut self, reason: Value) -> Completion {
+        let generator = self.frame().generator.clone();
+        match self.frame().code.kind {
+            CodeKind::AsyncGenerator => {
+                self.async_generator_finish(&generator, Err(reason))?;
+                Ok(Value::UNDEFINED)
+            }
+            _ => {
+                let promise = self.generator_promise(&generator);
+                self.reject_promise(&promise, reason);
+                Ok(promise)
+            }
+        }
+    }
+
+    /// What the running frame's call gives for `value`, its returned value: for `new`, an
+    /// object or else `this`. A derived class's constructor has its `this` in the variable
+    /// reference in the register after its parameters, which `super()` must have bound, and
+    /// may return no value other than an object or `undefined`.
+    fn constructed(&mut self, value: Value) -> Completion {
+        let frame = self.frame();
+        if !frame.construct || value.is::<JsObject>() {
+            return Ok(value);
+        }
+        if frame.code.kind != CodeKind::DerivedConstructor {
+            return Ok(frame.this.clone());
+        }
+        if !value.is_undefined() {
+            let message = "a derived class's constructor may return only an object or undefined";
+            return Err(self.type_error(message));
+        }
+        let cell = self.stack[frame.base + frame.code.params as usize].clone();
+        let this = self.load_ref(&cell, None)?;
+        if this.is_uninitialized() {
+            let message = "a derived class's constructor returned before calling super()";
+            return Err(self.reference_error(message));
+        }
+        Ok(this)
     }
 
     /// The value a property key is: what `ToPropertyKey` leaves in a register.
@@ -645,12 +778,7 @@ impl Runtime {
             }
             Op::SetGlobal => self.set_global(code.name(a[0]), get!(1), code.strict)?,
             Op::InitGlobal => self.init_global(code.name(a[0]), get!(1)),
-            Op::CheckGlobal => {
-                let name = code.name(a[0]);
-                if !self.has_global(name)? {
-                    return Err(self.not_defined(name));
-                }
-            }
+            Op::HasGlobal => set!(0, Value::boolean(self.has_global(code.name(a[1]))?)),
             Op::DeleteGlobal => set!(0, Value::boolean(self.delete_global(code.name(a[1]))?)),
             Op::DefineGlobalFunction => self.define_global_function(code.name(a[0]), get!(1))?,
 
@@ -719,14 +847,14 @@ impl Runtime {
             }
             Op::Return => return Ok(Step::Return(get!(0))),
 
-            Op::Call | Op::Construct | Op::TailCall => {
+            Op::Call | Op::Construct | Op::TailCall | Op::CallArray | Op::ConstructArray => {
                 return self.call_op(op, a, code, base, next);
             }
             Op::Closure => {
                 let code = code.code(a[1]).clone();
                 let frame = self.frame();
                 let (this, new_target) = match code.kind {
-                    CodeKind::Arrow => (frame.this.clone(), frame.new_target.clone()),
+                    kind if kind.is_arrow() => (frame.this.clone(), frame.new_target.clone()),
                     _ => (Value::UNDEFINED, Value::UNDEFINED),
                 };
                 set!(0, self.closure(code, this, new_target).into())
@@ -761,12 +889,289 @@ impl Runtime {
                 Some(key) => set!(0, key.into()),
                 None => return Ok(jump(a[2])),
             },
+
+            Op::GetIterator => {
+                let (iterator, next) = self.get_iterator(&get!(1))?;
+                let record = base + a[0] as usize;
+                self.stack[record] = iterator;
+                self.stack[record + 1] = next;
+                self.stack[record + 2] = Value::boolean(false);
+            }
+            Op::IteratorStep | Op::IteratorNext => match self.record_step(base + a[1] as usize)? {
+                Some(value) => set!(0, value),
+                None if op == Op::IteratorNext => return Ok(jump(a[2])),
+                None => set!(0, Value::UNDEFINED),
+            },
+            Op::IteratorClose | Op::IteratorCloseQuietly => {
+                let record = base + a[0] as usize;
+                if self.stack[record + 2].as_boolean() != Some(true) {
+                    // Done from here on: a close that throws is not tried again.
+                    self.stack[record + 2] = Value::boolean(true);
+                    let iterator = self.stack[record].clone();
+                    match op {
+                        Op::IteratorClose => self.iterator_close(&iterator)?,
+                        _ => self.iterator_close_quietly(&iterator)?,
+                    }
+                }
+            }
+            Op::IteratorRest => {
+                let record = base + a[1] as usize;
+                let mut rest = Vec::new();
+                if self.stack[record + 2].as_boolean() != Some(true) {
+                    self.stack[record + 2] = Value::boolean(true);
+                    let (iterator, next) =
+                        (self.stack[record].clone(), self.stack[record + 1].clone());
+                    rest = self.iterator_to_list(&iterator, &next)?;
+                }
+                set!(0, self.new_array(rest).into())
+            }
+            Op::ArraySpread => {
+                let array = get!(0).to_ref().expect("an array literal");
+                let (iterator, next) = self.get_iterator(&get!(1))?;
+                while let Some(value) = self.iterator_step(&iterator, &next)? {
+                    self.array_append(&array, value)?;
+                }
+            }
+            Op::CopyDataProperties => {
+                let excluded = &self.stack[base + a[2] as usize..][..a[3] as usize].to_vec();
+                self.copy_data_properties(&get!(0), &get!(1), excluded)?;
+            }
+            Op::CheckObjectCoercible => {
+                let value = get!(0);
+                if value.is_undefined() || value.is_null() {
+                    let message = format!("cannot destructure {}", self.show(&value));
+                    return Err(self.type_error(&message));
+                }
+            }
+            Op::SetFunctionName => {
+                let prefix = match a[2] {
+                    1 => "get ",
+                    2 => "set ",
+                    _ => "",
+                };
+                self.set_function_name(&get!(0), &get!(1), prefix)?;
+            }
+            Op::GetTemplate => set!(0, self.template_object(code, a[1])),
+
+            Op::SetHome => self.set_closure_field(&get!(0), get!(1), false),
+            Op::SetFields => self.set_closure_field(&get!(0), get!(1), true),
+            Op::GetFields => set!(0, self.closure_fields(&get!(1))),
+            Op::ClassHeritage => {
+                let (proto, parent) = self.class_heritage(&get!(2))?;
+                set!(0, proto);
+                set!(1, parent);
+            }
+            Op::MakeClass => self.make_class(&get!(0), &get!(1), &get!(2))?,
+            Op::NewObjectProto => set!(0, self.object_with_proto(&get!(1)).into()),
+            Op::DefineMethod => self.define_method(&get!(0), &get!(1), get!(2), a[3])?,
+            Op::InitField => {
+                let object = get!(0).to_ref().expect("an object the code made or got");
+                let key = self.to_property_key(&get!(1))?;
+                self.create_data_property(&object, &key, get!(2))?;
+            }
+            Op::NewPrivateName => {
+                let text = code.name(a[1]);
+                let description = self.key_string(text);
+                let symbol = self.atoms.private_symbol(&mut self.heap, description);
+                set!(0, symbol.into())
+            }
+            Op::GetPrivate => set!(0, self.private_get(&get!(1), &get!(2))?),
+            Op::SetPrivate => self.private_set(&get!(0), &get!(1), get!(2))?,
+            Op::HasPrivate => set!(0, Value::boolean(self.private_has(&get!(2), &get!(1))?)),
+            Op::AddPrivate => self.private_add(&get!(0), &get!(1), get!(2))?,
+            Op::AddPrivateMethod => {
+                let kind = match a[3] {
+                    1 => PrivateKind::Getter,
+                    2 => PrivateKind::Setter,
+                    _ => PrivateKind::Method,
+                };
+                self.private_add_method(&get!(0), &get!(1), get!(2), kind)?
+            }
+            Op::SuperBase => set!(0, self.super_base(&get!(1))?),
+            Op::GetSuper => {
+                let (base, this) = (get!(1), get!(3));
+                self.nullish_base(&base, &get!(2), "read")?;
+                let key = self.to_property_key(&get!(2))?;
+                set!(0, self.get_super(&base, &key, &this)?)
+            }
+            Op::SetSuper => {
+                let (base, this) = (get!(0), get!(3));
+                self.nullish_base(&base, &get!(1), "set")?;
+                let key = self.to_property_key(&get!(1))?;
+                self.set_super(&base, &key, get!(2), &this, code.strict)?
+            }
+            Op::SuperConstructor => {
+                let function = get!(1).to_ref::<JsObject>().expect("a class constructor");
+                set!(0, self.get_prototype_of(&function)?)
+            }
+            Op::SuperConstruct => {
+                let (parent, new_target) = (get!(1), get!(2));
+                if !self.is_constructor(&parent) {
+                    return Err(self.type_error("the class's heritage is not a constructor"));
+                }
+                let list = get!(3);
+                let args = self.heap.payload::<JsObject>(&list);
+                let args = args.and_then(JsObject::fast_elements);
+                let args = args.expect("the arguments' array is dense").to_vec();
+                set!(0, self.construct(&parent, &args, &new_target)?)
+            }
+            Op::InitThis => {
+                let cell = get!(0);
+                if !self.load_ref(&cell, None)?.is_uninitialized() {
+                    return Err(self.reference_error("super() was called twice"));
+                }
+                self.store_ref(&cell, get!(1));
+            }
+            Op::InitialYield => return self.initial_yield(),
+            Op::Yield => {
+                self.charge_suspend(base)?;
+                let value = self.iterator_result(get!(1), false);
+                return Ok(Step::Suspend(
+                    value,
+                    Some(a[0]),
+                    GeneratorState::SuspendedYield,
+                ));
+            }
+            Op::YieldResult => {
+                self.charge_suspend(base)?;
+                let state = GeneratorState::SuspendedYield;
+                return Ok(Step::Suspend(get!(1), Some(a[0]), state));
+            }
+            Op::ResumeAbrupt => match self.stack[base + a[0] as usize + 1].as_int32() {
+                Some(1) => return Err(Exception::new(get!(0))),
+                Some(2) => return Ok(jump(a[1])),
+                _ => {}
+            },
+            Op::YieldStar => {
+                let record = base + a[1] as usize;
+                let (sent, how) = (get!(2), self.stack[base + a[2] as usize + 1].as_int32());
+                let (result, target) = self.yield_star(record, sent, how)?;
+                set!(0, result);
+                if let Some(target) = target {
+                    return Ok(jump(a[3 + target]));
+                }
+            }
+            Op::AsyncStart => self.async_start(),
+            Op::Await => {
+                self.charge_suspend(base)?;
+                let state = self.frame().generator.clone();
+                self.await_value(&state, get!(1))?;
+                let value = self.generator_promise(&state);
+                return Ok(Step::Suspend(value, Some(a[0]), GeneratorState::Awaiting));
+            }
+            Op::AsyncYield => {
+                self.charge_suspend(base)?;
+                let generator = self.frame().generator.clone();
+                self.complete_step(&generator, Ok(get!(1)), false)?;
+                let Some((how, value)) = self.front_request(&generator) else {
+                    let state = GeneratorState::SuspendedYield;
+                    return Ok(Step::Suspend(Value::UNDEFINED, Some(a[0]), state));
+                };
+                set!(0, value);
+                self.stack[base + a[0] as usize + 1] = Value::int32(how as i32);
+            }
+            Op::ThrowTypeError => {
+                let message = self.describe(code.name(a[0]).atom());
+                return Err(self.type_error(&message));
+            }
+            Op::GetAsyncIterator => {
+                let (iterator, next) = self.get_async_iterator(&get!(1))?;
+                let record = base + a[0] as usize;
+                self.stack[record] = iterator;
+                self.stack[record + 1] = next;
+                self.stack[record + 2] = Value::boolean(false);
+            }
+            Op::IteratorCall => {
+                let record = base + a[1] as usize;
+                self.stack[record + 2] = Value::boolean(true);
+                let (iterator, next) = (self.stack[record].clone(), self.stack[record + 1].clone());
+                self.charge(1)?;
+                set!(0, self.call(&next, &iterator, &[])?)
+            }
+            Op::IteratorValue => {
+                let result = get!(1);
+                if !result.is::<JsObject>() {
+                    return Err(self.type_error("the iterator's result is not an object"));
+                }
+                if self.iterator_complete(&result)? {
+                    return Ok(jump(a[3]));
+                }
+                set!(0, self.get_v(&result, Atom::VALUE)?);
+                self.stack[base + a[2] as usize + 2] = Value::boolean(false);
+            }
+            Op::AsyncCloseCall => {
+                let record = base + a[1] as usize;
+                if self.stack[record + 2].as_boolean() == Some(true) {
+                    return Ok(jump(a[2]));
+                }
+                self.stack[record + 2] = Value::boolean(true);
+                let iterator = self.stack[record].clone();
+                let name = self.word("return");
+                let Some(method) = self.get_method(&iterator, name.atom())? else {
+                    return Ok(jump(a[2]));
+                };
+                set!(0, self.call(&method, &iterator, &[])?)
+            }
+            Op::CheckObject => {
+                if !get!(0).is::<JsObject>() {
+                    return Err(self.type_error("the iterator's return gave no object"));
+                }
+            }
+            Op::YieldStarCall => {
+                self.charge(1)?;
+                let record = base + a[1] as usize;
+                let (iterator, next) = (self.stack[record].clone(), self.stack[record + 1].clone());
+                let sent = get!(2);
+                let (name, missing) = match self.stack[base + a[2] as usize + 1].as_int32() {
+                    Some(1) => ("throw", a[3]),
+                    Some(2) => ("return", a[4]),
+                    _ => {
+                        set!(0, self.call(&next, &iterator, &[sent])?);
+                        return Ok(Step::Next);
+                    }
+                };
+                let name = self.word(name);
+                let Some(method) = self.get_method(&iterator, name.atom())? else {
+                    return Ok(jump(missing));
+                };
+                set!(0, self.call(&method, &iterator, &[sent])?)
+            }
+            Op::YieldStarResult => {
+                let result = get!(0);
+                if !result.is::<JsObject>() {
+                    return Err(self.type_error("the iterator's result is not an object"));
+                }
+                let done = self.iterator_complete(&result)?;
+                set!(0, self.get_v(&result, Atom::VALUE)?);
+                if done {
+                    let returning = self.stack[base + a[1] as usize + 1].as_int32() == Some(2);
+                    return Ok(jump(if returning { a[3] } else { a[2] }));
+                }
+            }
+            Op::JumpIfReturned => {
+                if self.stack[base + a[0] as usize + 1].as_int32() == Some(2) {
+                    return Ok(jump(a[1]));
+                }
+            }
+            Op::SetGlobalTwin => self.set_global_twin(code.name(a[0]), get!(1))?,
+            Op::SetLiteralProto => {
+                let proto = get!(1);
+                if proto.is_null() || proto.is::<JsObject>() {
+                    let literal = get!(0).to_ref().expect("a new object");
+                    let set = self.set_prototype_of(&literal, &proto)?;
+                    debug_assert!(set, "a new object takes any prototype");
+                }
+            }
+            Op::ThrowReferenceError => {
+                let message = self.describe(code.name(a[0]).atom());
+                return Err(self.reference_error(&message));
+            }
         }
         Ok(Step::Next)
     }
 
-    /// `Call`, `Construct` and `TailCall`: a native function runs here; a closure's frame
-    /// becomes the running one.
+    /// `Call`, `Construct`, `TailCall` and their forms with an array of arguments: a native
+    /// function runs here; a closure's frame becomes the running one.
     fn call_op(
         &mut self,
         op: Op,
@@ -775,60 +1180,113 @@ impl Runtime {
         base: usize,
         next: usize,
     ) -> Result<Step, Exception> {
-        let (dst, callee, this, first, count, slot) = match op {
-            Op::Call => (a[0], a[1], Some(a[2]), a[3], a[4], a[5]),
-            Op::Construct => (a[0], a[1], None, a[2], a[3], a[4]),
-            _ => (0, a[0], Some(a[1]), a[2], a[3], a[4]),
+        /// Where the arguments are: registers that follow each other, or an array's elements.
+        enum List {
+            Regs(u32, u32),
+            Array(u32),
+        }
+        let (dst, callee, this, list, slot) = match op {
+            Op::Call => (a[0], a[1], Some(a[2]), List::Regs(a[3], a[4]), a[5]),
+            Op::Construct => (a[0], a[1], None, List::Regs(a[2], a[3]), a[4]),
+            Op::CallArray => (a[0], a[1], Some(a[2]), List::Array(a[3]), a[4]),
+            Op::ConstructArray => (a[0], a[1], None, List::Array(a[2]), a[3]),
+            _ => (0, a[0], Some(a[1]), List::Regs(a[2], a[3]), a[4]),
         };
+        let constructs = matches!(op, Op::Construct | Op::ConstructArray);
         let register = |register: u32| base + register as usize;
         let function = self.stack[register(callee)].clone();
-        let callable = match op {
-            Op::Construct => self.is_constructor(&function),
-            _ => self.is_callable(&function),
+        let callable = match constructs {
+            true => self.is_constructor(&function),
+            false => self.is_callable(&function),
         };
         if let (false, Some(name)) = (callable, code.callee(slot)) {
-            let kind = match op {
-                Op::Construct => "constructor",
-                _ => "function",
+            let kind = match constructs {
+                true => "constructor",
+                false => "function",
             };
             let message = format!("'{}' is not a {kind}", self.describe(name.atom()));
             return Err(self.type_error(&message));
         }
         let this = this.map(|this| self.stack[register(this)].clone());
-        let (first, count) = (register(first), count as usize);
-        let args = |rt: &Runtime| rt.stack[first..first + count].to_vec();
+        // The elements of an array the compiler made for a call with spread arguments: as
+        // many as `apply` takes, in a list with room under the cap.
+        let (mut spread, _room) = match list {
+            List::Array(array) => {
+                fn elements(rt: &Runtime, array: usize) -> &[Value] {
+                    let elements = rt.heap.payload::<JsObject>(&rt.stack[array]);
+                    let elements = elements.and_then(JsObject::fast_elements);
+                    elements.expect("the arguments' array is dense")
+                }
+                let array = register(array);
+                let length = elements(self, array).len();
+                if length > MAX_ARGUMENTS {
+                    return Err(self.range_error("too many arguments in a function call"));
+                }
+                let room = self.room(length as u64 * Room::VALUE)?;
+                (Some(elements(self, array).to_vec()), Some(room))
+            }
+            List::Regs(..) => (None, None),
+        };
+        let (first, count) = match (&list, &spread) {
+            (List::Regs(first, count), _) => (register(*first), *count as usize),
+            (_, spread) => (0, spread.as_ref().map_or(0, Vec::len)),
+        };
+        let args = |rt: &Runtime, spread: &mut Option<Vec<Value>>| {
+            spread
+                .take()
+                .unwrap_or_else(|| rt.stack[first..first + count].to_vec())
+        };
         let is_closure = matches!(self.callee(&function), Some((Callee::Closure, _)));
-        match (op, this) {
-            (Op::Call, Some(this)) if is_closure => {
+        let tail = op == Op::TailCall;
+        match (constructs, this) {
+            (false, Some(this)) if is_closure && !tail => {
                 self.charge(1)?;
                 self.frames.last_mut().expect("a frame is running").pc = next;
-                let (args, result) = (Args::Stack(first, count), register(dst));
-                self.enter_closure(&function, this, Value::UNDEFINED, args, result, false)?;
+                let list = match &spread {
+                    Some(spread) => Args::Slice(spread),
+                    None => Args::Stack(first, count),
+                };
+                self.enter_closure(
+                    &function,
+                    this,
+                    Value::UNDEFINED,
+                    list,
+                    register(dst),
+                    false,
+                )?;
                 Ok(Step::Enter)
             }
-            (Op::Call, Some(this)) => {
-                let value = self.call(&function, &this, &args(self))?;
+            (false, Some(this)) if !tail => {
+                let value = self.call(&function, &this, &args(self, &mut spread))?;
                 self.stack[register(dst)] = value;
                 Ok(Step::Next)
             }
-            (Op::Construct, _) if is_closure && self.is_constructor(&function) => {
+            (true, _) if is_closure && self.is_constructor(&function) => {
                 self.charge(1)?;
-                let this = self.create_from_constructor(&function, Intrinsic::ObjectPrototype)?;
+                let this = self.construct_this(&function, &function)?;
                 self.frames.last_mut().expect("a frame is running").pc = next;
-                let (args, result) = (Args::Stack(first, count), register(dst));
-                self.enter_closure(&function, this.into(), function.clone(), args, result, true)?;
+                let list = match &spread {
+                    Some(spread) => Args::Slice(spread),
+                    None => Args::Stack(first, count),
+                };
+                let (result, target) = (register(dst), function.clone());
+                self.enter_closure(&function, this, target, list, result, true)?;
                 Ok(Step::Enter)
             }
-            (Op::Construct, _) => {
-                let value = self.construct(&function, &args(self), &function)?;
+            (true, _) => {
+                let value = self.construct(&function, &args(self, &mut spread), &function)?;
                 self.stack[register(dst)] = value;
                 Ok(Step::Next)
             }
             // A tail call: the callee's frame takes the place of this one. A frame `new`
             // made stays, because its result is still to be checked.
-            (_, Some(this)) if is_closure && !self.frame().construct => {
+            (_, Some(this))
+                if is_closure
+                    && !self.frame().construct
+                    && !self.is_class_constructor(&function) =>
+            {
                 self.charge(1)?;
-                let args = args(self);
+                let args = args(self, &mut spread);
                 let callee = self.function(&function).expect("a closure");
                 let FunctionKind::Closure { code, .. } = &callee.kind else {
                     unreachable!("a closure");
@@ -845,7 +1303,11 @@ impl Runtime {
             }
             (_, this) => {
                 let this = this.expect("a call has a receiver");
-                Ok(Step::Return(self.call(&function, &this, &args(self))?))
+                Ok(Step::Return(self.call(
+                    &function,
+                    &this,
+                    &args(self, &mut spread),
+                )?))
             }
         }
     }

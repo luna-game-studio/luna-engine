@@ -110,6 +110,10 @@ pub struct Runtime {
     pub(crate) pc: usize,
     /// The symbols `Symbol.for` made, by their keys, and the key of each by its atom.
     pub(crate) symbol_registry: (HashMap<JsString, Symbol>, AtomMap<JsString>),
+    /// The property keys the engine reads often, by their text.
+    pub(crate) words: Vec<(&'static str, Name)>,
+    /// The jobs waiting, and the host's hooks for them.
+    pub(crate) jobs: crate::job::Jobs,
     /// What the embedder answers: the clock and the time zone.
     pub(crate) host: Box<dyn Host>,
 }
@@ -180,6 +184,8 @@ impl Runtime {
             stack_slots: limits.stack_slots as usize,
             pc: 0,
             symbol_registry: Default::default(),
+            words: Vec::new(),
+            jobs: Default::default(),
             host: Box::new(NoHost),
         };
         match limits.fuel {
@@ -431,6 +437,7 @@ impl Runtime {
             argc: 0,
             construct: false,
             caller_realm: self.realm.clone(),
+            generator: Value::UNDEFINED,
         };
         self.push_frame(code, frame, 0)?;
         self.run()

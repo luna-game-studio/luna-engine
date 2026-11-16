@@ -131,7 +131,7 @@ static void constructor_of(JSContext *ctx, JSValueConst thrown, Text *name)
 }
 
 /* Runs the `len` bytes of `source`, which a zero byte follows, as a script of a new
-   realm. The caller frees `outcome` with luna_oracle_free. */
+   realm, then the jobs it queued. The caller frees `outcome` with luna_oracle_free. */
 void luna_oracle_run(const char *source, size_t len, Outcome *outcome)
 {
     int times = 0;
@@ -167,6 +167,20 @@ void luna_oracle_run(const char *source, size_t len, Outcome *outcome)
             JS_FreeValue(ctx, thrown);
         }
         JS_FreeValue(ctx, result);
+        /* Then the jobs the program queued, and those they queue, unless it did not end.
+           What a job throws is not the program's end. */
+        while (outcome->ended != ENDED_NEVER) {
+            JSContext *job_ctx;
+            int ran = JS_ExecutePendingJob(rt, &job_ctx);
+            if (ran == 0)
+                break;
+            if (ran < 0) {
+                if (times > ASKED_MOST) {
+                    outcome->ended = ENDED_NEVER;
+                }
+                JS_FreeValue(ctx, JS_GetException(ctx));
+            }
+        }
     }
     JS_FreeContext(ctx);
     JS_FreeRuntime(rt);

@@ -17,8 +17,8 @@ pub(crate) struct ForIn {
     keys: Vec<Name>,
     /// Which of `keys` is next.
     next: usize,
-    /// Every key visited so far, enumerable or not: a prototype's key of the same name is
-    /// not visited again.
+    /// The keys of the objects the walk is done with, enumerable or not: a prototype's key
+    /// of the same name is not visited.
     visited: AtomMap<Name>,
 }
 
@@ -103,16 +103,18 @@ impl Runtime {
             if self.heap.get(&walk).visited.contains_key(&key.atom()) {
                 continue;
             }
-            let object = object.to_ref::<JsObject>().expect("an object has keys");
-            // A key deleted since the walk reached its object is not visited.
-            let Some(own) = self.get_own_property(&object, key.atom())? else {
-                continue;
-            };
+            // Every name this object had when the walk reached it hides the prototype's, also
+            // one deleted since.
             self.heap
                 .get_mut(&walk)
                 .visited
                 .insert(key.atom(), key.clone());
             self.heap.reaccount(&walk);
+            let object = object.to_ref::<JsObject>().expect("an object has keys");
+            // A key deleted since the walk reached its object is not visited.
+            let Some(own) = self.get_own_property(&object, key.atom())? else {
+                continue;
+            };
             if own.enumerable == Some(true) {
                 return Ok(Some(self.key_string(&key)));
             }

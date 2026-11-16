@@ -167,6 +167,47 @@ fn generated_programs_reach_every_operator_with_every_edge_value() {
     assert!(hooks("valueOf: function") && hooks("toString: function"));
 }
 
+#[test]
+fn generated_programs_call_no_math_function_whose_result_is_the_math_library_s() {
+    // `Math.pow` is one: official QuickJS's math library and the correctly rounded square
+    // of a large base can differ in the last bit.
+    for seed in 0..BOUNDED * 10 {
+        let source = generate(seed).source();
+        assert!(!source.contains("Math.pow("), "seed {seed} calls Math.pow");
+    }
+}
+
+#[test]
+fn generated_programs_compile() {
+    // A regular expression literal whose pattern is wrong, or a prefix operator before a
+    // power, would make the whole program an early error.
+    let mut host = luna_js::testing::Host::new();
+    for seed in 0..BOUNDED * 5 {
+        let source = program(&generate(seed).source());
+        let compiled = host
+            .rt
+            .compile("program.js", &source, luna_js::front::Goal::Script);
+        if let Err(thrown) = &compiled {
+            panic!("seed {seed} does not compile: {}", host.describe(thrown));
+        }
+    }
+}
+
+#[test]
+fn a_copy_of_an_array_pushed_into_it_again_and_again_ends_on_both_engines() {
+    // This seed's program pushes into an array, call after call, an object that JSON's
+    // round trip made with a copy of the array: the array doubled each time.
+    let source = program(&generate(4_116_952).source());
+    assert!(run(&source).is_ok(), "luna-js");
+    assert!(quickjs(&source).is_ok(), "official QuickJS");
+}
+
+#[test]
+fn a_loop_over_an_array_its_body_pushes_to_ends() {
+    // This seed's program iterates an array that a function its loop calls pushes to.
+    assert!(run(&program(&generate(3_123_592).source())).is_ok());
+}
+
 /// An oracle that prints what `luna-js` does, but for its lines `edit` changes, and says
 /// it met a limit after the line `limit` returns; a program that prints nothing, as a
 /// reduced one may, it leaves as it is.

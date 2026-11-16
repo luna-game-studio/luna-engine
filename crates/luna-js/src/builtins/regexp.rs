@@ -130,18 +130,8 @@ pub(super) fn install(rt: &mut Runtime) {
     }
     rt.link(&regexp, &prototype);
 
-    // shortcut: %IteratorPrototype% is made here with only its `[Symbol.iterator]`, until the
-    // iteration protocol's own module makes it.
-    let iterator = rt.object_with_proto(&object_prototype);
-    rt.set_intrinsic(Intrinsic::IteratorPrototype, iterator.clone().into());
-    let function = rt.native_function("[Symbol.iterator]", 0, this_value, Value::UNDEFINED);
-    rt.define(
-        &iterator,
-        &Name::fixed(Atom::SYMBOL_ITERATOR),
-        function.into(),
-        HIDDEN,
-    );
-    let strings = rt.object_with_proto(&iterator.into());
+    let iterator = rt.intrinsic(Intrinsic::IteratorPrototype);
+    let strings = rt.object_with_proto(&iterator);
     rt.set_intrinsic(
         Intrinsic::RegExpStringIteratorPrototype,
         strings.clone().into(),
@@ -167,7 +157,7 @@ fn symbol_getter(rt: &mut Runtime, object: &Object, key: Atom, name: &str, get: 
     );
 }
 
-/// `this`, as `get RegExp[Symbol.species]` and `%IteratorPrototype%[Symbol.iterator]` give.
+/// `this`, as `get RegExp[Symbol.species]` gives.
 fn this_value(_: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
     Ok(this)
 }
@@ -342,25 +332,6 @@ impl Runtime {
             true => Ok(species),
             false => {
                 Err(self.type_error("the constructor's [Symbol.species] is not a constructor"))
-            }
-        }
-    }
-
-    /// ECMA-262's GetMethod: the function `value` has at `key`, or nothing.
-    pub(crate) fn get_method(
-        &mut self,
-        value: &Value,
-        key: Atom,
-    ) -> Result<Option<Value>, Exception> {
-        let method = self.get_v(value, key)?;
-        if method.is_undefined() || method.is_null() {
-            return Ok(None);
-        }
-        match self.is_callable(&method) {
-            true => Ok(Some(method)),
-            false => {
-                let message = format!("'{}' is not a function", self.describe(key));
-                Err(self.type_error(&message))
             }
         }
     }

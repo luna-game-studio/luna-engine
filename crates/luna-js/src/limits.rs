@@ -154,6 +154,10 @@ pub const CELLS_PER_UNIT: u64 = 16;
 /// How many bytes copied a unit of fuel pays for.
 pub const BYTES_PER_UNIT: u64 = 64;
 
+/// How many slots of a generator's or an async function's frame moved out of the stack or
+/// back a unit of fuel pays for.
+pub const SLOTS_PER_UNIT: u64 = 64;
+
 /// The limb operations of the big numbers writing a Number takes that a unit of fuel pays
 /// for: a unit takes about as long as one of a loop's.
 pub const LIMB_OPS_PER_UNIT: u64 = 128;
@@ -169,7 +173,7 @@ pub struct Charge {
 
 /// The table of charges: every work whose time a script controls pays a unit of fuel for
 /// each step of it.
-pub const CHARGES: [Charge; 24] = [
+pub const CHARGES: [Charge; 27] = [
     Charge {
         work: "a loop's back-edge",
         per: "time round the loop",
@@ -217,6 +221,18 @@ pub const CHARGES: [Charge; 24] = [
     Charge {
         work: "a property key's lookup",
         per: "probe of the table of names or of shapes past the fourth",
+    },
+    Charge {
+        work: "a step of an iterator",
+        per: "value (for-of, spread, array destructuring, yield*)",
+    },
+    Charge {
+        work: "CopyDataProperties",
+        per: "own key of the source (object spread and rest properties)",
+    },
+    Charge {
+        work: "Promise.all, allSettled, any and race",
+        per: "value of the iterable, as a step of an iterator",
     },
     Charge {
         work: "a walk along a prototype chain",

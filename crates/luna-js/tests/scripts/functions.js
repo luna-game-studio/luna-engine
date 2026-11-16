@@ -91,3 +91,10 @@ function id(x) { return x; } print(id(0) || id("") || id("last"), id(1) && id(2)
 function NT() { var a = () => (() => new.target === NT)(); this.r = a(); } print(new NT().r);
 // string keys that are indices in arguments
 function ix() { return arguments["1"] + arguments[0]; } print(ix("a", "b"));
+// A strict assignment to an undeclared name runs its right side before it throws.
+var sideEffects = [];
+(function () {
+    "use strict";
+    try { notDeclared = sideEffects.push('right side'); } catch (e) { print(e.name, sideEffects.join()); }
+    try { notDeclared += sideEffects.push('compound'); } catch (e) { print(e.name, sideEffects.join()); }
+})();

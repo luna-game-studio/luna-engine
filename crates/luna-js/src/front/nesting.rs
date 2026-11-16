@@ -16,7 +16,8 @@
 //! token before a `/` decides, `)` by what its `(` followed and `}` by whether its `{` opened
 //! a block. The one case a token cannot decide (`yield`, `await` and `of` are keywords in
 //! some places and names in others) is refused when the two readings would see different
-//! brackets, strings or comments.
+//! brackets, strings or comments: brackets that pair up are the same either way, and are
+//! counted as the division would have them.
 
 use super::{Goal, SyntaxError};
 
@@ -754,15 +755,36 @@ impl Scan<'_> {
             Before::Either => {
                 let end = self.regex_end(at);
                 let read = &self.text[at + 1..end];
-                let differs = read.contains(['(', ')', '[', ']', '{', '}', '\'', '"', '`'])
+                // Read as a division, the brackets are the same brackets as long as they
+                // pair up; quotes and comments would start what a regular expression has not.
+                let mut open = Vec::new();
+                let mut deepest = 0;
+                let mut paired = true;
+                for byte in read.bytes() {
+                    match byte {
+                        b'(' => open.push(b')'),
+                        b'[' => open.push(b']'),
+                        b'{' => open.push(b'}'),
+                        b')' | b']' | b'}' => paired &= open.pop() == Some(byte),
+                        _ => {}
+                    }
+                    deepest = deepest.max(open.len());
+                }
+                let differs = !paired
+                    || !open.is_empty()
+                    || read.contains(['\'', '"', '`'])
                     || read.contains("//")
                     || read.contains("/*");
                 if differs {
                     return Err(SyntaxError::new(
-                        "a '/' after yield, await or of that holds brackets, quotes or \
-                         comments is not supported: put the expression in parentheses",
+                        "a '/' after yield, await or of that holds unpaired brackets, quotes \
+                         or comments is not supported: put the expression in parentheses",
                         at as u32,
                     ));
+                }
+                // Read as a division, its brackets recurse.
+                for _ in 0..deepest {
+                    self.unit(false, at)?;
                 }
                 // Read as a division, its operators could recurse.
                 for (offset, byte) in read.bytes().enumerate() {
