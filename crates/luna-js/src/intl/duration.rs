@@ -457,7 +457,7 @@ fn partition(
     this: &Value,
     args: &[Value],
     method: &str,
-) -> Result<Vec<(&'static str, String, Option<&'static str>)>, Exception> {
+) -> Result<Vec<number::Part3>, Exception> {
     slots_of(rt, this, method)?;
     let duration = to_duration(rt, &arg(args, 0))?;
     let slots = slots_of(rt, this, method)?;

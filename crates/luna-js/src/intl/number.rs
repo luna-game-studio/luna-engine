@@ -390,6 +390,9 @@ impl Digits {
 /// A part of a formatted number: its type and its text.
 pub type Part2 = (&'static str, String);
 
+/// A part with its source, in a range, or its unit.
+pub type Part3 = (&'static str, String, Option<&'static str>);
+
 /// The style of a `NumberFormat`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Style {
@@ -1477,12 +1480,7 @@ fn range_ends(rt: &mut Runtime, args: &[Value]) -> Result<(Mv, Mv), Exception> {
 }
 
 /// PartitionNumberRangePattern: the parts with their sources.
-fn range_parts(
-    rt: &mut Runtime,
-    format: &Value,
-    x: &Mv,
-    y: &Mv,
-) -> Result<Vec<(&'static str, String, Option<&'static str>)>, Exception> {
+fn range_parts(rt: &mut Runtime, format: &Value, x: &Mv, y: &Mv) -> Result<Vec<Part3>, Exception> {
     let start = partition(rt, format, x)?;
     let end = partition(rt, format, y)?;
     let text = |parts: &[Part2]| {

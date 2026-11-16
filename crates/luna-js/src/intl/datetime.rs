@@ -100,7 +100,7 @@ enum Range {
     Date(DateRangeFormatter<DateFieldSet>),
     Time(DateRangeFormatter<TimeFieldSet>),
     DateTime(DateRangeFormatter<DateAndTimeFieldSet>),
-    Other(DateRangeFormatter<CompositeFieldSet>),
+    Other(Box<DateRangeFormatter<CompositeFieldSet>>),
 }
 
 impl Range {
@@ -115,7 +115,7 @@ impl Range {
             CompositeFieldSet::DateTime(set) => {
                 Range::DateTime(DateRangeFormatter::try_new(prefs, set).ok()?)
             }
-            set => Range::Other(DateRangeFormatter::try_new(prefs, set).ok()?),
+            set => Range::Other(Box::new(DateRangeFormatter::try_new(prefs, set).ok()?)),
         })
     }
 

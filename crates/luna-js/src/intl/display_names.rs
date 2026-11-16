@@ -48,7 +48,7 @@ const FIELDS: [&str; 12] = [
 
 /// The names a `DisplayNames` looks codes up in, by its type.
 enum Names {
-    Language(LocaleDisplayNamesFormatter),
+    Language(Box<LocaleDisplayNamesFormatter>),
     Region(RegionDisplayNames),
     Script(ScriptDisplayNames),
     /// Currency names are loaded for each code.
@@ -135,7 +135,7 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     // A locale without names of its own has the root's: none.
     let names = match kind {
         "language" => LocaleDisplayNamesFormatter::try_new(prefs, icu_options)
-            .map_or(Names::None, Names::Language),
+            .map_or(Names::None, |names| Names::Language(Box::new(names))),
         "region" => {
             RegionDisplayNames::try_new(prefs, icu_options).map_or(Names::None, Names::Region)
         }

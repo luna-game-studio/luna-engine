@@ -269,13 +269,12 @@ fn bound_compare(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     Ok(order(slots.collator.compare_utf16(&x, &y)))
 }
 
+/// Two strings' code units, and the room their copies take.
+type Pair = (Vec<u16>, Vec<u16>, Ref<Room>);
+
 /// The code units of the strings CompareStrings compares. Reading them is charged a unit
 /// per 64 code units, and the copies count against the memory cap while they are kept.
-fn read_pair(
-    rt: &mut Runtime,
-    x: &JsString,
-    y: &JsString,
-) -> Result<(Vec<u16>, Vec<u16>, Ref<Room>), Exception> {
+fn read_pair(rt: &mut Runtime, x: &JsString, y: &JsString) -> Result<Pair, Exception> {
     let length = (x.len() + y.len()) as u64;
     rt.charge(1 + length / BYTES_PER_UNIT)?;
     let room = rt.room(length * 2)?;

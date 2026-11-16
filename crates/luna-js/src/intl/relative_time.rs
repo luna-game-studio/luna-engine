@@ -228,7 +228,7 @@ fn partition(
     this: &Value,
     args: &[Value],
     method: &str,
-) -> Result<Vec<(&'static str, String, Option<&'static str>)>, Exception> {
+) -> Result<Vec<number::Part3>, Exception> {
     slots_of(rt, this, method)?;
     let value = rt.to_number(&arg(args, 0))?;
     let unit = rt.to_string(&arg(args, 1))?;
