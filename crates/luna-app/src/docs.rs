@@ -2257,8 +2257,14 @@ impl Index {
         modules: impl Iterator<Item = (&'a str, &'a Parsed)>,
         caps: &CapabilityRegistry,
     ) -> Self {
-        let mut work: Vec<(&str, Cow<DocEntry>, Option<&CapabilityDesc>, (bool, bool))> =
-            Vec::new();
+        // Each entry with its module, its capability and its module's `(enabled, loaded)`.
+        type Work<'a> = (
+            &'a str,
+            Cow<'a, DocEntry>,
+            Option<&'a CapabilityDesc>,
+            (bool, bool),
+        );
+        let mut work: Vec<Work> = Vec::new();
         let mut translations: Vec<&Translation> = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for (module, docs) in modules {
