@@ -323,7 +323,12 @@ impl Runtime {
                     }
                 }
             }
-            _ => table.entries.iter_mut().for_each(|entry| *entry = None),
+            _ => {
+                // The walk keeps every position, so each clear passes them all: a unit each.
+                let positions = table.entries.len() as u64;
+                table.entries.iter_mut().for_each(|entry| *entry = None);
+                self.owed += positions;
+            }
         }
         if let Some(object) = object.to_ref::<JsObject>() {
             self.heap.reaccount(&object);
@@ -385,6 +390,9 @@ impl Runtime {
             self.owed += walked;
         }
         self.table_of(&target).iterators.push(weak);
+        if let Some(object) = target.to_ref::<JsObject>() {
+            self.heap.reaccount(&object);
+        }
         iterator
     }
 }

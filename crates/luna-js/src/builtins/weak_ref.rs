@@ -27,8 +27,9 @@ impl Runtime {
         if self.kept.ids.contains(&id) {
             return Ok(());
         }
+        // Four values' room an object: the list and the set of ids, each as it grows.
         let mut room = self.kept.room.take();
-        self.room_for(&mut room, self.kept.values.len() as u64 + 1)?;
+        self.room_for(&mut room, 4 * (self.kept.values.len() as u64 + 1))?;
         self.kept.room = room;
         self.kept.ids.insert(id);
         self.kept.values.push(value.clone());

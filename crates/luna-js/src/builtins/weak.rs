@@ -4,7 +4,7 @@
 //! die: their entries leave the tables that held them, a `WeakRef` lets its target go, and
 //! a `FinalizationRegistry` gets a cleanup job.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::arg;
 use super::map::{add_from, made};
@@ -29,8 +29,10 @@ impl WeakTable {
         }
     }
 
+    /// The table as allocated: an entry and its control byte for each bucket, which stay
+    /// when the keys die.
     pub(crate) fn accounted(&self) -> u64 {
-        48 * self.entries.len() as u64
+        (self.entries.capacity() * (size_of::<(usize, (Weak, Value))>() + 1)) as u64
     }
 
     /// Drops the entry of the dead key `id`, if it has one.
@@ -97,10 +99,14 @@ impl Runtime {
             .expect("a key held weakly is a cell");
         let holder = self.heap.downgrade(holder).expect("a holder is an object");
         let holders = self.weak_holders.entry(weak.id()).or_default();
-        // The holders that died are taken out each time the list doubles, a unit each.
+        // The holders that died, and a holder listed again, are taken out each time the
+        // list doubles, a unit each.
         if holders.list.len() >= 2 * holders.pruned.max(8) {
             let walked = holders.list.len();
-            holders.list.retain(Weak::is_alive);
+            let mut seen = HashSet::new();
+            holders
+                .list
+                .retain(|holder| holder.is_alive() && seen.insert(holder.id()));
             holders.pruned = holders.list.len();
             self.holder_room.count -= (walked - holders.pruned) as u64;
             self.owed += walked as u64;

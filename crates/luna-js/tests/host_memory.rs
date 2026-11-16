@@ -52,7 +52,8 @@ static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 const CAP: u64 = 16 * 1024 * 1024;
 
-/// Runs `setup`, then `work` under a cap of 16 MiB over what the setup left; returns how
+/// Runs `setup`, then `work` under a cap of 16 MiB over what the setup left and 50 million
+/// units of fuel, which a work ends long before when what it holds counts; returns how
 /// the work ended and the most the host allocated during it, over what it held before.
 fn peak_during(setup: &str, work: &str) -> (Result<(), Option<Terminated>>, usize) {
     let _one = ONE_AT_A_TIME
@@ -63,6 +64,7 @@ fn peak_during(setup: &str, work: &str) -> (Result<(), Option<Terminated>>, usiz
     host.rt.collect();
     let cap = host.rt.heap.accounted() + CAP;
     host.rt.heap.set_cap(Some(cap));
+    host.rt.refuel(50_000_000);
     let before = LIVE.load(Ordering::Relaxed);
     PEAK.store(before, Ordering::Relaxed);
     let ended = host
@@ -431,6 +433,20 @@ fn collections_and_what_holds_cells_weakly_count_what_they_hold_against_the_cap(
             "var keep = []; for (;;) { var k = {}; keep.push(k); new WeakRef(k); }",
             "var r = new FinalizationRegistry(function () {}), keep = [];
              for (;;) { var k = {}; keep.push(k); r.register(k, 1, k); }",
+            // Weak maps whose 20,000 keys died, each left with the table it grew.
+            "var maps = [];
+             for (;;) {
+                 var wm = new WeakMap(), keys = [];
+                 for (var i = 0; i < 20000; i++) { var k = {}; keys.push(k); wm.set(k, 1); }
+                 maps.push(wm); keys = null;
+             }",
+            // Registries whose 20,000 targets died, their cleanups never run.
+            "var registries = [];
+             for (;;) {
+                 var r = new FinalizationRegistry(function () {}), keys = [];
+                 for (var i = 0; i < 20000; i++) { var k = {}; keys.push(k); r.register(k, 1); }
+                 registries.push(r); keys = null;
+             }",
         ],
     );
 }
