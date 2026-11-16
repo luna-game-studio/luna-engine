@@ -312,6 +312,18 @@ fn a_shared_buffers_bytes_are_accounted_once_in_each_runtime_that_holds_it() {
     host.rt.collect();
     let made = host.rt.heap.accounted() - before;
     assert!((1 << 20..(1 << 20) + 4096).contains(&made), "{made}");
+    // A growable one is counted at its maximum, which it is allocated at.
+    let before = host.rt.heap.accounted();
+    printed(
+        &mut host,
+        "var g = new SharedArrayBuffer(8, { maxByteLength: 1 << 20 });",
+    );
+    host.rt.collect();
+    let growable = host.rt.heap.accounted() - before;
+    assert!(
+        (1 << 20..(1 << 20) + 4096).contains(&growable),
+        "{growable}"
+    );
     let bytes = bytes_of(&mut host, "sab");
     let accounted = host.rt.heap.accounted();
     let other = thread::spawn(move || {

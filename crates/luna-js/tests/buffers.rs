@@ -278,3 +278,25 @@ NaN
 "#;
     assert_eq!(printed(source), expected);
 }
+
+#[test]
+fn a_transfer_past_the_cap_ends_out_of_memory_and_leaves_its_buffer_attached() {
+    let mut host = luna_js::testing::Host::new();
+    host.run(
+        "setup.js",
+        "var b = new ArrayBuffer(8); new Uint8Array(b)[0] = 7;",
+    )
+    .unwrap();
+    host.rt.collect();
+    let room = host.rt.heap.accounted() + (1 << 20);
+    host.rt.heap.set_cap(Some(room));
+    let thrown = host.run("work.js", "b.transfer(64 << 20);").unwrap_err();
+    assert_eq!(thrown.terminated, Some(luna_js::limits::Terminated::Memory));
+    host.rt.heap.set_cap(None);
+    host.run(
+        "check.js",
+        "print(b.detached, b.byteLength, new Uint8Array(b)[0]);",
+    )
+    .unwrap();
+    assert_eq!(host.take_output(), "false 8 7\n");
+}
