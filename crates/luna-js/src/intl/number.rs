@@ -1282,6 +1282,16 @@ fn around(text: &str, chars: &[char]) -> (String, String) {
 /// The parts of an affix: signs by their text, white space and parentheses as literals,
 /// and the rest as `kind`.
 fn affix_parts(affix: &str, minus: &str, plus: &str, kind: &'static str, out: &mut Vec<Part2>) {
+    // A unit's name is one part, the spaces between its words in it.
+    let space = |c: char| c.is_whitespace() || c == '\u{200f}' || c == '\u{200e}';
+    let name = affix.trim_matches(space);
+    if kind == "unit" && !name.is_empty() {
+        let start = affix.len() - affix.trim_start_matches(space).len();
+        affix_parts(&affix[..start], minus, plus, "literal", out);
+        out.push(("unit", name.to_string()));
+        affix_parts(&affix[start + name.len()..], minus, plus, "literal", out);
+        return;
+    }
     let mut rest = affix;
     while !rest.is_empty() {
         if !minus.is_empty() && rest.starts_with(minus) {

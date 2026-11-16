@@ -195,6 +195,24 @@ fn unit_style_formats_simple_and_compound_units() {
 }
 
 #[test]
+fn a_unit_of_several_words_is_one_part() {
+    let source = r#"
+        function unit(u, d, l) { return nf(l || "en", { style: "unit", unit: u, unitDisplay: d }); }
+        print(parts(unit("kilometer-per-hour", "long").formatToParts(2)));
+        print(parts(unit("fluid-ounce", "long").formatToParts(-2)));
+        print(parts(unit("meter-per-second", "long").formatToParts(1)));
+        print(parts(unit("kilometer-per-hour", "long", "de").formatToParts(2)));
+    "#;
+    assert_eq!(
+        printed(source),
+        "integer:2|literal: |unit:kilometers per hour\n\
+         minusSign:-|integer:2|literal: |unit:fluid ounces\n\
+         integer:1|literal: |unit:meter per second\n\
+         integer:2|literal: |unit:Kilometer pro Stunde\n"
+    );
+}
+
+#[test]
 fn format_to_parts_labels_every_part() {
     let source = r#"
         print(parts(nf("en").formatToParts(-1234.5)));
