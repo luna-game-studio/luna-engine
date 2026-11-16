@@ -5,8 +5,8 @@ keywords = ["module", "turn off", "pause feature", "unload"]
 refs = ["module.list", "module.disable", "module.enable"]
 +++
 
-A module's systems, capabilities and docs are gone until it is enabled again; its Registry data
-stays.
+A module's systems and capabilities are gone until it is enabled again; its Registry data stays,
+and its docs are still served, with `enabled: false`.
 
 1. Find the module's name with `module.list`.
 2. Call `module.disable` with it. Enabled modules that depend on it become `suspended`.

@@ -3,20 +3,20 @@ title = "获取文档条目"
 summary = "返回一条文档条目；能力的条目附带它的描述符，操作的条目附带它用到的条目。"
 keywords = ["读取文档", "文档", "帮助", "参考"]
 details = '''
-`{entry, module, capability?, refs?}`。`entry` 包含 `id`、`kind`、`summary`，以及它所记录的其他内容：`details`、`params`、`fields`、`returns`、`errors`、`examples`、`since`、`deprecated`、`see_also`；操作还有 `goal`、`steps` 和 `refs`。`entry` 和 `refs` 以 `lang` 解析到的语言提供（一个 BCP 47 标签，默认为英文）：译文中有的字段替换英文字段，示例代码保持英文，`lang` 说明提供的是哪种语言，`stale` 标记译文所依据的英文此后已经改动。`capability` 保持英文。能力别名指向它的能力。NOT_FOUND 时给出最接近的 id；`lang` 不是 BCP 47 标签时返回 INVALID。
+`{entry, module, enabled, capability?, refs?}`。模块已禁用或未加载时，`enabled` 为 false。`entry` 包含 `id`、`kind`、`summary`，以及它所记录的其他内容：`details`、`params`、`fields`、`returns`、`errors`、`examples`、`since`、`deprecated`、`see_also`；操作还有 `goal`、`steps` 和 `refs`。`entry` 和 `refs` 以 `lang` 解析到的语言提供（一个 BCP 47 标签，默认为英文）：译文中有的字段替换英文字段，示例代码保持英文，`lang` 说明提供的是哪种语言，`stale` 标记译文所依据的英文此后已经改动。`capability` 保持英文。能力别名指向它的能力。NOT_FOUND 时给出最接近的 id；`lang` 不是 BCP 47 标签时返回 INVALID。
 '''
 params.id = "来自 docs.search 的条目 id"
 params.lang = "提供条目所用的 BCP 47 语言标签（`zh-CN`）；默认为英文"
 examples.1.title = "如何编辑实体"
 examples.2.title = "一篇中文指南"
-source = "6513e517c0782fc4"
+source = "9da7f44046cc03c7"
 
 ["docs.search"]
 title = "搜索文档"
-summary = "按关键词查找已加载模块的文档条目：能力、组件、函数和操作指南。"
+summary = "按关键词查找项目中各模块的文档条目：能力、组件、函数和操作指南。"
 keywords = ["搜索文档", "查找", "帮助", "参考"]
 details = '''
-用 BM25 搜索每个已启用模块附带的结构化文档、没有条目的能力，以及它们的译文：一条条目通过它的英文或任何一种译文匹配，只算一个结果。结果是 `{id, kind, module, title, summary, score, lang, stale?}`，从好到差排列，以 `lang` 解析到的语言提供（一个 BCP 47 标签，默认为英文；没有该语言译文的条目以英文提供，`lang` 说明是哪种语言，`stale` 标记译文所依据的英文此后已经改动）；id 或标题完全匹配的排在最前。`total` 统计 `limit` 截断前的匹配数。空查询列出通过筛选的每一条目，按 id 排序，不限数量。用 docs.get 读取一个结果。`lang` 不是 BCP 47 标签（`zh_CN`）时返回 INVALID。
+用 BM25 搜索每个模块附带的结构化文档（无论是否启用）、契约文件指明但未加载的模块的文档、没有条目的能力，以及它们的译文：一条条目通过它的英文或任何一种译文匹配，只算一个结果。结果是 `{id, kind, module, title, summary, score, lang, stale?, enabled}`，从好到差排列，以 `lang` 解析到的语言提供（一个 BCP 47 标签，默认为英文；没有该语言译文的条目以英文提供，`lang` 说明是哪种语言，`stale` 标记译文所依据的英文此后已经改动）；模块已禁用或未加载时，`enabled` 为 false，使用条目记录的内容之前要先启用该模块。id 或标题完全匹配的排在最前。`total` 统计 `limit` 截断前的匹配数。空查询列出通过筛选的每一条目，按 id 排序，不限数量。用 docs.get 读取一个结果。`lang` 不是 BCP 47 标签（`zh_CN`）时返回 INVALID。
 '''
 params.kind = "只要这一种或这几种类型的条目"
 params.lang = "提供结果所用的 BCP 47 语言标签（`zh-CN`）；默认为英文"
@@ -26,7 +26,7 @@ params.since = "只要在这个版本或之后加入的条目"
 examples.1.title = "查找如何创建实体"
 examples.2.title = "关于加载的指南"
 examples.3.title = "中文查询，结果为中文"
-source = "88780ebdb82044ed"
+source = "94c856c57cc84a89"
 
 ["ecs.component.list"]
 title = "列出组件类型"
@@ -160,9 +160,9 @@ goal = '''
 steps = [
     "用几个关键词调用 `docs.search`；可以用 `kind`（`capability`、`component`、`operation` 等）或 `module` 筛选。",
     "用某个结果的 id 调用 `docs.get`。能力的条目附带它的描述符（输入 schema、示例）；操作的条目附带它用到的条目。",
-    "只有已启用的模块才有文档：启用一个模块（`module.enable`）就能看到它的条目。",
+    "`enabled: false` 的结果属于已禁用或未加载的模块：使用条目记录的内容之前，先启用该模块（`module.enable`）。",
 ]
-source = "82a3769eedca8812"
+source = "4eb5eb218363a5a6"
 
 ["op.ecs.edit_entities"]
 summary = "用几行 script.eval 生成实体，按名称读取和修改它的组件，再销毁它。"
@@ -199,14 +199,14 @@ source = "ccbc2002729f5363"
 summary = "关闭一个模块再重新打开；在此期间，依赖它的模块被挂起。"
 keywords = ["禁用模块", "启用模块", "关闭功能", "挂起"]
 goal = '''
-模块的系统、能力和文档在它再次启用之前都不存在；它在 Registry 中的数据保留下来。
+模块的系统和能力在它再次启用之前都不存在；它在 Registry 中的数据保留下来，它的文档仍然提供，带有 `enabled: false`。
 '''
 steps = [
     "用 `module.list` 找到模块的名称。",
     "用这个名称调用 `module.disable`。依赖它的已启用模块变为 `suspended`。",
     "调用 `module.enable` 重新加载它，以及因缺少它而被挂起的模块。",
 ]
-source = "d5259367047aa663"
+source = "f4eabdb5ada15027"
 
 ["op.module.hot_reload"]
 summary = "从原生共享库加载热模块，重新构建后再重载它。"
