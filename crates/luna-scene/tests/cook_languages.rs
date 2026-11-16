@@ -533,12 +533,12 @@ fn a_cut_font_keeps_what_is_drawn_beside_the_tables_text() {
     // letters, what a language's numbers are written with, and the pseudo-locale's letters.
     let scene = "[scene]\nid = \"4nqfxpn5nv\"\nTransform = {}\n\n[[entity]]\nname = \"世\"\n\
                  Transform = {}\n";
-    let package = format!("{WEB}include = [@scenes/ui.scene.toml#4nqfxpn5nv]\n");
+    let package = format!("{WEB}include = [\"@scenes/ui.scene.toml#4nqfxpn5nv\"]\n");
     let mut files = files(HELLO);
     files.push(("scenes/ui.scene.toml", scene.as_bytes()));
     let root = root("beside", &package, &files);
     let text = project("Hani = [\"@fonts/cjk.ttf\"]\nLatn = [\"@fonts/inter.woff2\"]\n")
-        .replace("[en, zh-CN, fr]", "[en, zh-CN, fr, en-XA]");
+        .replace(r#"["en", "zh-CN", "fr"]"#, r#"["en", "zh-CN", "fr", "en-XA"]"#);
     let mut app = app(&root, &text);
     app.add_module(luna_i18n::I18nModule::default()).unwrap();
     let (pack, _) = cook(&mut app, &root);

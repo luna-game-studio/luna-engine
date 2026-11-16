@@ -1264,9 +1264,9 @@ fn cooking_collects_the_main_scene_and_everything_it_references() {
 #[test]
 fn include_paths_add_raw_files_and_exclude_paths_win() {
     let package = format!(
-        "{WEB}include = [@lines/two.line.toml#8r9s0t1v2w]\n\
+        "{WEB}include = [\"@lines/two.line.toml#8r9s0t1v2w\"]\n\
          include_paths = [\"docs/**\", \"lines/*.toml\"]\n\
-         exclude_paths = [\"**/hidden*\", \"a.txt\"]\ndocs = [en]\n"
+         exclude_paths = [\"**/hidden*\", \"a.txt\"]\ndocs = [\"en\"]\n"
     );
     let root = cooking_project("cook-paths", &package);
     let mut app = app_with_project(&root, COOKING, &[]);

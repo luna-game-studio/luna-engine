@@ -195,7 +195,6 @@ pub fn module_manifest(
 }
 
 /// [`module_manifest`] of `section` in the project at `root`, read from its files.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn module_manifest_at(root: &Path, section: &ModuleSection) -> Result<(String, String), String> {
     let mut found = Vec::new();
     for item in std::fs::read_dir(root.join(&section.path)).into_iter().flatten().flatten() {

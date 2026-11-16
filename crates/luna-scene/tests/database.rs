@@ -141,10 +141,10 @@ fn the_scan_takes_toml_files_by_their_names_and_leaves_cargo_toml_alone() {
         paths,
         [
             "level.scene.toml",
+            "luna.toml",
             "notes.txt",
             "notes.txt.import.toml",
             "paint/red.paint.toml",
-            "luna.toml",
         ],
         "neither Cargo.toml nor rustfmt.toml is a file of the project"
     );
