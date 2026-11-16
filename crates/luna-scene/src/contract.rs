@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use luna_app::ModuleExports;
+use luna_app::{Build, CapabilityDesc, ModuleExports, NotLoadedDocs};
 use luna_data::{Item, Table, Value};
 use luna_ecs::{ComponentDesc, FieldHint, Registry};
 use serde_json::{Value as Json, json};
@@ -74,15 +74,36 @@ fn component(registry: &Registry, desc: &ComponentDesc) -> Json {
     j
 }
 
+/// `d` as `luna_describe` gives it, without the keys it leaves null: the data model has no null.
+fn described(d: &CapabilityDesc) -> Json {
+    fn no_nulls(v: &mut Json) {
+        match v {
+            Json::Object(o) => {
+                o.retain(|_, v| !v.is_null());
+                o.values_mut().for_each(no_nulls);
+            }
+            Json::Array(a) => a.iter_mut().for_each(no_nulls),
+            _ => {}
+        }
+    }
+    let mut j = d.to_json();
+    no_nulls(&mut j);
+    j
+}
+
 /// The contract file of the module `exports` describes, as JSON: its components, its channels
 /// (record, capacity and payload bound), its blobs and which of them have a codec, the data
 /// kinds whose component it owns, the descriptions of the API tables it provides, and the
 /// importers among them, with their versions, extensions and settings components. A script's
-/// types come from the components, channels and tables of the modules it imports.
+/// types come from the components, channels and tables of the modules it imports. Its docs are
+/// found through `docs`, the directory its doc files were read from (a hot or script module's
+/// relative to project root `root`), joined with these descriptors and `capabilities`, its
+/// capabilities' descriptors; the file holds no doc text of its own.
 pub(crate) fn contract(
     registry: &Registry,
     exports: &ModuleExports,
     importers: &[crate::database::Importer],
+    root: &str,
 ) -> String {
     let owned = &exports.owned;
     let codecs: Vec<String> = codecs(registry)
@@ -132,7 +153,17 @@ pub(crate) fn contract(
     channels.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
     let mut apis = exports.apis.clone();
     apis.sort_by(|a, b| a["api"]["name"].as_str().cmp(&b["api"]["name"].as_str()));
-    let file = json!({
+    let mut capabilities = exports.capabilities.clone();
+    capabilities.sort_by(|a, b| a.id.cmp(&b.id));
+    let build = exports.manifest.build;
+    let docs = exports.docs.as_deref().map(|d| match build {
+        Build::Native | Build::Script => {
+            let d = std::path::Path::new(d);
+            d.strip_prefix(root).unwrap_or(d).display().to_string()
+        }
+        _ => d.to_string(),
+    });
+    let mut file = json!({
         "contract": exports.manifest.name,
         "components": descs.into_iter().map(|d| component(registry, d)).collect::<Vec<_>>(),
         "channels": channels,
@@ -141,7 +172,12 @@ pub(crate) fn contract(
         "codecs": sorted(codecs),
         "kinds": kinds,
         "importers": importers,
+        "build": build,
+        "capabilities": capabilities.iter().map(described).collect::<Vec<_>>(),
     });
+    if let Some(docs) = docs {
+        file["docs"] = json!(docs);
+    }
     let mut text = serde_json::to_string_pretty(&file).unwrap();
     text.push('\n');
     text
@@ -240,6 +276,38 @@ pub(crate) fn index(text: &str) -> Result<(String, Vec<String>), String> {
     Ok((module, lines))
 }
 
+/// The docs of the module contract file `text` describes, for a docs store while the module is
+/// not loaded: its docs directory (a hot or script module's below project root `root`, a
+/// static module's under the docs root) and its descriptors. Descriptors that do not parse are
+/// left out.
+pub(crate) fn docs(text: &str, root: &str) -> NotLoadedDocs {
+    let file: Json = serde_json::from_str(text).unwrap_or_default();
+    let list = |key: &str| file[key].as_array().cloned().unwrap_or_default();
+    // A field's own default is not the descriptor's; the docs need neither.
+    let plain = |d: &Json| {
+        let mut d = d.clone();
+        d.as_object_mut().map(|o| o.remove("default"));
+        luna_app::reflect::parse_descriptor(&d).ok()
+    };
+    let under_docs_root = !matches!(file["build"].as_str(), Some("native" | "script"));
+    let dir = file["docs"].as_str().map(|d| match under_docs_root {
+        true => d.into(),
+        false => std::path::Path::new(root).join(d),
+    });
+    NotLoadedDocs {
+        dir,
+        under_docs_root,
+        components: list("components").iter().filter_map(plain).collect(),
+        channels: (list("channels").iter())
+            .filter_map(|c| plain(&c["record"]))
+            .collect(),
+        apis: list("apis"),
+        capabilities: (list("capabilities").iter())
+            .filter_map(|c| CapabilityDesc::from_json(c).ok())
+            .collect(),
+    }
+}
+
 /// What the contract files list beyond the components and blobs of `registry`, from
 /// [`CONTRACTS_BLOB`] of `registry`.
 #[derive(Default)]
@@ -316,9 +384,9 @@ pub(crate) mod files {
         Path::new(root).join(".luna-cache").join("contracts")
     }
 
-    /// The index lines of every contract file below `root`; files that are no valid contract
-    /// are skipped with a message, since the module's next load writes them again.
-    pub(crate) fn read_all(root: &str) -> Vec<(String, Vec<String>)> {
+    /// The index lines and docs of every contract file below `root`; files that are no valid
+    /// contract are skipped with a message, since the module's next load writes them again.
+    pub(crate) fn read_all(root: &str) -> Vec<(String, Vec<String>, luna_app::NotLoadedDocs)> {
         let Ok(entries) = std::fs::read_dir(dir(root)) else {
             return Vec::new();
         };
@@ -330,8 +398,8 @@ pub(crate) mod files {
         let mut out = Vec::new();
         for p in paths {
             let read = std::fs::read_to_string(&p).map_err(|e| e.to_string());
-            match read.and_then(|t| super::index(&t)) {
-                Ok(found) => out.push(found),
+            match read.and_then(|t| Ok((super::index(&t)?, super::docs(&t, root)))) {
+                Ok(((module, lines), docs)) => out.push((module, lines, docs)),
                 Err(e) => eprintln!("skipping contract file {}: {e}", p.display()),
             }
         }

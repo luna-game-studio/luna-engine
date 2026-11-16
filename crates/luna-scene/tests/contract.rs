@@ -4,7 +4,9 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use luna_app::{App, Module, ModuleContext, ModuleError, ModuleManifest};
+use luna_app::{
+    App, Build, CapabilityDesc, Effects, Module, ModuleContext, ModuleError, ModuleManifest,
+};
 use luna_ecs::{ComponentDesc, FieldDesc, FieldHint, ScalarKind, Unit};
 use luna_scene::{
     AssetsModule, CodecName, Codecs, ImporterName, KindName, SceneModule, assets_api, codec_api,
@@ -364,6 +366,271 @@ fn contract_files_hold_channels_and_api_descriptions() {
     let id = app.registry.component_id_by_name("game::Health").unwrap();
     let described = luna_app::reflect::describe(app.registry.component_desc(id).unwrap());
     assert_eq!(combat["components"][0]["default"], described["default"]);
+}
+
+const ARMOR_MD: &str = "+++\nid = \"guard::Armor\"\nsummary = \"Armor that soaks damage.\"\n+++\n\n\
+                        ## Fields\n\n- `soak`: Damage taken off each hit.\n";
+
+const RAISE_MD: &str = "+++\nid = \"op.guard.raise\"\nsummary = \"Raise the shield before a hit.\"\n\
+                        +++\n\nThe guard takes less damage.\n\n1. Call `guard.raise`.\n";
+
+const ARMOR_ZH: &str =
+    "[\"guard::Armor\"]\nsummary = \"抵消伤害的护甲。\"\nsource = \"0000000000000000\"\n";
+
+/// Component `name { soak: f32 }`.
+fn armor(name: &str) -> ComponentDesc {
+    let mut desc = ComponentDesc::opaque(name, 4, 4);
+    desc.fields.push(FieldDesc {
+        name: "soak".into(),
+        offset: 0,
+        kind: ScalarKind::F32,
+        count: 1,
+        hint: FieldHint::None,
+    });
+    desc
+}
+
+/// Script module `game.guard`, its docs directory `guard/docs` below the project root (component
+/// `guard::Armor`, operation `op.guard.raise` and a Chinese table), and its capability
+/// `guard.raise`.
+struct Guard(PathBuf);
+
+impl Guard {
+    /// The module, with its docs directory written below `root`.
+    fn new(root: &Path) -> Guard {
+        let dir = root.join("guard/docs");
+        std::fs::create_dir_all(dir.join("component")).unwrap();
+        std::fs::write(dir.join("component/Armor.md"), ARMOR_MD).unwrap();
+        std::fs::write(dir.join("raise.md"), RAISE_MD).unwrap();
+        std::fs::write(dir.join("zh-CN.docs.toml"), ARMOR_ZH).unwrap();
+        Guard(dir)
+    }
+}
+
+fn raise() -> CapabilityDesc {
+    CapabilityDesc {
+        title: "Raise guard".into(),
+        summary: "Raises the guard's shield.".into(),
+        ..CapabilityDesc::new("guard.raise", Effects::Mutating)
+    }
+}
+
+impl Module for Guard {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest {
+            build: Build::Script,
+            docs: Some(self.0.display().to_string()),
+            ..ModuleManifest::new("game.guard", "0.1.0")
+        }
+    }
+
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        ctx.registry()
+            .register_dynamic(armor("guard::Armor"))
+            .unwrap();
+        ctx.capability(raise(), |_, _| Ok(json!({})))
+    }
+}
+
+const WARD_MD: &str = "+++\nid = \"wards::Ward\"\nsummary = \"A ward that keeps foes out.\"\n+++\n";
+
+/// Static module `game.wards`, embedding `examples/wards/docs/component/Ward.md`, which documents
+/// its component `wards::Ward`.
+struct Wards;
+
+impl Module for Wards {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest {
+            docs: Some("examples/wards/docs".into()),
+            ..ModuleManifest::new("game.wards", "0.1.0")
+        }
+    }
+
+    fn docs(&self) -> Vec<luna_app::DocFile> {
+        vec![("examples/wards/docs/component/Ward.md", WARD_MD)]
+    }
+
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        ctx.registry()
+            .register_dynamic(armor("wards::Ward"))
+            .unwrap();
+        Ok(())
+    }
+}
+
+/// Static module `game.guardian`, which registers `guard::Armor` and documents it itself.
+struct Guardian;
+
+impl Module for Guardian {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest {
+            docs: Some("examples/guardian/docs".into()),
+            ..ModuleManifest::new("game.guardian", "0.1.0")
+        }
+    }
+
+    fn docs(&self) -> Vec<luna_app::DocFile> {
+        let text = "+++\nid = \"guard::Armor\"\nsummary = \"The guardian's armor.\"\n+++\n";
+        vec![("examples/guardian/docs/component/Armor.md", text)]
+    }
+
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        ctx.registry()
+            .register_dynamic(armor("guard::Armor"))
+            .unwrap();
+        Ok(())
+    }
+}
+
+fn doc(app: &mut App, id: &str) -> Result<Value, luna_app::CapError> {
+    app.invoke("docs.get", json!({ "id": id }))
+}
+
+#[test]
+fn contract_files_name_the_docs_directory_and_carry_no_doc_entries() {
+    let root = root("docs-dir");
+    let guard = Guard::new(&root);
+    app(&root, vec![Box::new(guard), Box::new(Wards)]);
+    let written = contract(&root, "game.guard");
+    assert_eq!(
+        written["docs"], "guard/docs",
+        "relative to the project root"
+    );
+    assert_eq!(written["build"], "script");
+    let mut described = raise();
+    described.module = "game.guard".into();
+    let mut described = described.to_json();
+    let object = described.as_object_mut().unwrap();
+    object.retain(|_, v| !v.is_null());
+    assert_eq!(
+        written["capabilities"],
+        json!([described]),
+        "the descriptor as `luna_describe` gives it, without nulls"
+    );
+    let text = std::fs::read_to_string(contract_path(&root, "game.guard")).unwrap();
+    for prose in [
+        "Armor that soaks",
+        "Damage taken off",
+        "Raise the shield",
+        "抵消",
+    ] {
+        assert!(!text.contains(prose), "{prose} in {text}");
+    }
+    let wards = contract(&root, "game.wards");
+    assert_eq!(wards["docs"], "examples/wards/docs", "under the docs root");
+    assert_eq!(wards["build"], "static");
+    assert_eq!(wards["capabilities"], json!([]));
+}
+
+#[test]
+fn a_module_that_is_not_loaded_is_found_through_the_docs_directory_its_contract_file_names() {
+    let root = root("not-loaded");
+    app(&root, vec![Box::new(Guard::new(&root))]);
+    let mut offline = app(&root, vec![]);
+    let got = doc(&mut offline, "guard::Armor").unwrap();
+    assert_eq!(
+        (&got["module"], &got["enabled"]),
+        (&json!("game.guard"), &json!(false))
+    );
+    assert_eq!(got["entry"]["summary"], "Armor that soaks damage.");
+    assert_eq!(
+        got["entry"]["fields"],
+        json!([{ "name": "soak", "type": "f32", "summary": "Damage taken off each hit." }]),
+        "fields joined with the contract's descriptor"
+    );
+    let found = offline
+        .invoke("docs.search", json!({ "query": "raise shield" }))
+        .unwrap();
+    let hit = &found["hits"][0];
+    assert_eq!(
+        (&hit["id"], &hit["enabled"]),
+        (&json!("op.guard.raise"), &json!(false))
+    );
+}
+
+#[test]
+fn a_module_that_is_not_loaded_is_served_in_the_language_asked_for() {
+    let root = root("not-loaded-zh");
+    app(&root, vec![Box::new(Guard::new(&root))]);
+    let mut offline = app(&root, vec![]);
+    let got = offline
+        .invoke("docs.get", json!({ "id": "guard::Armor", "lang": "zh-CN" }))
+        .unwrap();
+    assert_eq!(
+        (&got["entry"]["lang"], &got["entry"]["summary"]),
+        (&json!("zh-CN"), &json!("抵消伤害的护甲。"))
+    );
+}
+
+#[test]
+fn a_module_that_is_not_loaded_has_its_capabilities_from_its_contract_file() {
+    let root = root("not-loaded-caps");
+    app(&root, vec![Box::new(Guard::new(&root))]);
+    let mut offline = app(&root, vec![]);
+    let got = doc(&mut offline, "guard.raise").unwrap();
+    assert_eq!(
+        (
+            &got["entry"]["kind"],
+            &got["entry"]["title"],
+            &got["enabled"]
+        ),
+        (&json!("capability"), &json!("Raise guard"), &json!(false))
+    );
+    assert_eq!(got["entry"]["summary"], "Raises the guard's shield.");
+    assert!(offline.capabilities().get("guard.raise").is_none());
+}
+
+#[test]
+fn a_static_module_that_is_not_loaded_is_read_under_the_docs_root_and_has_no_docs_without_one() {
+    let root = root("not-loaded-static");
+    app(&root, vec![Box::new(Wards)]);
+    let mut offline = app(&root, vec![]);
+    assert!(doc(&mut offline, "wards::Ward").is_err());
+
+    let docs_root = root.join("checkout");
+    let dir = docs_root.join("examples/wards/docs/component");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("Ward.md"), WARD_MD).unwrap();
+    offline.set_docs_root(Some(docs_root));
+    let got = doc(&mut offline, "wards::Ward").unwrap();
+    assert_eq!(
+        (&got["entry"]["summary"], &got["module"], &got["enabled"]),
+        (
+            &json!("A ward that keeps foes out."),
+            &json!("game.wards"),
+            &json!(false)
+        )
+    );
+}
+
+#[test]
+fn a_loaded_module_s_entry_wins_over_one_from_a_contract_file() {
+    let root = root("loaded-wins");
+    app(&root, vec![Box::new(Guard::new(&root))]);
+    let mut again = app(&root, vec![Box::new(Guard::new(&root))]);
+    let got = doc(&mut again, "guard::Armor").unwrap();
+    assert_eq!(
+        (&got["module"], &got["enabled"]),
+        (&json!("game.guard"), &json!(true))
+    );
+    let mut other = app(&root, vec![Box::new(Guardian)]);
+    let got = doc(&mut other, "guard::Armor").unwrap();
+    assert_eq!(
+        (&got["module"], &got["entry"]["summary"], &got["enabled"]),
+        (
+            &json!("game.guardian"),
+            &json!("The guardian's armor."),
+            &json!(true)
+        )
+    );
+    let found = other
+        .invoke("docs.search", json!({ "query": "", "kind": "component" }))
+        .unwrap();
+    let armors: Vec<&Value> = (found["hits"].as_array().unwrap().iter())
+        .filter(|h| h["id"] == "guard::Armor")
+        .collect();
+    assert_eq!(armors.len(), 1);
+    assert_eq!(armors[0]["module"], "game.guardian");
 }
 
 #[test]
