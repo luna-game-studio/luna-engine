@@ -11,8 +11,9 @@ Know which capability, component or function does what you need, and how to call
    `operation`, ...) or `module`.
 2. Call `docs.get` with a hit's id. A capability's entry comes with its descriptor (input schema,
    examples); an operation's with the entries it uses.
-3. A hit with `enabled: false` belongs to a module that is disabled or not loaded: enable it
-   (`module.enable`) before using what the entry documents.
+3. A hit with `enabled: false` belongs to a module that is disabled or not loaded. Enable a
+   disabled one (`module.enable`) before using what the entry documents; one with `loaded: false`
+   is not in the engine: add it to the project and build it.
 
 ## Example
 
