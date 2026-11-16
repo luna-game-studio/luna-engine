@@ -2867,15 +2867,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "luna-format"
-version = "0.1.0"
-dependencies = [
- "luna-data",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "luna-i18n"
 version = "0.1.0"
 dependencies = [
@@ -3129,7 +3120,6 @@ dependencies = [
  "luna-app",
  "luna-data",
  "luna-ecs",
- "luna-format",
  "luna-i18n",
  "luna-platform",
  "luna-resource",

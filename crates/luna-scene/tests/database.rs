@@ -188,6 +188,76 @@ fn string_and_translation_tables_in_a_project_are_listed_and_are_not_assets() {
     assert_eq!(out["errors"], json!([]));
 }
 
+thread_local! {
+    static LOGGED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Collects the warnings and errors logged on the test's thread.
+struct ThreadLog;
+
+impl log::Log for ThreadLog {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.level() <= log::Level::Warn
+    }
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            LOGGED.with(|l| l.borrow_mut().push(record.args().to_string()));
+        }
+    }
+    fn flush(&self) {}
+}
+
+/// What this thread logged since the last call, once logging is collected.
+fn logged() -> Vec<String> {
+    static LOGGER: ThreadLog = ThreadLog;
+    let _ = log::set_logger(&LOGGER).map(|()| log::set_max_level(log::LevelFilter::Warn));
+    LOGGED.with(|l| std::mem::take(&mut *l.borrow_mut()))
+}
+
+#[test]
+fn a_luna_file_in_a_project_is_not_an_asset_and_the_scan_says_so_once() {
+    let root = project(
+        "retired",
+        &[
+            ("level.scene.toml", "[scene]\nid = \"q5p7tre7gk\"\n"),
+            ("scenes/old.luna", "[scene id=6x7v05xdyj]\nTransform\n"),
+            ("old/project.luna", "[project main=@scenes/old.luna]\n"),
+        ],
+    );
+    logged();
+    let mut app = app(&root);
+    let said = logged();
+    let about = |file: &str| said.iter().filter(|m| m.contains(file)).collect::<Vec<_>>();
+    let old = about("scenes/old.luna");
+    assert_eq!(old.len(), 1, "{said:?}");
+    assert!(old[0].contains("`scenes/old.scene.toml`"), "{said:?}");
+    let project = about("old/project.luna");
+    assert_eq!(project.len(), 1, "{said:?}");
+    assert!(project[0].contains("`old/luna.toml`"), "{said:?}");
+
+    assert_eq!(
+        list(&mut app),
+        [(
+            "level.scene.toml".into(),
+            "scene".into(),
+            "q5p7tre7gk".into()
+        )]
+    );
+    let err = app.invoke("asset.get", json!({ "id": "6x7v05xdyj" }));
+    assert_eq!(err.unwrap_err().status(), status::NOT_FOUND);
+    let out = app.invoke("asset.check", json!({})).unwrap();
+    assert_eq!(out["errors"], json!([]));
+    drop(app);
+    let _again = self::app(&root);
+    let again = logged();
+    assert!(
+        again
+            .iter()
+            .all(|m| !m.contains("old.luna") && !m.contains("project.luna")),
+        "said again: {again:?}"
+    );
+}
+
 #[test]
 fn asset_check_given_a_table_s_path_reports_no_error() {
     let table = "modules/combat/docs/zh-CN.docs.toml";
@@ -695,7 +765,7 @@ fn asset_save_with_data_edits_the_file_and_with_text_writes_it_as_given() {
     );
     assert!(!root.join("bad.scene.toml").exists());
     let err = app
-        .invoke("asset.save", json!({ "path": "bad.luna", "data": {} }))
+        .invoke("asset.save", json!({ "path": "bad.txt", "data": {} }))
         .unwrap_err();
     assert_eq!(err.status(), status::INVALID);
 }
@@ -719,26 +789,6 @@ fn asset_save_writes_a_description_s_text_as_given_with_the_id_of_its_source() {
     let data = json!({ "path": "notes.txt.import.toml", "data": { "import": {} } });
     let err = app.invoke("asset.save", data).unwrap_err();
     assert_eq!(err.status(), status::INVALID, "a description takes text");
-    let old =
-        json!({ "path": "a.txt.luna", "text": "[import id=w84e430t70 importer=game.text]\n" });
-    let err = app.invoke("asset.save", old).unwrap_err();
-    assert_eq!(err.status(), status::INVALID, "{err}");
-    assert!(err.to_string().contains(".import.toml"), "{err}");
-}
-
-#[test]
-fn asset_save_refuses_a_luna_module_manifest_and_names_module_toml() {
-    let root = project("save-luna-module", &[]);
-    let mut app = app(&root);
-    let text = "[module name=game.x version=\"0.1.0\"]\n";
-    let args = json!({ "path": "modules/x/x.luna", "text": text });
-    let err = app.invoke("asset.save", args).unwrap_err();
-    assert_eq!(err.status(), status::INVALID, "{err}");
-    assert!(
-        err.to_string().contains("module manifests `module.toml`"),
-        "{err}"
-    );
-    assert!(!root.join("modules/x/x.luna").exists());
 }
 
 #[test]

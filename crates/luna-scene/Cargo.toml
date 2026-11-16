@@ -19,8 +19,6 @@ luna-abi = { path = "../luna-abi" }
 luna-app = { path = "../luna-app" }
 luna-platform = { path = "../luna-platform" }
 luna-data = { path = "../luna-data" }
-# The `.luna` text API descriptions and contracts are written in.
-luna-format = { path = "../luna-format" }
 # The clock assets age on, shared with the VRAM cache.
 luna-resource = { path = "../luna-resource", default-features = false, features = ["contract"] }
 glam = "0.34"

@@ -73,7 +73,7 @@ Complexity: insert, find, get, acquire, release, touch and remove are O(1). A sw
 - **`luna_resource::vram(registry)`** returns the Registry's cache, made by the first caller and found through a `ModuleCache`. Every holder keeps the `Arc` it got, so the cache lives while a consumer holds entries in it: the renderer takes it in its first frame, the UI's GPU side when it is made, the module when it loads. A renderer or UI that goes takes its entries out (`Drop`), so the cache never counts objects nobody holds.
 - **`ResourceSettings`** on the singleton: `vram_budget_mb: u32`, `idle_ms: u32 #[unit(ms)]`. Defaults: 512 MiB, 10 s. They are placeholders: no measurement stands behind them (§8). 0 disables the budget or idle eviction. Without the module the cache runs on these defaults and nothing can change them. The budget bounds the cache's entries together: material textures, grading tables, UI textures (the UI's image and glyph atlas pages among them) and what modules register. Meshes, render targets, the frame's own images and the video module's frames are outside it. Settings are written with `luna.registry.set` in `script.eval` or with any Registry write, like every module setting (paradigm §3.4).
 - **The sweep system.** Every frame `luna.resource.sweep` (`Stage::Last`) reads the settings, sets the cache's policy from them and sweeps when the cache says a sweep is due (§2): the entries scripts registered age out without the renderer running. A changed budget or idle time is obeyed by the next due sweep. A frame between sweeps costs one component read and one lock of the cache. The renderer and the UI's GPU side also sweep, in the frame, when an upload crosses the budget.
-- **The API table `luna.resources.v1`** (`crates/luna-resource/api/luna.resources.v1.luna`, thread class `any`), for scripts and native modules that hold GPU memory of their own:
+- **The API table `luna.resources.v1`** (declared in `luna-resource`, locked in `crates/luna-resource/api/luna.resources.v1.lock.json`, thread class `any`), for scripts and native modules that hold GPU memory of their own:
 
   | Entry | Input → output | Does |
   |---|---|---|
@@ -85,7 +85,7 @@ Complexity: insert, find, get, acquire, release, touch and remove are O(1). A sw
 
   `consumer` is the symbol of the consumer's name. The table has no pins: an entry touched every frame it is used is the most recently used one, and the budget takes it only when every other entry is newer. Rust consumers use `VramCache` directly.
 - **Capability `resource.stats`** (read-only): the policy and the cache's `CacheStats`, and `vram.consumers`, each consumer's entries and bytes. The renderer's uploads, reloads and its own evictions are in `render.stats`.
-- **Docs** in `crates/luna-resource/docs/resources.luna`: the operation of configuring the cache, `ResourceSettings`, the singleton, the capability and the table's entries.
+- **Docs** in `crates/luna-resource/docs/`: the operation of configuring the cache (`budget.md`), `ResourceSettings`, the singleton, the capability and the table's entries.
 
 **No RAM cache.** Decoded texels are the asset's Registry blob, and the GPU copy is built from it. A RAM cache of mip chains was built and removed: it held a 1.33× copy of texels the Registry already holds, was never read on the portable path, and on the bindless path went idle together with the texture it could rebuild, so the demo scene never hit it (§8). A consumer whose rebuild is expensive (decoded video frames, shaped text) can bring a RAM cache back with its own measured hit rate.
 

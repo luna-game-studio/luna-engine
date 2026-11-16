@@ -1,4 +1,4 @@
-# Extracted from ship.gltf's material `hull_paint` and tuned by hand since. ship.gltf.luna
+# Extracted from ship.gltf's material `hull_paint` and tuned by hand since. ship.gltf.import.toml
 # points that part here, so importing the ship again keeps these values.
 [material]
 id = "shjzn0f7en"

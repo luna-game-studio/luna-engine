@@ -769,7 +769,6 @@ mod tests {
             .map(|f| f["key"].as_str().unwrap())
             .collect();
         assert_eq!(keys, ["m.ts#twice", "m.ts#load"]);
-        assert!(!dir.join("report.luna").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

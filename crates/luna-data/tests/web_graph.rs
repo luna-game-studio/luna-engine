@@ -89,3 +89,36 @@ fn the_wasm32_demo_links_no_toml_crate() {
         }
     }
 }
+
+#[test]
+fn no_crate_of_the_workspace_depends_on_luna_format() {
+    let out = Command::new(env!("CARGO"))
+        .args(["metadata", "--format-version", "1", "--no-deps"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let metadata: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let packages = metadata["packages"].as_array().unwrap();
+    assert!(
+        packages.iter().any(|p| p["name"] == "luna-data"),
+        "{metadata}"
+    );
+    for p in packages {
+        assert_ne!(
+            p["name"], "luna-format",
+            "luna-format is a crate of the workspace"
+        );
+        for d in p["dependencies"].as_array().unwrap() {
+            assert_ne!(
+                d["name"], "luna-format",
+                "{} depends on luna-format",
+                p["name"]
+            );
+        }
+    }
+}

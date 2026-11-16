@@ -490,12 +490,6 @@ fn remap_targets(db: &Shared, path: &str, table: &Item) -> Result<Vec<(u64, Stri
     Ok(out)
 }
 
-/// `.luna` text in canonical form.
-fn canonical(path: &str, text: &str) -> Result<String, String> {
-    let doc = luna_format::parse(text).map_err(|e| format!("{path}:{e}"))?;
-    Ok(luna_format::write(&doc))
-}
-
 fn cook_in(
     registry: &mut Registry,
     db: &Shared,
@@ -912,7 +906,7 @@ fn cook_in(
     }
     for (path, e) in files.iter().filter(|(p, _)| shipped(p)) {
         let ships = match e.kind.as_str() {
-            "module" | "api" => true,
+            "module" => true,
             _ => path.ends_with(".ts") || path.ends_with(".js"),
         };
         if !ships {
@@ -921,7 +915,6 @@ fn cook_in(
         let bytes = read(&root, path).map_err(|e| e.to_string())?;
         let body = String::from_utf8_lossy(&bytes).into_owned();
         entries.push(match e.kind.as_str() {
-            "" => text(path, body, "raw"),
             // The web build reads no TOML: a manifest ships as its model in JSON.
             "module" => {
                 let file = parse_toml(&body).map_err(|e| format!("{path}:{}", e[0]))?;
@@ -929,7 +922,7 @@ fn cook_in(
                 let dir = path.strip_suffix("module.toml").unwrap_or_default();
                 text(&format!("{dir}module.json"), json, "module")
             }
-            kind => text(path, canonical(path, &body)?, kind),
+            _ => text(path, body, "raw"),
         });
     }
     for (module, list) in operations {

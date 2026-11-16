@@ -2012,16 +2012,14 @@ fn read(_: &Path) -> Option<String> {
 }
 
 /// The files of a hot or script module's docs directory: its `*.md` files and translation
-/// tables, its reference files, and any `*.luna` file, which the store refuses; sorted by path.
+/// tables and its reference files; sorted by path.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn dir_files(dir: &Path) -> Vec<Text> {
     let read = std::fs::read_dir(dir).into_iter().flatten();
     let mut paths: Vec<PathBuf> = read.filter_map(|e| Some(e.ok()?.path())).collect();
     paths.retain(|p| {
-        let name = p
-            .file_name()
-            .map_or(String::new(), |n| n.to_string_lossy().into());
-        name.ends_with(".luna") || markdown_or_table(&name)
+        p.file_name()
+            .is_some_and(|n| markdown_or_table(&n.to_string_lossy()))
     });
     paths.extend(luna_abi::docs::kind_files(dir).iter().map(|f| dir.join(f)));
     paths.sort();
