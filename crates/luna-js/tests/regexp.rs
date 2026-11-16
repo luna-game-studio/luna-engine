@@ -1447,12 +1447,14 @@ fn the_flags_getter_reads_each_flag_property_in_order() {
         try { get.call(1); } catch (e) { print(e.constructor === TypeError); }
         print(RegExp.prototype.global, RegExp.prototype.source, String(RegExp.prototype), /a\/b[/]\n/.source, new RegExp('/', 'g').source, new RegExp('\n').source, new RegExp('').source);
         try { Object.getOwnPropertyDescriptor(RegExp.prototype, 'global').get.call({}); } catch (e) { print(e.constructor === TypeError); }
+        print(new RegExp('\\\n').source, new RegExp('[]/').source, new RegExp('\u2028').source, new RegExp('\\\u2029').source);
     "#;
     let expected = r#"dgimsvy hasIndices,global,ignoreCase,multiline,dotAll,unicode,unicodeSets,sticky
 dgimsuy v  gimy
 true
 undefined (?:) /(?:)/ a\/b[/]\n \/ \n (?:)
 true
+\n []\/ \u2028 \u2029
 "#;
     assert_eq!(printed(source), expected);
 }
@@ -1474,6 +1476,93 @@ fn regexp_literals_create_a_new_object_each_evaluation() {
 false false
 /x/y [object RegExp] true object lastIndex
 true false false
+"#;
+    assert_eq!(printed(source), expected);
+}
+
+#[test]
+fn compile_reinitializes_a_regexp_in_place_and_returns_it() {
+    // Node 24.
+    let source = r#"
+        var r = /a+/g;
+        r.lastIndex = 2;
+        var same = r.compile('b', 'i');
+        print(same === r, r.source, r.flags, r.lastIndex, r.test('B'), r.global);
+        print(r.compile(/c/y) === r, r.source, r.flags, r.compile().source, r.compile(undefined, 'g').flags);
+        try { r.compile(/c/, 'g'); } catch (e) { print(e.constructor === TypeError, r.source); }
+        try { r.compile('(', ''); } catch (e) { print(e.constructor === SyntaxError, r.source); }
+        try { RegExp.prototype.compile.call({}, 'a'); } catch (e) { print(e.constructor === TypeError); }
+        Object.defineProperty(r, 'lastIndex', { writable: false, value: 5 });
+        try { r.compile('d'); } catch (e) { print(e.constructor === TypeError, r.source, r.lastIndex); }
+        print(RegExp.prototype.compile.length, RegExp.prototype.compile.name);
+    "#;
+    let expected = r#"true b i 0 true false
+true c y (?:) g
+true (?:)
+true (?:)
+true
+true d 5
+2 compile
+"#;
+    assert_eq!(printed(source), expected);
+}
+
+/// Whether compiling `source` as a script fails with a `SyntaxError`.
+fn early_error(source: &str) -> bool {
+    let mut host = luna_js::testing::Host::new();
+    let compiled = host
+        .rt
+        .compile("test.js", source, luna_js::front::Goal::Script);
+    compiled.is_err_and(|thrown| host.describe(&thrown).starts_with("SyntaxError"))
+}
+
+#[test]
+fn a_negated_class_that_may_contain_strings_is_an_early_error() {
+    for source in [
+        "/[^\\q{ab}]/v",
+        "/[^[\\q{a|bc}]]/v",
+        "/[^\\q{a|bc}--\\q{a}]/v",
+        "/\\P{RGI_Emoji}/v",
+        "/[^\\p{RGI_Emoji}]/v",
+    ] {
+        assert!(early_error(source), "{source}");
+    }
+    // A class of single characters may be negated, and so may a string disjunction of them.
+    for source in ["/[^\\q{a|b}]/v", "/[^[a-z]&&\\q{x}]/v", "/[^ab]/v"] {
+        assert!(!early_error(source), "{source}");
+    }
+}
+
+#[test]
+fn a_property_of_strings_without_the_v_flag_is_an_early_error() {
+    for source in [
+        "/\\p{RGI_Emoji}/u",
+        "/\\p{Basic_Emoji}/u",
+        "/[\\p{RGI_Emoji_Flag_Sequence}]/u",
+    ] {
+        assert!(early_error(source), "{source}");
+    }
+    // Outside Unicode mode `\p` is the letter.
+    assert!(!early_error("/\\p{RGI_Emoji}/"));
+}
+
+#[test]
+fn a_global_match_with_an_empty_match_advances_last_index() {
+    // Node 24; sticky matches with it.
+    let source = r#"
+        var g = /a*/g, s = 'baab', found = [];
+        var m; while ((m = g.exec(s)) !== null && found.length < 10) { found.push(m.index + ':' + m[0] + ':' + g.lastIndex); if (m[0] === '') g.lastIndex++; }
+        print(found.join(' '));
+        print('baab'.match(/a*/g).join('|'), 'baab'.replace(/a*/g, '-'), 'baab'.split(/a*/).join('|'), '😀'.replace(/(?:)/gu, '-').length);
+        var y = /a/y; y.lastIndex = 1; print(y.test('ba'), y.lastIndex, y.test('ba'), y.lastIndex);
+        y.lastIndex = 0; print(y.exec('ba'), y.lastIndex, 'aab'.replace(/a/gy, 'x'), 'baa'.replace(/a/gy, 'x'), 'a-a'.match(/a/gy).length);
+        var big = /a/g; big.lastIndex = 2 ** 53; print(big.exec('a'), big.lastIndex);
+    "#;
+    let expected = r#"0::0 1:aa:3 3::3 4::4
+|aa|| -b--b- b|b 4
+true 2 false 0
+null 0 xxb baa 1
+null 0
 "#;
     assert_eq!(printed(source), expected);
 }

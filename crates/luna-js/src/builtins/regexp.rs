@@ -589,27 +589,35 @@ fn source(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
         return Ok(rt.string("(?:)").into());
     }
     rt.charge(text.len() as u64 / BYTES_PER_UNIT)?;
-    // EscapeRegExpPattern: a slash outside a class, and the line terminators.
-    let (mut out, mut escaped, mut in_class) = (StringBuilder::new(), false, false);
-    for unit in text.units() {
+    // EscapeRegExpPattern: a slash outside a class, and the line terminators, escaped or
+    // not, as the escapes that match them.
+    let units: Vec<u16> = text.units().collect();
+    let (mut out, mut at, mut in_class) = (StringBuilder::new(), 0, false);
+    while at < units.len() {
+        let escaped = units[at] == 0x5C && at + 1 < units.len();
+        let unit = units[at + usize::from(escaped)];
         match unit {
             0x0A => out.push_str("\\n"),
             0x0D => out.push_str("\\r"),
             0x2028 => out.push_str("\\u2028"),
             0x2029 => out.push_str("\\u2029"),
             0x2F if !escaped && !in_class => out.push_str("\\/"),
+            _ if escaped => {
+                out.push(0x5C);
+                out.push(unit);
+            }
+            0x5B => {
+                in_class = true;
+                out.push(unit);
+            }
+            0x5D => {
+                in_class = false;
+                out.push(unit);
+            }
             _ => out.push(unit),
         }
-        if !escaped {
-            match unit {
-                0x5B => in_class = true,
-                0x5D => in_class = false,
-                _ => {}
-            }
-        }
-        escaped = !escaped && unit == 0x5C;
+        at += 1 + usize::from(escaped);
     }
-    // A backslash before a line terminator is written as the escape of the terminator.
     super::string::room(rt, out.len(), out.is_latin1())?;
     Ok(out.finish(&mut rt.heap).into())
 }
