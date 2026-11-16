@@ -548,16 +548,21 @@ impl Scope<'_, '_> {
         Ok(0.0)
     }
 
-    /// Provides the table `text` describes for the Rust part of a module crate of Rust and
-    /// TypeScript: its calls go to the library's `api_call` with id `api`.
+    /// Provides the table `text` describes (JSON, or the `.luna` text of a table file) for the
+    /// Rust part of a module crate of Rust and TypeScript: its calls go to the library's
+    /// `api_call` with id `api`.
     pub(crate) fn provide_rust_api(&mut self, text: &str, api: u32) -> Result<f64, Fail> {
         let Scope::Load { ctx, host, .. } = self else {
             return Err(phase("api.provide()"));
         };
-        let desc = script_table(text).map_err(invalid)?;
+        // shortcut: a Rust part may still describe its table in `.luna` text, until the
+        // TypeScript build reads tables from their declarations.
+        let desc = ApiDesc::parse(text).or_else(|_| script_table(text));
         let host = host.clone();
-        ctx.provide(desc, move |call| host.serve_rust(api, call))
-            .map_err(|e| cap(e.into()))?;
+        ctx.provide(desc.map_err(invalid)?, move |call| {
+            host.serve_rust(api, call)
+        })
+        .map_err(|e| cap(e.into()))?;
         Ok(0.0)
     }
 
