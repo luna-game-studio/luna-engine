@@ -16,9 +16,12 @@
 
 #![forbid(unsafe_code)]
 
+pub mod decimal;
 pub mod locale;
 pub mod negotiate;
+pub mod number;
 pub mod options;
+pub mod plural;
 
 use crate::atom::{Atom, Name};
 use crate::heap::{Tracer, Value};
@@ -34,13 +37,16 @@ pub const DATA_UNITS: u64 = 64;
 /// What an Intl object holds: its kind and its internal slots.
 pub enum Slots {
     Locale(locale::LocaleSlots),
+    NumberFormat(Box<number::NumberFormatSlots>),
+    PluralRules(Box<plural::PluralRulesSlots>),
 }
 
 impl Slots {
     /// The values the slots keep alive.
-    pub(crate) fn trace(&self, _tracer: &mut Tracer<'_>) {
+    pub(crate) fn trace(&self, tracer: &mut Tracer<'_>) {
         match self {
-            Slots::Locale(_) => {}
+            Slots::NumberFormat(slots) => slots.trace(tracer),
+            Slots::Locale(_) | Slots::PluralRules(_) => {}
         }
     }
 
@@ -49,6 +55,8 @@ impl Slots {
     pub(crate) fn accounted(&self) -> u64 {
         match self {
             Slots::Locale(_) => 128,
+            Slots::NumberFormat(_) => 2048,
+            Slots::PluralRules(_) => 512,
         }
     }
 }
@@ -65,6 +73,8 @@ pub(crate) fn install(rt: &mut Runtime) {
         ],
     );
     locale::install(rt, &intl);
+    number::install(rt, &intl);
+    plural::install(rt, &intl);
     // Last, as official QuickJS has it.
     let tag = rt.string("Intl").into();
     rt.define(

@@ -21,6 +21,19 @@
 "test/language/statements/variable/dstr/obj-ptrn-prop-obj-value-null.js" = "B1"
 
 ["iteration over an object"]
+"test/built-ins/Array/prototype/find/resizable-buffer-grow-mid-iteration.js" = "B1"
+"test/built-ins/Atomics/waitAsync/validate-arraytype-before-timeout-coercion.js" = "B1"
+"test/built-ins/RegExp/property-escapes/generated/Cased.js" = "B1"
+"test/built-ins/RegExp/property-escapes/generated/Script_-_Bengali.js" = "B1"
+"test/built-ins/RegExp/property-escapes/generated/Script_-_Modi.js" = "B1"
+"test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Avestan.js" = "B1"
+"test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Medefaidrin.js" = "B1"
+"test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Zanabazar_Square.js" = "B1"
+"test/built-ins/RegExp/unicodeSets/generated/character-union-character-property-escape.js" = "B1"
+"test/built-ins/TypedArray/out-of-bounds-behaves-like-detached.js" = "B1"
+"test/built-ins/TypedArray/prototype/fill/resizable-buffer.js" = "B1"
+"test/built-ins/TypedArray/prototype/keys/resizable-buffer-shrink-mid-iteration.js" = "B1"
+"test/built-ins/TypedArray/prototype/some/resizable-buffer-shrink-mid-iteration.js" = "B1"
 "test/intl402/BigInt/prototype/toLocaleString/this-value-invalid.js" = "B1"
 "test/intl402/DateTimeFormat/prototype/resolvedOptions/resolved-numbering-system-unicode-extensions-and-options.js" = "B1"
 "test/intl402/Intl/supportedValuesOf/currencies-accepted-by-DisplayNames.js" = "B1"
@@ -39,19 +52,6 @@
 "test/intl402/RelativeTimeFormat/prototype/formatToParts/pl-pl-style-long.js" = "B1"
 "test/intl402/Segmenter/constructor/constructor/options-getoptionsobject.js" = "B1"
 "test/intl402/Segmenter/prototype/segment/segment-grapheme-iterable.js" = "B1"
-"test/built-ins/Array/prototype/find/resizable-buffer-grow-mid-iteration.js" = "B1"
-"test/built-ins/Atomics/waitAsync/validate-arraytype-before-timeout-coercion.js" = "B1"
-"test/built-ins/RegExp/property-escapes/generated/Cased.js" = "B1"
-"test/built-ins/RegExp/property-escapes/generated/Script_-_Bengali.js" = "B1"
-"test/built-ins/RegExp/property-escapes/generated/Script_-_Modi.js" = "B1"
-"test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Avestan.js" = "B1"
-"test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Medefaidrin.js" = "B1"
-"test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Zanabazar_Square.js" = "B1"
-"test/built-ins/RegExp/unicodeSets/generated/character-union-character-property-escape.js" = "B1"
-"test/built-ins/TypedArray/out-of-bounds-behaves-like-detached.js" = "B1"
-"test/built-ins/TypedArray/prototype/fill/resizable-buffer.js" = "B1"
-"test/built-ins/TypedArray/prototype/keys/resizable-buffer-shrink-mid-iteration.js" = "B1"
-"test/built-ins/TypedArray/prototype/some/resizable-buffer-shrink-mid-iteration.js" = "B1"
 "test/language/statements/for-of/dstr/const-ary-init-iter-close.js" = "B1"
 "test/language/statements/for-of/dstr/const-obj-ptrn-prop-id-init-skipped.js" = "B1"
 "test/language/statements/for-of/dstr/let-obj-ptrn-id-init-skipped.js" = "B1"
@@ -145,11 +145,11 @@
 "test/language/expressions/super/prop-dot-obj-ref-strict.js" = "B2"
 
 ["a generator"]
-"test/intl402/DateTimeFormat/prototype/formatRangeToParts/argument-to-integer.js" = "B3"
 "test/built-ins/AsyncGeneratorFunction/instance-prototype.js" = "B3"
 "test/built-ins/GeneratorPrototype/return/this-val-not-generator.js" = "B3"
 "test/built-ins/Iterator/prototype/filter/predicate-args.js" = "B3"
 "test/built-ins/Set/prototype/difference/has-is-callable.js" = "B3"
+"test/intl402/DateTimeFormat/prototype/formatRangeToParts/argument-to-integer.js" = "B3"
 "test/language/eval-code/direct/async-gen-func-expr-a-following-parameter-is-named-arguments-declare-arguments.js" = "B3"
 "test/language/expressions/arrow-function/dstr/dflt-ary-ptrn-empty.js" = "B3"
 "test/language/expressions/assignment/dstr/array-elem-trlg-iter-list-rtrn-close.js" = "B3"
@@ -236,6 +236,12 @@
 
 ["the built-in function flat"]
 "test/built-ins/Array/prototype/flat/empty-array-elements.js" = "C"
+
+["the built-in function forEach"]
+"test/intl402/Date/prototype/throws-same-exceptions-as-DateTimeFormat.js" = "C"
+"test/intl402/DateTimeFormat/timezone-invalid.js" = "C"
+"test/intl402/DisplayNames/options-type-valid.js" = "C"
+"test/intl402/PluralRules/prototype/select/non-finite.js" = "C"
 
 ["the built-in function from"]
 "test/built-ins/Array/from/calling-from-valid-2.js" = "C"
@@ -369,6 +375,61 @@
 "test/built-ins/Iterator/prototype/flatMap/proto.js" = "C9"
 "test/built-ins/Iterator/prototype/take/prop-desc.js" = "C9"
 
+["Intl.NumberFormat"]
+"test/intl402/DurationFormat/prototype/format/mixed-short-and-numeric.js" = "I2"
+
+["Intl.Collator"]
+"test/intl402/Collator/prop-desc.js" = "I3"
+
+["Intl.Segmenter"]
+"test/intl402/Segmenter/constructor/constructor/options-order.js" = "I3"
+"test/intl402/Segmenter/prototype/resolvedOptions/order.js" = "I3"
+"test/intl402/Segmenter/prototype/segment/containing/prop-desc.js" = "I3"
+
+["Intl.DateTimeFormat"]
+"test/intl402/DateTimeFormat/constructor-default-value.js" = "I4"
+"test/intl402/DateTimeFormat/instance-proto-and-extensible.js" = "I4"
+"test/intl402/DateTimeFormat/prototype/format/format-function-property-order.js" = "I4"
+"test/intl402/DateTimeFormat/prototype/format/throws-value-non-finite.js" = "I4"
+"test/intl402/DateTimeFormat/prototype/formatRange/date-same-returns-single-date.js" = "I4"
+"test/intl402/DateTimeFormat/prototype/formatToParts/dayPeriod-short-en.js" = "I4"
+
+["Intl.DisplayNames"]
+"test/intl402/DisplayNames/locales-symbol-length.js" = "I5"
+
+["Intl.DurationFormat"]
+"test/intl402/DurationFormat/prototype/format/style-digital-fractionalDigits-undefined-en.js" = "I5"
+"test/intl402/DurationFormat/prototype/resolvedOptions/throw-invoked-as-func.js" = "I5"
+
+["Intl.ListFormat"]
+"test/intl402/ListFormat/prototype/formatToParts/iterable-iteratorclose.js" = "I5"
+
+["Intl.RelativeTimeFormat"]
+"test/intl402/RelativeTimeFormat/prototype/resolvedOptions/caching.js" = "I5"
+
+["Intl conformance"]
+"test/intl402/Collator/prototype/compare/name.js" = "I7"
+"test/intl402/Collator/prototype/resolvedOptions/length.js" = "I7"
+"test/intl402/Collator/prototype/toStringTag/toString.js" = "I7"
+"test/intl402/DateTimeFormat/prototype/constructor/prop-desc.js" = "I7"
+"test/intl402/DateTimeFormat/prototype/formatRangeToParts/length.js" = "I7"
+"test/intl402/DateTimeFormat/prototype/formatToParts/this-is-not-object-throws.js" = "I7"
+"test/intl402/DateTimeFormat/prototype/resolvedOptions/name.js" = "I7"
+"test/intl402/DateTimeFormat/supportedLocalesOf/name.js" = "I7"
+"test/intl402/DisplayNames/options-localeMatcher-invalid-throws.js" = "I7"
+"test/intl402/DisplayNames/prototype/prop-desc.js" = "I7"
+"test/intl402/DurationFormat/prototype/constructor/value.js" = "I7"
+"test/intl402/FallbackSymbol/per-realm.js" = "I7"
+"test/intl402/ListFormat/constructor/constructor/options-invalid.js" = "I7"
+"test/intl402/ListFormat/constructor/name.js" = "I7"
+"test/intl402/ListFormat/constructor/supportedLocalesOf/prop-desc.js" = "I7"
+"test/intl402/ListFormat/prototype/format/prop-desc.js" = "I7"
+"test/intl402/ListFormat/prototype/resolvedOptions/name.js" = "I7"
+"test/intl402/RelativeTimeFormat/prototype/constructor/prop-desc.js" = "I7"
+"test/intl402/RelativeTimeFormat/prototype/format/prop-desc.js" = "I7"
+"test/intl402/Segmenter/constructor/supportedLocalesOf/length.js" = "I7"
+"test/intl402/String/prototype/toLocaleUpperCase/validates-all-locale-identifiers.js" = "I7"
+
 ["a module's syntax"]
 "test/language/expressions/dynamic-import/namespace/promise-then-ns-has-property-sym-found.js" = "M1"
 "test/language/expressions/dynamic-import/syntax/valid/nested-arrow-import-attributes-trailing-comma-first.js" = "M1"
@@ -415,6 +476,15 @@
 "test/built-ins/Atomics/notify/name.js" = "M3"
 
 ["a regular expression"]
+"test/built-ins/Function/prototype/toString/generator-method.js" = "R3"
+"test/built-ins/RegExp/S15.10.2.7_A3_T11.js" = "R3"
+"test/built-ins/RegExp/S15.10.2.8_A3_T25.js" = "R3"
+"test/built-ins/RegExp/lookBehind/sliced-strings.js" = "R3"
+"test/built-ins/RegExp/prototype/Symbol.replace/arg-2-coerce-err.js" = "R3"
+"test/built-ins/RegExp/prototype/test/y-fail-return.js" = "R3"
+"test/built-ins/RegExp/regexp-modifiers/add-remove-modifiers.js" = "R3"
+"test/built-ins/String/prototype/matchAll/flags-undefined-throws.js" = "R3"
+"test/built-ins/String/prototype/replace/S15.5.4.11_A1_T16.js" = "R3"
 "test/intl402/Collator/test-option-numeric-and-caseFirst.js" = "R3"
 "test/intl402/DateTimeFormat/constructor-options-order.js" = "R3"
 "test/intl402/DurationFormat/constructor-options-order.js" = "R3"
@@ -432,15 +502,6 @@
 "test/intl402/RelativeTimeFormat/constructor/constructor/locales-invalid.js" = "R3"
 "test/intl402/String/prototype/localeCompare/taint-Intl-Collator.js" = "R3"
 "test/intl402/supportedLocalesOf-consistent-with-resolvedOptions.js" = "R3"
-"test/built-ins/Function/prototype/toString/generator-method.js" = "R3"
-"test/built-ins/RegExp/S15.10.2.7_A3_T11.js" = "R3"
-"test/built-ins/RegExp/S15.10.2.8_A3_T25.js" = "R3"
-"test/built-ins/RegExp/lookBehind/sliced-strings.js" = "R3"
-"test/built-ins/RegExp/prototype/Symbol.replace/arg-2-coerce-err.js" = "R3"
-"test/built-ins/RegExp/prototype/test/y-fail-return.js" = "R3"
-"test/built-ins/RegExp/regexp-modifiers/add-remove-modifiers.js" = "R3"
-"test/built-ins/String/prototype/matchAll/flags-undefined-throws.js" = "R3"
-"test/built-ins/String/prototype/replace/S15.5.4.11_A1_T16.js" = "R3"
 
 ["the built-in RegExp"]
 "test/built-ins/RegExp/S15.10.2.15_A1_T9.js" = "R3"
@@ -453,78 +514,3 @@
 "test/built-ins/RegExp/prototype/Symbol.search/set-lastindex-restore.js" = "R3"
 "test/built-ins/RegExp/prototype/exec/S15.10.6.2_A2_T10.js" = "R3"
 "test/built-ins/RegExp/prototype/hasIndices/this-val-regexp-prototype.js" = "R3"
-
-["Intl conformance"]
-"test/intl402/Collator/prototype/compare/name.js" = "I7"
-"test/intl402/Collator/prototype/resolvedOptions/length.js" = "I7"
-"test/intl402/Collator/prototype/toStringTag/toString.js" = "I7"
-"test/intl402/DateTimeFormat/prototype/constructor/prop-desc.js" = "I7"
-"test/intl402/DateTimeFormat/prototype/formatRangeToParts/length.js" = "I7"
-"test/intl402/DateTimeFormat/prototype/formatToParts/this-is-not-object-throws.js" = "I7"
-"test/intl402/DateTimeFormat/prototype/resolvedOptions/name.js" = "I7"
-"test/intl402/DateTimeFormat/supportedLocalesOf/name.js" = "I7"
-"test/intl402/DisplayNames/options-localeMatcher-invalid-throws.js" = "I7"
-"test/intl402/DisplayNames/prototype/prop-desc.js" = "I7"
-"test/intl402/DurationFormat/prototype/constructor/value.js" = "I7"
-"test/intl402/FallbackSymbol/per-realm.js" = "I7"
-"test/intl402/ListFormat/constructor/constructor/options-invalid.js" = "I7"
-"test/intl402/ListFormat/constructor/name.js" = "I7"
-"test/intl402/ListFormat/constructor/supportedLocalesOf/prop-desc.js" = "I7"
-"test/intl402/ListFormat/prototype/format/prop-desc.js" = "I7"
-"test/intl402/ListFormat/prototype/resolvedOptions/name.js" = "I7"
-"test/intl402/NumberFormat/prototype/constructor/value.js" = "I7"
-"test/intl402/NumberFormat/prototype/resolvedOptions/builtin.js" = "I7"
-"test/intl402/NumberFormat/prototype/toStringTag/configurable.js" = "I7"
-"test/intl402/PluralRules/prototype/constructor/main.js" = "I7"
-"test/intl402/RelativeTimeFormat/prototype/constructor/prop-desc.js" = "I7"
-"test/intl402/RelativeTimeFormat/prototype/format/prop-desc.js" = "I7"
-"test/intl402/Segmenter/constructor/supportedLocalesOf/length.js" = "I7"
-"test/intl402/String/prototype/toLocaleUpperCase/validates-all-locale-identifiers.js" = "I7"
-
-["Intl.Collator"]
-"test/intl402/Collator/prop-desc.js" = "I3"
-
-["Intl.DateTimeFormat"]
-"test/intl402/DateTimeFormat/constructor-default-value.js" = "I4"
-"test/intl402/DateTimeFormat/instance-proto-and-extensible.js" = "I4"
-"test/intl402/DateTimeFormat/prototype/format/format-function-property-order.js" = "I4"
-"test/intl402/DateTimeFormat/prototype/format/throws-value-non-finite.js" = "I4"
-"test/intl402/DateTimeFormat/prototype/formatRange/date-same-returns-single-date.js" = "I4"
-"test/intl402/DateTimeFormat/prototype/formatToParts/dayPeriod-short-en.js" = "I4"
-
-["Intl.DisplayNames"]
-"test/intl402/DisplayNames/locales-symbol-length.js" = "I5"
-
-["Intl.DurationFormat"]
-"test/intl402/DurationFormat/prototype/format/style-digital-fractionalDigits-undefined-en.js" = "I5"
-"test/intl402/DurationFormat/prototype/resolvedOptions/throw-invoked-as-func.js" = "I5"
-
-["Intl.ListFormat"]
-"test/intl402/ListFormat/prototype/formatToParts/iterable-iteratorclose.js" = "I5"
-
-["Intl.NumberFormat"]
-"test/intl402/DurationFormat/prototype/format/mixed-short-and-numeric.js" = "I2"
-"test/intl402/NumberFormat/instance-proto-and-extensible.js" = "I2"
-"test/intl402/NumberFormat/prototype/format/format-function-length.js" = "I2"
-"test/intl402/NumberFormat/prototype/format/signDisplay-negative-currency-ko-KR.js" = "I2"
-"test/intl402/NumberFormat/prototype/format/value-arg-coerced-to-number.js" = "I2"
-"test/intl402/NumberFormat/prototype/formatRange/undefined-arguments-throws.js" = "I2"
-"test/intl402/NumberFormat/prototype/formatToParts/default-parameter.js" = "I2"
-"test/intl402/NumberFormat/throws-for-maximumFractionDigits-under-limit.js" = "I2"
-
-["Intl.PluralRules"]
-"test/intl402/PluralRules/prototype/select/non-finite.js" = "I2"
-"test/intl402/PluralRules/prototype/selectRange/x-greater-than-y-not-throws.js" = "I2"
-
-["Intl.RelativeTimeFormat"]
-"test/intl402/RelativeTimeFormat/prototype/resolvedOptions/caching.js" = "I5"
-
-["Intl.Segmenter"]
-"test/intl402/Segmenter/constructor/constructor/options-order.js" = "I3"
-"test/intl402/Segmenter/prototype/resolvedOptions/order.js" = "I3"
-"test/intl402/Segmenter/prototype/segment/containing/prop-desc.js" = "I3"
-
-["the built-in function forEach"]
-"test/intl402/Date/prototype/throws-same-exceptions-as-DateTimeFormat.js" = "C"
-"test/intl402/DateTimeFormat/timezone-invalid.js" = "C"
-"test/intl402/DisplayNames/options-type-valid.js" = "C"

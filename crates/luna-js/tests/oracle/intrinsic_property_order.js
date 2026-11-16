@@ -97,12 +97,12 @@ list("String.prototype", String.prototype, [], [
 
 // ECMA-402's: Intl and its constructors, each with its prototype. Never compared: what the
 // 13th edition adds to Intl.Locale (variants, firstDayOfWeek and the locale-info getters).
-var intlLater = ["NumberFormat", "Collator", "DateTimeFormat", "PluralRules", "ListFormat",
+var intlLater = ["Collator", "DateTimeFormat", "ListFormat",
     "RelativeTimeFormat", "DisplayNames", "Segmenter", "DurationFormat"];
 list("Intl", Intl, [], intlLater);
 var localeInfo = ["variants", "firstDayOfWeek", "getCalendars", "getTimeZones", "getTextInfo",
     "getWeekInfo", "getCollations", "getHourCycles", "getNumberingSystems"];
-var intlNames = ["Locale"];
+var intlNames = ["Locale", "NumberFormat", "PluralRules"];
 for (var n = 0; n < intlNames.length; n++) {
     list("Intl." + intlNames[n], Intl[intlNames[n]], [], []);
     list("Intl." + intlNames[n] + ".prototype", Intl[intlNames[n]].prototype, localeInfo, []);

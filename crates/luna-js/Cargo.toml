@@ -10,7 +10,17 @@ default = ["intl"]
 # ECMA-402 over ICU4X 2.4 and its compiled data: the `Intl` object and the locale-sensitive
 # methods of `String`, `Number`, `BigInt` and `Date`. Without it those methods keep
 # ECMA-262's behaviour.
-intl = ["dep:icu_locale_core", "dep:icu_locale", "dep:icu_provider", "dep:icu_plurals", "dep:icu_list"]
+intl = [
+    "dep:icu_locale_core",
+    "dep:icu_locale",
+    "dep:icu_provider",
+    "dep:icu_plurals",
+    "dep:icu_list",
+    "dep:icu_decimal",
+    "dep:fixed_decimal",
+    "dep:icu_experimental",
+    "dep:writeable",
+]
 
 [dependencies]
 luna-js-num = { path = "../luna-js-num" }
@@ -18,7 +28,14 @@ icu_locale_core = { version = "2.4.0", default-features = false, features = ["al
 icu_locale = { version = "2.4.0", default-features = false, features = ["compiled_data"], optional = true }
 # Intl's objects live in a runtime that moves between threads.
 icu_provider = { version = "2.4.0", default-features = false, features = ["sync"], optional = true }
-icu_plurals = { version = "2.4.0", default-features = false, features = ["compiled_data"], optional = true }
+# Plural ranges are `unstable` in 2.4.
+icu_plurals = { version = "2.4.0", default-features = false, features = ["compiled_data", "unstable"], optional = true }
+# Compact notation is `unstable` in 2.4.
+icu_decimal = { version = "2.4.0", default-features = false, features = ["compiled_data", "alloc", "unstable"], optional = true }
+fixed_decimal = { version = "0.7.3", default-features = false, optional = true }
+# The 2.4 line's experimental components: currencies, percents and units.
+icu_experimental = { version = "0.7.0", default-features = false, features = ["compiled_data"], optional = true }
+writeable = { version = "0.6.4", default-features = false, features = ["alloc"], optional = true }
 icu_list = { version = "2.4.0", default-features = false, features = ["compiled_data", "alloc"], optional = true }
 oxc_allocator = "0.158"
 oxc_ast = "0.158"
@@ -30,6 +47,10 @@ oxc_span = "0.158"
 oxc_syntax = "0.158"
 
 [dev-dependencies]
+# What luna-i18n writes a number with, which Intl.NumberFormat is compared with.
+icu_decimal = { version = "2.4.0", default-features = false, features = ["compiled_data", "alloc"] }
+fixed_decimal = { version = "0.7.3", default-features = false }
+icu_locale_core = { version = "2.4.0", default-features = false, features = ["alloc"] }
 # Official QuickJS: what the corpus and the generated programs are compared with.
 luna-js-oracle = { path = "../luna-js-oracle" }
 # The Unicode data the rest of the engine links, which the tables of `unicode` are compared with.
