@@ -190,3 +190,54 @@ impl External {
         self.read_only
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn racing_agents_lose_no_atomic_update_and_plain_accesses_stay_bytes() {
+        let block = SharedBlock::new(16, 64).unwrap();
+        let threads: Vec<_> = (0..4)
+            .map(|_| {
+                let block = block.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..50 {
+                        block.atomic(0, 4, |lane| {
+                            let n = u32::from_le_bytes(lane.try_into().unwrap()) + 1;
+                            lane.copy_from_slice(&n.to_le_bytes());
+                        });
+                        block.write(8, &[1, 2, 3]);
+                        let mut out = [0; 3];
+                        block.read(8, &mut out);
+                        assert!(block.grow(32) || block.len() == 32);
+                    }
+                })
+            })
+            .collect();
+        threads
+            .into_iter()
+            .for_each(|thread| thread.join().unwrap());
+        assert_eq!(
+            block.atomic(0, 4, |lane| lane.to_vec()),
+            200u32.to_le_bytes()
+        );
+        let mut out = [9; 4];
+        block.read(28, &mut out);
+        assert_eq!((block.len(), out), (32, [0; 4]));
+        assert!(!block.grow(16) && !block.grow(65));
+    }
+
+    #[test]
+    fn an_external_buffer_reads_and_writes_the_host_s_memory() {
+        let mut memory = vec![1u8, 2, 3];
+        // SAFETY: `memory` outlives the external, and nothing else touches it meanwhile.
+        let mut external = unsafe { External::new(memory.as_mut_ptr(), 3, false) };
+        external.bytes_mut().unwrap()[1] = 7;
+        assert_eq!(external.bytes(), [1, 7, 3]);
+        // SAFETY: as above.
+        let empty = unsafe { External::new(std::ptr::null_mut(), 0, true) };
+        assert!(empty.bytes().is_empty());
+        assert_eq!(memory, [1, 7, 3]);
+    }
+}

@@ -1,7 +1,7 @@
 //! The limits count the same natively and as wasm32 under Node: fuel, the depth of a
 //! recursion, the accounted size and the cycle passes, where memory runs out, and what
 //! generators and the job queue count; and the tests of a value's layout pass on wasm32's
-//! 32-bit pointers. Skipped when Node or the wasm32 target is missing.
+//! 32-bit pointers. In wasm32 `Atomics.wait` throws, since no runtime there blocks. Skipped when Node or the wasm32 target is missing.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -132,6 +132,14 @@ fn generators_count_the_same_natively_and_in_wasm32() {
 fn the_job_queue_counts_the_same_natively_and_in_wasm32() {
     let Some(module) = module() else { return };
     assert_eq!(in_wasm32(module, "jobs"), programs::jobs());
+}
+
+#[test]
+fn in_wasm32_atomics_wait_throws_and_there_are_no_agents() {
+    // Natively the wait finds 0, not 1, and returns without blocking.
+    assert_eq!(programs::shared_memory(), [0, 0, 475]);
+    let Some(module) = module() else { return };
+    assert_eq!(in_wasm32(module, "shared_memory"), [1, 0, 475]);
 }
 
 #[test]

@@ -95,6 +95,7 @@ pub(super) fn install(rt: &mut Runtime) {
             ("Float32Array", Intrinsic::Float32Array),
             ("Float64Array", Intrinsic::Float64Array),
             ("DataView", Intrinsic::DataView),
+            ("Atomics", Intrinsic::Atomics),
         ],
     );
     name(

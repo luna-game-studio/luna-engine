@@ -134,6 +134,7 @@ pub enum Intrinsic {
     BigInt64ArrayPrototype,
     BigUint64Array,
     BigUint64ArrayPrototype,
+    Atomics,
     /// The `Intl` object and its constructors and prototypes, with the feature `intl`.
     Intl,
     IntlLocale,

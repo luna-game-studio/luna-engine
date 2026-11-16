@@ -1,10 +1,13 @@
 //! What the embedder answers the engine: the current time, the local time zone with its
 //! identifier, and the default locale. A runtime without an embedder's answers has no clock, runs in UTC, as
-//! `luna.script`'s, and speaks `en-US`.
+//! `luna.script`'s, and speaks `en-US`. Also what it keeps for the engine: the timers of
+//! `Atomics.waitAsync`, and a shared buffer's bytes passed to a runtime on another thread.
 
 #![forbid(unsafe_code)]
 
 use std::sync::Arc;
+
+pub use crate::builtins::atomics::{SharedBytes, Timer};
 
 /// The questions a runtime asks its embedder. Each has the answer of a runtime that was
 /// given none.
@@ -41,6 +44,13 @@ pub trait Host: Send {
     /// has, else to `en`.
     fn default_locale(&mut self) -> String {
         "en-US".to_string()
+    }
+
+    /// Keeps `timer`, the end of an `Atomics.waitAsync` timeout of `after_ms` milliseconds,
+    /// to fire it then with [`Timer::fire`] or [`Runtime::run_timer`](crate::Runtime::run_timer).
+    /// The default drops it: a wait with a finite timeout then settles only when notified.
+    fn timer(&mut self, after_ms: f64, timer: Timer) {
+        let _ = (after_ms, timer);
     }
 }
 

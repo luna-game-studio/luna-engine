@@ -108,7 +108,8 @@ pub enum Terminated {
 }
 
 /// Stops a runtime from another thread: the running call ends at its next charge of fuel
-/// with [`Terminated::Stopped`]. A stop asked for while nothing runs ends the next call.
+/// with [`Terminated::Stopped`], or at once when it is blocked in `Atomics.wait`. A stop
+/// asked for while nothing runs ends the next call.
 #[derive(Clone, Debug, Default)]
 pub struct Terminator(pub(crate) Arc<AtomicBool>);
 
@@ -116,6 +117,7 @@ impl Terminator {
     /// Asks the runtime to stop.
     pub fn stop(&self) {
         self.0.store(true, Ordering::Relaxed);
+        crate::builtins::atomics::wake_stopped(&self.0);
     }
 }
 
@@ -173,7 +175,7 @@ pub struct Charge {
 
 /// The table of charges: every work whose time a script controls pays a unit of fuel for
 /// each step of it.
-pub const CHARGES: [Charge; 32] = [
+pub const CHARGES: [Charge; 33] = [
     Charge {
         work: "a loop's back-edge",
         per: "time round the loop",
@@ -301,5 +303,9 @@ pub const CHARGES: [Charge; 32] = [
     Charge {
         work: "typed arrays' methods",
         per: "element read, written, converted or compared (a comparison of a sort), and 64 bytes copied or filled",
+    },
+    Charge {
+        work: "Atomics.notify",
+        per: "waiter woken",
     },
 ];

@@ -389,7 +389,7 @@ impl Runtime {
     }
 
     /// ECMA-262's FulfillPromise.
-    fn fulfill_promise(&mut self, promise: &Value, value: Value) {
+    pub(crate) fn fulfill_promise(&mut self, promise: &Value, value: Value) {
         self.settle_promise(promise, value, PromiseState::Fulfilled);
     }
 

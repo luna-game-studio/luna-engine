@@ -774,6 +774,12 @@ fn long_work() -> Vec<(&'static str, String, String)> {
             "var big = new Float64Array(1 << 20);",
             "big.map(function (x) { return x; }).indexOf(1);",
         ),
+        (
+            "Atomics.notify",
+            "var lane = new Int32Array(new SharedArrayBuffer(4));
+             for (var i = 0; i < 20000; i++) Atomics.waitAsync(lane, 0, 0);",
+            "Atomics.notify(lane, 0);",
+        ),
     ];
     cases
         .into_iter()

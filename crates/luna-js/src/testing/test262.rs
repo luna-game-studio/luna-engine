@@ -16,6 +16,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
+use super::agent::Watchdog;
 use super::{Host, text};
 use crate::atom::Atom;
 use crate::front::Goal;
@@ -29,9 +30,11 @@ const FETCH: &str = "tools/fetch-js-sources.sh";
 /// The directories of `test/` that are in scope.
 const DIRECTORIES: [&str; 4] = ["annexB", "built-ins", "intl402", "language"];
 /// The fuel a test may use: one that loops for ever fails instead.
-const FUEL: u64 = 50_000_000;
+pub(crate) const FUEL: u64 = 50_000_000;
 /// The stack of a thread that runs tests.
-const STACK: usize = 256 << 20;
+pub(crate) const STACK: usize = 256 << 20;
+/// How long a test that starts agents or waits may run before it is stopped.
+pub(crate) const TIME_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Where test262 is: `test262` in the directory `LUNA_JS_SOURCES` names, or in
 /// `~/.cache/luna`. Fails, naming the script that fetches it, when it is not there.
@@ -514,7 +517,28 @@ impl Run {
         let mut host = Host::new();
         host.rt.set_host(Box::new(super::SystemClock));
         host.rt.refuel(FUEL);
+        host.rt.set_can_block(!flag("CanBlockIsFalse"));
         host.install_262();
+        let agents = host.install_agents();
+        // Agents end with the test; a wait nothing notifies ends at the time limit.
+        let _watchdog = source
+            .contains("Atomics")
+            .then(|| Watchdog::start(host.rt.terminator(), agents.clone(), TIME_LIMIT));
+        let ended = self.script(&mut host, path, source, metadata, strict);
+        agents.close();
+        ended
+    }
+
+    /// Runs a test's script in `host`, made for it.
+    fn script(
+        &self,
+        host: &mut Host,
+        path: &str,
+        source: &str,
+        metadata: &Metadata,
+        strict: bool,
+    ) -> Result<(), String> {
+        let flag = |name: &str| metadata.flags.iter().any(|flag| flag == name);
         let goal = if flag("module") {
             Goal::Module
         } else {
@@ -544,7 +568,7 @@ impl Run {
         {
             // The source is not a program: it fails before any of it runs.
             return match host.rt.compile(path, &source, goal) {
-                Err(thrown) => expected(&mut host, &thrown),
+                Err(thrown) => expected(host, &thrown),
                 Ok(_) => Err("expected an error before the test runs".to_string()),
             };
         }
@@ -570,9 +594,14 @@ impl Run {
                 .compile(path, &source, goal)
                 .map(|_| Value::UNDEFINED),
         };
+        // An async test ends once its `waitAsync` promises are settled too.
+        let ended = match ended {
+            Ok(value) if flag("async") => host.drain_waits().map(|()| value),
+            ended => ended,
+        };
         let printed = host.take_output();
         match (ended, negative) {
-            (Err(thrown), Some(_)) => expected(&mut host, &thrown),
+            (Err(thrown), Some(_)) => expected(host, &thrown),
             (Ok(_), Some(_)) => Err("expected the test to throw".to_string()),
             (Err(thrown), None) => {
                 let at = thrown

@@ -73,10 +73,3 @@
 "test/language/statements/generators/unscopables-with-in-nested-fn.js" = "M2"
 "test/language/statements/with/S12.10_A1.10_T2.js" = "M2"
 "test/language/statements/with/S12.10_A3.4_T5.js" = "M2"
-
-["the global Atomics"]
-"test/built-ins/Atomics/add/validate-arraytype-before-value-coercion.js" = "M3"
-"test/built-ins/Atomics/notify/name.js" = "M3"
-"test/built-ins/Atomics/wait/bigint/false-for-timeout-agent.js" = "M3"
-"test/built-ins/Atomics/waitAsync/bigint/no-spurious-wakeup-on-add.js" = "M3"
-"test/built-ins/Atomics/waitAsync/validate-arraytype-before-timeout-coercion.js" = "M3"

@@ -7,6 +7,7 @@ mod annex_b;
 mod array;
 pub(crate) mod array_buffer;
 mod async_;
+pub(crate) mod atomics;
 mod bigint;
 mod boolean;
 mod data_view;
@@ -81,6 +82,7 @@ pub(crate) fn install(rt: &mut Runtime) {
     shared_array_buffer::install(rt);
     typed_array::install(rt);
     data_view::install(rt);
+    atomics::install(rt);
     generator::install(rt);
     promise::install(rt);
     weak_ref::install(rt);

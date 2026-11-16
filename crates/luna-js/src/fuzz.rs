@@ -27,12 +27,15 @@
 //! dereferenced one to the end of the job, and queues a callback for each cell where
 //! luna-js queues one cleanup for its registry.
 //!
-//! It also uses `ArrayBuffer`, `SharedArrayBuffer`, `DataView` and typed arrays, where it
-//! stores no NaN (the bits of a stored NaN are the engine's), never grows a shared buffer
-//! (official QuickJS, run without a host's allocator for shared buffers, allocates only
-//! their first length and reads past it once they grow), never resizes a buffer that is not
-//! resizable or transfers one past its maximum, and starts a view that tracks a resizable
-//! buffer at 0: in each of these official QuickJS throws another error than ECMA-262's.
+//! It also uses `ArrayBuffer`, `SharedArrayBuffer`, `DataView`, typed arrays and `Atomics`
+//! on one thread, where it stores no NaN (the bits of a stored NaN are the engine's), never
+//! grows a shared buffer (official QuickJS, run without a host's allocator for shared
+//! buffers, allocates only their first length and reads past it once they grow), never
+//! resizes a buffer that is not resizable or transfers one past its maximum, and starts a
+//! view that tracks a resizable buffer at 0: in each of these official QuickJS throws
+//! another error than ECMA-262's. Nor does it ask an `Int8Array` for `lastIndexOf`, where
+//! official QuickJS compares a negative value with the element's unsigned byte and never
+//! finds it.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -1087,6 +1090,10 @@ impl Generator {
             }
         });
         let index = self.expr(1);
+        let last_index_of = match kind {
+            "Int8Array" => "\"not asked\"".to_string(),
+            _ => format!("t{n}.lastIndexOf({b})"),
+        };
         let key = *self.rng.pick(&[
             "\"-0\"",
             "\"1.5\"",
@@ -1112,13 +1119,13 @@ impl Generator {
             "var b{n} = {buffer}, t{n} = new {kind}(b{n}); t{n}.set([{a}, {b}, {c}].slice(0, t{n}.length)); \
              function show{n}(t) {{ try {{ return [t.length, Array.from(t)]; }} catch (e) {{ return e; }} }}"
         );
-        let body = match self.rng.below(10) {
+        let body = match self.rng.below(11) {
             0 => format!(
                 "t{n}[small({index})] = {v}; t{n}[{key}] = {v}; out(show{n}(t{n}), t{n}[{key}], {key} in t{n}, Object.keys(t{n}), \
                  Reflect.defineProperty(t{n}, {key}, {{ value: {v} }}), delete t{n}[{key}], Object.getOwnPropertyDescriptor(t{n}, {key}));"
             ),
             1 => format!(
-                "out(t{n}.at(-1), t{n}.indexOf({a}), t{n}.lastIndexOf({b}), t{n}.includes({c}), t{n}.join(\"|\"), \
+                "out(t{n}.at(-1), t{n}.indexOf({a}), {last_index_of}, t{n}.includes({c}), t{n}.join(\"|\"), \
                  show{n}(t{n}.with(0, {v})), show{n}(t{n}.toReversed()), show{n}(t{n}.toSorted()), [...t{n}.entries()].length);"
             ),
             2 => format!(
@@ -1145,6 +1152,16 @@ impl Generator {
             8 => format!(
                 "var s{n} = new {kind}(b{n}, {kind}.BYTES_PER_ELEMENT); var f{n} = new {kind}(b{n}, 0, 1); grow(b{n}, small({index})); \
                  out(show{n}(s{n}), show{n}(f{n}), s{n}.byteOffset, f{n}.length, Object.isExtensible(t{n}));"
+            ),
+            9 => format!(
+                "[function () {{ return Atomics.add(t{n}, small({index}), {a}); }}, function () {{ return Atomics.sub(t{n}, 0, {b}); }}, \
+                 function () {{ return Atomics.and(t{n}, 1, {c}); }}, function () {{ return Atomics.or(t{n}, 0, {v}); }}, \
+                 function () {{ return Atomics.xor(t{n}, 1, {a}); }}, function () {{ return Atomics.exchange(t{n}, 0, {b}); }}, \
+                 function () {{ return Atomics.compareExchange(t{n}, 0, {c}, {v}); }}, function () {{ return Atomics.load(t{n}, {key}); }}, \
+                 function () {{ return Atomics.store(t{n}, 1, {v}); }}, function () {{ return Atomics.notify(t{n}, 0, {index}); }}, \
+                 function () {{ return JSON.stringify(Atomics.waitAsync(t{n}, 0, {a}, 0)); }}, \
+                 function () {{ return Atomics.isLockFree({kind}.BYTES_PER_ELEMENT); }}].forEach(function (f) {{ \
+                 try {{ out(f()); }} catch (e) {{ out(e); }} }}); out(show{n}(t{n}));"
             ),
             _ => format!(
                 "var k{n} = []; for (var p in t{n}) k{n}.push(p); out(k{n}, Object.prototype.toString.call(t{n}), t{n}[Symbol.toStringTag], \
