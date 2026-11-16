@@ -11,15 +11,15 @@ Before packaging, every file of a luna game is written in one text format: scene
 | File | Shows |
 |---|---|
 | `luna.toml` | the demo's project: modules, main scene, a singleton setting, importer defaults with `when.web` |
-| `demo.scene.toml` | the demo scene (`examples/demo/assets/scene.json`, 48 KB, then `scene.luna`, 15 KB) as TOML: defaults left out, enums, colours, local and asset references, blobs through the physics codec |
+| `demo.scene.toml` | the demo scene (once `examples/demo/assets/scene.json`, 48 KB, then 15 KB in the retired text format) as TOML: defaults left out, enums, colours, local and asset references, blobs through the physics codec |
 | `sphere.lvgm.import.toml`, `cube.lvgm.import.toml`, `checker.png.import.toml` | import descriptions with nothing but an id and an importer |
 | `textures/crate_albedo.png.import.toml`, `presets/props.preset.toml` | a PNG description with a preset and a setting; a preset with a `when.web` override |
 | `models/ship.gltf.import.toml`, `models/ship_hull_paint.material.toml` | a glTF import with settings, an extracted material, a part replaced by a shared material, a body added to a node, a removed node |
 | `materials/red.material.toml`, `materials/red_glossy.material.toml` | a material asset and its variant |
 | `prefabs/crate.scene.toml`, `prefabs/crate_heavy.scene.toml` | a prefab and a variant that overrides a part |
 | `scenes/warehouse.scene.toml` | prefab instances with overrides, removed parts and components, an added entity, an instance of an import's part |
-| `modules/combat/combat.luna`, `modules/combat/docs/combat.luna` | the gameplay example's module manifest and docs, translated from TOML |
-| `modules/combat/damage_zone.scene.toml` | the gameplay example's damage zone, translated from JSON, then from `.luna` |
+| `modules/combat/module.toml`, `modules/combat/docs/` | the gameplay example's module manifest and docs: an operation (`damage_zone.md`), its components and channel (`component/`, `channel/`) and their Chinese (`zh-CN.docs.toml`) |
+| `modules/combat/damage_zone.scene.toml` | the gameplay example's damage zone, translated from JSON, then from the retired text format |
 | `packages/web.package.toml` | the demo's web build |
 
 ## 0. The design in twelve points
@@ -538,7 +538,7 @@ Entity names exist for references and for diffs. `luna-scene::Name { name: symbo
 ### 5.4 Moves, renames and repair
 
 - An entity file carries its id inside, so moving it moves the id. A source and its description move together, and tools (`asset.move`, a future editor) always move both.
-- A move done outside the tools is repaired by the native **scan** (§7.4). A `.luna` file found at a new path keeps its id, and the index records the new path. A source that lost its description is matched with an orphaned description by its content hash, recorded in the index, and the description is moved beside it. A source with no match gets a new description and id.
+- A move done outside the tools is repaired by the native **scan** (§7.4). An entity file found at a new path keeps its id, and the index records the new path. A source that lost its description is matched with an orphaned description by its content hash, recorded in the index, and the description is moved beside it. A source with no match gets a new description and id.
 - References keep working through the id. Their path hints are stale until the file holding them is saved again or `asset.check { fix: true }` rewrites them. Unreal's redirector files are not needed (INV E2).
 
 ### 5.5 Collisions
@@ -675,17 +675,17 @@ After every import, and when the import comes from the cache, `luna.assets` appl
 
 ```
 <project root>/
-  project.luna
+  luna.toml
   .luna-cache/                    never committed; any checkout rebuilds it
-    index.luna                    kind index: id → path, kind, content hash, mtime, size
+    index.json                    path → id, kind, content hash, mtime, size
     imports/<id>.scene            the import's binary scene, its key in the header
-    contracts/<module>.luna       kind contract (§3.4)
+    contracts/<module>.json       the module's data contract (§3.4)
 ```
 
 - **Key.** The FNV-1a 128 hash of: the source's hash, the importer name and version, the resolved settings value (bytes), and the keys or content hashes of every dependency (§7.7). The snapshot format number is part of it too. A cache file whose key differs from the computed one is imported again into the same asset entity, so every reference to it survives, as today (paradigm §11.3).
 - **Writes.** A cache file is written to a temporary name and renamed, so a crash never leaves half an entry (INV B3).
-- **Index.** A scan of the project root reads the header line of every `.luna` file and records each source's size, mtime and content hash. It skips `.luna-cache/`, `target/` and dot-directories. A warm scan only stats files and rehashes those whose size or mtime changed. Natively the scan runs when `luna.assets` loads and on `asset.check`.
-- **The Registry side.** The asset entity holds `luna-scene::AssetId`, `Name` and `luna-scene::Asset { kind, importer, version, key: [u32; 4], state }`. `kind` is a symbol (`import`, `scene`, `material`, …), `importer` is 0 for `.luna` files, and `state` is `READY` or `FAILED`. `Guid` and the path hash are gone.
+- **Index.** A scan of the project root takes each luna file's kind from its name and its id from its kind table, and records every file's size, mtime and content hash. It skips `.luna-cache/`, `target/` and dot-directories. A warm scan only stats files and rehashes those whose size or mtime changed. Natively the scan runs when `luna.assets` loads and on `asset.check`.
+- **The Registry side.** The asset entity holds `luna-scene::AssetId`, `Name` and `luna-scene::Asset { kind, importer, version, key: [u32; 4], state }`. `kind` is a symbol (`import`, `scene`, `material`, …), `importer` is `u32::MAX` for entity files, and `state` is `READY` or `FAILED`. `Guid` and the path hash are gone.
 
 ### 7.5 Loading
 
@@ -700,7 +700,7 @@ The asset entity is created before its references are resolved, so reference cyc
 ### 7.6 Reimport and hot reload
 
 - `asset.import { path, force? }` re-imports one asset; `force` ignores the cache.
-- Natively, with `luna-scene::AssetSettings.watch_ms` above 0 on the `luna.assets` singleton (500 in debug builds, 0 in release), the system `luna.assets.watch` (`Last`) stats the files behind loaded assets every `watch_ms`: sources, descriptions, presets, dependencies, `.luna` files.
+- Natively, with `luna-scene::AssetSettings.watch_ms` above 0 on the `luna.assets` singleton (500 in debug builds, 0 in release), the system `luna.assets.watch` (`Last`) stats the files behind loaded assets every `watch_ms`: sources, descriptions, presets, dependencies, entity files.
 - A changed import is imported again into the same entities. A changed data asset or prefab is read again into the same root: rows are replaced, entities of the old tree without a counterpart are despawned, and new ones are spawned.
 - Instances already copied from a prefab do not change (ADR 0021). The cost is one `stat` per loaded file per interval, and no other work while nothing changes.
 
@@ -715,7 +715,7 @@ Dependencies' hashes or keys enter the import's key. An asset dependency is impo
 
 ### 7.8 Batch import and the `luna-asset` tool
 
-`luna-asset` (a binary of the `luna` crate) builds a headless App from `project.luna` (the null renderer backend, no window) and runs:
+`luna-asset` (a binary of the `luna` crate) builds a headless App from `luna.toml` (the null renderer backend, no window) and runs:
 
 | Command | What it does |
 |---|---|

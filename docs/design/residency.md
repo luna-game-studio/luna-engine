@@ -187,7 +187,7 @@ An unload is a `Removed` entry per payload blob and a `Written` `Asset`; a reloa
 - **Capability `asset.stats`** (read-only), beside `resource.stats`: the policy; `resident_bytes` and `resident` (imports), `in_use`, `warm` and `warm_bytes`, `unloaded` (stubs), `over_budget`; `by_blob`, resident bytes per payload blob name (`luna-renderer::pixels`, `luna-renderer::mesh`, `luna-ui::font_data`, `luna-video::ogg`, …), which is what each kind of asset holds; counters since the module loaded: `unloads`, `unloads_idle`, `unloads_budget`, `reloads`, `reload_bytes`, `reloads_deferred`, `warm_hits`; and the last mark's `mark_ms` and `mark_rows`. Counters are in the database, not the Registry: they are statistics, not state.
 - **`asset.list`** gives each asset `state` (`ready`, `warm`, `unloaded`, `failed`, `not_loaded`) and, for an import with an entity, `bytes`.
 - **C** gets nothing new: capabilities are invoked as today and `AssetSettings` is a component.
-- **Docs** in `crates/luna-scene/docs/assets.luna`: the operation of bounding loaded assets, `AssetSettings`'s fields, `Preload`, `AssetResidency`, `asset.stats`.
+- **Docs** in `crates/luna-scene/docs/assets/`: the operation of bounding loaded assets (`residency.md`), `AssetSettings`'s fields, `Preload`, `AssetResidency`, `asset.stats`.
 
 ## 9. Native and browser
 
