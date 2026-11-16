@@ -4,7 +4,7 @@
 //! whose target is gone, in the order they were registered. A registry that dies first
 //! queues nothing.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use super::arg;
 use super::map::made;
@@ -15,19 +15,22 @@ use crate::object::{Call, Class, Completion, JsObject, same_value};
 use crate::realm::Intrinsic;
 use crate::runtime::{Exception, Room, Runtime};
 
-/// A registry's callback and its cells in the order they were registered, a cell `None`
-/// once it is unregistered or cleaned up; the positions of the cells by their target's id
-/// and by their token's; the ids of the targets that died since the last cleanup, and the
-/// positions of cells a cleanup has still to call the callback for; and whether a cleanup
-/// job for it waits.
+/// A registry's callback and its cells by number, numbered in the order they were
+/// registered and never renumbered, so a cleanup's numbers stay right whatever its
+/// callbacks register or unregister; the numbers of the cells by their target's id and by
+/// their token's; the ids of the targets that died since the last cleanup, and the numbers
+/// of cells a cleanup has still to call the callback for; and whether a cleanup job for it
+/// waits.
 pub struct Registry {
     callback: Value,
-    cells: Vec<Option<Cell>>,
-    live: usize,
-    by_target: HashMap<usize, Vec<u32>>,
-    by_token: HashMap<usize, Vec<u32>>,
+    cells: BTreeMap<u64, Cell>,
+    next: u64,
+    by_target: HashMap<usize, Listed>,
+    by_token: HashMap<usize, Listed>,
+    /// How many numbers the two indices list.
+    listed: usize,
     died: Vec<usize>,
-    due: Vec<u32>,
+    due: Vec<u64>,
     queued: bool,
 }
 
@@ -38,24 +41,36 @@ struct Cell {
     token: Option<Weak>,
 }
 
+/// The numbers of the cells of one target or token, some of cells gone since, and how many
+/// there were the last time those were taken out.
+#[derive(Default)]
+struct Listed {
+    numbers: Vec<u64>,
+    pruned: usize,
+}
+
+/// What a registry counts for each cell (its entry and its share of the tree's nodes), each
+/// target or token it indexes, and each number an index lists: fixed sizes, so that the
+/// count is the same in every run of a script.
+const CELL_BYTES: u64 = 96;
+const KEY_BYTES: u64 = 96;
+const NUMBER_BYTES: u64 = 16;
+
 impl Registry {
     pub(crate) fn trace(&self, tracer: &mut Tracer<'_>) {
         tracer.value(&self.callback);
-        for cell in self.cells.iter().flatten() {
+        for cell in self.cells.values() {
             tracer.value(&cell.held);
         }
     }
 
     pub(crate) fn accounted(&self) -> u64 {
-        // Each position is in at most one list of each index.
-        let index = |map: &HashMap<usize, Vec<u32>>| {
-            (map.capacity() * (size_of::<(usize, Vec<u32>)>() + 4)) as u64
-        };
-        (self.cells.capacity() * (size_of::<Option<Cell>>() + 8)) as u64
-            + index(&self.by_target)
-            + index(&self.by_token)
+        let keys = (self.by_target.len() + self.by_token.len()) as u64;
+        CELL_BYTES * self.cells.len() as u64
+            + KEY_BYTES * keys
+            + NUMBER_BYTES * self.listed as u64
             + 8 * self.died.capacity() as u64
-            + 4 * self.due.capacity() as u64
+            + 8 * self.due.capacity() as u64
     }
 
     /// Records that the target `id` died, and asks for a cleanup job when none waits;
@@ -65,35 +80,65 @@ impl Registry {
         !std::mem::replace(&mut self.queued, true)
     }
 
-    /// Takes the cell at `position` away.
-    fn remove(&mut self, position: u32) -> Option<Cell> {
-        let cell = self.cells.get_mut(position as usize)?.take();
-        self.live -= usize::from(cell.is_some());
-        cell
+    /// Lists `number` under `id` in the index `by_token` or the targets', taking out the
+    /// numbers of cells gone each time the list doubles; the numbers walked.
+    fn list(&mut self, token: bool, id: usize, number: u64) -> u64 {
+        let cells = &self.cells;
+        let index = if token {
+            &mut self.by_token
+        } else {
+            &mut self.by_target
+        };
+        let listed = index.entry(id).or_default();
+        let mut walked = 0;
+        if listed.numbers.len() >= 2 * listed.pruned.max(8) {
+            walked = listed.numbers.len();
+            listed.numbers.retain(|number| {
+                cells.get(number).is_some_and(|cell| match token {
+                    true => cell
+                        .token
+                        .as_ref()
+                        .is_some_and(|weak| weak.is_alive() && weak.id() == id),
+                    false => cell.target.id() == id,
+                })
+            });
+            listed.pruned = listed.numbers.len();
+            self.listed -= walked - listed.pruned;
+        }
+        listed.numbers.push(number);
+        self.listed += 1;
+        walked as u64
     }
 
-    /// Moves the cells together once more than half the list are gaps, renumbering the
-    /// indices; the work is a unit a cell.
-    fn compact(&mut self) -> u64 {
-        let gaps = self.cells.len() - self.live;
-        if gaps <= 64 || gaps <= self.live || !self.due.is_empty() {
+    /// Takes the numbers of the cells whose target `id` died out of the index of targets;
+    /// those of a newer target that took the id stay. The numbers walked.
+    fn take_dead(&mut self, id: usize, due: &mut Vec<u64>) -> u64 {
+        let Some(listed) = self.by_target.remove(&id) else {
             return 0;
-        }
-        let work = self.cells.len() as u64;
-        let cells = std::mem::take(&mut self.cells);
-        self.cells = cells.into_iter().flatten().map(Some).collect();
-        self.by_target.clear();
-        self.by_token.clear();
-        for (position, cell) in (0..).zip(self.cells.iter().flatten()) {
-            self.by_target
-                .entry(cell.target.id())
-                .or_default()
-                .push(position);
-            if let Some(token) = cell.token.as_ref().filter(|token| token.is_alive()) {
-                self.by_token.entry(token.id()).or_default().push(position);
+        };
+        let walked = listed.numbers.len();
+        self.listed -= walked;
+        let mut kept = Vec::new();
+        for number in listed.numbers {
+            match self.cells.get(&number) {
+                Some(cell) if cell.target.id() != id => {}
+                Some(cell) if cell.target.is_alive() => kept.push(number),
+                Some(_) => due.push(number),
+                None => {}
             }
         }
-        work
+        if !kept.is_empty() {
+            self.listed += kept.len();
+            let pruned = kept.len();
+            self.by_target.insert(
+                id,
+                Listed {
+                    numbers: kept,
+                    pruned,
+                },
+            );
+        }
+        walked as u64
     }
 }
 
@@ -124,28 +169,29 @@ impl Runtime {
     }
 
     /// A cleanup job of `registry`: calls its callback with the held value of each cell
-    /// whose target died, in the order they were registered, a unit of fuel a cell. A
-    /// callback that throws ends the job, and another is queued for the cells it did not
-    /// reach.
+    /// whose target died, in the order they were registered, a unit of fuel a cell and a
+    /// number walked. A callback that throws ends the job, and another is queued for the
+    /// cells it did not reach.
     pub(crate) fn cleanup(&mut self, registry: &Value) -> Result<(), Exception> {
-        let (callback, due) = {
+        let (callback, due, walked) = {
             let state = self.registry(registry, "cleanup")?;
             state.queued = false;
             let mut due = std::mem::take(&mut state.due);
+            let mut walked = 0;
             for id in std::mem::take(&mut state.died) {
-                due.extend(state.by_target.remove(&id).unwrap_or_default());
+                walked += state.take_dead(id, &mut due);
             }
             due.sort_unstable();
             due.dedup();
-            (state.callback.clone(), due)
+            (state.callback.clone(), due, walked)
         };
-        self.charge(due.len() as u64)?;
-        // The positions the job holds while the callbacks run stay counted.
+        self.charge(walked.max(due.len() as u64))?;
+        // The numbers the job holds while the callbacks run stay counted.
         let _room = self.room(Room::VALUE * due.len() as u64)?;
-        for (at, &position) in due.iter().enumerate() {
+        for (at, &number) in due.iter().enumerate() {
             let state = self.registry(registry, "cleanup")?;
-            let cell = match state.cells.get(position as usize) {
-                Some(Some(cell)) if !cell.target.is_alive() => state.remove(position),
+            let cell = match state.cells.get(&number) {
+                Some(cell) if !cell.target.is_alive() => state.cells.remove(&number),
                 _ => None,
             };
             let Some(cell) = cell else {
@@ -166,13 +212,8 @@ impl Runtime {
         Ok(())
     }
 
-    /// Compacts the registry `value` when it is to be, and counts it again.
+    /// Counts the registry `value` again.
     fn registry_changed(&mut self, value: &Value) {
-        let work = match self.registry(value, "cleanup") {
-            Ok(registry) => registry.compact(),
-            Err(_) => 0,
-        };
-        self.owed += work;
         if let Some(object) = value.to_ref::<JsObject>() {
             self.heap.reaccount(&object);
         }
@@ -212,10 +253,11 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     }
     let registry = Registry {
         callback,
-        cells: Vec::new(),
-        live: 0,
+        cells: BTreeMap::new(),
+        next: 0,
         by_target: HashMap::new(),
         by_token: HashMap::new(),
+        listed: 0,
         died: Vec::new(),
         due: Vec::new(),
         queued: false,
@@ -248,25 +290,21 @@ fn register(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     };
     let target = rt.hold_weakly(&target, &this)?;
     let registry = rt.registry(&this, "register")?;
-    let position = u32::try_from(registry.cells.len()).expect("fewer than 2^32 cells");
-    registry
-        .by_target
-        .entry(target.id())
-        .or_default()
-        .push(position);
+    let number = registry.next;
+    registry.next += 1;
+    let mut walked = registry.list(false, target.id(), number);
     if let Some(token) = &token {
-        registry
-            .by_token
-            .entry(token.id())
-            .or_default()
-            .push(position);
+        walked += registry.list(true, token.id(), number);
     }
-    registry.cells.push(Some(Cell {
-        target,
-        held,
-        token,
-    }));
-    registry.live += 1;
+    registry.cells.insert(
+        number,
+        Cell {
+            target,
+            held,
+            token,
+        },
+    );
+    rt.owed += walked;
     rt.registry_changed(&this);
     Ok(Value::UNDEFINED)
 }
@@ -281,21 +319,24 @@ fn unregister(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     }
     let id = Heap::id(&token).expect("a token is a cell");
     let registry = rt.registry(&this, "unregister")?;
-    let positions = registry.by_token.remove(&id).unwrap_or_default();
-    rt.charge(positions.len() as u64)?;
+    let count = registry
+        .by_token
+        .get(&id)
+        .map_or(0, |listed| listed.numbers.len());
+    rt.charge(count as u64)?;
     let registry = rt.registry(&this, "unregister")?;
+    let numbers = registry.by_token.remove(&id).unwrap_or_default().numbers;
+    registry.listed -= numbers.len();
     let mut removed = false;
-    for position in positions {
-        // A position of a dead token's may name a cell of a newer token with its id.
+    for number in numbers {
+        // A dead token's number may stand beside a newer token that took its id.
         let same = |cell: &Cell| {
             cell.token
                 .as_ref()
                 .is_some_and(|weak| weak.is_alive() && weak.id() == id)
         };
-        if let Some(Some(cell)) = registry.cells.get(position as usize)
-            && same(cell)
-        {
-            registry.remove(position);
+        if registry.cells.get(&number).is_some_and(same) {
+            registry.cells.remove(&number);
             removed = true;
         }
     }

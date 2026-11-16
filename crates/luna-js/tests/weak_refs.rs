@@ -193,3 +193,58 @@ fn a_cleanup_callback_that_throws_leaves_the_other_cells_to_a_cleanup_queued_aga
     assert!(host.rt.has_jobs());
     assert_eq!(end_job(&mut host), "cleaned b\ncleaned c\n");
 }
+
+/// Runs each of `parts` as a script with `$262`, the jobs after each, and returns what they
+/// printed; a job that throws is part of what is tested, not a failure.
+fn run_parts(parts: &[&str]) -> String {
+    let mut host = Host::new();
+    host.install_262();
+    for part in parts {
+        let _ = host.run("part.js", part);
+    }
+    host.take_output()
+}
+
+#[test]
+fn a_cleanup_reaches_every_dead_cell_whatever_its_callbacks_register_or_unregister() {
+    // A callback registers a kept object once, after 150 of 200 dead cells.
+    let registers = run_parts(&[
+        "var calls = 0, keep = [];
+         var fr = new FinalizationRegistry(function () {
+             if (++calls === 150) { var o = {}; keep.push(o); fr.register(o, 'k'); } });
+         (function () { for (var i = 0; i < 200; i++) fr.register({}, 'd'); })();
+         $262.gc();",
+        "$262.gc();",
+        "print(calls);",
+    ]);
+    assert_eq!(registers, "200\n");
+    // The first callback unregisters 150 live cells, which leaves the registry mostly gaps.
+    let unregisters = run_parts(&[
+        "var calls = [], live = [], toks = [], first = true;
+         var fr = new FinalizationRegistry(function (h) {
+             calls.push(h);
+             if (first) { first = false; for (var i = 0; i < 150; i++) fr.unregister(toks[i]); } });
+         for (var i = 0; i < 150; i++) {
+             var o = {}; live.push(o); var t = {}; toks.push(t); fr.register(o, 'L' + i, t); }
+         (function () { for (var i = 150; i < 250; i++) fr.register({}, 'D' + i); })();
+         $262.gc();",
+        "$262.gc();",
+        "print(calls.length, calls[0], calls[calls.length - 1]);",
+    ]);
+    assert_eq!(unregisters, "100 D150 D249\n");
+    // The same, and the callback throws: the cells it did not reach wait for the next job.
+    let throws = run_parts(&[
+        "var calls = [], toks = [], keep = [];
+         var fr = new FinalizationRegistry(function (h) {
+             calls.push(h);
+             if (h === 'D5') {
+                 for (var i = 0; i < 100; i++) fr.unregister(toks[i]); throw new Error('x'); } });
+         for (var i = 0; i < 100; i++) {
+             var o = {}; keep.push(o); var t = {}; toks.push(t); fr.register(o, 'L' + i, t); }
+         (function () { for (var i = 0; i < 100; i++) fr.register({}, 'D' + i); })();
+         $262.gc();",
+        "$262.gc();",
+        "print(calls.length, calls.slice(-2).join());",
+    ]);
+    assert_eq!(throws, "100 D98,D99\n");
+}

@@ -976,9 +976,8 @@ fn every_long_built_in_stops_on_a_small_budget() {
 
 /// Walks whose steps no other charge pays: the keys an `ownKeys` trap gives before one it
 /// gave already (20,000 names that exist, whose lookups cost about a tenth of a unit each),
-/// the holes of a table before its first entry, a chain of proxies, the cells of a token
-/// (as many as the others, so the registry does not compact), the cells of a cleanup whose
-/// callback throws, a key compared or grouped by its content, the positions a clear empties
+/// the holes of a table before its first entry, a chain of proxies, the cells of a token,
+/// the cells of a cleanup whose callback throws, a key compared or grouped by its content, the positions a clear empties
 /// while a walk keeps them.
 const UNPAID_STEPS: &[(&str, &str)] = &[
     (
@@ -1009,8 +1008,7 @@ const UNPAID_STEPS: &[(&str, &str)] = &[
     ),
     (
         "var r = new FinalizationRegistry(function () {}), t = {}, keep = [];
-         for (var i = 0; i < 200000; i++) { var o = {}; keep.push(o); r.register(o, 0, t); }
-         for (var i = 0; i < 200000; i++) { var o = {}; keep.push(o); r.register(o, 0); }",
+         for (var i = 0; i < 200000; i++) { var o = {}; keep.push(o); r.register(o, 0, t); }",
         "r.unregister(t);",
     ),
     (
