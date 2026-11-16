@@ -43,13 +43,16 @@ impl Module for Math {
             |_, _| Ok(json!(true)),
         )?;
         let total = AtomicU32::new(0);
-        ctx.provide_api(MATH, move |call: &mut ApiCall| {
-            let Ok(n) = call.input::<Number>() else {
-                return status::INVALID;
-            };
-            let value = total.fetch_add(n.value, Ordering::Relaxed) + n.value;
-            call.output(&Number { value })
-        })
+        ctx.provide(
+            luna_app::ApiDesc::parse(MATH).map_err(ModuleError::Failed)?,
+            move |call: &mut ApiCall| {
+                let Ok(n) = call.input::<Number>() else {
+                    return status::INVALID;
+                };
+                let value = total.fetch_add(n.value, Ordering::Relaxed) + n.value;
+                call.output(&Number { value })
+            },
+        )
     }
 }
 

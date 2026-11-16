@@ -12,7 +12,8 @@ mod json;
 
 pub use host::{ABI_MINOR, LunaHostV2};
 pub use json::{
-    Capability, Field, Query, System, Term, channel_json, component_json, component_json_flags,
+    ApiEntry, Capability, Field, Query, System, Term, api_json, channel_json, component_json,
+    component_json_flags, record_json,
 };
 
 /// Returned by `luna_module_abi`; the host refuses modules built against another version.
@@ -312,7 +313,8 @@ macro_rules! embedded_docs {
 /// A module crate linked into the App's binary, as `linked()` of [`luna_module!`] returns it.
 #[derive(Clone, Copy, Debug)]
 pub struct LinkedModule {
-    /// The text of the module's manifest file.
+    /// The module's manifest in its JSON form, which the crate's build script wrote from its
+    /// `module.toml`.
     pub manifest: &'static str,
     /// The Markdown files and translation tables its build script lists, by docs directory,
     /// natively; none on wasm32, where docs come from the pack.
@@ -1057,12 +1059,16 @@ pub mod rt {
 }
 
 /// Generates the `luna_module_*` entry points for a type implementing [`HotModule`], and
-/// `pub fn linked() -> LinkedModule` with them and the manifest (its path relative to the crate's
-/// directory):
+/// `pub fn linked() -> LinkedModule` with them and the manifest:
 ///
 /// ```ignore
-/// luna_abi::luna_module!(CounterModule, manifest = "counter.luna");
+/// luna_abi::luna_module!(CounterModule, manifest = "module.toml");
 /// ```
+///
+/// `manifest =` takes a path inside the crate's directory, and the crate's build script writes
+/// its JSON form to `OUT_DIR/<path>.json` (`luna_data::build::json("module.toml")`), which the
+/// macro includes, so no TOML is read where the module is linked. A manifest anywhere else, or
+/// JSON generated code has at hand, is passed as `manifest_json = include_str!(...)`.
 ///
 /// A crate whose build script lists its Markdown doc files and tables
 /// ([`docs::embed_files`]) passes them too, `doc_files = luna_abi::embedded_docs!()`.
@@ -1088,6 +1094,12 @@ macro_rules! luna_module {
         $crate::luna_module!($m, manifest = $manifest $(, doc_files = $files)?, compiled = COMPILED);
     };
     ($m:ty, manifest = $manifest:literal
+        $(, doc_files = $files:expr)? $(, compiled = $compiled:expr)? $(,)?) => {
+        $crate::luna_module!($m,
+            manifest_json = include_str!(concat!(env!("OUT_DIR"), "/", $manifest, ".json"))
+            $(, doc_files = $files)? $(, compiled = $compiled)?);
+    };
+    ($m:ty, manifest_json = $manifest:expr
         $(, doc_files = $files:expr)? $(, compiled = $compiled:expr)? $(,)?) => {
         const LUNA_COMPILED: Option<&$crate::Compiled> = {
             let c: Option<&$crate::Compiled> = None;
@@ -1123,7 +1135,7 @@ macro_rules! luna_module {
         /// The module linked into this binary: its manifest, docs and entry points.
         pub fn linked() -> $crate::LinkedModule {
             $crate::LinkedModule {
-                manifest: include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/", $manifest)),
+                manifest: $manifest,
                 doc_files: {
                     let f: $crate::DocFiles = &[];
                     $(let f: $crate::DocFiles = $files;)?
@@ -1244,6 +1256,16 @@ macro_rules! scalars {
 }
 scalars!(u8, i8, u16, i16, u32, i32, u64, i64, f32, f64);
 
+/// An entity id as a [`record!`] field, of kind `entity`.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Entity(pub u64);
+
+// SAFETY: a `u64`.
+unsafe impl Scalar for Entity {
+    const KIND: &'static str = "entity";
+}
+
 /// A struct [`layout!`] declared: [`Scalar`] fields laid out without padding, so every bit
 /// pattern of it is a value. Code compiled from a module's script part builds such records
 /// from bytes, and requires the marker of each record it does.
@@ -1274,32 +1296,9 @@ macro_rules! layout {
     ($(#[$meta:meta])* $vis:vis struct $name:ident = $component:literal {
         $($(#[$fmeta:meta])* $field:ident: $ty:ty),* $(,)?
     }) => {
-        $(#[$meta])*
-        #[repr(C)]
-        #[derive(Clone, Copy, Debug, Default, PartialEq)]
-        $vis struct $name {
-            $($(#[$fmeta])* pub $field: $ty),*
-        }
-
-        impl $name {
-            /// The component's name.
-            pub const NAME: &'static str = $component;
-
-            /// The descriptor the component is registered by.
-            pub fn descriptor() -> String {
-                $crate::component_json(
-                    Self::NAME,
-                    size_of::<Self>(),
-                    align_of::<Self>(),
-                    &[$($crate::Field {
-                        name: stringify!($field),
-                        offset: std::mem::offset_of!(Self, $field),
-                        kind: <$ty as $crate::Scalar>::KIND,
-                        count: 1,
-                        hint: "",
-                    }),*],
-                )
-            }
+        $crate::record! {
+            $(#[$meta])*
+            $vis struct $name = $component { $($(#[$fmeta])* $field: $ty),* }
         }
 
         const _: () = assert!(
@@ -1310,6 +1309,142 @@ macro_rules! layout {
         // SAFETY: `Scalar` fields without padding, which the assertion above checks.
         unsafe impl $crate::Layout for $name {}
     };
+}
+
+/// A record in Rust: a `#[repr(C)]` struct of scalars ([`Scalar`]), with its name as `NAME`,
+/// its fields as `FIELDS` and the descriptor a module registers it by as `descriptor()`. Unlike
+/// a [`layout!`] it may have padding, so script code does not build it: an API table's input or
+/// output that a hot module reads and writes as bytes.
+///
+/// ```
+/// luna_abi::record! {
+///     pub struct Add = "counter.v1::Add" { entity: luna_abi::Entity, amount: u32 }
+/// }
+/// assert_eq!((Add::NAME, Add::FIELDS[1].offset, size_of::<Add>()), ("counter.v1::Add", 8, 16));
+/// ```
+#[macro_export]
+macro_rules! record {
+    ($(#[$meta:meta])* $vis:vis struct $name:ident = $component:literal {
+        $($(#[$fmeta:meta])* $field:ident: $ty:ty),* $(,)?
+    }) => {
+        $(#[$meta])*
+        #[repr(C)]
+        #[derive(Clone, Copy, Debug, Default, PartialEq)]
+        $vis struct $name {
+            $($(#[$fmeta])* pub $field: $ty),*
+        }
+
+        impl $name {
+            /// The record's name.
+            pub const NAME: &'static str = $component;
+
+            /// The record's fields, in order.
+            pub const FIELDS: &'static [$crate::Field<'static>] = &[$($crate::Field {
+                name: stringify!($field),
+                offset: std::mem::offset_of!(Self, $field),
+                kind: <$ty as $crate::Scalar>::KIND,
+                count: 1,
+                hint: "",
+            }),*];
+
+            /// The descriptor the component is registered by.
+            pub fn descriptor() -> String {
+                $crate::component_json(Self::NAME, size_of::<Self>(), align_of::<Self>(), Self::FIELDS)
+            }
+        }
+    };
+}
+
+/// Declares an API table a hot module provides: the module `NAME` and `table()`, the JSON
+/// description it passes to [`Host::provide_api`]. Records are [`record!`] or [`layout!`]
+/// structs, so their sizes and offsets are the compiler's. Entries are numbered in order from
+/// 0; `#[status(…)]` names [`status`] codes. Doc comments are for readers of the code: the
+/// description holds none.
+///
+/// ```
+/// luna_abi::record! { pub struct Ref = "counter.v1::Ref" { entity: luna_abi::Entity } }
+/// luna_abi::record! { pub struct Value = "counter.v1::Value" { value: u32 } }
+/// luna_abi::api! {
+///     pub mod counter = "counter.v1", minor 0 {
+///         0 => #[since(0)] #[thread(chunk)] #[status(OK, NOT_FOUND)] fn value(Ref) -> Value;
+///     }
+/// }
+/// fn main() {
+///     assert!(counter::table().starts_with(r#"{"api":{"name":"counter.v1","minor":0}"#));
+/// }
+/// ```
+///
+/// A status is one of the codes, not another item of [`status`]:
+///
+/// ```compile_fail
+/// luna_abi::record! { pub struct V = "t.v1::V" { value: u32 } }
+/// luna_abi::api! {
+///     pub mod t = "t.v1", minor 0 {
+///         0 => #[since(0)] #[thread(chunk)] #[status(OK, name)] fn get(V) -> V;
+///     }
+/// }
+/// fn main() {
+///     t::table();
+/// }
+/// ```
+#[macro_export]
+macro_rules! api {
+    ($(#[$m:meta])* $vis:vis mod $module:ident = $name:literal, minor $minor:literal {
+        $($(#[$fm:meta])* $id:literal => #[since($since:literal)] #[thread($thread:ident)]
+            $(#[status($($st:ident),* $(,)?)])? $(#[deprecated(note = $note:literal)])?
+            fn $f:ident($in:ty) -> $out:ty;)*
+    }) => {
+        $(#[$m])*
+        $vis mod $module {
+            #[allow(unused_imports)]
+            use super::*;
+
+            /// The table's versioned name.
+            pub const NAME: &str = $name;
+
+            const _: () = $crate::__entry_ids(&[$($id),*]);
+
+            /// The table's description.
+            pub fn table() -> String {
+                $($($(let _: i32 = $crate::status::$st;)*)?)*
+                $crate::api_json($name, $minor, &[$($crate::ApiEntry {
+                    name: stringify!($f),
+                    since: $since,
+                    thread: $crate::__thread::$thread,
+                    status: &[$($(stringify!($st)),*)?],
+                    deprecated: None $(.or(Some($note)))?,
+                    input: $crate::record_json(
+                        <$in>::NAME, size_of::<$in>(), align_of::<$in>(), <$in>::FIELDS,
+                    ),
+                    output: $crate::record_json(
+                        <$out>::NAME, size_of::<$out>(), align_of::<$out>(), <$out>::FIELDS,
+                    ),
+                }),*])
+            }
+        }
+    };
+}
+
+/// Fails to compile unless API entry ids count up from 0 in order; not part of the public API.
+#[doc(hidden)]
+pub const fn __entry_ids(ids: &[u32]) {
+    let mut i = 0;
+    while i < ids.len() {
+        assert!(
+            ids[i] == i as u32,
+            "API entries are numbered 0, 1, 2, … in order"
+        );
+        i += 1;
+    }
+}
+
+/// The thread classes an API entry's `#[thread(…)]` names; not part of the public API.
+#[doc(hidden)]
+#[allow(non_upper_case_globals)]
+pub mod __thread {
+    pub const chunk: &str = "chunk";
+    pub const exclusive: &str = "exclusive";
+    pub const any: &str = "any";
 }
 
 /// `abi.json`: the host functions and the C API with their params and C types, results,

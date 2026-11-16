@@ -42,14 +42,17 @@ pub(crate) struct Database {
     /// The mounted packs, oldest first: a later one wins for the same id or path, and every
     /// one over the project's files.
     pub mounts: Vec<Pack>,
-    /// The text of the package being cooked: its `[importer]` sections replace the project's.
-    pub package: Option<String>,
+    /// The project's model (`luna.toml`, or a pack's `luna.json`), `when` tables kept.
+    pub project: Option<Item>,
+    /// The file name and model of the package being cooked: its `[importer."…"]` tables
+    /// replace the project's.
+    pub package: Option<(String, Item)>,
     /// The string tables compiled into the enabled static modules: module, path
     /// (`strings/zh-CN.strings.toml`) and JSON.
     pub strings: Vec<(String, &'static str, &'static str)>,
     /// By owner, what gives the characters a language is drawn with beyond its tables' text.
     pub characters: Vec<(String, DrawnCharacters)>,
-    /// What reads a project file when a game starts, asked about the one a cook writes.
+    /// What reads the project when a game starts, asked about the one a cook writes.
     pub project_check: Option<ProjectCheck>,
     /// The sources being imported, each an `asset` dependency of the one before it.
     importing: Vec<String>,
@@ -59,6 +62,13 @@ pub(crate) struct Database {
     pub remapped: HashMap<u64, u64>,
     /// Counts the changes of what ids and paths name: scans, refreshes, mounts.
     pub revision: u64,
+    /// The English reference entries of the enabled modules' components, by full name, which
+    /// describe their schemas.
+    pub component_docs: BTreeMap<String, luna_app::DocEntry>,
+    /// The schema of the project file's `[project]` table.
+    pub project_schema: Option<serde_json::Value>,
+    /// The schemas no longer match the modules: the next frame writes them again.
+    pub schemas_stale: bool,
 }
 
 /// An importer registered with `luna.assets.importer.v2`.
@@ -211,7 +221,7 @@ impl Database {
         }
         let scan = index::scan(root, &self.index);
         self.revision += 1;
-        for r in &scan.repairs {
+        for r in scan.repairs.iter().chain(&scan.retired) {
             log::warn!("luna.assets: {r}");
         }
         self.index = scan.index.clone();
@@ -891,34 +901,6 @@ pub(crate) fn has_id(registry: &Registry, kind: &str) -> bool {
         || crate::text::kinds(registry).iter().any(|k| k.0 == kind)
 }
 
-/// The id of a section's `id=`.
-pub(crate) fn attr_id(s: &luna_format::Section) -> Option<luna_format::AssetId> {
-    s.attrs
-        .iter()
-        .find(|a| a.0 == "id")
-        .and_then(|a| match &a.1 {
-            luna_format::Value::Word(w) => luna_format::AssetId::parse(w).ok(),
-            _ => None,
-        })
-}
-
-/// Points the references of `doc` at the paths where the project has their assets now.
-/// Returns whether one changed.
-pub(crate) fn refresh_hints(db: &Database, doc: &mut luna_format::Document) -> bool {
-    index::edit_refs(doc, &mut |_, p, rid| {
-        let now = luna_format::AssetId::parse(rid)
-            .ok()
-            .and_then(|i| db.path_of(i.bits()));
-        match now {
-            Some(now) if now != p => {
-                *p = now.to_string();
-                true
-            }
-            _ => false,
-        }
-    })
-}
-
 /// Points the asset references of model `item` (every string that is `@path#id`) at the paths
 /// where the project has their assets now.
 fn refresh_model(db: &Database, item: &mut Item) {
@@ -945,57 +927,6 @@ fn refresh_model(db: &Database, item: &mut Item) {
         }
         _ => {}
     }
-}
-
-/// Writes `.luna` file `path` (a package) of the project in canonical form and returns the path
-/// and the id it has. A kind with ids keeps the id of the file it replaces, else the document's
-/// unless another file has it, else gets a new one. References get the paths where the project
-/// has their assets now.
-pub(crate) fn save(
-    registry: &Registry,
-    db: &Shared,
-    path: &str,
-    mut doc: luna_format::Document,
-) -> Result<(String, Option<u64>), CapError> {
-    let path = normalize(path)?;
-    if !path.ends_with(".luna") {
-        return Err(CapError::InvalidArgs(format!(
-            "`{path}` is no `.luna` file; scenes and data assets are `<name>.<kind>.toml`"
-        )));
-    }
-    let root = lock(db).root.clone();
-    let old = read(&root, &path)
-        .ok()
-        .and_then(|b| luna_format::parse(&String::from_utf8_lossy(&b)).ok());
-    let header = doc
-        .sections
-        .first_mut()
-        .ok_or_else(|| CapError::InvalidArgs("the text has no header section".into()))?;
-    let mut id = None;
-    if has_id(registry, &header.kind) {
-        let d = lock(db);
-        let free = |id: &luna_format::AssetId| d.path_of(id.bits()).is_none_or(|p| p == path);
-        let kept = old
-            .as_ref()
-            .and_then(|o| o.sections.first())
-            .and_then(attr_id);
-        let chosen = kept
-            .or(attr_id(header).filter(free))
-            .unwrap_or_else(|| luna_format::AssetId::new_random(|b| d.path_of(b).is_some()));
-        header.attrs.retain(|a| a.0 != "id");
-        let id_attr = (
-            "id".to_string(),
-            luna_format::Value::Word(chosen.to_string()),
-        );
-        header.attrs.insert(0, id_attr);
-        id = Some(chosen.bits());
-    }
-    refresh_hints(&lock(db), &mut doc);
-    write(&root, &path, luna_format::write(&doc).as_bytes())?;
-    let mut d = lock(db);
-    d.refresh(&path);
-    d.save_index();
-    Ok((path, id))
 }
 
 /// The id `path` should get: the one the file it replaces has, else `wanted` unless another
@@ -1084,9 +1015,9 @@ pub(crate) fn entity_kind(path: &str) -> Result<String, CapError> {
 /// Gives the characters a language (`fr`) is drawn with that no string table holds.
 pub type DrawnCharacters = fn(&str) -> String;
 
-/// Reads the text of a project file for feature tags as a game does when it starts, and gives
-/// why it would not open.
-pub type ProjectCheck = fn(&str, &[String]) -> Result<(), String>;
+/// Reads the model of a project for feature tags as a game does when it starts, and gives why
+/// it would not open.
+pub type ProjectCheck = fn(&Item, &[String]) -> Result<(), String>;
 
 /// Has every cook keep, in the fonts it cuts, the characters `of` returns for each language it
 /// packs: what `owner` draws in that language that no string table holds, as `luna.i18n` does
@@ -1100,7 +1031,7 @@ pub fn keep_characters(registry: &Registry, owner: &str, of: DrawnCharacters) {
     }
 }
 
-/// Has every cook ask `check` about the project file it wrote, with the feature tags it cooked
+/// Has every cook ask `check` about the project it packs, with the feature tags it cooked
 /// for, and fail on its error: what reads the project when the packed game starts, so a pack
 /// that would not open is never written. Nothing while `luna.assets` is not loaded.
 pub fn check_packed_project(registry: &Registry, check: ProjectCheck) {

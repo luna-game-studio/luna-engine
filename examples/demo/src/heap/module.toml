@@ -1,0 +1,6 @@
+# The typed tier's page check of objects, arrays, maps, captures, module cells and `try`,
+# which the web build runs in Apps of its own.
+[module]
+name = "heap"
+version = "0.1.0"
+script = "heap.js"

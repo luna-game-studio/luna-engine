@@ -814,12 +814,12 @@ source = "e17769bf69c039cf"
 summary = "打开清单 JSON 描述的 C 模块；它不存在时创建并启用它。"
 keywords = ["模块清单", "C 模块", "模块依赖"]
 details = '''
-打开清单 JSON 描述的 C 模块；它不存在时创建并启用它：清单是 JSON 形式的热模块 `<stem>.luna` 清单（`name`、`version`、写成 `[{name, version}]` 的 `requires`、`provides`、`uses`、`contract`、`grants` 等；未知键无效），它像其他任何模块的清单一样解析，所以缺少必需的模块会失败。之前创建的模块会被重新打开，并保留它最初的清单。其余与 `luna_module_begin` 相同。
+打开清单 JSON 描述的 C 模块；它不存在时创建并启用它：清单是热模块 `module.toml` 的 JSON 形式，即 `{"module": {"name", "version", "provides": {"apis": {<table>: <minor>}}, "uses", "grants", ...}, "requires": {<module>: <version range>}}`（未知键无效），它像其他任何模块的清单一样解析，所以缺少必需的模块会失败。之前创建的模块会被重新打开，并保留它最初的清单。其余与 `luna_module_begin` 相同。
 '''
 params.app = "目标 App。"
 params.manifest = "JSON 形式的清单。"
 params.manifest_len = "`manifest` 的字节长度。"
-source = "d8afa291bb087ed0"
+source = "bbb18a529337772c"
 
 [luna_module_disable]
 summary = "禁用一个模块：移除它的系统和能力，保留 Registry 数据。"
@@ -1663,13 +1663,13 @@ source = "8a230b2ee2dfcdab"
 summary = "提供由 `json` 描述的 API 表（`{api: {name, minor}, functions: [...]}`）。"
 keywords = ["提供 API", "API 表", "注册 API"]
 details = '''
-提供由 `json` 描述的 API 表（`{api: {name, minor}, functions: [{name, since, thread, input, output}]}`，`input` 和 `output` 是布局描述符；条目的下标就是它的 id）；宿主为它的条目调用 `luna_module_api_call(api, entry, ..)`。描述有误时返回 `INVALID`，已有启用的模块提供该名称时返回 `CONFLICT`。
+提供由 `json` 描述的 API 表（`{api: {name, minor}, functions: [{name, since, thread, status, deprecated, input, output}]}`，`status` 和 `deprecated` 可省略，`input` 和 `output` 是布局描述符；条目的下标就是它的 id，描述里不写 id）；宿主为它的条目调用 `luna_module_api_call(api, entry, ..)`。`luna_abi::api!` 根据模块的声明写出这份描述。描述有误时返回 `INVALID`，含有不认识的键（`doc`、`id`）也算有误；已有启用的模块提供该名称时返回 `CONFLICT`。
 '''
 params.ctx = "传给 `luna_module_load` 的加载上下文句柄。"
 params.json = "JSON 文本。"
 params.len = "前一个指针所指数据的字节长度。"
 params.api = "由模块自选的一个数，宿主为这个表的条目调用 `luna_module_api_call` 时作为 `api` 传回。"
-source = "5608d91596ab2377"
+source = "ae7756f8f5faa98c"
 
 [query]
 summary = "立即运行查询 `{terms, with, without}`，并对每个匹配的块依次调用 `luna_module_run_chunk(system, ..)`。"

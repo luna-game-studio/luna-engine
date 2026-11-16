@@ -6,8 +6,8 @@ use luna::luna_ecs::ChangeKind;
 use luna::luna_renderer::{DynamicMesh, MeshInstance, set_dynamic_mesh};
 use luna::luna_scene::{PROPAGATE, Transform};
 use luna::{
-    Component, Entity, Module, ModuleContext, ModuleError, ModuleManifest, QueryState, Registry,
-    Stage, SystemDesc, component,
+    Entity, Module, ModuleContext, ModuleError, ModuleManifest, QueryState, Registry, Stage,
+    SystemDesc, component,
 };
 use luna_physics_module::character::Character;
 use luna_physics_module::luna_physics::shape::{ShapeRef, ShapeSubType};
@@ -46,7 +46,6 @@ impl Module for BodiesModule {
             .requires("luna.scene", "*")
             .requires("luna.renderer", "*")
             .requires("luna.physics", "*")
-            .contract_components(&[Looks::NAME])
     }
 
     fn docs(&self) -> Vec<luna::luna_app::DocFile> {

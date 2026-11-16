@@ -815,7 +815,6 @@ impl Module for PhysicsHairModule {
             .docs_dir("crates/luna-physics-module/docs/hair")
             .requires(PHYSICS, "*")
             .requires(RENDERER, "*")
-            .provides_label(STEP)
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {

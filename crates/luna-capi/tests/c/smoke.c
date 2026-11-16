@@ -420,8 +420,8 @@ int main(void) {
 
     CHECK(luna_app_add_module(app, STR("luna.nope")) == LUNA_ERR_NOT_FOUND);
     CHECK(luna_app_add_module(app, STR("luna.logic")) == LUNA_OK);
-    const char *manifest = "{\"name\":\"c.smoke\",\"version\":\"1.2.0\","
-                           "\"requires\":[{\"name\":\"luna.logic\",\"version\":\"*\"}]}";
+    const char *manifest = "{\"module\":{\"name\":\"c.smoke\",\"version\":\"1.2.0\"},"
+                           "\"requires\":{\"luna.logic\":\"*\"}}";
     CHECK(luna_module_begin_manifest(app, STR(manifest)) == LUNA_OK);
     const char *system = "{\"name\":\"integrate\",\"stage\":\"update\",\"parallel\":true,"
                          "\"labels\":[\"smoke.integrate\"],\"terms\":["

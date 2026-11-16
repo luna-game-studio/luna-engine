@@ -94,7 +94,10 @@ impl Bridge {
                     "summary": {"type": "string"},
                     "score": {"type": "number"},
                     "lang": {"type": "string", "description": "The language the summary is in: 'en' or a translation's."},
-                    "stale": {"type": "boolean", "description": "Present and true when that translation was made from an older English text."}
+                    "stale": {"type": "boolean", "description": "Present and true when that translation was made from an older English text."},
+                    "module": {"type": "string", "description": "The module the entry belongs to."},
+                    "enabled": {"type": "boolean", "description": "False when that module is disabled or not loaded: enable it before using the entry (module.enable)."},
+                    "loaded": {"type": "boolean", "description": "False when that module is not in the engine at all: add it to the project and build it first."}
                 }}},
                 "total": {"type": "integer", "description": "Matches before the limit."},
                 "note": {"type": "string", "description": "Present when capabilities could not be searched."}
@@ -234,8 +237,9 @@ impl Bridge {
                     }
                     _ => (format!("doc:{}", h["id"].as_str().unwrap_or("")), "doc"),
                 };
-                let mut hit = json!({"id": id, "kind": kind, "title": h["title"],
-                                     "summary": h["summary"], "score": h["score"], "lang": h["lang"]});
+                let mut hit = json!({"id": id, "kind": kind, "module": h["module"], "title": h["title"],
+                                     "summary": h["summary"], "score": h["score"], "lang": h["lang"],
+                                     "enabled": h["enabled"], "loaded": h["loaded"]});
                 if h["stale"] == true {
                     hit["stale"] = json!(true);
                 }
@@ -248,8 +252,13 @@ impl Bridge {
             .map(|h| {
                 let s = |k: &str| h[k].as_str().unwrap_or("").to_string();
                 let stale = if h["stale"] == true { " [stale]" } else { "" };
+                let state = match (&h["enabled"], &h["loaded"]) {
+                    (_, Value::Bool(false)) => " [not loaded]",
+                    (Value::Bool(false), _) => " [disabled]",
+                    _ => "",
+                };
                 format!(
-                    "{} [{}] {} — {}{stale}\n",
+                    "{} [{}] {} — {}{stale}{state}\n",
                     s("id"),
                     s("kind"),
                     s("title"),
@@ -330,8 +339,9 @@ impl Bridge {
 }
 
 /// A `docs.get` result as markdown: the entry, then the entries an operation uses. A
-/// translation's heading names its language, and a stale one has a note under it; the
-/// headings stay English, being the page's structure.
+/// translation's heading names its language, and a stale one has a note under it, as does an
+/// entry of a module that is disabled or not loaded; the headings stay English, being the
+/// page's structure.
 fn markdown(got: &Value) -> String {
     let e = &got["entry"];
     let s = |v: &Value| v.as_str().unwrap_or("").to_string();
@@ -346,11 +356,20 @@ fn markdown(got: &Value) -> String {
         }
         false => "",
     };
+    let module = s(&got["module"]);
+    let state = match (&got["enabled"], &got["loaded"]) {
+        (_, Value::Bool(false)) => format!(
+            "> Module {module} is not loaded: add it to the project and build it first.\n\n"
+        ),
+        (Value::Bool(false), _) => {
+            format!("> Module {module} is disabled: enable it with module.enable first.\n\n")
+        }
+        _ => String::new(),
+    };
     let mut out = format!(
-        "# {} ({}, module {}{lang})\n\n{stale}{}\n",
+        "# {} ({}, module {module}{lang})\n\n{stale}{state}{}\n",
         s(&e["id"]),
         s(&e["kind"]),
-        s(&got["module"]),
         s(&e["summary"])
     );
     for (key, title) in [("details", ""), ("goal", "Goal")] {

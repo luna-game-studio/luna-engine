@@ -24,18 +24,19 @@ pub fn start(pack: Vec<u8>) -> Result<(), wasm_bindgen::JsValue> {
 /// The timing gate's script system: three f32 velocity fields times `dt` added to three
 /// position fields per row, nine view accessor calls per row.
 const GATE: &str = include_str!("gate/gate.js");
-const GATE_MANIFEST: &str = include_str!("gate/gate.luna");
+const GATE_MANIFEST: &str = include_str!(concat!(env!("OUT_DIR"), "/src/gate/module.toml.json"));
 
 /// A system over 10k rows that holds records, an array and a map in the call's heap, reads
 /// captures and a module cell, and catches a throw.
 const HEAP: &str = include_str!("heap/heap.js");
-const HEAP_MANIFEST: &str = include_str!("heap/heap.luna");
+const HEAP_MANIFEST: &str = include_str!(concat!(env!("OUT_DIR"), "/src/heap/module.toml.json"));
 const HEAP_ROWS: u32 = 10_000;
 
 /// The gate's, the orbit example's and the heap fixture's typed functions as the Rust
 /// `luna-tsc` emits, compiled
 /// by the build script and linked into this module: the compiled form the typed tier's code
-/// is measured and compared against.
+/// is measured and compared against. Each names its manifest's JSON form in `OUT_DIR`, which
+/// the build script writes.
 macro_rules! compiled {
     ($name:ident, $file:literal, $manifest:literal) => {
         // The module macro asks whether its crate has a `linked` feature, which says nothing
@@ -61,22 +62,34 @@ macro_rules! compiled {
                 }
             }
 
-            luna_abi::luna_module!(Library, manifest = $manifest, compiled = COMPILED);
+            luna_abi::luna_module!(
+                Library,
+                manifest_json = include_str!(concat!(env!("OUT_DIR"), "/", $manifest)),
+                compiled = COMPILED
+            );
         }
     };
 }
 
-compiled!(gate_library, "gate_compiled.rs", "src/gate/gate.luna");
+compiled!(
+    gate_library,
+    "gate_compiled.rs",
+    "src/gate/module.toml.json"
+);
 compiled!(
     orbit_library,
     "orbit_compiled.rs",
-    "../../crates/luna-script/examples/orbit/orbit.luna"
+    "up/up/crates/luna-script/examples/orbit/module.toml.json"
 );
-compiled!(heap_library, "heap_compiled.rs", "src/heap/heap.luna");
+compiled!(
+    heap_library,
+    "heap_compiled.rs",
+    "src/heap/module.toml.json"
+);
 compiled!(
     counter_library,
     "counter_compiled.rs",
-    "assets/modules/counter/counter.luna"
+    "assets/modules/counter/module.toml.json"
 );
 
 #[wasm_bindgen]
@@ -101,24 +114,14 @@ export function load() {
 }
 "#;
 
-const DOUBLE: &str = r#"
-[api check.p.v1 minor=0]
-
-[function double since=0 thread=chunk]
-input.name = Number
-input.size = 4
-input.align = 4
-input.fields = [{name = value, offset = 0, kind = u32, count = 1}]
-output.name = Number
-output.size = 4
-output.align = 4
-output.fields = [{name = value, offset = 0, kind = u32, count = 1}]
-"#;
-
-/// Provides `check.p.v1`.
-const PROVIDER: &str = r#"import { api } from "luna";
+/// Provides `check.p.v1`, which it declares.
+const PROVIDER: &str = r#"import { api, record, u32 } from "luna";
+const Number = record("check.p.v1::Number", { value: u32 });
+const P = api("check.p.v1", { minor: 0 }, {
+  double: { since: 0, thread: "chunk", input: Number, output: Number },
+});
 export function load() {
-  api.provide("check.p.v1", { double(cx, { value }) { return { value: value * 2 }; } });
+  api.provide(P, { double(cx, { value }) { return { value: value * 2 }; } });
 }
 "#;
 
@@ -156,13 +159,12 @@ pub fn script_paths() -> String {
     let mut app = luna::App::new();
     app.add_module(luna::luna_script::ScriptHost)
         .expect("luna.script module");
-    let manifest = "[module check.p]\nversion = \"0.1.0\"\n\
-                    provides.apis = [{name = \"check.p.v1\", minor = 0}]\n";
-    let files = [("p.js", PROVIDER), ("api/check.p.v1.luna", DOUBLE)];
-    luna::luna_script::load_files(&mut app, manifest, "p.js", files).expect("the provider");
-    let manifest = "[module check.u]\nversion = \"0.1.0\"\n\
-                    uses.apis = [{name = \"check.p.v1\", minor = 0}]\n";
-    luna::luna_script::load_files(&mut app, manifest, "u.js", [("u.js", USER)]).expect("the user");
+    let manifest = r#"{"module": {"name": "check.p", "version": "0.1.0", "script": "p.js",
+        "provides": {"apis": {"check.p.v1": 0}}}}"#;
+    luna::luna_script::load_files(&mut app, manifest, [("p.js", PROVIDER)]).expect("the provider");
+    let manifest = r#"{"module": {"name": "check.u", "version": "0.1.0", "script": "u.js",
+        "uses": {"apis": {"check.p.v1": 0}}}}"#;
+    luna::luna_script::load_files(&mut app, manifest, [("u.js", USER)]).expect("the user");
     let r = app
         .registry
         .component_id_by_name("check.u::R")
@@ -188,8 +190,8 @@ pub fn script_memory_growth() -> String {
     let mut app = luna::App::new();
     app.add_module(luna::luna_script::ScriptHost)
         .expect("luna.script module");
-    let manifest = "[module grow]\nversion = \"0.1.0\"\n";
-    luna::luna_script::load_files(&mut app, manifest, "grow.js", [("grow.js", GROW)])
+    let manifest = r#"{"module": {"name": "grow", "version": "0.1.0", "script": "grow.js"}}"#;
+    luna::luna_script::load_files(&mut app, manifest, [("grow.js", GROW)])
         .expect("the growth script module");
     let x = app
         .registry
@@ -234,7 +236,7 @@ fn gate_app(jit: u32, library: Option<LinkedModule>) -> (luna::App, luna::Entity
         let library = luna::luna_script::Library::Linked(library);
         luna::luna_script::add_library(&mut app, "gate", library);
     }
-    luna::luna_script::load_files(&mut app, GATE_MANIFEST, "gate.js", [("gate.js", GATE)])
+    luna::luna_script::load_files(&mut app, GATE_MANIFEST, [("gate.js", GATE)])
         .expect("the gate script module");
     let id = |name| app.registry.component_id_by_name(name).expect("registered");
     let (p, v) = (id("gate::P"), id("gate::V"));
@@ -288,7 +290,7 @@ fn heap_app(jit: u32, library: Option<LinkedModule>) -> (luna::App, Vec<luna::En
         let library = luna::luna_script::Library::Linked(library);
         luna::luna_script::add_library(&mut app, "heap", library);
     }
-    luna::luna_script::load_files(&mut app, HEAP_MANIFEST, "heap.js", [("heap.js", HEAP)])
+    luna::luna_script::load_files(&mut app, HEAP_MANIFEST, [("heap.js", HEAP)])
         .expect("the heap script module");
     let body = app.registry.component_id_by_name("heap::Body");
     let body = body.expect("registered");
@@ -340,10 +342,9 @@ pub fn script_gate() -> String {
     gate.to_string()
 }
 
-/// An example script module's name, manifest, entry file, files (its tests among them), and
+/// An example script module's name, manifest, files (its tests among them), and
 /// whether it needs the engine modules `luna.scene`, `luna.logic` and `luna.physics`.
 type Example = (
-    &'static str,
     &'static str,
     &'static str,
     [(&'static str, &'static str); 2],
@@ -353,8 +354,10 @@ type Example = (
 const EXAMPLES: [Example; 3] = [
     (
         "example.counter_js",
-        include_str!("../assets/modules/counter/counter.luna"),
-        "counter.ts",
+        include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/modules/counter/module.toml.json"
+        )),
         [
             (
                 "counter.ts",
@@ -369,8 +372,10 @@ const EXAMPLES: [Example; 3] = [
     ),
     (
         "example.orbit",
-        include_str!("../../../crates/luna-script/examples/orbit/orbit.luna"),
-        "orbit.ts",
+        include_str!(concat!(
+            env!("OUT_DIR"),
+            "/up/up/crates/luna-script/examples/orbit/module.toml.json"
+        )),
         [
             (
                 "orbit.ts",
@@ -385,8 +390,10 @@ const EXAMPLES: [Example; 3] = [
     ),
     (
         "game.combat",
-        include_str!("../../gameplay/scripts/combat/combat.luna"),
-        "combat.ts",
+        include_str!(concat!(
+            env!("OUT_DIR"),
+            "/up/gameplay/scripts/combat/module.toml.json"
+        )),
         [
             (
                 "combat.ts",
@@ -402,7 +409,6 @@ const EXAMPLES: [Example; 3] = [
 ];
 
 /// The mixed module `game.armor`'s manifest and TypeScript files; its Rust part is linked in.
-const ARMOR_MANIFEST: &str = include_str!("../../mixed/armor/armor.luna");
 const ARMOR: [(&str, &str); 2] = [
     ("armor.ts", include_str!("../../mixed/armor/armor.ts")),
     (
@@ -419,7 +425,8 @@ fn armor_app(form: luna::luna_script::Form) -> luna::App {
     let library = Library::Linked(luna_example_armor::linked());
     add_library(&mut app, "game.armor", library);
     set_form(&mut app, "game.armor", form).expect("the armor's library is named");
-    load_files(&mut app, ARMOR_MANIFEST, "armor.ts", ARMOR).expect("the armor module");
+    let manifest = luna_example_armor::linked().manifest;
+    load_files(&mut app, manifest, ARMOR).expect("the armor module");
     app
 }
 
@@ -449,7 +456,7 @@ fn armor_checks(form: luna::luna_script::Form) -> (Result<usize, Vec<String>>, s
 /// says (`ScriptSettings.jit`), or from `library`.
 fn example_app(e: &Example, jit: u32, library: Option<LinkedModule>) -> luna::App {
     let mut app = luna::App::new();
-    if e.4 {
+    if e.3 {
         app.add_module(luna::luna_scene::SceneModule)
             .expect("luna.scene module");
         app.add_module(luna::luna_logic::LogicModule)
@@ -464,7 +471,7 @@ fn example_app(e: &Example, jit: u32, library: Option<LinkedModule>) -> luna::Ap
         let library = luna::luna_script::Library::Linked(library);
         luna::luna_script::add_library(&mut app, e.0, library);
     }
-    luna::luna_script::load_files(&mut app, e.1, e.2, e.3).expect("the example script module");
+    luna::luna_script::load_files(&mut app, e.1, e.2).expect("the example script module");
     app
 }
 
@@ -498,7 +505,7 @@ pub fn script_tests() -> String {
     let mut ran = 0;
     let mut problems = Vec::new();
     for e in &EXAMPLES {
-        match run_script_tests(|| example_app(e, JIT_OFF, None), e.0, e.3) {
+        match run_script_tests(|| example_app(e, JIT_OFF, None), e.0, e.2) {
             Ok(n) => ran += n,
             Err(p) => problems.extend(p),
         }
@@ -659,7 +666,7 @@ pub fn script_jit_finish() -> String {
                 example_app(e, JIT_OFF, None)
             })
         };
-        match run_script_tests(app, e.0, e.3) {
+        match run_script_tests(app, e.0, e.2) {
             Ok(n) => ran += n,
             Err(p) => problems.extend(p),
         }
@@ -756,8 +763,8 @@ pub fn script_i18n() -> String {
             app.add_module(I18nTables).expect("the tables");
             app.add_module(luna::luna_script::ScriptHost)
                 .expect("luna.script module");
-            let manifest = "[module check.i18n_script]\nversion = \"0.1.0\"\n";
-            luna::luna_script::load_files(&mut app, manifest, "i.js", [("i.js", I18N)])
+            let manifest = r#"{"module": {"name": "check.i18n_script", "version": "0.1.0", "script": "i.js"}}"#;
+            luna::luna_script::load_files(&mut app, manifest, [("i.js", I18N)])
                 .expect("the i18n script module");
             let none = serde_json::json!({});
             let mut out = app

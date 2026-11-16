@@ -1,47 +1,54 @@
-//! Cooking: a package (kind `package`) describes one build, and [`cook`] turns the project into
-//! that build's pack. Its roots (the project's `main_scene`, the package's `include` and the
-//! assets its `include_paths` match) and everything they reference become binary scenes;
-//! files its `include_paths` match that are no asset ship raw; the project file, the module
-//! manifests below its `module_dirs` and of its `[module]` sections and their sources (and
-//! docs, when `docs` lists languages) ship as text, and a native package's compiled modules'
-//! libraries beside the pack. With `docs`, each enabled module's operations ship as `docs/<module>.json`, and
-//! its translations into each other language listed as `docs/<module>.<lang>.json`. The string
-//! tables of the package's `languages` ship as JSON: the project's as
-//! `strings/<lang>.strings.json` and those of the modules below `module_dirs` as
-//! `strings/<module>/<lang>.strings.json`. The fonts `[fonts]` names for those languages and
-//! for scripts are roots too, each cut to the characters the pack's text is drawn with (the
-//! packed tables', the tables' compiled into the enabled modules, the packed scene and entity
-//! files', their capitals, what modules add for each language, and a base set), unless its
-//! entry says `full = true`. Sources, import descriptions, presets and settings never ship.
+//! Cooking: a package (`<name>.package.toml`) describes one build, and [`cook`] turns the project
+//! into that build's pack. Its roots (the project's `main_scene`, the package's `include` and the
+//! assets its `include_paths` match) and everything they reference become binary scenes; files its
+//! `include_paths` match that are no asset ship raw; the project ships as `luna.json`, the model as
+//! sorted JSON; the module manifests below its `module_dirs` and in the directories of its
+//! `[module."…"]` tables ship as `<dir>/module.json`, sorted JSON of their model, and their sources
+//! (and docs, when `docs` lists languages) as text, and a native package's compiled modules'
+//! libraries beside the pack. With `docs`, each enabled module's operations ship as
+//! `docs/<module>.json`, and its translations into each other language listed as
+//! `docs/<module>.<lang>.json`. The string tables of the package's `languages` ship as JSON: the
+//! project's as `strings/<lang>.strings.json` and those of the modules below `module_dirs` as
+//! `strings/<module>/<lang>.strings.json`. The fonts `[fonts]` names for those languages and for
+//! scripts are roots too, each cut to the characters the pack's text is drawn with (the packed
+//! tables', the tables' compiled into the enabled modules, the packed scene and entity files',
+//! their capitals, what modules add for each language, and a base set), unless its entry says
+//! `full = true`. Sources, import descriptions, presets, packages and settings never ship.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
-use luna_data::{Item, Table};
+use luna_data::{Diagnostic, Item, Pos, Reference, Table};
 use luna_ecs::Registry;
-use luna_format::{Document, Line, Op, Section, Value};
 use serde::{Deserialize, Serialize};
 
-use crate::assets::{ASSETS, LACKING_CHARS_BLOB, PROJECT_BLOB};
+use crate::assets::LACKING_CHARS_BLOB;
 use crate::database::{self, Shared, find, has_id, lock, normalize, parse_toml, read, read_doc};
 use crate::index::is_source;
 use crate::pack::{PackEntry, write_pack};
 use crate::scene::{AssetId, refs_in, save};
 
-/// A package file (kind `package`): one build of the project.
+/// A package file (`<name>.package.toml`, named by its file): one build of the project.
 #[derive(Clone, Debug, Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Package {
-    /// The header's name (`web`).
-    pub name: String,
     /// `linux`, `windows`, `macos` or `web`.
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        schemars(extend("enum" = ["linux", "windows", "macos", "web"]))
+    )]
     pub platform: String,
     /// `debug` or `release`.
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        schemars(extend("enum" = ["debug", "release"]))
+    )]
     pub profile: String,
     /// Custom feature tags.
     #[serde(default)]
     pub tags: Vec<String>,
-    /// References (`@path#id`) to roots beyond the project's `main_scene`.
+    /// References (`@path#id`, or `@path`) to roots beyond the project's `main_scene`.
     #[serde(default)]
     pub include: Vec<String>,
     /// Globs of project paths to ship: assets with what they reference, other files raw.
@@ -50,95 +57,112 @@ pub struct Package {
     /// Globs of project paths never shipped; they win over everything else.
     #[serde(default)]
     pub exclude_paths: Vec<String>,
-    /// The languages whose docs the pack carries, English first (`[en, zh-CN]`): the docs of
+    /// The languages whose docs the pack carries, English first (`["en", "zh-CN"]`): the docs of
     /// the modules below the project's `module_dirs`, every enabled module's operations and, for
     /// each other language, their translations. None when left out.
     #[serde(default)]
     pub docs: Vec<String>,
     /// The languages whose string tables and fonts the pack carries, English first, each one
-    /// of the project's (`[en, zh-CN]`); the project's when left out.
+    /// of the project's (`["en", "zh-CN"]`); the project's when left out.
     #[serde(default)]
     pub languages: Vec<String>,
     /// Where the pack is written, relative to the project root.
     pub output: String,
-    /// The file's text: its `[importer]` sections replace the project's while cooking, its
-    /// `[singleton]` sections add to the project's in the pack, and each entry of its `[fonts]`
-    /// replaces the project's for its key.
+    /// The file's model, `when` tables kept: its `[importer."…"]` tables replace the project's
+    /// while cooking, its `[singleton."…"]` tables add to the project's in the pack, and each
+    /// entry of its `[fonts]` replaces the project's for its key.
     #[serde(skip)]
-    text: String,
+    model: Table,
+    /// The file it was read from, which messages name.
+    #[serde(skip)]
+    pub(crate) file: String,
 }
 
+/// The tables a package file has.
+const PACKAGE_TABLES: [&str; 4] = ["package", "importer", "singleton", "fonts"];
+
 impl Package {
-    /// Reads a package file's text, `[when]` sections applied for the package's own tags.
-    /// Errors start with their `line:col`.
+    /// Reads a package file's TOML, `when` tables applied for the package's own tags. Errors
+    /// start with their `line:col`.
     pub fn from_text(text: &str) -> Result<Package, String> {
-        let doc = luna_format::parse(text).map_err(|e| e.to_string())?;
-        let Some(head) = doc.sections.first().filter(|s| s.kind == "package") else {
-            return Err("a package file starts with `[package <name>]`".into());
-        };
-        let header = |s: &Section| -> Result<Package, String> {
-            let only = Document {
-                sections: vec![s.clone()],
+        let file = crate::database::parse_toml(text).map_err(|e| lines(&e))?;
+        Package::from_item(&file)
+    }
+
+    /// Reads a package file's model, `when` tables applied for the package's own tags.
+    pub fn from_item(file: &Item) -> Result<Package, String> {
+        let at = |pos: Pos, m: String| Diagnostic::new(pos, m).to_string();
+        let top = file.as_table().ok_or("a package file is a table")?;
+        for (key, _) in top.iter() {
+            if !PACKAGE_TABLES.contains(&key.name.as_str()) {
+                let m = format!(
+                    "`{}` is no table of a package; it has [package], [importer.\"<importer>\"], \
+                     [singleton.\"<module>\"] and [fonts]",
+                    key.name
+                );
+                return Err(at(key.at, m));
+            }
+        }
+        let head = |file: &Item| -> Result<Package, String> {
+            let Some(head) = file.as_table().and_then(|t| t.get("package")) else {
+                return Err(at(
+                    Pos { line: 1, col: 1 },
+                    "a package file has a [package] table".into(),
+                ));
             };
-            luna_format::from_document(&only).map_err(|e| e.to_string())
+            luna_data::from_item(head).map_err(|e| lines(&e))
         };
-        let own = header(head)?;
-        let at = |span: luna_format::Span, m: String| {
-            let e = luna_format::Error {
-                line: span.line,
-                col: span.col,
-                message: m,
-            };
-            e.to_string()
+        // The platform, profile and tags as written, which give the tags `when` tables apply for.
+        let base = luna_data::when::resolve(file, &[] as &[&str]).map_err(|e| lines(&e))?;
+        let own = head(&base)?;
+        let package_at = top.get("package").map_or(Pos::NONE, |p| p.at);
+        let value_at = |key: &str| {
+            let t = base.as_table().and_then(|t| t.get("package")?.as_table());
+            t.and_then(|t| t.get(key)).map_or(package_at, |v| v.at)
         };
         if !["linux", "windows", "macos", "web"].contains(&own.platform.as_str()) {
             let m = format!(
                 "`platform` is linux, windows, macos or web, not `{}`",
                 own.platform
             );
-            return Err(at(head.span, m));
+            return Err(at(value_at("platform"), m));
         }
         if !["debug", "release"].contains(&own.profile.as_str()) {
             let m = format!("`profile` is debug or release, not `{}`", own.profile);
-            return Err(at(head.span, m));
+            return Err(at(value_at("profile"), m));
         }
-        let doc = doc.resolve(&own.feature_tags());
-        for s in doc.sections.iter().skip(1) {
-            let named = matches!(s.kind.as_str(), "singleton" | "importer") && s.name.is_some();
-            if !named && (s.kind != "fonts" || s.name.is_some()) {
-                let m = format!(
-                    "`[{}]` is not a section of a package; it has `[importer <importer>]`, \
-                     `[singleton <module>]` and `[fonts]`",
-                    s.kind
-                );
-                return Err(at(s.span, m));
-            }
-        }
-        let mut package = header(&doc.sections[0])?;
+        let resolved =
+            luna_data::when::resolve(file, &own.feature_tags()).map_err(|e| lines(&e))?;
+        let mut package = head(&resolved)?;
+        let table = resolved
+            .as_table()
+            .and_then(|t| t.get("package")?.as_table());
         // Spelled as the docs' and the tables' file names spell it, so `zh-Hans` is not packed
         // as nothing.
         for (key, list) in [("docs", &package.docs), ("languages", &package.languages)] {
-            let line = doc.sections[0].lines.iter().rfind(|l| l.key == key);
-            let span = line.map_or(head.span, |l| l.span);
+            let pos = (table.into_iter().flat_map(|t| t.iter()))
+                .find(|(k, _)| k.name == key)
+                .map_or(package_at, |(k, _)| k.at);
             for lang in list {
                 let m = match luna_app::lang::spelling(lang) {
                     Ok(s) if &s == lang => continue,
                     Ok(s) => format!("`{key}` lists `{lang}`: write `{s}`"),
                     Err(e) => format!("`{key}` lists `{lang}`: {e}"),
                 };
-                return Err(at(span, m));
+                return Err(at(pos, m));
             }
             let twice = (1..list.len()).find(|&i| list[..i].contains(&list[i]));
             if let Some(lang) = twice.map(|i| &list[i]) {
-                return Err(at(span, format!("`{key}` lists `{lang}` twice")));
+                return Err(at(pos, format!("`{key}` lists `{lang}` twice")));
             }
             if key == "languages" && list.first().is_some_and(|l| l != "en") {
                 let m = "`languages` starts with en, which every other language is translated \
                          from";
-                return Err(at(span, m.into()));
+                return Err(at(pos, m.into()));
             }
         }
-        package.text = text.to_string();
+        package.model = top.clone();
+        package.file = "package".into();
         Ok(package)
     }
 
@@ -215,7 +239,7 @@ pub(crate) fn glob(glob: &str, path: &str) -> bool {
 }
 
 /// Cooks `package` from the project of `luna.assets` in `registry` into a pack, with the
-/// package's feature tags active and its `[importer]` sections in place of the project's;
+/// package's feature tags active and its `[importer."…"]` tables in place of the project's;
 /// the App's tags are put back after. Imports reuse the import cache's entries whose key
 /// matches. `operations` (by module; `asset.pack` hands the enabled modules' when the package
 /// lists docs languages) ship as `docs/<module>.json`, each the JSON list of the module's
@@ -230,31 +254,57 @@ pub fn cook(
     let db = database::get(registry).ok_or("luna.assets is not loaded")?;
     let before = luna_app::tags(registry);
     luna_app::set_tags(registry, &package.feature_tags());
-    lock(&db).package = Some(package.text.clone());
+    let model = Item::new(luna_data::Value::Table(package.model.clone()));
+    lock(&db).package = Some((package.file.clone(), model));
     let cooked = cook_in(registry, &db, package, operations, translations);
     lock(&db).package = None;
     luna_app::set_tags(registry, &before);
     cooked
 }
 
-/// The words and strings of a list value.
-fn words(list: Option<&Value>) -> Vec<String> {
-    let Some(Value::List(list)) = list else {
-        return Vec::new();
-    };
-    let word = |v: &Value| match v {
-        Value::Str(s) | Value::Word(s) => Some(s.clone()),
-        _ => None,
-    };
-    list.iter().filter_map(word).collect()
+/// Errors one per line, each as `line:col: message`.
+fn lines(errors: &[Diagnostic]) -> String {
+    let lines: Vec<String> = errors.iter().map(Diagnostic::to_string).collect();
+    lines.join("\n")
 }
 
-/// The value of header line `key` of `doc`.
-fn header_value<'a>(doc: &'a Document, key: &str) -> Option<&'a Value> {
-    let line = doc.sections.first()?.lines.iter().find(|l| l.key == key)?;
-    match &line.op {
-        Op::Set(v) => Some(v),
+/// The strings of array `key` of `table`.
+fn strings(table: Option<&Table>, key: &str) -> Vec<String> {
+    let list = table.and_then(|t| t.get(key));
+    let list = list.and_then(|l| match &l.value {
+        luna_data::Value::Array(a) => Some(a),
         _ => None,
+    });
+    let list = list.into_iter().flatten();
+    list.filter_map(|i| i.as_str().map(str::to_string))
+        .collect()
+}
+
+/// Removes from `table`'s `when` tables, and from `table` itself when `leaves`, the values
+/// `over` sets; the values `over`'s own `when` tables set leave only `table`'s `when` tables.
+/// So `over` merged in afterwards wins over `table` for any tags, as if written after it.
+fn forget(table: &mut Table, over: &Table, leaves: bool) {
+    if let Some(luna_data::Value::Table(when)) = table.get_mut("when").map(|w| &mut w.value) {
+        let tags: Vec<String> = when.iter().map(|(k, _)| k.name.clone()).collect();
+        for tag in tags {
+            if let Some(luna_data::Value::Table(t)) = when.get_mut(&tag).map(|t| &mut t.value) {
+                forget(t, over, true);
+            }
+        }
+    }
+    if let Some(luna_data::Value::Table(when)) = over.get("when").map(|w| &w.value) {
+        for (_, w) in when.iter() {
+            if let luna_data::Value::Table(w) = &w.value {
+                forget(table, w, false);
+            }
+        }
+    }
+    for (k, o) in over.iter().filter(|(k, _)| k.name != "when") {
+        match (table.get_mut(&k.name).map(|t| &mut t.value), &o.value) {
+            (Some(luna_data::Value::Table(t)), luna_data::Value::Table(o)) => forget(t, o, leaves),
+            (Some(_), _) if leaves => _ = table.remove(&k.name),
+            _ => {}
+        }
     }
 }
 
@@ -290,10 +340,10 @@ fn messages(table: &Table, id: &str, out: &mut Vec<(String, String)>) {
     }
 }
 
-/// One entry of `[fonts]`: the fonts of a language or a script, each an id when its reference
-/// has one and a path, and whether they ship whole.
+/// One entry of `[fonts]`: as written, the fonts of a language or a script, each an id when its
+/// reference has one and a path, and whether they ship whole.
 struct Fonts {
-    line: Line,
+    entry: Item,
     fonts: Vec<(Option<u64>, String)>,
     full: bool,
 }
@@ -303,61 +353,62 @@ fn is_script(key: &str) -> bool {
     key.len() == 4 && key.bytes().all(|b| b.is_ascii_alphabetic())
 }
 
-/// Reads the `[fonts]` sections of `doc` (the file `from`) into `into`, by key as the project
-/// spells it (`zh-CN`, `Hani`), each entry in place of one read before.
-fn read_fonts(
-    doc: &Document,
-    from: &str,
-    into: &mut BTreeMap<String, Fonts>,
-) -> Result<(), String> {
-    for line in (doc.sections.iter().filter(|s| s.kind == "fonts")).flat_map(|s| &s.lines) {
+/// Reads the `[fonts]` table of `file` (the file `from`, its `when` tables resolved) into
+/// `into`, by key as the project spells it (`zh-CN`, `Hani`), each entry in place of one read
+/// before.
+fn read_fonts(file: &Item, from: &str, into: &mut BTreeMap<String, Fonts>) -> Result<(), String> {
+    let at = |pos: Pos, m: String| format!("{from}:{}", Diagnostic::new(pos, m));
+    let Some(table) = file.as_table().and_then(|t| t.get("fonts")) else {
+        return Ok(());
+    };
+    let Some(table) = table.as_table() else {
+        return Err(at(
+            table.at,
+            "[fonts] is a table of languages and scripts".into(),
+        ));
+    };
+    for (key, entry) in table.iter() {
         let wrong = || {
-            format!(
-                "{from}:{}:{}: `{}` takes an array of font references (`[@fonts/…]`) or a table \
-                 of `fonts` and `full`",
-                line.span.line, line.span.col, line.key
-            )
+            let m = format!(
+                "`{}` takes an array of font references ([\"@fonts/…\"]) or a table of `fonts` \
+                 and `full`",
+                key.name
+            );
+            at(key.at, m)
         };
-        let (list, full) = match &line.op {
-            Op::Set(Value::Map(fields)) => {
-                let (mut list, mut full) = (None, false);
-                for (field, value) in fields {
-                    match (field.as_str(), value) {
-                        ("fonts", list_of) => list = Some(list_of),
-                        ("full", Value::Bool(b)) => full = *b,
-                        ("full", _) => return Err(wrong()),
-                        _ => {
-                            return Err(format!(
-                                "{from}:{}:{}: `{}` takes `fonts` and `full`, not `{field}`",
-                                line.span.line, line.span.col, line.key
-                            ));
-                        }
+        let (mut list, mut full) = (Some(entry), false);
+        if let Some(fields) = entry.as_table() {
+            list = None;
+            for (field, value) in fields.iter() {
+                match (field.name.as_str(), &value.value) {
+                    ("fonts", _) => list = Some(value),
+                    ("full", luna_data::Value::Bool(b)) => full = *b,
+                    ("full", _) => return Err(wrong()),
+                    (other, _) => {
+                        let m = format!("`{}` takes `fonts` and `full`, not `{other}`", key.name);
+                        return Err(at(field.at, m));
                     }
                 }
-                (list, full)
             }
-            Op::Set(v) => (Some(v), false),
-            _ => (None, false),
-        };
-        let Some(Value::List(list)) = list else {
+        }
+        let Some(luna_data::Value::Array(list)) = list.map(|l| &l.value) else {
             return Err(wrong());
         };
         let mut fonts = Vec::new();
         for font in list {
-            let Value::Asset { path, id, .. } = font else {
+            let Some(Ok(Reference::Asset { path, id, .. })) = font.as_str().map(Reference::parse)
+            else {
                 return Err(wrong());
             };
-            let id = id
-                .as_ref()
-                .and_then(|id| luna_data::AssetId::parse(id).ok());
-            fonts.push((id.map(|id| id.bits()), path.clone()));
+            fonts.push((id.map(|id| id.bits()), path));
         }
-        let key = match is_script(&line.key) {
-            true => line.key[..1].to_ascii_uppercase() + &line.key[1..].to_ascii_lowercase(),
-            false => luna_app::lang::parse(&line.key).unwrap_or_else(|_| line.key.clone()),
+        let name = &key.name;
+        let key = match is_script(name) {
+            true => name[..1].to_ascii_uppercase() + &name[1..].to_ascii_lowercase(),
+            false => luna_app::lang::parse(name).unwrap_or_else(|_| name.clone()),
         };
-        let line = line.clone();
-        into.insert(key, Fonts { line, fonts, full });
+        let entry = entry.clone();
+        into.insert(key, Fonts { entry, fonts, full });
     }
     Ok(())
 }
@@ -439,12 +490,6 @@ fn remap_targets(db: &Shared, path: &str, table: &Item) -> Result<Vec<(u64, Stri
     Ok(out)
 }
 
-/// `.luna` text in canonical form.
-fn canonical(path: &str, text: &str) -> Result<String, String> {
-    let doc = luna_format::parse(text).map_err(|e| format!("{path}:{e}"))?;
-    Ok(luna_format::write(&doc))
-}
-
 fn cook_in(
     registry: &mut Registry,
     db: &Shared,
@@ -453,13 +498,18 @@ fn cook_in(
     translations: &[(String, String, serde_json::Value)],
 ) -> Result<Cooked, String> {
     let tags = luna_app::tags(registry);
-    let project = luna_app::state_blob(registry, ASSETS, PROJECT_BLOB).unwrap_or_default();
-    let project = String::from_utf8_lossy(project).into_owned();
-    let project_doc = match project.is_empty() {
-        true => Document::default(),
-        false => luna_format::parse(&project).map_err(|e| format!("project.luna:{e}"))?,
+    let in_project = |e: &[Diagnostic]| {
+        let lines: Vec<String> = e.iter().map(|e| format!("luna.toml:{e}")).collect();
+        lines.join("\n")
     };
-    let resolved = project_doc.resolve(&tags);
+    let project = lock(db).project.clone();
+    let resolved = match &project {
+        Some(p) => luna_data::when::resolve(p, &tags).map_err(|e| in_project(&e))?,
+        None => Item::new(luna_data::Value::Table(Table::new())),
+    };
+    let head = resolved
+        .as_table()
+        .and_then(|t| t.get("project")?.as_table());
     let excluded = |p: &str| package.exclude_paths.iter().any(|g| glob(g, p));
     let included = |p: &str| package.include_paths.iter().any(|g| glob(g, p));
     let (root, files) = {
@@ -468,7 +518,7 @@ fn cook_in(
     };
     // The languages packed: the package's, else the project's, else every language a table is
     // in.
-    let listed = words(header_value(&resolved, "languages"));
+    let listed = strings(head, "languages");
     let spelled = |t: String| luna_app::lang::parse(&t).unwrap_or(t);
     let listed: Vec<String> = listed.into_iter().map(spelled).collect();
     let foreign = |l: &&String| !listed.is_empty() && !listed.contains(l);
@@ -491,25 +541,32 @@ fn cook_in(
         path: path.into(),
         data: text.into_bytes(),
     };
-    let dirs: Vec<String> = (words(header_value(&resolved, "module_dirs")).into_iter())
+    let mut dirs: Vec<String> = (strings(head, "module_dirs").into_iter())
         .map(|d| d.trim_end_matches('/').to_string())
         .collect();
-    // The project's own modules ship with the files of their manifests' directories.
-    let sections = crate::modules::module_sections(&project_doc, &tags)
-        .map_err(|e| format!("project.luna:{e}"))?;
-    let mut dirs = dirs;
-    let module_dir =
-        |s: &crate::ModuleSection| s.path.rsplit_once('/').map_or("", |(d, _)| d).to_string();
-    // A module whose manifest is at the root ships its manifest and the files it reads alone.
-    let mut own = Vec::new();
+    // The project's own modules ship with the files of their directories.
+    let sections = match &project {
+        Some(p) => {
+            crate::modules::module_sections(p, &tags).map_err(|e| format!("luna.toml:{e}"))?
+        }
+        None => Vec::new(),
+    };
+    let mut manifests = Vec::new();
     for s in &sections {
-        match module_dir(s).as_str() {
+        let manifest = crate::modules::module_manifest_at(Path::new(&root), s)
+            .map_err(|e| format!("luna.toml: {e}"))?;
+        manifests.push(manifest);
+    }
+    // A module at the root ships its manifest and the files it reads alone.
+    let mut own = Vec::new();
+    for (s, manifest) in sections.iter().zip(&manifests) {
+        match s.path.as_str() {
             "" => {
-                own.push(s.path.clone());
+                own.push(manifest.clone());
                 // Cooking is native: the web build reads no project files.
                 #[cfg(not(target_arch = "wasm32"))]
                 {
-                    let read = luna_tsc::sources(&Path::new(&root).join(&s.path));
+                    let read = luna_tsc::sources(&Path::new(&root).join(manifest));
                     own.extend(read.into_iter().flat_map(|r| r.files).map(|(p, _)| p));
                 }
             }
@@ -528,10 +585,16 @@ fn cook_in(
     // of Rust and TypeScript, whose Rust part runs from it in every form; the web build links
     // them in.
     let mut libraries = Vec::new();
-    for s in sections.iter().filter(|_| package.platform != "web") {
-        let manifest = Path::new(&root).join(&s.path);
-        let dir = manifest.parent().unwrap_or(Path::new(""));
-        let in_crate = dir.join("Cargo.toml").is_file();
+    for (s, manifest) in sections.iter().zip(&manifests) {
+        if package.platform == "web" {
+            continue;
+        }
+        // Cooking is native: the web build never checks a library against its files.
+        #[cfg(not(target_arch = "wasm32"))]
+        let manifest = Path::new(&root).join(manifest);
+        #[cfg(target_arch = "wasm32")]
+        let _ = manifest;
+        let in_crate = Path::new(&root).join(&s.path).join("Cargo.toml").is_file();
         if s.form != crate::Form::Compiled && !in_crate {
             continue;
         }
@@ -550,11 +613,7 @@ fn cook_in(
         }
         // A compiled script module's library must be of its files as they are.
         #[cfg(not(target_arch = "wasm32"))]
-        if s.form == crate::Form::Compiled
-            && ["ts", "js"]
-                .iter()
-                .any(|e| manifest.with_extension(e).is_file())
-        {
+        if s.form == crate::Form::Compiled && names_script(&manifest, &tags)? {
             let contracts = Path::new(&root).join(".luna-cache/contracts");
             library_fits(&s.name, &manifest, &from, &contracts).map_err(|why| {
                 format!(
@@ -622,16 +681,19 @@ fn cook_in(
     }
 
     let mut roots = targets;
-    let reference = |v: &Value, key| {
-        let r = crate::luna_text::asset_ref(v, key)?;
+    let reference = |registry: &Registry, v: &Item, key| {
+        let ids = |p: &str| database::id_by_path(registry, p);
+        let r = crate::text::asset_ref(v, key, &ids)?;
         Ok::<_, String>((r.id, r.path))
     };
-    if let Some(v) = header_value(&resolved, "main_scene") {
-        roots.push(reference(v, "main_scene").map_err(|m| format!("project.luna: {m}"))?);
+    if let Some(v) = head.and_then(|t| t.get("main_scene")) {
+        let main = reference(registry, v, "main_scene");
+        roots.push(main.map_err(|m| format!("luna.toml:{}", Diagnostic::new(v.at, m)))?);
     }
     for r in &package.include {
-        let v = Value::parse_one(r).map_err(|e| format!("package `include`: {e}"))?;
-        roots.push(reference(&v, "include").map_err(|m| format!("package `include`: {m}"))?);
+        let v = Item::new(luna_data::Value::String(r.clone()));
+        let found = reference(registry, &v, "include");
+        roots.push(found.map_err(|m| format!("{}: `include`: {m}", package.file))?);
     }
     for (path, e) in &files {
         if !included(path) || excluded(path) {
@@ -656,11 +718,13 @@ fn cook_in(
 
     // The fonts of the packed languages and of scripts, the package's entries over the
     // project's; a font is cut unless an entry naming it says `full`.
-    let package_doc = luna_format::parse(&package.text).unwrap_or_default();
+    let package_model = Item::new(luna_data::Value::Table(package.model.clone()));
+    let package_resolved = luna_data::when::resolve(&package_model, &tags)
+        .map_err(|e| format!("{}:{}", package.file, lines(&e)))?;
     let (mut fonts, mut own) = (BTreeMap::new(), BTreeMap::new());
-    read_fonts(&resolved, "project.luna", &mut fonts)?;
+    read_fonts(&resolved, "luna.toml", &mut fonts)?;
     fonts.retain(|key, _| is_script(key) || packs(key));
-    read_fonts(&package_doc.resolve(&tags), "package", &mut own)?;
+    read_fonts(&package_resolved, &package.file, &mut own)?;
     if let Some(key) = own.keys().find(|key| !is_script(key) && !packs(key)) {
         return Err(format!(
             "package `[fonts]` names `{key}`, which is not one of the languages it packs: {}",
@@ -833,51 +897,16 @@ fn cook_in(
         }
     }
 
-    if !project.is_empty() {
-        // The header and its `[when]` sections, then the singleton sections of the project and
-        // the package's; importer defaults are for cooking only.
-        let header = project_doc.sections.iter().skip(1);
-        let header = header.take_while(|s| s.kind == "when").cloned();
-        let mut doc = Document {
-            sections: project_doc
-                .sections
-                .iter()
-                .take(1)
-                .cloned()
-                .chain(header)
-                .collect(),
-        };
-        if !languages.is_empty() {
-            // The packed game offers the languages cooked, whatever tags it runs with.
-            for s in &mut doc.sections {
-                s.lines.retain(|l| l.key != "languages");
-            }
-            let list = languages.iter().cloned().map(Value::Word).collect();
-            doc.sections[0]
-                .lines
-                .push(Line::set("languages", Value::List(list)));
-        }
-        doc.sections.extend(sections_of(&project_doc, "singleton"));
-        doc.sections.extend(sections_of(&project_doc, "module"));
-        doc.sections.extend(sections_of(&package_doc, "singleton"));
-        if !fonts.is_empty() {
-            // The fonts the packed game holds: the entries as cooked, for any tags.
-            doc.sections.push(Section {
-                kind: "fonts".into(),
-                lines: fonts.values().map(|f| f.line.clone()).collect(),
-                ..Section::default()
-            });
-        }
-        let written = luna_format::write(&doc);
-        let check = lock(db).project_check;
-        if let Some(Err(e)) = check.map(|check| check(&written, &tags)) {
-            return Err(format!("the packed project.luna would not open: {e}"));
-        }
-        entries.push(text("project.luna", written, "project"));
+    if let Some(top) = project.as_ref().and_then(Item::as_table) {
+        entries.push(text(
+            "luna.json",
+            packed_project(db, top, package, &languages, &fonts, &tags)?,
+            "project",
+        ));
     }
     for (path, e) in files.iter().filter(|(p, _)| shipped(p)) {
         let ships = match e.kind.as_str() {
-            "module" | "api" => true,
+            "module" => true,
             _ => path.ends_with(".ts") || path.ends_with(".js"),
         };
         if !ships {
@@ -886,8 +915,14 @@ fn cook_in(
         let bytes = read(&root, path).map_err(|e| e.to_string())?;
         let body = String::from_utf8_lossy(&bytes).into_owned();
         entries.push(match e.kind.as_str() {
-            "" => text(path, body, "raw"),
-            kind => text(path, canonical(path, &body)?, kind),
+            // The web build reads no TOML: a manifest ships as its model in JSON.
+            "module" => {
+                let file = parse_toml(&body).map_err(|e| format!("{path}:{}", e[0]))?;
+                let json = luna_data::json::write_sorted(&file);
+                let dir = path.strip_suffix("module.toml").unwrap_or_default();
+                text(&format!("{dir}module.json"), json, "module")
+            }
+            _ => text(path, body, "raw"),
         });
     }
     for (module, list) in operations {
@@ -909,6 +944,84 @@ fn cook_in(
         fonts: packed_fonts,
         lacking,
     })
+}
+
+/// The project as the pack holds it, sorted JSON of the model (`luna.json`): its `[project]` and
+/// `[module."…"]` tables and its `[singleton."…"]` tables with the package's merged in, `when`
+/// tables kept, the packed `languages` in place of the project's, and the `[fonts]` entries as
+/// cooked; importer defaults are for cooking only. Fails when `project_check` would not open it.
+fn packed_project(
+    db: &Shared,
+    top: &Table,
+    package: &Package,
+    languages: &[String],
+    fonts: &BTreeMap<String, Fonts>,
+    tags: &[String],
+) -> Result<String, String> {
+    let mut out = Table::new();
+    if let Some(head) = top.get("project") {
+        let mut head = head.clone();
+        if !languages.is_empty()
+            && let luna_data::Value::Table(t) = &mut head.value
+        {
+            // The packed game offers the languages cooked, whatever tags it runs with.
+            t.remove("languages");
+            if let Some(luna_data::Value::Table(when)) = t.get_mut("when").map(|w| &mut w.value) {
+                let keys: Vec<String> = when.iter().map(|(k, _)| k.name.clone()).collect();
+                for k in keys {
+                    if let Some(luna_data::Value::Table(o)) = when.get_mut(&k).map(|o| &mut o.value)
+                    {
+                        o.remove("languages");
+                    }
+                }
+            }
+            let list = languages.iter().cloned().map(luna_data::Value::String);
+            let list = list.map(Item::new).collect();
+            t.insert("languages", Item::new(luna_data::Value::Array(list)));
+        }
+        out.insert("project", head);
+    }
+    let mut singletons = top
+        .get("singleton")
+        .and_then(Item::as_table)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(theirs) = package.model.get("singleton").and_then(Item::as_table) {
+        // The package's values win over the project's, whatever tags the game runs with.
+        forget(&mut singletons, theirs, true);
+        luna_data::when::merge(&mut singletons, theirs);
+    }
+    if !singletons.is_empty() {
+        out.insert("singleton", Item::new(luna_data::Value::Table(singletons)));
+    }
+    if let Some(modules) = top.get("module") {
+        out.insert("module", modules.clone());
+    }
+    if !fonts.is_empty() {
+        // The fonts the packed game holds: the entries as cooked, for any tags.
+        let mut table = Table::new();
+        for (key, f) in fonts {
+            table.insert(key.clone(), f.entry.clone());
+        }
+        out.insert("fonts", Item::new(luna_data::Value::Table(table)));
+    }
+    let model = Item::new(luna_data::Value::Table(out));
+    let check = lock(db).project_check;
+    if let Some(Err(e)) = check.map(|check| check(&model, tags)) {
+        return Err(format!("the packed luna.json would not open: {e}"));
+    }
+    Ok(luna_data::json::write_sorted(&model))
+}
+
+/// Whether the manifest at `path` names a `script`.
+#[cfg(not(target_arch = "wasm32"))]
+fn names_script(path: &Path, tags: &[String]) -> Result<bool, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let manifest = luna_app::ModuleManifest::from_text(&text, tags);
+    Ok(manifest
+        .map_err(|e| format!("{}:{e}", path.display()))?
+        .script
+        .is_some())
 }
 
 /// Whether the library at `file` holds script module `module` as its manifest at `manifest`
@@ -955,20 +1068,4 @@ fn cook_import(
         return Ok((save(registry, e).map_err(|e| e.to_string())?, false));
     }
     crate::import::cook(registry, db, path, keep.map(String::as_str)).map_err(|e| e.message())
-}
-
-/// The sections of `doc` after the header whose kind is `kind`, each with the `[when]` sections
-/// after it.
-fn sections_of(doc: &Document, kind: &str) -> Vec<Section> {
-    let mut keep = false;
-    let mut out = Vec::new();
-    for s in doc.sections.iter().skip(1) {
-        if s.kind != "when" {
-            keep = s.kind == kind;
-        }
-        if keep {
-            out.push(s.clone());
-        }
-    }
-    out
 }

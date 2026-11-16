@@ -20,11 +20,13 @@ luna-ui = { path = "../luna-ui" }
 luna-i18n = { path = "../luna-i18n" }
 luna-video = { path = "../luna-video" }
 luna-physics-module = { path = "../luna-physics-module" }
-luna-format = { path = "../luna-format" }
+luna-data = { path = "../luna-data" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The schema of `luna.toml`'s `[project]` table, from its type.
+schemars = "1.2.3"
 luna-docs-http = { path = "../luna-docs-http" }
 # `luna-module` compiles script modules from their contract files.
 luna-tsc = { path = "../luna-tsc" }
@@ -37,7 +39,8 @@ vulkan = ["luna-renderer/vulkan"]
 jit = ["luna-script/jit"]
 
 [dev-dependencies]
-luna-data = { path = "../luna-data" }
+# Schemas' `pattern`s and the editor config's globs, checked against the repository's files.
+regex = "1"
 # Linked into the tests as a web build links its modules: a native module and a module library.
 luna-example-hot-counter = { path = "../../examples/hot-counter", features = ["linked"] }
 luna-test-counter-library = { path = "../luna-script/tests/library/counter", features = ["linked"] }

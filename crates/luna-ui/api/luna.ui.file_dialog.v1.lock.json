@@ -1,0 +1,64 @@
+{
+  "api": {
+    "minor": 0,
+    "name": "luna.ui.file_dialog.v1"
+  },
+  "functions": [
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "dialog",
+            "offset": 0
+          }
+        ],
+        "name": "luna-ui::FileDialogNode",
+        "size": 8
+      },
+      "name": "invalidate",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::FileDialogDone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "dialog",
+            "offset": 0
+          }
+        ],
+        "name": "luna-ui::FileDialogNode",
+        "size": 8
+      },
+      "name": "deselect_all",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::FileDialogDone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "thread": "exclusive"
+    }
+  ]
+}

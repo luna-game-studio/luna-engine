@@ -644,23 +644,6 @@ impl Module for PlatformModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(PLATFORM, env!("CARGO_PKG_VERSION"))
             .docs_dir("crates/luna-platform-module/docs")
-            .provides_label("luna.platform.step_input")
-            .contract_components(&[
-                Window::NAME,
-                KeyboardState::NAME,
-                PointerState::NAME,
-                GamepadState::NAME,
-                PointerCursor::NAME,
-                ScreenReader::NAME,
-                ActionSet::NAME,
-                Action::NAME,
-                StepInput::NAME,
-                ActionHold::NAME,
-                NativeWindow::NAME,
-                NativeWindows::NAME,
-            ])
-            .contract_channels(&[InputEvent::NAME])
-            .contract_blobs(&[BINDINGS])
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {

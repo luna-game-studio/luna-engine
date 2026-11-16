@@ -655,3 +655,32 @@ fn hot_module_entry_points_report_missing_files_and_reload_static_modules() {
         LUNA_ERR_NOT_FOUND
     );
 }
+
+#[test]
+fn luna_module_begin_manifest_takes_requires_and_apis_as_tables() {
+    let app = App::new();
+    let begin = |manifest: Value| {
+        let json = manifest.to_string();
+        unsafe { luna_module_begin_manifest(app.0, c(&json), json.len()) }
+    };
+    // A list of `{name, version}` records is no `requires` table.
+    let listed = json!({"module": {"name": "c.tables", "version": "0.1.0"},
+        "requires": [{"name": "luna.core", "version": "*"}]});
+    assert_eq!(begin(listed), LUNA_ERR_INVALID);
+    assert!(last_error().contains("/requires"), "{}", last_error());
+    let manifest = json!({
+        "module": {"name": "c.tables", "version": "0.1.0", "provides": {"apis": {"c.tables.v1": 2}}},
+        "requires": {"luna.core": "*"},
+    });
+    assert_eq!(begin(manifest), LUNA_OK, "{}", last_error());
+    assert_eq!(unsafe { luna_module_end(app.0) }, LUNA_OK);
+    let mut buf = LunaBuf::default();
+    assert_eq!(unsafe { luna_module_list(app.0, &mut buf) }, LUNA_OK);
+    let list = json_of(buf);
+    let module = (list["modules"].as_array().unwrap().iter())
+        .find(|m| m["name"] == "c.tables")
+        .unwrap()
+        .clone();
+    assert_eq!(module["requires"], json!({"luna.core": "*"}));
+    assert_eq!(module["provides"]["apis"], json!({"c.tables.v1": 2}));
+}

@@ -299,6 +299,16 @@ pub fn parse_descriptor(v: &Value) -> Result<ComponentDesc, ReflectError> {
                 None => return bad("has a `count` that is not an integer".into()),
             },
         };
+        let end = u64::from(offset) + u64::from(kind.size()) * u64::from(count);
+        if end > u64::from(size) {
+            return bad(format!("lies outside the record's {size} bytes"));
+        }
+        if !offset.is_multiple_of(kind.size()) {
+            return bad(format!(
+                "at offset {offset} is not aligned to its {} bytes",
+                kind.size()
+            ));
+        }
         let hint = match f.get("hint") {
             None => FieldHint::None,
             Some(h) => match parse_hint(h) {
@@ -339,13 +349,6 @@ pub fn parse_descriptor(v: &Value) -> Result<ComponentDesc, ReflectError> {
     };
     if let Some(default) = v.get("default") {
         let mut bytes = vec![0; size as usize];
-        if desc
-            .fields
-            .iter()
-            .any(|f| f.offset + f.kind.size() * f.count > size)
-        {
-            return err(format!("component `{name}` has a field outside its size"));
-        }
         write_in(None, &desc, default, &mut bytes)
             .map_err(|e| ReflectError(format!("default: {}", e.0)))?;
         desc.default = bytes;

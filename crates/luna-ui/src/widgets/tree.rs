@@ -2244,23 +2244,30 @@ component! {
     pub struct TreeDone {}
 }
 
-luna_app::api_facade! {
+luna_app::api! {
     /// Typed calls into `luna.ui.tree.v1`: creating, selecting, folding, scrolling and editing
     /// tree items, and finding where a drag would drop, from any module.
-    pub mod tree_api = "luna.ui.tree.v1" {
-        0 => fn create_item(TreeCreateItem) -> TreeItemOut;
-        1 => fn select(TreeSelect) -> TreeDone;
-        2 => fn set_collapsed(TreeCollapse) -> TreeDone;
-        3 => fn propagate_check(TreeCheck) -> TreeDone;
-        4 => fn scroll_to_item(TreeScrollTo) -> TreeDone;
-        5 => fn edit_selected(TreeNode) -> TreeEdited;
-        6 => fn drop_target(TreeDropAt) -> TreeDropTarget;
+    pub mod tree_api = "luna.ui.tree.v1", minor 1 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn create_item(TreeCreateItem) -> TreeItemOut;
+        1 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn select(TreeSelect) -> TreeDone;
+        2 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn set_collapsed(TreeCollapse) -> TreeDone;
+        3 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn propagate_check(TreeCheck) -> TreeDone;
+        4 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn scroll_to_item(TreeScrollTo) -> TreeDone;
+        5 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn edit_selected(TreeNode) -> TreeEdited;
+        6 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn drop_target(TreeDropAt) -> TreeDropTarget;
     }
 }
 
 /// Provides `luna.ui.tree.v1`.
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
-    ctx.provide_api(include_str!("../../api/luna.ui.tree.v1.luna"), entry)
+    ctx.provide(tree_api::table(), entry)
 }
 
 fn entry(call: &mut luna_app::ApiCall) -> i32 {

@@ -107,7 +107,8 @@ pub fn build_for(module: &Module, manifest: &str, cpu: Option<&str>) -> Result<B
         // The workspace's versions, so the build is offline and the same.
         let _ = std::fs::copy(root.join("Cargo.lock"), &lock);
     }
-    write(&dir.join("module.luna"), manifest)?;
+    let file = crate::manifest_model(manifest).map_err(|e| format!("the manifest:{e}"))?;
+    write(&src.join("module.json"), &luna_data::json::write(&file))?;
     write(&src.join("luna_compiled.rs"), &output.rust)?;
     write(
         &src.join("lib.rs"),
@@ -122,7 +123,8 @@ pub fn build_for(module: &Module, manifest: &str, cpu: Option<&str>) -> Result<B
              Err(luna_abi::status::NOT_FOUND)\n    }}\n\n    \
              fn invoke(_: u32, _: luna_abi::Host, _: &str) -> Result<(), i32> {{\n        \
              Err(luna_abi::status::NOT_FOUND)\n    }}\n}}\n\n\
-             luna_abi::luna_module!(Library, manifest = \"module.luna\", compiled = COMPILED);\n",
+             luna_abi::luna_module!(Library, manifest_json = include_str!(\"module.json\"), \
+             compiled = COMPILED);\n",
             module.name
         ),
     )?;

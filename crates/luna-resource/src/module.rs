@@ -141,7 +141,6 @@ impl Module for ResourceModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(RESOURCE, env!("CARGO_PKG_VERSION"))
             .docs_dir("crates/luna-resource/docs")
-            .contract_components(&["ResourceSettings"])
             .provides_api(resources_api::NAME, 0)
     }
 
@@ -162,7 +161,7 @@ impl Module for ResourceModule {
         ctx.add_system(Stage::Last, "luna.resource.sweep", move |registry| {
             sweep_vram(registry, &swept);
         });
-        ctx.provide_api(include_str!("../api/luna.resources.v1.luna"), move |call| {
+        ctx.provide(resources_api::table(), move |call| {
             resources_entry(&cache, call)
         })?;
         ctx.capability(

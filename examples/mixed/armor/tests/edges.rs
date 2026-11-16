@@ -33,7 +33,7 @@ fn edges_with(form: Form, library: Library, before: impl FnOnce(&mut App)) -> Re
     before(&mut app);
     luna_script::add_library(&mut app, EDGES, library);
     luna_script::set_form(&mut app, EDGES, form).unwrap();
-    luna_script::load(&mut app, edges_dir().join("edges.luna")).map_err(|e| e.to_string())?;
+    luna_script::load(&mut app, edges_dir().join("module.toml")).map_err(|e| e.to_string())?;
     Ok(app)
 }
 
@@ -323,9 +323,9 @@ fn setting_a_form_needs_a_library() {
     app.add_module(ScriptHost).unwrap();
     let set = luna_script::set_form(&mut app, "t.plain", Form::Interpreted);
     assert!(set.unwrap_err().contains("add_library"));
-    let manifest = "[module t.plain]\nversion = \"0.1.0\"\n";
+    let manifest = r#"{"module": {"name": "t.plain", "version": "0.1.0", "script": "p.js"}}"#;
     let code = "export function load() {}\n";
-    luna_script::load_files(&mut app, manifest, "p.js", [("p.js", code)]).unwrap();
+    luna_script::load_files(&mut app, manifest, [("p.js", code)]).unwrap();
     let l = listed(&mut app, "t.plain");
     assert_eq!(
         (l["library"].clone(), l["library_error"].clone()),
@@ -434,14 +434,15 @@ fn an_exported_function_that_returns_another_type_faults_at_its_return() {
 /// A script module of the test, `t.caller`, whose capability `caller.edges.check` calls back
 /// into `edges.zoom.get`.
 fn caller(app: &mut App) {
-    let manifest = "[module t.caller]\nversion = \"0.1.0\"\ngrants.invoke = [\"edges\"]\n";
+    let manifest = r#"{"module": {"name": "t.caller", "version": "0.1.0", "script": "c.js",
+        "grants": {"invoke": ["edges"]}}}"#;
     let code = r#"import { capability } from "luna";
 export function load() {
   capability({ id: "caller.edges.check", effects: "read_only", summary: "Calls back into the edges." },
     (cx) => cx.invoke("edges.zoom.get", { v: 1 }));
 }
 "#;
-    luna_script::load_files(app, manifest, "c.js", [("c.js", code)]).unwrap();
+    luna_script::load_files(app, manifest, [("c.js", code)]).unwrap();
 }
 
 #[test]
@@ -466,10 +467,10 @@ fn a_call_back_from_another_module_is_wrong_phase() {
 
 /// A script module of the test that requires `t.edges`.
 fn dependent(app: &mut App) {
-    let manifest =
-        "[module t.dependent]\nversion = \"0.1.0\"\n\n[requires t.edges version=\"^0.1\"]\n";
+    let manifest = r#"{"module": {"name": "t.dependent", "version": "0.1.0", "script": "d.js"},
+        "requires": {"t.edges": "^0.1"}}"#;
     let code = "export function load() {}\n";
-    luna_script::load_files(app, manifest, "d.js", [("d.js", code)]).unwrap();
+    luna_script::load_files(app, manifest, [("d.js", code)]).unwrap();
 }
 
 #[test]
@@ -512,10 +513,9 @@ fn a_fault_in_either_part_faults_the_module_and_suspends_its_dependents() {
 /// of the Rust part's table `t.edges.v1`, and `user.half.get` entry `half` of the TypeScript
 /// part's `t.edges.ts.v1`, with `x`.
 fn user(app: &mut App) {
-    let manifest = "[module t.user]\nversion = \"0.1.0\"\n\
-                    uses.apis = [{name = \"t.edges.v1\", minor = 0}, \
-                    {name = \"t.edges.ts.v1\", minor = 0}]\n\
-                    grants.invoke = [\"edges\"]\n\n[requires t.edges version=\"^0.1\"]\n";
+    let manifest = r#"{"module": {"name": "t.user", "version": "0.1.0", "script": "u.js",
+        "uses": {"apis": {"t.edges.v1": 0, "t.edges.ts.v1": 0}}, "grants": {"invoke": ["edges"]}},
+        "requires": {"t.edges": "^0.1"}}"#;
     let code = r#"import { api, capability } from "luna";
 export function load() {
   api.use("t.edges.v1");
@@ -526,7 +526,7 @@ export function load() {
     (cx, { x }) => cx.api("t.edges.ts.v1").half({ x }));
 }
 "#;
-    luna_script::load_files(app, manifest, "u.js", [("u.js", code)]).unwrap();
+    luna_script::load_files(app, manifest, [("u.js", code)]).unwrap();
 }
 
 #[test]
@@ -704,4 +704,15 @@ fn a_reload_that_fails_on_a_layout_conflict_leaves_the_rows_as_they_were() {
     // SAFETY: the row is `Mark`'s two 4-byte fields.
     let row = unsafe { (row as *const [u32; 2]).read_unaligned() };
     assert_eq!(row, mark);
+}
+
+#[test]
+fn the_rust_part_provides_a_table_declared_with_luna_abi_api() {
+    let declared: Value =
+        serde_json::from_str(&luna_test_mixed_edges::t_edges_v1::table()).unwrap();
+    for (form, _) in FORMS {
+        let app = edges(form);
+        let api = app.api("t.edges.v1").expect("the Rust part's table");
+        assert_eq!(api.description(), &declared);
+    }
 }

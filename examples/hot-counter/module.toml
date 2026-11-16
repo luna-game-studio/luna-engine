@@ -1,0 +1,9 @@
+# The counter module's manifest, read by the host before the module's code loads. It sits in the
+# library's directory, next to `libcounter.so`.
+[module]
+name = "counter"
+version = "0.1.0"
+abi = "2.4"
+library = "counter"
+provides.apis = { "counter.v1" = 0 }
+docs = "docs"  # structured docs: the doc files of ./docs beside this file

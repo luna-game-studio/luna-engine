@@ -266,7 +266,6 @@ mod tests {
             name: "t.refused".into(),
             files: vec![file("export function load() {")],
             contracts: Vec::new(),
-            provides: Vec::new(),
         };
         crate::testing::jit_failures();
         let (mut linked, mut plans, mut report) = (None, HashMap::new(), json!({}));

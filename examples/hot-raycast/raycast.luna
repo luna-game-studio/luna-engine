@@ -1,8 +1,0 @@
-// The raycast module's manifest, read by the host before the module's code loads. It sits beside
-// the built file as `raycast.luna`. Using `luna.physics.query.v1` makes `luna.physics` a
-// dependency.
-[module raycast]
-version = "0.1.0"
-abi = "2.4"
-uses.apis = [{name = luna.physics.query.v1, minor = 0}]
-docs = "docs"

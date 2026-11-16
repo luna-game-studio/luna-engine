@@ -1,0 +1,42 @@
+{
+  "api": {
+    "minor": 0,
+    "name": "luna.scene.codec.v3"
+  },
+  "functions": [
+    {
+      "input": {
+        "align": 4,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "blob",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "codec",
+            "offset": 4
+          }
+        ],
+        "name": "luna-scene::CodecName",
+        "size": 8
+      },
+      "name": "register",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-scene::Empty",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "thread": "exclusive"
+    }
+  ]
+}

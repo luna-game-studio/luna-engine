@@ -474,6 +474,9 @@ pub(crate) struct Linked {
     /// The compiled helpers a call could not take the captures of, by key: how many calls ran
     /// the interpreted body for that, and why the last one did.
     mismatches: Mutex<BTreeMap<String, (u64, String)>>,
+    /// The entries of provided tables that run interpreted since the runtime's table is not
+    /// the one their code was typed against: why, by key.
+    api_errors: Mutex<BTreeMap<String, String>>,
     /// The enums the code was compiled against: each one's file and variable.
     pub(crate) enums: Vec<(String, String)>,
     /// The copy of the library file the code was opened from, removed when the code is.
@@ -1124,6 +1127,7 @@ impl Linked {
             keys: HashMap::new(),
             parts: Vec::new(),
             mismatches: Mutex::default(),
+            api_errors: Mutex::default(),
             enums: Vec::new(),
             shadow: None,
             cells: 0,
@@ -1384,6 +1388,41 @@ impl Linked {
     /// The enums that are not the constants the code holds for them, each with why, and the
     /// keys of the functions that run interpreted for it; `None` when every enum is, or the
     /// code has none.
+    /// Why function `key` may not serve `entry` of the table `table` describes, as the runtime
+    /// built it from the module's declaration: its code was typed against another input or
+    /// output. The module's report gets the reason.
+    pub(crate) fn api_error(&self, key: &str, table: &Value, entry: &Value) -> Option<String> {
+        let part = self.part(*self.keys.get(key)?)?;
+        let name = table["api"]["name"].as_str().unwrap_or_default();
+        let typed = (part.layouts["apis"].as_array().into_iter().flatten())
+            .find(|t| t["api"]["name"] == name)
+            .and_then(|t| {
+                t["functions"]
+                    .as_array()?
+                    .iter()
+                    .find(|f| f["name"] == entry["name"])
+            });
+        let same = |f: &Value| {
+            ["input", "output"]
+                .into_iter()
+                .all(|k| layout(&f[k]) == layout(&entry[k]))
+        };
+        if typed.is_some_and(same) {
+            return None;
+        }
+        let why = format!(
+            "the library was typed against another layout of `{name}`: the entry runs interpreted"
+        );
+        let mut all = self.api_errors.lock().unwrap();
+        all.insert(key.to_string(), why.clone());
+        Some(why)
+    }
+
+    /// The entries [`Linked::api_error`] keeps interpreted: why, by key.
+    pub(crate) fn api_errors(&self) -> BTreeMap<String, String> {
+        self.api_errors.lock().unwrap().clone()
+    }
+
     pub(crate) fn enum_errors(&self) -> Option<(Vec<String>, Vec<&str>)> {
         if self.enums.is_empty() {
             return None;

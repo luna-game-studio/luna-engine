@@ -7,7 +7,6 @@ license.workspace = true
 [dependencies]
 luna-ecs = { path = "../luna-ecs" }
 luna-abi = { path = "../luna-abi" }
-luna-format = { path = "../luna-format" }
 luna-data = { path = "../luna-data" }
 parking_lot = { version = "0.12", features = ["arc_lock"] }
 semver = "1"
@@ -18,6 +17,8 @@ icu_locale_core = { version = "2.4.0", default-features = false }
 icu_locale_fallback = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The schema of a manifest file, from its type.
+schemars = "1.2.3"
 libloading = "0.9"
 rayon.workspace = true
 # Operation files; the browser takes operations from the pack as JSON.

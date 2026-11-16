@@ -199,7 +199,7 @@ pub fn every_operation(only: &dyn Fn(&str) -> bool) -> Vec<(String, Vec<u8>, Vec
 /// `break`, helpers that take and return records, the trampoline, gets, sends, marks, the
 /// chunk's clock, commands, capabilities with arguments and record results, throws and an API
 /// entry.
-const ALL: &str = r#"import { api, array, bool, capability, channel, component, entity, f32, f64, i16, system, u8, u32, Status } from "luna";
+const ALL: &str = r#"import { api, array, bool, capability, channel, component, entity, f32, f64, i16, record, system, u8, u32, Status } from "luna";
 import type { ApiContext, CapabilityContext, Chunk, Entity } from "luna";
 
 const Body = component("t.all::Body", {
@@ -299,12 +299,19 @@ export function load(): void {
       return { speed: body.speed, hits: body.hits, live: body.live, owner: body.owner };
     });
 
-  api.provide("t.all.v1", {
+  api.provide(AllV1, {
     speed(cx: ApiContext, { e }: { e: Entity }) {
       return { v: cx.registry.get(e, Body)?.speed ?? -1 };
     },
   });
 }
+
+const AllV1 = api("t.all.v1", { minor: 0 }, {
+  speed: {
+    since: 0, thread: "chunk",
+    input: record("t.all.v1::In", { e: entity }), output: record("t.all.v1::Out", { v: f64 }),
+  },
+});
 "#;
 
 /// The bytes of a `Body`: 48, with its fields where a C struct has them.
@@ -330,13 +337,7 @@ fn row(
 }
 
 fn all() -> Forms {
-    let field = |name: &str, kind: &str| serde_json::json!({ "name": name, "offset": 0, "kind": kind, "count": 1 });
-    let table = serde_json::json!({ "api": { "name": "t.all.v1" }, "functions": [{
-        "name": "speed", "thread": "chunk",
-        "input": { "name": "t.all.v1::In", "size": 8, "align": 8, "fields": [field("e", "entity")] },
-        "output": { "name": "t.all.v1::Out", "size": 8, "align": 8, "fields": [field("v", "f64")] },
-    }] });
-    forms_providing("t.all", ALL, vec![table])
+    forms("t.all", ALL)
 }
 
 /// The component id `Body` is captured as, the channel id of `Hit`, and an entity with a body.

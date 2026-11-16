@@ -203,17 +203,19 @@ component! {
     pub struct FileDialogDone {}
 }
 
-luna_app::api_facade! {
+luna_app::api! {
     /// Typed calls into `luna.ui.file_dialog.v1`.
-    pub mod file_dialog_api = "luna.ui.file_dialog.v1" {
-        0 => fn invalidate(FileDialogNode) -> FileDialogDone;
-        1 => fn deselect_all(FileDialogNode) -> FileDialogDone;
+    pub mod file_dialog_api = "luna.ui.file_dialog.v1", minor 0 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn invalidate(FileDialogNode) -> FileDialogDone;
+        1 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn deselect_all(FileDialogNode) -> FileDialogDone;
     }
 }
 
 /// Provides `luna.ui.file_dialog.v1`.
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
-    ctx.provide_api(include_str!("../../api/luna.ui.file_dialog.v1.luna"), entry)
+    ctx.provide(file_dialog_api::table(), entry)
 }
 
 fn entry(call: &mut luna_app::ApiCall) -> i32 {

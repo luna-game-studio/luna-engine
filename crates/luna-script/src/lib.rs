@@ -44,7 +44,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use luna_app::{App, Build, ModuleError, ModuleManifest, Requirement};
+use luna_app::{App, Build, ModuleError, ModuleManifest};
 #[cfg(feature = "module")]
 use luna_app::{CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleState};
 use luna_ecs::Registry;
@@ -127,10 +127,7 @@ pub struct ScriptHost;
 #[cfg(feature = "module")]
 impl Module for ScriptHost {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(MODULE, env!("CARGO_PKG_VERSION"))
-            .contract_components(&["ScriptSettings"])
-            .contract_blobs(&[SCRIPTS, EVAL_GRANTS, LIBRARIES])
-            .docs_dir("crates/luna-script/docs")
+        ModuleManifest::new(MODULE, env!("CARGO_PKG_VERSION")).docs_dir("crates/luna-script/docs")
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
@@ -177,7 +174,7 @@ impl Module for ScriptHost {
             CapabilityDesc {
                 title: "Load script module".into(),
                 summary: "Adds the script module whose manifest is `path` and enables it.".into(),
-                description: r#"`path` is the module's `.luna` manifest (kind `module`); the entry file is its stem with `.ts` (or `.js`) beside it. TypeScript is transformed to JavaScript when the module loads and never type-checked; errors name positions in the TypeScript. A `.js` file runs as written, and when a tool built it and left its source map (a `//# sourceMappingURL=` comment naming a file beside it, or an inline `data:` URL), errors name positions in the file the tool built it from. Imports are `luna`, relative paths inside the module's directory (`.ts` and `.js` files import each other), and the contract modules of the modules it requires (a `[requires]` section, or a provider of an API table in `uses.apis`), named after them: `import { Transform } from "luna.scene"` gives the handles of that module's components and channels and its API tables. The module requires `luna.script`, so disabling the host suspends it. A module that fails to load stays registered and disabled, and `script.list` shows the error with its file, line and column. It runs on QuickJS-NG, or trusted in the web build on the browser's JS engine, and is sandboxed when `ScriptSettings.trust` is 1. Errors: `NOT_FOUND`: `luna.script` is not enabled; `FAILED`: the files do not read or the module fails to load."#
+                description: r#"`path` is the module's manifest, `module.toml`; the entry file is the `.ts` or `.js` file its `script` names. TypeScript is transformed to JavaScript when the module loads and never type-checked; errors name positions in the TypeScript. A `.js` file runs as written, and when a tool built it and left its source map (a `//# sourceMappingURL=` comment naming a file beside it, or an inline `data:` URL), errors name positions in the file the tool built it from. Imports are `luna`, relative paths inside the module's directory (`.ts` and `.js` files import each other), and the contract modules of the modules it requires (its `[requires]` table, or a provider of an API table in `uses.apis`), named after them: `import { Transform } from "luna.scene"` gives the handles of that module's components and channels and its API tables. The module requires `luna.script`, so disabling the host suspends it. A module that fails to load stays registered and disabled, and `script.list` shows the error with its file, line and column. It runs on QuickJS-NG, or trusted in the web build on the browser's JS engine, and is sandboxed when `ScriptSettings.trust` is 1. Errors: `NOT_FOUND`: `luna.script` is not enabled; `FAILED`: the files do not read or the module fails to load."#
                     .into(),
                 keywords: vec![
                     "script".into(),
@@ -191,7 +188,7 @@ impl Module for ScriptHost {
                     "required": ["path"],
                 }),
                 examples: vec![Example::new(
-                    json!({ "path": "examples/orbit/orbit.luna" }),
+                    json!({ "path": "examples/orbit/module.toml" }),
                     "load the example orbit script",
                 )],
                 docs: vec!["script.list".into(), "module.reload".into()],
@@ -349,46 +346,51 @@ pub fn settings(registry: &Registry) -> ScriptSettings {
         .unwrap_or_default()
 }
 
-/// Adds the script module whose manifest is `path` (its entry file is the manifest's stem with
-/// `.ts`, or else `.js`, beside it) and enables it; returns its name. `luna.script` must be
-/// enabled.
+/// Adds the script module whose manifest (`module.toml`) is at `path` and enables it; returns
+/// its name. Its entry file is the one the manifest's `script` names, relative to it.
+/// `luna.script` must be enabled.
 pub fn load(app: &mut App, path: impl AsRef<Path>) -> Result<String, ModuleError> {
     let path = path.as_ref();
     let text = std::fs::read_to_string(path)
         .map_err(|e| ModuleError::Failed(format!("cannot read {}: {e}", path.display())))?;
     let mut manifest = ModuleManifest::from_text(&text, &app.tags())
-        .map_err(|e| ModuleError::Failed(format!("{}: {e}", path.display())))?;
+        .map_err(|e| ModuleError::Failed(format!("{}:{e}", path.display())))?;
     let dir = path.parent().unwrap_or(Path::new("")).to_path_buf();
     if let Some(docs) = &manifest.docs {
         manifest.docs = Some(dir.join(docs).display().to_string());
     }
-    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    let ts = format!("{stem}.ts");
-    let entry = if dir.join(&ts).is_file() {
-        ts
-    } else {
-        format!("{stem}.js")
-    };
+    let entry =
+        entry(&manifest).map_err(|e| ModuleError::Failed(format!("{}: {e}", path.display())))?;
     add(app, manifest, Source::Dir(dir), entry)
 }
 
-/// Adds a script module from text: its manifest, its entry file's path and every file by path
-/// relative to the module's directory. For builds without files to read, such as the web
-/// build; the module has no docs.
+/// Adds a script module from text: its manifest's JSON form, and every file by path relative
+/// to the module's directory, the one its `script` names among them. For builds without files
+/// to read, such as the web build; the module has no docs.
 pub fn load_files<'a>(
     app: &mut App,
     manifest: &str,
-    entry: &str,
     files: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> Result<String, ModuleError> {
     let mut manifest =
-        ModuleManifest::from_text(manifest, &app.tags()).map_err(ModuleError::Failed)?;
+        ModuleManifest::from_json(manifest, &app.tags()).map_err(ModuleError::Failed)?;
     manifest.docs = None;
+    let entry = entry(&manifest).map_err(ModuleError::Failed)?;
     let files: BTreeMap<String, String> = files
         .into_iter()
         .map(|(p, t)| (p.to_string(), t.to_string()))
         .collect();
-    add(app, manifest, Source::Files(Arc::new(files)), entry.into())
+    add(app, manifest, Source::Files(Arc::new(files)), entry)
+}
+
+/// The entry file a script module's manifest names.
+fn entry(manifest: &ModuleManifest) -> Result<String, String> {
+    manifest.script.clone().ok_or_else(|| {
+        format!(
+            "the manifest of `{}` names no `script`, the entry file of a script module",
+            manifest.name
+        )
+    })
 }
 
 fn add(
@@ -398,10 +400,8 @@ fn add(
     entry: String,
 ) -> Result<String, ModuleError> {
     manifest.build = Build::Script;
-    manifest.requires.push(Requirement {
-        name: MODULE.into(),
-        version: format!("^{}", env!("CARGO_PKG_VERSION")),
-    });
+    let host = format!("^{}", env!("CARGO_PKG_VERSION"));
+    manifest.requires.insert(MODULE.into(), host);
     let sandboxed = settings(&app.registry).trust == TRUST_NONE;
     if sandboxed {
         manifest.grants.modules = false;

@@ -10,7 +10,7 @@ use luna_physics_module::{MotionType, PhysicsModule, RigidBody, ShapeDesc, spawn
 use luna_scene::Transform;
 
 /// Builds the example raycast module and copies it with its manifest and docs to
-/// `raycast.<ext>`, `raycast.luna` and `docs/`, the files the App loads; once for all tests.
+/// `raycast.<ext>`, `module.toml` and `docs/`, the files the App loads; once for all tests.
 fn install() -> PathBuf {
     static INSTALLED: OnceLock<PathBuf> = OnceLock::new();
     INSTALLED.get_or_init(build).clone()
@@ -42,7 +42,7 @@ fn build() -> PathBuf {
     let dst = dir.join(format!("raycast.{}", std::env::consts::DLL_EXTENSION));
     std::fs::copy(built, &dst).unwrap();
     let source = workspace.join("examples/hot-raycast");
-    std::fs::copy(source.join("raycast.luna"), dir.join("raycast.luna")).unwrap();
+    std::fs::copy(source.join("module.toml"), dir.join("module.toml")).unwrap();
     luna_app::testing::install_docs(&source.join("docs"), &dir.join("docs"));
     dst
 }

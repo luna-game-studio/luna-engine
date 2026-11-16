@@ -112,7 +112,10 @@ impl Module for Wheel {
             payload_bytes: 0,
         })?;
         ctx.singleton();
-        ctx.provide_api(TURN, |_| status::OK)?;
+        ctx.provide(
+            luna_app::ApiDesc::parse(TURN).map_err(ModuleError::Failed)?,
+            |_| status::OK,
+        )?;
         ctx.capability(
             CapabilityDesc {
                 summary: "Reads the wheel.".into(),
@@ -296,9 +299,6 @@ fn a_static_module_embeds_exactly_the_markdown_files_and_tables_of_its_docs_dire
         ("component/zh-CN.docs.toml", zh),
         ("notes/skipped.md", STEER),
         ("api/game.embedding.v1/lost.md", STEER),
-        ("embedding.luna", "[docs]\n"),
-        ("component/old.luna", "[docs]\n"),
-        ("api/game.embedding.v1/old.luna", "[docs]\n"),
         ("api/stray.md", STEER),
     ] {
         std::fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
@@ -317,18 +317,6 @@ fn a_static_module_embeds_exactly_the_markdown_files_and_tables_of_its_docs_dire
         check_docs(embedding, "game.embedding").unwrap_err(),
         [
             format!("`game.embedding`: doc file `{dir}/gone.md` does not exist"),
-            format!(
-                "`game.embedding`: doc file {dir}/api/game.embedding.v1/old.luna: a docs \
-                 directory holds Markdown files and `<lang>.docs.toml` tables, not this file"
-            ),
-            format!(
-                "`game.embedding`: doc file {dir}/component/old.luna: a docs directory holds \
-                 Markdown files and `<lang>.docs.toml` tables, not this file"
-            ),
-            format!(
-                "`game.embedding`: doc file {dir}/embedding.luna: a docs directory holds \
-                 Markdown files and `<lang>.docs.toml` tables, not this file"
-            ),
             format!(
                 "`game.embedding`: doc file {dir}/api/stray.md: an API entry's file is in its \
                  table's directory, api/<table>/stray.md"
@@ -1087,18 +1075,6 @@ fn an_example_in_a_component_file_runs_under_check_docs() {
     assert_eq!(
         problems_with(&[(WHEEL_NAME, &file)]),
         ["`game.wheel`: entry `game-wheel::Wheel`: example 2: `wheel.get` failed: no wheel"]
-    );
-}
-
-#[test]
-fn a_luna_doc_file_in_a_docs_directory_is_refused() {
-    let old = "[docs]\n\n[entry wheel.get kind=capability]\nsummary = \"Reads the wheel.\"\n";
-    assert_eq!(
-        problems_with(&[("wheel.luna", old)]),
-        [
-            "`game.wheel`: doc file crates/game-wheel/docs/wheel.luna: a docs directory holds \
-             Markdown files and `<lang>.docs.toml` tables, not this file"
-        ]
     );
 }
 

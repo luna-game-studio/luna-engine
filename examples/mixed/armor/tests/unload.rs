@@ -16,7 +16,7 @@ fn load(refuse: bool) -> Result<App, String> {
     let library = Library::Linked(luna_test_mixed_edges::linked());
     luna_script::add_library(&mut app, "t.edges", library);
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/edges");
-    luna_script::load(&mut app, dir.join("edges.luna")).map_err(|e| e.to_string())?;
+    luna_script::load(&mut app, dir.join("module.toml")).map_err(|e| e.to_string())?;
     Ok(app)
 }
 

@@ -33,7 +33,12 @@ pub(crate) struct ModuleRecord {
 }
 
 impl ModuleRecord {
-    pub(crate) fn exports(&self, apis: &ApiBroker) -> ModuleExports {
+    pub(crate) fn exports(
+        &self,
+        apis: &ApiBroker,
+        caps: &CapabilityRegistry,
+        docs: &DocStore,
+    ) -> ModuleExports {
         let mut owned = self.owned.clone();
         if self.manifest.name == CORE {
             // What every Registry registers before any module loads belongs to the core.
@@ -56,6 +61,11 @@ impl ModuleRecord {
             owned,
             apis: apis.descriptions(&self.manifest.name),
             strings: self.module.strings(),
+            capabilities: caps.of_module(&self.manifest.name).cloned().collect(),
+            docs: docs
+                .home(&self.manifest.name)
+                .or(self.manifest.docs.clone()),
+            component_docs: docs.components(&self.manifest.name),
         }
     }
 }
@@ -122,7 +132,6 @@ fn registered_since(registry: &Registry, [c, ch, b]: [usize; 3]) -> Contract {
             .skip(b)
             .map(|(_, n)| n.to_string())
             .collect(),
-        gpu: vec![],
     }
 }
 
@@ -219,58 +228,46 @@ impl App {
     }
 
     /// Loads a hot module from a native shared library (`.so`, `.dll`, `.dylib`) and enables it;
-    /// returns its name. Its manifest is the file `<stem>.luna` beside the library, where the
-    /// stem drops a `lib` prefix (`libfoo.so` reads `foo.luna`), resolved before any of its code
-    /// loads. Without a sidecar the module is named after the stem, at version `0.0.0`, with no
-    /// requirements, APIs or grants. A module that fails to load is not registered. The web
-    /// build refuses every file: it links source modules statically and extends further
-    /// through scripts.
+    /// returns its name. Its manifest is the `module.toml` in the library's directory, resolved
+    /// before any of its code loads. Without one the module is named after the library's stem
+    /// (`libfoo.so` is `foo`), at version `0.0.0`, with no requirements, APIs or grants. A
+    /// module that fails to load is not registered. The web build refuses every file: it links
+    /// source modules statically and extends further through scripts.
     pub fn load_hot_module(&mut self, path: impl AsRef<Path>) -> Result<String, ModuleError> {
         let path = path.as_ref();
         if cfg!(target_arch = "wasm32") {
-            return Err(ModuleError::Failed(format!(
-                "cannot load {}: the web build links source modules statically and extends \
-                 further through scripts",
-                path.display()
-            )));
+            return Err(web_refuses(path));
         }
-        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-        let stem = stem.strip_prefix("lib").unwrap_or(&stem);
-        let sidecar = path.with_file_name(format!("{stem}.luna"));
-        let mut manifest = match std::fs::read_to_string(&sidecar) {
+        let dir = path.parent().unwrap_or(Path::new(""));
+        let file = dir.join("module.toml");
+        let manifest = match std::fs::read_to_string(&file) {
             Ok(text) => ModuleManifest::from_text(&text, &self.tags())
-                .map_err(|e| ModuleError::Failed(format!("{}: {e}", sidecar.display())))?,
+                .map_err(|e| ModuleError::Failed(format!("{}:{e}", file.display())))?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                ModuleManifest::new(stem, "0.0.0")
+                let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+                ModuleManifest::new(stem.strip_prefix("lib").unwrap_or(&stem), "0.0.0")
             }
             Err(e) => {
-                let why = format!("cannot read {}: {e}", sidecar.display());
+                let why = format!("cannot read {}: {e}", file.display());
                 return Err(ModuleError::Failed(why));
             }
         };
-        if let Some(dir) = &manifest.docs {
-            let dir = sidecar.parent().unwrap_or(Path::new("")).join(dir);
-            manifest.docs = Some(dir.display().to_string());
-        }
-        manifest.build = Build::Native;
-        self.add_hot(manifest, Source::File(path.to_path_buf()))
+        self.load_hot_module_with(path, manifest, dir)
     }
 
-    /// [`App::load_hot_module`] of the library at `path` with the manifest `text` instead of
-    /// its sidecar, whose relative paths (`docs`) are from directory `dir`: a module crate a
-    /// project builds elsewhere than its manifest.
+    /// [`App::load_hot_module`] of the library at `path` with `manifest` instead of the
+    /// `module.toml` beside it, its relative paths (`docs`) from directory `dir`: a module crate
+    /// a project builds elsewhere than its manifest.
     pub fn load_hot_module_with(
         &mut self,
         path: impl AsRef<Path>,
-        text: &str,
+        mut manifest: ModuleManifest,
         dir: &Path,
     ) -> Result<String, ModuleError> {
         let path = path.as_ref();
         if cfg!(target_arch = "wasm32") {
-            return self.load_hot_module(path);
+            return Err(web_refuses(path));
         }
-        let mut manifest = ModuleManifest::from_text(text, &self.tags())
-            .map_err(|e| ModuleError::Failed(format!("{}: {e}", path.display())))?;
         if let Some(docs) = &manifest.docs {
             manifest.docs = Some(dir.join(docs).display().to_string());
         }
@@ -279,15 +276,15 @@ impl App {
     }
 
     /// Adds a module crate linked into the binary (its `luna_module!`'s `linked()`) and enables
-    /// it; returns its name. It is resolved from its manifest like a loaded hot module and runs
-    /// through the same host and checks, without loading a library; its `build` is `linked`.
-    /// A reload runs its load again on the same code. A module that fails to load is not
-    /// registered.
+    /// it; returns its name. It is resolved from its manifest, the JSON form its build script
+    /// wrote, like a loaded hot module and runs through the same host and checks, without
+    /// loading a library; its `build` is `linked`. A reload runs its load again on the same
+    /// code. A module that fails to load is not registered.
     pub fn add_linked_module(
         &mut self,
         linked: crate::LinkedModule,
     ) -> Result<String, ModuleError> {
-        let mut manifest = ModuleManifest::from_text(linked.manifest, &self.tags())
+        let mut manifest = ModuleManifest::from_json(linked.manifest, &self.tags())
             .map_err(|e| ModuleError::Failed(format!("a linked module's manifest: {e}")))?;
         manifest.build = Build::Linked;
         self.add_hot(manifest, Source::Linked(linked))
@@ -409,35 +406,33 @@ impl App {
             });
         }
         let mut deps = Vec::new();
-        for req in &m.requires {
-            let Some(dep) = known().find(|d| d.name == req.name) else {
+        for (name, required) in &m.requires {
+            let Some(dep) = known().find(|d| d.name == *name) else {
                 return Err(ModuleError::MissingDependency {
                     module: m.name.clone(),
-                    dependency: req.name.clone(),
+                    dependency: name.clone(),
                 });
             };
-            let range = semver::VersionReq::parse(&req.version);
+            let range = semver::VersionReq::parse(required);
             let version = semver::Version::parse(&dep.version);
             if !matches!((range, version), (Ok(r), Ok(v)) if r.matches(&v)) {
                 return Err(ModuleError::Version {
                     module: m.name.clone(),
-                    dependency: req.name.clone(),
-                    required: req.version.clone(),
+                    dependency: name.clone(),
+                    required: required.clone(),
                     found: dep.version.clone(),
                 });
             }
-            deps.push(req.name.clone());
+            deps.push(name.clone());
         }
-        for api in &m.uses.apis {
-            let provides = |d: &ModuleManifest| {
-                let mut apis = d.provides.apis.iter();
-                apis.any(|p| p.name == api.name && p.minor >= api.minor)
-            };
+        for (api, &minor) in &m.uses.apis {
+            let provides =
+                |d: &ModuleManifest| d.provides.apis.get(api).is_some_and(|&p| p >= minor);
             let Some(provider) = known().find(|d| provides(d)) else {
                 return Err(ModuleError::MissingApi {
                     module: m.name.clone(),
-                    api: api.name.clone(),
-                    minor: api.minor,
+                    api: api.clone(),
+                    minor,
                 });
             };
             deps.push(provider.name.clone());
@@ -510,11 +505,7 @@ impl App {
         for (_, rec) in others.filter(|(j, _)| Some(*j) != except) {
             let owner = &rec.manifest.name;
             if !grants.registry_write.contains(owner) {
-                let gpu = rec
-                    .manifest
-                    .contract
-                    .as_ref()
-                    .map_or(&[][..], |c| &c.gpu[..]);
+                let gpu = &rec.manifest.open_to_gpu;
                 let opened = |n: &&String| grants.gpu && gpu.iter().any(|l| names_match(l, n));
                 let ids = rec.owned.components.iter().filter(|n| !opened(n));
                 let ids = ids.filter_map(|n| self.registry.component_id_by_name(n));
@@ -538,8 +529,8 @@ impl App {
     }
 
     /// Runs the module's `load`, then loads the modules suspended for want of it. Does nothing
-    /// if it is already enabled. If `load` fails, or registers data its manifest's contract does
-    /// not list, whatever it registered is removed again and the module stays unloaded.
+    /// if it is already enabled. If `load` fails, whatever it registered is removed again and the
+    /// module stays unloaded.
     pub fn enable_module(&mut self, name: &str) -> Result<(), ModuleError> {
         let i = self.index(name)?;
         self.load_at(i)?;
@@ -584,6 +575,7 @@ impl App {
             deps: &rec.deps,
             earlier,
             hooks: Vec::new(),
+            docs: &mut self.docs,
         };
         let loaded = rec.module.load(&mut ctx);
         rec.systems = ctx.systems;
@@ -595,20 +587,8 @@ impl App {
         let made = self.registry.singletons().map(|(n, _)| n.to_string());
         let made: Vec<String> = made.filter(|n| !singletons.contains(n)).collect();
         rec.singletons.extend(made);
-        let undeclared = rec.manifest.contract.as_ref().and_then(|c| {
-            let name = c.undeclared(&rec.owned).next()?;
-            Some(ModuleError::Undeclared {
-                module: rec.manifest.name.clone(),
-                name: name.clone(),
-            })
-        });
         if let Err(e) = loaded {
             self.remove_registrations(i);
-            return Err(e);
-        }
-        if let Some(e) = undeclared {
-            self.remove_registrations(i);
-            self.modules[i].module.unload(&mut self.registry);
             return Err(e);
         }
         let rec = &self.modules[i];
@@ -643,7 +623,7 @@ impl App {
             let mut hooks = std::mem::take(&mut self.modules[k].hooks);
             let heard = if k == i { &enabled[..] } else { &[i][..] };
             for &j in heard {
-                let exports = self.modules[j].exports(&self.apis);
+                let exports = self.modules[j].exports(&self.apis, &self.capabilities, &self.docs);
                 for hook in &mut hooks {
                     hook(&mut self.registry, &exports);
                 }
@@ -685,7 +665,7 @@ impl App {
     /// generated wherever the module runs.
     pub fn markdown_entries(&mut self) -> Vec<(String, Vec<crate::DocEntry>)> {
         let modules = self.docs.modules();
-        let entries = modules.map(|(m, d)| {
+        let entries = modules.filter(|(_, d)| d.enabled).map(|(m, d)| {
             let generated = ["capability", "singleton"];
             let list = (d.entries.iter()).filter(|e| !generated.contains(&e.kind.as_str()));
             (m.to_string(), list.cloned().collect::<Vec<_>>())
@@ -699,7 +679,7 @@ impl App {
     /// `fields.<name>`, `examples.<n>.title`) and its `source`.
     pub fn translations(&mut self, lang: &str) -> Vec<(String, serde_json::Value)> {
         let modules = self.docs.modules();
-        let tables = modules.map(|(m, d)| {
+        let tables = modules.filter(|(_, d)| d.enabled).map(|(m, d)| {
             let own = d.translations.iter().filter(|t| t.lang == lang);
             let table = own.map(|t| (t.entry.id.clone(), crate::docs::table(t)));
             (m.to_string(), table.collect::<serde_json::Map<_, _>>())
@@ -740,6 +720,7 @@ impl App {
             deps: &rec.deps,
             earlier,
             hooks: Vec::new(),
+            docs: &mut self.docs,
         };
         let r = f(&mut ctx);
         rec.systems.extend(ctx.systems);
@@ -773,11 +754,11 @@ impl App {
         }
         self.capabilities.remove_module(&rec.manifest.name);
         self.apis.remove_module(&rec.manifest.name);
-        self.docs.remove(&rec.manifest.name);
     }
 
     /// Unloads the module (removes its systems and capabilities, then runs its `unload`); its
-    /// enabled dependents are suspended first, in reverse dependency order. Registry data stays.
+    /// enabled dependents are suspended first, in reverse dependency order. Registry data stays,
+    /// and so do its docs, served with `enabled: false`.
     /// Disabling a suspended module keeps it unloaded when its dependencies come back.
     pub fn disable_module(&mut self, name: &str) -> Result<(), ModuleError> {
         let i = self.index(name)?;
@@ -813,6 +794,8 @@ impl App {
     fn unload_one(&mut self, i: usize, state: ModuleState) {
         self.remove_registrations(i);
         let rec = &mut self.modules[i];
+        self.docs.disable(&rec.manifest.name);
+        self.docs.drop_served_by(&rec.manifest.name);
         rec.module.unload(&mut self.registry);
         rec.state = state;
     }
@@ -872,13 +855,14 @@ impl App {
                 .of_module(&m.manifest.name)
                 .map(|d| d.id.clone())
                 .collect(),
+            owned: m.owned.clone(),
         }
     }
 
     /// What module `name` offers the modules that depend on it.
     pub fn exports(&self, name: &str) -> Option<ModuleExports> {
         let rec = &self.modules[self.index(name).ok()?];
-        Some(rec.exports(&self.apis))
+        Some(rec.exports(&self.apis, &self.capabilities, &self.docs))
     }
 
     /// The enabled provider of API table `name`, for calls from outside any module (C).
@@ -929,4 +913,13 @@ impl App {
         self.unload_faulted();
         r
     }
+}
+
+/// The web build's refusal of the hot module library at `path`.
+fn web_refuses(path: &Path) -> ModuleError {
+    ModuleError::Failed(format!(
+        "cannot load {}: the web build links source modules statically and extends further \
+         through scripts",
+        path.display()
+    ))
 }

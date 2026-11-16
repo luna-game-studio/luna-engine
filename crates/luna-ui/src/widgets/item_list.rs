@@ -203,17 +203,19 @@ component! {
     pub struct ItemListDone {}
 }
 
-luna_app::api_facade! {
+luna_app::api! {
     /// Typed calls into `luna.ui.item_list.v1`: selecting items of item lists from any module.
-    pub mod item_list_api = "luna.ui.item_list.v1" {
-        0 => fn select(ItemListSelect) -> ItemListDone;
-        1 => fn deselect(ItemListDeselect) -> ItemListDone;
+    pub mod item_list_api = "luna.ui.item_list.v1", minor 0 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn select(ItemListSelect) -> ItemListDone;
+        1 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn deselect(ItemListDeselect) -> ItemListDone;
     }
 }
 
 /// Provides `luna.ui.item_list.v1`.
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
-    ctx.provide_api(include_str!("../../api/luna.ui.item_list.v1.luna"), entry)
+    ctx.provide(item_list_api::table(), entry)
 }
 
 fn entry(call: &mut luna_app::ApiCall) -> i32 {

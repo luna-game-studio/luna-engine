@@ -405,16 +405,16 @@
 - [x] F1 新 crate `luna-data`：数据模型、带位置的 TOML 读取、JSON、保留注释的编辑、规范写出、`when`、哈希、引用、诊断 — #420
 - [x] F2 实体文件（场景、预制体、数据资产）改 TOML，扫描与 `index.json`，契约文件改 JSON，`scene.load` 与 `asset.*` 收数据模型 — #421
 - [x] F3 导入描述与预设改 TOML，`Asset.key` 由数据模型算 — #422
-- [ ] F4 项目 `luna.toml` 与 `*.package.toml`，包内条目改 JSON（在 #396 T6 之后） — #423
-- [ ] F5 模块清单 `module.toml`，只留代码运行前要读、代码里又没说的字段；链接模块在 `build.rs` 里转 JSON — #424
+- [x] F4 项目 `luna.toml` 与 `*.package.toml`，包内条目改 JSON（在 #396 T6 之后） — #423
+- [x] F5 模块清单 `module.toml`，只留代码运行前要读、代码里又没说的字段；链接模块在 `build.rs` 里转 JSON — #424
 - [x] F6 操作文档改 Markdown 加 TOML 元数据，翻译机制（`lang`、`stale`、按语言建索引、检查与报告）与操作的中文译文 — #425
 - [x] F7a 翻译表：每个文档目录每种语言一张 `<lang>.docs.toml`，读取、检查与报告，F6 的 22 个译文文件搬进表后删除；文本表文件名用 `lang::spelling` 检查，扫描把两种表都列为 luna 的文件而非资产（在 F15 之后） — #456
 - [x] F7 组件与通道的文档改为 Markdown 文件（结构从描述符读取，内容原样搬过去），四个 UI 组件的译文进 luna-ui 的翻译表（在 F7a 之后） — #426
 - [x] F8 API 条目、宿主函数与 C 函数的文档改为 Markdown 文件（结构从 API 描述与 `abi.json` 读取），能力与单例的文档从声明生成，四处中文关键词进各自模块的翻译表，删掉剩下的 `docs/*.luna` 与 `tools/docs_draft.py` — #427
-- [ ] F9 未启用和未加载模块的文档：契约文件指向模块的文档目录（在 #396 T6 之后） — #428
-- [ ] F10 Rust 里声明 API 表，锁改 JSON（在 #396 T5、T6 之后） — #429
-- [ ] F11 TypeScript 里声明 API 表，构建报告与热更新文件改 JSON — #430
-- [ ] F12 每种文件一个 JSON Schema，编辑器关联，MCP 输入 schema — #431
+- [x] F9 未启用和未加载模块的文档：已禁用模块的条目保留（`enabled: false`），未加载模块从契约文件指向的文档目录读取（`loaded: false`），契约文件加 `docs`、`build`、`capabilities`，MCP 与文档网页标出两种状态；已删模块的契约仍提供文档的问题随 F5 处理 — #428
+- [x] F10 Rust 里声明 API 表，锁改 JSON（在 #396 T5、T6 之后） — #429
+- [x] F11 TypeScript 里声明 API 表（`api()`、`record()`、`api.provide(table, impl)`，luna-tsc 读声明），去掉 `.luna` 桥接；构建报告早已是 JSON，热更新未实现故不转 — #430
+- [x] F12 每种文件一个 JSON Schema（实体与导入类型从组件描述符和参考文档生成，项目、包与清单从 Rust 类型经 schemars 生成），`luna-asset schemas` 写出它们和 `.taplo.toml`，`scene.load`、`asset.save`、`asset.check` 声明结构性实体文件 schema — #431
 - [x] F15 文档的两种语言走到网页（`/<lang>/` 页面）、MCP（`lang`、`LUNA_DOCS_LANG`）和包（按包列出文档语言） — #440
 - [x] F14a 中文翻译：核心、小模块和各示例，写术语与风格文件 `docs/agents/zh-CN-style.md` — #441
 - [x] 译文不拖慢首次文档搜索：翻译表和每条译文在线程池上读取与建索引，词的稀有度改为搜索时只对查询词统计（整套中文下首次搜索 6.95 ms，门限 10 ms，i5-14490F） — #519
@@ -425,7 +425,7 @@
 - [x] F14f 中文翻译：UI 的 API 条目和 ui_import（在 F14e 之后，两者写同一张翻译表） — #441
 - [x] F14g 中文翻译：脚本模块的条目 — #441
 - [x] 没有过期的文档译文：英文改了而中文没跟上的条目由 `check_docs` 的报告列出，报告里 `zh-CN` 为空（改英文的同一次改动更新中文，见 `docs/conventions.md`）
-- [ ] F13 删掉 `luna-format`，仓库里不再有 `.luna` — #432
+- [x] F13 删掉 `luna-format`，仓库里不再有 `.luna` 文件；项目里留下的 `.luna` 文件不是资产，扫描只提示一次它现在该叫什么 — #432
 
 ### C27 游戏本地化（地图 #433）
 

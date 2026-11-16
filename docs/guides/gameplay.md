@@ -69,8 +69,6 @@ impl Module for CombatModule {
         ModuleManifest::new("game.combat", env!("CARGO_PKG_VERSION"))
             .requires("luna.physics", "^0.1")
             .requires("luna.logic", "^0.1")
-            .contract_components(&[Health::NAME, DamageZone::NAME, Inside::NAME])
-            .contract_channels(&[HitEvent::NAME])
             .docs_dir("examples/gameplay/docs")
     }
 
@@ -155,29 +153,25 @@ impl Module for CombatModule {
 
 A system keeps its channel cursors in its closure: they are caches, rebuilt at load.
 
-The module ships its docs in `docs/`, Markdown files whose TOML front matter between `+++` lines holds each entry's id, summary and search terms. `docs/damage_zone.md` is the operation `op.combat.damage_zone`: its front matter also holds `refs`, followed by its goal, its steps as an ordered list and a `## Example:` section whose fenced `invoke` block the docs check runs. Each component and the channel has its own file, named for the part of its id after `::`: `docs/component/Health.md`, `docs/component/DamageZone.md`, `docs/component/Inside.md` and `docs/channel/HitEvent.md`, each with its summary, its details as Markdown and its `## Example:` sections. Their fields, with their types and units, come from the registered descriptors and are never written in the files; a `## Fields` list (`` - `count`: How many are inside. ``) describes a field where that helps, and the docs check fails an item naming no field. `docs/zh-CN.docs.toml` is the directory's Chinese translation table: a TOML table per translated entry under its quoted id (`["op.combat.damage_zone"]`), here with the Chinese summary and search terms and `source`, the hash of the English it was made from; a key left out (the goal, the steps) is served in English, and a component's described field is translated as `fields.<name>`. The crate's `build.rs` lists every Markdown file of the directory and of its `component/` and `channel/` directories, and the table, with `luna_abi::docs::embed_files(&["docs"])` (`luna-abi` as a build-dependency), and `luna_app::doc_files!("examples/gameplay/docs")` embeds them natively; the web build takes the entries and their translations from the pack. The engine loads them with the module, joins each component's and channel's file with what the module registered, and serves them through `docs.search` and `docs.get`; the hot module's `docs = "docs"` names the same files beside its manifest.
+The module ships its docs in `docs/`, Markdown files whose TOML front matter between `+++` lines holds each entry's id, summary and search terms. `docs/damage_zone.md` is the operation `op.combat.damage_zone`: its front matter also holds `refs`, followed by its goal, its steps as an ordered list and a `## Example:` section whose fenced `invoke` block the docs check runs. Each component and the channel has its own file, named for the part of its id after `::`: `docs/component/Health.md`, `docs/component/DamageZone.md`, `docs/component/Inside.md` and `docs/channel/HitEvent.md`, each with its summary, its details as Markdown and its `## Example:` sections. Their fields, with their types and units, come from the registered descriptors and are never written in the files; a `## Fields` list (`` - `count`: How many are inside. ``) describes a field where that helps, and the docs check fails an item naming no field. `docs/zh-CN.docs.toml` is the directory's Chinese translation table: a TOML table per translated entry under its quoted id (`["op.combat.damage_zone"]`), here with the Chinese summary and search terms and `source`, the hash of the English it was made from; a key left out (the goal, the steps) is served in English, and a component's described field is translated as `fields.<name>`. The crate's `build.rs` lists every Markdown file of the directory and of its `component/` and `channel/` directories, and the table, with `luna_abi::docs::embed_files(&["docs"])` (`luna-abi` as a build-dependency), and `luna_app::doc_files!("examples/gameplay/docs")` embeds them natively; the web build takes the entries and their translations from the pack. The engine loads them with the module, joins each component's and channel's file with what the module registered, and serves them through `docs.search` and `docs.get`; the hot module's `docs = "docs"` names the same files beside its manifest. Its `build.rs` also writes the manifest's JSON form (`luna_data::build::json("module.toml")`), which `luna_module!` embeds, so where the module is linked no TOML is read.
 
 ## 4. As a hot module
 
-Same data contract, same systems, built against `luna-abi` only, as a native shared library. `combat.luna` sits next to `libcombat.so`:
+Same data contract, same systems, built against `luna-abi` only, as a native shared library. Its manifest, `module.toml`, sits next to `libcombat.so` and holds only what the host reads before the code loads; the components and the channel are what the code registers, never listed again:
 
-```luna
-// The combat module's manifest, read by the host before the module's code loads. It sits beside
-// the built file as `combat.luna` (next to `libcombat.so`).
-[module game.combat]
+```toml
+# The combat module's manifest, read by the host before the module's code loads. It sits in the
+# library's directory, next to `libcombat.so`.
+[module]
+name = "game.combat"
 version = "0.1.0"
 abi = "2.5"
-contract.components = [
-    luna-example-gameplay::Health,
-    luna-example-gameplay::DamageZone,
-    luna-example-gameplay::Inside,
-]
-contract.channels = [luna-example-gameplay::HitEvent]
+library = "combat"
 docs = "docs"
 
-[requires luna.physics version="^0.1"]
-
-[requires luna.logic version="^0.1"]
+[requires]
+"luna.physics" = "^0.1"
+"luna.logic" = "^0.1"
 ```
 
 Systems are declared as JSON. Both run once per fixed step on the one row of the `luna-ecs::FixedTime` query (the `luna.core` singleton) and reach other entities with `get` and channels with `read_events`, as declared:
@@ -265,10 +259,11 @@ The script host does the same on behalf of a script module (§6): it adds the sc
 
 ## 6. As a TypeScript script module
 
-Same data contract, same systems, as a script module that `luna.script` loads at runtime on every target, the web included ([scripting.md](scripting.md)). Its manifest, `scripts/combat/combat.luna`, is the hot module's without `abi` (scripts do not speak the C ABI) and with two more differences: the docs are the Rust module's (`docs = "../../docs"`), since the contract is, and `luna.core` is a requirement, because the systems import `FixedTime` from its contract module:
+Same data contract, same systems, as a script module that `luna.script` loads at runtime on every target, the web included ([scripting.md](scripting.md)). Its manifest, `scripts/combat/module.toml`, is the hot module's with `script = "combat.ts"` in place of `library` and without `abi` (scripts do not speak the C ABI), and with two more differences: the docs are the Rust module's (`docs = "../../docs"`), since the contract is, and `luna.core` is a requirement, because the systems import `FixedTime` from its contract module:
 
-```luna
-[requires luna.core version="*"]
+```toml
+[requires]
+"luna.core" = "*"
 ```
 
 The contract is declared with the runtime's field types under the Rust names, and the systems take the other modules' handles from their contract modules:

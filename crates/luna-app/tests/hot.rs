@@ -154,14 +154,55 @@ fn a_module_cannot_change_the_layout_of_a_component_it_does_not_own() {
     let e = spawn_counter(&mut app, 7);
 
     let wide = install("layout_intruder", "wide");
-    std::fs::write(
-        wide.with_extension("luna"),
-        "[module intruder]\nversion = \"0.1.0\"\n",
-    )
-    .unwrap();
+    common::write_manifest(
+        &wide,
+        "[module]\nname = \"intruder\"\nversion = \"0.1.0\"\n",
+    );
     let err = app.load_hot_module(&wide).unwrap_err().to_string();
     assert!(err.contains("different layout"), "{err}");
     assert_eq!(counter(&app, e), 7);
+}
+
+#[test]
+fn a_hot_library_reads_module_toml_from_its_directory_and_without_one_is_named_by_its_stem() {
+    let path = install("module_toml", "");
+    let (prefix, ext) = (
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_EXTENSION,
+    );
+    let renamed = path.with_file_name(format!("{prefix}counter_build.{ext}"));
+    std::fs::rename(&path, &renamed).unwrap();
+    // The manifest beside it names the module, whatever the library's file is called.
+    let mut app = App::new();
+    assert_eq!(app.load_hot_module(&renamed).unwrap(), "counter");
+    let m = app.module("counter").unwrap().manifest;
+    assert_eq!(m.library.as_deref(), Some("counter"));
+    assert_eq!(m.provides.apis["counter.v1"], 0);
+
+    // Without one it is named by the library's stem and provides nothing, so the counter's
+    // `counter.v1` is refused.
+    std::fs::remove_file(renamed.with_file_name("module.toml")).unwrap();
+    let mut app = App::new();
+    let err = app.load_hot_module(&renamed).unwrap_err().to_string();
+    assert!(
+        err.contains("`counter_build`") && err.contains("counter.v1"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_linked_module_reads_the_json_manifest_its_build_script_wrote() {
+    let linked = luna_example_hot_counter::linked();
+    let manifest: serde_json::Value = serde_json::from_str(linked.manifest).unwrap();
+    assert_eq!(manifest["module"]["name"], "counter");
+    assert_eq!(manifest["module"]["provides"]["apis"]["counter.v1"], 0);
+    // Where it is linked, no TOML is read.
+    let toml = luna_app::LinkedModule {
+        manifest: "[module]\nname = \"counter\"\nversion = \"0.1.0\"\n",
+        ..linked
+    };
+    let err = App::new().add_linked_module(toml).unwrap_err().to_string();
+    assert!(err.starts_with("a linked module's manifest: "), "{err}");
 }
 
 #[test]
@@ -595,7 +636,8 @@ fn a_hot_system_reading_a_component_it_did_not_declare_is_faulted() {
 }
 
 #[test]
-fn a_hot_module_s_docs_load_from_beside_its_manifest_and_go_with_its_unload() {
+fn a_hot_module_s_docs_load_from_beside_its_manifest_and_stay_with_enabled_false_after_its_unload()
+{
     let path = install("docs", "");
     let mut app = App::new();
     app.load_hot_module(&path).unwrap();
@@ -605,19 +647,19 @@ fn a_hot_module_s_docs_load_from_beside_its_manifest_and_go_with_its_unload() {
     assert_eq!(got["module"], "counter");
 
     app.unload_module("counter").unwrap();
-    let gone = app.invoke("docs.get", json!({ "id": "counter::Counter" }));
-    assert!(gone.is_err(), "{gone:?}");
+    let kept = app.invoke("docs.get", json!({ "id": "counter::Counter" }));
+    assert_eq!(kept.unwrap()["enabled"], false);
     let found = app.invoke(
         "docs.search",
         json!({ "query": "counter", "module": "counter" }),
     );
-    assert_eq!(found.unwrap()["total"], 0);
+    let found = found.unwrap();
+    let hits = found["hits"].as_array().unwrap();
+    assert!(!hits.is_empty() && hits.iter().all(|h| h["enabled"] == false));
 
     app.reload_module("counter").unwrap();
-    assert!(
-        app.invoke("docs.get", json!({ "id": "counter::Counter" }))
-            .is_ok()
-    );
+    let got = app.invoke("docs.get", json!({ "id": "counter::Counter" }));
+    assert_eq!(got.unwrap()["enabled"], true);
 }
 
 #[test]
@@ -722,7 +764,7 @@ fn one_host_table_serves_a_hot_module_and_a_script_library_in_one_binary() {
     let module = "example.counter_js";
     luna_script::add_library(&mut app, module, luna_script::Library::Linked(library));
     let dir = workspace().join("crates/luna-script/tests/library/counter");
-    luna_script::load(&mut app, dir.join("counter.luna")).unwrap();
+    luna_script::load(&mut app, dir.join("module.toml")).unwrap();
     let hot = spawn_counter(&mut app, 0);
     let spawned = app
         .invoke("counter_js.spawn", json!({ "count": 1 }))

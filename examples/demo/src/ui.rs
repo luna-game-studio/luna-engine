@@ -109,7 +109,6 @@ impl Module for UiPanelModule {
             .docs_dir("examples/demo/docs/ui")
             .requires("luna.ui", "*")
             .requires("luna.platform", "*")
-            .contract_components(&[DemoUi::NAME])
     }
 
     fn docs(&self) -> Vec<luna::luna_app::DocFile> {

@@ -1124,29 +1124,6 @@ fn the_procedural_table_makes_a_sphere_mesh_and_a_checker_texture() {
     assert_eq!(app.registry.get::<Texture>(grey).unwrap().width, 256);
 }
 
-#[test]
-fn the_procedural_table_describes_the_entries_rust_calls() {
-    use luna_app::reflect::describe;
-    use luna_ecs::Component;
-    fn layout<T: Component>() -> serde_json::Value {
-        let mut v = describe(&T::descriptor());
-        let o = v.as_object_mut().unwrap();
-        o.remove("default");
-        o.remove("flags");
-        v
-    }
-    let text = include_str!("../api/luna.renderer.procedural.v1.luna");
-    let table = luna_app::ApiDesc::parse(text)
-        .unwrap()
-        .description()
-        .clone();
-    let f = &table["functions"];
-    assert_eq!(f[0]["input"], layout::<SphereMesh>());
-    assert_eq!(f[0]["output"], layout::<MadeMesh>());
-    assert_eq!(f[1]["input"], layout::<CheckerTexture>());
-    assert_eq!(f[1]["output"], layout::<MadeTexture>());
-}
-
 /// The renderer's default setting group `G` on its singleton.
 fn post_fx<G: luna_ecs::Component>(app: &mut App) -> &mut G {
     let singleton = app.registry.singleton(RENDERER);

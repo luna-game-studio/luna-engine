@@ -63,12 +63,12 @@ pub fn install(test: &str) -> (PathBuf, PathBuf) {
     std::fs::create_dir_all(&dir).unwrap();
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/library/counter");
     std::fs::create_dir_all(dir.join("lib")).unwrap();
-    for f in ["counter.luna", "counter.ts", "lib/memory.ts"] {
+    for f in ["module.toml", "counter.ts", "lib/memory.ts"] {
         std::fs::copy(fixture.join(f), dir.join(f)).unwrap();
     }
     let lib = dir.join(format!("counter.{}", std::env::consts::DLL_EXTENSION));
     std::fs::copy(built(), &lib).unwrap();
-    (dir.join("counter.luna"), lib)
+    (dir.join("module.toml"), lib)
 }
 
 /// An App with the counter module loaded from `manifest`, with `library` when given.
@@ -124,7 +124,7 @@ pub fn play(app: &mut App) {
 
 /// Replaces `from` with `to` in the installed `counter.ts` beside `manifest`.
 pub fn edit(manifest: &Path, from: &str, to: &str) {
-    let path = manifest.with_extension("ts");
+    let path = manifest.with_file_name("counter.ts");
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains(from), "counter.ts has no {from:?}");
     std::fs::write(&path, text.replacen(from, to, 1)).unwrap();

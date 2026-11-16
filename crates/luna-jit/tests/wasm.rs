@@ -347,7 +347,6 @@ fn a_function_with_more_locals_than_a_browser_takes_and_its_callers_are_taken_ou
         name: "t.big".into(),
         files: vec![("main.ts".into(), source)],
         contracts: Vec::new(),
-        provides: Vec::new(),
     };
     let typed = luna_tsc::typed(&module, IDS).unwrap();
     let mut lowered = luna_jit::lower::lower(&typed, IDS, luna_jit::flat::T::I32).unwrap();

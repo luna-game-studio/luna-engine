@@ -4,11 +4,15 @@
 use luna_tsc::front::{Function, functions};
 use luna_tsc::{Contract, fingerprint};
 
-const MAIN: &str = r#"import { api, capability, component, singleton, system, u32 } from "luna";
+const MAIN: &str = r#"import { api, capability, component, record, singleton, system, u32 } from "luna";
 import { half } from "./util";
 
 export const Counter = component("t.front::Counter", { value: u32 });
 const LIMIT = 100;
+const Value = record("t.front.v1::Value", { value: u32 });
+const FrontV1 = api("t.front.v1", { minor: 0 }, {
+  value: { since: 0, thread: "chunk", input: Value, output: Value },
+});
 
 export function load(): void {
   const input = singleton("t.front");
@@ -21,7 +25,7 @@ export function load(): void {
     },
   });
   capability({ id: "t_front.get", effects: "read_only" }, (cx) => ({ v: half(LIMIT), input }));
-  api.provide("t.front.v1", {
+  api.provide(FrontV1, {
     value(cx, input) { return { value: clamp(input.value) }; },
   });
   function local(x: number) { return x + 1; }
@@ -132,7 +136,7 @@ fn the_compiler_s_part_of_a_fingerprint_takes_the_runtime_its_code_calls() {
     // A copy of the crates it reads, with a change to the runtime's source alone.
     let copy = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("compiler-crates");
     let _ = std::fs::remove_dir_all(&copy);
-    for krate in ["luna-tsc", "luna-script-rt", "luna-abi", "luna-format"] {
+    for krate in ["luna-tsc", "luna-script-rt", "luna-abi"] {
         copy_dir(
             &crates.join(krate).join("src"),
             &copy.join(krate).join("src"),

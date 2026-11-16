@@ -204,7 +204,7 @@ fn json_endpoints_answer_like_docs_search_and_docs_get() {
 }
 
 #[test]
-fn pages_follow_modules_as_they_load_and_unload() {
+fn pages_follow_modules_as_they_load_and_stay_when_they_are_disabled() {
     let (mut app, port) = serving();
     assert_eq!(get(&mut app, port, "/en/entry/spin.get.html").0, 404);
     assert!(!page(&mut app, port, "/en/").contains("game.spin"));
@@ -213,13 +213,61 @@ fn pages_follow_modules_as_they_load_and_unload() {
     page(&mut app, port, "/en/entry/spin.get.html");
     assert!(page(&mut app, port, "/en/").contains("game.spin"));
 
+    let live = page(&mut app, port, "/en/entry/spin.get.html");
+    assert!(!live.contains("This module is"), "{live}");
+
+    // A disabled module's docs stay, and its pages say so.
     app.disable_module("game.spin").unwrap();
-    assert_eq!(get(&mut app, port, "/en/entry/spin.get.html").0, 404);
-    assert!(!page(&mut app, port, "/en/").contains("game.spin"));
+    let off = page(&mut app, port, "/en/entry/spin.get.html");
+    assert!(
+        off.contains("This module is disabled: enable it with module.enable."),
+        "{off}"
+    );
+    let zh = page(&mut app, port, "/zh-CN/entry/spin.get.html");
+    assert!(
+        zh.contains("此模块已禁用：用 module.enable 启用它。"),
+        "{zh}"
+    );
+    assert!(page(&mut app, port, "/en/").contains("game.spin"));
+}
+
+/// Module `game.archive`, which serves the docs of module `game.gone`, not loaded: its
+/// capability `gone.fetch`.
+struct Archive;
+
+impl Module for Archive {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("game.archive", "0.1.0")
+    }
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let fetch = CapabilityDesc {
+            summary: "Fetch a lost relic.".into(),
+            ..CapabilityDesc::new("gone.fetch", Effects::ReadOnly)
+        };
+        let docs = luna_app::NotLoadedDocs {
+            capabilities: vec![fetch],
+            ..Default::default()
+        };
+        ctx.serve_not_loaded_docs("game.gone", docs);
+        Ok(())
+    }
 }
 
 #[test]
-fn hot_loading_a_module_adds_its_pages_and_unloading_removes_them() {
+fn the_page_of_an_entry_of_a_module_that_is_not_loaded_says_so() {
+    let (mut app, port) = serving();
+    app.add_module(Archive).unwrap();
+    let gone = page(&mut app, port, "/en/entry/gone.fetch.html");
+    assert!(
+        gone.contains("This module is not loaded: add it to the project and build it."),
+        "{gone}"
+    );
+    let zh = page(&mut app, port, "/zh-CN/entry/gone.fetch.html");
+    assert!(zh.contains("此模块未加载：把它加入项目并构建。"), "{zh}");
+}
+
+#[test]
+fn hot_loading_a_module_adds_its_pages_and_unloading_keeps_them() {
     let path = common::install("docs_http", "");
     let (mut app, port) = serving();
     let counter = "/en/entry/counter%3A%3ACounter.html";
@@ -230,7 +278,7 @@ fn hot_loading_a_module_adds_its_pages_and_unloading_removes_them() {
     assert!(page(&mut app, port, "/en/").contains("href=\"entry/counter%3A%3ACounter.html\""));
 
     app.unload_module("counter").unwrap();
-    assert_eq!(get(&mut app, port, counter).0, 404);
+    page(&mut app, port, counter);
     app.reload_module("counter").unwrap();
     page(&mut app, port, counter);
 }

@@ -119,6 +119,6 @@ impl HotModule for RaycastModule {
 
 luna_abi::luna_module!(
     RaycastModule,
-    manifest = "raycast.luna",
+    manifest = "module.toml",
     doc_files = luna_abi::embedded_docs!()
 );

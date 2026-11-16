@@ -22,11 +22,11 @@ mod cook;
 mod database;
 mod import;
 mod index;
-mod luna_text;
 mod modules;
 mod pack;
 mod residency;
 mod scene;
+mod schema;
 mod text;
 
 pub use api::{
@@ -36,7 +36,7 @@ pub use asset_ref::ASSET_REFS_BLOB;
 pub use assets::{
     ASSETS, Asset, AssetEntity, AssetKey, AssetPath, AssetSettings, AssetsModule, DEPS_BLOB,
     IMPORT_ERROR_BLOB, Import, ImporterName, KEEP_CHARS_BLOB, KindName, LACKING_CHARS_BLOB, Mount,
-    PROJECT_BLOB, REMAPS_BLOB, SOURCE_BLOB, WATCH, assets_api, importer_api, register_kind,
+    REMAPS_BLOB, SOURCE_BLOB, WATCH, assets_api, importer_api, register_kind,
 };
 pub use contract::{CODECS_BLOB, CONTRACTS_BLOB};
 pub use cook::{Cooked, Lacking, Package, PackedFont, base_set, cook};
@@ -47,7 +47,7 @@ pub use database::{
 };
 pub use modules::{
     Form, ModuleSection, library_cpu_file, library_cpu_refused, library_dir, library_file,
-    module_sections,
+    module_manifest, module_manifest_at, module_manifest_path, module_sections,
 };
 pub use pack::{Pack, PackEntry, Packed, write_pack};
 pub use residency::{
@@ -57,6 +57,9 @@ pub use scene::{
     AssetId, BlobRef, Codecs, DECODE, ENCODE, Name, PrefabInstance, VALUE_BLOB, instantiate, load,
     save,
 };
+pub use schema::entity_file_schema;
+#[cfg(not(target_arch = "wasm32"))]
+pub use schema::{schema_of, schemas, set_project_schema, taplo_config, write_schemas};
 pub use text::{KINDS_BLOB, read_scene, write_scene};
 
 use std::collections::{HashMap, HashSet};
@@ -267,20 +270,6 @@ impl Module for SceneModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(SCENE, env!("CARGO_PKG_VERSION"))
             .docs_dir("crates/luna-scene/docs")
-            .provides_label(PROPAGATE)
-            .provides_label(INTERPOLATE)
-            .contract_components(&[
-                Transform::NAME,
-                GlobalTransform::NAME,
-                RenderTransform::NAME,
-                Visibility::NAME,
-                InheritedVisibility::NAME,
-                Interpolated::NAME,
-                AssetId::NAME,
-                Name::NAME,
-                PrefabInstance::NAME,
-            ])
-            .contract_blobs(&[SCENE_BLOB, VALUE_BLOB, CODECS_BLOB])
             .provides_api(scene_api::NAME, 0)
             .provides_api(codec_api::NAME, 0)
     }

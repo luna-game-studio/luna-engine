@@ -49,22 +49,41 @@ pub fn set_eval_grants(app: &mut App, grants: Value) {
 
 /// Adds script module `name` with `main.js` as its entry and `extra` appended to its manifest.
 pub fn script(app: &mut App, name: &str, extra: &str, js: &str) -> Result<String, ModuleError> {
-    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n{extra}");
-    luna_script::load_files(app, &manifest, "main.js", [("main.js", js)])
+    let manifest = format!("[module]\nname = \"{name}\"\nversion = \"0.1.0\"\n{extra}");
+    load_toml(app, &manifest, "main.js", [("main.js", js)])
 }
 
-/// Adds script module `name` with `main.js` as its entry, `extra` appended to its manifest, and
-/// the other files `files` by path.
-pub fn script_with(
+/// The JSON form of manifest `toml`, with `entry` as its `script`.
+pub fn manifest_json(toml: &str, entry: &str) -> String {
+    let toml = toml.replacen(
+        "[module]\n",
+        &format!("[module]\nscript = \"{entry}\"\n"),
+        1,
+    );
+    luna_data::json::write(&luna_data::toml::parse(&toml).unwrap())
+}
+
+/// Adds the script module of manifest `toml` from `files`, with `entry` as its `script`.
+pub fn load_toml<'a>(
     app: &mut App,
-    name: &str,
-    extra: &str,
-    js: &str,
-    files: &[(&str, &str)],
+    toml: &str,
+    entry: &str,
+    files: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> Result<String, ModuleError> {
-    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n{extra}");
-    let all = files.iter().copied().chain([("main.js", js)]);
-    luna_script::load_files(app, &manifest, "main.js", all)
+    luna_script::load_files(app, &manifest_json(toml, entry), files)
+}
+
+/// Writes manifest `toml`, with `entry` as its `script`, as `module.toml` in `dir`; returns
+/// its path.
+pub fn write_manifest(dir: &std::path::Path, toml: &str, entry: &str) -> std::path::PathBuf {
+    let toml = toml.replacen(
+        "[module]\n",
+        &format!("[module]\nscript = \"{entry}\"\n"),
+        1,
+    );
+    let path = dir.join("module.toml");
+    std::fs::write(&path, toml).unwrap();
+    path
 }
 
 /// Builds the hot counter example as a shared library and copies it with its manifest and
@@ -94,15 +113,15 @@ pub fn counter_library(test: &str) -> std::path::PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     let lib = dir.join(format!("counter.{}", std::env::consts::DLL_EXTENSION));
     std::fs::copy(built, &lib).unwrap();
-    std::fs::copy(crate_dir.join("counter.luna"), dir.join("counter.luna")).unwrap();
+    std::fs::copy(crate_dir.join("module.toml"), dir.join("module.toml")).unwrap();
     luna_app::testing::install_docs(&crate_dir.join("docs"), &dir.join("docs"));
     lib
 }
 
 /// Adds script module `name` with the TypeScript `main.ts` as its entry.
 pub fn ts(app: &mut App, name: &str, extra: &str, code: &str) -> Result<String, ModuleError> {
-    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n{extra}");
-    luna_script::load_files(app, &manifest, "main.ts", [("main.ts", code)])
+    let manifest = format!("[module]\nname = \"{name}\"\nversion = \"0.1.0\"\n{extra}");
+    load_toml(app, &manifest, "main.ts", [("main.ts", code)])
 }
 
 pub fn id(app: &App, component: &str) -> ComponentId {
@@ -158,20 +177,20 @@ pub type MakeApp = fn() -> App;
 
 pub fn counter_app() -> App {
     let mut app = app();
-    luna_script::load(&mut app, format!("{COUNTER}/counter.luna")).unwrap();
+    luna_script::load(&mut app, format!("{COUNTER}/module.toml")).unwrap();
     app
 }
 
 pub fn orbit_app() -> App {
     let mut app = app();
-    luna_script::load(&mut app, "examples/orbit/orbit.luna").unwrap();
+    luna_script::load(&mut app, "examples/orbit/module.toml").unwrap();
     app
 }
 
 pub fn spin_app() -> App {
     let mut app = eval_app();
     app.add_module(luna_scene::SceneModule).unwrap();
-    luna_script::load(&mut app, "examples/guide/spin.luna").unwrap();
+    luna_script::load(&mut app, "examples/guide/module.toml").unwrap();
     app
 }
 
@@ -180,7 +199,7 @@ pub fn turret_app() -> App {
     app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(luna_physics_module::PhysicsModule::default())
         .unwrap();
-    luna_script::load(&mut app, "examples/turret/turret.luna").unwrap();
+    luna_script::load(&mut app, "examples/turret/module.toml").unwrap();
     app
 }
 

@@ -1,0 +1,43 @@
+{
+  "api": {
+    "minor": 0,
+    "name": "luna.assets.v1"
+  },
+  "functions": [
+    {
+      "input": {
+        "align": 4,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "kind",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "component",
+            "offset": 4
+          }
+        ],
+        "name": "luna-scene::KindName",
+        "size": 8
+      },
+      "name": "register_kind",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-scene::Empty",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "INVALID",
+        "NOT_FOUND"
+      ],
+      "thread": "exclusive"
+    }
+  ]
+}

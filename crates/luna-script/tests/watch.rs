@@ -50,7 +50,7 @@ fn scaled(app: &mut App) -> Value {
 
 /// Saves `counter.ts` with `scaled` adding `n` to its product.
 fn save_plus(manifest: &Path, n: u32) {
-    let path = manifest.with_extension("ts");
+    let path = manifest.with_file_name("counter.ts");
     let text = std::fs::read_to_string(&path).unwrap();
     let line = text.lines().find(|l| l.contains("const v = value * gain"));
     let new = format!("  const v = value * gain + {n};");
@@ -116,7 +116,7 @@ fn a_saved_file_reloads_its_module_at_the_frame_boundary_after_two_looks_see_it_
 #[test]
 fn a_save_that_does_not_parse_leaves_the_module_running_and_script_list_names_the_error() {
     let (mut app, manifest) = watched("watch-broken");
-    let path = manifest.with_extension("ts");
+    let path = manifest.with_file_name("counter.ts");
     let good = std::fs::read_to_string(&path).unwrap();
     let broken = good.replacen("const v = value * gain;", "const v = value * ;", 1);
     assert_ne!(broken, good);
@@ -155,7 +155,7 @@ fn a_save_that_does_not_parse_leaves_the_module_running_and_script_list_names_th
 #[test]
 fn a_file_written_in_two_steps_reloads_once_it_is_whole() {
     let (mut app, manifest) = watched("watch-two-steps");
-    let path = manifest.with_extension("ts");
+    let path = manifest.with_file_name("counter.ts");
     let whole = std::fs::read_to_string(&path).unwrap();
     let whole = whole.replacen("value * gain;", "value * gain + 1;", 1);
     // An editor truncates the file, and writes it a moment later.
@@ -174,7 +174,7 @@ fn a_file_written_in_two_steps_reloads_once_it_is_whole() {
 #[test]
 fn a_save_whose_load_throws_leaves_the_module_watched_and_the_next_good_save_loads_it() {
     let (mut app, manifest) = watched("watch-throws");
-    let path = manifest.with_extension("ts");
+    let path = manifest.with_file_name("counter.ts");
     let good = std::fs::read_to_string(&path).unwrap();
     let load = "export function load(): void {";
     let throws = good.replacen(load, &format!("{load}\n  throw new Error(\"no\");"), 1);
@@ -310,8 +310,9 @@ mod tier {
     fn module(test: &str, source: &str) -> std::path::PathBuf {
         let dir = root().join("target/compiled-modules/tests").join(test);
         std::fs::create_dir_all(&dir).unwrap();
-        let manifest = dir.join("resaved.luna");
-        std::fs::write(&manifest, "[module t.resaved]\nversion = \"0.1.0\"\n").unwrap();
+        let manifest = dir.join("module.toml");
+        let text = "[module]\nname = \"t.resaved\"\nversion = \"0.1.0\"\nscript = \"resaved.ts\"\n";
+        std::fs::write(&manifest, text).unwrap();
         std::fs::write(dir.join("resaved.ts"), source).unwrap();
         manifest
     }
@@ -341,7 +342,7 @@ mod tier {
             let mut app = load(&manifest);
             watch(&mut app, 1);
             run(&mut app);
-            std::fs::write(manifest.with_extension("ts"), second).unwrap();
+            std::fs::write(manifest.with_file_name("resaved.ts"), second).unwrap();
             reloaded(&mut app);
             assert_eq!(state(&app, "t.resaved"), Some(ModuleState::Enabled));
             counted(&mut app)

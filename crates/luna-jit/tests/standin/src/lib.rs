@@ -40,7 +40,6 @@ pub unsafe extern "C" fn standin_lower(source: *const u8, len: u32) -> u32 {
             String::from_utf8_lossy(source).into_owned(),
         )],
         contracts: Vec::new(),
-        provides: Vec::new(),
     };
     let typed = luna_tsc::typed(&module, 0).expect("a module that reads");
     let lowered = luna_jit::lower::lower(&typed, 0, luna_jit::flat::T::I32).expect("lowered");

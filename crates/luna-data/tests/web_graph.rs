@@ -68,3 +68,57 @@ fn the_wasm32_demo_links_no_markdown_crate() {
         );
     }
 }
+
+#[test]
+fn the_wasm32_demo_links_no_toml_crate() {
+    // The demo and the module crates it links read their manifests as JSON their build scripts
+    // wrote; only those build scripts read TOML.
+    for package in [
+        "luna-demo",
+        "luna-example-hot-counter",
+        "luna-example-hot-jump",
+        "luna-example-armor",
+    ] {
+        let web = graph(package, "wasm32-unknown-unknown");
+        assert!(web.iter().any(|c| c == "luna-abi"), "{web:?}");
+        for parser in ["toml", "toml_edit", "toml_parser"] {
+            assert!(
+                !web.iter().any(|c| c == parser),
+                "{parser} is in the web graph of {package}: {web:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn no_crate_of_the_workspace_depends_on_luna_format() {
+    let out = Command::new(env!("CARGO"))
+        .args(["metadata", "--format-version", "1", "--no-deps"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let metadata: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let packages = metadata["packages"].as_array().unwrap();
+    assert!(
+        packages.iter().any(|p| p["name"] == "luna-data"),
+        "{metadata}"
+    );
+    for p in packages {
+        assert_ne!(
+            p["name"], "luna-format",
+            "luna-format is a crate of the workspace"
+        );
+        for d in p["dependencies"].as_array().unwrap() {
+            assert_ne!(
+                d["name"], "luna-format",
+                "{} depends on luna-format",
+                p["name"]
+            );
+        }
+    }
+}

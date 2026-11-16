@@ -20,7 +20,7 @@ Files are shown in today's Luna File syntax (the project's `[module]` sections, 
 6. **Boundaries copy, by type.** Interpreted code enters a compiled function through its **checked entry** (arguments that are not the compiled types run the interpreted body instead); compiled code calls compiled code directly (**typed entry**) and interpreted code through a **trampoline**. Records, arrays and maps live in a per-call arena; a captured `let` that compiled code writes is a luna-owned **module cell**. Compiled code holds no reference into QuickJS-NG's heap (§4).
 7. **One host table.** A module library speaks the C ABI (2.6) through the table every hot module gets; `luna-app` serves it for its own hot modules and for `luna.script`'s calls through one trait, so a binary that links many modules has one table (§5).
 8. **A mixed module is one crate.** Hand-written Rust and the Rust generated from TypeScript under one `luna_module!`: one manifest, one contract (either part declares into it, from one layout description), calls both ways, re-entry inside the module, one fault scope, one reload (§6).
-9. **Projects list their modules.** `project.luna` names each of the game's modules with its form per build; `luna-module build` builds each compiled module as its own shared library natively and links them into the one wasm module on the web, registered before the scripts that need them; types come from contract files at build time. In development, **compile on save**: the new source runs interpreted at once and the rebuilt library is linked when it lands; V8 is removed. A shipped compiled module takes a signed **hot update** of its source: changed functions run interpreted (§7–§10).
+9. **Projects list their modules.** `luna.toml` names each of the game's modules with its form per build; `luna-module build` builds each compiled module as its own shared library natively and links them into the one wasm module on the web, registered before the scripts that need them; types come from contract files at build time. In development, **compile on save**: the new source runs interpreted at once and the rebuilt library is linked when it lands; V8 is removed. A shipped compiled module takes a signed **hot update** of its source: changed functions run interpreted (§7–§10).
 10. **Equal, and checked.** Every module test runs interpreted and compiled with equal snapshot hashes, events and faults; every interpreted run of a module that ships compiled uses `luna.math`; a differential fuzzer and a test262 subset cover the admitted constructs; gates are calibrated on the test machine (Intel Core i5-14490F, Intel Arc B580) (§11, §14).
 
 ## 1. Concepts
@@ -74,7 +74,7 @@ With T4, every callback and helper of luna's example modules (`counter`, `orbit`
 | `luna.d.ts` (the runtime's API) | `Chunk`, views, `Events`, `Commands`, contexts, `Math`, `Status` |
 | the module's literals (`component(…)`, `channel(…)`, system descriptors) | layouts, access lists, which views a `run` gets |
 | contract files of the modules it requires (§7.3) | their components, channels and API descriptions |
-| `api/<table>.luna` beside the manifest (after ADR 0046, the module's `api()` declarations, [`luna-files.md`](luna-files.md) §9.3) | the provided entries' input and output records, `chunk` or `exclusive` |
+| the module's `api()` declarations ([`luna-files.md`](luna-files.md) §9.3) | the provided entries' input and output records, `chunk` or `exclusive` |
 | a capability's `args` | the handler's argument record (the host has checked it against the schema before the call) |
 | proofs | refinements below |
 
@@ -115,25 +115,31 @@ Each function of a compiled module is `compiled`, `interpreted` (with a reason) 
 | `capture` | `captures 'names', a string[]` |
 | `parallel_cell` | `a parallel system writes module cell 'count'` |
 
-- **The build report** is a Luna File, `report.luna`, written by `luna-tsc` into `OUT_DIR` and copied by `luna-module build` to `.luna-cache/modules/<module>/report.luna`:
+- **The build report** is JSON, `report.json`, written by `luna-tsc` into `OUT_DIR` and copied by `luna-module build` to `.luna-cache/modules/<module>/report.json`:
 
-```luna
-[report game.combat]
-build = "9f3c2a71d04e5b18"
-compiled = 0
-interpreted = 2
-
-[function "load/system[game.combat.track].run"]
-at = "combat.ts:42:5"
-form = interpreted
-reason = construct
-detail = "uses Map, which does not compile yet"
-
-[function "load/system[game.combat.apply_damage].run"]
-at = "combat.ts:78:5"
-form = interpreted
-reason = construct
-detail = "uses Map, which does not compile yet"
+```json
+{
+  "module": "game.combat",
+  "build": "9f3c2a71d04e5b18",
+  "compiled": 0,
+  "interpreted": 2,
+  "functions": [
+    {
+      "key": "load/system[game.combat.track].run",
+      "at": "combat.ts:42:5",
+      "form": "interpreted",
+      "reason": "construct",
+      "detail": "uses Map, which does not compile yet"
+    },
+    {
+      "key": "load/system[game.combat.apply_damage].run",
+      "at": "combat.ts:78:5",
+      "form": "interpreted",
+      "reason": "construct",
+      "detail": "uses Map, which does not compile yet"
+    }
+  ]
+}
 ```
 
 (`game.combat` as T2 builds it; from T4 both are `compiled`).
@@ -154,7 +160,7 @@ detail = "uses Map, which does not compile yet"
 5. **emitter**: one Rust function per compiled TypeScript function, the generated layout structs, the dispatch tables, the site table and the library's description (§5.3), written to `OUT_DIR/luna_compiled.rs`.
 6. **report** (§2.4).
 
-`luna_tsc::build("combat.luna")` in a crate's `build.rs` runs it and prints `cargo:rerun-if-changed` for every file it read.
+`luna_tsc::build("module.toml")` in a crate's `build.rs` runs it and prints `cargo:rerun-if-changed` for every file it read.
 
 ### 3.2 JavaScript semantics in Rust
 
@@ -315,7 +321,7 @@ Arguments and results cross as bytes laid out by the callee's luna signature, li
 | message string | `u32` length, then UTF-8 | a string |
 | context, chunk, view | `u32` slot of the current call | only interpreted to compiled |
 
-Capability handlers take their arguments as JSON from the invoke; the host decodes them by the handler's argument record into this encoding, and turns a compiled result back into the `serde_json::Value` that `JSON.stringify` of the same object would have parsed to (an integral `f64` below 2^53 as an integer), so agents see one result in both forms. API entries keep their input and output layouts (`api/<table>.luna`).
+Capability handlers take their arguments as JSON from the invoke; the host decodes them by the handler's argument record into this encoding, and turns a compiled result back into the `serde_json::Value` that `JSON.stringify` of the same object would have parsed to (an integral `f64` below 2^53 as an integer), so agents see one result in both forms. API entries keep their input and output layouts (their tables' declarations).
 
 ### 4.4 Memory in compiled code
 
@@ -461,9 +467,9 @@ JSON, as every descriptor of the ABI: `luna_tsc` version, `build` (the build id)
 ```text
 examples/mixed/armor/
   Cargo.toml   crate luna-example-armor: cdylib + rlib, feature linked, build-dependency luna-tsc
-  armor.luna   the manifest, [module game.armor]
+  module.toml  the manifest, name = "game.armor"
   armor.ts     the TypeScript part (entry file)
-  build.rs     luna_tsc::build("armor.luna")
+  build.rs     luna_tsc::build("module.toml")
   src/lib.rs   the Rust part and luna_module!
   src/script.rs  Rust functions TypeScript calls
 ```
@@ -475,7 +481,7 @@ luna_abi::layout! {
     pub struct Armor = "game.armor::Armor" { reduction: f32 }
 }
 pub mod script;
-luna_abi::luna_module!(ArmorRust, manifest = "armor.luna", script = "armor.ts");
+luna_abi::luna_module!(ArmorRust, manifest = "module.toml", script = "armor.ts");
 ```
 
 `script = "armor.ts"` includes `OUT_DIR/luna_compiled.rs` and wires `luna_module_compiled`, `luna_module_call` and the compiled id range. A TypeScript-only module that is compiled gets the same crate generated in `.luna-cache/modules/<module>/` with an empty Rust part (§7.2).
@@ -533,30 +539,30 @@ Load: the Rust part's `load(host)` (through `luna.script`'s scope), then the Typ
 
 ### 7.1 The module list
 
-`project.luna` gains a `[module <name>]` section per module of the game's own, after `[project]`, beside `[singleton]` and `[importer]`:
+`luna.toml` gains a `[module."<name>"]` table per module of the game's own, beside `[project]`, `[singleton."…"]` and `[importer."…"]`:
 
-```luna
+```toml
 [project]
 name = "Gameplay"
 version = "0.1.0"
-modules = [luna.core, luna.physics, luna.logic, luna.script, game.combat, game.armor]
+modules = ["luna.core", "luna.physics", "luna.logic", "luna.script", "game.combat", "game.armor"]
 module_dirs = ["mods"]
 
-[module game.combat]
-path = "scripts/combat/combat.luna"
-form = compiled
+[module."game.combat"]
+path = "scripts/combat"
+form = "compiled"
 
-[when debug]
-form = interpreted
+[module."game.combat".when.debug]
+form = "interpreted"
 
-[module game.armor]
-path = "modules/armor/armor.luna"
-form = compiled
+[module."game.armor"]
+path = "modules/armor"
+form = "compiled"
 ```
 
-- `path` is the manifest, relative to the project root. `form` is `interpreted` (the default) or `compiled`; `[when web|native|debug|release|<tag>]` overrides it per build with the feature tags the project already has.
+- `path` is the module's directory, which holds its `module.toml`, relative to the project root. `form` is `interpreted` (the default) or `compiled`; a `when.<tag>` table (`web`, `native`, `debug`, `release` or any tag) overrides it per build with the feature tags the project already has.
 - A Rust-only module (`build = native`) is listed the same way, without `form`.
-- `module_dirs` is still scanned, for modules dropped in (mods); a module in a `[module]` section is not looked for there.
+- `module_dirs` is still scanned, for modules dropped in (mods); a module with a `[module."…"]` table is not looked for there.
 - Dependencies stay `requires` and `uses.apis` in each manifest. Modules load in dependency order, as `load_module_dirs` already retries them.
 
 ### 7.2 Building: `luna-module`
@@ -574,13 +580,13 @@ luna-module update <module> --base <build> --key <file>
 1. Loads the project's App headless, as `luna-asset` does, so every loaded module writes its contract file (§7.3).
 2. For each module whose form is `compiled` for this build: a mixed module is built from its own crate (a member of the game's workspace); a TypeScript-only one gets a crate generated in `.luna-cache/modules/<module>/` (members of the workspace `.luna-cache/modules/Cargo.toml`, one target directory for all of them).
 3. `cargo build -p <crate>` per module, natively at the build's profile (each its own `cdylib`), or for the web the generated crate `luna-project-modules` (`linked-modules/` beside the project file), which depends on every compiled module and exports `linked() -> Vec<LinkedModule>`.
-4. Copies each report to `.luna-cache/modules/<module>/report.luna` and prints per module `compiled` and `interpreted` counts and every fallback.
+4. Copies each report to `.luna-cache/modules/<module>/report.json` and prints per module `compiled` and `interpreted` counts and every fallback.
 
 Natively one crate per module keeps an edit's rebuild at the size of the module (backends §2.3); a module's types come from contract files, so modules build in any order and in parallel.
 
 ### 7.3 Contract files at build time
 
-Contract files (`.luna-cache/contracts/<module>.luna`, written by `luna.assets` when a module loads) hold components, blobs, codecs, kinds and importers today (`crates/luna-scene/src/contract.rs`). A script's types also need its requirements' **channels** (`combat.ts` reads `TriggerEvent` and `TimerFired`) and **API descriptions** (`turret.ts` uses `luna.physics`' `query`), so contract files gain `[channel]` sections (record layout, capacity, payload bound) and `[api]` sections (the description text), written the same way. `luna-tsc` reads only contract files and the module's own files: it never runs an App.
+Contract files (`.luna-cache/contracts/<module>.json`, written by `luna.assets` when a module loads) hold components, blobs, codecs, kinds and importers today (`crates/luna-scene/src/contract.rs`). A script's types also need its requirements' **channels** (`combat.ts` reads `TriggerEvent` and `TimerFired`) and **API descriptions** (`turret.ts` uses `luna.physics`' `query`), so contract files gain `channels` (record layout, capacity, payload bound) and `apis` (the descriptions), written the same way. `luna-tsc` reads only contract files and the module's own files: it never runs an App.
 
 ### 7.4 Native
 
@@ -793,7 +799,7 @@ Measured on the i5-14490F, release, pinned to cores 0–11. Chrome is headless C
 - **`script.describe`** of a module adds `functions`: `[{ key, at, form, reason }]` (`form` is `compiled`, `interpreted` or `stale`), so an agent sees which functions run at interpreter speed and why. Declarations are unchanged by the form.
 - **`script.list`** adds per module `form`, `library` (path, or the linked name), `build`, `compiled`, `interpreted`, `stale`, `library_error`, `capture_mismatches`, `enum_errors` and `build_error`.
 - **`script.eval`** is unchanged: sandboxed, on QuickJS-NG, interpreted, with the eval's grants. It can call a compiled module's API entries like any module's.
-- **Docs.** `crates/luna-script/docs/script.luna` gains the operations "compile a script module" (the `[module]` section, `luna-module build`, reading the report) and "find what runs interpreted" (`script.describe`), and the new `functions` fields.
+- **Docs.** `luna.script`'s docs gain the operations "compile a script module" (the project's `[module."…"]` table, `luna-module build`, reading the report) and "find what runs interpreted" (`script.describe`), and the new `functions` fields.
 
 ## 13. Where the code goes
 

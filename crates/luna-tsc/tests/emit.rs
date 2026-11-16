@@ -7,7 +7,7 @@ use luna_tsc::{Form, Module, Output};
 /// labels, `continue` and `break`, `Math`, helpers, the trampoline, gets, sends, commands, a
 /// capability with arguments and a record result, throws, an API entry, and calls that take the
 /// context whose arguments call functions that take it too.
-const MAIN: &str = r#"import { api, array, bool, capability, channel, component, entity, f32, f64, i16, i64, system, u8, u32, Status } from "luna";
+const MAIN: &str = r#"import { api, array, bool, capability, channel, component, entity, f32, f64, i16, i64, record, system, u8, u32, Status } from "luna";
 import type { ApiContext, CapabilityContext, Chunk, Entity } from "luna";
 
 const Body = component("t.emit::Body", {
@@ -86,26 +86,26 @@ export function load(): void {
       return { e };
     });
 
-  api.provide("t.emit.v1", {
+  api.provide(EmitV1, {
     speed(cx: ApiContext, { e }: { e: Entity }) {
       return { v: cx.registry.get(e, Body)?.speed ?? -1 };
     },
   });
 }
+
+const EmitV1 = api("t.emit.v1", { minor: 0 }, {
+  speed: {
+    since: 0, thread: "chunk",
+    input: record("t.emit.v1::In", { e: entity }), output: record("t.emit.v1::Out", { v: f64 }),
+  },
+});
 "#;
 
 fn module(name: &str) -> Module {
-    let field = |name: &str, kind: &str| serde_json::json!({ "name": name, "offset": 0, "kind": kind, "count": 1 });
-    let table = serde_json::json!({ "api": { "name": "t.emit.v1" }, "functions": [{
-        "name": "speed", "thread": "chunk",
-        "input": { "name": "t.emit.v1::In", "size": 8, "align": 8, "fields": [field("e", "entity")] },
-        "output": { "name": "t.emit.v1::Out", "size": 8, "align": 8, "fields": [field("v", "f64")] },
-    }] });
     Module {
         name: name.into(),
         files: vec![("main.ts".into(), MAIN.into())],
         contracts: Vec::new(),
-        provides: vec![table],
     }
 }
 
@@ -128,7 +128,7 @@ fn compiles_all(out: &Output) {
 fn emitted_code_compiles_without_warnings() {
     let built = luna_tsc::testing::build(
         &module("t.emit.build"),
-        "[module t.emit.build]\nversion = \"0.1.0\"\n",
+        "[module]\nname = \"t.emit.build\"\nversion = \"0.1.0\"\n",
     )
     .unwrap_or_else(|e| panic!("{e}"));
     compiles_all(&built.output);

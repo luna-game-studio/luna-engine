@@ -65,7 +65,10 @@ impl Module for ImageImporter {
             r#"{{ "api": {{ "name": "{TABLE}", "minor": 0 }}, "functions": [
                 {{ "name": "import", "since": 0, "thread": "exclusive", "input": {layout}, "output": {empty} }} ] }}"#
         );
-        ctx.provide_api(&table, import_image)?;
+        ctx.provide(
+            luna_app::ApiDesc::parse(&table).map_err(ModuleError::Failed)?,
+            import_image,
+        )?;
         let w = ctx.registry();
         w.register_blob(PIXELS);
         w.register::<Pointer>();
@@ -451,16 +454,20 @@ fn the_cook_packs_each_listed_language_s_remap_targets() {
         ),
         ("strings/fr.strings.toml".into(), fr),
         (
-            "packages/web.luna".into(),
+            "packages/web.package.toml".into(),
             format!(
-                "[package web]\nplatform = web\nprofile = release\noutput = \"out/web.lpk\"\n\
-                 languages = [en, zh-CN]\ninclude = [@textures/title.png#{TITLE}]\n"
+                "[package]\nplatform = \"web\"\nprofile = \"release\"\noutput = \"out/web.lpk\"\n\
+                 languages = [\"en\", \"zh-CN\"]\ninclude = [\"@textures/title.png#{TITLE}\"]\n"
             ),
         ),
     ]);
     let root = project("cook", &files);
-    let assets = AssetsModule::new(root.to_str().unwrap())
-        .with_project("[project]\nname = \"Game\"\nlanguages = [en, zh-CN, fr]\n");
+    let assets = AssetsModule::new(root.to_str().unwrap()).with_project(
+        luna_data::toml::parse(
+            "[project]\nname = \"Game\"\nlanguages = [\"en\", \"zh-CN\", \"fr\"]\n",
+        )
+        .unwrap(),
+    );
     let mut app = with(assets);
     app.invoke("asset.pack", json!({ "package": "web" }))
         .unwrap_or_else(|e| panic!("{e}"));
@@ -637,10 +644,10 @@ fn cook_project(test: &str, zh: &str) -> PathBuf {
         ("strings/en.strings.toml".into(), EN.into()),
         ("strings/zh-CN.strings.toml".into(), zh.into()),
         (
-            "packages/web.luna".into(),
+            "packages/web.package.toml".into(),
             format!(
-                "[package web]\nplatform = web\nprofile = release\noutput = \"out/web.lpk\"\n\
-                 languages = [en, zh-CN]\ninclude = [@textures/title.png#{TITLE}]\n"
+                "[package]\nplatform = \"web\"\nprofile = \"release\"\noutput = \"out/web.lpk\"\n\
+                 languages = [\"en\", \"zh-CN\"]\ninclude = [\"@textures/title.png#{TITLE}\"]\n"
             ),
         ),
     ]);
@@ -648,8 +655,10 @@ fn cook_project(test: &str, zh: &str) -> PathBuf {
 }
 
 fn cook_app(root: &Path) -> App {
-    let assets = AssetsModule::new(root.to_str().unwrap())
-        .with_project("[project]\nname = \"Game\"\nlanguages = [en, zh-CN]\n");
+    let assets = AssetsModule::new(root.to_str().unwrap()).with_project(
+        luna_data::toml::parse("[project]\nname = \"Game\"\nlanguages = [\"en\", \"zh-CN\"]\n")
+            .unwrap(),
+    );
     with(assets)
 }
 

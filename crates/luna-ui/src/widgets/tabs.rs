@@ -183,19 +183,23 @@ component! {
     pub struct TabsDone {}
 }
 
-luna_app::api_facade! {
+luna_app::api! {
     /// Typed calls into `luna.ui.tabs.v1`: selecting, moving and scrolling tabs from any module.
-    pub mod tabs_api = "luna.ui.tabs.v1" {
-        0 => fn select(TabSelect) -> TabsDone;
-        1 => fn select_available(TabStep) -> TabsDone;
-        2 => fn move_tab(TabMove) -> TabsDone;
-        3 => fn ensure_visible(TabSelect) -> TabsDone;
+    pub mod tabs_api = "luna.ui.tabs.v1", minor 0 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn select(TabSelect) -> TabsDone;
+        1 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, FAILED)]
+            fn select_available(TabStep) -> TabsDone;
+        2 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn move_tab(TabMove) -> TabsDone;
+        3 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn ensure_visible(TabSelect) -> TabsDone;
     }
 }
 
 /// Provides `luna.ui.tabs.v1`.
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
-    ctx.provide_api(include_str!("../../api/luna.ui.tabs.v1.luna"), entry)
+    ctx.provide(tabs_api::table(), entry)
 }
 
 fn entry(call: &mut luna_app::ApiCall) -> i32 {

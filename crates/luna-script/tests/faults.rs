@@ -369,9 +369,8 @@ export function load() {
 
 #[test]
 fn an_ungranted_write_to_another_modules_component_is_denied() {
-    let contract = "contract.components = [\"t.own::X\"]\n";
     let mut app = app();
-    script(&mut app, "t.own", contract, OWNER).unwrap();
+    script(&mut app, "t.own", "", OWNER).unwrap();
 
     let why = script(&mut app, "t.writer", "", WRITER).unwrap_err();
     assert!(matches!(why, ModuleError::Failed(_)), "{why:?}");

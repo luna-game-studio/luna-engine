@@ -1,12 +1,13 @@
-//! The project file, `project.luna`: the modules a game runs, the directories its native and
+//! The project file, `luna.toml`: the modules a game runs, the directories its native and
 //! script modules are found in, its first scene, its languages and their fonts, and the settings
-//! `luna.assets` applies (module singletons, importer defaults). [`run_project`] builds the App
-//! from it and runs it.
+//! `luna.assets` applies (module singletons, importer defaults). A pack holds it as `luna.json`.
+//! [`run_project`] builds the App from it and runs it.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use luna_app::{App, LinkedModule, Module, ModuleError, ModuleManifest};
+use luna_data::{Diagnostic, Item, Pos, Reference, Table, Value};
 use serde::Deserialize;
 
 /// Adds a module or plugin linked into the binary, or enables it again if it was disabled.
@@ -99,21 +100,22 @@ const CPUS: [&str; 2] = ["baseline", "x86-64-v3"];
 /// a table of `fonts` and `full`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Fonts {
-    /// The font references as written: `@fonts/NotoSansSC-Regular.ttf`.
+    /// The font references as written: `@fonts/NotoSansSC-Regular.ttf#kzxwez5rts`.
     pub fonts: Vec<String>,
     /// Packed whole rather than cut to the characters of the packed string tables.
     pub full: bool,
 }
 
-/// A project file (`project.luna`, kind `project`). Its directory is the project root, which
-/// every asset path is relative to.
+/// A project file (`luna.toml`): its `[project]` table, with what the other tables give. Its
+/// directory is the project root, which every asset path is relative to.
 #[derive(Clone, Debug, Default, Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Project {
     pub name: String,
     #[serde(default)]
     pub version: String,
-    /// The scene loaded at start: `@path#id`.
+    /// The scene loaded at start: `@path#id`, or `@path`.
     #[serde(default)]
     pub main_scene: Option<String>,
     /// Static modules and plugins linked into the binary, by name, in load order.
@@ -129,6 +131,10 @@ pub struct Project {
     /// The x86-64 level native module libraries are built for: `baseline` (the default) or
     /// `x86-64-v3` (AVX2, FMA, BMI2), which only such a CPU runs.
     #[serde(default)]
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        schemars(extend("enum" = ["baseline", "x86-64-v3"]))
+    )]
     pub cpu: Option<String>,
     /// The languages the game ships, BCP 47 tags, English first; when empty, English and every
     /// language a loaded string table is in.
@@ -137,7 +143,7 @@ pub struct Project {
     /// `[fonts]`: per language tag or ISO 15924 script (`Hani`), the fonts that draw its text.
     #[serde(skip)]
     pub fonts: BTreeMap<String, Fonts>,
-    /// The game's own modules, its `[module <name>]` sections, in the form each takes in this
+    /// The game's own modules, its `[module."<name>"]` tables, in the form each takes in this
     /// build.
     #[serde(skip)]
     pub module_sections: Vec<luna_scene::ModuleSection>,
@@ -152,65 +158,93 @@ pub struct Project {
     /// its compiled modules; none for a pack read from memory, as on the web.
     #[serde(skip)]
     pub pack_dir: Option<PathBuf>,
-    /// The file's text: `luna.assets` applies its `[singleton]` and `[importer]` sections.
+    /// The file's model, `when` tables kept: `luna.assets` applies its `[singleton."…"]` and
+    /// `[importer."…"]` tables.
     #[serde(skip)]
-    text: String,
-    /// A tool's App: a module of `module_dirs` or a `[module]` section that does not load is
+    model: Option<Item>,
+    /// A tool's App: a module of `module_dirs` or a `[module."…"]` table that does not load is
     /// reported and left out instead of failing the App.
     #[serde(skip)]
     pub(crate) keep_going: bool,
 }
 
+/// The tables a project file has.
+const TABLES: [&str; 5] = ["project", "singleton", "importer", "module", "fonts"];
+
+/// Errors one per line, each as `line:col: message`.
+fn lines(errors: &[Diagnostic]) -> String {
+    let lines: Vec<String> = errors.iter().map(Diagnostic::to_string).collect();
+    lines.join("\n")
+}
+
+/// `message` at `pos`, as `line:col: message`.
+fn at(pos: Pos, message: impl Into<String>) -> String {
+    Diagnostic::new(pos, message).to_string()
+}
+
 impl Project {
-    /// Reads a project file's text, `[when]` sections applied for `tags` and the project's own
-    /// `tags`. Its root is the current directory until set. Errors start with their
-    /// `line:col`.
+    /// Reads a project file's TOML ([`Project::from_item`]). Its root is the current directory
+    /// until set. Errors start with their `line:col`.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn from_text(text: &str, tags: &[&str]) -> Result<Project, String> {
-        let doc = luna_format::parse(text).map_err(|e| e.to_string())?;
-        let Some(head) = doc.sections.first().filter(|s| s.kind == "project") else {
-            return Err("a project file starts with `[project]`".into());
-        };
-        let header = |doc: &luna_format::Document| -> Result<Project, String> {
-            let only = luna_format::Document {
-                sections: doc.sections[..1].to_vec(),
+        let file = luna_data::toml::parse(text).map_err(|e| lines(&e))?;
+        Project::from_item(&file, tags)
+    }
+
+    /// Reads a project file's model, its `when` tables applied for `tags` and the project's own
+    /// `tags`. Its root is the current directory until set. Errors start with their `line:col`,
+    /// or with a JSON Pointer for a model without positions.
+    pub fn from_item(file: &Item, tags: &[&str]) -> Result<Project, String> {
+        let top = file.as_table().ok_or("a project file is a table")?;
+        if let Some((key, _)) = top.iter().find(|(k, _)| !TABLES.contains(&k.name.as_str())) {
+            let m = format!(
+                "`{}` is no table of a project; its tables are `project`, `singleton`, \
+                 `importer`, `module` and `fonts`",
+                key.name
+            );
+            return Err(at(key.at, m));
+        }
+        let head = |file: &Item| -> Result<Project, String> {
+            let Some(head) = file.as_table().and_then(|t| t.get("project")) else {
+                let m = "a project file has a [project] table";
+                return Err(at(Pos { line: 1, col: 1 }, m));
             };
-            luna_format::from_document(&only).map_err(|e| e.to_string())
+            luna_data::from_item(head).map_err(|e| lines(&e))
         };
-        let own = header(&luna_format::Document {
-            sections: vec![head.clone()],
-        })?;
-        let all: Vec<&str> = tags
-            .iter()
-            .copied()
+        // The project's own tags as written, which its `when` tables apply for too.
+        let own = head(&luna_data::when::resolve(file, &[] as &[&str]).map_err(|e| lines(&e))?)?;
+        let all: Vec<&str> = (tags.iter().copied())
             .chain(own.tags.iter().map(String::as_str))
             .collect();
-        let module_sections = luna_scene::module_sections(&doc, &all)?;
-        let doc = doc.resolve(&all);
-        for s in &doc.sections[1..] {
-            let named =
-                matches!(s.kind.as_str(), "singleton" | "importer" | "module") && s.name.is_some();
-            if !named && (s.kind != "fonts" || s.name.is_some()) {
-                let message = format!(
-                    "`[{}]` is not a section of a project; it has `[singleton <module>]`, \
-                     `[importer <importer>]`, `[module <module>]` and `[fonts]`",
-                    s.kind
-                );
-                return Err(at(s.span, message));
-            }
-        }
-        let mut project = header(&doc)?;
+        let module_sections = luna_scene::module_sections(file, &all)?;
+        let resolved = luna_data::when::resolve(file, &all).map_err(|e| lines(&e))?;
+        let mut project = head(&resolved)?;
+        let table = resolved
+            .as_table()
+            .and_then(|t| t.get("project")?.as_table());
+        let table = table.cloned().unwrap_or_default();
+        let key_at =
+            |key: &str| (table.iter().find(|(k, _)| k.name == key)).map(|(k, v)| (k.at, v.at));
         if let Some(cpu) = project.cpu.as_deref().filter(|c| !CPUS.contains(c)) {
-            let line = doc.sections[0].lines.iter().rfind(|l| l.key == "cpu");
-            let span = line.map_or(doc.sections[0].span, |l| l.span);
             let message = format!("`cpu` is {}, not `{cpu}`", CPUS.join(" or "));
-            return Err(at(span, message));
+            return Err(at(key_at("cpu").map_or(Pos::NONE, |k| k.1), message));
+        }
+        if let Some(scene) = &project.main_scene {
+            match Reference::parse(scene) {
+                Ok(Reference::Asset { part: None, .. }) => {}
+                _ => {
+                    let message = format!(
+                        "`main_scene` takes a scene file, \"@path#id\" or \"@path\", not \"{scene}\""
+                    );
+                    return Err(at(key_at("main_scene").map_or(Pos::NONE, |k| k.1), message));
+                }
+            }
         }
         project.module_sections = module_sections;
         project.tags = own.tags;
-        project.text = text.to_string();
+        project.model = Some(file.clone());
         if !project.languages.is_empty() {
-            let line = doc.sections[0].lines.iter().find(|l| l.key == "languages");
-            let span = line.map_or(doc.sections[0].span, |l| l.span);
+            let pos = key_at("languages").map_or(Pos::NONE, |k| k.0);
             // Canonical case is taken (`zh-cn`); Chinese is named by its region only (`zh-CN`).
             let spelled = |t: &String| {
                 let tag = luna_app::lang::parse(t)?;
@@ -224,11 +258,11 @@ impl Project {
             let tags = (project.languages.iter())
                 .map(spelled)
                 .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| at(span, e.0))?;
+                .map_err(|e| at(pos, e.0))?;
             if tags[0] != "en" {
                 let message = "`languages` starts with en, which every other language is \
                                translated from";
-                return Err(at(span, message.into()));
+                return Err(at(pos, message));
             }
             project.languages = tags;
         }
@@ -238,33 +272,38 @@ impl Project {
             true => vec!["en".to_string()],
             false => project.languages.clone(),
         };
-        for s in doc.sections.iter().filter(|s| s.kind == "fonts") {
-            project.fonts.extend(read_fonts(s, &listed)?);
+        if let Some(fonts) = resolved.as_table().and_then(|t| t.get("fonts")) {
+            project.fonts = read_fonts(fonts, &listed)?;
         }
         Ok(project)
     }
 
-    /// The `[module]` sections as a build with feature `tags` (and the project's own) reads
+    /// The project file's model, `when` tables kept.
+    fn model(&self) -> Item {
+        let empty = || Item::new(Value::Table(Table::new()));
+        self.model.clone().unwrap_or_else(empty)
+    }
+
+    /// The `[module."…"]` tables as a build with feature `tags` (and the project's own) reads
     /// them.
     pub fn module_sections_for(
         &self,
         tags: &[&str],
     ) -> Result<Vec<luna_scene::ModuleSection>, String> {
-        let doc = luna_format::parse(&self.text).map_err(|e| e.to_string())?;
         let all: Vec<&str> = (tags.iter().copied())
             .chain(self.tags.iter().map(String::as_str))
             .collect();
-        luna_scene::module_sections(&doc, &all)
+        luna_scene::module_sections(&self.model(), &all)
     }
 
     /// The project's `cpu` as a build with feature `tags` (and the project's own) reads it.
     pub fn cpu_for(&self, tags: &[&str]) -> Result<Option<String>, String> {
-        Ok(Project::from_text(&self.text, tags)?.cpu)
+        Ok(Project::from_item(&self.model(), tags)?.cpu)
     }
 
-    /// Reads the project file at `path` for the build's built-in feature tags; its directory is
-    /// the root. A pack (`.lpk`) is a packaged build's project instead ([`Project::from_pack`]),
-    /// mapped natively rather than read into memory.
+    /// Reads the project file at `path`, which is named `luna.toml`, for the build's built-in
+    /// feature tags; its directory is the root. A pack (`.lpk`) is a packaged build's project
+    /// instead ([`Project::from_pack`]), mapped natively rather than read into memory.
     pub fn open(path: impl AsRef<Path>) -> Result<Project, String> {
         let path = path.as_ref();
         #[cfg(not(target_arch = "wasm32"))]
@@ -276,15 +315,29 @@ impl Project {
             project.pack_dir = Some(path.parent().unwrap_or(Path::new("")).to_path_buf());
             return Ok(project);
         }
+        if path.file_name().is_none_or(|n| n != "luna.toml") {
+            return Err(format!(
+                "{} is no project file: a project is the file luna.toml in its root directory",
+                path.display()
+            ));
+        }
         let text = std::fs::read_to_string(path)
             .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        let mut project = Project::from_text(&text, &luna_app::builtin_tags())
-            .map_err(|e| format!("{}:{e}", path.display()))?;
-        project.root = path.parent().unwrap_or(Path::new("")).to_path_buf();
+        #[cfg(target_arch = "wasm32")]
+        let read: Result<Project, String> = {
+            let _ = text;
+            Err("the browser reads no TOML; it runs a pack".into())
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let read = Project::from_text(&text, &luna_app::builtin_tags());
+        let mut project = read.map_err(|e| format!("{}:{e}", path.display()))?;
+        // `luna.toml` alone names the current directory's.
+        let root = path.parent().filter(|p| !p.as_os_str().is_empty());
+        project.root = root.unwrap_or(Path::new(".")).to_path_buf();
         Ok(project)
     }
 
-    /// A packaged build's project: the pack's `project.luna`, read for the build's built-in
+    /// A packaged build's project: the pack's `luna.json`, read for the build's built-in
     /// feature tags, with the pack mounted and no root to read files from.
     pub fn from_pack(bytes: impl AsRef<[u8]> + Send + Sync + 'static) -> Result<Project, String> {
         Project::packaged(luna_scene::Pack::read(bytes)?)
@@ -292,12 +345,13 @@ impl Project {
 
     /// The project of `pack`, mounted, as [`Project::from_pack`] reads it.
     fn packaged(pack: luna_scene::Pack) -> Result<Project, String> {
-        let text = pack
-            .get_path("project.luna")
-            .map(|e| String::from_utf8_lossy(e.data).into_owned())
-            .ok_or("the pack holds no `project.luna`")?;
-        let mut project = Project::from_text(&text, &luna_app::builtin_tags())
-            .map_err(|e| format!("project.luna:{e}"))?;
+        let entry = pack
+            .get_path("luna.json")
+            .ok_or("the pack holds no `luna.json`")?;
+        let file = luna_data::json::parse(&String::from_utf8_lossy(entry.data));
+        let file = file.map_err(|e| format!("luna.json: {}", lines(&e)))?;
+        let mut project = Project::from_item(&file, &luna_app::builtin_tags())
+            .map_err(|e| format!("luna.json: {e}"))?;
         project.packs = vec![pack];
         Ok(project)
     }
@@ -305,9 +359,9 @@ impl Project {
     /// Builds the App: adds the project's tags, `luna.scene` and `luna.assets` over the root
     /// (first, whatever their place in `modules`: other modules register data kinds with
     /// `luna.assets` as they load), each of `modules` from `linked` or else the engine's
-    /// [`modules`], the modules of the `[module]` sections and the native and script modules
-    /// below `module_dirs`, and loads `main_scene`. `luna.assets` writes the `[singleton]`
-    /// sections to each module's singleton as it loads and takes the `[importer]` sections as
+    /// [`modules`], the modules of the `[module."…"]` tables and the native and script modules
+    /// below `module_dirs`, and loads `main_scene`. `luna.assets` writes the `[singleton."…"]`
+    /// tables to each module's singleton as it loads and takes the `[importer."…"]` tables as
     /// import defaults.
     pub fn app(&self, linked: &Linked) -> Result<App, String> {
         self.app_with(linked, &[])
@@ -315,9 +369,9 @@ impl Project {
 
     /// [`Project::app`] with `natives`, the module crates a web build links in instead of
     /// loading libraries, dependencies first. Each is added, or named to `luna.script` as the
-    /// library of the script module whose manifest it holds, before the `[module]` sections
+    /// library of the script module whose manifest it holds, before the `[module."…"]` tables
     /// and `module_dirs` load, so their modules may require it. Each script module of a
-    /// `[module]` section runs in its form: natively a `compiled` one's library is
+    /// `[module."…"]` table runs in its form: natively a `compiled` one's library is
     /// [`luna_scene::library_file`] below [`luna_scene::library_dir`] (beside a packaged
     /// build's pack, in `modules/`), and one that is missing or does not link leaves the module
     /// interpreted, which `script.list` says; `jit` has the typed tier compile it as it loads.
@@ -349,17 +403,29 @@ impl Project {
         let tags: Vec<&str> = self.tags.iter().map(String::as_str).collect();
         app.add_tags(&tags);
         let root = self.root.to_string_lossy();
+        // What the build links in, a contract file of anything else serves no docs.
+        let mut statics: Vec<String> = (engine.iter().map(|(n, _)| n.to_string()))
+            .chain(linked.iter().map(|(n, _)| n.to_string()))
+            .collect();
+        let app_tags = app.tags();
+        let linked_names = natives
+            .iter()
+            .map(|n| ModuleManifest::from_json(n.manifest, &app_tags));
+        statics.extend(linked_names.filter_map(Result::ok).map(|m| m.name));
         let assets = luna_scene::AssetsModule::new(root)
-            .with_project(self.text.clone())
-            .with_packs(self.packs.clone());
+            .with_project(self.model())
+            .with_packs(self.packs.clone())
+            .with_static_modules(statics);
         let added = app
             .add_module(luna_scene::SceneModule)
             .and_then(|()| app.add_module(assets));
         added.map_err(|e| format!("adding luna.scene and luna.assets: {e}"))?;
+        #[cfg(not(target_arch = "wasm32"))]
+        luna_scene::set_project_schema(&app.registry, luna_scene::schema_of::<Project>());
         // A cook writes no pack whose project a game could not read.
-        luna_scene::check_packed_project(&app.registry, |text, tags| {
+        luna_scene::check_packed_project(&app.registry, |file, tags| {
             let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
-            Project::from_text(text, &tags).map(drop)
+            Project::from_item(file, &tags).map(drop)
         });
         for name in &self.modules {
             if app.module(name).is_none() {
@@ -388,13 +454,11 @@ impl Project {
         for (key, fonts) in &self.fonts {
             let mut entities = Vec::new();
             for font in &fonts.fonts {
-                let loaded = match luna_format::Value::parse_one(font) {
-                    Ok(luna_format::Value::Asset { path, id, .. }) => {
-                        match id.and_then(|id| luna_format::AssetId::parse(&id).ok()) {
-                            Some(id) => luna_scene::load_asset(w, id.bits(), &path),
-                            None => luna_scene::load_path(w, &path),
-                        }
-                    }
+                let loaded = match Reference::parse(font) {
+                    Ok(Reference::Asset { path, id, .. }) => match id {
+                        Some(id) => luna_scene::load_asset(w, id.bits(), &path),
+                        None => luna_scene::load_path(w, &path),
+                    },
                     _ => Err("not a font reference".into()),
                 };
                 let e = loaded.map_err(|e| format!("loading `{font}` of `[fonts]` {key}: {e}"))?;
@@ -421,7 +485,7 @@ impl Project {
     }
 
     /// Names to `luna.script` each module library: those of `linked` by the module their
-    /// manifest names, and natively the file of each script module of a `[module]` section
+    /// manifest names, and natively the file of each script module of a `[module."…"]` table
     /// whose form is `compiled`, or that has Rust beside its script (a module crate, whose Rust
     /// part runs from the library in every form). A compiled module with no library in this
     /// build is named as missing, with why. Sets each section's form and typed tier: a
@@ -435,25 +499,25 @@ impl Project {
         let tags = app.tags();
         let mut named = Vec::new();
         for l in linked {
-            let manifest = ModuleManifest::from_text(l.manifest, &tags)
+            let manifest = ModuleManifest::from_json(l.manifest, &tags)
                 .map_err(|e| format!("a linked module library's manifest: {e}"))?;
             add_library(app, &manifest.name, Library::Linked(*l));
             named.push(manifest.name);
         }
         let dir = self.library_dir();
         for s in &self.module_sections {
-            if self.script_entry(&s.path).is_none() {
+            // One without its manifest fails as it loads.
+            let Ok((_, manifest)) = self.manifest_of(s, &tags) else {
+                continue;
+            };
+            if manifest.script.is_none() {
                 continue;
             }
             let file = dir
                 .as_ref()
                 .map(|d| d.join(luna_scene::library_file(&s.name)));
             let in_crate = match self.packs.is_empty() {
-                true => self
-                    .root
-                    .join(&s.path)
-                    .with_file_name("Cargo.toml")
-                    .is_file(),
+                true => self.root.join(&s.path).join("Cargo.toml").is_file(),
                 false => file.as_ref().is_some_and(|f| f.is_file()),
             };
             let has = named.contains(&s.name)
@@ -476,7 +540,7 @@ impl Project {
         Ok(())
     }
 
-    /// Where the libraries of the `[module]` sections are: natively below the root's
+    /// Where the libraries of the `[module."…"]` tables are: natively below the root's
     /// [`luna_scene::library_dir`] for this build's profile, or a packaged build's `modules/`
     /// beside its pack; none on the web or for a pack read from memory.
     fn library_dir(&self) -> Option<PathBuf> {
@@ -495,16 +559,37 @@ impl Project {
         }
     }
 
-    /// The script beside the manifest at `path` (`<stem>.ts` or `.js`), if there is one.
-    fn script_entry(&self, path: &str) -> Option<String> {
-        let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
-        let stem = file.strip_suffix(".luna").unwrap_or(file);
-        let entries = [".ts", ".js"].map(|ext| format!("{stem}{ext}"));
-        let at = |entry: &String| match dir {
-            "" => entry.clone(),
-            dir => format!("{dir}/{entry}"),
+    /// The path and the manifest of the module of `section`, read for `tags`: `module.json`
+    /// of its directory in [`Project::packs`] when there are any, else its `module.toml` below
+    /// the root.
+    fn manifest_of<T: AsRef<str>>(
+        &self,
+        section: &luna_scene::ModuleSection,
+        tags: &[T],
+    ) -> Result<(String, ModuleManifest), String> {
+        let path = match self.packs.is_empty() {
+            true => luna_scene::module_manifest_at(&self.root, section)?,
+            false => {
+                let path = luna_scene::module_manifest_path(section, true);
+                let file = self.read(&path).map(|t| luna_data::json::parse(&t));
+                let file = file.transpose().map_err(|e| format!("{path}:{}", e[0]))?;
+                luna_scene::module_manifest(section, &path, file.as_ref())?;
+                path
+            }
         };
-        entries.into_iter().find(|e| self.read(&at(e)).is_some())
+        Ok((path.clone(), self.manifest(&path, tags)?))
+    }
+
+    /// The manifest at `path`: TOML below the root, JSON in [`Project::packs`].
+    fn manifest<T: AsRef<str>>(&self, path: &str, tags: &[T]) -> Result<ModuleManifest, String> {
+        let text = self
+            .read(path)
+            .ok_or_else(|| format!("{path}: no such file"))?;
+        let manifest = match self.packs.is_empty() {
+            true => ModuleManifest::from_text(&text, tags),
+            false => ModuleManifest::from_json(&text, tags),
+        };
+        manifest.map_err(|e| format!("{path}:{e}"))
     }
 
     /// The operations the packs hold, as `(module, JSON)` from `docs/<module>.json`, oldest
@@ -568,62 +653,61 @@ impl Project {
         out
     }
 
-    /// Loads the manifests of the `[module]` sections and those below `module_dirs` of
-    /// modules no section lists: a script module (`<stem>.ts` or `.js` beside it) through
-    /// `luna.script`, a native one from its library beside it. Manifests are tried again while
-    /// some load, so one may need another found after it.
+    /// Loads the manifests of the `[module."…"]` tables and those below `module_dirs` of
+    /// modules no table lists (`module.toml`, or `module.json` in a pack): one whose `script`
+    /// names its entry file through `luna.script`, one whose `library` names its library from
+    /// that library beside it. Manifests are tried again while some load, so one may need
+    /// another found after it.
     fn load_modules(&self, app: &mut App) -> Result<(), String> {
-        // The kind and name of a manifest's first section.
-        let header = |text: &str| {
-            let first = luna_format::parse(text).ok()?.sections.into_iter().next()?;
-            Some((first.kind, first.name))
-        };
-        // Each manifest, its text, and whether a `[module]` section lists it.
-        let mut pending: Vec<(String, String, bool)> = Vec::new();
+        let tags = app.tags();
+        // A manifest that does not read fails the load, or with `keep_going` is reported and
+        // left out.
+        fn read<T>(manifest: Result<T, String>, keep_going: bool) -> Result<Option<T>, String> {
+            match manifest {
+                Err(e) if keep_going => {
+                    eprintln!("{e}");
+                    Ok(None)
+                }
+                m => m.map(Some),
+            }
+        }
+        // Each manifest's path, the manifest, and whether a `[module."…"]` table lists it.
+        let mut pending: Vec<(String, ModuleManifest, bool)> = Vec::new();
         for s in &self.module_sections {
             // A module crate a web build links in is there already.
             if app.module(&s.name).is_some() {
                 continue;
             }
-            let text = (self.read(&s.path))
-                .ok_or_else(|| format!("`[module {}]`: no manifest `{}`", s.name, s.path))?;
-            let named = header(&text).and_then(|(_, n)| n);
-            if named.as_deref() != Some(s.name.as_str()) {
-                return Err(format!(
-                    "`[module {}]` names `{}`, the manifest of `{}`",
-                    s.name,
-                    s.path,
-                    named.as_deref().unwrap_or("no module")
-                ));
+            if let Some((path, manifest)) = read(self.manifest_of(s, &tags), self.keep_going)? {
+                pending.push((path, manifest, true));
             }
-            pending.push((s.path.clone(), text, true));
         }
-        let listed = |name: &Option<String>| {
-            let sections = self.module_sections.iter();
-            sections.map(|s| Some(&s.name)).any(|n| n == name.as_ref())
+        let file = match self.packs.is_empty() {
+            true => "module.toml",
+            false => "module.json",
         };
         let mut found = Vec::new();
         for dir in &self.module_dirs {
             for path in self.files_below(dir) {
-                let Some(text) = path.ends_with(".luna").then(|| self.read(&path)).flatten() else {
+                if path.rsplit('/').next() != Some(file) {
+                    continue;
+                }
+                let Some(manifest) = read(self.manifest(&path, &tags), self.keep_going)? else {
                     continue;
                 };
-                match header(&text) {
-                    Some((kind, name)) if kind == "module" && !listed(&name) => {
-                        found.push((path, text, false))
-                    }
-                    _ => {}
+                if !self.module_sections.iter().any(|s| s.name == manifest.name) {
+                    found.push((path, manifest, false));
                 }
             }
         }
-        found.sort();
+        found.sort_by(|a, b| a.0.cmp(&b.0));
         pending.extend(found);
         while !pending.is_empty() {
             let mut failed = Vec::new();
             let before = pending.len();
-            for (path, text, listed) in pending {
-                if let Err(e) = self.load_module(app, &path, &text, listed) {
-                    failed.push((path, text, listed, e));
+            for (path, manifest, listed) in pending {
+                if let Err(e) = self.load_module(app, &path, &manifest, listed) {
+                    failed.push((path, manifest, listed, e));
                 }
             }
             if failed.len() == before && self.keep_going {
@@ -636,25 +720,30 @@ impl Project {
                 let (path, _, _, e) = &failed[0];
                 return Err(format!("loading the module `{path}`: {e}"));
             }
-            pending = failed.into_iter().map(|(p, t, l, _)| (p, t, l)).collect();
+            pending = failed.into_iter().map(|(p, m, l, _)| (p, m, l)).collect();
         }
         Ok(())
     }
 
-    /// Loads the module of the manifest at `path` with `text`: a script module through
-    /// `luna.script`, else a native one from its library, which for a module crate a
-    /// `[module]` section lists (`listed`) is in the sections' library directory, and else
-    /// beside the manifest.
+    /// Loads the module of `manifest`, at `path`: a script module through `luna.script`, else a
+    /// native one from its library, which for a module crate a `[module."…"]` table lists
+    /// (`listed`) is in the tables' library directory, and else beside the manifest.
     fn load_module(
         &self,
         app: &mut App,
         path: &str,
-        text: &str,
+        manifest: &ModuleManifest,
         listed: bool,
     ) -> Result<String, ModuleError> {
-        let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
-        let stem = file.strip_suffix(".luna").unwrap_or(file);
-        if let Some(entry) = self.script_entry(path) {
+        let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+        let name = &manifest.name;
+        if manifest.script.is_some() && manifest.library.is_some() {
+            return Err(ModuleError::Failed(format!(
+                "the manifest of `{name}` names both `script`, a script module's entry file, and \
+                 `library`, a native module's library; a module is one or the other"
+            )));
+        }
+        if manifest.script.is_some() {
             if self.packs.is_empty() {
                 return luna_script::load(app, self.root.join(path));
             }
@@ -665,23 +754,29 @@ impl Project {
                 .filter_map(|p| Some((p.strip_prefix(&prefix)?.to_string(), self.read(&p)?)))
                 .collect();
             let files = files.iter().map(|(p, t)| (p.as_str(), t.as_str()));
-            return luna_script::load_files(app, text, &entry, files);
+            let json = self.read(path).unwrap_or_default();
+            return luna_script::load_files(app, &json, files);
         }
         if listed {
-            let name =
-                ModuleManifest::from_text(text, &app.tags()).map_or(String::new(), |m| m.name);
             let Some(library) = self.library_dir() else {
                 return Err(ModuleError::Failed(format!(
                     "`{name}` is a module crate, and this build links in no library of it"
                 )));
             };
-            let library = library.join(luna_scene::library_file(&name));
+            let library = library.join(luna_scene::library_file(name));
             // Checked before the library opens: on a CPU without its level it would fault.
             if let Some(why) = luna_scene::library_cpu_refused(&library) {
                 return Err(ModuleError::Failed(format!("`{name}`: {why}")));
             }
-            return app.load_hot_module_with(library, text, &self.root.join(dir));
+            let at = self.root.join(dir);
+            return app.load_hot_module_with(library, manifest.clone(), &at);
         }
+        let Some(stem) = &manifest.library else {
+            return Err(ModuleError::Failed(format!(
+                "the manifest of `{name}` names neither `script`, a script module's entry file, \
+                 nor `library`, a native module's library"
+            )));
+        };
         let (prefix, ext) = (
             std::env::consts::DLL_PREFIX,
             std::env::consts::DLL_EXTENSION,
@@ -691,11 +786,11 @@ impl Project {
             .map(|f| self.root.join(dir).join(f))
             .find(|f| self.packs.is_empty() && f.is_file());
         match library {
-            Some(library) => app.load_hot_module(library),
+            Some(library) => {
+                app.load_hot_module_with(library, manifest.clone(), &self.root.join(dir))
+            }
             None => Err(ModuleError::Failed(format!(
-                "no library `{prefix}{stem}.{ext}` and no script `{stem}.ts` beside it; \
-                 its manifest names module `{}`",
-                ModuleManifest::from_text(text, &app.tags()).map_or("?".into(), |m| m.name)
+                "`{name}`: no library `{prefix}{stem}.{ext}` or `{stem}.{ext}` beside its manifest"
             ))),
         }
     }
@@ -706,84 +801,75 @@ impl Project {
         let Some(scene) = &self.main_scene else {
             return Ok(());
         };
-        let bad = || format!("`main_scene` takes a scene file, `@path#id`, not `{scene}`");
-        let (path, id) = match luna_format::Value::parse_one(scene) {
-            Ok(luna_format::Value::Asset {
+        let (path, id) = match Reference::parse(scene) {
+            Ok(Reference::Asset {
                 path,
-                id: Some(id),
+                id,
                 part: None,
             }) => (path, id),
-            _ => return Err(bad()),
+            _ => return Err(format!("`main_scene` takes a scene file, not `{scene}`")),
         };
-        let id = luna_format::AssetId::parse(&id).map_err(|_| bad())?.bits();
-        let path = luna_scene::asset_path(&app.registry, id).unwrap_or(path);
+        let found = id.and_then(|id| luna_scene::asset_path(&app.registry, id.bits()));
+        let path = found.unwrap_or(path);
         app.invoke("scene.load", serde_json::json!({ "path": path }))
             .map(drop)
             .map_err(|e| format!("loading the main scene `{path}`: {e}"))
     }
 }
 
-/// `message` at `span`, as `line:col: message`.
-fn at(span: luna_format::Span, message: String) -> String {
-    let e = luna_format::Error {
-        line: span.line,
-        col: span.col,
-        message,
-    };
-    e.to_string()
-}
-
-/// The entries of a `[fonts]` section: per key, a script or one of `languages`
+/// The entries of a `[fonts]` table: per key, a script or one of `languages`
 /// ([`luna_i18n::font_key`], kept as it reads it), an array of font references, or a table of
 /// `fonts` (that array) and `full`.
-fn read_fonts(
-    s: &luna_format::Section,
-    languages: &[String],
-) -> Result<BTreeMap<String, Fonts>, String> {
-    use luna_format::{Op, Value};
-    let refs = |v: &Value| match v {
-        Value::List(l) if l.iter().all(|f| matches!(f, Value::Asset { .. })) => {
-            Some(l.iter().map(Value::to_text).collect())
-        }
+fn read_fonts(fonts: &Item, languages: &[String]) -> Result<BTreeMap<String, Fonts>, String> {
+    let Some(table) = fonts.as_table() else {
+        return Err(at(fonts.at, "[fonts] is a table of languages and scripts"));
+    };
+    let refs = |v: &Item| match &v.value {
+        Value::Array(list) => (list.iter())
+            .map(|f| match f.as_str().map(Reference::parse) {
+                Some(Ok(Reference::Asset { .. })) => f.as_str().map(str::to_string),
+                _ => None,
+            })
+            .collect::<Option<Vec<String>>>(),
         _ => None,
     };
     let mut out = BTreeMap::new();
-    for line in &s.lines {
-        let key = &line.key;
+    for (key, value) in table.iter() {
         let wrong = || {
             let message = format!(
-                "`{key}` takes an array of font references (`[@fonts/…]`) or a table of \
-                 `fonts` and `full`"
+                "`{}` takes an array of font references ([\"@fonts/…\"]) or a table of \
+                 `fonts` and `full`",
+                key.name
             );
-            at(line.span, message)
+            at(key.at, message)
         };
-        let Op::Set(value) = &line.op else {
-            return Err(wrong());
-        };
-        let fonts = match value {
-            Value::Map(fields) => {
+        let fonts = match &value.value {
+            Value::Table(fields) => {
                 let mut fonts = Fonts::default();
-                for (k, v) in fields {
-                    match (k.as_str(), v) {
-                        ("fonts", v) => fonts.fonts = refs(v).ok_or_else(wrong)?,
+                for (k, v) in fields.iter() {
+                    match (k.name.as_str(), &v.value) {
+                        ("fonts", _) => fonts.fonts = refs(v).ok_or_else(wrong)?,
                         ("full", Value::Bool(b)) => fonts.full = *b,
                         _ => {
-                            let message = format!("`{key}` takes `fonts` and `full`, not `{k}`");
-                            return Err(at(line.span, message));
+                            let message = format!(
+                                "`{}` takes `fonts` and `full`, not `{}`",
+                                key.name, k.name
+                            );
+                            return Err(at(k.at, message));
                         }
                     }
                 }
                 fonts
             }
-            v => Fonts {
-                fonts: refs(v).ok_or_else(wrong)?,
+            _ => Fonts {
+                fonts: refs(value).ok_or_else(wrong)?,
                 full: false,
             },
         };
-        let key = match luna_i18n::font_key(key, languages) {
+        let key = match luna_i18n::font_key(&key.name, languages) {
             Ok(luna_i18n::FontKey::Language(tag)) => tag,
             Ok(luna_i18n::FontKey::Script(s)) => String::from_utf8_lossy(&s).into_owned(),
-            Err(e) => return Err(at(line.span, e.0)),
+            Err(e) => return Err(at(key.at, e.0)),
         };
         out.insert(key, fonts);
     }

@@ -91,19 +91,23 @@ component! {
     pub struct FoldableDone {}
 }
 
-luna_app::api_facade! {
+luna_app::api! {
     /// Typed calls into `luna.ui.foldable.v1`: folding, groups and title bars from any module.
-    pub mod foldable_api = "luna.ui.foldable.v1" {
-        0 => fn set_folded(FoldableFold) -> FoldableDone;
-        1 => fn set_group(FoldableJoin) -> FoldableDone;
-        2 => fn set_allow_folding_all(FoldableAllow) -> FoldableDone;
-        3 => fn title_bar_control(FoldableTitleControl) -> FoldableDone;
+    pub mod foldable_api = "luna.ui.foldable.v1", minor 0 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn set_folded(FoldableFold) -> FoldableDone;
+        1 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn set_group(FoldableJoin) -> FoldableDone;
+        2 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn set_allow_folding_all(FoldableAllow) -> FoldableDone;
+        3 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn title_bar_control(FoldableTitleControl) -> FoldableDone;
     }
 }
 
 /// Provides `luna.ui.foldable.v1`.
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
-    ctx.provide_api(include_str!("../../api/luna.ui.foldable.v1.luna"), entry)
+    ctx.provide(foldable_api::table(), entry)
 }
 
 fn entry(call: &mut luna_app::ApiCall) -> i32 {

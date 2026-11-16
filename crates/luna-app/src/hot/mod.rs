@@ -36,7 +36,7 @@ pub(crate) enum Source {
 
 /// A hot module as the App's module list sees it.
 pub(crate) struct HotModule {
-    /// From the sidecar, with `build` set by the host.
+    /// From its `module.toml` or JSON form, with `build` set by the host.
     manifest: ModuleManifest,
     source: Source,
     code: Option<Arc<Code>>,
@@ -700,7 +700,7 @@ impl HostScope for Scope<'_, '_> {
             .map_err(invalid)
             .and_then(|desc| {
                 let serve = move |call: &mut ApiCall| serve(&code, api, call);
-                ctx.provide(desc, Box::new(serve)).map_err(module)
+                ctx.provide(desc, serve).map_err(module)
             });
         r.map_or_else(|e| self.fail(e), |()| status::OK)
     }

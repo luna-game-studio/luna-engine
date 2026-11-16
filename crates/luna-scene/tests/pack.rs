@@ -13,7 +13,7 @@ fn entries() -> Vec<PackEntry> {
         entry(7, "scene", "scenes/main.scene.toml", b"main scene"),
         entry(0, "raw", "fonts/LICENSE.txt", b"license"),
         entry(3, "import", "a.png", b"pixels"),
-        entry(0, "project", "project.luna", b"[project]\n"),
+        entry(0, "project", "luna.json", b"{\"project\":{}}"),
     ]
 }
 
@@ -32,14 +32,17 @@ fn a_pack_round_trips_and_finds_assets_by_id_and_path() {
     assert_eq!(pack.get_path("a.png").unwrap().id, 3);
     let raw = pack.get_path("fonts/LICENSE.txt").unwrap();
     assert_eq!((raw.id, raw.kind, raw.data), (0, "raw", &b"license"[..]));
-    assert_eq!(pack.get_path("project.luna").unwrap().data, b"[project]\n");
+    assert_eq!(
+        pack.get_path("luna.json").unwrap().data,
+        b"{\"project\":{}}"
+    );
     assert!(pack.get_path("b.png").is_none());
     let order: Vec<(u64, &str)> = pack.entries().map(|e| (e.id, e.path)).collect();
     assert_eq!(
         order,
         [
             (0, "fonts/LICENSE.txt"),
-            (0, "project.luna"),
+            (0, "luna.json"),
             (3, "a.png"),
             (7, "scenes/main.scene.toml")
         ],
@@ -93,8 +96,8 @@ fn a_mapped_pack_reads_the_same_entries_as_one_in_memory() {
     assert_eq!(all(&mapped), all(&read));
     assert_eq!(mapped.get(3).unwrap().data, b"pixels");
     assert_eq!(
-        mapped.get_path("project.luna").unwrap().data,
-        b"[project]\n"
+        mapped.get_path("luna.json").unwrap().data,
+        b"{\"project\":{}}"
     );
 
     let bad = dir.join("mapped-bad.lpk");
@@ -207,25 +210,34 @@ fn cook_docs(test: &str, package: &str) -> Pack {
     Pack::read(std::fs::read(root.join("out/web.lpk")).unwrap()).unwrap()
 }
 
-/// An empty project at a fresh root with `package` as `packages/web.luna`, and an App on it.
+/// An empty project at a fresh root with `package` as `packages/web.package.toml`, and an App
+/// on it.
 fn docs_project(test: &str, package: &str) -> (std::path::PathBuf, luna_app::App) {
+    project_at(test, "[project]\nname = \"docs\"\n", package)
+}
+
+/// A project of `luna.toml` text `project` at a fresh root with `package` as
+/// `packages/web.package.toml`, and an App on it.
+fn project_at(test: &str, project: &str, package: &str) -> (std::path::PathBuf, luna_app::App) {
     let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(test);
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("packages")).unwrap();
-    std::fs::write(root.join("packages/web.luna"), package).unwrap();
+    std::fs::write(root.join("luna.toml"), project).unwrap();
+    std::fs::write(root.join("packages/web.package.toml"), package).unwrap();
     let mut app = luna_app::App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
-    let assets = luna_scene::AssetsModule::new(root.to_str().unwrap())
-        .with_project("[project]\nname = \"docs\"\n");
+    let project = luna_data::toml::parse(project).unwrap();
+    let assets = luna_scene::AssetsModule::new(root.to_str().unwrap()).with_project(project);
     app.add_module(assets).unwrap();
     (root, app)
 }
 
-const WEB: &str = "[package web]\nplatform = web\nprofile = release\noutput = \"out/web.lpk\"\n";
+const WEB: &str =
+    "[package]\nplatform = \"web\"\nprofile = \"release\"\noutput = \"out/web.lpk\"\n";
 
 #[test]
 fn a_package_with_docs_holds_each_enabled_module_s_operations_as_json() {
-    let pack = cook_docs("pack-docs", &format!("{WEB}docs = [en]\n"));
+    let pack = cook_docs("pack-docs", &format!("{WEB}docs = [\"en\"]\n"));
     let operations = |module: &str| -> Vec<luna_app::DocEntry> {
         let entry = pack.get_path(&format!("docs/{module}.json")).unwrap();
         assert_eq!(entry.kind, "docs");
@@ -259,7 +271,7 @@ fn a_package_with_docs_holds_each_enabled_module_s_operations_as_json() {
 
 #[test]
 fn a_package_with_docs_holds_each_module_s_component_and_channel_entries_as_json() {
-    let pack = cook_docs("pack-components", &format!("{WEB}docs = [en]\n"));
+    let pack = cook_docs("pack-components", &format!("{WEB}docs = [\"en\"]\n"));
     let entries = |module: &str| -> Vec<luna_app::DocEntry> {
         let entry = pack.get_path(&format!("docs/{module}.json")).unwrap();
         serde_json::from_slice(entry.data).unwrap()
@@ -283,7 +295,7 @@ fn a_package_with_docs_holds_each_module_s_component_and_channel_entries_as_json
     assert_eq!(
         kind_of("docs.get"),
         None,
-        "reference entries of .luna files stay out"
+        "a capability's entry is generated from its descriptor, not packed"
     );
 }
 
@@ -323,7 +335,7 @@ fn source_in<'a>(file: &'a str, id: &str) -> &'a str {
 
 #[test]
 fn a_package_listing_zh_cn_holds_each_module_s_translations_as_json() {
-    let (root, mut app) = docs_project("pack-zh-cn", &format!("{WEB}docs = [en, zh-CN]\n"));
+    let (root, mut app) = docs_project("pack-zh-cn", &format!("{WEB}docs = [\"en\", \"zh-CN\"]\n"));
     app.invoke("asset.pack", serde_json::json!({ "package": "web" }))
         .unwrap();
     let pack = Pack::read(std::fs::read(root.join("out/web.lpk")).unwrap()).unwrap();
@@ -397,7 +409,7 @@ fn a_package_listing_zh_cn_holds_the_module_s_table_as_json() {
         &ours[end..]
     );
     std::fs::write(dir.join("zh-CN.docs.toml"), table).unwrap();
-    let (root, mut app) = docs_project("pack-table", &format!("{WEB}docs = [en, zh-CN]\n"));
+    let (root, mut app) = docs_project("pack-table", &format!("{WEB}docs = [\"en\", \"zh-CN\"]\n"));
     app.set_docs_root(Some(docs));
     app.invoke("asset.pack", serde_json::json!({ "package": "web" }))
         .unwrap();
@@ -417,7 +429,7 @@ fn a_package_listing_zh_cn_holds_the_module_s_table_as_json() {
 
 #[test]
 fn a_package_listing_only_en_holds_no_translation() {
-    let pack = cook_docs("pack-only-en", &format!("{WEB}docs = [en]\n"));
+    let pack = cook_docs("pack-only-en", &format!("{WEB}docs = [\"en\"]\n"));
     assert!(pack.get_path("docs/luna.scene.json").is_some());
     let translated: Vec<&str> = pack
         .entries()
@@ -435,7 +447,7 @@ fn a_docs_language_spelled_otherwise_than_the_docs_spell_it_is_refused() {
         ("zh-cn", "zh-CN"),
         ("zh_CN", "zh-CN"),
     ] {
-        let text = format!("{WEB}docs = [en, {listed}]\n");
+        let text = format!("{WEB}docs = [\"en\", \"{listed}\"]\n");
         let refused = luna_scene::Package::from_text(&text).unwrap_err();
         assert!(refused.starts_with("5:1: "), "{refused}");
         assert!(
@@ -443,15 +455,15 @@ fn a_docs_language_spelled_otherwise_than_the_docs_spell_it_is_refused() {
             "{refused}"
         );
     }
-    let refused = luna_scene::Package::from_text(&format!("{WEB}docs = [EN]\n")).unwrap_err();
+    let refused = luna_scene::Package::from_text(&format!("{WEB}docs = [\"EN\"]\n")).unwrap_err();
     assert!(refused.contains("write `en`"), "{refused}");
-    let ok = luna_scene::Package::from_text(&format!("{WEB}docs = [en, zh-CN, fr]\n"));
+    let ok = luna_scene::Package::from_text(&format!("{WEB}docs = [\"en\", \"zh-CN\", \"fr\"]\n"));
     assert_eq!(ok.unwrap().docs, ["en", "zh-CN", "fr"]);
 }
 
 #[test]
 fn packing_a_language_no_enabled_module_is_translated_into_fails() {
-    let (_, mut app) = docs_project("pack-fr", &format!("{WEB}docs = [en, fr]\n"));
+    let (_, mut app) = docs_project("pack-fr", &format!("{WEB}docs = [\"en\", \"fr\"]\n"));
     let refused = app
         .invoke("asset.pack", serde_json::json!({ "package": "web" }))
         .unwrap_err();
@@ -461,4 +473,131 @@ fn packing_a_language_no_enabled_module_is_translated_into_fails() {
         message.contains("docs lists `fr`, but no enabled module's docs are translated into it"),
         "{message}"
     );
+}
+
+/// A project with a `when` table, a singleton table and an importer's defaults.
+const GAME: &str = "# The game's project.\n[project]\nname = \"Game\"\nversion = \"0.1.0\"\n\n\
+                    [project.when.debug]\nversion = \"0.1.0-dev\"\n\n\
+                    [singleton.\"luna.assets\"]\nAssetSettings = { idle_ms = 500 }\n\n\
+                    [importer.\"game.text\"]\nTextImport = { repeat = 2 }\n";
+
+/// Cooks the `web` package of the App's project: the pack's bytes.
+fn pack_bytes(root: &std::path::Path, app: &mut luna_app::App) -> Vec<u8> {
+    app.invoke("asset.pack", serde_json::json!({ "package": "web" }))
+        .unwrap();
+    std::fs::read(root.join("out/web.lpk")).unwrap()
+}
+
+#[test]
+fn the_pack_holds_the_project_as_json_and_two_cooks_write_the_same_bytes() {
+    let package =
+        format!("{WEB}\n[singleton.\"luna.assets\".when.web]\nAssetSettings.sweep_ms = 250\n");
+    let (root, mut app) = project_at("pack-project", GAME, &package);
+    let bytes = pack_bytes(&root, &mut app);
+    let pack = Pack::read(bytes.clone()).unwrap();
+    let project = pack.get_path("luna.json").unwrap();
+    assert_eq!(project.kind, "project");
+    // Sorted keys, `when` tables kept, the package's singleton tables merged in, and no
+    // importer defaults: they are for cooking only.
+    assert_eq!(
+        std::str::from_utf8(project.data).unwrap(),
+        r#"{"project":{"name":"Game","version":"0.1.0","when":{"debug":{"version":"0.1.0-dev"}}},"singleton":{"luna.assets":{"AssetSettings":{"idle_ms":500},"when":{"web":{"AssetSettings":{"sweep_ms":250}}}}}}"#
+    );
+    let paths: Vec<&str> = pack.entries().map(|e| e.path).collect();
+    assert_eq!(paths, ["luna.json"], "no TOML");
+    assert_eq!(
+        pack_bytes(&root, &mut app),
+        bytes,
+        "the same project, the same bytes"
+    );
+}
+
+#[test]
+fn a_comment_in_luna_toml_does_not_change_the_pack() {
+    let (root, mut app) = project_at("pack-uncommented", GAME, WEB);
+    let plain = pack_bytes(&root, &mut app);
+    // Comments, and the name after the version.
+    let commented = GAME.replace(
+        "name = \"Game\"\nversion = \"0.1.0\"\n",
+        "version = \"0.1.0\" # first\nname = \"Game\"\n",
+    ) + "# The end.\n";
+    assert_ne!(commented, GAME);
+    let (root, mut app) = project_at("pack-commented", &commented, WEB);
+    assert_eq!(pack_bytes(&root, &mut app), plain);
+}
+
+#[test]
+fn a_package_s_singleton_value_wins_over_the_project_s_when_tables_in_the_pack() {
+    let project = "[project]\nname = \"Game\"\n\n[singleton.\"luna.assets\"]\n\
+                   AssetSettings = { idle_ms = 1, sweep_ms = 10 }\n\n\
+                   [singleton.\"luna.assets\".when.web]\nAssetSettings = { idle_ms = 2, sweep_ms = 20 }\n";
+    let package = format!("{WEB}\n[singleton.\"luna.assets\"]\nAssetSettings.idle_ms = 3\n");
+    let (root, mut app) = project_at("pack-singleton-over-when", project, &package);
+    let pack = Pack::read(pack_bytes(&root, &mut app)).unwrap();
+    let text = std::str::from_utf8(pack.get_path("luna.json").unwrap().data).unwrap();
+    let model = luna_data::json::parse(text).unwrap();
+    let game = luna_data::when::resolve(&model, &["web", "release"]).unwrap();
+    let settings = |key: &str| {
+        let t = game
+            .as_table()
+            .unwrap()
+            .get("singleton")
+            .unwrap()
+            .as_table()
+            .unwrap();
+        let t = t.get("luna.assets").unwrap().as_table().unwrap();
+        let t = t.get("AssetSettings").unwrap().as_table().unwrap();
+        t.get(key).unwrap().value.clone()
+    };
+    assert_eq!(settings("idle_ms"), luna_data::Value::Int(3), "{text}");
+    assert_eq!(settings("sweep_ms"), luna_data::Value::Int(20), "{text}");
+}
+
+#[test]
+fn two_package_files_of_one_name_are_refused_naming_both() {
+    let (root, _) = project_at("pack-two-web", "[project]\nname = \"Two\"\n", WEB);
+    std::fs::create_dir_all(root.join("more")).unwrap();
+    std::fs::write(root.join("more/web.package.toml"), WEB).unwrap();
+    let mut app = luna_app::App::new();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    app.add_module(luna_scene::AssetsModule::new(root.to_str().unwrap()))
+        .unwrap();
+    let refused = app
+        .invoke("asset.pack", serde_json::json!({ "package": "web" }))
+        .unwrap_err();
+    assert_eq!(refused.status(), luna_abi::status::INVALID, "{refused}");
+    let message = refused.message();
+    assert!(
+        message.contains("packages/web.package.toml") && message.contains("more/web.package.toml"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_package_s_when_table_wins_over_the_project_s_when_tables_in_the_pack() {
+    let project = "[project]\nname = \"Game\"\n\n[singleton.\"luna.assets\"]\n\
+                   AssetSettings = { idle_ms = 1 }\n\n\
+                   [singleton.\"luna.assets\".when.web]\nAssetSettings = { idle_ms = 2, sweep_ms = 20 }\n";
+    let package =
+        format!("{WEB}\n[singleton.\"luna.assets\".when.release]\nAssetSettings.idle_ms = 5\n");
+    let (root, mut app) = project_at("pack-when-over-when", project, &package);
+    let pack = Pack::read(pack_bytes(&root, &mut app)).unwrap();
+    let text = std::str::from_utf8(pack.get_path("luna.json").unwrap().data).unwrap();
+    let model = luna_data::json::parse(text).unwrap();
+    let settings = |tags: &[&str], key: &str| {
+        let game = luna_data::when::resolve(&model, tags).unwrap();
+        let t = game
+            .as_table()
+            .unwrap()
+            .get("singleton")
+            .unwrap()
+            .as_table()
+            .unwrap();
+        let t = t.get("luna.assets").unwrap().as_table().unwrap();
+        let t = t.get("AssetSettings").unwrap().as_table().unwrap();
+        t.get(key).unwrap().value.clone()
+    };
+    use luna_data::Value::Int;
+    assert_eq!(settings(&["web", "release"], "idle_ms"), Int(5), "{text}");
+    assert_eq!(settings(&["web", "release"], "sweep_ms"), Int(20), "{text}");
 }

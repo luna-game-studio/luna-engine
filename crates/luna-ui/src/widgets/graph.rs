@@ -314,34 +314,51 @@ component! {
     pub struct GraphNear { pub node: Option<Entity>, pub at: [f32; 2], pub max_distance: f32 }
 }
 
-luna_app::api_facade! {
+luna_app::api! {
     /// Typed calls into `luna.ui.graph.v1`: zoom, scrolling, element placement and selection,
     /// slots and ports, connections, type rules, frames and arranging of graph edits from any
     /// module.
-    pub mod graph_api = "luna.ui.graph.v1" {
-        0 => fn set_zoom(GraphZoom) -> GraphDone;
-        1 => fn set_scroll_offset(GraphPoint) -> GraphDone;
-        2 => fn set_position_offset(GraphPoint) -> GraphDone;
-        3 => fn set_selected(GraphSelect) -> GraphDone;
-        4 => fn select_only(GraphSelectOnly) -> GraphDone;
-        5 => fn set_slot(crate::widgets::graph_node::GraphSetSlot) -> GraphDone;
-        6 => fn clear_slot(crate::widgets::graph_node::GraphClearSlot) -> GraphDone;
-        7 => fn port(crate::widgets::graph_node::GraphPortOf) -> crate::widgets::graph_node::GraphPort;
-        8 => fn connect(GraphLink) -> GraphDone;
-        9 => fn disconnect(GraphLink) -> GraphDone;
-        10 => fn set_connection_activity(GraphLink) -> GraphDone;
-        11 => fn connection(GraphIndex) -> GraphLink;
-        12 => fn closest_connection(GraphNear) -> GraphLink;
-        13 => fn set_type_rule(GraphTypeRule) -> GraphDone;
-        14 => fn attach_to_frame(GraphAttach) -> GraphDone;
-        15 => fn arrange(GraphOf) -> GraphDone;
-        16 => fn end_connection_drag(GraphOf) -> GraphDone;
+    pub mod graph_api = "luna.ui.graph.v1", minor 1 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn set_zoom(GraphZoom) -> GraphDone;
+        1 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn set_scroll_offset(GraphPoint) -> GraphDone;
+        2 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn set_position_offset(GraphPoint) -> GraphDone;
+        3 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn set_selected(GraphSelect) -> GraphDone;
+        4 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn select_only(GraphSelectOnly) -> GraphDone;
+        5 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn set_slot(crate::widgets::graph_node::GraphSetSlot) -> GraphDone;
+        6 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn clear_slot(crate::widgets::graph_node::GraphClearSlot) -> GraphDone;
+        7 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn port(crate::widgets::graph_node::GraphPortOf) -> crate::widgets::graph_node::GraphPort;
+        8 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn connect(GraphLink) -> GraphDone;
+        9 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn disconnect(GraphLink) -> GraphDone;
+        10 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn set_connection_activity(GraphLink) -> GraphDone;
+        11 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn connection(GraphIndex) -> GraphLink;
+        12 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn closest_connection(GraphNear) -> GraphLink;
+        13 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn set_type_rule(GraphTypeRule) -> GraphDone;
+        14 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn attach_to_frame(GraphAttach) -> GraphDone;
+        15 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn arrange(GraphOf) -> GraphDone;
+        16 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn end_connection_drag(GraphOf) -> GraphDone;
     }
 }
 
 /// Provides `luna.ui.graph.v1`.
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
-    ctx.provide_api(include_str!("../../api/luna.ui.graph.v1.luna"), entry)
+    ctx.provide(graph_api::table(), entry)
 }
 
 fn entry(call: &mut luna_app::ApiCall) -> i32 {

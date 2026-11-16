@@ -1,0 +1,77 @@
+{
+  "api": {
+    "minor": 0,
+    "name": "luna.ui_import.codec.v3"
+  },
+  "functions": [
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "entity",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "blob",
+            "offset": 8
+          }
+        ],
+        "name": "luna-scene::BlobRef",
+        "size": 16
+      },
+      "name": "decode",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-scene::Empty",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "INVALID",
+        "NOT_FOUND"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "entity",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "blob",
+            "offset": 8
+          }
+        ],
+        "name": "luna-scene::BlobRef",
+        "size": 16
+      },
+      "name": "encode",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-scene::Empty",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "thread": "exclusive"
+    }
+  ]
+}

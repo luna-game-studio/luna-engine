@@ -17,7 +17,8 @@ use crate::source::{Program, Source};
 /// import, evaluates them in a fresh context on its backend and calls the entry module's `load()`;
 /// `unload` drops the context.
 pub struct ScriptModule {
-    /// From the sidecar, with `build = "script"` and a requirement on `luna.script`.
+    /// From its `module.toml` or JSON form, with `build = "script"` and a requirement on
+    /// `luna.script`.
     manifest: ModuleManifest,
     source: Source,
     /// The entry file, relative to the module's directory.
@@ -38,8 +39,8 @@ pub struct ScriptModule {
 pub(crate) fn not_required(name: &str, import: &str) -> String {
     format!(
         "a script module imports only `luna`, its own files by relative paths and the contract \
-         modules of the modules it requires; `{name}` does not require `{import}` (add a \
-         `[requires {import}]` section, or use one of its API tables in `uses.apis`)"
+         modules of the modules it requires; `{name}` does not require `{import}` (add \
+         `\"{import}\"` to its `[requires]` table, or use one of its API tables in `uses.apis`)"
     )
 }
 
@@ -92,7 +93,6 @@ impl ScriptModule {
             name: name.clone(),
             files: program.sources.clone(),
             contracts: typed.clone(),
-            provides: self.provides(),
         });
         let contract = |import: &str| typed.iter().find(|c| c.module == import).cloned();
         let (library, plans, report) = crate::library::link(
@@ -142,7 +142,6 @@ impl ScriptModule {
             ctx,
             owned: &mut self.owned,
             host: host.clone(),
-            source: &self.source,
             apis: Vec::new(),
             pending: Some(Vec::new()),
         };
@@ -165,27 +164,12 @@ impl ScriptModule {
             interpreted(&mut self.report, form, why);
         }
         if let Some((errors, readers)) = host.library.get().and_then(|l| l.enum_errors()) {
-            let r = &mut self.report;
-            r["enum_errors"] = json!(errors);
-            let functions = r["functions"].as_array_mut().into_iter().flatten();
-            let linked = |f: &&mut Value| {
-                (f["form"] == "compiled" || f["form"] == "jit")
-                    && readers.iter().any(|key| f["key"] == *key)
-            };
-            let mut lost = Vec::new();
-            for f in functions.filter(linked) {
-                lost.push(f["form"].as_str().unwrap_or_default().to_string());
-                f["form"] = json!("interpreted");
-                f["reason"] = json!(errors[0]);
-            }
-            for form in &lost {
-                r[form.as_str()] = json!(r[form.as_str()].as_u64().unwrap_or(1) - 1);
-            }
-            r["interpreted"] = json!(r["interpreted"].as_u64().unwrap_or(0) + lost.len() as u64);
-            let left = ["compiled", "jit"]
-                .into_iter()
-                .find(|f| r[*f].as_u64() > Some(0));
-            r["form"] = json!(left.unwrap_or("interpreted"));
+            self.report["enum_errors"] = json!(errors);
+            let read = |key: &str| readers.contains(&key).then(|| errors[0].clone());
+            demote(&mut self.report, read);
+        }
+        if let Some(differs) = host.library.get().map(|l| l.api_errors()) {
+            demote(&mut self.report, |key| differs.get(key).cloned());
         }
         host.set_apis(apis);
         let _ = host.boundary.set(ctx.boundary(owned));
@@ -210,17 +194,6 @@ impl ScriptModule {
         Ok(())
     }
 
-    /// The descriptions of the API tables the manifest says the module provides, from their
-    /// files beside it; a file that does not read or parse is left to `api.provide`'s error.
-    fn provides(&self) -> Vec<Value> {
-        let tables = self.manifest.provides.apis.iter();
-        let described = tables.filter_map(|api| {
-            let text = self.source.read(&format!("api/{}.luna", api.name)).ok()?;
-            Some(luna_app::ApiDesc::parse(&text).ok()?.description().clone())
-        });
-        described.collect()
-    }
-
     /// What `script.list` shows of the module, and `script.describe` of its functions.
     fn status(&self, error: Option<String>) -> Value {
         let mut v = json!({
@@ -234,6 +207,29 @@ impl ScriptModule {
         }
         v
     }
+}
+
+/// Lists each linked function of `report` that `why` gives a reason for (by its key) as
+/// interpreted, with that reason: its code does not run.
+fn demote(r: &mut Value, why: impl Fn(&str) -> Option<String>) {
+    let functions = r["functions"].as_array_mut().into_iter().flatten();
+    let mut lost = Vec::new();
+    for f in functions.filter(|f| f["form"] == "compiled" || f["form"] == "jit") {
+        let Some(reason) = why(f["key"].as_str().unwrap_or_default()) else {
+            continue;
+        };
+        lost.push(f["form"].as_str().unwrap_or_default().to_string());
+        f["form"] = json!("interpreted");
+        f["reason"] = json!(reason);
+    }
+    for form in &lost {
+        r[form.as_str()] = json!(r[form.as_str()].as_u64().unwrap_or(1) - 1);
+    }
+    r["interpreted"] = json!(r["interpreted"].as_u64().unwrap_or(0) + lost.len() as u64);
+    let left = ["compiled", "jit"]
+        .into_iter()
+        .find(|f| r[*f].as_u64() > Some(0));
+    r["form"] = json!(left.unwrap_or("interpreted"));
 }
 
 /// Lists the functions of `form` in `report` as interpreted because of `why`: the code of

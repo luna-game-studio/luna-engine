@@ -297,7 +297,10 @@ impl Module for Spin {
             capacity: 8,
             payload_bytes: 0,
         })?;
-        ctx.provide_api(SPIN_API, |_| 0)?;
+        ctx.provide(
+            luna_app::ApiDesc::parse(SPIN_API).map_err(ModuleError::Failed)?,
+            |_| 0,
+        )?;
         ctx.capability(
             CapabilityDesc {
                 title: "Get spin".into(),
@@ -354,14 +357,56 @@ fn a_module_s_entries_are_served_while_it_is_enabled() {
         search(&mut app, json!({ "query": "wheel spins" }))[0],
         "spin.get"
     );
+}
 
+#[test]
+fn a_disabled_module_s_entries_stay_searchable_with_enabled_false() {
+    let mut app = spinning();
     app.disable_module("game.spin").unwrap();
-    let gone = get(&mut app, "game.spin.speed_up").unwrap_err();
-    assert!(matches!(gone, CapError::NotFound(_)), "{gone:?}");
-    assert!(search(&mut app, json!({ "query": "wheel spins" })).is_empty());
+    let found = hits(&mut app, json!({ "query": "wheel spins" }));
+    assert_eq!(
+        (&found[0]["id"], &found[0]["enabled"]),
+        (&json!("spin.get"), &json!(false))
+    );
+    let got = get(&mut app, "spin.get").unwrap();
+    assert_eq!(got["entry"]["summary"], "Reads how fast the wheel spins.");
+    assert_eq!(
+        (&got["module"], &got["enabled"]),
+        (&json!("game.spin"), &json!(false))
+    );
+    let speed_up = get(&mut app, "game.spin.speed_up").unwrap();
+    assert_eq!(speed_up["enabled"], false);
+    let api = get(&mut app, "game.spin.v1.get").unwrap();
+    assert_eq!(
+        api["entry"]["params"][0]["type"], "entity",
+        "kept as joined with its table"
+    );
 
     app.enable_module("game.spin").unwrap();
-    assert!(get(&mut app, "game.spin.speed_up").is_ok());
+    assert_eq!(
+        get(&mut app, "game.spin.speed_up").unwrap()["enabled"],
+        true
+    );
+}
+
+#[test]
+fn search_hits_and_docs_get_carry_enabled() {
+    let mut app = spinning();
+    let found = hits(&mut app, json!({ "query": "" }));
+    assert!(found.iter().all(|h| h["enabled"] == true), "{found:?}");
+    assert_eq!(get(&mut app, "spin.get").unwrap()["enabled"], true);
+    assert_eq!(get(&mut app, "docs.get").unwrap()["enabled"], true);
+    app.disable_module("game.spin").unwrap();
+    let found = hits(&mut app, json!({ "query": "", "module": "game.spin" }));
+    assert!(!found.is_empty());
+    assert!(found.iter().all(|h| h["enabled"] == false), "{found:?}");
+    assert!(found.iter().all(|h| h["loaded"] == true), "{found:?}");
+    assert_eq!(get(&mut app, "spin.get").unwrap()["loaded"], true);
+    let core = hits(&mut app, json!({ "query": "docs.get" }));
+    assert_eq!(
+        (&core[0]["id"], &core[0]["enabled"]),
+        (&json!("docs.get"), &json!(true))
+    );
 }
 
 #[test]
@@ -1573,7 +1618,6 @@ fn a_crate_with_two_modules_embeds_each_docs_directory_apart() {
     for file in [
         "docs/a.md",
         "docs/zh-CN.docs.toml",
-        "docs/two.luna",
         "docs/component/A.md",
         "docs/component/zh-CN.docs.toml",
         "docs/notes/skipped.md",
@@ -1739,6 +1783,35 @@ fn docs_get_serves_a_chinese_capability_entry_with_its_descriptor_in_english() {
     assert_eq!(
         cap["input_schema"]["properties"]["wheel"]["description"],
         "The wheel's entity."
+    );
+}
+
+#[test]
+fn a_disabled_module_keeps_its_translations() {
+    let zh = format!(
+        "{}\n{}",
+        speed_up_zh(&speed_up_source(), true),
+        spin_get_zh()
+    );
+    let mut app = spinning_with(&[(TABLE, &zh)]);
+    app.disable_module("game.spin").unwrap();
+    let got = get_in(&mut app, "game.spin.speed_up", "zh-CN").unwrap();
+    assert_eq!(
+        (
+            &got["entry"]["lang"],
+            &got["entry"]["summary"],
+            &got["enabled"]
+        ),
+        (&json!("zh-CN"), &json!("让轮子转得更快。"), &json!(false))
+    );
+    assert_eq!(
+        get_in(&mut app, "spin.get", "zh-CN").unwrap()["entry"]["title"],
+        "读取转速"
+    );
+    let hit = &hits(&mut app, json!({ "query": "转速", "lang": "zh-CN" }))[0];
+    assert_eq!(
+        (&hit["lang"], &hit["enabled"]),
+        (&json!("zh-CN"), &json!(false))
     );
 }
 

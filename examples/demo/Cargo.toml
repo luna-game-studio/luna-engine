@@ -38,6 +38,8 @@ luna-script-rt = { path = "../../crates/luna-script-rt" }
 luna-abi = { path = "../../crates/luna-abi" }
 # Compiles the script modules the web build links in their compiled form.
 luna-tsc = { path = "../../crates/luna-tsc" }
+# Writes the JSON form of the script modules' manifests the web build embeds.
+luna-data = { path = "../../crates/luna-data" }
 luna-vgeo = { path = "../../crates/luna-vgeo", features = ["builder"] }
 
 [dev-dependencies]

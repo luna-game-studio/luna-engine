@@ -185,13 +185,8 @@ impl Drop for Web {
 /// Module `name`, whose only file is `source`, typed against its own declarations, built as
 /// the emitted Rust's library and lowered by the typed tier.
 pub fn forms(name: &str, source: &str) -> Forms {
-    forms_providing(name, source, Vec::new())
-}
-
-/// [`forms`] of a module that provides the API tables `provides` describe.
-pub fn forms_providing(name: &str, source: &str, provides: Vec<Value>) -> Forms {
-    let (module, mut forms) = lowered(name, source, provides);
-    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
+    let (module, mut forms) = lowered(name, source);
+    let manifest = format!("[module]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
     let built = luna_tsc::testing::build(&module, &manifest).unwrap();
     let rust = NativeLibrary::open(&built.library).unwrap();
     struct Refuse;
@@ -204,15 +199,14 @@ pub fn forms_providing(name: &str, source: &str, provides: Vec<Value>) -> Forms 
 /// Module `name` in the typed tier's two forms, machine code and WebAssembly, without the
 /// emitted Rust's library (which takes a build).
 pub fn tiers(name: &str, source: &str) -> Forms {
-    lowered(name, source, Vec::new()).1
+    lowered(name, source).1
 }
 
-fn lowered(name: &str, source: &str, provides: Vec<Value>) -> (luna_tsc::Module, Forms) {
+fn lowered(name: &str, source: &str) -> (luna_tsc::Module, Forms) {
     let module = luna_tsc::Module {
         name: name.into(),
         files: vec![("main.ts".into(), source.into())],
         contracts: Vec::new(),
-        provides,
     };
     let typed = luna_tsc::typed(&module, IDS).unwrap();
     let jit = luna_jit::compile(&typed, IDS).unwrap();
