@@ -1,7 +1,7 @@
 //! The `luna.ui.api.v1` API table: the UI's verbs for C, hot modules and scripts.
 
 use luna_abi::status;
-use luna_app::{ApiCall, ModuleContext, ModuleError, api_facade};
+use luna_app::{ApiCall, ModuleContext, ModuleError};
 use luna_ecs::{Entity, Registry, component};
 
 use crate::widgets::button;
@@ -36,19 +36,24 @@ component! {
     pub struct ButtonSetPressed { pub node: Option<Entity>, pub pressed: u32, pub silent: u32 }
 }
 
-api_facade! {
+luna_app::api! {
     /// Typed calls into `luna.ui.api.v1`.
-    pub mod ui_api = "luna.ui.api.v1" {
-        0 => fn drag_force(ForceDrag) -> Empty;
-        1 => fn drag_cancel(Empty) -> Empty;
-        2 => fn range_set(RangeSet) -> Empty;
-        3 => fn button_press(ButtonPress) -> Empty;
-        4 => fn button_set_pressed(ButtonSetPressed) -> Empty;
+    pub mod ui_api = "luna.ui.api.v1", minor 1 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, CONFLICT, INVALID)]
+            fn drag_force(ForceDrag) -> Empty;
+        1 => #[since(0)] #[thread(exclusive)] #[status(OK)]
+            fn drag_cancel(Empty) -> Empty;
+        2 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn range_set(RangeSet) -> Empty;
+        3 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND, FAILED)]
+            fn button_press(ButtonPress) -> Empty;
+        4 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn button_set_pressed(ButtonSetPressed) -> Empty;
     }
 }
 
 pub(crate) fn provide(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-    ctx.provide_api(include_str!("../api/luna.ui.api.v1.luna"), entry)
+    ctx.provide(ui_api::table(), entry)
 }
 
 fn entry(call: &mut ApiCall) -> i32 {

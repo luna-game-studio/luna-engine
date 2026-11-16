@@ -297,7 +297,10 @@ impl Module for Spin {
             capacity: 8,
             payload_bytes: 0,
         })?;
-        ctx.provide_api(SPIN_API, |_| 0)?;
+        ctx.provide(
+            luna_app::ApiDesc::parse(SPIN_API).map_err(ModuleError::Failed)?,
+            |_| 0,
+        )?;
         ctx.capability(
             CapabilityDesc {
                 title: "Get spin".into(),

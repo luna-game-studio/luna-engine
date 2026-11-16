@@ -143,17 +143,19 @@ component! {
     pub struct ScrollDone {}
 }
 
-luna_app::api_facade! {
+luna_app::api! {
     /// Typed calls into `luna.ui.scroll.v1`: scrolling scroll containers from any module.
-    pub mod scroll_api = "luna.ui.scroll.v1" {
-        0 => fn set_scroll(ScrollSet) -> ScrollDone;
-        1 => fn ensure_visible(ScrollEnsure) -> ScrollDone;
+    pub mod scroll_api = "luna.ui.scroll.v1", minor 0 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn set_scroll(ScrollSet) -> ScrollDone;
+        1 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn ensure_visible(ScrollEnsure) -> ScrollDone;
     }
 }
 
 /// Provides `luna.ui.scroll.v1`.
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
-    ctx.provide_api(include_str!("../../api/luna.ui.scroll.v1.luna"), entry)
+    ctx.provide(scroll_api::table(), entry)
 }
 
 fn entry(call: &mut luna_app::ApiCall) -> i32 {

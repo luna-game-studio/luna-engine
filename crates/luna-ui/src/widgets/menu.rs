@@ -1999,20 +1999,24 @@ component! {
     pub struct MenuDone {}
 }
 
-luna_app::api_facade! {
+luna_app::api! {
     /// Typed calls into `luna.ui.menu.v1`: activating and highlighting menu items, popping
     /// menus up and selecting options from any module.
-    pub mod menu_api = "luna.ui.menu.v1" {
-        0 => fn activate_item(MenuIndex) -> MenuDone;
-        1 => fn set_focused_item(MenuIndex) -> MenuDone;
-        2 => fn show_popup(MenuNode) -> MenuDone;
-        3 => fn option_select(OptionSelect) -> MenuDone;
+    pub mod menu_api = "luna.ui.menu.v1", minor 0 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn activate_item(MenuIndex) -> MenuDone;
+        1 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn set_focused_item(MenuIndex) -> MenuDone;
+        2 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn show_popup(MenuNode) -> MenuDone;
+        3 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn option_select(OptionSelect) -> MenuDone;
     }
 }
 
 /// Provides `luna.ui.menu.v1`.
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
-    ctx.provide_api(include_str!("../../api/luna.ui.menu.v1.luna"), entry)
+    ctx.provide(menu_api::table(), entry)
 }
 
 fn entry(call: &mut luna_app::ApiCall) -> i32 {

@@ -1,0 +1,70 @@
+{
+  "api": {
+    "minor": 0,
+    "name": "luna.ui.api.v1"
+  },
+  "functions": [
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "source",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "preview",
+            "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "kind",
+            "offset": 16
+          }
+        ],
+        "name": "luna-ui::ForceDrag",
+        "size": 24
+      },
+      "name": "drag_force",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::Empty",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "CONFLICT",
+        "INVALID"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::Empty",
+        "size": 0
+      },
+      "name": "drag_cancel",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::Empty",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK"
+      ],
+      "thread": "exclusive"
+    }
+  ]
+}

@@ -1,0 +1,258 @@
+{
+  "api": {
+    "minor": 0,
+    "name": "luna.ui.window.v1"
+  },
+  "functions": [
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "window",
+            "offset": 0
+          },
+          {
+            "count": 4,
+            "kind": "f32",
+            "name": "rect",
+            "offset": 8
+          }
+        ],
+        "name": "luna-ui::PopupRect",
+        "size": 24
+      },
+      "name": "popup",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::WindowDone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "FAILED"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "window",
+            "offset": 0
+          },
+          {
+            "count": 2,
+            "kind": "f32",
+            "name": "size",
+            "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "f32",
+            "name": "ratio",
+            "offset": 16
+          }
+        ],
+        "name": "luna-ui::PopupCentered",
+        "size": 24
+      },
+      "name": "popup_centered",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::WindowDone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "FAILED"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "window",
+            "offset": 0
+          },
+          {
+            "count": 2,
+            "kind": "f32",
+            "name": "size",
+            "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "f32",
+            "name": "ratio",
+            "offset": 16
+          }
+        ],
+        "name": "luna-ui::PopupCentered",
+        "size": 24
+      },
+      "name": "popup_centered_ratio",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::WindowDone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "window",
+            "offset": 0
+          },
+          {
+            "count": 2,
+            "kind": "f32",
+            "name": "size",
+            "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "f32",
+            "name": "ratio",
+            "offset": 16
+          }
+        ],
+        "name": "luna-ui::PopupCentered",
+        "size": 24
+      },
+      "name": "popup_centered_clamped",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::WindowDone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "FAILED"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "window",
+            "offset": 0
+          }
+        ],
+        "name": "luna-ui::WindowNode",
+        "size": 8
+      },
+      "name": "hide",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::WindowDone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "FAILED"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "window",
+            "offset": 0
+          }
+        ],
+        "name": "luna-ui::WindowNode",
+        "size": 8
+      },
+      "name": "grab_focus",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::WindowDone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "window",
+            "offset": 0
+          },
+          {
+            "count": 4,
+            "kind": "f32",
+            "name": "rect",
+            "offset": 8
+          }
+        ],
+        "name": "luna-ui::PopupRect",
+        "size": 24
+      },
+      "name": "set_popup_safe_rect",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::WindowDone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "FAILED"
+      ],
+      "thread": "exclusive"
+    }
+  ]
+}

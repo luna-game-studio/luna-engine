@@ -42,16 +42,19 @@ impl Module for Math {
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let total = AtomicU32::new(0);
-        ctx.provide_api(MATH, move |call: &mut ApiCall| {
-            let Ok(n) = call.input::<Number>() else {
-                return status::INVALID;
-            };
-            let value = match call.entry {
-                0 => n.value * 2,
-                _ => total.fetch_add(n.value, Ordering::Relaxed) + n.value,
-            };
-            call.output(&Number { value })
-        })
+        ctx.provide(
+            luna_app::ApiDesc::parse(MATH).map_err(ModuleError::Failed)?,
+            move |call: &mut ApiCall| {
+                let Ok(n) = call.input::<Number>() else {
+                    return status::INVALID;
+                };
+                let value = match call.entry {
+                    0 => n.value * 2,
+                    _ => total.fetch_add(n.value, Ordering::Relaxed) + n.value,
+                };
+                call.output(&Number { value })
+            },
+        )
     }
 }
 
@@ -209,9 +212,9 @@ output.align = 4
 output.fields = [{name = value, offset = 0, kind = u32, count = 1}]
 "#;
 
-luna_app::api_facade! {
-    mod boom = "t.boom.v1" {
-        0 => fn poke(Number) -> Number;
+luna_app::api! {
+    mod boom = "t.boom.v1", minor 0 {
+        0 => #[since(0)] #[thread(chunk)] fn poke(Number) -> Number;
     }
 }
 

@@ -5,38 +5,26 @@ use luna_abi::status;
 use luna_app::{
     ApiCall, ApiRegistry, App, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState,
 };
+use luna_app::{ApiDesc, testing::check_api_locks};
 use luna_ecs::{Registry, Stage};
+use serde_json::{Value, json};
 
 luna_ecs::component! {
     #[derive(Default)]
     pub struct Number { pub value: u32 }
 }
 
-luna_app::api_facade! {
+luna_app::api! {
     /// Typed calls into `game.math.v1`.
-    pub mod math = "game.math.v1" {
+    pub mod math = "game.math.v1", minor 0 {
         /// Twice the number.
-        0 => fn double(Number) -> Number;
+        0 => #[since(0)] #[thread(chunk)] #[status(OK, INVALID)]
+            fn double(Number) -> Number;
         /// Adds the number to the `game.math` total and returns the new total.
-        1 => fn add(Number) -> Number;
+        1 => #[since(0)] #[thread(exclusive)] #[status(OK, INVALID, WRONG_PHASE)]
+            fn add(Number) -> Number;
     }
 }
-
-const MATH: &str = r#"{
-  "api": {"name": "game.math.v1", "minor": 0},
-  "functions": [
-    {"name": "double", "since": 0, "thread": "chunk",
-     "input": {"name": "Number", "size": 4, "align": 4,
-               "fields": [{"name": "value", "offset": 0, "kind": "u32", "count": 1}]},
-     "output": {"name": "Number", "size": 4, "align": 4,
-                "fields": [{"name": "value", "offset": 0, "kind": "u32", "count": 1}]}},
-    {"name": "add", "since": 0, "thread": "exclusive",
-     "input": {"name": "Number", "size": 4, "align": 4,
-               "fields": [{"name": "value", "offset": 0, "kind": "u32", "count": 1}]},
-     "output": {"name": "Number", "size": 4, "align": 4,
-                "fields": [{"name": "value", "offset": 0, "kind": "u32", "count": 1}]}}
-  ]
-}"#;
 
 thread_local! {
     static TOTAL: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
@@ -70,7 +58,7 @@ impl Module for Math {
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         TOTAL.set(0);
-        ctx.provide_api(MATH, math)
+        ctx.provide(math::table(), math)
     }
 }
 
@@ -188,7 +176,7 @@ impl Module for Panics {
         ModuleManifest::new("game.panics", "1.0.0").provides_api("game.math.v1", 0)
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        ctx.provide_api(MATH, |_| panic!("provider bug"))
+        ctx.provide(math::table(), |_| panic!("provider bug"))
     }
 }
 
@@ -206,16 +194,244 @@ fn a_panicking_provider_returns_panic_to_its_caller_and_faults() {
     assert!(app.api("game.math.v1").is_none());
 }
 
+luna_ecs::component! {
+    /// A record the compiler pads: a byte, then a u64, then a u16.
+    #[derive(Default)]
+    pub struct Padded { pub flag: u8, pub wide: u64, pub small: u16 }
+}
+
+luna_app::api! {
+    pub mod pad = "game.pad.v1", minor 0 {
+        0 => #[since(0)] #[thread(chunk)] #[status(OK)]
+            fn widen(Padded) -> Number;
+    }
+}
+
 #[test]
-fn api_descriptions_carry_no_doc() {
-    let text = "[api game.doc.v1 minor=0]\n\n[function get since=0 thread=chunk]\n\
-                doc = \"Gets it.\"\ninput.name = Number\ninput.size = 4\ninput.align = 4\n\
-                input.fields = [{name = value, offset = 0, kind = u32, count = 1}]\n\
-                output.name = Number\noutput.size = 4\noutput.align = 4\n\
-                output.fields = [{name = value, offset = 0, kind = u32, count = 1}]\n";
-    let refused = luna_app::ApiDesc::parse(text).unwrap_err();
+fn api_macro_generates_the_facade_and_a_description_with_the_compiler_s_offsets() {
+    assert_eq!(math::NAME, "game.math.v1");
+    let table = pad::table();
+    assert_eq!((table.name.as_str(), table.minor), ("game.pad.v1", 0));
+    let field =
+        |name, offset, kind| json!({"name": name, "offset": offset, "kind": kind, "count": 1});
+    assert_eq!(
+        table.description(),
+        &json!({
+            "api": {"name": "game.pad.v1", "minor": 0},
+            "functions": [{
+                "name": "widen", "since": 0, "thread": "chunk", "status": ["OK"],
+                "input": {"name": "luna-app::Padded", "size": 24, "align": 8, "fields": [
+                    field("flag", 0, "u8"), field("wide", 8, "u64"), field("small", 16, "u16"),
+                ]},
+                "output": {"name": "luna-app::Number", "size": 4, "align": 4,
+                           "fields": [field("value", 0, "u32")]},
+            }],
+        })
+    );
+    let mut app = App::new();
+    app.add_module(Math("game.math")).unwrap();
+    let api = app.api(math::NAME).unwrap();
+    assert_eq!(api.description(), math::table().description());
+    assert_eq!(
+        math::double(&api, &app.registry, &Number { value: 4 }),
+        Ok(Number { value: 8 })
+    );
+}
+
+luna_app::api! {
+    /// The table's doc comment, for readers of the code.
+    pub mod later = "game.later.v1", minor 2 {
+        /// The entry's doc comment, for readers of the code.
+        0 => #[since(0)] #[thread(chunk)] fn first(Number) -> Number;
+        1 => #[since(2)] #[thread(any)] #[status(OK, NOT_FOUND)]
+            #[deprecated(note = "use `first`")]
+            fn second(Number) -> Number;
+        2 => #[since(1)] #[thread(exclusive)] #[status(OK)] fn third(Number) -> Number;
+    }
+}
+
+#[test]
+fn since_thread_status_and_deprecated_attributes_reach_the_description() {
+    let table = later::table();
+    assert_eq!(table.minor, 2);
+    let f = &table.description()["functions"];
+    let head = |i: usize| {
+        let mut e = f[i].clone();
+        let e = e.as_object_mut().unwrap();
+        e.remove("input");
+        e.remove("output");
+        Value::Object(e.clone())
+    };
+    assert_eq!(
+        head(0),
+        json!({"name": "first", "since": 0, "thread": "chunk"})
+    );
+    assert_eq!(
+        head(1),
+        json!({"name": "second", "since": 2, "thread": "any", "status": ["OK", "NOT_FOUND"],
+               "deprecated": "use `first`"})
+    );
+    assert_eq!(
+        head(2),
+        json!({"name": "third", "since": 1, "thread": "exclusive", "status": ["OK"]})
+    );
+}
+
+#[test]
+fn an_entry_s_doc_comment_is_not_read_into_the_description() {
+    let text = later::table().description().to_string();
+    assert!(!text.contains("doc"), "{text}");
+    assert!(!text.contains("readers of the code"), "{text}");
+}
+
+/// A fresh lock directory for test `name`.
+fn lock_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("luna-locks-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn math_app() -> App {
+    let mut app = App::new();
+    app.add_module(Math("game.math")).unwrap();
+    app
+}
+
+/// Writes `lock` as the lock of `game.math.v1` in `dir` and checks the math module against it.
+fn check_math(dir: &std::path::Path, lock: &Value) -> Result<(), Vec<String>> {
+    let text = serde_json::to_string_pretty(lock).unwrap();
+    std::fs::write(dir.join("game.math.v1.lock.json"), text).unwrap();
+    check_api_locks(math_app, "game.math", dir)
+}
+
+#[test]
+fn a_provided_table_that_removes_or_changes_an_entry_fails_its_lock_check() {
+    let dir = lock_dir("changed");
+    let current = math::table().description().clone();
+    check_math(&dir, &current).unwrap();
+
+    let mut longer = current.clone();
+    let mut halve = longer["functions"][0].clone();
+    halve["name"] = json!("halve");
+    longer["functions"].as_array_mut().unwrap().push(halve);
+    let why = check_math(&dir, &longer).unwrap_err().join("\n");
+    assert!(
+        why.contains("game.math.v1") && why.contains("`halve` was removed"),
+        "{why}"
+    );
+
+    let mut other = current.clone();
+    other["functions"][0]["thread"] = json!("exclusive");
+    let why = check_math(&dir, &other).unwrap_err().join("\n");
+    assert!(why.contains("`double` changed"), "{why}");
+}
+
+#[test]
+fn an_added_entry_without_a_new_minor_fails_its_lock_check() {
+    let dir = lock_dir("added");
+    let mut shorter = math::table().description().clone();
+    shorter["functions"].as_array_mut().unwrap().pop();
+    let why = check_math(&dir, &shorter).unwrap_err().join("\n");
+    assert!(
+        why.contains("`add` is new") && why.contains("since"),
+        "{why}"
+    );
+}
+
+/// Provides `game.math.v1` and `game.pad.v1`.
+struct Both;
+
+impl Module for Both {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("game.both", "1.0.0")
+            .provides_api("game.math.v1", 0)
+            .provides_api("game.pad.v1", 0)
+    }
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        ctx.provide(math::table(), math)?;
+        ctx.provide(pad::table(), |_| status::OK)
+    }
+}
+
+fn both() -> App {
+    let mut app = App::new();
+    app.add_module(Both).unwrap();
+    app
+}
+
+/// Runs test `name` again in a process of its own with `LUNA_UPDATE_LOCKS=1` and locks in
+/// `dir`, since the check reads the variable from the environment; whether that run passed.
+fn update_locks(name: &str, dir: &std::path::Path) -> bool {
+    let run = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([name, "--exact", "--test-threads=1"])
+        .env("LUNA_UPDATE_LOCKS", "1")
+        .env("LUNA_TEST_LOCK_DIR", dir)
+        .output()
+        .unwrap();
+    run.status.success()
+}
+
+/// The lock directory of a test run by [`update_locks`], in that run.
+fn updating() -> Option<std::path::PathBuf> {
+    std::env::var("LUNA_TEST_LOCK_DIR").ok().map(Into::into)
+}
+
+#[test]
+fn update_locks_writes_a_lock_json_for_every_provided_table() {
+    if let Some(dir) = updating() {
+        check_api_locks(both, "game.both", &dir).unwrap();
+        return;
+    }
+    let dir = lock_dir("update");
+    let missing = check_api_locks(both, "game.both", &dir)
+        .unwrap_err()
+        .join("\n");
+    assert!(missing.contains("LUNA_UPDATE_LOCKS=1"), "{missing}");
+    let name = "update_locks_writes_a_lock_json_for_every_provided_table";
+    assert!(update_locks(name, &dir));
+    for table in [math::table(), pad::table()] {
+        let path = dir.join(format!("{}.lock.json", table.name));
+        let lock: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(&lock, table.description(), "{}", path.display());
+    }
+    check_api_locks(both, "game.both", &dir).unwrap();
+}
+
+#[test]
+fn update_locks_refuses_a_change_the_lock_does_not_allow_and_keeps_the_lock() {
+    if let Some(dir) = updating() {
+        check_api_locks(both, "game.both", &dir).unwrap();
+        return;
+    }
+    let dir = lock_dir("refused");
+    let mut reordered = pad::table().description().clone();
+    reordered["functions"][0]["input"]["fields"]
+        .as_array_mut()
+        .unwrap()
+        .swap(0, 2);
+    let path = dir.join("game.pad.v1.lock.json");
+    let text = serde_json::to_string_pretty(&reordered).unwrap();
+    std::fs::write(&path, &text).unwrap();
+    let name = "update_locks_refuses_a_change_the_lock_does_not_allow_and_keeps_the_lock";
+    assert!(!update_locks(name, &dir), "the update fails");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        text,
+        "the lock is kept"
+    );
+}
+
+#[test]
+fn api_desc_parse_reads_json_only() {
+    let json = math::table().description().to_string();
+    let parsed = ApiDesc::parse(&json).unwrap();
+    assert_eq!(parsed.description(), math::table().description());
+    let text = "[api game.doc.v1 minor=0]\n\n[function get since=0 thread=chunk]\n";
+    let refused = ApiDesc::parse(text).unwrap_err();
+    assert!(refused.contains("JSON"), "{refused}");
+    let mut with_doc = math::table().description().clone();
+    with_doc["functions"][0]["doc"] = json!("Twice the number.");
+    let refused = ApiDesc::parse(&with_doc.to_string()).unwrap_err();
     assert!(refused.contains("doc"), "{refused}");
-    let without = luna_app::ApiDesc::parse(&text.replace("doc = \"Gets it.\"\n", "")).unwrap();
-    assert!(without.description()["functions"][0].get("doc").is_none());
-    assert!(!without.to_text().unwrap().contains("doc ="));
 }

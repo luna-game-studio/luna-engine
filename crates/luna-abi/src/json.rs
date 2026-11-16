@@ -76,6 +76,61 @@ fn names(v: &[&str]) -> String {
     list(v, |n| s(n))
 }
 
+/// An API table's record `{name, size, align, fields: [{name, offset, kind, count}]}`: a
+/// layout without hints or flags.
+pub fn record_json(name: &str, size: usize, align: usize, fields: &[Field]) -> String {
+    let fields = list(fields, |f| {
+        format!(
+            r#"{{"name":{},"offset":{},"kind":{},"count":{}}}"#,
+            s(f.name),
+            f.offset,
+            s(f.kind),
+            f.count
+        )
+    });
+    format!(
+        r#"{{"name":{},"size":{size},"align":{align},"fields":{fields}}}"#,
+        s(name)
+    )
+}
+
+/// One entry of an API table, its records from [`record_json`].
+pub struct ApiEntry<'a> {
+    pub name: &'a str,
+    pub since: u32,
+    pub thread: &'a str,
+    pub status: &'a [&'a str],
+    pub deprecated: Option<&'a str>,
+    pub input: String,
+    pub output: String,
+}
+
+/// An API table's description `{api: {name, minor}, functions: [{name, since, thread, status?,
+/// deprecated?, input, output}]}`, its entries in id order.
+pub fn api_json(name: &str, minor: u32, entries: &[ApiEntry]) -> String {
+    let functions = list(entries, |e| {
+        let status = match e.status {
+            [] => String::new(),
+            st => format!(r#","status":{}"#, names(st)),
+        };
+        let deprecated = e
+            .deprecated
+            .map_or(String::new(), |d| format!(r#","deprecated":{}"#, s(d)));
+        format!(
+            r#"{{"name":{},"since":{},"thread":{}{status}{deprecated},"input":{},"output":{}}}"#,
+            s(e.name),
+            e.since,
+            s(e.thread),
+            e.input,
+            e.output
+        )
+    });
+    format!(
+        r#"{{"api":{{"name":{},"minor":{minor}}},"functions":{functions}}}"#,
+        s(name)
+    )
+}
+
 /// An event channel descriptor `{record, capacity, payload_bytes}`; `record` is a layout from
 /// [`component_json`].
 pub fn channel_json(record: &str, capacity: u32, payload_bytes: u32) -> String {

@@ -28,6 +28,24 @@ pub const UI_CODEC: &str = "luna.ui_import.codec.v3";
 pub struct UiImportModule;
 
 #[cfg(feature = "module")]
+luna_app::api! {
+    pub(crate) mod ui_codec_api = "luna.ui_import.codec.v3", minor 0 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, INVALID, NOT_FOUND)]
+            fn decode(luna_scene::BlobRef) -> luna_scene::Empty;
+        1 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn encode(luna_scene::BlobRef) -> luna_scene::Empty;
+    }
+}
+
+#[cfg(feature = "module")]
+luna_app::api! {
+    pub(crate) mod font_api = "luna.ui_import.font.v2", minor 0 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, INVALID)]
+            fn import(luna_scene::Import) -> luna_scene::Empty;
+    }
+}
+
+#[cfg(feature = "module")]
 impl Module for UiImportModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(UI_IMPORT, env!("CARGO_PKG_VERSION"))
@@ -45,10 +63,7 @@ impl Module for UiImportModule {
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        ctx.provide_api(
-            include_str!("../api/luna.ui_import.font.v2.luna"),
-            import_font,
-        )?;
+        ctx.provide(font_api::table(), import_font)?;
         let importers = ctx.api(importer_api::NAME)?;
         let registry = ctx.registry();
         for extension in ["ttf", "otf", "ttc", "otc", "woff", "woff2"] {
@@ -62,7 +77,7 @@ impl Module for UiImportModule {
                 ModuleError::Failed(format!("registering the `.{extension}` importer: {s}"))
             })?;
         }
-        ctx.provide_api(include_str!("../api/luna.ui_import.codec.v3.luna"), codec)?;
+        ctx.provide(ui_codec_api::table(), codec)?;
         let codecs = ctx.api(codec_api::NAME)?;
         let registry = ctx.registry();
         let name = CodecName {

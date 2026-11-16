@@ -700,7 +700,7 @@ impl HostScope for Scope<'_, '_> {
             .map_err(invalid)
             .and_then(|desc| {
                 let serve = move |call: &mut ApiCall| serve(&code, api, call);
-                ctx.provide(desc, Box::new(serve)).map_err(module)
+                ctx.provide(desc, serve).map_err(module)
             });
         r.map_or_else(|e| self.fail(e), |()| status::OK)
     }

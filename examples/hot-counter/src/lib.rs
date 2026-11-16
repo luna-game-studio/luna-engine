@@ -9,7 +9,7 @@
 //! label, and marks a row only when its value changes; `counter.changes` counts those changes
 //! through a `changed` filter.
 //!
-//! It provides the API table `counter.v1` (`api/counter.v1.luna`): `value` reads an entity's
+//! It provides the API table `counter.v1`, declared with `luna_abi::api!`: `value` reads an entity's
 //! counter from any chunk, `add` adds to it in exclusive code. `counter.gain.set` sets the
 //! `counter::Gain` of the `counter.input` singleton. Its manifest is `module.toml`.
 //!
@@ -87,6 +87,31 @@ const SYMBOL: u32 = 5;
 const ATTACH: u32 = 6;
 const DETACH: u32 = 7;
 const GAIN_CAP: u32 = 8;
+luna_abi::record! {
+    /// The input of `counter.v1` `value`: the entity whose counter is read.
+    pub struct CounterRef = "counter.v1::Ref" { entity: luna_abi::Entity }
+}
+
+luna_abi::record! {
+    /// The input of `counter.v1` `add`: the entity and what to add to its counter.
+    pub struct CounterAdd = "counter.v1::Add" { entity: luna_abi::Entity, amount: u32 }
+}
+
+luna_abi::record! {
+    /// The output of `counter.v1`'s entries: the counter's value, its low 32 bits if it is wide.
+    pub struct CounterValue = "counter.v1::Value" { value: u32 }
+}
+
+luna_abi::api! {
+    /// The table the module provides.
+    pub mod counter_v1 = "counter.v1", minor 0 {
+        0 => #[since(0)] #[thread(chunk)] #[status(OK, NOT_FOUND)]
+            fn value(CounterRef) -> CounterValue;
+        1 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn add(CounterAdd) -> CounterValue;
+    }
+}
+
 /// The `counter.v1` table and its entries.
 const COUNTER_API: u32 = 0;
 const VALUE_FN: u32 = 0;
@@ -463,7 +488,7 @@ impl HotModule for CounterModule {
             examples: &[(r#"{"gain":3}"#, "mirrors follow their source times 3")],
         };
         host.register_capability(&gain.to_json(), GAIN_CAP)?;
-        host.provide_api(include_str!("../api/counter.v1.luna"), COUNTER_API)?;
+        host.provide_api(&counter_v1::table(), COUNTER_API)?;
         #[cfg(feature = "step_api")]
         STEP_API.store(host.use_api("counter.step.v1", 0)?, Ordering::Relaxed);
         Ok(())

@@ -15,6 +15,8 @@ mod module;
 pub mod reflect;
 pub mod testing;
 
+#[doc(hidden)]
+pub use api::__declared_entry;
 pub use api::{Api, ApiCall, ApiDesc, ApiFn, ApiRegistry, Thread, provided_api};
 pub use app::App;
 pub use boundary::{Boundary, READ, SystemAccess, WRITE};
@@ -32,6 +34,8 @@ pub use invoke::{
     invoke_result,
 };
 pub use luna_abi::LinkedModule;
+#[doc(hidden)]
+pub use luna_abi::{__entry_ids, __thread, status as __status};
 pub use module::{
     Apis, Build, Contract, Determinism, Grants, Limits, Module, ModuleContext, ModuleError,
     ModuleExports, ModuleInfo, ModuleManifest, ModuleState, Plugin, Provides, StringsFile,

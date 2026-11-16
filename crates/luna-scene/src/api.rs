@@ -3,7 +3,7 @@
 use luna_abi::status;
 use luna_app::{
     ApiCall, App, CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError,
-    api_facade, set_state_blob,
+    set_state_blob,
 };
 use luna_ecs::{Entity, Registry, Symbol, component};
 use serde_json::{Value, json};
@@ -52,19 +52,23 @@ component! {
     pub struct CodecName { pub blob: u32, pub codec: u32 }
 }
 
-api_facade! {
+luna_app::api! {
     /// Typed calls into `luna.scene.v1`.
-    pub mod scene_api = "luna.scene.v1" {
-        0 => fn instantiate(Instantiate) -> Root;
-        1 => fn load(Load) -> Root;
-        2 => fn save(Save) -> Empty;
+    pub mod scene_api = "luna.scene.v1", minor 0 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn instantiate(Instantiate) -> Root;
+        1 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn load(Load) -> Root;
+        2 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn save(Save) -> Empty;
     }
 }
 
-api_facade! {
+luna_app::api! {
     /// Typed calls into `luna.scene.codec.v3`.
-    pub mod codec_api = "luna.scene.codec.v3" {
-        0 => fn register(CodecName) -> Empty;
+    pub mod codec_api = "luna.scene.codec.v3", minor 0 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn register(CodecName) -> Empty;
     }
 }
 
@@ -78,11 +82,8 @@ pub(crate) fn provide(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     registry.register_blob(CODECS_BLOB);
     // Made here: the first codec registered in another module's load would make it that module's.
     ctx.singleton();
-    ctx.provide_api(include_str!("../api/luna.scene.v1.luna"), scene_entry)?;
-    ctx.provide_api(
-        include_str!("../api/luna.scene.codec.v3.luna"),
-        register_codec,
-    )?;
+    ctx.provide(scene_api::table(), scene_entry)?;
+    ctx.provide(codec_api::table(), register_codec)?;
     capabilities(ctx)
 }
 

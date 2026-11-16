@@ -705,3 +705,19 @@ fn a_reload_that_fails_on_a_layout_conflict_leaves_the_rows_as_they_were() {
     let row = unsafe { (row as *const [u32; 2]).read_unaligned() };
     assert_eq!(row, mark);
 }
+
+#[test]
+fn the_rust_part_provides_a_table_declared_with_luna_abi_api() {
+    let declared: Value =
+        serde_json::from_str(&luna_test_mixed_edges::t_edges_v1::table()).unwrap();
+    // The TypeScript build still types the table from its file, so the two must agree.
+    let text = std::fs::read_to_string(edges_dir().join("api/t.edges.v1.luna")).unwrap();
+    let file = luna_tsc::api_description(&text).unwrap().to_string();
+    let file = luna_app::ApiDesc::parse(&file).unwrap();
+    assert_eq!(file.description(), &declared);
+    for (form, _) in FORMS {
+        let app = edges(form);
+        let api = app.api("t.edges.v1").expect("the Rust part's table");
+        assert_eq!(api.description(), &declared);
+    }
+}

@@ -7,7 +7,6 @@ license.workspace = true
 [dependencies]
 luna-ecs = { path = "../luna-ecs" }
 luna-abi = { path = "../luna-abi" }
-luna-format = { path = "../luna-format" }
 luna-data = { path = "../luna-data" }
 parking_lot = { version = "0.12", features = ["arc_lock"] }
 semver = "1"

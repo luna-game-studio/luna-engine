@@ -151,14 +151,20 @@ impl Module for TextImporter {
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        ctx.provide_api(&table(TABLE, true), import_text)?;
-        ctx.provide_api(&table(SHOUT, false), |call| {
-            let asset = call.input::<Import>().unwrap().asset.unwrap();
-            let w = call.registry.write().unwrap();
-            let id = w.register_blob(TEXT);
-            w.set_blob(asset, id, b"SHOUT".to_vec());
-            status::OK
-        })?;
+        ctx.provide(
+            luna_app::ApiDesc::parse(&table(TABLE, true)).map_err(ModuleError::Failed)?,
+            import_text,
+        )?;
+        ctx.provide(
+            luna_app::ApiDesc::parse(&table(SHOUT, false)).map_err(ModuleError::Failed)?,
+            |call| {
+                let asset = call.input::<Import>().unwrap().asset.unwrap();
+                let w = call.registry.write().unwrap();
+                let id = w.register_blob(TEXT);
+                w.set_blob(asset, id, b"SHOUT".to_vec());
+                status::OK
+            },
+        )?;
         let w = ctx.registry();
         w.register_blob(TEXT);
         w.register::<TextImport>();

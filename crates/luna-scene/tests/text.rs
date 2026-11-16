@@ -603,7 +603,10 @@ impl Module for Shapes {
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        ctx.provide_api(SHAPE_CODEC, shape_codec)?;
+        ctx.provide(
+            luna_app::ApiDesc::parse(SHAPE_CODEC).map_err(ModuleError::Failed)?,
+            shape_codec,
+        )?;
         ctx.registry().register_blob(SHAPE);
         ctx.registry().register_blob("game::note");
         ctx.registry().register_blob("game::sound");

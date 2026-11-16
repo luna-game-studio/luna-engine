@@ -159,18 +159,27 @@ component! {
     }
 }
 
-luna_app::api_facade! {
+luna_app::api! {
     /// Typed calls into `luna.physics.query.v1`.
-    pub mod query_api = "luna.physics.query.v1" {
-        0 => fn raycast(RayQuery) -> QueryHit;
-        1 => fn shape_cast(ShapeQuery) -> QueryHit;
-        2 => fn overlap_point(PointQuery) -> Overlaps;
-        3 => fn overlap_shape(ShapeQuery) -> Overlaps;
-        4 => fn contacts_of(BodyRef) -> Contacts;
-        5 => fn get_body(BodyRef) -> BodyInfo;
-        6 => fn add_force(BodyPush) -> Velocity;
-        7 => fn add_torque(BodyPush) -> Velocity;
-        8 => fn apply_impulse(BodyPush) -> Velocity;
+    pub mod query_api = "luna.physics.query.v1", minor 0 {
+        0 => #[since(0)] #[thread(chunk)] #[status(OK, INVALID, FAILED)]
+            fn raycast(RayQuery) -> QueryHit;
+        1 => #[since(0)] #[thread(chunk)] #[status(OK, INVALID, NOT_FOUND, FAILED)]
+            fn shape_cast(ShapeQuery) -> QueryHit;
+        2 => #[since(0)] #[thread(chunk)] #[status(OK, INVALID, FAILED)]
+            fn overlap_point(PointQuery) -> Overlaps;
+        3 => #[since(0)] #[thread(chunk)] #[status(OK, INVALID, NOT_FOUND, FAILED)]
+            fn overlap_shape(ShapeQuery) -> Overlaps;
+        4 => #[since(0)] #[thread(chunk)] #[status(OK, NOT_FOUND, FAILED)]
+            fn contacts_of(BodyRef) -> Contacts;
+        5 => #[since(0)] #[thread(chunk)] #[status(OK, NOT_FOUND)]
+            fn get_body(BodyRef) -> BodyInfo;
+        6 => #[since(0)] #[thread(exclusive)] #[status(OK, INVALID, NOT_FOUND, FAILED)]
+            fn add_force(BodyPush) -> Velocity;
+        7 => #[since(0)] #[thread(exclusive)] #[status(OK, INVALID, NOT_FOUND, FAILED)]
+            fn add_torque(BodyPush) -> Velocity;
+        8 => #[since(0)] #[thread(exclusive)] #[status(OK, INVALID, NOT_FOUND, FAILED)]
+            fn apply_impulse(BodyPush) -> Velocity;
     }
 }
 
@@ -184,7 +193,7 @@ pub enum Push {
 
 /// Provides the query table.
 pub(crate) fn provide(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-    ctx.provide_api(include_str!("../api/luna.physics.query.v1.luna"), entry)
+    ctx.provide(query_api::table(), entry)
 }
 
 fn entry(call: &mut ApiCall) -> i32 {

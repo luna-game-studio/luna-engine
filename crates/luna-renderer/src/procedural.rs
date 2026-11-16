@@ -1,7 +1,7 @@
 //! `luna.renderer.procedural.v1`: meshes and textures the renderer builds from a few numbers.
 
 use luna_abi::status;
-use luna_app::{ApiCall, api_facade};
+use luna_app::ApiCall;
 use luna_ecs::{Entity, Registry, component};
 
 use crate::{spawn_mesh, spawn_texture};
@@ -44,11 +44,13 @@ component! {
     pub struct MadeTexture { pub texture: Option<Entity> }
 }
 
-api_facade! {
+luna_app::api! {
     /// Typed calls into `luna.renderer.procedural.v1`.
-    pub mod procedural_api = "luna.renderer.procedural.v1" {
-        0 => fn sphere(SphereMesh) -> MadeMesh;
-        1 => fn checker(CheckerTexture) -> MadeTexture;
+    pub mod procedural_api = "luna.renderer.procedural.v1", minor 0 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, INVALID, FAILED)]
+            fn sphere(SphereMesh) -> MadeMesh;
+        1 => #[since(0)] #[thread(exclusive)] #[status(OK, INVALID)]
+            fn checker(CheckerTexture) -> MadeTexture;
     }
 }
 

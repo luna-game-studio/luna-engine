@@ -134,6 +134,132 @@ pub fn check_module(make_app: impl Fn() -> App, module: &str) -> Result<(), Vec<
     }
 }
 
+/// Checks every API table `module` provides in the App from `make_app` against its lock,
+/// `<dir>/<table>.lock.json`, the description at the last release, by
+/// [`check_append_only`]. With `LUNA_UPDATE_LOCKS=1` in the environment it writes each lock
+/// from the table's description instead, unless the lock it would replace does not allow the
+/// change: that lock is kept, and the change is reported.
+///
+/// Returns every problem found.
+pub fn check_api_locks(
+    make_app: impl Fn() -> App,
+    module: &str,
+    dir: &std::path::Path,
+) -> Result<(), Vec<String>> {
+    let app = make_app();
+    let update = std::env::var("LUNA_UPDATE_LOCKS").is_ok_and(|v| v == "1");
+    let mut problems = Vec::new();
+    let tables = app.apis.descriptions(module);
+    if tables.is_empty() {
+        problems.push(format!("module `{module}` provides no API table"));
+    }
+    for current in tables {
+        let name = current["api"]["name"].as_str().unwrap_or_default();
+        let path = dir.join(format!("{name}.lock.json"));
+        let lock = std::fs::read_to_string(&path).map_err(|e| e.to_string());
+        let lock = lock.and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()));
+        let found = match lock {
+            Ok(lock) => check_append_only(&lock, &current),
+            Err(_) if update => Ok(()),
+            Err(e) => Err(format!(
+                "{e}; run the test with LUNA_UPDATE_LOCKS=1 to write the lock"
+            )),
+        };
+        match found {
+            Err(e) if update => problems.push(format!(
+                "`{name}` ({}): {e}; the lock is kept",
+                path.display()
+            )),
+            Err(e) => problems.push(format!("`{name}` ({}): {e}", path.display())),
+            Ok(()) if update => {
+                let text = serde_json::to_string_pretty(&current).expect("descriptions serialize");
+                if let Err(e) = std::fs::write(&path, text + "\n") {
+                    problems.push(format!("{}: {e}", path.display()));
+                }
+            }
+            Ok(()) => {}
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems)
+    }
+}
+
+/// Why `current` is not an append-only successor of `lock`, both API table descriptions or both
+/// `abi.json`s: the name, major and status codes stay, the minor does not go down, existing
+/// entries may gain `deprecated` and nothing else, new entries carry a `since` above the lock's
+/// minor and at most the current one, and entries whose index is their id (every API entry,
+/// and host functions) are only appended.
+pub fn check_append_only(lock: &Value, current: &Value) -> Result<(), String> {
+    let functions = |v: &Value| v["functions"].as_array().cloned().unwrap_or_default();
+    let head = |v: &Value| v.get("api").unwrap_or(&v["abi"]).clone();
+    let minor = |v: &Value| head(v)["minor"].as_u64().unwrap_or(0);
+    let without_deprecated = |f: &Value| {
+        let mut f = f.clone();
+        if let Some(o) = f.as_object_mut() {
+            o.remove("deprecated");
+        }
+        f
+    };
+    let table_names = |v: &Value| -> Vec<Value> {
+        let host = |f: &&Value| {
+            let host = Value::from("host");
+            f["surfaces"].as_array().is_none_or(|s| s.contains(&host))
+        };
+        let names = functions(v);
+        names
+            .iter()
+            .filter(host)
+            .map(|f| f["name"].clone())
+            .collect()
+    };
+    let (old, new) = (head(lock), head(current));
+    if new["major"] != old["major"] || new["name"] != old["name"] || minor(current) < minor(lock) {
+        return Err(format!("version went from {old} to {new}"));
+    }
+    let status = |v: &Value| v["status"].as_array().cloned().unwrap_or_default();
+    if !status(current).starts_with(&status(lock)) {
+        return Err("status codes may only be appended".into());
+    }
+    let (locked, now) = (functions(lock), functions(current));
+    let mut seen = std::collections::HashSet::new();
+    for f in &now {
+        let name = f["name"].as_str().unwrap_or("");
+        if !seen.insert(name) {
+            return Err(format!("`{name}` is described twice"));
+        }
+    }
+    for old in &locked {
+        let name = old["name"].as_str().unwrap_or("");
+        let Some(new) = now.iter().find(|f| f["name"] == old["name"]) else {
+            return Err(format!("`{name}` was removed"));
+        };
+        if without_deprecated(new) != without_deprecated(old)
+            || (old.get("deprecated").is_some() && new.get("deprecated") != old.get("deprecated"))
+        {
+            return Err(format!("`{name}` changed; only `deprecated` may be added"));
+        }
+    }
+    for new in &now {
+        let name = new["name"].as_str().unwrap_or("");
+        let is_new = !locked.iter().any(|f| f["name"] == new["name"]);
+        let since = new["since"].as_u64();
+        if is_new && !(since > Some(minor(lock)) && since <= Some(minor(current))) {
+            return Err(format!(
+                "`{name}` is new, so its `since` must be a minor above {} and at most {}",
+                minor(lock),
+                minor(current)
+            ));
+        }
+    }
+    if !table_names(current).starts_with(&table_names(lock)) {
+        return Err("host functions and API entries may only be appended at the end".into());
+    }
+    Ok(())
+}
+
 fn valid_name(name: &str) -> bool {
     let parts: Vec<&str> = name.split('.').collect();
     parts.len() >= 2 && parts.iter().all(|p| valid_part(p))

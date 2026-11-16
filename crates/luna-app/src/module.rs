@@ -465,23 +465,13 @@ impl ModuleContext<'_> {
             .insert(&self.manifest.name, desc, Arc::new(handler))
     }
 
-    /// Provides the API table described by `description` (JSON: `{api: {name, minor},
-    /// functions: [{name, since, thread, input, output}]}`); `imp` serves every entry. Fails if
-    /// the manifest's `provides` does not list the table at this minor or below (`Denied`), or
-    /// another enabled module provides the name.
-    pub fn provide_api(
-        &mut self,
-        description: &str,
-        imp: impl Fn(&mut ApiCall) -> i32 + Send + Sync + 'static,
-    ) -> Result<(), ModuleError> {
-        let desc = ApiDesc::parse(description).map_err(ModuleError::Failed)?;
-        self.provide(desc, Box::new(imp))
-    }
-
-    pub(crate) fn provide(
+    /// Provides the API table `desc` describes (`table()` of an [`crate::api!`] declaration);
+    /// `imp` serves every entry. Fails if the manifest's `provides` does not list the table at
+    /// this minor or below (`Denied`), or another enabled module provides the name.
+    pub fn provide(
         &mut self,
         desc: ApiDesc,
-        imp: Box<crate::api::ApiFn>,
+        imp: impl Fn(&mut ApiCall) -> i32 + Send + Sync + 'static,
     ) -> Result<(), ModuleError> {
         let m = self.manifest;
         if m.provides
@@ -494,7 +484,7 @@ impl ModuleContext<'_> {
                 m.name, desc.name, desc.minor
             )));
         }
-        self.apis.insert(&m.name, desc, imp)
+        self.apis.insert(&m.name, desc, Box::new(imp))
     }
 
     /// The names of the module's dependencies: its `requires` and the providers of the APIs

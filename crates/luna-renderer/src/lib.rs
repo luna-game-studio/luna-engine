@@ -1287,10 +1287,7 @@ impl Module for RendererModule {
         ctx.add_system(Stage::Render, "luna.renderer.render", move |registry| {
             handle.with(|r| r.frame(registry));
         });
-        ctx.provide_api(
-            include_str!("../api/luna.renderer.procedural.v1.luna"),
-            procedural::serve,
-        )?;
+        ctx.provide(procedural_api::table(), procedural::serve)?;
         caps::register(ctx, &self.handle)
     }
 

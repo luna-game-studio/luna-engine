@@ -1,0 +1,380 @@
+{
+  "api": {
+    "minor": 0,
+    "name": "luna.ui.graph.v1"
+  },
+  "functions": [
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "node",
+            "offset": 0
+          },
+          {
+            "count": 2,
+            "kind": "f32",
+            "name": "center",
+            "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "f32",
+            "name": "zoom",
+            "offset": 16
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "custom",
+            "offset": 20
+          }
+        ],
+        "name": "luna-ui::GraphZoom",
+        "size": 24
+      },
+      "name": "set_zoom",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::GraphDone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "node",
+            "offset": 0
+          },
+          {
+            "count": 2,
+            "kind": "f32",
+            "name": "at",
+            "offset": 8
+          }
+        ],
+        "name": "luna-ui::GraphPoint",
+        "size": 16
+      },
+      "name": "set_scroll_offset",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::GraphDone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "node",
+            "offset": 0
+          },
+          {
+            "count": 2,
+            "kind": "f32",
+            "name": "at",
+            "offset": 8
+          }
+        ],
+        "name": "luna-ui::GraphPoint",
+        "size": 16
+      },
+      "name": "set_position_offset",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::GraphDone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "node",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "selected",
+            "offset": 8
+          }
+        ],
+        "name": "luna-ui::GraphSelect",
+        "size": 16
+      },
+      "name": "set_selected",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::GraphDone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "node",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "element",
+            "offset": 8
+          }
+        ],
+        "name": "luna-ui::GraphSelectOnly",
+        "size": 16
+      },
+      "name": "select_only",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::GraphDone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "node",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "icon_left",
+            "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "icon_right",
+            "offset": 16
+          },
+          {
+            "count": 4,
+            "kind": "f32",
+            "name": "color_left",
+            "offset": 24
+          },
+          {
+            "count": 4,
+            "kind": "f32",
+            "name": "color_right",
+            "offset": 40
+          },
+          {
+            "count": 1,
+            "kind": "i32",
+            "name": "index",
+            "offset": 56
+          },
+          {
+            "count": 1,
+            "kind": "i32",
+            "name": "type_left",
+            "offset": 60
+          },
+          {
+            "count": 1,
+            "kind": "i32",
+            "name": "type_right",
+            "offset": 64
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "enable_left",
+            "offset": 68
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "enable_right",
+            "offset": 72
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "draw_stylebox",
+            "offset": 76
+          }
+        ],
+        "name": "luna-ui::GraphSetSlot",
+        "size": 80
+      },
+      "name": "set_slot",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::GraphDone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "node",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "i32",
+            "name": "index",
+            "offset": 8
+          }
+        ],
+        "name": "luna-ui::GraphClearSlot",
+        "size": 16
+      },
+      "name": "clear_slot",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::GraphDone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "node",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "index",
+            "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "output",
+            "offset": 12
+          }
+        ],
+        "name": "luna-ui::GraphPortOf",
+        "size": 16
+      },
+      "name": "port",
+      "output": {
+        "align": 4,
+        "fields": [
+          {
+            "count": 4,
+            "kind": "f32",
+            "name": "color",
+            "offset": 0
+          },
+          {
+            "count": 2,
+            "kind": "f32",
+            "name": "position",
+            "offset": 16
+          },
+          {
+            "count": 1,
+            "kind": "i32",
+            "name": "slot",
+            "offset": 24
+          },
+          {
+            "count": 1,
+            "kind": "i32",
+            "name": "kind",
+            "offset": 28
+          }
+        ],
+        "name": "luna-ui::GraphPort",
+        "size": 32
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "thread": "exclusive"
+    }
+  ]
+}

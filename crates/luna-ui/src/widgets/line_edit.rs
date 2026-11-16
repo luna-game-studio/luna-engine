@@ -202,20 +202,24 @@ component! {
     pub struct LineEditDone {}
 }
 
-luna_app::api_facade! {
+luna_app::api! {
     /// Typed calls into `luna.ui.line_edit.v1`: selection, edit mode, the context menu's
     /// actions and spin box commits from any module.
-    pub mod line_edit_api = "luna.ui.line_edit.v1" {
-        0 => fn select(LineEditSelect) -> LineEditDone;
-        1 => fn edit(LineEditEdit) -> LineEditDone;
-        2 => fn menu_option(LineEditMenu) -> LineEditDone;
-        3 => fn spin_box_apply(SpinBoxApply) -> LineEditDone;
+    pub mod line_edit_api = "luna.ui.line_edit.v1", minor 0 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn select(LineEditSelect) -> LineEditDone;
+        1 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn edit(LineEditEdit) -> LineEditDone;
+        2 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn menu_option(LineEditMenu) -> LineEditDone;
+        3 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn spin_box_apply(SpinBoxApply) -> LineEditDone;
     }
 }
 
 /// Provides `luna.ui.line_edit.v1`.
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
-    ctx.provide_api(include_str!("../../api/luna.ui.line_edit.v1.luna"), entry)
+    ctx.provide(line_edit_api::table(), entry)
 }
 
 fn entry(call: &mut luna_app::ApiCall) -> i32 {

@@ -32,11 +32,11 @@ luna_ecs::component! {
     pub struct Shots { pub shots: u32 }
 }
 
-luna_app::api_facade! {
+luna_app::api! {
     /// Typed calls into the turret script's table.
-    mod turret_api = "game.turret.v1" {
-        0 => fn state(TurretRef) -> TurretState;
-        1 => fn reload(Reload) -> Shots;
+    mod turret_api = "game.turret.v1", minor 0 {
+        0 => #[since(0)] #[thread(chunk)] fn state(TurretRef) -> TurretState;
+        1 => #[since(0)] #[thread(exclusive)] fn reload(Reload) -> Shots;
     }
 }
 

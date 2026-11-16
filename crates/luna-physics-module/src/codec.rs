@@ -12,9 +12,18 @@ use crate::{SHAPE_BLOB, ShapeDesc, shape_bytes, shape_from_bytes};
 /// The name of the codec table.
 pub const CODEC: &str = "luna.physics.codec.v3";
 
+luna_app::api! {
+    pub(crate) mod physics_codec_api = "luna.physics.codec.v3", minor 0 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, INVALID, NOT_FOUND)]
+            fn decode(luna_scene::BlobRef) -> luna_scene::Empty;
+        1 => #[since(0)] #[thread(exclusive)] #[status(OK, INVALID, NOT_FOUND)]
+            fn encode(luna_scene::BlobRef) -> luna_scene::Empty;
+    }
+}
+
 /// Provides the codec table and registers it for both blobs.
 pub(crate) fn provide(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-    ctx.provide_api(include_str!("../api/luna.physics.codec.v3.luna"), codec)?;
+    ctx.provide(physics_codec_api::table(), codec)?;
     let codecs = ctx.api(codec_api::NAME)?;
     let registry = ctx.registry();
     let codec = registry.intern(CODEC).0;

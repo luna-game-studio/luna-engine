@@ -1,0 +1,207 @@
+{
+  "api": {
+    "minor": 0,
+    "name": "luna.resources.v1"
+  },
+  "functions": [
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "u64",
+            "name": "id",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "u64",
+            "name": "bytes",
+            "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "consumer",
+            "offset": 16
+          }
+        ],
+        "name": "luna-resource::ResourceEntry",
+        "size": 24
+      },
+      "name": "register",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-resource::ResourceNone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "INVALID"
+      ],
+      "thread": "any"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "u64",
+            "name": "id",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "consumer",
+            "offset": 8
+          }
+        ],
+        "name": "luna-resource::ResourceId",
+        "size": 16
+      },
+      "name": "touch",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-resource::ResourceNone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "thread": "any"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "u64",
+            "name": "id",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "consumer",
+            "offset": 8
+          }
+        ],
+        "name": "luna-resource::ResourceId",
+        "size": 16
+      },
+      "name": "remove",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-resource::ResourceNone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "thread": "any"
+    },
+    {
+      "input": {
+        "align": 4,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "consumer",
+            "offset": 0
+          }
+        ],
+        "name": "luna-resource::ResourceConsumer",
+        "size": 4
+      },
+      "name": "evicted",
+      "output": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "u64",
+            "name": "id",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "consumer",
+            "offset": 8
+          }
+        ],
+        "name": "luna-resource::ResourceId",
+        "size": 16
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "thread": "any"
+    },
+    {
+      "input": {
+        "align": 4,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "consumer",
+            "offset": 0
+          }
+        ],
+        "name": "luna-resource::ResourceConsumer",
+        "size": 4
+      },
+      "name": "usage",
+      "output": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "u64",
+            "name": "budget_bytes",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "u64",
+            "name": "bytes",
+            "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "u64",
+            "name": "consumer_bytes",
+            "offset": 16
+          }
+        ],
+        "name": "luna-resource::ResourceUsage",
+        "size": 24
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "INVALID"
+      ],
+      "thread": "any"
+    }
+  ]
+}
