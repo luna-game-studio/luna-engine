@@ -400,6 +400,30 @@ fn too_long(fields: [f64; 10]) -> bool {
     total >= (1i128 << 53) * 1_000_000_000
 }
 
+/// Moves the whole units out of each fractional unit into the unit above it, which shows
+/// them as its fraction's integer part: ICU4X drops what milliseconds carry into seconds.
+fn carry_fractions(duration: &mut Duration, units: &[(&str, bool); 10]) {
+    let fractional = |unit: usize| units[unit].0 == "fractional";
+    if fractional(9) {
+        duration.microseconds = duration
+            .microseconds
+            .saturating_add(duration.nanoseconds / 1000);
+        duration.nanoseconds %= 1000;
+    }
+    if fractional(8) {
+        duration.milliseconds = duration
+            .milliseconds
+            .saturating_add(duration.microseconds / 1000);
+        duration.microseconds %= 1000;
+    }
+    if fractional(7) {
+        duration.seconds = duration
+            .seconds
+            .saturating_add(duration.milliseconds / 1000);
+        duration.milliseconds %= 1000;
+    }
+}
+
 /// A sink for a formatted duration's parts: the unit each piece is of, and the kind of a
 /// number's piece.
 #[derive(Default)]
@@ -459,8 +483,9 @@ fn partition(
     method: &str,
 ) -> Result<Vec<number::Part3>, Exception> {
     slots_of(rt, this, method)?;
-    let duration = to_duration(rt, &arg(args, 0))?;
+    let mut duration = to_duration(rt, &arg(args, 0))?;
     let slots = slots_of(rt, this, method)?;
+    carry_fractions(&mut duration, &slots.units);
     let mut sink = Collect::default();
     let _ = slots.formatter.format(&duration).write_to_parts(&mut sink);
     let styles = slots.units;

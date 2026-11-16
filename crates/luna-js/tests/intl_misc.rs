@@ -274,6 +274,18 @@ fn duration_format_fractional_digits_fold_subseconds_into_seconds() {
 }
 
 #[test]
+fn duration_format_carries_whole_seconds_out_of_fractional_units() {
+    let source = r#"
+        var digital = df("en", { style: "digital" });
+        print(digital.format({ hours: 12, minutes: 34, seconds: 56, milliseconds: 1234567 }), "|", digital.format({ seconds: 1, microseconds: 2500000, nanoseconds: 1000000001 }), "|", df("en", { milliseconds: "numeric" }).format({ seconds: 1, milliseconds: 2500 }), "|", df("en").format({ seconds: 1, milliseconds: 2500 }));
+    "#;
+    assert_eq!(
+        printed(source),
+        "12:34:1290.567 | 0:00:04.500000001 | 3.5 sec | 1 sec, 2,500 ms\n"
+    );
+}
+
+#[test]
 fn duration_format_rejects_mixed_signs_and_non_integral_fields() {
     let source = r#"
         show(function () { return df("en").format({ hours: 1, minutes: -1 }); });
