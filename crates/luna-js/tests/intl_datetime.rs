@@ -115,6 +115,21 @@ fn hour_cycle_and_hour12_resolve_as_the_spec_orders_them() {
 }
 
 #[test]
+fn options_are_read_in_the_order_the_spec_lists_them() {
+    let source = r#"
+        var read = [], o = {}, names = ["weekday", "era", "year", "month", "day", "dayPeriod", "hour", "minute", "second", "fractionalSecondDigits", "timeZoneName", "hour12", "hourCycle", "timeZone", "calendar", "numberingSystem", "localeMatcher", "formatMatcher", "dateStyle", "timeStyle"];
+        function reads(k) { Object.defineProperty(o, k, { get: function () { read.push(k); return undefined; } }); }
+        for (var i = 0; i < names.length; i++) reads(names[i]);
+        dtf("en", o);
+        print(read.join(","));
+    "#;
+    assert_eq!(
+        printed(source),
+        "localeMatcher,calendar,numberingSystem,hour12,hourCycle,timeZone,weekday,era,year,month,day,dayPeriod,hour,minute,second,fractionalSecondDigits,timeZoneName,formatMatcher,dateStyle,timeStyle\n"
+    );
+}
+
+#[test]
 fn fractional_second_digits_show_one_to_three_digits() {
     // ICU4X's field sets show fractional seconds in a time from the hour: Node writes "9.1",
     // "07:09.123" and "12".

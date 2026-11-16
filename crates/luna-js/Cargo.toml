@@ -66,10 +66,8 @@ oxc_span = "0.158"
 oxc_syntax = "0.158"
 
 [dev-dependencies]
-# What luna-i18n writes a number with, which Intl.NumberFormat is compared with.
-icu_decimal = { version = "2.4.0", default-features = false, features = ["compiled_data", "alloc"] }
-fixed_decimal = { version = "0.7.3", default-features = false }
-icu_locale_core = { version = "2.4.0", default-features = false, features = ["alloc"] }
+# What a game's messages write a number with, which Intl.NumberFormat is compared with.
+luna-i18n = { path = "../luna-i18n", default-features = false }
 # Official QuickJS: what the corpus and the generated programs are compared with.
 luna-js-oracle = { path = "../luna-js-oracle" }
 # The Unicode data the rest of the engine links, which the tables of `unicode` are compared with.

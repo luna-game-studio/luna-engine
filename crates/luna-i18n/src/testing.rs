@@ -15,6 +15,11 @@ pub fn set_system_languages(tags: &[&str]) {
     SYSTEM.with(|s| *s.borrow_mut() = Some(tags.iter().map(|t| t.to_string()).collect()));
 }
 
+/// A number argument as a message in `language` writes it.
+pub fn number(language: &str, arg: &crate::Arg) -> String {
+    Format::new(language).number(arg)
+}
+
 /// The player's languages in preference order: the system's, or the browser's.
 pub(crate) fn system_languages() -> Vec<String> {
     SYSTEM

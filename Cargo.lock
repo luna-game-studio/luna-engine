@@ -3146,6 +3146,7 @@ dependencies = [
  "icu_time",
  "jiff",
  "libm",
+ "luna-i18n",
  "luna-js-num",
  "luna-js-oracle",
  "luna-script-rt",

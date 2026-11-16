@@ -40,18 +40,10 @@ fn number_format_groups_and_rounds_per_locale() {
 
 #[test]
 fn the_same_number_formats_alike_in_intl_and_luna_i18n() {
-    // luna-i18n writes a number with `icu_decimal`'s formatter made for the language and
-    // default options; Intl.NumberFormat's default grouping is that formatter's.
-    use fixed_decimal::Decimal;
-    use icu_decimal::DecimalFormatter;
-    for (language, number) in [
-        ("zh-CN", "12345.5"),
-        ("de", "-9876543.21"),
-        ("hi", "1234567"),
-    ] {
-        let locale = icu_locale_core::Locale::try_from_str(language).unwrap();
-        let decimals = DecimalFormatter::try_new((&locale).into(), Default::default()).unwrap();
-        let expected = decimals.format_to_string(&Decimal::try_from_str(number).unwrap());
+    // A message's number argument and Intl.NumberFormat's default options write a number
+    // alike.
+    for (language, number) in [("zh-CN", 12345.5), ("de", -9876543.21), ("hi", 1234567.0)] {
+        let expected = luna_i18n::testing::number(language, &luna_i18n::Arg::Number(number));
         let source = format!("print(new Intl.NumberFormat('{language}').format({number}))");
         assert_eq!(printed(&source), format!("{expected}\n"), "{language}");
     }
@@ -333,6 +325,18 @@ fn number_and_bigint_to_locale_string_take_locales_and_options() {
         printed(source),
         "1,234.5 1.234,5 50% 1.234 12,345,678,901,234,567,890 NaN\nRangeError\nRangeError\nTypeError\n"
     );
+}
+
+#[test]
+fn a_format_is_charged_for_the_digits_it_writes_beside_those_it_reads() {
+    // Without grouping a format has one part however many digits it writes: reading the
+    // string, formatting its digits and writing the result are each charged a unit per 64.
+    let mut host = Host::new();
+    host.run("setup.js", "var f = new Intl.NumberFormat('en', { useGrouping: false }); var long = '1'.repeat(1 << 14);").unwrap();
+    let before = host.rt.fuel_used();
+    host.run("work.js", "f.format(long);").unwrap();
+    let used = host.rt.fuel_used() - before;
+    assert!(used >= 3 * ((1 << 14) / 64 - 1), "{used} units");
 }
 
 #[test]
