@@ -379,40 +379,12 @@
 "test/built-ins/Iterator/prototype/flatMap/proto.js" = "C9"
 "test/built-ins/Iterator/prototype/take/prop-desc.js" = "C9"
 
-["Intl.NumberFormat"]
-"test/intl402/DurationFormat/prototype/format/mixed-short-and-numeric.js" = "I2"
-
 ["Intl.Segmenter"]
 "test/intl402/Segmenter/prototype/resolvedOptions/order.js" = "I3"
 
 ["Intl.DateTimeFormat"]
 "test/intl402/DateTimeFormat/prototype/formatRange/date-same-returns-single-date.js" = "I4"
 "test/intl402/DateTimeFormat/prototype/formatToParts/dayPeriod-short-en.js" = "I4"
-
-["Intl.DisplayNames"]
-"test/intl402/DisplayNames/locales-symbol-length.js" = "I5"
-
-["Intl.DurationFormat"]
-"test/intl402/DurationFormat/prototype/format/style-digital-fractionalDigits-undefined-en.js" = "I5"
-"test/intl402/DurationFormat/prototype/resolvedOptions/throw-invoked-as-func.js" = "I5"
-
-["Intl.ListFormat"]
-"test/intl402/ListFormat/prototype/formatToParts/iterable-iteratorclose.js" = "I5"
-
-["Intl.RelativeTimeFormat"]
-"test/intl402/RelativeTimeFormat/prototype/resolvedOptions/caching.js" = "I5"
-
-["Intl conformance"]
-"test/intl402/DisplayNames/options-localeMatcher-invalid-throws.js" = "I7"
-"test/intl402/DisplayNames/prototype/prop-desc.js" = "I7"
-"test/intl402/DurationFormat/prototype/constructor/value.js" = "I7"
-"test/intl402/ListFormat/constructor/constructor/options-invalid.js" = "I7"
-"test/intl402/ListFormat/constructor/name.js" = "I7"
-"test/intl402/ListFormat/constructor/supportedLocalesOf/prop-desc.js" = "I7"
-"test/intl402/ListFormat/prototype/format/prop-desc.js" = "I7"
-"test/intl402/ListFormat/prototype/resolvedOptions/name.js" = "I7"
-"test/intl402/RelativeTimeFormat/prototype/constructor/prop-desc.js" = "I7"
-"test/intl402/RelativeTimeFormat/prototype/format/prop-desc.js" = "I7"
 
 ["a module's syntax"]
 "test/language/expressions/dynamic-import/namespace/promise-then-ns-has-property-sym-found.js" = "M1"

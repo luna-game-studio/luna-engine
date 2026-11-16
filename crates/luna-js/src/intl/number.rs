@@ -32,7 +32,6 @@ use crate::limits::BYTES_PER_UNIT;
 use crate::object::{Call, Completion, JsObject, Object};
 use crate::realm::Intrinsic;
 use crate::runtime::{Exception, Runtime};
-use crate::string::JsString;
 
 /// How the digits are rounded: ECMA-402's [[RoundingType]].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -556,7 +555,12 @@ const NUMBERING_ZEROS: [(&str, char); 12] = [
 ];
 
 /// InitializeNumberFormat: a new `NumberFormat` whose prototype is `new_target`'s.
-fn create(rt: &mut Runtime, new_target: &Value, locales: &Value, options: &Value) -> Completion {
+pub(crate) fn create(
+    rt: &mut Runtime,
+    new_target: &Value,
+    locales: &Value,
+    options: &Value,
+) -> Completion {
     let requested = negotiate::canonicalize_locale_list(rt, locales)?;
     let options = options::coerce_options_to_object(rt, options)?;
     let matcher = negotiate::matcher(rt, &options)?;
@@ -1058,6 +1062,15 @@ pub(crate) fn join(rt: &mut Runtime, parts: &[Part2]) -> Completion {
 
 /// An array of `{ type, value }` objects, with `source` where a range gives one.
 pub(crate) fn parts_array(rt: &mut Runtime, parts: &[(&str, String, Option<&str>)]) -> Completion {
+    parts_array_with(rt, parts, "source")
+}
+
+/// An array of `{ type, value }` objects, with the property `key` where a part has one.
+pub(crate) fn parts_array_with(
+    rt: &mut Runtime,
+    parts: &[(&str, String, Option<&str>)],
+    key: &str,
+) -> Completion {
     rt.charge(parts.len() as u64)?;
     let mut objects = Vec::with_capacity(parts.len());
     for (kind, text, source) in parts {
@@ -1068,7 +1081,7 @@ pub(crate) fn parts_array(rt: &mut Runtime, parts: &[(&str, String, Option<&str>
         rt.put_named(&object, "value", text)?;
         if let Some(source) = source {
             let source = rt.string(source).into();
-            rt.put_named(&object, "source", source)?;
+            rt.put_named(&object, key, source)?;
         }
         objects.push(object.into());
     }
@@ -1076,7 +1089,7 @@ pub(crate) fn parts_array(rt: &mut Runtime, parts: &[(&str, String, Option<&str>
 }
 
 /// The part types of `icu_decimal`'s parts.
-fn part_type(part: &Part) -> &'static str {
+pub(crate) fn part_type(part: &Part) -> &'static str {
     match part.value {
         "integer" => "integer",
         "fraction" => "fraction",
@@ -1625,15 +1638,4 @@ pub(crate) fn to_locale_string(
     let x = rt.to_intl_mv(value)?;
     let parts = partition(rt, &format, &x)?;
     join(rt, &parts)
-}
-
-/// The text of `x` formatted by the NumberFormat `format`, for other Intl formatters.
-pub(crate) fn format_to_string(
-    rt: &mut Runtime,
-    format: &Value,
-    x: &Mv,
-) -> Result<JsString, Exception> {
-    let parts = partition(rt, format, x)?;
-    let text = join(rt, &parts)?;
-    Ok(JsString::from_value(&text).expect("a string"))
 }

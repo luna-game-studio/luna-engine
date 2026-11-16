@@ -9,8 +9,9 @@ use luna_js::object::{Call, Descriptor, Flags};
 use luna_js::testing::Host;
 
 /// Programs that loop, call, close over, build strings, objects and lists of keys, throw,
-/// convert numbers, compute with BigInts, parse and print JSON, and compute with dates.
-pub const PROGRAMS: [&str; 10] = [
+/// convert numbers, compute with BigInts, parse and print JSON, compute with dates, and
+/// format with Intl when it is built in.
+pub const PROGRAMS: [&str; 11] = [
     "var s = 0; for (var i = 0; i < 10000; i++) { for (var j = 0; j < 10; j++) s += j; }",
     "function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); } fib(18);",
     "var add = function (a) { return function (b) { return a + b; }; };
@@ -27,6 +28,13 @@ pub const PROGRAMS: [&str; 10] = [
      JSON.stringify(back, ['i', 'a']).length;",
     "var n = 0; for (var i = 0; i < 2000; i++) { var d = new Date(Date.UTC(1900 + i % 300, i % 12, i % 28 + 1, i % 24));
      n += d.getDay() + Date.parse(d.toString()) / 1e9 + d.toISOString().length; d.setMonth(d.getMonth() + 7); n += d.getTime() % 1000; }",
+    "var n = 0; if (typeof Intl === 'object') for (var i = 0; i < 100; i++) {
+     n += new Intl.NumberFormat('de', { style: 'currency', currency: 'EUR' }).format(i * 1.5).length;
+     n += new Intl.DateTimeFormat('zh-CN', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Asia/Shanghai' }).format(i * 1e9).length;
+     n += 'stra\\u00dfe'.localeCompare('strasse' + i, 'de') + 'i'.toLocaleUpperCase('tr').length;
+     n += new Intl.ListFormat('en').format(['a', 'b' + i, 'c']).length + new Intl.RelativeTimeFormat('fr').format(-i, 'day').length;
+     var parts = new Intl.Segmenter('en', { granularity: 'word' }).segment('one two ' + i); for (var k = 0; k < 4; k++) n += parts.containing(k).index;
+     n += new Intl.DurationFormat('en').format({ hours: i, minutes: 3 }).length + new Intl.DisplayNames('en', { type: 'region' }).of('JP').length; }",
 ];
 
 /// The fuel each of [`PROGRAMS`] used.

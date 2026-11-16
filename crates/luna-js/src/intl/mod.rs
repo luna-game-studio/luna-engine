@@ -20,11 +20,15 @@ pub mod case;
 pub mod collator;
 pub mod datetime;
 pub mod decimal;
+pub mod display_names;
+pub mod duration;
+pub mod list;
 pub mod locale;
 pub mod negotiate;
 pub mod number;
 pub mod options;
 pub mod plural;
+pub mod relative_time;
 pub mod segmenter;
 pub mod timezone;
 
@@ -46,6 +50,10 @@ pub enum Slots {
     PluralRules(Box<plural::PluralRulesSlots>),
     Collator(Box<collator::CollatorSlots>),
     DateTimeFormat(Box<datetime::DateTimeFormatSlots>),
+    ListFormat(Box<list::ListFormatSlots>),
+    RelativeTimeFormat(Box<relative_time::RelativeTimeFormatSlots>),
+    DisplayNames(Box<display_names::DisplayNamesSlots>),
+    DurationFormat(Box<duration::DurationFormatSlots>),
     Segmenter(segmenter::SegmenterSlots),
     Segments(Box<segmenter::SegmentsSlots>),
     SegmentIterator(segmenter::SegmentIteratorSlots),
@@ -60,7 +68,13 @@ impl Slots {
             Slots::DateTimeFormat(slots) => slots.trace(tracer),
             Slots::Segments(slots) => slots.trace(tracer),
             Slots::SegmentIterator(slots) => slots.trace(tracer),
-            Slots::Locale(_) | Slots::PluralRules(_) | Slots::Segmenter(_) => {}
+            Slots::RelativeTimeFormat(slots) => slots.trace(tracer),
+            Slots::Locale(_)
+            | Slots::PluralRules(_)
+            | Slots::ListFormat(_)
+            | Slots::DisplayNames(_)
+            | Slots::DurationFormat(_)
+            | Slots::Segmenter(_) => {}
         }
     }
 
@@ -73,6 +87,8 @@ impl Slots {
             Slots::PluralRules(_) => 512,
             Slots::Collator(_) => 512,
             Slots::DateTimeFormat(_) => 4096,
+            Slots::ListFormat(_) | Slots::RelativeTimeFormat(_) => 512,
+            Slots::DisplayNames(_) | Slots::DurationFormat(_) => 2048,
             Slots::Segmenter(_) | Slots::SegmentIterator(_) => 64,
             Slots::Segments(slots) => 128 + slots.accounted(),
         }
@@ -95,7 +111,11 @@ pub(crate) fn install(rt: &mut Runtime) {
     collator::install(rt, &intl);
     datetime::install(rt, &intl);
     plural::install(rt, &intl);
+    list::install(rt, &intl);
+    relative_time::install(rt, &intl);
+    display_names::install(rt, &intl);
     segmenter::install(rt, &intl);
+    duration::install(rt, &intl);
     // Last, as official QuickJS has it.
     let tag = rt.string("Intl").into();
     rt.define(

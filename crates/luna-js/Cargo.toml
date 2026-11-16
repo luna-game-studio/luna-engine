@@ -40,7 +40,9 @@ icu_plurals = { version = "2.4.0", default-features = false, features = ["compil
 # Compact notation is `unstable` in 2.4.
 icu_decimal = { version = "2.4.0", default-features = false, features = ["compiled_data", "alloc", "unstable"], optional = true }
 fixed_decimal = { version = "0.7.3", default-features = false, optional = true }
-# The 2.4 line's experimental components: currencies, percents and units.
+# The 2.4 line's experimental components, which change with each ICU4X release: what
+# NumberFormat's currencies, percents and units, and DisplayNames, RelativeTimeFormat and
+# DurationFormat stand on. A bump runs their tests (intl_number, intl_misc) again.
 icu_experimental = { version = "0.7.0", default-features = false, features = ["compiled_data"], optional = true }
 writeable = { version = "0.6.4", default-features = false, features = ["alloc"], optional = true }
 icu_list = { version = "2.4.0", default-features = false, features = ["compiled_data", "alloc"], optional = true }
