@@ -97,18 +97,18 @@ pub(crate) fn parse<'a>(
 
 /// What the code around an eval lets the eval's code use, which a script may not.
 #[derive(Default)]
-pub(crate) struct Context {
+pub(crate) struct Context<'c> {
     /// `new.target`: the eval is called in a function.
     pub new_target: bool,
     /// `super.x`: the eval is called in a method.
     pub super_property: bool,
     /// `super()`: the eval is called in a derived class's constructor.
     pub super_call: bool,
-    /// The private names of the classes around the call.
-    pub private: Vec<String>,
+    /// Whether a class around the call has the private name, given without its `#`.
+    pub private: Option<&'c dyn Fn(&str) -> bool>,
 }
 
-impl Context {
+impl Context<'_> {
     /// Whether `diagnostic` is no error in this context: what the code around lets the
     /// eval's code use, outside the functions in it that are not arrows, which `spans` are.
     fn allows(&self, diagnostic: &OxcDiagnostic, spans: &[(u32, u32)]) -> bool {
@@ -128,13 +128,18 @@ impl Context {
             _ if message.starts_with("Super calls are not permitted") => {
                 self.super_call && outside()
             }
-            _ => self.private.iter().any(|name| {
-                message == format!("Private field '#{name}' must be declared in an enclosing class")
-                    || message
-                        == format!(
-                            "Private identifier '#{name}' is not allowed outside class bodies"
-                        )
-            }),
+            _ => {
+                let undeclared = message
+                    .strip_prefix("Private field '#")
+                    .and_then(|rest| rest.strip_suffix("' must be declared in an enclosing class"));
+                let outside = message
+                    .strip_prefix("Private identifier '#")
+                    .and_then(|rest| rest.strip_suffix("' is not allowed outside class bodies"));
+                match (undeclared.or(outside), self.private) {
+                    (Some(name), Some(has)) => has(name),
+                    _ => false,
+                }
+            }
         }
     }
 }

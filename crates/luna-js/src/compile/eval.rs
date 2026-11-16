@@ -2,15 +2,18 @@
 //! code it compiles, that code, the `with` statement, and the code of a function the
 //! constructors of functions make.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::*;
 use oxc_semantic::{ScopeFlags, ScopeId, SymbolFlags, SymbolId};
 
 use super::func::{Body, Definition};
-use super::{Compiled, Compiler, Entry, Func, Loc, Outer, Outside, utf16};
-use crate::bytecode::{Code, CodeKind, Constant, EvalEntry, EvalScope, Globals, Op, Reg, Source};
+use super::{Compiled, Compiler, Func, Loc, Outer, Outside, utf16};
+use crate::bytecode::{
+    Code, CodeKind, Constant, EvalBinding, EvalNode, EvalScope, Globals, Op, Reg, Source,
+};
 use crate::front::{self, Goal, SyntaxError};
 use crate::heap::Ref;
 use crate::runtime::Runtime;
@@ -27,7 +30,7 @@ pub(crate) fn compile_eval(
     text: &str,
     scope: &EvalScope,
     super_property: bool,
-) -> Result<Ref<Code>, (SyntaxError, Ref<Source>)> {
+) -> Result<(Ref<Code>, Vec<u32>), (SyntaxError, Ref<Source>)> {
     let prefix = if scope.strict { STRICT } else { "" };
     let text = match text.strip_prefix("#!") {
         // A hashbang comment starts the text only: after the prefix it is a line's comment.
@@ -37,27 +40,21 @@ pub(crate) fn compile_eval(
     let source = rt.heap.alloc(Source::new(name, &text));
     let allocator = Allocator::default();
     let compiled = (|| {
-        let private: Vec<String> = scope
-            .private
-            .iter()
-            .map(|(name, _)| rt.describe(name.atom()))
-            .map(|name| name.trim_start_matches('#').to_string())
-            .collect();
+        let has_private = |name: &str| {
+            let mut chain = scope.chain.iter().flat_map(|node| node.chain());
+            chain.any(|node| node.private.contains_key(name))
+        };
         let context = front::Context {
             new_target: scope.new_target,
             super_property,
             super_call: scope.super_call,
-            private: private.clone(),
+            private: Some(&has_private),
         };
         let program = front::parse_in(&allocator, &text, Goal::Script, &context)?;
         let mut semantic = front::analyze_in(&program, &context)?;
         let blocks = front::block_functions(semantic.scoping_mut(), &program);
         let mut compiler = Compiler::new(rt, &semantic, blocks, source.clone(), &program);
-        let names: Vec<&str> = private
-            .iter()
-            .map(|name| allocator.alloc_str(name))
-            .collect();
-        compiler.eval(&program, scope, &names, prefix.len() as u32)
+        compiler.eval(&program, scope, prefix.len() as u32)
     })();
     compiled.map_err(|error| (error, source))
 }
@@ -164,15 +161,14 @@ impl<'a> Compiler<'a, '_> {
         if call.arguments.iter().any(Argument::is_spread) {
             let (callee, this) = self.callee_parts(call)?;
             let array = self.argument_array(&call.arguments)?;
-            let scope = self.eval_scope(site);
+            let scope = self.eval_scope(site)?;
             let constant = self.f().b.constant(Constant::Eval(Box::new(scope)));
             self.position(call.span);
             self.emit(Op::CallEvalArray, &[dst, callee, this, array, constant]);
             return Ok(());
         }
         let (callee, this, first) = self.call_parts(call)?;
-        self.direct_eval(call, site, dst, [callee, this, first]);
-        Ok(())
+        self.direct_eval(call, site, dst, [callee, this, first])
     }
 
     /// `return eval(…)` in strict code: a tail call unless what `eval` is is the realm's.
@@ -181,7 +177,7 @@ impl<'a> Compiler<'a, '_> {
         let other = self.label();
         self.jump(Op::JumpIfNotEval, Some(callee), other);
         let result = self.temp();
-        self.direct_eval(call, site, result, [callee, this, first]);
+        self.direct_eval(call, site, result, [callee, this, first])?;
         self.emit(Op::Return, &[result]);
         self.bind(other);
         let count = call.arguments.len() as u32;
@@ -191,108 +187,35 @@ impl<'a> Compiler<'a, '_> {
     }
 
     /// The call of `eval` whose function, `this` and first argument are in `parts`.
-    fn direct_eval(&mut self, call: &CallExpression<'a>, site: ScopeId, dst: Reg, parts: [Reg; 3]) {
+    fn direct_eval(
+        &mut self,
+        call: &CallExpression<'a>,
+        site: ScopeId,
+        dst: Reg,
+        parts: [Reg; 3],
+    ) -> Compiled {
         let [callee, this, first] = parts;
-        let scope = self.eval_scope(site);
+        let scope = self.eval_scope(site)?;
         let constant = self.f().b.constant(Constant::Eval(Box::new(scope)));
         self.position(call.span);
         let count = call.arguments.len() as u32;
         self.emit(Op::CallEval, &[dst, callee, this, first, count, constant]);
+        Ok(())
     }
 
-    /// What the code of a direct eval called in `site` reaches: every binding visible
-    /// there, the innermost first, in registers the call copies them to.
-    fn eval_scope(&mut self, site: ScopeId) -> EvalScope {
+    /// What the code of a direct eval called in `site` reaches: the scopes around it,
+    /// each made once for the function and shared by the calls in it.
+    fn eval_scope(&mut self, site: ScopeId) -> Compiled<EvalScope> {
         let scoping = self.scoping();
         let root = scoping.root_scope_id();
         let var_scope = front::function_scope(scoping, site);
-        let (mut entries, mut sources) = (Vec::new(), Vec::<Reg>::new());
-        let slot = |sources: &mut Vec<Reg>, register: Reg| match sources
-            .iter()
-            .position(|source| *source == register)
-        {
-            Some(slot) => slot as u32,
-            None => {
-                sources.push(register);
-                sources.len() as u32 - 1
-            }
-        };
-        let mut seen = HashSet::new();
-        let mut var_region = None;
-        let scopes: Vec<ScopeId> = scoping.scope_ancestors(site).collect();
-        for scope in scopes {
-            let mut symbols: Vec<SymbolId> =
-                scoping.get_bindings(scope).values().copied().collect();
-            symbols.sort_unstable();
-            // The body's lexical declarations are not yet in scope in the parameters.
-            let in_params = self.f().in_params && scope == self.f().scope;
-            for symbol in symbols {
-                if !matches!(self.locs[symbol.index()], Some(Loc::Cell(_))) {
-                    continue;
-                }
-                let flags = scoping.symbol_flags(symbol);
-                if in_params
-                    && flags.intersects(SymbolFlags::BlockScopedVariable | SymbolFlags::Class)
-                {
-                    continue;
-                }
-                let name = self.rt.name(scoping.symbol_name(symbol));
-                if !seen.insert(name.atom()) {
-                    continue;
-                }
-                let register = self.cell_of(Outer::Symbol(symbol));
-                let callee_name = self.callee_names[symbol.index()];
-                let import = flags.contains(SymbolFlags::Import);
-                entries.push(EvalEntry::Binding {
-                    name,
-                    slot: slot(&mut sources, register),
-                    lexical: self.is_lexical(symbol) || import,
-                    constant: flags.contains(SymbolFlags::ConstVariable)
-                        || import
-                        || self.class_names.contains(&symbol),
-                    quiet: callee_name,
-                });
-            }
-            let flags = scoping.scope_flags(scope);
-            let function =
-                flags.contains(ScopeFlags::Function) && !flags.contains(ScopeFlags::Arrow);
-            if function && scope != root {
-                let name = self.rt.name("arguments");
-                let has = self
-                    .funcs
-                    .iter()
-                    .any(|f| f.scope == scope && f.arguments.is_some());
-                if has && seen.insert(name.atom()) {
-                    let register = self.cell_of(Outer::Arguments(scope));
-                    entries.push(EvalEntry::Binding {
-                        name,
-                        slot: slot(&mut sources, register),
-                        lexical: false,
-                        constant: false,
-                        quiet: false,
-                    });
-                }
-            }
-            if scope == var_scope {
-                var_region = Some(entries.len());
-            }
-            if let Some(&(_, id)) = self.dynamic.iter().find(|(object, _)| *object == scope) {
-                let register = self.hidden(id);
-                entries.push(EvalEntry::Object {
-                    slot: slot(&mut sources, register),
-                });
-            }
-        }
+        let mut own = 0;
+        let chain = self.eval_node(site, &mut own)?;
+        let var_region = chain.as_ref().map_or(0, |node| node.region);
         let strict = self.f().strict;
-        let own = self.dynamic.iter().find(|(object, _)| *object == var_scope);
-        let own = own
-            .filter(|_| !strict && var_scope != root)
-            .map(|(_, id)| *id);
-        let mut var_object = own.map(|id| {
-            let register = self.hidden(id);
-            slot(&mut sources, register)
-        });
-        let mut var_region = var_region.unwrap_or(entries.len());
+        let own_object = self.dynamic.iter().find(|(object, _)| *object == var_scope);
+        let own_object = own_object.filter(|_| !strict && var_scope != root);
+        let mut var_object = own_object.map(|(_, id)| *id).map(|id| self.hidden(id));
         let this = self.this_function();
         // A module's body is a function, but not one that `new.target` or `super` are of.
         let top = self.funcs[this].scope == root && self.outside.is_none();
@@ -303,166 +226,225 @@ impl<'a> Compiler<'a, '_> {
         };
         if let Some(outside) = &self.outside {
             // The eval's code calls another: its caller's scope is around this one's.
-            let outer = outside.entries.clone();
-            let region = (var_scope == root).then_some(outside.var_region);
             (new_target, super_call) = (outside.new_target, outside.super_call);
-            let outer_object = outside.var_object;
-            for (index, entry) in outer.into_iter().enumerate() {
-                if region == Some(index) {
-                    var_region = entries.len();
-                }
-                match entry {
-                    Entry::Binding {
-                        name,
-                        hidden,
-                        lexical,
-                        constant,
-                        quiet,
-                    } => {
-                        if !seen.insert(name.atom()) {
-                            continue;
-                        }
-                        let register = self.hidden(hidden);
-                        entries.push(EvalEntry::Binding {
-                            name,
-                            slot: slot(&mut sources, register),
-                            lexical,
-                            constant,
-                            quiet,
-                        });
-                    }
-                    Entry::Object(hidden) => {
-                        let register = self.hidden(hidden);
-                        entries.push(EvalEntry::Object {
-                            slot: slot(&mut sources, register),
-                        });
-                    }
-                }
-            }
-            if region.is_some_and(|region| region >= entries.len()) {
-                var_region = entries.len();
-            }
             if var_scope == root && !strict {
-                var_object = outer_object.map(|id| {
-                    let register = self.hidden(id);
-                    slot(&mut sources, register)
-                });
+                var_object = outside.var_object.map(|id| self.hidden(id));
             }
         }
-        let this_cell = self.funcs[this].this_cell.map(|id| {
-            let register = self.hidden(id);
-            slot(&mut sources, register)
-        });
+        let this_cell = self.funcs[this].this_cell.map(|id| self.hidden(id));
         let callee = match self.funcs[this].kind {
             CodeKind::Script => None,
             _ if top => None,
             CodeKind::Eval if self.funcs[this].callee.is_none() => None,
-            _ => {
-                let register = self.super_function();
-                Some(slot(&mut sources, register))
-            }
+            _ => Some(self.super_function()),
         };
-        let mut private = Vec::new();
-        let mut named = HashSet::new();
-        let classes: Vec<(&str, u32)> = self.classes.iter().rev().flatten().copied().collect();
-        for (name, id) in classes {
-            if named.insert(name) {
-                let register = self.hidden(id);
-                let name = self.rt.name(name);
-                private.push((name, slot(&mut sources, register)));
-            }
-        }
-        // The call reads what its scope needs from registers that follow each other.
-        let regs: Vec<u32> = sources
-            .iter()
-            .map(|source| {
-                let register = self.temp();
-                self.emit(Op::Move, &[register, *source]);
-                register
-            })
-            .collect();
         let f = self.f();
         let parameters = f.in_params && !f.kind.is_arrow() && f.arguments.is_some();
         let field = match &self.outside {
             Some(outside) => outside.field,
             None => self.funcs[this].in_field,
         };
-        EvalScope {
+        Ok(EvalScope {
             field,
             parameters,
             strict,
-            regs,
-            entries,
+            chain,
             var_region,
             var_object,
             this_cell,
             callee,
             new_target,
             super_call,
-            private,
-        }
+            late: 0,
+            own,
+        })
     }
 
-    /// The code of an eval, in the scope `scope` describes, with the private names
-    /// `private` of the classes around; its source starts with `prefix` bytes the eval
-    /// was not given.
+    /// The scope `scope` and those around it as the function being compiled reaches them,
+    /// made the first time a call in them asks; `own` adds the bytes of what is made.
+    fn eval_node(&mut self, scope: ScopeId, own: &mut u64) -> Compiled<Option<Arc<EvalNode>>> {
+        // The body's lexical declarations are not yet in scope in the parameters.
+        let in_params = self.f().in_params && scope == self.f().scope;
+        if let Some(node) = self.f().eval_nodes.get(&(scope, in_params)) {
+            return Ok(Some(node.clone()));
+        }
+        let parent = match self.scoping().scope_parent_id(scope) {
+            Some(parent) => self.eval_node(parent, own)?,
+            None => self.outer_node(own)?,
+        };
+        let scoping = self.scoping();
+        let root = scoping.root_scope_id();
+        let mut symbols: Vec<SymbolId> = scoping.get_bindings(scope).values().copied().collect();
+        symbols.sort_unstable();
+        let mut bindings = HashMap::new();
+        for symbol in symbols {
+            if !matches!(self.locs[symbol.index()], Some(Loc::Cell(_))) {
+                continue;
+            }
+            let flags = self.scoping().symbol_flags(symbol);
+            if in_params && flags.intersects(SymbolFlags::BlockScopedVariable | SymbolFlags::Class)
+            {
+                continue;
+            }
+            let name = self.rt.name(self.scoping().symbol_name(symbol));
+            let register = self.cell_of(Outer::Symbol(symbol));
+            let import = flags.contains(SymbolFlags::Import);
+            let binding = EvalBinding {
+                name: name.clone(),
+                register,
+                lexical: self.is_lexical(symbol) || import,
+                constant: flags.contains(SymbolFlags::ConstVariable)
+                    || import
+                    || self.class_names.contains(&symbol),
+                quiet: self.callee_names[symbol.index()],
+            };
+            bindings.insert(name.atom(), binding);
+        }
+        let flags = self.scoping().scope_flags(scope);
+        let function = flags.contains(ScopeFlags::Function) && !flags.contains(ScopeFlags::Arrow);
+        if function && scope != root {
+            let name = self.rt.name("arguments");
+            let has = self
+                .funcs
+                .iter()
+                .any(|f| f.scope == scope && f.arguments.is_some());
+            if has && !bindings.contains_key(&name.atom()) {
+                let register = self.cell_of(Outer::Arguments(scope));
+                let binding = EvalBinding {
+                    name: name.clone(),
+                    register,
+                    lexical: false,
+                    constant: false,
+                    quiet: false,
+                };
+                bindings.insert(name.atom(), binding);
+            }
+        }
+        let mut objects = Vec::new();
+        if let Some(&(_, id)) = self.dynamic.iter().find(|(object, _)| *object == scope) {
+            objects.push(self.hidden(id));
+        }
+        let mut private = HashMap::new();
+        let names = self.class_privates.get(&scope).cloned().unwrap_or_default();
+        for (name, id) in names {
+            private.insert(name.to_string(), self.hidden(id));
+        }
+        let var_scope = front::function_scope(self.scoping(), scope).index() as u32;
+        let node = self.made_node(bindings, objects, private, var_scope, parent, own)?;
+        self.f().eval_nodes.insert((scope, in_params), node.clone());
+        Ok(Some(node))
+    }
+
+    /// A scope of [`Compiler::eval_node`]'s, charged a unit for it and for each of its
+    /// names.
+    fn made_node(
+        &mut self,
+        bindings: HashMap<crate::atom::Atom, EvalBinding>,
+        objects: Vec<Reg>,
+        private: HashMap<String, Reg>,
+        var_scope: u32,
+        parent: Option<Arc<EvalNode>>,
+        own: &mut u64,
+    ) -> Compiled<Arc<EvalNode>> {
+        self.charge(1 + (bindings.len() + private.len()) as u64)?;
+        let region = match &parent {
+            Some(parent) if parent.var_scope == var_scope => parent.region + 1,
+            _ => 1,
+        };
+        let node = EvalNode {
+            bindings,
+            objects,
+            private,
+            var_scope,
+            region,
+            parent,
+        };
+        *own += node.size();
+        Ok(Arc::new(node))
+    }
+
+    /// In an eval's code: the scopes of the eval's caller, as the function being compiled
+    /// reaches them, made the first time a call of `eval` in it asks.
+    fn outer_node(&mut self, own: &mut u64) -> Compiled<Option<Arc<EvalNode>>> {
+        if let Some(made) = &self.f().outer_node {
+            return Ok(made.clone());
+        }
+        let Some(outside) = &self.outside else {
+            return Ok(None);
+        };
+        let (chain, region) = (outside.chain.clone(), outside.var_region);
+        let nodes: Vec<&EvalNode> = chain.iter().flat_map(|node| node.chain()).collect();
+        // The caller's variable scope, when the eval's own is its root, is the eval's.
+        let root = self.scoping().root_scope_id().index() as u32;
+        let mut made = None;
+        for (index, node) in nodes.iter().enumerate().rev() {
+            let mut bindings = HashMap::new();
+            for (atom, binding) in &node.bindings {
+                let id = self.outside_value(binding.register);
+                let register = self.hidden(id);
+                let binding = EvalBinding {
+                    name: binding.name.clone(),
+                    register,
+                    ..*binding
+                };
+                bindings.insert(*atom, binding);
+            }
+            let mut objects = Vec::new();
+            for object in &node.objects {
+                let id = self.outside_value(*object);
+                objects.push(self.hidden(id));
+            }
+            let mut private = HashMap::new();
+            for (name, register) in &node.private {
+                let id = self.outside_value(*register);
+                private.insert(name.clone(), self.hidden(id));
+            }
+            let var_scope = match (index as u32) < region {
+                true => root,
+                false => u32::MAX,
+            };
+            made = Some(self.made_node(bindings, objects, private, var_scope, made, own)?);
+        }
+        self.f().outer_node = Some(made.clone());
+        Ok(made)
+    }
+
+    /// The code of an eval, in the scope `scope` describes; its source starts with
+    /// `prefix` bytes the eval was not given. Gives the registers of the caller its
+    /// function captures, in order.
     fn eval(
         &mut self,
         program: &Program<'a>,
         scope: &EvalScope,
-        private: &[&'a str],
         prefix: u32,
-    ) -> Compiled<Ref<Code>> {
+    ) -> Compiled<(Ref<Code>, Vec<u32>)> {
         let root = program
             .scope_id
             .get()
             .expect("the analysis numbers each scope");
         let strict = self.scoping().scope_flags(root).is_strict_mode();
         self.funcs.push(Func::new(root, strict, CodeKind::Eval));
-        // What the caller gives: a hidden value for each.
-        let mut hidden = Vec::new();
-        for slot in 0..scope.regs.len() as u32 {
-            let f = self.f();
-            let register = f.b.late_register();
-            f.b.emit_first(Op::GetCapture, &[register, slot]);
-            self.hidden.push((root, register));
-            let id = self.hidden.len() as u32 - 1;
-            self.f().captures.push((Outer::Hidden(id), register));
-            hidden.push(id);
-        }
-        let entries = scope.entries.iter().map(|entry| match entry {
-            EvalEntry::Binding {
-                name,
-                slot,
-                lexical,
-                constant,
-                quiet,
-            } => Entry::Binding {
-                name: name.clone(),
-                hidden: hidden[*slot as usize],
-                lexical: *lexical,
-                constant: *constant,
-                quiet: *quiet,
-            },
-            EvalEntry::Object { slot } => Entry::Object(hidden[*slot as usize]),
-        });
         self.outside = Some(Outside {
-            entries: entries.collect(),
+            chain: scope.chain.clone(),
+            late: scope.late,
             var_region: scope.var_region,
-            var_object: scope.var_object.map(|slot| hidden[slot as usize]),
+            var_object: None,
             new_target: scope.new_target,
             super_call: scope.super_call,
             field: scope.field,
+            captured: HashMap::new(),
+            regs: Vec::new(),
         });
+        let var_object = scope
+            .var_object
+            .map(|register| self.outside_value(register));
+        self.outside.as_mut().expect("an eval's scope").var_object = var_object;
         if scope.field && !self.functions_naming_arguments_at_top().is_empty() {
             let message = "an eval in a class field's value may not name 'arguments'";
             return Err(SyntaxError::new(message, 0));
         }
-        self.funcs[0].this_cell = scope.this_cell.map(|slot| hidden[slot as usize]);
-        self.funcs[0].callee = scope.callee.map(|slot| hidden[slot as usize]);
-        let privates = private.iter().zip(&scope.private);
-        let privates = privates.map(|(name, (_, slot))| (*name, hidden[*slot as usize]));
-        self.classes.push(privates.collect());
+        self.funcs[0].this_cell = scope.this_cell.map(|r| self.outside_value(r));
+        self.funcs[0].callee = scope.callee.map(|r| self.outside_value(r));
 
         // A sloppy eval's `var`s and functions are its caller's, found by their names.
         let mut symbols: Vec<SymbolId> = self
@@ -498,16 +480,9 @@ impl<'a> Compiler<'a, '_> {
         for symbol in vars {
             let text = self.scoping().symbol_name(symbol);
             let name = self.rt.name(text);
-            let region =
-                &self.outside.as_ref().expect("an eval's scope").entries[..scope.var_region];
-            let clash = region.iter().find_map(|entry| match entry {
-                Entry::Binding {
-                    name: bound,
-                    lexical,
-                    ..
-                } if bound.atom() == name.atom() => Some(*lexical),
-                _ => None,
-            });
+            let clash = self
+                .in_var_region(scope, name.atom())
+                .map(|binding| binding.lexical);
             let twin = self.blocks.made.contains(&symbol);
             if scope.parameters && text == "arguments" {
                 let message = "an eval in parameters may not declare 'arguments'";
@@ -559,7 +534,7 @@ impl<'a> Compiler<'a, '_> {
         }
         match strict {
             true => self.hoist(&program.body, false)?,
-            false => self.eval_hoist(&program.body)?,
+            false => self.eval_hoist(&program.body, scope)?,
         }
         self.run(&program.body)?;
         self.emit(Op::Return, &[completion]);
@@ -568,7 +543,7 @@ impl<'a> Compiler<'a, '_> {
         let Func { b, .. } = self.funcs.pop().expect("the eval's code");
         let assembled = b.assemble(program.span.start);
         let name = JsString::from_str(&mut self.rt.heap, "");
-        Ok(self.rt.heap.alloc(Code {
+        let code = self.rt.heap.alloc(Code {
             bytes: assembled.bytes,
             constants: assembled.constants,
             registers: assembled.registers,
@@ -585,13 +560,26 @@ impl<'a> Compiler<'a, '_> {
             source: self.source.clone(),
             span: (program.span.start, program.span.end),
             globals,
-        }))
+        });
+        let regs = std::mem::take(&mut self.outside.as_mut().expect("an eval's scope").regs);
+        Ok((code, regs))
+    }
+
+    /// The binding `atom` of the caller's variable scope, the innermost first.
+    fn in_var_region<'s>(
+        &self,
+        scope: &'s EvalScope,
+        atom: crate::atom::Atom,
+    ) -> Option<&'s EvalBinding> {
+        let nodes = scope.chain.iter().flat_map(|node| node.chain());
+        let mut region = nodes.take(scope.var_region as usize);
+        region.find_map(|node| node.bindings.get(&atom))
     }
 
     /// Binds the function declarations of a sloppy eval's code: the caller's global
     /// object takes them, or its function's variable of the name, or its function's
     /// object of eval variables.
-    fn eval_hoist(&mut self, body: &[Statement<'a>]) -> Compiled {
+    fn eval_hoist(&mut self, body: &[Statement<'a>], scope: &EvalScope) -> Compiled {
         for statement in body {
             let Some(function) = super::declared_function(statement) else {
                 continue;
@@ -607,15 +595,14 @@ impl<'a> Compiler<'a, '_> {
                 .as_str();
             let constant = self.name_const(name);
             let atom = self.rt.name(name).atom();
-            let outside = self.outside.as_ref().expect("an eval's scope");
-            let region = &outside.entries[..outside.var_region];
-            let bound = region.iter().find_map(|entry| match entry {
-                Entry::Binding { name, hidden, .. } if name.atom() == atom => Some(*hidden),
-                _ => None,
-            });
-            match (outside.var_object, bound) {
+            let bound = self
+                .in_var_region(scope, atom)
+                .map(|binding| binding.register);
+            let var_object = self.outside.as_ref().and_then(|outside| outside.var_object);
+            match (var_object, bound) {
                 (None, _) => self.emit(Op::DefineGlobalFunction, &[constant, object]),
-                (Some(_), Some(hidden)) => {
+                (Some(_), Some(register)) => {
+                    let hidden = self.outside_value(register);
                     let cell = self.hidden(hidden);
                     self.emit(Op::StoreRef, &[cell, object]);
                 }

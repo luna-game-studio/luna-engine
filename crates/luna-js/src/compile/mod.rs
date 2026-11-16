@@ -92,32 +92,26 @@ struct Resolved {
     found: Option<Reg>,
 }
 
-/// The scope a direct eval's code is compiled in, by the hidden values of the eval's
-/// function that hold what the caller gave it.
+/// The scope a direct eval's code is compiled in: the caller's scopes, whose registers
+/// the eval's function captures as its code first reaches each.
 struct Outside {
-    /// What a name may resolve to, the innermost first.
-    entries: Vec<Entry>,
-    /// How many of `entries` are in the caller's variable scope.
-    var_region: usize,
-    /// The object that takes the eval's variables in a function's sloppy code.
+    /// The caller's innermost scope.
+    chain: Option<std::sync::Arc<crate::bytecode::EvalNode>>,
+    /// The caller's first late register.
+    late: u32,
+    /// How many scopes of `chain` are in the caller's variable scope.
+    var_region: u32,
+    /// The hidden value of the object that takes the eval's variables in a function's
+    /// sloppy code.
     var_object: Option<u32>,
     new_target: bool,
     super_call: bool,
     /// Whether the eval is called in the value of a class's field.
     field: bool,
-}
-
-/// An entry of [`Outside`]: a binding, or an object that may have the name.
-#[derive(Clone)]
-enum Entry {
-    Binding {
-        name: crate::atom::Name,
-        hidden: u32,
-        lexical: bool,
-        constant: bool,
-        quiet: bool,
-    },
-    Object(u32),
+    /// The hidden value of each register of the caller's the code reads.
+    captured: std::collections::HashMap<u32, u32>,
+    /// Those registers, in the order the eval's function captures them.
+    regs: Vec<u32>,
 }
 
 /// What a statement inside it has to know of a statement being compiled.
@@ -181,6 +175,13 @@ struct Func<'a> {
     in_params: bool,
     /// Whether the code being compiled is the value of a class's field.
     in_field: bool,
+    /// The scopes a direct eval's call in the function reaches, as the function reaches
+    /// them, by scope and whether the call is in the function's parameters: made once and
+    /// shared by the calls in them.
+    eval_nodes:
+        std::collections::HashMap<(ScopeId, bool), std::sync::Arc<crate::bytecode::EvalNode>>,
+    /// In an eval's code: the scopes of the eval's caller, as the function reaches them.
+    outer_node: Option<Option<std::sync::Arc<crate::bytecode::EvalNode>>>,
 }
 
 struct Compiler<'a, 'r> {
@@ -219,6 +220,8 @@ struct Compiler<'a, 'r> {
     /// The private names of the class bodies being compiled, the innermost last: each
     /// name, with the hidden value that is its private name.
     classes: Vec<Vec<(&'a str, u32)>>,
+    /// The private names of each class body, by its scope.
+    class_privates: std::collections::HashMap<ScopeId, Vec<(&'a str, u32)>>,
     /// The bindings of the names of the classes being compiled.
     class_names: Vec<SymbolId>,
     /// In a module's function: the register of the variable reference of its `export
@@ -275,6 +278,7 @@ impl<'a, 'r> Compiler<'a, 'r> {
             depth: 0,
             hidden: Vec::new(),
             classes: Vec::new(),
+            class_privates: std::collections::HashMap::new(),
             class_names: Vec::new(),
             default_cell: None,
             module_cell: None,
@@ -471,6 +475,10 @@ impl<'a> Compiler<'a, '_> {
     /// Frees the registers of the scope that `enter_scope` returned `mark` for, and drops
     /// the marking of each binding that no access checks.
     fn exit_scope(&mut self, scope: ScopeId, mark: Reg) {
+        // A scope compiled again, as a `finally` block is, has other registers.
+        for in_params in [false, true] {
+            self.f().eval_nodes.remove(&(scope, in_params));
+        }
         for symbol in self.scoping().get_bindings(scope).values() {
             if let Some(inst) = self.uninit[symbol.index()].take() {
                 self.f().b.drop_inst(inst);
@@ -594,30 +602,25 @@ impl<'a> Compiler<'a, '_> {
             quiet: false,
             found: None,
         };
-        if let Some(outside) = &self.outside {
-            let atom = self.rt.name(text).atom();
-            let entries = outside.entries.clone();
-            for entry in entries {
-                match entry {
-                    Entry::Object(id) => objects.push(id),
-                    Entry::Binding {
-                        name,
-                        hidden,
-                        lexical,
-                        constant,
-                        quiet,
-                    } if name.atom() == atom => {
-                        // `quiet` marks a function expression's own name, which strict code
-                        // may not assign either.
-                        let strict = self.f().strict;
-                        resolved.var = Var::Cell(self.hidden(hidden));
-                        resolved.check = lexical;
-                        resolved.constant = constant || (quiet && strict);
-                        resolved.quiet = quiet && !strict;
-                        break;
-                    }
-                    Entry::Binding { .. } => {}
-                }
+        let chain = self
+            .outside
+            .as_ref()
+            .and_then(|outside| outside.chain.clone());
+        let atom = self.rt.name(text).atom();
+        for node in chain.iter().flat_map(|node| node.chain()) {
+            if let Some(binding) = node.bindings.get(&atom) {
+                // `quiet` marks a function expression's own name, which strict code may not
+                // assign either.
+                let strict = self.f().strict;
+                let id = self.outside_value(binding.register);
+                resolved.var = Var::Cell(self.hidden(id));
+                resolved.check = binding.lexical;
+                resolved.constant = binding.constant || (binding.quiet && strict);
+                resolved.quiet = binding.quiet && !strict;
+                break;
+            }
+            for object in &node.objects {
+                objects.push(self.outside_value(*object));
             }
         }
         resolved.found = self.find(&objects, name);
@@ -899,5 +902,41 @@ fn declared_function<'s, 'a>(
             _ => None,
         },
         _ => None,
+    }
+}
+
+impl Compiler<'_, '_> {
+    /// Charges `units` of fuel for work of the compile's: a compile that runs out stops.
+    fn charge(&mut self, units: u64) -> Compiled {
+        self.rt.charge(units).map_err(|thrown| {
+            let why = thrown
+                .terminated
+                .expect("a charge fails only when the call ends");
+            SyntaxError::stopped(why, 0)
+        })
+    }
+
+    /// The hidden value of an eval's code that holds what the caller's register `named`
+    /// holds: captured by the eval's function the first time its code reaches it.
+    fn outside_value(&mut self, named: u32) -> u32 {
+        let outside = self.outside.as_mut().expect("an eval's code");
+        let register = match named >= crate::bytecode::LATE {
+            true => outside.late + (named - crate::bytecode::LATE),
+            false => named,
+        };
+        if let Some(id) = outside.captured.get(&register) {
+            return *id;
+        }
+        let slot = outside.regs.len() as u32;
+        outside.regs.push(register);
+        let root = &mut self.funcs[0];
+        let local = root.b.late_register();
+        root.b.emit_first(Op::GetCapture, &[local, slot]);
+        self.hidden.push((root.scope, local));
+        let id = self.hidden.len() as u32 - 1;
+        self.funcs[0].captures.push((Outer::Hidden(id), local));
+        let outside = self.outside.as_mut().expect("an eval's code");
+        outside.captured.insert(register, id);
+        id
     }
 }

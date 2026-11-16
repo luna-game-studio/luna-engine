@@ -441,7 +441,7 @@ impl Runtime {
         text: &JsString,
         scope: &crate::bytecode::EvalScope,
         super_property: bool,
-    ) -> Result<Ref<Code>, Exception> {
+    ) -> Result<(Ref<Code>, Vec<u32>), Exception> {
         self.charge(text.len() as u64)?;
         // shortcut: a lone surrogate of the text reads as U+FFFD, until the front end
         // takes UTF-16.

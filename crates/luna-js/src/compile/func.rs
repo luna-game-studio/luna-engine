@@ -915,6 +915,8 @@ impl Func<'_> {
             completion: None,
             in_params: false,
             in_field: false,
+            eval_nodes: std::collections::HashMap::new(),
+            outer_node: None,
         }
     }
 }

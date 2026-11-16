@@ -15,17 +15,17 @@ use crate::string::JsString;
 /// What `eval(x)` with no caller to see compiles: global code of its realm.
 const GLOBAL: EvalScope = EvalScope {
     strict: false,
-    regs: Vec::new(),
-    entries: Vec::new(),
+    chain: None,
     var_region: 0,
     var_object: None,
     this_cell: None,
     callee: None,
     new_target: false,
     super_call: false,
-    private: Vec::new(),
     parameters: false,
     field: false,
+    late: 0,
+    own: 0,
 };
 
 /// `eval(x)` called as a function: an indirect eval, which runs `x` as global code.
@@ -37,7 +37,7 @@ pub(crate) fn indirect(call: &mut Call<'_>, _: Value, args: &[Value]) -> Complet
     rt.can_compile_strings()?;
     // The script or module of the code that calls is what the eval's `import()` is from.
     let name = rt.frames.last().map(|frame| frame.code.source.name.clone());
-    let code = rt.compile_eval(name.as_deref().unwrap_or("eval"), &text, &GLOBAL, false)?;
+    let (code, _) = rt.compile_eval(name.as_deref().unwrap_or("eval"), &text, &GLOBAL, false)?;
     rt.declare_globals(&code.globals)?;
     let this = rt.global().into();
     let function: Value = rt.closure(code, this, Value::UNDEFINED).into();
@@ -80,23 +80,23 @@ impl Runtime {
         let Constant::Eval(scope) = &code.constants[scope as usize] else {
             unreachable!("a direct eval's scope");
         };
-        let captures: Vec<Value> = scope
-            .regs
+        // `super.x` is allowed where the caller has a home object.
+        let callee = scope
+            .callee
+            .map(|named| self.stack[base + scope.register(named) as usize].clone());
+        let home = callee.and_then(|callee| match self.function(&callee) {
+            Some(crate::object::Function {
+                kind: FunctionKind::Closure { home, .. },
+                ..
+            }) => Some(!home.is_undefined()),
+            _ => None,
+        });
+        let name = code.source.name.clone();
+        let (compiled, regs) = self.compile_eval(&name, &text, scope, home.unwrap_or(false))?;
+        let captures: Vec<Value> = regs
             .iter()
             .map(|register| self.stack[base + *register as usize].clone())
             .collect();
-        // `super.x` is allowed where the caller has a home object.
-        let home = scope
-            .callee
-            .and_then(|slot| match self.function(&captures[slot as usize]) {
-                Some(crate::object::Function {
-                    kind: FunctionKind::Closure { home, .. },
-                    ..
-                }) => Some(!home.is_undefined()),
-                _ => None,
-            });
-        let name = code.source.name.clone();
-        let compiled = self.compile_eval(&name, &text, scope, home.unwrap_or(false))?;
         self.declare_globals(&compiled.globals)?;
         let frame = self.frames.last().expect("a frame is running");
         let (this, new_target) = (frame.this.clone(), frame.new_target.clone());

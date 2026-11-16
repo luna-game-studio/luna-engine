@@ -277,3 +277,55 @@ fn each_direct_eval_costs_a_unit_as_a_call_does() {
     );
     assert!(evals - none >= CALLS - 100, "{}", evals - none);
 }
+
+/// A function's body that binds `names` variables a closure captures, then `body`.
+fn many_names(names: usize, body: &str) -> String {
+    let lets: Vec<String> = (0..names).map(|n| format!("a{n} = {n}")).collect();
+    format!(
+        "function outer() {{ let {}; function keep() {{ return [{}]; }} {body} }}",
+        lets.join(", "),
+        (0..names)
+            .map(|n| format!("a{n}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+
+/// The accounted size that compiling `text` adds while its code is kept.
+fn compiled_size(text: &str) -> u64 {
+    let mut host = Host::new();
+    host.rt.collect();
+    let before = host.rt.heap.accounted();
+    let code = host.rt.compile("size.js", text, Goal::Script).unwrap();
+    host.rt.collect();
+    let after = host.rt.heap.accounted();
+    drop(code);
+    after - before
+}
+
+#[test]
+fn eval_calls_in_a_scope_with_many_names_share_one_list_of_them() {
+    const NAMES: usize = 2000;
+    let sites = |count: usize| many_names(NAMES, &"eval('');".repeat(count));
+    let (one, many) = (compiled_size(&sites(1)), compiled_size(&sites(1001)));
+    // A call's own instruction and constant: no list of the names of its own.
+    let each = (many - one) / 1000;
+    assert!(each < 100, "{each} bytes for each call");
+}
+
+#[test]
+fn the_names_each_function_with_an_eval_sees_cost_a_unit_each_and_count_in_its_size() {
+    const NAMES: usize = 1000;
+    const FUNCTIONS: usize = 100;
+    let functions = |callee: &str| {
+        let made: String = (0..FUNCTIONS)
+            .map(|n| format!("function f{n}() {{ {callee}(''); }}"))
+            .collect();
+        many_names(NAMES, &made)
+    };
+    let (evals, calls) = (functions("eval"), functions("evax"));
+    let charged = fuel_of("", &evals) - fuel_of("", &calls);
+    assert!(charged >= (NAMES * FUNCTIONS) as u64, "{charged}");
+    let counted = compiled_size(&evals) - compiled_size(&calls);
+    assert!(counted >= 8 * (NAMES * FUNCTIONS) as u64, "{counted}");
+}

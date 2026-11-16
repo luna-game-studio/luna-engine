@@ -91,6 +91,8 @@ impl<'a> Compiler<'a, '_> {
                 privates.push((private.name.as_str(), id));
             }
         }
+        self.class_privates
+            .insert(scope_of(class), privates.clone());
         self.classes.push(privates);
 
         let (prototype, parent) = (self.temp(), self.temp());
@@ -279,12 +281,22 @@ impl<'a> Compiler<'a, '_> {
     }
 
     /// The hidden value that is the private name `name` where the code being compiled is.
-    fn private_name(&self, name: &str) -> u32 {
+    fn private_name(&mut self, name: &str) -> u32 {
         let mut classes = self.classes.iter().rev().flatten();
-        let found = classes.find(|(private, _)| *private == name);
-        found
-            .expect("the analysis checks that a private name is declared")
-            .1
+        if let Some((_, id)) = classes.find(|(private, _)| *private == name) {
+            return *id;
+        }
+        // In an eval's code: a class around the eval's call.
+        let chain = self
+            .outside
+            .as_ref()
+            .and_then(|outside| outside.chain.clone());
+        let found = chain
+            .iter()
+            .flat_map(|node| node.chain())
+            .find_map(|node| node.private.get(name).copied());
+        let register = found.expect("the analysis checks that a private name is declared");
+        self.outside_value(register)
     }
 
     /// A class's constructor when it has none in its source: a base class's gives a new
