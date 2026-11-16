@@ -114,11 +114,7 @@ mod tier {
             let app = counter(&manifest, library.map(|l| Library::File(l.into())));
             let host = app.registry.find_singleton(luna_script::MODULE).unwrap();
             let blob = app.registry.blob_id(luna_script::SCRIPTS).unwrap();
-            let mut all: Value =
-                serde_json::from_slice(app.registry.blob(host, blob).unwrap()).unwrap();
-            // Each load opens its own copy of the library file.
-            all[MODULE].as_object_mut().unwrap().remove("shadow");
-            all
+            String::from_utf8(app.registry.blob(host, blob).unwrap().to_vec()).unwrap()
         };
         with_jit(Jit::Wait, || {
             for library in [None, Some(lib.as_path())] {

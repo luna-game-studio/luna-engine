@@ -461,6 +461,8 @@ pub(crate) struct Linked {
     mismatches: Mutex<BTreeMap<String, (u64, String)>>,
     /// The enums the code was compiled against: each one's file and variable.
     pub(crate) enums: Vec<(String, String)>,
+    /// The copy of the library file the code was opened from, removed when the code is.
+    pub(crate) shadow: Option<PathBuf>,
     /// How many module cells the library's description lists.
     pub(crate) cells: usize,
     /// Once the module's top level has run and the runtime has looked at each enum's object:
@@ -494,14 +496,13 @@ pub(crate) fn watch(registry: u64, linked: &Arc<Linked>) {
     live.push((registry, Arc::downgrade(linked)));
 }
 
-/// The helpers of module `module` of the Registry numbered `registry` whose captures a call
-/// could not take, if the module still runs with that code and there are any.
-pub(crate) fn mismatches(registry: u64, module: &str) -> Option<Value> {
+/// The code module `module` of the Registry numbered `registry` runs with, if it runs with
+/// linked code.
+pub(crate) fn live(registry: u64, module: &str) -> Option<Arc<Linked>> {
     let live = LIVE.lock().unwrap();
-    let found = (live.iter().filter(|(r, _)| *r == registry))
+    (live.iter().filter(|(r, _)| *r == registry))
         .filter_map(|(_, l)| l.upgrade())
-        .find(|l| l.module == module);
-    found?.mismatches()
+        .find(|l| l.module == module)
 }
 
 /// A library that links nothing: the module runs interpreted and `script.list` says why.
@@ -889,7 +890,6 @@ fn link_library(
         let report = json!({
             "form": "interpreted",
             "library": library,
-            "shadow": lib.shadow(),
             "build": build,
             "compiled": 0,
             // Every function the library compiled, in the source still or not.
@@ -906,7 +906,6 @@ fn link_library(
         let report = json!({
             "form": "interpreted",
             "library": library,
-            "shadow": lib.shadow(),
             "build": build,
             "compiled": 0,
             "stale": 0,
@@ -958,10 +957,10 @@ fn link_library(
     let enums = enums(&description, &mut plans);
     let mut code = Linked::new(module);
     code.cells = cells;
+    code.shadow = lib.shadow().map(Into::into);
     let report = json!({
         "form": if compiled > 0 { "compiled" } else { "interpreted" },
         "library": library,
-        "shadow": lib.shadow(),
         "build": build,
         "compiled": compiled,
         "stale": 0,
@@ -1000,6 +999,7 @@ fn rust_only(
         return (None, plans, report);
     }
     let mut code = Linked::new(module);
+    code.shadow = lib.shadow().map(Into::into);
     code.parts.push(Part {
         code: Box::new(lib),
         form: "compiled",
@@ -1095,6 +1095,7 @@ impl Linked {
             parts: Vec::new(),
             mismatches: Mutex::default(),
             enums: Vec::new(),
+            shadow: None,
             cells: 0,
             unlike: Mutex::default(),
             ts: false,
