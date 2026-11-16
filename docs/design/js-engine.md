@@ -419,12 +419,77 @@ Memory caps and collection triggers count an **accounted size**, not the allocat
 
 R4's `class_string_disjunctions_match_the_longest_string_first`, `intersection_and_subtraction_apply_to_strings_and_code_points_alike` and `case_insensitive_v_mode_folds_the_strings_of_a_class` pass already; its two early errors are cases of `class_string_disjunctions_parse_only_with_the_v_flag` and `a_property_of_strings_is_refused_until_its_tables_exist`.
 
-**Still to do**
+**Still to do** after the ports: built by package 7's second part (§8.2), but for R4's properties of strings.
 
-- **R1**: `String.prototype.toUpperCase`, `toLowerCase`, `normalize` (with the `RangeError` for an unknown form), `isWellFormed`, `toWellFormed`, `trim`, `trimStart`, `trimEnd` and Annex B's aliases over `unicode`, and the removal of C3's white-space table; the fuel they charge per character; the oracle's `unicode_case.js` and `unicode_normalize.js`; test262's counts for those methods; the Unicode files in `tools/fetch-js-sources.sh` and `sources.toml` (neither exists on this branch; the files were fetched by hand from `https://www.unicode.org/Public/17.0.0/ucd/`); §18's row.
-- **R2**: the JavaScript compiler compiles each literal with `Program::compile`, reports its error as a `SyntaxError` at the literal's position and keeps the program; the fuel and memory `Program::compile` takes drawn from the runtime's; test262's counts for the literal directories; the program generator's literals.
-- **R3**: the `RegExp` object and constructor, `RegExpBuiltinExec` with `lastIndex`, the result array (`index`, `input`, `groups`, `indices` with `d`), `test`, `toString`, `source`, `flags` and the flag getters, `RegExp.escape`, `Symbol.match`, `matchAll`, `replace`, `search` and `split`, `String`'s methods over them and `GetSubstitution`; the matcher's fuel and memory drawn from the runtime's (`limits.rs`, `Terminated { fuel }`, the cap of §12.2) and `tests/limits.rs`; the oracle's `regexp_match.js`; test262's counts. The slice's tests `a_global_match_with_an_empty_match_advances_last_index`, `exec_result_has_index_input_groups_and_with_d_indices`, `replace_substitutes_dollar_forms_and_named_groups_and_calls_a_function_replacer_with_groups`, `split_constructs_its_splitter_through_the_species_constructor`, `match_all_throws_for_a_non_global_regexp`, `regexp_escape_escapes_a_leading_digit_or_letter_and_every_syntax_character`, `the_flags_getter_reads_each_flag_property_in_order` and `regexp_literals_create_a_new_object_each_evaluation` wait for it.
-- **R4**: the seven properties of strings (the generator reads `emoji-sequences.txt` and `emoji-zwj-sequences.txt`, not fetched yet; `parse.rs` then gives their strings to the class code that exists), `the_sequence_property_tables_match_the_emoji_sequence_files`, `a_property_of_strings_matches_a_whole_emoji_sequence_before_a_single_code_point`, `RegExp.prototype.compile` and its two tests, and the phase's sweep.
+### 8.2 As built (package 7's second part: what needs objects)
+
+**Unicode reached from scripts (R1)**
+
+- **`String.prototype`** gains `toLowerCase`, `toUpperCase`, `toLocaleLowerCase` and `toLocaleUpperCase` (the locale forms are the same functions' mappings, locale-independent until I3) and `normalize` (no argument is `NFC`; any other name is a `RangeError`), over `unicode`. `isWellFormed`, `toWellFormed` and the `trim` family were already on `unicode` (C3). Official QuickJS adds `normalize` after `constructor`, with its tables; so does luna-js.
+- **Fuel**: a row `case conversion and normalization`, a unit for each code unit read, charged before the work, and the room for the result checked before it is made. `a_unit_of_fuel_spent_on_case_or_normalization_takes_about_as_long_as_a_loop_s`: 0.02 to 0.9 times a loop's unit in a debug build (Intel Core i5-14490F), final sigma between case-ignorable characters and `NFKC` of U+FDFA the slowest.
+- **Sources**: `sources.toml` has a `[unicode]` table (the version, the `ucd` and `emoji` directories it is fetched from) and `tools/fetch-js-sources.sh` fetches the twelve files of the tables and `NormalizationTest.txt` into `~/.cache/luna/unicode/<version>/`, with `emoji-sequences.txt` and `emoji-zwj-sequences.txt` for R4. The script was not run here (no network); the cache holds the files fetched by hand for the ports, without the two emoji sequence files.
+- **The oracle**: `unicode_case.js` and `unicode_normalize.js` (special casing, final sigma, Hangul, exclusions, compatibility forms, lone surrogates) agree with official QuickJS. The generator gains an edge string of special-casing and combining characters and eight calls of the case and normalization methods.
+
+**Literals (R2)**
+
+- **oxc no longer parses regular expressions** (`parse_regular_expression: false`): the compiler compiles each literal with the engine's own parser and compiler when it compiles the code around it (`compile/expr.rs`, `Runtime::compile_pattern`), so a pattern's early errors are ECMA-262's as `regexp` has them, not oxc's. A wrong pattern is a `SyntaxError` at the code unit of the pattern where it is wrong (the column of the source), and nothing of the script runs. The flags are still read by oxc's lexer, which refuses an unknown or repeated flag at the flag and `u` with `v` at the literal's start.
+- **A literal keeps its compiled pattern**: `builtins::regexp::Pattern`, a cell holding the source and the `Program` (accounted at 144 bytes and the program's `accounted_size`), is a constant of the code, and `NewRegExp` (99 opcodes) makes a new `RegExp` over it at each evaluation.
+- **A compile draws its fuel from the runtime as it goes** (`Program::compile_drawing` with a `Refill`, below), and its memory bound is the room left under the cap (`Heap::room_under_cap`); running out ends the compile as `SyntaxError::stopped` does.
+
+**`RegExp` and `String`'s methods (R3)**
+
+- **`RegExp`** (`builtins/regexp.rs`): the constructor (IsRegExp first; a call with a regular expression whose `constructor` is `RegExp` and no flags gives it back; RegExpAlloc reads `new.target`'s prototype before the pattern and flags are converted), `escape`, `get [Symbol.species]`; the prototype's `flags`, `source` and the eight flag getters (each `undefined` on `RegExp.prototype` itself), `exec`, `compile`, `test`, `toString`, `[Symbol.replace]`, `[Symbol.match]`, `[Symbol.matchAll]`, `[Symbol.search]`, `[Symbol.split]`, in official QuickJS's order; on the global object between `Date` and `JSON`. `Class::RegExp` holds the `Pattern`; `lastIndex` is the object's first property, writable only. RegExpBuiltinExec reads `lastIndex` (ToLength) before the flags, so a `valueOf` that recompiles the object is seen; it searches with the matcher's own loop and sets `lastIndex` for `g` and `y`. The result is an array with `index`, `input`, `groups` (an object without a prototype, a name of several groups taking the one that took part) and with `d` the `indices` and their `groups`.
+- **`source`** escapes a `/` outside a class and the four line terminators, a backslash before one included (`\` and a line feed is written `\n`, as V8 writes it). **Departure of official QuickJS**: it copies an escaped line terminator as it is, writes U+2028 and U+2029 unescaped, and reads `[]` as the start of a class, so `new RegExp('[]/').source` is `[]/`; luna-js writes `[]\/`. The flags getter reads the flag properties in ECMA-262's order, `unicodeSets` before `sticky` (Node reads `sticky` first).
+- **`String.prototype`**: `match`, `matchAll`, `search`, `split`, `replace` and `replaceAll`, each handing an argument that is an object to its well-known symbol's method (ES2025: never a primitive's), `matchAll` and `replaceAll` refusing a regular expression without `g` by its `flags`; GetSubstitution (`regexp::substitute`) with `$$`, `$&`, `` $` ``, `$'`, `$n`, `$nn` and `$<name>`. SpeciesConstructor, GetMethod and ToLength are `Runtime`'s.
+- **The RegExp String Iterator** of `matchAll` is `Class::RegExpStringIterator` with its `%RegExpStringIteratorPrototype%` (`next`, `[Symbol.toStringTag]`). **Shortcut for package 3**: `%IteratorPrototype%` (`Intrinsic::IteratorPrototype`) is made in `regexp::install` with only its `[Symbol.iterator]`; when package 3's iterator module is merged it makes it, and `regexp::install` takes it from the realm. test262's `RegExpStringIteratorPrototype/ancestry.js` waits for the array iterator.
+- **Fuel drawn as the work goes**: `regexp` gains `Refill`, what a compile or a match draws more fuel from when its budget's is spent (`Program::compile_drawing`, `Program::exec_drawing`; the plain forms draw nothing); the counts are those of §8.1 whoever gives the fuel (`a_compile_and_a_match_draw_more_fuel_as_they_need_it_and_use_the_same`). `Runtime::draw(wanted)` makes a charge's checks (a stop, the over-cap mark, debts) and takes at least 65,536 units or what is left, from the pool too; `Runtime::refund` gives back what the work did not use, so a match uses exactly its units, a pool is used whole, and the `Terminator` is read every 65,536 steps of a match. A match's memory bound is the room under the cap. Running out ends the call with `Terminated::Fuel` or `Memory`: `a_catastrophic_pattern_ends_with_termination_under_a_small_budget` (no `catch` runs).
+- **Charges** (four rows in `CHARGES`, each a case of `every_long_built_in_stops_on_a_small_budget`): a regular expression's compile (§8.1's units); its match (§8.1's units); `replace` (a unit a match and a capture read, a unit per 64 code units of the template read at each substitution, the result's room checked and a unit per 64 bytes as it grows); `split` (a unit a position tried, a part made and a capture read). `match`, `matchAll`'s `next`, `escape`, `source` charge per match or per 64 code units. `a_unit_of_fuel_spent_on_regular_expressions_takes_about_as_long_as_a_loop_s`: 0.01 to 1.4 times a loop's unit over eleven of them in a debug build (`RegExp.escape` the dearest).
+- **Lists held while a script runs** take a `Room`: the matches `[Symbol.replace]` collects before it calls back, the captures of each, and the places `replaceAll` found. `the_lists_a_built_in_holds_while_it_calls_back_count_against_the_cap` gains `replaceAll` of the empty string over 1 Mi units nested through its replacer and `[Symbol.replace]` of an `exec` that gives a `length` of 10^7; both ran past the cap without them.
+- **The oracle**: `regexp_match.js` runs 36 patterns under eight flag sets over their inputs (every match of a global search with index, captures, groups, `lastIndex` and `indices`; `replace`, `split`, `match`, `search`, `matchAll`, `test`): 1,048 lines, all as official QuickJS prints them. `intrinsic_property_order.js` lists `RegExp`, its prototype, a regular expression and `%RegExpStringIteratorPrototype%`.
+- **The generator** makes regular expressions of one to five of 59 pieces (atoms, classes, groups, named groups, back references, lookaround, property escapes, modifiers, `v`'s sets, quantifiers, and pieces wrong on their own) under twelve flag sets, as `new RegExp` and seldom as a literal (whose wrong pattern is an early error of the whole program, compared by its kind), and runs `exec` twice with `lastIndex`, `test`, `source`, `flags`, `replace` and `replaceAll` with templates and a function, `split` with a limit, `match`, `search` and `matchAll` over eight strings. **Departure of official QuickJS found**: it takes a group name again whenever any `|` came before it in the pattern (`(?<m>b|)(?<m>b|)`, `(?<m>a|(?<m>b))`), where ECMA-262 allows it only in another alternative; luna-js follows ECMA-262, and the generator makes no pattern with a name twice.
+
+**R4**
+
+- **Built**: `RegExp.prototype.compile` (Annex B: in place, from a pattern and flags or another regular expression, which with flags is a `TypeError`; `lastIndex` set to 0 with Set, so a non-writable one throws after the pattern changed, as V8 does); `a_negated_class_that_may_contain_strings_is_an_early_error` and `a_property_of_strings_without_the_v_flag_is_an_early_error` over literals.
+- **Not built: the seven properties of strings.** Their tables come from `emoji-sequences.txt` and `emoji-zwj-sequences.txt` of Unicode 17, which are not in the cache and could not be fetched here (no network); the fetch script now names them. Until they are fetched, `\p{RGI_Emoji}` and the others stay "not supported yet", and `the_sequence_property_tables_match_the_emoji_sequence_files` and `a_property_of_strings_matches_a_whole_emoji_sequence_before_a_single_code_point` are not written. The class code that takes their strings exists (§8.1).
+- **Not built: `compile_throws_for_a_regexp_of_a_subclass`.** That check is the legacy RegExp features proposal (test262's feature `legacy-regexp`, out of scope in `features.toml`), not ES2025's Annex B, whose `compile` works on any object with a `[[RegExpMatcher]]`; luna-js follows ES2025, as official QuickJS does.
+
+**Tests of the slices under another name**
+
+| Slice's name | Here | Why |
+|---|---|---|
+| `duplicate_named_groups_give_the_group_that_participated` (the object) | `duplicate_named_groups_fill_groups_with_the_group_that_participated` | the matcher's test has the slice's name since the ports |
+| `a_sticky_regexp_matches_only_at_last_index` (the object) | `a_global_match_with_an_empty_match_advances_last_index` | the matcher's test has the name; the object's `lastIndex` with `y` is checked with the empty matches |
+
+**test262** (pin `2e58f87d83`; 19.3 s on 16 threads, Intel Core i5-14490F, load 15 to 24 from other builds)
+
+- **16,301 of 42,344 (38.50%)**: `language` 7,748 (33.53%), `built-ins` 8,264 (45.38%), `annexB` 289 (28.20%); 14,565 before the package's second part. The sample: 206 of 500 pass, the other 294 listed in `known_failures.toml` under what each waits for.
+- **The slices' directories**:
+
+  | Directory | Pass | In scope |
+  |---|---:|---:|
+  | `built-ins/RegExp` | 1,250 | 1,879 |
+  | of it `property-escapes` | 165 | 613 |
+  | of it `unicodeSets` | 0 | 114 |
+  | `built-ins/RegExpStringIteratorPrototype` | 13 | 17 |
+  | `built-ins/String/prototype/match` | 50 | 51 |
+  | `…/matchAll` | 18 | 25 |
+  | `…/replace` | 53 | 55 |
+  | `…/replaceAll` | 41 | 45 |
+  | `…/search` | 43 | 43 |
+  | `…/split` | 118 | 120 |
+  | `…/normalize` | 14 | 14 |
+  | `…/toUpperCase`, `toLowerCase` | 25, 29 | 26, 30 |
+  | `…/toLocaleUpperCase`, `toLocaleLowerCase` | 25, 27 | 26, 28 |
+  | `…/isWellFormed`, `toWellFormed` | 7, 7 | 8, 8 |
+  | `…/trim`, `trimStart`, `trimEnd` | 129, 23, 23 | 129, 23, 23 |
+  | `language/literals/regexp` | 217 | 240 |
+  | `annexB/built-ins/RegExp` | 32 | 36 |
+  | `annexB/language/literals/regexp` | 8 | 8 |
+
+- **Every one of the 670 that fail in these directories waits for another package**, by the first thing it fails on: `for…of` 593 (B1; 579 of them because `regExpUtils.js`, which every property-escape and `unicodeSets` test includes, has a `for…of` and does not compile), `eval` 35 (M2), `$262.createRealm` 12 (M2), destructuring 6, spread 3, tagged templates 2 and the array iterator 1 (B1), `Array.from`, `forEach`, `map`, `indexOf` 9 (C4), classes 3 (B2), generators 2 (B3), `Function(…)` 2 (M2), `Reflect.construct` 1 (C10). So the slices' gates (R1 ≥ 99%, R3 ≥ 97% to 99%, R4 ≥ 99% per directory) are not reached on this branch, and none of the failures is this package's but the properties of strings.
+- **Measured without the harness's `for…of`**: a copy of test262 whose `regExpUtils.js` walks a string by `codePointAt` (in `/tmp`, not kept) gives `built-ins/RegExp` 1,773 of 1,879 (94.36%; 96.73% of the 1,833 that are not properties of strings), `property-escapes` 606 of 613 (the seven properties of strings fail), `unicodeSets` 75 of 114 (the 39 that fail all use a property of strings); everything else that fails waits as above.
+- **The long run of the generator** with regular expressions (seeds 60,000,000 to 60,709,497, 709,498 programs on 8 threads in 1,252 s, a debug build) found one difference, not of this package: a program that grows an object from `Object.assign` of a string and `JSON.stringify` of it, ten times larger each round, which luna-js ends out of memory under its cap where official QuickJS, with its 1 GiB, throws a `RangeError` for the string's length and goes on: a limit, never compared, which the generator's `cap` does not keep out (it caps strings, not objects).
 
 ## 9. Built-ins, clause by clause
 
