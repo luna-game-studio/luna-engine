@@ -92,6 +92,9 @@ pub fn modules() -> &'static [(&'static str, AddModule)] {
     ]
 }
 
+/// The CPU levels native module libraries are built for.
+const CPUS: [&str; 2] = ["baseline", "x86-64-v3"];
+
 /// A language's or a script's fonts in the project's `[fonts]`: an array of font references, or
 /// a table of `fonts` and `full`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -123,6 +126,10 @@ pub struct Project {
     /// Feature tags added to the built-in ones.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// The x86-64 level native module libraries are built for: `baseline` (the default) or
+    /// `x86-64-v3` (AVX2, FMA, BMI2), which only such a CPU runs.
+    #[serde(default)]
+    pub cpu: Option<String>,
     /// The languages the game ships, BCP 47 tags, English first; when empty, English and every
     /// language a loaded string table is in.
     #[serde(default)]
@@ -148,6 +155,10 @@ pub struct Project {
     /// The file's text: `luna.assets` applies its `[singleton]` and `[importer]` sections.
     #[serde(skip)]
     text: String,
+    /// A tool's App: a module of `module_dirs` or a `[module]` section that does not load is
+    /// reported and left out instead of failing the App.
+    #[serde(skip)]
+    pub(crate) keep_going: bool,
 }
 
 impl Project {
@@ -176,8 +187,8 @@ impl Project {
         let module_sections = luna_scene::module_sections(&doc, &all)?;
         let doc = doc.resolve(&all);
         for s in &doc.sections[1..] {
-            let named = matches!(s.kind.as_str(), "singleton" | "importer" | "module")
-                && s.name.is_some();
+            let named =
+                matches!(s.kind.as_str(), "singleton" | "importer" | "module") && s.name.is_some();
             if !named && (s.kind != "fonts" || s.name.is_some()) {
                 let message = format!(
                     "`[{}]` is not a section of a project; it has `[singleton <module>]`, \
@@ -188,6 +199,12 @@ impl Project {
             }
         }
         let mut project = header(&doc)?;
+        if let Some(cpu) = project.cpu.as_deref().filter(|c| !CPUS.contains(c)) {
+            let line = doc.sections[0].lines.iter().rfind(|l| l.key == "cpu");
+            let span = line.map_or(doc.sections[0].span, |l| l.span);
+            let message = format!("`cpu` is {}, not `{cpu}`", CPUS.join(" or "));
+            return Err(at(span, message));
+        }
         project.module_sections = module_sections;
         project.tags = own.tags;
         project.text = text.to_string();
@@ -225,6 +242,19 @@ impl Project {
             project.fonts.extend(read_fonts(s, &listed)?);
         }
         Ok(project)
+    }
+
+    /// The `[module]` sections as a build with feature `tags` (and the project's own) reads
+    /// them.
+    pub fn module_sections_for(
+        &self,
+        tags: &[&str],
+    ) -> Result<Vec<luna_scene::ModuleSection>, String> {
+        let doc = luna_format::parse(&self.text).map_err(|e| e.to_string())?;
+        let all: Vec<&str> = (tags.iter().copied())
+            .chain(self.tags.iter().map(String::as_str))
+            .collect();
+        luna_scene::module_sections(&doc, &all)
     }
 
     /// Reads the project file at `path` for the build's built-in feature tags; its directory is
@@ -545,6 +575,12 @@ impl Project {
                 if let Err(e) = self.load_module(app, &path, &text) {
                     failed.push((path, text, e));
                 }
+            }
+            if failed.len() == before && self.keep_going {
+                for (path, _, e) in &failed {
+                    eprintln!("loading the module `{path}`: {e}");
+                }
+                break;
             }
             if failed.len() == before {
                 let (path, _, e) = &failed[0];

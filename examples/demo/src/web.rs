@@ -5,12 +5,15 @@ use luna::LinkedModule;
 use wasm_bindgen::prelude::wasm_bindgen;
 
 /// The module crates the web build links in, dependencies first: the counter and jump example
-/// modules, which natively load as shared libraries.
-pub fn linked() -> [LinkedModule; 2] {
-    [
+/// modules, which natively load as shared libraries, and the project's compiled modules
+/// (`luna-module build --web --release` writes their crate).
+pub fn linked() -> Vec<LinkedModule> {
+    let mut all = vec![
         luna_example_hot_counter::linked(),
         luna_example_hot_jump::linked(),
-    ]
+    ];
+    all.extend(luna_project_modules::linked());
+    all
 }
 
 /// Runs the demo from its web pack, which the page fetched (`pkg/demo.lpk`).

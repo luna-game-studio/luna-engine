@@ -82,9 +82,17 @@ fn read<T: AsRef<str>>(doc: &Document, tags: &[T]) -> Result<Vec<ModuleSection>,
         e.to_string()
     };
     let mut out = Vec::new();
-    for s in doc.resolve(tags).sections.iter().filter(|s| s.kind == "module") {
+    for s in doc
+        .resolve(tags)
+        .sections
+        .iter()
+        .filter(|s| s.kind == "module")
+    {
         let name = s.name.clone().ok_or_else(|| {
-            at(s.span, "a `[module]` section names its module: `[module game.combat]`".into())
+            at(
+                s.span,
+                "a `[module]` section names its module: `[module game.combat]`".into(),
+            )
         })?;
         let (mut path, mut form) = (None, Form::Interpreted);
         for line in &s.lines {

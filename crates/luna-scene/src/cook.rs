@@ -2,8 +2,9 @@
 //! that build's pack. Its roots (the project's `main_scene`, the package's `include` and the
 //! assets its `include_paths` match) and everything they reference become binary scenes;
 //! files its `include_paths` match that are no asset ship raw; the project file, the module
-//! manifests below its `module_dirs` and their sources (and docs, when `docs` lists languages)
-//! ship as text. With `docs`, each enabled module's operations ship as `docs/<module>.json`, and
+//! manifests below its `module_dirs` and of its `[module]` sections and their sources (and
+//! docs, when `docs` lists languages) ship as text, and a native package's compiled modules'
+//! libraries beside the pack. With `docs`, each enabled module's operations ship as `docs/<module>.json`, and
 //! its translations into each other language listed as `docs/<module>.<lang>.json`. Sources,
 //! import descriptions, presets and settings never ship.
 
@@ -131,12 +132,14 @@ impl Package {
     }
 }
 
-/// A cooked package: the pack's bytes and the sources whose importer ran (none when the import
-/// cache held them all).
+/// A cooked package: the pack's bytes, the sources whose importer ran (none when the import
+/// cache held them all), and for a native package the libraries of its compiled modules, which
+/// ship beside the pack in `modules/`: each file's name there and where it is now.
 #[derive(Debug)]
 pub struct Cooked {
     pub pack: Vec<u8>,
     pub imported: Vec<String>,
+    pub libraries: Vec<(String, std::path::PathBuf)>,
 }
 
 /// Whether `path` matches `glob`: `*` any characters but `/`, `?` one of them, `**` any
@@ -316,6 +319,7 @@ fn cook_in(
                 .collect(),
         };
         doc.sections.extend(sections_of(&project_doc, "singleton"));
+        doc.sections.extend(sections_of(&project_doc, "module"));
         let package_doc = luna_format::parse(&package.text).unwrap_or_default();
         doc.sections.extend(sections_of(&package_doc, "singleton"));
         entries.push(text("project.luna", luna_format::write(&doc), "project"));
@@ -330,12 +334,48 @@ fn cook_in(
             .collect(),
         _ => Vec::new(),
     };
+    // The project's own modules ship with the files of their manifests' directories.
+    let sections = crate::modules::module_sections(&project_doc, &tags)
+        .map_err(|e| format!("project.luna:{e}"))?;
+    let mut dirs = dirs;
+    let module_dir =
+        |s: &crate::ModuleSection| s.path.rsplit_once('/').map_or("", |(d, _)| d).to_string();
+    dirs.extend(sections.iter().map(module_dir));
     let in_dirs = |p: &str| {
         dirs.iter().any(|d| {
-            p.strip_prefix(d.as_str())
-                .is_some_and(|r| r.starts_with('/'))
+            d.is_empty()
+                || p.strip_prefix(d.as_str())
+                    .is_some_and(|r| r.starts_with('/'))
         })
     };
+    // A native build carries the library of each compiled module, and of each module crate
+    // of Rust and TypeScript, whose Rust part runs from it in every form; the web build links
+    // them in.
+    let mut libraries = Vec::new();
+    for s in sections.iter().filter(|_| package.platform != "web") {
+        let mixed = Path::new(&root)
+            .join(module_dir(s))
+            .join("Cargo.toml")
+            .is_file();
+        if s.form != crate::Form::Compiled && !mixed {
+            continue;
+        }
+        let file = crate::library_file(&s.name);
+        let from = crate::library_dir(Path::new(&root), &package.profile).join(&file);
+        if !from.is_file() {
+            return Err(format!(
+                "`{}` ships compiled, and its library {} is not built: run `luna-module build{}`",
+                s.name,
+                from.display(),
+                if package.profile == "release" {
+                    " --release"
+                } else {
+                    ""
+                }
+            ));
+        }
+        libraries.push((file, from));
+    }
     for (path, e) in files.iter().filter(|(p, _)| in_dirs(p) && !excluded(p)) {
         let ships = match e.kind.as_str() {
             "module" | "api" => true,
@@ -365,6 +405,7 @@ fn cook_in(
     Ok(Cooked {
         pack: write_pack(entries),
         imported,
+        libraries,
     })
 }
 

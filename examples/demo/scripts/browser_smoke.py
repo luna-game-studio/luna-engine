@@ -15,7 +15,8 @@ pack's and loaded),
 searches the page's own docs
 (`luna_search` through `docs.search`, `docs.get`), checks the linked counter and jump modules
 are listed with `build: linked` and run, checks the example counter script module runs on
-the browser backend in its script realm (pruned globals, reload, a fault at its TypeScript line,
+the browser backend in its script realm, compiled from the library linked in (pruned globals,
+reload, a fault at its TypeScript line,
 the 100k-row timing gate), checks the typed tier (the typed functions of the counter, the orbit,
 `game.combat`, the gate and the heap fixture compiled by the page as WebAssembly: their tests, the
 orbit's snapshot hash and the heap fixture's rows against the interpreted run and the library
@@ -619,7 +620,8 @@ def page_json(text):
 
 def check_script(bridge, browser):
     """The example counter script module, TypeScript that the page's App loads from its text and
-    transforms with oxc, runs on the browser backend in its script realm: it spawns a counter,
+    transforms with oxc, runs on the browser backend in its script realm, its typed functions
+    compiled from the library the project's modules link into the engine's module: it spawns a counter,
     steps it and scales it by the gain; the realm has no `Math.random` and `Date` while the
     page keeps them; a reload keeps the counter; a scaled value past u32 faults the module with
     the position of its `throw` in `counter.ts`; and it loads again. Then the 100k-row timing
@@ -659,6 +661,10 @@ def check_script(bridge, browser):
     script = listed()
     if script.get("error") or script.get("backend") != "browser":
         raise RuntimeError(f"script.list: {script}")
+    # The project lists the module compiled: its library is linked into the engine's module.
+    report["form"] = {k: script.get(k) for k in ("form", "library", "compiled", "interpreted")}
+    if script.get("form") != "compiled" or script.get("library") != name or not script.get("compiled", 0) > 0:
+        raise RuntimeError(f"{name} does not run compiled from the library linked in: {script}")
 
     globals_ = page_json(js(REALM_GLOBALS))
     report["globals"] = globals_

@@ -1,9 +1,12 @@
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    // `luna-demo asset <command>` is the asset tool with the demo's modules.
-    if args.first().map(String::as_str) == Some("asset") {
-        return luna_demo::asset_tool(&args[1..]);
+    // `luna-demo asset <command>` is the asset tool with the demo's modules, `luna-demo module
+    // <command>` the module tool.
+    match args.first().map(String::as_str) {
+        Some("asset") => return luna_demo::asset_tool(&args[1..]),
+        Some("module") => return luna_demo::module_tool(&args[1..]),
+        _ => {}
     }
     match luna_demo::run() {
         Ok(()) => std::process::ExitCode::SUCCESS,

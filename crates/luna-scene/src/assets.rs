@@ -1555,16 +1555,22 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           match, and of everything they reference; the other files those globs \
                           match, raw; the project file (with the package's `[singleton]` \
                           sections added), the manifests, API descriptions and script sources of \
-                          the modules below the project's `module_dirs`, and, when the package's \
+                          the modules below the project's `module_dirs` and of its `[module]` \
+                          sections, and, when the package's \
                           `docs` lists languages (`[en, zh-CN]`), their docs, every enabled \
                           module's operations (`docs/<module>.json`) and its translations into \
                           each other language listed (`docs/<module>.<lang>.json`). \
                           `exclude_paths` globs win. Sources, import descriptions, \
-                          presets and settings never ship. Imports reuse the import cache's \
-                          entries whose key matches. Returns `{output, entries, imported}`: the \
-                          pack's path, its entry count and the sources whose importer ran. \
+                          presets and settings never ship. A native package's compiled modules \
+                          (and module crates of Rust and TypeScript) ship their libraries, which \
+                          `luna-module build` put below `.luna-cache/libraries/<profile>/`, in \
+                          `modules/` beside the pack; a web build links them in. Imports reuse \
+                          the import cache's entries whose key matches. Returns `{output, \
+                          entries, imported, libraries}`: the pack's path, its entry count, the \
+                          sources whose importer ran and the libraries written beside it. \
                           NOT_FOUND for an unknown package; INVALID for errors in it or the files \
-                          it ships; FAILED in the browser, which has no project files."
+                          it ships, or a library that is not built; FAILED in the browser, which \
+                          has no project files."
                 .into(),
             keywords: ["asset", "pack", "package", "cook", "build", "export", "lpk"]
                 .map(String::from)
@@ -1633,10 +1639,21 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             let out = Path::new(&root).join(&package.output);
             database::write_whole(&out, &cooked.pack)
                 .map_err(|e| CapError::Failed(format!("writing {}: {e}", out.display())))?;
+            let modules = out.parent().unwrap_or(Path::new("")).join("modules");
+            let mut libraries = Vec::new();
+            for (file, from) in &cooked.libraries {
+                let to = modules.join(file);
+                let bytes = std::fs::read(from)
+                    .map_err(|e| CapError::Failed(format!("{}: {e}", from.display())))?;
+                database::write_whole(&to, &bytes)
+                    .map_err(|e| CapError::Failed(format!("writing {}: {e}", to.display())))?;
+                libraries.push(to.to_string_lossy().into_owned());
+            }
             Ok(json!({
                 "output": out.to_string_lossy(),
                 "entries": entries.entries().count(),
                 "imported": cooked.imported,
+                "libraries": libraries,
             }))
         },
     )?;

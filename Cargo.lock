@@ -2655,6 +2655,7 @@ dependencies = [
  "luna-scene",
  "luna-script",
  "luna-test-counter-library",
+ "luna-tsc",
  "luna-ui",
  "luna-video",
  "serde",

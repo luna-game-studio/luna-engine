@@ -53,6 +53,8 @@ use serde_json::Value;
 use serde_json::json;
 
 pub use backend::Backend;
+#[cfg(not(target_arch = "wasm32"))]
+pub use dts::LIB_LUNA_D_TS;
 pub use dts::{LUNA_D_TS, contract_declarations, declarations};
 pub use library::{Form, LIBRARIES, Library, add_library, set_form, set_jit};
 pub use module::ScriptModule;

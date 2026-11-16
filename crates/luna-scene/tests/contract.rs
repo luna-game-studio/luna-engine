@@ -318,3 +318,76 @@ fn contract_files_hold_channels_and_api_descriptions() {
     let described = luna_app::reflect::describe(app.registry.component_desc(id).unwrap());
     assert_eq!(combat["components"][0]["default"], described["default"]);
 }
+
+#[test]
+fn cook_ships_each_compiled_modules_library_and_files() {
+    let root = root("cook-modules");
+    let project = "[project]\nname = \"Modules\"\n\n\
+                   [module t.fast]\npath = \"scripts/fast/fast.luna\"\nform = compiled\n\n\
+                   [module t.slow]\npath = \"scripts/slow/slow.luna\"\n";
+    let files = [
+        ("project.luna", project),
+        (
+            "scripts/fast/fast.luna",
+            "[module t.fast]\nversion = \"0.1.0\"\n",
+        ),
+        ("scripts/fast/fast.ts", "export function load() {}\n"),
+        (
+            "scripts/slow/slow.luna",
+            "[module t.slow]\nversion = \"0.1.0\"\n",
+        ),
+        ("scripts/slow/slow.ts", "export function load() {}\n"),
+        (
+            "packages/linux.luna",
+            "[package linux]\nplatform = linux\nprofile = release\noutput = \"out/game.lpk\"\n",
+        ),
+        (
+            "packages/web.luna",
+            "[package web]\nplatform = web\nprofile = release\noutput = \"web/game.lpk\"\n",
+        ),
+    ];
+    for (path, text) in files {
+        std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        std::fs::write(root.join(path), text).unwrap();
+    }
+    let mut app = App::new();
+    app.add_module(SceneModule).unwrap();
+    let assets = AssetsModule::new(root.to_str().unwrap()).with_project(project.to_string());
+    app.add_module(assets).unwrap();
+    let pack =
+        |app: &mut App, package: &str| app.invoke("asset.pack", json!({ "package": package }));
+
+    // The compiled module's library is not built yet.
+    let err = pack(&mut app, "linux").unwrap_err().to_string();
+    assert!(
+        err.contains("`t.fast`") && err.contains("luna-module build --release"),
+        "{err}"
+    );
+
+    let file = luna_scene::library_file("t.fast");
+    let library = luna_scene::library_dir(&root, "release");
+    std::fs::create_dir_all(&library).unwrap();
+    std::fs::write(library.join(&file), b"the library").unwrap();
+    let out = pack(&mut app, "linux").unwrap();
+    let shipped = root.join("out/modules").join(&file);
+    assert_eq!(out["libraries"], json!([shipped.to_string_lossy()]));
+    assert_eq!(std::fs::read(&shipped).unwrap(), b"the library");
+    let lpk = luna_scene::Pack::read(std::fs::read(root.join("out/game.lpk")).unwrap()).unwrap();
+    for path in [
+        "scripts/fast/fast.luna",
+        "scripts/fast/fast.ts",
+        "scripts/slow/slow.luna",
+        "scripts/slow/slow.ts",
+    ] {
+        assert!(lpk.get_path(path).is_some(), "{path} ships");
+    }
+    let shipped_project = String::from_utf8_lossy(lpk.get_path("project.luna").unwrap().data);
+    assert!(
+        shipped_project.contains("[module t.fast]"),
+        "{shipped_project}"
+    );
+
+    // The web build links its modules into the engine's module: no library ships.
+    let out = pack(&mut app, "web").unwrap();
+    assert_eq!(out["libraries"], json!([]));
+}

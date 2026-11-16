@@ -174,3 +174,12 @@ pub fn asset_tool(args: &[String]) -> std::process::ExitCode {
     let linked: [(&str, AddLinked); 1] = [("demo", &add_demo)];
     luna::asset_tool(args, std::path::Path::new(PROJECT), &linked)
 }
+
+/// The module tool (`luna-demo module <command>`, the commands of `luna-module`) over the
+/// demo's project with the demo's own modules: `module build --web --release` writes the crate
+/// its web build links its compiled modules from.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn module_tool(args: &[String]) -> std::process::ExitCode {
+    let linked: [(&str, AddLinked); 1] = [("demo", &add_demo)];
+    luna::module_tool(args, std::path::Path::new(PROJECT), &linked)
+}

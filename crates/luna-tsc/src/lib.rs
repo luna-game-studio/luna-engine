@@ -670,7 +670,7 @@ mod tests {
         );
         write("lib/one.ts", "export const one = 1;\n");
         write("types.ts", "export type Count = number;\n");
-        let lines = super::build_at(&dir.join("m.luna"), None, &dir).unwrap();
+        let lines = super::build_at(&dir.join("m.luna"), None, &dir, None).unwrap();
         let read: Vec<&String> = lines
             .iter()
             .filter(|l| l.starts_with("cargo:rerun-if-changed="))
