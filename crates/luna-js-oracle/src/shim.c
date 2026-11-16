@@ -85,6 +85,13 @@ void luna_oracle_limit(JSContext *ctx)
         outcome->limit_lines += outcome->printed.bytes[i] == '\n';
 }
 
+/* gc(): runs the cycle collector. */
+static JSValue gc(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    JS_RunGC(JS_GetRuntime(ctx));
+    return JS_UNDEFINED;
+}
+
 /* print(...values): a line of the values as strings, a space between them. */
 static JSValue print(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
@@ -147,6 +154,7 @@ void luna_oracle_run(const char *source, size_t len, Outcome *outcome)
     JS_SetContextOpaque(ctx, outcome);
     global = JS_GetGlobalObject(ctx);
     JS_SetPropertyStr(ctx, global, "print", JS_NewCFunction(ctx, print, "print", 0));
+    JS_SetPropertyStr(ctx, global, "gc", JS_NewCFunction(ctx, gc, "gc", 0));
     JS_FreeValue(ctx, global);
 
     program = JS_Eval(ctx, source, len, "program.js",

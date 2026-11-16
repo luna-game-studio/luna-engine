@@ -745,6 +745,11 @@ fn long_work() -> Vec<(&'static str, String, String)> {
             "big.indexOf(-1);",
         ),
         (
+            "the methods of Map and Set, and groupBy",
+            "var big = new Set(); for (var i = 0; i < 1000000; i++) big.add(i);",
+            "big.union(new Set([1]));",
+        ),
+        (
             "a proxy's traps",
             "var keys = []; for (var i = 0; i < 1000000; i++) keys.push('k' + i);
              var p = new Proxy({}, { ownKeys: function () { return keys; } });",

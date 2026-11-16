@@ -43,7 +43,7 @@ pub struct Outcome {
 }
 
 /// Runs `source` as a script of a new realm of official QuickJS whose global object has
-/// `print`. Fails when this crate was built without QuickJS's sources, naming the script
+/// `print` and `gc`, which runs the cycle collector. Fails when this crate was built without QuickJS's sources, naming the script
 /// that fetches them, and when the program did not end.
 pub fn run(source: &str) -> Result<Outcome, String> {
     quickjs::run(source)
