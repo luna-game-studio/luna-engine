@@ -332,6 +332,24 @@ fn duration_format_to_parts_labels_each_unit() {
 }
 
 #[test]
+fn duration_format_writes_fields_past_two_to_the_64_whole() {
+    let source = r#"
+        print(df("en", { style: "narrow" }).format({ nanoseconds: 1e20 }), "|", df("en").format({ nanoseconds: 1e20 }), "|", df("en", { style: "long" }).format({ hours: 1, microseconds: 3e19 }), "|", df("en", { style: "digital" }).format({ seconds: 1, nanoseconds: 1e20 }));
+        print(parts(df("en").formatToParts({ hours: -1, nanoseconds: -1e20 })));
+        print(parts(df("en").formatToParts({ nanoseconds: -1e20 })));
+    "#;
+    let big = "integer:100/nanosecond|group:,/nanosecond|integer:000/nanosecond|group:,/nanosecond|integer:000/nanosecond|group:,/nanosecond|integer:000/nanosecond|group:,/nanosecond|integer:000/nanosecond|group:,/nanosecond|integer:000/nanosecond|group:,/nanosecond|integer:000/nanosecond|literal: /nanosecond|unit:ns/nanosecond";
+    assert_eq!(
+        printed(source),
+        format!(
+            "100,000,000,000,000,000,000ns | 100,000,000,000,000,000,000 ns | 1 hour, 30,000,000,000,000,000,000 microseconds | 0:00:100000000001\n\
+             minusSign:-/hour|integer:1/hour|literal: /hour|unit:hr/hour|literal:, |{big}\n\
+             minusSign:-/nanosecond|{big}\n"
+        )
+    );
+}
+
+#[test]
 fn resolved_options_of_each_constructor_report_their_options() {
     let source = r#"
         print(keys(lf("en-US").resolvedOptions()), "/", keys(lf("de", { type: "unit", style: "narrow" }).resolvedOptions()));

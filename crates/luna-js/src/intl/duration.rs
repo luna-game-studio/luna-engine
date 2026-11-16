@@ -301,9 +301,15 @@ fn slots_of<'a>(
     }
 }
 
-/// ToDurationRecord with IsValidDuration: the fields of `input`, read in alphabetical order,
-/// as ICU4X's duration.
-fn to_duration(rt: &mut Runtime, input: &Value) -> Result<Duration, Exception> {
+/// A duration's fields, whole and positive, in the order of the specification's table, and
+/// its sign.
+struct Fields {
+    values: [u128; 10],
+    negative: bool,
+}
+
+/// ToDurationRecord with IsValidDuration: the fields of `input`, read in alphabetical order.
+fn to_duration(rt: &mut Runtime, input: &Value) -> Result<Fields, Exception> {
     let Some(object) = input.to_ref::<JsObject>() else {
         return Err(match JsString::from_value(input).is_some() {
             true => rt.range_error("a duration is an object, not a string"),
@@ -350,11 +356,29 @@ fn to_duration(rt: &mut Runtime, input: &Value) -> Result<Duration, Exception> {
     if fields[..3].iter().any(|field| *field >= 4_294_967_296.0) || too_long(fields) {
         return Err(rt.range_error("the duration is too long"));
     }
-    // shortcut: ICU4X keeps each field in a u64, so microseconds and nanoseconds above
-    // 2^64 saturate; widen when ICU4X's duration takes larger fields.
-    let field = |at: usize| fields[at] as u64;
+    // Below 2^53 seconds, nanoseconds take fewer than 84 bits.
+    Ok(Fields {
+        values: fields.map(|field| field as u128),
+        negative,
+    })
+}
+
+/// The digits of a field past ICU4X's u64 that it is given: the field's last 18, which decide
+/// its plural form, after a 1.
+const KEPT_DIGITS: u128 = 1_000_000_000_000_000_000;
+
+/// ICU4X's duration of `fields`, and each field it holds in place of one past its u64.
+fn icu_duration(fields: &Fields) -> (Duration, [Option<u128>; 10]) {
+    let mut big = [None; 10];
+    let mut field = |at: usize| {
+        let value = fields.values[at];
+        u64::try_from(value).unwrap_or_else(|_| {
+            big[at] = Some(value);
+            (KEPT_DIGITS + value % KEPT_DIGITS) as u64
+        })
+    };
     let mut duration = Duration::new();
-    duration.sign = match negative {
+    duration.sign = match fields.negative {
         true => DurationSign::Negative,
         false => DurationSign::Positive,
     };
@@ -368,7 +392,56 @@ fn to_duration(rt: &mut Runtime, input: &Value) -> Result<Duration, Exception> {
     duration.milliseconds = field(7);
     duration.microseconds = field(8);
     duration.nanoseconds = field(9);
-    Ok(duration)
+    (duration, big)
+}
+
+/// A piece of a formatted duration: its kind, its text and its unit.
+type Piece = (&'static str, String, Option<&'static str>);
+
+/// `pieces` with those of the unit `at` replaced by the parts a `NumberFormat` of the unit
+/// makes of `value`, signed where ICU4X wrote the unit's sign.
+fn write_whole(
+    rt: &mut Runtime,
+    mut pieces: Vec<Piece>,
+    at: usize,
+    value: u128,
+    slots: (&str, &str, &str),
+) -> Result<Vec<Piece>, Exception> {
+    let (locale, numbering_system, style) = slots;
+    let unit = SINGULAR[at];
+    let Some(start) = pieces.iter().position(|piece| piece.2 == Some(unit)) else {
+        return Ok(pieces);
+    };
+    let length = pieces[start..]
+        .iter()
+        .take_while(|piece| piece.2 == Some(unit))
+        .count();
+    let negative = pieces[start..start + length]
+        .iter()
+        .any(|piece| piece.0 == "minusSign");
+    let options = rt.object_with_proto(&Value::NULL);
+    for (name, text) in [
+        ("style", "unit"),
+        ("unit", unit),
+        ("unitDisplay", style),
+        ("numberingSystem", numbering_system),
+    ] {
+        let text = rt.string(text).into();
+        rt.put_named(&options, name, text)?;
+    }
+    let constructor = rt.intrinsic(Intrinsic::IntlNumberFormat);
+    let locales = rt.string(locale).into();
+    let format = number::create(rt, &constructor, &locales, &options.into())?;
+    let mut decimal = fixed_decimal::Decimal::from(value);
+    if negative {
+        decimal.sign = fixed_decimal::Sign::Negative;
+    }
+    let parts = number::partition(rt, &format, &super::decimal::Mv::Finite(decimal))?;
+    let parts = parts
+        .into_iter()
+        .map(|(kind, text)| (kind, text, Some(unit)));
+    pieces.splice(start..start + length, parts);
+    Ok(pieces)
 }
 
 /// Whether the days to nanoseconds of `fields`, all positive integers, come to 2^53
@@ -402,25 +475,12 @@ fn too_long(fields: [f64; 10]) -> bool {
 
 /// Moves the whole units out of each fractional unit into the unit above it, which shows
 /// them as its fraction's integer part: ICU4X drops what milliseconds carry into seconds.
-fn carry_fractions(duration: &mut Duration, units: &[(&str, bool); 10]) {
-    let fractional = |unit: usize| units[unit].0 == "fractional";
-    if fractional(9) {
-        duration.microseconds = duration
-            .microseconds
-            .saturating_add(duration.nanoseconds / 1000);
-        duration.nanoseconds %= 1000;
-    }
-    if fractional(8) {
-        duration.milliseconds = duration
-            .milliseconds
-            .saturating_add(duration.microseconds / 1000);
-        duration.microseconds %= 1000;
-    }
-    if fractional(7) {
-        duration.seconds = duration
-            .seconds
-            .saturating_add(duration.milliseconds / 1000);
-        duration.milliseconds %= 1000;
+fn carry_fractions(values: &mut [u128; 10], units: &[(&str, bool); 10]) {
+    for unit in [9, 8, 7] {
+        if units[unit].0 == "fractional" {
+            values[unit - 1] += values[unit] / 1000;
+            values[unit] %= 1000;
+        }
     }
 }
 
@@ -430,7 +490,7 @@ fn carry_fractions(duration: &mut Duration, units: &[(&str, bool); 10]) {
 struct Collect {
     unit: Option<&'static str>,
     number: Option<&'static str>,
-    out: Vec<(&'static str, String, Option<&'static str>)>,
+    out: Vec<Piece>,
 }
 
 impl core::fmt::Write for Collect {
@@ -483,12 +543,20 @@ fn partition(
     method: &str,
 ) -> Result<Vec<number::Part3>, Exception> {
     slots_of(rt, this, method)?;
-    let mut duration = to_duration(rt, &arg(args, 0))?;
+    let mut fields = to_duration(rt, &arg(args, 0))?;
     let slots = slots_of(rt, this, method)?;
-    carry_fractions(&mut duration, &slots.units);
+    carry_fractions(&mut fields.values, &slots.units);
+    let (duration, big) = icu_duration(&fields);
     let mut sink = Collect::default();
     let _ = slots.formatter.format(&duration).write_to_parts(&mut sink);
     let styles = slots.units;
+    let (locale, numbering_system) = (slots.locale.clone(), slots.numbering_system.clone());
+    for (at, value) in big.iter().enumerate() {
+        if let Some(value) = *value {
+            let slots = (locale.as_str(), numbering_system.as_str(), styles[at].0);
+            sink.out = write_whole(rt, sink.out, at, value, slots)?;
+        }
+    }
     let numeric = |unit: Option<&str>| {
         let at = SINGULAR.iter().position(|singular| Some(*singular) == unit);
         at.is_some_and(|at| matches!(styles[at].0, "numeric" | "2-digit" | "fractional"))
