@@ -2,6 +2,8 @@
 //! `script.describe`, which hands them to agents.
 
 mod common;
+#[path = "../examples/luna-script-types.rs"]
+mod types_example;
 
 use std::collections::BTreeSet;
 
@@ -267,5 +269,18 @@ fn the_tsconfig_sets_no_lib_and_maps_each_module() {
     for file in declared {
         let module = file.trim_end_matches(".d.ts");
         assert_eq!(paths[module], json!([format!("./{file}")]), "{module}");
+    }
+}
+
+#[test]
+fn the_types_example_declares_the_script_modules_of_the_examples_directory() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let mut app = types_example::app(&dir);
+    let files: BTreeSet<String> = luna_script::declarations(&mut app)
+        .into_iter()
+        .map(|(file, _)| file)
+        .collect();
+    for module in ["game.turret.d.ts", "example.orbit.d.ts"] {
+        assert!(files.contains(module), "no {module} in {files:?}");
     }
 }
