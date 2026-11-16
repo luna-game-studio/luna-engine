@@ -188,7 +188,7 @@ fn generated_programs_compile() {
         let source = source.split(MODULE_MARK).next().unwrap_or_default();
         let compiled = host
             .rt
-            .compile("program.js", &source, luna_js::front::Goal::Script);
+            .compile("program.js", source, luna_js::front::Goal::Script);
         if let Err(thrown) = &compiled {
             panic!("seed {seed} does not compile: {}", host.describe(thrown));
         }

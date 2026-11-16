@@ -356,7 +356,7 @@ impl<'a> Compiler<'a, '_> {
     fn field(&mut self, this: Reg, key: &FieldKey<'_>, value: Option<&Expression<'a>>) -> Compiled {
         let register = self.temp();
         self.f().in_field = true;
-        let value = (|| match (value, key) {
+        let value = match (value, key) {
             (None, _) => {
                 self.emit(Op::LoadUndefined, &[register]);
                 Ok(())
@@ -369,7 +369,7 @@ impl<'a> Compiler<'a, '_> {
             (Some(value), FieldKey::Private(name, _)) => {
                 self.named(value, &utf16(&format!("#{name}")), register)
             }
-        })();
+        };
         self.f().in_field = false;
         value?;
         match key {

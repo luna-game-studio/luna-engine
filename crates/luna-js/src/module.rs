@@ -531,7 +531,7 @@ impl Runtime {
             Key::Index(index) => index.to_string().encode_utf16().collect(),
             Key::Symbol(_) => Vec::new(),
         };
-        names.sort_by(|a, b| text(a).cmp(&text(b)));
+        names.sort_by_key(text);
         let class = Class::ModuleNamespace(Box::new(Namespace {
             module: module.clone(),
             names,

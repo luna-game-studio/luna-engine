@@ -114,7 +114,7 @@ impl Context {
     fn allows(&self, diagnostic: &OxcDiagnostic, spans: &[(u32, u32)]) -> bool {
         let message = diagnostic.message.as_ref();
         let offset = diagnostic.labels.first();
-        let offset = offset.map_or(0, |label| label.offset() as u32);
+        let offset = offset.map_or(0, |label| label.offset());
         let outside = || {
             !spans
                 .iter()

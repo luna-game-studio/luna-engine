@@ -55,7 +55,7 @@ pub(crate) fn compile_eval(
         let mut compiler = Compiler::new(rt, &semantic, blocks, source.clone(), &program);
         let names: Vec<&str> = private
             .iter()
-            .map(|name| &*allocator.alloc_str(name))
+            .map(|name| allocator.alloc_str(name))
             .collect();
         compiler.eval(&program, scope, &names, prefix.len() as u32)
     })();
@@ -539,8 +539,7 @@ impl<'a> Compiler<'a, '_> {
         let directive = program
             .directives
             .iter()
-            .filter(|directive| directive.span.start >= prefix)
-            .next_back();
+            .rfind(|directive| directive.span.start >= prefix);
         match directive {
             Some(directive) => {
                 let units: Vec<u16> = directive.expression.value.encode_utf16().collect();
