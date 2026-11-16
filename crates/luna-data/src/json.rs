@@ -87,12 +87,17 @@ impl Item {
     }
 }
 
-/// JSON has no `inf` or `nan`: serde_json writes them as `null`, which reading refuses.
+/// JSON has no `inf` or `nan`: they are written as the strings `"inf"`, `"-inf"` and `"nan"`,
+/// which a float field reads back.
 impl Serialize for Item {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         match &self.value {
             Value::Bool(b) => s.serialize_bool(*b),
             Value::Int(i) => s.serialize_i64(*i),
+            Value::Float(f) if f.value.is_nan() => s.serialize_str("nan"),
+            Value::Float(f) if f.value.is_infinite() => {
+                s.serialize_str(if f.value > 0.0 { "inf" } else { "-inf" })
+            }
             Value::Float(f) => s.serialize_f64(f.value),
             Value::String(t) => s.serialize_str(t),
             Value::Array(a) => s.collect_seq(a),
