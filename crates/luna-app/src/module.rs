@@ -184,7 +184,7 @@ impl ModuleManifest {
 
     /// Reads a manifest from the model of its file: the `[module]` table and the `[requires]`
     /// table, `when` tables applied for `tags`, the active feature tags ([`tags`]). Errors are
-    /// lines of `line:col: message`, or a JSON Pointer for JSON.
+    /// lines of `line:col: message` (`1:1` for the file as a whole), or a JSON Pointer for JSON.
     pub fn from_item<T: AsRef<str>>(file: &luna_data::Item, tags: &[T]) -> Result<Self, String> {
         let lines = |errors: Vec<luna_data::Diagnostic>| {
             let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
@@ -192,7 +192,7 @@ impl ModuleManifest {
         };
         let file = luna_data::when::resolve(file, tags).map_err(lines)?;
         if file.as_table().is_none_or(|t| t.get("module").is_none()) {
-            return Err("a module manifest has a `[module]` table: name, version, ...".into());
+            return Err("1:1: a module manifest has a `[module]` table: name, version, ...".into());
         }
         let ManifestFile {
             mut module,
@@ -214,7 +214,7 @@ impl ModuleManifest {
         #[cfg(target_arch = "wasm32")]
         {
             let _ = (text, tags);
-            Err("the web build reads no TOML; it takes a manifest's JSON form".into())
+            Err("1:1: the web build reads no TOML; it takes a manifest's JSON form".into())
         }
         #[cfg(not(target_arch = "wasm32"))]
         {

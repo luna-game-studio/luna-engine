@@ -676,7 +676,7 @@ pub(crate) fn manifest_model(text: &str) -> Result<luna_data::Item, String> {
     #[cfg(target_arch = "wasm32")]
     {
         let _ = text;
-        Err("the web build reads no TOML".into())
+        Err("1:1: the web build reads no TOML".into())
     }
 }
 
@@ -686,7 +686,7 @@ fn module_table(text: &str) -> Result<luna_data::Table, String> {
     let module = file.as_table().and_then(|t| t.get("module")?.as_table());
     module
         .cloned()
-        .ok_or_else(|| " a module manifest has a `[module]` table".into())
+        .ok_or_else(|| "1:1: a module manifest has a `[module]` table".into())
 }
 
 /// The API tables manifest `text` says the module provides (`provides.apis`), by name.

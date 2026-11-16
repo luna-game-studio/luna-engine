@@ -87,3 +87,13 @@ fn a_when_table_in_a_manifest_applies_for_its_tags() {
     assert_eq!(web.limits.memory_mb, 16);
     assert_eq!(web.requires["a.b"], "*");
 }
+
+#[test]
+fn a_manifest_error_without_a_place_of_its_own_is_at_1_1() {
+    let e =
+        ModuleManifest::from_text("[requires]\n\"a.b\" = \"*\"\n", &builtin_tags()).unwrap_err();
+    assert!(e.starts_with("1:1: "), "{e}");
+    assert!(e.contains("`[module]` table"), "{e}");
+    let e = ModuleManifest::from_json("{}", &builtin_tags()).unwrap_err();
+    assert!(e.starts_with("1:1: "), "{e}");
+}
