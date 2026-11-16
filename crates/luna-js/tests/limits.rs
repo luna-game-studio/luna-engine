@@ -1033,6 +1033,32 @@ fn array_methods_on_long_arrays_stop_on_a_small_budget() {
 }
 
 #[test]
+fn iterator_helpers_over_endless_iterators_stop_on_a_small_budget() {
+    // An endless iterator of native steps: no call of a script's function charges for it.
+    let setup = "var endless = [0].values(); endless.next = function () { return { value: 1, done: false }; };
+        var native = Iterator.from({ next: Array.prototype.at.bind([{ value: 1, done: false }], 0) });
+        function no() { return false; }";
+    for work in [
+        "native.toArray();",
+        "native.reduce(Math.max);",
+        "native.forEach(Math.abs);",
+        "native.some(Number.isNaN);",
+        "native.every(Boolean);",
+        "native.find(Number.isNaN);",
+        "native.drop(Infinity).next();",
+        "native.filter(Number.isNaN).next();",
+        "native.flatMap(Array.of.bind(null)).toArray();",
+        "endless.map(no).toArray();",
+    ] {
+        let mut host = Host::new();
+        host.run("setup.js", setup).unwrap();
+        host.rt.refuel(10_000);
+        let thrown = host.run("work.js", work).unwrap_err();
+        assert_eq!(thrown.terminated, Some(Terminated::Fuel), "{work}");
+    }
+}
+
+#[test]
 fn string_methods_on_long_strings_stop_on_a_small_budget() {
     let setup = "var long = 'a'.repeat(1 << 22), wide = long + '€';";
     for work in [

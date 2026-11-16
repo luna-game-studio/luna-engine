@@ -1,9 +1,6 @@
 # The tests of the sample (tests/test262.rs) that are in scope and fail, under what is
 # missing, each with the slice that brings it. A test listed here that passes fails the run.
 
-["the built-in function filter"]
-"test/built-ins/Iterator/prototype/filter/predicate-args.js" = "C"
-
 ["the built-in function includes"]
 "test/intl402/Intl/supportedValuesOf/currencies-accepted-by-DisplayNames.js" = "C"
 
@@ -81,12 +78,6 @@
 
 ["the global Uint8ClampedArray"]
 "test/built-ins/TypedArrayConstructors/Uint8ClampedArray/length.js" = "C6"
-
-["the global Iterator"]
-"test/built-ins/Iterator/prototype/drop/get-next-method-throws.js" = "C9"
-"test/built-ins/Iterator/prototype/flatMap/proto.js" = "C9"
-"test/built-ins/Iterator/prototype/reduce/get-next-method-only-once.js" = "C9"
-"test/built-ins/Iterator/prototype/take/prop-desc.js" = "C9"
 
 ["Intl.NumberFormat"]
 "test/intl402/NumberFormat/prototype/format/unit-en-US.js" = "I2"

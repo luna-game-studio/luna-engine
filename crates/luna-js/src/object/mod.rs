@@ -70,7 +70,9 @@ pub enum Class {
     Proxy,
     Generator(Box<crate::interp::generator::GeneratorData>),
     AsyncGenerator,
-    IteratorHelper,
+    IteratorHelper(Box<crate::builtins::iterator::Helper>),
+    /// What `Iterator.from` wraps: an iterator and its `next`.
+    WrappedIterator(Box<[Value; 2]>),
     ModuleNamespace,
     /// An object of an Intl constructor, with its internal slots.
     #[cfg(feature = "intl")]
@@ -131,6 +133,8 @@ impl Accounted for JsObject {
             Class::Promise(promise) => promise.accounted(),
             Class::Record(values) => 8 * values.len() as u64,
             Class::RegExpStringIterator(_) => 40,
+            Class::IteratorHelper(_) => 96,
+            Class::WrappedIterator(_) => 16,
             Class::Map(table) | Class::Set(table) => table.accounted(),
             Class::MapIterator(_) => 40,
             Class::WeakMap(table) | Class::WeakSet(table) => table.accounted(),
@@ -170,6 +174,8 @@ impl Trace for JsObject {
             Class::Record(values) => values.iter().for_each(|value| tracer.value(value)),
             Class::RegExp(pattern) => tracer.cell(pattern),
             Class::RegExpStringIterator(iteration) => iteration.trace(tracer),
+            Class::IteratorHelper(helper) => helper.trace(tracer),
+            Class::WrappedIterator(record) => record.iter().for_each(|value| tracer.value(value)),
             Class::Map(table) | Class::Set(table) => table.trace(tracer),
             Class::MapIterator(state) => tracer.value(&state.target),
             Class::WeakMap(table) | Class::WeakSet(table) => table.trace(tracer),

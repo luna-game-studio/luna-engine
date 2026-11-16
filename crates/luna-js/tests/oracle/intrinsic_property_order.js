@@ -17,7 +17,7 @@
 //     Symbol.toStringTag, Symbol.dispose, Symbol.asyncDispose, Error.isError,
 //     Function.prototype's fileName, lineNumber and columnNumber, Math.sumPrecise,
 //     JSON.isRawJSON and JSON.rawJSON, Promise.allKeyed and Promise.allSettledKeyed, and the
-//     Array.fromAsync, Map's and WeakMap's getOrInsert and getOrInsertComputed, the iterator
+//     Array.fromAsync, Iterator.concat, Iterator.zip and Iterator.zipKeyed, Map's and WeakMap's getOrInsert and getOrInsertComputed, the iterator
 //     helpers chunks, windows, includes and join with
 //     Iterator.prototype[Symbol.dispose]
 //     and AsyncIterator.prototype[Symbol.asyncDispose];
@@ -58,7 +58,7 @@ list("globalThis", globalThis, [
     "InternalError", "SuppressedError", "DisposableStack", "AsyncDisposableStack",
     "[Symbol.toStringTag]",
 ], [
-    "Iterator", "eval", "Reflect",
+    "eval", "Reflect",
     "Proxy", "ArrayBuffer", "SharedArrayBuffer",
     "Uint8ClampedArray", "Int8Array", "Uint8Array", "Int16Array", "Uint16Array",
     "Int32Array", "Uint32Array", "BigInt64Array", "BigUint64Array", "Float16Array",
@@ -140,18 +140,21 @@ list("an AggregateError", new AggregateError([], "m", { cause: 1 }), ["stack"], 
 list("Promise", Promise, ["allKeyed", "allSettledKeyed"], []);
 list("Promise.prototype", Promise.prototype, [], []);
 var GeneratorFunction = Object.getPrototypeOf(function* () {});
-list("%GeneratorFunction.prototype%", GeneratorFunction, [], ["constructor"]);
+list("%GeneratorFunction.prototype%", GeneratorFunction, [], []);
+list("GeneratorFunction", GeneratorFunction.constructor, [], []);
 list("%GeneratorPrototype%", GeneratorFunction.prototype, [], []);
 list("%IteratorPrototype%", Object.getPrototypeOf(GeneratorFunction.prototype), [
     "chunks", "windows", "includes", "join", "[Symbol.dispose]",
-], [
-    "drop", "filter", "flatMap", "map", "take", "every", "find", "forEach", "some", "reduce",
-    "toArray", "constructor", "[Symbol.toStringTag]",
-]);
+], []);
+list("Iterator", Iterator, ["concat", "zip", "zipKeyed"], []);
+list("%IteratorHelperPrototype%", Object.getPrototypeOf([].values().map(String)), [], []);
+list("%WrapForValidIteratorPrototype%", Object.getPrototypeOf(Iterator.from({ next: 0 })), [], []);
 var AsyncFunction = Object.getPrototypeOf(async function () {});
-list("%AsyncFunction.prototype%", AsyncFunction, [], ["constructor"]);
+list("%AsyncFunction.prototype%", AsyncFunction, [], []);
+list("AsyncFunction", AsyncFunction.constructor, [], []);
 var AsyncGeneratorFunction = Object.getPrototypeOf(async function* () {});
-list("%AsyncGeneratorFunction.prototype%", AsyncGeneratorFunction, [], ["constructor"]);
+list("%AsyncGeneratorFunction.prototype%", AsyncGeneratorFunction, [], []);
+list("AsyncGeneratorFunction", AsyncGeneratorFunction.constructor, [], []);
 list("%AsyncGeneratorPrototype%", AsyncGeneratorFunction.prototype, [], []);
 list("%AsyncIteratorPrototype%", Object.getPrototypeOf(AsyncGeneratorFunction.prototype), ["[Symbol.asyncDispose]"], []);
 list("a generator function", function* g(a) {}, [], []);

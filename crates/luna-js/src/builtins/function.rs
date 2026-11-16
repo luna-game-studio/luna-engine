@@ -40,6 +40,29 @@ pub(super) fn install(rt: &mut Runtime) {
     rt.link(&function, &prototype);
 }
 
+/// Makes the constructor `name` of the functions whose prototype is `prototype`, which
+/// compiles them from text: not yet, it throws. Its prototype is `%Function%`.
+pub(super) fn from_text(
+    rt: &mut Runtime,
+    name: &str,
+    prototype: &crate::object::Object,
+    which: Intrinsic,
+) {
+    let constructor = rt.native_constructor(name, 1, construct, construct, Value::UNDEFINED);
+    rt.set_intrinsic(which, constructor.clone().into());
+    let function = rt.intrinsic(Intrinsic::Function);
+    let set = rt.set_prototype_of(&constructor, &function);
+    debug_assert!(matches!(set, Ok(true)));
+    rt.define(
+        &constructor,
+        &Name::fixed(Atom::PROTOTYPE),
+        prototype.clone().into(),
+        Flags::NONE,
+    );
+    let key = Name::fixed(Atom::CONSTRUCTOR);
+    rt.define(prototype, &key, constructor.into(), Flags::CONFIGURABLE);
+}
+
 /// `Function(...)`: compiling a function from text.
 fn construct(call: &mut Call<'_>, _: Value, _: &[Value]) -> Completion {
     Err(call

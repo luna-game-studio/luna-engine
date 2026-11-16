@@ -17,6 +17,12 @@ pub(super) fn install(rt: &mut crate::runtime::Runtime) {
         Intrinsic::GeneratorFunctionPrototype,
         generator_function.clone().into(),
     );
+    super::function::from_text(
+        rt,
+        "GeneratorFunction",
+        &generator_function,
+        Intrinsic::GeneratorFunction,
+    );
     let iterator_prototype = rt.intrinsic(Intrinsic::IteratorPrototype);
     let generator = rt.object_with_proto(&iterator_prototype);
     rt.set_intrinsic(Intrinsic::GeneratorPrototype, generator.clone().into());

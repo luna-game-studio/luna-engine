@@ -35,6 +35,7 @@ pub(super) fn install(rt: &mut Runtime) {
             ("Array", Intrinsic::Array),
             ("Object", Intrinsic::Object),
             ("Function", Intrinsic::Function),
+            ("Iterator", Intrinsic::Iterator),
         ],
     );
     name(
