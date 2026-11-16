@@ -299,6 +299,9 @@ impl PartsWrite for Collect {
 /// beyond its accounted size, 173 a part measured.
 const PART_BYTES: u64 = 192;
 
+/// A part of a formatted list: its type and its text.
+type ListPart = (&'static str, JsString);
+
 /// CreatePartsFromList: the parts of `list` as `slots` joins it, each element the string
 /// itself; charged a unit a part and a unit per 64 code units. The room for the parts, two
 /// for each element, and for two copies of their text is taken first, and given back with
@@ -307,7 +310,7 @@ fn partition(
     rt: &mut Runtime,
     slots_value: &Value,
     list: &[JsString],
-) -> Result<(Vec<(&'static str, JsString)>, Ref<Room>), Exception> {
+) -> Result<(Vec<ListPart>, Ref<Room>), Exception> {
     let length: usize = list.iter().map(JsString::len).sum();
     rt.charge(2 * list.len() as u64 + length as u64 / BYTES_PER_UNIT)?;
     let room = rt.room(2 * list.len() as u64 * PART_BYTES + length as u64 * 6)?;
