@@ -49,6 +49,18 @@ struct Sleeper {
 /// The waiters of every runtime, by lane, each lane's in the order they began.
 static WAITERS: Mutex<BTreeMap<Lane, VecDeque<Waiter>>> = Mutex::new(BTreeMap::new());
 
+/// What the process holds for a pending `waitAsync` beyond its promise and its result, at
+/// most, counted for each wait whatever its lane: its waiter (32 bytes), its lane's entry in
+/// the list when it is the lane's first (a share of a tree node, 96 with the node half full,
+/// and the lane's first slot), its entry in its runtime's table of pending waits (25, twice
+/// that when the table has just doubled), and its settlement in the inbox (16).
+const WAIT_BYTES: u64 = 320;
+
+/// A lane's queue, made for its first waiter: most lanes have one.
+fn lane_queue() -> VecDeque<Waiter> {
+    VecDeque::with_capacity(1)
+}
+
 /// The lanes of sleepers no `notify` names: the first field of a real lane is an address.
 static SLEEPS: AtomicU64 = AtomicU64::new(0);
 
@@ -243,7 +255,7 @@ impl Runtime {
         let sleeper = self.sleeper();
         waiters
             .entry(lane)
-            .or_default()
+            .or_insert_with(lane_queue)
             .push_back(Waiter::Blocked(sleeper.clone()));
         match self.block(waiters, lane, &sleeper, timeout) {
             Woken::Stopped => self.charge(0),
@@ -506,7 +518,7 @@ fn do_wait(rt: &mut Runtime, args: &[Value], is_async: bool) -> Completion {
     let lane = (block.address(), at);
     // Taken before the list's lock: the cap may end the call, and nothing is listed yet.
     let room = match is_async {
-        true => Some(rt.room(Room::DESCRIPTOR)?),
+        true => Some(rt.room(WAIT_BYTES)?),
         false => None,
     };
     let mut waiters = waiters();
@@ -530,7 +542,7 @@ fn do_wait(rt: &mut Runtime, args: &[Value], is_async: bool) -> Completion {
             let sleeper = rt.sleeper();
             waiters
                 .entry(lane)
-                .or_default()
+                .or_insert_with(lane_queue)
                 .push_back(Waiter::Blocked(sleeper.clone()));
             return match rt.block(waiters, lane, &sleeper, timeout) {
                 Woken::Notified => Ok(rt.string("ok").into()),
@@ -542,11 +554,14 @@ fn do_wait(rt: &mut Runtime, args: &[Value], is_async: bool) -> Completion {
             let id = rt.waits.next;
             rt.waits.next += 1;
             let inbox = rt.waits.inbox.clone();
-            waiters.entry(lane).or_default().push_back(Waiter::Async {
-                inbox: inbox.clone(),
-                id,
-                _block: block,
-            });
+            waiters
+                .entry(lane)
+                .or_insert_with(lane_queue)
+                .push_back(Waiter::Async {
+                    inbox: inbox.clone(),
+                    id,
+                    _block: block,
+                });
             drop(waiters);
             let promise = rt.new_promise();
             rt.waits.pending.insert(id, (promise.clone(), room));
