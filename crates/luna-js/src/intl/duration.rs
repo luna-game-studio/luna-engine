@@ -77,6 +77,8 @@ pub struct DurationFormatSlots {
     units: [(&'static str, bool); 10],
     fractional_digits: Option<u8>,
     formatter: DurationFormatter,
+    /// The locale's minus sign, in its numbering system.
+    minus: String,
 }
 
 pub(super) fn install(rt: &mut Runtime, intl: &Object) {
@@ -271,6 +273,13 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     let formatter = DurationFormatter::try_new(prefs, validated)
         .or_else(|_| DurationFormatter::try_new(Default::default(), validated))
         .expect("compiled duration data has a root");
+    let minus = icu_decimal::DecimalFormatter::try_new((&data_locale).into(), Default::default())
+        .map(|decimal| {
+            let text = decimal.format_to_string(&fixed_decimal::Decimal::from(-1));
+            let one = text.chars().last().map_or(0, char::len_utf8);
+            text[..text.len() - one].to_string()
+        })
+        .unwrap_or_else(|_| "-".to_string());
     let slots = DurationFormatSlots {
         locale: resolved.locale.to_string(),
         numbering_system,
@@ -278,6 +287,7 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
         units,
         fractional_digits,
         formatter,
+        minus,
     };
     let slots = Slots::DurationFormat(Box::new(slots));
     Ok(rt
@@ -551,6 +561,17 @@ fn partition(
     let _ = slots.formatter.format(&duration).write_to_parts(&mut sink);
     let styles = slots.units;
     let (locale, numbering_system) = (slots.locale.clone(), slots.numbering_system.clone());
+    // ICU4X leaves out the sign of a unit with a fraction in a style with names.
+    let signed = sink.out.iter().any(|piece| piece.0 == "minusSign");
+    let first = sink.out.iter().position(|piece| piece.0 == "integer");
+    if fields.negative
+        && !signed
+        && let Some(first) = first
+    {
+        let unit = sink.out[first].2;
+        sink.out
+            .insert(first, ("minusSign", slots.minus.clone(), unit));
+    }
     for (at, value) in big.iter().enumerate() {
         if let Some(value) = *value {
             let slots = (locale.as_str(), numbering_system.as_str(), styles[at].0);

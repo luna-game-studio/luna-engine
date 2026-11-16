@@ -364,6 +364,22 @@ fn duration_format_writes_fields_past_two_to_the_64_whole() {
 }
 
 #[test]
+fn duration_format_keeps_the_sign_of_what_a_fraction_carries() {
+    let source = r#"
+        var f = df("en", { milliseconds: "long", microseconds: "numeric" });
+        print(f.format({ nanoseconds: -1e15 }), "|", f.format({ nanoseconds: -1e20 }), "|", f.format({ microseconds: -1e20 }), "|", f.format({ microseconds: -1500 }), "|", f.format({ milliseconds: -1, microseconds: -500 }));
+        print(df("en", { seconds: "long", milliseconds: "numeric" }).format({ milliseconds: -2500 }), "|", df("en", { style: "digital" }).format({ milliseconds: -2500 }), "|", df("en", { seconds: "long", milliseconds: "numeric" }).format({ microseconds: -1e20 }));
+        print(parts(f.formatToParts({ microseconds: -1500 })));
+    "#;
+    assert_eq!(
+        printed(source),
+        "-1,000,000,000 milliseconds | -100,000,000,000,000 milliseconds | -100,000,000,000,000,000 milliseconds | -1.5 milliseconds | -1.5 milliseconds\n\
+         -2.5 seconds | -0:00:02.5 | -100,000,000,000,000 seconds\n\
+         minusSign:-/millisecond|integer:1/millisecond|decimal:./millisecond|fraction:5/millisecond|literal: /millisecond|unit:milliseconds/millisecond\n"
+    );
+}
+
+#[test]
 fn resolved_options_of_each_constructor_report_their_options() {
     let source = r#"
         print(keys(lf("en-US").resolvedOptions()), "/", keys(lf("de", { type: "unit", style: "narrow" }).resolvedOptions()));
