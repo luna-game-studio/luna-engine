@@ -127,7 +127,7 @@ details = '''
 模块按依赖顺序列出，附带清单（version、build、determinism、requires、provides、uses、grants、docs）。`state` 是 enabled、disabled、faulted、suspended（它依赖的某个模块被禁用或出现故障），对 `luna.core` 则是 core：ECS、调度和模块宿主，它没有清单。`systems` 和 `capabilities` 是模块上次启用时注册的内容；已卸载的模块不拥有任何东西。`owned` 列出它的加载所注册的组件、通道和 blob，模块卸载期间它们仍归它所有。
 '''
 examples.1.title = "列出所有模块"
-source = "90ceacc67afa62bc"
+source = "d16d2fc1712a9fda"
 
 ["module.load"]
 title = "加载热模块"
@@ -220,7 +220,7 @@ steps = [
     "重新构建文件，然后用模块名调用 `module.reload`。它的组件保留各自的行；它自己的组件布局有变化时，按字段名迁移。",
     "用 `module.list` 检查模块的状态：`faulted` 表示它的代码出错并已被卸载。",
 ]
-source = "9edd75ab5829bb20"
+source = "94fdbbfdeae7b8e9"
 
 ["op.module.write"]
 summary = "编写一个模块：清单、在 load 中完成的注册，以及文档、能力与契约检查。"
@@ -234,7 +234,7 @@ steps = [
     "在清单的 `docs` 指定的目录中编写文档：每个任务一个操作，写成 `docs/<name>.md`（`+++` 行之间的 TOML front matter、目标、写成有序列表的步骤、`## Example: <title>` 节）；每个组件、通道和 API 条目一个文件，分别是 `docs/component/<Name>.md`、`docs/channel/<Name>.md` 和 `docs/api/<table>/<entry>.md`（front matter、详细说明，以及可选的 `## Fields`、`## Params`、`## Returns` 和 `## Errors` 列表；类型、状态码和版本来自声明）。能力的条目来自它的描述符，单例的条目来自它持有的内容；译文是 `docs/<lang>.docs.toml` 中的条目。静态模块的 `build.rs` 用 `luna_abi::docs::embed_files` 列出这些文件，它的 `docs()` 用 `luna_app::doc_files!` 嵌入它们。",
     "在无头 App 上用 `luna_app::testing::check_module`、`check_capabilities` 和 `check_docs` 测试。",
 ]
-source = "e1723f985a539568"
+source = "da2a01f160a0a14b"
 
 ["schedule.list"]
 title = "列出调度"

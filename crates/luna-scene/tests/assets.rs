@@ -1242,8 +1242,8 @@ fn cooking_collects_the_main_scene_and_everything_it_references() {
         kinds,
         [
             ("luna.json", "project"),
-            ("modules/m/module.json", "module"),
             ("modules/m/m.ts", "raw"),
+            ("modules/m/module.json", "module"),
             ("a.txt", "import"),
             ("scenes/main.scene.toml", "scene"),
             ("lines/one.line.toml", "line"),

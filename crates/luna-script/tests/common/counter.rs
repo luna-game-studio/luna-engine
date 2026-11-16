@@ -124,7 +124,7 @@ pub fn play(app: &mut App) {
 
 /// Replaces `from` with `to` in the installed `counter.ts` beside `manifest`.
 pub fn edit(manifest: &Path, from: &str, to: &str) {
-    let path = manifest.with_extension("ts");
+    let path = manifest.with_file_name("counter.ts");
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains(from), "counter.ts has no {from:?}");
     std::fs::write(&path, text.replacen(from, to, 1)).unwrap();

@@ -771,7 +771,7 @@ mod tier {
             }
         };
         land(&mut app);
-        let path = manifest.with_extension("ts");
+        let path = manifest.with_file_name("counter.ts");
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("const v = value * gain;"));
         // Each save edits `scaled`, and every typed function of the module compiles again:

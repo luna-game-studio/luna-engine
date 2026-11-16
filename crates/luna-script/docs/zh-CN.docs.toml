@@ -122,4 +122,4 @@ details = '''
 `path` 是模块的清单 `module.toml`；入口文件是它的 `script` 指定的 `.ts` 或 `.js` 文件。TypeScript 在模块加载时转换为 JavaScript，从不做类型检查；错误给出 TypeScript 中的位置。`.js` 文件按原样运行；如果它由工具构建并留下了源映射（指向旁边某个文件的 `//# sourceMappingURL=` 注释，或内联的 `data:` URL），错误给出构建它所用的源文件中的位置。可导入的有 `luna`、模块目录内的相对路径（`.ts` 和 `.js` 文件可以互相导入），以及它所依赖模块的契约模块（它的 `[requires]` 表，或 `uses.apis` 中某个 API 表的提供者），以那些模块命名：`import { Transform } from "luna.scene"` 给出该模块的组件和通道的句柄以及它的 API 表。模块依赖 `luna.script`，所以禁用宿主会挂起它。加载失败的模块保持已注册、已禁用，`script.list` 显示错误及其文件、行和列。它运行在 QuickJS-NG 上，或者在 web 构建中以受信任方式运行在浏览器的 JS 引擎上；`ScriptSettings.trust` 为 1 时在沙箱中运行。错误：`NOT_FOUND`：`luna.script` 未启用；`FAILED`：文件无法读取或模块加载失败。
 '''
 examples.1.title = "加载示例 orbit 脚本"
-source = "aa5c02126ac37106"
+source = "bc3d0343714913a5"

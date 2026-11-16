@@ -62,7 +62,7 @@ fn a_library_built_by_another_compiler_is_stale() {
 
 /// `counter.ts` with function `scaled` (and its doc comment) moved to the end of the file.
 fn move_scaled_down(manifest: &Path) {
-    let path = manifest.with_extension("ts");
+    let path = manifest.with_file_name("counter.ts");
     let text = std::fs::read_to_string(&path).unwrap();
     let start = text.find("/** Counter `e`'s value times").unwrap();
     let end = start + text[start..].find("\n}\n").unwrap() + 3;

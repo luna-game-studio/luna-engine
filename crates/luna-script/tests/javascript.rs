@@ -48,19 +48,18 @@ fn copy(from: &Path, to: &Path) {
 
 /// The example module in `example` as `tool` built it: a copy of its directory (and of its
 /// docs, where they are outside it) with the corpus's JavaScript and source maps in place of
-/// its TypeScript. Returns the copy's manifest.
+/// its TypeScript, its manifest's `script` naming the JavaScript. Returns the copy's manifest.
 fn emitted(tool: &str, name: &str, example: &str) -> PathBuf {
     let example = root().join(example);
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("emitted/{tool}/{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     copy(&example, &dir);
     copy(&corpus().join(tool).join(name), &dir);
-    let manifest = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path());
-    let manifest = manifest
-        .into_iter()
-        .find(|p| p.extension().is_some_and(|e| e == "luna"));
-    let manifest = manifest.expect("a manifest");
-    let text = std::fs::read_to_string(&manifest).unwrap();
+    let manifest = dir.join("module.toml");
+    let text = std::fs::read_to_string(&manifest).expect("a manifest");
+    let script = text.lines().find(|l| l.starts_with("script = \"")).unwrap();
+    let text = text.replace(script, &script.replace(".ts\"", ".js\""));
+    std::fs::write(&manifest, &text).unwrap();
     let docs = text.lines().find_map(|l| l.strip_prefix("docs = \""));
     if let Some(docs) = docs.and_then(|d| d.strip_suffix('"')) {
         copy(&example.join(docs), &dir.join(docs));
