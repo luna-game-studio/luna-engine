@@ -573,9 +573,12 @@ impl Scope<'_, '_> {
         let mut linked = Vec::new();
         for f in &entries {
             let tag = f["name"].as_str().and_then(|n| tags.get_mut(n));
+            let key = tag.as_ref().and_then(|t| t["compiled"].as_str());
+            let library = host.library.get();
+            let differs = key.and_then(|k| library?.api_error(k, &description, f));
             linked.push(match tag {
-                Some(tag) => compiled(host, ctx.registry(), tag)?,
-                None => None,
+                Some(tag) if differs.is_none() => compiled(host, ctx.registry(), tag)?,
+                _ => None,
             });
         }
         let host = host.clone();

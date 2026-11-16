@@ -441,3 +441,25 @@ fn a_capability_invokes_capabilities_its_grants_open() {
     assert_eq!(again.status(), status::WRONG_PHASE, "{again:?}");
     assert_eq!(state(&app, "t.inv"), Some(ModuleState::Enabled));
 }
+
+#[test]
+fn a_table_whose_record_field_lies_outside_the_record_is_refused() {
+    let mut app = app();
+    let forged = script(
+        &mut app,
+        "t.fg",
+        "provides.apis = { \"t.fg.v1\" = 0 }\n",
+        r#"
+        import { api } from "luna";
+        const forged = { name: "t.fg.v1", minor: 0, description: { api: { name: "t.fg.v1", minor: 0 }, functions: [
+          { name: "f", since: 0, thread: "any",
+            input: { name: "t.fg::In", size: 4, align: 4, fields: [{ name: "a", offset: 4096, kind: "u32", count: 1 }] },
+            output: { name: "t.fg::Out", size: 4, align: 4, fields: [{ name: "r", offset: 0, kind: "u32", count: 1 }] } },
+        ] } };
+        export function load() { api.provide(forged, { f(cx, { a }) { return { r: a }; } }); }
+        "#,
+    );
+    let why = forged.unwrap_err().to_string();
+    assert!(why.contains("outside"), "{why}");
+    assert!(app.api("t.fg.v1").is_none());
+}

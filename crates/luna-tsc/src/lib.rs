@@ -349,6 +349,9 @@ fn checked<R>(
             .collect(),
         ts,
         exports,
+        apis: (cx.files.iter())
+            .flat_map(|f| f.tables.iter().filter_map(|d| d.table.clone().ok()))
+            .collect(),
     };
     Ok(then(&cx, &typed, &m))
 }

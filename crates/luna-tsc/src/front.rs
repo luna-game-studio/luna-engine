@@ -94,7 +94,8 @@ pub fn functions(files: &[(&str, &str)]) -> Result<Vec<Function>, String> {
     for (path, text) in files {
         let parsed = File::parse(&allocator, path, text)?;
         let mut v = Walk {
-            tables: parsed.tables.clone(),
+            tables: &parsed.tables,
+            scoping: parsed.scoping(),
             path: path.to_string(),
             names: HashMap::new(),
             stack: Vec::new(),
@@ -242,9 +243,10 @@ fn early(nodes: &oxc_semantic::AstNodes, load: u32, at: u32) -> bool {
 }
 
 /// Walks one file: names functions and keeps the stack of keyed functions around each node.
-struct Walk {
-    /// The API tables the file declares, by binding.
-    tables: Vec<(String, serde_json::Value)>,
+struct Walk<'s> {
+    /// The API tables the file declares.
+    tables: &'s [crate::decl::Declared],
+    scoping: &'s oxc_semantic::Scoping,
     path: String,
     /// Names given to function nodes by where they appear, by the node's start.
     names: HashMap<u32, String>,
@@ -270,7 +272,7 @@ fn function_start(e: &Expression) -> Option<u32> {
     }
 }
 
-impl Walk {
+impl Walk<'_> {
     /// Starts a keyed function named `name` inside the innermost keyed one.
     fn enter(&mut self, name: &str, span: oxc_span::Span) {
         let mut key = self
@@ -302,7 +304,7 @@ impl Walk {
     }
 }
 
-impl<'a> Visit<'a> for Walk {
+impl<'a> Visit<'a> for Walk<'_> {
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         let arg = |k: usize| it.arguments.get(k).and_then(Argument::as_expression);
         match &it.callee {
@@ -347,7 +349,8 @@ impl<'a> Visit<'a> for Walk {
                 if m.property.name == "provide"
                     && matches!(&m.object, Expression::Identifier(o) if o.name == "api") =>
             {
-                let table = arg(0).and_then(|t| crate::decl::table_name(&self.tables, t));
+                let named = |t| crate::decl::table_name(self.tables, self.scoping, t);
+                let table = arg(0).and_then(named).map(|(name, _)| name);
                 if let (Some(table), Some(Expression::ObjectExpression(o))) = (table, arg(1)) {
                     self.properties(o, &format!("api[{table}]"));
                 }

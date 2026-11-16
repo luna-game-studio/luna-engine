@@ -2,11 +2,15 @@
 //! the API tables a module provides or uses, from the module's literals and the descriptions the
 //! host gives.
 
+use std::collections::HashMap;
+
+use oxc_ast::AstKind;
 use oxc_ast::ast::{
     AssignmentExpression, AssignmentOperator, AssignmentTarget, BindingPattern, CallExpression,
     Declaration, Expression, IdentifierReference, LogicalOperator, ObjectExpression,
-    ObjectPropertyKind, Program, Statement, UnaryOperator,
+    ObjectPropertyKind, Statement, UnaryOperator, VariableDeclarationKind,
 };
+use oxc_semantic::{Semantic, SymbolId};
 use serde_json::{Value, json};
 
 /// `e` without parentheses.
@@ -344,24 +348,61 @@ impl Table {
     }
 }
 
-/// The properties of object literal `o` with static names, in order.
-fn props<'b, 'a>(o: &'b ObjectExpression<'a>) -> Vec<(String, &'b Expression<'a>)> {
+/// A table a file declares with `api(name, { minor }, entries)`, where its binding is.
+#[derive(Clone, Debug)]
+pub(crate) struct Declared {
+    pub(crate) symbol: SymbolId,
+    pub(crate) name: String,
+    /// Its description as the runtime builds it from the call, or why luna does not read it,
+    /// worded to follow the table's name.
+    pub(crate) table: Result<Value, String>,
+}
+
+/// The properties of object literal `o`, in order: their static names, or why one has none.
+fn props<'b, 'a>(o: &'b ObjectExpression<'a>) -> Result<Vec<(String, &'b Expression<'a>)>, String> {
     (o.properties.iter())
-        .filter_map(|p| match p {
-            ObjectPropertyKind::ObjectProperty(p) => {
-                Some((p.key.static_name()?.as_str()?.to_string(), &p.value))
+        .map(|p| match p {
+            ObjectPropertyKind::ObjectProperty(p) if !p.computed => {
+                let name = p
+                    .key
+                    .static_name()
+                    .and_then(|n| n.as_str().map(str::to_string));
+                name.map(|n| (n, &p.value))
+                    .ok_or_else(|| "has a computed key".to_string())
             }
-            ObjectPropertyKind::SpreadProperty(_) => None,
+            ObjectPropertyKind::ObjectProperty(_) => Err("has a computed key".into()),
+            ObjectPropertyKind::SpreadProperty(_) => Err("has spread fields".into()),
         })
         .collect()
 }
 
-/// The arguments of `e` when it calls the function named `name`.
-fn args<'b, 'a>(e: &'b Expression<'a>, name: &str) -> Option<Vec<&'b Expression<'a>>> {
+/// The name `luna` exports `id` by, when `id` is an import from `luna`.
+fn luna_name(semantic: &Semantic, id: &IdentifierReference) -> Option<String> {
+    let sym = semantic
+        .scoping()
+        .get_reference(id.reference_id.get()?)
+        .symbol_id()?;
+    let decl = semantic.symbol_declaration(sym);
+    match (decl.kind(), semantic.nodes().parent_kind(decl.id())) {
+        (AstKind::ImportSpecifier(s), AstKind::ImportDeclaration(d))
+            if d.source.value.as_str() == Some("luna") =>
+        {
+            Some(s.imported.name().to_string())
+        }
+        _ => None,
+    }
+}
+
+/// The arguments of `e` when it calls `luna`'s function `name`.
+fn args<'b, 'a>(
+    semantic: &Semantic,
+    e: &'b Expression<'a>,
+    name: &str,
+) -> Option<Vec<&'b Expression<'a>>> {
     let Expression::CallExpression(c) = bare(e) else {
         return None;
     };
-    let named = matches!(&c.callee, Expression::Identifier(id) if id.name == name);
+    let named = matches!(&c.callee, Expression::Identifier(id) if luna_name(semantic, id).as_deref() == Some(name));
     named.then(|| {
         c.arguments
             .iter()
@@ -370,16 +411,16 @@ fn args<'b, 'a>(e: &'b Expression<'a>, name: &str) -> Option<Vec<&'b Expression<
     })
 }
 
-/// A field type, `u32`, `array(t, n)` or `hint(t, …)`, by the names `luna` exports them as.
-fn field_type(e: &Expression) -> Option<(Kind, u32)> {
+/// A field type, `u32`, `array(t, n)` or `hint(t, …)` of `luna`.
+fn field_type(semantic: &Semantic, e: &Expression) -> Option<(Kind, u32)> {
     if let Expression::Identifier(id) = bare(e) {
-        return Some((Kind::parse(&id.name)?, 1));
+        return Some((Kind::parse(&luna_name(semantic, id)?)?, 1));
     }
-    if let Some(a) = args(e, "hint") {
-        return field_type(a.first()?);
+    if let Some(a) = args(semantic, e, "hint") {
+        return field_type(semantic, a.first()?);
     }
-    match args(e, "array")?.as_slice() {
-        [t, Expression::NumericLiteral(n)] => Some((field_type(t)?.0, n.value as u32)),
+    match args(semantic, e, "array")?.as_slice() {
+        [t, Expression::NumericLiteral(n)] => Some((field_type(semantic, t)?.0, n.value as u32)),
         _ => None,
     }
 }
@@ -396,15 +437,14 @@ fn literal(e: &Expression) -> Value {
     }
 }
 
-/// The API tables `program` declares at its top level, `const T = api(name, { minor },
-/// entries)` over records `record(name, fields)` (bound to a top-level `const` or written in
-/// place), by binding: each table's description as the runtime builds it from the call. A
-/// declaration luna cannot read from its literals is left out.
-// shortcut: a record or table is found only in the file that uses it, by binding name; upgrade
-// when a module declares them in one file and provides them from another.
-pub fn tables(program: &Program) -> Vec<(String, Value)> {
-    let mut bindings = Vec::new();
-    for s in &program.body {
+/// The API tables a file declares with `luna`'s `api(name, entries)`, each bound to a `const`:
+/// what luna reads of each. It reads a table bound to a `const` at the top level whose records
+/// are `luna`'s `record(name, fields)`, bound to top-level `const`s or written in place, all
+/// of literals; a table declared elsewhere, or by more than one `api()`, it does not read.
+pub(crate) fn tables(semantic: &Semantic) -> Vec<Declared> {
+    // The top-level `const`s, by symbol.
+    let mut top = HashMap::new();
+    for s in &semantic.nodes().program().body {
         let d = match s {
             Statement::VariableDeclaration(d) => &**d,
             Statement::ExportDeclaration(e) => match &e.declaration {
@@ -413,68 +453,125 @@ pub fn tables(program: &Program) -> Vec<(String, Value)> {
             },
             _ => continue,
         };
+        if d.kind != VariableDeclarationKind::Const {
+            continue;
+        }
         for v in &d.declarations {
             if let (Some(id), Some(init)) = (v.id.get_binding_identifier(), &v.init) {
-                bindings.push((id.name.as_str(), init));
+                top.extend(id.symbol_id.get().map(|s| (s, init)));
             }
         }
     }
-    let record = |e: &Expression| -> Option<Value> {
+    let record = |e: &Expression| -> Result<Value, String> {
+        let not = || "is not a `record()` luna reads".to_string();
         let e = match bare(e) {
-            Expression::Identifier(id) => bindings.iter().find(|(n, _)| id.name == *n)?.1,
+            Expression::Identifier(id) => {
+                let r = id.reference_id.get().ok_or_else(not)?;
+                let sym = semantic
+                    .scoping()
+                    .get_reference(r)
+                    .symbol_id()
+                    .ok_or_else(not)?;
+                *top.get(&sym).ok_or_else(not)?
+            }
             e => e,
         };
         let [
             Expression::StringLiteral(name),
             Expression::ObjectExpression(fields),
-        ] = args(e, "record")?.as_slice()
+        ] = args(semantic, e, "record").ok_or_else(not)?.as_slice()
         else {
-            return None;
+            return Err(not());
         };
-        let fields: Option<Vec<(String, Kind, u32)>> = (props(fields).into_iter())
-            .map(|(n, t)| field_type(t).map(|(k, c)| (n, k, c)))
-            .collect();
-        Some(Layout::literal(name.value.as_str()?, &fields?, None).json())
+        let mut laid = Vec::new();
+        for (field, t) in props(fields)? {
+            let (kind, count) = field_type(semantic, t)
+                .ok_or_else(|| format!("has field `{field}` of a type luna does not read"))?;
+            laid.push((field, kind, count));
+        }
+        Ok(Layout::literal(name.value.as_str().unwrap_or_default(), &laid, None).json())
     };
-    let table = |e: &Expression| -> Option<Value> {
-        let [
-            Expression::StringLiteral(name),
-            Expression::ObjectExpression(opts),
-            Expression::ObjectExpression(entries),
-        ] = args(e, "api")?.as_slice()
-        else {
-            return None;
-        };
-        let minor = props(opts).into_iter().find(|(k, _)| k == "minor");
+    let table = |opts: &ObjectExpression, entries: &ObjectExpression| -> Result<Value, String> {
+        let opts = props(opts).map_err(|why| format!("whose options {why}"))?;
+        let minor = opts.into_iter().find(|(k, _)| k == "minor");
         let minor = minor.map_or(json!(0), |(_, v)| literal(v));
         let mut functions = Vec::new();
-        for (entry, e) in props(entries) {
+        for (entry, e) in props(entries).map_err(|why| format!("whose entries {why}"))? {
             let Expression::ObjectExpression(e) = bare(e) else {
-                return None;
+                return Err(format!("whose `{entry}` is not an object literal"));
             };
             let mut f = json!({ "name": entry });
-            for (k, v) in props(e) {
+            for (k, v) in props(e).map_err(|why| format!("whose `{entry}` {why}"))? {
                 f[&k] = match k.as_str() {
-                    "input" | "output" => record(v)?,
+                    "input" | "output" => {
+                        record(v).map_err(|why| format!("whose `{entry}` {k} {why}"))?
+                    }
                     "since" | "thread" | "status" | "deprecated" => literal(v),
                     _ => continue,
                 };
             }
             functions.push(f);
         }
-        let name = name.value.as_str()?;
-        Some(json!({ "api": { "name": name, "minor": minor }, "functions": functions }))
+        Ok(json!({ "api": { "minor": minor }, "functions": functions }))
     };
-    (bindings.iter())
-        .filter_map(|(binding, init)| Some((binding.to_string(), table(init)?)))
-        .collect()
+    let mut out: Vec<Declared> = Vec::new();
+    for node in semantic.nodes().iter() {
+        let AstKind::VariableDeclarator(v) = node.kind() else {
+            continue;
+        };
+        let (Some(id), Some(init)) = (v.id.get_binding_identifier(), &v.init) else {
+            continue;
+        };
+        let Some(Expression::StringLiteral(name)) =
+            args(semantic, init, "api").and_then(|a| a.first().copied())
+        else {
+            continue;
+        };
+        let (Some(symbol), Some(name)) = (id.symbol_id.get(), name.value.as_str()) else {
+            continue;
+        };
+        let read = match args(semantic, init, "api").unwrap_or_default().as_slice() {
+            _ if !top.contains_key(&symbol) => {
+                Err("which is declared outside a top-level `const`".to_string())
+            }
+            [
+                _,
+                Expression::ObjectExpression(o),
+                Expression::ObjectExpression(e),
+            ] => table(o, e),
+            _ => Err("whose options and entries are not object literals".into()),
+        };
+        let table = read.map(|mut t| {
+            t["api"]["name"] = json!(name);
+            t
+        });
+        out.push(Declared {
+            symbol,
+            name: name.to_string(),
+            table,
+        });
+    }
+    let twice: Vec<String> = (out.iter())
+        .filter(|d| out.iter().filter(|o| o.name == d.name).count() > 1)
+        .map(|d| d.name.clone())
+        .collect();
+    for d in out.iter_mut().filter(|d| twice.contains(&d.name)) {
+        d.table = Err("which more than one `api()` declares".into());
+    }
+    out
 }
 
-/// The name of the table `e` names: a binding of one of `tables`, as [`tables`] gives them.
-pub(crate) fn table_name(tables: &[(String, Value)], e: &Expression) -> Option<String> {
+/// The table `e` names, when it is a binding of one of `tables`: its name, and why luna does
+/// not read it if it does not.
+pub(crate) fn table_name(
+    tables: &[Declared],
+    scoping: &oxc_semantic::Scoping,
+    e: &Expression,
+) -> Option<(String, Option<String>)> {
     let Expression::Identifier(id) = bare(e) else {
         return None;
     };
-    let (_, d) = tables.iter().find(|(b, _)| id.name == b.as_str())?;
-    Some(d["api"]["name"].as_str()?.to_string())
+    let sym = scoping.get_reference(id.reference_id.get()?).symbol_id()?;
+    let d = tables.iter().find(|d| d.symbol == sym)?;
+    Some((d.name.clone(), d.table.as_ref().err().cloned()))
 }

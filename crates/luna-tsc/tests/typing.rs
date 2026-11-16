@@ -269,6 +269,31 @@ export function load(): void {
 }
 
 #[test]
+fn an_entry_of_a_table_luna_cannot_read_runs_interpreted_with_the_reason() {
+    let module = |fields: &str| {
+        format!(
+            r#"import {{ api, f64, record, u32 }} from "luna";
+import type {{ ApiContext }} from "luna";
+const base = {{ n: u32 }};
+const In = record("t.spread::In", {fields});
+const Out = record("t.spread::Out", {{ x: f64 }});
+const T = api("t.spread.v1", {{ minor: 0 }}, {{
+  read: {{ since: 0, thread: "chunk", input: In, output: Out }},
+}});
+export function load(): void {{
+  api.provide(T, {{ read(cx: ApiContext, {{ n }}: {{ n: number }}) {{ return {{ x: n }}; }} }});
+}}
+"#
+        )
+    };
+    let key = "main.ts#load/api[t.spread.v1].read";
+    compiled(&compile(&module("{ n: u32 }")), key);
+    let (reason, detail) = interpreted(&compile(&module("{ ...base }")), key);
+    assert_eq!(reason, Reason::Construct);
+    assert!(detail.contains("spread"), "{detail}");
+}
+
+#[test]
 fn eval_of_a_string_new_function_and_function_fail_the_build_with_their_position() {
     for (line, at) in [
         ("  eval(\"1 + 1\");", "main.ts:3:3: `eval` of a string"),

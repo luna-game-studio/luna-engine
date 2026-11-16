@@ -533,8 +533,12 @@ function wrap(name) {
 export function record(name, fields) {
   const desc = layout(name, fields);
   const out = desc.fields.map(({ name, offset, kind, count }) => ({ name, offset, kind, count }));
-  return Object.freeze({ ...desc, fields: out });
+  return sealed({ ...desc, fields: out });
 }
+
+/** A frozen copy of `v`, all the way down: a declaration nobody can change after it is made. */
+const sealed = (v) => Object.freeze(Array.isArray(v) ? v.map(sealed)
+  : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, sealed(x)])) : v);
 
 const ENTRY = ["since", "thread", "status", "deprecated"];
 
@@ -555,7 +559,7 @@ export const api = Object.freeze(Object.assign(
       return f;
     });
     const minor = opts.minor ?? 0;
-    return Object.freeze({ name, minor, description: { api: { name, minor }, functions } });
+    return sealed({ name, minor, description: { api: { name, minor }, functions } });
   },
   {
     /** A wrapper over `table` (a contract module's constant, or the table's name): one function
