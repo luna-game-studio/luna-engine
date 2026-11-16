@@ -458,6 +458,96 @@ fn class_string_disjunctions_match_the_longest_string_first() {
         ("(?<=[\\q{abc}])d", "v", "abcd", captures!["d"]),
         ("(?<=[\\q{abc|bc}])d", "v", "xbcd", captures!["d"]),
         ("(?<=^[\\q{bc|abc}])d", "v", "abcd", captures!["d"]),
+        // Strings of more than four first characters, read forwards and backwards.
+        (
+            "(?<=([\\q{ab|xab|cd|ef|gh|ij}]))c",
+            "v",
+            "xabc",
+            captures!["c", "xab"],
+        ),
+        (
+            "[\\q{Ab|cd|ef|gh|ij|k}]+",
+            "vi",
+            "aBCDk!",
+            captures!["aBCDk"],
+        ),
+        ("[\\q{ab|abc|cd|ef|gh|ij}]", "v", "abcd", captures!["abc"]),
+        (
+            "(?<=[\\q{ab|abc|cd|ef|gh|ij}x])y",
+            "v",
+            "zxy",
+            captures!["y"],
+        ),
+    ]);
+}
+
+#[test]
+fn a_property_of_strings_matches_a_whole_emoji_sequence_before_a_single_code_point() {
+    // A family of three, a flag, the flag of England and a thumbs up with a skin tone.
+    check(&[
+        (
+            "^\\p{RGI_Emoji}$",
+            "v",
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+            captures!["\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"],
+        ),
+        (
+            "\\p{RGI_Emoji}",
+            "v",
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}x",
+            captures!["\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"],
+        ),
+        (
+            "\\p{RGI_Emoji}",
+            "vi",
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}x",
+            captures!["\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"],
+        ),
+        (
+            "\\p{RGI_Emoji_ZWJ_Sequence}",
+            "v",
+            "x\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+            captures!["\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"],
+        ),
+        (
+            "\\p{RGI_Emoji_Flag_Sequence}",
+            "v",
+            "x\u{1F1EF}\u{1F1F5}x",
+            captures!["\u{1F1EF}\u{1F1F5}"],
+        ),
+        (
+            "(?<=\\p{RGI_Emoji_Flag_Sequence})x",
+            "v",
+            "\u{1F1EF}\u{1F1F5}x",
+            captures!["x"],
+        ),
+        (
+            "\\p{Emoji_Keycap_Sequence}",
+            "v",
+            "1#\u{FE0F}\u{20E3}",
+            captures!["#\u{FE0F}\u{20E3}"],
+        ),
+        (
+            "^\\p{RGI_Emoji_Tag_Sequence}$",
+            "v",
+            "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}",
+            captures!["\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"],
+        ),
+        (
+            "\\p{Basic_Emoji}",
+            "v",
+            "\u{A9}\u{FE0F}",
+            captures!["\u{A9}\u{FE0F}"],
+        ),
+        ("\\p{Basic_Emoji}", "v", "a\u{231A}", captures!["\u{231A}"]),
+        // A sequence taken out leaves its first code point, an emoji of its own.
+        (
+            "[\\p{RGI_Emoji}--\\q{\u{1F44D}\u{1F3FD}}]",
+            "v",
+            "\u{1F44D}\u{1F3FD}",
+            captures!["\u{1F44D}"],
+        ),
+        ("\\p{RGI_Emoji}", "v", "abc", None),
     ]);
 }
 
@@ -1161,8 +1251,12 @@ fn the_matches_test262_states_are_found() {
 #[test]
 #[ignore = "reads test262 from ~/.cache/luna/test262"]
 fn the_classes_of_test262_match_their_strings_and_no_others() {
-    let (mut checked, mut waiting, mut wrong) = (0, 0, Vec::new());
-    for path in test262::files("built-ins/RegExp/unicodeSets/generated") {
+    let (mut checked, mut wrong) = (0, Vec::new());
+    let strings = test262::files("built-ins/RegExp/property-escapes/generated/strings");
+    for path in test262::files("built-ins/RegExp/unicodeSets/generated")
+        .into_iter()
+        .chain(strings)
+    {
         let text = std::fs::read_to_string(&path).unwrap();
         let Some(literal) = text.split("regExp: ").nth(1) else {
             continue;
@@ -1172,24 +1266,28 @@ fn the_classes_of_test262_match_their_strings_and_no_others() {
         let compiled = Program::compile(&units(pattern), flags_set, &mut AMPLE.clone());
         let program = match compiled.expect("the budget is ample") {
             Ok(program) => program,
-            // The properties of strings wait for their tables.
-            Err(error) if error.message == "properties of strings are not supported yet" => {
-                waiting += 1;
-                continue;
-            }
             Err(error) => panic!("/{pattern}/{flags}: {error}"),
         };
+        // As test262's harness checks them: all the strings joined, and each alone only when
+        // the joined ones are not as the list says. Strings that must not match can match
+        // one after another: a ZWJ sequence then a skin tone are two emoji.
         for (list, matches) in [("matchStrings: ", true), ("nonMatchStrings: ", false)] {
-            let list = text.split(list).nth(1).expect("a list of strings");
+            let Some(list) = text.split(list).nth(1) else {
+                continue;
+            };
             let (strings, _) = test262::array(list).expect("an array of strings");
-            for string in strings.into_iter().flatten() {
+            let strings: Vec<Vec<u16>> = strings.into_iter().flatten().collect();
+            checked += strings.len();
+            if exec_units(&program, &strings.concat(), 0).is_some() == matches {
+                continue;
+            }
+            for string in strings {
                 if exec_units(&program, &string, 0).is_some() != matches {
                     wrong.push(format!(
                         "/{pattern}/{flags} on {:?} should be {matches}",
                         String::from_utf16_lossy(&string)
                     ));
                 }
-                checked += 1;
             }
         }
     }
@@ -1199,8 +1297,367 @@ fn the_classes_of_test262_match_their_strings_and_no_others() {
         wrong.len(),
         wrong.join("\n")
     );
-    assert!(
-        checked > 500 && waiting > 0,
-        "{checked} strings, {waiting} files waiting"
-    );
+    assert!(checked > 500, "{checked} strings");
+}
+
+#[test]
+fn a_compile_and_a_match_draw_more_fuel_as_they_need_it_and_use_the_same() {
+    let pattern = units("(\\p{Lu}|[a-z])+\\d");
+    let flags = Flags::parse(&units("u")).unwrap();
+    let input = units(&format!("{}x", "ab".repeat(200)));
+    let mut whole = AMPLE;
+    let program = Program::compile(&pattern, flags, &mut whole)
+        .unwrap()
+        .unwrap();
+    let compiled = AMPLE.fuel - whole.fuel;
+    let found = program.exec(Input::Utf16(&input), 0, &mut whole).unwrap();
+    let matched = AMPLE.fuel - compiled - whole.fuel;
+    assert_eq!(found, None);
+    // Drawn seven units at a time, from nothing: the same work, the same fuel.
+    let (mut drawn, mut given) = (0u64, 0u64);
+    let mut refill = |wanted: u64| {
+        drawn += 1;
+        given += wanted.max(7);
+        wanted.max(7)
+    };
+    let mut empty = Budget { fuel: 0, ..AMPLE };
+    let again = Program::compile_drawing(&pattern, flags, &mut empty, &mut refill);
+    let again = again.unwrap().unwrap();
+    let left = empty.fuel;
+    let found = again.exec_drawing(Input::Utf16(&input), 0, &mut empty, &mut refill);
+    assert_eq!(found, Ok(None));
+    let _ = left;
+    assert_eq!(given - empty.fuel, compiled + matched);
+    assert!(drawn > 1000, "{drawn}");
+    // A refill that runs dry ends the match out of fuel, with nothing left.
+    let mut dry = Budget { fuel: 0, ..AMPLE };
+    let mut some = 100u64;
+    let mut limited = |wanted: u64| {
+        let given = wanted.min(some);
+        some -= given;
+        given
+    };
+    let found = program.exec_drawing(Input::Utf16(&input), 0, &mut dry, &mut limited);
+    assert_eq!((found, dry.fuel), (Err(Stop::Fuel), 0));
+}
+
+/// What `source` prints; fails on an exception.
+fn printed(source: &str) -> String {
+    let mut host = luna_js::testing::Host::new();
+    if let Err(thrown) = host.run("test.js", source) {
+        panic!("{}", host.describe(&thrown));
+    }
+    host.take_output()
+}
+
+#[test]
+fn a_catastrophic_pattern_ends_with_termination_under_a_small_budget() {
+    let mut host = luna_js::testing::Host::new();
+    host.run("setup.js", "var input = 'a'.repeat(40) + 'b';")
+        .unwrap();
+    host.rt.refuel(10_000);
+    let thrown = host.run("work.js", "/(a+)+$/.test(input);").unwrap_err();
+    assert_eq!(thrown.terminated, Some(luna_js::limits::Terminated::Fuel));
+    // Neither a match nor an exception a script sees: a `catch` does not run.
+    host.rt.refuel(10_000);
+    let source = "try { /(a+)+$/.test(input); } catch (e) { print('caught'); }";
+    let thrown = host.run("work.js", source).unwrap_err();
+    assert_eq!(thrown.terminated, Some(luna_js::limits::Terminated::Fuel));
+    assert_eq!(host.take_output(), "");
+}
+
+#[test]
+fn last_index_advances_by_code_point_in_unicode_mode_and_by_code_unit_otherwise() {
+    // Node 24.
+    let source = r#"
+        var r = /(?:)/gu, s = '😀x';
+        r.exec(s); print(r.lastIndex); r.lastIndex = 0; print(s.replace(r, '-'));
+        var b = /(?:)/g; print(s.replace(b, '-').length, escape(s.replace(b, '-')));
+        var m = s.match(/(?:)/gu); print(m.length);
+        print('aaa'.match(/a*?/g).length, 'abc'.split(/(?:)/u).length, '😀'.split(/(?:)/u).length, '😀'.split(/(?:)/).length);
+        var u = /\udf06/u; print(u.exec('𝌆'), /\udf06/.exec('𝌆') !== null);
+        var e = /a?/g; e.lastIndex = 1; print(e.exec('xa').index, e.lastIndex);
+    "#;
+    let expected = r#"0
+-😀-x-
+7 -%uD83D-%uDE00-x-
+3
+4 3 1 2
+null true
+1 2
+"#;
+    assert_eq!(printed(source), expected);
+}
+
+#[test]
+fn exec_result_has_index_input_groups_and_with_d_indices() {
+    // Node 24.
+    let source = r#"
+        var r = /(?<year>\d{4})-(?<month>\d{2})|(?<word>x)/d;
+        var m = r.exec('on 2024-05!');
+        print(m.length, m.index, m.input, m[0], m[1], m[2], m[3]);
+        print(Object.keys(m).join(), Object.getPrototypeOf(m.groups), Object.keys(m.groups).join(), m.groups.year, m.groups.word);
+        print(m.indices.length, m.indices[0].join(), m.indices[1].join(), m.indices[3], m.indices.groups.month.join(), Object.keys(m.indices).join());
+        var plain = /b(c)?/.exec('abd');
+        print(plain.groups, plain.indices, plain[1], plain.index, Object.keys(plain).join());
+        print(/x/.exec('y'), /x/g.exec('x').length);
+        var g = /(?<a>.)/g; g.exec('pq'); print(g.lastIndex, g.exec('pq').groups.a, g.lastIndex, g.exec('pq'), g.lastIndex);
+    "#;
+    let expected = r#"4 3 on 2024-05! 2024-05 2024 05 undefined
+0,1,2,3,index,input,groups,indices null year,month,word 2024 undefined
+4 3,10 3,7 undefined 8,10 0,1,2,3,groups
+undefined undefined undefined 1 0,1,index,input,groups
+null 1
+1 q 2 null 0
+"#;
+    assert_eq!(printed(source), expected);
+}
+
+#[test]
+fn duplicate_named_groups_fill_groups_with_the_group_that_participated() {
+    // Node 24.
+    let source = r#"
+        var r = /(?:(?<n>a)|(?<n>b))c/;
+        var m = r.exec('bc'); print(m.groups.n, m[1], m[2], Object.keys(m.groups).join());
+        m = r.exec('ac'); print(m.groups.n, m[1], m[2]);
+        print('xbc'.replace(r, '[$<n>]'), /(?:(?<n>a)|(?<n>b))c/d.exec('bc').indices.groups.n.join());
+    "#;
+    let expected = r#"b undefined b n
+a a undefined
+x[b] 0,1
+"#;
+    assert_eq!(printed(source), expected);
+}
+
+#[test]
+fn replace_substitutes_dollar_forms_and_named_groups_and_calls_a_function_replacer_with_groups() {
+    // Node 24.
+    let source = r#"
+        var s = 'John Smith, Jane Doe';
+        print(s.replace(/(\w+)\s(\w+)/, '$2 $1'), s.replace(/(\w+)\s(\w+)/g, '$2, $1'));
+        print('abc'.replace(/b/, "[$$|$&|$`|$'|$0|$1|$01|$10|$<x>|$]"));
+        print('abc'.replace(/(b)/, '[$1|$01|$10|$11|$2|$00]'));
+        print('2024-05'.replace(/(?<y>\d+)-(?<m>\d+)/, '$<m>/$<y> $<none>|$<y'));
+        print('x-y'.replace(/(?<a>.)-(?<b>.)/, function (all, a, b, index, input, groups) {
+            return [all, a, b, index, input, typeof groups, groups.a, groups.b, arguments.length].join('|');
+        }));
+        print('a1b2'.replace(/\d/g, function (d, i) { return '<' + d + i + '>'; }), 'aaa'.replace(/a/g, '$&$&'));
+        print('abc'.replace('b', '$&$`$\''), 'aXbXc'.replaceAll('X', function (m, i, s) { return i; }), 'aaa'.replaceAll('', '-'));
+        print('a.b.c'.replaceAll('.', '$$'), 'xyz'.replace(/y/, function () { return '$&'; }));
+        try { 'a'.replaceAll(/a/, 'b'); } catch (e) { print(e.constructor === TypeError); }
+        print('aAa'.replaceAll(/a/gi, 'z'), 'abc'.replace(/(?:)/g, '-'));
+    "#;
+    let expected = r#"Smith John, Jane Doe Smith, John, Doe, Jane
+a[$|b|a|c|$0|$1|$01|$10|$<x>|$]c
+a[b|b|b0|b1|$2|$00]c
+05/2024 |$<y
+x-y|x|y|0|x-y|object|x|y|6
+a<11>b<23> aaaaaa
+abacc a1b3c -a-a-a-
+a$b$c x$&z
+true
+zzz -a-b-c-
+"#;
+    assert_eq!(printed(source), expected);
+}
+
+#[test]
+fn split_constructs_its_splitter_through_the_species_constructor() {
+    // Node 24.
+    let source = r#"
+        var seen = [];
+        function Splitter(source, flags) { seen.push('construct ' + (source === r) + ' ' + flags); return new RegExp(source, flags); }
+        var r = /-/g;
+        r.constructor = {};
+        r.constructor[Symbol.species] = Splitter;
+        print('a-b-c'.split(r).join('|'), seen.join(', '));
+        r.constructor = undefined; print('a-b'.split(r).join('|'));
+        r.constructor = 1; try { 'a-b'.split(r); } catch (e) { print(e.constructor === TypeError); }
+        print('a1b22c'.split(/(\d)\d?/).join('|'), 'abc'.split(/b/, 1).join('|'), ''.split(/x/).length, ''.split(/(?:)/).length);
+        print('A<B>bold</B>and<CODE>coded</CODE>'.split(/<(\/)?([^<>]+)>/).join(','));
+        print('test'.split(/(?:)/, 2).join(), 'a,b'.split(',', -1).join('|'), 'ab'.split(/(?=b)/y).join('|'));
+    "#;
+    let expected = r#"a|b|c construct true gy
+a|b
+true
+a|1|b|2|c a 1 0
+A,,B,bold,/,B,and,,CODE,coded,/,CODE,
+t,e a|b a|b
+"#;
+    assert_eq!(printed(source), expected);
+}
+
+#[test]
+fn match_all_throws_for_a_non_global_regexp() {
+    // Node 24.
+    let source = r#"
+        try { 'abc'.matchAll(/b/); } catch (e) { print(e.constructor === TypeError); }
+        try { /b/[Symbol.matchAll]('abc').next(); print('symbol is fine'); } catch (e) { print('threw'); }
+        var it = 'a1b22'.matchAll(/\d+/g);
+        var first = it.next(), second = it.next(), third = it.next();
+        print(first.value[0], first.value.index, first.done, second.value[0], second.done, third.value, third.done);
+        print(Object.prototype.toString.call(it), typeof it[Symbol.iterator], it[Symbol.iterator]() === it);
+        var proto = Object.getPrototypeOf(it); print(Object.getOwnPropertyNames(proto).join(), proto[Symbol.toStringTag]);
+        var lone = 'xx'.matchAll('x'); print(lone.next().value.index, lone.next().value.index, lone.next().done);
+    "#;
+    let expected = r#"true
+symbol is fine
+1 1 false 22 false undefined true
+[object RegExp String Iterator] function true
+next RegExp String Iterator
+0 1 true
+"#;
+    assert_eq!(printed(source), expected);
+}
+
+#[test]
+fn regexp_escape_escapes_a_leading_digit_or_letter_and_every_syntax_character() {
+    // Node 24.
+    let source = r#"
+        print(RegExp.escape('foo'), RegExp.escape('1a'), RegExp.escape('^$\\.*+?()[]{}|/'), RegExp.escape('a-b,c=d'));
+        print(RegExp.escape(' \t\n\v\f\r ﻿'), RegExp.escape('\uD800x\uDC00'), RegExp.escape('😀'), RegExp.escape('_x é'));
+        try { RegExp.escape(1); } catch (e) { print(e.constructor === TypeError); }
+        print(RegExp.escape.length, RegExp.escape.name);
+    "#;
+    let expected = r#"\x66oo \x31a \^\$\\\.\*\+\?\(\)\[\]\{\}\|\/ \x61\x2db\x2cc\x3dd
+\x20\t\n\v\f\r\u2028\ufeff \ud800x\udc00 😀 _x\x20é
+true
+1 escape
+"#;
+    assert_eq!(printed(source), expected);
+}
+
+#[test]
+fn the_flags_getter_reads_each_flag_property_in_order() {
+    // Node 24, but for the order the flags are read in, which is ECMA-262's: Node reads `sticky` before `unicodeSets`.
+    let source = r#"
+        var read = [];
+        var fake = {};
+        var names = ['hasIndices', 'global', 'ignoreCase', 'multiline', 'dotAll', 'unicode', 'unicodeSets', 'sticky'];
+        function getter(name) { return function () { read.push(name); return name !== 'unicode'; }; }
+        for (var i = 0; i < names.length; i++) Object.defineProperty(fake, names[i], { get: getter(names[i]) });
+        var get = Object.getOwnPropertyDescriptor(RegExp.prototype, 'flags').get;
+        print(get.call(fake), read.join(','));
+        print(/a/gimsuyd.flags, /a/v.flags, RegExp.prototype.flags, new RegExp('a', 'ymig').flags);
+        try { get.call(1); } catch (e) { print(e.constructor === TypeError); }
+        print(RegExp.prototype.global, RegExp.prototype.source, String(RegExp.prototype), /a\/b[/]\n/.source, new RegExp('/', 'g').source, new RegExp('\n').source, new RegExp('').source);
+        try { Object.getOwnPropertyDescriptor(RegExp.prototype, 'global').get.call({}); } catch (e) { print(e.constructor === TypeError); }
+        print(new RegExp('\\\n').source, new RegExp('[]/').source, new RegExp('\u2028').source, new RegExp('\\\u2029').source);
+    "#;
+    let expected = r#"dgimsvy hasIndices,global,ignoreCase,multiline,dotAll,unicode,unicodeSets,sticky
+dgimsuy v  gimy
+true
+undefined (?:) /(?:)/ a\/b[/]\n \/ \n (?:)
+true
+\n []\/ \u2028 \u2029
+"#;
+    assert_eq!(printed(source), expected);
+}
+
+#[test]
+fn regexp_literals_create_a_new_object_each_evaluation() {
+    // Node 24.
+    let source = r#"
+        function f() { return /a/g; }
+        var a = f(), b = f();
+        print(a === b, a.lastIndex, Object.getPrototypeOf(a) === RegExp.prototype, a.source, a.flags);
+        a.lastIndex = 3; print(b.lastIndex, a.test('a'), a.lastIndex);
+        var c = []; for (var i = 0; i < 3; i++) c.push(/x/); print(c[0] === c[1], c[1] === c[2]);
+        print(String(/x/y), Object.prototype.toString.call(/x/), /x/ instanceof RegExp, typeof /x/, Object.getOwnPropertyNames(/x/).join());
+        var d = Object.getOwnPropertyDescriptor(/x/, 'lastIndex'); print(d.writable, d.enumerable, d.configurable);
+    "#;
+    let expected = r#"false 0 true a g
+0 false 0
+false false
+/x/y [object RegExp] true object lastIndex
+true false false
+"#;
+    assert_eq!(printed(source), expected);
+}
+
+#[test]
+fn compile_reinitializes_a_regexp_in_place_and_returns_it() {
+    // Node 24.
+    let source = r#"
+        var r = /a+/g;
+        r.lastIndex = 2;
+        var same = r.compile('b', 'i');
+        print(same === r, r.source, r.flags, r.lastIndex, r.test('B'), r.global);
+        print(r.compile(/c/y) === r, r.source, r.flags, r.compile().source, r.compile(undefined, 'g').flags);
+        try { r.compile(/c/, 'g'); } catch (e) { print(e.constructor === TypeError, r.source); }
+        try { r.compile('(', ''); } catch (e) { print(e.constructor === SyntaxError, r.source); }
+        try { RegExp.prototype.compile.call({}, 'a'); } catch (e) { print(e.constructor === TypeError); }
+        Object.defineProperty(r, 'lastIndex', { writable: false, value: 5 });
+        try { r.compile('d'); } catch (e) { print(e.constructor === TypeError, r.source, r.lastIndex); }
+        print(RegExp.prototype.compile.length, RegExp.prototype.compile.name);
+    "#;
+    let expected = r#"true b i 0 true false
+true c y (?:) g
+true (?:)
+true (?:)
+true
+true d 5
+2 compile
+"#;
+    assert_eq!(printed(source), expected);
+}
+
+/// Whether compiling `source` as a script fails with a `SyntaxError`.
+fn early_error(source: &str) -> bool {
+    let mut host = luna_js::testing::Host::new();
+    let compiled = host
+        .rt
+        .compile("test.js", source, luna_js::front::Goal::Script);
+    compiled.is_err_and(|thrown| host.describe(&thrown).starts_with("SyntaxError"))
+}
+
+#[test]
+fn a_negated_class_that_may_contain_strings_is_an_early_error() {
+    for source in [
+        "/[^\\q{ab}]/v",
+        "/[^[\\q{a|bc}]]/v",
+        "/[^\\q{a|bc}--\\q{a}]/v",
+        "/\\P{RGI_Emoji}/v",
+        "/[^\\p{RGI_Emoji}]/v",
+    ] {
+        assert!(early_error(source), "{source}");
+    }
+    // A class of single characters may be negated, and so may a string disjunction of them.
+    for source in ["/[^\\q{a|b}]/v", "/[^[a-z]&&\\q{x}]/v", "/[^ab]/v"] {
+        assert!(!early_error(source), "{source}");
+    }
+}
+
+#[test]
+fn a_property_of_strings_without_the_v_flag_is_an_early_error() {
+    for source in [
+        "/\\p{RGI_Emoji}/u",
+        "/\\p{Basic_Emoji}/u",
+        "/[\\p{RGI_Emoji_Flag_Sequence}]/u",
+    ] {
+        assert!(early_error(source), "{source}");
+    }
+    // Outside Unicode mode `\p` is the letter.
+    assert!(!early_error("/\\p{RGI_Emoji}/"));
+}
+
+#[test]
+fn a_global_match_with_an_empty_match_advances_last_index() {
+    // Node 24; sticky matches with it.
+    let source = r#"
+        var g = /a*/g, s = 'baab', found = [];
+        var m; while ((m = g.exec(s)) !== null && found.length < 10) { found.push(m.index + ':' + m[0] + ':' + g.lastIndex); if (m[0] === '') g.lastIndex++; }
+        print(found.join(' '));
+        print('baab'.match(/a*/g).join('|'), 'baab'.replace(/a*/g, '-'), 'baab'.split(/a*/).join('|'), '😀'.replace(/(?:)/gu, '-').length);
+        var y = /a/y; y.lastIndex = 1; print(y.test('ba'), y.lastIndex, y.test('ba'), y.lastIndex);
+        y.lastIndex = 0; print(y.exec('ba'), y.lastIndex, 'aab'.replace(/a/gy, 'x'), 'baa'.replace(/a/gy, 'x'), 'a-a'.match(/a/gy).length);
+        var big = /a/g; big.lastIndex = 2 ** 53; print(big.exec('a'), big.lastIndex);
+    "#;
+    let expected = r#"0::0 1:aa:3 3::3 4::4
+|aa|| -b--b- b|b 4
+true 2 false 0
+null 0 xxb baa 1
+null 0
+"#;
+    assert_eq!(printed(source), expected);
 }

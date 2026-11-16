@@ -1,7 +1,7 @@
 // The own property keys, in order, of the global object and of every intrinsic of ECMA-262
 // clauses 19 and 20: Object, Function, Boolean, Symbol, Error, the native errors and
 // AggregateError, each with its prototype, and %ThrowTypeError%; and of those of the later
-// clauses luna-js has: Number, Math, BigInt, String, JSON, Date. ECMA-262 orders an
+// clauses luna-js has: Number, Math, BigInt, String, JSON, Date, RegExp. ECMA-262 orders an
 // object's keys by when each was created and leaves the order an implementation creates
 // an intrinsic's properties in to it; luna-js creates them in official QuickJS's order.
 //
@@ -49,7 +49,7 @@ list("globalThis", globalThis, [
     "InternalError", "SuppressedError", "DisposableStack", "AsyncDisposableStack",
     "[Symbol.toStringTag]",
 ], [
-    "Iterator", "eval", "Reflect", "RegExp",
+    "Iterator", "eval", "Reflect",
     "Proxy", "Map", "Set", "WeakMap", "WeakSet", "ArrayBuffer", "SharedArrayBuffer",
     "Uint8ClampedArray", "Int8Array", "Uint8Array", "Int16Array", "Uint16Array",
     "Int32Array", "Uint32Array", "BigInt64Array", "BigUint64Array", "Float16Array",
@@ -87,11 +87,13 @@ list("BigInt.prototype", BigInt.prototype, [], []);
 list("JSON", JSON, ["isRawJSON", "rawJSON"], []);
 list("Date", Date, [], []);
 list("Date.prototype", Date.prototype, [], []);
+list("RegExp", RegExp, [], []);
+list("RegExp.prototype", RegExp.prototype, [], []);
+list("a regular expression", /a/g, [], []);
+list("%RegExpStringIteratorPrototype%", Object.getPrototypeOf(/a/[Symbol.matchAll]("")), [], []);
 list("String", String, [], []);
 list("String.prototype", String.prototype, [], [
-    "match", "matchAll", "search", "split", "replace", "replaceAll", "toLowerCase",
-    "toUpperCase", "toLocaleLowerCase", "toLocaleUpperCase", "normalize", "localeCompare",
-    "[Symbol.iterator]",
+    "localeCompare", "[Symbol.iterator]",
 ]);
 
 list("an error", new Error("m"), ["stack"], []);

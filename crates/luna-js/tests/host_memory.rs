@@ -225,3 +225,46 @@ fn a_long_numeric_text_is_read_in_place() {
     }
     assert!(failed.is_empty(), "{failed:#?}");
 }
+
+#[test]
+fn a_replacement_checks_the_room_as_its_template_expands() {
+    // Each template expands to 64 Mi code units, four times the cap.
+    let setup = "var s = 'a'.repeat(1 << 14), b = s + 'b', all = '$&'.repeat(1 << 12),
+        before = '$`'.repeat(1 << 12), group = '$1'.repeat(1 << 12),
+        named = '$<n>'.repeat(1 << 12);";
+    assert_bounded(
+        setup,
+        &[
+            "s.replace(/.+/, all);",
+            "s.replace(s, all);",
+            "s.replaceAll(s, all);",
+            "b.replace(/b/, before);",
+            "b.replace('b', before);",
+            "s.replace(/(a+)/, group);",
+            "s.replace(/(?<n>a+)/, named);",
+        ],
+    );
+}
+
+#[test]
+fn case_conversion_and_normalization_stop_at_the_room_for_their_result() {
+    // Results and the lists that make them two to six times the cap.
+    let setup = "var ligature = '\\uFB03'.repeat(1 << 22), dotted = '\\u0130'.repeat(1 << 22),
+        wide = '\\uFDFA'.repeat(1 << 20);";
+    assert_bounded(
+        setup,
+        &[
+            "ligature.toUpperCase();",
+            "dotted.toLowerCase();",
+            "wide.normalize('NFKD');",
+            "wide.normalize('NFKC');",
+        ],
+    );
+}
+
+#[test]
+fn the_source_of_a_regexp_checks_the_room_as_it_grows() {
+    // A class of 12 Mi line feeds, each written as two characters: 24 MiB.
+    let setup = "var re = new RegExp('[' + '\\n'.repeat(12 << 20) + ']');";
+    assert_bounded(setup, &["re.source;", "String(re);"]);
+}

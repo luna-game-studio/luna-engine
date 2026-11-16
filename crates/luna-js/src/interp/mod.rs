@@ -586,6 +586,10 @@ impl Runtime {
                 set!(0, Value::boolean(deleted))
             }
             Op::NewObject => set!(0, self.new_object().into()),
+            Op::NewRegExp => {
+                let pattern = code.value(a[1]).clone();
+                set!(0, self.regexp_literal(&pattern))
+            }
             Op::NewArray => set!(0, self.new_array(Vec::new()).into()),
             Op::ArrayPush | Op::ArrayHole => {
                 let array = get!(0).to_ref().expect("an array literal");

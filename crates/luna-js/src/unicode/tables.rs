@@ -738,6 +738,1624 @@ pub static PROPERTY_RUNS: [&[u8]; 50] = [
     &[65, 26, 6, 26, 47, 1, 10, 1, 4, 1, 5, 23, 1, 31, 1, 202, 3, 4, 12, 14, 5, 7, 1, 1, 1, 129, 1, 5, 1, 2, 3, 3, 1, 1, 6, 1, 1, 3, 1, 1, 1, 20, 1, 83, 1, 139, 1, 8, 166, 1, 1, 38, 2, 1, 6, 41, 71, 27, 4, 4, 45, 43, 35, 2, 1, 99, 1, 1, 15, 2, 7, 2, 10, 3, 2, 1, 16, 1, 1, 30, 29, 89, 11, 1, 24, 33, 9, 2, 4, 1, 5, 22, 4, 1, 9, 1, 3, 1, 23, 25, 7, 11, 5, 24, 1, 7, 16, 42, 58, 54, 3, 1, 18, 1, 7, 10, 15, 16, 4, 8, 2, 2, 2, 22, 1, 7, 1, 1, 3, 4, 3, 1, 16, 1, 13, 2, 1, 3, 14, 2, 10, 1, 8, 6, 4, 2, 2, 22, 1, 7, 1, 2, 1, 2, 1, 2, 31, 4, 1, 1, 19, 3, 16, 9, 1, 3, 1, 22, 1, 7, 1, 2, 1, 5, 3, 1, 18, 1, 15, 2, 23, 1, 11, 8, 2, 2, 2, 22, 1, 7, 1, 2, 1, 5, 3, 1, 30, 2, 1, 3, 15, 1, 17, 1, 1, 6, 3, 3, 1, 4, 3, 2, 1, 1, 1, 2, 3, 2, 3, 3, 3, 12, 22, 1, 52, 8, 1, 3, 1, 23, 1, 16, 3, 1, 26, 3, 1, 2, 2, 2, 30, 1, 4, 8, 1, 3, 1, 23, 1, 10, 1, 5, 3, 1, 30, 3, 1, 2, 15, 2, 17, 9, 1, 3, 1, 41, 2, 1, 16, 1, 5, 3, 8, 3, 24, 6, 5, 18, 3, 24, 1, 9, 1, 1, 2, 7, 58, 48, 1, 1, 13, 7, 58, 2, 1, 1, 1, 5, 1, 24, 1, 1, 1, 10, 1, 1, 10, 1, 2, 5, 1, 1, 21, 4, 32, 1, 63, 8, 1, 36, 27, 5, 115, 43, 20, 1, 16, 6, 4, 4, 3, 1, 3, 2, 7, 3, 4, 13, 12, 1, 17, 38, 1, 1, 5, 1, 2, 43, 1, 205, 2, 1, 4, 2, 7, 1, 1, 1, 4, 2, 41, 1, 4, 2, 33, 1, 4, 2, 7, 1, 1, 1, 4, 2, 15, 1, 57, 1, 4, 2, 67, 37, 16, 16, 86, 2, 6, 3, 236, 4, 2, 17, 1, 26, 5, 75, 3, 11, 7, 18, 13, 19, 14, 18, 14, 13, 1, 3, 15, 52, 35, 1, 4, 1, 67, 89, 7, 41, 1, 1, 5, 70, 10, 31, 49, 30, 2, 5, 11, 44, 4, 26, 54, 23, 9, 53, 82, 1, 93, 47, 17, 8, 54, 30, 13, 2, 10, 44, 26, 36, 41, 3, 10, 36, 2, 11, 5, 43, 2, 3, 41, 4, 1, 6, 1, 2, 3, 1, 5, 192, 1, 64, 150, 2, 2, 6, 2, 38, 2, 6, 2, 8, 1, 1, 1, 1, 1, 1, 1, 31, 2, 53, 1, 7, 1, 1, 3, 3, 1, 7, 3, 4, 2, 6, 4, 13, 5, 3, 1, 7, 116, 1, 13, 1, 16, 13, 101, 1, 4, 1, 2, 10, 1, 1, 2, 6, 6, 1, 1, 1, 1, 1, 1, 16, 2, 4, 5, 5, 4, 1, 17, 41, 247, 20, 229, 1, 6, 4, 3, 2, 12, 38, 1, 1, 5, 1, 2, 56, 7, 1, 16, 23, 9, 7, 1, 7, 1, 7, 1, 7, 1, 7, 1, 7, 1, 7, 1, 7, 166, 4, 3, 25, 9, 7, 5, 2, 5, 4, 86, 6, 3, 1, 90, 1, 4, 5, 43, 1, 94, 17, 32, 48, 16, 128, 4, 192, 51, 64, 141, 173, 1, 67, 46, 2, 141, 2, 3, 16, 10, 2, 20, 47, 16, 31, 2, 80, 39, 9, 2, 103, 2, 82, 20, 17, 1, 3, 1, 4, 1, 23, 29, 52, 14, 50, 62, 6, 3, 1, 1, 2, 11, 28, 10, 23, 25, 29, 7, 47, 28, 1, 16, 5, 1, 10, 10, 5, 1, 41, 23, 3, 1, 8, 20, 23, 3, 1, 3, 50, 1, 1, 3, 2, 2, 5, 2, 1, 1, 1, 24, 3, 2, 11, 7, 3, 12, 6, 2, 6, 2, 6, 9, 7, 1, 7, 1, 43, 1, 14, 6, 115, 29, 164, 87, 12, 23, 4, 49, 132, 66, 238, 2, 2, 106, 38, 7, 12, 5, 5, 1, 1, 10, 1, 13, 1, 5, 1, 1, 1, 2, 1, 2, 1, 108, 33, 139, 1, 6, 218, 1, 18, 64, 2, 54, 40, 10, 119, 1, 1, 1, 3, 1, 1, 1, 1, 1, 1, 1, 1, 126, 36, 26, 6, 26, 11, 56, 2, 31, 3, 6, 2, 6, 2, 6, 2, 3, 35, 12, 1, 26, 1, 19, 1, 2, 1, 15, 2, 14, 34, 123, 69, 53, 139, 2, 29, 3, 49, 47, 32, 13, 30, 5, 38, 10, 30, 2, 36, 4, 8, 1, 5, 42, 158, 1, 18, 36, 4, 36, 4, 40, 8, 52, 12, 11, 1, 15, 1, 7, 1, 2, 1, 11, 1, 15, 1, 7, 1, 2, 3, 52, 12, 183, 2, 9, 22, 10, 8, 24, 6, 1, 42, 1, 9, 69, 6, 2, 1, 1, 44, 1, 2, 3, 1, 2, 23, 10, 23, 9, 31, 65, 19, 1, 2, 10, 22, 10, 26, 6, 26, 38, 56, 6, 2, 64, 1, 15, 4, 1, 3, 1, 29, 42, 29, 3, 29, 35, 8, 1, 28, 27, 54, 10, 22, 10, 19, 13, 18, 110, 73, 55, 51, 13, 51, 13, 36, 38, 28, 9, 23, 250, 1, 42, 6, 2, 16, 6, 56, 29, 10, 1, 8, 22, 42, 18, 46, 21, 27, 23, 12, 53, 57, 2, 2, 1, 13, 45, 32, 25, 26, 36, 29, 1, 2, 1, 8, 35, 3, 1, 12, 48, 14, 4, 21, 1, 1, 1, 35, 18, 1, 25, 19, 2, 63, 7, 1, 1, 1, 4, 1, 15, 1, 10, 7, 47, 38, 8, 2, 2, 2, 22, 1, 7, 1, 2, 1, 5, 3, 1, 18, 1, 12, 5, 30, 10, 1, 1, 2, 1, 1, 38, 1, 1, 25, 1, 1, 1, 44, 53, 18, 4, 20, 3, 30, 48, 20, 2, 1, 1, 184, 1, 47, 41, 4, 36, 48, 20, 1, 59, 43, 13, 1, 71, 27, 37, 7, 185, 1, 44, 116, 64, 31, 8, 2, 1, 2, 8, 1, 2, 1, 24, 15, 1, 1, 1, 94, 8, 2, 39, 16, 1, 1, 1, 28, 1, 10, 40, 7, 1, 21, 1, 11, 46, 19, 1, 18, 73, 199, 1, 33, 31, 9, 1, 37, 17, 1, 49, 30, 112, 7, 1, 2, 1, 38, 21, 1, 25, 6, 1, 2, 1, 32, 14, 1, 23, 44, 132, 2, 19, 15, 1, 1, 13, 1, 34, 124, 1, 79, 154, 7, 102, 111, 17, 196, 1, 204, 20, 97, 15, 176, 8, 17, 6, 25, 155, 31, 5, 199, 4, 185, 53, 30, 226, 13, 185, 4, 7, 31, 17, 79, 17, 30, 18, 48, 16, 4, 31, 21, 5, 19, 176, 3, 45, 211, 1, 64, 32, 25, 2, 25, 44, 75, 5, 1, 66, 13, 64, 2, 1, 1, 14, 5, 9, 214, 57, 41, 32, 97, 115, 253, 67, 4, 1, 7, 1, 2, 1, 163, 2, 15, 1, 29, 3, 2, 1, 14, 4, 8, 140, 3, 132, 18, 107, 5, 13, 3, 9, 7, 10, 230, 46, 85, 1, 71, 1, 2, 2, 1, 2, 2, 2, 4, 1, 12, 1, 1, 1, 7, 1, 65, 1, 4, 2, 8, 1, 7, 1, 28, 1, 4, 1, 5, 1, 1, 3, 7, 1, 212, 2, 2, 25, 1, 25, 1, 31, 1, 25, 1, 31, 1, 25, 1, 31, 1, 25, 1, 31, 1, 25, 1, 8, 180, 14, 31, 6, 6, 133, 2, 62, 146, 1, 45, 10, 7, 16, 1, 193, 2, 30, 18, 44, 228, 3, 28, 228, 1, 30, 2, 1, 207, 1, 31, 1, 3, 1, 2, 1, 7, 2, 5, 9, 2, 224, 1, 7, 1, 4, 1, 2, 1, 15, 1, 197, 1, 59, 68, 7, 1, 180, 9, 4, 1, 27, 1, 2, 1, 1, 2, 1, 1, 10, 1, 4, 1, 1, 1, 1, 6, 1, 4, 1, 1, 1, 1, 1, 1, 3, 1, 2, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 2, 4, 1, 7, 1, 4, 1, 4, 1, 1, 1, 10, 1, 17, 5, 3, 1, 5, 1, 17, 196, 34, 224, 205, 2, 32, 158, 34, 2, 142, 45, 2, 177, 58, 15, 238, 4, 162, 19, 158, 4, 226, 11, 203, 38, 5, 170, 66],
 ];
 
+/// The properties of strings but `RGI_Emoji`, all of them together: each a name, its
+/// code points as runs written as `PROPERTY_RUNS`' are, and its sequences of several
+/// code points in order, a space between each two.
+pub static STRING_PROPERTIES: [(&str, &[u8], &str); 6] = [
+    // Basic_Emoji
+    ("Basic_Emoji", &[154, 70, 2, 205, 1, 4, 3, 1, 2, 1, 137, 4, 2, 21, 2, 50, 12, 43, 1, 19, 1, 13, 1, 8, 2, 17, 2, 5, 2, 8, 1, 5, 1, 21, 1, 7, 2, 1, 1, 4, 1, 2, 1, 7, 1, 4, 2, 28, 1, 35, 1, 1, 1, 4, 3, 1, 1, 61, 3, 24, 1, 14, 1, 219, 6, 2, 51, 1, 4, 1, 174, 137, 7, 1, 202, 1, 1, 190, 1, 1, 2, 10, 102, 1, 24, 1, 20, 1, 2, 5, 1, 3, 21, 2, 174, 1, 33, 12, 9, 1, 70, 1, 22, 12, 43, 4, 5, 12, 17, 3, 1, 3, 71, 1, 1, 1, 187, 1, 2, 63, 13, 4, 1, 24, 18, 1, 26, 2, 13, 1, 86, 85, 48, 70, 6, 1, 3, 3, 2, 4, 3, 4, 11, 2, 7, 9, 227, 1, 12, 4, 1, 155, 2, 47, 1, 10, 1, 185, 1, 112, 13, 3, 11, 3, 57, 1, 1, 4, 16, 2, 12, 4, 10], "\u{A9}\u{FE0F} \u{AE}\u{FE0F} \u{203C}\u{FE0F} \u{2049}\u{FE0F} \u{2122}\u{FE0F} \
+        \u{2139}\u{FE0F} \u{2194}\u{FE0F} \u{2195}\u{FE0F} \u{2196}\u{FE0F} \
+        \u{2197}\u{FE0F} \u{2198}\u{FE0F} \u{2199}\u{FE0F} \u{21A9}\u{FE0F} \
+        \u{21AA}\u{FE0F} \u{2328}\u{FE0F} \u{23CF}\u{FE0F} \u{23ED}\u{FE0F} \
+        \u{23EE}\u{FE0F} \u{23EF}\u{FE0F} \u{23F1}\u{FE0F} \u{23F2}\u{FE0F} \
+        \u{23F8}\u{FE0F} \u{23F9}\u{FE0F} \u{23FA}\u{FE0F} \u{24C2}\u{FE0F} \
+        \u{25AA}\u{FE0F} \u{25AB}\u{FE0F} \u{25B6}\u{FE0F} \u{25C0}\u{FE0F} \
+        \u{25FB}\u{FE0F} \u{25FC}\u{FE0F} \u{2600}\u{FE0F} \u{2601}\u{FE0F} \
+        \u{2602}\u{FE0F} \u{2603}\u{FE0F} \u{2604}\u{FE0F} \u{260E}\u{FE0F} \
+        \u{2611}\u{FE0F} \u{2618}\u{FE0F} \u{261D}\u{FE0F} \u{2620}\u{FE0F} \
+        \u{2622}\u{FE0F} \u{2623}\u{FE0F} \u{2626}\u{FE0F} \u{262A}\u{FE0F} \
+        \u{262E}\u{FE0F} \u{262F}\u{FE0F} \u{2638}\u{FE0F} \u{2639}\u{FE0F} \
+        \u{263A}\u{FE0F} \u{2640}\u{FE0F} \u{2642}\u{FE0F} \u{265F}\u{FE0F} \
+        \u{2660}\u{FE0F} \u{2663}\u{FE0F} \u{2665}\u{FE0F} \u{2666}\u{FE0F} \
+        \u{2668}\u{FE0F} \u{267B}\u{FE0F} \u{267E}\u{FE0F} \u{2692}\u{FE0F} \
+        \u{2694}\u{FE0F} \u{2695}\u{FE0F} \u{2696}\u{FE0F} \u{2697}\u{FE0F} \
+        \u{2699}\u{FE0F} \u{269B}\u{FE0F} \u{269C}\u{FE0F} \u{26A0}\u{FE0F} \
+        \u{26A7}\u{FE0F} \u{26B0}\u{FE0F} \u{26B1}\u{FE0F} \u{26C8}\u{FE0F} \
+        \u{26CF}\u{FE0F} \u{26D1}\u{FE0F} \u{26D3}\u{FE0F} \u{26E9}\u{FE0F} \
+        \u{26F0}\u{FE0F} \u{26F1}\u{FE0F} \u{26F4}\u{FE0F} \u{26F7}\u{FE0F} \
+        \u{26F8}\u{FE0F} \u{26F9}\u{FE0F} \u{2702}\u{FE0F} \u{2708}\u{FE0F} \
+        \u{2709}\u{FE0F} \u{270C}\u{FE0F} \u{270D}\u{FE0F} \u{270F}\u{FE0F} \
+        \u{2712}\u{FE0F} \u{2714}\u{FE0F} \u{2716}\u{FE0F} \u{271D}\u{FE0F} \
+        \u{2721}\u{FE0F} \u{2733}\u{FE0F} \u{2734}\u{FE0F} \u{2744}\u{FE0F} \
+        \u{2747}\u{FE0F} \u{2763}\u{FE0F} \u{2764}\u{FE0F} \u{27A1}\u{FE0F} \
+        \u{2934}\u{FE0F} \u{2935}\u{FE0F} \u{2B05}\u{FE0F} \u{2B06}\u{FE0F} \
+        \u{2B07}\u{FE0F} \u{3030}\u{FE0F} \u{303D}\u{FE0F} \u{3297}\u{FE0F} \
+        \u{3299}\u{FE0F} \u{1F170}\u{FE0F} \u{1F171}\u{FE0F} \u{1F17E}\u{FE0F} \
+        \u{1F17F}\u{FE0F} \u{1F202}\u{FE0F} \u{1F237}\u{FE0F} \u{1F321}\u{FE0F} \
+        \u{1F324}\u{FE0F} \u{1F325}\u{FE0F} \u{1F326}\u{FE0F} \u{1F327}\u{FE0F} \
+        \u{1F328}\u{FE0F} \u{1F329}\u{FE0F} \u{1F32A}\u{FE0F} \u{1F32B}\u{FE0F} \
+        \u{1F32C}\u{FE0F} \u{1F336}\u{FE0F} \u{1F37D}\u{FE0F} \u{1F396}\u{FE0F} \
+        \u{1F397}\u{FE0F} \u{1F399}\u{FE0F} \u{1F39A}\u{FE0F} \u{1F39B}\u{FE0F} \
+        \u{1F39E}\u{FE0F} \u{1F39F}\u{FE0F} \u{1F3CB}\u{FE0F} \u{1F3CC}\u{FE0F} \
+        \u{1F3CD}\u{FE0F} \u{1F3CE}\u{FE0F} \u{1F3D4}\u{FE0F} \u{1F3D5}\u{FE0F} \
+        \u{1F3D6}\u{FE0F} \u{1F3D7}\u{FE0F} \u{1F3D8}\u{FE0F} \u{1F3D9}\u{FE0F} \
+        \u{1F3DA}\u{FE0F} \u{1F3DB}\u{FE0F} \u{1F3DC}\u{FE0F} \u{1F3DD}\u{FE0F} \
+        \u{1F3DE}\u{FE0F} \u{1F3DF}\u{FE0F} \u{1F3F3}\u{FE0F} \u{1F3F5}\u{FE0F} \
+        \u{1F3F7}\u{FE0F} \u{1F43F}\u{FE0F} \u{1F441}\u{FE0F} \u{1F4FD}\u{FE0F} \
+        \u{1F549}\u{FE0F} \u{1F54A}\u{FE0F} \u{1F56F}\u{FE0F} \u{1F570}\u{FE0F} \
+        \u{1F573}\u{FE0F} \u{1F574}\u{FE0F} \u{1F575}\u{FE0F} \u{1F576}\u{FE0F} \
+        \u{1F577}\u{FE0F} \u{1F578}\u{FE0F} \u{1F579}\u{FE0F} \u{1F587}\u{FE0F} \
+        \u{1F58A}\u{FE0F} \u{1F58B}\u{FE0F} \u{1F58C}\u{FE0F} \u{1F58D}\u{FE0F} \
+        \u{1F590}\u{FE0F} \u{1F5A5}\u{FE0F} \u{1F5A8}\u{FE0F} \u{1F5B1}\u{FE0F} \
+        \u{1F5B2}\u{FE0F} \u{1F5BC}\u{FE0F} \u{1F5C2}\u{FE0F} \u{1F5C3}\u{FE0F} \
+        \u{1F5C4}\u{FE0F} \u{1F5D1}\u{FE0F} \u{1F5D2}\u{FE0F} \u{1F5D3}\u{FE0F} \
+        \u{1F5DC}\u{FE0F} \u{1F5DD}\u{FE0F} \u{1F5DE}\u{FE0F} \u{1F5E1}\u{FE0F} \
+        \u{1F5E3}\u{FE0F} \u{1F5E8}\u{FE0F} \u{1F5EF}\u{FE0F} \u{1F5F3}\u{FE0F} \
+        \u{1F5FA}\u{FE0F} \u{1F6CB}\u{FE0F} \u{1F6CD}\u{FE0F} \u{1F6CE}\u{FE0F} \
+        \u{1F6CF}\u{FE0F} \u{1F6E0}\u{FE0F} \u{1F6E1}\u{FE0F} \u{1F6E2}\u{FE0F} \
+        \u{1F6E3}\u{FE0F} \u{1F6E4}\u{FE0F} \u{1F6E5}\u{FE0F} \u{1F6E9}\u{FE0F} \
+        \u{1F6F0}\u{FE0F} \u{1F6F3}\u{FE0F}"),
+    // Emoji_Keycap_Sequence
+    ("Emoji_Keycap_Sequence", &[], "\u{23}\u{FE0F}\u{20E3} \u{2A}\u{FE0F}\u{20E3} \u{30}\u{FE0F}\u{20E3} \u{31}\u{FE0F}\u{20E3} \
+        \u{32}\u{FE0F}\u{20E3} \u{33}\u{FE0F}\u{20E3} \u{34}\u{FE0F}\u{20E3} \
+        \u{35}\u{FE0F}\u{20E3} \u{36}\u{FE0F}\u{20E3} \u{37}\u{FE0F}\u{20E3} \
+        \u{38}\u{FE0F}\u{20E3} \u{39}\u{FE0F}\u{20E3}"),
+    // RGI_Emoji_Flag_Sequence
+    ("RGI_Emoji_Flag_Sequence", &[], "\u{1F1E6}\u{1F1E8} \u{1F1E6}\u{1F1E9} \u{1F1E6}\u{1F1EA} \u{1F1E6}\u{1F1EB} \
+        \u{1F1E6}\u{1F1EC} \u{1F1E6}\u{1F1EE} \u{1F1E6}\u{1F1F1} \u{1F1E6}\u{1F1F2} \
+        \u{1F1E6}\u{1F1F4} \u{1F1E6}\u{1F1F6} \u{1F1E6}\u{1F1F7} \u{1F1E6}\u{1F1F8} \
+        \u{1F1E6}\u{1F1F9} \u{1F1E6}\u{1F1FA} \u{1F1E6}\u{1F1FC} \u{1F1E6}\u{1F1FD} \
+        \u{1F1E6}\u{1F1FF} \u{1F1E7}\u{1F1E6} \u{1F1E7}\u{1F1E7} \u{1F1E7}\u{1F1E9} \
+        \u{1F1E7}\u{1F1EA} \u{1F1E7}\u{1F1EB} \u{1F1E7}\u{1F1EC} \u{1F1E7}\u{1F1ED} \
+        \u{1F1E7}\u{1F1EE} \u{1F1E7}\u{1F1EF} \u{1F1E7}\u{1F1F1} \u{1F1E7}\u{1F1F2} \
+        \u{1F1E7}\u{1F1F3} \u{1F1E7}\u{1F1F4} \u{1F1E7}\u{1F1F6} \u{1F1E7}\u{1F1F7} \
+        \u{1F1E7}\u{1F1F8} \u{1F1E7}\u{1F1F9} \u{1F1E7}\u{1F1FB} \u{1F1E7}\u{1F1FC} \
+        \u{1F1E7}\u{1F1FE} \u{1F1E7}\u{1F1FF} \u{1F1E8}\u{1F1E6} \u{1F1E8}\u{1F1E8} \
+        \u{1F1E8}\u{1F1E9} \u{1F1E8}\u{1F1EB} \u{1F1E8}\u{1F1EC} \u{1F1E8}\u{1F1ED} \
+        \u{1F1E8}\u{1F1EE} \u{1F1E8}\u{1F1F0} \u{1F1E8}\u{1F1F1} \u{1F1E8}\u{1F1F2} \
+        \u{1F1E8}\u{1F1F3} \u{1F1E8}\u{1F1F4} \u{1F1E8}\u{1F1F5} \u{1F1E8}\u{1F1F6} \
+        \u{1F1E8}\u{1F1F7} \u{1F1E8}\u{1F1FA} \u{1F1E8}\u{1F1FB} \u{1F1E8}\u{1F1FC} \
+        \u{1F1E8}\u{1F1FD} \u{1F1E8}\u{1F1FE} \u{1F1E8}\u{1F1FF} \u{1F1E9}\u{1F1EA} \
+        \u{1F1E9}\u{1F1EC} \u{1F1E9}\u{1F1EF} \u{1F1E9}\u{1F1F0} \u{1F1E9}\u{1F1F2} \
+        \u{1F1E9}\u{1F1F4} \u{1F1E9}\u{1F1FF} \u{1F1EA}\u{1F1E6} \u{1F1EA}\u{1F1E8} \
+        \u{1F1EA}\u{1F1EA} \u{1F1EA}\u{1F1EC} \u{1F1EA}\u{1F1ED} \u{1F1EA}\u{1F1F7} \
+        \u{1F1EA}\u{1F1F8} \u{1F1EA}\u{1F1F9} \u{1F1EA}\u{1F1FA} \u{1F1EB}\u{1F1EE} \
+        \u{1F1EB}\u{1F1EF} \u{1F1EB}\u{1F1F0} \u{1F1EB}\u{1F1F2} \u{1F1EB}\u{1F1F4} \
+        \u{1F1EB}\u{1F1F7} \u{1F1EC}\u{1F1E6} \u{1F1EC}\u{1F1E7} \u{1F1EC}\u{1F1E9} \
+        \u{1F1EC}\u{1F1EA} \u{1F1EC}\u{1F1EB} \u{1F1EC}\u{1F1EC} \u{1F1EC}\u{1F1ED} \
+        \u{1F1EC}\u{1F1EE} \u{1F1EC}\u{1F1F1} \u{1F1EC}\u{1F1F2} \u{1F1EC}\u{1F1F3} \
+        \u{1F1EC}\u{1F1F5} \u{1F1EC}\u{1F1F6} \u{1F1EC}\u{1F1F7} \u{1F1EC}\u{1F1F8} \
+        \u{1F1EC}\u{1F1F9} \u{1F1EC}\u{1F1FA} \u{1F1EC}\u{1F1FC} \u{1F1EC}\u{1F1FE} \
+        \u{1F1ED}\u{1F1F0} \u{1F1ED}\u{1F1F2} \u{1F1ED}\u{1F1F3} \u{1F1ED}\u{1F1F7} \
+        \u{1F1ED}\u{1F1F9} \u{1F1ED}\u{1F1FA} \u{1F1EE}\u{1F1E8} \u{1F1EE}\u{1F1E9} \
+        \u{1F1EE}\u{1F1EA} \u{1F1EE}\u{1F1F1} \u{1F1EE}\u{1F1F2} \u{1F1EE}\u{1F1F3} \
+        \u{1F1EE}\u{1F1F4} \u{1F1EE}\u{1F1F6} \u{1F1EE}\u{1F1F7} \u{1F1EE}\u{1F1F8} \
+        \u{1F1EE}\u{1F1F9} \u{1F1EF}\u{1F1EA} \u{1F1EF}\u{1F1F2} \u{1F1EF}\u{1F1F4} \
+        \u{1F1EF}\u{1F1F5} \u{1F1F0}\u{1F1EA} \u{1F1F0}\u{1F1EC} \u{1F1F0}\u{1F1ED} \
+        \u{1F1F0}\u{1F1EE} \u{1F1F0}\u{1F1F2} \u{1F1F0}\u{1F1F3} \u{1F1F0}\u{1F1F5} \
+        \u{1F1F0}\u{1F1F7} \u{1F1F0}\u{1F1FC} \u{1F1F0}\u{1F1FE} \u{1F1F0}\u{1F1FF} \
+        \u{1F1F1}\u{1F1E6} \u{1F1F1}\u{1F1E7} \u{1F1F1}\u{1F1E8} \u{1F1F1}\u{1F1EE} \
+        \u{1F1F1}\u{1F1F0} \u{1F1F1}\u{1F1F7} \u{1F1F1}\u{1F1F8} \u{1F1F1}\u{1F1F9} \
+        \u{1F1F1}\u{1F1FA} \u{1F1F1}\u{1F1FB} \u{1F1F1}\u{1F1FE} \u{1F1F2}\u{1F1E6} \
+        \u{1F1F2}\u{1F1E8} \u{1F1F2}\u{1F1E9} \u{1F1F2}\u{1F1EA} \u{1F1F2}\u{1F1EB} \
+        \u{1F1F2}\u{1F1EC} \u{1F1F2}\u{1F1ED} \u{1F1F2}\u{1F1F0} \u{1F1F2}\u{1F1F1} \
+        \u{1F1F2}\u{1F1F2} \u{1F1F2}\u{1F1F3} \u{1F1F2}\u{1F1F4} \u{1F1F2}\u{1F1F5} \
+        \u{1F1F2}\u{1F1F6} \u{1F1F2}\u{1F1F7} \u{1F1F2}\u{1F1F8} \u{1F1F2}\u{1F1F9} \
+        \u{1F1F2}\u{1F1FA} \u{1F1F2}\u{1F1FB} \u{1F1F2}\u{1F1FC} \u{1F1F2}\u{1F1FD} \
+        \u{1F1F2}\u{1F1FE} \u{1F1F2}\u{1F1FF} \u{1F1F3}\u{1F1E6} \u{1F1F3}\u{1F1E8} \
+        \u{1F1F3}\u{1F1EA} \u{1F1F3}\u{1F1EB} \u{1F1F3}\u{1F1EC} \u{1F1F3}\u{1F1EE} \
+        \u{1F1F3}\u{1F1F1} \u{1F1F3}\u{1F1F4} \u{1F1F3}\u{1F1F5} \u{1F1F3}\u{1F1F7} \
+        \u{1F1F3}\u{1F1FA} \u{1F1F3}\u{1F1FF} \u{1F1F4}\u{1F1F2} \u{1F1F5}\u{1F1E6} \
+        \u{1F1F5}\u{1F1EA} \u{1F1F5}\u{1F1EB} \u{1F1F5}\u{1F1EC} \u{1F1F5}\u{1F1ED} \
+        \u{1F1F5}\u{1F1F0} \u{1F1F5}\u{1F1F1} \u{1F1F5}\u{1F1F2} \u{1F1F5}\u{1F1F3} \
+        \u{1F1F5}\u{1F1F7} \u{1F1F5}\u{1F1F8} \u{1F1F5}\u{1F1F9} \u{1F1F5}\u{1F1FC} \
+        \u{1F1F5}\u{1F1FE} \u{1F1F6}\u{1F1E6} \u{1F1F7}\u{1F1EA} \u{1F1F7}\u{1F1F4} \
+        \u{1F1F7}\u{1F1F8} \u{1F1F7}\u{1F1FA} \u{1F1F7}\u{1F1FC} \u{1F1F8}\u{1F1E6} \
+        \u{1F1F8}\u{1F1E7} \u{1F1F8}\u{1F1E8} \u{1F1F8}\u{1F1E9} \u{1F1F8}\u{1F1EA} \
+        \u{1F1F8}\u{1F1EC} \u{1F1F8}\u{1F1ED} \u{1F1F8}\u{1F1EE} \u{1F1F8}\u{1F1EF} \
+        \u{1F1F8}\u{1F1F0} \u{1F1F8}\u{1F1F1} \u{1F1F8}\u{1F1F2} \u{1F1F8}\u{1F1F3} \
+        \u{1F1F8}\u{1F1F4} \u{1F1F8}\u{1F1F7} \u{1F1F8}\u{1F1F8} \u{1F1F8}\u{1F1F9} \
+        \u{1F1F8}\u{1F1FB} \u{1F1F8}\u{1F1FD} \u{1F1F8}\u{1F1FE} \u{1F1F8}\u{1F1FF} \
+        \u{1F1F9}\u{1F1E6} \u{1F1F9}\u{1F1E8} \u{1F1F9}\u{1F1E9} \u{1F1F9}\u{1F1EB} \
+        \u{1F1F9}\u{1F1EC} \u{1F1F9}\u{1F1ED} \u{1F1F9}\u{1F1EF} \u{1F1F9}\u{1F1F0} \
+        \u{1F1F9}\u{1F1F1} \u{1F1F9}\u{1F1F2} \u{1F1F9}\u{1F1F3} \u{1F1F9}\u{1F1F4} \
+        \u{1F1F9}\u{1F1F7} \u{1F1F9}\u{1F1F9} \u{1F1F9}\u{1F1FB} \u{1F1F9}\u{1F1FC} \
+        \u{1F1F9}\u{1F1FF} \u{1F1FA}\u{1F1E6} \u{1F1FA}\u{1F1EC} \u{1F1FA}\u{1F1F2} \
+        \u{1F1FA}\u{1F1F3} \u{1F1FA}\u{1F1F8} \u{1F1FA}\u{1F1FE} \u{1F1FA}\u{1F1FF} \
+        \u{1F1FB}\u{1F1E6} \u{1F1FB}\u{1F1E8} \u{1F1FB}\u{1F1EA} \u{1F1FB}\u{1F1EC} \
+        \u{1F1FB}\u{1F1EE} \u{1F1FB}\u{1F1F3} \u{1F1FB}\u{1F1FA} \u{1F1FC}\u{1F1EB} \
+        \u{1F1FC}\u{1F1F8} \u{1F1FD}\u{1F1F0} \u{1F1FE}\u{1F1EA} \u{1F1FE}\u{1F1F9} \
+        \u{1F1FF}\u{1F1E6} \u{1F1FF}\u{1F1F2} \u{1F1FF}\u{1F1FC}"),
+    // RGI_Emoji_Modifier_Sequence
+    ("RGI_Emoji_Modifier_Sequence", &[], "\u{261D}\u{1F3FB} \u{261D}\u{1F3FC} \u{261D}\u{1F3FD} \u{261D}\u{1F3FE} \u{261D}\u{1F3FF} \
+        \u{26F9}\u{1F3FB} \u{26F9}\u{1F3FC} \u{26F9}\u{1F3FD} \u{26F9}\u{1F3FE} \
+        \u{26F9}\u{1F3FF} \u{270A}\u{1F3FB} \u{270A}\u{1F3FC} \u{270A}\u{1F3FD} \
+        \u{270A}\u{1F3FE} \u{270A}\u{1F3FF} \u{270B}\u{1F3FB} \u{270B}\u{1F3FC} \
+        \u{270B}\u{1F3FD} \u{270B}\u{1F3FE} \u{270B}\u{1F3FF} \u{270C}\u{1F3FB} \
+        \u{270C}\u{1F3FC} \u{270C}\u{1F3FD} \u{270C}\u{1F3FE} \u{270C}\u{1F3FF} \
+        \u{270D}\u{1F3FB} \u{270D}\u{1F3FC} \u{270D}\u{1F3FD} \u{270D}\u{1F3FE} \
+        \u{270D}\u{1F3FF} \u{1F385}\u{1F3FB} \u{1F385}\u{1F3FC} \u{1F385}\u{1F3FD} \
+        \u{1F385}\u{1F3FE} \u{1F385}\u{1F3FF} \u{1F3C2}\u{1F3FB} \u{1F3C2}\u{1F3FC} \
+        \u{1F3C2}\u{1F3FD} \u{1F3C2}\u{1F3FE} \u{1F3C2}\u{1F3FF} \u{1F3C3}\u{1F3FB} \
+        \u{1F3C3}\u{1F3FC} \u{1F3C3}\u{1F3FD} \u{1F3C3}\u{1F3FE} \u{1F3C3}\u{1F3FF} \
+        \u{1F3C4}\u{1F3FB} \u{1F3C4}\u{1F3FC} \u{1F3C4}\u{1F3FD} \u{1F3C4}\u{1F3FE} \
+        \u{1F3C4}\u{1F3FF} \u{1F3C7}\u{1F3FB} \u{1F3C7}\u{1F3FC} \u{1F3C7}\u{1F3FD} \
+        \u{1F3C7}\u{1F3FE} \u{1F3C7}\u{1F3FF} \u{1F3CA}\u{1F3FB} \u{1F3CA}\u{1F3FC} \
+        \u{1F3CA}\u{1F3FD} \u{1F3CA}\u{1F3FE} \u{1F3CA}\u{1F3FF} \u{1F3CB}\u{1F3FB} \
+        \u{1F3CB}\u{1F3FC} \u{1F3CB}\u{1F3FD} \u{1F3CB}\u{1F3FE} \u{1F3CB}\u{1F3FF} \
+        \u{1F3CC}\u{1F3FB} \u{1F3CC}\u{1F3FC} \u{1F3CC}\u{1F3FD} \u{1F3CC}\u{1F3FE} \
+        \u{1F3CC}\u{1F3FF} \u{1F442}\u{1F3FB} \u{1F442}\u{1F3FC} \u{1F442}\u{1F3FD} \
+        \u{1F442}\u{1F3FE} \u{1F442}\u{1F3FF} \u{1F443}\u{1F3FB} \u{1F443}\u{1F3FC} \
+        \u{1F443}\u{1F3FD} \u{1F443}\u{1F3FE} \u{1F443}\u{1F3FF} \u{1F446}\u{1F3FB} \
+        \u{1F446}\u{1F3FC} \u{1F446}\u{1F3FD} \u{1F446}\u{1F3FE} \u{1F446}\u{1F3FF} \
+        \u{1F447}\u{1F3FB} \u{1F447}\u{1F3FC} \u{1F447}\u{1F3FD} \u{1F447}\u{1F3FE} \
+        \u{1F447}\u{1F3FF} \u{1F448}\u{1F3FB} \u{1F448}\u{1F3FC} \u{1F448}\u{1F3FD} \
+        \u{1F448}\u{1F3FE} \u{1F448}\u{1F3FF} \u{1F449}\u{1F3FB} \u{1F449}\u{1F3FC} \
+        \u{1F449}\u{1F3FD} \u{1F449}\u{1F3FE} \u{1F449}\u{1F3FF} \u{1F44A}\u{1F3FB} \
+        \u{1F44A}\u{1F3FC} \u{1F44A}\u{1F3FD} \u{1F44A}\u{1F3FE} \u{1F44A}\u{1F3FF} \
+        \u{1F44B}\u{1F3FB} \u{1F44B}\u{1F3FC} \u{1F44B}\u{1F3FD} \u{1F44B}\u{1F3FE} \
+        \u{1F44B}\u{1F3FF} \u{1F44C}\u{1F3FB} \u{1F44C}\u{1F3FC} \u{1F44C}\u{1F3FD} \
+        \u{1F44C}\u{1F3FE} \u{1F44C}\u{1F3FF} \u{1F44D}\u{1F3FB} \u{1F44D}\u{1F3FC} \
+        \u{1F44D}\u{1F3FD} \u{1F44D}\u{1F3FE} \u{1F44D}\u{1F3FF} \u{1F44E}\u{1F3FB} \
+        \u{1F44E}\u{1F3FC} \u{1F44E}\u{1F3FD} \u{1F44E}\u{1F3FE} \u{1F44E}\u{1F3FF} \
+        \u{1F44F}\u{1F3FB} \u{1F44F}\u{1F3FC} \u{1F44F}\u{1F3FD} \u{1F44F}\u{1F3FE} \
+        \u{1F44F}\u{1F3FF} \u{1F450}\u{1F3FB} \u{1F450}\u{1F3FC} \u{1F450}\u{1F3FD} \
+        \u{1F450}\u{1F3FE} \u{1F450}\u{1F3FF} \u{1F466}\u{1F3FB} \u{1F466}\u{1F3FC} \
+        \u{1F466}\u{1F3FD} \u{1F466}\u{1F3FE} \u{1F466}\u{1F3FF} \u{1F467}\u{1F3FB} \
+        \u{1F467}\u{1F3FC} \u{1F467}\u{1F3FD} \u{1F467}\u{1F3FE} \u{1F467}\u{1F3FF} \
+        \u{1F468}\u{1F3FB} \u{1F468}\u{1F3FC} \u{1F468}\u{1F3FD} \u{1F468}\u{1F3FE} \
+        \u{1F468}\u{1F3FF} \u{1F469}\u{1F3FB} \u{1F469}\u{1F3FC} \u{1F469}\u{1F3FD} \
+        \u{1F469}\u{1F3FE} \u{1F469}\u{1F3FF} \u{1F46B}\u{1F3FB} \u{1F46B}\u{1F3FC} \
+        \u{1F46B}\u{1F3FD} \u{1F46B}\u{1F3FE} \u{1F46B}\u{1F3FF} \u{1F46C}\u{1F3FB} \
+        \u{1F46C}\u{1F3FC} \u{1F46C}\u{1F3FD} \u{1F46C}\u{1F3FE} \u{1F46C}\u{1F3FF} \
+        \u{1F46D}\u{1F3FB} \u{1F46D}\u{1F3FC} \u{1F46D}\u{1F3FD} \u{1F46D}\u{1F3FE} \
+        \u{1F46D}\u{1F3FF} \u{1F46E}\u{1F3FB} \u{1F46E}\u{1F3FC} \u{1F46E}\u{1F3FD} \
+        \u{1F46E}\u{1F3FE} \u{1F46E}\u{1F3FF} \u{1F46F}\u{1F3FB} \u{1F46F}\u{1F3FC} \
+        \u{1F46F}\u{1F3FD} \u{1F46F}\u{1F3FE} \u{1F46F}\u{1F3FF} \u{1F470}\u{1F3FB} \
+        \u{1F470}\u{1F3FC} \u{1F470}\u{1F3FD} \u{1F470}\u{1F3FE} \u{1F470}\u{1F3FF} \
+        \u{1F471}\u{1F3FB} \u{1F471}\u{1F3FC} \u{1F471}\u{1F3FD} \u{1F471}\u{1F3FE} \
+        \u{1F471}\u{1F3FF} \u{1F472}\u{1F3FB} \u{1F472}\u{1F3FC} \u{1F472}\u{1F3FD} \
+        \u{1F472}\u{1F3FE} \u{1F472}\u{1F3FF} \u{1F473}\u{1F3FB} \u{1F473}\u{1F3FC} \
+        \u{1F473}\u{1F3FD} \u{1F473}\u{1F3FE} \u{1F473}\u{1F3FF} \u{1F474}\u{1F3FB} \
+        \u{1F474}\u{1F3FC} \u{1F474}\u{1F3FD} \u{1F474}\u{1F3FE} \u{1F474}\u{1F3FF} \
+        \u{1F475}\u{1F3FB} \u{1F475}\u{1F3FC} \u{1F475}\u{1F3FD} \u{1F475}\u{1F3FE} \
+        \u{1F475}\u{1F3FF} \u{1F476}\u{1F3FB} \u{1F476}\u{1F3FC} \u{1F476}\u{1F3FD} \
+        \u{1F476}\u{1F3FE} \u{1F476}\u{1F3FF} \u{1F477}\u{1F3FB} \u{1F477}\u{1F3FC} \
+        \u{1F477}\u{1F3FD} \u{1F477}\u{1F3FE} \u{1F477}\u{1F3FF} \u{1F478}\u{1F3FB} \
+        \u{1F478}\u{1F3FC} \u{1F478}\u{1F3FD} \u{1F478}\u{1F3FE} \u{1F478}\u{1F3FF} \
+        \u{1F47C}\u{1F3FB} \u{1F47C}\u{1F3FC} \u{1F47C}\u{1F3FD} \u{1F47C}\u{1F3FE} \
+        \u{1F47C}\u{1F3FF} \u{1F481}\u{1F3FB} \u{1F481}\u{1F3FC} \u{1F481}\u{1F3FD} \
+        \u{1F481}\u{1F3FE} \u{1F481}\u{1F3FF} \u{1F482}\u{1F3FB} \u{1F482}\u{1F3FC} \
+        \u{1F482}\u{1F3FD} \u{1F482}\u{1F3FE} \u{1F482}\u{1F3FF} \u{1F483}\u{1F3FB} \
+        \u{1F483}\u{1F3FC} \u{1F483}\u{1F3FD} \u{1F483}\u{1F3FE} \u{1F483}\u{1F3FF} \
+        \u{1F485}\u{1F3FB} \u{1F485}\u{1F3FC} \u{1F485}\u{1F3FD} \u{1F485}\u{1F3FE} \
+        \u{1F485}\u{1F3FF} \u{1F486}\u{1F3FB} \u{1F486}\u{1F3FC} \u{1F486}\u{1F3FD} \
+        \u{1F486}\u{1F3FE} \u{1F486}\u{1F3FF} \u{1F487}\u{1F3FB} \u{1F487}\u{1F3FC} \
+        \u{1F487}\u{1F3FD} \u{1F487}\u{1F3FE} \u{1F487}\u{1F3FF} \u{1F48F}\u{1F3FB} \
+        \u{1F48F}\u{1F3FC} \u{1F48F}\u{1F3FD} \u{1F48F}\u{1F3FE} \u{1F48F}\u{1F3FF} \
+        \u{1F491}\u{1F3FB} \u{1F491}\u{1F3FC} \u{1F491}\u{1F3FD} \u{1F491}\u{1F3FE} \
+        \u{1F491}\u{1F3FF} \u{1F4AA}\u{1F3FB} \u{1F4AA}\u{1F3FC} \u{1F4AA}\u{1F3FD} \
+        \u{1F4AA}\u{1F3FE} \u{1F4AA}\u{1F3FF} \u{1F574}\u{1F3FB} \u{1F574}\u{1F3FC} \
+        \u{1F574}\u{1F3FD} \u{1F574}\u{1F3FE} \u{1F574}\u{1F3FF} \u{1F575}\u{1F3FB} \
+        \u{1F575}\u{1F3FC} \u{1F575}\u{1F3FD} \u{1F575}\u{1F3FE} \u{1F575}\u{1F3FF} \
+        \u{1F57A}\u{1F3FB} \u{1F57A}\u{1F3FC} \u{1F57A}\u{1F3FD} \u{1F57A}\u{1F3FE} \
+        \u{1F57A}\u{1F3FF} \u{1F590}\u{1F3FB} \u{1F590}\u{1F3FC} \u{1F590}\u{1F3FD} \
+        \u{1F590}\u{1F3FE} \u{1F590}\u{1F3FF} \u{1F595}\u{1F3FB} \u{1F595}\u{1F3FC} \
+        \u{1F595}\u{1F3FD} \u{1F595}\u{1F3FE} \u{1F595}\u{1F3FF} \u{1F596}\u{1F3FB} \
+        \u{1F596}\u{1F3FC} \u{1F596}\u{1F3FD} \u{1F596}\u{1F3FE} \u{1F596}\u{1F3FF} \
+        \u{1F645}\u{1F3FB} \u{1F645}\u{1F3FC} \u{1F645}\u{1F3FD} \u{1F645}\u{1F3FE} \
+        \u{1F645}\u{1F3FF} \u{1F646}\u{1F3FB} \u{1F646}\u{1F3FC} \u{1F646}\u{1F3FD} \
+        \u{1F646}\u{1F3FE} \u{1F646}\u{1F3FF} \u{1F647}\u{1F3FB} \u{1F647}\u{1F3FC} \
+        \u{1F647}\u{1F3FD} \u{1F647}\u{1F3FE} \u{1F647}\u{1F3FF} \u{1F64B}\u{1F3FB} \
+        \u{1F64B}\u{1F3FC} \u{1F64B}\u{1F3FD} \u{1F64B}\u{1F3FE} \u{1F64B}\u{1F3FF} \
+        \u{1F64C}\u{1F3FB} \u{1F64C}\u{1F3FC} \u{1F64C}\u{1F3FD} \u{1F64C}\u{1F3FE} \
+        \u{1F64C}\u{1F3FF} \u{1F64D}\u{1F3FB} \u{1F64D}\u{1F3FC} \u{1F64D}\u{1F3FD} \
+        \u{1F64D}\u{1F3FE} \u{1F64D}\u{1F3FF} \u{1F64E}\u{1F3FB} \u{1F64E}\u{1F3FC} \
+        \u{1F64E}\u{1F3FD} \u{1F64E}\u{1F3FE} \u{1F64E}\u{1F3FF} \u{1F64F}\u{1F3FB} \
+        \u{1F64F}\u{1F3FC} \u{1F64F}\u{1F3FD} \u{1F64F}\u{1F3FE} \u{1F64F}\u{1F3FF} \
+        \u{1F6A3}\u{1F3FB} \u{1F6A3}\u{1F3FC} \u{1F6A3}\u{1F3FD} \u{1F6A3}\u{1F3FE} \
+        \u{1F6A3}\u{1F3FF} \u{1F6B4}\u{1F3FB} \u{1F6B4}\u{1F3FC} \u{1F6B4}\u{1F3FD} \
+        \u{1F6B4}\u{1F3FE} \u{1F6B4}\u{1F3FF} \u{1F6B5}\u{1F3FB} \u{1F6B5}\u{1F3FC} \
+        \u{1F6B5}\u{1F3FD} \u{1F6B5}\u{1F3FE} \u{1F6B5}\u{1F3FF} \u{1F6B6}\u{1F3FB} \
+        \u{1F6B6}\u{1F3FC} \u{1F6B6}\u{1F3FD} \u{1F6B6}\u{1F3FE} \u{1F6B6}\u{1F3FF} \
+        \u{1F6C0}\u{1F3FB} \u{1F6C0}\u{1F3FC} \u{1F6C0}\u{1F3FD} \u{1F6C0}\u{1F3FE} \
+        \u{1F6C0}\u{1F3FF} \u{1F6CC}\u{1F3FB} \u{1F6CC}\u{1F3FC} \u{1F6CC}\u{1F3FD} \
+        \u{1F6CC}\u{1F3FE} \u{1F6CC}\u{1F3FF} \u{1F90C}\u{1F3FB} \u{1F90C}\u{1F3FC} \
+        \u{1F90C}\u{1F3FD} \u{1F90C}\u{1F3FE} \u{1F90C}\u{1F3FF} \u{1F90F}\u{1F3FB} \
+        \u{1F90F}\u{1F3FC} \u{1F90F}\u{1F3FD} \u{1F90F}\u{1F3FE} \u{1F90F}\u{1F3FF} \
+        \u{1F918}\u{1F3FB} \u{1F918}\u{1F3FC} \u{1F918}\u{1F3FD} \u{1F918}\u{1F3FE} \
+        \u{1F918}\u{1F3FF} \u{1F919}\u{1F3FB} \u{1F919}\u{1F3FC} \u{1F919}\u{1F3FD} \
+        \u{1F919}\u{1F3FE} \u{1F919}\u{1F3FF} \u{1F91A}\u{1F3FB} \u{1F91A}\u{1F3FC} \
+        \u{1F91A}\u{1F3FD} \u{1F91A}\u{1F3FE} \u{1F91A}\u{1F3FF} \u{1F91B}\u{1F3FB} \
+        \u{1F91B}\u{1F3FC} \u{1F91B}\u{1F3FD} \u{1F91B}\u{1F3FE} \u{1F91B}\u{1F3FF} \
+        \u{1F91C}\u{1F3FB} \u{1F91C}\u{1F3FC} \u{1F91C}\u{1F3FD} \u{1F91C}\u{1F3FE} \
+        \u{1F91C}\u{1F3FF} \u{1F91D}\u{1F3FB} \u{1F91D}\u{1F3FC} \u{1F91D}\u{1F3FD} \
+        \u{1F91D}\u{1F3FE} \u{1F91D}\u{1F3FF} \u{1F91E}\u{1F3FB} \u{1F91E}\u{1F3FC} \
+        \u{1F91E}\u{1F3FD} \u{1F91E}\u{1F3FE} \u{1F91E}\u{1F3FF} \u{1F91F}\u{1F3FB} \
+        \u{1F91F}\u{1F3FC} \u{1F91F}\u{1F3FD} \u{1F91F}\u{1F3FE} \u{1F91F}\u{1F3FF} \
+        \u{1F926}\u{1F3FB} \u{1F926}\u{1F3FC} \u{1F926}\u{1F3FD} \u{1F926}\u{1F3FE} \
+        \u{1F926}\u{1F3FF} \u{1F930}\u{1F3FB} \u{1F930}\u{1F3FC} \u{1F930}\u{1F3FD} \
+        \u{1F930}\u{1F3FE} \u{1F930}\u{1F3FF} \u{1F931}\u{1F3FB} \u{1F931}\u{1F3FC} \
+        \u{1F931}\u{1F3FD} \u{1F931}\u{1F3FE} \u{1F931}\u{1F3FF} \u{1F932}\u{1F3FB} \
+        \u{1F932}\u{1F3FC} \u{1F932}\u{1F3FD} \u{1F932}\u{1F3FE} \u{1F932}\u{1F3FF} \
+        \u{1F933}\u{1F3FB} \u{1F933}\u{1F3FC} \u{1F933}\u{1F3FD} \u{1F933}\u{1F3FE} \
+        \u{1F933}\u{1F3FF} \u{1F934}\u{1F3FB} \u{1F934}\u{1F3FC} \u{1F934}\u{1F3FD} \
+        \u{1F934}\u{1F3FE} \u{1F934}\u{1F3FF} \u{1F935}\u{1F3FB} \u{1F935}\u{1F3FC} \
+        \u{1F935}\u{1F3FD} \u{1F935}\u{1F3FE} \u{1F935}\u{1F3FF} \u{1F936}\u{1F3FB} \
+        \u{1F936}\u{1F3FC} \u{1F936}\u{1F3FD} \u{1F936}\u{1F3FE} \u{1F936}\u{1F3FF} \
+        \u{1F937}\u{1F3FB} \u{1F937}\u{1F3FC} \u{1F937}\u{1F3FD} \u{1F937}\u{1F3FE} \
+        \u{1F937}\u{1F3FF} \u{1F938}\u{1F3FB} \u{1F938}\u{1F3FC} \u{1F938}\u{1F3FD} \
+        \u{1F938}\u{1F3FE} \u{1F938}\u{1F3FF} \u{1F939}\u{1F3FB} \u{1F939}\u{1F3FC} \
+        \u{1F939}\u{1F3FD} \u{1F939}\u{1F3FE} \u{1F939}\u{1F3FF} \u{1F93C}\u{1F3FB} \
+        \u{1F93C}\u{1F3FC} \u{1F93C}\u{1F3FD} \u{1F93C}\u{1F3FE} \u{1F93C}\u{1F3FF} \
+        \u{1F93D}\u{1F3FB} \u{1F93D}\u{1F3FC} \u{1F93D}\u{1F3FD} \u{1F93D}\u{1F3FE} \
+        \u{1F93D}\u{1F3FF} \u{1F93E}\u{1F3FB} \u{1F93E}\u{1F3FC} \u{1F93E}\u{1F3FD} \
+        \u{1F93E}\u{1F3FE} \u{1F93E}\u{1F3FF} \u{1F977}\u{1F3FB} \u{1F977}\u{1F3FC} \
+        \u{1F977}\u{1F3FD} \u{1F977}\u{1F3FE} \u{1F977}\u{1F3FF} \u{1F9B5}\u{1F3FB} \
+        \u{1F9B5}\u{1F3FC} \u{1F9B5}\u{1F3FD} \u{1F9B5}\u{1F3FE} \u{1F9B5}\u{1F3FF} \
+        \u{1F9B6}\u{1F3FB} \u{1F9B6}\u{1F3FC} \u{1F9B6}\u{1F3FD} \u{1F9B6}\u{1F3FE} \
+        \u{1F9B6}\u{1F3FF} \u{1F9B8}\u{1F3FB} \u{1F9B8}\u{1F3FC} \u{1F9B8}\u{1F3FD} \
+        \u{1F9B8}\u{1F3FE} \u{1F9B8}\u{1F3FF} \u{1F9B9}\u{1F3FB} \u{1F9B9}\u{1F3FC} \
+        \u{1F9B9}\u{1F3FD} \u{1F9B9}\u{1F3FE} \u{1F9B9}\u{1F3FF} \u{1F9BB}\u{1F3FB} \
+        \u{1F9BB}\u{1F3FC} \u{1F9BB}\u{1F3FD} \u{1F9BB}\u{1F3FE} \u{1F9BB}\u{1F3FF} \
+        \u{1F9CD}\u{1F3FB} \u{1F9CD}\u{1F3FC} \u{1F9CD}\u{1F3FD} \u{1F9CD}\u{1F3FE} \
+        \u{1F9CD}\u{1F3FF} \u{1F9CE}\u{1F3FB} \u{1F9CE}\u{1F3FC} \u{1F9CE}\u{1F3FD} \
+        \u{1F9CE}\u{1F3FE} \u{1F9CE}\u{1F3FF} \u{1F9CF}\u{1F3FB} \u{1F9CF}\u{1F3FC} \
+        \u{1F9CF}\u{1F3FD} \u{1F9CF}\u{1F3FE} \u{1F9CF}\u{1F3FF} \u{1F9D1}\u{1F3FB} \
+        \u{1F9D1}\u{1F3FC} \u{1F9D1}\u{1F3FD} \u{1F9D1}\u{1F3FE} \u{1F9D1}\u{1F3FF} \
+        \u{1F9D2}\u{1F3FB} \u{1F9D2}\u{1F3FC} \u{1F9D2}\u{1F3FD} \u{1F9D2}\u{1F3FE} \
+        \u{1F9D2}\u{1F3FF} \u{1F9D3}\u{1F3FB} \u{1F9D3}\u{1F3FC} \u{1F9D3}\u{1F3FD} \
+        \u{1F9D3}\u{1F3FE} \u{1F9D3}\u{1F3FF} \u{1F9D4}\u{1F3FB} \u{1F9D4}\u{1F3FC} \
+        \u{1F9D4}\u{1F3FD} \u{1F9D4}\u{1F3FE} \u{1F9D4}\u{1F3FF} \u{1F9D5}\u{1F3FB} \
+        \u{1F9D5}\u{1F3FC} \u{1F9D5}\u{1F3FD} \u{1F9D5}\u{1F3FE} \u{1F9D5}\u{1F3FF} \
+        \u{1F9D6}\u{1F3FB} \u{1F9D6}\u{1F3FC} \u{1F9D6}\u{1F3FD} \u{1F9D6}\u{1F3FE} \
+        \u{1F9D6}\u{1F3FF} \u{1F9D7}\u{1F3FB} \u{1F9D7}\u{1F3FC} \u{1F9D7}\u{1F3FD} \
+        \u{1F9D7}\u{1F3FE} \u{1F9D7}\u{1F3FF} \u{1F9D8}\u{1F3FB} \u{1F9D8}\u{1F3FC} \
+        \u{1F9D8}\u{1F3FD} \u{1F9D8}\u{1F3FE} \u{1F9D8}\u{1F3FF} \u{1F9D9}\u{1F3FB} \
+        \u{1F9D9}\u{1F3FC} \u{1F9D9}\u{1F3FD} \u{1F9D9}\u{1F3FE} \u{1F9D9}\u{1F3FF} \
+        \u{1F9DA}\u{1F3FB} \u{1F9DA}\u{1F3FC} \u{1F9DA}\u{1F3FD} \u{1F9DA}\u{1F3FE} \
+        \u{1F9DA}\u{1F3FF} \u{1F9DB}\u{1F3FB} \u{1F9DB}\u{1F3FC} \u{1F9DB}\u{1F3FD} \
+        \u{1F9DB}\u{1F3FE} \u{1F9DB}\u{1F3FF} \u{1F9DC}\u{1F3FB} \u{1F9DC}\u{1F3FC} \
+        \u{1F9DC}\u{1F3FD} \u{1F9DC}\u{1F3FE} \u{1F9DC}\u{1F3FF} \u{1F9DD}\u{1F3FB} \
+        \u{1F9DD}\u{1F3FC} \u{1F9DD}\u{1F3FD} \u{1F9DD}\u{1F3FE} \u{1F9DD}\u{1F3FF} \
+        \u{1FAC3}\u{1F3FB} \u{1FAC3}\u{1F3FC} \u{1FAC3}\u{1F3FD} \u{1FAC3}\u{1F3FE} \
+        \u{1FAC3}\u{1F3FF} \u{1FAC4}\u{1F3FB} \u{1FAC4}\u{1F3FC} \u{1FAC4}\u{1F3FD} \
+        \u{1FAC4}\u{1F3FE} \u{1FAC4}\u{1F3FF} \u{1FAC5}\u{1F3FB} \u{1FAC5}\u{1F3FC} \
+        \u{1FAC5}\u{1F3FD} \u{1FAC5}\u{1F3FE} \u{1FAC5}\u{1F3FF} \u{1FAF0}\u{1F3FB} \
+        \u{1FAF0}\u{1F3FC} \u{1FAF0}\u{1F3FD} \u{1FAF0}\u{1F3FE} \u{1FAF0}\u{1F3FF} \
+        \u{1FAF1}\u{1F3FB} \u{1FAF1}\u{1F3FC} \u{1FAF1}\u{1F3FD} \u{1FAF1}\u{1F3FE} \
+        \u{1FAF1}\u{1F3FF} \u{1FAF2}\u{1F3FB} \u{1FAF2}\u{1F3FC} \u{1FAF2}\u{1F3FD} \
+        \u{1FAF2}\u{1F3FE} \u{1FAF2}\u{1F3FF} \u{1FAF3}\u{1F3FB} \u{1FAF3}\u{1F3FC} \
+        \u{1FAF3}\u{1F3FD} \u{1FAF3}\u{1F3FE} \u{1FAF3}\u{1F3FF} \u{1FAF4}\u{1F3FB} \
+        \u{1FAF4}\u{1F3FC} \u{1FAF4}\u{1F3FD} \u{1FAF4}\u{1F3FE} \u{1FAF4}\u{1F3FF} \
+        \u{1FAF5}\u{1F3FB} \u{1FAF5}\u{1F3FC} \u{1FAF5}\u{1F3FD} \u{1FAF5}\u{1F3FE} \
+        \u{1FAF5}\u{1F3FF} \u{1FAF6}\u{1F3FB} \u{1FAF6}\u{1F3FC} \u{1FAF6}\u{1F3FD} \
+        \u{1FAF6}\u{1F3FE} \u{1FAF6}\u{1F3FF} \u{1FAF7}\u{1F3FB} \u{1FAF7}\u{1F3FC} \
+        \u{1FAF7}\u{1F3FD} \u{1FAF7}\u{1F3FE} \u{1FAF7}\u{1F3FF} \u{1FAF8}\u{1F3FB} \
+        \u{1FAF8}\u{1F3FC} \u{1FAF8}\u{1F3FD} \u{1FAF8}\u{1F3FE} \u{1FAF8}\u{1F3FF}"),
+    // RGI_Emoji_Tag_Sequence
+    ("RGI_Emoji_Tag_Sequence", &[], "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F} \
+        \u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F} \
+        \u{1F3F4}\u{E0067}\u{E0062}\u{E0077}\u{E006C}\u{E0073}\u{E007F}"),
+    // RGI_Emoji_ZWJ_Sequence
+    ("RGI_Emoji_ZWJ_Sequence", &[], "\u{26D3}\u{FE0F}\u{200D}\u{1F4A5} \u{26F9}\u{FE0F}\u{200D}\u{2640}\u{FE0F} \
+        \u{26F9}\u{FE0F}\u{200D}\u{2642}\u{FE0F} \u{26F9}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{26F9}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \u{26F9}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{26F9}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \u{26F9}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{26F9}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \u{26F9}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{26F9}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \u{26F9}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{26F9}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{2764}\u{FE0F}\u{200D}\u{1F525} \
+        \u{2764}\u{FE0F}\u{200D}\u{1FA79} \u{1F344}\u{200D}\u{1F7EB} \
+        \u{1F34B}\u{200D}\u{1F7E9} \u{1F3C3}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3C3}\u{200D}\u{2640}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F3C3}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F3C3}\u{200D}\u{2642}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F3C3}\u{200D}\u{27A1}\u{FE0F} \u{1F3C3}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3C3}\u{1F3FB}\u{200D}\u{2640}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F3C3}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F3C3}\u{1F3FB}\u{200D}\u{2642}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F3C3}\u{1F3FB}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F3C3}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3C3}\u{1F3FC}\u{200D}\u{2640}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F3C3}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F3C3}\u{1F3FC}\u{200D}\u{2642}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F3C3}\u{1F3FC}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F3C3}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3C3}\u{1F3FD}\u{200D}\u{2640}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F3C3}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F3C3}\u{1F3FD}\u{200D}\u{2642}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F3C3}\u{1F3FD}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F3C3}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3C3}\u{1F3FE}\u{200D}\u{2640}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F3C3}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F3C3}\u{1F3FE}\u{200D}\u{2642}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F3C3}\u{1F3FE}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F3C3}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3C3}\u{1F3FF}\u{200D}\u{2640}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F3C3}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F3C3}\u{1F3FF}\u{200D}\u{2642}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F3C3}\u{1F3FF}\u{200D}\u{27A1}\u{FE0F} \u{1F3C4}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3C4}\u{200D}\u{2642}\u{FE0F} \u{1F3C4}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3C4}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F3C4}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3C4}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F3C4}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3C4}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F3C4}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3C4}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F3C4}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3C4}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F3CA}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3CA}\u{200D}\u{2642}\u{FE0F} \u{1F3CA}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3CA}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F3CA}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3CA}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F3CA}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3CA}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F3CA}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3CA}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F3CA}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3CA}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F3CB}\u{FE0F}\u{200D}\u{2640}\u{FE0F} \u{1F3CB}\u{FE0F}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F3CB}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3CB}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F3CB}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3CB}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F3CB}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3CB}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F3CB}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3CB}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F3CB}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3CB}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F3CC}\u{FE0F}\u{200D}\u{2640}\u{FE0F} \u{1F3CC}\u{FE0F}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F3CC}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3CC}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F3CC}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3CC}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F3CC}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3CC}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F3CC}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3CC}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F3CC}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F3CC}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F3F3}\u{FE0F}\u{200D}\u{26A7}\u{FE0F} \u{1F3F3}\u{FE0F}\u{200D}\u{1F308} \
+        \u{1F3F4}\u{200D}\u{2620}\u{FE0F} \u{1F408}\u{200D}\u{2B1B} \
+        \u{1F415}\u{200D}\u{1F9BA} \u{1F426}\u{200D}\u{2B1B} \u{1F426}\u{200D}\u{1F525} \
+        \u{1F43B}\u{200D}\u{2744}\u{FE0F} \u{1F441}\u{FE0F}\u{200D}\u{1F5E8}\u{FE0F} \
+        \u{1F468}\u{200D}\u{2695}\u{FE0F} \u{1F468}\u{200D}\u{2696}\u{FE0F} \
+        \u{1F468}\u{200D}\u{2708}\u{FE0F} \
+        \u{1F468}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468} \
+        \u{1F468}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468} \
+        \u{1F468}\u{200D}\u{1F33E} \u{1F468}\u{200D}\u{1F373} \u{1F468}\u{200D}\u{1F37C} \
+        \u{1F468}\u{200D}\u{1F393} \u{1F468}\u{200D}\u{1F3A4} \u{1F468}\u{200D}\u{1F3A8} \
+        \u{1F468}\u{200D}\u{1F3EB} \u{1F468}\u{200D}\u{1F3ED} \u{1F468}\u{200D}\u{1F466} \
+        \u{1F468}\u{200D}\u{1F466}\u{200D}\u{1F466} \u{1F468}\u{200D}\u{1F467} \
+        \u{1F468}\u{200D}\u{1F467}\u{200D}\u{1F466} \
+        \u{1F468}\u{200D}\u{1F467}\u{200D}\u{1F467} \
+        \u{1F468}\u{200D}\u{1F468}\u{200D}\u{1F466} \
+        \u{1F468}\u{200D}\u{1F468}\u{200D}\u{1F466}\u{200D}\u{1F466} \
+        \u{1F468}\u{200D}\u{1F468}\u{200D}\u{1F467} \
+        \u{1F468}\u{200D}\u{1F468}\u{200D}\u{1F467}\u{200D}\u{1F466} \
+        \u{1F468}\u{200D}\u{1F468}\u{200D}\u{1F467}\u{200D}\u{1F467} \
+        \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F466} \
+        \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F466}\u{200D}\u{1F466} \
+        \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} \
+        \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466} \
+        \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F467} \
+        \u{1F468}\u{200D}\u{1F4BB} \u{1F468}\u{200D}\u{1F4BC} \u{1F468}\u{200D}\u{1F527} \
+        \u{1F468}\u{200D}\u{1F52C} \u{1F468}\u{200D}\u{1F680} \u{1F468}\u{200D}\u{1F692} \
+        \u{1F468}\u{200D}\u{1F9AF} \u{1F468}\u{200D}\u{1F9AF}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F468}\u{200D}\u{1F9B0} \u{1F468}\u{200D}\u{1F9B1} \u{1F468}\u{200D}\u{1F9B2} \
+        \u{1F468}\u{200D}\u{1F9B3} \u{1F468}\u{200D}\u{1F9BC} \
+        \u{1F468}\u{200D}\u{1F9BC}\u{200D}\u{27A1}\u{FE0F} \u{1F468}\u{200D}\u{1F9BD} \
+        \u{1F468}\u{200D}\u{1F9BD}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{2695}\u{FE0F} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{2696}\u{FE0F} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{2708}\u{FE0F} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{1F33E} \u{1F468}\u{1F3FB}\u{200D}\u{1F373} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{1F37C} \u{1F468}\u{1F3FB}\u{200D}\u{1F393} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{1F3A4} \u{1F468}\u{1F3FB}\u{200D}\u{1F3A8} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{1F3EB} \u{1F468}\u{1F3FB}\u{200D}\u{1F3ED} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{1F430}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{1F430}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{1F430}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{1F430}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{1F4BB} \u{1F468}\u{1F3FB}\u{200D}\u{1F4BC} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{1F527} \u{1F468}\u{1F3FB}\u{200D}\u{1F52C} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{1F680} \u{1F468}\u{1F3FB}\u{200D}\u{1F692} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{1F9AF} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{1F9AF}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{1F9B0} \u{1F468}\u{1F3FB}\u{200D}\u{1F9B1} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{1F9B2} \u{1F468}\u{1F3FB}\u{200D}\u{1F9B3} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{1F9BC} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{1F9BC}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{1F9BD} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{1F9BD}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{1FAEF}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{1FAEF}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{1FAEF}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F468}\u{1F3FB}\u{200D}\u{1FAEF}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{2695}\u{FE0F} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{2696}\u{FE0F} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{2708}\u{FE0F} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{1F33E} \u{1F468}\u{1F3FC}\u{200D}\u{1F373} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{1F37C} \u{1F468}\u{1F3FC}\u{200D}\u{1F393} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{1F3A4} \u{1F468}\u{1F3FC}\u{200D}\u{1F3A8} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{1F3EB} \u{1F468}\u{1F3FC}\u{200D}\u{1F3ED} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{1F430}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{1F430}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{1F430}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{1F430}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{1F4BB} \u{1F468}\u{1F3FC}\u{200D}\u{1F4BC} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{1F527} \u{1F468}\u{1F3FC}\u{200D}\u{1F52C} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{1F680} \u{1F468}\u{1F3FC}\u{200D}\u{1F692} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{1F9AF} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{1F9AF}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{1F9B0} \u{1F468}\u{1F3FC}\u{200D}\u{1F9B1} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{1F9B2} \u{1F468}\u{1F3FC}\u{200D}\u{1F9B3} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{1F9BC} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{1F9BC}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{1F9BD} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{1F9BD}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{1FAEF}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{1FAEF}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{1FAEF}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F468}\u{1F3FC}\u{200D}\u{1FAEF}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{2695}\u{FE0F} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{2696}\u{FE0F} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{2708}\u{FE0F} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{1F33E} \u{1F468}\u{1F3FD}\u{200D}\u{1F373} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{1F37C} \u{1F468}\u{1F3FD}\u{200D}\u{1F393} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{1F3A4} \u{1F468}\u{1F3FD}\u{200D}\u{1F3A8} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{1F3EB} \u{1F468}\u{1F3FD}\u{200D}\u{1F3ED} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{1F430}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{1F430}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{1F430}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{1F430}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{1F4BB} \u{1F468}\u{1F3FD}\u{200D}\u{1F4BC} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{1F527} \u{1F468}\u{1F3FD}\u{200D}\u{1F52C} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{1F680} \u{1F468}\u{1F3FD}\u{200D}\u{1F692} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{1F9AF} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{1F9AF}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{1F9B0} \u{1F468}\u{1F3FD}\u{200D}\u{1F9B1} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{1F9B2} \u{1F468}\u{1F3FD}\u{200D}\u{1F9B3} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{1F9BC} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{1F9BC}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{1F9BD} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{1F9BD}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{1FAEF}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{1FAEF}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{1FAEF}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F468}\u{1F3FD}\u{200D}\u{1FAEF}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{2695}\u{FE0F} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{2696}\u{FE0F} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{2708}\u{FE0F} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{1F33E} \u{1F468}\u{1F3FE}\u{200D}\u{1F373} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{1F37C} \u{1F468}\u{1F3FE}\u{200D}\u{1F393} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{1F3A4} \u{1F468}\u{1F3FE}\u{200D}\u{1F3A8} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{1F3EB} \u{1F468}\u{1F3FE}\u{200D}\u{1F3ED} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{1F430}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{1F430}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{1F430}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{1F430}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{1F4BB} \u{1F468}\u{1F3FE}\u{200D}\u{1F4BC} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{1F527} \u{1F468}\u{1F3FE}\u{200D}\u{1F52C} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{1F680} \u{1F468}\u{1F3FE}\u{200D}\u{1F692} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{1F9AF} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{1F9AF}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{1F9B0} \u{1F468}\u{1F3FE}\u{200D}\u{1F9B1} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{1F9B2} \u{1F468}\u{1F3FE}\u{200D}\u{1F9B3} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{1F9BC} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{1F9BC}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{1F9BD} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{1F9BD}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{1FAEF}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{1FAEF}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{1FAEF}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F468}\u{1F3FE}\u{200D}\u{1FAEF}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{2695}\u{FE0F} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{2696}\u{FE0F} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{2708}\u{FE0F} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{1F33E} \u{1F468}\u{1F3FF}\u{200D}\u{1F373} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{1F37C} \u{1F468}\u{1F3FF}\u{200D}\u{1F393} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{1F3A4} \u{1F468}\u{1F3FF}\u{200D}\u{1F3A8} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{1F3EB} \u{1F468}\u{1F3FF}\u{200D}\u{1F3ED} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{1F430}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{1F430}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{1F430}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{1F430}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{1F4BB} \u{1F468}\u{1F3FF}\u{200D}\u{1F4BC} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{1F527} \u{1F468}\u{1F3FF}\u{200D}\u{1F52C} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{1F680} \u{1F468}\u{1F3FF}\u{200D}\u{1F692} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{1F9AF} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{1F9AF}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{1F9B0} \u{1F468}\u{1F3FF}\u{200D}\u{1F9B1} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{1F9B2} \u{1F468}\u{1F3FF}\u{200D}\u{1F9B3} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{1F9BC} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{1F9BC}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{1F9BD} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{1F9BD}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{1FAEF}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{1FAEF}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{1FAEF}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F468}\u{1F3FF}\u{200D}\u{1FAEF}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F469}\u{200D}\u{2695}\u{FE0F} \u{1F469}\u{200D}\u{2696}\u{FE0F} \
+        \u{1F469}\u{200D}\u{2708}\u{FE0F} \
+        \u{1F469}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468} \
+        \u{1F469}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F469} \
+        \u{1F469}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468} \
+        \u{1F469}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F469} \
+        \u{1F469}\u{200D}\u{1F33E} \u{1F469}\u{200D}\u{1F373} \u{1F469}\u{200D}\u{1F37C} \
+        \u{1F469}\u{200D}\u{1F393} \u{1F469}\u{200D}\u{1F3A4} \u{1F469}\u{200D}\u{1F3A8} \
+        \u{1F469}\u{200D}\u{1F3EB} \u{1F469}\u{200D}\u{1F3ED} \u{1F469}\u{200D}\u{1F466} \
+        \u{1F469}\u{200D}\u{1F466}\u{200D}\u{1F466} \u{1F469}\u{200D}\u{1F467} \
+        \u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466} \
+        \u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F467} \
+        \u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F466} \
+        \u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F466}\u{200D}\u{1F466} \
+        \u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F467} \
+        \u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466} \
+        \u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F467} \
+        \u{1F469}\u{200D}\u{1F4BB} \u{1F469}\u{200D}\u{1F4BC} \u{1F469}\u{200D}\u{1F527} \
+        \u{1F469}\u{200D}\u{1F52C} \u{1F469}\u{200D}\u{1F680} \u{1F469}\u{200D}\u{1F692} \
+        \u{1F469}\u{200D}\u{1F9AF} \u{1F469}\u{200D}\u{1F9AF}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F469}\u{200D}\u{1F9B0} \u{1F469}\u{200D}\u{1F9B1} \u{1F469}\u{200D}\u{1F9B2} \
+        \u{1F469}\u{200D}\u{1F9B3} \u{1F469}\u{200D}\u{1F9BC} \
+        \u{1F469}\u{200D}\u{1F9BC}\u{200D}\u{27A1}\u{FE0F} \u{1F469}\u{200D}\u{1F9BD} \
+        \u{1F469}\u{200D}\u{1F9BD}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{2695}\u{FE0F} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{2696}\u{FE0F} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{2708}\u{FE0F} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F469}\u{1F3FB} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F469}\u{1F3FC} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F469}\u{1F3FD} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F469}\u{1F3FE} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F469}\u{1F3FF} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F469}\u{1F3FB} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F469}\u{1F3FC} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F469}\u{1F3FD} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F469}\u{1F3FE} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F469}\u{1F3FF} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1F33E} \u{1F469}\u{1F3FB}\u{200D}\u{1F373} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1F37C} \u{1F469}\u{1F3FB}\u{200D}\u{1F393} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1F3A4} \u{1F469}\u{1F3FB}\u{200D}\u{1F3A8} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1F3EB} \u{1F469}\u{1F3FB}\u{200D}\u{1F3ED} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1F430}\u{200D}\u{1F469}\u{1F3FC} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1F430}\u{200D}\u{1F469}\u{1F3FD} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1F430}\u{200D}\u{1F469}\u{1F3FE} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1F430}\u{200D}\u{1F469}\u{1F3FF} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1F4BB} \u{1F469}\u{1F3FB}\u{200D}\u{1F4BC} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1F527} \u{1F469}\u{1F3FB}\u{200D}\u{1F52C} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1F680} \u{1F469}\u{1F3FB}\u{200D}\u{1F692} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1F91D}\u{200D}\u{1F469}\u{1F3FC} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1F91D}\u{200D}\u{1F469}\u{1F3FD} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1F91D}\u{200D}\u{1F469}\u{1F3FE} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1F91D}\u{200D}\u{1F469}\u{1F3FF} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1F9AF} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1F9AF}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1F9B0} \u{1F469}\u{1F3FB}\u{200D}\u{1F9B1} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1F9B2} \u{1F469}\u{1F3FB}\u{200D}\u{1F9B3} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1F9BC} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1F9BC}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1F9BD} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1F9BD}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1FAEF}\u{200D}\u{1F469}\u{1F3FC} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1FAEF}\u{200D}\u{1F469}\u{1F3FD} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1FAEF}\u{200D}\u{1F469}\u{1F3FE} \
+        \u{1F469}\u{1F3FB}\u{200D}\u{1FAEF}\u{200D}\u{1F469}\u{1F3FF} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{2695}\u{FE0F} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{2696}\u{FE0F} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{2708}\u{FE0F} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F469}\u{1F3FB} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F469}\u{1F3FC} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F469}\u{1F3FD} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F469}\u{1F3FE} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F469}\u{1F3FF} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F469}\u{1F3FB} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F469}\u{1F3FC} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F469}\u{1F3FD} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F469}\u{1F3FE} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F469}\u{1F3FF} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1F33E} \u{1F469}\u{1F3FC}\u{200D}\u{1F373} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1F37C} \u{1F469}\u{1F3FC}\u{200D}\u{1F393} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1F3A4} \u{1F469}\u{1F3FC}\u{200D}\u{1F3A8} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1F3EB} \u{1F469}\u{1F3FC}\u{200D}\u{1F3ED} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1F430}\u{200D}\u{1F469}\u{1F3FB} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1F430}\u{200D}\u{1F469}\u{1F3FD} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1F430}\u{200D}\u{1F469}\u{1F3FE} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1F430}\u{200D}\u{1F469}\u{1F3FF} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1F4BB} \u{1F469}\u{1F3FC}\u{200D}\u{1F4BC} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1F527} \u{1F469}\u{1F3FC}\u{200D}\u{1F52C} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1F680} \u{1F469}\u{1F3FC}\u{200D}\u{1F692} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1F91D}\u{200D}\u{1F469}\u{1F3FB} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1F91D}\u{200D}\u{1F469}\u{1F3FD} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1F91D}\u{200D}\u{1F469}\u{1F3FE} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1F91D}\u{200D}\u{1F469}\u{1F3FF} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1F9AF} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1F9AF}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1F9B0} \u{1F469}\u{1F3FC}\u{200D}\u{1F9B1} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1F9B2} \u{1F469}\u{1F3FC}\u{200D}\u{1F9B3} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1F9BC} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1F9BC}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1F9BD} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1F9BD}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1FAEF}\u{200D}\u{1F469}\u{1F3FB} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1FAEF}\u{200D}\u{1F469}\u{1F3FD} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1FAEF}\u{200D}\u{1F469}\u{1F3FE} \
+        \u{1F469}\u{1F3FC}\u{200D}\u{1FAEF}\u{200D}\u{1F469}\u{1F3FF} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{2695}\u{FE0F} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{2696}\u{FE0F} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{2708}\u{FE0F} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F469}\u{1F3FB} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F469}\u{1F3FC} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F469}\u{1F3FD} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F469}\u{1F3FE} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F469}\u{1F3FF} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F469}\u{1F3FB} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F469}\u{1F3FC} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F469}\u{1F3FD} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F469}\u{1F3FE} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F469}\u{1F3FF} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1F33E} \u{1F469}\u{1F3FD}\u{200D}\u{1F373} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1F37C} \u{1F469}\u{1F3FD}\u{200D}\u{1F393} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1F3A4} \u{1F469}\u{1F3FD}\u{200D}\u{1F3A8} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1F3EB} \u{1F469}\u{1F3FD}\u{200D}\u{1F3ED} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1F430}\u{200D}\u{1F469}\u{1F3FB} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1F430}\u{200D}\u{1F469}\u{1F3FC} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1F430}\u{200D}\u{1F469}\u{1F3FE} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1F430}\u{200D}\u{1F469}\u{1F3FF} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1F4BB} \u{1F469}\u{1F3FD}\u{200D}\u{1F4BC} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1F527} \u{1F469}\u{1F3FD}\u{200D}\u{1F52C} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1F680} \u{1F469}\u{1F3FD}\u{200D}\u{1F692} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1F91D}\u{200D}\u{1F469}\u{1F3FB} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1F91D}\u{200D}\u{1F469}\u{1F3FC} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1F91D}\u{200D}\u{1F469}\u{1F3FE} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1F91D}\u{200D}\u{1F469}\u{1F3FF} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1F9AF} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1F9AF}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1F9B0} \u{1F469}\u{1F3FD}\u{200D}\u{1F9B1} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1F9B2} \u{1F469}\u{1F3FD}\u{200D}\u{1F9B3} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1F9BC} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1F9BC}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1F9BD} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1F9BD}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1FAEF}\u{200D}\u{1F469}\u{1F3FB} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1FAEF}\u{200D}\u{1F469}\u{1F3FC} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1FAEF}\u{200D}\u{1F469}\u{1F3FE} \
+        \u{1F469}\u{1F3FD}\u{200D}\u{1FAEF}\u{200D}\u{1F469}\u{1F3FF} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{2695}\u{FE0F} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{2696}\u{FE0F} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{2708}\u{FE0F} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F469}\u{1F3FB} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F469}\u{1F3FC} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F469}\u{1F3FD} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F469}\u{1F3FE} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F469}\u{1F3FF} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F469}\u{1F3FB} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F469}\u{1F3FC} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F469}\u{1F3FD} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F469}\u{1F3FE} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F469}\u{1F3FF} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1F33E} \u{1F469}\u{1F3FE}\u{200D}\u{1F373} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1F37C} \u{1F469}\u{1F3FE}\u{200D}\u{1F393} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1F3A4} \u{1F469}\u{1F3FE}\u{200D}\u{1F3A8} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1F3EB} \u{1F469}\u{1F3FE}\u{200D}\u{1F3ED} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1F430}\u{200D}\u{1F469}\u{1F3FB} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1F430}\u{200D}\u{1F469}\u{1F3FC} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1F430}\u{200D}\u{1F469}\u{1F3FD} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1F430}\u{200D}\u{1F469}\u{1F3FF} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1F4BB} \u{1F469}\u{1F3FE}\u{200D}\u{1F4BC} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1F527} \u{1F469}\u{1F3FE}\u{200D}\u{1F52C} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1F680} \u{1F469}\u{1F3FE}\u{200D}\u{1F692} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1F91D}\u{200D}\u{1F469}\u{1F3FB} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1F91D}\u{200D}\u{1F469}\u{1F3FC} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1F91D}\u{200D}\u{1F469}\u{1F3FD} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1F91D}\u{200D}\u{1F469}\u{1F3FF} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1F9AF} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1F9AF}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1F9B0} \u{1F469}\u{1F3FE}\u{200D}\u{1F9B1} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1F9B2} \u{1F469}\u{1F3FE}\u{200D}\u{1F9B3} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1F9BC} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1F9BC}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1F9BD} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1F9BD}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1FAEF}\u{200D}\u{1F469}\u{1F3FB} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1FAEF}\u{200D}\u{1F469}\u{1F3FC} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1FAEF}\u{200D}\u{1F469}\u{1F3FD} \
+        \u{1F469}\u{1F3FE}\u{200D}\u{1FAEF}\u{200D}\u{1F469}\u{1F3FF} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{2695}\u{FE0F} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{2696}\u{FE0F} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{2708}\u{FE0F} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F469}\u{1F3FB} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F469}\u{1F3FC} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F469}\u{1F3FD} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F469}\u{1F3FE} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F469}\u{1F3FF} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FF} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F469}\u{1F3FB} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F469}\u{1F3FC} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F469}\u{1F3FD} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F469}\u{1F3FE} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F469}\u{1F3FF} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1F33E} \u{1F469}\u{1F3FF}\u{200D}\u{1F373} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1F37C} \u{1F469}\u{1F3FF}\u{200D}\u{1F393} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1F3A4} \u{1F469}\u{1F3FF}\u{200D}\u{1F3A8} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1F3EB} \u{1F469}\u{1F3FF}\u{200D}\u{1F3ED} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1F430}\u{200D}\u{1F469}\u{1F3FB} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1F430}\u{200D}\u{1F469}\u{1F3FC} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1F430}\u{200D}\u{1F469}\u{1F3FD} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1F430}\u{200D}\u{1F469}\u{1F3FE} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1F4BB} \u{1F469}\u{1F3FF}\u{200D}\u{1F4BC} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1F527} \u{1F469}\u{1F3FF}\u{200D}\u{1F52C} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1F680} \u{1F469}\u{1F3FF}\u{200D}\u{1F692} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FB} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FC} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FD} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1F91D}\u{200D}\u{1F468}\u{1F3FE} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1F91D}\u{200D}\u{1F469}\u{1F3FB} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1F91D}\u{200D}\u{1F469}\u{1F3FC} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1F91D}\u{200D}\u{1F469}\u{1F3FD} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1F91D}\u{200D}\u{1F469}\u{1F3FE} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1F9AF} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1F9AF}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1F9B0} \u{1F469}\u{1F3FF}\u{200D}\u{1F9B1} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1F9B2} \u{1F469}\u{1F3FF}\u{200D}\u{1F9B3} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1F9BC} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1F9BC}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1F9BD} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1F9BD}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1FAEF}\u{200D}\u{1F469}\u{1F3FB} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1FAEF}\u{200D}\u{1F469}\u{1F3FC} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1FAEF}\u{200D}\u{1F469}\u{1F3FD} \
+        \u{1F469}\u{1F3FF}\u{200D}\u{1FAEF}\u{200D}\u{1F469}\u{1F3FE} \
+        \u{1F46E}\u{200D}\u{2640}\u{FE0F} \u{1F46E}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F46E}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F46E}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F46E}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F46E}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F46E}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F46E}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F46E}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F46E}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F46E}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F46E}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F46F}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F46F}\u{200D}\u{2642}\u{FE0F} \u{1F46F}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F46F}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F46F}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F46F}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F46F}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F46F}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F46F}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F46F}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F46F}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F46F}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F470}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F470}\u{200D}\u{2642}\u{FE0F} \u{1F470}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F470}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F470}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F470}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F470}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F470}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F470}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F470}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F470}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F470}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F471}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F471}\u{200D}\u{2642}\u{FE0F} \u{1F471}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F471}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F471}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F471}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F471}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F471}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F471}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F471}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F471}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F471}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F473}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F473}\u{200D}\u{2642}\u{FE0F} \u{1F473}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F473}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F473}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F473}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F473}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F473}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F473}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F473}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F473}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F473}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F477}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F477}\u{200D}\u{2642}\u{FE0F} \u{1F477}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F477}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F477}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F477}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F477}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F477}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F477}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F477}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F477}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F477}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F481}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F481}\u{200D}\u{2642}\u{FE0F} \u{1F481}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F481}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F481}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F481}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F481}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F481}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F481}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F481}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F481}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F481}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F482}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F482}\u{200D}\u{2642}\u{FE0F} \u{1F482}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F482}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F482}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F482}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F482}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F482}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F482}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F482}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F482}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F482}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F486}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F486}\u{200D}\u{2642}\u{FE0F} \u{1F486}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F486}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F486}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F486}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F486}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F486}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F486}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F486}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F486}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F486}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F487}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F487}\u{200D}\u{2642}\u{FE0F} \u{1F487}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F487}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F487}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F487}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F487}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F487}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F487}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F487}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F487}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F487}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F575}\u{FE0F}\u{200D}\u{2640}\u{FE0F} \u{1F575}\u{FE0F}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F575}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F575}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F575}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F575}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F575}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F575}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F575}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F575}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F575}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F575}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F62E}\u{200D}\u{1F4A8} \
+        \u{1F635}\u{200D}\u{1F4AB} \u{1F636}\u{200D}\u{1F32B}\u{FE0F} \
+        \u{1F642}\u{200D}\u{2194}\u{FE0F} \u{1F642}\u{200D}\u{2195}\u{FE0F} \
+        \u{1F645}\u{200D}\u{2640}\u{FE0F} \u{1F645}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F645}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F645}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F645}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F645}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F645}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F645}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F645}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F645}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F645}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F645}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F646}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F646}\u{200D}\u{2642}\u{FE0F} \u{1F646}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F646}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F646}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F646}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F646}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F646}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F646}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F646}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F646}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F646}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F647}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F647}\u{200D}\u{2642}\u{FE0F} \u{1F647}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F647}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F647}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F647}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F647}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F647}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F647}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F647}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F647}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F647}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F64B}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F64B}\u{200D}\u{2642}\u{FE0F} \u{1F64B}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F64B}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F64B}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F64B}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F64B}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F64B}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F64B}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F64B}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F64B}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F64B}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F64D}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F64D}\u{200D}\u{2642}\u{FE0F} \u{1F64D}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F64D}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F64D}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F64D}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F64D}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F64D}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F64D}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F64D}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F64D}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F64D}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F64E}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F64E}\u{200D}\u{2642}\u{FE0F} \u{1F64E}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F64E}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F64E}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F64E}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F64E}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F64E}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F64E}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F64E}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F64E}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F64E}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F6A3}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F6A3}\u{200D}\u{2642}\u{FE0F} \u{1F6A3}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F6A3}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F6A3}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F6A3}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F6A3}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F6A3}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F6A3}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F6A3}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F6A3}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F6A3}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F6B4}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F6B4}\u{200D}\u{2642}\u{FE0F} \u{1F6B4}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F6B4}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F6B4}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F6B4}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F6B4}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F6B4}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F6B4}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F6B4}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F6B4}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F6B4}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F6B5}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F6B5}\u{200D}\u{2642}\u{FE0F} \u{1F6B5}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F6B5}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F6B5}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F6B5}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F6B5}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F6B5}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F6B5}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F6B5}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F6B5}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F6B5}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F6B6}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F6B6}\u{200D}\u{2640}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F6B6}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F6B6}\u{200D}\u{2642}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F6B6}\u{200D}\u{27A1}\u{FE0F} \u{1F6B6}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F6B6}\u{1F3FB}\u{200D}\u{2640}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F6B6}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F6B6}\u{1F3FB}\u{200D}\u{2642}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F6B6}\u{1F3FB}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F6B6}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F6B6}\u{1F3FC}\u{200D}\u{2640}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F6B6}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F6B6}\u{1F3FC}\u{200D}\u{2642}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F6B6}\u{1F3FC}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F6B6}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F6B6}\u{1F3FD}\u{200D}\u{2640}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F6B6}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F6B6}\u{1F3FD}\u{200D}\u{2642}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F6B6}\u{1F3FD}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F6B6}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F6B6}\u{1F3FE}\u{200D}\u{2640}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F6B6}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F6B6}\u{1F3FE}\u{200D}\u{2642}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F6B6}\u{1F3FE}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F6B6}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F6B6}\u{1F3FF}\u{200D}\u{2640}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F6B6}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F6B6}\u{1F3FF}\u{200D}\u{2642}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F6B6}\u{1F3FF}\u{200D}\u{27A1}\u{FE0F} \u{1F926}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F926}\u{200D}\u{2642}\u{FE0F} \u{1F926}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F926}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F926}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F926}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F926}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F926}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F926}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F926}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F926}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F926}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F935}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F935}\u{200D}\u{2642}\u{FE0F} \u{1F935}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F935}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F935}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F935}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F935}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F935}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F935}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F935}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F935}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F935}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F937}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F937}\u{200D}\u{2642}\u{FE0F} \u{1F937}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F937}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F937}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F937}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F937}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F937}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F937}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F937}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F937}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F937}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F938}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F938}\u{200D}\u{2642}\u{FE0F} \u{1F938}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F938}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F938}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F938}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F938}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F938}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F938}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F938}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F938}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F938}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F939}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F939}\u{200D}\u{2642}\u{FE0F} \u{1F939}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F939}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F939}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F939}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F939}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F939}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F939}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F939}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F939}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F939}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F93C}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F93C}\u{200D}\u{2642}\u{FE0F} \u{1F93C}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F93C}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F93C}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F93C}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F93C}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F93C}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F93C}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F93C}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F93C}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F93C}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F93D}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F93D}\u{200D}\u{2642}\u{FE0F} \u{1F93D}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F93D}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F93D}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F93D}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F93D}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F93D}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F93D}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F93D}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F93D}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F93D}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F93E}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F93E}\u{200D}\u{2642}\u{FE0F} \u{1F93E}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F93E}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F93E}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F93E}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F93E}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F93E}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F93E}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F93E}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F93E}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F93E}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F9B8}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9B8}\u{200D}\u{2642}\u{FE0F} \u{1F9B8}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9B8}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9B8}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9B8}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9B8}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9B8}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9B8}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9B8}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9B8}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9B8}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F9B9}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9B9}\u{200D}\u{2642}\u{FE0F} \u{1F9B9}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9B9}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9B9}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9B9}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9B9}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9B9}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9B9}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9B9}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9B9}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9B9}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F9CD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9CD}\u{200D}\u{2642}\u{FE0F} \u{1F9CD}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9CD}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9CD}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9CD}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9CD}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9CD}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9CD}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9CD}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9CD}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9CD}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F9CE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9CE}\u{200D}\u{2640}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9CE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9CE}\u{200D}\u{2642}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9CE}\u{200D}\u{27A1}\u{FE0F} \u{1F9CE}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9CE}\u{1F3FB}\u{200D}\u{2640}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9CE}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9CE}\u{1F3FB}\u{200D}\u{2642}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9CE}\u{1F3FB}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9CE}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9CE}\u{1F3FC}\u{200D}\u{2640}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9CE}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9CE}\u{1F3FC}\u{200D}\u{2642}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9CE}\u{1F3FC}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9CE}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9CE}\u{1F3FD}\u{200D}\u{2640}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9CE}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9CE}\u{1F3FD}\u{200D}\u{2642}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9CE}\u{1F3FD}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9CE}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9CE}\u{1F3FE}\u{200D}\u{2640}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9CE}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9CE}\u{1F3FE}\u{200D}\u{2642}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9CE}\u{1F3FE}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9CE}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9CE}\u{1F3FF}\u{200D}\u{2640}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9CE}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9CE}\u{1F3FF}\u{200D}\u{2642}\u{FE0F}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9CE}\u{1F3FF}\u{200D}\u{27A1}\u{FE0F} \u{1F9CF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9CF}\u{200D}\u{2642}\u{FE0F} \u{1F9CF}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9CF}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9CF}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9CF}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9CF}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9CF}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9CF}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9CF}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9CF}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9CF}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F9D1}\u{200D}\u{2695}\u{FE0F} \
+        \u{1F9D1}\u{200D}\u{2696}\u{FE0F} \u{1F9D1}\u{200D}\u{2708}\u{FE0F} \
+        \u{1F9D1}\u{200D}\u{1F33E} \u{1F9D1}\u{200D}\u{1F373} \u{1F9D1}\u{200D}\u{1F37C} \
+        \u{1F9D1}\u{200D}\u{1F384} \u{1F9D1}\u{200D}\u{1F393} \u{1F9D1}\u{200D}\u{1F3A4} \
+        \u{1F9D1}\u{200D}\u{1F3A8} \u{1F9D1}\u{200D}\u{1F3EB} \u{1F9D1}\u{200D}\u{1F3ED} \
+        \u{1F9D1}\u{200D}\u{1F4BB} \u{1F9D1}\u{200D}\u{1F4BC} \u{1F9D1}\u{200D}\u{1F527} \
+        \u{1F9D1}\u{200D}\u{1F52C} \u{1F9D1}\u{200D}\u{1F680} \u{1F9D1}\u{200D}\u{1F692} \
+        \u{1F9D1}\u{200D}\u{1F91D}\u{200D}\u{1F9D1} \u{1F9D1}\u{200D}\u{1F9AF} \
+        \u{1F9D1}\u{200D}\u{1F9AF}\u{200D}\u{27A1}\u{FE0F} \u{1F9D1}\u{200D}\u{1F9B0} \
+        \u{1F9D1}\u{200D}\u{1F9B1} \u{1F9D1}\u{200D}\u{1F9B2} \u{1F9D1}\u{200D}\u{1F9B3} \
+        \u{1F9D1}\u{200D}\u{1F9BC} \u{1F9D1}\u{200D}\u{1F9BC}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9D1}\u{200D}\u{1F9BD} \u{1F9D1}\u{200D}\u{1F9BD}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9D1}\u{200D}\u{1F9D1}\u{200D}\u{1F9D2} \
+        \u{1F9D1}\u{200D}\u{1F9D1}\u{200D}\u{1F9D2}\u{200D}\u{1F9D2} \
+        \u{1F9D1}\u{200D}\u{1F9D2} \u{1F9D1}\u{200D}\u{1F9D2}\u{200D}\u{1F9D2} \
+        \u{1F9D1}\u{200D}\u{1FA70} \u{1F9D1}\u{1F3FB}\u{200D}\u{2695}\u{FE0F} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{2696}\u{FE0F} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{2708}\u{FE0F} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F9D1}\u{1F3FC} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F9D1}\u{1F3FD} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F9D1}\u{1F3FE} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F9D1}\u{1F3FF} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F9D1}\u{1F3FC} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F9D1}\u{1F3FD} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F9D1}\u{1F3FE} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F9D1}\u{1F3FF} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1F33E} \u{1F9D1}\u{1F3FB}\u{200D}\u{1F373} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1F37C} \u{1F9D1}\u{1F3FB}\u{200D}\u{1F384} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1F393} \u{1F9D1}\u{1F3FB}\u{200D}\u{1F3A4} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1F3A8} \u{1F9D1}\u{1F3FB}\u{200D}\u{1F3EB} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1F3ED} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1F430}\u{200D}\u{1F9D1}\u{1F3FC} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1F430}\u{200D}\u{1F9D1}\u{1F3FD} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1F430}\u{200D}\u{1F9D1}\u{1F3FE} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1F430}\u{200D}\u{1F9D1}\u{1F3FF} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1F4BB} \u{1F9D1}\u{1F3FB}\u{200D}\u{1F4BC} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1F527} \u{1F9D1}\u{1F3FB}\u{200D}\u{1F52C} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1F680} \u{1F9D1}\u{1F3FB}\u{200D}\u{1F692} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}\u{1F3FB} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}\u{1F3FC} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}\u{1F3FD} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}\u{1F3FE} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}\u{1F3FF} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1F9AF} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1F9AF}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1F9B0} \u{1F9D1}\u{1F3FB}\u{200D}\u{1F9B1} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1F9B2} \u{1F9D1}\u{1F3FB}\u{200D}\u{1F9B3} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1F9BC} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1F9BC}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1F9BD} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1F9BD}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1FA70} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1FAEF}\u{200D}\u{1F9D1}\u{1F3FC} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1FAEF}\u{200D}\u{1F9D1}\u{1F3FD} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1FAEF}\u{200D}\u{1F9D1}\u{1F3FE} \
+        \u{1F9D1}\u{1F3FB}\u{200D}\u{1FAEF}\u{200D}\u{1F9D1}\u{1F3FF} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{2695}\u{FE0F} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{2696}\u{FE0F} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{2708}\u{FE0F} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F9D1}\u{1F3FB} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F9D1}\u{1F3FD} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F9D1}\u{1F3FE} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F9D1}\u{1F3FF} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F9D1}\u{1F3FB} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F9D1}\u{1F3FD} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F9D1}\u{1F3FE} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F9D1}\u{1F3FF} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1F33E} \u{1F9D1}\u{1F3FC}\u{200D}\u{1F373} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1F37C} \u{1F9D1}\u{1F3FC}\u{200D}\u{1F384} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1F393} \u{1F9D1}\u{1F3FC}\u{200D}\u{1F3A4} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1F3A8} \u{1F9D1}\u{1F3FC}\u{200D}\u{1F3EB} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1F3ED} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1F430}\u{200D}\u{1F9D1}\u{1F3FB} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1F430}\u{200D}\u{1F9D1}\u{1F3FD} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1F430}\u{200D}\u{1F9D1}\u{1F3FE} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1F430}\u{200D}\u{1F9D1}\u{1F3FF} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1F4BB} \u{1F9D1}\u{1F3FC}\u{200D}\u{1F4BC} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1F527} \u{1F9D1}\u{1F3FC}\u{200D}\u{1F52C} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1F680} \u{1F9D1}\u{1F3FC}\u{200D}\u{1F692} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}\u{1F3FB} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}\u{1F3FC} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}\u{1F3FD} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}\u{1F3FE} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}\u{1F3FF} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1F9AF} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1F9AF}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1F9B0} \u{1F9D1}\u{1F3FC}\u{200D}\u{1F9B1} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1F9B2} \u{1F9D1}\u{1F3FC}\u{200D}\u{1F9B3} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1F9BC} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1F9BC}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1F9BD} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1F9BD}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1FA70} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1FAEF}\u{200D}\u{1F9D1}\u{1F3FB} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1FAEF}\u{200D}\u{1F9D1}\u{1F3FD} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1FAEF}\u{200D}\u{1F9D1}\u{1F3FE} \
+        \u{1F9D1}\u{1F3FC}\u{200D}\u{1FAEF}\u{200D}\u{1F9D1}\u{1F3FF} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{2695}\u{FE0F} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{2696}\u{FE0F} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{2708}\u{FE0F} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F9D1}\u{1F3FB} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F9D1}\u{1F3FC} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F9D1}\u{1F3FE} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F9D1}\u{1F3FF} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F9D1}\u{1F3FB} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F9D1}\u{1F3FC} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F9D1}\u{1F3FE} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F9D1}\u{1F3FF} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1F33E} \u{1F9D1}\u{1F3FD}\u{200D}\u{1F373} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1F37C} \u{1F9D1}\u{1F3FD}\u{200D}\u{1F384} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1F393} \u{1F9D1}\u{1F3FD}\u{200D}\u{1F3A4} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1F3A8} \u{1F9D1}\u{1F3FD}\u{200D}\u{1F3EB} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1F3ED} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1F430}\u{200D}\u{1F9D1}\u{1F3FB} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1F430}\u{200D}\u{1F9D1}\u{1F3FC} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1F430}\u{200D}\u{1F9D1}\u{1F3FE} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1F430}\u{200D}\u{1F9D1}\u{1F3FF} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1F4BB} \u{1F9D1}\u{1F3FD}\u{200D}\u{1F4BC} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1F527} \u{1F9D1}\u{1F3FD}\u{200D}\u{1F52C} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1F680} \u{1F9D1}\u{1F3FD}\u{200D}\u{1F692} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}\u{1F3FB} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}\u{1F3FC} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}\u{1F3FD} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}\u{1F3FE} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}\u{1F3FF} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1F9AF} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1F9AF}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1F9B0} \u{1F9D1}\u{1F3FD}\u{200D}\u{1F9B1} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1F9B2} \u{1F9D1}\u{1F3FD}\u{200D}\u{1F9B3} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1F9BC} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1F9BC}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1F9BD} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1F9BD}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1FA70} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1FAEF}\u{200D}\u{1F9D1}\u{1F3FB} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1FAEF}\u{200D}\u{1F9D1}\u{1F3FC} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1FAEF}\u{200D}\u{1F9D1}\u{1F3FE} \
+        \u{1F9D1}\u{1F3FD}\u{200D}\u{1FAEF}\u{200D}\u{1F9D1}\u{1F3FF} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{2695}\u{FE0F} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{2696}\u{FE0F} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{2708}\u{FE0F} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F9D1}\u{1F3FB} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F9D1}\u{1F3FC} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F9D1}\u{1F3FD} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F9D1}\u{1F3FF} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F9D1}\u{1F3FB} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F9D1}\u{1F3FC} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F9D1}\u{1F3FD} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F9D1}\u{1F3FF} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1F33E} \u{1F9D1}\u{1F3FE}\u{200D}\u{1F373} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1F37C} \u{1F9D1}\u{1F3FE}\u{200D}\u{1F384} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1F393} \u{1F9D1}\u{1F3FE}\u{200D}\u{1F3A4} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1F3A8} \u{1F9D1}\u{1F3FE}\u{200D}\u{1F3EB} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1F3ED} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1F430}\u{200D}\u{1F9D1}\u{1F3FB} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1F430}\u{200D}\u{1F9D1}\u{1F3FC} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1F430}\u{200D}\u{1F9D1}\u{1F3FD} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1F430}\u{200D}\u{1F9D1}\u{1F3FF} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1F4BB} \u{1F9D1}\u{1F3FE}\u{200D}\u{1F4BC} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1F527} \u{1F9D1}\u{1F3FE}\u{200D}\u{1F52C} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1F680} \u{1F9D1}\u{1F3FE}\u{200D}\u{1F692} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}\u{1F3FB} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}\u{1F3FC} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}\u{1F3FD} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}\u{1F3FE} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}\u{1F3FF} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1F9AF} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1F9AF}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1F9B0} \u{1F9D1}\u{1F3FE}\u{200D}\u{1F9B1} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1F9B2} \u{1F9D1}\u{1F3FE}\u{200D}\u{1F9B3} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1F9BC} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1F9BC}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1F9BD} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1F9BD}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1FA70} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1FAEF}\u{200D}\u{1F9D1}\u{1F3FB} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1FAEF}\u{200D}\u{1F9D1}\u{1F3FC} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1FAEF}\u{200D}\u{1F9D1}\u{1F3FD} \
+        \u{1F9D1}\u{1F3FE}\u{200D}\u{1FAEF}\u{200D}\u{1F9D1}\u{1F3FF} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{2695}\u{FE0F} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{2696}\u{FE0F} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{2708}\u{FE0F} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F9D1}\u{1F3FB} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F9D1}\u{1F3FC} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F9D1}\u{1F3FD} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F9D1}\u{1F3FE} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F9D1}\u{1F3FB} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F9D1}\u{1F3FC} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F9D1}\u{1F3FD} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F9D1}\u{1F3FE} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1F33E} \u{1F9D1}\u{1F3FF}\u{200D}\u{1F373} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1F37C} \u{1F9D1}\u{1F3FF}\u{200D}\u{1F384} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1F393} \u{1F9D1}\u{1F3FF}\u{200D}\u{1F3A4} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1F3A8} \u{1F9D1}\u{1F3FF}\u{200D}\u{1F3EB} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1F3ED} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1F430}\u{200D}\u{1F9D1}\u{1F3FB} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1F430}\u{200D}\u{1F9D1}\u{1F3FC} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1F430}\u{200D}\u{1F9D1}\u{1F3FD} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1F430}\u{200D}\u{1F9D1}\u{1F3FE} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1F4BB} \u{1F9D1}\u{1F3FF}\u{200D}\u{1F4BC} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1F527} \u{1F9D1}\u{1F3FF}\u{200D}\u{1F52C} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1F680} \u{1F9D1}\u{1F3FF}\u{200D}\u{1F692} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}\u{1F3FB} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}\u{1F3FC} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}\u{1F3FD} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}\u{1F3FE} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}\u{1F3FF} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1F9AF} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1F9AF}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1F9B0} \u{1F9D1}\u{1F3FF}\u{200D}\u{1F9B1} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1F9B2} \u{1F9D1}\u{1F3FF}\u{200D}\u{1F9B3} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1F9BC} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1F9BC}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1F9BD} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1F9BD}\u{200D}\u{27A1}\u{FE0F} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1FA70} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1FAEF}\u{200D}\u{1F9D1}\u{1F3FB} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1FAEF}\u{200D}\u{1F9D1}\u{1F3FC} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1FAEF}\u{200D}\u{1F9D1}\u{1F3FD} \
+        \u{1F9D1}\u{1F3FF}\u{200D}\u{1FAEF}\u{200D}\u{1F9D1}\u{1F3FE} \
+        \u{1F9D4}\u{200D}\u{2640}\u{FE0F} \u{1F9D4}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9D4}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D4}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9D4}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D4}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9D4}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D4}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9D4}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D4}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9D4}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D4}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F9D6}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D6}\u{200D}\u{2642}\u{FE0F} \u{1F9D6}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D6}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9D6}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D6}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9D6}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D6}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9D6}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D6}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9D6}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D6}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F9D7}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D7}\u{200D}\u{2642}\u{FE0F} \u{1F9D7}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D7}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9D7}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D7}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9D7}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D7}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9D7}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D7}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9D7}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D7}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F9D8}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D8}\u{200D}\u{2642}\u{FE0F} \u{1F9D8}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D8}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9D8}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D8}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9D8}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D8}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9D8}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D8}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9D8}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D8}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F9D9}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D9}\u{200D}\u{2642}\u{FE0F} \u{1F9D9}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D9}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9D9}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D9}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9D9}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D9}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9D9}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D9}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9D9}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9D9}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F9DA}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9DA}\u{200D}\u{2642}\u{FE0F} \u{1F9DA}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9DA}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9DA}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9DA}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9DA}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9DA}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9DA}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9DA}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9DA}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9DA}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F9DB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9DB}\u{200D}\u{2642}\u{FE0F} \u{1F9DB}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9DB}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9DB}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9DB}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9DB}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9DB}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9DB}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9DB}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9DB}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9DB}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F9DC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9DC}\u{200D}\u{2642}\u{FE0F} \u{1F9DC}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9DC}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9DC}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9DC}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9DC}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9DC}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9DC}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9DC}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9DC}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9DC}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F9DD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9DD}\u{200D}\u{2642}\u{FE0F} \u{1F9DD}\u{1F3FB}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9DD}\u{1F3FB}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9DD}\u{1F3FC}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9DD}\u{1F3FC}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9DD}\u{1F3FD}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9DD}\u{1F3FD}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9DD}\u{1F3FE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9DD}\u{1F3FE}\u{200D}\u{2642}\u{FE0F} \
+        \u{1F9DD}\u{1F3FF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9DD}\u{1F3FF}\u{200D}\u{2642}\u{FE0F} \u{1F9DE}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9DE}\u{200D}\u{2642}\u{FE0F} \u{1F9DF}\u{200D}\u{2640}\u{FE0F} \
+        \u{1F9DF}\u{200D}\u{2642}\u{FE0F} \u{1FAF1}\u{1F3FB}\u{200D}\u{1FAF2}\u{1F3FC} \
+        \u{1FAF1}\u{1F3FB}\u{200D}\u{1FAF2}\u{1F3FD} \
+        \u{1FAF1}\u{1F3FB}\u{200D}\u{1FAF2}\u{1F3FE} \
+        \u{1FAF1}\u{1F3FB}\u{200D}\u{1FAF2}\u{1F3FF} \
+        \u{1FAF1}\u{1F3FC}\u{200D}\u{1FAF2}\u{1F3FB} \
+        \u{1FAF1}\u{1F3FC}\u{200D}\u{1FAF2}\u{1F3FD} \
+        \u{1FAF1}\u{1F3FC}\u{200D}\u{1FAF2}\u{1F3FE} \
+        \u{1FAF1}\u{1F3FC}\u{200D}\u{1FAF2}\u{1F3FF} \
+        \u{1FAF1}\u{1F3FD}\u{200D}\u{1FAF2}\u{1F3FB} \
+        \u{1FAF1}\u{1F3FD}\u{200D}\u{1FAF2}\u{1F3FC} \
+        \u{1FAF1}\u{1F3FD}\u{200D}\u{1FAF2}\u{1F3FE} \
+        \u{1FAF1}\u{1F3FD}\u{200D}\u{1FAF2}\u{1F3FF} \
+        \u{1FAF1}\u{1F3FE}\u{200D}\u{1FAF2}\u{1F3FB} \
+        \u{1FAF1}\u{1F3FE}\u{200D}\u{1FAF2}\u{1F3FC} \
+        \u{1FAF1}\u{1F3FE}\u{200D}\u{1FAF2}\u{1F3FD} \
+        \u{1FAF1}\u{1F3FE}\u{200D}\u{1FAF2}\u{1F3FF} \
+        \u{1FAF1}\u{1F3FF}\u{200D}\u{1FAF2}\u{1F3FB} \
+        \u{1FAF1}\u{1F3FF}\u{200D}\u{1FAF2}\u{1F3FC} \
+        \u{1FAF1}\u{1F3FF}\u{200D}\u{1FAF2}\u{1F3FD} \
+        \u{1FAF1}\u{1F3FF}\u{200D}\u{1FAF2}\u{1F3FE}"),
+];
+
 /// The simple lower case mapping: runs of code points that map by one difference, in order. A run is its
 /// first code point in bits 0 to 20 of the first word, how many code points it maps in
 /// bits 21 to 30, bit 31 set when they are two apart, and the difference to add in the

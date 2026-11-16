@@ -13,6 +13,8 @@ unicode = "17.0.0"
 "SpecialCasing.txt" = "sha256:efc25faf19de21b92c1194c111c932e03d2a5eaf18194e33f1156e96de4c9588"
 "UnicodeData.txt" = "sha256:2e1efc1dcb59c575eedf5ccae60f95229f706ee6d031835247d843c11d96470c"
 "emoji-data.txt" = "sha256:2cb2bb9455cda83e8481541ecf5b6dfda66a3bb89efa3fa7c5297eccf607b72b"
+"emoji-sequences.txt" = "sha256:12cc8267dc33cbd11ed32bcf6fc5dc2ad9c7a77bae1bdfba2f41b1b9b3ead8dd"
+"emoji-zwj-sequences.txt" = "sha256:5b25441daed2322b068c5e70cda522946a4f0274df864445a1965a92e5fc5cad"
 
 [test_inputs]
 "NormalizationTest.txt" = "sha256:5019ffd530751a741900c849c0e010332f142a3612234639bd200b82138a87db"

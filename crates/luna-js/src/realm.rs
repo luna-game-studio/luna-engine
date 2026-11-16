@@ -59,11 +59,15 @@ pub enum Intrinsic {
     Json,
     Date,
     DatePrototype,
+    RegExp,
+    RegExpPrototype,
+    IteratorPrototype,
+    RegExpStringIteratorPrototype,
 }
 
 impl Intrinsic {
     /// How many intrinsics a realm's table has room for.
-    const COUNT: usize = Intrinsic::DatePrototype as usize + 1;
+    const COUNT: usize = Intrinsic::RegExpStringIteratorPrototype as usize + 1;
 }
 
 /// The prototypes of `Error` and of the native errors.

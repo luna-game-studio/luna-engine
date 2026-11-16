@@ -692,6 +692,12 @@ impl Heap {
         self.state().cap.set(cap.unwrap_or(u64::MAX));
     }
 
+    /// How many more bytes fit under the cap as the heap is.
+    pub fn room_under_cap(&self) -> u64 {
+        let state = self.state();
+        state.cap.get().saturating_sub(state.accounted.get())
+    }
+
     /// Whether `size` more bytes fit under the cap as the heap is.
     pub fn within_cap(&self, size: u64) -> bool {
         let state = self.state();
