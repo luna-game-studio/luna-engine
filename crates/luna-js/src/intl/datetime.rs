@@ -162,10 +162,18 @@ fn supported_locales_of(call: &mut Call<'_>, _: Value, args: &[Value]) -> Comple
     negotiate::supported_locales_of(call.rt, &data_available, args)
 }
 
-/// `Intl.DateTimeFormat(...)` without `new`: a new one all the same.
-fn call(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
+/// `Intl.DateTimeFormat(...)` without `new`: a new one all the same, chained onto `this`
+/// when it is an instance.
+fn call(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     let constructor = call.rt.intrinsic(Intrinsic::IntlDateTimeFormat);
-    construct_with(call.rt, &constructor, args)
+    let made = construct_with(call.rt, &constructor, args)?;
+    super::chain(call.rt, made, Intrinsic::IntlDateTimeFormat, &this)
+}
+
+/// UnwrapDateTimeFormat.
+fn unwrapped(rt: &mut Runtime, this: Value) -> Result<Value, Exception> {
+    let has = |slots: &Slots| matches!(slots, Slots::DateTimeFormat(_));
+    super::unwrap(rt, this, Intrinsic::IntlDateTimeFormat, has)
 }
 
 fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
@@ -847,6 +855,7 @@ fn join(rt: &mut Runtime, parts: &[DatePart]) -> Completion {
 
 /// The getter of `format`: a function bound to this `DateTimeFormat`, made once.
 fn format_getter(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
+    let this = unwrapped(call.rt, this)?;
     let bound = this_slots(call.rt, &this, "format")?.bound_format.clone();
     if !bound.is_undefined() {
         return Ok(bound);
@@ -989,6 +998,7 @@ fn format_range_to_parts(call: &mut Call<'_>, this: Value, args: &[Value]) -> Co
 
 fn resolved_options(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
     let rt = &mut *call.rt;
+    let this = unwrapped(rt, this)?;
     let slots = this_slots(rt, &this, "resolvedOptions")?;
     let mut texts: Vec<(&str, String)> = vec![
         ("locale", slots.locale.clone()),

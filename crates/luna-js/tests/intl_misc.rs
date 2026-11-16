@@ -203,6 +203,18 @@ fn relative_time_format_numeric_auto_says_yesterday_and_tomorrow() {
 }
 
 #[test]
+fn relative_time_format_reads_no_option_inherited_from_object_prototype() {
+    // Its NumberFormat's options are an object without a prototype.
+    let source = r#"
+        var names = ["localeMatcher", "numberingSystem", "style", "numeric", "minimumIntegerDigits", "useGrouping"];
+        for (var i = 0; i < names.length; i++) Object.defineProperty(Object.prototype, names[i], { get: function () { throw new Error("read"); }, configurable: true });
+        show(function () { return new Intl.RelativeTimeFormat("en").format(2, "day"); });
+        for (var i = 0; i < names.length; i++) delete Object.prototype[names[i]];
+    "#;
+    assert_eq!(printed(source), "in 2 days\n");
+}
+
+#[test]
 fn relative_time_format_to_parts_carries_the_numbers_unit() {
     let source = r#"
         print(parts(rtf("en").formatToParts(-1234.5, "day")));
@@ -278,6 +290,17 @@ fn duration_format_rejects_mixed_signs_and_non_integral_fields() {
     assert_eq!(
         printed(source),
         "RangeError\nRangeError\nTypeError\nRangeError\nRangeError\nTypeError\nRangeError\nRangeError\nRangeError\nTypeError\n"
+    );
+}
+
+#[test]
+fn duration_format_writes_numeric_units_without_grouping() {
+    let source = r#"
+        print(df("en", { style: "digital" }).format({ hours: 1234, minutes: 1234567, seconds: 12345678 }), "|", df("en", { hours: "numeric" }).format({ hours: 1234567, minutes: 20, seconds: 45 }), "|", df("en").format({ years: 1234, hours: 1234 }));
+    "#;
+    assert_eq!(
+        printed(source),
+        "1234:1234567:12345678 | 1234567:20:45 | 1,234 yrs, 1,234 hr\n"
     );
 }
 

@@ -330,3 +330,27 @@ fn a_long_format_stops_on_a_small_budget() {
     let thrown = host.run("work.js", "f.format(long);").unwrap_err();
     assert_eq!(thrown.terminated, Some(luna_js::limits::Terminated::Fuel));
 }
+
+#[test]
+fn number_format_called_on_one_of_its_instances_chains_through_a_symbol() {
+    // ECMA-402's legacy constructor: the new NumberFormat sits on the object under
+    // %Intl%.[[FallbackSymbol]], which `format` and `resolvedOptions` unwrap; formatToParts
+    // needs the slots themselves (official QuickJS unwraps there too).
+    let source = r#"
+        var o = Object.create(Intl.NumberFormat.prototype);
+        var r = Intl.NumberFormat.call(o, "de");
+        var symbols = Object.getOwnPropertySymbols(o), d = Object.getOwnPropertyDescriptor(o, symbols[0]);
+        print(r === o, symbols.length, String(symbols[0]), d.writable, d.enumerable, d.configurable, d.value instanceof Intl.NumberFormat);
+        print(Intl.NumberFormat.prototype.resolvedOptions.call(o).locale, Object.getOwnPropertyDescriptor(Intl.NumberFormat.prototype, "format").get.call(o)(1234.5));
+        show(function () { return Intl.NumberFormat.prototype.formatToParts.call(o, 1); });
+        show(function () { return Intl.NumberFormat.call({}, "de") instanceof Intl.NumberFormat; });
+        show(function () { return new Intl.NumberFormat("de") === Intl.NumberFormat.call(Object.create(Intl.NumberFormat.prototype)); });
+        var frozen = Object.preventExtensions(Object.create(Intl.NumberFormat.prototype));
+        show(function () { return Intl.NumberFormat.call(frozen); });
+    "#;
+    assert_eq!(
+        printed(source),
+        "true 1 Symbol(IntlLegacyConstructedSymbol) false false false true\n\
+         de 1.234,5\nTypeError\ntrue\nfalse\nTypeError\n"
+    );
+}

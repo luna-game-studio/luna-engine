@@ -35,7 +35,7 @@ pub mod timezone;
 use crate::atom::{Atom, Name};
 use crate::heap::{Tracer, Value};
 use crate::limits::BYTES_PER_UNIT;
-use crate::object::{Call, Class, Completion, Flags, JsObject, NativeFn, Object};
+use crate::object::{Call, Class, Completion, Descriptor, Flags, JsObject, NativeFn, Object};
 use crate::realm::Intrinsic;
 use crate::runtime::{Exception, Runtime};
 use crate::string::JsString;
@@ -99,6 +99,8 @@ impl Slots {
 pub(crate) fn install(rt: &mut Runtime) {
     let intl = rt.new_object();
     rt.set_intrinsic(Intrinsic::Intl, intl.clone().into());
+    let fallback = rt.new_symbol(Some("IntlLegacyConstructedSymbol"));
+    rt.set_intrinsic(Intrinsic::IntlFallbackSymbol, fallback.into());
     rt.methods(
         &intl,
         &[
@@ -124,6 +126,54 @@ pub(crate) fn install(rt: &mut Runtime) {
         tag,
         Flags::CONFIGURABLE,
     );
+}
+
+/// ChainNumberFormat and ChainDateTimeFormat, ECMA-402's legacy constructor: called on an
+/// instance of `constructor`, the format `made` is defined on it under
+/// %Intl%.[[FallbackSymbol]] and the instance returned; otherwise `made`.
+pub(crate) fn chain(
+    rt: &mut Runtime,
+    made: Value,
+    constructor: Intrinsic,
+    this: &Value,
+) -> Completion {
+    let target = rt.intrinsic(constructor);
+    let Some(object) = this.to_ref::<JsObject>() else {
+        return Ok(made);
+    };
+    if !rt.ordinary_has_instance(&target, this)? {
+        return Ok(made);
+    }
+    let symbol = rt.intrinsic(Intrinsic::IntlFallbackSymbol);
+    let key = rt.to_property_key(&symbol)?;
+    let descriptor = Descriptor::data(made, Flags::NONE);
+    if !rt.define_own_property(&object, &key, &descriptor)? {
+        return Err(rt.type_error("the legacy-constructed format cannot be defined"));
+    }
+    Ok(this.clone())
+}
+
+/// UnwrapNumberFormat and UnwrapDateTimeFormat: for an instance of `constructor` without
+/// the slots `has` looks for, the format under %Intl%.[[FallbackSymbol]]; else `value`.
+pub(crate) fn unwrap(
+    rt: &mut Runtime,
+    value: Value,
+    constructor: Intrinsic,
+    has: fn(&Slots) -> bool,
+) -> Result<Value, Exception> {
+    let Some(object) = value.to_ref::<JsObject>() else {
+        return Err(rt.type_error("the format is not an object"));
+    };
+    if rt.intl_slots(&value).is_some_and(has) {
+        return Ok(value);
+    }
+    let target = rt.intrinsic(constructor);
+    if !rt.ordinary_has_instance(&target, &value)? {
+        return Ok(value);
+    }
+    let symbol = rt.intrinsic(Intrinsic::IntlFallbackSymbol);
+    let key = rt.to_property_key(&symbol)?;
+    rt.get(&object, key.atom(), &value)
 }
 
 /// A property of an Intl prototype: a method, or an accessor with a getter.

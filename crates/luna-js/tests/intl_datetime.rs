@@ -385,3 +385,20 @@ fn a_format_is_charged_for_each_part_it_makes() {
     let used = host.rt.fuel_used() - before - "f.format(0);".len() as u64;
     assert!(used >= 17, "{used}");
 }
+
+#[test]
+fn date_time_format_called_on_one_of_its_instances_chains_through_a_symbol() {
+    let source = r#"
+        var o = Object.create(Intl.DateTimeFormat.prototype);
+        var r = Intl.DateTimeFormat.call(o, "en", { timeZone: "UTC" });
+        var symbols = Object.getOwnPropertySymbols(o);
+        print(r === o, symbols.length, String(symbols[0]));
+        print(Intl.DateTimeFormat.prototype.resolvedOptions.call(o).locale, Object.getOwnPropertyDescriptor(Intl.DateTimeFormat.prototype, "format").get.call(o)(0));
+        show(function () { return Intl.DateTimeFormat.prototype.formatToParts.call(o, 0); });
+        show(function () { return Intl.Collator.call(Object.create(Intl.Collator.prototype)) instanceof Intl.Collator; });
+    "#;
+    assert_eq!(
+        printed(source),
+        "true 1 Symbol(IntlLegacyConstructedSymbol)\nen 1/1/1970\nTypeError\ntrue\n"
+    );
+}

@@ -463,10 +463,22 @@ fn partition(
     let slots = slots_of(rt, this, method)?;
     let mut sink = Collect::default();
     let _ = slots.formatter.format(&duration).write_to_parts(&mut sink);
-    let mut parts = Vec::new();
+    let styles = slots.units;
+    let numeric = |unit: Option<&str>| {
+        let at = SINGULAR.iter().position(|singular| Some(*singular) == unit);
+        at.is_some_and(|at| matches!(styles[at].0, "numeric" | "2-digit" | "fractional"))
+    };
+    let mut parts: Vec<number::Part3> = Vec::new();
     for (kind, text, unit) in sink.out {
+        // A numeric unit is written without grouping (useGrouping false).
+        if kind == "group" && numeric(unit) {
+            continue;
+        }
         if kind != "unit" {
-            parts.push((kind, text, unit));
+            match parts.last_mut() {
+                Some((last, so_far, of)) if *last == kind && *of == unit => so_far.push_str(&text),
+                _ => parts.push((kind, text, unit)),
+            }
             continue;
         }
         let name = text.trim_matches(char::is_whitespace);

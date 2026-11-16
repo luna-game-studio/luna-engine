@@ -80,3 +80,12 @@ kind("toLocaleString of an invalid date", function () { return new Date(NaN).toL
 kind("supportedLocalesOf", function () {
     return Intl.DateTimeFormat.supportedLocalesOf(["en-US", "de", "zh-Hant-TW"]).join();
 });
+
+// ECMA-402's legacy constructor: DateTimeFormat called on one of its instances.
+kind("legacy call", function () {
+    var o = Object.create(Intl.DateTimeFormat.prototype);
+    var r = Intl.DateTimeFormat.call(o, "de", { timeZone: "UTC" });
+    var symbols = Object.getOwnPropertySymbols(o);
+    return (r === o) + " " + symbols.length + " " + String(symbols[0]) + " " +
+        Intl.DateTimeFormat.prototype.resolvedOptions.call(o).locale;
+});

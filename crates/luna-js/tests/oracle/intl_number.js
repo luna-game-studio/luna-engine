@@ -11,8 +11,9 @@
 // comparing it, leaves the significant digits out of resolvedOptions when no option gave
 // them though they take part in the rounding (compact notation's default, a roundingPriority
 // other than "auto"), reports the default fraction digits beside significant digits that
-// alone decide the rounding, and resolves PluralRules' roundingMode to "halfEven" and its
-// significant digits to none.
+// alone decide the rounding, resolves PluralRules' roundingMode to "halfEven" and its
+// significant digits to none, and unwraps a legacy-constructed NumberFormat in
+// formatToParts too.
 
 function kind(what, operation) {
     try {
@@ -115,3 +116,15 @@ kind("plural bad type", function () { return new Intl.PluralRules("en", { type: 
 kind("plural call", function () { return Intl.PluralRules("en"); });
 kind("selectRange without end", function () { return new Intl.PluralRules("en").selectRange(1); });
 kind("selectRange of NaN", function () { return new Intl.PluralRules("en").selectRange(1, NaN); });
+
+// ECMA-402's legacy constructor: NumberFormat called on one of its instances.
+kind("legacy call", function () {
+    var o = Object.create(Intl.NumberFormat.prototype);
+    var r = Intl.NumberFormat.call(o, "de");
+    var symbols = Object.getOwnPropertySymbols(o);
+    return (r === o) + " " + symbols.length + " " + String(symbols[0]) + " " +
+        Intl.NumberFormat.prototype.resolvedOptions.call(o).locale;
+});
+kind("legacy call on a plain object", function () {
+    return Intl.NumberFormat.call({}, "de").resolvedOptions().locale;
+});

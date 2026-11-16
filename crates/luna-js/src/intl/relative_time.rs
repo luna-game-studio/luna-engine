@@ -92,7 +92,7 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
         options::get_string(rt, &options, "numeric", &["always", "auto"], Some("always"))?;
     let locale = resolved.locale.to_string();
     let numbering_system = resolved.value("nu").to_string();
-    let number_options = rt.new_object();
+    let number_options = rt.object_with_proto(&Value::NULL);
     let nu = rt.string(&numbering_system).into();
     rt.put_named(&number_options, "numberingSystem", nu)?;
     let constructor = rt.intrinsic(Intrinsic::IntlNumberFormat);
