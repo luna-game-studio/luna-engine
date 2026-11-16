@@ -128,7 +128,8 @@ impl Accounted for JsObject {
 
     fn extra(&self) -> u64 {
         let class = match &self.class {
-            Class::Array(Some(elements)) => 8 * elements.len() as u64,
+            // What the vector holds, which a pop or a lower length keeps until it shrinks.
+            Class::Array(Some(elements)) => 8 * elements.capacity() as u64,
             Class::Function(function) => function.accounted(),
             Class::BoundFunction(bound) => 56 + 8 * bound.args.len() as u64,
             Class::ArrayIterator(_) | Class::StringIterator(_) => 24,
@@ -993,6 +994,7 @@ impl Runtime {
             {
                 // The last element: a hole past the others, which the array keeps fast.
                 elements.pop();
+                array::fit(elements);
                 self.heap.reaccount(object);
                 return Ok(true);
             }

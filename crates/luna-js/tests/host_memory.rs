@@ -450,3 +450,20 @@ fn collections_and_what_holds_cells_weakly_count_what_they_hold_against_the_cap(
         ],
     );
 }
+
+#[test]
+fn arrays_emptied_by_pop_splice_or_a_lower_length_hold_no_more_than_they_count() {
+    let mut failed = Vec::new();
+    for empty in ["while (a.length) a.pop();", "a.splice(0);", "a.length = 0;"] {
+        let work = format!(
+            "var keep = [];
+             for (;;) {{ var a = []; for (var i = 0; i < 100000; i++) a.push(i); {empty} keep.push(a); }}"
+        );
+        // Out of fuel or of memory, either way with the host holding less than twice the cap.
+        let (_, peak) = peak_during("", &work);
+        if peak >= 2 * CAP as usize {
+            failed.push(format!("{empty}: the host held {} MiB more", peak >> 20));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}

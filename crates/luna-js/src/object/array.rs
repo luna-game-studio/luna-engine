@@ -192,6 +192,7 @@ impl Runtime {
         let mut reached = new_length;
         if let Some(elements) = self.fast_elements_mut(array) {
             elements.truncate(new_length as usize);
+            fit(elements);
             self.heap.reaccount(array);
         } else {
             // From the last element down, stopping at the first that cannot be deleted.
@@ -230,5 +231,13 @@ impl Runtime {
         } else {
             f64::NAN
         })
+    }
+}
+
+/// Gives back what a fast array's vector holds once it shrank below a quarter of it,
+/// keeping room for twice what it has: the copy is paid for by the elements taken out.
+pub(crate) fn fit(elements: &mut Vec<Value>) {
+    if elements.capacity() > 64 && elements.len() < elements.capacity() / 4 {
+        elements.shrink_to(2 * elements.len());
     }
 }
