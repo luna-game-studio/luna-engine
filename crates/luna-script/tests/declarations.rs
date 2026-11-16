@@ -165,3 +165,107 @@ fn channel_options_take_a_default() {
         "{channel}"
     );
 }
+
+/// The names `lib.luna.d.ts` declares as values (`declare var`, `declare function`) and the
+/// members of each interface it declares, merged across declarations.
+fn lib_globals() -> (
+    BTreeSet<String>,
+    std::collections::BTreeMap<String, BTreeSet<String>>,
+) {
+    use oxc_ast::ast::{PropertyKey, TSSignature};
+    let mut app = common::app();
+    let files = luna_script::declarations(&mut app);
+    let lib = files.iter().find(|(f, _)| f == "lib.luna.d.ts");
+    let (_, text) = lib.expect("lib.luna.d.ts is among the declarations");
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, text, SourceType::d_ts()).parse();
+    let errors: Vec<_> = parsed.diagnostics.errors().map(|e| e.to_string()).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut values = BTreeSet::new();
+    let mut interfaces: std::collections::BTreeMap<String, BTreeSet<String>> = Default::default();
+    for s in &parsed.program.body {
+        match s {
+            Statement::VariableDeclaration(v) => {
+                let ids = v
+                    .declarations
+                    .iter()
+                    .filter_map(|d| d.id.get_identifier_name());
+                values.extend(ids.map(|n| n.to_string()));
+            }
+            Statement::FunctionDeclaration(f) => {
+                values.extend(f.id.as_ref().map(|i| i.name.to_string()));
+            }
+            Statement::TSInterfaceDeclaration(i) => {
+                let members = interfaces.entry(i.id.name.to_string()).or_default();
+                for m in &i.body.body {
+                    let key = match m {
+                        TSSignature::TSPropertySignature(p) => &p.key,
+                        TSSignature::TSMethodSignature(m) => &m.key,
+                        _ => continue,
+                    };
+                    if let PropertyKey::StaticIdentifier(k) = key {
+                        members.insert(k.name.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    (values, interfaces)
+}
+
+#[test]
+fn the_lib_leaves_out_every_pruned_global() {
+    let (values, interfaces) = lib_globals();
+    for kept in [
+        "Math",
+        "Map",
+        "Array",
+        "Object",
+        "Number",
+        "JSON",
+        "Promise",
+        "Float32Array",
+    ] {
+        assert!(values.contains(kept), "{kept} is declared");
+    }
+    for pruned in [
+        "Date",
+        "performance",
+        "setTimeout",
+        "setInterval",
+        "WeakRef",
+        "FinalizationRegistry",
+        "SharedArrayBuffer",
+        "Atomics",
+        "eval",
+        "Function",
+    ] {
+        assert!(!values.contains(pruned), "{pruned} is declared");
+    }
+    let math = &interfaces["Math"];
+    assert!(math.contains("sin") && !math.contains("random"), "{math:?}");
+}
+
+#[test]
+fn the_tsconfig_sets_no_lib_and_maps_each_module() {
+    let mut app = common::app();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    let files = luna_script::declarations(&mut app);
+    let tsconfig = files.iter().find(|(f, _)| f == "tsconfig.json").unwrap();
+    let tsconfig: serde_json::Value = serde_json::from_str(&tsconfig.1).unwrap();
+    let options = &tsconfig["compilerOptions"];
+    assert_eq!(options["noLib"], true, "{tsconfig}");
+    assert_eq!(tsconfig["files"], json!(["lib.luna.d.ts"]), "{tsconfig}");
+    let declared: BTreeSet<&str> = (files.iter())
+        .map(|(f, _)| f.as_str())
+        .filter(|f| f.ends_with(".d.ts") && *f != "lib.luna.d.ts")
+        .collect();
+    assert!(declared.contains("luna.scene.d.ts"), "{declared:?}");
+    let paths = options["paths"].as_object().unwrap();
+    assert_eq!(paths.len(), declared.len(), "{paths:?}");
+    for file in declared {
+        let module = file.trim_end_matches(".d.ts");
+        assert_eq!(paths[module], json!([format!("./{file}")]), "{module}");
+    }
+}

@@ -36,11 +36,11 @@ fn sorted(mut list: Vec<String>) -> Json {
     json!(list)
 }
 
-/// The JSON of `desc` in a contract file: its descriptor ([`luna_app::reflect::describe`])
-/// with each field's default as a value of the data model, as entity files write it.
+/// The JSON of `desc` in a contract file: its descriptor ([`luna_app::reflect::describe`],
+/// whose `default` a script's types take) with each field's default as a value of the data
+/// model, as entity files write it.
 fn component(registry: &Registry, desc: &ComponentDesc) -> Json {
     let mut j = luna_app::reflect::describe(desc);
-    j.as_object_mut().unwrap().remove("default");
     let default = desc.default_bytes();
     for (f, out) in desc.fields.iter().zip(j["fields"].as_array_mut().unwrap()) {
         let span = f.offset as usize..(f.offset + f.kind.size() * f.count) as usize;
@@ -52,12 +52,33 @@ fn component(registry: &Registry, desc: &ComponentDesc) -> Json {
         let default = field_value(registry, &plain, &default[span], &BTreeMap::new(), &[]);
         out["default"] = default.to_json();
     }
+    // A default that is not finite is null in the descriptor's default; it takes the value its
+    // field writes ("nan", "inf" or "-inf") instead.
+    let fields: Vec<(String, Json)> = (j["fields"].as_array().unwrap().iter())
+        .map(|f| {
+            (
+                f["name"].as_str().unwrap().to_string(),
+                f["default"].clone(),
+            )
+        })
+        .collect();
+    if let Some(Json::Object(d)) = j.get_mut("default") {
+        for (name, field) in fields {
+            let has_null =
+                |v: &Json| v.is_null() || v.as_array().is_some_and(|a| a.iter().any(Json::is_null));
+            if d.get(&name).is_some_and(has_null) {
+                d.insert(name, field);
+            }
+        }
+    }
     j
 }
 
-/// The contract file of the module `exports` describes, as JSON: its components, its blobs and
-/// which of them have a codec, the data kinds whose component it owns, and the importers among
-/// the API tables it provides, with their versions, extensions and settings components.
+/// The contract file of the module `exports` describes, as JSON: its components, its channels
+/// (record, capacity and payload bound), its blobs and which of them have a codec, the data
+/// kinds whose component it owns, the descriptions of the API tables it provides, and the
+/// importers among them, with their versions, extensions and settings components. A script's
+/// types come from the components, channels and tables of the modules it imports.
 pub(crate) fn contract(
     registry: &Registry,
     exports: &ModuleExports,
@@ -100,9 +121,22 @@ pub(crate) fn contract(
             j
         })
         .collect();
+    let mut channels: Vec<Json> = (owned.channels.iter())
+        .filter_map(|n| registry.channel_desc(registry.channel_id(n)?))
+        .map(|d| {
+            let mut j = luna_app::reflect::describe_channel(d);
+            j["name"] = json!(d.record.name);
+            j
+        })
+        .collect();
+    channels.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    let mut apis = exports.apis.clone();
+    apis.sort_by(|a, b| a["api"]["name"].as_str().cmp(&b["api"]["name"].as_str()));
     let file = json!({
         "contract": exports.manifest.name,
         "components": descs.into_iter().map(|d| component(registry, d)).collect::<Vec<_>>(),
+        "channels": channels,
+        "apis": apis,
         "blobs": sorted(owned.blobs.clone()),
         "codecs": sorted(codecs),
         "kinds": kinds,
@@ -123,6 +157,8 @@ pub(crate) fn descriptor(
 ) -> Result<ComponentDesc, String> {
     let mut j = item.to_json();
     j["name"] = json!(name);
+    // The descriptor's own default is the script's; entity files take the fields'.
+    j.as_object_mut().map(|o| o.remove("default"));
     let mut defaults = Vec::new();
     for f in j["fields"].as_array_mut().into_iter().flatten() {
         defaults.push(f.as_object_mut().and_then(|f| f.remove("default")));

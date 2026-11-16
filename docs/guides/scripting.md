@@ -337,7 +337,7 @@ A script module runs in one of two forms, chosen per build by the project. **Int
 
 **JavaScript from other tools** (K1). The compiler reads the JavaScript the runtime loads, so a module built by `tsc` or esbuild compiles as the TypeScript it came from: the same functions, the same reasons for the rest. It takes what those tools write for the constructs it admits: a `var` that is read only after its declaration and inside the block that declares it, `void 0`, `?.` and `??` written out with temporaries for targets below ES2020, a TypeScript `enum` declared at the top level of a file (its members' numbers, where every member is a number literal and every other use of the enum, in any file, reads a member by name), and a bundle's renamed bindings, directives and export list. A `.js` file has no annotations, so the warning for an annotation that disagrees with luna's type is for `.ts` files only.
 
-**What runs interpreted, and why.** Every fallback is reported with its reason and position: as a warning when the library builds, in `.luna-cache/modules/<module>/report.luna`, and by `script.describe` (each function's `form` and `reason`) and `script.list` (counts per module):
+**What runs interpreted, and why.** Every fallback is reported with its reason and position: as a warning when the library builds, in `.luna-cache/modules/<module>/report.json` (`luna-module report <module>` prints it), and by `script.describe` (each function's `form` and `reason`) and `script.list` (counts per module):
 
 ```text
 shop.ts:90:1 'describe' runs interpreted: builds a string with + (strings compile later)
@@ -347,16 +347,18 @@ A function stays compiled where it compiled; the others run at interpreter speed
 
 **Math.** A module that ships compiled gets `luna.math`'s transcendental functions in every interpreted run, as a `platform` module does, so its two forms agree; its `**` is `Math.pow`, and a NaN it stores is the NaN literal in both forms.
 
-**The project** names each of the game's modules and its form per build, and `luna-module build` builds the libraries (T6):
+**The project** names each of the game's own modules with a `[module <name>]` section: `path`, its manifest, and `form`, what a release build runs: `compiled` (its library), `jit` (the typed tier compiles it as it loads) or `interpreted` (the default). A debug build runs every listed module as `jit` unless a `[when]` section after it names the form. `module_dirs` still loads the modules dropped in there, without a library.
 
 ```text
 [module game.combat]
 path = "scripts/combat/combat.luna"
 form = compiled
 
-[when debug]
+[when web]
 form = interpreted
 ```
+
+`luna-module build --release` builds the libraries; a game with modules of its own runs the same tool from its binary (`luna::module_tool`, as `luna-demo module build`). It loads the project headless, so each module writes its contract file, and builds the module crates in the order they import each other, loading the project again after each (`.luna-cache/contracts/<module>.json`, now with its channels and API tables), and the scripts are typed from those files alone. Each compiled module becomes its own shared library: a TypeScript-only one from a crate generated in `.luna-cache/modules/<module>/`, a module crate of Rust and TypeScript from its own crate, rebuilt whenever its TypeScript or its Rust changes; a module crate all of Rust is built and loaded from its library the same way. The libraries land in `.luna-cache/libraries/<profile>/` under the module's name, where the project's App opens them; a compiled module whose library is missing or stale runs in the typed tier where the build has it, else interpreted, and `script.list` says why. A module that imports one that did not load is not built: the tool says which. The tool also writes the declarations editors read to `.luna-cache/types/`, with a `tsconfig.json` that sets `"noLib": true` and lists `lib.luna.d.ts`, ECMAScript's library without `Date`, `Math.random`, `eval` and the other globals scripts lack: a project's own `tsconfig.json` extends it (`"extends": "./.luna-cache/types/tsconfig.json"`) and includes its scripts. `cpu = "x86-64-v3"` in `[project]` (or in a `[when release]` after it) builds native libraries for x86-64-v3 CPUs (AVX2, FMA, BMI2), about 1.7 times as fast in float-heavy systems; the default is the x86-64 baseline. A CPU without them refuses such a library at load, before any of its code runs: a TypeScript-only module then runs without it, in the typed tier or interpreted, while a module crate, whose Rust part runs only from its library, fails to load and says why. For the web, the game's web crate links its compiled modules in: generate them in its `build.rs` as the demo does (`examples/demo/build.rs` compiles `example.counter_js` with `luna_tsc` into `OUT_DIR`, and `src/web.rs` includes it in a module with `luna_module!(…, compiled = COMPILED)` and passes its `linked()` to `Project::run`, which names each library to `luna.script` before any `[module]` section loads), so the workspace of a fresh clone loads. `luna-module build --web --release` writes the same list as a crate, `luna-project-modules`, to `linked-modules/` beside the project file, for a game that runs it before its web build; a manifest that depends on that crate does not load until it is written. `asset.pack` ships a native package's libraries in `modules/` beside the pack, and refuses a compiled module's library that is stale: run `luna-module build --release` again first.
 
 **Rust in the same module.** A module may hold Rust beside its TypeScript in one crate, and the parts call each other (`import { mitigate } from "game.armor/rust"`); see the module-authoring guide (T5).
 

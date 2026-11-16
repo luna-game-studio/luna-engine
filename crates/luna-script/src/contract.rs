@@ -20,42 +20,7 @@ pub(crate) struct ContractModule {
     pub(crate) apis: Vec<(String, Value)>,
 }
 
-/// `name` as a JavaScript identifier: other characters become `_`.
-fn ident(name: &str) -> String {
-    let mut s: String = name
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '_' || c == '$' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if s.is_empty() || s.starts_with(|c: char| c.is_ascii_digit()) {
-        s.insert(0, '_');
-    }
-    s
-}
-
-/// A component's or channel's export name: its name after the crate prefix (`Transform` for
-/// `luna-scene::Transform`).
-pub(crate) fn data_name(name: &str) -> String {
-    ident(name.rsplit_once("::").map_or(name, |(_, short)| short))
-}
-
-/// An API table's export name: its name without the `.v<n>` suffix and the provider's name in
-/// front (`query` for `luna.physics.query.v1` of `luna.physics`), else its last part (`scene`
-/// for `luna.scene.v1`).
-pub(crate) fn api_name(module: &str, table: &str) -> String {
-    let base = match table.rsplit_once(".v") {
-        Some((base, v)) if !v.is_empty() && v.chars().all(|c| c.is_ascii_digit()) => base,
-        _ => table,
-    };
-    let inner = base.strip_prefix(module).and_then(|s| s.strip_prefix('.'));
-    let name = inner.unwrap_or_else(|| base.rsplit('.').next().unwrap_or(base));
-    ident(name)
-}
+pub(crate) use luna_tsc::{api_name, data_name};
 
 impl ContractModule {
     pub(crate) fn new(registry: &Registry, exports: &ModuleExports) -> ContractModule {
@@ -63,14 +28,22 @@ impl ContractModule {
         // start registering the same short name twice.
         let mut used = HashSet::new();
         let mut fresh = |name: String| used.insert(name.clone()).then_some(name);
-        let owned = &exports.owned;
-        let components = owned.components.iter().filter_map(|n| {
+        // In the order of their names, as contract files list them.
+        let (mut components, mut channels) = (
+            exports.owned.components.clone(),
+            exports.owned.channels.clone(),
+        );
+        components.sort();
+        channels.sort();
+        let mut apis = exports.apis.clone();
+        apis.sort_by(|a, b| a["api"]["name"].as_str().cmp(&b["api"]["name"].as_str()));
+        let components = components.iter().filter_map(|n| {
             let id = registry.component_id_by_name(n)?;
             let desc = registry.component_desc(id)?;
             Some((fresh(data_name(n))?, id.0, describe(desc)))
         });
         let components = components.collect();
-        let channels = owned.channels.iter().filter_map(|n| {
+        let channels = channels.iter().filter_map(|n| {
             let id = registry.channel_id(n)?;
             let desc = registry.channel_desc(id)?;
             let record = describe(&desc.record);
@@ -78,7 +51,7 @@ impl ContractModule {
         });
         let channels = channels.collect();
         let module = &exports.manifest.name;
-        let apis = exports.apis.iter().filter_map(|d| {
+        let apis = apis.iter().filter_map(|d| {
             let table = d["api"]["name"].as_str()?;
             Some((fresh(api_name(module, table))?, d.clone()))
         });

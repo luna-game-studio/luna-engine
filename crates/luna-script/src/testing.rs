@@ -125,6 +125,12 @@ thread_local! {
     static FORM: RefCell<Option<(String, Option<Value>)>> = const { RefCell::new(None) };
 }
 
+/// Runs `f` with the loads on this thread taking the CPU for one of level `cpu` (`baseline` or
+/// `x86-64-v3`), whatever it is.
+pub fn with_cpu<R>(cpu: &str, f: impl FnOnce() -> R) -> R {
+    luna_app::cpu::with_level(cpu, f)
+}
+
 /// Runs `f` with the loads of script module `module` on this thread shipping compiled: with
 /// `library` (an entry of the `LIBRARIES` blob), or interpreted with `luna.math` when it is
 /// `None`; and with the typed tier as `jit` says.

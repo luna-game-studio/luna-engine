@@ -2643,6 +2643,7 @@ dependencies = [
  "luna-data",
  "luna-docs-http",
  "luna-ecs",
+ "luna-example-hot-counter",
  "luna-format",
  "luna-i18n",
  "luna-logic",
@@ -2653,6 +2654,8 @@ dependencies = [
  "luna-resource",
  "luna-scene",
  "luna-script",
+ "luna-test-counter-library",
+ "luna-tsc",
  "luna-ui",
  "luna-video",
  "serde",
@@ -3118,6 +3121,7 @@ dependencies = [
  "luna-format",
  "luna-platform",
  "luna-resource",
+ "luna-tsc",
  "memmap2",
  "serde",
  "serde_json",
@@ -3171,6 +3175,7 @@ version = "0.1.0"
 dependencies = [
  "luna-abi",
  "luna-script-rt",
+ "luna-tsc",
 ]
 
 [[package]]

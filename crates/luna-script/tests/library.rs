@@ -32,8 +32,8 @@ const ROWS: usize = 40_000;
 fn a_library_built_from_the_module_as_it_is_loaded_runs_every_function_it_compiled() {
     let (manifest, lib) = install("runs");
     let mut compiled = counter(&manifest, Some(Library::File(lib)));
-    // The test library is written by hand: its description holds the fingerprint this names
-    // as the module's when `counter.ts`, `lib/memory.ts` or the compiler's version changed.
+    // The test library is written by hand; its build script writes the fingerprint of
+    // `counter.ts` and `lib/memory.ts` into its description.
     let listed = listed(&mut compiled, MODULE);
     assert_eq!(listed["library_error"], Value::Null, "{listed}");
     for key in COMPILED {
@@ -49,6 +49,15 @@ fn a_library_built_from_the_module_as_it_is_loaded_runs_every_function_it_compil
     let mut interpreted = counter(&manifest, None);
     play(&mut interpreted);
     assert_eq!(hash(&mut compiled), hash(&mut interpreted));
+}
+
+#[test]
+fn a_library_built_by_another_compiler_is_stale() {
+    let (manifest, lib) = install("compiler");
+    let mut app = luna_tsc::testing::with_compiler("another compiler", || {
+        counter(&manifest, Some(Library::File(lib)))
+    });
+    all_stale(&mut app);
 }
 
 /// `counter.ts` with function `scaled` (and its doc comment) moved to the end of the file.

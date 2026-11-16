@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds the browser demo into examples/demo/web/pkg: the wasm module and the demo's web pack
+# Builds the browser demo into examples/demo/web/pkg: the wasm module, which links the project's
+# compiled modules (its build script compiles them), and the demo's web pack
 # (`assets/packages/web.luna` cooked by the asset tool with the demo's modules into
 # `web/pkg/demo.lpk`), which the page fetches. Needs the wasm32-unknown-unknown target and a
 # wasm-bindgen CLI of the same version as the wasm-bindgen crate in Cargo.lock.

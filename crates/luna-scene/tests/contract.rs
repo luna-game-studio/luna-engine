@@ -110,6 +110,41 @@ impl Module for Medic {
     }
 }
 
+/// Module `game.events`: channel `game::Hit { amount: f32 }` and API table `game.events.v1`,
+/// whose entry `damage` takes an entity and gives a number.
+struct Events;
+
+const EVENTS_API: &str = r#"{"api": {"name": "game.events.v1", "minor": 0}, "functions": [
+  {"name": "damage", "since": 0, "thread": "chunk",
+   "input": {"name": "game.events.v1::In", "size": 8, "align": 8,
+             "fields": [{"name": "e", "offset": 0, "kind": "entity", "count": 1}]},
+   "output": {"name": "game.events.v1::Out", "size": 4, "align": 4,
+              "fields": [{"name": "v", "offset": 0, "kind": "f32", "count": 1}]}}]}"#;
+
+impl Module for Events {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("game.events", "0.1.0").provides_api("game.events.v1", 0)
+    }
+
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let mut record = ComponentDesc::opaque("game::Hit", 4, 4);
+        record.fields.push(FieldDesc {
+            name: "amount".into(),
+            offset: 0,
+            kind: ScalarKind::F32,
+            count: 1,
+            hint: FieldHint::None,
+        });
+        let channel = luna_ecs::ChannelDesc {
+            record,
+            capacity: 64,
+            payload_bytes: 0,
+        };
+        ctx.registry().register_channel(channel).unwrap();
+        ctx.provide_api(EVENTS_API, |_| luna_abi::status::NOT_FOUND)
+    }
+}
+
 /// A fresh project root named after `test`.
 fn root(test: &str) -> PathBuf {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("contract-{test}"));
@@ -307,4 +342,155 @@ fn a_contract_keeps_defaults_that_are_not_finite() {
     );
     let offline = app(&root, vec![]);
     check(&offline, "[scene]\nSince = { until = 2.5 }\n").unwrap();
+}
+
+#[test]
+fn contract_files_hold_channels_and_api_descriptions() {
+    let root = root("channels");
+    let app = app(&root, vec![Box::new(Events), Box::new(Combat)]);
+    let written = contract(&root, "game.events");
+    let id = app.registry.channel_id("game::Hit").unwrap();
+    let record = luna_app::reflect::describe(&app.registry.channel_desc(id).unwrap().record);
+    assert_eq!(
+        written["channels"],
+        json!([{ "name": "game::Hit", "record": record, "capacity": 64, "payload_bytes": 0 }])
+    );
+    let exports = app.exports("game.events").unwrap();
+    assert_eq!(written["apis"], json!(exports.apis));
+    assert_eq!(written["apis"][0]["functions"][0]["name"], "damage");
+    // A component keeps its descriptor's default beside its fields' defaults, as a script's
+    // types take it.
+    let combat = contract(&root, "game.combat");
+    let id = app.registry.component_id_by_name("game::Health").unwrap();
+    let described = luna_app::reflect::describe(app.registry.component_desc(id).unwrap());
+    assert_eq!(combat["components"][0]["default"], described["default"]);
+}
+
+#[test]
+fn cook_ships_each_compiled_modules_library_and_files() {
+    let root = root("cook-modules");
+    let project = "[project]\nname = \"Modules\"\n\n\
+                   [module t.fast]\npath = \"scripts/fast/fast.luna\"\nform = compiled\n\n\
+                   [module t.slow]\npath = \"scripts/slow/slow.luna\"\n";
+    let files = [
+        ("project.luna", project),
+        (
+            "scripts/fast/fast.luna",
+            "[module t.fast]\nversion = \"0.1.0\"\n",
+        ),
+        ("scripts/fast/fast.ts", "export function load() {}\n"),
+        (
+            "scripts/slow/slow.luna",
+            "[module t.slow]\nversion = \"0.1.0\"\n",
+        ),
+        ("scripts/slow/slow.ts", "export function load() {}\n"),
+        (
+            "packages/linux.luna",
+            "[package linux]\nplatform = linux\nprofile = release\noutput = \"out/game.lpk\"\n",
+        ),
+        (
+            "packages/web.luna",
+            "[package web]\nplatform = web\nprofile = release\noutput = \"web/game.lpk\"\n",
+        ),
+    ];
+    for (path, text) in files {
+        std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        std::fs::write(root.join(path), text).unwrap();
+    }
+    let mut app = App::new();
+    app.add_module(SceneModule).unwrap();
+    let assets = AssetsModule::new(root.to_str().unwrap()).with_project(project.to_string());
+    app.add_module(assets).unwrap();
+    let pack =
+        |app: &mut App, package: &str| app.invoke("asset.pack", json!({ "package": package }));
+
+    // The compiled module's library is not built yet.
+    let err = pack(&mut app, "linux").unwrap_err().to_string();
+    assert!(
+        err.contains("`t.fast`") && err.contains("luna-module build --release"),
+        "{err}"
+    );
+
+    let file = luna_scene::library_file("t.fast");
+    let library = luna_scene::library_dir(&root, "release");
+    std::fs::create_dir_all(&library).unwrap();
+    std::fs::write(library.join(&file), b"the library").unwrap();
+    // A file that is no library of the module as it is ships nothing.
+    let err = pack(&mut app, "linux").unwrap_err().to_string();
+    assert!(
+        err.contains("`t.fast`") && err.contains("luna-module build --release"),
+        "{err}"
+    );
+    let lpk = || luna_scene::Pack::read(std::fs::read(root.join("out/game.lpk")).unwrap()).unwrap();
+
+    // A module crate of Rust and TypeScript ships its library in every form, for its Rust part;
+    // a module whose manifest is at the root ships its own files and no others.
+    let project = "[project]\nname = \"Modules\"\n\n\
+                   [module t.crate]\npath = \"modules/crate/crate.luna\"\nform = interpreted\n\n\
+                   [module t.slow]\npath = \"scripts/slow/slow.luna\"\n\n\
+                   [module t.root]\npath = \"root.luna\"\n";
+    let files = [
+        ("project.luna", project),
+        (
+            "modules/crate/crate.luna",
+            "[module t.crate]\nversion = \"0.1.0\"\n",
+        ),
+        ("modules/crate/crate.ts", "export function load() {}\n"),
+        (
+            "modules/crate/Cargo.toml",
+            "[package]\nname = \"t-crate\"\n",
+        ),
+        ("root.luna", "[module t.root]\nversion = \"0.1.0\"\n"),
+        (
+            "root.ts",
+            "import { half } from \"./half\";\nexport function load() {}\n",
+        ),
+        (
+            "half.ts",
+            "export function half(x: number): number {\n  return x / 2;\n}\n",
+        ),
+        ("stray.ts", "export function stray() {}\n"),
+    ];
+    for (path, text) in files {
+        std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        std::fs::write(root.join(path), text).unwrap();
+    }
+    let crate_file = luna_scene::library_file("t.crate");
+    std::fs::write(library.join(&crate_file), b"the crate's library").unwrap();
+    let mut app = App::new();
+    app.add_module(SceneModule).unwrap();
+    let assets = AssetsModule::new(root.to_str().unwrap()).with_project(project.to_string());
+    app.add_module(assets).unwrap();
+    let out = pack(&mut app, "linux").unwrap();
+    let shipped = root.join("out/modules").join(&crate_file);
+    assert_eq!(out["libraries"], json!([shipped.to_string_lossy()]));
+    assert_eq!(std::fs::read(&shipped).unwrap(), b"the crate's library");
+    let lpk = lpk();
+    for path in [
+        "modules/crate/crate.luna",
+        "modules/crate/crate.ts",
+        "scripts/slow/slow.luna",
+        "scripts/slow/slow.ts",
+        "root.luna",
+        "root.ts",
+        "half.ts",
+    ] {
+        assert!(lpk.get_path(path).is_some(), "{path} ships");
+    }
+    for path in [
+        "stray.ts",
+        "scripts/fast/fast.ts",
+        "modules/crate/Cargo.toml",
+    ] {
+        assert!(lpk.get_path(path).is_none(), "{path} does not ship");
+    }
+    let shipped_project = String::from_utf8_lossy(lpk.get_path("project.luna").unwrap().data);
+    assert!(
+        shipped_project.contains("[module t.crate]"),
+        "{shipped_project}"
+    );
+
+    // The web build links its modules into the engine's module: no library ships.
+    let out = pack(&mut app, "web").unwrap();
+    assert_eq!(out["libraries"], json!([]));
 }
