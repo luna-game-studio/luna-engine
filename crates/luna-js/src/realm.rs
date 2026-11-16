@@ -104,6 +104,9 @@ struct Lexical {
     constant: bool,
 }
 
+/// The template objects of one code's tagged templates: each site's constant and object.
+type Sites = Vec<(u32, Value)>;
+
 /// A realm.
 pub struct Realm {
     /// Each intrinsic, or `undefined` until it is created.
@@ -118,7 +121,7 @@ pub struct Realm {
     /// code they are in: the code, and each site's constant and object. The code is held so
     /// that its address, which finds it in `template_index`, is not another code's; its
     /// entry goes once nothing else holds it, when none of its sites can run again.
-    templates: Vec<(Ref<Code>, Vec<(u32, Value)>)>,
+    templates: Vec<(Ref<Code>, Sites)>,
     template_index: HashMap<u64, usize>,
     /// How many sites `templates` has.
     sites: usize,
