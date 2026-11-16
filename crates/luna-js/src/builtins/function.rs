@@ -105,7 +105,7 @@ fn bind(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     }
     let target = this.to_ref::<JsObject>().expect("a function is an object");
     let bound_args = args.get(1..).unwrap_or_default();
-    let bound = rt.bound_function(&this, arg(args, 0), bound_args.to_vec());
+    let bound = rt.bound_function(&this, arg(args, 0), bound_args.to_vec())?;
 
     // The `length` is what is left of the target's, when that is its own and a number.
     let mut length = 0.0;

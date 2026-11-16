@@ -8,6 +8,7 @@
 mod array;
 mod function;
 mod private;
+mod proxy;
 
 use crate::atom::{Atom, Key, Name, array_index};
 use crate::bigint::BigInt;
@@ -21,6 +22,7 @@ pub use crate::shape::Flags;
 pub use function::{Bound, Call, Completion, Function, NativeFn};
 pub(crate) use function::{Callee, FunctionKind, function_to_string, throw_type_error};
 pub(crate) use private::PrivateKind;
+pub use proxy::Proxy;
 
 /// A reference to an object.
 pub type Object = Ref<JsObject>;
@@ -67,7 +69,7 @@ pub enum Class {
     TypedArray,
     DataView,
     Promise(Box<crate::builtins::promise::PromiseData>),
-    Proxy,
+    Proxy(Box<Proxy>),
     Generator(Box<crate::interp::generator::GeneratorData>),
     AsyncGenerator,
     IteratorHelper(Box<crate::builtins::iterator::Helper>),
@@ -133,6 +135,7 @@ impl Accounted for JsObject {
             Class::Promise(promise) => promise.accounted(),
             Class::Record(values) => 8 * values.len() as u64,
             Class::RegExpStringIterator(_) => 40,
+            Class::Proxy(_) => 24,
             Class::IteratorHelper(_) => 96,
             Class::WrappedIterator(_) => 16,
             Class::Map(table) | Class::Set(table) => table.accounted(),
@@ -174,6 +177,7 @@ impl Trace for JsObject {
             Class::Record(values) => values.iter().for_each(|value| tracer.value(value)),
             Class::RegExp(pattern) => tracer.cell(pattern),
             Class::RegExpStringIterator(iteration) => iteration.trace(tracer),
+            Class::Proxy(proxy) => proxy.trace(tracer),
             Class::IteratorHelper(helper) => helper.trace(tracer),
             Class::WrappedIterator(record) => record.iter().for_each(|value| tracer.value(value)),
             Class::Map(table) | Class::Set(table) => table.trace(tracer),
@@ -626,6 +630,9 @@ impl Runtime {
 
     /// `[[GetPrototypeOf]]`: an object or `null`.
     pub fn get_prototype_of(&mut self, object: &Object) -> Result<Value, Exception> {
+        if self.is_proxy(object) {
+            return self.proxy_get_prototype_of(object);
+        }
         Ok(self.proto(object))
     }
 
@@ -635,6 +642,9 @@ impl Runtime {
 
     /// `[[SetPrototypeOf]]`: whether `proto`, an object or `null`, is now the prototype.
     pub fn set_prototype_of(&mut self, object: &Object, proto: &Value) -> Result<bool, Exception> {
+        if self.is_proxy(object) {
+            return self.proxy_set_prototype_of(object, proto);
+        }
         if self.proto(object).bits() == proto.bits() {
             return Ok(true);
         }
@@ -646,6 +656,10 @@ impl Runtime {
         while let Some(ancestor) = above {
             if Ref::ptr_eq(&ancestor, object) {
                 return Ok(false);
+            }
+            // A proxy's prototype is its trap's to say: the walk stops there.
+            if self.is_proxy(&ancestor) {
+                break;
             }
             self.charge(1)?;
             above = self.proto(&ancestor).to_ref();
@@ -668,11 +682,17 @@ impl Runtime {
 
     /// `[[IsExtensible]]`.
     pub fn is_extensible(&mut self, object: &Object) -> Result<bool, Exception> {
+        if self.is_proxy(object) {
+            return self.proxy_is_extensible(object);
+        }
         Ok(self.heap.get(object).extensible)
     }
 
     /// `[[PreventExtensions]]`.
     pub fn prevent_extensions(&mut self, object: &Object) -> Result<bool, Exception> {
+        if self.is_proxy(object) {
+            return self.proxy_prevent_extensions(object);
+        }
         self.array_to_ordinary_properties(object)?;
         self.heap.get_mut(object).extensible = false;
         Ok(true)
@@ -684,6 +704,9 @@ impl Runtime {
         object: &Object,
         atom: Atom,
     ) -> Result<Option<Descriptor>, Exception> {
+        if self.is_proxy(object) {
+            return self.proxy_get_own_property(object, atom);
+        }
         let own = self.own(object, atom);
         Ok(own.map(|own| self.describe_own(object, own)))
     }
@@ -697,6 +720,7 @@ impl Runtime {
     ) -> Result<bool, Exception> {
         match self.heap.get(object).class {
             Class::Array(_) => self.array_define_own_property(object, key, descriptor),
+            Class::Proxy(_) => self.proxy_define_own_property(object, key, descriptor),
             _ => Ok(self.ordinary_define_own_property(object, key, descriptor)),
         }
     }
@@ -839,6 +863,9 @@ impl Runtime {
     pub fn has_property(&mut self, object: &Object, atom: Atom) -> Result<bool, Exception> {
         let mut current = object.clone();
         loop {
+            if self.is_proxy(&current) {
+                return self.proxy_has_property(&current, atom);
+            }
             if self.own(&current, atom).is_some() {
                 return Ok(true);
             }
@@ -855,6 +882,9 @@ impl Runtime {
     pub fn get(&mut self, object: &Object, atom: Atom, receiver: &Value) -> Completion {
         let mut current = object.clone();
         loop {
+            if self.is_proxy(&current) {
+                return self.proxy_get(&current, atom, receiver);
+            }
             match self.own(&current, atom) {
                 Some(Own::Slot(slot, flags)) if flags.has(Flags::ACCESSOR) => {
                     let (get, _) = self.accessor(&current, slot);
@@ -889,6 +919,9 @@ impl Runtime {
     ) -> Result<bool, Exception> {
         let mut current = object.clone();
         loop {
+            if self.is_proxy(&current) {
+                return self.proxy_set(&current, key, value, receiver);
+            }
             match self.own(&current, key.atom()) {
                 Some(Own::Slot(slot, flags)) if flags.has(Flags::ACCESSOR) => {
                     let (_, set) = self.accessor(&current, slot);
@@ -947,6 +980,9 @@ impl Runtime {
 
     /// `[[Delete]]`: whether the object has no property `atom` any more.
     pub fn delete(&mut self, object: &Object, atom: Atom) -> Result<bool, Exception> {
+        if self.is_proxy(object) {
+            return self.proxy_delete(object, atom);
+        }
         if let Some(Own::Element(_)) = self.own(object, atom) {
             // A hole: the array keeps its other elements as ordinary properties.
             self.array_to_ordinary_properties(object)?;
@@ -966,6 +1002,9 @@ impl Runtime {
     /// and then the symbols, each in the order the properties were created.
     /// The list is counted against the memory cap while it is held.
     pub fn own_property_keys(&mut self, object: &Object) -> Result<Keys, Exception> {
+        if self.is_proxy(object) {
+            return self.proxy_own_property_keys(object);
+        }
         let payload = self.heap.get(object);
         // A string object's indices are keys too.
         let elements = match &payload.class {

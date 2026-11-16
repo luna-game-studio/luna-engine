@@ -62,6 +62,7 @@ pub(super) fn install(rt: &mut Runtime) {
             ("Boolean", Intrinsic::Boolean),
             ("String", Intrinsic::String),
             ("Math", Intrinsic::Math),
+            ("Reflect", Intrinsic::Reflect),
             ("Symbol", Intrinsic::Symbol),
         ],
     );
@@ -74,6 +75,7 @@ pub(super) fn install(rt: &mut Runtime) {
             ("Date", Intrinsic::Date),
             ("RegExp", Intrinsic::RegExp),
             ("JSON", Intrinsic::Json),
+            ("Proxy", Intrinsic::Proxy),
             ("Map", Intrinsic::Map),
             ("Set", Intrinsic::Set),
             ("WeakMap", Intrinsic::WeakMap),

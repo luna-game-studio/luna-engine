@@ -59,6 +59,8 @@ pub enum Intrinsic {
     BigInt,
     BigIntPrototype,
     Json,
+    Reflect,
+    Proxy,
     Date,
     DatePrototype,
     IteratorPrototype,

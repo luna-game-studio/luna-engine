@@ -4,21 +4,6 @@
 ["the built-in function includes"]
 "test/intl402/Intl/supportedValuesOf/currencies-accepted-by-DisplayNames.js" = "C"
 
-["the built-in Reflect"]
-"test/built-ins/Reflect/ownKeys/target-is-not-object-throws.js" = "C10"
-
-["the global Proxy"]
-"test/built-ins/Array/prototype/toString/non-callable-join-string-tag.js" = "C10"
-"test/built-ins/Object/entries/observable-operations.js" = "C10"
-"test/built-ins/Proxy/defineProperty/trap-is-not-callable.js" = "C10"
-"test/built-ins/Proxy/has/call-in-prototype-index.js" = "C10"
-"test/built-ins/Proxy/revocable/builtin.js" = "C10"
-"test/intl402/DateTimeFormat/constructor-options-order.js" = "C10"
-"test/intl402/DurationFormat/constructor-options-order.js" = "C10"
-
-["the global Reflect"]
-"test/built-ins/Reflect/defineProperty/length.js" = "C10"
-
 ["the built-in FinalizationRegistry"]
 "test/built-ins/FinalizationRegistry/prototype-from-newtarget-abrupt.js" = "C12"
 

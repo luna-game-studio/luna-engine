@@ -173,7 +173,7 @@ pub struct Charge {
 
 /// The table of charges: every work whose time a script controls pays a unit of fuel for
 /// each step of it.
-pub const CHARGES: [Charge; 28] = [
+pub const CHARGES: [Charge; 29] = [
     Charge {
         work: "a loop's back-edge",
         per: "time round the loop",
@@ -285,5 +285,9 @@ pub const CHARGES: [Charge; 28] = [
     Charge {
         work: "Array's methods",
         per: "element read, written, moved, deleted or skipped as a hole, and comparison of a sort",
+    },
+    Charge {
+        work: "a proxy's traps",
+        per: "trap called, as a call, and key of an ownKeys trap's result checked",
     },
 ];

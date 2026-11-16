@@ -35,7 +35,13 @@ impl Runtime {
 
     /// ECMA-262's IsArray: whether `value` is an array.
     pub fn is_array(&mut self, value: &Value) -> Result<bool, Exception> {
-        let object = self.heap.payload::<JsObject>(value);
+        let mut value = value.clone();
+        // Through a chain of proxies, a step at a time.
+        while self.proxy(&value).is_some() {
+            self.charge(1)?;
+            value = self.proxy_parts(&value)?.0.into();
+        }
+        let object = self.heap.payload::<JsObject>(&value);
         Ok(object.is_some_and(|object| matches!(object.class, Class::Array(_))))
     }
 

@@ -21,6 +21,8 @@ mod math;
 mod number;
 mod object;
 pub(crate) mod promise;
+mod proxy;
+mod reflect;
 pub(crate) mod regexp;
 mod set;
 mod string;
@@ -63,6 +65,8 @@ pub(crate) fn install(rt: &mut Runtime) {
     boolean::install(rt);
     symbol::install(rt);
     math::install(rt);
+    reflect::install(rt);
+    proxy::install(rt);
     iterator::install(rt);
     map::install(rt);
     set::install(rt);

@@ -206,12 +206,17 @@ impl Runtime {
 
     /// Whether `value` is a function.
     pub fn is_callable(&self, value: &Value) -> bool {
-        self.function(value).is_some() || self.bound(value).is_some()
+        self.function(value).is_some()
+            || self.bound(value).is_some()
+            || self.proxy(value).is_some_and(|proxy| proxy.callable)
     }
 
     /// Whether `value` is a function `new` can be applied to.
     pub fn is_constructor(&self, value: &Value) -> bool {
         let target = self.bound_target(value);
+        if let Some(proxy) = self.proxy(&target) {
+            return proxy.constructor;
+        }
         self.function(&target)
             .is_some_and(|function| match &function.kind {
                 FunctionKind::Native { construct, .. } => construct.is_some(),
@@ -227,9 +232,13 @@ impl Runtime {
         }
     }
 
-    /// The realm the function `value` belongs to: a bound function's is its target's.
+    /// The realm the function `value` belongs to: a bound function's or a proxy's is its
+    /// target's.
     pub fn function_realm(&self, value: &Value) -> Option<Ref<Realm>> {
-        let target = self.bound_target(value);
+        let mut target = self.bound_target(value);
+        while let Some(proxy) = self.proxy(&target) {
+            target = self.bound_target(&proxy.target.clone());
+        }
         self.function(&target)
             .map(|function| function.realm.clone())
     }
@@ -241,9 +250,9 @@ impl Runtime {
         target: &Value,
         this: Value,
         args: Vec<Value>,
-    ) -> Object {
+    ) -> Result<Object, Exception> {
         let proto = match target.to_ref::<JsObject>() {
-            Some(object) => self.proto(&object),
+            Some(object) => self.get_prototype_of(&object)?,
             None => Value::NULL,
         };
         let end = self.bound_target(target);
@@ -255,7 +264,7 @@ impl Runtime {
             args,
         };
         let class = Class::BoundFunction(Box::new(bound));
-        self.alloc_object(&proto, Vec::new(), Vec::new(), class)
+        Ok(self.alloc_object(&proto, Vec::new(), Vec::new(), class))
     }
 
     /// What a call of the bound function `function` runs in the end, when it passes `args`
@@ -527,6 +536,9 @@ impl Runtime {
         if let Some(unbound) = self.unbind(function, args, &Value::UNDEFINED)? {
             return self.call(&unbound.target, &unbound.this, &unbound.args);
         }
+        if self.proxy(function).is_some_and(|proxy| proxy.callable) {
+            return self.proxy_call(function, this, args);
+        }
         match self.callee(function) {
             None => Err(self.type_error("the value called is not a function")),
             Some((Callee::Native(call, data), realm)) => {
@@ -553,6 +565,9 @@ impl Runtime {
         // is unless a subclass was named.
         if let Some(unbound) = self.unbind(function, args, new_target)? {
             return self.construct(&unbound.target, &unbound.args, &unbound.new_target);
+        }
+        if self.proxy(function).is_some() {
+            return self.proxy_construct(function, args, new_target);
         }
         let callee = self.function(function).expect("a constructor");
         let realm = callee.realm.clone();
