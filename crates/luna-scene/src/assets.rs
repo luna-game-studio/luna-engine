@@ -501,7 +501,8 @@ fn assets_entry(_db: &Shared, call: &mut ApiCall) -> i32 {
     }
 }
 
-/// Lists the contract files below `root` in blob [`CONTRACTS_BLOB`], then, as each module is
+/// Lists the contract files below `root` in blob [`CONTRACTS_BLOB`] and serves the docs of the
+/// modules they describe until those load, then, as each module is
 /// enabled, writes its contract file and drops it from the list: from then on the Registry holds
 /// the module's descriptors, which stay registered when it unloads.
 fn follow_contracts(ctx: &mut ModuleContext, root: &str, db: &Shared) {
@@ -509,8 +510,11 @@ fn follow_contracts(ctx: &mut ModuleContext, root: &str, db: &Shared) {
     if cfg!(target_arch = "wasm32") {
         return;
     }
-    let found = contract::files::read_all(root);
-    let lines: Vec<String> = found.into_iter().flat_map(|(_, l)| l).collect();
+    let mut lines = Vec::new();
+    for (module, l, docs) in contract::files::read_all(root) {
+        ctx.serve_not_loaded_docs(&module, docs);
+        lines.extend(l);
+    }
     set_state_blob(
         ctx.registry(),
         ASSETS,
@@ -520,7 +524,7 @@ fn follow_contracts(ctx: &mut ModuleContext, root: &str, db: &Shared) {
     let (root, db) = (root.to_string(), db.clone());
     ctx.on_module_enabled(move |registry, exports| {
         let importers = lock(&db).importers.clone();
-        let text = contract::contract(registry, exports, &importers);
+        let text = contract::contract(registry, exports, &importers, &root);
         let module = &exports.manifest.name;
         if let Err(e) = contract::files::write(&root, module, &text) {
             eprintln!("writing the contract file of `{module}` below `{root}`: {e}");

@@ -438,6 +438,7 @@ pub struct ModuleContext<'a> {
     /// The modules before it in load order, its dependencies among them.
     pub(crate) earlier: &'a [crate::app::ModuleRecord],
     pub(crate) hooks: Vec<EnableHook>,
+    pub(crate) docs: &'a mut crate::docs::DocStore,
 }
 
 /// Called with what a module offers after it is enabled.
@@ -450,6 +451,13 @@ impl ModuleContext<'_> {
 
     pub fn manifest(&self) -> &ModuleManifest {
         self.manifest
+    }
+
+    /// Serves the docs of module `module`, which is not loaded, from `docs` with `enabled:
+    /// false` and `loaded: false`, until a module of that name is enabled or this module is
+    /// unloaded. Nothing changes for a loaded module that has docs.
+    pub fn serve_not_loaded_docs(&mut self, module: &str, docs: crate::NotLoadedDocs) {
+        self.docs.not_loaded(module, docs, &self.manifest.name);
     }
 
     pub fn registry(&mut self) -> &mut Registry {
@@ -560,7 +568,7 @@ impl ModuleContext<'_> {
             return None;
         }
         let rec = self.earlier.iter().find(|r| r.manifest.name == name)?;
-        Some(rec.exports(self.apis))
+        Some(rec.exports(self.apis, self.caps, self.docs))
     }
 
     /// A handle to an API table the manifest uses, served by its enabled provider.
@@ -759,6 +767,11 @@ pub struct ModuleExports {
     pub apis: Vec<Value>,
     /// Its string tables.
     pub strings: Vec<StringsFile>,
+    /// The descriptors of the capabilities it registered.
+    pub capabilities: Vec<CapabilityDesc>,
+    /// The docs directory its files were read from: under the docs root for a static module, as
+    /// its manifest names it for a hot or script module.
+    pub docs: Option<String>,
 }
 
 /// A snapshot of one registered module.

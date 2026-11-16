@@ -345,16 +345,20 @@ fn docs_capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     ctx.capability(
         CapabilityDesc {
             title: "Search docs".into(),
-            summary: "Finds doc entries of the loaded modules by keywords: capabilities, components, \
+            summary: "Finds doc entries of the project's modules by keywords: capabilities, components, \
                       functions and operation guides."
                 .into(),
-            description: "BM25 over the structured docs every enabled module ships, plus capabilities that have no \
+            description: "BM25 over the structured docs every module ships, enabled or not, and those of the \
+                          modules a contract file names that are not loaded, plus capabilities that have no \
                           entry, and over their translations: an entry matches through its English or any \
                           translation and is one hit. Hits are `{id, kind, module, title, summary, score, lang, \
-                          stale?}`, best first, served in the language `lang` resolves to (a BCP 47 tag, English \
-                          by default; an entry without a translation in it is served in English, `lang` says \
-                          which, and `stale` marks a translation made from English that has changed since); an \
-                          exact id or title match ranks first. `total` counts matches before `limit`. An empty \
+                          stale?, enabled, loaded}`, best first, served in the language `lang` resolves to (a BCP 47 tag, \
+                          English by default; an entry without a translation in it is served in English, `lang` \
+                          says which, and `stale` marks a translation made from English that has changed since); \
+                          `enabled` is false for an entry of a module that is disabled (enable it with \
+                          module.enable before using what the entry documents) or not loaded, when `loaded` is \
+                          false too (add the module to the project and build it). An exact id or title match \
+                          ranks first. `total` counts matches before `limit`. An empty \
                           query lists every entry that passes the filters, in id order and without a limit. Read \
                           a hit with docs.get. INVALID for a `lang` that is no BCP 47 tag (`zh_CN`)."
                 .into(),
@@ -395,7 +399,9 @@ fn docs_capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             summary: "Returns one doc entry; a capability's comes with its descriptor, an operation's with the \
                       entries it uses."
                 .into(),
-            description: "`{entry, module, capability?, refs?}`. `entry` has `id`, `kind`, `summary` and whatever \
+            description: "`{entry, module, enabled, loaded, capability?, refs?}`. `enabled` is false when the \
+                          module is disabled (module.enable enables it) or not loaded; `loaded` is false when it \
+                          is not loaded (add it to the project and build it). `entry` has `id`, `kind`, `summary` and whatever \
                           else it documents: `details`, `params`, `fields`, `returns`, `errors`, `examples`, \
                           `since`, `deprecated`, `see_also`; an operation also `goal`, `steps` and `refs`. \
                           `entry` and `refs` are served in the language `lang` resolves to (a BCP 47 tag, English \
@@ -416,6 +422,7 @@ fn docs_capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             }),
             output_schema: Some(json!({ "type": "object", "properties": {
                 "entry": { "type": "object" }, "module": { "type": "string" },
+                "enabled": { "type": "boolean" }, "loaded": { "type": "boolean" },
                 "capability": { "type": "object" }, "refs": { "type": "array" } } })),
             idempotent: true,
             examples: vec![

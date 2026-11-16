@@ -433,6 +433,60 @@ async fn luna_docs_lang_is_the_default_lang_of_the_bridge() {
 }
 
 #[tokio::test]
+async fn search_hits_and_read_doc_mark_a_disabled_module_and_one_that_is_not_loaded() {
+    let (b, _engine) = bridge_with_engine().await;
+    let r = call(&b, "luna_search", json!({"query": "stock depot"})).await;
+    let hit = r.structured_content.clone().unwrap()["hits"][0].clone();
+    assert_eq!(
+        (&hit["id"], &hit["module"], &hit["enabled"], &hit["loaded"]),
+        (
+            &json!("depot.stock"),
+            &json!("game.depot"),
+            &json!(false),
+            &json!(true)
+        )
+    );
+    let line = text(&r).lines().next().unwrap().to_string();
+    assert!(line.ends_with(" [disabled]"), "{line}");
+
+    let r = call(&b, "luna_search", json!({"query": "fetch relic"})).await;
+    let hit = r.structured_content.clone().unwrap()["hits"][0].clone();
+    assert_eq!(
+        (&hit["id"], &hit["enabled"], &hit["loaded"]),
+        (&json!("gone.fetch"), &json!(false), &json!(false))
+    );
+    let line = text(&r).lines().next().unwrap().to_string();
+    assert!(line.ends_with(" [not loaded]"), "{line}");
+
+    let r = call(&b, "luna_search", json!({"query": "spawn unit"})).await;
+    let hit = r.structured_content.clone().unwrap()["hits"][0].clone();
+    assert_eq!(
+        (&hit["enabled"], &hit["loaded"]),
+        (&json!(true), &json!(true))
+    );
+    let line = text(&r).lines().next().unwrap().to_string();
+    assert!(
+        !line.contains(" [disabled]") && !line.contains("[not loaded]"),
+        "{line}"
+    );
+
+    let t = text(&call(&b, "luna_read_doc", json!({"id": "depot.stock"})).await);
+    assert!(
+        t.contains("\n> Module game.depot is disabled: enable it with module.enable first.\n"),
+        "{t}"
+    );
+    let t = text(&call(&b, "luna_read_doc", json!({"id": "gone.fetch"})).await);
+    assert!(
+        t.contains(
+            "\n> Module game.gone is not loaded: add it to the project and build it first.\n"
+        ),
+        "{t}"
+    );
+    let t = text(&call(&b, "luna_read_doc", json!({"id": "unit.spawn"})).await);
+    assert!(!t.contains("> Module"), "{t}");
+}
+
+#[tokio::test]
 async fn luna_read_doc_marks_a_stale_translation() {
     let (b, _engine) = bridge_with_engine().await;
     let r = call(

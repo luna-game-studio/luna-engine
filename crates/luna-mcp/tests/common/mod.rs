@@ -73,11 +73,53 @@ impl luna_app::Module for UnitStub {
     }
 }
 
-/// The App whose `docs.search` and `docs.get` the fake engine serves.
+/// Module `game.depot`, with capability `depot.stock`; the docs App disables it.
+struct DepotStub;
+
+impl luna_app::Module for DepotStub {
+    fn manifest(&self) -> luna_app::ModuleManifest {
+        luna_app::ModuleManifest::new("game.depot", "0.1.0")
+    }
+    fn load(&mut self, ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
+        let desc = CapabilityDesc {
+            summary: "Stock the depot with crates.".into(),
+            ..CapabilityDesc::new("depot.stock", luna_app::Effects::Mutating)
+        };
+        ctx.capability(desc, |_, _| Ok(json!({})))
+    }
+}
+
+/// Module `game.archive`, which serves the docs of module `game.gone`, not loaded: its
+/// capability `gone.fetch`.
+struct ArchiveStub;
+
+impl luna_app::Module for ArchiveStub {
+    fn manifest(&self) -> luna_app::ModuleManifest {
+        luna_app::ModuleManifest::new("game.archive", "0.1.0")
+    }
+    fn load(&mut self, ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
+        let fetch = CapabilityDesc {
+            summary: "Fetch a lost relic.".into(),
+            ..CapabilityDesc::new("gone.fetch", luna_app::Effects::ReadOnly)
+        };
+        let docs = luna_app::NotLoadedDocs {
+            capabilities: vec![fetch],
+            ..Default::default()
+        };
+        ctx.serve_not_loaded_docs("game.gone", docs);
+        Ok(())
+    }
+}
+
+/// The App whose `docs.search` and `docs.get` the fake engine serves: `game.depot` is disabled,
+/// and `game.gone` is not loaded.
 pub fn docs_app() -> luna_app::App {
     let mut app = luna_app::App::new();
     app.add_module(UnitStub).unwrap();
     app.add_module(RendererStub).unwrap();
+    app.add_module(DepotStub).unwrap();
+    app.disable_module("game.depot").unwrap();
+    app.add_module(ArchiveStub).unwrap();
     app
 }
 

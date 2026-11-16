@@ -1551,6 +1551,7 @@ Every file a tool writes and only tools read is the data model as JSON (decision
   "codecs": [],
   "kinds": [],
   "importers": [],
+  "build": "static",
   "capabilities": [],
   "docs": "examples/gameplay/docs"
 }
@@ -1559,6 +1560,7 @@ Every file a tool writes and only tools read is the data model as JSON (decision
 - Field defaults are values of the model (`"default": 1`), written by the field writer of the scene files (§4.4), which is why contract files move with the entity files in F2: today they read and write defaults with the scene text's field functions (`contract.rs:14`, `:183-240`).
 - The index blob `CONTRACTS_BLOB` on `luna.assets`' singleton keeps its one-line-per-item form (it is not a file).
 - #396 T6 adds what `luna-tsc` and `luna.script` read from contracts (channels, API descriptions). F9 adds `capabilities`, the module's capability descriptors as `luna_describe` returns them, and `docs`, the docs directory its files were read from: relative to the project root for a hot or script module, under the docs root for a static one (§8.3). Whichever of F2 and T6 lands later carries the other's change.
+- *As built (F9)*: the file also holds `build`, the module's build as its manifest gives it (`static`, `native`, `script` or `linked`), since the reader of `docs` has to know which root the directory is under. Capability descriptors are written without the keys `luna_describe` leaves null (`output_schema`, `deprecated`), since the data model has no null. `luna.assets` hands the docs store each contract's directory and descriptors when it loads, and they go when it unloads; a loaded module's docs replace them. The store orders a module's docs enabled, then disabled, then not loaded, so an entry of an enabled module wins over one with the same id. Search hits and `docs.get` carry `loaded` beside `enabled`: false for a module that is not loaded, which `module.enable` cannot enable (it is added to the project and built), where a disabled module has `loaded: true`. A `docs` that is absolute or holds `..` or `.` is not read. Not done: a contract file of a module that was renamed or removed keeps serving that module's docs, since `luna.assets` cannot tell which modules the project can still load (a manifest under `module_dirs`, a `[module]` section, or a static module the build has); the file goes when `.luna-cache` is cleared.
 - *Revised 2026-11-14:* contract files carry no doc entries and no field docs; F9 had planned to copy the module's entries into them. The capability descriptors are the one text they hold, because nothing else gives a module that is not loaded its capabilities.
 
 ### 10.2 The index

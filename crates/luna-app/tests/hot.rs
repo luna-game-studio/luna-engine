@@ -595,7 +595,8 @@ fn a_hot_system_reading_a_component_it_did_not_declare_is_faulted() {
 }
 
 #[test]
-fn a_hot_module_s_docs_load_from_beside_its_manifest_and_go_with_its_unload() {
+fn a_hot_module_s_docs_load_from_beside_its_manifest_and_stay_with_enabled_false_after_its_unload()
+{
     let path = install("docs", "");
     let mut app = App::new();
     app.load_hot_module(&path).unwrap();
@@ -605,19 +606,19 @@ fn a_hot_module_s_docs_load_from_beside_its_manifest_and_go_with_its_unload() {
     assert_eq!(got["module"], "counter");
 
     app.unload_module("counter").unwrap();
-    let gone = app.invoke("docs.get", json!({ "id": "counter::Counter" }));
-    assert!(gone.is_err(), "{gone:?}");
+    let kept = app.invoke("docs.get", json!({ "id": "counter::Counter" }));
+    assert_eq!(kept.unwrap()["enabled"], false);
     let found = app.invoke(
         "docs.search",
         json!({ "query": "counter", "module": "counter" }),
     );
-    assert_eq!(found.unwrap()["total"], 0);
+    let found = found.unwrap();
+    let hits = found["hits"].as_array().unwrap();
+    assert!(!hits.is_empty() && hits.iter().all(|h| h["enabled"] == false));
 
     app.reload_module("counter").unwrap();
-    assert!(
-        app.invoke("docs.get", json!({ "id": "counter::Counter" }))
-            .is_ok()
-    );
+    let got = app.invoke("docs.get", json!({ "id": "counter::Counter" }));
+    assert_eq!(got.unwrap()["enabled"], true);
 }
 
 #[test]
