@@ -18,6 +18,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use crate::regexp::{Budget, Flags, Program};
 use crate::testing::oracle::{Ended, Outcome, difference, program, run};
 
 /// The edge values operands take, as JavaScript writes them.
@@ -243,9 +244,9 @@ const CALLS: &[&str] = &[
     "BigInt.asUintN(@, @)",
     "BigInt(@).toString(@)",
     "BigInt(@).toString(36)",
-    "Object(@) + 1n",
-    "-(@) * (@ - 3n)",
-    "(@) ** 3n",
+    "(Object(@) + 1n)",
+    "(-(@) * (@ - 3n))",
+    "((@) ** 3n)",
     "String(@).at(@)",
     "String(@).charAt(@)",
     "String(@).charCodeAt(@)",
@@ -461,6 +462,20 @@ fn apply(operator: usize, left: &str, right: &str) -> String {
             (_, sign) => format!("(t = ({left}), [t{sign}, t])"),
         },
     }
+}
+
+/// Whether `pattern` compiles with `flags`, as a literal's must.
+fn compiles(pattern: &str, flags: &str) -> bool {
+    let flags: Vec<u16> = flags.encode_utf16().collect();
+    let Ok(flags) = Flags::parse(&flags) else {
+        return false;
+    };
+    let pattern: Vec<u16> = pattern.encode_utf16().collect();
+    let mut budget = Budget {
+        fuel: u64::MAX,
+        memory: u64::MAX,
+    };
+    matches!(Program::compile(&pattern, flags, &mut budget), Ok(Ok(_)))
 }
 
 /// The statement `body`, with what it throws printed.
@@ -713,12 +728,11 @@ impl Generator {
 
     /// A statement over a generated regular expression: `exec` twice with `lastIndex`, or
     /// one of `String.prototype`'s methods of regular expressions. Seldom the expression is
-    /// a literal, which a wrong pattern makes an early error of the whole program.
+    /// a literal, and only of a pattern that compiles: a wrong one would make the whole
+    /// program an early error, where `new RegExp` throws a `SyntaxError` the program prints.
     fn regexp(&mut self) -> String {
         let (pattern, flags) = (self.pattern(), *self.rng.pick(PATTERN_FLAGS));
-        // A literal whose last backslash would escape its closing slash is not written.
-        let open = pattern.len() - pattern.trim_end_matches('\\').len();
-        let made = match self.rng.chance(3) && open % 2 == 0 {
+        let made = match self.rng.chance(3) && compiles(&pattern, flags) {
             true => format!("/{}/{flags}", pattern.replace('/', "\\/")),
             false => format!(
                 "new RegExp(\"{}\", \"{flags}\")",
