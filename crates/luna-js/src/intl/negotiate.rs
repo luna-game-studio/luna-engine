@@ -20,7 +20,8 @@ use crate::string::JsString;
 pub type Available<'a> = &'a dyn Fn(&Locale) -> bool;
 
 /// Whether ICU4X's compiled data has locale data for `locale`: a locale without variants
-/// or extensions whose data does not fall back to the root locale. The patterns of lists
+/// or extensions, of a place where it has a region, whose data does not fall back to the
+/// root locale. The patterns of lists
 /// stand for every service: each ICU4X component has data for the languages CLDR covers,
 /// and every language's word for "and" differs from the root locale's comma, so its data is
 /// never folded into the root's as identical data is.
@@ -28,6 +29,10 @@ pub fn data_available(locale: &Locale) -> bool {
     if !locale.extensions.is_empty()
         || !locale.id.variants.is_empty()
         || locale.id.language.is_unknown()
+        || locale
+            .id
+            .region
+            .is_some_and(|region| !is_place(region.as_str()))
     {
         return false;
     }
@@ -52,6 +57,17 @@ pub fn data_available(locale: &Locale) -> bool {
             .is_none_or(|found| !found.language.is_unknown()),
         Err(_) => false,
     }
+}
+
+/// Whether `region` names a place a locale can be of: not a code of private use (AA, QM to
+/// QZ, XA to XZ, ZZ) nor a grouping of countries (EU, EZ, UN).
+fn is_place(region: &str) -> bool {
+    let private = match region.as_bytes() {
+        [b'Q', second] => (b'M'..=b'Z').contains(second),
+        [b'X', _] => true,
+        _ => matches!(region, "AA" | "ZZ"),
+    };
+    !private && !matches!(region, "EU" | "EZ" | "UN")
 }
 
 /// CanonicalizeLocaleList: the canonical locales `locales` names, each once, in order.

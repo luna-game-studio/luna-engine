@@ -152,6 +152,18 @@ mod with_intl {
     }
 
     #[test]
+    fn a_region_of_private_use_or_a_grouping_has_no_data_of_its_own() {
+        for tag in ["en-ZZ", "en-XA", "en-QO", "en-AA", "en-EU", "en-UN"] {
+            assert!(!negotiate::data_available(&locale(tag)), "{tag}");
+        }
+        for tag in ["en-GB", "es-419", "en-001", "zh-Hant-HK"] {
+            assert!(negotiate::data_available(&locale(tag)), "{tag}");
+        }
+        let source = "print(new Intl.NumberFormat('en-ZZ').resolvedOptions().locale, Intl.NumberFormat.supportedLocalesOf(['en-ZZ', 'xx-ZZ']).join());";
+        assert_eq!(printed(source), "en en-ZZ\n");
+    }
+
+    #[test]
     fn unicode_extension_keys_survive_negotiation_only_when_the_service_supports_them() {
         let data = negotiate::data_available;
         let values = |key: &str, _: &Locale| -> Vec<String> {
