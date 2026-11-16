@@ -1670,11 +1670,21 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             // A package is named by its file: `web` is `**/web.package.toml`.
             let file_name = format!("{name}.package.toml");
             let named = |p: &&String| p.rsplit('/').next() == Some(file_name.as_str());
-            let Some(file) = packages.iter().find(named).cloned() else {
-                return Err(CapError::NotFound(format!(
-                    "no package is named `{name}`; package files: {}",
-                    packages.join(", ")
-                )));
+            let file = match packages.iter().filter(named).collect::<Vec<_>>()[..] {
+                [file] => file.clone(),
+                [] => {
+                    return Err(CapError::NotFound(format!(
+                        "no package is named `{name}`; package files: {}",
+                        packages.join(", ")
+                    )));
+                }
+                ref files => {
+                    let files: Vec<&str> = files.iter().map(|f| f.as_str()).collect();
+                    return Err(CapError::InvalidArgs(format!(
+                        "two package files are named `{name}`: {}",
+                        files.join(", ")
+                    )));
+                }
             };
             let text = String::from_utf8_lossy(&database::read(&root, &file)?).into_owned();
             let mut package = crate::Package::from_text(&text)

@@ -552,3 +552,23 @@ fn a_package_s_singleton_value_wins_over_the_project_s_when_tables_in_the_pack()
     assert_eq!(settings("idle_ms"), luna_data::Value::Int(3), "{text}");
     assert_eq!(settings("sweep_ms"), luna_data::Value::Int(20), "{text}");
 }
+
+#[test]
+fn two_package_files_of_one_name_are_refused_naming_both() {
+    let (root, _) = project_at("pack-two-web", "[project]\nname = \"Two\"\n", WEB);
+    std::fs::create_dir_all(root.join("more")).unwrap();
+    std::fs::write(root.join("more/web.package.toml"), WEB).unwrap();
+    let mut app = luna_app::App::new();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    app.add_module(luna_scene::AssetsModule::new(root.to_str().unwrap()))
+        .unwrap();
+    let refused = app
+        .invoke("asset.pack", serde_json::json!({ "package": "web" }))
+        .unwrap_err();
+    assert_eq!(refused.status(), luna_abi::status::INVALID, "{refused}");
+    let message = refused.message();
+    assert!(
+        message.contains("packages/web.package.toml") && message.contains("more/web.package.toml"),
+        "{message}"
+    );
+}
