@@ -108,7 +108,7 @@ pub struct Fonts {
 
 /// A project file (`luna.toml`): its `[project]` table, with what the other tables give. Its
 /// directory is the project root, which every asset path is relative to.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Project {
     pub name: String,

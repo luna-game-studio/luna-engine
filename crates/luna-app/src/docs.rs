@@ -1499,6 +1499,47 @@ impl DocStore {
         self.order();
     }
 
+    /// The English entries of loaded module `module`'s components that its reference files
+    /// describe, fields joined with their descriptors; files that do not parse are left out. Only
+    /// its component files are read, unless its docs are parsed already.
+    pub(crate) fn components(&self, module: &str) -> Vec<DocEntry> {
+        let loaded = |m: &&ModuleDocs| m.module == module && m.not_loaded.is_none();
+        let Some(m) = self.modules.iter().find(loaded) else {
+            return Vec::new();
+        };
+        if let Some(p) = &m.parsed {
+            return (p.entries.iter())
+                .filter(|e| e.kind == "component")
+                .cloned()
+                .collect();
+        }
+        #[cfg(target_arch = "wasm32")]
+        return Vec::new();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let read = |f: &Text| match f {
+                Text::Embedded(path, text) => (self.root.as_ref())
+                    .and_then(|r| read(&r.join(path)))
+                    .or_else(|| Some(text.to_string())),
+                Text::File(path) => read(path),
+            };
+            let files = m.files.iter();
+            let files = files.filter(|f| reference_kind(&f.name()) == Some("component"));
+            let mut out = Vec::new();
+            for text in files.filter_map(read) {
+                let Ok((mut e, md)) = parse_reference(&text, "component") else {
+                    continue;
+                };
+                let d = (m.declared.data.iter()).find(|(k, d)| *k == "component" && d.name == e.id);
+                if let Some((_, d)) = d {
+                    join(&mut e, d, &md, "", &mut Vec::new());
+                    out.push(e);
+                }
+            }
+            out
+        }
+    }
+
     /// Drops the docs module `by` served for modules that are not loaded.
     pub(crate) fn drop_served_by(&mut self, by: &str) {
         (self.modules).retain(|m| m.not_loaded.as_ref().is_none_or(|n| n.2 != by));

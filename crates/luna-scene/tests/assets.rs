@@ -1380,3 +1380,50 @@ fn a_packaged_scene_loads_into_the_same_registry_as_its_text() {
     };
     assert_eq!(a(&mut packed), a(&mut app));
 }
+
+#[test]
+fn schemas_are_rewritten_with_the_contract_files_when_a_module_loads() {
+    let root = project("schemas-follow", &[]);
+    let mut app = App::new();
+    app.add_module(SceneModule).unwrap();
+    app.add_module(AssetsModule::new(root.to_str().unwrap()))
+        .unwrap();
+    app.update();
+    let schemas = root.join(".luna-cache/schemas");
+    let read = |kind: &str| std::fs::read_to_string(schemas.join(format!("{kind}.schema.json")));
+    let scene = read("scene").expect("the scene schema is written");
+    assert!(scene.contains("\"luna-scene::Transform\""), "{scene}");
+    assert!(!scene.contains("game-text-import"), "{scene}");
+    assert!(read("line").is_err(), "no module registered the kind `line` yet");
+    assert!(!read("import").unwrap().contains("TextImport"));
+
+    app.add_module(TextImporter).unwrap();
+    app.update();
+    assert!(root.join(format!(".luna-cache/contracts/{MODULE}.json")).is_file());
+    let line: Value = serde_json::from_str(&read("line").unwrap()).unwrap();
+    assert_eq!(line["required"], json!(["line"]));
+    assert!(read("scene").unwrap().contains(&format!("\"{}\"", Line::NAME)));
+    let import: Value = serde_json::from_str(&read("import").unwrap()).unwrap();
+    let head = &import["definitions"]["root"]["properties"];
+    assert!(head.get("TextImport").is_some(), "{import}");
+    assert!(head.get(TextImport::NAME).is_some(), "{import}");
+}
+
+#[test]
+fn scene_load_asset_save_and_asset_check_declare_the_structural_entity_schema() {
+    let root = project("structural", &[]);
+    let app = app(&root);
+    let structural = luna_scene::entity_file_schema();
+    let entity = &structural["additionalProperties"];
+    assert_eq!(structural["properties"]["entity"]["items"]["required"], json!(["name"]));
+    assert_eq!(entity["type"], "object", "the kind table is the root: {structural}");
+    let reference = &structural["properties"]["entity"]["items"]["properties"]["from"];
+    assert!(reference["pattern"].is_string(), "{reference}");
+    let input = |id: &str| app.capabilities().get(id).unwrap().input_schema.clone();
+    let scene = &input("scene.load")["properties"]["scene"];
+    let forms = scene["anyOf"].as_array().expect("an entity file or bytes");
+    assert!(forms.contains(&structural), "{scene}");
+    assert!(forms.contains(&json!({ "type": "array", "items": { "type": "integer" } })));
+    assert_eq!(input("asset.save")["properties"]["data"], structural);
+    assert_eq!(input("asset.check")["properties"]["data"], structural);
+}

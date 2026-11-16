@@ -29,7 +29,7 @@ use crate::pack::{PackEntry, write_pack};
 use crate::scene::{AssetId, refs_in, save};
 
 /// A package file (`<name>.package.toml`, named by its file): one build of the project.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Package {
     /// `linux`, `windows`, `macos` or `web`.
