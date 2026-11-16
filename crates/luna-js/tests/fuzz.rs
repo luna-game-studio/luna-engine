@@ -194,6 +194,15 @@ fn generated_programs_compile() {
 }
 
 #[test]
+fn a_copy_of_an_array_pushed_into_it_again_and_again_ends_on_both_engines() {
+    // This seed's program pushes into an array, call after call, an object that JSON's
+    // round trip made with a copy of the array: the array doubled each time.
+    let source = program(&generate(4_116_952).source());
+    assert!(run(&source).is_ok(), "luna-js");
+    assert!(quickjs(&source).is_ok(), "official QuickJS");
+}
+
+#[test]
 fn a_loop_over_an_array_its_body_pushes_to_ends() {
     // This seed's program iterates an array that a function its loop calls pushes to.
     assert!(run(&program(&generate(3_123_592).source())).is_ok());
