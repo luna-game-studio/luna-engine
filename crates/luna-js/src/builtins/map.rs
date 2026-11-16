@@ -109,6 +109,22 @@ pub struct Table {
     pruned: usize,
     /// How many native walks over the table are in progress: none may compact it.
     walks: u32,
+    /// The most keys the index held at once, which its counted size follows.
+    most: usize,
+}
+
+/// What a hash table that held at most `most` entries of `entry` bytes at once holds: the
+/// buckets std's table makes for that many (a power of two with an eighth spare) and a
+/// control byte each. It follows what the script did, not where the table's random key
+/// put the entries, so a script's counted size is the same in every run.
+pub(crate) fn table_bytes(most: usize, entry: usize) -> u64 {
+    let buckets = match most {
+        0 => 0,
+        1..=3 => 4,
+        4..=7 => 8,
+        _ => (most * 8 / 7).next_power_of_two(),
+    };
+    (buckets * (entry + 1)) as u64
 }
 
 impl Table {
@@ -143,6 +159,7 @@ impl Table {
             Some(&position) => self.entries[position] = Some((key, value)),
             None => {
                 self.index.insert(Key(key.clone()), self.entries.len());
+                self.most = self.most.max(self.index.len());
                 self.entries.push(Some((key, value)));
                 self.live += 1;
             }
@@ -175,8 +192,8 @@ impl Table {
     pub(crate) fn accounted(&self) -> u64 {
         let entries = self.entries.capacity() * size_of::<Option<(Value, Value)>>();
         // A bucket of the index and its control byte.
-        let index = self.index.capacity() * (size_of::<(Key, usize)>() + 1);
-        (entries + index + self.iterators.capacity() * size_of::<Weak>()) as u64
+        let index = table_bytes(self.most, size_of::<(Key, usize)>());
+        (entries + self.iterators.capacity() * size_of::<Weak>()) as u64 + index
     }
 }
 

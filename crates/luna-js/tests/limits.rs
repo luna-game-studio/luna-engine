@@ -1762,3 +1762,37 @@ fn an_own_keys_trap_s_declared_length_takes_no_room_before_its_keys_are_read() {
     host.run("test.js", source).unwrap();
     assert_eq!(host.take_output(), "TypeError\n");
 }
+
+#[test]
+fn the_same_script_counts_the_same_sizes_and_collects_at_the_same_points_in_every_run() {
+    // Tables that grow and shrink, weak ones and a registry; the first cycle pass is seen
+    // through weak references to objects in cycles.
+    let script = "
+        var refs = [];
+        (function () { for (var i = 0; i < 20000; i++) {
+            var a = {}, b = { a: a }; a.b = b; refs.push(new WeakRef(a)); } })();
+        var m = new Map(), s = new Set(), w = new WeakMap(), keys = [], keep = [], at = -1, j = 0;
+        var r = new FinalizationRegistry(function () {});
+        for (var i = 0; i < 100000 && at < 0; i++) {
+            m.set('k' + i, i); s.add(i); if (i >= 3000) { m.delete('k' + (i - 3000)); s.delete(i - 3000); }
+            var k = {}; keys.push(k); w.set(k, i); r.register(k, i, k);
+            if (i >= 1000) { w.delete(keys[i - 1000]); r.unregister(keys[i - 1000]); keys[i - 1000] = null; }
+            keep.push({});
+            if (i % 20 === 0 && refs[j++].deref() === undefined) at = i;
+        }
+        print(at);";
+    let run = || {
+        let mut host = with_fuel(1 << 40);
+        host.run("test.js", script).unwrap();
+        (
+            host.take_output(),
+            host.rt.fuel_used(),
+            host.rt.heap.accounted(),
+            host.rt.heap.passes(),
+        )
+    };
+    let first = run();
+    for _ in 0..19 {
+        assert_eq!(run(), first);
+    }
+}

@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::arg;
-use super::map::{add_from, made};
+use super::map::{add_from, made, table_bytes};
 use crate::atom::Symbol;
 use crate::heap::{Heap, Ref, Tracer, Value, Weak};
 use crate::job::Job;
@@ -20,6 +20,8 @@ use crate::runtime::{Exception, Room, Runtime};
 #[derive(Default)]
 pub struct WeakTable {
     entries: HashMap<usize, (Weak, Value)>,
+    /// The most entries it held at once, which its counted size follows.
+    most: usize,
 }
 
 impl WeakTable {
@@ -29,10 +31,9 @@ impl WeakTable {
         }
     }
 
-    /// The table as allocated: an entry and its control byte for each bucket, which stay
-    /// when the keys die.
+    /// The table as allocated for the most entries it held, which stays when the keys die.
     pub(crate) fn accounted(&self) -> u64 {
-        (self.entries.capacity() * (size_of::<(usize, (Weak, Value))>() + 1)) as u64
+        table_bytes(self.most, size_of::<(usize, (Weak, Value))>())
     }
 
     /// Drops the entry of the dead key `id`, if it has one.
@@ -221,6 +222,7 @@ impl Runtime {
         match entry {
             Some(weak) => {
                 table.entries.insert(id, (weak, value));
+                table.most = table.most.max(table.entries.len());
             }
             None => {
                 if let Some(entry) = table.entries.get_mut(&id) {
