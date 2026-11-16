@@ -446,6 +446,77 @@ pub fn build_at(
     out: &std::path::Path,
     contracts: Option<&std::path::Path>,
 ) -> Result<Vec<String>, String> {
+    let Sources {
+        name,
+        dir,
+        text,
+        files,
+        imports,
+    } = sources(path)?;
+    let manifest = path.display().to_string();
+    let read = |p: &std::path::Path| {
+        std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))
+    };
+    let mut lines = vec![format!("cargo:rerun-if-changed={}", path.display())];
+    for (file, _) in &files {
+        lines.push(format!(
+            "cargo:rerun-if-changed={}",
+            dir.join(file).display()
+        ));
+    }
+    let mut contracts = typed_against(&name, &dir, &imports, contracts, &mut lines)?;
+    if let Some(src) = src {
+        let part = rust::read(&name, src)?;
+        for file in &part.files {
+            lines.push(format!("cargo:rerun-if-changed={}", file.display()));
+        }
+        contracts.push(part.contract);
+    }
+    let mut provides = Vec::new();
+    for api in provided(&text).map_err(|why| format!("{manifest}: {why}"))? {
+        let file = dir.join("api").join(format!("{api}.luna"));
+        let table = read(&file)?;
+        let table = description(&table).map_err(|why| format!("{}: {why}", file.display()))?;
+        lines.push(format!("cargo:rerun-if-changed={}", file.display()));
+        provides.push(table);
+    }
+    let output = compile(&Module {
+        name,
+        files,
+        contracts,
+        provides,
+    })?;
+    lines.extend(output.warnings.iter().map(|w| format!("cargo:warning={w}")));
+    // Written only when changed, so a build that watches the files rebuilds only then.
+    let write = |file: &str, text: &str| {
+        let path = out.join(file);
+        if std::fs::read_to_string(&path).is_ok_and(|t| t == text) {
+            return Ok(());
+        }
+        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
+    };
+    write("luna_compiled.rs", &output.rust)?;
+    let report = serde_json::to_string_pretty(&output.report.json()).expect("JSON serializes");
+    write("report.json", &report)?;
+    Ok(lines)
+}
+
+/// A script module's files as `luna.script` reads them, from its manifest.
+pub struct Sources {
+    pub name: String,
+    /// The manifest's directory.
+    pub dir: std::path::PathBuf,
+    /// The manifest's text.
+    pub text: String,
+    /// The entry and every file it reaches by relative imports, by path from `dir`.
+    pub files: Vec<(String, String)>,
+    /// The modules the files import by name (not `luna` or the module's own Rust part), sorted.
+    pub imports: Vec<String>,
+}
+
+/// The sources of the script module whose manifest is at `path`: its entry is the `.ts` or
+/// `.js` file of the same stem beside it.
+pub fn sources(path: &std::path::Path) -> Result<Sources, String> {
     use std::path::Path;
     let manifest = path.display().to_string();
     let root = Path::new("");
@@ -528,26 +599,41 @@ pub fn build_at(
         }
         files.push((file, text));
     }
-    let mut lines = vec![format!("cargo:rerun-if-changed={}", path.display())];
-    for (file, _) in &files {
-        lines.push(format!(
-            "cargo:rerun-if-changed={}",
-            dir.join(file).display()
-        ));
-    }
     imported.sort();
+    Ok(Sources {
+        name,
+        dir,
+        text,
+        files,
+        imports: imported,
+    })
+}
+
+/// The contracts of `imports`, which module `name` in `dir` imports, from the contract files in
+/// `contracts`, or else those of the project `dir` is in; none without either. Adds a line for
+/// cargo per file read.
+fn typed_against(
+    name: &str,
+    dir: &std::path::Path,
+    imports: &[String],
+    contracts: Option<&std::path::Path>,
+    lines: &mut Vec<String>,
+) -> Result<Vec<Contract>, String> {
     let found = contracts
         .is_none()
-        .then(|| project_contracts(&dir))
+        .then(|| project_contracts(dir))
         .flatten();
-    let contracts = contracts.or(found.as_deref());
+    let Some(contracts) = contracts.or(found.as_deref()) else {
+        return Ok(Vec::new());
+    };
     let mut typed = Vec::new();
-    for module in imported.iter().filter(|_| contracts.is_some()) {
-        let file = contracts.unwrap_or(root).join(format!("{module}.json"));
-        let text = read(&file).map_err(|e| {
+    for module in imports {
+        let file = contracts.join(format!("{module}.json"));
+        let text = std::fs::read_to_string(&file).map_err(|e| {
             format!(
-                "{e}: the contract file of `{module}`, which `{name}` imports, is written when \
-                 `{module}` loads in the project's App"
+                "{}: {e}: the contract file of `{module}`, which `{name}` imports, is written \
+                 when `{module}` loads in the project's App",
+                file.display()
             )
         })?;
         let contract =
@@ -555,41 +641,21 @@ pub fn build_at(
         lines.push(format!("cargo:rerun-if-changed={}", file.display()));
         typed.push(contract);
     }
-    let mut contracts = typed;
-    if let Some(src) = src {
-        let part = rust::read(&name, src)?;
-        for file in &part.files {
-            lines.push(format!("cargo:rerun-if-changed={}", file.display()));
-        }
-        contracts.push(part.contract);
-    }
-    let mut provides = Vec::new();
-    for api in provided(&text).map_err(|why| format!("{manifest}: {why}"))? {
-        let file = dir.join("api").join(format!("{api}.luna"));
-        let table = read(&file)?;
-        let table = description(&table).map_err(|why| format!("{}: {why}", file.display()))?;
-        lines.push(format!("cargo:rerun-if-changed={}", file.display()));
-        provides.push(table);
-    }
-    let output = compile(&Module {
-        name,
-        files,
-        contracts,
-        provides,
-    })?;
-    lines.extend(output.warnings.iter().map(|w| format!("cargo:warning={w}")));
-    // Written only when changed, so a build that watches the files rebuilds only then.
-    let write = |file: &str, text: &str| {
-        let path = out.join(file);
-        if std::fs::read_to_string(&path).is_ok_and(|t| t == text) {
-            return Ok(());
-        }
-        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
-    };
-    write("luna_compiled.rs", &output.rust)?;
-    let report = serde_json::to_string_pretty(&output.report.json()).expect("JSON serializes");
-    write("report.json", &report)?;
-    Ok(lines)
+    Ok(typed)
+}
+
+/// The fingerprint of the script module whose manifest is at `path` as [`build_at`] builds it
+/// with `contracts`: what its library holds when it was built from the files as they are.
+pub fn fingerprint_at(
+    path: &std::path::Path,
+    contracts: Option<&std::path::Path>,
+) -> Result<u64, String> {
+    let s = sources(path)?;
+    let typed = typed_against(&s.name, &s.dir, &s.imports, contracts, &mut Vec::new())?;
+    let files: Vec<(&str, &str)> = (s.files.iter())
+        .map(|(p, t)| (p.as_str(), t.as_str()))
+        .collect();
+    Ok(fingerprint(&s.name, &files, &typed))
 }
 
 /// The API tables manifest `text` says the module provides (`provides.apis`), by name.

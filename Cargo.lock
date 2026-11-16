@@ -3130,6 +3130,7 @@ dependencies = [
  "luna-format",
  "luna-platform",
  "luna-resource",
+ "luna-tsc",
  "memmap2",
  "serde",
  "serde_json",

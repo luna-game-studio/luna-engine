@@ -340,39 +340,62 @@ fn cook_in(
     let mut dirs = dirs;
     let module_dir =
         |s: &crate::ModuleSection| s.path.rsplit_once('/').map_or("", |(d, _)| d).to_string();
-    dirs.extend(sections.iter().map(module_dir));
+    // A module whose manifest is at the root ships its manifest and the files it reads alone.
+    let mut own = Vec::new();
+    for s in &sections {
+        match module_dir(s).as_str() {
+            "" => {
+                own.push(s.path.clone());
+                let read = luna_tsc::sources(&Path::new(&root).join(&s.path));
+                own.extend(read.into_iter().flat_map(|r| r.files).map(|(p, _)| p));
+            }
+            dir => dirs.push(dir.to_string()),
+        }
+    }
     let in_dirs = |p: &str| {
-        dirs.iter().any(|d| {
-            d.is_empty()
-                || p.strip_prefix(d.as_str())
-                    .is_some_and(|r| r.starts_with('/'))
-        })
+        own.iter().any(|o| o == p)
+            || dirs.iter().any(|d| {
+                d.is_empty()
+                    || p.strip_prefix(d.as_str())
+                        .is_some_and(|r| r.starts_with('/'))
+            })
     };
     // A native build carries the library of each compiled module, and of each module crate
     // of Rust and TypeScript, whose Rust part runs from it in every form; the web build links
     // them in.
     let mut libraries = Vec::new();
     for s in sections.iter().filter(|_| package.platform != "web") {
-        let mixed = Path::new(&root)
-            .join(module_dir(s))
-            .join("Cargo.toml")
-            .is_file();
-        if s.form != crate::Form::Compiled && !mixed {
+        let manifest = Path::new(&root).join(&s.path);
+        let dir = manifest.parent().unwrap_or(Path::new(""));
+        let in_crate = dir.join("Cargo.toml").is_file();
+        if s.form != crate::Form::Compiled && !in_crate {
             continue;
         }
         let file = crate::library_file(&s.name);
         let from = crate::library_dir(Path::new(&root), &package.profile).join(&file);
+        let build = match package.profile.as_str() {
+            "release" => "luna-module build --release",
+            _ => "luna-module build",
+        };
         if !from.is_file() {
             return Err(format!(
-                "`{}` ships compiled, and its library {} is not built: run `luna-module build{}`",
+                "`{}` ships compiled, and its library {} is not built: run `{build}`",
                 s.name,
                 from.display(),
-                if package.profile == "release" {
-                    " --release"
-                } else {
-                    ""
-                }
             ));
+        }
+        let script = ["ts", "js"]
+            .iter()
+            .any(|e| manifest.with_extension(e).is_file());
+        if s.form == crate::Form::Compiled && script {
+            let contracts = Path::new(&root).join(".luna-cache/contracts");
+            library_fits(&s.name, &manifest, &from, &contracts).map_err(|why| {
+                format!(
+                    "`{}` ships compiled, and its library {} {why}: run `{build}`",
+                    s.name,
+                    from.display()
+                )
+            })?;
         }
         libraries.push((file, from));
     }
@@ -407,6 +430,30 @@ fn cook_in(
         imported,
         libraries,
     })
+}
+
+/// Whether the library at `file` holds script module `module` as its manifest at `manifest`
+/// and its files are now, typed against the contract files in `contracts`: why not.
+fn library_fits(
+    module: &str,
+    manifest: &Path,
+    file: &Path,
+    contracts: &Path,
+) -> Result<(), String> {
+    let lib = luna_app::NativeLibrary::open(file).map_err(|e| format!("does not open: {e}"))?;
+    let description = lib.compiled().ok_or("has no compiled functions")?;
+    let description: serde_json::Value = serde_json::from_slice(description)
+        .map_err(|e| format!("has a description that does not parse: {e}"))?;
+    if description["module"] != module {
+        return Err(format!("was built for module {}", description["module"]));
+    }
+    let ours = luna_tsc::fingerprint_at(manifest, Some(contracts))?;
+    if description["fingerprint"] != format!("{ours:016x}").as_str() {
+        return Err(
+            "is stale: it was built from other files or contracts than the module's".into(),
+        );
+    }
+    Ok(())
 }
 
 /// The binary scene of the import of source `path` (asset `id`) for the active tags, and

@@ -368,22 +368,78 @@ fn cook_ships_each_compiled_modules_library_and_files() {
     let library = luna_scene::library_dir(&root, "release");
     std::fs::create_dir_all(&library).unwrap();
     std::fs::write(library.join(&file), b"the library").unwrap();
+    // A file that is no library of the module as it is ships nothing.
+    let err = pack(&mut app, "linux").unwrap_err().to_string();
+    assert!(
+        err.contains("`t.fast`") && err.contains("luna-module build --release"),
+        "{err}"
+    );
+    let lpk = || luna_scene::Pack::read(std::fs::read(root.join("out/game.lpk")).unwrap()).unwrap();
+
+    // A module crate of Rust and TypeScript ships its library in every form, for its Rust part;
+    // a module whose manifest is at the root ships its own files and no others.
+    let project = "[project]\nname = \"Modules\"\n\n\
+                   [module t.crate]\npath = \"modules/crate/crate.luna\"\nform = interpreted\n\n\
+                   [module t.slow]\npath = \"scripts/slow/slow.luna\"\n\n\
+                   [module t.root]\npath = \"root.luna\"\n";
+    let files = [
+        ("project.luna", project),
+        (
+            "modules/crate/crate.luna",
+            "[module t.crate]\nversion = \"0.1.0\"\n",
+        ),
+        ("modules/crate/crate.ts", "export function load() {}\n"),
+        (
+            "modules/crate/Cargo.toml",
+            "[package]\nname = \"t-crate\"\n",
+        ),
+        ("root.luna", "[module t.root]\nversion = \"0.1.0\"\n"),
+        (
+            "root.ts",
+            "import { half } from \"./half\";\nexport function load() {}\n",
+        ),
+        (
+            "half.ts",
+            "export function half(x: number): number {\n  return x / 2;\n}\n",
+        ),
+        ("stray.ts", "export function stray() {}\n"),
+    ];
+    for (path, text) in files {
+        std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        std::fs::write(root.join(path), text).unwrap();
+    }
+    let crate_file = luna_scene::library_file("t.crate");
+    std::fs::write(library.join(&crate_file), b"the crate's library").unwrap();
+    let mut app = App::new();
+    app.add_module(SceneModule).unwrap();
+    let assets = AssetsModule::new(root.to_str().unwrap()).with_project(project.to_string());
+    app.add_module(assets).unwrap();
     let out = pack(&mut app, "linux").unwrap();
-    let shipped = root.join("out/modules").join(&file);
+    let shipped = root.join("out/modules").join(&crate_file);
     assert_eq!(out["libraries"], json!([shipped.to_string_lossy()]));
-    assert_eq!(std::fs::read(&shipped).unwrap(), b"the library");
-    let lpk = luna_scene::Pack::read(std::fs::read(root.join("out/game.lpk")).unwrap()).unwrap();
+    assert_eq!(std::fs::read(&shipped).unwrap(), b"the crate's library");
+    let lpk = lpk();
     for path in [
-        "scripts/fast/fast.luna",
-        "scripts/fast/fast.ts",
+        "modules/crate/crate.luna",
+        "modules/crate/crate.ts",
         "scripts/slow/slow.luna",
         "scripts/slow/slow.ts",
+        "root.luna",
+        "root.ts",
+        "half.ts",
     ] {
         assert!(lpk.get_path(path).is_some(), "{path} ships");
     }
+    for path in [
+        "stray.ts",
+        "scripts/fast/fast.ts",
+        "modules/crate/Cargo.toml",
+    ] {
+        assert!(lpk.get_path(path).is_none(), "{path} does not ship");
+    }
     let shipped_project = String::from_utf8_lossy(lpk.get_path("project.luna").unwrap().data);
     assert!(
-        shipped_project.contains("[module t.fast]"),
+        shipped_project.contains("[module t.crate]"),
         "{shipped_project}"
     );
 
