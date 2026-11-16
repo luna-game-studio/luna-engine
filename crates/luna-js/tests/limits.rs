@@ -1103,7 +1103,7 @@ fn a_unit_of_fuel_spent_writing_a_number_takes_about_as_long_as_a_loop_s() {
 fn a_unit_of_fuel_spent_on_case_or_normalization_takes_about_as_long_as_a_loop_s() {
     let plain = time_per_unit_of("i + 1");
     // Sigmas between case-ignorable letters look up two properties for each character.
-    let setup = "var greek = ('A\\u03A3\\u0345\\u00AD.\\u03A3').repeat(400), wide = '\\uFDFA\\u1E9B\\u0323\\uAC01'.repeat(400);";
+    let setup = "var greek = ('A\\u03A3\\u0345\\u00AD.\\u03A3').repeat(400), wide = '\\uFDFA\\u1E9B\\u0323\\uAC01'.repeat(400), arabic = '\\uFDFA'.repeat(400);";
     for work in [
         "greek.toLowerCase()",
         "greek.toUpperCase()",
@@ -1112,6 +1112,8 @@ fn a_unit_of_fuel_spent_on_case_or_normalization_takes_about_as_long_as_a_loop_s
         "wide.normalize('NFD')",
         "wide.normalize('NFKC')",
         "wide.normalize('NFKD')",
+        "arabic.normalize('NFKC')",
+        "arabic.normalize('NFKD')",
     ] {
         let unit = time_per_unit_after(setup, work);
         println!("{work}: {:.2} times a loop's", unit / plain);

@@ -46,7 +46,7 @@ pub fn normalize(units: &[u16], form: Form) -> Vec<u16> {
 /// `units` in the form `form`, as [`normalize`] makes it, unless the result would be longer
 /// than `max_units` code units or the lists that make it would take more than `room` bytes:
 /// the decomposed code points at four bytes each and the result at two a code unit. The
-/// decomposition is counted before it is made.
+/// decomposition is counted before it is made, up to where it passes a bound.
 pub fn normalize_within(
     units: &[u16],
     form: Form,
@@ -72,17 +72,18 @@ pub fn normalize_within(
             _ => Ok(units.to_vec()),
         };
     }
+    // The count stops once the decomposition passes either bound, so what it reads is
+    // bounded by them too. A character composes from at most four code points.
     let mut count = 0usize;
     for code in code_points(units) {
         decompose(&mut |_| count += 1, code, compat);
-    }
-    // A character composes from at most four code points.
-    let fewest = if compose { count.div_ceil(4) } else { count };
-    if fewest > max_units {
-        return Err(Passed::Length);
-    }
-    if count.saturating_mul(4) > room {
-        return Err(Passed::Room);
+        let fewest = if compose { count.div_ceil(4) } else { count };
+        if fewest > max_units {
+            return Err(Passed::Length);
+        }
+        if count.saturating_mul(4) > room {
+            return Err(Passed::Room);
+        }
     }
     let mut codes = Vec::with_capacity(count);
     for code in code_points(units) {

@@ -746,9 +746,11 @@ fn converted(
         out = convert(&units, MAX_STRING_LENGTH, left(rt));
     }
     match out {
-        Ok(units) => {
-            room(rt, units.len(), units.iter().all(|unit| *unit < 0x100))?;
-            Ok(JsString::from_utf16(&mut rt.heap, &units).into())
+        Ok(out) => {
+            // What a conversion writes beyond what it read: a decomposition's expansion.
+            rt.charge(out.len().saturating_sub(units.len()) as u64)?;
+            room(rt, out.len(), out.iter().all(|unit| *unit < 0x100))?;
+            Ok(JsString::from_utf16(&mut rt.heap, &out).into())
         }
         Err(unicode::Passed::Length) => {
             Err(rt.range_error("the string would be longer than 2^30 - 1 code units"))

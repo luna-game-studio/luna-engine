@@ -260,6 +260,6 @@ pub const CHARGES: [Charge; 23] = [
     },
     Charge {
         work: "case conversion and normalization",
-        per: "code unit (toLowerCase, toUpperCase and their locale forms, normalize)",
+        per: "code unit read, and written beyond those (toLowerCase, toUpperCase and their locale forms, normalize)",
     },
 ];
