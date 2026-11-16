@@ -769,6 +769,11 @@ fn long_work() -> Vec<(&'static str, String, String)> {
             "var b = new ArrayBuffer(4 << 20, { maxByteLength: 8 << 20 });",
             "b.resize(8 << 20);",
         ),
+        (
+            "typed arrays' methods",
+            "var big = new Float64Array(1 << 20);",
+            "big.map(function (x) { return x; }).indexOf(1);",
+        ),
     ];
     cases
         .into_iter()

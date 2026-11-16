@@ -31,6 +31,7 @@ mod set;
 mod shared_array_buffer;
 mod string;
 mod symbol;
+pub(crate) mod typed_array;
 mod uri;
 pub(crate) mod weak;
 pub(crate) mod weak_ref;
@@ -78,6 +79,7 @@ pub(crate) fn install(rt: &mut Runtime) {
     weak::install(rt);
     array_buffer::install(rt);
     shared_array_buffer::install(rt);
+    typed_array::install(rt);
     data_view::install(rt);
     generator::install(rt);
     promise::install(rt);

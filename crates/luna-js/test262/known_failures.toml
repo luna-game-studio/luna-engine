@@ -4,44 +4,6 @@
 ["the built-in function includes"]
 "test/intl402/Intl/supportedValuesOf/currencies-accepted-by-DisplayNames.js" = "C"
 
-["the global Float32Array"]
-"test/built-ins/TypedArrayConstructors/Float32Array/prototype.js" = "C6"
-"test/language/expressions/class/subclass-builtins/subclass-Float32Array.js" = "C6"
-
-["the global Float64Array"]
-"test/built-ins/ArrayIteratorPrototype/next/Float64Array.js" = "C6"
-"test/built-ins/Atomics/add/validate-arraytype-before-value-coercion.js" = "C6"
-"test/built-ins/TypedArray/prototype/byteOffset/this-is-not-object.js" = "C6"
-"test/built-ins/TypedArray/prototype/every/BigInt/callbackfn-arguments-with-thisarg.js" = "C6"
-"test/built-ins/TypedArray/prototype/filter/speciesctor-get-species-custom-ctor-length-throws.js" = "C6"
-"test/built-ins/TypedArray/prototype/findIndex/return-negative-one-if-predicate-returns-false-value.js" = "C6"
-"test/built-ins/TypedArray/prototype/forEach/BigInt/callbackfn-not-called-on-empty.js" = "C6"
-"test/built-ins/TypedArray/prototype/indexOf/BigInt/fromIndex-equal-or-greater-length-returns-minus-one.js" = "C6"
-"test/built-ins/TypedArray/prototype/map/BigInt/speciesctor-get-ctor-inherited.js" = "C6"
-"test/built-ins/TypedArray/prototype/reduce/callbackfn-arguments-default-accumulator.js" = "C6"
-"test/built-ins/TypedArray/prototype/reverse/BigInt/return-abrupt-from-this-out-of-bounds.js" = "C6"
-"test/built-ins/TypedArray/prototype/set/array-arg-targetbuffer-detached-on-get-src-value-no-throw.js" = "C6"
-"test/built-ins/TypedArray/prototype/slice/detached-buffer-custom-ctor-same-targettype.js" = "C6"
-"test/built-ins/TypedArray/prototype/subarray/result-is-new-instance-from-same-ctor.js" = "C6"
-"test/built-ins/TypedArray/prototype/toString.js" = "C6"
-"test/built-ins/TypedArrayConstructors/ctors-bigint/object-arg/iterating-throws.js" = "C6"
-"test/built-ins/TypedArrayConstructors/ctors/buffer-arg/toindex-byteoffset.js" = "C6"
-"test/built-ins/TypedArrayConstructors/from/BigInt/mapfn-this-without-thisarg-strict.js" = "C6"
-"test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/key-is-numericindex-desc-not-enumerable.js" = "C6"
-"test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/BigInt/key-is-not-canonical-index.js" = "C6"
-"test/built-ins/TypedArrayConstructors/internals/Set/BigInt/undefined-tobigint.js" = "C6"
-"test/built-ins/TypedArrayConstructors/prototype/lastIndexOf/bigint-inherited.js" = "C6"
-
-["the global Uint8Array"]
-"test/built-ins/Array/prototype/find/resizable-buffer-grow-mid-iteration.js" = "C6"
-"test/built-ins/TypedArray/out-of-bounds-behaves-like-detached.js" = "C6"
-"test/built-ins/TypedArray/prototype/fill/resizable-buffer.js" = "C6"
-"test/built-ins/TypedArray/prototype/keys/resizable-buffer-shrink-mid-iteration.js" = "C6"
-"test/built-ins/TypedArray/prototype/some/resizable-buffer-shrink-mid-iteration.js" = "C6"
-
-["the global Uint8ClampedArray"]
-"test/built-ins/TypedArrayConstructors/Uint8ClampedArray/length.js" = "C6"
-
 ["Intl.NumberFormat"]
 "test/intl402/NumberFormat/prototype/format/unit-en-US.js" = "I2"
 
@@ -62,7 +24,11 @@
 "test/language/module-code/top-level-await/syntax/if-expr-await-expr-this.js" = "M1"
 
 ["a function made from text"]
+"test/built-ins/Array/prototype/find/resizable-buffer-grow-mid-iteration.js" = "M2"
 "test/built-ins/AsyncGeneratorFunction/instance-prototype.js" = "M2"
+"test/built-ins/TypedArray/prototype/fill/resizable-buffer.js" = "M2"
+"test/built-ins/TypedArray/prototype/keys/resizable-buffer-shrink-mid-iteration.js" = "M2"
+"test/built-ins/TypedArray/prototype/some/resizable-buffer-shrink-mid-iteration.js" = "M2"
 "test/intl402/Segmenter/ctor-custom-prototype.js" = "M2"
 "test/language/expressions/dynamic-import/eval-rqstd-once.js" = "M2"
 "test/language/statements/class/subclass/builtin-objects/GeneratorFunction/super-must-be-called.js" = "M2"
@@ -109,6 +75,7 @@
 "test/language/statements/with/S12.10_A3.4_T5.js" = "M2"
 
 ["the global Atomics"]
+"test/built-ins/Atomics/add/validate-arraytype-before-value-coercion.js" = "M3"
 "test/built-ins/Atomics/notify/name.js" = "M3"
 "test/built-ins/Atomics/wait/bigint/false-for-timeout-agent.js" = "M3"
 "test/built-ins/Atomics/waitAsync/bigint/no-spurious-wakeup-on-add.js" = "M3"

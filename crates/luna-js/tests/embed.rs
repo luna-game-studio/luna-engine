@@ -112,3 +112,26 @@ fn external_buffers_do_not_count_toward_the_accounted_size() {
         "an ArrayBuffer of 1 MiB counted {owned} bytes"
     );
 }
+
+#[test]
+fn a_store_into_a_read_only_host_buffer_throws_a_type_error() {
+    let mut memory = vec![3u8, 1, 2, 4];
+    let mut host = Host::new();
+    // SAFETY: `memory` outlives the runtime, which only reads it.
+    let buffer = host
+        .rt
+        .external_buffer(unsafe { External::new(memory.as_mut_ptr(), 4, true) });
+    lend(&mut host, &buffer);
+    let source = "var a = new Uint8Array(ext);
+                  var stores = [function () { a[0] = 9; }, function () { 'use strict'; a[1] = 9; },
+                    function () { a.set([9]); }, function () { a.fill(9); }, function () { a.copyWithin(0, 1); },
+                    function () { a.sort(); }, function () { a.reverse(); },
+                    function () { new Uint8Array(4).set(a); a.set(new Uint8Array(1)); }];
+                  for (var store of stores) {
+                    try { store(); print('stored'); } catch (x) { print(x.constructor.name); }
+                  }
+                  print(a.join(), a[3], a.slice(1).join(), a.toSorted().join(), a.toReversed().join(), a.with(0, 5).join());";
+    let expected = "TypeError\nTypeError\nTypeError\nTypeError\nTypeError\nTypeError\nTypeError\nTypeError\n3,1,2,4 4 1,2,4 1,2,3,4 4,2,1,3 5,1,2,4\n";
+    assert_eq!(printed(&mut host, source), expected);
+    assert_eq!(memory, [3, 1, 2, 4]);
+}

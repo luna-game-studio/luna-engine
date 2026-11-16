@@ -731,7 +731,7 @@ fn to_locale_string(call: &mut Call<'_>, this: Value, args: &[Value]) -> Complet
 /// The elements of `object` as strings joined by `separator`, an element that is
 /// `undefined` or `null` as the empty string; each converted by its `toLocaleString` called
 /// with `locale_args` when they are given.
-fn joined(
+pub(super) fn joined(
     rt: &mut Runtime,
     object: &Object,
     length: u64,
@@ -984,7 +984,7 @@ impl Comparison {
 /// Official QuickJS's `rqsort` (cutils.c), over indices: a quicksort that takes the median
 /// of the elements at a quarter, a half and three quarters as its pivot, partitions in three
 /// ways, sorts parts of six or fewer by insertion, and turns to heapsort past depth 50.
-fn rqsort(slots: &mut [Slot], cmp: &mut dyn FnMut(&mut [Slot], usize, usize) -> i32) {
+pub(super) fn rqsort<T>(slots: &mut [T], cmp: &mut dyn FnMut(&mut [T], usize, usize) -> i32) {
     let count = slots.len();
     if count < 2 {
         return;
@@ -1084,17 +1084,17 @@ fn rqsort(slots: &mut [Slot], cmp: &mut dyn FnMut(&mut [Slot], usize, usize) -> 
 }
 
 /// Official QuickJS's `heapsortx` of the `count` slots from `base`.
-fn heapsort(
-    slots: &mut [Slot],
+fn heapsort<T>(
+    slots: &mut [T],
     base: usize,
     count: usize,
-    cmp: &mut dyn FnMut(&mut [Slot], usize, usize) -> i32,
+    cmp: &mut dyn FnMut(&mut [T], usize, usize) -> i32,
 ) {
     if count < 2 {
         return;
     }
-    let sift = |slots: &mut [Slot],
-                cmp: &mut dyn FnMut(&mut [Slot], usize, usize) -> i32,
+    let sift = |slots: &mut [T],
+                cmp: &mut dyn FnMut(&mut [T], usize, usize) -> i32,
                 mut r: usize,
                 end: usize| {
         loop {

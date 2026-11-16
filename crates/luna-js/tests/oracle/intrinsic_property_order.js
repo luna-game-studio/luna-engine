@@ -3,7 +3,7 @@
 // AggregateError, each with its prototype, and %ThrowTypeError%; and of those of the later
 // clauses luna-js has: Number, Math, BigInt, String, JSON, Date, RegExp, Array, Map, Set,
 // WeakMap, WeakSet, Reflect, Proxy, WeakRef, FinalizationRegistry, ArrayBuffer,
-// SharedArrayBuffer, DataView; and ECMA-402's
+// SharedArrayBuffer, DataView, %TypedArray% and its kinds; and ECMA-402's
 // Intl with its constructors. ECMA-262 orders an
 // object's keys by when each was created and leaves the order an implementation creates
 // an intrinsic's properties in to it; luna-js creates them in official QuickJS's order.
@@ -22,7 +22,7 @@
 //     helpers chunks, windows, includes and join with
 //     Iterator.prototype[Symbol.dispose]
 //     and AsyncIterator.prototype[Symbol.asyncDispose], ArrayBuffer.prototype's immutable,
-//     sliceToImmutable and transferToImmutable;
+//     sliceToImmutable and transferToImmutable, and Uint8Array's base64 and hex methods;
 //   - %IntlSegmentIteratorPrototype%'s Symbol.toStringTag, which ECMA-402 gives it and
 //     official QuickJS does not;
 //   - Set.groupBy, which official QuickJS gives Set as well as Map and ECMA-262 does not;
@@ -60,10 +60,7 @@ list("globalThis", globalThis, [
     "InternalError", "SuppressedError", "DisposableStack", "AsyncDisposableStack",
     "[Symbol.toStringTag]",
 ], [
-    "eval",
-    "Uint8ClampedArray", "Int8Array", "Uint8Array", "Int16Array", "Uint16Array",
-    "Int32Array", "Uint32Array", "BigInt64Array", "BigUint64Array", "Float16Array",
-    "Float32Array", "Float64Array", "Atomics",
+    "eval", "Atomics",
 ]);
 list("Object", Object, [], []);
 list("Object.prototype", Object.prototype, [], []);
@@ -128,6 +125,17 @@ list("SharedArrayBuffer", SharedArrayBuffer, [], []);
 list("SharedArrayBuffer.prototype", SharedArrayBuffer.prototype, [], []);
 list("DataView", DataView, [], []);
 list("DataView.prototype", DataView.prototype, [], []);
+list("%TypedArray%", Object.getPrototypeOf(Int8Array), [], []);
+list("%TypedArray.prototype%", Object.getPrototypeOf(Int8Array.prototype), [], []);
+var kinds = ["Uint8ClampedArray", "Int8Array", "Uint8Array", "Int16Array", "Uint16Array",
+    "Int32Array", "Uint32Array", "BigInt64Array", "BigUint64Array", "Float16Array",
+    "Float32Array", "Float64Array"];
+for (var n = 0; n < kinds.length; n++) {
+    list(kinds[n], globalThis[kinds[n]], ["fromBase64", "fromHex"], []);
+    list(kinds[n] + ".prototype", globalThis[kinds[n]].prototype,
+        ["toBase64", "toHex", "setFromBase64", "setFromHex"], []);
+}
+list("a typed array", new Int16Array(3), [], []);
 list("an ArrayBuffer", new ArrayBuffer(4), [], []);
 list("a DataView", new DataView(new ArrayBuffer(4)), [], []);
 
