@@ -164,7 +164,7 @@ Everything that must persist is in the Registry: components, blobs, singletons. 
 
 ## 7. API tables
 
-A table's description lives beside the manifest in `api/<name>.luna` with its lock file `api/<name>.lock.luna`, the format every module uses (`[api <name> minor=<n>]` and a `[function]` section per entry), and `crates/luna-abi/tests/abi_append_only.rs` checks it append-only. The manifest lists what it provides and uses, each table by name with its minor version:
+A table's description lives beside the manifest in `api/<name>.luna` with its lock file `api/<name>.lock.luna` (`[api <name> minor=<n>]` and a `[function]` section per entry). The manifest lists what it provides and uses, each table by name with its minor version:
 
 ```toml
 provides.apis = { "game.turret.v1" = 0 }
@@ -196,7 +196,7 @@ uses.apis = { "luna.physics.query.v1" = 0 }
   });
 ```
 
-Rust modules call a script's table through `api_facade!` exactly as any other provider's.
+Rust modules call a script's table through a `luna_app::api!` declaration of it exactly as any other provider's.
 
 ## 8. Capabilities
 

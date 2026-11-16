@@ -412,7 +412,7 @@
 - [x] F7 组件与通道的文档改为 Markdown 文件（结构从描述符读取，内容原样搬过去），四个 UI 组件的译文进 luna-ui 的翻译表（在 F7a 之后） — #426
 - [x] F8 API 条目、宿主函数与 C 函数的文档改为 Markdown 文件（结构从 API 描述与 `abi.json` 读取），能力与单例的文档从声明生成，四处中文关键词进各自模块的翻译表，删掉剩下的 `docs/*.luna` 与 `tools/docs_draft.py` — #427
 - [x] F9 未启用和未加载模块的文档：已禁用模块的条目保留（`enabled: false`），未加载模块从契约文件指向的文档目录读取（`loaded: false`），契约文件加 `docs`、`build`、`capabilities`，MCP 与文档网页标出两种状态；已删模块的契约仍提供文档的问题随 F5 处理 — #428
-- [ ] F10 Rust 里声明 API 表，锁改 JSON（在 #396 T5、T6 之后） — #429
+- [x] F10 Rust 里声明 API 表，锁改 JSON（在 #396 T5、T6 之后） — #429
 - [ ] F11 TypeScript 里声明 API 表，构建报告与热更新文件改 JSON — #430
 - [ ] F12 每种文件一个 JSON Schema，编辑器关联，MCP 输入 schema — #431
 - [x] F15 文档的两种语言走到网页（`/<lang>/` 页面）、MCP（`lang`、`LUNA_DOCS_LANG`）和包（按包列出文档语言） — #440
