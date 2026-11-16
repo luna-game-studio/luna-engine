@@ -2,6 +2,21 @@
 # missing, each with the slice that brings it. A test listed here that passes fails the run.
 
 ["destructuring"]
+"test/intl402/Collator/test-option-numeric-and-caseFirst.js" = "B1"
+"test/intl402/DurationFormat/prototype/format/negative-zero.js" = "B1"
+"test/intl402/DurationFormat/prototype/formatToParts/formatToParts-style-short-en.js" = "B1"
+"test/intl402/DurationFormat/prototype/formatToParts/negative-duration-with-leading-zero-style-long-en.js" = "B1"
+"test/intl402/Intl/getCanonicalLocales/preferred-grandfathered.js" = "B1"
+"test/intl402/Intl/getCanonicalLocales/unicode-ext-canonicalize-subdivision.js" = "B1"
+"test/intl402/NumberFormat/casing-numbering-system-options.js" = "B1"
+"test/intl402/NumberFormat/constructor-unit.js" = "B1"
+"test/intl402/NumberFormat/prototype/format/format-rounding-increment-20.js" = "B1"
+"test/intl402/NumberFormat/prototype/format/format-rounding-mode-floor.js" = "B1"
+"test/intl402/NumberFormat/prototype/format/format-significant-digits.js" = "B1"
+"test/intl402/NumberFormat/taint-Object-prototype.js" = "B1"
+"test/intl402/RelativeTimeFormat/constructor/constructor/locales-invalid.js" = "B1"
+"test/intl402/String/prototype/localeCompare/taint-Intl-Collator.js" = "B1"
+"test/intl402/supportedLocalesOf-consistent-with-resolvedOptions.js" = "B1"
 "test/language/expressions/arrow-function/dstr/ary-ptrn-elem-id-init-fn-name-arrow.js" = "B1"
 "test/language/expressions/arrow-function/dstr/obj-ptrn-rest-val-obj.js" = "B1"
 "test/language/expressions/assignment/dstr/array-rest-yield-ident-valid.js" = "B1"
@@ -35,7 +50,9 @@
 "test/built-ins/TypedArray/prototype/keys/resizable-buffer-shrink-mid-iteration.js" = "B1"
 "test/built-ins/TypedArray/prototype/some/resizable-buffer-shrink-mid-iteration.js" = "B1"
 "test/intl402/BigInt/prototype/toLocaleString/this-value-invalid.js" = "B1"
+"test/intl402/DateTimeFormat/constructor-options-order.js" = "B1"
 "test/intl402/DateTimeFormat/prototype/resolvedOptions/resolved-numbering-system-unicode-extensions-and-options.js" = "B1"
+"test/intl402/DurationFormat/constructor-options-order.js" = "B1"
 "test/intl402/Intl/supportedValuesOf/currencies-accepted-by-DisplayNames.js" = "B1"
 "test/intl402/ListFormat/prototype/format/es-es-narrow.js" = "B1"
 "test/intl402/Locale/constructor-options-calendar-valid.js" = "B1"
@@ -146,6 +163,7 @@
 
 ["a generator"]
 "test/built-ins/AsyncGeneratorFunction/instance-prototype.js" = "B3"
+"test/built-ins/Function/prototype/toString/generator-method.js" = "B3"
 "test/built-ins/GeneratorPrototype/return/this-val-not-generator.js" = "B3"
 "test/built-ins/Iterator/prototype/filter/predicate-args.js" = "B3"
 "test/built-ins/Set/prototype/difference/has-is-callable.js" = "B3"
@@ -298,10 +316,6 @@
 ["the global WeakRef"]
 "test/built-ins/Object/seal/seal-weakref.js" = "C12"
 
-["the built-in String"]
-"test/built-ins/String/prototype/replaceAll/searchValue-replacer-method-abrupt.js" = "C3"
-"test/built-ins/String/prototype/split/cstm-split-on-string-primitive.js" = "C3"
-
 ["the built-in Array"]
 "test/built-ins/Array/prototype/entries/iteration-mutable.js" = "C4"
 "test/built-ins/Array/prototype/filter/15.4.4.20-1-10.js" = "C4"
@@ -430,43 +444,3 @@
 
 ["the global Atomics"]
 "test/built-ins/Atomics/notify/name.js" = "M3"
-
-["a regular expression"]
-"test/built-ins/Function/prototype/toString/generator-method.js" = "R3"
-"test/built-ins/RegExp/S15.10.2.7_A3_T11.js" = "R3"
-"test/built-ins/RegExp/S15.10.2.8_A3_T25.js" = "R3"
-"test/built-ins/RegExp/lookBehind/sliced-strings.js" = "R3"
-"test/built-ins/RegExp/prototype/Symbol.replace/arg-2-coerce-err.js" = "R3"
-"test/built-ins/RegExp/prototype/test/y-fail-return.js" = "R3"
-"test/built-ins/RegExp/regexp-modifiers/add-remove-modifiers.js" = "R3"
-"test/built-ins/String/prototype/matchAll/flags-undefined-throws.js" = "R3"
-"test/built-ins/String/prototype/replace/S15.5.4.11_A1_T16.js" = "R3"
-"test/intl402/Collator/test-option-numeric-and-caseFirst.js" = "R3"
-"test/intl402/DateTimeFormat/constructor-options-order.js" = "R3"
-"test/intl402/DurationFormat/constructor-options-order.js" = "R3"
-"test/intl402/DurationFormat/prototype/format/negative-zero.js" = "R3"
-"test/intl402/DurationFormat/prototype/formatToParts/formatToParts-style-short-en.js" = "R3"
-"test/intl402/DurationFormat/prototype/formatToParts/negative-duration-with-leading-zero-style-long-en.js" = "R3"
-"test/intl402/Intl/getCanonicalLocales/preferred-grandfathered.js" = "R3"
-"test/intl402/Intl/getCanonicalLocales/unicode-ext-canonicalize-subdivision.js" = "R3"
-"test/intl402/NumberFormat/casing-numbering-system-options.js" = "R3"
-"test/intl402/NumberFormat/constructor-unit.js" = "R3"
-"test/intl402/NumberFormat/prototype/format/format-rounding-increment-20.js" = "R3"
-"test/intl402/NumberFormat/prototype/format/format-rounding-mode-floor.js" = "R3"
-"test/intl402/NumberFormat/prototype/format/format-significant-digits.js" = "R3"
-"test/intl402/NumberFormat/taint-Object-prototype.js" = "R3"
-"test/intl402/RelativeTimeFormat/constructor/constructor/locales-invalid.js" = "R3"
-"test/intl402/String/prototype/localeCompare/taint-Intl-Collator.js" = "R3"
-"test/intl402/supportedLocalesOf-consistent-with-resolvedOptions.js" = "R3"
-
-["the built-in RegExp"]
-"test/built-ins/RegExp/S15.10.2.15_A1_T9.js" = "R3"
-"test/built-ins/RegExp/syntax-err-arithmetic-modifiers-reverse-other-code-point-u.js" = "R3"
-
-["the global RegExp"]
-"test/built-ins/RegExp/S15.10.2.10_A2.1_T1.js" = "R3"
-"test/built-ins/RegExp/S15.10.5_A2_T1.js" = "R3"
-"test/built-ins/RegExp/prototype/S15.10.6.1_A1_T1.js" = "R3"
-"test/built-ins/RegExp/prototype/Symbol.search/set-lastindex-restore.js" = "R3"
-"test/built-ins/RegExp/prototype/exec/S15.10.6.2_A2_T10.js" = "R3"
-"test/built-ins/RegExp/prototype/hasIndices/this-val-regexp-prototype.js" = "R3"

@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use luna_abi::{LinkedModule, status};
@@ -459,11 +459,10 @@ pub(crate) struct Linked {
     /// The compiled helpers a call could not take the captures of, by key: how many calls ran
     /// the interpreted body for that, and why the last one did.
     mismatches: Mutex<BTreeMap<String, (u64, String)>>,
-    /// Its number among the code linked in this process, which `script.list`'s stored entry
-    /// holds as `link`.
-    pub(crate) link: u64,
     /// The enums the code was compiled against: each one's file and variable.
     pub(crate) enums: Vec<(String, String)>,
+    /// The copy of the library file the code was opened from, removed when the code is.
+    pub(crate) shadow: Option<PathBuf>,
     /// How many module cells the library's description lists.
     pub(crate) cells: usize,
     /// Once the module's top level has run and the runtime has looked at each enum's object:
@@ -480,23 +479,30 @@ pub(crate) struct Linked {
     pub(crate) rust: Option<Value>,
 }
 
-/// The code modules run with now, by number: what changes while a module runs is read from
-/// it when `script.list` is asked, since a system may not write the host's blob.
+/// The code modules run with now, by the id of their App's Registry and the module's name:
+/// what changes while a module runs is read from it when `script.list` is asked, since a
+/// system may not write the host's blob. Nothing of it enters the Registry, whose contents
+/// must not depend on what else the process ran.
 static LIVE: Mutex<Vec<(u64, Weak<Linked>)>> = Mutex::new(Vec::new());
 
-/// Lets `script.list` read `linked` for as long as its module keeps it.
-pub(crate) fn watch(linked: &Arc<Linked>) {
+/// Lets `script.list` of the Registry numbered `registry` read `linked` for as long as its
+/// module keeps it, in place of the module's earlier code.
+pub(crate) fn watch(registry: u64, linked: &Arc<Linked>) {
     let mut live = LIVE.lock().unwrap();
-    live.retain(|(_, l)| l.strong_count() > 0);
-    live.push((linked.link, Arc::downgrade(linked)));
+    live.retain(|(r, l)| {
+        l.upgrade()
+            .is_some_and(|l| (*r, &l.module) != (registry, &linked.module))
+    });
+    live.push((registry, Arc::downgrade(linked)));
 }
 
-/// The helpers of the code numbered `link` whose captures a call could not take, if a
-/// module still runs with it and there are any.
-pub(crate) fn mismatches(link: u64) -> Option<Value> {
+/// The code module `module` of the Registry numbered `registry` runs with, if it runs with
+/// linked code.
+pub(crate) fn live(registry: u64, module: &str) -> Option<Arc<Linked>> {
     let live = LIVE.lock().unwrap();
-    let found = live.iter().find(|(n, _)| *n == link);
-    found.and_then(|(_, l)| l.upgrade())?.mismatches()
+    (live.iter().filter(|(r, _)| *r == registry))
+        .filter_map(|(_, l)| l.upgrade())
+        .find(|l| l.module == module)
 }
 
 /// A library that links nothing: the module runs interpreted and `script.list` says why.
@@ -884,7 +890,6 @@ fn link_library(
         let report = json!({
             "form": "interpreted",
             "library": library,
-            "shadow": lib.shadow(),
             "build": build,
             "compiled": 0,
             // Every function the library compiled, in the source still or not.
@@ -901,7 +906,6 @@ fn link_library(
         let report = json!({
             "form": "interpreted",
             "library": library,
-            "shadow": lib.shadow(),
             "build": build,
             "compiled": 0,
             "stale": 0,
@@ -953,12 +957,10 @@ fn link_library(
     let enums = enums(&description, &mut plans);
     let mut code = Linked::new(module);
     code.cells = cells;
-    let link = code.link;
+    code.shadow = lib.shadow().map(Into::into);
     let report = json!({
-        "link": link,
         "form": if compiled > 0 { "compiled" } else { "interpreted" },
         "library": library,
-        "shadow": lib.shadow(),
         "build": build,
         "compiled": compiled,
         "stale": 0,
@@ -997,6 +999,7 @@ fn rust_only(
         return (None, plans, report);
     }
     let mut code = Linked::new(module);
+    code.shadow = lib.shadow().map(Into::into);
     code.parts.push(Part {
         code: Box::new(lib),
         form: "compiled",
@@ -1083,18 +1086,16 @@ impl Linked {
         self.part(id).is_some_and(|p| p.code.ready(id))
     }
 
-    /// Module `module`'s code with nothing linked yet, numbered among the code linked in
-    /// this process.
+    /// Module `module`'s code with nothing linked yet.
     pub(crate) fn new(module: &str) -> Linked {
-        static LINKS: AtomicU64 = AtomicU64::new(0);
         Linked {
             module: module.to_string(),
             functions: HashMap::new(),
             keys: HashMap::new(),
             parts: Vec::new(),
             mismatches: Mutex::default(),
-            link: LINKS.fetch_add(1, Ordering::Relaxed),
             enums: Vec::new(),
+            shadow: None,
             cells: 0,
             unlike: Mutex::default(),
             ts: false,

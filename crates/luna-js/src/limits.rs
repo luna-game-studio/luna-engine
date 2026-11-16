@@ -73,6 +73,11 @@ impl FuelPool {
         self.units.store(units, Ordering::Relaxed);
     }
 
+    /// Puts back units a runtime drew and did not use.
+    pub(crate) fn give_back(&self, units: u64) {
+        self.units.fetch_add(units, Ordering::Relaxed);
+    }
+
     /// Takes up to `wanted` units: fewer when the pool holds fewer, none when it is empty.
     pub(crate) fn draw(&self, wanted: u64) -> u64 {
         let mut held = self.units.load(Ordering::Relaxed);
@@ -164,7 +169,7 @@ pub struct Charge {
 
 /// The table of charges: every work whose time a script controls pays a unit of fuel for
 /// each step of it.
-pub const CHARGES: [Charge; 19] = [
+pub const CHARGES: [Charge; 24] = [
     Charge {
         work: "a loop's back-edge",
         per: "time round the loop",
@@ -238,7 +243,27 @@ pub const CHARGES: [Charge; 19] = [
         per: "64 code units of the text read, 64 bytes of the text written, and member written",
     },
     Charge {
+        work: "a regular expression's compile",
+        per: "code unit of the pattern, range a set of it gains, and character of a class's strings",
+    },
+    Charge {
+        work: "a regular expression's match",
+        per: "group at each exec, instruction run, and character or group one instruction compares",
+    },
+    Charge {
+        work: "String.prototype.replace and RegExp.prototype[Symbol.replace]",
+        per: "match, capture read, 64 code units of the template read, and 64 bytes of the result as each piece is appended",
+    },
+    Charge {
+        work: "String.prototype.split and RegExp.prototype[Symbol.split]",
+        per: "position tried, part made, and capture read",
+    },
+    Charge {
+        work: "case conversion and normalization",
+        per: "code unit read, and written beyond those (toLowerCase, toUpperCase and their locale forms, normalize)",
+    },
+    Charge {
         work: "Intl and the locale methods of String, Number and BigInt",
-        per: "64 code units read, compared, mapped or segmented, digit or part formatted, locale or value of a list, and 64 units for the data a constructor loads",
+        per: "64 code units compared or segmented, digit or part formatted, locale or value of a list, and 64 units for the data a constructor loads",
     },
 ];

@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Fetches what luna-js is checked against, test262 and official QuickJS, each at the commit
-# crates/luna-js/sources.toml pins, into $LUNA_JS_SOURCES or ~/.cache/luna:
+# crates/luna-js/sources.toml pins, and the files of the Unicode Character Database its
+# tables are generated from, at the version it pins, into $LUNA_JS_SOURCES or ~/.cache/luna:
 #
-#     ~/.cache/luna/test262    ~/.cache/luna/quickjs
+#     ~/.cache/luna/test262    ~/.cache/luna/quickjs    ~/.cache/luna/unicode/<version>
 #
-# A directory already at its pin is left alone, so the script is cheap to run again.
+# A directory already at its pin, and a file already fetched, are left alone, so the script
+# is cheap to run again.
 set -euo pipefail
 
 pins="$(dirname "$0")/../crates/luna-js/sources.toml"
@@ -34,3 +36,23 @@ for name in test262 quickjs; do
     git -C "$directory" checkout --quiet --detach FETCH_HEAD
     echo "$name fetched at $commit into $directory"
 done
+
+version="$(pin unicode version)"
+directory="$root/unicode/$version"
+mkdir -p "$directory"
+for file in CaseFolding.txt CompositionExclusions.txt DerivedCoreProperties.txt \
+    DerivedNormalizationProps.txt NormalizationTest.txt PropList.txt PropertyValueAliases.txt \
+    ScriptExtensions.txt Scripts.txt SpecialCasing.txt UnicodeData.txt emoji/emoji-data.txt \
+    emoji-sequences.txt emoji-zwj-sequences.txt; do
+    case "$file" in
+        emoji-*sequences.txt) url="$(pin unicode emoji)/$file" ;;
+        *) url="$(pin unicode ucd)/$file" ;;
+    esac
+    target="$directory/$(basename "$file")"
+    if [ ! -s "$target" ]; then
+        curl --fail --silent --show-error --location --output "$target.part" "$url"
+        mv "$target.part" "$target"
+        echo "fetched $url"
+    fi
+done
+echo "the Unicode $version files are in $directory"

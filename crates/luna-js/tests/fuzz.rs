@@ -75,7 +75,7 @@ fn a_difference_is_reported_with_its_seed_and_a_reduced_program() {
         ran.printed = ran.printed.replace("NaN", "not a number");
         Ok(ran)
     };
-    let seed = 7;
+    let seed = 9;
     let found = check(seed, &mut oracle).expect("the program of the seed prints a NaN");
     let whole = generate(seed).statements;
     assert_eq!(found.seed, seed);
@@ -102,11 +102,11 @@ fn a_difference_is_reported_with_its_seed_and_a_reduced_program() {
     let mut lines = report.lines();
     let first = lines.next().unwrap_or_default();
     assert!(
-        first.starts_with("seed 7: printed line ") && first.ends_with(" differs"),
+        first.starts_with("seed 9: printed line ") && first.ends_with(" differs"),
         "{report}"
     );
     let kept = found.reduced.len();
-    let reduced = format!("seed 7, reduced to {kept} of {} statements:", whole.len());
+    let reduced = format!("seed 9, reduced to {kept} of {} statements:", whole.len());
     assert!(report.contains(&reduced), "{report}");
     assert!(report.ends_with(&found.reduced.join("\n")), "{report}");
 

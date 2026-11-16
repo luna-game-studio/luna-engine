@@ -71,6 +71,7 @@ pub(super) fn install(rt: &mut Runtime) {
         &[
             ("BigInt", Intrinsic::BigInt),
             ("Date", Intrinsic::Date),
+            ("RegExp", Intrinsic::RegExp),
             ("JSON", Intrinsic::Json),
         ],
     );

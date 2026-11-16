@@ -62,13 +62,6 @@ pub struct Budget {
 }
 
 impl Budget {
-    /// Takes `units` of fuel, or fails and takes what is left when that is less.
-    pub(super) fn charge(&mut self, units: u64) -> Result<(), Stop> {
-        let left = self.fuel.checked_sub(units);
-        self.fuel = left.unwrap_or(0);
-        left.map(|_| ()).ok_or(Stop::Fuel)
-    }
-
     /// Counts `bytes` more against the memory, or fails when they pass it.
     pub(super) fn grow(&mut self, bytes: u64) -> Result<(), Stop> {
         self.memory = self.memory.checked_sub(bytes).ok_or(Stop::Memory)?;
@@ -119,7 +112,7 @@ struct Choice {
     kind: Kind,
 }
 
-struct Matcher<'a> {
+struct Matcher<'a, 'r> {
     program: &'a Program,
     input: Input<'a>,
     /// Whether characters are code points: Unicode mode, on a string that can hold
@@ -134,7 +127,28 @@ struct Matcher<'a> {
     saved: Vec<(u32, u32)>,
     choices: Vec<Choice>,
     fuel: u64,
+    /// Where more fuel comes from once `fuel` is spent.
+    refill: Refill<'r>,
     memory: u64,
+}
+
+/// Where a compile or a match draws more fuel from once its budget's fuel is spent: asked
+/// for the units wanted beyond what is left, it gives what it can, nothing once it has none.
+pub type Refill<'r> = &'r mut dyn FnMut(u64) -> u64;
+
+/// Takes `units` of `fuel`, drawing from `refill` what is missing; fails, taking what is
+/// left, when it gives too little.
+pub(super) fn charge_drawing(
+    fuel: &mut u64,
+    refill: &mut Refill<'_>,
+    units: u64,
+) -> Result<(), Stop> {
+    if *fuel < units {
+        *fuel = fuel.saturating_add(refill(units - *fuel));
+    }
+    let left = fuel.checked_sub(units);
+    *fuel = left.unwrap_or(0);
+    left.map(|_| ()).ok_or(Stop::Fuel)
 }
 
 impl Program {
@@ -150,8 +164,19 @@ impl Program {
         last_index: usize,
         budget: &mut Budget,
     ) -> Result<Option<Match>, Stop> {
+        self.exec_drawing(input, last_index, budget, &mut |_| 0)
+    }
+
+    /// [`Program::exec`], drawing more fuel from `refill` when the budget's is spent.
+    pub fn exec_drawing(
+        &self,
+        input: Input<'_>,
+        last_index: usize,
+        budget: &mut Budget,
+        mut refill: Refill<'_>,
+    ) -> Result<Option<Match>, Stop> {
         // The slots and the result hold every group, whatever the match then reads.
-        budget.charge(self.names.len() as u64)?;
+        charge_drawing(&mut budget.fuel, &mut refill, self.names.len() as u64)?;
         // Positions are 32 bits, the largest of them kept for a capture that holds nothing.
         if u32::try_from(input.len()).is_ok_and(|length| length == NONE)
             || input.len() > NONE as usize
@@ -177,6 +202,7 @@ impl Program {
             saved: Vec::new(),
             choices: Vec::new(),
             fuel: budget.fuel,
+            refill,
             memory,
         };
         let mut start = last_index as u32;
@@ -213,7 +239,7 @@ fn is_line_terminator(code: u32) -> bool {
     matches!(code, 0x0A | 0x0D | 0x2028 | 0x2029)
 }
 
-impl Matcher<'_> {
+impl Matcher<'_, '_> {
     /// The character at `position` and the position after it; nothing at the end.
     fn next(&self, position: u32) -> Option<(u32, u32)> {
         match self.input {
@@ -254,9 +280,7 @@ impl Matcher<'_> {
     }
 
     fn charge(&mut self, units: u64) -> Result<(), Stop> {
-        let left = self.fuel.checked_sub(units);
-        self.fuel = left.unwrap_or(0);
-        left.map(|_| ()).ok_or(Stop::Fuel)
+        charge_drawing(&mut self.fuel, &mut self.refill, units)
     }
 
     /// What `code` is compared as.

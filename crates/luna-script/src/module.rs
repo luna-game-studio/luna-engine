@@ -134,7 +134,9 @@ impl ScriptModule {
         let host = Host::new(name, program, self.backend, sandbox, invoke);
         let host = Arc::new(host.map_err(failed)?);
         let library = library.map(Arc::new);
-        library.iter().for_each(crate::library::watch);
+        if let Some(l) = &library {
+            crate::library::watch(ctx.registry().id(), l);
+        }
         Host::adopt(&host, library);
         let mut scope = Scope::Load {
             ctx,

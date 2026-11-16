@@ -40,8 +40,10 @@ flock -n 9 || {
 
 # Compared by content and stamped on arrival: a file edited while an earlier run was building
 # would otherwise arrive older than what that run built, and cargo would not rebuild it.
+# The caches are perishable: a directory gone from the checkout goes there too, its cache with
+# it, where a plain exclude would keep the directory and break the workspace.
 rsync -rlpcz --mkpath --delete \
-    --exclude=/target --exclude=/.git --exclude=.luna-cache \
+    --exclude=/target --exclude=/.git --filter='-p .luna-cache' \
     --exclude=/.claude --exclude=/.pi \
     --exclude=/examples/demo/web/pkg --exclude=/examples/demo/web/docs \
     ./ "$host:$dir/"

@@ -1,7 +1,7 @@
 //! Normalization: the four forms, with Hangul syllables decomposed and composed by
 //! arithmetic.
 
-use super::{code_points, push_code_point, tables};
+use super::{Passed, code_points, push_code_point, tables, width};
 
 /// A normalization form.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +40,19 @@ const SYLLABLE_COUNT: u32 = 19 * VOWEL_COUNT * TRAILING_COUNT;
 
 /// `units` in the form `form`. A surrogate without its other half stays as it is.
 pub fn normalize(units: &[u16], form: Form) -> Vec<u16> {
+    normalize_within(units, form, usize::MAX, usize::MAX).expect("no bound")
+}
+
+/// `units` in the form `form`, as [`normalize`] makes it, unless the result would be longer
+/// than `max_units` code units or the lists that make it would take more than `room` bytes:
+/// the decomposed code points at four bytes each and the result at two a code unit. The
+/// decomposition is counted before it is made, up to where it passes a bound.
+pub fn normalize_within(
+    units: &[u16],
+    form: Form,
+    max_units: usize,
+    room: usize,
+) -> Result<Vec<u16>, Passed> {
     let (compat, compose) = match form {
         Form::Nfc => (false, true),
         Form::Nfd => (false, false),
@@ -53,21 +66,45 @@ pub fn normalize(units: &[u16], form: Form) -> Vec<u16> {
         Form::Nfkc | Form::Nfkd => 0xA0,
     };
     if units.iter().all(|unit| *unit < first_changed) {
-        return units.to_vec();
+        return match units.len() {
+            length if length > max_units => Err(Passed::Length),
+            length if length.saturating_mul(2) > room => Err(Passed::Room),
+            _ => Ok(units.to_vec()),
+        };
     }
-    let mut codes = Vec::with_capacity(units.len());
+    // The count stops once the decomposition passes either bound, so what it reads is
+    // bounded by them too. A character composes from at most four code points.
+    let mut count = 0usize;
     for code in code_points(units) {
-        decompose(&mut codes, code, compat);
+        decompose(&mut |_| count += 1, code, compat);
+        let fewest = if compose { count.div_ceil(4) } else { count };
+        if fewest > max_units {
+            return Err(Passed::Length);
+        }
+        if count.saturating_mul(4) > room {
+            return Err(Passed::Room);
+        }
+    }
+    let mut codes = Vec::with_capacity(count);
+    for code in code_points(units) {
+        decompose(&mut |code| codes.push(code), code, compat);
     }
     reorder(&mut codes);
     if compose {
         compose_in_place(&mut codes);
     }
-    let mut out = Vec::with_capacity(codes.len());
+    let length: usize = codes.iter().map(|code| width(*code)).sum();
+    if length > max_units {
+        return Err(Passed::Length);
+    }
+    if count * 4 + length * 2 > room {
+        return Err(Passed::Room);
+    }
+    let mut out = Vec::with_capacity(length);
     codes
         .iter()
         .for_each(|code| push_code_point(&mut out, *code));
-    out
+    Ok(out)
 }
 
 /// The mapping at `index` of the table of decompositions.
@@ -79,13 +116,13 @@ fn mapping(index: usize) -> impl Iterator<Item = u32> {
 }
 
 /// Appends the full decomposition of `code`.
-fn decompose(out: &mut Vec<u32>, code: u32, compat: bool) {
+fn decompose(out: &mut impl FnMut(u32), code: u32, compat: bool) {
     if (SYLLABLES..SYLLABLES + SYLLABLE_COUNT).contains(&code) {
         let syllable = code - SYLLABLES;
-        out.push(LEADING + syllable / (VOWEL_COUNT * TRAILING_COUNT));
-        out.push(VOWELS + syllable % (VOWEL_COUNT * TRAILING_COUNT) / TRAILING_COUNT);
+        out(LEADING + syllable / (VOWEL_COUNT * TRAILING_COUNT));
+        out(VOWELS + syllable % (VOWEL_COUNT * TRAILING_COUNT) / TRAILING_COUNT);
         if !syllable.is_multiple_of(TRAILING_COUNT) {
-            out.push(TRAILING + syllable % TRAILING_COUNT);
+            out(TRAILING + syllable % TRAILING_COUNT);
         }
         return;
     }
@@ -94,7 +131,7 @@ fn decompose(out: &mut Vec<u32>, code: u32, compat: bool) {
         Ok(index) if compat || codes[index] >> 31 == 0 => {
             mapping(index).for_each(|code| decompose(out, code, compat));
         }
-        _ => out.push(code),
+        _ => out(code),
     }
 }
 

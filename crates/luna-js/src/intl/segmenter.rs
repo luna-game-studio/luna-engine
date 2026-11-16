@@ -99,9 +99,9 @@ pub(super) fn install(rt: &mut Runtime, intl: &Object) {
         iterator.into(),
         HIDDEN,
     );
-    // %IntlSegmentIteratorPrototype%, which inherits Object.prototype while luna-js has no
-    // %IteratorPrototype%.
-    let iterator = rt.new_object();
+    // %IntlSegmentIteratorPrototype%, which inherits %IteratorPrototype%.
+    let iterator_prototype = rt.intrinsic(Intrinsic::IteratorPrototype);
+    let iterator = rt.object_with_proto(&iterator_prototype);
     rt.set_intrinsic(
         Intrinsic::IntlSegmentIteratorPrototype,
         iterator.clone().into(),

@@ -163,49 +163,19 @@ fn to_locale_lower_case_in_lithuanian_keeps_the_dot_above() {
 
 #[test]
 fn locale_case_mapping_without_a_tailoring_equals_the_plain_mapping() {
-    // Every code point but the space, a space between each, in both cases: ICU4X's mapping
-    // for a language without a tailoring is the default conversion of luna-js's own tables,
-    // on every code point Unicode 17 assigns. ICU4X's data is of Unicode 18, which gives
-    // four of those an uppercase: the differences `Changes_When_Uppercased` names in the
-    // cross-check of the property tables.
-    let known: &[(&str, &[u32])] = &[
-        ("toLocaleUpperCase", &[0x0277, 0x027C, 0xAB4B, 0xAB4C]),
-        ("toLocaleLowerCase", &[]),
-    ];
-    let codes: Vec<char> = (0..=0x10ffff)
-        .filter_map(char::from_u32)
-        .filter(|&c| c != ' ')
-        .collect();
-    let units: Vec<u16> = codes
-        .iter()
-        .flat_map(|&c| [c, ' '])
-        .collect::<String>()
-        .encode_utf16()
-        .collect();
-    let assigned = luna_js::unicode::binary_property("Assigned").unwrap();
+    // Every code point but the surrogates, a space after each, in both cases: a language
+    // without case rules of its own maps as toUpperCase and toLowerCase do.
     let mut host = Host::new();
-    let make = "var list = []; for (var c = 0; c <= 0x10ffff; c++) if ((c < 0xd800 || c > 0xdfff) && c !== 0x20) list.push(String.fromCodePoint(c)); var text = list.join(' ') + ' ';";
+    let make = "var list = []; for (var c = 0; c <= 0x10ffff; c++) if (c < 0xd800 || c > 0xdfff) list.push(String.fromCodePoint(c)); var text = list.join(' ') + ' ';";
     host.run("setup.js", make).unwrap();
     for (method, plain) in [
-        (
-            "toLocaleUpperCase",
-            luna_js::unicode::to_upper_case as fn(&[u16]) -> Vec<u16>,
-        ),
-        ("toLocaleLowerCase", luna_js::unicode::to_lower_case),
+        ("toLocaleUpperCase", "toUpperCase"),
+        ("toLocaleLowerCase", "toLowerCase"),
     ] {
-        let expected = String::from_utf16(&plain(&units)).unwrap();
         for locale in ["\"en\"", "\"zh-CN\"", ""] {
-            host.run("test.js", &format!("print(text.{method}({locale}))"))
-                .unwrap();
-            let output = host.take_output();
-            let differ: Vec<u32> = codes
-                .iter()
-                .zip(output.trim_end().split(' ').zip(expected.split(' ')))
-                .filter(|(c, (got, plain))| got != plain && assigned.contains(**c as u32))
-                .map(|(c, _)| *c as u32)
-                .collect();
-            let known = known.iter().find(|(name, _)| *name == method).unwrap().1;
-            assert_eq!(differ, known, "{method}({locale})");
+            let same = format!("print(text.{method}({locale}) === text.{plain}())");
+            host.run("test.js", &same).unwrap();
+            assert_eq!(host.take_output(), "true\n", "{method}({locale})");
         }
     }
 }

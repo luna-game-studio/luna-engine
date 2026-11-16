@@ -59,6 +59,10 @@ pub enum Intrinsic {
     Json,
     Date,
     DatePrototype,
+    RegExp,
+    RegExpPrototype,
+    IteratorPrototype,
+    RegExpStringIteratorPrototype,
     /// The `Intl` object and its constructors and prototypes, with the feature `intl`.
     Intl,
     IntlLocale,
