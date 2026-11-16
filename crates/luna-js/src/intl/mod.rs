@@ -93,7 +93,7 @@ impl Slots {
             Slots::DateTimeFormat(_) => 8192,
             Slots::ListFormat(_) | Slots::RelativeTimeFormat(_) => 512,
             Slots::DisplayNames(_) => 2048,
-            Slots::DurationFormat(_) => 4096,
+            Slots::DurationFormat(_) => 6144,
             Slots::Segmenter(_) | Slots::SegmentIterator(_) => 256,
             Slots::Segments(slots) => 128 + slots.accounted(),
         }

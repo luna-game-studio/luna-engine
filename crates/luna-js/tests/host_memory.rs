@@ -191,14 +191,18 @@ fn the_counting_allocator_counts_what_is_live_and_its_peak() {
     let _one = ONE_AT_A_TIME
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // The test harness's other threads allocate and free a little meanwhile: a few KiB
+    // against the MiB counted here.
+    const SIZE: usize = 1 << 20;
+    const SLACK: usize = 1 << 16;
     let before = LIVE.load(Ordering::Relaxed);
     PEAK.store(before, Ordering::Relaxed);
-    let mut bytes = vec![0u8; 1000];
-    bytes.resize(3000, 1);
-    assert!(LIVE.load(Ordering::Relaxed) >= before + 3000);
+    let mut bytes = vec![0u8; SIZE / 4];
+    bytes.resize(SIZE, 1);
+    assert!(LIVE.load(Ordering::Relaxed) + SLACK >= before + SIZE);
     drop(bytes);
-    assert!(PEAK.load(Ordering::Relaxed) >= before + 3000);
-    assert!(LIVE.load(Ordering::Relaxed) < before + 3000);
+    assert!(PEAK.load(Ordering::Relaxed) + SLACK >= before + SIZE);
+    assert!(LIVE.load(Ordering::Relaxed) < before + SLACK);
 }
 
 #[test]
