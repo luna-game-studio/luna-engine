@@ -108,7 +108,8 @@ fn overlap(a: &Table, b: &Table) -> Vec<String> {
     out
 }
 
-fn merge(table: &mut Table, over: &Table) {
+/// Writes `over` into `table`, table by table, its values in place of `table`'s.
+pub fn merge(table: &mut Table, over: &Table) {
     for (k, v) in over.iter() {
         match (table.get_mut(&k.name), &v.value) {
             (

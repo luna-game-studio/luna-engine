@@ -525,3 +525,30 @@ fn a_comment_in_luna_toml_does_not_change_the_pack() {
     let (root, mut app) = project_at("pack-commented", &commented, WEB);
     assert_eq!(pack_bytes(&root, &mut app), plain);
 }
+
+#[test]
+fn a_package_s_singleton_value_wins_over_the_project_s_when_tables_in_the_pack() {
+    let project = "[project]\nname = \"Game\"\n\n[singleton.\"luna.assets\"]\n\
+                   AssetSettings = { idle_ms = 1, sweep_ms = 10 }\n\n\
+                   [singleton.\"luna.assets\".when.web]\nAssetSettings = { idle_ms = 2, sweep_ms = 20 }\n";
+    let package = format!("{WEB}\n[singleton.\"luna.assets\"]\nAssetSettings.idle_ms = 3\n");
+    let (root, mut app) = project_at("pack-singleton-over-when", project, &package);
+    let pack = Pack::read(pack_bytes(&root, &mut app)).unwrap();
+    let text = std::str::from_utf8(pack.get_path("luna.json").unwrap().data).unwrap();
+    let model = luna_data::json::parse(text).unwrap();
+    let game = luna_data::when::resolve(&model, &["web", "release"]).unwrap();
+    let settings = |key: &str| {
+        let t = game
+            .as_table()
+            .unwrap()
+            .get("singleton")
+            .unwrap()
+            .as_table()
+            .unwrap();
+        let t = t.get("luna.assets").unwrap().as_table().unwrap();
+        let t = t.get("AssetSettings").unwrap().as_table().unwrap();
+        t.get(key).unwrap().value.clone()
+    };
+    assert_eq!(settings("idle_ms"), luna_data::Value::Int(3), "{text}");
+    assert_eq!(settings("sweep_ms"), luna_data::Value::Int(20), "{text}");
+}

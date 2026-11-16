@@ -271,18 +271,22 @@ fn strings(table: Option<&Table>, key: &str) -> Vec<String> {
         .collect()
 }
 
-/// Writes `over` into `table`, table by table, its values in place of `table`'s.
-fn merge(table: &mut Table, over: &Table) {
-    for (k, v) in over.iter() {
-        match (table.get_mut(&k.name), &v.value) {
-            (
-                Some(Item {
-                    value: luna_data::Value::Table(t),
-                    ..
-                }),
-                luna_data::Value::Table(o),
-            ) => merge(t, o),
-            _ => table.insert(k.name.clone(), v.clone()),
+/// Removes from `table`, and from every `when` table in it, the values `over` sets, so that
+/// `over` merged in afterwards wins over them for any tags.
+fn forget(table: &mut Table, over: &Table) {
+    if let Some(luna_data::Value::Table(when)) = table.get_mut("when").map(|w| &mut w.value) {
+        let tags: Vec<String> = when.iter().map(|(k, _)| k.name.clone()).collect();
+        for tag in tags {
+            if let Some(luna_data::Value::Table(t)) = when.get_mut(&tag).map(|t| &mut t.value) {
+                forget(t, over);
+            }
+        }
+    }
+    for (k, o) in over.iter().filter(|(k, _)| k.name != "when") {
+        match (table.get_mut(&k.name).map(|t| &mut t.value), &o.value) {
+            (Some(luna_data::Value::Table(t)), luna_data::Value::Table(o)) => forget(t, o),
+            (Some(_), _) => _ = table.remove(&k.name),
+            (None, _) => {}
         }
     }
 }
@@ -966,7 +970,9 @@ fn packed_project(
         .cloned()
         .unwrap_or_default();
     if let Some(theirs) = package.model.get("singleton").and_then(Item::as_table) {
-        merge(&mut singletons, theirs);
+        // The package's values win over the project's, whatever tags the game runs with.
+        forget(&mut singletons, theirs);
+        luna_data::when::merge(&mut singletons, theirs);
     }
     if !singletons.is_empty() {
         out.insert("singleton", Item::new(luna_data::Value::Table(singletons)));
