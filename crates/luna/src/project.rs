@@ -130,6 +130,10 @@ pub struct Project {
     /// `[fonts]`: per language tag or ISO 15924 script (`Hani`), the fonts that draw its text.
     #[serde(skip)]
     pub fonts: BTreeMap<String, Fonts>,
+    /// The game's own modules, its `[module <name>]` sections, in the form each takes in this
+    /// build.
+    #[serde(skip)]
+    pub module_sections: Vec<luna_scene::ModuleSection>,
     /// The project root.
     #[serde(skip)]
     pub root: PathBuf,
@@ -165,19 +169,22 @@ impl Project {
             .copied()
             .chain(own.tags.iter().map(String::as_str))
             .collect();
+        let module_sections = luna_scene::module_sections(&doc, &all)?;
         let doc = doc.resolve(&all);
         for s in &doc.sections[1..] {
-            let named = matches!(s.kind.as_str(), "singleton" | "importer") && s.name.is_some();
+            let named = matches!(s.kind.as_str(), "singleton" | "importer" | "module")
+                && s.name.is_some();
             if !named && (s.kind != "fonts" || s.name.is_some()) {
                 let message = format!(
                     "`[{}]` is not a section of a project; it has `[singleton <module>]`, \
-                     `[importer <importer>]` and `[fonts]`",
+                     `[importer <importer>]`, `[module <module>]` and `[fonts]`",
                     s.kind
                 );
                 return Err(at(s.span, message));
             }
         }
         let mut project = header(&doc)?;
+        project.module_sections = module_sections;
         project.tags = own.tags;
         project.text = text.to_string();
         if !project.languages.is_empty() {

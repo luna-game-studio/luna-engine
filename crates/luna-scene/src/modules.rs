@@ -1,0 +1,110 @@
+//! A project's own modules: its `[module <name>]` sections, each with the path of the module's
+//! manifest and the form the module takes in the build the tags describe.
+
+use luna_format::{Document, Line, Op, Value};
+
+/// The form a project's script module takes in one build.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form {
+    /// Its library's functions run compiled, the rest interpreted.
+    Compiled,
+    /// The typed tier compiles its typed functions when it loads; no build step.
+    Jit,
+    /// Its source runs on the interpreter alone.
+    Interpreted,
+}
+
+impl Form {
+    /// The word a project writes it as.
+    pub fn name(self) -> &'static str {
+        match self {
+            Form::Compiled => "compiled",
+            Form::Jit => "jit",
+            Form::Interpreted => "interpreted",
+        }
+    }
+}
+
+/// One of the game's own modules, listed in the project by a `[module <name>]` section.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleSection {
+    pub name: String,
+    /// Its manifest, relative to the project root.
+    pub path: String,
+    pub form: Form,
+}
+
+/// The `[module]` sections of project `doc`, read with its `[when]` sections for `tags`: `form`
+/// is the form of a release build, `interpreted` when a section names none; a debug build runs
+/// every module as `jit` unless one of its matching `[when]` sections names the form. Errors
+/// start with their `line:col`.
+pub fn module_sections<T: AsRef<str>>(
+    doc: &Document,
+    tags: &[T],
+) -> Result<Vec<ModuleSection>, String> {
+    // Read as written first, so a debug build reports what a release build would.
+    let written = read(doc, tags)?;
+    if !tags.iter().any(|t| t.as_ref() == "debug") {
+        return Ok(written);
+    }
+    let mut doc = doc.clone();
+    for s in doc.sections.iter_mut().filter(|s| s.kind == "module") {
+        s.lines.retain(|l| l.key != "form");
+        let mut jit = Line::set("form", Value::Word("jit".into()));
+        jit.span = s.span;
+        s.lines.push(jit);
+    }
+    read(&doc, tags)
+}
+
+fn read<T: AsRef<str>>(doc: &Document, tags: &[T]) -> Result<Vec<ModuleSection>, String> {
+    let at = |span: luna_format::Span, message: String| {
+        let e = luna_format::Error {
+            line: span.line,
+            col: span.col,
+            message,
+        };
+        e.to_string()
+    };
+    let mut out = Vec::new();
+    for s in doc.resolve(tags).sections.iter().filter(|s| s.kind == "module") {
+        let name = s.name.clone().ok_or_else(|| {
+            at(s.span, "a `[module]` section names its module: `[module game.combat]`".into())
+        })?;
+        let (mut path, mut form) = (None, Form::Interpreted);
+        for line in &s.lines {
+            match (line.key.as_str(), &line.op) {
+                ("path", Op::Set(Value::Str(p))) => path = Some(p.clone()),
+                ("form", Op::Set(Value::Word(w) | Value::Str(w))) => {
+                    form = match w.as_str() {
+                        "compiled" => Form::Compiled,
+                        "jit" => Form::Jit,
+                        "interpreted" => Form::Interpreted,
+                        _ => {
+                            let m = format!("`form` is compiled, jit or interpreted, not `{w}`");
+                            return Err(at(line.span, m));
+                        }
+                    }
+                }
+                ("form", _) => {
+                    let m = "`form` is compiled, jit or interpreted".to_string();
+                    return Err(at(line.span, m));
+                }
+                ("path", _) => {
+                    let m = "`path` is the module's manifest as a string, from the project root";
+                    return Err(at(line.span, m.into()));
+                }
+                (key, _) => {
+                    let m = format!("`[module {name}]` takes `path` and `form`, not `{key}`");
+                    return Err(at(line.span, m));
+                }
+            }
+        }
+        let path = path.ok_or_else(|| {
+            let m = format!("`[module {name}]` needs `path`, its manifest from the project root");
+            at(s.span, m)
+        })?;
+        out.push(ModuleSection { name, path, form });
+    }
+    Ok(out)
+}

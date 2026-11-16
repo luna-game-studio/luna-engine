@@ -23,6 +23,7 @@ mod database;
 mod import;
 mod index;
 mod luna_text;
+mod modules;
 mod pack;
 mod residency;
 mod scene;
@@ -40,6 +41,7 @@ pub use assets::{
 pub use contract::{CODECS_BLOB, CONTRACTS_BLOB};
 pub use cook::{Cooked, Package, cook};
 pub use database::{asset_path, find, find_path, load_asset, load_path, mount, project_files};
+pub use modules::{Form, ModuleSection, module_sections};
 pub use pack::{Pack, PackEntry, Packed, write_pack};
 pub use residency::{
     AssetResidency, DeclaredBlobs, PAYLOAD_BLOB, Preload, RESIDENCY, entity_blob, holding_blob,
