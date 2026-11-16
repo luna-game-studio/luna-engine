@@ -1484,7 +1484,7 @@ luna_app::api! {
 ctx.provide(query::table(), serve_query)?;
 ```
 
-- The macro generates what `api_facade!` generates (one function per entry calling `Api::call`, `NAME`), plus `table() -> ApiDesc`: name, minor, and per entry its id, name, `since`, `thread`, `status`, `deprecated` (from `#[deprecated(note = "…")]`), and the input and output records from their types' descriptors, so sizes and offsets are the compiler's (`ApiDesc`, `luna-app/src/api.rs:105-178`).
+- The macro generates what `api_facade!` generates (one function per entry calling `Api::call`, `NAME`), plus `table() -> ApiDesc`: name, minor, and per entry, in id order, its name, `since`, `thread`, `status`, `deprecated` (from `#[deprecated(note = "…")]`), and the input and output records from their types' descriptors, so sizes and offsets are the compiler's (`ApiDesc`, `luna-app/src/api.rs:105-178`).
 - *Revised 2026-11-14:* the description carries no `doc`. `///` on the table or an entry is a comment for readers of the code, which the macro accepts and drops. The entries' prose is in `docs/api/luna.physics.query.v1/raycast.md` and `shape_cast.md` (§8.2).
 - Records are `component!` types (they are today: `RayQuery`, `QueryHit`); a record used only by a table is still declared with `component!` and never registered.
 - `ModuleContext::provide(ApiDesc, imp)` replaces `provide_api(text, imp)` for Rust callers; `ApiDesc::parse` reads JSON only.
@@ -1528,7 +1528,7 @@ export function load(): void {
   "api": { "name": "game.turret.v1", "minor": 0 },
   "functions": [
     {
-      "id": 0, "name": "state", "since": 0, "thread": "chunk", "status": ["OK", "NOT_FOUND"],
+      "name": "state", "since": 0, "thread": "chunk", "status": ["OK", "NOT_FOUND"],
       "input": { "name": "game.turret.v1::TurretRef", "size": 8, "align": 8,
                  "fields": [{ "name": "turret", "offset": 0, "kind": "entity", "count": 1 }] },
       "output": { "name": "game.turret.v1::TurretState", "size": 16, "align": 8, "fields": [ … ] }
@@ -1540,6 +1540,16 @@ export function load(): void {
 - The description is what `provide` receives and what contract files (§10.1), `luna-tsc` and the TypeScript bindings read; nobody writes it by hand. It holds no doc text: the declarations take each entry's summary from the docs store (§8.2), and F8 drops the `doc` lines today's `api/*.luna` descriptions and locks hold.
 - **The lock** `api/<table>.lock.json` beside the provider (a crate's or a module's directory) is the description at the last release. `luna_app::testing::check_api_locks(make_app, module, dir)` compares every table the module provides with its lock by the append-only rules of today's check (`luna-abi/tests/abi_append_only.rs:54-100`: entries only added, existing entries unchanged, minor raised with additions), and with `LUNA_UPDATE_LOCKS=1` writes the locks instead. Today 27 of the 34 locks are byte copies of their descriptions, kept by hand.
 - `abi.lock.json` stays as it is: `abi.json` is hand-written (its host functions are declared there and `host.rs` is generated from it, `luna-abi/tests/generated.rs`), so its lock is a copy made at release, which decision 11's "(as abi.lock.json)" describes for API locks only by analogy (§17).
+
+**As built (F10).** Where the code departs from §9.1, §9.2 and §9.4, or says more:
+
+- **No `id`.** A description carries no entry id: an entry's index in `functions` is its id, and the descriptions had to equal the old `api/*.luna` files and locks. `api!` checks at compile time that the ids it is given count up from 0 in order, that each `#[status(…)]` names a status code and that `#[thread(…)]` is `chunk`, `exclusive` or `any`.
+- **`record!`.** `luna_abi::api!` takes `layout!` structs and `luna_abi::record!` structs, a `#[repr(C)]` struct of scalars with `NAME` and `FIELDS` that may have padding, which `layout!` refuses: `counter.v1::Add` (an entity and a `u32`, 16 bytes) has trailing padding. `layout!` is `record!` with the no-padding check and the `Layout` marker. `luna_abi::Entity` is the scalar of kind `entity`.
+- **`t.edges`.** The armor example's `t.edges` (`examples/mixed/armor/tests/edges`) declares `t.edges.v1` with `luna_abi::api!` and provides that, but `api/t.edges.v1.luna` stays, because `luna-tsc` reads the file of every table a script or mixed module provides. A test checks the file and the declaration agree. F11 removes the file with the rest of the script modules' `api/*.luna`.
+- **The luna-tsc bridge.** `ApiDesc::parse` reads JSON only, so `luna.script` turns a script module's `api/<table>.luna` into JSON with `luna_tsc::api_description` before providing it, and the Rust part of a mixed module may pass either JSON or that text (`provide_rust_api`). Both go with F11.
+- **The turret's lock is unchecked until F11.** The `(lock, current)` pairs of `abi_append_only.rs` are gone, and they also checked `game.turret.v1.lock.luna`; F11's lock test for script modules takes that over.
+- **Two tests are deleted.** `luna-physics-module/tests/query.rs`'s `the_table_describes_the_entries_rust_calls` and `luna-renderer/tests/module.rs`'s `the_procedural_table_describes_the_entries_rust_calls` compared hand-written descriptions with the Rust types; the description is now made from those types.
+- **Updating locks.** `LUNA_UPDATE_LOCKS=1` writes a table's lock only when the lock it would replace allows the change by the append-only rules, or there is none; otherwise it keeps the lock and reports the change.
 
 ## 10. Generated files are JSON
 
