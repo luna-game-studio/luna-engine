@@ -171,9 +171,12 @@ impl Table {
         }
     }
 
+    /// The bytes the list, the index and the iterators' list take, as allocated.
     pub(crate) fn accounted(&self) -> u64 {
-        // A key and a value in the list, and a place in the index.
-        48 * self.entries.len() as u64
+        let entries = self.entries.capacity() * size_of::<Option<(Value, Value)>>();
+        // A bucket of the index and its control byte.
+        let index = self.index.capacity() * (size_of::<(Key, usize)>() + 1);
+        (entries + index + self.iterators.capacity() * size_of::<Weak>()) as u64
     }
 }
 
@@ -714,7 +717,13 @@ fn group_by(
                 return Err(error);
             }
         };
-        let need = (index + 1 + groups.len() as u64) * Room::VALUE;
+        // The list of groups as allocated, each group's own list (at least four values, and
+        // what the allocator keeps beside it), the values, and the table of keys.
+        let group = size_of::<(Value, Vec<Value>)>() as u64;
+        let need = groups.capacity() as u64 * group
+            + groups.len() as u64 * 48
+            + (index + 1) * 2 * Room::VALUE
+            + found.accounted();
         if room.as_ref().is_none_or(|room| room.bytes() < need) {
             drop(room.take());
             room = Some(rt.room(need + 4096 * Room::VALUE)?);

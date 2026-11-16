@@ -246,7 +246,7 @@ fn register(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
             return Err(rt.type_error(message));
         }
     };
-    let target = rt.hold_weakly(&target, &this);
+    let target = rt.hold_weakly(&target, &this)?;
     let registry = rt.registry(&this, "register")?;
     let position = u32::try_from(registry.cells.len()).expect("fewer than 2^32 cells");
     registry

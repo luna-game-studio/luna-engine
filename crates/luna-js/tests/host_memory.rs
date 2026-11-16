@@ -413,3 +413,24 @@ fn a_list_format_holds_no_more_for_each_element_than_it_takes_room_for() {
         "format {format} B, formatToParts {parts} B, its objects {objects} B an element"
     );
 }
+
+#[test]
+fn collections_and_what_holds_cells_weakly_count_what_they_hold_against_the_cap() {
+    assert_bounded(
+        "",
+        &[
+            "var m = new Map(); for (var i = 0; ; i++) m.set(i, i);",
+            "var s = new Set(); for (var i = 0; ; i++) s.add('k' + i);",
+            "var s = new Set([1]); s.union({ size: 1, has: function () {}, keys: function () {
+                var n = 0; return { next: function () { return { value: n++, done: false }; } }; } });",
+            "var n = 0; Object.groupBy({ [Symbol.iterator]: function () { return { next: function () {
+                return { value: n, done: false }; } }; } }, function (v, i) { return i; });",
+            "var n = 0; Map.groupBy({ [Symbol.iterator]: function () { return { next: function () {
+                return { value: n, done: false }; } }; } }, function (v, i) { return i; });",
+            "var keep = []; for (;;) { var k = {}; keep.push(k); new WeakMap().set(k, 1); }",
+            "var keep = []; for (;;) { var k = {}; keep.push(k); new WeakRef(k); }",
+            "var r = new FinalizationRegistry(function () {}), keep = [];
+             for (;;) { var k = {}; keep.push(k); r.register(k, 1, k); }",
+        ],
+    );
+}

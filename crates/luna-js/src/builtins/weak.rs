@@ -9,11 +9,11 @@ use std::collections::HashMap;
 use super::arg;
 use super::map::{add_from, made};
 use crate::atom::Symbol;
-use crate::heap::{Heap, Tracer, Value, Weak};
+use crate::heap::{Heap, Ref, Tracer, Value, Weak};
 use crate::job::Job;
 use crate::object::{Call, Class, Completion, JsObject};
 use crate::realm::Intrinsic;
-use crate::runtime::{Exception, Runtime};
+use crate::runtime::{Exception, Room, Runtime};
 
 /// The entries of a `WeakMap` or `WeakSet` by their key's id; a set's values are
 /// `undefined`.
@@ -53,6 +53,18 @@ pub(crate) struct Holders {
     pruned: usize,
 }
 
+/// What the runtime holds for each holder of a cell held weakly, counted against the cap:
+/// the weak reference, its share of the table, and the cell of a holder that died, whose
+/// memory stays while the reference does.
+const HOLDER_BYTES: u64 = 16 + 48 + 128;
+
+/// How many holders the runtime keeps, and the room under the cap they take.
+#[derive(Default)]
+pub(crate) struct HolderRoom {
+    count: u64,
+    room: Option<Ref<Room>>,
+}
+
 /// Whether `value` can be a weak key, a weak reference's target or a finalization
 /// registry's: an object, or a symbol `Symbol.for` did not make.
 pub(crate) fn can_be_held_weakly(rt: &Runtime, value: &Value) -> bool {
@@ -68,7 +80,17 @@ pub(crate) fn can_be_held_weakly(rt: &Runtime, value: &Value) -> bool {
 impl Runtime {
     /// A weak reference to `key`, which can be held weakly, held by `holder`: when the key
     /// dies, the runtime tells the holder.
-    pub(crate) fn hold_weakly(&mut self, key: &Value, holder: &Value) -> Weak {
+    pub(crate) fn hold_weakly(&mut self, key: &Value, holder: &Value) -> Result<Weak, Exception> {
+        let count = self.holder_room.count + 1;
+        if self
+            .holder_room
+            .room
+            .as_ref()
+            .is_none_or(|room| room.bytes() < count * HOLDER_BYTES)
+        {
+            drop(self.holder_room.room.take());
+            self.holder_room.room = Some(self.room(2 * count * HOLDER_BYTES)?);
+        }
         let weak = self
             .heap
             .downgrade(key)
@@ -77,17 +99,19 @@ impl Runtime {
         let holders = self.weak_holders.entry(weak.id()).or_default();
         // The holders that died are taken out each time the list doubles, a unit each.
         if holders.list.len() >= 2 * holders.pruned.max(8) {
-            let walked = holders.list.len() as u64;
+            let walked = holders.list.len();
             holders.list.retain(Weak::is_alive);
             holders.pruned = holders.list.len();
-            self.owed += walked;
+            self.holder_room.count -= (walked - holders.pruned) as u64;
+            self.owed += walked as u64;
         }
+        self.holder_room.count += 1;
         self.weak_holders
             .get_mut(&weak.id())
             .expect("made above")
             .list
             .push(holder);
-        weak
+        Ok(weak)
     }
 
     /// Tells the holders of each cell held weakly that died since the last time: a weak
@@ -99,6 +123,7 @@ impl Runtime {
                 let Some(holders) = self.weak_holders.remove(&id) else {
                     continue;
                 };
+                self.holder_room.count -= holders.list.len() as u64;
                 for holder in holders.list.iter().filter_map(Weak::upgrade) {
                     let Some(object) = self.heap.payload_mut::<JsObject>(&holder) else {
                         continue;
@@ -184,7 +209,7 @@ impl Runtime {
             .contains_key(&id);
         let entry = match exists {
             true => None,
-            false => Some(self.hold_weakly(key, this)),
+            false => Some(self.hold_weakly(key, this)?),
         };
         let table = self.weak_table(this, set, method)?;
         match entry {

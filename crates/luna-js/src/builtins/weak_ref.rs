@@ -69,7 +69,7 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
         Class::WeakRef(Box::new(None)),
     )?;
     let rt = &mut *call.rt;
-    let weak = rt.hold_weakly(&target, &made);
+    let weak = rt.hold_weakly(&target, &made)?;
     if let Some(Class::WeakRef(slot)) = rt
         .heap
         .payload_mut::<JsObject>(&made)
