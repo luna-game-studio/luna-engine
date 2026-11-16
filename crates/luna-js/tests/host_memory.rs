@@ -303,3 +303,52 @@ fn a_locale_counts_by_its_size() {
         ],
     );
 }
+
+#[cfg(feature = "intl")]
+#[test]
+fn each_intl_object_is_accounted_at_least_what_the_host_holds_for_it() {
+    let makes = [
+        "new Intl.NumberFormat('en', { style: 'currency', currency: 'EUR', notation: 'compact' })",
+        "new Intl.NumberFormat('en', { style: 'unit', unit: 'kilometer-per-hour', unitDisplay: 'long' })",
+        "new Intl.PluralRules('en', { type: 'ordinal' })",
+        "new Intl.Collator('de', { numeric: true })",
+        "new Intl.DateTimeFormat('en', { dateStyle: 'full', timeStyle: 'full', timeZone: 'America/New_York' })",
+        "new Intl.DateTimeFormat('ja', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long', hour: 'numeric', minute: 'numeric', second: 'numeric', fractionalSecondDigits: 3, timeZoneName: 'long', era: 'short' })",
+        "new Intl.DateTimeFormat('zh-u-ca-chinese', { dateStyle: 'full', timeStyle: 'long', hourCycle: 'h11' })",
+        "new Intl.DateTimeFormat('ar-u-nu-arab', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', dayPeriod: 'long', timeZone: 'Asia/Kolkata', timeZoneName: 'shortGeneric' })",
+        "new Intl.ListFormat('en', { type: 'unit', style: 'narrow' })",
+        "new Intl.RelativeTimeFormat('en', { numeric: 'auto' })",
+        "new Intl.DisplayNames('en', { type: 'language' })",
+        "new Intl.DurationFormat('en', { style: 'long' })",
+        "new Intl.DurationFormat('fr', { style: 'digital' })",
+        "new Intl.DurationFormat('ja', { years: 'long', hours: 'numeric', fractionalDigits: 9 })",
+        "new Intl.Segmenter('th', { granularity: 'word' })",
+        "new Intl.Locale('en-Latn-US-u-ca-gregory-nu-latn')",
+    ];
+    let mut failed = Vec::new();
+    for make in makes {
+        let _one = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut host = Host::with_limits(Limits::default());
+        // One made first, so the data it loads once is not counted.
+        host.run("setup.js", &format!("var kept = [{make}];"))
+            .unwrap();
+        host.rt.collect();
+        let (live, accounted) = (LIVE.load(Ordering::Relaxed), host.rt.heap.accounted());
+        let work = format!("for (var i = 0; i < 2000; i++) kept.push({make});");
+        host.run("work.js", &work).unwrap();
+        host.rt.collect();
+        let held = LIVE.load(Ordering::Relaxed) - live;
+        let counted = host.rt.heap.accounted() - accounted;
+        println!(
+            "{make}: the host holds {} B each, {} B accounted",
+            held / 2000,
+            counted / 2000
+        );
+        if held as u64 > counted {
+            failed.push(format!("{make}: {held} B held, {counted} B accounted"));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}

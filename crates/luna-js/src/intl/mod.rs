@@ -87,13 +87,14 @@ impl Slots {
     pub(crate) fn accounted(&self) -> u64 {
         match self {
             Slots::Locale(slots) => locale::bytes(&slots.locale),
-            Slots::NumberFormat(_) => 2048,
+            Slots::NumberFormat(_) => 3072,
             Slots::PluralRules(_) => 512,
             Slots::Collator(_) => 512,
-            Slots::DateTimeFormat(_) => 4096,
+            Slots::DateTimeFormat(_) => 8192,
             Slots::ListFormat(_) | Slots::RelativeTimeFormat(_) => 512,
-            Slots::DisplayNames(_) | Slots::DurationFormat(_) => 2048,
-            Slots::Segmenter(_) | Slots::SegmentIterator(_) => 64,
+            Slots::DisplayNames(_) => 2048,
+            Slots::DurationFormat(_) => 4096,
+            Slots::Segmenter(_) | Slots::SegmentIterator(_) => 256,
             Slots::Segments(slots) => 128 + slots.accounted(),
         }
     }
