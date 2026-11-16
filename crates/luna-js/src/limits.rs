@@ -164,7 +164,7 @@ pub struct Charge {
 
 /// The table of charges: every work whose time a script controls pays a unit of fuel for
 /// each step of it.
-pub const CHARGES: [Charge; 19] = [
+pub const CHARGES: [Charge; 23] = [
     Charge {
         work: "a loop's back-edge",
         per: "time round the loop",
@@ -236,6 +236,22 @@ pub const CHARGES: [Charge; 19] = [
     Charge {
         work: "JSON.parse and JSON.stringify",
         per: "64 code units of the text read, 64 bytes of the text written, and member written",
+    },
+    Charge {
+        work: "a regular expression's compile",
+        per: "code unit of the pattern, and range a set of it gains",
+    },
+    Charge {
+        work: "a regular expression's match",
+        per: "group at each exec, instruction run, and character or group one instruction compares",
+    },
+    Charge {
+        work: "String.prototype.replace and RegExp.prototype[Symbol.replace]",
+        per: "match, capture read, 64 code units of the template read, and 64 bytes of the result",
+    },
+    Charge {
+        work: "String.prototype.split and RegExp.prototype[Symbol.split]",
+        per: "position tried, part made, and capture read",
     },
     Charge {
         work: "case conversion and normalization",

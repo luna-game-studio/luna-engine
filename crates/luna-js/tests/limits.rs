@@ -282,7 +282,7 @@ fn near_the_cap_a_unit_of_fuel_takes_about_as_long_as_far_from_it() {
 
 /// Built-ins that hold a list the script made while they call back into it, re-entered
 /// until the stack is full: 256 lists at once.
-const NESTED_LISTS: [&str; 6] = [
+const NESTED_LISTS: [&str; 8] = [
     "var props = {}; for (var i = 0; i < 200000; i++) props['k' + i] = {};
      Object.defineProperty(props, 'k0', { enumerable: true, get: function () {
          depth++; Object.defineProperties({}, props); return {}; } });
@@ -305,6 +305,12 @@ const NESTED_LISTS: [&str; 6] = [
      function f() { depth++; return g(); }
      var g = Function.prototype.bind.apply(f, args);
      g();",
+    "var s = 'a'.repeat(1 << 20);
+     function f() { depth++; s.replaceAll('', f); return ''; }
+     s.replaceAll('', f);",
+    "var fake = { exec: function () { return fake.done ? null : (fake.done = true, { length: 1e7, index: 0, 0: 'a' }); } };
+     function f() { depth++; fake.done = false; RegExp.prototype[Symbol.replace].call(fake, 'a', f); return ''; }
+     f();",
 ];
 
 #[test]
@@ -658,6 +664,26 @@ fn long_work() -> Vec<(&'static str, String, String)> {
             "JSON.parse and JSON.stringify",
             "var text = '[' + '1,'.repeat(1 << 20) + '1]';",
             "JSON.parse(text);",
+        ),
+        (
+            "a regular expression's compile",
+            "var pattern = '[a-z]'.repeat(1 << 16);",
+            "new RegExp(pattern, 'i');",
+        ),
+        (
+            "a regular expression's match",
+            "var input = 'a'.repeat(40) + 'b';",
+            "/(a+)+$/.exec(input);",
+        ),
+        (
+            "String.prototype.replace and RegExp.prototype[Symbol.replace]",
+            "var text = 'a'.repeat(1 << 16);",
+            "text.replace(/a/g, '$&$&');",
+        ),
+        (
+            "String.prototype.split and RegExp.prototype[Symbol.split]",
+            "var text = 'ab'.repeat(1 << 16);",
+            "text.split(/(?:)/);",
         ),
         (
             "case conversion and normalization",
@@ -1063,6 +1089,32 @@ fn a_unit_of_fuel_spent_on_case_or_normalization_takes_about_as_long_as_a_loop_s
         "wide.normalize('NFD')",
         "wide.normalize('NFKC')",
         "wide.normalize('NFKD')",
+    ] {
+        let unit = time_per_unit_after(setup, work);
+        println!("{work}: {:.2} times a loop's", unit / plain);
+        assert!(
+            unit < 4.0 * plain,
+            "{work}: {unit:e} s a unit, {plain:e} s for a loop's"
+        );
+    }
+}
+
+#[test]
+fn a_unit_of_fuel_spent_on_regular_expressions_takes_about_as_long_as_a_loop_s() {
+    let plain = time_per_unit_of("i + 1");
+    let setup = "var text = 'ab'.repeat(50), wide = '\\u20ac'.repeat(100), pattern = '[a-z\\u0100-\\u017f]'.repeat(20), template = '$&$1$<n>$$'.repeat(4);";
+    for work in [
+        "new RegExp(pattern, 'i')",
+        "/(a|b)*c/.exec(text)",
+        "/b(?=a)|x/g[Symbol.match](text)",
+        "text.replace(/(?<n>a)/g, template)",
+        "text.replace(/a/g, function (m) { return m; })",
+        "text.replaceAll('a', template)",
+        "text.split(/(?:)/)",
+        "text.split(/(b)/)",
+        "wide.split('')",
+        "text.search(/c/)",
+        "RegExp.escape(wide)",
     ] {
         let unit = time_per_unit_after(setup, work);
         println!("{work}: {:.2} times a loop's", unit / plain);
