@@ -204,7 +204,7 @@ fn json_endpoints_answer_like_docs_search_and_docs_get() {
 }
 
 #[test]
-fn pages_follow_modules_as_they_load_and_unload() {
+fn pages_follow_modules_as_they_load_and_stay_when_they_are_disabled() {
     let (mut app, port) = serving();
     assert_eq!(get(&mut app, port, "/en/entry/spin.get.html").0, 404);
     assert!(!page(&mut app, port, "/en/").contains("game.spin"));
@@ -213,13 +213,14 @@ fn pages_follow_modules_as_they_load_and_unload() {
     page(&mut app, port, "/en/entry/spin.get.html");
     assert!(page(&mut app, port, "/en/").contains("game.spin"));
 
+    // A disabled module's docs stay, served with `enabled: false`.
     app.disable_module("game.spin").unwrap();
-    assert_eq!(get(&mut app, port, "/en/entry/spin.get.html").0, 404);
-    assert!(!page(&mut app, port, "/en/").contains("game.spin"));
+    page(&mut app, port, "/en/entry/spin.get.html");
+    assert!(page(&mut app, port, "/en/").contains("game.spin"));
 }
 
 #[test]
-fn hot_loading_a_module_adds_its_pages_and_unloading_removes_them() {
+fn hot_loading_a_module_adds_its_pages_and_unloading_keeps_them() {
     let path = common::install("docs_http", "");
     let (mut app, port) = serving();
     let counter = "/en/entry/counter%3A%3ACounter.html";
@@ -230,7 +231,7 @@ fn hot_loading_a_module_adds_its_pages_and_unloading_removes_them() {
     assert!(page(&mut app, port, "/en/").contains("href=\"entry/counter%3A%3ACounter.html\""));
 
     app.unload_module("counter").unwrap();
-    assert_eq!(get(&mut app, port, counter).0, 404);
+    page(&mut app, port, counter);
     app.reload_module("counter").unwrap();
     page(&mut app, port, counter);
 }
