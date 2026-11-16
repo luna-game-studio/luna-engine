@@ -28,6 +28,7 @@ pub enum Build {
 /// What a module promises about repeating its simulation: nothing, the same result for any
 /// thread count, or also across platforms.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum Determinism {
     #[default]
@@ -40,12 +41,14 @@ pub enum Determinism {
 pub type Apis = BTreeMap<String, u32>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct Provides {
     pub apis: Apis,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct Uses {
     pub apis: Apis,
@@ -70,6 +73,7 @@ pub(crate) fn names_match(listed: &str, name: &str) -> bool {
 
 /// What a module may touch beyond its own data.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct Grants {
     /// Owners whose input components it may write.
@@ -86,6 +90,7 @@ pub struct Grants {
 
 /// What a sandboxed script module may spend. Other modules are not limited.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
     /// Interpreter checkpoints (loop back-edges and calls) for each frame, and again for each
@@ -108,6 +113,7 @@ impl Default for Limits {
 /// as `module.toml` in its directory: this as its `[module]` table, and `requires` as a
 /// `[requires]` table of its own. Static modules build it in Rust.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ModuleManifest {
     /// `<owner>.<area>`, unique in the App.
@@ -155,9 +161,12 @@ pub struct ModuleManifest {
 
 /// A manifest file: its `[module]` and `[requires]` tables.
 #[derive(Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 struct ManifestFile {
     module: ModuleManifest,
+    /// The modules that must be enabled first, by name, each with a semver range its version
+    /// must match (`^1.2`, `*`).
     #[serde(default)]
     requires: BTreeMap<String, String>,
 }
@@ -180,6 +189,13 @@ impl ModuleManifest {
             docs: None,
             open_to_gpu: Vec::new(),
         }
+    }
+
+    /// The JSON Schema of a manifest file, its `[module]` and `[requires]` tables, as
+    /// `generator` writes it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn file_schema(generator: schemars::SchemaGenerator) -> schemars::Schema {
+        generator.into_root_schema_for::<ManifestFile>()
     }
 
     /// Reads a manifest from the model of its file: the `[module]` table and the `[requires]`
@@ -695,6 +711,9 @@ pub struct ModuleExports {
     /// The docs directory its files were read from: under the docs root for a static module, as
     /// its manifest names it for a hot or script module.
     pub docs: Option<String>,
+    /// The English entries of its components that its reference docs describe, each field
+    /// with its description and unit.
+    pub component_docs: Vec<crate::DocEntry>,
 }
 
 /// A snapshot of one registered module.

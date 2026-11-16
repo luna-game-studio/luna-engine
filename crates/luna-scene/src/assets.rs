@@ -387,7 +387,14 @@ impl Module for AssetsModule {
         })?;
         let d = db.clone();
         ctx.add_system(Stage::Last, WATCH, move |registry| {
-            crate::import::watch(registry, &d)
+            crate::import::watch(registry, &d);
+            // The browser has no files to write schemas to.
+            #[cfg(not(target_arch = "wasm32"))]
+            if lock(&d).schemas_stale
+                && let Err(e) = crate::schema::write_schemas(registry)
+            {
+                eprintln!("writing the schemas of the project's files: {e}");
+            }
         });
         let mut sweep = SystemDesc::new(RESIDENCY, Stage::Last);
         sweep.labels = vec![RESIDENCY.into()];
@@ -537,6 +544,12 @@ fn follow_contracts(ctx: &mut ModuleContext, root: &str, db: &Shared, statics: O
             .collect();
         let lines = lines.join("\n").into_bytes();
         set_state_blob(registry, ASSETS, CONTRACTS_BLOB, lines);
+        let mut d = lock(&db);
+        for e in &exports.component_docs {
+            d.component_docs.insert(e.id.clone(), e.clone());
+        }
+        // Written once per frame, not once per module a frame enables.
+        d.schemas_stale = true;
     });
 }
 
@@ -1331,7 +1344,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 "type": "object",
                 "properties": {
                     "path": { "type": "string" },
-                    "data": { "type": "object" },
+                    "data": crate::schema::entity_file_schema(),
                     "text": { "type": "string" },
                 },
                 "required": ["path"],
@@ -1442,7 +1455,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 "type": "object",
                 "properties": {
                     "path": { "type": "string" },
-                    "data": { "type": "object" },
+                    "data": crate::schema::entity_file_schema(),
                     "text": { "type": "string" },
                     "fix": { "type": "boolean" },
                 },

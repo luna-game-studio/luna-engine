@@ -26,6 +26,7 @@ mod modules;
 mod pack;
 mod residency;
 mod scene;
+mod schema;
 mod text;
 
 pub use api::{
@@ -56,6 +57,9 @@ pub use scene::{
     AssetId, BlobRef, Codecs, DECODE, ENCODE, Name, PrefabInstance, VALUE_BLOB, instantiate, load,
     save,
 };
+pub use schema::entity_file_schema;
+#[cfg(not(target_arch = "wasm32"))]
+pub use schema::{schema_of, schemas, set_project_schema, taplo_config, write_schemas};
 pub use text::{KINDS_BLOB, read_scene, write_scene};
 
 use std::collections::{HashMap, HashSet};

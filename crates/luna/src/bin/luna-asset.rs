@@ -1,6 +1,6 @@
 //! `luna-asset`: checks, imports and packs the assets of a project that uses only engine
-//! modules. A game whose project lists modules of its own runs the same tool from its binary
-//! (`luna::asset_tool` with its modules).
+//! modules, and writes the schemas of its files. A game whose project lists modules of its own
+//! runs the same tool from its binary (`luna::asset_tool` with its modules).
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> std::process::ExitCode {

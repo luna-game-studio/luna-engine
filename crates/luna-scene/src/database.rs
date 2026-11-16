@@ -62,6 +62,13 @@ pub(crate) struct Database {
     pub remapped: HashMap<u64, u64>,
     /// Counts the changes of what ids and paths name: scans, refreshes, mounts.
     pub revision: u64,
+    /// The English reference entries of the enabled modules' components, by full name, which
+    /// describe their schemas.
+    pub component_docs: BTreeMap<String, luna_app::DocEntry>,
+    /// The schema of the project file's `[project]` table.
+    pub project_schema: Option<serde_json::Value>,
+    /// The schemas no longer match the modules: the next frame writes them again.
+    pub schemas_stale: bool,
 }
 
 /// An importer registered with `luna.assets.importer.v2`.

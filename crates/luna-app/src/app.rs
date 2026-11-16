@@ -65,6 +65,7 @@ impl ModuleRecord {
             docs: docs
                 .home(&self.manifest.name)
                 .or(self.manifest.docs.clone()),
+            component_docs: docs.components(&self.manifest.name),
         }
     }
 }

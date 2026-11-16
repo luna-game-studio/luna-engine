@@ -1,6 +1,6 @@
 //! `luna-asset`: checks, imports and packs a project's assets headless, through the same
 //! capabilities agents use, in the App the project builds (with the null renderer backend, no
-//! window and no main scene).
+//! window and no main scene), and writes the schemas of its files for editors.
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -18,7 +18,9 @@ commands:
   import           import every asset whose import cache entry is stale
   pack <package>   cook the package <package>.package.toml into its pack; prints the messages
                    packed per language, the fonts cut, and the characters no font has
-  id               print a new asset id";
+  id               print a new asset id
+  schemas          write the schema of each kind of file below .luna-cache/schemas/, and a
+                   .taplo.toml that attaches them to the files when the project has none";
 
 /// Runs the asset tool's command `args` (`--project <file>` picks another project than
 /// `project`) over the App the project builds with the game's modules `linked`. Exits with 1
@@ -37,7 +39,7 @@ pub fn asset_tool(args: &[String], project: &Path, linked: &Linked) -> ExitCode 
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     if !matches!(
         args[..],
-        ["check"] | ["check", "fix"] | ["import"] | ["pack", _] | ["id"]
+        ["check"] | ["check", "fix"] | ["import"] | ["pack", _] | ["id"] | ["schemas"]
     ) {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
@@ -49,7 +51,8 @@ pub fn asset_tool(args: &[String], project: &Path, linked: &Linked) -> ExitCode 
             return ExitCode::FAILURE;
         }
     };
-    match run(&mut app, &args) {
+    let root = project.parent().unwrap_or(Path::new(""));
+    match run(&mut app, &args, root) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(e) => {
@@ -83,8 +86,21 @@ pub(crate) fn headless_app(project: &Project, linked: &Linked) -> Result<App, St
     project.app(&all)
 }
 
-/// Runs one command; false when it found errors.
-fn run(app: &mut App, args: &[&str]) -> Result<bool, String> {
+/// Runs one command over the project at `root`; false when it found errors.
+fn run(app: &mut App, args: &[&str], root: &Path) -> Result<bool, String> {
+    if args == ["schemas"] {
+        let written = luna_scene::write_schemas(&app.registry).map_err(|e| e.to_string())?;
+        for (kind, _) in written.iter().filter(|w| w.1) {
+            println!("wrote .luna-cache/schemas/{kind}.schema.json");
+        }
+        let kinds: Vec<String> = written.into_iter().map(|w| w.0).collect();
+        let taplo = root.join(".taplo.toml");
+        if !kinds.is_empty() && !taplo.exists() {
+            std::fs::write(&taplo, luna_scene::taplo_config(&kinds)).map_err(|e| e.to_string())?;
+            println!("wrote .taplo.toml");
+        }
+        return Ok(true);
+    }
     let mut invoke = |id: &str, args: Value| app.invoke(id, args).map_err(|e| e.to_string());
     match args {
         ["check", rest @ ..] => {

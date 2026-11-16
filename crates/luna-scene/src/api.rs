@@ -215,7 +215,10 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "scene": { "type": ["object", "array"] },
+                    "scene": { "anyOf": [
+                        crate::schema::entity_file_schema(),
+                        { "type": "array", "items": { "type": "integer" } },
+                    ] },
                     "path": { "type": "string" },
                     "parent": entity_prop,
                 },

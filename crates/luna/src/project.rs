@@ -109,6 +109,7 @@ pub struct Fonts {
 /// A project file (`luna.toml`): its `[project]` table, with what the other tables give. Its
 /// directory is the project root, which every asset path is relative to.
 #[derive(Clone, Debug, Default, Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Project {
     pub name: String,
@@ -130,6 +131,10 @@ pub struct Project {
     /// The x86-64 level native module libraries are built for: `baseline` (the default) or
     /// `x86-64-v3` (AVX2, FMA, BMI2), which only such a CPU runs.
     #[serde(default)]
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        schemars(extend("enum" = ["baseline", "x86-64-v3"]))
+    )]
     pub cpu: Option<String>,
     /// The languages the game ships, BCP 47 tags, English first; when empty, English and every
     /// language a loaded string table is in.
@@ -326,7 +331,9 @@ impl Project {
         #[cfg(not(target_arch = "wasm32"))]
         let read = Project::from_text(&text, &luna_app::builtin_tags());
         let mut project = read.map_err(|e| format!("{}:{e}", path.display()))?;
-        project.root = path.parent().unwrap_or(Path::new("")).to_path_buf();
+        // `luna.toml` alone names the current directory's.
+        let root = path.parent().filter(|p| !p.as_os_str().is_empty());
+        project.root = root.unwrap_or(Path::new(".")).to_path_buf();
         Ok(project)
     }
 
@@ -413,6 +420,8 @@ impl Project {
             .add_module(luna_scene::SceneModule)
             .and_then(|()| app.add_module(assets));
         added.map_err(|e| format!("adding luna.scene and luna.assets: {e}"))?;
+        #[cfg(not(target_arch = "wasm32"))]
+        luna_scene::set_project_schema(&app.registry, luna_scene::schema_of::<Project>());
         // A cook writes no pack whose project a game could not read.
         luna_scene::check_packed_project(&app.registry, |file, tags| {
             let tags: Vec<&str> = tags.iter().map(String::as_str).collect();

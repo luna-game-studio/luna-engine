@@ -29,6 +29,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The schemas of the files whose shape a Rust type gives.
+schemars = "1.2.3"
 # Whether a compiled module's library is of the module as it is, before a pack ships it.
 luna-tsc = { path = "../luna-tsc" }
 # A packaged native build maps its pack.
@@ -44,3 +46,5 @@ luna-resource = { path = "../luna-resource" }
 luna-ui = { path = "../luna-ui", default-features = false, features = ["module"] }
 luna-i18n = { path = "../luna-i18n" }
 luna-text = { path = "../luna-text" }
+# Schemas' `pattern`s are checked against the strings they take.
+regex = "1"

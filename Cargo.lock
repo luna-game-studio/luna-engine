@@ -2657,6 +2657,8 @@ dependencies = [
  "luna-tsc",
  "luna-ui",
  "luna-video",
+ "regex",
+ "schemars",
  "serde",
  "serde_json",
 ]
@@ -2702,6 +2704,7 @@ dependencies = [
  "parking_lot",
  "pulldown-cmark",
  "rayon",
+ "schemars",
  "semver",
  "serde",
  "serde_json",
@@ -3134,6 +3137,8 @@ dependencies = [
  "luna-tsc",
  "luna-ui",
  "memmap2",
+ "regex",
+ "schemars",
  "serde",
  "serde_json",
 ]

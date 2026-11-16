@@ -3,6 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use serde_json::{Value, json};
+
 /// A fresh project directory named after `test` holding `files`; returns its root.
 fn project(test: &str, files: &[(&str, &[u8])]) -> PathBuf {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("asset-tool-{test}"));
@@ -309,4 +311,548 @@ fn a_package_is_named_by_its_file_name_and_asset_pack_finds_it_by_that_name() {
         err.contains("packages/web.package.toml:2:1: unknown key `name`"),
         "{err}"
     );
+}
+
+/// Every engine module the asset tool can add headless.
+const ENGINE: &[u8] = b"[project]\nname = \"Engine\"\nmodules = [\"luna.scene\", \"luna.assets\", \
+    \"luna.logic\", \"luna.resource\", \"luna.renderer\", \"luna.render_import\", \"luna.physics\", \
+    \"luna.physics_hair\", \"luna.i18n\", \"luna.ui\", \"luna.ui_import\", \"luna.video\", \
+    \"luna.script\"]\n";
+
+/// The schemas `luna-asset schemas` wrote below `root`, by kind.
+fn written_schemas(root: &Path) -> Vec<(String, serde_json::Value)> {
+    let dir = root.join(".luna-cache/schemas");
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(&dir).unwrap() {
+        let path = e.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap().to_string();
+        let kind = name
+            .strip_suffix(".schema.json")
+            .expect("a schema file")
+            .to_string();
+        let text = std::fs::read_to_string(&path).unwrap();
+        out.push((kind, serde_json::from_str(&text).unwrap()));
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// A project with every engine module, its schemas and `.taplo.toml` written.
+fn engine_schemas(test: &str) -> PathBuf {
+    let root = project(test, &[("luna.toml", ENGINE)]);
+    let out = tool(&root, &["schemas"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    root
+}
+
+/// Whether TOML file `path` (relative to the directory of the `.taplo.toml`) matches Taplo glob
+/// `glob`: `**/` any directories, none included, and `*` any characters but `/`.
+fn glob_matches(glob: &str, path: &str) -> bool {
+    let mut re = String::from("^");
+    let mut rest = glob;
+    while !rest.is_empty() {
+        if let Some(r) = rest.strip_prefix("**/") {
+            re.push_str("(.*/)?");
+            rest = r;
+        } else if let Some(r) = rest.strip_prefix('*') {
+            re.push_str("[^/]*");
+            rest = r;
+        } else {
+            let c = rest.chars().next().unwrap();
+            re.push_str(&regex::escape(&c.to_string()));
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    re.push('$');
+    regex::Regex::new(&re).unwrap().is_match(path)
+}
+
+/// Every way `value` breaks `schema` (within `root`, which holds its `definitions`), each as
+/// `pointer: what`, read with the keywords drafts 4 to 2020-12 share.
+fn violations(root: &Value, schema: &Value, value: &Value, at: &str, out: &mut Vec<String>) {
+    if let Some(r) = schema.get("$ref") {
+        let name = r.as_str().unwrap().strip_prefix("#/definitions/").unwrap();
+        let target = &root["definitions"][name];
+        assert!(target.is_object(), "{at}: no definition {name}");
+        return violations(root, target, value, at, out);
+    }
+    let mut fail = |m: String| out.push(format!("{at}: {m}"));
+    if let Some(t) = schema.get("type") {
+        let types: Vec<&str> = match t {
+            Value::Array(ts) => ts.iter().filter_map(Value::as_str).collect(),
+            t => vec![t.as_str().unwrap()],
+        };
+        let is = |t: &str| match t {
+            "object" => value.is_object(),
+            "array" => value.is_array(),
+            "string" => value.is_string(),
+            "boolean" => value.is_boolean(),
+            "number" => value.is_number(),
+            "integer" => value.is_i64() || value.is_u64(),
+            other => panic!("type {other}"),
+        };
+        if !types.iter().any(|t| is(t)) {
+            return fail(format!("{value} is no {types:?}"));
+        }
+    }
+    if let Some(list) = schema.get("enum")
+        && !list.as_array().unwrap().contains(value)
+    {
+        fail(format!("{value} is none of {list}"));
+    }
+    if let (Some(p), Some(s)) = (schema.get("pattern"), value.as_str())
+        && !regex::Regex::new(p.as_str().unwrap()).unwrap().is_match(s)
+    {
+        fail(format!("\"{s}\" does not match {p}"));
+    }
+    if let (Some(m), Some(n)) = (schema.get("minimum"), value.as_f64())
+        && n < m.as_f64().unwrap()
+    {
+        fail(format!("{value} is below {m}"));
+    }
+    if let (Some(m), Some(n)) = (schema.get("maximum"), value.as_f64())
+        && n > m.as_f64().unwrap()
+    {
+        fail(format!("{value} is above {m}"));
+    }
+    if let Some(any) = schema.get("anyOf") {
+        let fits = any.as_array().unwrap().iter().any(|s| {
+            let mut errors = Vec::new();
+            violations(root, s, value, at, &mut errors);
+            errors.is_empty()
+        });
+        if !fits {
+            fail(format!("{value} fits none of {any}"));
+        }
+    }
+    if let Value::Object(o) = value {
+        for r in schema
+            .get("required")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if !o.contains_key(r.as_str().unwrap()) {
+                fail(format!("lacks {r}"));
+            }
+        }
+        let properties = schema.get("properties");
+        for (k, v) in o {
+            let at = format!("{at}/{k}");
+            match (
+                properties.and_then(|p| p.get(k)),
+                schema.get("additionalProperties"),
+            ) {
+                (Some(s), _) => violations(root, s, v, &at, out),
+                (None, Some(Value::Bool(false))) => out.push(format!("{at}: not allowed")),
+                (None, Some(s @ Value::Object(_))) => violations(root, s, v, &at, out),
+                _ => {}
+            }
+        }
+    }
+    if let Value::Array(a) = value {
+        let n = a.len() as u64;
+        if schema
+            .get("minItems")
+            .is_some_and(|m| n < m.as_u64().unwrap())
+        {
+            out.push(format!(
+                "{at}: {n} items, fewer than {}",
+                schema["minItems"]
+            ));
+        }
+        if schema
+            .get("maxItems")
+            .is_some_and(|m| n > m.as_u64().unwrap())
+        {
+            out.push(format!("{at}: {n} items, more than {}", schema["maxItems"]));
+        }
+        if let Some(items) = schema.get("items") {
+            for (k, v) in a.iter().enumerate() {
+                violations(root, items, v, &format!("{at}/{k}"), out);
+            }
+        }
+    }
+}
+
+/// The repository's TOML files of luna's kinds, by path from the repository root, with the
+/// kind each one's name gives: `luna.toml`, `module.toml` and `<stem>.<kind>.toml`, but the
+/// docs' translation tables and the string tables, which have no schema.
+fn luna_files(repo: &Path) -> Vec<(String, String)> {
+    fn walk(dir: &Path, repo: &Path, out: &mut Vec<(String, String)>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let path = e.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap().to_string();
+            if path.is_dir() {
+                if !name.starts_with('.') && name != "target" && name != "node_modules" {
+                    walk(&path, repo, out);
+                }
+                continue;
+            }
+            let kind = match name.as_str() {
+                "luna.toml" => "project",
+                "module.toml" => "module",
+                _ => match name.strip_suffix(".toml").and_then(|s| s.rsplit_once('.')) {
+                    Some((stem, kind))
+                        if !stem.is_empty()
+                            && !kind.is_empty()
+                            && kind.chars().all(|c| c.is_ascii_lowercase()) =>
+                    {
+                        kind
+                    }
+                    _ => continue,
+                },
+            };
+            if kind == "docs" || kind == "strings" {
+                continue;
+            }
+            let rel = path
+                .strip_prefix(repo)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_string();
+            out.push((rel, kind.to_string()));
+        }
+    }
+    let mut out = Vec::new();
+    for top in ["crates", "examples", "docs"] {
+        walk(&repo.join(top), repo, &mut out);
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn luna_asset_schemas_writes_schemas_and_a_taplo_config_when_missing() {
+    let root = project("schemas", &[("luna.toml", PROJECT)]);
+    let out = tool(&root, &["schemas"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let kinds: Vec<String> = written_schemas(&root).into_iter().map(|s| s.0).collect();
+    for kind in ["import", "module", "package", "preset", "project", "scene"] {
+        assert!(kinds.iter().any(|k| k == kind), "{kind} in {kinds:?}");
+    }
+    let taplo = std::fs::read_to_string(root.join(".taplo.toml")).expect(".taplo.toml");
+    let config = luna_data::toml::parse(&taplo).unwrap().to_json();
+    let rules = config["rule"].as_array().expect("[[rule]] tables");
+    assert_eq!(rules.len(), kinds.len(), "one rule per kind: {taplo}");
+    let rule = |kind: &str| {
+        let path = format!(".luna-cache/schemas/{kind}.schema.json");
+        let found = rules.iter().find(|r| r["schema"]["path"] == path.as_str());
+        found.unwrap_or_else(|| panic!("no rule for {kind}: {taplo}"))["include"].clone()
+    };
+    assert_eq!(rule("scene"), json!(["**/*.scene.toml"]));
+    assert_eq!(rule("project"), json!(["luna.toml"]));
+    assert_eq!(rule("module"), json!(["**/module.toml"]));
+    assert_eq!(rule("package"), json!(["**/*.package.toml"]));
+    assert!(
+        text(&out.stdout).contains("wrote .taplo.toml"),
+        "{}",
+        text(&out.stdout)
+    );
+
+    // Unchanged schemas are not written again, and say nothing.
+    let again = tool(&root, &["schemas"]);
+    assert!(again.status.success(), "{}", text(&again.stderr));
+    assert_eq!(text(&again.stdout), "", "nothing changed");
+}
+
+#[test]
+fn luna_asset_finds_the_project_of_the_directory_it_runs_in() {
+    let bad = b"[scene]\nid = \"5k6m7n8p9q\"\nTransform.scal = [2, 2, 2]\n";
+    let root = project(
+        "here",
+        &[("luna.toml", PROJECT), ("scenes/bad.scene.toml", bad)],
+    );
+    let here = |args: &[&str]| {
+        let mut tool = Command::new(env!("CARGO_BIN_EXE_luna-asset"));
+        tool.current_dir(&root).args(args).output().unwrap()
+    };
+    let out = here(&["check"]);
+    let err = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("scenes/bad.scene.toml:3:11"), "{err}");
+
+    let out = here(&["schemas"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(root.join(".luna-cache/schemas/scene.schema.json").is_file());
+    let taplo = std::fs::read_to_string(root.join(".taplo.toml")).unwrap();
+    assert!(taplo.contains("scene.schema.json"), "{taplo}");
+}
+
+#[test]
+fn an_existing_taplo_config_is_left_alone() {
+    let own = b"# Our own rules.\n[[rule]]\ninclude = [\"luna.toml\"]\n";
+    let root = project(
+        "taplo-kept",
+        &[("luna.toml", PROJECT), (".taplo.toml", own)],
+    );
+    let out = tool(&root, &["schemas"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(std::fs::read(root.join(".taplo.toml")).unwrap(), own);
+    assert!(root.join(".luna-cache/schemas/scene.schema.json").is_file());
+    assert!(
+        !text(&out.stdout).contains(".taplo.toml"),
+        "{}",
+        text(&out.stdout)
+    );
+}
+
+#[test]
+fn a_project_schema_comes_from_the_project_type() {
+    let root = project("project-schema", &[("luna.toml", PROJECT)]);
+    let out = tool(&root, &["schemas"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let schemas = written_schemas(&root);
+    let project = &schemas
+        .iter()
+        .find(|s| s.0 == "project")
+        .expect("project")
+        .1;
+    for table in ["project", "singleton", "importer", "module", "fonts"] {
+        assert!(
+            project["properties"].get(table).is_some(),
+            "{table}: {project}"
+        );
+    }
+    assert_eq!(project["additionalProperties"], false);
+    let head = &project["properties"]["project"];
+    let head = match head.get("$ref") {
+        Some(r) => {
+            &project["definitions"][r.as_str().unwrap().strip_prefix("#/definitions/").unwrap()]
+        }
+        None => head,
+    };
+    assert_eq!(head["required"], json!(["name"]));
+    assert_eq!(head["additionalProperties"], false);
+    let fields = &head["properties"];
+    assert_eq!(fields["module_dirs"]["type"], "array");
+    assert_eq!(fields["module_dirs"]["items"]["type"], "string");
+    let cpu = fields["cpu"]["description"].as_str().unwrap_or_default();
+    assert!(cpu.starts_with("The x86-64 level"), "{}", fields["cpu"]);
+    assert_eq!(fields["cpu"]["enum"], json!(["baseline", "x86-64-v3"]));
+    let package = &schemas
+        .iter()
+        .find(|s| s.0 == "package")
+        .expect("package")
+        .1;
+    let package = &package["properties"]["package"]["properties"];
+    let platforms = json!(["linux", "windows", "macos", "web"]);
+    assert_eq!(package["platform"]["enum"], platforms);
+    assert_eq!(package["profile"]["enum"], json!(["debug", "release"]));
+    // What the type reads from other tables, or keeps for itself, is no key of `[project]`.
+    for skipped in ["fonts", "module_sections", "root", "packs", "model"] {
+        assert!(fields.get(skipped).is_none(), "{skipped}: {head}");
+    }
+    // `when` tables hold the same keys, none of them required.
+    let when = &head["properties"]["when"]["additionalProperties"];
+    assert_eq!(when["properties"]["module_dirs"], fields["module_dirs"]);
+    assert!(when.get("required").is_none(), "{when}");
+}
+
+#[test]
+fn schemas_use_only_keywords_common_to_drafts_4_to_2020_12() {
+    const COMMON: [&str; 15] = [
+        "type",
+        "minimum",
+        "maximum",
+        "properties",
+        "additionalProperties",
+        "required",
+        "items",
+        "minItems",
+        "maxItems",
+        "enum",
+        "pattern",
+        "description",
+        "anyOf",
+        "$ref",
+        "definitions",
+    ];
+    fn check(schema: &Value, at: &str, out: &mut Vec<String>) {
+        let Value::Object(o) = schema else {
+            return out.push(format!("{at}: a schema is an object, not {schema}"));
+        };
+        for (k, v) in o {
+            let at = format!("{at}/{k}");
+            if !COMMON.contains(&k.as_str()) {
+                out.push(format!("{at}: not a common keyword"));
+                continue;
+            }
+            match (k.as_str(), v) {
+                ("properties" | "definitions", Value::Object(m)) => m
+                    .iter()
+                    .for_each(|(n, s)| check(s, &format!("{at}/{n}"), out)),
+                ("additionalProperties", Value::Bool(_)) => {}
+                ("additionalProperties" | "items", s) => check(s, &at, out),
+                ("anyOf", Value::Array(a)) => {
+                    (a.iter().enumerate()).for_each(|(n, s)| check(s, &format!("{at}/{n}"), out))
+                }
+                ("$ref", Value::String(r)) if r.starts_with("#/definitions/") => {}
+                ("$ref", r) => out.push(format!("{at}: {r} is not into definitions")),
+                ("type", Value::String(_) | Value::Array(_)) => {}
+                ("required" | "enum", Value::Array(_)) => {}
+                ("minItems" | "maxItems" | "minimum" | "maximum", Value::Number(_)) => {}
+                ("pattern" | "description", Value::String(_)) => {}
+                (_, v) => out.push(format!("{at}: {v} is not what the keyword takes")),
+            }
+        }
+    }
+    let root = engine_schemas("schema-keywords");
+    let schemas = written_schemas(&root);
+    assert!(
+        schemas.len() >= 8,
+        "{:?}",
+        schemas.iter().map(|s| &s.0).collect::<Vec<_>>()
+    );
+    // Bounds mean the same in every draft, so they stay.
+    let module = &schemas.iter().find(|s| s.0 == "module").unwrap().1;
+    let limits = &module["properties"]["module"]["properties"]["limits"]["properties"];
+    assert_eq!(limits["fuel_per_frame"]["minimum"], 0, "{limits}");
+    let mut wrong = Vec::new();
+    for (kind, schema) in &schemas {
+        check(schema, kind, &mut wrong);
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn every_toml_file_of_the_repository_validates_against_its_kind_s_schema() {
+    let root = engine_schemas("schema-repository");
+    let schemas = written_schemas(&root);
+    let taplo = std::fs::read_to_string(root.join(".taplo.toml")).unwrap();
+    let config = luna_data::toml::parse(&taplo).unwrap().to_json();
+    let generated = config["rule"].as_array().unwrap().clone();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let files = luna_files(&repo);
+    assert!(files.len() > 40, "{files:?}");
+    let mut wrong = Vec::new();
+    for (path, kind) in &files {
+        // A file's patterns apply from its project's root, the directory of the nearest
+        // `luna.toml`, whose `.taplo.toml` is the one committed there, if any; else the
+        // generated one's apply from the repository's root.
+        let dir = (Path::new(path).ancestors().skip(1))
+            .find(|d| repo.join(d).join("luna.toml").is_file());
+        let rel = match dir {
+            Some(d) if !d.as_os_str().is_empty() => {
+                path.strip_prefix(&format!("{}/", d.display())).unwrap()
+            }
+            _ => path.as_str(),
+        };
+        let committed = dir
+            .map(|d| repo.join(d).join(".taplo.toml"))
+            .filter(|t| t.is_file());
+        let rules = match committed {
+            Some(t) => {
+                let text = std::fs::read_to_string(t).unwrap();
+                let config = luna_data::toml::parse(&text).unwrap().to_json();
+                config["rule"].as_array().unwrap().clone()
+            }
+            None => generated.clone(),
+        };
+        let matched: Vec<&Value> = (rules.iter())
+            .filter(|r| {
+                (r["include"].as_array().unwrap().iter())
+                    .any(|g| glob_matches(g.as_str().unwrap(), rel))
+            })
+            .collect();
+        let expected = format!(".luna-cache/schemas/{kind}.schema.json");
+        if matched.len() != 1 || matched[0]["schema"]["path"] != expected.as_str() {
+            wrong.push(format!(
+                "{path}: the rules matching {rel} are {matched:?}, not one naming {expected}"
+            ));
+            continue;
+        }
+        let Some((_, schema)) = schemas.iter().find(|s| s.0 == *kind) else {
+            wrong.push(format!("{path}: no schema of kind {kind}"));
+            continue;
+        };
+        let text = std::fs::read_to_string(repo.join(path)).unwrap();
+        let value = luna_data::toml::parse(&text).unwrap().to_json();
+        let mut errors = Vec::new();
+        violations(schema, schema, &value, "", &mut errors);
+        wrong.extend(errors.into_iter().map(|e| format!("{path}: {e}")));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A project and a manifest that set values per build in every table that takes `when`.
+const WHEN_PROJECT: &str = r#"[project]
+name = "When"
+languages = ["en", "zh-CN"]
+
+[project.when.web]
+modules = ["luna.scene"]
+
+[fonts]
+zh-CN = ["@fonts/a.woff2#kzxwez5rts"]
+
+[fonts.when.web]
+zh-CN = ["@fonts/b.woff2#kzxwez5rts"]
+
+[module."game.x"]
+path = "x"
+
+[module.when.web."game.x"]
+form = "interpreted"
+
+[importer."luna.render_import.image".ImageImport]
+max_size = 4096
+
+[importer."luna.render_import.image".ImageImport.when.web]
+max_size = 1024
+"#;
+
+const WHEN_MODULE: &str = r#"[module]
+name = "game.x"
+version = "0.1.0"
+script = "x.ts"
+
+[module.when.web]
+script = "x.web.ts"
+
+[module.grants]
+gpu = false
+
+[module.grants.when.debug]
+gpu = true
+
+[requires]
+"luna.scene" = "*"
+
+[requires.when.web]
+"luna.ui" = "*"
+"#;
+
+#[test]
+fn when_tables_validate_wherever_the_files_take_them() {
+    // Both files read as luna reads them, for a web debug build.
+    let tags = ["web", "debug"];
+    luna::Project::from_text(WHEN_PROJECT, &tags).unwrap_or_else(|e| panic!("{e}"));
+    let manifest = luna_app::ModuleManifest::from_text(WHEN_MODULE, &tags);
+    let manifest = manifest.unwrap_or_else(|e| panic!("{e}"));
+    assert!(manifest.grants.gpu && manifest.requires.contains_key("luna.ui"));
+
+    let root = engine_schemas("schema-when");
+    let schemas = written_schemas(&root);
+    let schema = |kind: &str| &schemas.iter().find(|s| s.0 == kind).unwrap().1;
+    let errors = |kind: &str, text: &str| {
+        let value = luna_data::toml::parse(text).unwrap().to_json();
+        let mut errors = Vec::new();
+        violations(schema(kind), schema(kind), &value, "", &mut errors);
+        errors
+    };
+    let wrong = [
+        errors("project", WHEN_PROJECT),
+        errors("module", WHEN_MODULE),
+    ]
+    .concat();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // What a `when` table sets is checked as the table's own keys are.
+    let misspelt =
+        "[module]\nname = \"g.x\"\nversion = \"0.1.0\"\n\n[module.when.web]\nlibary = \"x\"\n";
+    assert!(!errors("module", misspelt).is_empty());
 }

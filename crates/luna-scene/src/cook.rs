@@ -30,11 +30,20 @@ use crate::scene::{AssetId, refs_in, save};
 
 /// A package file (`<name>.package.toml`, named by its file): one build of the project.
 #[derive(Clone, Debug, Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Package {
     /// `linux`, `windows`, `macos` or `web`.
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        schemars(extend("enum" = ["linux", "windows", "macos", "web"]))
+    )]
     pub platform: String,
     /// `debug` or `release`.
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        schemars(extend("enum" = ["debug", "release"]))
+    )]
     pub profile: String,
     /// Custom feature tags.
     #[serde(default)]

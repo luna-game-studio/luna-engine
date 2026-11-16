@@ -414,7 +414,7 @@
 - [x] F9 未启用和未加载模块的文档：已禁用模块的条目保留（`enabled: false`），未加载模块从契约文件指向的文档目录读取（`loaded: false`），契约文件加 `docs`、`build`、`capabilities`，MCP 与文档网页标出两种状态；已删模块的契约仍提供文档的问题随 F5 处理 — #428
 - [x] F10 Rust 里声明 API 表，锁改 JSON（在 #396 T5、T6 之后） — #429
 - [x] F11 TypeScript 里声明 API 表（`api()`、`record()`、`api.provide(table, impl)`，luna-tsc 读声明），去掉 `.luna` 桥接；构建报告早已是 JSON，热更新未实现故不转 — #430
-- [ ] F12 每种文件一个 JSON Schema，编辑器关联，MCP 输入 schema — #431
+- [x] F12 每种文件一个 JSON Schema（实体与导入类型从组件描述符和参考文档生成，项目、包与清单从 Rust 类型经 schemars 生成），`luna-asset schemas` 写出它们和 `.taplo.toml`，`scene.load`、`asset.save`、`asset.check` 声明结构性实体文件 schema — #431
 - [x] F15 文档的两种语言走到网页（`/<lang>/` 页面）、MCP（`lang`、`LUNA_DOCS_LANG`）和包（按包列出文档语言） — #440
 - [x] F14a 中文翻译：核心、小模块和各示例，写术语与风格文件 `docs/agents/zh-CN-style.md` — #441
 - [x] 译文不拖慢首次文档搜索：翻译表和每条译文在线程池上读取与建索引，词的稀有度改为搜索时只对查询词统计（整套中文下首次搜索 6.95 ms，门限 10 ms，i5-14490F） — #519
