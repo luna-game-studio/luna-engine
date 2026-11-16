@@ -87,8 +87,8 @@ fn a_module_section_without_a_path_or_with_an_unknown_form_fails_at_its_line() {
 /// The `script.list` entry of script module `name`.
 fn listed(app: &mut luna::App, name: &str) -> serde_json::Value {
     let all = app.invoke("script.list", serde_json::json!({})).unwrap();
-    let all = all["scripts"].as_array().unwrap().iter();
-    all.cloned().find(|s| s["name"] == name).expect("listed")
+    let mut all = all["scripts"].as_array().unwrap().iter();
+    all.find(|&s| s["name"] == name).cloned().expect("listed")
 }
 
 /// A script module's manifest and an entry that registers nothing.

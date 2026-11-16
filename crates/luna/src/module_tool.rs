@@ -252,7 +252,7 @@ fn native(
         c.env("LUNA_CONTRACTS", root.join(".luna-cache/contracts"));
         if let Some(flags) = rustflags {
             let all = std::env::var("RUSTFLAGS").unwrap_or_default();
-            c.env("RUSTFLAGS", format!("{all} {flags}").trim().to_string());
+            c.env("RUSTFLAGS", format!("{all} {flags}").trim());
         }
         let out = c.output().map_err(|e| format!("running cargo: {e}"))?;
         if !out.status.success() {
