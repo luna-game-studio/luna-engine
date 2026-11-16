@@ -912,8 +912,13 @@ impl Generator {
             6 => format!("Object.assign({{}}, p{n})"),
             7 => format!("({{ ...p{n} }})"),
             8 => format!("Object.entries(p{n}).length"),
-            9 => format!("Array.prototype.indexOf.call(p{n}, {})", self.expr(1)),
-            10 => format!("Array.prototype.join.call(p{n})"),
+            // A target whose `length` an edge value set would be walked for minutes, logging
+            // each step: such a walk is left out, after its length is read.
+            9 => format!(
+                "Array.prototype.indexOf.call(p{n}.length > 64 ? [] : p{n}, {})",
+                self.expr(1)
+            ),
+            10 => format!("Array.prototype.join.call(p{n}.length > 64 ? [] : p{n})"),
             _ => {
                 let breaking = format!(
                     "new Proxy(Object.freeze({{ a: 1 }}), {{ get: function () {{ return {}; }}, has: function () {{ return false; }}, \

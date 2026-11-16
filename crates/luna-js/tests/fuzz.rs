@@ -285,3 +285,13 @@ fn a_program_a_limit_ended_is_compared_up_to_the_limit() {
     };
     assert!(check(7, &mut { differs }).is_some());
 }
+
+#[test]
+fn a_logging_proxy_over_an_object_of_a_long_length_is_not_walked() {
+    // The program of this seed sets an object's `length` to an edge value and joins it
+    // through a proxy that logs each trap: QuickJS met its memory limit after 8 s, and
+    // luna-js its fuel after a minute.
+    assert!(check(7_439_001, &mut quickjs).is_none());
+    let source = generate(7_439_001).source();
+    assert!(source.contains(".length > 64 ? [] : p"), "{source}");
+}
