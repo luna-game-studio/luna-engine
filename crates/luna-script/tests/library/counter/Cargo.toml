@@ -16,3 +16,6 @@ linked = []
 [dependencies]
 luna-abi = { path = "../../../../luna-abi" }
 luna-script-rt = { path = "../../../../luna-script-rt" }
+
+[build-dependencies]
+luna-tsc = { path = "../../../../luna-tsc" }

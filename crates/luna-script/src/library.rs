@@ -768,6 +768,25 @@ pub(crate) fn link(
     (linked, plans, report)
 }
 
+/// Whether this CPU runs code built for `x86-64-v3`.
+fn runs_v3() -> bool {
+    if let Some(level) = crate::testing::cpu() {
+        return level == "x86-64-v3";
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        use std::arch::is_x86_feature_detected as has;
+        has!("avx2")
+            && has!("fma")
+            && has!("bmi1")
+            && has!("bmi2")
+            && has!("lzcnt")
+            && has!("movbe")
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    false
+}
+
 /// Opens and links module `module`'s library when the App names one: none for a sandboxed
 /// module, and none for a library built from another module than `program` is.
 fn link_library(
@@ -832,6 +851,12 @@ fn link_library(
     if built_for != module {
         let why = format!("the library was built for module {built_for}, not `{module}`");
         return unlinked(library, why);
+    }
+    // Checked before any of its code runs: on a CPU without them it would fault.
+    if description["cpu"] == "x86-64-v3" && !runs_v3() {
+        let why = "the library was built for x86-64-v3 (AVX2, FMA, BMI1, BMI2, LZCNT, MOVBE), \
+                   which this CPU lacks: build it with `cpu = \"baseline\"` to run it compiled";
+        return unlinked(library, why.into());
     }
     let files: Vec<(&str, &str)> = (program.sources.iter())
         .map(|(p, t)| (p.as_str(), t.as_str()))

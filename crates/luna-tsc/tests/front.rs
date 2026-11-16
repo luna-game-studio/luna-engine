@@ -106,3 +106,16 @@ fn a_module_s_fingerprint_is_of_its_name_every_byte_of_its_files_and_the_contrac
     all.dedup();
     assert_eq!(all.len(), others.len() + 1, "{others:?} and {of}");
 }
+
+#[test]
+fn a_module_s_fingerprint_changes_with_the_compiler_that_types_it() {
+    let files = [("main.ts", MAIN), ("util.ts", UTIL)];
+    let of = fingerprint("t.front", &files, &[]);
+    // What the compiler emits is set by its sources, not by its crate's version.
+    assert_ne!(luna_tsc::COMPILER, env!("CARGO_PKG_VERSION"));
+    let another = luna_tsc::testing::with_compiler("another compiler", || {
+        fingerprint("t.front", &files, &[])
+    });
+    assert_ne!(of, another);
+    assert_eq!(of, fingerprint("t.front", &files, &[]));
+}

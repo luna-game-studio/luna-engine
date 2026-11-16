@@ -7,6 +7,27 @@ use std::process::Command;
 
 use crate::{Module, Output};
 
+thread_local! {
+    static COMPILER: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` with the fingerprints this thread takes as of a compiler whose sources hash to
+/// `compiler`: a library built by this one is stale in it.
+pub fn with_compiler<R>(compiler: &str, f: impl FnOnce() -> R) -> R {
+    let old = COMPILER.replace(Some(compiler.to_string()));
+    let r = f();
+    COMPILER.set(old);
+    r
+}
+
+/// The compiler the fingerprints of this thread take: [`crate::COMPILER`] unless
+/// [`with_compiler`] runs.
+pub(crate) fn compiler() -> String {
+    COMPILER
+        .with_borrow(|c| c.clone())
+        .unwrap_or_else(|| crate::COMPILER.into())
+}
+
 /// A built library.
 pub struct Built {
     /// The shared library, to open.
@@ -34,16 +55,26 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
 /// Compiles `module`, whose manifest is `manifest`, and builds its library. The crate's name is
 /// `luna-compiled-<module>`, with the module name's dots as dashes.
 pub fn build(module: &Module, manifest: &str) -> Result<Built, String> {
+    build_for(module, manifest, None)
+}
+
+/// [`build`] for CPU level `cpu` (`x86-64-v3`) when given: the library's crate alone is
+/// compiled for it, and is named `luna-compiled-<module>-<cpu>`.
+pub fn build_for(module: &Module, manifest: &str, cpu: Option<&str>) -> Result<Built, String> {
     let output = crate::compile(module)?;
     let root = root();
     let target = std::env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target"))
         .join("compiled-modules");
-    let dir = target.join(&module.name);
+    let named = match cpu {
+        Some(cpu) => format!("{}-{cpu}", module.name),
+        None => module.name.clone(),
+    };
+    let dir = target.join(&named);
     let src = dir.join("src");
     std::fs::create_dir_all(&src).map_err(|e| format!("{}: {e}", src.display()))?;
-    let package: String = (module.name.chars())
+    let package: String = (named.chars())
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
     let package = format!("luna-compiled-{package}");
@@ -94,7 +125,8 @@ pub fn build(module: &Module, manifest: &str) -> Result<Built, String> {
     let release = !cfg!(debug_assertions);
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut cmd = Command::new(cargo);
-    cmd.arg("build")
+    cmd.arg(if cpu.is_some() { "rustc" } else { "build" })
+        .arg("--lib")
         .arg("--manifest-path")
         .arg(dir.join("Cargo.toml"))
         .arg("--target-dir")
@@ -102,6 +134,9 @@ pub fn build(module: &Module, manifest: &str) -> Result<Built, String> {
         .env("CARGO_TERM_COLOR", "never");
     if release {
         cmd.arg("--release");
+    }
+    if let Some(cpu) = cpu {
+        cmd.args(["--", "-C", &format!("target-cpu={cpu}")]);
     }
     let run = cmd.output().map_err(|e| format!("running cargo: {e}"))?;
     let printed = String::from_utf8_lossy(&run.stderr).into_owned();

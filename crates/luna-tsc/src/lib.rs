@@ -212,8 +212,12 @@ pub fn typed(module: &Module, ids: u32) -> Result<Typed, String> {
     })
 }
 
-/// The fingerprint of a module as the compiler takes it: the 64-bit FNV-1a of this compiler's
-/// version, the module's `name`, every byte of its `files` (path and text, in the order of
+/// What sets the code this compiler emits: the hash of its own sources at its build. A library
+/// built by any other compiler is stale.
+pub const COMPILER: &str = env!("LUNA_TSC_SOURCES");
+
+/// The fingerprint of a module as the compiler takes it: the 64-bit FNV-1a of [`COMPILER`],
+/// the module's `name`, every byte of its `files` (path and text, in the order of
 /// their paths) and the `contracts` it is typed against, in the order of their modules. What a
 /// library holds of a module is true of exactly this, so a library is used only for a module
 /// with its fingerprint: a changed comment is another module. The API tables a module provides are
@@ -227,7 +231,7 @@ pub fn fingerprint(name: &str, files: &[(&str, &str)], contracts: &[Contract]) -
             h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
         }
     };
-    part(env!("CARGO_PKG_VERSION").as_bytes());
+    part(testing::compiler().as_bytes());
     part(name.as_bytes());
     let mut files = files.to_vec();
     files.sort();
@@ -402,7 +406,8 @@ fn refuse_eval(path: &str, text: &str, semantic: &Semantic) -> Result<(), String
 /// script module whose manifest is `manifest` (a path from the crate's directory; its entry is
 /// the `.ts` or `.js` file of the same stem), typed against the crate's Rust part as
 /// [`rust::read`] reads it from `src/` and, when the environment names a directory of contract
-/// files in `LUNA_CONTRACTS` (as `luna-module build` does), the contract modules it imports:
+/// files in `LUNA_CONTRACTS` (as `luna-module build` does) or else those of the project the
+/// crate is in, the contract modules it imports:
 /// writes `luna_compiled.rs` to `OUT_DIR` (`luna_module!(…, script = "<entry>")` includes it)
 /// and `report.json` beside it, prints a `cargo:warning=` per fallback and
 /// `cargo:rerun-if-changed=` for every file it read. The module's own declarations type it. A
@@ -422,9 +427,18 @@ pub fn build(manifest: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The contract files of the project directory `dir` is in: `.luna-cache/contracts/` beside
+/// the nearest `project.luna` at or above it.
+fn project_contracts(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    let dir = std::path::absolute(dir).ok()?;
+    let project = dir.ancestors().find(|d| d.join("project.luna").is_file())?;
+    Some(project.join(".luna-cache/contracts"))
+}
+
 /// [`build`] of the manifest at `path` into `out`, with the Rust part whose sources are in
 /// `src` if any, typed against the contract files in `contracts` (`<module>.json`) of the
-/// modules its files import, when given: the lines for cargo. Files `out` already holds as
+/// modules its files import, or else those of the project the manifest is in: the lines for
+/// cargo. Files `out` already holds as
 /// they would be written are left as they are.
 pub fn build_at(
     path: &std::path::Path,
@@ -522,6 +536,11 @@ pub fn build_at(
         ));
     }
     imported.sort();
+    let found = contracts
+        .is_none()
+        .then(|| project_contracts(&dir))
+        .flatten();
+    let contracts = contracts.or(found.as_deref());
     let mut typed = Vec::new();
     for module in imported.iter().filter(|_| contracts.is_some()) {
         let file = contracts.unwrap_or(root).join(format!("{module}.json"));

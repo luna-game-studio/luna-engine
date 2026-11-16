@@ -21,6 +21,11 @@ use crate::rust::{Export, RustFn, RustTy};
 
 mod heap;
 
+/// The target features of `x86-64-v3` (AVX2, FMA, BMI1/2, LZCNT, MOVBE) as a `cfg` predicate.
+const V3: &str = "all(target_arch = \"x86_64\", target_feature = \"avx2\", target_feature = \"fma\", \
+                  target_feature = \"bmi1\", target_feature = \"bmi2\", target_feature = \"lzcnt\", \
+                  target_feature = \"movbe\")";
+
 /// The first id of a compiled function, as `luna_abi::COMPILED_IDS`.
 const IDS: u32 = 0x8000_0000;
 
@@ -116,7 +121,12 @@ pub(crate) fn emit(m: &Module) -> Emitted {
     let description = description(m, IDS);
     let build = fnv(&format!("{description}{lib}"));
     let description = description.replace("\"build\":\"\"", &format!("\"build\":\"{build:016x}\""));
-    let hashes = "#".repeat(longest_hash_run(&description) + 1);
+    // The CPU level the library is built for, which only the build knows: the crate's own
+    // target features.
+    let description = description
+        .strip_prefix('{')
+        .expect("a description is an object");
+    let hashes = "#".repeat(longest_hash_run(description) + 1);
     let rust = format!(
         "// The module library of script module `{name}`, compiled from its TypeScript by\n\
          // luna-tsc. Generated: do not edit.\n\
@@ -127,7 +137,9 @@ pub(crate) fn emit(m: &Module) -> Emitted {
          use luna_abi::{{Compiled, Host, status}};\n\
          use luna_script_rt as rt;\n\n\
          pub const COMPILED: Compiled = Compiled {{ description: DESCRIPTION, run_chunk, call }};\n\n\
-         const DESCRIPTION: &str = r{hashes}\"{description}\"{hashes};\n\n\
+         #[cfg({V3})]\nmacro_rules! cpu {{\n    () => {{\n        \"x86-64-v3\"\n    }};\n}}\n\
+         #[cfg(not({V3}))]\nmacro_rules! cpu {{\n    () => {{\n        \"baseline\"\n    }};\n}}\n\n\
+         const DESCRIPTION: &str = concat!(\"{{\\\"cpu\\\":\\\"\", cpu!(), \"\\\",\", r{hashes}\"{description}\"{hashes});\n\n\
          {lib}}}\n\n\
          /// The functions `luna.script` links from this library.\n\
          pub const COMPILED: luna_abi::Compiled = luna_compiled::COMPILED;\n{ts}",

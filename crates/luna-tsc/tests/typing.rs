@@ -911,6 +911,20 @@ fn a_module_is_typed_from_contract_files_without_an_app() {
     let compiled = expected.report.functions.iter();
     assert_eq!(compiled.filter(|e| e.form == Form::Compiled).count(), 2);
 
+    // A module inside a project, built without a directory named, is typed against the
+    // project's contract files, as a module crate's build script builds it.
+    std::fs::write(root.join("project.luna"), "[project]\nname = \"Typed\"\n").unwrap();
+    let inside = root.join("scripts/combat");
+    std::fs::create_dir_all(&inside).unwrap();
+    for file in ["combat.luna", "combat.ts"] {
+        std::fs::copy(manifest.parent().unwrap().join(file), inside.join(file)).unwrap();
+    }
+    let found = root.join("found");
+    std::fs::create_dir_all(&found).unwrap();
+    luna_tsc::build_at(&inside.join("combat.luna"), None, &found, None).unwrap();
+    let found = std::fs::read_to_string(found.join("luna_compiled.rs")).unwrap();
+    assert!(found == built, "the Rust differs");
+
     // A module whose import has no contract file says which file it looked for.
     let empty = root.join("none");
     let err = luna_tsc::build_at(&manifest, None, &out, Some(&empty)).unwrap_err();

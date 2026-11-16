@@ -3183,6 +3183,7 @@ version = "0.1.0"
 dependencies = [
  "luna-abi",
  "luna-script-rt",
+ "luna-tsc",
 ]
 
 [[package]]

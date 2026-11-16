@@ -2252,3 +2252,28 @@ fn script_list_counts_compiled_interpreted_and_stale() {
     let count = app.invoke("t.forms.count", json!({})).unwrap();
     assert_eq!(count, json!({ "count": 2 }));
 }
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn a_library_built_for_a_cpu_level_this_cpu_lacks_runs_interpreted_and_says_so() {
+    let module = luna_script::testing::module(counter_app, COUNTER).unwrap();
+    let manifest = std::fs::read_to_string(format!("{COUNTER}/counter.luna")).unwrap();
+    let built = luna_tsc::testing::build_for(&module, &manifest, Some("x86-64-v3")).unwrap();
+    let load = || {
+        let mut app = app();
+        let library = Library::File(built.library.clone());
+        luna_script::add_library(&mut app, "example.counter_js", library);
+        luna_script::load(&mut app, format!("{COUNTER}/counter.luna")).unwrap();
+        listed(&mut app, "example.counter_js")
+    };
+    use std::arch::is_x86_feature_detected as has;
+    let v3 = has!("avx2") && has!("fma") && has!("bmi1") && has!("bmi2") && has!("lzcnt");
+    if v3 && has!("movbe") {
+        let runs = load();
+        assert_eq!(runs["form"], "compiled", "{runs}");
+    }
+    let refused = luna_script::testing::with_cpu("baseline", load);
+    assert_eq!(refused["form"], "interpreted", "{refused}");
+    let why = refused["library_error"].as_str().unwrap_or_default();
+    assert!(why.contains("x86-64-v3"), "{refused}");
+}

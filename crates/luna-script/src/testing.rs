@@ -123,6 +123,22 @@ thread_local! {
     /// The module a check runs as shipping compiled, with what the `LIBRARIES` blob would name
     /// as its library (none for the interpreted form of a script module).
     static FORM: RefCell<Option<(String, Option<Value>)>> = const { RefCell::new(None) };
+    /// The CPU level this thread's loads take the CPU for, instead of the one detected.
+    static CPU: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` with the loads on this thread taking the CPU for one of level `cpu` (`baseline` or
+/// `x86-64-v3`), whatever it is.
+pub fn with_cpu<R>(cpu: &str, f: impl FnOnce() -> R) -> R {
+    let old = CPU.replace(Some(cpu.to_string()));
+    let r = f();
+    CPU.set(old);
+    r
+}
+
+/// The CPU level [`with_cpu`] sets on this thread.
+pub(crate) fn cpu() -> Option<String> {
+    CPU.with_borrow(Clone::clone)
 }
 
 /// Runs `f` with the loads of script module `module` on this thread shipping compiled: with
