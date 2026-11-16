@@ -160,6 +160,8 @@ ops! {
     DeleteField(Reg, Reg, Const);
     DeleteElem(Reg, Reg, Reg);
     NewObject(Reg);
+    /// A new `RegExp` over the compiled pattern of a literal.
+    NewRegExp(Reg, Const);
     NewArray(Reg);
     /// Appends an element to an array literal.
     ArrayPush(Reg, Reg);

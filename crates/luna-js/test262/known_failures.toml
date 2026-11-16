@@ -66,10 +66,6 @@
 ["the global WeakRef"]
 "test/built-ins/Object/seal/seal-weakref.js" = "C12"
 
-["the built-in String"]
-"test/built-ins/String/prototype/replaceAll/searchValue-replacer-method-abrupt.js" = "C3"
-"test/built-ins/String/prototype/split/cstm-split-on-string-primitive.js" = "C3"
-
 ["the built-in Array"]
 "test/built-ins/Array/prototype/filter/15.4.4.20-1-10.js" = "C4"
 "test/built-ins/Array/prototype/filter/15.4.4.20-9-c-ii-19.js" = "C4"
@@ -220,33 +216,3 @@
 "test/built-ins/Atomics/wait/bigint/false-for-timeout-agent.js" = "M3"
 "test/built-ins/Atomics/waitAsync/bigint/no-spurious-wakeup-on-add.js" = "M3"
 "test/built-ins/Atomics/waitAsync/validate-arraytype-before-timeout-coercion.js" = "M3"
-
-["a regular expression"]
-"test/built-ins/Function/prototype/toString/generator-method.js" = "R3"
-"test/built-ins/RegExp/S15.10.2.7_A3_T11.js" = "R3"
-"test/built-ins/RegExp/S15.10.2.8_A3_T25.js" = "R3"
-"test/built-ins/RegExp/lookBehind/sliced-strings.js" = "R3"
-"test/built-ins/RegExp/property-escapes/generated/Cased.js" = "R3"
-"test/built-ins/RegExp/property-escapes/generated/Script_-_Bengali.js" = "R3"
-"test/built-ins/RegExp/property-escapes/generated/Script_-_Modi.js" = "R3"
-"test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Avestan.js" = "R3"
-"test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Medefaidrin.js" = "R3"
-"test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Zanabazar_Square.js" = "R3"
-"test/built-ins/RegExp/prototype/Symbol.replace/arg-2-coerce-err.js" = "R3"
-"test/built-ins/RegExp/prototype/test/y-fail-return.js" = "R3"
-"test/built-ins/RegExp/regexp-modifiers/add-remove-modifiers.js" = "R3"
-"test/built-ins/RegExp/unicodeSets/generated/character-union-character-property-escape.js" = "R3"
-"test/built-ins/String/prototype/matchAll/flags-undefined-throws.js" = "R3"
-"test/built-ins/String/prototype/replace/S15.5.4.11_A1_T16.js" = "R3"
-
-["the built-in RegExp"]
-"test/built-ins/RegExp/S15.10.2.15_A1_T9.js" = "R3"
-"test/built-ins/RegExp/syntax-err-arithmetic-modifiers-reverse-other-code-point-u.js" = "R3"
-
-["the global RegExp"]
-"test/built-ins/RegExp/S15.10.2.10_A2.1_T1.js" = "R3"
-"test/built-ins/RegExp/S15.10.5_A2_T1.js" = "R3"
-"test/built-ins/RegExp/prototype/S15.10.6.1_A1_T1.js" = "R3"
-"test/built-ins/RegExp/prototype/Symbol.search/set-lastindex-restore.js" = "R3"
-"test/built-ins/RegExp/prototype/exec/S15.10.6.2_A2_T10.js" = "R3"
-"test/built-ins/RegExp/prototype/hasIndices/this-val-regexp-prototype.js" = "R3"

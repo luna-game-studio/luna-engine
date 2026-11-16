@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "examples/*"]
+# `examples/mixed` holds modules of Rust and TypeScript, each a crate of its own.
+members = ["crates/*", "examples/[!m]*", "examples/mixed/*"]
 
 [workspace.package]
 version = "0.1.0"

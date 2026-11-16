@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use luna_abi::{LinkedModule, status};
@@ -42,17 +42,61 @@ pub enum Library {
 /// The linked libraries `add_library` was given, by the number the blob names.
 static LINKED: Mutex<Vec<LinkedModule>> = Mutex::new(Vec::new());
 
+/// An id below the compiled functions' that names the library's part: the Rust part's own
+/// systems, capabilities and API tables run in it.
+const RUST_PART: u32 = 0;
+
+/// The form a script module whose library the App names runs in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form {
+    /// Every function its library compiled runs compiled (the default).
+    Compiled,
+    /// Its TypeScript runs interpreted, or through the typed tier: no function of its library
+    /// is linked. A module crate of Rust and TypeScript still opens its library for its Rust
+    /// part.
+    Interpreted,
+}
+
+impl Library {
+    /// What the `LIBRARIES` blob holds of it.
+    pub(crate) fn entry(self) -> Value {
+        match self {
+            Library::File(path) => json!({ "file": path.display().to_string() }),
+            Library::Linked(m) => {
+                let mut all = LINKED.lock().unwrap();
+                all.push(m);
+                json!({ "linked": all.len() - 1 })
+            }
+        }
+    }
+}
+
 /// Names `library` as script module `module`'s library: its next load links it. `luna.script`
 /// must be added.
 pub fn add_library(app: &mut App, module: &str, library: Library) {
-    let entry = match library {
-        Library::File(path) => json!({ "file": path.display().to_string() }),
-        Library::Linked(m) => {
-            let mut all = LINKED.lock().unwrap();
-            all.push(m);
-            json!({ "linked": all.len() - 1 })
-        }
+    let entry = library.entry();
+    update_entry(app, module, |e| *e = entry);
+}
+
+/// Runs script module `module` in `form` from its next load: the form of the library
+/// [`add_library`] named for it, which must come first. `luna.script` must be added.
+pub fn set_form(app: &mut App, module: &str, form: Form) -> Result<(), String> {
+    if named(&app.registry, module).is_none_or(|e| e["file"].is_null() && e["linked"].is_null()) {
+        return Err(format!(
+            "script module `{module}` has no library to run in a form: name one first \
+             (luna_script::add_library)"
+        ));
+    }
+    let form = match form {
+        Form::Compiled => "compiled",
+        Form::Interpreted => "interpreted",
     };
+    update_entry(app, module, |e| e["form"] = json!(form));
+    Ok(())
+}
+
+/// Changes module `module`'s entry of the `LIBRARIES` blob with `f`.
+fn update_entry(app: &mut App, module: &str, f: impl FnOnce(&mut Value)) {
     let registry = &mut app.registry;
     let (host, blob) = (
         registry.singleton(crate::MODULE),
@@ -62,7 +106,13 @@ pub fn add_library(app: &mut App, module: &str, library: Library) {
         .blob(host, blob)
         .and_then(|b| serde_json::from_slice(b).ok());
     let mut all: serde_json::Map<String, Value> = old.unwrap_or_default();
-    all.insert(module.into(), entry);
+    let entry = all.entry(module).or_insert_with(|| json!({}));
+    let form = entry.get("form").cloned();
+    f(entry);
+    // A library named after the form keeps it.
+    if let (Some(form), None) = (form, entry.get("form")) {
+        entry["form"] = form;
+    }
     registry.set_blob(
         host,
         blob,
@@ -335,16 +385,47 @@ pub(crate) trait Code: Send + Sync {
     fn land(&self, _module: &str) -> Option<String> {
         None
     }
+    /// A module crate's Rust part's load in the call `handle` names: 0 or a negative status.
+    fn load(&self, _handle: u64) -> i32 {
+        status::OK
+    }
+    /// The Rust part's capability `capability` with the JSON `args`.
+    fn invoke(&self, _capability: u32, _handle: u64, _args: &[u8]) -> i32 {
+        status::NOT_FOUND
+    }
+    /// Entry `entry` of the Rust part's API table `api`.
+    fn api_call(
+        &self,
+        _api: u32,
+        _entry: u32,
+        _handle: u64,
+        _input: &[u8],
+        _out: &mut [u8],
+    ) -> i32 {
+        status::NOT_FOUND
+    }
     fn unload(&mut self) {}
 }
 
 impl Code for NativeLibrary {
+    fn load(&self, handle: u64) -> i32 {
+        NativeLibrary::load(self, handle)
+    }
+
     fn run_chunk(&self, system: u32, handle: u64, chunk: &RawChunk) -> i32 {
         NativeLibrary::run_chunk(self, system, handle, chunk)
     }
 
     fn call(&self, function: u32, handle: u64, args: &[u8], out: &mut [u8]) -> i32 {
         NativeLibrary::call(self, function, handle, args, out)
+    }
+
+    fn invoke(&self, capability: u32, handle: u64, args: &[u8]) -> i32 {
+        NativeLibrary::invoke(self, capability, handle, args)
+    }
+
+    fn api_call(&self, api: u32, entry: u32, handle: u64, input: &[u8], out: &mut [u8]) -> i32 {
+        NativeLibrary::api_call(self, api, entry, handle, input, out)
     }
 
     fn unload(&mut self) {
@@ -378,11 +459,10 @@ pub(crate) struct Linked {
     /// The compiled helpers a call could not take the captures of, by key: how many calls ran
     /// the interpreted body for that, and why the last one did.
     mismatches: Mutex<BTreeMap<String, (u64, String)>>,
-    /// Its number among the code linked in this process, which `script.list`'s stored entry
-    /// holds as `link`.
-    pub(crate) link: u64,
     /// The enums the code was compiled against: each one's file and variable.
     pub(crate) enums: Vec<(String, String)>,
+    /// The copy of the library file the code was opened from, removed when the code is.
+    pub(crate) shadow: Option<PathBuf>,
     /// How many module cells the library's description lists.
     pub(crate) cells: usize,
     /// Once the module's top level has run and the runtime has looked at each enum's object:
@@ -390,25 +470,39 @@ pub(crate) struct Linked {
     /// Every context of the module looks at its own objects, and an enum one of them finds
     /// unlike is unlike for all.
     unlike: Mutex<Option<BTreeMap<u64, String>>>,
+    /// Whether the library's compiled TypeScript functions are linked.
+    pub(crate) ts: bool,
+    /// Whether the Rust part's load succeeded, after which its `unload` runs.
+    rust_loaded: AtomicBool,
+    /// For a module crate of Rust and TypeScript, its Rust part as the library's description
+    /// gives it: its `layout!` components and public functions.
+    pub(crate) rust: Option<Value>,
 }
 
-/// The code modules run with now, by number: what changes while a module runs is read from
-/// it when `script.list` is asked, since a system may not write the host's blob.
+/// The code modules run with now, by the id of their App's Registry and the module's name:
+/// what changes while a module runs is read from it when `script.list` is asked, since a
+/// system may not write the host's blob. Nothing of it enters the Registry, whose contents
+/// must not depend on what else the process ran.
 static LIVE: Mutex<Vec<(u64, Weak<Linked>)>> = Mutex::new(Vec::new());
 
-/// Lets `script.list` read `linked` for as long as its module keeps it.
-pub(crate) fn watch(linked: &Arc<Linked>) {
+/// Lets `script.list` of the Registry numbered `registry` read `linked` for as long as its
+/// module keeps it, in place of the module's earlier code.
+pub(crate) fn watch(registry: u64, linked: &Arc<Linked>) {
     let mut live = LIVE.lock().unwrap();
-    live.retain(|(_, l)| l.strong_count() > 0);
-    live.push((linked.link, Arc::downgrade(linked)));
+    live.retain(|(r, l)| {
+        l.upgrade()
+            .is_some_and(|l| (*r, &l.module) != (registry, &linked.module))
+    });
+    live.push((registry, Arc::downgrade(linked)));
 }
 
-/// The helpers of the code numbered `link` whose captures a call could not take, if a
-/// module still runs with it and there are any.
-pub(crate) fn mismatches(link: u64) -> Option<Value> {
+/// The code module `module` of the Registry numbered `registry` runs with, if it runs with
+/// linked code.
+pub(crate) fn live(registry: u64, module: &str) -> Option<Arc<Linked>> {
     let live = LIVE.lock().unwrap();
-    let found = live.iter().find(|(n, _)| *n == link);
-    found.and_then(|(_, l)| l.upgrade())?.mismatches()
+    (live.iter().filter(|(r, _)| *r == registry))
+        .filter_map(|(_, l)| l.upgrade())
+        .find(|l| l.module == module)
 }
 
 /// A library that links nothing: the module runs interpreted and `script.list` says why.
@@ -426,6 +520,14 @@ fn named(registry: &Registry, module: &str) -> Option<Value> {
         .and_then(|b| serde_json::from_slice::<Value>(b).ok())
         .and_then(|all| all.get(module).cloned());
     named.or_else(|| crate::testing::library(module))
+}
+
+/// The library file the `LIBRARIES` blob names for script module `module`, if it names one.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn file(registry: &Registry, module: &str) -> Option<String> {
+    named(registry, module)?["file"]
+        .as_str()
+        .map(str::to_string)
 }
 
 /// Whether script module `module` ships compiled: a library is named for it. Its interpreted
@@ -640,9 +742,11 @@ pub(crate) fn link(
     let (mut linked, mut plans, mut report) =
         link_library(registry, module, sandboxed, program, contract);
     #[cfg(feature = "jit")]
-    if linked.is_none()
+    if linked.as_ref().is_none_or(|l| !l.ts)
         && let Some(typed) = tier
     {
+        // Typed without the Rust part of a module crate, whose calls the tier does not lower:
+        // the functions that make one keep their interpreted bodies.
         crate::tier::link(&typed, program, &mut linked, &mut plans, &mut report);
     }
     #[cfg(not(feature = "jit"))]
@@ -786,7 +890,6 @@ fn link_library(
         let report = json!({
             "form": "interpreted",
             "library": library,
-            "shadow": lib.shadow(),
             "build": build,
             "compiled": 0,
             // Every function the library compiled, in the source still or not.
@@ -795,12 +898,32 @@ fn link_library(
             "functions": listed,
             "library_error": why,
         });
-        return (None, HashMap::new(), report);
+        return rust_only(module, lib, &description, &source, report);
     }
-    // A TypeScript-only library's load calls nothing: its scope refuses every host call.
+    // Run interpreted, as the App says: a module crate's Rust part still runs.
+    if entry["form"] == "interpreted" {
+        let listed = list(&|_| "interpreted");
+        let report = json!({
+            "form": "interpreted",
+            "library": library,
+            "build": build,
+            "compiled": 0,
+            "stale": 0,
+            "interpreted": listed.len(),
+            "functions": listed,
+        });
+        return rust_only(module, lib, &description, &source, report);
+    }
+    let mixed = !description["rust"].is_null();
+    // A TypeScript-only library's load calls nothing: its scope refuses every host call. A
+    // module crate's Rust part loads with the module (`Linked::load_rust`).
     struct Refuse;
     impl HostScope for Refuse {}
-    let loaded = with_handle(&mut Refuse, |h| lib.load(h));
+    let loaded = if mixed {
+        0
+    } else {
+        with_handle(&mut Refuse, |h| lib.load(h))
+    };
     if loaded < 0 {
         return unlinked(library, format!("the library's load returned {loaded}"));
     }
@@ -834,12 +957,10 @@ fn link_library(
     let enums = enums(&description, &mut plans);
     let mut code = Linked::new(module);
     code.cells = cells;
-    let link = code.link;
+    code.shadow = lib.shadow().map(Into::into);
     let report = json!({
-        "link": link,
         "form": if compiled > 0 { "compiled" } else { "interpreted" },
         "library": library,
-        "shadow": lib.shadow(),
         "build": build,
         "compiled": compiled,
         "stale": 0,
@@ -857,11 +978,62 @@ fn link_library(
     code.functions = linked;
     code.parts.push(part);
     code.enums = enums;
+    code.ts = true;
+    if mixed {
+        code.mixed(&description, &source, &mut plans);
+    }
     (Some(code), plans, report)
 }
 
+/// A library whose TypeScript functions are not linked: for a module crate of Rust and
+/// TypeScript, its Rust part; else nothing, and the module runs interpreted.
+fn rust_only(
+    module: &str,
+    lib: NativeLibrary,
+    description: &Value,
+    source: &[luna_tsc::front::Function],
+    report: Value,
+) -> (Option<Linked>, HashMap<String, Vec<Rewrite>>, Value) {
+    let mut plans = HashMap::new();
+    if description["rust"].is_null() {
+        return (None, plans, report);
+    }
+    let mut code = Linked::new(module);
+    code.shadow = lib.shadow().map(Into::into);
+    code.parts.push(Part {
+        code: Box::new(lib),
+        form: "compiled",
+        sites: Vec::new(),
+        // No compiled TypeScript runs: nothing typed against the Registry's layouts.
+        layouts: Value::Null,
+        differs: OnceLock::new(),
+    });
+    code.mixed(description, source, &mut plans);
+    (Some(code), plans, report)
+}
+
+/// Failure `why` of an exported TypeScript function the Rust part of `module` called, as
+/// compiled code reports one: its first line and the innermost frame in the module's own
+/// files. The interpreted function runs nested in the call that reached the Rust part, so its
+/// stack also holds the runtime's frames and the frames of that call.
+fn innermost(why: &str, module: &str) -> String {
+    let binding = luna_tsc::rust::specifier(module);
+    let mut lines = why.lines();
+    let head = lines.next().unwrap_or_default();
+    let own = |frame: &&str| {
+        let at = frame.rsplit_once('(').map_or("", |(_, at)| at);
+        let file = at.rsplitn(3, ':').nth(2).unwrap_or_default();
+        frame.trim_start().starts_with("at ")
+            && !(file == "luna" || file.starts_with("luna:") || file == binding)
+    };
+    match lines.find(own) {
+        Some(frame) => format!("{head}\n{frame}"),
+        None => head.to_string(),
+    }
+}
+
 /// A layout as the description gives it: the descriptor without hints and defaults.
-fn layout(d: &Value) -> Value {
+pub(crate) fn layout(d: &Value) -> Value {
     let fields = d["fields"].as_array().into_iter().flatten();
     let fields: Vec<Value> = fields
         .map(|f| json!({ "name": f["name"], "offset": f["offset"], "kind": f["kind"], "count": f["count"] }))
@@ -914,21 +1086,222 @@ impl Linked {
         self.part(id).is_some_and(|p| p.code.ready(id))
     }
 
-    /// Module `module`'s code with nothing linked yet, numbered among the code linked in
-    /// this process.
+    /// Module `module`'s code with nothing linked yet.
     pub(crate) fn new(module: &str) -> Linked {
-        static LINKS: AtomicU64 = AtomicU64::new(0);
         Linked {
             module: module.to_string(),
             functions: HashMap::new(),
             keys: HashMap::new(),
             parts: Vec::new(),
             mismatches: Mutex::default(),
-            link: LINKS.fetch_add(1, Ordering::Relaxed),
             enums: Vec::new(),
+            shadow: None,
             cells: 0,
             unlike: Mutex::default(),
+            ts: false,
+            rust_loaded: AtomicBool::new(false),
+            rust: None,
         }
+    }
+
+    /// Links what a module crate's library gives beside its TypeScript functions: the Rust
+    /// part's public functions, which the TypeScript's bindings call, and the trampolines of
+    /// the functions the entry file exports, whose results are checked at their returns.
+    fn mixed(
+        &mut self,
+        description: &Value,
+        source: &[luna_tsc::front::Function],
+        plans: &mut HashMap<String, Vec<Rewrite>>,
+    ) {
+        let rust = &description["rust"];
+        let functions = rust["functions"].as_array().into_iter().flatten();
+        for f in functions {
+            let (Some(name), Some(id)) = (f["name"].as_str(), f["id"].as_u64()) else {
+                continue;
+            };
+            let f = Function {
+                key: format!("{}/rust#{name}", self.module),
+                kind: "rust".into(),
+                id: id as u32,
+                captures: Vec::new(),
+                params: Vec::new(),
+                result: Type::Void,
+                cells: Vec::new(),
+                enums: Vec::new(),
+            };
+            self.functions.insert(f.id, f);
+        }
+        let exports = description["exports"].as_array().into_iter().flatten();
+        for e in exports {
+            let (Some(key), Some(id), Some(sig)) =
+                (e["key"].as_str(), e["id"].as_u64(), e["sig"].as_str())
+            else {
+                continue;
+            };
+            // The function as the source loaded now has it; gone, a call of it is NOT_FOUND.
+            let Some(f) = source.iter().find(|f| f.key == key) else {
+                continue;
+            };
+            let name = frame_name(key).to_string();
+            let code = sig.chars().last().unwrap_or('v');
+            plans.entry(f.file.clone()).or_default().extend([
+                Rewrite::Script {
+                    id: id as u32,
+                    sig: sig.to_string(),
+                    name: name.clone(),
+                },
+                Rewrite::Returns {
+                    start: f.start,
+                    code,
+                    name,
+                },
+            ]);
+        }
+        self.rust = Some(rust.clone());
+    }
+
+    /// For a module crate of Rust and TypeScript, the JavaScript of the module its
+    /// TypeScript imports as `"<module>/rust"`: a handle per `layout!` component, registered
+    /// if the Rust part did not, and a binding per public function, which calls it in the
+    /// library with its arguments encoded by its parameters' types.
+    pub(crate) fn binding(&self) -> Option<String> {
+        let rust = self.rust.as_ref()?;
+        // The glue and the parameters have names no Rust name takes.
+        let mut js = format!(
+            "import {{ registered as __luna_registered, rust as __luna_rust, view as __luna_view, \
+             outView as __luna_out }} from \"{}\";\n",
+            crate::source::CONTRACT_RUNTIME
+        );
+        let components = rust["components"].as_array().cloned().unwrap_or_default();
+        for d in &components {
+            let path = d["rust"].as_str().unwrap_or_default();
+            let name = path.rsplit("::").next().unwrap_or(path);
+            let mut desc = d.clone();
+            if let Some(o) = desc.as_object_mut() {
+                o.remove("rust");
+            }
+            js += &format!("export const {name} = __luna_registered({desc});\n");
+        }
+        let functions = rust["functions"].as_array().cloned().unwrap_or_default();
+        for f in &functions {
+            let name = f["name"].as_str().unwrap_or_default();
+            let params = f["params"].as_array().cloned().unwrap_or_default();
+            let mut body = String::new();
+            let mut at = 0u64;
+            for (k, p) in params.iter().enumerate() {
+                let (shown, arg) = (p[0].as_str().unwrap_or_default(), format!("p{k}"));
+                let ty = &p[1];
+                let wrong = |what: &str| {
+                    format!("throw new TypeError(\"`{name}` takes {what} as `{shown}`\");")
+                };
+                match ty.as_str() {
+                    Some("bool") => {
+                        body += &format!(
+                            "  if (typeof {arg} !== \"boolean\") {}\n  __luna_view.setUint8({at}, {arg} ? 1 : 0);\n",
+                            wrong("a boolean")
+                        );
+                        at += 1;
+                    }
+                    Some(_) => {
+                        body += &format!(
+                            "  if (typeof {arg} !== \"number\") {}\n  __luna_view.setFloat64({at}, {arg}, true);\n",
+                            wrong("a number")
+                        );
+                        at += 8;
+                    }
+                    None => {
+                        // A record of the component, its fields at their offsets; a field it
+                        // lacks is 0, as compiled code builds it from the layout's default.
+                        let path = ty["rust"].as_str().unwrap_or_default();
+                        let d = components.iter().find(|d| d["rust"] == path);
+                        let Some(d) = d else { continue };
+                        let component = d["name"].as_str().unwrap_or_default();
+                        body += &format!(
+                            "  if ({arg} === null || typeof {arg} !== \"object\") {}\n",
+                            wrong(&format!("a record of `{component}`"))
+                        );
+                        for field in d["fields"].as_array().into_iter().flatten() {
+                            let (fname, kind) = (
+                                field["name"].as_str().unwrap_or_default(),
+                                field["kind"].as_str().unwrap_or_default(),
+                            );
+                            let offset = at + field["offset"].as_u64().unwrap_or(0);
+                            let get = format!("{arg}[{}]", Value::from(fname));
+                            if kind == "u64" || kind == "i64" {
+                                // As a view's setter takes it: a number or a BigInt.
+                                let set = if kind == "u64" {
+                                    "setBigUint64"
+                                } else {
+                                    "setBigInt64"
+                                };
+                                body += &format!(
+                                    "  {{ const v = {get} ?? 0; if (typeof v !== \"number\" && typeof v !== \"bigint\") {} __luna_view.{set}({offset}, BigInt(v), true); }}\n",
+                                    wrong(&format!(
+                                        "a record of `{component}` whose `{fname}` is a number or a bigint"
+                                    ))
+                                );
+                                continue;
+                            }
+                            let set = match kind {
+                                "u8" => "setUint8",
+                                "i8" => "setInt8",
+                                "u16" => "setUint16",
+                                "i16" => "setInt16",
+                                "u32" => "setUint32",
+                                "i32" => "setInt32",
+                                "f32" => "setFloat32",
+                                _ => "setFloat64",
+                            };
+                            body += &format!(
+                                "  {{ const v = {get} ?? 0; if (typeof v !== \"number\") {} __luna_view.{set}({offset}, v, true); }}\n",
+                                wrong(&format!(
+                                    "a record of `{component}` whose `{fname}` is a number"
+                                ))
+                            );
+                        }
+                        at += d["size"].as_u64().unwrap_or(0);
+                    }
+                }
+            }
+            let id = f["id"].as_u64().unwrap_or_default();
+            body += &format!("  __luna_rust({id}, {at});\n");
+            body += match f["result"].as_str() {
+                Some("bool") => "  return __luna_out.getUint8(0) !== 0;\n",
+                Some("void") => "",
+                _ => "  return __luna_out.getFloat64(0, true);\n",
+            };
+            let names: Vec<String> = (0..params.len()).map(|k| format!("p{k}")).collect();
+            js += &format!(
+                "export function {name}({}) {{\n{body}}}\n",
+                names.join(", ")
+            );
+        }
+        Some(js)
+    }
+
+    /// Runs the Rust part's load, when the library has one, in the module's load: what it
+    /// registers is the module's.
+    pub(crate) fn load_rust(&self, scope: &mut Scope) -> Result<(), String> {
+        if self.rust.is_none() {
+            return Ok(());
+        }
+        let Some(part) = self.parts.iter().find(|p| p.form == "compiled") else {
+            return Ok(());
+        };
+        let mut load = RustLoad {
+            scope,
+            error: String::new(),
+        };
+        let s = with_handle(&mut load, |h| part.code.load(h));
+        if s < 0 {
+            let name = status::name(s).unwrap_or("FAILED");
+            return Err(format!(
+                "the Rust part's load returned {name}: {}",
+                load.error
+            ));
+        }
+        self.rust_loaded.store(true, Ordering::Release);
+        Ok(())
     }
 
     /// Linked function `id` if its code can run, the Registry's layouts are the ones it was
@@ -945,6 +1318,10 @@ impl Linked {
     }
 
     fn by_id(&self, id: u32, registry: &Registry) -> Option<&Function> {
+        // The Rust part's functions are the crate's own: nothing typed them against anything.
+        if let Some(f) = self.functions.get(&id).filter(|f| f.kind == "rust") {
+            return Some(f);
+        }
         let part = self.part(id)?;
         let f = (part.layout_error(registry).is_none()).then(|| self.functions.get(&id))??;
         // Its enums' values are written into its code: every one must have been found to be
@@ -1078,6 +1455,44 @@ impl Linked {
         Ok(s as usize)
     }
 
+    /// Runs capability `capability` of the Rust part with `args` (JSON) in `scope`: the JSON
+    /// of the result it set, `null` without one.
+    pub(crate) fn invoke(
+        &self,
+        host: &Host,
+        scope: *mut Scope,
+        capability: u32,
+        args: &str,
+    ) -> Result<String, Fail> {
+        let mut call = Call::new(scope, host, &[]);
+        let run = |c: &dyn Code, h| c.invoke(capability, h, args.as_bytes());
+        let s = self.enter(&mut call, RUST_PART, run);
+        if s < 0 {
+            return Err(call.failure(self, RUST_PART, s));
+        }
+        Ok(call.result.take().unwrap_or_else(|| "null".into()))
+    }
+
+    /// Serves entry `entry` of the Rust part's API table `api` with `input` into `output`, in
+    /// `scope`.
+    pub(crate) fn serve(
+        &self,
+        host: &Host,
+        scope: *mut Scope,
+        api: u32,
+        entry: u32,
+        input: &[u8],
+        output: &mut [u8],
+    ) -> Result<(), Fail> {
+        let mut call = Call::new(scope, host, &[]);
+        let run = |c: &dyn Code, h| c.api_call(api, entry, h, input, output);
+        let s = self.enter(&mut call, RUST_PART, run);
+        if s < 0 {
+            return Err(call.failure(self, RUST_PART, s));
+        }
+        Ok(())
+    }
+
     /// Runs compiled capability handler `f` with the invoke's `args` in `scope`: its result's
     /// JSON text; `None` when the arguments are not of its parameters' types, and the
     /// interpreted handler runs.
@@ -1123,9 +1538,98 @@ impl Linked {
 
 impl Drop for Linked {
     fn drop(&mut self) {
+        // A Rust part's `unload` follows only a load of it that succeeded.
+        let loaded = self.rust.is_none() || *self.rust_loaded.get_mut();
         for p in &mut self.parts {
-            p.code.unload();
+            if loaded || p.form != "compiled" {
+                p.code.unload();
+            }
         }
+    }
+}
+
+/// The load of a module crate's Rust part: it registers into the module as its TypeScript does.
+struct RustLoad<'s, 'a, 'c> {
+    scope: &'s mut Scope<'a, 'c>,
+    /// Why the last registration failed.
+    error: String,
+}
+
+impl RustLoad<'_, '_, '_> {
+    fn on(
+        &mut self,
+        f: impl FnOnce(&mut Scope, &str) -> Result<f64, Fail>,
+        arg: &[u8],
+    ) -> Result<u32, i32> {
+        let arg = String::from_utf8_lossy(arg);
+        f(self.scope, &arg).map(|v| v as u32).map_err(|(s, why)| {
+            self.error = why;
+            s
+        })
+    }
+}
+
+impl HostScope for RustLoad<'_, '_, '_> {
+    fn register_component(&mut self, json: &[u8]) -> Result<u32, i32> {
+        let id = self.on(|sc, j| sc.register_component(j), json)?;
+        if let Scope::Load { host, .. } = &*self.scope {
+            host.shared.rust.lock().unwrap().push(id);
+        }
+        Ok(id)
+    }
+
+    fn register_channel(&mut self, json: &[u8]) -> Result<u32, i32> {
+        self.on(|sc, j| sc.register_channel(j), json)
+    }
+
+    fn component_id(&mut self, name: &[u8]) -> Result<u32, i32> {
+        let name = String::from_utf8_lossy(name);
+        let id = self.scope.reader().component_id_by_name(&name);
+        id.map(|id| id.0).ok_or(status::NOT_FOUND)
+    }
+
+    fn channel_id(&mut self, name: &[u8]) -> Result<u32, i32> {
+        let name = String::from_utf8_lossy(name);
+        let id = self.scope.reader().channel_id(&name);
+        id.map(|id| id.0).ok_or(status::NOT_FOUND)
+    }
+
+    fn blob_id(&mut self, name: &[u8]) -> Result<u32, i32> {
+        self.on(|sc, n| sc.blob_id(n), name)
+    }
+
+    fn symbol_intern(&mut self, name: &[u8]) -> Result<u32, i32> {
+        self.on(|sc, n| sc.symbol_intern(n), name)
+    }
+
+    fn singleton(&mut self, name: &[u8]) -> Result<u64, i32> {
+        let name = String::from_utf8_lossy(name);
+        let e = self.scope.singleton(&name).map_err(|(s, why)| {
+            self.error = why;
+            s
+        })?;
+        Ok(e as u64)
+    }
+
+    fn find_singleton(&mut self, name: &[u8]) -> Result<u64, i32> {
+        let name = String::from_utf8_lossy(name);
+        let e = self.scope.reader().find_singleton(&name);
+        e.map(|e| e.to_bits()).ok_or(status::NOT_FOUND)
+    }
+
+    fn register_system(&mut self, json: &[u8], system: u32) -> i32 {
+        let r = self.on(|sc, j| sc.register_rust_system(j, system), json);
+        r.map_or_else(|s| s, |_| status::OK)
+    }
+
+    fn register_capability(&mut self, json: &[u8], capability: u32) -> i32 {
+        let r = self.on(|sc, j| sc.register_rust_capability(j, capability), json);
+        r.map_or_else(|s| s, |_| status::OK)
+    }
+
+    fn provide_api(&mut self, json: &[u8], api: u32) -> i32 {
+        let r = self.on(|sc, t| sc.provide_rust_api(t, api), json);
+        r.map_or_else(|s| s, |_| status::OK)
     }
 }
 
@@ -1147,7 +1651,13 @@ pub(crate) struct Call<'h> {
     read: Vec<u8>,
     /// Why the last host call failed.
     error: String,
-    /// The status, site and message compiled code reported before it returned.
+    /// The status and reason of the last call of an exported TypeScript function that failed,
+    /// until the Rust part goes on past it.
+    trampoline: Option<(i32, String)>,
+    /// The JSON a capability of the Rust part set as its result.
+    result: Option<String>,
+    /// The status, site and message compiled code reported before it returned, until the Rust
+    /// part goes on past it.
     failed: Option<(i32, u32, String)>,
 }
 
@@ -1164,12 +1674,22 @@ impl<'h> Call<'h> {
             rows: 0,
             read: Vec::new(),
             error: String::new(),
+            trampoline: None,
+            result: None,
             failed: None,
         }
     }
 
+    /// A host call after a failure: the code that called what failed went on past it, so a
+    /// status it returns later is its own.
+    fn went_on(&mut self) {
+        self.failed = None;
+        self.trampoline = None;
+    }
+
     /// `f` on the call's scope; a failure's reason is kept for `fail` and the fault.
     fn on<T>(&mut self, f: impl FnOnce(&mut Scope) -> Result<T, Fail>) -> Result<T, i32> {
+        self.went_on();
         // SAFETY: see `scope`.
         let r = match unsafe { self.scope.as_mut() } {
             Some(scope) => f(scope),
@@ -1358,7 +1878,18 @@ impl HostScope for Call<'_> {
     }
 
     fn call_script(&mut self, function: u32, args: &[u8], out: &mut [u8]) -> i32 {
+        if function == luna_abi::SCRIPT_COMPILED {
+            // The library's TypeScript functions are linked and run with the Registry's
+            // layouts: they are the module's as loaded.
+            let library = self.host.library.get().filter(|l| l.ts);
+            let compiled = library.is_some_and(|l| {
+                let errors = self.on(|sc| Ok(l.layout_errors(sc.reader()).is_empty()));
+                errors.unwrap_or(false)
+            });
+            return i32::from(compiled);
+        }
         crate::testing::TRAMPOLINES.set(crate::testing::TRAMPOLINES.get() + 1);
+        self.went_on();
         let host = self.host;
         let r = if self.part {
             // SAFETY: see `scope`; the part's scope is the call's while the trampoline runs.
@@ -1375,13 +1906,32 @@ impl HostScope for Call<'_> {
                 bytes.len() as i32
             }
             Err((s, why)) => {
+                self.trampoline = Some((s, innermost(&why, &self.host.name)));
+                // Compiled code that called it reports the reason with its own fault.
                 self.error = why;
                 s
             }
         }
     }
 
+    fn set_result(&mut self, json: &[u8]) -> i32 {
+        self.result = Some(String::from_utf8_lossy(json).into_owned());
+        status::OK
+    }
+
     fn fail(&mut self, status: i32, site: u32, msg: &[u8]) -> i32 {
+        // A status the Rust part returned keeps the reason of what failed under it with that
+        // status, unless it went on past it: compiled code's fault, or a call of an exported
+        // TypeScript function.
+        if site == luna_abi::RUST_SITE {
+            if self.failed.as_ref().is_some_and(|(s, ..)| *s == status) {
+                return status::OK;
+            }
+            if let Some((_, why)) = self.trampoline.take().filter(|(s, _)| *s == status) {
+                self.failed = Some((status, site, why));
+                return status::OK;
+            }
+        }
         let msg = String::from_utf8_lossy(msg).into_owned();
         self.failed = Some((status, site, msg));
         status::OK

@@ -80,6 +80,7 @@ pub const EDGES: &[&str] = &[
     "\"\\u00e9a\\u00ff\"",
     "\"\\u20ac\\uD83D\\uDE00b\"",
     "\"\\t a%41\\u3000\"",
+    "\"A\\u03a3\\u0345 stra\\u00dfe\\ufb03 \\u0130\\u1e9b\\u0323\\uac01\\u1100\\u1161\"",
 ];
 
 /// How an operator is written around its operands.
@@ -267,6 +268,14 @@ const CALLS: &[&str] = &[
     "String(@).trimEnd()",
     "String(@).isWellFormed()",
     "String(@).toWellFormed()",
+    "String(@).toUpperCase()",
+    "String(@).toLowerCase()",
+    "String(@).toLocaleUpperCase()",
+    "String(@).normalize()",
+    "String(@).normalize(@)",
+    "String(@).normalize(\"NFD\")",
+    "String(@).normalize(\"NFKC\")",
+    "String(@).normalize(\"NFKD\")",
     "String(@).anchor(String(@))",
     "String.prototype.at.call(@, @)",
     "String.prototype.concat.call(@, @)",
@@ -306,6 +315,99 @@ const CALLS: &[&str] = &[
     "JSON.stringify([new Date(@)])",
     "new Date(@) + 1",
 ];
+/// What patterns are made of, as a literal writes them: atoms, groups, classes,
+/// assertions, quantifiers, and pieces that are wrong alone, so that some patterns are not
+/// patterns under some flags. A class is a piece of its own and holds no class escape before
+/// a hyphen or `\\k`, and a pattern has at most one group of each name: official QuickJS
+/// departs from ECMA-262 in all three, taking a name again whenever any `|` came between.
+const PATTERN_PIECES: &[&str] = &[
+    "a",
+    "b",
+    "A",
+    ".",
+    "\\d",
+    "\\w",
+    "\\W",
+    "\\s",
+    "\\b",
+    "\\B",
+    "^",
+    "$",
+    "[a-c]",
+    "[^b]",
+    "[\\d_]",
+    "(a)",
+    "(?:ab)",
+    "(?<n>a)",
+    "(?<m>b)",
+    "\\1",
+    "\\2",
+    "\\k<n>",
+    "(?=a)",
+    "(?!b)",
+    "(?<=a)",
+    "(?<!b)",
+    "\\u{1F600}",
+    "\\uD83D",
+    "\\uDE00",
+    "\\uD83D\\uDE00",
+    "\\p{L}",
+    "\\P{Lu}",
+    "\\p{Script=Greek}",
+    "\\u017F",
+    "\\x41",
+    "\\cJ",
+    "\\0",
+    "\\n",
+    "(",
+    ")",
+    "*",
+    "+",
+    "?",
+    "*?",
+    "{2}",
+    "{1,3}",
+    "|",
+    "(?i:a)",
+    "(?-i:A)",
+    "(?s:.)",
+    "[\\q{ab|c}]",
+    "[\\w--b]",
+    "[a-z&&\\p{L}]",
+    "\\p{RGI_Emoji}",
+    "[\\p{Emoji_Keycap_Sequence}\\p{RGI_Emoji_Flag_Sequence}--\\q{#\\uFE0F\\u20E3}]",
+    "\\",
+    "\\-",
+    "\\a",
+];
+/// The flags of generated regular expressions.
+const PATTERN_FLAGS: &[&str] = &[
+    "", "g", "gi", "gu", "gy", "gm", "gs", "gv", "gd", "giu", "giv", "y",
+];
+/// The strings generated regular expressions are matched against.
+const PATTERN_INPUTS: &[&str] = &[
+    "\"aab\"",
+    "\"AbC aB\"",
+    "\"a\\nb\\rc\"",
+    "\"\\uD83D\\uDE00a\\uD83D\"",
+    "\"123 abc_9\"",
+    "\"\"",
+    "\"x\\u03b1\\u017F\\u212A\"",
+    "\"ab\\u2028c\"",
+    // A family of three, a keycap and a flag.
+    "\"\\uD83D\\uDC68\\u200D\\uD83D\\uDC69\\u200D\\uD83D\\uDC67#\\uFE0F\\u20E3\\uD83C\\uDDEF\\uD83C\\uDDF5\"",
+];
+/// What generated replacements substitute.
+const REPLACEMENTS: &[&str] = &[
+    "\"$&\"",
+    "\"[$1|$2]\"",
+    "\"<$<n>>\"",
+    "\"$$\"",
+    "\"$`|$'\"",
+    "\"$0$10$01\"",
+    "function (m, a) { return \"<\" + m + \"|\" + a + \">\"; }",
+];
+
 /// The property names objects are given.
 const PROPERTIES: &[&str] = &["a", "b", "c", "d", "e"];
 
@@ -321,6 +423,7 @@ const START: &[&str] = &[
     "function cap(x) { return typeof x === \"string\" && x.length > 40 ? \"long\" + x.length : x; }",
     "function flat(x) { return Array.isArray(x) ? x.length : cap(x); }",
     "function near(x) { if (typeof x === \"symbol\") return x; x = \"\" + x; return x === \"length\" || +x > 16 ? \"far\" : x; }",
+    "function shown(m) { return m === null ? m : [m.index, m.length, m[0], m[1], m[2], m.groups === undefined ? \"none\" : Object.keys(m.groups), m.groups && m.groups.n, m.indices === undefined ? \"none\" : m.indices[0]]; }",
 ];
 
 fn form(operator: usize) -> Form {
@@ -591,9 +694,63 @@ impl Generator {
         }
     }
 
+    /// A pattern of a few pieces, as a literal writes it.
+    fn pattern(&mut self) -> String {
+        let mut pieces: Vec<&str> = Vec::new();
+        for _ in 0..1 + self.rng.below(5) {
+            let piece = *self.rng.pick(PATTERN_PIECES);
+            match piece.starts_with("(?<")
+                && !piece.starts_with("(?<=")
+                && !piece.starts_with("(?<!")
+                && pieces.contains(&piece)
+            {
+                true => pieces.push("(a)"),
+                false => pieces.push(piece),
+            }
+        }
+        pieces.concat()
+    }
+
+    /// A statement over a generated regular expression: `exec` twice with `lastIndex`, or
+    /// one of `String.prototype`'s methods of regular expressions. Seldom the expression is
+    /// a literal, which a wrong pattern makes an early error of the whole program.
+    fn regexp(&mut self) -> String {
+        let (pattern, flags) = (self.pattern(), *self.rng.pick(PATTERN_FLAGS));
+        // A literal whose last backslash would escape its closing slash is not written.
+        let open = pattern.len() - pattern.trim_end_matches('\\').len();
+        let made = match self.rng.chance(3) && open % 2 == 0 {
+            true => format!("/{}/{flags}", pattern.replace('/', "\\/")),
+            false => format!(
+                "new RegExp(\"{}\", \"{flags}\")",
+                pattern.replace('\\', "\\\\")
+            ),
+        };
+        let input = *self.rng.pick(PATTERN_INPUTS);
+        match self.rng.below(7) {
+            0 | 1 => format!(
+                "t = {made}; t.lastIndex = {}; out(shown(t.exec({input})), t.lastIndex, shown(t.exec({input})), t.lastIndex, t.test({input}), t.source, t.flags);",
+                self.rng.below(4)
+            ),
+            2 => format!(
+                "out({input}.replace({made}, {}));",
+                self.rng.pick(REPLACEMENTS)
+            ),
+            3 => format!(
+                "out({input}.replaceAll({made}, {}));",
+                self.rng.pick(REPLACEMENTS)
+            ),
+            4 => format!("out({input}.split({made}, {}));", self.rng.below(5)),
+            5 => format!("out({input}.match({made}), {input}.search({made}));"),
+            _ => format!(
+                "t = {input}.matchAll({made}); out(shown(t.next().value), shown(t.next().value), t.next().done);"
+            ),
+        }
+    }
+
     /// One statement that prints what it throws.
     fn simple(&mut self) -> String {
-        let body = match self.rng.below(13) {
+        let body = match self.rng.below(15) {
+            13 | 14 => self.regexp(),
             0..=2 => format!("out({});", self.expr(3)),
             3 if !self.assignable.is_empty() => {
                 let name = self.rng.pick(&self.assignable).clone();

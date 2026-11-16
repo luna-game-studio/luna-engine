@@ -500,25 +500,6 @@ impl Runtime {
         Ok(())
     }
 
-    /// ECMA-262's SpeciesConstructor.
-    fn species_constructor(&mut self, object: &Value, default: Intrinsic) -> Completion {
-        let constructor = self.get_v(object, Atom::CONSTRUCTOR)?;
-        if constructor.is_undefined() {
-            return Ok(self.intrinsic(default));
-        }
-        if !constructor.is::<JsObject>() {
-            return Err(self.type_error("the object's constructor is not an object"));
-        }
-        let species = self.get_v(&constructor, Atom::SYMBOL_SPECIES)?;
-        if species.is_undefined() || species.is_null() {
-            return Ok(self.intrinsic(default));
-        }
-        if self.is_constructor(&species) {
-            return Ok(species);
-        }
-        Err(self.type_error("the constructor's [Symbol.species] is not a constructor"))
-    }
-
     /// ECMA-262's Invoke.
     fn invoke(&mut self, value: &Value, name: &'static str, args: &[Value]) -> Completion {
         let key = self.word(name);
@@ -617,7 +598,8 @@ fn handler(rt: &Runtime, value: Value) -> Handler {
 fn then(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     let rt = &mut *call.rt;
     this_promise(rt, &this, "then")?;
-    let constructor = rt.species_constructor(&this, Intrinsic::Promise)?;
+    let object = this.to_ref::<JsObject>().expect("a promise");
+    let constructor = rt.species_constructor(&object, Intrinsic::Promise)?;
     let capability = rt.capability_of(&constructor)?;
     let (fulfilled, rejected) = (handler(rt, arg(args, 0)), handler(rt, arg(args, 1)));
     let promise = capability.promise.clone();
@@ -634,10 +616,10 @@ fn catch(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
 /// `Promise.prototype.finally(onFinally)`.
 fn finally(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     let rt = &mut *call.rt;
-    if !this.is::<JsObject>() {
+    let Some(object) = this.to_ref::<JsObject>() else {
         return Err(rt.type_error("Promise.prototype.finally needs an object as its this"));
-    }
-    let constructor = rt.species_constructor(&this, Intrinsic::Promise)?;
+    };
+    let constructor = rt.species_constructor(&object, Intrinsic::Promise)?;
     let on_finally = arg(args, 0);
     let (then_finally, catch_finally) = match rt.is_callable(&on_finally) {
         false => (on_finally.clone(), on_finally),

@@ -434,7 +434,7 @@ fn an_unknown_property_name_or_value_is_an_error_in_unicode_mode() {
 }
 
 #[test]
-fn a_property_of_strings_is_refused_until_its_tables_exist() {
+fn a_property_of_strings_needs_the_v_flag_and_cannot_be_negated() {
     for name in [
         "Basic_Emoji",
         "Emoji_Keycap_Sequence",
@@ -444,12 +444,7 @@ fn a_property_of_strings_is_refused_until_its_tables_exist() {
         "RGI_Emoji_ZWJ_Sequence",
         "RGI_Emoji",
     ] {
-        let error = compile(&format!("\\p{{{name}}}"), "v").unwrap_err();
-        assert_eq!(
-            error.message, "properties of strings are not supported yet",
-            "{name}"
-        );
-        // Without `v`, and negated, a property of strings is an error for good.
+        assert!(compile(&format!("\\p{{{name}}}"), "v").is_ok(), "{name}");
         for (pattern, flags) in [
             (format!("\\p{{{name}}}"), "u"),
             (format!("\\P{{{name}}}"), "v"),
@@ -600,14 +595,15 @@ fn compiling_costs_a_unit_of_fuel_for_each_range_a_set_gains() {
     assert_eq!(gains("\\P{AHex}", "iv"), 3 + 6);
     // With `v` a class used as an operand is the ranges and the strings it holds, a string
     // of one character is a range, and the result of each `&&` and `--` is what it holds.
+    // The class a pattern matches by costs each character of its strings as well.
     assert_eq!(gains("[a[b]]", "v"), 1 + 1 + 1);
     assert_eq!(gains("[a[bd][^e]]", "v"), 1 + 2 + 2 + 1 + 2);
-    assert_eq!(gains("[\\q{a|bc|d|}]", "v"), 2);
-    assert_eq!(gains("[x[\\q{a|bc|d|}]]", "v"), 1 + 2 + (2 + 2));
+    assert_eq!(gains("[\\q{a|bc|d|}]", "v"), 2 + 2);
+    assert_eq!(gains("[x[\\q{a|bc|d|}]]", "v"), 1 + 2 + (2 + 2) + 2);
     assert_eq!(gains("[[a-z]--m]", "v"), (1 + 1) + 1 + 2);
     assert_eq!(gains("[[a-z]--m--q]", "v"), (1 + 1) + 1 + 2 + 1 + 3);
     assert_eq!(gains("[[ab]&&[bc]]", "v"), (2 + 1) + (2 + 1) + 1);
-    assert_eq!(gains("[\\q{ab|cd|e}--\\q{ab}]", "v"), 1 + (1 + 1));
+    assert_eq!(gains("[\\q{ab|cd|e}--\\q{ab}]", "v"), 1 + (1 + 1) + 2);
     // A group's name costs nothing while it is ASCII. Its first character outside ASCII
     // costs the ranges of the characters that may start a name, and the first after that
     // the ranges of those that may follow; they are searched from then on.
@@ -1112,4 +1108,70 @@ fn the_patterns_test262_expects_a_syntax_error_for_are_syntax_errors() {
         accepted.join("\n")
     );
     assert_eq!(checked, 170);
+}
+
+/// The `SyntaxError` compiling `source` as a script gives: its message's start, line and
+/// column, or nothing when it compiles.
+fn script_error(source: &str) -> Option<(String, u32, u32)> {
+    let mut host = luna_js::testing::Host::new();
+    let thrown = host
+        .rt
+        .compile("test.js", source, luna_js::front::Goal::Script)
+        .err()?;
+    let message = host.describe(&thrown);
+    let at = thrown.at.expect("a SyntaxError has a position");
+    Some((message, at.line, at.column))
+}
+
+#[test]
+fn a_literal_with_an_invalid_pattern_is_an_early_syntax_error_at_its_position() {
+    for (source, line, column) in [
+        ("var x = 1;\nvar r = /a(b/;", 2, 13),
+        ("var r = /[z-a]/;", 1, 12),
+        ("function never() { return 'é' + /ab)/g; }", 1, 36),
+        ("var r = /😀\\q/u;", 1, 12),
+        ("var r = /(?<n>a)(?<n>b)/;", 1, 17),
+        ("var r = /\\p{Nope}/u;", 1, 12),
+    ] {
+        let (message, at_line, at_column) =
+            script_error(source).unwrap_or_else(|| panic!("{source} compiles"));
+        assert!(message.starts_with("SyntaxError"), "{source}: {message}");
+        assert_eq!((at_line, at_column), (line, column), "{source}: {message}");
+    }
+    // Annex B's syntax outside Unicode mode, and what only Unicode mode refuses.
+    for source in [
+        "/a{/;",
+        "/]/;",
+        "/\\8/;",
+        "/(?=a)*/;",
+        "/\\p{Nope}/;",
+        "/[\\d-a]/;",
+    ] {
+        assert_eq!(script_error(source), None, "{source}");
+    }
+    // An early error: nothing before it runs.
+    let mut host = luna_js::testing::Host::new();
+    assert!(host.run("test.js", "print(1); /(/;").is_err());
+    assert_eq!(host.take_output(), "");
+}
+
+#[test]
+fn a_literal_with_an_unknown_or_repeated_flag_is_an_early_syntax_error() {
+    for (source, column) in [
+        ("var r = /a/gg;", 13),
+        ("var r = /a/x;", 12),
+        // The parser of the source reads the flags, and puts this error at the literal.
+        ("var r = /a/uv;", 9),
+        ("var r = /a/gimsuyd;", 0),
+        ("var r = /a/dgimsvy;", 0),
+    ] {
+        match (script_error(source), column) {
+            (None, 0) => {}
+            (Some((message, line, at)), column) if column != 0 => {
+                assert!(message.starts_with("SyntaxError"), "{source}: {message}");
+                assert_eq!((line, at), (1, column), "{source}: {message}");
+            }
+            (found, _) => panic!("{source}: {found:?}"),
+        }
+    }
 }

@@ -11,6 +11,7 @@ pub mod front;
 pub mod fuzz;
 pub mod ir;
 mod report;
+pub mod rust;
 pub mod testing;
 
 use std::collections::{BTreeMap, HashMap};
@@ -45,6 +46,9 @@ pub struct Contract {
     pub components: Vec<(String, Value)>,
     pub channels: Vec<(String, Value)>,
     pub apis: Vec<(String, Value)>,
+    /// The functions of a module crate's Rust part, by name: their signatures as
+    /// [`rust::read`] gives them. Only the contract `"<module>/rust"` has any.
+    pub functions: Vec<(String, Value)>,
 }
 
 /// A compiled module.
@@ -212,8 +216,33 @@ fn checked<R>(
         refuse_eval(path, text, file.semantic())?;
         files.push(file);
     }
+    // A module crate's own Rust part is built with its library: no fingerprint holds it.
+    let own = rust::specifier(&module.name);
+    let rust = module.contracts.iter().find(|c| c.module == own);
+    let typed_against: Vec<Contract> = (module.contracts.iter())
+        .filter(|c| c.module != own)
+        .cloned()
+        .collect();
     let mut cx = check::Ctx::new(files, &front, &module.contracts, &module.provides);
-    let typed = cx.check();
+    // The functions the Rust part may call are typed by their annotations, as a compiled
+    // caller types a helper.
+    let (exports, warned) = match rust {
+        Some(_) => rust::exports(cx.files[0].semantic().nodes().program(), &cx.files[0].path),
+        None => Default::default(),
+    };
+    let exports: Vec<(String, rust::Export)> = (exports.into_iter())
+        .map(|e| (format!("{}#{}", cx.files[0].path, e.name), e))
+        .collect();
+    for (key, e) in &exports {
+        let params: Vec<char> = e.params.iter().map(|(_, c)| *c).collect();
+        cx.seed(key, &params);
+    }
+    let ts = cx.components();
+    if let Some(rust) = rust {
+        rust::conflicts(rust, &ts)?;
+    }
+    let mut typed = cx.check();
+    typed.warnings.extend(warned);
     let scripts = (typed.scripts.iter())
         .map(|(g, p)| (cx.funs[*g].key.clone(), p.clone()))
         .collect();
@@ -223,8 +252,8 @@ fn checked<R>(
         functions: &typed.functions,
         scripts,
         sites: &typed.sites,
-        fingerprint: fingerprint(&module.name, &texts, &module.contracts),
-        contracts: module.contracts.iter().map(|c| c.module.as_str()).collect(),
+        fingerprint: fingerprint(&module.name, &texts, &typed_against),
+        contracts: typed_against.iter().map(|c| c.module.as_str()).collect(),
         interpreted: (cx.funs.iter().enumerate())
             .filter_map(|(k, fun)| {
                 let w = typed.why.get(&k)?;
@@ -236,6 +265,13 @@ fn checked<R>(
                 (name.clone(), function.clone(), cx.files[*file].path.clone())
             })
             .collect(),
+        rust,
+        rust_fns: rust::functions(&module.contracts)
+            .into_iter()
+            .map(|(_, f)| f)
+            .collect(),
+        ts,
+        exports,
     };
     Ok(then(&cx, &typed, &m))
 }
@@ -288,25 +324,33 @@ fn refuse_eval(path: &str, text: &str, semantic: &Semantic) -> Result<(), String
     }
 }
 
-/// Compiles, in a crate's `build.rs`, the TypeScript of the script module whose manifest is
-/// `manifest` (a path from the crate's directory; its entry is the `.ts` or `.js` file of the
-/// same stem): writes `luna_compiled.rs` to `OUT_DIR` (`include!` it and pass its `COMPILED`
-/// to `luna_module!`) and `report.json` beside it, prints a `cargo:warning=` per fallback and
-/// `cargo:rerun-if-changed=` for every file it read. The module's own declarations type it.
+/// Compiles, in the `build.rs` of a module crate of Rust and TypeScript, the TypeScript of the
+/// script module whose manifest is `manifest` (a path from the crate's directory; its entry is
+/// the `.ts` or `.js` file of the same stem), typed against the crate's Rust part as
+/// [`rust::read`] reads it from `src/`: writes `luna_compiled.rs` to `OUT_DIR`
+/// (`luna_module!(…, script = "<entry>")` includes it) and `report.json` beside it, prints a
+/// `cargo:warning=` per fallback and `cargo:rerun-if-changed=` for every file it read. The
+/// module's own declarations type it. A component both parts declare with different layouts
+/// is an error (`CONFLICT`).
 pub fn build(manifest: &str) -> Result<(), String> {
     use std::path::PathBuf;
     let var =
         |k: &str| std::env::var(k).map_err(|_| format!("`{k}` is not set: run from build.rs"));
     let root = PathBuf::from(var("CARGO_MANIFEST_DIR")?);
     let out = PathBuf::from(var("OUT_DIR")?);
-    for line in build_at(&root.join(manifest), &out)? {
+    for line in build_at(&root.join(manifest), Some(&root.join("src")), &out)? {
         println!("{line}");
     }
     Ok(())
 }
 
-/// [`build`] of the manifest at `path` into `out`: the lines for cargo.
-fn build_at(path: &std::path::Path, out: &std::path::Path) -> Result<Vec<String>, String> {
+/// [`build`] of the manifest at `path` into `out`, with the Rust part whose sources are in
+/// `src` if any: the lines for cargo.
+pub fn build_at(
+    path: &std::path::Path,
+    src: Option<&std::path::Path>,
+    out: &std::path::Path,
+) -> Result<Vec<String>, String> {
     use std::path::Path;
     let manifest = path.display().to_string();
     let root = Path::new("");
@@ -386,17 +430,110 @@ fn build_at(path: &std::path::Path, out: &std::path::Path) -> Result<Vec<String>
             dir.join(file).display()
         ));
     }
+    let mut contracts = Vec::new();
+    if let Some(src) = src {
+        let part = rust::read(&name, src)?;
+        for file in &part.files {
+            lines.push(format!("cargo:rerun-if-changed={}", file.display()));
+        }
+        contracts.push(part.contract);
+    }
+    let mut provides = Vec::new();
+    for api in provided(&text).map_err(|why| format!("{manifest}: {why}"))? {
+        let file = dir.join("api").join(format!("{api}.luna"));
+        let table = read(&file)?;
+        let table = description(&table).map_err(|why| format!("{}: {why}", file.display()))?;
+        lines.push(format!("cargo:rerun-if-changed={}", file.display()));
+        provides.push(table);
+    }
     let output = compile(&Module {
         name,
         files,
-        contracts: Vec::new(),
-        provides: Vec::new(),
+        contracts,
+        provides,
     })?;
     lines.extend(output.warnings.iter().map(|w| format!("cargo:warning={w}")));
     std::fs::write(out.join("luna_compiled.rs"), &output.rust).map_err(|e| e.to_string())?;
     let report = serde_json::to_string_pretty(&output.report.json()).expect("JSON serializes");
     std::fs::write(out.join("report.json"), report).map_err(|e| e.to_string())?;
     Ok(lines)
+}
+
+/// The API tables manifest `text` says the module provides (`provides.apis`), by name.
+fn provided(text: &str) -> Result<Vec<String>, String> {
+    let doc = luna_format::parse(text).map_err(|e| e.to_string())?;
+    let module = doc.sections.iter().find(|s| s.kind == "module");
+    let lines = module.into_iter().flat_map(|s| &s.lines);
+    let Some(apis) = lines
+        .filter(|l| l.key == "provides.apis")
+        .find_map(|l| match &l.op {
+            luna_format::Op::Set(v) => Some(v),
+            _ => None,
+        })
+    else {
+        return Ok(Vec::new());
+    };
+    let luna_format::Value::List(apis) = apis else {
+        return Err("`provides.apis` is a list of `{name, minor}`".into());
+    };
+    let name = |api: &luna_format::Value| match api {
+        luna_format::Value::Map(m) => {
+            m.iter()
+                .find(|(k, _)| k == "name")
+                .and_then(|(_, v)| match v {
+                    luna_format::Value::Word(n) | luna_format::Value::Str(n) => Some(n.clone()),
+                    _ => None,
+                })
+        }
+        _ => None,
+    };
+    (apis.iter())
+        .map(|api| name(api).ok_or_else(|| "a table of `provides.apis` has no `name`".into()))
+        .collect()
+}
+
+/// An API description file's `text` in the JSON form the host describes a table by: `{api:
+/// {name, minor}, functions: [{name, since, thread, status, input, output}]}`.
+fn description(text: &str) -> Result<Value, String> {
+    use luna_format::Value as V;
+    fn json(v: &V) -> Value {
+        match v {
+            V::Bool(b) => Value::Bool(*b),
+            V::Int(i) => serde_json::json!(i),
+            V::Float { value, .. } | V::Number { value, .. } => serde_json::json!(value),
+            V::Word(s) | V::Str(s) | V::Text(s) | V::Local(s) => Value::String(s.clone()),
+            V::Tuple(l) | V::List(l) => Value::Array(l.iter().map(json).collect()),
+            V::Map(m) => Value::Object(m.iter().map(|(k, v)| (k.clone(), json(v))).collect()),
+            _ => Value::Null,
+        }
+    }
+    /// `section`'s name, attributes and `key = value` lines (dotted keys nest).
+    fn object(section: &luna_format::Section) -> Value {
+        let mut o = serde_json::json!({ "name": section.name });
+        for (k, v) in &section.attrs {
+            o[k] = json(v);
+        }
+        for line in &section.lines {
+            let luna_format::Op::Set(v) = &line.op else {
+                continue;
+            };
+            let mut at = &mut o;
+            for key in line.key.split('.') {
+                at = &mut at[key];
+            }
+            *at = json(v);
+        }
+        o
+    }
+    let doc = luna_format::parse(text).map_err(|e| e.to_string())?;
+    let Some(api) = doc.sections.first().filter(|s| s.kind == "api") else {
+        return Err("an API description starts with `[api <table> minor=<n>]`".into());
+    };
+    let functions = doc.sections.iter().filter(|s| s.kind == "function");
+    Ok(serde_json::json!({
+        "api": object(api),
+        "functions": functions.map(object).collect::<Vec<_>>(),
+    }))
 }
 
 #[cfg(test)]
@@ -419,7 +556,7 @@ mod tests {
         );
         write("lib/one.ts", "export const one = 1;\n");
         write("types.ts", "export type Count = number;\n");
-        let lines = super::build_at(&dir.join("m.luna"), &dir).unwrap();
+        let lines = super::build_at(&dir.join("m.luna"), None, &dir).unwrap();
         let read: Vec<&String> = lines
             .iter()
             .filter(|l| l.starts_with("cargo:rerun-if-changed="))

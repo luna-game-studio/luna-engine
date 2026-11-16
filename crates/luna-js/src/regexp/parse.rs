@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::exec::{Refill, charge_drawing};
 use super::program::UNBOUNDED;
 use super::{Budget, Error, Flags, Stop};
 use crate::unicode::{self, CharSet};
@@ -16,17 +17,6 @@ const MAX_DEPTH: u32 = 256;
 
 /// How many groups a pattern may have.
 const MAX_GROUPS: usize = 0xFFFF;
-
-/// The properties of strings a `v` pattern can name.
-const STRING_PROPERTIES: [&str; 7] = [
-    "Basic_Emoji",
-    "Emoji_Keycap_Sequence",
-    "RGI_Emoji",
-    "RGI_Emoji_Flag_Sequence",
-    "RGI_Emoji_Modifier_Sequence",
-    "RGI_Emoji_Tag_Sequence",
-    "RGI_Emoji_ZWJ_Sequence",
-];
 
 /// A pattern's tree. Characters and sets that ignore case are already canonicalized.
 pub(super) enum Node {
@@ -160,6 +150,8 @@ struct Parser<'a> {
     /// What is left of the fuel, and of the memory once the program's parts made so far are
     /// counted: the names, the lists and the sets.
     budget: &'a mut Budget,
+    /// Where more fuel comes from once the budget's is spent.
+    refill: Refill<'a>,
     /// `u` or `v`.
     unicode: bool,
     /// `v`.
@@ -168,6 +160,8 @@ struct Parser<'a> {
     ignore_case: bool,
     multiline: bool,
     dot_all: bool,
+    /// Whether what is read is matched backwards, inside a lookbehind.
+    backward: bool,
     depth: u32,
     names: Vec<Option<Box<str>>>,
     /// The groups of the whole pattern, counted before parsing, for references forward.
@@ -199,7 +193,12 @@ const HEADER_SIZE: u64 = 16;
 
 /// Parses `pattern`, taking from `budget` the fuel of the work that grows faster than the
 /// pattern and the memory of the names, lists and sets the program will hold.
-pub(super) fn parse(pattern: &[u16], flags: Flags, budget: &mut Budget) -> Result<Parsed, Failure> {
+pub(super) fn parse(
+    pattern: &[u16],
+    flags: Flags,
+    budget: &mut Budget,
+    refill: Refill<'_>,
+) -> Result<Parsed, Failure> {
     let (group_count, has_named_groups) = count_groups(pattern);
     // The whole match is a group without a name.
     budget.grow(HEADER_SIZE)?;
@@ -207,11 +206,13 @@ pub(super) fn parse(pattern: &[u16], flags: Flags, budget: &mut Budget) -> Resul
         pattern,
         at: 0,
         budget,
+        refill,
         unicode: flags.contains(Flags::UNICODE) || flags.contains(Flags::UNICODE_SETS),
         unicode_sets: flags.contains(Flags::UNICODE_SETS),
         ignore_case: flags.contains(Flags::IGNORE_CASE),
         multiline: flags.contains(Flags::MULTILINE),
         dot_all: flags.contains(Flags::DOT_ALL),
+        backward: false,
         depth: 0,
         names: vec![None],
         group_count,
@@ -459,40 +460,156 @@ impl Parser<'_> {
     }
 
     /// A class as a tree: its strings from the longest, then its characters, then the empty
-    /// string when it holds it.
+    /// string when it holds it. The strings are a tree of their characters in the order they
+    /// are read, so a search tries only those that start with what it reads, a longer one
+    /// before the one it continues; a choice among more than four characters is guarded by a
+    /// lookaround of the set of them, by halves, and the class's first characters by one
+    /// such set. Building the tree costs a unit for each character of the strings.
     fn class_node(&mut self, class: ClassSet) -> Result<Node, Failure> {
         let ignore_case = self.ignore_case;
-        let mut strings: Vec<&Vec<u32>> = class
+        let mut strings: Vec<Vec<u32>> = class
             .strings
             .iter()
             .filter(|string| !string.is_empty())
+            .map(|string| match self.backward {
+                true => string.iter().rev().copied().collect(),
+                false => string.clone(),
+            })
             .collect();
-        strings.sort_by_key(|string| std::cmp::Reverse(string.len()));
-        let string = |string: &Vec<u32>| {
-            Node::Concat(
-                string
-                    .iter()
-                    .map(|code| Node::Char {
-                        code: *code,
-                        ignore_case,
-                    })
-                    .collect(),
-            )
-        };
-        let mut alternatives: Vec<Node> = strings.into_iter().map(string).collect();
         let has_empty = class.strings.contains(&Vec::new());
-        if alternatives.is_empty() && !has_empty {
+        if strings.is_empty() && !has_empty {
             let set = self.set(&class.set)?;
             return Ok(Node::Set { set, ignore_case });
+        }
+        self.gain(strings.iter().map(Vec::len).sum())?;
+        strings.sort_unstable();
+        let mut alternatives = Vec::new();
+        let mut first = CharSet::new();
+        strings
+            .iter()
+            .for_each(|string| first.add(string[0], string[0]));
+        let mut firsts: Vec<u32> = strings.iter().map(|string| string[0]).collect();
+        firsts.dedup();
+        if !strings.is_empty() {
+            alternatives.push(self.strings_node(&strings, 0)?);
         }
         if !class.set.is_empty() {
             let set = self.set(&class.set)?;
             alternatives.push(Node::Set { set, ignore_case });
         }
+        let mut node = match alternatives.len() {
+            1 => alternatives.pop().expect("one"),
+            _ => Node::Alternation(alternatives),
+        };
         if has_empty {
-            alternatives.push(Node::Empty);
+            return Ok(Node::Alternation(vec![node, Node::Empty]));
         }
-        Ok(Node::Alternation(alternatives))
+        if firsts.len() > 4 {
+            first.union(&class.set);
+            node = self.guarded(&first, node)?;
+        }
+        Ok(node)
+    }
+
+    /// The strings that share their first `depth` characters, in order, as a tree of what
+    /// follows those: each next character and the tree after it, then the end of the string
+    /// that ends there. Past `TRIE_DEPTH` characters, or for one string, the rest is written
+    /// out, the longest first.
+    fn strings_node(&mut self, strings: &[Vec<u32>], depth: usize) -> Result<Node, Failure> {
+        const TRIE_DEPTH: usize = 16;
+        let ignore_case = self.ignore_case;
+        let ends = strings[0].len() == depth;
+        let rest = &strings[usize::from(ends)..];
+        let mut children = Vec::new();
+        let mut start = 0;
+        while start < rest.len() {
+            let code = rest[start][depth];
+            let end = start
+                + rest[start..]
+                    .iter()
+                    .take_while(|s| s[depth] == code)
+                    .count();
+            let group = &rest[start..end];
+            let node = match group.len() == 1 || depth >= TRIE_DEPTH {
+                true => {
+                    let mut written: Vec<&Vec<u32>> = group.iter().collect();
+                    written.sort_by_key(|string| std::cmp::Reverse(string.len()));
+                    let written: Vec<Node> = written
+                        .into_iter()
+                        .map(|string| {
+                            let characters = string[depth..]
+                                .iter()
+                                .map(|code| Node::Char {
+                                    code: *code,
+                                    ignore_case,
+                                })
+                                .collect();
+                            self.read_in_order(characters)
+                        })
+                        .collect();
+                    match written.len() {
+                        1 => written.into_iter().next().expect("one"),
+                        _ => Node::Alternation(written),
+                    }
+                }
+                false => {
+                    let after = self.strings_node(group, depth + 1)?;
+                    let character = Node::Char { code, ignore_case };
+                    self.read_in_order(vec![character, after])
+                }
+            };
+            children.push((code, node));
+            start = end;
+        }
+        let node = self.choice(children)?;
+        Ok(match ends {
+            true => Node::Alternation(vec![node, Node::Empty]),
+            false => node,
+        })
+    }
+
+    /// The alternatives that each start with a different character: in order when they are
+    /// four or fewer, else two halves each guarded by the set of its characters.
+    fn choice(&mut self, mut children: Vec<(u32, Node)>) -> Result<Node, Failure> {
+        if children.len() <= 4 {
+            let mut nodes: Vec<Node> = children.into_iter().map(|(_, node)| node).collect();
+            return Ok(match nodes.len() {
+                1 => nodes.pop().expect("one"),
+                _ => Node::Alternation(nodes),
+            });
+        }
+        let right = children.split_off(children.len() / 2);
+        let mut halves = Vec::new();
+        for half in [children, right] {
+            let set = CharSet::from_ranges(half.iter().map(|(code, _)| (*code, *code)));
+            let node = self.choice(half)?;
+            halves.push(self.guarded(&set, node)?);
+        }
+        Ok(Node::Alternation(halves))
+    }
+
+    /// `node` after a lookaround, in the direction of reading, that the next character is in
+    /// `set`.
+    fn guarded(&mut self, set: &CharSet, node: Node) -> Result<Node, Failure> {
+        self.gain(set.ranges().len())?;
+        let set = self.set(set)?;
+        let guard = Node::Look {
+            behind: self.backward,
+            negate: false,
+            node: Box::new(Node::Set {
+                set,
+                ignore_case: self.ignore_case,
+            }),
+        };
+        Ok(self.read_in_order(vec![guard, node]))
+    }
+
+    /// `nodes` as they are read: a lookbehind compiles a sequence from its end.
+    fn read_in_order(&self, mut nodes: Vec<Node>) -> Node {
+        if self.backward {
+            nodes.reverse();
+        }
+        Node::Concat(nodes)
     }
 
     /// The place of `set` among the parsed pattern's sets: a new one when no set of the
@@ -741,7 +858,10 @@ impl Parser<'_> {
     }
 
     fn look(&mut self, behind: bool, negate: bool) -> Result<Node, Failure> {
-        let node = self.disjunction()?;
+        let outer = std::mem::replace(&mut self.backward, behind);
+        let node = self.disjunction();
+        self.backward = outer;
+        let node = node?;
         self.expect(')', "unterminated group")?;
         Ok(Node::Look {
             behind,
@@ -804,7 +924,11 @@ impl Parser<'_> {
         };
         if set.is_none() {
             let read = unicode::binary_property(name).unwrap_or_default();
-            self.budget.charge(read.ranges().len() as u64)?;
+            charge_drawing(
+                &mut self.budget.fuel,
+                &mut self.refill,
+                read.ranges().len() as u64,
+            )?;
             *set = Some(read);
         }
         Ok(set.as_ref().is_some_and(|set| set.contains(code)))
@@ -894,7 +1018,7 @@ impl Parser<'_> {
                 return Ok(Atom::Set(ClassSet::of(set)));
             }
             'p' | 'P' if self.unicode => {
-                return Ok(Atom::Set(ClassSet::of(self.property(unit == 0x50)?)));
+                return Ok(Atom::Set(self.property(unit == 0x50)?));
             }
             'f' => 0x0C,
             'n' => 0x0A,
@@ -962,10 +1086,11 @@ impl Parser<'_> {
         Ok(Atom::Char(code))
     }
 
-    /// Reads the braces of `\p` or `\P`: the code points of the property they name. It costs
-    /// a unit for each byte of the tables read for it, for each range of the set, and for
-    /// each character of it that its canonical form replaces.
-    fn property(&mut self, negate: bool) -> Result<CharSet, Failure> {
+    /// Reads the braces of `\p` or `\P`: the code points of the property they name, or with
+    /// `v` the code points and strings of a property of strings. It costs a unit for each
+    /// byte of the tables read for it, for each range of the set, for each character of it
+    /// that its canonical form replaces, and for each code point of its strings.
+    fn property(&mut self, negate: bool) -> Result<ClassSet, Failure> {
         let start = self.at;
         let word = |parser: &mut Self| {
             let from = parser.at;
@@ -986,15 +1111,18 @@ impl Parser<'_> {
             return self.fail("invalid property name");
         }
         let Some((mut set, read)) = unicode::property(&name, value.as_deref()) else {
-            let of_strings = value.is_none() && STRING_PROPERTIES.contains(&name.as_str());
-            let message = match of_strings {
-                true if self.unicode_sets && !negate => {
-                    "properties of strings are not supported yet"
-                }
-                true => "a property of strings needs the flag v and cannot be negated",
-                false => "unknown property name or value",
+            let strings = match value {
+                None => unicode::property_of_strings(&name),
+                Some(_) => None,
             };
-            return fail_at(message, start);
+            let Some((set, strings)) = strings else {
+                return fail_at("unknown property name or value", start);
+            };
+            if !self.unicode_sets || negate {
+                let message = "a property of strings needs the flag v and cannot be negated";
+                return fail_at(message, start);
+            }
+            return self.strings_property(set, strings);
         };
         // With `v` the complement is taken among the canonical characters; without it the
         // complement is canonicalized.
@@ -1009,12 +1137,42 @@ impl Parser<'_> {
             replaced = set.canonicalize(true);
         }
         self.gain(read + set.ranges().len() + replaced)?;
-        Ok(set)
+        Ok(ClassSet::of(set))
+    }
+
+    /// The class of a property of strings, canonicalized when case is ignored.
+    fn strings_property(
+        &mut self,
+        mut set: CharSet,
+        strings: Vec<Vec<u32>>,
+    ) -> Result<ClassSet, Failure> {
+        let mut replaced = 0;
+        if self.ignore_case {
+            replaced = set.canonicalize(true);
+        }
+        let mut class = ClassSet::of(set);
+        let mut codes = 0;
+        for mut string in strings {
+            codes += string.len();
+            if self.ignore_case {
+                for code in &mut string {
+                    *code = unicode::canonicalize(*code, true);
+                }
+            }
+            class.strings.insert(string);
+        }
+        class.may_contain_strings = true;
+        self.gain(class.set.ranges().len() + replaced + codes)?;
+        Ok(class)
     }
 
     /// Takes the fuel of `count` ranges a set gained, or of as much other work.
     fn gain(&mut self, count: usize) -> Result<(), Failure> {
-        Ok(self.budget.charge(count as u64)?)
+        Ok(charge_drawing(
+            &mut self.budget.fuel,
+            &mut self.refill,
+            count as u64,
+        )?)
     }
 
     /// The set of one character, or of a range, canonicalized when case is ignored. It costs

@@ -20,6 +20,7 @@ mod math;
 mod number;
 mod object;
 pub(crate) mod promise;
+pub(crate) mod regexp;
 mod string;
 mod symbol;
 mod uri;
@@ -67,6 +68,7 @@ pub(crate) fn install(rt: &mut Runtime) {
     bigint::install(rt);
     json::install(rt);
     date::install(rt);
+    regexp::install(rt);
     // Last: the global object names what the others made.
     global::install(rt);
 }

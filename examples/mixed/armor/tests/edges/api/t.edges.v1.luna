@@ -1,0 +1,12 @@
+[api t.edges.v1 minor=0]
+
+[function twice since=0 thread=chunk]
+status = [OK]
+input.name = t.edges.v1::X
+input.size = 8
+input.align = 8
+input.fields = [{name = x, offset = 0, kind = f64, count = 1}]
+output.name = t.edges.v1::X
+output.size = 8
+output.align = 8
+output.fields = [{name = x, offset = 0, kind = f64, count = 1}]

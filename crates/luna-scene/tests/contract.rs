@@ -261,3 +261,50 @@ fn a_codec_blob_of_an_unloaded_module_is_checked_for_syntax_only() {
     let err = check(&offline, "[scene]\nnote = { a = 1 }\n").unwrap_err();
     assert!(err.contains("has no codec"), "{err}");
 }
+
+/// Module `game.clock`: component `clock::Since { at: [f32; 2], until: f64, after: f64 }`
+/// whose defaults are NaN, infinity and minus infinity.
+struct Clock;
+
+impl Module for Clock {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("game.clock", "0.1.0")
+    }
+
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let field = |name: &str, offset, kind, count| FieldDesc {
+            name: name.into(),
+            offset,
+            kind,
+            count,
+            hint: FieldHint::None,
+        };
+        let mut desc = ComponentDesc::opaque("clock::Since", 24, 8);
+        desc.fields = vec![
+            field("at", 0, ScalarKind::F32, 2),
+            field("until", 8, ScalarKind::F64, 1),
+            field("after", 16, ScalarKind::F64, 1),
+        ];
+        desc.default = [f32::NAN.to_ne_bytes(), f32::NAN.to_ne_bytes()].concat();
+        desc.default.extend(f64::INFINITY.to_ne_bytes());
+        desc.default.extend(f64::NEG_INFINITY.to_ne_bytes());
+        ctx.registry().register_dynamic(desc).unwrap();
+        Ok(())
+    }
+}
+
+#[test]
+fn a_contract_keeps_defaults_that_are_not_finite() {
+    let root = root("not-finite");
+    app(&root, vec![Box::new(Clock)]);
+    let since = &contract(&root, "game.clock")["components"][0];
+    let defaults: Vec<&Value> = (since["fields"].as_array().unwrap().iter())
+        .map(|f| &f["default"])
+        .collect();
+    assert_eq!(
+        defaults,
+        [&json!(["nan", "nan"]), &json!("inf"), &json!("-inf")]
+    );
+    let offline = app(&root, vec![]);
+    check(&offline, "[scene]\nSince = { until = 2.5 }\n").unwrap();
+}

@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::backend::Backend;
 use crate::contract::ContractModule;
 use crate::host::Host;
+use crate::library::Linked;
 use crate::raw::Scope;
 use crate::source::{Program, Source};
 
@@ -73,7 +74,13 @@ impl ScriptModule {
         // The contract modules the files import, as a library of the module and the typed
         // tier type it against them.
         let mut typed: Vec<luna_tsc::Contract> = Vec::new();
+        // The Rust part of a module crate of Rust and TypeScript, whose binding module is
+        // made from its library once that is linked.
+        let rust = luna_tsc::rust::specifier(name);
         let program = Program::build(&self.source, &self.entry, platform, compiled, |import| {
+            if import == rust {
+                return Ok(String::new());
+            }
             let exports = (ctx.dependency(import)).ok_or_else(|| not_required(name, import))?;
             let contract = ContractModule::new(ctx.registry(), &exports);
             typed.push(contract.typed(import));
@@ -97,6 +104,24 @@ impl ScriptModule {
             tier,
         );
         self.report = report;
+        if program.code(&rust).is_some() {
+            let binding = library.as_ref().and_then(Linked::binding).ok_or_else(|| {
+                let why = match self.report["library_error"].as_str() {
+                    Some(why) => format!("its library does not run: {why}"),
+                    None => "the App names no library of the crate for it \
+                             (luna_script::add_library)"
+                        .to_string(),
+                };
+                failed(format!(
+                    "it imports `{rust}`, the Rust part of a module crate of Rust and \
+                     TypeScript, and {why}"
+                ))
+            })?;
+            program.set_code(&rust, binding);
+        }
+        if let Some(rust) = library.as_ref().and_then(|l| l.rust.as_ref()) {
+            self.report["rust"] = rust.clone();
+        }
         if let Some(why) = &program.map_error {
             self.report["source_map_error"] = json!(why);
         }
@@ -109,7 +134,9 @@ impl ScriptModule {
         let host = Host::new(name, program, self.backend, sandbox, invoke);
         let host = Arc::new(host.map_err(failed)?);
         let library = library.map(Arc::new);
-        library.iter().for_each(crate::library::watch);
+        if let Some(l) = &library {
+            crate::library::watch(ctx.registry().id(), l);
+        }
         Host::adopt(&host, library);
         let mut scope = Scope::Load {
             ctx,
@@ -117,7 +144,14 @@ impl ScriptModule {
             host: host.clone(),
             source: &self.source,
             apis: Vec::new(),
+            pending: Some(Vec::new()),
         };
+        // The Rust part first, so the TypeScript can use what it registers.
+        let rust_loaded = match host.library.get() {
+            Some(l) => l.load_rust(&mut scope),
+            None => Ok(()),
+        };
+        rust_loaded.map_err(failed)?;
         let r = host.load(&mut scope, &self.entry);
         let Scope::Load {
             ctx, owned, apis, ..
@@ -166,6 +200,10 @@ impl ScriptModule {
             let entry = self.entry.clone();
             let mut watched = crate::watch::Watched::new(dir.clone(), entry, platform, compiled);
             watched.imports = ctx.dependencies().to_vec();
+            watched.imports.push(rust);
+            // A library file rebuilt reloads the module as a changed script does: both parts.
+            let library = crate::library::file(ctx.registry(), name);
+            let files: Vec<String> = files.into_iter().chain(library).collect();
             crate::watch::loaded(ctx.registry(), name, watched, &files);
         }
         self.host = Some(host);

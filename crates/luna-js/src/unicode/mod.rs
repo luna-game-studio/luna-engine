@@ -11,8 +11,10 @@ mod normalize;
 #[rustfmt::skip]
 mod tables;
 
-pub use case::{canonicalize, to_lower_case, to_upper_case};
-pub use normalize::{Form, normalize};
+pub use case::{
+    canonicalize, to_lower_case, to_lower_case_within, to_upper_case, to_upper_case_within,
+};
+pub use normalize::{Form, normalize, normalize_within};
 pub use tables::UNICODE_VERSION;
 
 /// The last code point.
@@ -253,6 +255,30 @@ pub fn binary_property(name: &str) -> Option<CharSet> {
     }
 }
 
+/// The code points and the sequences of several code points of the property of strings
+/// `name` (`RGI_Emoji`, `Basic_Emoji`), the sequences in no particular order.
+pub fn property_of_strings(name: &str) -> Option<(CharSet, Vec<Vec<u32>>)> {
+    let wanted = |property: &str| name == "RGI_Emoji" || name == property;
+    let mut found = None;
+    for &(property, runs, strings) in tables::STRING_PROPERTIES.iter() {
+        if !wanted(property) {
+            continue;
+        }
+        let (set, sequences) = found.get_or_insert_with(|| (CharSet::new(), Vec::new()));
+        let mut reader = Reader::new(runs);
+        let mut next = 0;
+        while !reader.done() {
+            next += reader.number();
+            let length = reader.number();
+            set.add(next, next + length - 1);
+            next += length;
+        }
+        let codes = |sequence: &str| sequence.chars().map(u32::from).collect();
+        sequences.extend(strings.split_whitespace().map(codes));
+    }
+    found
+}
+
 /// The code points a regular expression's `\p{name}` or `\p{name=value}` stands for: a
 /// general category, a script or a script's extensions by value, or alone a general
 /// category's value or a binary property. Names are exact. With the set comes how many
@@ -376,6 +402,19 @@ fn code_points(units: &[u16]) -> impl Iterator<Item = u32> + '_ {
 }
 
 /// Appends `code` to `out` as one or two code units.
+/// Why a conversion within bounds made nothing: its result would be longer than it may be,
+/// or what it makes would take more bytes than it may.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Passed {
+    Length,
+    Room,
+}
+
+/// The code units a code point takes.
+fn width(code: u32) -> usize {
+    if code > 0xFFFF { 2 } else { 1 }
+}
+
 fn push_code_point(out: &mut Vec<u16>, code: u32) {
     match u16::try_from(code) {
         Ok(unit) => out.push(unit),

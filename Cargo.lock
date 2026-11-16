@@ -2745,6 +2745,7 @@ dependencies = [
  "luna-abi",
  "luna-data",
  "luna-docs-http",
+ "luna-example-armor",
  "luna-example-gameplay",
  "luna-example-hot-counter",
  "luna-example-hot-jump",
@@ -2775,6 +2776,20 @@ version = "0.1.0"
 dependencies = [
  "luna-abi",
  "rayon",
+]
+
+[[package]]
+name = "luna-example-armor"
+version = "0.1.0"
+dependencies = [
+ "luna-abi",
+ "luna-app",
+ "luna-ecs",
+ "luna-script",
+ "luna-script-rt",
+ "luna-test-mixed-edges",
+ "luna-tsc",
+ "serde_json",
 ]
 
 [[package]]
@@ -3143,6 +3158,7 @@ dependencies = [
 name = "luna-script-rt"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "libm",
  "luna-abi",
  "luna-js-num",
@@ -3164,6 +3180,15 @@ dependencies = [
  "luna-app",
  "luna-data",
  "luna-i18n",
+]
+
+[[package]]
+name = "luna-test-mixed-edges"
+version = "0.1.0"
+dependencies = [
+ "luna-abi",
+ "luna-script-rt",
+ "luna-tsc",
 ]
 
 [[package]]
@@ -3201,6 +3226,7 @@ version = "0.1.0"
 dependencies = [
  "luna-app",
  "luna-ecs",
+ "luna-format",
  "luna-logic",
  "luna-physics-module",
  "luna-scene",
@@ -3213,6 +3239,7 @@ dependencies = [
  "oxc_span",
  "oxc_syntax",
  "serde_json",
+ "syn 2.0.119",
  "toml 1.1.4+spec-1.1.0",
 ]
 

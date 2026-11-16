@@ -262,16 +262,7 @@ impl Runtime {
                 return Err(Exception::terminated(Terminated::Memory));
             }
         }
-        if self.fuel < units
-            && let Some(pool) = &self.pool
-        {
-            while self.fuel < units {
-                match pool.draw(BATCH.max(units - self.fuel)) {
-                    0 => break,
-                    drawn => self.fuel += drawn,
-                }
-            }
-        }
+        self.fill(units);
         match self.fuel.checked_sub(units) {
             Some(left) => {
                 self.fuel = left;
@@ -283,6 +274,56 @@ impl Runtime {
                 self.used += std::mem::take(&mut self.fuel);
                 Err(Exception::terminated(Terminated::Fuel))
             }
+        }
+    }
+
+    /// Draws from the pool, when the runtime has one, until it holds `units`.
+    fn fill(&mut self, units: u64) {
+        if self.fuel < units
+            && let Some(pool) = &self.pool
+        {
+            while self.fuel < units {
+                match pool.draw(BATCH.max(units - self.fuel)) {
+                    0 => break,
+                    drawn => self.fuel += drawn,
+                }
+            }
+        }
+    }
+
+    /// Takes fuel for work that charges as it goes: at least `wanted` units, or all that is
+    /// left when that is less, after the checks and debts of a charge. Fails when nothing is
+    /// left; what is taken and not used goes back by [`Runtime::refund`].
+    pub(crate) fn draw(&mut self, wanted: u64) -> Result<u64, Exception> {
+        // A draw takes this many at least, so the checks run a draw in this many units; on a
+        // pool a batch, so that other runtimes find the rest there.
+        const DRAW: u64 = 1 << 16;
+        self.charge(0)?;
+        let least = match self.pool {
+            Some(_) => BATCH,
+            None => DRAW,
+        };
+        let taken = wanted.max(least);
+        self.fill(taken);
+        let taken = taken.min(self.fuel);
+        self.fuel -= taken;
+        self.used += taken;
+        match taken {
+            0 => Err(Exception::terminated(Terminated::Fuel)),
+            taken => Ok(taken),
+        }
+    }
+
+    /// Gives back fuel [`Runtime::draw`] took and the work did not use; on a pool what
+    /// the runtime then holds beyond a batch goes back to it.
+    pub(crate) fn refund(&mut self, units: u64) {
+        self.fuel += units;
+        self.used -= units;
+        if let Some(pool) = &self.pool
+            && self.fuel > BATCH
+        {
+            pool.give_back(self.fuel - BATCH);
+            self.fuel = BATCH;
         }
     }
 

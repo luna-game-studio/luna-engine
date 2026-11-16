@@ -126,7 +126,8 @@ impl Code for Tier {
 }
 
 /// Types `typed` and gives the typed tier its functions, for a module whose library linked
-/// nothing (a library links every function or none): makes `linked` of them, adds their
+/// no function (a library links every function or none; a module crate's still runs its Rust
+/// part): makes `linked` of them, or adds them to it, adds their
 /// rewrites to `plans`, and their form and count to `report`. The functions compile off the
 /// frame, all of them at every load.
 pub(crate) fn link(
@@ -234,10 +235,10 @@ pub(crate) fn link(
         layouts: description["layouts"].clone(),
         differs: OnceLock::new(),
     };
-    let linked = linked.insert(Linked::new(&typed.name));
+    // A module crate's library stays linked for its Rust part.
+    let linked = linked.get_or_insert_with(|| Linked::new(&typed.name));
     linked.enums = crate::library::enums(&description, plans);
     linked.cells = cells;
-    report["link"] = json!(linked.link);
     for f in tiered {
         linked.keys.insert(f.key.clone(), f.id);
         linked.functions.insert(f.id, f);

@@ -384,7 +384,7 @@
 - [x] 解释执行存 NaN 字面量的成本：Chrome 里 10 万行系统自 T3 起从 0.40 ms 变成 0.86 ms（i5-14490F，无头 Chrome 155），原因是宿主在每次分块调用前后各扫一遍被写的浮点列，网页构建不带 `simd128`，每遍 0.23 ms；现在只有 `platform` 模块和随编译形式发布的模块才扫（其余模块存入列的 NaN 保留引擎给的位，这条承诺有改动），扫描先按字看指数位是否全为 1（wasm 里每遍 0.04 ms）：Chrome 0.40 ms，`platform` 模块 0.49 ms，QuickJS-NG 22.0 ms；`browser_smoke.py` 的门槛按 i5-14490F 标定为 0.8 ms — #518
 - [-] 编译形式的浮点写入回到 T2 的成本（不做：2026-11-15 决定在基线 x86-64 上接受这 0.06 ms，门槛 0.3 ms 仍通过；按 x86-64-v3 构建模块库留给 T6 的工程构建选项）：10 万行系统仍是 0.29 ms（T2 为 0.230 ms，i5-14490F），因为每次写入都检查 NaN。#518 量过：在基线 x86-64（SSE2）上，保持现有承诺的写法都进不了 10%（按位选择、整数比较：0.287 ms，能向量化但不更快；用 `is_nan` 的选择会被 LLVM 对平方根折叠掉；写入不检查、由宿主在调用前后处理：约 0.265–0.277 ms，还要每个系统多编一份）；要达到 0.255 ms 需要先决定：模块库按 x86-64-v3 构建或加载时二选一（选择只多 6%，循环快 1.7 倍），或收窄“没写入的 NaN 保留原位”的承诺（`compiled-scripts.md` §11.5） — #518
 - [x] T4 记录（每次调用的 arena）、对象展开、数组、`Map`、闭包与模块单元、`try`；示例模块的每个回调和辅助函数都编译；回退在 `script.describe`、`script.list`、构建警告和报告里都有 — #414
-- [ ] T5 混合模块：`layout!`、`luna_module!(…, script = …)`、`src/script.rs`、`"<module>/rust"`，双向调用、模块内重入、一个契约和一个故障范围、两部分一起重载；示例 `examples/mixed/armor` — #415
+- [x] T5 混合模块：`layout!`、`luna_module!(…, script = …)`、`src/script.rs`、`"<module>/rust"`，双向调用、模块内重入、一个契约和一个故障范围、两部分一起重载；示例 `examples/mixed/armor`，原生和网页上两种形式都跑；Rust 部分也注册系统、能力和 API 表，两部分互相调用最多嵌套 64 层（参数类型不含实体、切片和 `Vec`，见 `compiled-scripts.md` §6.5） — #415
 - [ ] T6 工程：`[module]` 节与每个构建的形式，契约文件加上通道和 API 描述，`luna-module build`，生成的 crate，去掉被裁掉全局量的 `lib`，`Project::run` 的加载顺序，打包带上库，网页演示在 Chrome 里跑编译的模块 — #416
 - [-] T7 保存即编译：`watch_ms`、后台构建、构建完成后在帧边界链接、构建错误；编辑循环的门槛（i5-14490F）（不做：由类型层 JIT 的编辑循环 J2 取代，见 C28 与 ADR 0051） — #417
 - [-] T8 移除 V8：特性、依赖、后端、测试、门槛和文档（不在这里做：由 C28 的 E0 完成，不等 T4、T7，见 ADR 0050） — #418
@@ -460,7 +460,7 @@
 - [x] 包 4 数字与文本（C1、C2、C3、C8、C11）：`Number` 与 `Math`（`dtoa` 移植进 `luna-js-num`）、`BigInt`、`String`（不含正则）与 URI 函数、`JSON`、`Date` — #474
 - [ ] 包 5 集合、迭代与反射（C4、C7、C9、C10、C12）：`Array`；`Map`、`Set`、`WeakMap`、`WeakSet` 与 `groupBy`；`Iterator` 及其辅助方法；`Reflect` 与 `Proxy`；`WeakRef` 与 `FinalizationRegistry` — #477
 - [ ] 包 6 二进制数据与共享内存（C5、C6、M3）：`ArrayBuffer`、`SharedArrayBuffer` 与 `DataView`；类型化数组与 `Float16Array`；agent 与 `Atomics` — #478
-- [ ] 包 7 Unicode 与正则（R1–R4）：移植 `libunicode`（大小写映射、规范化、表）和 `libregexp`（解析、编译、匹配），`RegExp` 与 `String` 的正则方法，字符串属性、`v` 标志的集合与 Annex B 的正则 — #486
+- [x] 包 7 Unicode 与正则（R1–R4）：移植 `libunicode`（大小写映射、规范化、表）和 `libregexp`（解析、编译、匹配），`RegExp` 与 `String` 的正则方法，字符串属性、`v` 标志的集合与 Annex B 的正则 — #486
 - [ ] 包 8 模块、realm 与符合度收尾（M1、M2、M4）：模块记录、链接、顶层 `await`、attributes、JSON 模块、`import()`；realm、`eval`、`with` 与动态函数；符合度扫尾到 ES2025 范围的 99.0% — #490
 - [ ] 包 9 嵌入与切换（H2、H3、H4、Q1、Q2）：嵌入 API 与上下文模板；`luna.script` 的 `Backend::Luna`（原生与网页模块）；`luna-js` 成为默认、编译器的参照随之迁移；移除 QuickJS-NG — #495
 - [ ] 包 10 Intl（I1–I7）：locale 与协商、`Intl.Locale`；`NumberFormat` 与 `PluralRules`；`Collator`、`Segmenter`；`DateTimeFormat`；`ListFormat`、`DisplayNames`、`RelativeTimeFormat`、`DurationFormat`；构建里的 Intl 数据与 `luna.script` 里的 Intl；Intl 符合度扫尾 — #500

@@ -54,7 +54,7 @@ use serde_json::json;
 
 pub use backend::Backend;
 pub use dts::{LUNA_D_TS, contract_declarations, declarations};
-pub use library::{LIBRARIES, Library, add_library};
+pub use library::{Form, LIBRARIES, Library, add_library, set_form};
 pub use module::ScriptModule;
 use source::Source;
 pub use transform::{Transformed, transform};
@@ -210,7 +210,7 @@ impl Module for ScriptHost {
                 summary: "Lists the script modules with their state, backend, trust, entry \
                           file, last error and form (compiled, jit or interpreted)."
                     .into(),
-                description: r#"Each item: `name`, `state` (enabled, disabled, faulted, suspended), `entry`, `backend` (`quickjs`; `browser` for a trusted module in the web build), `trust` (`own` or `none`), `error`: why the last load failed or why the module faulted, with the script's file, line, column and stack, or null, `form` (`compiled` when its library linked a function, else `jit` when the typed tier compiles one, else `interpreted`) and `library` (the library's path, or the module's name for a library linked into the binary; null without one). With a library it also gives `shadow` (the copy opened), `build`, how many functions are `compiled`, `interpreted` and `stale` (compiled by a library that was built from other files than the module's: any edit of any file makes every function of the library stale until it is built again), and `library_error`: why the library links nothing (a sandboxing App, another module's library, a layout that changed, a stale library). `capture_mismatches` is there when calls of a compiled helper ran its interpreted body because its captures could not be read or were not of the types it was compiled for: per helper its `key`, the `calls` and the last `reason`. `enum_errors` is there when an enum's object was not the constants the library holds for it once the module's files had run: its readers run interpreted. `source_map_error` is there when the source map a `.js` file names (a `//# sourceMappingURL=` comment: a file beside it, or an inline `data:` URL) could not be read or does not parse: the map is ignored, and positions in that file are the JavaScript's. A module that uses the typed tier gives how many functions are `jit` (compiled in memory at load; they run interpreted until their code lands at a frame boundary) and `interpreted`, and `jit_error`: why the typed tier compiles nothing, or why its code did not arrive (the functions it counted are then counted as interpreted)."#
+                description: r#"Each item: `name`, `state` (enabled, disabled, faulted, suspended), `entry`, `backend` (`quickjs`; `browser` for a trusted module in the web build), `trust` (`own` or `none`), `error`: why the last load failed or why the module faulted, with the script's file, line, column and stack, or null, `form` (`compiled` when its library linked a function, else `jit` when the typed tier compiles one, else `interpreted`) and `library` (the library's path, or the module's name for a library linked into the binary; null without one). With a library it also gives `shadow` (the copy of the library file the module runs with, while it runs with code from it), `build`, how many functions are `compiled`, `interpreted` and `stale` (compiled by a library that was built from other files than the module's: any edit of any file makes every function of the library stale until it is built again), and `library_error`: why the library links nothing (a sandboxing App, another module's library, a layout that changed, a stale library). `capture_mismatches` is there when calls of a compiled helper ran its interpreted body because its captures could not be read or were not of the types it was compiled for: per helper its `key`, the `calls` and the last `reason`. `enum_errors` is there when an enum's object was not the constants the library holds for it once the module's files had run: its readers run interpreted. `source_map_error` is there when the source map a `.js` file names (a `//# sourceMappingURL=` comment: a file beside it, or an inline `data:` URL) could not be read or does not parse: the map is ignored, and positions in that file are the JavaScript's. A module that uses the typed tier gives how many functions are `jit` (compiled in memory at load; they run interpreted until their code lands at a frame boundary) and `interpreted`, and `jit_error`: why the typed tier compiles nothing, or why its code did not arrive (the functions it counted are then counted as interpreted)."#
                     .into(),
                 keywords: vec!["script".into(), "error".into(), "fault".into()],
                 idempotent: true,
@@ -491,9 +491,12 @@ fn list(app: &App) -> Vec<Value> {
             if let Some(o) = v.as_object_mut() {
                 // `script.describe` of the module gives them.
                 o.remove("functions");
-                // What changed since the module loaded is read from its library.
-                let link = o.remove("link").and_then(|id| id.as_u64());
-                let missed = link.and_then(library::mismatches);
+                // What belongs to this process, and what changed since the module loaded, is
+                // read from its library.
+                let live = library::live(w.id(), &m.manifest.name);
+                let shadow = live.as_ref().and_then(|l| l.shadow.as_ref());
+                o.extend(shadow.map(|s| ("shadow".to_string(), json!(s))));
+                let missed = live.and_then(|l| l.mismatches());
                 o.extend(missed.map(|m| ("capture_mismatches".to_string(), m)));
             }
             v["name"] = json!(m.manifest.name);
