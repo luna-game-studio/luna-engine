@@ -353,7 +353,12 @@ fn the_sample_runs() {
     let (intl, ecma262): (Vec<String>, Vec<String>) = scope
         .into_iter()
         .partition(|path| path.starts_with("test/intl402/"));
-    run.only = Some([sample(&ecma262, 500), sample(&intl, 100)].concat());
+    // Without Intl, intl402 is not run.
+    let intl = match cfg!(feature = "intl") {
+        true => sample(&intl, 100),
+        false => Vec::new(),
+    };
+    run.only = Some([sample(&ecma262, 500), intl].concat());
     if std::env::var_os("LUNA_JS_PRUNE_KNOWN").is_some() {
         // Rewrites the list without the tests that pass now, the others under what each
         // waits for. A failing test the list does not have is not added: it fails below.
