@@ -262,6 +262,20 @@ fn a_string_of_more_digits_than_a_decimal_keeps_rounds_as_its_value() {
 }
 
 #[test]
+fn nan_is_written_with_the_locales_symbol() {
+    let source = r#"
+        var tags = ["zh-TW", "ar", "fa", "ru", "de", "kk", "zh", "yue-Hans", "ja"], out = [];
+        for (var i = 0; i < tags.length; i++) out.push(nf(tags[i]).format(NaN));
+        print(out.join("|"));
+        print(parts(nf("ru", { signDisplay: "always" }).formatToParts(NaN)));
+    "#;
+    assert_eq!(
+        printed(source),
+        "非數值|ليس رقمًا|ناعدد|не число|NaN|сан емес|NaN|非数值|NaN\nplusSign:+|nan:не число\n"
+    );
+}
+
+#[test]
 fn plural_rules_select_cardinal_and_ordinal_categories() {
     let source = r#"
         var c = new Intl.PluralRules("en"), o = new Intl.PluralRules("en", { type: "ordinal" });

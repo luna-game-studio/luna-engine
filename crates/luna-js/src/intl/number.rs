@@ -444,6 +444,8 @@ struct Formatters {
     currency: Option<CurrencyFormatter<DecimalFormatter>>,
     percent: Option<PercentFormatter<DecimalFormatter>>,
     plurals: Option<PluralRules>,
+    /// The locale's word for NaN.
+    nan: &'static str,
     /// A unit's patterns: the numerator's and, for a compound unit, the denominator's name
     /// and the locale's pattern joining them.
     unit: Option<UnitPatterns>,
@@ -814,9 +816,57 @@ fn formatters(
         currency,
         percent,
         plurals,
+        nan: nan_symbol(locale),
         unit,
     }
 }
+
+/// The locale's word for NaN: CLDR's, by the language and script of the locale with its likely
+/// subtags, where it is not "NaN". ICU4X's decimal data does not carry it.
+fn nan_symbol(locale: &Locale) -> &'static str {
+    let maximized = locale::maximized(locale);
+    let script = maximized.id.script.map(|script| script.to_string());
+    let key = format!("{}-{}", maximized.id.language, script.unwrap_or_default());
+    NAN_SYMBOLS
+        .iter()
+        .find(|(of, _)| *of == key)
+        .map_or("NaN", |(_, nan)| nan)
+}
+
+/// CLDR's words for NaN that are not "NaN", by language and script.
+const NAN_SYMBOLS: [(&str, &str); 31] = [
+    ("am-Ethi", "በቁጥር ሊገለጽ የማይችል"),
+    ("ar-Arab", "ليس رقمًا"),
+    ("ars-Arab", "ليس رقمًا"),
+    ("ast-Latn", "ND"),
+    ("ce-Cyrl", "Терхьаш дац"),
+    ("cv-Cyrl", "хисеп мар"),
+    ("dz-Tibt", "ཨང་མད"),
+    ("ee-Latn", "mnn"),
+    ("fa-Arab", "ناعدد"),
+    ("fi-Latn", "epäluku"),
+    ("ga-Latn", "Nuimh"),
+    ("hy-Armn", "ՈչԹ"),
+    ("ka-Geor", "არ არის რიცხვი"),
+    ("kk-Cyrl", "сан емес"),
+    ("ky-Cyrl", "сан эмес"),
+    ("lo-Laoo", "ບໍ່\u{200b}ແມ່ນ\u{200b}ໂຕ\u{200b}ເລກ"),
+    ("lv-Latn", "NS"),
+    ("my-Mymr", "ဂဏန်းမဟုတ်သော"),
+    ("os-Cyrl", "НН"),
+    ("ru-Cyrl", "не число"),
+    ("sah-Cyrl", "чыыһыла буотах"),
+    ("smn-Latn", "epiloho"),
+    ("so-Latn", "MaL"),
+    ("syr-Syrc", "ܠܝܬ ܡܢܝܢܐ"),
+    ("tk-Latn", "san däl"),
+    ("to-Latn", "TF"),
+    ("uz-Cyrl", "ҳақиқий сон эмас"),
+    ("uz-Latn", "son emas"),
+    ("yue-Hans", "非数值"),
+    ("yue-Hant", "非數值"),
+    ("zh-Hant", "非數值"),
+];
 
 /// The separator and the sizes of the groups of `sample`, the integer 1234567890 with a
 /// fraction written with every separator: `None` when the locale does not group.
@@ -1305,7 +1355,7 @@ fn partition_with(slots: &NumberFormatSlots, x: &Mv) -> Vec<Part2> {
     let mut number: Vec<Part2> = Vec::new();
     let (mut rounded_zero, mut exponent, mut magnitude_value) = (false, 0i16, None);
     match x {
-        Mv::Nan => number.push(("nan", "NaN".to_string())),
+        Mv::Nan => number.push(("nan", icu.nan.to_string())),
         Mv::Infinity { .. } => number.push(("infinity", "∞".to_string())),
         Mv::Finite(decimal) => {
             let mut value = decimal.clone();
