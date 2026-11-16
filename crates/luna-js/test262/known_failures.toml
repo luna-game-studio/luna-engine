@@ -234,11 +234,15 @@
 ["the built-in function filter"]
 "test/built-ins/Array/prototype/filter/15.4.4.20-5-2.js" = "C"
 
+["the built-in function find"]
+"test/intl402/FallbackSymbol/per-realm.js" = "C"
+
 ["the built-in function flat"]
 "test/built-ins/Array/prototype/flat/empty-array-elements.js" = "C"
 
 ["the built-in function forEach"]
 "test/intl402/Date/prototype/throws-same-exceptions-as-DateTimeFormat.js" = "C"
+"test/intl402/DateTimeFormat/prototype/format/throws-value-non-finite.js" = "C"
 "test/intl402/DateTimeFormat/timezone-invalid.js" = "C"
 "test/intl402/DisplayNames/options-type-valid.js" = "C"
 "test/intl402/PluralRules/prototype/select/non-finite.js" = "C"
@@ -382,10 +386,6 @@
 "test/intl402/Segmenter/prototype/resolvedOptions/order.js" = "I3"
 
 ["Intl.DateTimeFormat"]
-"test/intl402/DateTimeFormat/constructor-default-value.js" = "I4"
-"test/intl402/DateTimeFormat/instance-proto-and-extensible.js" = "I4"
-"test/intl402/DateTimeFormat/prototype/format/format-function-property-order.js" = "I4"
-"test/intl402/DateTimeFormat/prototype/format/throws-value-non-finite.js" = "I4"
 "test/intl402/DateTimeFormat/prototype/formatRange/date-same-returns-single-date.js" = "I4"
 "test/intl402/DateTimeFormat/prototype/formatToParts/dayPeriod-short-en.js" = "I4"
 
@@ -403,15 +403,9 @@
 "test/intl402/RelativeTimeFormat/prototype/resolvedOptions/caching.js" = "I5"
 
 ["Intl conformance"]
-"test/intl402/DateTimeFormat/prototype/constructor/prop-desc.js" = "I7"
-"test/intl402/DateTimeFormat/prototype/formatRangeToParts/length.js" = "I7"
-"test/intl402/DateTimeFormat/prototype/formatToParts/this-is-not-object-throws.js" = "I7"
-"test/intl402/DateTimeFormat/prototype/resolvedOptions/name.js" = "I7"
-"test/intl402/DateTimeFormat/supportedLocalesOf/name.js" = "I7"
 "test/intl402/DisplayNames/options-localeMatcher-invalid-throws.js" = "I7"
 "test/intl402/DisplayNames/prototype/prop-desc.js" = "I7"
 "test/intl402/DurationFormat/prototype/constructor/value.js" = "I7"
-"test/intl402/FallbackSymbol/per-realm.js" = "I7"
 "test/intl402/ListFormat/constructor/constructor/options-invalid.js" = "I7"
 "test/intl402/ListFormat/constructor/name.js" = "I7"
 "test/intl402/ListFormat/constructor/supportedLocalesOf/prop-desc.js" = "I7"

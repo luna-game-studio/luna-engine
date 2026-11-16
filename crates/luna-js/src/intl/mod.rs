@@ -18,6 +18,7 @@
 
 pub mod case;
 pub mod collator;
+pub mod datetime;
 pub mod decimal;
 pub mod locale;
 pub mod negotiate;
@@ -25,6 +26,7 @@ pub mod number;
 pub mod options;
 pub mod plural;
 pub mod segmenter;
+pub mod timezone;
 
 use crate::atom::{Atom, Name};
 use crate::heap::{Tracer, Value};
@@ -43,6 +45,7 @@ pub enum Slots {
     NumberFormat(Box<number::NumberFormatSlots>),
     PluralRules(Box<plural::PluralRulesSlots>),
     Collator(Box<collator::CollatorSlots>),
+    DateTimeFormat(Box<datetime::DateTimeFormatSlots>),
     Segmenter(segmenter::SegmenterSlots),
     Segments(Box<segmenter::SegmentsSlots>),
     SegmentIterator(segmenter::SegmentIteratorSlots),
@@ -54,6 +57,7 @@ impl Slots {
         match self {
             Slots::NumberFormat(slots) => slots.trace(tracer),
             Slots::Collator(slots) => slots.trace(tracer),
+            Slots::DateTimeFormat(slots) => slots.trace(tracer),
             Slots::Segments(slots) => slots.trace(tracer),
             Slots::SegmentIterator(slots) => slots.trace(tracer),
             Slots::Locale(_) | Slots::PluralRules(_) | Slots::Segmenter(_) => {}
@@ -68,6 +72,7 @@ impl Slots {
             Slots::NumberFormat(_) => 2048,
             Slots::PluralRules(_) => 512,
             Slots::Collator(_) => 512,
+            Slots::DateTimeFormat(_) => 4096,
             Slots::Segmenter(_) | Slots::SegmentIterator(_) => 64,
             Slots::Segments(slots) => 128 + slots.accounted(),
         }
@@ -88,6 +93,7 @@ pub(crate) fn install(rt: &mut Runtime) {
     locale::install(rt, &intl);
     number::install(rt, &intl);
     collator::install(rt, &intl);
+    datetime::install(rt, &intl);
     plural::install(rt, &intl);
     segmenter::install(rt, &intl);
     // Last, as official QuickJS has it.
@@ -233,10 +239,9 @@ fn supported_values_of(call: &mut Call<'_>, _: Value, args: &[Value]) -> Complet
     let rt = &mut *call.rt;
     let key = rt.to_string(&crate::builtins::arg(args, 0))?;
     let key = rt.ascii(&key)?.unwrap_or_default();
-    let Some(values) = negotiate::supported_values(&key) else {
+    let Some(texts) = negotiate::supported_values(&key) else {
         return Err(rt.range_error("Intl.supportedValuesOf takes calendar, collation, currency, numberingSystem, timeZone or unit"));
     };
-    let texts: Vec<String> = values.iter().map(ToString::to_string).collect();
     rt.charge(texts.len() as u64)?;
     Ok(rt.string_array(&texts).into())
 }

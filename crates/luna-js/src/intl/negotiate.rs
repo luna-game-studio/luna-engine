@@ -323,16 +323,17 @@ impl Runtime {
 
 /// `Intl.supportedValuesOf(key)`'s list for `key`, sorted, or `None` for a key it does
 /// not take.
-pub fn supported_values(key: &str) -> Option<Vec<&'static str>> {
-    let mut values: Vec<&'static str> = match key {
+pub fn supported_values(key: &str) -> Option<Vec<String>> {
+    let values: Vec<&'static str> = match key {
         "calendar" => CALENDARS.to_vec(),
         "collation" => COLLATIONS.to_vec(),
         "currency" => Vec::new(),
         "numberingSystem" => NUMBERING_SYSTEMS.to_vec(),
-        "timeZone" => vec!["UTC"],
+        "timeZone" => return Some(super::timezone::available()),
         "unit" => UNITS.to_vec(),
         _ => return None,
     };
+    let mut values: Vec<String> = values.into_iter().map(str::to_string).collect();
     values.sort_unstable();
     values.dedup();
     Some(values)

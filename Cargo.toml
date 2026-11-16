@@ -30,3 +30,9 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 3
 debug = false
+
+# A range pattern of ICU4X 2.4's data can name a field width whose names it does not load
+# (German's long dates); its debug assertion would end a test, where a release build writes
+# the range without the field and luna-js formats the two dates apart instead.
+[profile.dev.package.icu_datetime]
+debug-assertions = false

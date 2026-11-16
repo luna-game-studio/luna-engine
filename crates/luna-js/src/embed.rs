@@ -1,5 +1,5 @@
-//! What the embedder answers the engine: the current time, the local time zone and the
-//! default locale. A runtime without an embedder's answers has no clock, runs in UTC, as
+//! What the embedder answers the engine: the current time, the local time zone with its
+//! identifier, and the default locale. A runtime without an embedder's answers has no clock, runs in UTC, as
 //! `luna.script`'s, and speaks `en-US`.
 
 #![forbid(unsafe_code)]
@@ -19,6 +19,21 @@ pub trait Host: Send {
     /// The local time zone.
     fn time_zone(&mut self) -> TimeZone {
         TimeZone::Fixed(0.0)
+    }
+
+    /// The local time zone's identifier, what Intl formats in where a script names no zone:
+    /// an IANA name or an offset such as `+05:30`. One the engine's time-zone data lacks is
+    /// UTC. The default names a fixed `time_zone` by its offset, and a varying one as UTC: an
+    /// embedder with a varying zone names it here.
+    fn time_zone_id(&mut self) -> String {
+        match self.time_zone() {
+            TimeZone::Fixed(offset) if offset != 0.0 => {
+                let minutes = (offset / 60_000.0).round() as i64;
+                let sign = if minutes < 0 { '-' } else { '+' };
+                format!("{sign}{:02}:{:02}", minutes.abs() / 60, minutes.abs() % 60)
+            }
+            _ => "UTC".to_string(),
+        }
     }
 
     /// The default locale, a BCP 47 language tag: what Intl uses where a script names

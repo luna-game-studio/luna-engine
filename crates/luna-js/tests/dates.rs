@@ -317,7 +317,13 @@ fn to_string_to_utc_string_and_to_iso_string_print_ecma_262_s_formats() {
             TimeZone::Fixed(-KOLKATA),
             "print(new Date(0).toString(), new Date(0).toLocaleString(), new Date(0).toLocaleDateString(), new Date(0).toLocaleTimeString());"
         ),
-        "Wed Dec 31 1969 18:30:00 GMT-0530 12/31/1969, 06:30:00 PM 12/31/1969 06:30:00 PM\n"
+        match cfg!(feature = "intl") {
+            // Intl.DateTimeFormat's, in the host's zone.
+            true =>
+                "Wed Dec 31 1969 18:30:00 GMT-0530 12/31/1969, 6:30:00\u{202f}PM 12/31/1969 6:30:00\u{202f}PM\n",
+            false =>
+                "Wed Dec 31 1969 18:30:00 GMT-0530 12/31/1969, 06:30:00 PM 12/31/1969 06:30:00 PM\n",
+        }
     );
 }
 

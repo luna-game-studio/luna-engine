@@ -23,6 +23,10 @@ intl = [
     "dep:icu_collator",
     "dep:icu_casemap",
     "dep:icu_segmenter",
+    "dep:icu_datetime",
+    "dep:icu_calendar",
+    "dep:icu_time",
+    "dep:jiff",
 ]
 
 [dependencies]
@@ -44,6 +48,12 @@ icu_collator = { version = "2.4.0", default-features = false, features = ["compi
 icu_casemap = { version = "2.4.0", default-features = false, features = ["compiled_data"], optional = true }
 # Word segmentation by dictionary, without the LSTM models of `auto`.
 icu_segmenter = { version = "2.4.0", default-features = false, features = ["compiled_data"], optional = true }
+# Field bags and range formatting are `unstable` in 2.4.
+icu_datetime = { version = "2.4.0", default-features = false, features = ["compiled_data", "unstable"], optional = true }
+icu_calendar = { version = "2.4.0", default-features = false, features = ["compiled_data"], optional = true }
+icu_time = { version = "2.4.0", default-features = false, features = ["compiled_data", "alloc"], optional = true }
+# The offsets of time zones at an instant: the IANA database, bundled.
+jiff = { version = "0.2.39", default-features = false, features = ["std", "tzdb-bundle-always"], optional = true }
 oxc_allocator = "0.158"
 oxc_ast = "0.158"
 oxc_ast_visit = "0.158"
