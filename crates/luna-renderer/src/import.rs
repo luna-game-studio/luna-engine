@@ -112,12 +112,6 @@ impl Module for RenderImportModule {
             .docs_dir("crates/luna-renderer/docs/import")
             // The renderer owns the mesh and texture components the importers write.
             .requires(RENDERER, "*")
-            .contract_components(&[
-                ImageImport::NAME,
-                MeshImport::NAME,
-                SvgImport::NAME,
-                GltfImport::NAME,
-            ])
             .provides_api(MESH_IMPORTER, 0)
             .provides_api(IMAGE_IMPORTER, 0)
             .provides_api(LVGM_IMPORTER, 0)

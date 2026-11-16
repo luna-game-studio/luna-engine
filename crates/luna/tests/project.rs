@@ -42,8 +42,8 @@ fn counter_library() -> PathBuf {
 }
 
 /// The counter module's manifest without its docs.
-const COUNTER: &str = "[module counter]\nversion = \"0.1.0\"\nabi = \"2.4\"\n\
-                       provides.apis = [{name = counter.v1, minor = 0}]\n";
+const COUNTER: &str = "[module]\nname = \"counter\"\nversion = \"0.1.0\"\nabi = \"2.4\"\n\
+                       provides.apis = { \"counter.v1\" = 0 }\n";
 
 /// How many entities are named `name`.
 fn named(app: &mut App, name: &str) -> usize {
@@ -119,8 +119,8 @@ fn an_unknown_module_name_in_a_project_is_an_error_listing_the_linked_ones() {
 
 #[test]
 fn module_dirs_load_native_and_script_module_manifests() {
-    let script_manifest = "[module test.script]\nversion = \"0.1.0\"\n\n\
-                           [when tested]\nversion = \"0.2.0\"\n";
+    let script_manifest = "[module]\nname = \"test.script\"\nversion = \"0.1.0\"\n\
+                           script = \"main.ts\"\n\n[module.when.tested]\nversion = \"0.2.0\"\n";
     let path = project(
         "module-dirs",
         &[
@@ -129,9 +129,12 @@ fn module_dirs_load_native_and_script_module_manifests() {
                 "[project]\nname = \"Dirs\"\ntags = [\"tested\"]\nmodules = [\"luna.script\"]\n\n\
                  [project.when.tested]\nmodule_dirs = [\"modules\"]\n",
             ),
-            ("modules/script/script.luna", script_manifest),
-            ("modules/script/script.ts", "export function load() {}\n"),
-            ("modules/native/counter.luna", COUNTER),
+            ("modules/script/module.toml", script_manifest),
+            ("modules/script/main.ts", "export function load() {}\n"),
+            (
+                "modules/native/module.toml",
+                &format!("{COUNTER}library = \"counter\"\n"),
+            ),
         ],
     );
     let native = path.parent().unwrap().join(format!(
@@ -143,6 +146,89 @@ fn module_dirs_load_native_and_script_module_manifests() {
     let app = Project::open(&path).unwrap().app(&[]).unwrap();
     assert_eq!(app.module("test.script").unwrap().manifest.version, "0.2.0");
     assert!(app.module("counter").is_some());
+}
+
+#[test]
+fn a_module_toml_with_library_loads_the_native_library_beside_it() {
+    let manifest = format!("{COUNTER}library = \"counting\"\n");
+    let path = project(
+        "module-library",
+        &[
+            (
+                "luna.toml",
+                "[project]\nname = \"Library\"\nmodule_dirs = [\"mods\"]\n",
+            ),
+            ("mods/counting/module.toml", &manifest),
+        ],
+    );
+    let (prefix, ext) = (
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_EXTENSION,
+    );
+    let dir = path.parent().unwrap().join("mods/counting");
+    // The library is the one `library` names, not one named after the module.
+    std::fs::copy(
+        counter_library(),
+        dir.join(format!("{prefix}counting.{ext}")),
+    )
+    .unwrap();
+    let app = Project::open(&path).unwrap().app(&[]).unwrap();
+    let m = app.module("counter").unwrap().manifest;
+    assert_eq!(
+        (m.library.as_deref(), m.build),
+        (Some("counting"), luna::luna_app::Build::Native)
+    );
+
+    std::fs::remove_file(dir.join(format!("{prefix}counting.{ext}"))).unwrap();
+    let err = Project::open(&path).unwrap().app(&[]).err().unwrap();
+    assert!(err.contains(&format!("{prefix}counting.{ext}")), "{err}");
+}
+
+#[test]
+fn a_manifest_with_neither_script_nor_library_is_an_error_naming_both_keys() {
+    let path = project(
+        "module-neither",
+        &[
+            (
+                "luna.toml",
+                "[project]\nname = \"Neither\"\nmodule_dirs = [\"mods\"]\n",
+            ),
+            (
+                "mods/x/module.toml",
+                "[module]\nname = \"t.x\"\nversion = \"0.1.0\"\n",
+            ),
+        ],
+    );
+    let err = Project::open(&path).unwrap().app(&[]).err().unwrap();
+    assert!(
+        err.contains("mods/x/module.toml") && err.contains("`script`") && err.contains("`library`"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_manifest_with_both_script_and_library_is_an_error_naming_both_keys() {
+    let path = project(
+        "module-both",
+        &[
+            (
+                "luna.toml",
+                "[project]\nname = \"Both\"\nmodules = [\"luna.script\"]\nmodule_dirs = [\"mods\"]\n",
+            ),
+            (
+                "mods/x/module.toml",
+                "[module]\nname = \"t.x\"\nversion = \"0.1.0\"\nscript = \"x.ts\"\nlibrary = \"x\"\n",
+            ),
+            ("mods/x/x.ts", "export function load() {}\n"),
+        ],
+    );
+    let err = Project::open(&path).unwrap().app(&[]).err().unwrap();
+    assert!(
+        err.contains("mods/x/module.toml")
+            && err.contains("both `script`")
+            && err.contains("`library`"),
+        "{err}"
+    );
 }
 
 /// 你好世界, from Droid Sans Fallback.

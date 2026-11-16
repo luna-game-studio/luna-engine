@@ -391,11 +391,11 @@ pub unsafe extern "C" fn luna_module_begin(
 }
 
 /// Opens the C module the manifest JSON describes, creating and enabling it if it does not
-/// exist: the manifest holds the fields of a hot module's `<stem>.luna` manifest in JSON
-/// (`name`, `version`, `requires` as `[{name, version}]`, `provides`, `uses`, `contract`,
-/// `grants`, ...; unknown keys are invalid) and is resolved like any other module's, so a
-/// missing required module fails. A module created earlier is reopened and keeps its first
-/// manifest. Otherwise as `luna_module_begin`.
+/// exist: the manifest is a hot module's `module.toml` in its JSON form, `{"module": {"name",
+/// "version", "provides": {"apis": {<table>: <minor>}}, "uses", "grants", ...}, "requires":
+/// {<module>: <version range>}}` (unknown keys are invalid), and is resolved like any other
+/// module's, so a missing required module fails. A module created earlier is reopened and keeps
+/// its first manifest. Otherwise as `luna_module_begin`.
 ///
 /// # Safety
 /// `app` must be a live App; `manifest` must point to `manifest_len` bytes.
@@ -407,12 +407,16 @@ pub unsafe extern "C" fn luna_module_begin_manifest(
 ) -> LunaStatus {
     guard(|| {
         let json = json_arg(manifest, manifest_len, "manifest")?;
-        let manifest = serde_json::from_value(json).or_else(|e| {
-            err(
-                LUNA_ERR_INVALID,
-                format!("`manifest` is not a manifest: {e}"),
-            )
-        })?;
+        let tags = self::app(app)?.tags();
+        let file = luna_data::json::from_value(&json).map_err(|e| e[0].to_string());
+        let manifest = file
+            .and_then(|f| ModuleManifest::from_item(&f, &tags))
+            .or_else(|e| {
+                err(
+                    LUNA_ERR_INVALID,
+                    format!("`manifest` is not a manifest: {e}"),
+                )
+            })?;
         begin(self::app(app)?, manifest)
     })
 }

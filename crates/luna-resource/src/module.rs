@@ -141,7 +141,6 @@ impl Module for ResourceModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(RESOURCE, env!("CARGO_PKG_VERSION"))
             .docs_dir("crates/luna-resource/docs")
-            .contract_components(&["ResourceSettings"])
             .provides_api(resources_api::NAME, 0)
     }
 

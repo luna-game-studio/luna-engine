@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use luna_ecs::{
@@ -35,87 +36,31 @@ pub enum Determinism {
     Platform,
 }
 
-/// A module that must be enabled first, with a semver range its version must match. In a
-/// manifest file it is a `[requires <name> version=…]` section.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename = "requires", deny_unknown_fields)]
-pub struct Requirement {
-    pub name: String,
-    #[serde(serialize_with = "luna_format::attr")]
-    pub version: String,
-}
-
-/// An API table by versioned name and minor version.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ApiRef {
-    #[serde(serialize_with = "luna_format::word")]
-    pub name: String,
-    pub minor: u32,
-}
+/// API tables by versioned name, each with its minor version.
+pub type Apis = BTreeMap<String, u32>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Provides {
-    /// Labels other modules may order their systems against.
-    #[serde(serialize_with = "luna_format::word")]
-    pub labels: Vec<String>,
-    pub apis: Vec<ApiRef>,
+    pub apis: Apis,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Uses {
-    pub apis: Vec<ApiRef>,
+    pub apis: Apis,
 }
 
-/// The data a module owns. A name matches a registered name exactly or after its `crate::`
-/// prefix (`Spin` matches `game-spin::Spin`).
+/// The data a module's loads registered, by full name.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Contract {
-    #[serde(serialize_with = "luna_format::word")]
     pub components: Vec<String>,
-    #[serde(serialize_with = "luna_format::word")]
     pub channels: Vec<String>,
-    #[serde(serialize_with = "luna_format::word")]
     pub blobs: Vec<String>,
-    /// Components of the contract that the grant `gpu` opens to other modules (GPU data and
-    /// passes).
-    #[serde(serialize_with = "luna_format::word")]
-    pub gpu: Vec<String>,
 }
 
-impl Contract {
-    fn lists<'a>(&'a self, other: &'a Contract) -> [(&'a [String], &'a [String]); 3] {
-        [
-            (&self.components, &other.components),
-            (&self.channels, &other.channels),
-            (&self.blobs, &other.blobs),
-        ]
-    }
-
-    /// Names in `owned` that this contract does not list.
-    pub(crate) fn undeclared<'a>(
-        &'a self,
-        owned: &'a Contract,
-    ) -> impl Iterator<Item = &'a String> {
-        self.lists(owned).into_iter().flat_map(|(listed, got)| {
-            got.iter()
-                .filter(move |n| !listed.iter().any(|l| names_match(l, n)))
-        })
-    }
-
-    /// Names this contract lists that `owned` lacks.
-    pub(crate) fn missing<'a>(&'a self, owned: &'a Contract) -> impl Iterator<Item = &'a String> {
-        self.lists(owned).into_iter().flat_map(|(listed, got)| {
-            listed
-                .iter()
-                .filter(move |l| !got.iter().any(|n| names_match(l, n)))
-        })
-    }
-}
-
+/// Whether `name` is `listed` or ends in `::<listed>` (`Spin` matches `game-spin::Spin`).
 pub(crate) fn names_match(listed: &str, name: &str) -> bool {
     name == listed
         || name
@@ -123,18 +68,15 @@ pub(crate) fn names_match(listed: &str, name: &str) -> bool {
             .is_some_and(|(_, short)| short == listed)
 }
 
-/// What a module may touch beyond its own data contract.
+/// What a module may touch beyond its own data.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Grants {
     /// Owners whose input components it may write.
-    #[serde(serialize_with = "luna_format::word")]
     pub registry_write: Vec<String>,
     /// Channels of other modules it may send to.
-    #[serde(serialize_with = "luna_format::word")]
     pub send: Vec<String>,
     /// Capability areas it may invoke.
-    #[serde(serialize_with = "luna_format::word")]
     pub invoke: Vec<String>,
     pub gpu: bool,
     pub modules: bool,
@@ -162,8 +104,9 @@ impl Default for Limits {
     }
 }
 
-/// What the host reads before running any of a module's code. Hot and script modules ship it as
-/// `<file stem>.luna` beside the library or entry file, in its text form (kind `module`).
+/// What the host reads before running any of a module's code. A hot or script module ships it
+/// as `module.toml` in its directory: this as its `[module]` table, and `requires` as a
+/// `[requires]` table of its own. Static modules build it in Rust.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModuleManifest {
@@ -173,31 +116,50 @@ pub struct ModuleManifest {
     pub version: String,
     /// The host ABI `major.minor` the module needs: the major must match, the minor be at most
     /// the host's. `None` for static modules, which are built with the host.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub abi: Option<String>,
-    #[serde(default)]
+    /// How its code is loaded; the host sets it, no file does.
+    #[serde(skip)]
     pub build: Build,
+    /// A script module's entry file, relative to the manifest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<String>,
+    /// A native module's library beside the manifest: `<prefix><library>.<ext>` or
+    /// `<library>.<ext>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library: Option<String>,
     #[serde(default)]
     pub determinism: Determinism,
-    #[serde(default)]
-    pub requires: Vec<Requirement>,
+    /// The modules that must be enabled first, by name, each with a semver range its version
+    /// must match (`^1.2`, `*`).
+    #[serde(skip)]
+    pub requires: BTreeMap<String, String>,
     #[serde(default)]
     pub provides: Provides,
     #[serde(default)]
     pub uses: Uses,
-    /// `None` until the module lists its data; from then on `load` may register nothing else.
-    #[serde(default)]
-    pub contract: Option<Contract>,
     #[serde(default)]
     pub grants: Grants,
     /// Applied when the module runs sandboxed.
     #[serde(default)]
     pub limits: Limits,
     /// The module's doc directory: `crates/<crate>/docs` for static modules (relative to the
-    /// docs root), relative to the manifest file for hot and script modules, which load every
-    /// `*.luna` in it.
-    #[serde(default)]
+    /// docs root), relative to the manifest file for hot and script modules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub docs: Option<String>,
+    /// Components of the module that the grant `gpu` opens to other modules (GPU data and
+    /// passes).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open_to_gpu: Vec<String>,
+}
+
+/// A manifest file: its `[module]` and `[requires]` tables.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ManifestFile {
+    module: ModuleManifest,
+    #[serde(default)]
+    requires: BTreeMap<String, String>,
 }
 
 impl ModuleManifest {
@@ -207,102 +169,83 @@ impl ModuleManifest {
             version: version.into(),
             abi: None,
             build: Build::Static,
+            script: None,
+            library: None,
             determinism: Determinism::None,
-            requires: Vec::new(),
+            requires: BTreeMap::new(),
             provides: Provides::default(),
             uses: Uses::default(),
-            contract: None,
             grants: Grants::default(),
             limits: Limits::default(),
             docs: None,
+            open_to_gpu: Vec::new(),
         }
     }
 
-    /// Parses a manifest file: `[module <name>]` with the fields as lines, and a
-    /// `[requires <module> version=…]` section per requirement. `[when]` sections apply for
-    /// `tags`, the active feature tags ([`tags`]). Errors start with their `line:col`.
-    pub fn from_text<T: AsRef<str>>(text: &str, tags: &[T]) -> Result<Self, String> {
-        let doc = luna_format::parse(text).map_err(|e| e.to_string())?;
-        if doc.sections.first().is_none_or(|s| s.kind != "module") {
-            return Err("a module manifest starts with `[module <name>]`".into());
-        }
-        luna_format::from_document(&doc.resolve(tags)).map_err(|e| e.to_string())
-    }
-
-    /// The manifest file's canonical text; fields at their default are left out.
-    pub fn to_text(&self) -> String {
-        use luna_format::{Line, Op, Value};
-        let doc = |m: &ModuleManifest| {
-            luna_format::to_document(m, "module").expect("manifests have a text form")
+    /// Reads a manifest from the model of its file: the `[module]` table and the `[requires]`
+    /// table, `when` tables applied for `tags`, the active feature tags ([`tags`]). Errors are
+    /// lines of `line:col: message` (`1:1` for the file as a whole), or a JSON Pointer for JSON.
+    pub fn from_item<T: AsRef<str>>(file: &luna_data::Item, tags: &[T]) -> Result<Self, String> {
+        let lines = |errors: Vec<luna_data::Diagnostic>| {
+            let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
+            lines.join("\n")
         };
-        let (mut out, default) = (doc(self), doc(&ModuleManifest::new("", "")));
-        let lines = &mut out.sections[0].lines;
-        let defaults = &default.sections[0].lines;
-        lines.retain(|l| {
-            !matches!(&l.op, Op::Set(Value::List(v)) if v.is_empty())
-                && !defaults.iter().any(|d| d.key == l.key && d.op == l.op)
-        });
-        // A contract that lists nothing still limits what the module may register.
-        if self.contract.is_some() && !lines.iter().any(|l| l.key.starts_with("contract.")) {
-            let later = ["grants.", "limits.", "docs"];
-            let at = lines
-                .iter()
-                .position(|l| later.iter().any(|k| l.key.starts_with(k)));
-            let line = Line::set("contract.components", Value::List(Vec::new()));
-            lines.insert(at.unwrap_or(lines.len()), line);
+        let file = luna_data::when::resolve(file, tags).map_err(lines)?;
+        if file.as_table().is_none_or(|t| t.get("module").is_none()) {
+            return Err("1:1: a module manifest has a `[module]` table: name, version, ...".into());
         }
-        luna_format::write(&out)
+        let ManifestFile {
+            mut module,
+            requires,
+        } = luna_data::from_item(&file).map_err(lines)?;
+        module.requires = requires;
+        Ok(module)
+    }
+
+    /// Reads a manifest file's JSON form (`{"module": {...}, "requires": {...}}`), what linked
+    /// modules embed and packs and C carry.
+    pub fn from_json<T: AsRef<str>>(text: &str, tags: &[T]) -> Result<Self, String> {
+        let file = luna_data::json::parse(text).map_err(|e| e[0].to_string())?;
+        Self::from_item(&file, tags)
+    }
+
+    /// Reads `module.toml`'s text. The web build reads no TOML and refuses it.
+    pub fn from_text<T: AsRef<str>>(text: &str, tags: &[T]) -> Result<Self, String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (text, tags);
+            Err("1:1: the web build reads no TOML; it takes a manifest's JSON form".into())
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let file = luna_data::toml::parse(text).map_err(|e| {
+                let lines: Vec<String> = e.iter().map(ToString::to_string).collect();
+                lines.join("\n")
+            })?;
+            Self::from_item(&file, tags)
+        }
     }
 
     /// Requires module `name` at a version matching the semver range `version` (`^1.2`, `*`).
     pub fn requires(mut self, name: impl Into<String>, version: impl Into<String>) -> Self {
-        self.requires.push(Requirement {
-            name: name.into(),
-            version: version.into(),
-        });
-        self
-    }
-
-    pub fn provides_label(mut self, label: impl Into<String>) -> Self {
-        self.provides.labels.push(label.into());
+        self.requires.insert(name.into(), version.into());
         self
     }
 
     pub fn provides_api(mut self, name: impl Into<String>, minor: u32) -> Self {
-        let name = name.into();
-        self.provides.apis.push(ApiRef { name, minor });
+        self.provides.apis.insert(name.into(), minor);
         self
     }
 
     /// Uses an API table at `minor` or later; its provider becomes a dependency.
     pub fn uses_api(mut self, name: impl Into<String>, minor: u32) -> Self {
-        let name = name.into();
-        self.uses.apis.push(ApiRef { name, minor });
+        self.uses.apis.insert(name.into(), minor);
         self
     }
 
-    pub fn contract_components(mut self, names: &[&str]) -> Self {
-        let c = self.contract.get_or_insert_default();
-        c.components.extend(names.iter().map(|n| n.to_string()));
-        self
-    }
-
-    pub fn contract_channels(mut self, names: &[&str]) -> Self {
-        let c = self.contract.get_or_insert_default();
-        c.channels.extend(names.iter().map(|n| n.to_string()));
-        self
-    }
-
-    pub fn contract_blobs(mut self, names: &[&str]) -> Self {
-        let c = self.contract.get_or_insert_default();
-        c.blobs.extend(names.iter().map(|n| n.to_string()));
-        self
-    }
-
-    /// Opens these contract components to modules granted `gpu`.
-    pub fn contract_gpu(mut self, names: &[&str]) -> Self {
-        let c = self.contract.get_or_insert_default();
-        c.gpu.extend(names.iter().map(|n| n.to_string()));
+    /// Opens these of its components to modules granted `gpu`.
+    pub fn open_to_gpu(mut self, names: &[&str]) -> Self {
+        self.open_to_gpu.extend(names.iter().map(|n| n.to_string()));
         self
     }
 
@@ -541,10 +484,10 @@ impl ModuleContext<'_> {
         imp: Box<crate::api::ApiFn>,
     ) -> Result<(), ModuleError> {
         let m = self.manifest;
-        let listed = m.provides.apis.iter();
-        if !listed
-            .clone()
-            .any(|a| a.name == desc.name && a.minor <= desc.minor)
+        if m.provides
+            .apis
+            .get(&desc.name)
+            .is_none_or(|&l| l > desc.minor)
         {
             return Err(ModuleError::Denied(format!(
                 "module `{}` provides API `{}` minor {}, which its manifest's provides does not list",
@@ -580,8 +523,7 @@ impl ModuleContext<'_> {
     /// is later; resolution made its provider a dependency.
     pub(crate) fn use_api(&mut self, name: &str, minor: u32) -> Result<Api, ModuleError> {
         let module = &self.manifest.name;
-        let uses = self.manifest.uses.apis.iter();
-        let Some(listed) = uses.clone().find(|a| a.name == name).map(|a| a.minor) else {
+        let Some(&listed) = self.manifest.uses.apis.get(name) else {
             return Err(ModuleError::Denied(format!(
                 "module `{module}` does not list API `{name}` in its manifest's uses"
             )));
@@ -628,11 +570,6 @@ pub enum ModuleError {
     /// Not granted by the manifest: an API it does not list, a write or send its grants do not
     /// open, a write to an output or managed component.
     Denied(String),
-    /// `load` registered a component, channel or blob its manifest's contract does not list.
-    Undeclared {
-        module: String,
-        name: String,
-    },
     DuplicateCapability {
         id: String,
         owner: String,
@@ -693,10 +630,6 @@ impl std::fmt::Display for ModuleError {
                 luna_abi::ABI_MINOR
             ),
             ModuleError::Denied(m) => f.write_str(m),
-            ModuleError::Undeclared { module, name } => write!(
-                f,
-                "module `{module}` registered `{name}`, which its manifest's contract does not list"
-            ),
             ModuleError::DuplicateCapability { id, owner } => {
                 write!(f, "capability `{id}` is already registered by `{owner}`")
             }
@@ -782,4 +715,7 @@ pub struct ModuleInfo {
     pub state: ModuleState,
     pub systems: Vec<String>,
     pub capabilities: Vec<String>,
+    /// The components, channels and blobs its loads registered, which stay its own while it is
+    /// unloaded.
+    pub owned: Contract,
 }

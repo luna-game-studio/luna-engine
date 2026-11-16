@@ -10,7 +10,7 @@ use luna_app::{ApiCall, App, Module, ModuleContext, ModuleError, ModuleManifest,
 use luna_ecs::{Entity, Registry, Stage};
 
 /// The manifest tables of the `step_api` build, which uses `counter.step.v1`.
-const USES_STEP: &str = "\nuses.apis = [{name = \"counter.step.v1\", minor = 0}]\n";
+const USES_STEP: &str = "\nuses.apis = { \"counter.step.v1\" = 0 }\n";
 
 luna_ecs::component! {
     #[derive(Default)]

@@ -78,7 +78,7 @@ fn the_demo_runs_from_its_web_pack_alone() {
         ("fonts/LICENSE.Inter.txt", "raw"),
         ("video/clip.ogv", "import"),
         ("luna.json", "project"),
-        ("modules/counter/counter.luna", "module"),
+        ("modules/counter/module.json", "module"),
         ("modules/counter/counter.ts", "raw"),
         ("docs/example.counter_js.json", "docs"),
         ("docs/example.counter_js.zh-CN.json", "docs"),

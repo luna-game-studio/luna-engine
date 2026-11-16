@@ -47,8 +47,8 @@ text = "النتيجة: {points}"
 
 /// The module's manifest; switching the language writes `luna.i18n`'s settings, which its
 /// grants open.
-const MANIFEST: &str = "[module game.hud]\nversion = \"0.1.0\"\ngrants.registry_write = [\"luna.i18n\"]\n\n\
-                        [requires luna.i18n version=\"*\"]\n";
+const MANIFEST: &str = "[module]\nname = \"game.hud\"\nversion = \"0.1.0\"\nscript = \"hud.js\"\ngrants.registry_write = [\"luna.i18n\"]\n\n\
+                        [requires]\n\"luna.i18n\" = \"*\"\n";
 
 const SCRIPT: &str = r#"
 import { blob, capability, component, f64, i18n, system, u32, utf8 } from "luna";
@@ -98,7 +98,7 @@ fn module_dir(test: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("script-i18n-{test}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("strings")).unwrap();
-    std::fs::write(dir.join("hud.luna"), MANIFEST).unwrap();
+    std::fs::write(dir.join("module.toml"), MANIFEST).unwrap();
     std::fs::write(dir.join("hud.js"), SCRIPT).unwrap();
     std::fs::write(dir.join("strings/en.strings.toml"), EN).unwrap();
     std::fs::write(dir.join("strings/zh-CN.strings.toml"), ZH).unwrap();
@@ -112,7 +112,7 @@ fn app(test: &str) -> App {
     let mut app = App::new();
     app.add_module(I18nModule::default()).unwrap();
     app.add_module(ScriptHost).unwrap();
-    luna_script::load(&mut app, module_dir(test).join("hud.luna")).unwrap();
+    luna_script::load(&mut app, module_dir(test).join("module.toml")).unwrap();
     app
 }
 
@@ -357,9 +357,8 @@ fn set_language_needs_the_grant_that_opens_luna_i18n_s_settings() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("script-i18n-grant-none");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let manifest =
-        "[module game.bare]\nversion = \"0.1.0\"\n\n[requires luna.i18n version=\"*\"]\n";
-    std::fs::write(dir.join("bare.luna"), manifest).unwrap();
+    let manifest = "[module]\nname = \"game.bare\"\nversion = \"0.1.0\"\nscript = \"bare.js\"\n\n[requires]\n\"luna.i18n\" = \"*\"\n";
+    std::fs::write(dir.join("module.toml"), manifest).unwrap();
     let js = r#"import { capability, i18n } from "luna";
 export function load() {
   capability({ id: "bare.language.set", effects: "mutating", summary: "Asks for a language." },
@@ -367,7 +366,7 @@ export function load() {
 }
 "#;
     std::fs::write(dir.join("bare.js"), js).unwrap();
-    luna_script::load(&mut app, dir.join("bare.luna")).unwrap();
+    luna_script::load(&mut app, dir.join("module.toml")).unwrap();
 
     let err = app
         .invoke("bare.language.set", json!({ "tag": "ar" }))
@@ -452,7 +451,7 @@ fn a_table_added_to_or_removed_from_a_script_module_s_strings_is_read_while_the_
     settings.unwrap().watch_ms = 1;
     app.add_module(I18nModule::default()).unwrap();
     app.add_module(ScriptHost).unwrap();
-    luna_script::load(&mut app, dir.join("hud.luna")).unwrap();
+    luna_script::load(&mut app, dir.join("module.toml")).unwrap();
     app.update();
     assert_eq!(luna_i18n::languages(&app.registry), ["en", "zh-CN"]);
 

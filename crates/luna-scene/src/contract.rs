@@ -125,7 +125,7 @@ pub(crate) fn contract(
     let mut by_table: BTreeMap<(&str, u32, Option<&str>), Vec<String>> = BTreeMap::new();
     for i in importers {
         let apis = &exports.manifest.provides.apis;
-        if apis.iter().any(|a| a.name == i.table) {
+        if apis.contains_key(&i.table) {
             by_table
                 .entry((&i.table, i.version, i.settings.as_deref()))
                 .or_default()
@@ -389,9 +389,13 @@ pub(crate) mod files {
         Path::new(root).join(".luna-cache").join("contracts")
     }
 
+    /// One contract file as [`read_all`] reads it: its module, its index lines, its docs and
+    /// the module's build (`static`, `native`, `script` or `linked`).
+    pub(crate) type Read = (String, Vec<String>, luna_app::NotLoadedDocs, String);
+
     /// The index lines and docs of every contract file below `root`; files that are no valid
     /// contract are skipped with a message, since the module's next load writes them again.
-    pub(crate) fn read_all(root: &str) -> Vec<(String, Vec<String>, luna_app::NotLoadedDocs)> {
+    pub(crate) fn read_all(root: &str) -> Vec<Read> {
         let Ok(entries) = std::fs::read_dir(dir(root)) else {
             return Vec::new();
         };
@@ -405,10 +409,13 @@ pub(crate) mod files {
             let read = std::fs::read_to_string(&p).map_err(|e| e.to_string());
             let parsed =
                 read.and_then(|t| luna_data::json::parse(&t).map_err(|e| e[0].to_string()));
-            let found =
-                parsed.and_then(|f| Ok((super::index(&f)?, super::docs(&f.to_json(), root))));
+            let found = parsed.and_then(|f| {
+                let build = f.as_table().and_then(|t| t.get("build")?.as_str());
+                let build = build.unwrap_or("static").to_string();
+                Ok((super::index(&f)?, super::docs(&f.to_json(), root), build))
+            });
             match found {
-                Ok(((module, lines), docs)) => out.push((module, lines, docs)),
+                Ok(((module, lines), docs, build)) => out.push((module, lines, docs, build)),
                 Err(e) => eprintln!("skipping contract file {}: {e}", p.display()),
             }
         }

@@ -191,7 +191,7 @@ pub fn forms(name: &str, source: &str) -> Forms {
 /// [`forms`] of a module that provides the API tables `provides` describe.
 pub fn forms_providing(name: &str, source: &str, provides: Vec<Value>) -> Forms {
     let (module, mut forms) = lowered(name, source, provides);
-    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
+    let manifest = format!("[module]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
     let built = luna_tsc::testing::build(&module, &manifest).unwrap();
     let rust = NativeLibrary::open(&built.library).unwrap();
     struct Refuse;

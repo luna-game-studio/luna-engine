@@ -1,6 +1,6 @@
-//! The manifest of a `[module."<name>"]` table among the files of its directory.
+//! The manifest of a `[module."<name>"]` table: `module.toml` in its directory.
 
-use luna_scene::{Form, ModuleSection, module_manifest};
+use luna_scene::{Form, ModuleSection, module_manifest_at};
 
 fn section(name: &str) -> ModuleSection {
     ModuleSection {
@@ -10,25 +10,51 @@ fn section(name: &str) -> ModuleSection {
     }
 }
 
-fn files(files: &[(&str, &str)]) -> Vec<(String, String)> {
-    let all = files.iter();
-    all.map(|(p, t)| (p.to_string(), t.to_string())).collect()
+/// A project root of its own with `module.toml` of `text` in `m/`, unless `text` is `None`.
+fn project(test: &str, text: Option<&str>) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!(
+        "luna-module-manifest-{test}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("m")).unwrap();
+    if let Some(text) = text {
+        std::fs::write(root.join("m/module.toml"), text).unwrap();
+    }
+    root
 }
 
 #[test]
-fn a_manifest_that_does_not_parse_is_reported_at_its_line_when_none_matches() {
-    let broken = "[module game.x]\nversion = \n";
-    let err = module_manifest(&section("game.x"), files(&[("m/a.luna", broken)])).unwrap_err();
-    assert!(err.starts_with("m/a.luna:2:"), "{err}");
+fn the_manifest_of_a_module_table_is_module_toml_in_its_directory() {
+    let root = project(
+        "found",
+        Some("[module]\nname = \"game.x\"\nversion = \"0.1.0\"\n"),
+    );
+    assert_eq!(
+        module_manifest_at(&root, &section("game.x")).unwrap(),
+        "m/module.toml"
+    );
 }
 
 #[test]
-fn two_manifests_of_one_module_in_its_directory_are_refused_by_name() {
-    let text = "[module game.x]\nversion = \"0.1.0\"\n";
-    let both = files(&[("m/a.luna", text), ("m/b.luna", text)]);
-    let err = module_manifest(&section("game.x"), both).unwrap_err();
+fn a_manifest_that_does_not_parse_is_reported_at_its_line() {
+    let root = project("broken", Some("[module]\nversion = \n"));
+    let err = module_manifest_at(&root, &section("game.x")).unwrap_err();
+    assert!(err.starts_with("m/module.toml:2:"), "{err}");
+}
+
+#[test]
+fn a_directory_holding_another_module_s_manifest_or_none_is_refused_naming_both() {
+    let root = project(
+        "other",
+        Some("[module]\nname = \"game.y\"\nversion = \"0.1.0\"\n"),
+    );
+    let err = module_manifest_at(&root, &section("game.x")).unwrap_err();
+    assert!(err.contains("game.x") && err.contains("game.y"), "{err}");
+    let root = project("none", None);
+    let err = module_manifest_at(&root, &section("game.x")).unwrap_err();
     assert!(
-        err.contains("m/a.luna") && err.contains("m/b.luna"),
+        err.contains("game.x") && err.contains("module.toml"),
         "{err}"
     );
 }

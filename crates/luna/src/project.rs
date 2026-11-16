@@ -396,9 +396,19 @@ impl Project {
         let tags: Vec<&str> = self.tags.iter().map(String::as_str).collect();
         app.add_tags(&tags);
         let root = self.root.to_string_lossy();
+        // What the build links in, a contract file of anything else serves no docs.
+        let mut statics: Vec<String> = (engine.iter().map(|(n, _)| n.to_string()))
+            .chain(linked.iter().map(|(n, _)| n.to_string()))
+            .collect();
+        let app_tags = app.tags();
+        let linked_names = natives
+            .iter()
+            .map(|n| ModuleManifest::from_json(n.manifest, &app_tags));
+        statics.extend(linked_names.filter_map(Result::ok).map(|m| m.name));
         let assets = luna_scene::AssetsModule::new(root)
             .with_project(self.model())
-            .with_packs(self.packs.clone());
+            .with_packs(self.packs.clone())
+            .with_static_modules(statics);
         let added = app
             .add_module(luna_scene::SceneModule)
             .and_then(|()| app.add_module(assets));
@@ -480,7 +490,7 @@ impl Project {
         let tags = app.tags();
         let mut named = Vec::new();
         for l in linked {
-            let manifest = ModuleManifest::from_text(l.manifest, &tags)
+            let manifest = ModuleManifest::from_json(l.manifest, &tags)
                 .map_err(|e| format!("a linked module library's manifest: {e}"))?;
             add_library(app, &manifest.name, Library::Linked(*l));
             named.push(manifest.name);
@@ -488,10 +498,10 @@ impl Project {
         let dir = self.library_dir();
         for s in &self.module_sections {
             // One without its manifest fails as it loads.
-            let Ok((manifest, _)) = self.manifest_of(s) else {
+            let Ok((_, manifest)) = self.manifest_of(s, &tags) else {
                 continue;
             };
-            if self.script_entry(&manifest).is_none() {
+            if manifest.script.is_none() {
                 continue;
             }
             let file = dir
@@ -540,41 +550,37 @@ impl Project {
         }
     }
 
-    /// The manifest of the module of `section`, and its text: from [`Project::packs`] when there
-    /// are any, else found in its directory below the root.
-    fn manifest_of(&self, section: &luna_scene::ModuleSection) -> Result<(String, String), String> {
-        if self.packs.is_empty() {
-            return luna_scene::module_manifest_at(&self.root, section);
-        }
-        let prefix = match section.path.as_str() {
-            "" => String::new(),
-            dir => format!("{dir}/"),
+    /// The path and the manifest of the module of `section`, read for `tags`: `module.json`
+    /// of its directory in [`Project::packs`] when there are any, else its `module.toml` below
+    /// the root.
+    fn manifest_of<T: AsRef<str>>(
+        &self,
+        section: &luna_scene::ModuleSection,
+        tags: &[T],
+    ) -> Result<(String, ModuleManifest), String> {
+        let path = match self.packs.is_empty() {
+            true => luna_scene::module_manifest_at(&self.root, section)?,
+            false => {
+                let path = luna_scene::module_manifest_path(section, true);
+                let file = self.read(&path).map(|t| luna_data::json::parse(&t));
+                let file = file.transpose().map_err(|e| format!("{path}:{}", e[0]))?;
+                luna_scene::module_manifest(section, &path, file.as_ref())?;
+                path
+            }
         };
-        let direct = |p: &&str| {
-            p.strip_prefix(prefix.as_str())
-                .is_some_and(|f| !f.contains('/') && f.ends_with(".luna"))
-        };
-        let mut paths: Vec<&str> = (self.packs.iter())
-            .flat_map(|p| p.entries().map(|e| e.path).filter(direct))
-            .collect();
-        paths.sort();
-        paths.dedup();
-        let found = paths
-            .into_iter()
-            .filter_map(|p| Some((p.to_string(), self.read(p)?)));
-        luna_scene::module_manifest(section, found)
+        Ok((path.clone(), self.manifest(&path, tags)?))
     }
 
-    /// The script beside the manifest at `path` (`<stem>.ts` or `.js`), if there is one.
-    fn script_entry(&self, path: &str) -> Option<String> {
-        let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
-        let stem = file.strip_suffix(".luna").unwrap_or(file);
-        let entries = [".ts", ".js"].map(|ext| format!("{stem}{ext}"));
-        let at = |entry: &String| match dir {
-            "" => entry.clone(),
-            dir => format!("{dir}/{entry}"),
+    /// The manifest at `path`: TOML below the root, JSON in [`Project::packs`].
+    fn manifest<T: AsRef<str>>(&self, path: &str, tags: &[T]) -> Result<ModuleManifest, String> {
+        let text = self
+            .read(path)
+            .ok_or_else(|| format!("{path}: no such file"))?;
+        let manifest = match self.packs.is_empty() {
+            true => ModuleManifest::from_text(&text, tags),
+            false => ModuleManifest::from_json(&text, tags),
         };
-        entries.into_iter().find(|e| self.read(&at(e)).is_some())
+        manifest.map_err(|e| format!("{path}:{e}"))
     }
 
     /// The operations the packs hold, as `(module, JSON)` from `docs/<module>.json`, oldest
@@ -639,51 +645,60 @@ impl Project {
     }
 
     /// Loads the manifests of the `[module."…"]` tables and those below `module_dirs` of
-    /// modules no table lists: a script module (`<stem>.ts` or `.js` beside it) through
-    /// `luna.script`, a native one from its library beside it. Manifests are tried again while
-    /// some load, so one may need another found after it.
+    /// modules no table lists (`module.toml`, or `module.json` in a pack): one whose `script`
+    /// names its entry file through `luna.script`, one whose `library` names its library from
+    /// that library beside it. Manifests are tried again while some load, so one may need
+    /// another found after it.
     fn load_modules(&self, app: &mut App) -> Result<(), String> {
-        // The kind and name of a manifest's first section.
-        let header = |text: &str| {
-            let first = luna_format::parse(text).ok()?.sections.into_iter().next()?;
-            Some((first.kind, first.name))
-        };
-        // Each manifest, its text, and whether a `[module."…"]` table lists it.
-        let mut pending: Vec<(String, String, bool)> = Vec::new();
+        let tags = app.tags();
+        // A manifest that does not read fails the load, or with `keep_going` is reported and
+        // left out.
+        fn read<T>(manifest: Result<T, String>, keep_going: bool) -> Result<Option<T>, String> {
+            match manifest {
+                Err(e) if keep_going => {
+                    eprintln!("{e}");
+                    Ok(None)
+                }
+                m => m.map(Some),
+            }
+        }
+        // Each manifest's path, the manifest, and whether a `[module."…"]` table lists it.
+        let mut pending: Vec<(String, ModuleManifest, bool)> = Vec::new();
         for s in &self.module_sections {
             // A module crate a web build links in is there already.
             if app.module(&s.name).is_some() {
                 continue;
             }
-            let (path, text) = self.manifest_of(s)?;
-            pending.push((path, text, true));
+            if let Some((path, manifest)) = read(self.manifest_of(s, &tags), self.keep_going)? {
+                pending.push((path, manifest, true));
+            }
         }
-        let listed = |name: &Option<String>| {
-            let sections = self.module_sections.iter();
-            sections.map(|s| Some(&s.name)).any(|n| n == name.as_ref())
+        let file = match self.packs.is_empty() {
+            true => "module.toml",
+            false => "module.json",
         };
         let mut found = Vec::new();
         for dir in &self.module_dirs {
             for path in self.files_below(dir) {
-                let Some(text) = path.ends_with(".luna").then(|| self.read(&path)).flatten() else {
+                if path.rsplit('/').next() != Some(file) {
+                    continue;
+                }
+                let Some(manifest) = read(self.manifest(&path, &tags), self.keep_going)? else {
                     continue;
                 };
-                match header(&text) {
-                    Some((kind, name)) if kind == "module" && !listed(&name) => {
-                        found.push((path, text, false))
-                    }
-                    _ => {}
+                if !self.module_sections.iter().any(|s| s.name == manifest.name) {
+                    found.push((path, manifest, false));
                 }
             }
         }
-        found.sort();
+        found.sort_by(|a, b| a.0.cmp(&b.0));
         pending.extend(found);
         while !pending.is_empty() {
             let mut failed = Vec::new();
             let before = pending.len();
-            for (path, text, listed) in pending {
-                if let Err(e) = self.load_module(app, &path, &text, listed) {
-                    failed.push((path, text, listed, e));
+            for (path, manifest, listed) in pending {
+                if let Err(e) = self.load_module(app, &path, &manifest, listed) {
+                    failed.push((path, manifest, listed, e));
                 }
             }
             if failed.len() == before && self.keep_going {
@@ -696,25 +711,30 @@ impl Project {
                 let (path, _, _, e) = &failed[0];
                 return Err(format!("loading the module `{path}`: {e}"));
             }
-            pending = failed.into_iter().map(|(p, t, l, _)| (p, t, l)).collect();
+            pending = failed.into_iter().map(|(p, m, l, _)| (p, m, l)).collect();
         }
         Ok(())
     }
 
-    /// Loads the module of the manifest at `path` with `text`: a script module through
-    /// `luna.script`, else a native one from its library, which for a module crate a
-    /// `[module."…"]` table lists (`listed`) is in the tables' library directory, and else
-    /// beside the manifest.
+    /// Loads the module of `manifest`, at `path`: a script module through `luna.script`, else a
+    /// native one from its library, which for a module crate a `[module."…"]` table lists
+    /// (`listed`) is in the tables' library directory, and else beside the manifest.
     fn load_module(
         &self,
         app: &mut App,
         path: &str,
-        text: &str,
+        manifest: &ModuleManifest,
         listed: bool,
     ) -> Result<String, ModuleError> {
-        let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
-        let stem = file.strip_suffix(".luna").unwrap_or(file);
-        if let Some(entry) = self.script_entry(path) {
+        let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+        let name = &manifest.name;
+        if manifest.script.is_some() && manifest.library.is_some() {
+            return Err(ModuleError::Failed(format!(
+                "the manifest of `{name}` names both `script`, a script module's entry file, and \
+                 `library`, a native module's library; a module is one or the other"
+            )));
+        }
+        if manifest.script.is_some() {
             if self.packs.is_empty() {
                 return luna_script::load(app, self.root.join(path));
             }
@@ -725,23 +745,29 @@ impl Project {
                 .filter_map(|p| Some((p.strip_prefix(&prefix)?.to_string(), self.read(&p)?)))
                 .collect();
             let files = files.iter().map(|(p, t)| (p.as_str(), t.as_str()));
-            return luna_script::load_files(app, text, &entry, files);
+            let json = self.read(path).unwrap_or_default();
+            return luna_script::load_files(app, &json, files);
         }
         if listed {
-            let name =
-                ModuleManifest::from_text(text, &app.tags()).map_or(String::new(), |m| m.name);
             let Some(library) = self.library_dir() else {
                 return Err(ModuleError::Failed(format!(
                     "`{name}` is a module crate, and this build links in no library of it"
                 )));
             };
-            let library = library.join(luna_scene::library_file(&name));
+            let library = library.join(luna_scene::library_file(name));
             // Checked before the library opens: on a CPU without its level it would fault.
             if let Some(why) = luna_scene::library_cpu_refused(&library) {
                 return Err(ModuleError::Failed(format!("`{name}`: {why}")));
             }
-            return app.load_hot_module_with(library, text, &self.root.join(dir));
+            let at = self.root.join(dir);
+            return app.load_hot_module_with(library, manifest.clone(), &at);
         }
+        let Some(stem) = &manifest.library else {
+            return Err(ModuleError::Failed(format!(
+                "the manifest of `{name}` names neither `script`, a script module's entry file, \
+                 nor `library`, a native module's library"
+            )));
+        };
         let (prefix, ext) = (
             std::env::consts::DLL_PREFIX,
             std::env::consts::DLL_EXTENSION,
@@ -751,11 +777,11 @@ impl Project {
             .map(|f| self.root.join(dir).join(f))
             .find(|f| self.packs.is_empty() && f.is_file());
         match library {
-            Some(library) => app.load_hot_module(library),
+            Some(library) => {
+                app.load_hot_module_with(library, manifest.clone(), &self.root.join(dir))
+            }
             None => Err(ModuleError::Failed(format!(
-                "no library `{prefix}{stem}.{ext}` and no script `{stem}.ts` beside it; \
-                 its manifest names module `{}`",
-                ModuleManifest::from_text(text, &app.tags()).map_or("?".into(), |m| m.name)
+                "`{name}`: no library `{prefix}{stem}.{ext}` or `{stem}.{ext}` beside its manifest"
             ))),
         }
     }

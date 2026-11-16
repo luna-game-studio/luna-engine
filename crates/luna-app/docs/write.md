@@ -7,10 +7,11 @@ refs = ["module.list", "schedule.list", "docs.get"]
 
 A new feature that loads, unloads, reloads and is described to agents like every engine module.
 
-1. Write the manifest: `<owner>.<area>` name, semver version, `requires`, `provides`, `uses`,
-   `contract` and `grants` (hot modules: `<stem>.luna` beside the file, `[module <name>]` with a
-   `[requires <module> version=…]` section per requirement).
-2. In `load`, register the contract's components, channels and blobs, the systems with their
+1. Write the manifest: `<owner>.<area>` name, semver version, `requires`, `provides`, `uses` and
+   `grants` (hot and script modules: `module.toml` in the module's directory, its `[module]`
+   table naming the `library` or the `script` entry file, and a `[requires]` table from module
+   name to version range).
+2. In `load`, register the module's components, channels and blobs, the systems with their
    declared access, the capabilities and the API tables. Keep state in the Registry; caches rebuild
    in `load`.
 3. Write the docs in the directory the manifest's `docs` names: an operation per task as

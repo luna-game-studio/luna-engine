@@ -12,7 +12,7 @@ fn counter_app() -> App {
     let mut app = app();
     luna_script::load(
         &mut app,
-        "../../examples/demo/assets/modules/counter/counter.luna",
+        "../../examples/demo/assets/modules/counter/module.toml",
     )
     .unwrap();
     app
@@ -31,7 +31,7 @@ fn a_script_module_registers_its_contract_and_systems() {
     let app = counter_app();
     let m = app.module("example.counter_js").unwrap();
     assert_eq!(m.manifest.build, luna_app::Build::Script);
-    assert_eq!(m.manifest.requires[0].name, luna_script::MODULE);
+    assert!(m.manifest.requires.contains_key(luna_script::MODULE));
     assert_eq!(
         m.systems,
         ["example.counter_js.increment", "example.counter_js.scale"]
@@ -39,17 +39,43 @@ fn a_script_module_registers_its_contract_and_systems() {
 }
 
 #[test]
-fn a_script_module_reads_its_luna_manifest() {
-    let app = counter_app();
-    let m = app.module("example.counter_js").unwrap().manifest;
-    assert_eq!(m.version, "0.1.0");
-    let contract = m.contract.unwrap();
-    assert_eq!(contract.channels, ["example.counter_js::Stepped"]);
+fn a_module_toml_with_script_loads_a_script_module_from_its_directory() {
+    let m = counter_app().module("example.counter_js").unwrap().manifest;
+    assert_eq!(
+        (m.version.as_str(), m.script.as_deref()),
+        ("0.1.0", Some("counter.ts"))
+    );
     assert_eq!(
         (m.limits.fuel_per_frame, m.limits.memory_mb),
         (10_000_000, 16)
     );
     assert!(m.docs.unwrap().ends_with("modules/counter/docs"));
+
+    // The entry is the file `script` names, below the manifest's directory.
+    let dir = std::env::temp_dir().join(format!("luna-script-entry-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    let manifest = "[module]\nname = \"t.entry\"\nversion = \"0.1.0\"\nscript = \"src/game.js\"\n";
+    std::fs::write(dir.join("module.toml"), manifest).unwrap();
+    let js = "import { capability } from \"luna\";\nexport function load() {\n  capability({ id: \"entry.get\", effects: \"read_only\", summary: \"Says hi.\" }, () => ({ hi: 1 }));\n}\n";
+    std::fs::write(dir.join("src/game.js"), js).unwrap();
+    let mut app = app();
+    assert_eq!(
+        luna_script::load(&mut app, dir.join("module.toml")).unwrap(),
+        "t.entry"
+    );
+    assert_eq!(
+        app.invoke("entry.get", json!({})).unwrap(),
+        json!({ "hi": 1 })
+    );
+
+    // A manifest without `script` is no script module.
+    let manifest = "[module]\nname = \"t.none\"\nversion = \"0.1.0\"\n";
+    std::fs::write(dir.join("module.toml"), manifest).unwrap();
+    let why = luna_script::load(&mut app, dir.join("module.toml"))
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains("names no `script`"), "{why}");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 const TESTED: &str = r#"
@@ -196,8 +222,9 @@ fn reload_keeps_registry_state_and_drops_module_variables() {
 fn a_changed_layout_migrates_on_reload() {
     let dir = std::env::temp_dir().join(format!("luna-script-migrate-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let manifest = dir.join("grow.luna");
-    std::fs::write(&manifest, "[module t.grow]\nversion = \"0.1.0\"\n").unwrap();
+    let manifest = dir.join("module.toml");
+    let text = "[module]\nname = \"t.grow\"\nversion = \"0.1.0\"\nscript = \"grow.js\"\n";
+    std::fs::write(&manifest, text).unwrap();
     let js = dir.join("grow.js");
     let v1 = r#"
         import { component, u32 } from "luna";
@@ -259,8 +286,8 @@ fn imports_reach_only_luna_and_the_modules_own_files() {
         ),
         ("lib/math.js", "export const twice = (x) => 2 * x;"),
     ];
-    let manifest = "[module t.files]\nversion = \"0.1.0\"\n";
-    luna_script::load_files(&mut app, manifest, "main.js", files).unwrap();
+    let manifest = "[module]\nname = \"t.files\"\nversion = \"0.1.0\"\n";
+    load_toml(&mut app, manifest, "main.js", files).unwrap();
 
     let outside = script(&mut app, "t.out", "", "import \"../other/x.js\";");
     assert!(
@@ -280,18 +307,18 @@ fn every_script_example_module_passes_check_docs() {
         app.add_module(luna_scene::SceneModule).unwrap();
         app.add_module(luna_physics_module::PhysicsModule::default())
             .unwrap();
-        luna_script::load(&mut app, "examples/turret/turret.luna").unwrap();
+        luna_script::load(&mut app, "examples/turret/module.toml").unwrap();
         app
     }
     fn orbit() -> App {
         let mut app = app();
-        luna_script::load(&mut app, "examples/orbit/orbit.luna").unwrap();
+        luna_script::load(&mut app, "examples/orbit/module.toml").unwrap();
         app
     }
     fn spin() -> App {
         let mut app = eval_app();
         app.add_module(luna_scene::SceneModule).unwrap();
-        luna_script::load(&mut app, "examples/guide/spin.luna").unwrap();
+        luna_script::load(&mut app, "examples/guide/module.toml").unwrap();
         app
     }
     let check = |make_app: fn() -> App, module: &str| {

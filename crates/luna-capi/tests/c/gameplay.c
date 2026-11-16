@@ -198,11 +198,8 @@ static LunaStatus apply_damage(void *user, const LunaChunk *chunk, LunaCommands 
 }
 
 static const char MANIFEST[] =
-    "{\"name\": \"game.combat\", \"version\": \"0.1.0\", \"requires\": ["
-    "{\"name\": \"luna.physics\", \"version\": \"^0.1\"},"
-    "{\"name\": \"luna.logic\", \"version\": \"^0.1\"}],"
-    "\"contract\": {\"components\": [" CONTRACT "Health\", " CONTRACT "DamageZone\", "
-    CONTRACT "Inside\"], \"channels\": [" CONTRACT "HitEvent\"]}}";
+    "{\"module\": {\"name\": \"game.combat\", \"version\": \"0.1.0\"},"
+    "\"requires\": {\"luna.physics\": \"^0.1\", \"luna.logic\": \"^0.1\"}}";
 static const char HEALTH[] =
     "{\"name\": " CONTRACT "Health\", \"size\": 8, \"align\": 4, \"flags\": [\"rollback\"],"
     "\"fields\": [{\"name\": \"current\", \"offset\": 0, \"kind\": \"f32\"},"

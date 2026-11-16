@@ -64,8 +64,6 @@ impl Module for VideoModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(VIDEO, env!("CARGO_PKG_VERSION"))
             .requires(UI, "*")
-            .contract_components(&["luna-video::VideoStream", "luna-video::VideoAudio"])
-            .contract_blobs(&[OGG_BLOB, PCM_BLOB])
             .provides_api(OGV_IMPORTER, 0)
             .docs_dir("crates/luna-video/docs")
     }

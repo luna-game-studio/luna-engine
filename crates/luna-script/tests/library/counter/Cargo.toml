@@ -19,3 +19,4 @@ luna-script-rt = { path = "../../../../luna-script-rt" }
 
 [build-dependencies]
 luna-tsc = { path = "../../../../luna-tsc" }
+luna-data = { path = "../../../../luna-data" }

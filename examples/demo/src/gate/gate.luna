@@ -1,3 +1,0 @@
-// The timing gate's script module, which the web build runs in Apps of its own.
-[module gate]
-version = "0.1.0"

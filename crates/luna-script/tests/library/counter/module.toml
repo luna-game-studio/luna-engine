@@ -1,0 +1,6 @@
+# The example counter script module with what the module-library tests exercise beside it;
+# `src/lib.rs` is its module library.
+[module]
+name = "example.counter_js"
+version = "0.1.0"
+script = "counter.ts"

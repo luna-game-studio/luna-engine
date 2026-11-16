@@ -727,6 +727,21 @@ fn asset_save_writes_a_description_s_text_as_given_with_the_id_of_its_source() {
 }
 
 #[test]
+fn asset_save_refuses_a_luna_module_manifest_and_names_module_toml() {
+    let root = project("save-luna-module", &[]);
+    let mut app = app(&root);
+    let text = "[module name=game.x version=\"0.1.0\"]\n";
+    let args = json!({ "path": "modules/x/x.luna", "text": text });
+    let err = app.invoke("asset.save", args).unwrap_err();
+    assert_eq!(err.status(), status::INVALID, "{err}");
+    assert!(
+        err.to_string().contains("module manifests `module.toml`"),
+        "{err}"
+    );
+    assert!(!root.join("modules/x/x.luna").exists());
+}
+
+#[test]
 fn asset_create_extracts_an_entity_and_rewrites_references_to_it() {
     let root = project("create", &[]);
     let mut app = app(&root);

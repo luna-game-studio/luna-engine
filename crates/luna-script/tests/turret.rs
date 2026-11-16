@@ -44,7 +44,7 @@ fn turret_app() -> App {
     let mut app = app();
     app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(PhysicsModule::default()).unwrap();
-    luna_script::load(&mut app, "examples/turret/turret.luna").unwrap();
+    luna_script::load(&mut app, "examples/turret/module.toml").unwrap();
     app
 }
 

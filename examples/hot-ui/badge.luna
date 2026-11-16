@@ -1,7 +1,0 @@
-// The badge module's manifest, read by the host before the module's code loads. It sits
-// beside the built file as `badge.luna` (next to `libbadge.so`).
-[module badge]
-version = "0.1.0"
-abi = "2.5"
-// Defines a widget kind by spawning a `luna-ui::UiKindDef` entity.
-grants.registry_write = [luna.ui]

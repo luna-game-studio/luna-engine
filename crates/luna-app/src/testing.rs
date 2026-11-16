@@ -92,9 +92,8 @@ pub fn check_capabilities(make_app: impl Fn() -> App, module: &str) -> Result<()
 pub const MAX_EXCLUSIVE_SYSTEMS: usize = 2;
 
 /// Checks that `module` keeps the module contract: its name is `<owner>.<area>`, its version
-/// is semver, it loaded in the App from `make_app`, the components, channels and blobs it
-/// registers match its manifest's `contract`, every label its systems carry is in
-/// `provides.labels`, and at most [`MAX_EXCLUSIVE_SYSTEMS`] systems skip declaring their access.
+/// is semver, it loaded in the App from `make_app`, and at most [`MAX_EXCLUSIVE_SYSTEMS`]
+/// systems skip declaring their access.
 ///
 /// Returns every problem found.
 pub fn check_module(make_app: impl Fn() -> App, module: &str) -> Result<(), Vec<String>> {
@@ -115,34 +114,6 @@ pub fn check_module(make_app: impl Fn() -> App, module: &str) -> Result<(), Vec<
     if state != Some(crate::ModuleState::Enabled) {
         problem(format!("is {state:?} after `make_app`, not enabled"));
     }
-    match &m.contract {
-        Some(c) => {
-            for name in c.missing(&rec.owned) {
-                problem(format!(
-                    "contract lists `{name}`, which it does not register"
-                ));
-            }
-            for name in c.undeclared(&rec.owned) {
-                problem(format!(
-                    "registers `{name}`, which its contract does not list"
-                ));
-            }
-        }
-        None => {
-            let o = &rec.owned;
-            if let Some(name) = o
-                .components
-                .iter()
-                .chain(&o.channels)
-                .chain(&o.blobs)
-                .next()
-            {
-                problem(format!(
-                    "registers `{name}` but its manifest has no contract"
-                ));
-            }
-        }
-    }
     let systems = app
         .schedule
         .systems()
@@ -150,12 +121,6 @@ pub fn check_module(make_app: impl Fn() -> App, module: &str) -> Result<(), Vec<
     let mut exclusive = 0;
     for (_, d) in systems {
         exclusive += d.exclusive as usize;
-        for label in d.labels.iter().filter(|l| !m.provides.labels.contains(l)) {
-            problem(format!(
-                "system `{}` has label `{label}`, which `provides.labels` does not list",
-                d.name
-            ));
-        }
     }
     if exclusive > MAX_EXCLUSIVE_SYSTEMS {
         problem(format!(

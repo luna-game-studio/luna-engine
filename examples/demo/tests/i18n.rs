@@ -533,6 +533,6 @@ fn in_en_xa_the_panel_stays_inside_the_window() {
 fn the_panel_module_requires_the_platform_whose_title_it_sets() {
     use luna::Module;
     let manifest = luna_demo::UiPanelModule.manifest();
-    let required: Vec<&str> = manifest.requires.iter().map(|r| r.name.as_str()).collect();
+    let required: Vec<&str> = manifest.requires.keys().map(String::as_str).collect();
     assert!(required.contains(&"luna.platform"), "{required:?}");
 }

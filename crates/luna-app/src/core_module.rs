@@ -48,7 +48,10 @@ fn module_list(app: &mut App, _: Value) -> Result<Value, CapError> {
                 json!({ "name": m.manifest.name, "version": m.manifest.version })
             } else {
                 let mut v = serde_json::to_value(&m.manifest).expect("manifests serialize");
+                v["build"] = json!(m.manifest.build);
+                v["requires"] = json!(m.manifest.requires);
                 v["plugin"] = json!(m.plugin);
+                v["owned"] = json!(m.owned);
                 v
             };
             v["state"] = json!(state_name(m.state));
@@ -175,10 +178,12 @@ impl Module for CoreModule {
                 title: "List modules".into(),
                 summary: "Lists every registered module with its manifest, plugin, state and what it owns.".into(),
                 description: "Modules are listed in dependency order with their manifest (version, build, determinism, \
-                              requires, provides, uses, contract, grants, docs). `state` is enabled, disabled, faulted, \
+                              requires, provides, uses, grants, docs). `state` is enabled, disabled, faulted, \
                               suspended (a module it depends on is disabled or faulted) or, for `luna.core`, core: the \
                               ECS, schedule and module host, which has no manifest. `systems` and `capabilities` are \
-                              what the module registered when it was last enabled; an unloaded module owns none."
+                              what the module registered when it was last enabled; an unloaded module owns none. \
+                              `owned` lists the components, channels and blobs its loads registered, which stay its \
+                              own while it is unloaded."
                     .into(),
                 keywords: strings(&["module", "plugin", "list", "status", "dependencies"]),
                 output_schema: Some(json!({ "type": "object", "properties": { "modules": { "type": "array" } } })),
@@ -224,7 +229,8 @@ impl Module for CoreModule {
             CapabilityDesc {
                 title: "Load hot module".into(),
                 summary: "Loads a hot module from a native shared library and enables it.".into(),
-                description: "The module name is the file name without extension and `lib` prefix. Its systems \
+                description: "Its manifest is the `module.toml` in the library's directory; without one the \
+                              module is named after the file, without extension and `lib` prefix. Its systems \
                               and capabilities appear right away; its components join the Registry by name. \
                               Hot modules are native shared libraries; the web build links source modules \
                               statically and extends further through scripts."

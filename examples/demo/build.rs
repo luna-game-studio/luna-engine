@@ -1,6 +1,7 @@
 //! Cooks the demo meshes into virtual geometry assets at build time, so the browser build (which
-//! has no mesh builder) embeds the same meshes as the native one, and lists the demo modules' doc
-//! files for them to embed.
+//! has no mesh builder) embeds the same meshes as the native one, lists the demo modules' doc
+//! files for them to embed, and for the browser build writes the JSON form of the script modules'
+//! manifests it embeds.
 
 use luna_vgeo::builder::{SourceMesh, build, cube_sphere};
 
@@ -30,6 +31,16 @@ fn main() {
             counter,
             "counter_compiled.rs",
         );
+        // The manifests of the script modules the web build runs, as JSON: it reads no TOML.
+        for manifest in [
+            "src/gate/module.toml",
+            "src/heap/module.toml",
+            "assets/modules/counter/module.toml",
+            "../../crates/luna-script/examples/orbit/module.toml",
+            "../gameplay/scripts/combat/module.toml",
+        ] {
+            luna_data::build::json(manifest);
+        }
     }
     luna_abi::docs::embed_files(&["docs/bodies", "docs/ui"]);
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());

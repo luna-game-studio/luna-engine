@@ -950,8 +950,8 @@ fn refresh_model(db: &Database, item: &mut Item) {
     }
 }
 
-/// Writes `.luna` file `path` (a module manifest, API description or contract) of the project in canonical form and returns the path
-/// and the id it has. A kind with ids keeps the id of the file it replaces, else the document's
+/// Writes `.luna` file `path` (an API description or contract) of the project in canonical form
+/// and returns the path and the id it has. A kind with ids keeps the id of the file it replaces, else the document's
 /// unless another file has it, else gets a new one. References get the paths where the project
 /// has their assets now.
 pub(crate) fn save(

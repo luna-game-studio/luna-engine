@@ -171,77 +171,56 @@ fn read<T: AsRef<str>>(
     Ok(out)
 }
 
-/// The manifest of `section`'s module among `manifests`, the path and text of the `.luna` files
-/// directly in its directory: the one whose header is `[module <name>]`.
-/// When none is, a file that does not parse is the error, at its `<file>:<line>:<col>`; two
-/// that are are refused by name.
-// shortcut: a manifest is found by its header while manifests are `.luna` files; once they are
-// `module.toml`, it is that file of the directory.
-pub fn module_manifest(
-    section: &ModuleSection,
-    manifests: impl IntoIterator<Item = (String, String)>,
-) -> Result<(String, String), String> {
-    let (mut found, mut others, mut broken) = (Vec::new(), Vec::new(), None);
-    for (path, text) in manifests {
-        let first = match luna_format::parse(&text) {
-            Ok(d) => d.sections.into_iter().next(),
-            Err(e) => {
-                broken.get_or_insert(format!("{path}:{e}"));
-                continue;
-            }
-        };
-        match first {
-            Some(s) if s.kind == "module" && s.name.as_deref() == Some(&section.name) => {
-                found.push((path, text));
-            }
-            Some(s) if s.kind == "module" => others.extend(s.name),
-            _ => {}
-        }
+/// The path of the manifest of `section`'s module from the project root:
+/// `<path>/module.toml`, or `<path>/module.json` in a pack (`json`).
+pub fn module_manifest_path(section: &ModuleSection, json: bool) -> String {
+    let file = if json { "module.json" } else { "module.toml" };
+    match section.path.as_str() {
+        "" => file.to_string(),
+        dir => format!("{dir}/{file}"),
     }
-    let (name, dir) = (&section.name, &section.path);
-    let dir = if dir.is_empty() { "." } else { dir };
-    if found.len() > 1 {
-        let paths: Vec<&str> = found.iter().map(|(p, _)| p.as_str()).collect();
-        let paths = paths.join("` and `");
-        return Err(format!(
-            "[module.\"{name}\"]: `{paths}` are both its manifest"
-        ));
-    }
-    if let Some(one) = found.pop() {
-        return Ok(one);
-    }
-    Err(match (broken, others.first()) {
-        (Some(broken), _) => broken,
-        (None, Some(other)) => {
-            format!("[module.\"{name}\"]: `{dir}` holds the manifest of `{other}`, not of `{name}`")
-        }
-        (None, None) => format!("[module.\"{name}\"]: `{dir}` holds no module manifest"),
-    })
 }
 
-/// [`module_manifest`] of `section` in the project at `root`, read from its files.
-pub fn module_manifest_at(
-    root: &Path,
+/// Checks that `file`, the model of the manifest at `path` (or `None` when there is none), is
+/// the manifest of `section`'s module: one that does not exist or names another module is an
+/// error naming both.
+pub fn module_manifest(
     section: &ModuleSection,
-) -> Result<(String, String), String> {
-    let mut found = Vec::new();
-    for item in std::fs::read_dir(root.join(&section.path))
-        .into_iter()
-        .flatten()
-        .flatten()
-    {
-        let file = item.file_name().to_string_lossy().into_owned();
-        if !file.ends_with(".luna") || !item.path().is_file() {
-            continue;
-        }
-        let path = match section.path.as_str() {
-            "" => file,
-            dir => format!("{dir}/{file}"),
-        };
-        if let Ok(text) = std::fs::read_to_string(item.path()) {
-            found.push((path, text));
-        }
+    path: &str,
+    file: Option<&Item>,
+) -> Result<(), String> {
+    let (name, dir) = (&section.name, &section.path);
+    let dir = if dir.is_empty() { "." } else { dir };
+    let Some(file) = file else {
+        return Err(format!(
+            "[module.\"{name}\"]: `{dir}` holds no `module.toml`"
+        ));
+    };
+    let named = file
+        .as_table()
+        .and_then(|t| t.get("module")?.as_table()?.get("name")?.as_str());
+    match named {
+        Some(n) if n == name => Ok(()),
+        Some(other) => Err(format!(
+            "[module.\"{name}\"]: `{path}` is the manifest of `{other}`, not of `{name}`"
+        )),
+        None => Err(format!("{path}: its `[module]` table names no module")),
     }
-    found.sort();
-    module_manifest(section, found)
+}
+
+/// The path of the manifest of `section`'s module in the project at `root` (see
+/// [`module_manifest_path`]), checked with [`module_manifest`]; a manifest that does not parse
+/// is the error, at its `<file>:<line>:<col>`.
+pub fn module_manifest_at(root: &Path, section: &ModuleSection) -> Result<String, String> {
+    let path = module_manifest_path(section, false);
+    let file = match std::fs::read_to_string(root.join(&path)) {
+        Ok(text) => {
+            let file = crate::database::parse_toml(&text);
+            Some(file.map_err(|e| format!("{path}:{}", e[0]))?)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("{path}: {e}")),
+    };
+    module_manifest(section, &path, file.as_ref())?;
+    Ok(path)
 }

@@ -886,7 +886,7 @@ fn a_module_is_typed_from_contract_files_without_an_app() {
     drop(app);
 
     let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let manifest = workspace.join("examples/gameplay/scripts/combat/combat.luna");
+    let manifest = workspace.join("examples/gameplay/scripts/combat/module.toml");
     let out = root.join("out");
     std::fs::create_dir_all(&out).unwrap();
     let contracts = root.join(".luna-cache/contracts");
@@ -916,12 +916,12 @@ fn a_module_is_typed_from_contract_files_without_an_app() {
     std::fs::write(root.join("luna.toml"), "[project]\nname = \"Typed\"\n").unwrap();
     let inside = root.join("scripts/combat");
     std::fs::create_dir_all(&inside).unwrap();
-    for file in ["combat.luna", "combat.ts"] {
+    for file in ["module.toml", "combat.ts"] {
         std::fs::copy(manifest.parent().unwrap().join(file), inside.join(file)).unwrap();
     }
     let found = root.join("found");
     std::fs::create_dir_all(&found).unwrap();
-    luna_tsc::build_at(&inside.join("combat.luna"), None, &found, None).unwrap();
+    luna_tsc::build_at(&inside.join("module.toml"), None, &found, None).unwrap();
     let found = std::fs::read_to_string(found.join("luna_compiled.rs")).unwrap();
     assert!(found == built, "the Rust differs");
 
@@ -939,7 +939,7 @@ fn a_module_built_without_a_contracts_directory_watches_where_its_project_keeps_
     let combat = workspace.join("examples/gameplay/scripts/combat");
     let copy = |dir: &std::path::Path| {
         std::fs::create_dir_all(dir).unwrap();
-        for file in ["combat.luna", "combat.ts"] {
+        for file in ["module.toml", "combat.ts"] {
             std::fs::copy(combat.join(file), dir.join(file)).unwrap();
         }
     };
@@ -954,7 +954,7 @@ fn a_module_built_without_a_contracts_directory_watches_where_its_project_keeps_
     copy(&inside);
     let out = root.join("out");
     std::fs::create_dir_all(&out).unwrap();
-    let lines = luna_tsc::build_at(&inside.join("combat.luna"), None, &out, None).unwrap();
+    let lines = luna_tsc::build_at(&inside.join("module.toml"), None, &out, None).unwrap();
     let watched = |p: std::path::PathBuf| format!("cargo:rerun-if-changed={}", p.display());
     assert!(
         has(&lines, watched(project.join("luna.toml"))),
@@ -972,6 +972,6 @@ fn a_module_built_without_a_contracts_directory_watches_where_its_project_keeps_
     // No project above it: the directory a project file would be in is watched.
     let alone = root.join("alone/combat");
     copy(&alone);
-    let lines = luna_tsc::build_at(&alone.join("combat.luna"), None, &out, None).unwrap();
+    let lines = luna_tsc::build_at(&alone.join("module.toml"), None, &out, None).unwrap();
     assert!(has(&lines, watched(alone.clone())), "{lines:#?}");
 }

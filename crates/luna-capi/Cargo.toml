@@ -11,6 +11,8 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 luna = { path = "../luna" }
 luna-abi = { path = "../luna-abi" }
 luna-app = { path = "../luna-app" }
+# Reads the manifest JSON `luna_module_begin_manifest` takes.
+luna-data = { path = "../luna-data" }
 luna-ecs = { path = "../luna-ecs" }
 luna-physics-module = { path = "../luna-physics-module" }
 luna-renderer = { path = "../luna-renderer" }

@@ -27,7 +27,7 @@ fn copy(test: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("docs/component")).unwrap();
     let files = [
-        "armor.luna",
+        "module.toml",
         "armor.ts",
         "armor.test.ts",
         "docs/zh-CN.docs.toml",
@@ -63,7 +63,7 @@ fn armor_in(dir: &Path, form: Form, before: impl FnOnce(&mut App)) -> Result<App
     let library = Library::Linked(luna_example_armor::linked());
     luna_script::add_library(&mut app, MODULE, library);
     luna_script::set_form(&mut app, MODULE, form).unwrap();
-    luna_script::load(&mut app, dir.join("armor.luna")).map_err(|e| e.to_string())?;
+    luna_script::load(&mut app, dir.join("module.toml")).map_err(|e| e.to_string())?;
     Ok(app)
 }
 
@@ -226,7 +226,7 @@ fn a_component_declared_by_both_parts_with_different_layouts_is_a_conflict() {
     let out = dir.join("out");
     std::fs::create_dir_all(&out).unwrap();
     let src = crate_dir().join("src");
-    let built = luna_tsc::build_at(&dir.join("armor.luna"), Some(&src), &out, None);
+    let built = luna_tsc::build_at(&dir.join("module.toml"), Some(&src), &out, None);
     let why = built.unwrap_err();
     assert!(
         why.starts_with("CONFLICT: component `game.armor::Armor`"),
@@ -344,7 +344,7 @@ fn a_reload_reloads_both_parts_and_migrates_changed_layouts() {
     let mut app = App::new();
     app.add_module(ScriptHost).unwrap();
     luna_script::add_library(&mut app, MODULE, Library::File(shared_library()));
-    luna_script::load(&mut app, dir.join("armor.luna")).unwrap();
+    luna_script::load(&mut app, dir.join("module.toml")).unwrap();
     let e = armored(&mut app, 0.5, 100.0, 10.0);
     app.update();
     assert_eq!(health(&app, e), 95.0);
@@ -394,7 +394,7 @@ fn the_interpreted_form_still_runs_the_rust_part() {
     // Without the library there is no Rust part, and the module does not load.
     let mut app = App::new();
     app.add_module(ScriptHost).unwrap();
-    let why = luna_script::load(&mut app, crate_dir().join("armor.luna")).unwrap_err();
+    let why = luna_script::load(&mut app, crate_dir().join("module.toml")).unwrap_err();
     assert!(why.to_string().contains("game.armor/rust"), "{why}");
 }
 
@@ -404,7 +404,7 @@ fn the_module_passes_its_tests_in_both_forms_with_equal_hashes() {
     let make = || {
         let mut app = App::new();
         app.add_module(ScriptHost).unwrap();
-        luna_script::load(&mut app, crate_dir().join("armor.luna")).unwrap();
+        luna_script::load(&mut app, crate_dir().join("module.toml")).unwrap();
         app
     };
     let checked =

@@ -580,8 +580,9 @@ fn when_overrides_follow_the_active_tags() {
     };
     assert_eq!(*app.registry.get::<TextImport>(a).unwrap(), expected);
 
-    let manifest = "[module game.m]\nversion = \"0.1.0\"\n\n[when loud]\nversion = \"0.2.0\"\n\n\
-                    [when quiet]\nversion = \"0.3.0\"\n";
+    let manifest = "[module]\nname = \"game.m\"\nversion = \"0.1.0\"\n\n\
+                    [module.when.loud]\nversion = \"0.2.0\"\n\n\
+                    [module.when.quiet]\nversion = \"0.3.0\"\n";
     let m = ModuleManifest::from_text(manifest, &app.tags()).unwrap();
     assert_eq!(m.version, "0.2.0");
 }
@@ -1195,7 +1196,10 @@ fn cooking_project(test: &str, package: &str) -> PathBuf {
             ),
             ("docs/readme.md", "read me"),
             ("docs/hidden.md", "hidden"),
-            ("modules/m/m.luna", "[module m]\nversion = \"0.1.0\"\n"),
+            (
+                "modules/m/module.toml",
+                "[module]\nname = \"m\"\nversion = \"0.1.0\"\nscript = \"m.ts\"\n",
+            ),
             ("modules/m/m.ts", "export function load() {}\n"),
             ("modules/m/docs/m.luna", "[docs]\n"),
             ("packages/web.package.toml", package),
@@ -1238,8 +1242,8 @@ fn cooking_collects_the_main_scene_and_everything_it_references() {
         kinds,
         [
             ("luna.json", "project"),
-            ("modules/m/m.luna", "module"),
             ("modules/m/m.ts", "raw"),
+            ("modules/m/module.json", "module"),
             ("a.txt", "import"),
             ("scenes/main.scene.toml", "scene"),
             ("lines/one.line.toml", "line"),

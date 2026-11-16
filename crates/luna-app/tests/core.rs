@@ -54,17 +54,18 @@ fn modules_are_listed_and_toggled_through_capabilities() {
     };
     assert_eq!(
         find("luna.renderer"),
-        json!({ "name": "luna.renderer", "version": "2.0.0", "abi": null, "build": "static",
-                "determinism": "none", "requires": [], "provides": { "labels": [], "apis": [] },
-                "uses": { "apis": [] }, "contract": null,
+        json!({ "name": "luna.renderer", "version": "2.0.0", "build": "static",
+                "determinism": "none", "requires": {}, "provides": { "apis": {} },
+                "uses": { "apis": {} },
                 "grants": { "registry_write": [], "send": [], "invoke": [], "gpu": false,
                             "modules": false, "io_read": false, "io_write": false },
                 "limits": { "fuel_per_frame": 200_000_000, "memory_mb": 64 },
-                "docs": null, "plugin": null, "state": "enabled", "systems": [], "capabilities": [] })
+                "owned": { "components": [], "channels": [], "blobs": [] },
+                "plugin": null, "state": "enabled", "systems": [], "capabilities": [] })
     );
     assert_eq!(
         find("game.hud")["requires"],
-        json!([{ "name": "luna.renderer", "version": "^2" }])
+        json!({ "luna.renderer": "^2" })
     );
 
     assert_eq!(

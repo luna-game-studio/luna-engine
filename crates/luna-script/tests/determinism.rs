@@ -50,7 +50,7 @@ const OPS: &[(&str, Libm)] = &[
 fn mathbits_app(backend: Backend) -> App {
     with_backend(backend, || {
         let mut app = app();
-        luna_script::load(&mut app, "tests/fixtures/mathbits/mathbits.luna").unwrap();
+        luna_script::load(&mut app, "tests/fixtures/mathbits/module.toml").unwrap();
         app
     })
 }
@@ -136,7 +136,7 @@ fn a_platform_module_sees_luna_math_for_math_sin() {
 
 fn orbit_app() -> App {
     let mut app = app();
-    luna_script::load(&mut app, "examples/orbit/orbit.luna").unwrap();
+    luna_script::load(&mut app, "examples/orbit/module.toml").unwrap();
     app
 }
 
@@ -152,7 +152,7 @@ fn orbit_hash(library: Option<std::path::PathBuf>) -> u32 {
     if let Some(library) = library {
         luna_script::add_library(&mut app, "example.orbit", Library::File(library));
     }
-    luna_script::load(&mut app, "examples/orbit/orbit.luna").unwrap();
+    luna_script::load(&mut app, "examples/orbit/module.toml").unwrap();
     let spawned = app.invoke("orbit.spawn", json!({ "count": 64 })).unwrap();
     app.run_fixed(240);
     let mut h = 0x811c9dc5u32;
