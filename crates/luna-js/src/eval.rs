@@ -100,21 +100,8 @@ impl Runtime {
         self.declare_globals(&compiled.globals)?;
         let frame = self.frames.last().expect("a frame is running");
         let (this, new_target) = (frame.this.clone(), frame.new_target.clone());
-        let function = self.closure(compiled, this, new_target);
-        let value: Value = function.clone().into();
-        let object = self
-            .heap
-            .payload_mut::<JsObject>(&value)
-            .expect("a function object");
-        let Class::Function(made) = object.class_mut() else {
-            unreachable!("a function object");
-        };
-        let FunctionKind::Closure { captures: kept, .. } = &mut made.kind else {
-            unreachable!("a closure");
-        };
-        *kept = captures;
-        self.heap.reaccount::<JsObject>(&function);
-        Ok(Direct::Enter(value))
+        let function = self.closure_capturing(compiled, this, new_target, captures);
+        Ok(Direct::Enter(function.into()))
     }
 
     /// Calls the function of an eval's code that [`Runtime::direct_eval`] made: its frame

@@ -337,15 +337,16 @@ fn borrowed(files: &[(String, String)]) -> Vec<(&str, String)> {
 
 #[test]
 fn each_module_a_graph_loads_and_evaluates_costs_a_unit_for_each() {
-    // Empty modules: compiling them costs nothing. What is left is about 7.4 units each, a
-    // unit of it the load and a unit the evaluation.
+    // Empty modules: compiling them costs nothing. What is left is about 11 units each: a
+    // unit the load, a unit each step of the walk to it and on from it, a unit the
+    // evaluation.
     const COUNT: usize = 1000;
     let files = many(COUNT, |_| String::new());
     let imports: String = (0..COUNT).map(|n| format!("import './m{n}.js';")).collect();
     let loaded = fuel_of(&borrowed(&files), "", &imports, 0);
     let unloaded = fuel_of(&borrowed(&files), "", &format!("/*{imports}*/"), 0);
     let each = (loaded - unloaded) as f64 / COUNT as f64;
-    assert!(each >= 7.0, "{each} units for each module");
+    assert!(each >= 10.5, "{each} units for each module");
 }
 
 #[test]
@@ -427,8 +428,9 @@ fn modules_an_awaiting_module_leaves_ready_cost_a_unit_each_when_it_settles() {
         .collect();
     let fulfilled = fuel_of(&borrowed(&parents("await 0;")), "", &imports, 0);
     let at_once = fuel_of(&borrowed(&parents("0;      ")), "", &imports, 0);
+    // A unit each to gather and to leave ready.
     assert!(
-        fulfilled - at_once >= PARENTS as u64,
+        fulfilled - at_once >= 2 * PARENTS as u64 - 100,
         "{}",
         fulfilled - at_once
     );
@@ -480,16 +482,25 @@ fn a_json_module_costs_a_unit_for_each_64_bytes_of_its_text() {
 
 #[test]
 fn a_graph_deeper_than_the_re_entries_allowed_is_a_range_error() {
-    const DEPTH: usize = 400;
+    // Deep enough to overflow the published native stack were the depth not bounded.
+    const DEPTH: usize = 20_000;
     let files = many(DEPTH + 1, |n| match n {
         DEPTH => "export const x = 1;".to_string(),
         n => format!("export * from './m{}.js';", n + 1),
     });
-    let files: Vec<(&str, &str)> = files
-        .iter()
-        .map(|(n, t)| (n.as_str(), t.as_str()))
-        .collect();
-    let failed = run(&files, "import { x } from './m0.js';").unwrap_err();
+    let thread = std::thread::Builder::new().stack_size(luna_js::limits::NATIVE_STACK);
+    // On a thread of the published stack: without the bound, the walk overflows it.
+    let failed = thread
+        .spawn(move || {
+            let files: Vec<(&str, &str)> = files
+                .iter()
+                .map(|(n, t)| (n.as_str(), t.as_str()))
+                .collect();
+            run(&files, "import { x } from './m0.js';").unwrap_err()
+        })
+        .unwrap()
+        .join()
+        .unwrap();
     assert!(failed.starts_with("RangeError"), "{failed}");
 }
 
@@ -577,6 +588,14 @@ fn importing_a_loaded_graph_again_walks_none_of_it() {
     let time = started.elapsed();
     // Measured: about 0.6 s when each import walked the graph again.
     assert!(time.as_millis() < 100, "{time:?}");
+    let before = host.rt.fuel_used();
+    host.run(
+        "again.js",
+        "for (var i = 0; i < 300; i++) import('./wide.js');",
+    )
+    .unwrap();
+    let fuel = host.rt.fuel_used() - before;
+    assert!(fuel < 300 * 100, "{fuel} units");
 }
 
 #[test]
@@ -660,4 +679,125 @@ fn messages_show_at_most_the_start_of_a_long_specifier_or_attribute() {
     )
     .unwrap();
     assert_eq!(host.take_output(), "3 true\n");
+}
+
+/// What `main`, run as a module over `files` with `fuel` units, ends with.
+fn ended_with(
+    files: &[(&str, &str)],
+    main: &str,
+    fuel: u64,
+) -> Result<(), Option<luna_js::limits::Terminated>> {
+    let limits = luna_js::limits::Limits {
+        fuel: luna_js::limits::Fuel::Units(fuel),
+        ..Default::default()
+    };
+    let mut host = Host::with_limits(limits);
+    host.rt.set_host(Box::new(Sources::with(files)));
+    host.run_module("main.js", main)
+        .map(drop)
+        .map_err(|thrown| thrown.terminated)
+}
+
+#[test]
+fn a_module_that_runs_out_of_fuel_ends_the_call_wherever_it_runs() {
+    use luna_js::limits::Terminated;
+    let looping = "for (;;);";
+    // The body of the module run.
+    assert_eq!(
+        ended_with(&[], looping, 100_000),
+        Err(Some(Terminated::Fuel))
+    );
+    // A module a script imports.
+    let files = [("loop.js", looping)];
+    let script = "import('./loop.js');";
+    assert_eq!(
+        ended_with(&files, script, 100_000),
+        Err(Some(Terminated::Fuel))
+    );
+    // A module that runs once the module it waits for settles, out of memory, which
+    // what it made no longer holds once the call ends.
+    let grows = "import './wait.js'; (function () { var a = []; for (;;) a.push([1, 2, 3]); })();";
+    let files = [("wait.js", "await 0;"), ("grow.js", grows)];
+    let limits = luna_js::limits::Limits {
+        memory: Some(32 << 20),
+        ..Default::default()
+    };
+    let mut host = Host::with_limits(limits);
+    host.rt.set_host(Box::new(Sources::with(&files)));
+    let thrown = host
+        .run_module("main.js", "import './grow.js';")
+        .unwrap_err();
+    assert_eq!(thrown.terminated, Some(Terminated::Memory));
+}
+
+#[test]
+fn an_import_that_runs_out_of_fuel_while_loading_or_linking_ends_the_call() {
+    use luna_js::limits::Terminated;
+    const NAMES: usize = 20_000;
+    let exports: Vec<String> = (0..NAMES).map(|n| format!("x{n} = {n}")).collect();
+    let names: Vec<String> = (0..NAMES).map(|n| format!("x{n}")).collect();
+    let b = format!("export const {};", exports.join(", "));
+    let a = format!("import {{ {} }} from './b.js';", names.join(", "));
+    let files = [("a.js", a.as_str()), ("b.js", b.as_str())];
+    let main = "import('./a.js');";
+    let limits = luna_js::limits::Limits {
+        fuel: luna_js::limits::Fuel::Units(1 << 40),
+        ..Default::default()
+    };
+    let mut host = Host::with_limits(limits);
+    host.rt.set_host(Box::new(Sources::with(&files)));
+    host.run_module("main.js", main).unwrap();
+    let all = host.rt.fuel_used();
+    // Each budget short of the whole ends the call: loading, linking or evaluating.
+    for budget in (1..100).map(|step| all * step / 100) {
+        let ended = ended_with(&files, main, budget);
+        assert_eq!(ended, Err(Some(Terminated::Fuel)), "{budget} of {all}");
+    }
+}
+
+/// The accounted size after running `main` over `files` and letting go what it made.
+fn kept_size(files: &[(&str, &str)], main: &str) -> u64 {
+    let mut host = Host::new();
+    host.rt.set_host(Box::new(Sources::with(files)));
+    host.run_module("main.js", main).unwrap();
+    host.rt.collect();
+    host.rt.heap.accounted()
+}
+
+#[test]
+fn a_module_record_counts_its_name_and_its_lists() {
+    const NAME: usize = 1 << 20;
+    let long = format!("{}.js", "n".repeat(NAME));
+    let files = [
+        (long.as_str(), "export const x = 0;"),
+        ("short.js", "export const x = 0;"),
+    ];
+    let named = kept_size(&files, &format!("import '{long}';"));
+    let short = kept_size(
+        &files,
+        &format!("import 'short.js';{}", " ".repeat(NAME - 5)),
+    );
+    // The record's name, and the realm's table's.
+    assert!(named >= short + 2 * NAME as u64, "{named} against {short}");
+    // An import a slot: the record's list of loaded modules and of its environment.
+    const IMPORTS: usize = 10_000;
+    let leaves = many(IMPORTS, |n| format!("export const x{n} = 0;"));
+    let leaves: Vec<(&str, &str)> = leaves
+        .iter()
+        .map(|(n, t)| (n.as_str(), t.as_str()))
+        .collect();
+    let all: String = (0..IMPORTS)
+        .map(|n| format!("import {{ x{n} }} from './m{n}.js';\n"))
+        .collect();
+    let few: String = (0..IMPORTS)
+        .map(|n| format!("import          './m{n}.js';\n"))
+        .collect();
+    let imported = kept_size(&leaves, &all);
+    let plain = kept_size(&leaves, &few);
+    // Each binding: a slot of the environment, a capture of each of the module's two
+    // functions and its code; 33.7 bytes measured.
+    assert!(
+        imported >= plain + 33 * IMPORTS as u64,
+        "{imported} against {plain}"
+    );
 }

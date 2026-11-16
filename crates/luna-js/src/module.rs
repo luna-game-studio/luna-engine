@@ -19,9 +19,7 @@ use crate::bytecode::Code;
 use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
 use crate::interp::VarRef;
 use crate::job::Job;
-use crate::object::{
-    Class, Completion, Descriptor, Flags, FunctionKind, JsObject, Object, same_value,
-};
+use crate::object::{Class, Completion, Descriptor, Flags, JsObject, Object, same_value};
 use crate::realm::Realm;
 use crate::runtime::{Exception, Runtime};
 use crate::string::JsString;
@@ -382,7 +380,8 @@ impl Runtime {
     }
 
     /// ECMA-262's LoadRequestedModules, with a host that loads at once: every module the
-    /// graph from `root` requests, depth first in the order of the requests, a unit each.
+    /// graph from `root` requests, depth first in the order of the requests, a unit for
+    /// each request and each module it walks.
     /// Only a module that is new is walked into: one whose requests are all loaded is
     /// unlinked; one whose load failed is asked for again by the next import that reaches
     /// it.
@@ -393,6 +392,7 @@ impl Runtime {
         let mut visited = HashSet::from([root.bits()]);
         let mut stack = vec![(root.clone(), 0)];
         while let Some((module, at)) = stack.last().cloned() {
+            self.charge(1)?;
             let record = self.module(&module);
             let Some(info) = &record.info else {
                 stack.pop();
@@ -418,7 +418,6 @@ impl Runtime {
                 }
             };
             if self.module(&required).status == Status::New && visited.insert(required.bits()) {
-                self.charge(1)?;
                 stack.push((required, 0));
             }
         }
@@ -823,17 +822,9 @@ impl Runtime {
 
     /// A function of `code` that captures the variable references `env`.
     fn module_closure(&mut self, code: Ref<Code>, env: &[Value]) -> Value {
-        let function = self.closure(code, Value::UNDEFINED, Value::UNDEFINED);
-        let object = self.heap.get_mut(&function);
-        let Class::Function(inner) = object.class_mut() else {
-            unreachable!("a function object");
-        };
-        let FunctionKind::Closure { captures, .. } = &mut inner.kind else {
-            unreachable!("a closure");
-        };
-        captures.extend_from_slice(env);
-        self.heap.reaccount(&function);
-        function.into()
+        let (this, new_target) = (Value::UNDEFINED, Value::UNDEFINED);
+        self.closure_capturing(code, this, new_target, env.to_vec())
+            .into()
     }
 
     // Evaluation.

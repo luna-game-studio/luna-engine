@@ -327,7 +327,8 @@ fn the_names_each_function_with_an_eval_sees_cost_a_unit_each_and_count_in_its_s
     let charged = fuel_of("", &evals) - fuel_of("", &calls);
     assert!(charged >= (NAMES * FUNCTIONS) as u64, "{charged}");
     let counted = compiled_size(&evals) - compiled_size(&calls);
-    assert!(counted >= 8 * (NAMES * FUNCTIONS) as u64, "{counted}");
+    // 48 bytes a name in a scope, besides the instruction that captures it.
+    assert!(counted >= 48 * (NAMES * FUNCTIONS) as u64, "{counted}");
 }
 
 #[test]
@@ -337,4 +338,37 @@ fn a_syntax_error_of_an_eval_shows_at_most_the_start_of_a_long_name() {
              print(e.name, e.message.length < 400);
          }");
     assert_eq!(printed, "SyntaxError true\n");
+}
+
+#[test]
+fn the_function_of_an_eval_counts_what_it_captures() {
+    const NAMES: usize = 20_000;
+    let lets: Vec<String> = (0..NAMES).map(|n| format!("a{n} = {n}")).collect();
+    let names: Vec<String> = (0..NAMES).map(|n| format!("a{n}")).collect();
+    // The eval's code reaches every binding, and its function is kept.
+    let source = |text: &str| {
+        format!(
+            "function outer() {{ let {}; function keep() {{ return [{}]; }} return eval({text:?}); }}
+             var kept = outer();",
+            lets.join(", "),
+            names.join(", ")
+        )
+    };
+    let size = |text: &str| {
+        let mut host = Host::new();
+        host.run("eval.js", &source(text)).unwrap();
+        host.rt.collect();
+        host.rt.heap.accounted()
+    };
+    let reaching = format!("(function () {{ return [{}]; }})", names.join(", "));
+    let none = format!(
+        "(function () {{ return [{}]; }})",
+        vec!["0"; NAMES].join(", ")
+    );
+    let (all, nothing) = (size(&reaching), size(&none));
+    // Each binding a capture of the eval's function and of the function it made.
+    assert!(
+        all >= nothing + 16 * NAMES as u64,
+        "{all} against {nothing}"
+    );
 }

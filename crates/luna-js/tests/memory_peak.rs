@@ -68,11 +68,18 @@ fn one_call_over_a_large_array_stays_within_a_few_caps_of_memory() {
             grew.push(format!("{work} {} MiB", grown >> 20));
         }
     }
-    // Compiling text: the parse, the analysis and the code of 20 MB of statements.
-    for work in ["eval(text);", "(0, eval)(text);", "Function(text);"] {
+    // Compiling text: the parse, the analysis and the code of 20 MB of statements, and of
+    // 2 MB, whose text a function's constructor has room to make.
+    let works = [
+        ("eval(text);", 2e6),
+        ("(0, eval)(text);", 2e6),
+        ("Function(text);", 2e6),
+        ("Function(text);", 2e5),
+    ];
+    for (work, repeats) in works {
         let mut host = Host::new();
-        let setup = "var text = 'a=[1,2,3];'.repeat(2e6);";
-        host.run("setup.js", setup).unwrap();
+        let setup = format!("var text = 'a=[1,2,3];'.repeat({repeats});");
+        host.run("setup.js", &setup).unwrap();
         host.rt.collect();
         host.rt.heap.set_cap(Some(host.rt.heap.accounted() + ROOM));
         reset_peak();
@@ -81,8 +88,12 @@ fn one_call_over_a_large_array_stays_within_a_few_caps_of_memory() {
         let grown = status("VmHWM:").saturating_sub(before) << 10;
         let thrown = ended.expect_err(work);
         assert_eq!(thrown.terminated, Some(Terminated::Memory), "{work}");
-        println!("{work} grew the peak by {} MiB", grown >> 20);
-        if grown >= 4 * ROOM {
+        println!(
+            "{work} of {repeats} statements grew the peak by {} MiB",
+            grown >> 20
+        );
+        // Measured: nothing; 57 MiB when the text was made before its room was taken.
+        if grown >= ROOM {
             grew.push(format!("{work} {} MiB", grown >> 20));
         }
     }
