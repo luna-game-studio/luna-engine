@@ -161,7 +161,7 @@ impl Module for ResourceModule {
         ctx.add_system(Stage::Last, "luna.resource.sweep", move |registry| {
             sweep_vram(registry, &swept);
         });
-        ctx.provide_api(include_str!("../api/luna.resources.v1.luna"), move |call| {
+        ctx.provide(resources_api::table(), move |call| {
             resources_entry(&cache, call)
         })?;
         ctx.capability(

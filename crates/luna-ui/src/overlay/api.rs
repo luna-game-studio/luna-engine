@@ -1,7 +1,7 @@
 //! The `luna.ui.window.v1` API table: showing, hiding and focusing windows from any module.
 
 use luna_abi::status;
-use luna_app::{ApiCall, ModuleContext, ModuleError, api_facade};
+use luna_app::{ApiCall, ModuleContext, ModuleError};
 use luna_ecs::{Entity, component};
 
 use super::*;
@@ -32,21 +32,28 @@ component! {
     pub struct WindowDone {}
 }
 
-api_facade! {
+luna_app::api! {
     /// Typed calls into `luna.ui.window.v1`.
-    pub mod window_api = "luna.ui.window.v1" {
-        0 => fn popup(PopupRect) -> WindowDone;
-        1 => fn popup_centered(PopupCentered) -> WindowDone;
-        2 => fn popup_centered_ratio(PopupCentered) -> WindowDone;
-        3 => fn popup_centered_clamped(PopupCentered) -> WindowDone;
-        4 => fn hide(WindowNode) -> WindowDone;
-        5 => fn grab_focus(WindowNode) -> WindowDone;
-        6 => fn set_popup_safe_rect(PopupRect) -> WindowDone;
+    pub mod window_api = "luna.ui.window.v1", minor 0 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, FAILED)]
+            fn popup(PopupRect) -> WindowDone;
+        1 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, FAILED)]
+            fn popup_centered(PopupCentered) -> WindowDone;
+        2 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn popup_centered_ratio(PopupCentered) -> WindowDone;
+        3 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, FAILED)]
+            fn popup_centered_clamped(PopupCentered) -> WindowDone;
+        4 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, FAILED)]
+            fn hide(WindowNode) -> WindowDone;
+        5 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn grab_focus(WindowNode) -> WindowDone;
+        6 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, FAILED)]
+            fn set_popup_safe_rect(PopupRect) -> WindowDone;
     }
 }
 
 pub(crate) fn provide(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-    ctx.provide_api(include_str!("../../api/luna.ui.window.v1.luna"), entry)
+    ctx.provide(window_api::table(), entry)
 }
 
 fn entry(call: &mut ApiCall) -> i32 {

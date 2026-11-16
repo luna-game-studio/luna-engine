@@ -1,0 +1,115 @@
+{
+  "api": {
+    "minor": 0,
+    "name": "luna.renderer.procedural.v1"
+  },
+  "functions": [
+    {
+      "input": {
+        "align": 4,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "subdivisions",
+            "offset": 0
+          }
+        ],
+        "name": "luna-renderer::SphereMesh",
+        "size": 4
+      },
+      "name": "sphere",
+      "output": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "mesh",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "triangles",
+            "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "clusters",
+            "offset": 12
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "levels",
+            "offset": 16
+          }
+        ],
+        "name": "luna-renderer::MadeMesh",
+        "size": 24
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "INVALID",
+        "FAILED"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 4,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "size",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "cells",
+            "offset": 4
+          },
+          {
+            "count": 4,
+            "kind": "f32",
+            "name": "color_a",
+            "offset": 8
+          },
+          {
+            "count": 4,
+            "kind": "f32",
+            "name": "color_b",
+            "offset": 24
+          }
+        ],
+        "name": "luna-renderer::CheckerTexture",
+        "size": 40
+      },
+      "name": "checker",
+      "output": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "texture",
+            "offset": 0
+          }
+        ],
+        "name": "luna-renderer::MadeTexture",
+        "size": 8
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "INVALID"
+      ],
+      "thread": "exclusive"
+    }
+  ]
+}

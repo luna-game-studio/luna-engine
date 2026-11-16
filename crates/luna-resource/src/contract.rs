@@ -249,13 +249,18 @@ component! {
     pub struct ResourceNone {}
 }
 
-luna_app::api_facade! {
+luna_app::api! {
     /// Typed calls into `luna.resources.v1`.
-    pub mod resources_api = "luna.resources.v1" {
-        0 => fn register(ResourceEntry) -> ResourceNone;
-        1 => fn touch(ResourceId) -> ResourceNone;
-        2 => fn remove(ResourceId) -> ResourceNone;
-        3 => fn evicted(ResourceConsumer) -> ResourceId;
-        4 => fn usage(ResourceConsumer) -> ResourceUsage;
+    pub mod resources_api = "luna.resources.v1", minor 0 {
+        0 => #[since(0)] #[thread(any)] #[status(OK, INVALID)]
+            fn register(ResourceEntry) -> ResourceNone;
+        1 => #[since(0)] #[thread(any)] #[status(OK, NOT_FOUND, INVALID)]
+            fn touch(ResourceId) -> ResourceNone;
+        2 => #[since(0)] #[thread(any)] #[status(OK, NOT_FOUND, INVALID)]
+            fn remove(ResourceId) -> ResourceNone;
+        3 => #[since(0)] #[thread(any)] #[status(OK, NOT_FOUND, INVALID)]
+            fn evicted(ResourceConsumer) -> ResourceId;
+        4 => #[since(0)] #[thread(any)] #[status(OK, INVALID)]
+            fn usage(ResourceConsumer) -> ResourceUsage;
     }
 }

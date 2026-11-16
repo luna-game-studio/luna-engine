@@ -112,7 +112,10 @@ impl Module for Provider {
         registry
             .register_channel(parse_channel(&hurt).unwrap())
             .unwrap();
-        ctx.provide_api(STATS, |_| luna_abi::status::OK)
+        ctx.provide(
+            luna_app::ApiDesc::parse(STATS).map_err(ModuleError::Failed)?,
+            |_| luna_abi::status::OK,
+        )
     }
 }
 

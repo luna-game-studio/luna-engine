@@ -271,24 +271,32 @@ component! {
     pub struct TextEditDone {}
 }
 
-luna_app::api_facade! {
+luna_app::api! {
     /// Typed calls into `luna.ui.text_edit.v1`: selections, carets, removing text and the
     /// editing actions from any module.
-    pub mod text_edit_api = "luna.ui.text_edit.v1" {
-        0 => fn select(TextEditSelect) -> TextEditDone;
-        1 => fn add_caret(TextEditAddCaret) -> TextEditCaretIndex;
-        2 => fn remove_text(TextEditRange) -> TextEditDone;
-        3 => fn action(TextEditAction) -> TextEditDone;
-        4 => fn add_gutter(TextEditGutterAt) -> TextEditGutterIndex;
-        5 => fn remove_gutter(TextEditGutter) -> TextEditDone;
-        6 => fn merge_gutters(TextEditLines) -> TextEditDone;
-        7 => fn clipboard(TextEditClipboard) -> TextEditDone;
+    pub mod text_edit_api = "luna.ui.text_edit.v1", minor 1 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn select(TextEditSelect) -> TextEditDone;
+        1 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn add_caret(TextEditAddCaret) -> TextEditCaretIndex;
+        2 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn remove_text(TextEditRange) -> TextEditDone;
+        3 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn action(TextEditAction) -> TextEditDone;
+        4 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn add_gutter(TextEditGutterAt) -> TextEditGutterIndex;
+        5 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn remove_gutter(TextEditGutter) -> TextEditDone;
+        6 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn merge_gutters(TextEditLines) -> TextEditDone;
+        7 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn clipboard(TextEditClipboard) -> TextEditDone;
     }
 }
 
 /// Provides `luna.ui.text_edit.v1`.
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
-    ctx.provide_api(include_str!("../../api/luna.ui.text_edit.v1.luna"), entry)
+    ctx.provide(text_edit_api::table(), entry)
 }
 
 fn entry(call: &mut luna_app::ApiCall) -> i32 {

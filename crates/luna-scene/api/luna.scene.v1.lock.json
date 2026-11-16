@@ -1,0 +1,126 @@
+{
+  "api": {
+    "minor": 0,
+    "name": "luna.scene.v1"
+  },
+  "functions": [
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "prefab",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "parent",
+            "offset": 8
+          }
+        ],
+        "name": "luna-scene::Instantiate",
+        "size": 16
+      },
+      "name": "instantiate",
+      "output": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "root",
+            "offset": 0
+          }
+        ],
+        "name": "luna-scene::Root",
+        "size": 8
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "source",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "parent",
+            "offset": 8
+          }
+        ],
+        "name": "luna-scene::Load",
+        "size": 16
+      },
+      "name": "load",
+      "output": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "root",
+            "offset": 0
+          }
+        ],
+        "name": "luna-scene::Root",
+        "size": 8
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "root",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "target",
+            "offset": 8
+          }
+        ],
+        "name": "luna-scene::Save",
+        "size": 16
+      },
+      "name": "save",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-scene::Empty",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "thread": "exclusive"
+    }
+  ]
+}

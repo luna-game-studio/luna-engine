@@ -49,6 +49,11 @@ fn parse(json: &str) -> Result<Json, Fail> {
     serde_json::from_str(json).map_err(|e| invalid(format!("invalid JSON: {e}")))
 }
 
+/// A script module's API description text (`api/<table>.luna`) as the table it describes.
+pub(crate) fn script_table(text: &str) -> Result<ApiDesc, String> {
+    ApiDesc::parse(&luna_tsc::api_description(text)?.to_string())
+}
+
 pub(crate) fn entity(bits: f64) -> Result<Entity, Fail> {
     let valid = bits >= 0.0 && bits.fract() == 0.0 && bits < 9_007_199_254_740_992.0;
     valid
@@ -549,9 +554,9 @@ impl Scope<'_, '_> {
         let Scope::Load { ctx, host, .. } = self else {
             return Err(phase("api.provide()"));
         };
-        ApiDesc::parse(text).map_err(|e| invalid(e.to_string()))?;
+        let desc = script_table(text).map_err(invalid)?;
         let host = host.clone();
-        ctx.provide_api(text, move |call| host.serve_rust(api, call))
+        ctx.provide(desc, move |call| host.serve_rust(api, call))
             .map_err(|e| cap(e.into()))?;
         Ok(0.0)
     }
@@ -574,7 +579,7 @@ impl Scope<'_, '_> {
             let why = format!("api.provide(`{name}`): {why}; a provided table is described in {path} beside the module's manifest");
             (status::NOT_FOUND, why)
         })?;
-        let described = ApiDesc::parse(&text).map_err(|e| invalid(format!("{path}: {e}")))?;
+        let described = script_table(&text).map_err(|e| invalid(format!("{path}: {e}")))?;
         if described.name != name {
             let other = &described.name;
             return Err(invalid(format!("{path} describes the table `{other}`")));
@@ -594,7 +599,7 @@ impl Scope<'_, '_> {
             });
         }
         let host = host.clone();
-        ctx.provide_api(&text, move |call| host.serve(index, &linked, call))
+        ctx.provide(described, move |call| host.serve(index, &linked, call))
             .map_err(|e| cap(e.into()))?;
         Ok(description.to_string())
     }

@@ -1,0 +1,83 @@
+{
+  "api": {
+    "minor": 0,
+    "name": "luna.ui.scroll.v1"
+  },
+  "functions": [
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "node",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "i32",
+            "name": "value",
+            "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "vertical",
+            "offset": 12
+          }
+        ],
+        "name": "luna-ui::ScrollSet",
+        "size": 16
+      },
+      "name": "set_scroll",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::ScrollDone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "node",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "control",
+            "offset": 8
+          }
+        ],
+        "name": "luna-ui::ScrollEnsure",
+        "size": 16
+      },
+      "name": "ensure_visible",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::ScrollDone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "thread": "exclusive"
+    }
+  ]
+}

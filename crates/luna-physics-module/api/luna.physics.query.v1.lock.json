@@ -1,0 +1,816 @@
+{
+  "api": {
+    "minor": 0,
+    "name": "luna.physics.query.v1"
+  },
+  "functions": [
+    {
+      "input": {
+        "align": 4,
+        "fields": [
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "origin",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "f32",
+            "name": "max_distance",
+            "offset": 12
+          },
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "direction",
+            "offset": 16
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "layers",
+            "offset": 28
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "flags",
+            "offset": 32
+          }
+        ],
+        "name": "luna-physics-module::RayQuery",
+        "size": 36
+      },
+      "name": "raycast",
+      "output": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "entity",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "f32",
+            "name": "fraction",
+            "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "f32",
+            "name": "distance",
+            "offset": 12
+          },
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "point",
+            "offset": 16
+          },
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "normal",
+            "offset": 28
+          },
+          {
+            "count": 1,
+            "kind": "f32",
+            "name": "penetration_depth",
+            "offset": 40
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "sub_shape",
+            "offset": 44
+          }
+        ],
+        "name": "luna-physics-module::QueryHit",
+        "size": 48
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "INVALID",
+        "FAILED"
+      ],
+      "thread": "chunk"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "shape",
+            "offset": 0
+          },
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "position",
+            "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "flags",
+            "offset": 20
+          },
+          {
+            "count": 4,
+            "kind": "f32",
+            "name": "rotation",
+            "offset": 24
+          },
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "direction",
+            "offset": 40
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "layers",
+            "offset": 52
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "kind",
+            "offset": 56
+          },
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "size",
+            "offset": 60
+          }
+        ],
+        "name": "luna-physics-module::ShapeQuery",
+        "size": 72
+      },
+      "name": "shape_cast",
+      "output": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "entity",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "f32",
+            "name": "fraction",
+            "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "f32",
+            "name": "distance",
+            "offset": 12
+          },
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "point",
+            "offset": 16
+          },
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "normal",
+            "offset": 28
+          },
+          {
+            "count": 1,
+            "kind": "f32",
+            "name": "penetration_depth",
+            "offset": 40
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "sub_shape",
+            "offset": 44
+          }
+        ],
+        "name": "luna-physics-module::QueryHit",
+        "size": 48
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "INVALID",
+        "NOT_FOUND",
+        "FAILED"
+      ],
+      "thread": "chunk"
+    },
+    {
+      "input": {
+        "align": 4,
+        "fields": [
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "point",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "layers",
+            "offset": 12
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "flags",
+            "offset": 16
+          }
+        ],
+        "name": "luna-physics-module::PointQuery",
+        "size": 20
+      },
+      "name": "overlap_point",
+      "output": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "total",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "count",
+            "offset": 4
+          },
+          {
+            "count": 16,
+            "kind": "entity",
+            "name": "entities",
+            "offset": 8
+          }
+        ],
+        "name": "luna-physics-module::Overlaps",
+        "size": 136
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "INVALID",
+        "FAILED"
+      ],
+      "thread": "chunk"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "shape",
+            "offset": 0
+          },
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "position",
+            "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "flags",
+            "offset": 20
+          },
+          {
+            "count": 4,
+            "kind": "f32",
+            "name": "rotation",
+            "offset": 24
+          },
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "direction",
+            "offset": 40
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "layers",
+            "offset": 52
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "kind",
+            "offset": 56
+          },
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "size",
+            "offset": 60
+          }
+        ],
+        "name": "luna-physics-module::ShapeQuery",
+        "size": 72
+      },
+      "name": "overlap_shape",
+      "output": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "total",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "count",
+            "offset": 4
+          },
+          {
+            "count": 16,
+            "kind": "entity",
+            "name": "entities",
+            "offset": 8
+          }
+        ],
+        "name": "luna-physics-module::Overlaps",
+        "size": 136
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "INVALID",
+        "NOT_FOUND",
+        "FAILED"
+      ],
+      "thread": "chunk"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "entity",
+            "offset": 0
+          }
+        ],
+        "name": "luna-physics-module::BodyRef",
+        "size": 8
+      },
+      "name": "contacts_of",
+      "output": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "total",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "count",
+            "offset": 4
+          },
+          {
+            "count": 8,
+            "kind": "entity",
+            "name": "other",
+            "offset": 8
+          },
+          {
+            "count": 24,
+            "kind": "f32",
+            "name": "point",
+            "offset": 72
+          },
+          {
+            "count": 24,
+            "kind": "f32",
+            "name": "normal",
+            "offset": 168
+          },
+          {
+            "count": 8,
+            "kind": "f32",
+            "name": "impulse",
+            "offset": 264
+          }
+        ],
+        "name": "luna-physics-module::Contacts",
+        "size": 296
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "FAILED"
+      ],
+      "thread": "chunk"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "entity",
+            "offset": 0
+          }
+        ],
+        "name": "luna-physics-module::BodyRef",
+        "size": 8
+      },
+      "name": "get_body",
+      "output": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "u64",
+            "name": "body",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "shape",
+            "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "motion_type",
+            "offset": 16
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "motion_quality",
+            "offset": 20
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "layer",
+            "offset": 24
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "active",
+            "offset": 28
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "sensor",
+            "offset": 32
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "allow_sleeping",
+            "offset": 36
+          },
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "position",
+            "offset": 40
+          },
+          {
+            "count": 4,
+            "kind": "f32",
+            "name": "rotation",
+            "offset": 52
+          },
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "linear_velocity",
+            "offset": 68
+          },
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "angular_velocity",
+            "offset": 80
+          },
+          {
+            "count": 1,
+            "kind": "f32",
+            "name": "mass",
+            "offset": 92
+          },
+          {
+            "count": 1,
+            "kind": "f32",
+            "name": "friction",
+            "offset": 96
+          },
+          {
+            "count": 1,
+            "kind": "f32",
+            "name": "restitution",
+            "offset": 100
+          },
+          {
+            "count": 1,
+            "kind": "f32",
+            "name": "gravity_factor",
+            "offset": 104
+          },
+          {
+            "count": 1,
+            "kind": "f32",
+            "name": "linear_damping",
+            "offset": 108
+          },
+          {
+            "count": 1,
+            "kind": "f32",
+            "name": "angular_damping",
+            "offset": 112
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "allowed_dofs",
+            "offset": 116
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "group_id",
+            "offset": 120
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "sub_group_id",
+            "offset": 124
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "num_velocity_steps_override",
+            "offset": 128
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "num_position_steps_override",
+            "offset": 132
+          },
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "bounds_min",
+            "offset": 136
+          },
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "bounds_max",
+            "offset": 148
+          }
+        ],
+        "name": "luna-physics-module::BodyInfo",
+        "size": 160
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "thread": "chunk"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "entity",
+            "offset": 0
+          },
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "vector",
+            "offset": 8
+          },
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "point",
+            "offset": 20
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "at_point",
+            "offset": 32
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "keep_asleep",
+            "offset": 36
+          }
+        ],
+        "name": "luna-physics-module::BodyPush",
+        "size": 40
+      },
+      "name": "add_force",
+      "output": {
+        "align": 4,
+        "fields": [
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "linear",
+            "offset": 0
+          },
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "angular",
+            "offset": 12
+          }
+        ],
+        "name": "luna-physics-module::Velocity",
+        "size": 24
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "INVALID",
+        "NOT_FOUND",
+        "FAILED"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "entity",
+            "offset": 0
+          },
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "vector",
+            "offset": 8
+          },
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "point",
+            "offset": 20
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "at_point",
+            "offset": 32
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "keep_asleep",
+            "offset": 36
+          }
+        ],
+        "name": "luna-physics-module::BodyPush",
+        "size": 40
+      },
+      "name": "add_torque",
+      "output": {
+        "align": 4,
+        "fields": [
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "linear",
+            "offset": 0
+          },
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "angular",
+            "offset": 12
+          }
+        ],
+        "name": "luna-physics-module::Velocity",
+        "size": 24
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "INVALID",
+        "NOT_FOUND",
+        "FAILED"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "entity",
+            "offset": 0
+          },
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "vector",
+            "offset": 8
+          },
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "point",
+            "offset": 20
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "at_point",
+            "offset": 32
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "keep_asleep",
+            "offset": 36
+          }
+        ],
+        "name": "luna-physics-module::BodyPush",
+        "size": 40
+      },
+      "name": "apply_impulse",
+      "output": {
+        "align": 4,
+        "fields": [
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "linear",
+            "offset": 0
+          },
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "angular",
+            "offset": 12
+          }
+        ],
+        "name": "luna-physics-module::Velocity",
+        "size": 24
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "INVALID",
+        "NOT_FOUND",
+        "FAILED"
+      ],
+      "thread": "exclusive"
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 //! API tables: per-frame calls between modules, brokered by the host. A module provides a table
-//! from its description (an `api/<table>.luna` file); users get an [`Api`] handle and call
+//! from its description, which [`api!`] declares in Rust; users get an [`Api`] handle and call
 //! entries by index with POD input and output bytes.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -31,47 +31,32 @@ struct Entry {
     output: usize,
 }
 
-/// An API description file: `[api <table> minor=<n>]`, then a `[function <name> since=<n>
-/// thread=<class>]` section per entry, in id order.
+/// A table's description: `{api: {name, minor}, functions: [{name, since, thread, status?,
+/// deprecated?, input, output}]}`, with `input` and `output` as record layouts.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ApiText {
-    name: String,
-    #[serde(serialize_with = "luna_format::attr")]
-    minor: u32,
-    #[serde(default)]
-    functions: Vec<Function>,
-}
-
-/// The same description in JSON, as C callers give it and agents and scripts see it.
-#[derive(Serialize, Deserialize)]
 struct ApiJson {
     api: ApiHead,
     functions: Vec<Function>,
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ApiHead {
     name: String,
     minor: u32,
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(rename = "function", deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 struct Function {
     name: String,
-    #[serde(serialize_with = "luna_format::attr")]
     since: u32,
-    #[serde(serialize_with = "luna_format::attr_word")]
     thread: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    status: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     deprecated: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Vec::is_empty",
-        serialize_with = "luna_format::word"
-    )]
-    status: Vec<String>,
     input: Layout,
     output: Layout,
 }
@@ -79,7 +64,6 @@ struct Function {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Layout {
-    #[serde(serialize_with = "luna_format::word")]
     name: String,
     size: u32,
     align: u32,
@@ -89,12 +73,15 @@ struct Layout {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LayoutField {
-    #[serde(serialize_with = "luna_format::word")]
     name: String,
     offset: u32,
-    #[serde(serialize_with = "luna_format::word")]
     kind: String,
+    #[serde(default = "one")]
     count: u32,
+}
+
+fn one() -> u32 {
+    1
 }
 
 /// A parsed API table description: `{api: {name, minor}, functions: [{name, since, thread,
@@ -110,32 +97,25 @@ pub struct ApiDesc {
 }
 
 impl ApiDesc {
-    /// Parses a description file's text (kind `api`), or the JSON form C callers give.
-    pub fn parse(text: &str) -> Result<ApiDesc, String> {
-        let v: Value = if text.trim_start().starts_with('{') {
-            serde_json::from_str(text).map_err(|e| format!("invalid JSON: {e}"))?
-        } else {
-            let doc = luna_format::parse(text).map_err(|e| e.to_string())?;
-            if doc.sections.first().is_none_or(|s| s.kind != "api") {
-                return Err("an API description starts with `[api <table> minor=<n>]`".into());
-            }
-            let t: ApiText = luna_format::from_document(&doc).map_err(|e| e.to_string())?;
-            let api = ApiHead {
-                name: t.name,
-                minor: t.minor,
-            };
-            let functions = t.functions;
-            serde_json::to_value(ApiJson { api, functions }).expect("descriptions serialize")
-        };
-        let name = v["api"]["name"].as_str().ok_or("API needs `api.name`")?;
-        let minor = v["api"]["minor"].as_u64().ok_or("API needs `api.minor`")? as u32;
+    /// Parses a description in its JSON form, as `api!` generates it and C callers give it.
+    pub fn parse(json: &str) -> Result<ApiDesc, String> {
+        let v =
+            serde_json::from_str(json).map_err(|e| format!("an API description is JSON: {e}"))?;
+        Self::from_value(v)
+    }
+
+    fn from_value(v: Value) -> Result<ApiDesc, String> {
+        let name = v["api"]["name"].as_str().unwrap_or("?").to_string();
+        let parsed: ApiJson =
+            serde_json::from_value(v).map_err(|e| format!("API `{name}`: {e}"))?;
+        let v = serde_json::to_value(&parsed).expect("descriptions serialize");
         let size = |f: &Value, key: &str| {
             crate::reflect::parse_descriptor(&f[key])
                 .map(|d| d.size as usize)
                 .map_err(|e| format!("API `{name}`: `{key}` of `{}`: {}", f["name"], e.0))
         };
         let mut entries = Vec::new();
-        for f in v["functions"].as_array().ok_or("API needs `functions`")? {
+        for f in v["functions"].as_array().into_iter().flatten() {
             let thread = match f["thread"].as_str() {
                 Some("chunk") => Thread::Chunk,
                 Some("exclusive") => Thread::Exclusive,
@@ -150,10 +130,10 @@ impl ApiDesc {
             });
         }
         Ok(ApiDesc {
-            name: name.to_string(),
-            minor,
+            name,
+            minor: parsed.api.minor,
             entries,
-            description: v.clone(),
+            description: v,
         })
     }
 
@@ -162,18 +142,39 @@ impl ApiDesc {
         &self.description
     }
 
-    /// The description file's canonical text.
-    pub fn to_text(&self) -> Result<String, String> {
-        let j: ApiJson = serde_json::from_value(self.description.clone())
-            .map_err(|e| format!("API `{}`: {e}", self.name))?;
-        let t = ApiText {
-            name: j.api.name,
-            minor: j.api.minor,
-            functions: j.functions,
-        };
-        let doc = luna_format::to_document(&t, "api").map_err(|e| e.to_string())?;
-        Ok(luna_format::write(&doc))
+    /// The table `api!` declares; not part of the public API.
+    #[doc(hidden)]
+    pub fn __declared(name: &str, minor: u32, functions: Vec<Value>) -> ApiDesc {
+        let v = serde_json::json!({"api": {"name": name, "minor": minor}, "functions": functions});
+        Self::from_value(v).unwrap_or_else(|e| panic!("{e}"))
     }
+}
+
+/// An entry `api!` declares, its records from their descriptors; not part of the public API.
+#[doc(hidden)]
+pub fn __declared_entry<I: Component, O: Component>(
+    name: &str,
+    since: u32,
+    thread: &str,
+    status: &[&str],
+    deprecated: Option<&str>,
+) -> Value {
+    let record = |d: luna_ecs::ComponentDesc| {
+        let fields = d.fields.iter().map(|f| {
+            let kind = crate::reflect::kind_name(f.kind);
+            serde_json::json!({"name": f.name, "offset": f.offset, "kind": kind, "count": f.count})
+        });
+        let fields: Vec<Value> = fields.collect();
+        serde_json::json!({"name": d.name, "size": d.size, "align": d.align, "fields": fields})
+    };
+    let mut f = serde_json::json!({
+        "name": name, "since": since, "thread": thread, "status": status,
+        "input": record(I::descriptor()), "output": record(O::descriptor()),
+    });
+    if let Some(note) = deprecated {
+        f["deprecated"] = note.into();
+    }
+    f
 }
 
 /// The Registry an API call may use: shared from a chunk, exclusive otherwise.
@@ -419,21 +420,28 @@ impl ApiBroker {
     }
 }
 
-/// Generates typed calls over an API table's entries: one function per entry taking the
-/// [`Api`] handle, the Registry (`&Registry` from a chunk, `&mut Registry` for exclusive entries) and the
-/// input, returning the output or a status.
+/// Declares an API table: the module `NAME`, a typed call per entry taking the [`Api`] handle,
+/// the Registry (`&Registry` from a chunk, `&mut Registry` for exclusive entries) and the input,
+/// returning the output or a status, and `table()`, the description a provider passes to
+/// [`crate::ModuleContext::provide`]. Records are `component!` types, so their sizes and offsets
+/// are the compiler's. Entries are numbered in order from 0; `#[status(…)]` names
+/// `luna_abi::status` codes and `#[deprecated(note = "…")]` deprecates the call too. Doc
+/// comments are for readers of the code: the description holds none.
 ///
 /// ```ignore
-/// luna_app::api_facade! {
-///     pub mod math = "game.math.v1" {
-///         0 => fn double(Number) -> Number;
+/// luna_app::api! {
+///     pub mod math = "game.math.v1", minor 0 {
+///         0 => #[since(0)] #[thread(chunk)] #[status(OK, INVALID)]
+///             fn double(Number) -> Number;
 ///     }
 /// }
 /// ```
 #[macro_export]
-macro_rules! api_facade {
-    ($(#[$m:meta])* $vis:vis mod $module:ident = $name:literal {
-        $($(#[$fm:meta])* $id:literal => fn $f:ident($in:ty) -> $out:ty;)*
+macro_rules! api {
+    ($(#[$m:meta])* $vis:vis mod $module:ident = $name:literal, minor $minor:literal {
+        $($(#[$fm:meta])* $id:literal => #[since($since:literal)] #[thread($thread:ident)]
+            $(#[status($($st:ident),* $(,)?)])? $(#[deprecated(note = $note:literal)])?
+            fn $f:ident($in:ty) -> $out:ty;)*
     }) => {
         $(#[$m])*
         $vis mod $module {
@@ -443,8 +451,11 @@ macro_rules! api_facade {
             /// The table's versioned name.
             pub const NAME: &str = $name;
 
+            const _: () = $crate::__entry_ids(&[$($id),*]);
+
             $(
                 $(#[$fm])*
+                $(#[deprecated(note = $note)])?
                 pub fn $f<'w>(
                     api: &$crate::Api,
                     registry: impl Into<$crate::ApiRegistry<'w>>,
@@ -453,6 +464,20 @@ macro_rules! api_facade {
                     api.call($id, registry.into(), input)
                 }
             )*
+
+            /// The table's description.
+            pub fn table() -> $crate::ApiDesc {
+                $($($(let _ = $crate::__status::$st;)*)?)*
+                $crate::ApiDesc::__declared($name, $minor, vec![$(
+                    $crate::__declared_entry::<$in, $out>(
+                        stringify!($f),
+                        $since,
+                        $crate::__thread::$thread,
+                        &[$($(stringify!($st)),*)?],
+                        None $(.or(Some($note)))?,
+                    )
+                ),*])
+            }
         }
     };
 }

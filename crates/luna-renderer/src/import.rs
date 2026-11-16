@@ -106,6 +106,48 @@ impl Default for GltfImport {
 pub struct RenderImportModule;
 
 #[cfg(feature = "module")]
+luna_app::api! {
+    pub(crate) mod lvgm_api = "luna.render_import.lvgm.v2", minor 0 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, INVALID)]
+            fn import(luna_scene::Import) -> luna_scene::Empty;
+    }
+}
+
+#[cfg(feature = "module")]
+luna_app::api! {
+    pub(crate) mod gltf_api = "luna.render_import.gltf.v1", minor 0 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, INVALID, FAILED)]
+            fn import(luna_scene::Import) -> luna_scene::Empty;
+        1 => #[since(0)] #[thread(exclusive)] #[status(OK, INVALID, FAILED)]
+            fn scan(luna_scene::Import) -> luna_scene::Empty;
+    }
+}
+
+#[cfg(feature = "module")]
+luna_app::api! {
+    pub(crate) mod svg_api = "luna.render_import.svg.v1", minor 0 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, INVALID)]
+            fn import(luna_scene::Import) -> luna_scene::Empty;
+    }
+}
+
+#[cfg(feature = "module")]
+luna_app::api! {
+    pub(crate) mod image_api = "luna.render_import.image.v2", minor 0 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, INVALID)]
+            fn import(luna_scene::Import) -> luna_scene::Empty;
+    }
+}
+
+#[cfg(feature = "module")]
+luna_app::api! {
+    pub(crate) mod mesh_api = "luna.render_import.mesh.v2", minor 0 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, INVALID, FAILED)]
+            fn import(luna_scene::Import) -> luna_scene::Empty;
+    }
+}
+
+#[cfg(feature = "module")]
 impl Module for RenderImportModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(RENDER_IMPORT, env!("CARGO_PKG_VERSION"))
@@ -125,26 +167,11 @@ impl Module for RenderImportModule {
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        ctx.provide_api(
-            include_str!("../api/luna.render_import.mesh.v2.luna"),
-            import_mesh,
-        )?;
-        ctx.provide_api(
-            include_str!("../api/luna.render_import.image.v2.luna"),
-            import_image,
-        )?;
-        ctx.provide_api(
-            include_str!("../api/luna.render_import.lvgm.v2.luna"),
-            import_lvgm,
-        )?;
-        ctx.provide_api(
-            include_str!("../api/luna.render_import.svg.v1.luna"),
-            svg::import_svg,
-        )?;
-        ctx.provide_api(
-            include_str!("../api/luna.render_import.gltf.v1.luna"),
-            gltf::import_gltf,
-        )?;
+        ctx.provide(mesh_api::table(), import_mesh)?;
+        ctx.provide(image_api::table(), import_image)?;
+        ctx.provide(lvgm_api::table(), import_lvgm)?;
+        ctx.provide(svg_api::table(), svg::import_svg)?;
+        ctx.provide(gltf_api::table(), gltf::import_gltf)?;
         let importers = ctx.api(importer_api::NAME)?;
         let registry = ctx.registry();
         registry.register::<ImageImport>();

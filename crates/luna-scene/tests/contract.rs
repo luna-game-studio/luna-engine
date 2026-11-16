@@ -143,7 +143,10 @@ impl Module for Events {
             payload_bytes: 0,
         };
         ctx.registry().register_channel(channel).unwrap();
-        ctx.provide_api(EVENTS_API, |_| luna_abi::status::NOT_FOUND)
+        ctx.provide(
+            luna_app::ApiDesc::parse(EVENTS_API).map_err(ModuleError::Failed)?,
+            |_| luna_abi::status::NOT_FOUND,
+        )
     }
 }
 

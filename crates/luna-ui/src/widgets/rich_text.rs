@@ -1184,24 +1184,32 @@ component! {
     pub struct RichTextMenu { pub node: Option<Entity>, pub option: u32 }
 }
 
-luna_app::api_facade! {
+luna_app::api! {
     /// Typed calls into `luna.ui.rich_text.v1`: building and scrolling rich text labels from
     /// any module.
-    pub mod rich_text_api = "luna.ui.rich_text.v1" {
-        0 => fn append_text(RichTextNode) -> RichTextDone;
-        1 => fn clear(RichTextNode) -> RichTextDone;
-        2 => fn pop(RichTextPop) -> RichTextDone;
-        3 => fn scroll_to(RichTextScrollTo) -> RichTextDone;
-        4 => fn select_all(RichTextNode) -> RichTextDone;
-        5 => fn deselect(RichTextNode) -> RichTextDone;
-        6 => fn selected_text(RichTextNode) -> RichTextDone;
-        7 => fn menu_option(RichTextMenu) -> RichTextDone;
+    pub mod rich_text_api = "luna.ui.rich_text.v1", minor 1 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn append_text(RichTextNode) -> RichTextDone;
+        1 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn clear(RichTextNode) -> RichTextDone;
+        2 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn pop(RichTextPop) -> RichTextDone;
+        3 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn scroll_to(RichTextScrollTo) -> RichTextDone;
+        4 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn select_all(RichTextNode) -> RichTextDone;
+        5 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn deselect(RichTextNode) -> RichTextDone;
+        6 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn selected_text(RichTextNode) -> RichTextDone;
+        7 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn menu_option(RichTextMenu) -> RichTextDone;
     }
 }
 
 /// Provides `luna.ui.rich_text.v1`.
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
-    ctx.provide_api(include_str!("../../api/luna.ui.rich_text.v1.luna"), entry)
+    ctx.provide(rich_text_api::table(), entry)
 }
 
 fn entry(call: &mut luna_app::ApiCall) -> i32 {

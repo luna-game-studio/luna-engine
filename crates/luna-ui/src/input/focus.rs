@@ -249,18 +249,20 @@ component! {
     pub struct FocusDone {}
 }
 
-luna_app::api_facade! {
+luna_app::api! {
     /// Typed calls into `luna.ui.focus.v1`: grabbing and releasing the keyboard focus from any
     /// module.
-    pub mod focus_api = "luna.ui.focus.v1" {
-        0 => fn grab(FocusNode) -> FocusDone;
-        1 => fn release(FocusNode) -> FocusDone;
+    pub mod focus_api = "luna.ui.focus.v1", minor 0 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, FAILED)]
+            fn grab(FocusNode) -> FocusDone;
+        1 => #[since(0)] #[thread(exclusive)] #[status(OK)]
+            fn release(FocusNode) -> FocusDone;
     }
 }
 
 /// Provides `luna.ui.focus.v1`.
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
-    ctx.provide_api(include_str!("../../api/luna.ui.focus.v1.luna"), |call| {
+    ctx.provide(focus_api::table(), |call| {
         use luna_abi::status;
         let (Ok(FocusNode { node }), Some(w)) = (call.input::<FocusNode>(), call.registry.write())
         else {

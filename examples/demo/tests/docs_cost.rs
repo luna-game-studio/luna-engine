@@ -154,7 +154,10 @@ impl Module for Stand {
             registry.register_channel(c.clone())?;
         }
         for d in &self.apis {
-            ctx.provide_api(&d.to_string(), |_| 0)?;
+            ctx.provide(
+                luna::luna_app::ApiDesc::parse(&d.to_string()).map_err(ModuleError::Failed)?,
+                |_| 0,
+            )?;
         }
         for d in &self.capabilities {
             ctx.capability(d.clone(), |_, _| Ok(json!({})))?;

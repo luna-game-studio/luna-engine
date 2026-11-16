@@ -102,18 +102,21 @@ component! {
     pub struct DialogDone {}
 }
 
-luna_app::api_facade! {
+luna_app::api! {
     /// Typed calls into `luna.ui.dialog.v1`: a dialog's button row from any module.
-    pub mod dialog_api = "luna.ui.dialog.v1" {
-        0 => fn add_button(DialogAddButton) -> DialogButton;
-        1 => fn add_cancel_button(DialogNode) -> DialogButton;
-        2 => fn remove_button(DialogButtonOf) -> DialogDone;
+    pub mod dialog_api = "luna.ui.dialog.v1", minor 0 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn add_button(DialogAddButton) -> DialogButton;
+        1 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn add_cancel_button(DialogNode) -> DialogButton;
+        2 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn remove_button(DialogButtonOf) -> DialogDone;
     }
 }
 
 /// Provides `luna.ui.dialog.v1`.
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
-    ctx.provide_api(include_str!("../../api/luna.ui.dialog.v1.luna"), entry)
+    ctx.provide(dialog_api::table(), entry)
 }
 
 fn entry(call: &mut luna_app::ApiCall) -> i32 {

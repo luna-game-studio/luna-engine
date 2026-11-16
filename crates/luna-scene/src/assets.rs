@@ -10,7 +10,7 @@ use std::sync::PoisonError;
 use luna_abi::status;
 use luna_app::{
     ApiCall, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError,
-    ModuleManifest, api_facade, set_state_blob,
+    ModuleManifest, set_state_blob,
 };
 use luna_data::{Diagnostic, Item, Pos, Reference, Where};
 use luna_ecs::{Entity, QueryState, Registry, Stage, Symbol, SystemDesc, component};
@@ -180,22 +180,29 @@ component! {
     pub struct Mount { pub source: Option<Entity> }
 }
 
-api_facade! {
+luna_app::api! {
     /// Typed calls into `luna.assets.v1`.
-    pub mod assets_api = "luna.assets.v1" {
-        0 => fn register_kind(KindName) -> Empty;
-        1 => fn find(AssetKey) -> AssetEntity;
-        2 => fn find_path(AssetPath) -> AssetEntity;
-        3 => fn load(AssetKey) -> AssetEntity;
-        4 => fn load_path(AssetPath) -> AssetEntity;
-        5 => fn mount(Mount) -> Empty;
+    pub mod assets_api = "luna.assets.v1", minor 2 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, INVALID, NOT_FOUND)]
+            fn register_kind(KindName) -> Empty;
+        1 => #[since(1)] #[thread(chunk)] #[status(OK, NOT_FOUND, INVALID)]
+            fn find(AssetKey) -> AssetEntity;
+        2 => #[since(1)] #[thread(chunk)] #[status(OK, NOT_FOUND, INVALID)]
+            fn find_path(AssetPath) -> AssetEntity;
+        3 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID, FAILED)]
+            fn load(AssetKey) -> AssetEntity;
+        4 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID, FAILED)]
+            fn load_path(AssetPath) -> AssetEntity;
+        5 => #[since(2)] #[thread(exclusive)] #[status(OK, INVALID, NOT_FOUND)]
+            fn mount(Mount) -> Empty;
     }
 }
 
-api_facade! {
+luna_app::api! {
     /// Typed calls into `luna.assets.importer.v2`.
-    pub mod importer_api = "luna.assets.importer.v2" {
-        0 => fn register(ImporterName) -> Empty;
+    pub mod importer_api = "luna.assets.importer.v2", minor 0 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn register(ImporterName) -> Empty;
     }
 }
 
@@ -373,14 +380,11 @@ impl Module for AssetsModule {
         });
         follow_contracts(ctx, &self.root, &db, self.statics.as_deref());
         let d = db.clone();
-        ctx.provide_api(include_str!("../api/luna.assets.v1.luna"), move |call| {
-            assets_entry(&d, call)
-        })?;
+        ctx.provide(assets_api::table(), move |call| assets_entry(&d, call))?;
         let d = db.clone();
-        ctx.provide_api(
-            include_str!("../api/luna.assets.importer.v2.luna"),
-            move |call| register_importer(&d, call),
-        )?;
+        ctx.provide(importer_api::table(), move |call| {
+            register_importer(&d, call)
+        })?;
         let d = db.clone();
         ctx.add_system(Stage::Last, WATCH, move |registry| {
             crate::import::watch(registry, &d)

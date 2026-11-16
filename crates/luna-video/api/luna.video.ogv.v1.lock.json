@@ -1,0 +1,48 @@
+{
+  "api": {
+    "minor": 0,
+    "name": "luna.video.ogv.v1"
+  },
+  "functions": [
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "asset",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "source",
+            "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "settings",
+            "offset": 16
+          }
+        ],
+        "name": "luna-scene::Import",
+        "size": 24
+      },
+      "name": "import",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-scene::Empty",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "INVALID"
+      ],
+      "thread": "exclusive"
+    }
+  ]
+}

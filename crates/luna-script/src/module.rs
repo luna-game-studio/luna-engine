@@ -217,7 +217,7 @@ impl ScriptModule {
         let tables = self.manifest.provides.apis.keys();
         let described = tables.filter_map(|api| {
             let text = self.source.read(&format!("api/{api}.luna")).ok()?;
-            Some(luna_app::ApiDesc::parse(&text).ok()?.description().clone())
+            Some(crate::raw::script_table(&text).ok()?.description().clone())
         });
         described.collect()
     }

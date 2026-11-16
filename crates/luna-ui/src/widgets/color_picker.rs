@@ -278,24 +278,26 @@ component! {
     pub struct ColorPickerDone {}
 }
 
-luna_app::api_facade! {
+luna_app::api! {
     /// Typed calls into `luna.ui.color_picker.v1`: swatches and the button's picker from any
     /// module.
-    pub mod color_picker_api = "luna.ui.color_picker.v1" {
-        0 => fn add_preset(ColorPickerColor) -> ColorPickerDone;
-        1 => fn erase_preset(ColorPickerColor) -> ColorPickerDone;
-        2 => fn add_recent_preset(ColorPickerColor) -> ColorPickerDone;
-        3 => fn erase_recent_preset(ColorPickerColor) -> ColorPickerDone;
-        4 => fn button_picker(ColorPickerNode) -> ColorPickerOf;
+    pub mod color_picker_api = "luna.ui.color_picker.v1", minor 0 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn add_preset(ColorPickerColor) -> ColorPickerDone;
+        1 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn erase_preset(ColorPickerColor) -> ColorPickerDone;
+        2 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn add_recent_preset(ColorPickerColor) -> ColorPickerDone;
+        3 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn erase_recent_preset(ColorPickerColor) -> ColorPickerDone;
+        4 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            fn button_picker(ColorPickerNode) -> ColorPickerOf;
     }
 }
 
 /// Provides `luna.ui.color_picker.v1`.
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
-    ctx.provide_api(
-        include_str!("../../api/luna.ui.color_picker.v1.luna"),
-        entry,
-    )
+    ctx.provide(color_picker_api::table(), entry)
 }
 
 fn entry(call: &mut luna_app::ApiCall) -> i32 {

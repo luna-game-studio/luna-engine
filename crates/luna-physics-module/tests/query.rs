@@ -1,18 +1,15 @@
 //! `luna.physics.query.v1`: casts, overlaps, contacts and body state from any chunk, and
 //! forces, torques and impulses from exclusive code.
 
-use luna_app::reflect::describe;
 use luna_app::{Api, App};
-use luna_ecs::{Component, Entity};
+use luna_ecs::Entity;
 use luna_physics_module::query::{
-    BodyPush, BodyRef, Contacts, IGNORE_SENSORS, Overlaps, PointQuery, QUERY, QueryHit, RayQuery,
-    ShapeQuery, query_api,
+    BodyPush, BodyRef, IGNORE_SENSORS, PointQuery, QUERY, QueryHit, RayQuery, ShapeQuery, query_api,
 };
 use luna_physics_module::{
-    BodyInfo, MotionType, PhysicsModule, RigidBody, ShapeDesc, Velocity, spawn_body, sync_in,
+    MotionType, PhysicsModule, RigidBody, ShapeDesc, Velocity, spawn_body, sync_in,
 };
 use luna_scene::Transform;
-use serde_json::Value;
 
 const NOT_FOUND: i32 = luna_abi::status::NOT_FOUND;
 const INVALID: i32 = luna_abi::status::INVALID;
@@ -55,70 +52,6 @@ fn down(from: [f32; 3]) -> RayQuery {
         direction: [0.0, -1.0, 0.0],
         max_distance: 100.0,
         ..Default::default()
-    }
-}
-
-/// `T`'s layout as a table describes it: hints say what values mean, not where bytes are.
-fn layout<T: Component>() -> Value {
-    let mut v = describe(&T::descriptor());
-    let o = v.as_object_mut().unwrap();
-    o.remove("default");
-    o.remove("flags");
-    for f in o["fields"].as_array_mut().unwrap() {
-        f.as_object_mut().unwrap().remove("hint");
-    }
-    v
-}
-
-#[test]
-fn the_table_describes_the_entries_rust_calls() {
-    let desc = luna_app::ApiDesc::parse(include_str!("../api/luna.physics.query.v1.luna"));
-    let table: Value = desc.unwrap().description().clone();
-    let f = &table["functions"];
-    let shape = layout::<ShapeQuery>();
-    let push = layout::<BodyPush>();
-    let expected = [
-        (
-            "raycast",
-            "chunk",
-            layout::<RayQuery>(),
-            layout::<QueryHit>(),
-        ),
-        ("shape_cast", "chunk", shape.clone(), layout::<QueryHit>()),
-        (
-            "overlap_point",
-            "chunk",
-            layout::<PointQuery>(),
-            layout::<Overlaps>(),
-        ),
-        ("overlap_shape", "chunk", shape, layout::<Overlaps>()),
-        (
-            "contacts_of",
-            "chunk",
-            layout::<BodyRef>(),
-            layout::<Contacts>(),
-        ),
-        (
-            "get_body",
-            "chunk",
-            layout::<BodyRef>(),
-            layout::<BodyInfo>(),
-        ),
-        ("add_force", "exclusive", push.clone(), layout::<Velocity>()),
-        (
-            "add_torque",
-            "exclusive",
-            push.clone(),
-            layout::<Velocity>(),
-        ),
-        ("apply_impulse", "exclusive", push, layout::<Velocity>()),
-    ];
-    assert_eq!(f.as_array().unwrap().len(), expected.len());
-    for (i, (name, thread, input, output)) in expected.into_iter().enumerate() {
-        assert_eq!(f[i]["name"], name);
-        assert_eq!(f[i]["thread"], thread, "{name}");
-        assert_eq!(f[i]["input"], input, "{name} input");
-        assert_eq!(f[i]["output"], output, "{name} output");
     }
 }
 

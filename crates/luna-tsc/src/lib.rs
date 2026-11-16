@@ -471,7 +471,7 @@ pub fn build_at(
     for api in provided(&text).map_err(|why| format!("{manifest}: {why}"))? {
         let file = dir.join("api").join(format!("{api}.luna"));
         let table = read(&file)?;
-        let table = description(&table).map_err(|why| format!("{}: {why}", file.display()))?;
+        let table = api_description(&table).map_err(|why| format!("{}: {why}", file.display()))?;
         lines.push(format!("cargo:rerun-if-changed={}", file.display()));
         provides.push(table);
     }
@@ -706,7 +706,7 @@ fn provided(text: &str) -> Result<Vec<String>, String> {
 
 /// An API description file's `text` in the JSON form the host describes a table by: `{api:
 /// {name, minor}, functions: [{name, since, thread, status, input, output}]}`.
-fn description(text: &str) -> Result<Value, String> {
+pub fn api_description(text: &str) -> Result<Value, String> {
     use luna_format::Value as V;
     fn json(v: &V) -> Value {
         match v {

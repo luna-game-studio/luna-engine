@@ -932,7 +932,10 @@ impl luna_app::Module for Texts {
                 { "name": "source", "offset": 8, "kind": "entity" },
                 { "name": "settings", "offset": 16, "kind": "entity" } ] },
               "output": { "name": "luna-scene::Empty", "size": 0, "align": 1, "fields": [] } } ] }"#;
-        ctx.provide_api(desc, |_| status::OK)?;
+        ctx.provide(
+            luna_app::ApiDesc::parse(desc).map_err(luna_app::ModuleError::Failed)?,
+            |_| status::OK,
+        )?;
         let importers = ctx.api(luna_scene::importer_api::NAME)?;
         let w = ctx.registry();
         let name = luna_scene::ImporterName {

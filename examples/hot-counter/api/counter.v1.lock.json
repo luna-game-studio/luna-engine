@@ -1,0 +1,84 @@
+{
+  "api": {
+    "minor": 0,
+    "name": "counter.v1"
+  },
+  "functions": [
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "entity",
+            "offset": 0
+          }
+        ],
+        "name": "counter.v1::Ref",
+        "size": 8
+      },
+      "name": "value",
+      "output": {
+        "align": 4,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "value",
+            "offset": 0
+          }
+        ],
+        "name": "counter.v1::Value",
+        "size": 4
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "thread": "chunk"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "entity",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "amount",
+            "offset": 8
+          }
+        ],
+        "name": "counter.v1::Add",
+        "size": 16
+      },
+      "name": "add",
+      "output": {
+        "align": 4,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "value",
+            "offset": 0
+          }
+        ],
+        "name": "counter.v1::Value",
+        "size": 4
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "thread": "exclusive"
+    }
+  ]
+}

@@ -228,17 +228,24 @@ pub const COMPLETION_REPLACE: u32 = 3;
 pub const COMPLETION_CANCEL: u32 = 4;
 pub const COMPLETION_SELECT: u32 = 5;
 
-luna_app::api_facade! {
+luna_app::api! {
     /// Typed calls into `luna.ui.code_edit.v1`: line markers, folding, the indent and region
     /// edits, the delimiters and folds around a position, the line commands and completion.
-    pub mod code_edit_api = "luna.ui.code_edit.v1" {
-        0 => fn set_marker(CodeEditMarker) -> CodeEditDone;
-        1 => fn clear_markers(CodeEditMarkers) -> CodeEditDone;
-        2 => fn fold(CodeEditFold) -> CodeEditDone;
-        3 => fn edit(CodeEditOp) -> CodeEditDone;
-        4 => fn query(CodeEditAt) -> CodeEditLineInfo;
-        5 => fn lines(CodeEditOp) -> CodeEditDone;
-        6 => fn completion(CodeEditCompletion) -> CodeEditDone;
+    pub mod code_edit_api = "luna.ui.code_edit.v1", minor 1 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn set_marker(CodeEditMarker) -> CodeEditDone;
+        1 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn clear_markers(CodeEditMarkers) -> CodeEditDone;
+        2 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn fold(CodeEditFold) -> CodeEditDone;
+        3 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn edit(CodeEditOp) -> CodeEditDone;
+        4 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn query(CodeEditAt) -> CodeEditLineInfo;
+        5 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn lines(CodeEditOp) -> CodeEditDone;
+        6 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            fn completion(CodeEditCompletion) -> CodeEditDone;
     }
 }
 
@@ -283,7 +290,7 @@ pub(crate) fn define_kinds(registry: &mut Registry) {
 
 /// Provides `luna.ui.code_edit.v1`.
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
-    ctx.provide_api(include_str!("../../api/luna.ui.code_edit.v1.luna"), entry)
+    ctx.provide(code_edit_api::table(), entry)
 }
 
 fn entry(call: &mut luna_app::ApiCall) -> i32 {

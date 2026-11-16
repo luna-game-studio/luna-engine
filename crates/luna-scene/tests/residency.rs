@@ -115,7 +115,10 @@ impl Module for TextImporter {
             r#"{{ "api": {{ "name": "{TABLE}", "minor": 0 }}, "functions": [
                 {{ "name": "import", "since": 0, "thread": "exclusive", "input": {layout}, "output": {empty} }} ] }}"#
         );
-        ctx.provide_api(&table, import_text)?;
+        ctx.provide(
+            luna_app::ApiDesc::parse(&table).map_err(ModuleError::Failed)?,
+            import_text,
+        )?;
         let w = ctx.registry();
         w.register_blob(TEXT);
         w.register_blob(WORD);

@@ -210,14 +210,17 @@ impl Module for Math {
             r#"{{"api": {{"name": "t.math.v1", "minor": 0}}, "functions": [
                 {{"name": "double", "since": 0, "thread": "chunk", "input": {layout}, "output": {layout}}}]}}"#
         );
-        ctx.provide_api(&table, |call| {
-            let Ok(n) = call.input::<Number>() else {
-                return luna_abi::status::INVALID;
-            };
-            call.output(&Number {
-                value: n.value * 2.0,
-            })
-        })
+        ctx.provide(
+            luna_app::ApiDesc::parse(&table).map_err(ModuleError::Failed)?,
+            |call| {
+                let Ok(n) = call.input::<Number>() else {
+                    return luna_abi::status::INVALID;
+                };
+                call.output(&Number {
+                    value: n.value * 2.0,
+                })
+            },
+        )
     }
 }
 

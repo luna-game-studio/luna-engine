@@ -60,6 +60,14 @@ component! {
 pub struct VideoModule;
 
 #[cfg(feature = "module")]
+luna_app::api! {
+    pub(crate) mod ogv_api = "luna.video.ogv.v1", minor 0 {
+        0 => #[since(0)] #[thread(exclusive)] #[status(OK, INVALID)]
+            fn import(luna_scene::Import) -> luna_scene::Empty;
+    }
+}
+
+#[cfg(feature = "module")]
 impl Module for VideoModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(VIDEO, env!("CARGO_PKG_VERSION"))
@@ -73,7 +81,7 @@ impl Module for VideoModule {
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        ctx.provide_api(include_str!("../api/luna.video.ogv.v1.luna"), import_ogv)?;
+        ctx.provide(ogv_api::table(), import_ogv)?;
         let players = Arc::new(Mutex::new(Players::new(ctx.registry())));
         // Without `luna.assets` there is nothing to import into, so it is no dependency.
         let registry = ctx.registry();

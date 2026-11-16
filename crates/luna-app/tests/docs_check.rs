@@ -112,7 +112,10 @@ impl Module for Wheel {
             payload_bytes: 0,
         })?;
         ctx.singleton();
-        ctx.provide_api(TURN, |_| status::OK)?;
+        ctx.provide(
+            luna_app::ApiDesc::parse(TURN).map_err(ModuleError::Failed)?,
+            |_| status::OK,
+        )?;
         ctx.capability(
             CapabilityDesc {
                 summary: "Reads the wheel.".into(),

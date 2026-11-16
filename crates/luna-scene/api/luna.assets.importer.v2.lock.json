@@ -1,0 +1,54 @@
+{
+  "api": {
+    "minor": 0,
+    "name": "luna.assets.importer.v2"
+  },
+  "functions": [
+    {
+      "input": {
+        "align": 4,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "extension",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "importer",
+            "offset": 4
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "version",
+            "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "settings",
+            "offset": 12
+          }
+        ],
+        "name": "luna-scene::ImporterName",
+        "size": 16
+      },
+      "name": "register",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-scene::Empty",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "thread": "exclusive"
+    }
+  ]
+}
