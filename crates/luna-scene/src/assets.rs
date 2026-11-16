@@ -388,6 +388,8 @@ impl Module for AssetsModule {
         let d = db.clone();
         ctx.add_system(Stage::Last, WATCH, move |registry| {
             crate::import::watch(registry, &d);
+            // The browser has no files to write schemas to.
+            #[cfg(not(target_arch = "wasm32"))]
             if lock(&d).schemas_stale
                 && let Err(e) = crate::schema::write_schemas(registry)
             {

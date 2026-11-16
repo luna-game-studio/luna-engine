@@ -89,12 +89,13 @@ pub(crate) fn headless_app(project: &Project, linked: &Linked) -> Result<App, St
 /// Runs one command over the project at `root`; false when it found errors.
 fn run(app: &mut App, args: &[&str], root: &Path) -> Result<bool, String> {
     if args == ["schemas"] {
-        let kinds = luna_scene::write_schemas(&app.registry).map_err(|e| e.to_string())?;
-        for kind in &kinds {
+        let written = luna_scene::write_schemas(&app.registry).map_err(|e| e.to_string())?;
+        for (kind, _) in written.iter().filter(|w| w.1) {
             println!("wrote .luna-cache/schemas/{kind}.schema.json");
         }
+        let kinds: Vec<String> = written.into_iter().map(|w| w.0).collect();
         let taplo = root.join(".taplo.toml");
-        if !taplo.exists() {
+        if !kinds.is_empty() && !taplo.exists() {
             std::fs::write(&taplo, luna_scene::taplo_config(&kinds)).map_err(|e| e.to_string())?;
             println!("wrote .taplo.toml");
         }

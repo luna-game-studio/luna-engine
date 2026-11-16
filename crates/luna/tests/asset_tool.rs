@@ -405,6 +405,16 @@ fn violations(root: &Value, schema: &Value, value: &Value, at: &str, out: &mut V
     {
         fail(format!("\"{s}\" does not match {p}"));
     }
+    if let (Some(m), Some(n)) = (schema.get("minimum"), value.as_f64())
+        && n < m.as_f64().unwrap()
+    {
+        fail(format!("{value} is below {m}"));
+    }
+    if let (Some(m), Some(n)) = (schema.get("maximum"), value.as_f64())
+        && n > m.as_f64().unwrap()
+    {
+        fail(format!("{value} is above {m}"));
+    }
     if let Some(any) = schema.get("anyOf") {
         let fits = any.as_array().unwrap().iter().any(|s| {
             let mut errors = Vec::new();
@@ -536,10 +546,38 @@ fn luna_asset_schemas_writes_schemas_and_a_taplo_config_when_missing() {
     assert_eq!(rule("module"), json!(["**/module.toml"]));
     assert_eq!(rule("package"), json!(["**/*.package.toml"]));
     assert!(
-        text(&out.stdout).contains(".taplo.toml"),
+        text(&out.stdout).contains("wrote .taplo.toml"),
         "{}",
         text(&out.stdout)
     );
+
+    // Unchanged schemas are not written again, and say nothing.
+    let again = tool(&root, &["schemas"]);
+    assert!(again.status.success(), "{}", text(&again.stderr));
+    assert_eq!(text(&again.stdout), "", "nothing changed");
+}
+
+#[test]
+fn luna_asset_finds_the_project_of_the_directory_it_runs_in() {
+    let bad = b"[scene]\nid = \"5k6m7n8p9q\"\nTransform.scal = [2, 2, 2]\n";
+    let root = project(
+        "here",
+        &[("luna.toml", PROJECT), ("scenes/bad.scene.toml", bad)],
+    );
+    let here = |args: &[&str]| {
+        let mut tool = Command::new(env!("CARGO_BIN_EXE_luna-asset"));
+        tool.current_dir(&root).args(args).output().unwrap()
+    };
+    let out = here(&["check"]);
+    let err = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("scenes/bad.scene.toml:3:11"), "{err}");
+
+    let out = here(&["schemas"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(root.join(".luna-cache/schemas/scene.schema.json").is_file());
+    let taplo = std::fs::read_to_string(root.join(".taplo.toml")).unwrap();
+    assert!(taplo.contains("scene.schema.json"), "{taplo}");
 }
 
 #[test]
@@ -592,6 +630,16 @@ fn a_project_schema_comes_from_the_project_type() {
     assert_eq!(fields["module_dirs"]["items"]["type"], "string");
     let cpu = fields["cpu"]["description"].as_str().unwrap_or_default();
     assert!(cpu.starts_with("The x86-64 level"), "{}", fields["cpu"]);
+    assert_eq!(fields["cpu"]["enum"], json!(["baseline", "x86-64-v3"]));
+    let package = &schemas
+        .iter()
+        .find(|s| s.0 == "package")
+        .expect("package")
+        .1;
+    let package = &package["properties"]["package"]["properties"];
+    let platforms = json!(["linux", "windows", "macos", "web"]);
+    assert_eq!(package["platform"]["enum"], platforms);
+    assert_eq!(package["profile"]["enum"], json!(["debug", "release"]));
     // What the type reads from other tables, or keeps for itself, is no key of `[project]`.
     for skipped in ["fonts", "module_sections", "root", "packs", "model"] {
         assert!(fields.get(skipped).is_none(), "{skipped}: {head}");
@@ -604,8 +652,10 @@ fn a_project_schema_comes_from_the_project_type() {
 
 #[test]
 fn schemas_use_only_keywords_common_to_drafts_4_to_2020_12() {
-    const COMMON: [&str; 13] = [
+    const COMMON: [&str; 15] = [
         "type",
+        "minimum",
+        "maximum",
         "properties",
         "additionalProperties",
         "required",
@@ -642,7 +692,7 @@ fn schemas_use_only_keywords_common_to_drafts_4_to_2020_12() {
                 ("$ref", r) => out.push(format!("{at}: {r} is not into definitions")),
                 ("type", Value::String(_) | Value::Array(_)) => {}
                 ("required" | "enum", Value::Array(_)) => {}
-                ("minItems" | "maxItems", Value::Number(_)) => {}
+                ("minItems" | "maxItems" | "minimum" | "maximum", Value::Number(_)) => {}
                 ("pattern" | "description", Value::String(_)) => {}
                 (_, v) => out.push(format!("{at}: {v} is not what the keyword takes")),
             }
@@ -655,6 +705,10 @@ fn schemas_use_only_keywords_common_to_drafts_4_to_2020_12() {
         "{:?}",
         schemas.iter().map(|s| &s.0).collect::<Vec<_>>()
     );
+    // Bounds mean the same in every draft, so they stay.
+    let module = &schemas.iter().find(|s| s.0 == "module").unwrap().1;
+    let limits = &module["properties"]["module"]["properties"]["limits"]["properties"];
+    assert_eq!(limits["fuel_per_frame"]["minimum"], 0, "{limits}");
     let mut wrong = Vec::new();
     for (kind, schema) in &schemas {
         check(schema, kind, &mut wrong);
@@ -723,4 +777,82 @@ fn every_toml_file_of_the_repository_validates_against_its_kind_s_schema() {
         wrong.extend(errors.into_iter().map(|e| format!("{path}: {e}")));
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A project and a manifest that set values per build in every table that takes `when`.
+const WHEN_PROJECT: &str = r#"[project]
+name = "When"
+languages = ["en", "zh-CN"]
+
+[project.when.web]
+modules = ["luna.scene"]
+
+[fonts]
+zh-CN = ["@fonts/a.woff2#kzxwez5rts"]
+
+[fonts.when.web]
+zh-CN = ["@fonts/b.woff2#kzxwez5rts"]
+
+[module."game.x"]
+path = "x"
+
+[module.when.web."game.x"]
+form = "interpreted"
+
+[importer."luna.render_import.image".ImageImport]
+max_size = 4096
+
+[importer."luna.render_import.image".ImageImport.when.web]
+max_size = 1024
+"#;
+
+const WHEN_MODULE: &str = r#"[module]
+name = "game.x"
+version = "0.1.0"
+script = "x.ts"
+
+[module.when.web]
+script = "x.web.ts"
+
+[module.grants]
+gpu = false
+
+[module.grants.when.debug]
+gpu = true
+
+[requires]
+"luna.scene" = "*"
+
+[requires.when.web]
+"luna.ui" = "*"
+"#;
+
+#[test]
+fn when_tables_validate_wherever_the_files_take_them() {
+    // Both files read as luna reads them, for a web debug build.
+    let tags = ["web", "debug"];
+    luna::Project::from_text(WHEN_PROJECT, &tags).unwrap_or_else(|e| panic!("{e}"));
+    let manifest = luna_app::ModuleManifest::from_text(WHEN_MODULE, &tags);
+    let manifest = manifest.unwrap_or_else(|e| panic!("{e}"));
+    assert!(manifest.grants.gpu && manifest.requires.contains_key("luna.ui"));
+
+    let root = engine_schemas("schema-when");
+    let schemas = written_schemas(&root);
+    let schema = |kind: &str| &schemas.iter().find(|s| s.0 == kind).unwrap().1;
+    let errors = |kind: &str, text: &str| {
+        let value = luna_data::toml::parse(text).unwrap().to_json();
+        let mut errors = Vec::new();
+        violations(schema(kind), schema(kind), &value, "", &mut errors);
+        errors
+    };
+    let wrong = [
+        errors("project", WHEN_PROJECT),
+        errors("module", WHEN_MODULE),
+    ]
+    .concat();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // What a `when` table sets is checked as the table's own keys are.
+    let misspelt =
+        "[module]\nname = \"g.x\"\nversion = \"0.1.0\"\n\n[module.when.web]\nlibary = \"x\"\n";
+    assert!(!errors("module", misspelt).is_empty());
 }
