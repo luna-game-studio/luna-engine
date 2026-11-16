@@ -80,6 +80,9 @@ pub(super) fn install(rt: &mut Runtime) {
             ("Set", Intrinsic::Set),
             ("WeakMap", Intrinsic::WeakMap),
             ("WeakSet", Intrinsic::WeakSet),
+            ("ArrayBuffer", Intrinsic::ArrayBuffer),
+            ("SharedArrayBuffer", Intrinsic::SharedArrayBuffer),
+            ("DataView", Intrinsic::DataView),
         ],
     );
     name(

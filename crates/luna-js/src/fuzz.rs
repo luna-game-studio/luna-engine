@@ -436,6 +436,10 @@ const START: &[&str] = &[
     "function cap(x) { return typeof x === \"string\" && x.length > 40 ? \"long\" + x.length : x; }",
     "function flat(x) { return Array.isArray(x) ? x.length : cap(x); }",
     "function near(x) { if (typeof x === \"symbol\") return x; x = \"\" + x; return x === \"length\" || +x > 16 ? \"far\" : x; }",
+    "function nonan(x) { try { var n = +x; } catch (e) { return x; } return n !== n ? 0 : x; }",
+    "function grow(b, n) { return b.resize ? (b.resizable ? b.resize(n) : 0) : b.growable ? b.grow(n) : 0; }",
+    "function small(x) { return typeof x === \"number\" && x > 64 ? 64 : x; }",
+    "function bytes(b) { try { var d = new DataView(b), r = []; for (var i = 0; i < d.byteLength; i++) r.push(d.getUint8(i)); return r.join(); } catch (e) { return e.constructor.name; } }",
     "function shown(m) { return m === null ? m : [m.index, m.length, m[0], m[1], m[2], m.groups === undefined ? \"none\" : Object.keys(m.groups), m.groups && m.groups.n, m.indices === undefined ? \"none\" : m.indices[0]]; }",
 ];
 
@@ -954,6 +958,94 @@ impl Generator {
         guarded(&body)
     }
 
+    /// An `ArrayBuffer`, resizable or not, or a `SharedArrayBuffer`, and a `DataView` over
+    /// it: stores and loads of every type in both byte orders, resizes, slices, transfers,
+    /// and a buffer detached or shrunk by a conversion in the middle of a store. Every length
+    /// a program gives is at most 64, through `small`.
+    fn buffer(&mut self) -> String {
+        const TYPES: &[&str] = &[
+            "Int8",
+            "Uint8",
+            "Int16",
+            "Uint16",
+            "Int32",
+            "Uint32",
+            "Float16",
+            "Float32",
+            "Float64",
+            "BigInt64",
+            "BigUint64",
+        ];
+        let n = self.next;
+        self.next += 1;
+        let (value, index, length) = (self.expr(1), self.expr(1), self.expr(1));
+        // The bits of a NaN stored are the engine's to choose: none is stored.
+        let value = format!("nonan({value})");
+        let kind = *self.rng.pick(TYPES);
+        let other = *self.rng.pick(TYPES);
+        let little = self.boolean();
+        let (len, max, offset) = (
+            self.rng.below(17),
+            16 + self.rng.below(17),
+            self.rng.below(9),
+        );
+        // A view that tracks a resizable buffer starts at 0: official QuickJS throws a
+        // `RangeError` where one that starts past the buffer's end is out of bounds, which
+        // ECMA-262 makes a `TypeError`.
+        let (options, offset) = match self.rng.below(3) {
+            0 => (String::new(), offset),
+            _ => (format!(", {{ maxByteLength: {max} }}"), 0),
+        };
+        let make = match self.rng.below(4) {
+            0 => format!("new SharedArrayBuffer({len}{options})"),
+            _ => format!("new ArrayBuffer({len}{options})"),
+        };
+        let setup = format!(
+            "var b{n} = {make}, d{n} = new DataView(b{n}, {offset} > b{n}.byteLength ? 0 : {offset});"
+        );
+        let body = match self.rng.below(7) {
+            0 => format!(
+                "d{n}.set{kind}(small({index}), {value}, {little}); \
+                 out(d{n}.get{kind}(small({index}), {little}), d{n}.get{other}(0, {}), bytes(b{n}));",
+                !little
+            ),
+            1 => format!(
+                "d{n}.set{kind}(0, {value}); grow(b{n}, small({length})); \
+                 out(b{n}.byteLength, d{n}.byteLength, d{n}.byteOffset, bytes(b{n})); out(d{n}.get{kind}(0));"
+            ),
+            2 => format!(
+                "d{n}.set{kind}(0, {value}); var s{n} = b{n}.slice({index}, small({length})); \
+                 out(s{n}.byteLength, Object.prototype.toString.call(s{n}), bytes(s{n}), bytes(b{n}));"
+            ),
+            // Within the maximum: official QuickJS throws a `TypeError` for a resizable
+            // buffer's transfer past it, which ECMA-262 makes a `RangeError`.
+            3 => format!(
+                "d{n}.set{kind}(0, {value}); var t{n} = b{n}.transfer{}({}); \
+                 out(b{n}.detached, b{n}.byteLength, t{n}.byteLength, t{n}.resizable, t{n}.maxByteLength, bytes(t{n})); \
+                 out(d{n}.byteLength, d{n}.byteOffset); out(d{n}.get{kind}(0));",
+                if self.boolean() { "" } else { "ToFixedLength" },
+                match self.rng.below(17) {
+                    16 => String::new(),
+                    len => len.to_string(),
+                }
+            ),
+            4 => format!(
+                "d{n}.set{kind}(0, {{ valueOf: function () {{ b{n}.transfer ? b{n}.transfer() : 0; return 1; }} }}); \
+                 out(b{n}.byteLength, d{n}.byteLength, bytes(b{n}));"
+            ),
+            5 => format!(
+                "d{n}.set{kind}({index}, {{ valueOf: function () {{ grow(b{n}, b{n}.resize ? 1 : small({length})); return 1n; }} }}); \
+                 out(b{n}.byteLength, d{n}.byteLength, bytes(b{n}));"
+            ),
+            _ => format!(
+                "out(b{n}.byteLength, b{n}.maxByteLength, b{n}.resizable, b{n}.growable, b{n}.detached, \
+                 ArrayBuffer.isView(d{n}), ArrayBuffer.isView(b{n}), d{n}.buffer === b{n}); \
+                 out(new DataView(b{n}, small({index}), small({length})).byteLength);"
+            ),
+        };
+        guarded(&format!("{setup} {body}"))
+    }
+
     /// A pattern of a few pieces, as a literal writes it.
     fn pattern(&mut self) -> String {
         let mut pieces: Vec<&str> = Vec::new();
@@ -1432,6 +1524,10 @@ pub fn generate(seed: u64) -> Generated {
             98 if g.rng.chance(25) => statements.push(format!("throw {};", g.expr(2))),
             _ => statements.push(g.simple()),
         }
+    }
+    // After the others, so that the statements before are what the seed gave before.
+    for _ in 0..g.rng.below(3) {
+        statements.push(g.buffer());
     }
     statements.push(guarded(&format!("out({});", g.names.join(", "))));
     Generated {

@@ -102,6 +102,12 @@ pub enum Intrinsic {
     WeakRefPrototype,
     FinalizationRegistry,
     FinalizationRegistryPrototype,
+    ArrayBuffer,
+    ArrayBufferPrototype,
+    SharedArrayBuffer,
+    SharedArrayBufferPrototype,
+    DataView,
+    DataViewPrototype,
     /// The `Intl` object and its constructors and prototypes, with the feature `intl`.
     Intl,
     IntlLocale,

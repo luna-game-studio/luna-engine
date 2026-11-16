@@ -12,6 +12,7 @@
 //! names too few or too many children, or a payload whose `Drop` keeps a reference, leaks
 //! memory or leaves a cell without its payload, and reaching such a cell panics.
 
+mod bytes;
 mod value;
 
 use crate::limits::CELLS_PER_UNIT;
@@ -23,6 +24,7 @@ use std::marker::PhantomData;
 use std::ops::Deref;
 use std::ptr::{self, NonNull};
 
+pub use bytes::{External, SharedBlock};
 pub use value::{Value, layout};
 
 /// The accounted size past which the first cycle pass runs, and the least the threshold is

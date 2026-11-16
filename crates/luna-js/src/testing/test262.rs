@@ -603,10 +603,40 @@ impl Host {
             call.rt.collect();
             Ok(Value::UNDEFINED)
         }
+        /// DetachArrayBuffer with no key: an `ArrayBuffer` the host did not lend.
+        fn detach_array_buffer(
+            call: &mut crate::object::Call<'_>,
+            _: Value,
+            args: &[Value],
+        ) -> crate::object::Completion {
+            let buffer = args.first().cloned().unwrap_or(Value::UNDEFINED);
+            let lent = call.rt.buffer_of(&buffer).is_some_and(|buffer| {
+                matches!(
+                    buffer.data,
+                    crate::builtins::array_buffer::Data::External(_)
+                )
+            });
+            if lent || !call.rt.detach(&buffer) {
+                return Err(call
+                    .rt
+                    .type_error("not an ArrayBuffer that can be detached"));
+            }
+            Ok(Value::NULL)
+        }
         let rt = &mut self.rt;
         let (host, global) = (rt.new_object(), rt.global());
         let gc = rt.native_function("gc", 0, gc, Value::UNDEFINED);
-        let fields = [("global", Value::from(global.clone())), ("gc", gc.into())];
+        let detach = rt.native_function(
+            "detachArrayBuffer",
+            1,
+            detach_array_buffer,
+            Value::UNDEFINED,
+        );
+        let fields = [
+            ("global", Value::from(global.clone())),
+            ("gc", gc.into()),
+            ("detachArrayBuffer", detach.into()),
+        ];
         let flags = crate::object::Flags::WRITABLE.with(crate::object::Flags::CONFIGURABLE);
         let define =
             |rt: &mut crate::Runtime, object: &crate::object::Object, key: &str, value: Value| {

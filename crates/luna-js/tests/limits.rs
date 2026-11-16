@@ -764,6 +764,11 @@ fn long_work() -> Vec<(&'static str, String, String)> {
              var p = new Proxy({}, { ownKeys: function () { return keys; } });",
             "Reflect.ownKeys(p);",
         ),
+        (
+            "ArrayBuffer, SharedArrayBuffer and DataView",
+            "var b = new ArrayBuffer(4 << 20, { maxByteLength: 8 << 20 });",
+            "b.resize(8 << 20);",
+        ),
     ];
     cases
         .into_iter()

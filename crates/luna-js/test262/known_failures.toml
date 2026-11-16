@@ -4,22 +4,6 @@
 ["the built-in function includes"]
 "test/intl402/Intl/supportedValuesOf/currencies-accepted-by-DisplayNames.js" = "C"
 
-["the global ArrayBuffer"]
-"test/built-ins/ArrayBuffer/length.js" = "C5"
-"test/built-ins/ArrayBuffer/prototype/slice/descriptor.js" = "C5"
-"test/built-ins/DataView/prototype/getBigInt64/toindex-byteoffset-wrapped-values.js" = "C5"
-"test/built-ins/DataView/prototype/getFloat64/toindex-byteoffset.js" = "C5"
-"test/built-ins/DataView/prototype/getUint32/detached-buffer.js" = "C5"
-"test/built-ins/DataView/prototype/setUint8/return-abrupt-from-tonumber-value-symbol.js" = "C5"
-
-["the global DataView"]
-"test/built-ins/DataView/dataview.js" = "C5"
-"test/built-ins/DataView/prototype/setFloat32/index-check-before-value-conversion.js" = "C5"
-"test/built-ins/DataView/prototype/setInt32/this-is-not-object.js" = "C5"
-
-["the global SharedArrayBuffer"]
-"test/built-ins/SharedArrayBuffer/prototype/grow/grow-smaller-size.js" = "C5"
-
 ["the global Float32Array"]
 "test/built-ins/TypedArrayConstructors/Float32Array/prototype.js" = "C6"
 "test/language/expressions/class/subclass-builtins/subclass-Float32Array.js" = "C6"

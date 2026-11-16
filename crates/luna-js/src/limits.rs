@@ -173,7 +173,7 @@ pub struct Charge {
 
 /// The table of charges: every work whose time a script controls pays a unit of fuel for
 /// each step of it.
-pub const CHARGES: [Charge; 30] = [
+pub const CHARGES: [Charge; 31] = [
     Charge {
         work: "a loop's back-edge",
         per: "time round the loop",
@@ -293,5 +293,9 @@ pub const CHARGES: [Charge; 30] = [
     Charge {
         work: "a proxy's traps",
         per: "trap called, as a call, and key of an ownKeys trap's result checked",
+    },
+    Charge {
+        work: "ArrayBuffer, SharedArrayBuffer and DataView",
+        per: "64 bytes allocated, zeroed or copied (a new buffer, resize, slice, transfer)",
     },
 ];

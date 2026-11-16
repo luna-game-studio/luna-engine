@@ -9,6 +9,7 @@ mod array;
 mod function;
 mod private;
 mod proxy;
+mod typed_array;
 
 use crate::atom::{Atom, Key, Name, array_index};
 use crate::bigint::BigInt;
@@ -65,10 +66,12 @@ pub enum Class {
     /// A `WeakRef`: its target, until it dies.
     WeakRef(Box<Option<crate::heap::Weak>>),
     FinalizationRegistry(Box<crate::builtins::finalization_registry::Registry>),
-    ArrayBuffer,
-    SharedArrayBuffer,
-    TypedArray,
-    DataView,
+    /// An `ArrayBuffer` or a `SharedArrayBuffer`: its bytes.
+    ArrayBuffer(Box<crate::builtins::array_buffer::Buffer>),
+    /// A typed array: its buffer, where it looks in it and its element type.
+    TypedArray(Box<crate::builtins::array_buffer::View>),
+    /// A `DataView`: its buffer and where it looks in it.
+    DataView(Box<crate::builtins::array_buffer::View>),
     Promise(Box<crate::builtins::promise::PromiseData>),
     Proxy(Box<Proxy>),
     Generator(Box<crate::interp::generator::GeneratorData>),
@@ -144,6 +147,8 @@ impl Accounted for JsObject {
             Class::MapIterator(_) => 40,
             Class::WeakMap(table) | Class::WeakSet(table) => table.accounted(),
             Class::WeakRef(_) => 16,
+            Class::ArrayBuffer(buffer) => 40 + buffer.accounted(),
+            Class::TypedArray(_) | Class::DataView(_) => 40,
             Class::FinalizationRegistry(registry) => registry.accounted(),
             #[cfg(feature = "intl")]
             Class::Intl(slots) => slots.accounted(),
@@ -188,6 +193,7 @@ impl Trace for JsObject {
             Class::MapIterator(state) => tracer.value(&state.target),
             Class::WeakMap(table) | Class::WeakSet(table) => table.trace(tracer),
             Class::FinalizationRegistry(registry) => registry.trace(tracer),
+            Class::TypedArray(view) | Class::DataView(view) => tracer.cell(&view.buffer),
             #[cfg(feature = "intl")]
             Class::Intl(slots) => slots.trace(tracer),
             _ => {}
@@ -698,6 +704,12 @@ impl Runtime {
         if self.is_proxy(object) {
             return self.proxy_prevent_extensions(object);
         }
+        // A typed array whose length can change keeps its extensibility.
+        if let Some(view) = self.typed_view(object)
+            && !self.typed_fixed_length(&view)
+        {
+            return Ok(false);
+        }
         self.array_to_ordinary_properties(object)?;
         self.heap.get_mut(object).extensible = false;
         Ok(true)
@@ -711,6 +723,9 @@ impl Runtime {
     ) -> Result<Option<Descriptor>, Exception> {
         if self.is_proxy(object) {
             return self.proxy_get_own_property(object, atom);
+        }
+        if let Some((view, index)) = self.typed_key(object, atom) {
+            return Ok(self.typed_own_property(&view, index));
         }
         let own = self.own(object, atom);
         Ok(own.map(|own| self.describe_own(object, own)))
@@ -726,6 +741,10 @@ impl Runtime {
         match self.heap.get(object).class {
             Class::Array(_) => self.array_define_own_property(object, key, descriptor),
             Class::Proxy(_) => self.proxy_define_own_property(object, key, descriptor),
+            Class::TypedArray(_) => match self.typed_key(object, key.atom()) {
+                Some((view, index)) => self.typed_define(&view, index, descriptor),
+                None => Ok(self.ordinary_define_own_property(object, key, descriptor)),
+            },
             _ => Ok(self.ordinary_define_own_property(object, key, descriptor)),
         }
     }
@@ -871,6 +890,9 @@ impl Runtime {
             if self.is_proxy(&current) {
                 return self.proxy_has_property(&current, atom);
             }
+            if let Some((view, index)) = self.typed_key(&current, atom) {
+                return Ok(self.valid_index(&view, index).is_some());
+            }
             if self.own(&current, atom).is_some() {
                 return Ok(true);
             }
@@ -889,6 +911,9 @@ impl Runtime {
         loop {
             if self.is_proxy(&current) {
                 return self.proxy_get(&current, atom, receiver);
+            }
+            if let Some((view, index)) = self.typed_key(&current, atom) {
+                return Ok(self.typed_get(&view, index));
             }
             match self.own(&current, atom) {
                 Some(Own::Slot(slot, flags)) if flags.has(Flags::ACCESSOR) => {
@@ -926,6 +951,17 @@ impl Runtime {
         loop {
             if self.is_proxy(&current) {
                 return self.proxy_set(&current, key, value, receiver);
+            }
+            if let Some((view, index)) = self.typed_key(&current, key.atom()) {
+                if current.is(receiver) {
+                    self.typed_set(&view, index, &value)?;
+                    return Ok(true);
+                }
+                if self.valid_index(&view, index).is_none() {
+                    return Ok(true);
+                }
+                // The element is a writable data property: the receiver gets the value.
+                break;
             }
             match self.own(&current, key.atom()) {
                 Some(Own::Slot(slot, flags)) if flags.has(Flags::ACCESSOR) => {
@@ -988,6 +1024,9 @@ impl Runtime {
         if self.is_proxy(object) {
             return self.proxy_delete(object, atom);
         }
+        if let Some((view, index)) = self.typed_key(object, atom) {
+            return Ok(self.valid_index(&view, index).is_none());
+        }
         if let Some(Own::Element(index)) = self.own(object, atom) {
             if let Class::Array(Some(elements)) = &mut self.heap.get_mut(object).class
                 && index as usize + 1 == elements.len()
@@ -1023,6 +1062,7 @@ impl Runtime {
         // A string object's indices are keys too.
         let elements = match &payload.class {
             Class::String(string) => JsString::from_value(string).map_or(0, |string| string.len()),
+            Class::TypedArray(_) => self.typed_element_count(payload),
             _ => payload.fast_elements().map_or(0, <[Value]>::len),
         } as u32;
         let count = elements as u64 + self.heap.get(&payload.shape).props().len() as u64;

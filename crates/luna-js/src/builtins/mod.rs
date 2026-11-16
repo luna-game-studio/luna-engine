@@ -5,9 +5,11 @@
 
 mod annex_b;
 mod array;
+pub(crate) mod array_buffer;
 mod async_;
 mod bigint;
 mod boolean;
+mod data_view;
 pub(crate) mod date;
 mod date_parse;
 mod error;
@@ -26,6 +28,7 @@ mod proxy;
 mod reflect;
 pub(crate) mod regexp;
 mod set;
+mod shared_array_buffer;
 mod string;
 mod symbol;
 mod uri;
@@ -73,6 +76,9 @@ pub(crate) fn install(rt: &mut Runtime) {
     map::install(rt);
     set::install(rt);
     weak::install(rt);
+    array_buffer::install(rt);
+    shared_array_buffer::install(rt);
+    data_view::install(rt);
     generator::install(rt);
     promise::install(rt);
     weak_ref::install(rt);
