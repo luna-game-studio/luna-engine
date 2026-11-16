@@ -759,7 +759,7 @@ fn a_rust_module_crate_in_a_section_is_built_loaded_and_shipped_from_its_library
         out["libraries"],
         serde_json::json!([shipped.to_string_lossy()])
     );
-    let packaged = Project::open(&root.join("out/game.lpk")).unwrap();
+    let packaged = Project::open(root.join("out/game.lpk")).unwrap();
     let app = packaged.app(&[]).unwrap();
     assert!(app.module("counter").is_some());
 }
