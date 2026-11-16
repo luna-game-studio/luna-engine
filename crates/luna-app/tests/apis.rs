@@ -360,12 +360,27 @@ fn both() -> App {
     app
 }
 
+/// Runs test `name` again in a process of its own with `LUNA_UPDATE_LOCKS=1` and locks in
+/// `dir`, since the check reads the variable from the environment; whether that run passed.
+fn update_locks(name: &str, dir: &std::path::Path) -> bool {
+    let run = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([name, "--exact", "--test-threads=1"])
+        .env("LUNA_UPDATE_LOCKS", "1")
+        .env("LUNA_TEST_LOCK_DIR", dir)
+        .output()
+        .unwrap();
+    run.status.success()
+}
+
+/// The lock directory of a test run by [`update_locks`], in that run.
+fn updating() -> Option<std::path::PathBuf> {
+    std::env::var("LUNA_TEST_LOCK_DIR").ok().map(Into::into)
+}
+
 #[test]
 fn update_locks_writes_a_lock_json_for_every_provided_table() {
-    // The check reads `LUNA_UPDATE_LOCKS` from the environment, so the writing run is this
-    // test again in a process of its own.
-    if let Ok(dir) = std::env::var("LUNA_TEST_LOCK_DIR") {
-        check_api_locks(both, "game.both", std::path::Path::new(&dir)).unwrap();
+    if let Some(dir) = updating() {
+        check_api_locks(both, "game.both", &dir).unwrap();
         return;
     }
     let dir = lock_dir("update");
@@ -374,23 +389,37 @@ fn update_locks_writes_a_lock_json_for_every_provided_table() {
         .join("\n");
     assert!(missing.contains("LUNA_UPDATE_LOCKS=1"), "{missing}");
     let name = "update_locks_writes_a_lock_json_for_every_provided_table";
-    let run = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([name, "--exact", "--test-threads=1"])
-        .env("LUNA_UPDATE_LOCKS", "1")
-        .env("LUNA_TEST_LOCK_DIR", &dir)
-        .output()
-        .unwrap();
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stdout)
-    );
+    assert!(update_locks(name, &dir));
     for table in [math::table(), pad::table()] {
         let path = dir.join(format!("{}.lock.json", table.name));
         let lock: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(&lock, table.description(), "{}", path.display());
     }
     check_api_locks(both, "game.both", &dir).unwrap();
+}
+
+#[test]
+fn update_locks_refuses_a_change_the_lock_does_not_allow_and_keeps_the_lock() {
+    if let Some(dir) = updating() {
+        check_api_locks(both, "game.both", &dir).unwrap();
+        return;
+    }
+    let dir = lock_dir("refused");
+    let mut reordered = pad::table().description().clone();
+    reordered["functions"][0]["input"]["fields"]
+        .as_array_mut()
+        .unwrap()
+        .swap(0, 2);
+    let path = dir.join("game.pad.v1.lock.json");
+    let text = serde_json::to_string_pretty(&reordered).unwrap();
+    std::fs::write(&path, &text).unwrap();
+    let name = "update_locks_refuses_a_change_the_lock_does_not_allow_and_keeps_the_lock";
+    assert!(!update_locks(name, &dir), "the update fails");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        text,
+        "the lock is kept"
+    );
 }
 
 #[test]

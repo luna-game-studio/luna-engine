@@ -137,7 +137,8 @@ pub fn check_module(make_app: impl Fn() -> App, module: &str) -> Result<(), Vec<
 /// Checks every API table `module` provides in the App from `make_app` against its lock,
 /// `<dir>/<table>.lock.json`, the description at the last release, by
 /// [`check_append_only`]. With `LUNA_UPDATE_LOCKS=1` in the environment it writes each lock
-/// from the table's description instead.
+/// from the table's description instead, unless the lock it would replace does not allow the
+/// change: that lock is kept, and the change is reported.
 ///
 /// Returns every problem found.
 pub fn check_api_locks(
@@ -155,23 +156,28 @@ pub fn check_api_locks(
     for current in tables {
         let name = current["api"]["name"].as_str().unwrap_or_default();
         let path = dir.join(format!("{name}.lock.json"));
-        if update {
-            let text = serde_json::to_string_pretty(&current).expect("descriptions serialize");
-            if let Err(e) = std::fs::write(&path, text + "\n") {
-                problems.push(format!("{}: {e}", path.display()));
-            }
-            continue;
-        }
         let lock = std::fs::read_to_string(&path).map_err(|e| e.to_string());
         let lock = lock.and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()));
         let found = match lock {
             Ok(lock) => check_append_only(&lock, &current),
+            Err(_) if update => Ok(()),
             Err(e) => Err(format!(
                 "{e}; run the test with LUNA_UPDATE_LOCKS=1 to write the lock"
             )),
         };
-        if let Err(e) = found {
-            problems.push(format!("`{name}` ({}): {e}", path.display()));
+        match found {
+            Err(e) if update => problems.push(format!(
+                "`{name}` ({}): {e}; the lock is kept",
+                path.display()
+            )),
+            Err(e) => problems.push(format!("`{name}` ({}): {e}", path.display())),
+            Ok(()) if update => {
+                let text = serde_json::to_string_pretty(&current).expect("descriptions serialize");
+                if let Err(e) = std::fs::write(&path, text + "\n") {
+                    problems.push(format!("{}: {e}", path.display()));
+                }
+            }
+            Ok(()) => {}
         }
     }
     if problems.is_empty() {
