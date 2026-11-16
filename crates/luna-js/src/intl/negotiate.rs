@@ -348,7 +348,10 @@ pub fn supported_values(key: &str) -> Option<Vec<String>> {
     let values: Vec<&'static str> = match key {
         "calendar" => CALENDARS.to_vec(),
         "collation" => COLLATIONS.to_vec(),
-        "currency" => Vec::new(),
+        "currency" => CURRENCIES
+            .into_iter()
+            .filter(|code| super::display_names::has_currency_name(code))
+            .collect(),
         "numberingSystem" => NUMBERING_SYSTEMS.to_vec(),
         "timeZone" => return Some(super::timezone::available()),
         "unit" => UNITS.to_vec(),
@@ -359,6 +362,24 @@ pub fn supported_values(key: &str) -> Option<Vec<String>> {
     values.dedup();
     Some(values)
 }
+
+/// The current codes of ISO 4217 as ICU 77 lists them: the funds, the precious metals and the
+/// codes kept for testing left out.
+pub const CURRENCIES: [&str; 162] = [
+    "AED", "AFN", "ALL", "AMD", "ANG", "AOA", "ARS", "AUD", "AWG", "AZN", "BAM", "BBD", "BDT",
+    "BGN", "BHD", "BIF", "BMD", "BND", "BOB", "BRL", "BSD", "BTN", "BWP", "BYN", "BZD", "CAD",
+    "CDF", "CHF", "CLP", "CNY", "COP", "CRC", "CUC", "CUP", "CVE", "CZK", "DJF", "DKK", "DOP",
+    "DZD", "EGP", "ERN", "ETB", "EUR", "FJD", "FKP", "GBP", "GEL", "GHS", "GIP", "GMD", "GNF",
+    "GTQ", "GYD", "HKD", "HNL", "HRK", "HTG", "HUF", "IDR", "ILS", "INR", "IQD", "IRR", "ISK",
+    "JMD", "JOD", "JPY", "KES", "KGS", "KHR", "KMF", "KPW", "KRW", "KWD", "KYD", "KZT", "LAK",
+    "LBP", "LKR", "LRD", "LSL", "LYD", "MAD", "MDL", "MGA", "MKD", "MMK", "MNT", "MOP", "MRU",
+    "MUR", "MVR", "MWK", "MXN", "MYR", "MZN", "NAD", "NGN", "NIO", "NOK", "NPR", "NZD", "OMR",
+    "PAB", "PEN", "PGK", "PHP", "PKR", "PLN", "PYG", "QAR", "RON", "RSD", "RUB", "RWF", "SAR",
+    "SBD", "SCR", "SDG", "SEK", "SGD", "SHP", "SLE", "SLL", "SOS", "SRD", "SSP", "STN", "SVC",
+    "SYP", "SZL", "THB", "TJS", "TMT", "TND", "TOP", "TRY", "TTD", "TWD", "TZS", "UAH", "UGX",
+    "USD", "UYU", "UZS", "VES", "VND", "VUV", "WST", "XAF", "XCD", "XCG", "XDR", "XOF", "XPF",
+    "XSU", "YER", "ZAR", "ZMW", "ZWG", "ZWL",
+];
 
 /// The calendars, by their Unicode extension values, that `icu_calendar` computes.
 pub const CALENDARS: [&str; 16] = [

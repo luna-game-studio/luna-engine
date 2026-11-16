@@ -91,6 +91,17 @@ mod with_intl {
     }
 
     #[test]
+    fn supported_values_of_currency_lists_the_codes_with_names() {
+        let source = r#"
+            var list = Intl.supportedValuesOf("currency"), names = new Intl.DisplayNames("en", { type: "currency", fallback: "none" }), named = true;
+            for (var i = 0; i < list.length; i++) if (names.of(list[i]) === undefined) named = false;
+            var all = "," + list.join() + ",";
+            print(list.length > 150, named, all.indexOf(",USD,") >= 0, all.indexOf(",EUR,") >= 0, all.indexOf(",CNY,") >= 0, all.indexOf(",XXX,") >= 0);
+        "#;
+        assert_eq!(printed(source), "true true true true true false\n");
+    }
+
+    #[test]
     fn supported_values_of_lists_each_key_sorted_and_without_duplicates() {
         let source = r#"
             var keys = ["calendar", "collation", "currency", "numberingSystem", "timeZone", "unit"];

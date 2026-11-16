@@ -233,6 +233,25 @@ fn held_language(code: &str) -> (String, Option<String>) {
     }
 }
 
+/// Whether ICU4X's data names the currency `code` in English.
+pub(crate) fn has_currency_name(code: &str) -> bool {
+    let Ok(attributes) = DataMarkerAttributes::try_from_str(code) else {
+        return false;
+    };
+    let english =
+        icu_locale_core::LanguageIdentifier::from(icu_locale_core::subtags::language!("en"));
+    let locale = DataLocale::from(&english);
+    let mut metadata = DataRequestMetadata::default();
+    metadata.silent = true;
+    let request = DataRequest {
+        id: DataIdentifierBorrowed::for_marker_attributes_and_locale(attributes, &locale),
+        metadata,
+    };
+    let loaded: Result<DataResponse<CurrencyDisplaynameV1>, _> =
+        icu_experimental::provider::Baked.load(request);
+    loaded.is_ok()
+}
+
 /// The name of the canonical `code` in the data, when it has one: a language without a name
 /// of its own has one only for the fallback "code", which writes its code in the place of
 /// its name.
