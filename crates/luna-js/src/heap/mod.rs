@@ -370,6 +370,7 @@ const SHARED: u32 = u32::MAX;
 
 impl Header {
     /// Takes one more count; none of a shared cell.
+    #[inline(always)]
     fn retain(&self) {
         let count = self.count.get();
         if count == SHARED {
@@ -649,18 +650,34 @@ impl Inner {
 /// # Safety
 /// `header` is the header of an allocated cell, and the caller owns one of its counts, which
 /// it does not use again.
+#[inline(always)]
 unsafe fn release(header: NonNull<Header>) {
+    {
+        // SAFETY: allocated, as the caller says.
+        let header = unsafe { header.as_ref() };
+        let count = header.count.get();
+        if count == SHARED {
+            return;
+        }
+        header.count.set(count - 1);
+        if count != 1 {
+            return;
+        }
+    }
+    // SAFETY: as the caller says, with the count now given back and zero.
+    unsafe { free(header) }
+}
+
+/// Frees the cell of `header`, whose count is zero.
+///
+/// # Safety
+/// `header` is the header of an allocated cell whose last count was just given back.
+#[cold]
+#[inline(never)]
+unsafe fn free(header: NonNull<Header>) {
     let (inner, vtable) = {
         // SAFETY: allocated, as the caller says.
         let header = unsafe { header.as_ref() };
-        if header.count.get() == SHARED {
-            return;
-        }
-        let count = header.count.get() - 1;
-        header.count.set(count);
-        if count != 0 {
-            return;
-        }
         (header.heap.get(), header.vtable)
     };
     let Some(inner) = NonNull::new(inner.cast_mut()) else {

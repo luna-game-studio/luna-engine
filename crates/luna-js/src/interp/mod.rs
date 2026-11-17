@@ -20,12 +20,12 @@ use crate::limits::{
     BYTES_PER_UNIT, MAX_ARGUMENTS, MAX_REENTRIES, REENTRY_SLOTS, STACK_FRAMES, STACK_NAME_LENGTH,
 };
 use crate::object::{
-    Callee, Class, Completion, Descriptor, Flags, FunctionKind, JsObject, PrivateKind, length_value,
+    Callee, Class, Completion, Descriptor, Flags, Function, FunctionKind, JsObject, PrivateKind, length_value,
 };
 use crate::realm::{Intrinsic, Realm};
 use crate::runtime::{Exception, Position, Room, Runtime};
 use crate::shape::Prop;
-use crate::string::STRING_SIZE;
+use crate::string::{JsString, STRING_SIZE};
 use generator::GeneratorState;
 
 pub(crate) use convert::shown;
@@ -77,6 +77,29 @@ pub(crate) struct Frame {
     /// The generator object whose frame this is, or `undefined`.
     pub(crate) generator: Value,
 }
+
+/// `a === b` when it costs no fuel: of two values neither of which is a number, unless
+/// both are BigInts, or both strings of a length a comparison charges for.
+#[inline(always)]
+fn strictly_equal_quick(a: &Value, b: &Value) -> Option<bool> {
+    if a.bits() == b.bits() {
+        // A number is not the same value as itself only when it is NaN.
+        return Some(a.as_double().is_none_or(|double| !double.is_nan()));
+    }
+    match (a.kind(), b.kind()) {
+        (Some(Kind::String), Some(Kind::String)) => {
+            let (a, b) = (JsString::from_value(a)?, JsString::from_value(b)?);
+            (a.comparison_units(&b, false) == 0).then(|| a == b)
+        }
+        (Some(Kind::BigInt), Some(Kind::BigInt)) => None,
+        // Numbers of different bits may be equal: an int32 and a double, 0 and -0.
+        _ if a.as_number().is_some() && b.as_number().is_some() => None,
+        _ => Some(false),
+    }
+}
+
+/// What a fast instruction gives for "the running frame changed".
+const SWITCHED: usize = usize::MAX;
 
 /// What an instruction leaves the loop to do.
 enum Step {
@@ -370,13 +393,17 @@ impl Runtime {
             #[cfg(feature = "profile-pairs")]
             crate::testing::note_pair(insn.op);
             let fast = match self.ic.fast {
-                true => self.fast(&insn, &code, base, at),
+                true => self.fast(&insn, &code, base, at, entry),
                 false => None,
             };
             let mut step = match fast {
                 // A fast instruction allocates nothing and charges only what it can pay at
                 // once, so it leaves nothing owed but a weak reference's death, which the
                 // next charge sees.
+                Some(SWITCHED) => {
+                    (code, base, pc) = running(self);
+                    continue;
+                }
                 Some(next) => {
                     pc = next;
                     continue;
@@ -631,7 +658,14 @@ impl Runtime {
     /// array's element. Gives where to go on, or `None` before it changes anything, and
     /// [`Runtime::step`] runs it. It throws nothing and calls nothing.
     #[inline(always)]
-    fn fast(&mut self, insn: &Insn, code: &Code, base: usize, at: usize) -> Option<usize> {
+    fn fast(
+        &mut self,
+        insn: &Insn,
+        code: &Code,
+        base: usize,
+        at: usize,
+        entry: usize,
+    ) -> Option<usize> {
         let a = &insn.a;
         let r = |operand: usize| base + a[operand] as usize;
         let next = at + 1;
@@ -732,6 +766,8 @@ impl Runtime {
                 };
                 self.stack[r(0)] = result;
             }
+            Op::Call => return self.call_quick(a, code, base, next),
+            Op::Return => return self.return_quick(base + a[0] as usize, entry),
             Op::GetGlobal | Op::GetGlobalOrUndefined => {
                 let value = self.global_quick(code, a[2])?;
                 self.stack[r(0)] = value;
@@ -786,16 +822,21 @@ impl Runtime {
             &self.stack[base + a[1] as usize],
             &self.stack[base + a[2] as usize],
         );
-        let (x_number, y_number) = (x.as_number()?, y.as_number()?);
-        self.note_operands(code, a[3], x, y);
-        let holds = match insn.op {
-            Op::Lt => x_number < y_number,
-            Op::Le => x_number <= y_number,
-            Op::Gt => x_number > y_number,
-            Op::Ge => x_number >= y_number,
-            Op::StrictEq => x_number == y_number,
-            _ => x_number != y_number,
+        let holds = match (x.as_number(), y.as_number()) {
+            (Some(x), Some(y)) => match insn.op {
+                Op::Lt => x < y,
+                Op::Le => x <= y,
+                Op::Gt => x > y,
+                Op::Ge => x >= y,
+                Op::StrictEq => x == y,
+                _ => x != y,
+            },
+            _ if matches!(insn.op, Op::StrictEq | Op::StrictNe) => {
+                strictly_equal_quick(x, y)? == (insn.op == Op::StrictEq)
+            }
+            _ => return None,
         };
+        self.note_operands(code, a[3], x, y);
         self.stack[base + a[0] as usize] = Value::boolean(holds);
         Some(holds)
     }
@@ -825,6 +866,101 @@ impl Runtime {
         };
         self.stack[base + a[0] as usize] = value;
         Some(())
+    }
+
+    /// `Call` of a closure that is neither a class's constructor nor sloppy code with a
+    /// primitive `this`, whose frame fits and whose unit of fuel is all the charge does: the
+    /// callee's frame becomes the running one, and [`SWITCHED`] says so. `None` sends the call
+    /// to [`Runtime::call_op`].
+    #[inline(always)]
+    fn call_quick(&mut self, a: &[u32; 6], code: &Code, base: usize, next: usize) -> Option<usize> {
+        let r = |operand: usize| base + a[operand] as usize;
+        let function = self.heap.payload::<JsObject>(&self.stack[r(1)])?;
+        let Class::Function(function) = function.class() else {
+            return None;
+        };
+        let Function {
+            realm,
+            kind:
+                FunctionKind::Closure {
+                    code: callee,
+                    this: kept_this,
+                    new_target: kept_target,
+                    ..
+                },
+        } = &**function
+        else {
+            return None;
+        };
+        let kind = callee.kind;
+        if kind.is_class_constructor() {
+            return None;
+        }
+        let (this, new_target) = match &self.stack[r(2)] {
+            _ if kind.is_arrow() => (kept_this.clone(), kept_target.clone()),
+            this if callee.strict || this.is::<JsObject>() => (this.clone(), Value::UNDEFINED),
+            // Sloppy code never sees a `this` that is not an object.
+            this if this.is_undefined() || this.is_null() => {
+                (self.heap.get(realm).global_this(), Value::UNDEFINED)
+            }
+            _ => return None,
+        };
+        let (registers, params) = (callee.registers as usize, callee.params as usize);
+        let count = a[4] as usize;
+        let kept = if callee.all_args { count } else { 0 };
+        let callee_base = self.stack.len();
+        let top = callee_base + registers + kept;
+        if top > self.stack_limit() {
+            return None;
+        }
+        let (callee, realm) = (callee.clone(), realm.clone());
+        if !self.charge_quick(1) {
+            return None;
+        }
+        self.note_call(code, a[5], &self.stack[r(1)]);
+        let function = self.stack[r(1)].clone();
+        self.stack.resize(top, Value::UNDEFINED);
+        let first = r(3);
+        for index in 0..count.min(params) {
+            self.stack[callee_base + index] = self.stack[first + index].clone();
+        }
+        for index in 0..kept {
+            self.stack[callee_base + registers + index] = self.stack[first + index].clone();
+        }
+        let caller_realm = self.realm.replace(realm);
+        self.frames.last_mut().expect("a frame is running").pc = next;
+        self.frames.push(Frame {
+            code: callee,
+            function,
+            this,
+            new_target,
+            base: callee_base,
+            pc: 0,
+            result: r(0),
+            argc: count as u32,
+            construct: false,
+            caller_realm,
+            generator: Value::UNDEFINED,
+        });
+        Some(SWITCHED)
+    }
+
+    /// `Return` of the value at `value` from a frame of a plain call that a frame of this
+    /// run made: the caller's frame becomes the running one again, and [`SWITCHED`] says so.
+    #[inline(always)]
+    fn return_quick(&mut self, value: usize, entry: usize) -> Option<usize> {
+        let frame = self.frame();
+        let plain = !frame.construct
+            && frame.generator.is_undefined()
+            && !frame.code.kind.is_async()
+            && frame.code.kind != CodeKind::AsyncGenerator;
+        if !plain || self.frames.len() <= entry {
+            return None;
+        }
+        let value = self.stack[value].clone();
+        let frame = self.pop_frame();
+        self.stack[frame.result] = value;
+        Some(SWITCHED)
     }
 
     /// Goes to `target` from the instruction at `at`: a jump back charges its unit, when
@@ -1585,7 +1721,8 @@ impl Runtime {
                 .take()
                 .unwrap_or_else(|| rt.stack[first..first + count].to_vec())
         };
-        let is_closure = matches!(self.callee(&function), Some((Callee::Closure, _)));
+        let callee = self.callee(&function);
+        let is_closure = matches!(callee, Some((Callee::Closure, _)));
         let tail = op == Op::TailCall;
         match (constructs, this) {
             (false, Some(this)) if is_closure && !tail => {
@@ -1607,7 +1744,7 @@ impl Runtime {
             }
             (false, Some(this)) if !tail => {
                 const SHORT: usize = 8;
-                let value = match self.callee(&function) {
+                let value = match callee {
                     // A native function's few arguments, copied from the registers to the
                     // Rust stack rather than a list on the heap.
                     Some((Callee::Native(call, data), realm))

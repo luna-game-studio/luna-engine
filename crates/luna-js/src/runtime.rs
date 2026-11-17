@@ -316,7 +316,7 @@ impl Runtime {
     /// the accounted size passed the cap, or when the runtime was asked to stop. An embedder
     /// charges with it the work its native functions do for a script.
     pub fn charge(&mut self, units: u64) -> Result<(), Exception> {
-        if !self.charging {
+        if self.charge_quick(units) {
             return Ok(());
         }
         if self.heap.has_died() {

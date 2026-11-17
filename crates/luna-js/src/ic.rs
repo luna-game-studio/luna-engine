@@ -912,7 +912,7 @@ impl Runtime {
     }
 
     /// Records the callee of the call site `slot` of `code`.
-    pub(crate) fn note_call(&mut self, code: &Code, slot: u32, callee: &Value) {
+    pub(crate) fn note_call(&self, code: &Code, slot: u32, callee: &Value) {
         if !self.ic.on {
             return;
         }
