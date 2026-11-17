@@ -54,13 +54,14 @@ goal = '''
 在游戏运行时编辑脚本模块，以编译代码的速度运行，且无需构建它的库。
 '''
 steps = [
+    "用 `luna-module new <js|ts> <name>` 新建模块（`--addon` 把来自外部的模块放进 `addons/` 而不是 `modules/`）：它写出模块的清单、入口、测试和文档，并在项目中列出该模块。TypeScript 模块是一个独立的 TypeScript 项目，把 `ts/` 构建到 `js/`（清单的 `script` 指向 `js/<name>.js`），由游戏的 `tsconfig.json` 引用；`luna-module build` 把用于类型检查的声明写到 `.luna-cache/types/`，在游戏根目录运行 `tsc -b --watch` 让 `js/` 保持最新。JavaScript 模块得到一个供编辑器补全用的 `jsconfig.json`。",
     "开启监视：把 `luna.script` 单例上 `luna-script::ScriptSettings` 的 `watch_ms` 设为查看模块文件的间隔，单位为毫秒（示例项目在调试构建中用 250；默认值 0 为关闭）。监视只在原生环境中进行，覆盖从目录加载的受信任脚本模块。",
     "保存文件。连续两次查看到模块的文件相同后（这样不会加载仍在写入的文件），模块在该帧的边界卸载并重新加载：Registry 的数据保留，模块自己的变量是新加载的，`load()` 再次运行。无法读取的保存（语法错误、清单不允许的导入）让模块照原样运行；`script.list` 显示错误及其文件、行和列，直到下一次保存。监视模式下的工具（`tsc --watch`、`esbuild --watch`）先后写出文件的 JavaScript 和它的源映射；两者都保存后模块才重载。",
     "在带类型化层的构建中（`luna-script::ScriptSettings` 的 `jit`：未设置时在调试构建中开启），`luna-tsc` 能完整推断类型的函数在每次加载时于内存中编译。`script.list` 把它们计为 `jit`，对模块调用 `script.describe` 会列出每个函数及其 `form`：`jit`、`compiled`（从模块的库链接）、`stale` 或 `interpreted`。",
     "保存之后，每个类型化函数都在另一个线程上从保存的源码重新编译。在这些代码于几毫秒后在帧边界链接之前，模块以解释方式运行：不会运行上一次加载的任何代码。切换前后结果相同。",
     "沙箱中的模块（`trust` 为 1）和 `script.eval` 从不使用类型化层，沙箱中的模块也不受监视。",
 ]
-source = "63650b1170ad8668"
+source = "2e6e9def265e1798"
 
 ["op.script.format"]
 summary = "在脚本中用 Intl 以游戏的语言格式化数字、日期、列表和其他与区域设置相关的文本。"

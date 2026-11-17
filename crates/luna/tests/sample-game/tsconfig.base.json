@@ -1,0 +1,10 @@
+{
+  "extends": "./.luna-cache/types/tsconfig.json",
+  "compilerOptions": {
+    "composite": true,
+    "rootDir": "${configDir}/ts",
+    "outDir": "${configDir}/js",
+    "sourceMap": true
+  },
+  "include": ["${configDir}/ts"]
+}

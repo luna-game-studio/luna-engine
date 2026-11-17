@@ -1,0 +1,8 @@
+{
+  "extends": "../../.luna-cache/types/tsconfig.json",
+  "compilerOptions": {
+    "checkJs": false,
+    "paths": { "luna": ["../../.luna-cache/types/luna.d.ts"] }
+  },
+  "include": ["**/*.js"]
+}

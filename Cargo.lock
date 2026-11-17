@@ -2864,6 +2864,7 @@ dependencies = [
  "luna-example-hot-counter",
  "luna-format",
  "luna-i18n",
+ "luna-js",
  "luna-logic",
  "luna-physics-module",
  "luna-platform",

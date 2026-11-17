@@ -311,17 +311,20 @@ struct Found {
     tests: Vec<String>,
 }
 
-/// The script module in `dir`: its manifest is the one `<stem>.luna` beside a `<stem>.js`.
+/// The script module in `dir`: its manifest is the one `<stem>.luna` whose entry, its
+/// `script` or a `<stem>.js` beside it, is there.
 fn find(dir: &Path) -> Result<Found, String> {
     let mut manifests = Vec::new();
     let mut tests = Vec::new();
     let entries = std::fs::read_dir(dir).map_err(|e| e.to_string())?;
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let stem = name.strip_suffix(".luna").unwrap_or_default();
-        let entry = |e: &str| dir.join(format!("{stem}{e}")).is_file();
-        if !stem.is_empty() && entry(".js") {
-            manifests.push((name.clone(), format!("{stem}.js")));
+        let script = match name.ends_with(".luna") {
+            true => luna_tsc::entry(&dir.join(&name)).ok(),
+            false => None,
+        };
+        if let Some(script) = script.filter(|e| dir.join(e).is_file()) {
+            manifests.push((name.clone(), script));
         } else if name.ends_with(".test.js") {
             tests.push(name);
         }

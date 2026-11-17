@@ -198,6 +198,14 @@ pub struct ModuleManifest {
     /// `*.luna` in it.
     #[serde(default)]
     pub docs: Option<String>,
+    /// A script module's entry file, relative to the manifest; `<file stem>.js` beside it when
+    /// absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<String>,
+    /// Only for tools (an editor's, a build's): packs leave the module out, and refuse a module
+    /// they carry that requires it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tooling: bool,
 }
 
 impl ModuleManifest {
@@ -215,6 +223,8 @@ impl ModuleManifest {
             grants: Grants::default(),
             limits: Limits::default(),
             docs: None,
+            script: None,
+            tooling: false,
         }
     }
 
@@ -244,7 +254,7 @@ impl ModuleManifest {
         });
         // A contract that lists nothing still limits what the module may register.
         if self.contract.is_some() && !lines.iter().any(|l| l.key.starts_with("contract.")) {
-            let later = ["grants.", "limits.", "docs"];
+            let later = ["grants.", "limits.", "docs", "script", "tooling"];
             let at = lines
                 .iter()
                 .position(|l| later.iter().any(|k| l.key.starts_with(k)));
@@ -304,6 +314,12 @@ impl ModuleManifest {
         let c = self.contract.get_or_insert_default();
         c.gpu.extend(names.iter().map(|n| n.to_string()));
         self
+    }
+
+    /// The entry file of a script module whose manifest is `<stem>.luna`, relative to the
+    /// manifest.
+    pub fn script_entry(&self, stem: &str) -> String {
+        (self.script.clone()).unwrap_or_else(|| format!("{stem}.js"))
     }
 
     /// Names the module's doc directory.

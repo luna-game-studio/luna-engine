@@ -14,7 +14,8 @@ use crate::{Linked, Project};
 const USAGE: &str = "usage: luna-module [--project <project.luna>] <command>
 commands:
   build [--web] [--release] [<module>...]   build the project's compiled modules
-  report <module>                          print a module's last build report";
+  report <module>                          print a module's last build report
+  new <js|ts> <name> [--addon]             write a new module's files and list it";
 
 /// Runs the module tool's command `args` (`--project <file>` picks another project than
 /// `project`) over the App the project builds with the game's modules `linked`. Exits with 1
@@ -45,6 +46,16 @@ pub fn module_tool(args: &[String], project: &Path, linked: &Linked) -> ExitCode
             build(&path, linked, flag("--web"), flag("--release"), modules)
         }
         Some("report") if args.len() == 2 => report(&path, &args[1]),
+        Some("new") if (3..=4).contains(&args.len()) => {
+            let addon = args.len() == 4 && args[3] == "--addon";
+            match (args[1].as_str(), args.len() == 3 || addon) {
+                ("js" | "ts", true) => scaffold(&path, args[1] == "ts", &args[2], addon),
+                _ => {
+                    eprintln!("{USAGE}");
+                    return ExitCode::from(2);
+                }
+            }
+        }
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -66,8 +77,8 @@ struct Target {
     dir: PathBuf,
     /// A module crate: the crate's directory is the manifest's.
     krate: bool,
-    /// It has a script (`<stem>.js` beside its manifest): a module crate without one
-    /// is all Rust.
+    /// It has a script (its manifest's `script`, or `<stem>.js` beside it): a module crate
+    /// without one is all Rust.
     script: bool,
 }
 
@@ -144,7 +155,8 @@ fn build(
             let manifest = root.join(&section.path);
             let dir = manifest.parent()?.to_path_buf();
             let krate = dir.join("Cargo.toml").is_file();
-            let script = manifest.with_extension("js").is_file();
+            let entry = luna_tsc::entry(&manifest).ok();
+            let script = entry.is_some_and(|e| dir.join(e).is_file());
             // A module crate's Rust part runs from its library in every form.
             let builds = section.form == Form::Compiled || krate;
             builds.then_some(Target {
@@ -636,5 +648,175 @@ fn write_if_changed(path: &Path, text: &str) -> Result<(), String> {
     if std::fs::read_to_string(path).is_ok_and(|t| t == text) {
         return Ok(());
     }
+    std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The settings every TypeScript module of a game shares, each module's own paths through
+/// `${configDir}`: the generated declarations' settings, and a project of its own that builds
+/// `ts/` into `js/`.
+const TSCONFIG_BASE: &str = r#"{
+  "extends": "./.luna-cache/types/tsconfig.json",
+  "compilerOptions": {
+    "composite": true,
+    "rootDir": "${configDir}/ts",
+    "outDir": "${configDir}/js",
+    "sourceMap": true
+  },
+  "include": ["${configDir}/ts"]
+}
+"#;
+
+/// `luna-module new`: writes the files of module `name` (`<owner>.<area>`) in `modules/<area>/`
+/// beside the project file `path`, or in `addons/<area>/` for one from outside, and lists it in
+/// the project. A JavaScript module gets its entry, a test, a `jsconfig.json` that gives an
+/// editor the generated declarations for completion, and docs; a TypeScript module the same in
+/// `ts/`, as a TypeScript project of its own that builds into `js/`, referenced from the game's
+/// solution `tsconfig.json` and sharing `tsconfig.base.json`. It writes no file that exists,
+/// adds to the project and the solution only what they lack, and runs no tool.
+fn scaffold(path: &Path, typescript: bool, name: &str, addon: bool) -> Result<(), String> {
+    let word = |w: &str| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let area = match name.rsplit_once('.') {
+        Some((owner, area)) if owner.split('.').all(word) && word(area) => area,
+        _ => return Err(format!("a module's name is `<owner>.<area>`, not `{name}`")),
+    };
+    let handle: String = area
+        .split('_')
+        .filter(|w| !w.is_empty())
+        .map(|w| w[..1].to_uppercase() + &w[1..])
+        .collect();
+    let root = path.parent().unwrap_or(Path::new("")).to_path_buf();
+    let rel = format!("{}/{area}", if addon { "addons" } else { "modules" });
+    let types = "../../.luna-cache/types";
+    let (entry, test, comment) = match typescript {
+        true => (
+            format!("ts/{area}.ts"),
+            format!("ts/{area}.test.ts"),
+            format!(
+                "`ts/` is built into `js/` by `tsc -b` at the game's root; its entry file is `js/{area}.js`"
+            ),
+        ),
+        false => (
+            format!("{area}.js"),
+            format!("{area}.test.js"),
+            format!("Its entry file is `{area}.js` beside it"),
+        ),
+    };
+    let script = match typescript {
+        true => format!("script = \"js/{area}.js\"\n"),
+        false => String::new(),
+    };
+    let manifest = format!(
+        "// The module {name}. {comment}.\n[module {name}]\nversion = \"0.1.0\"\n{script}\
+         contract.components = [{name}::{handle}]\ndocs = \"docs\"\n"
+    );
+    let (void, test_type, test_import) = match typescript {
+        true => (": void", "t: Test", "import type { Test } from \"luna\";\n"),
+        false => ("", "t", ""),
+    };
+    let entry_text = format!(
+        "import {{ component, f32 }} from \"luna\";\n\n\
+         /** What an entity of {name} holds. */\n\
+         export const {handle} = component(\"{name}::{handle}\", {{ value: f32 }});\n\n\
+         export function load(){void} {{}}\n"
+    );
+    let test_text = format!(
+        "{test_import}import {{ {handle} }} from \"{name}\";\n\n\
+         export function test_an_entity_keeps_its_value({test_type}){void} {{\n\
+         \x20 const e = t.registry.spawn([[{handle}, {{ value: 1 }}]]);\n\
+         \x20 t.equal(t.registry.get(e, {handle})?.value, 1);\n}}\n"
+    );
+    let doc = format!(
+        "+++\nid = \"{name}::{handle}\"\nsummary = \"What an entity of `{name}` holds.\"\n+++\n"
+    );
+    // The module's own name types its tests from its source: its declarations exist only
+    // once it has loaded.
+    let own = match typescript {
+        true => format!("./ts/{area}.ts"),
+        false => format!("./{area}.js"),
+    };
+    let paths = serde_json::json!({ "luna": [format!("{types}/luna.d.ts")], name: [own] });
+    let config = match typescript {
+        true => (
+            "tsconfig.json",
+            serde_json::json!({
+                "extends": "../../tsconfig.base.json",
+                "compilerOptions": { "paths": paths },
+            }),
+        ),
+        false => (
+            "jsconfig.json",
+            serde_json::json!({
+                "extends": format!("{types}/tsconfig.json"),
+                "compilerOptions": { "checkJs": false, "paths": paths },
+                "include": ["**/*.js"],
+            }),
+        ),
+    };
+    let pretty = |v: &serde_json::Value| serde_json::to_string_pretty(v).expect("JSON") + "\n";
+    let mut files = vec![
+        (format!("{area}.luna"), manifest),
+        (entry, entry_text),
+        (test, test_text),
+        (format!("docs/component/{handle}.md"), doc),
+        (config.0.to_string(), pretty(&config.1)),
+    ];
+    if typescript {
+        files.push((".gitignore".into(), "js/\n".into()));
+    }
+    let dir = root.join(&rel);
+    for (file, text) in files {
+        write_new(&dir.join(file), &text)?;
+    }
+
+    // The project lists it, as it lists every module of the game's.
+    let project = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let doc = luna_format::parse(&project).map_err(|e| format!("{}: {e}", path.display()))?;
+    let listed =
+        (doc.sections.iter()).any(|s| s.kind == "module" && s.name.as_deref() == Some(name));
+    if !listed {
+        let gap = if project.ends_with("\n\n") || project.is_empty() {
+            ""
+        } else if project.ends_with('\n') {
+            "\n"
+        } else {
+            "\n\n"
+        };
+        let section = format!("{gap}[module {name}]\npath = \"{rel}/{area}.luna\"\n");
+        std::fs::write(path, project + &section).map_err(|e| e.to_string())?;
+    }
+    if !typescript {
+        return Ok(());
+    }
+    write_new(&root.join("tsconfig.base.json"), TSCONFIG_BASE)?;
+    let at = root.join("tsconfig.json");
+    let mut solution = match std::fs::read_to_string(&at) {
+        Ok(text) => serde_json::from_str::<Value>(&text).map_err(|e| {
+            format!(
+                "{}: {e}: add {{ \"path\": \"{rel}\" }} to its references by hand",
+                at.display()
+            )
+        })?,
+        Err(_) => serde_json::json!({ "files": [], "references": [] }),
+    };
+    let references = solution
+        .as_object_mut()
+        .ok_or_else(|| format!("{}: not an object", at.display()))?
+        .entry("references")
+        .or_insert_with(|| serde_json::json!([]));
+    let list = (references.as_array_mut())
+        .ok_or_else(|| format!("{}: `references` is not a list", at.display()))?;
+    if !list.iter().any(|r| r["path"] == rel.as_str()) {
+        list.push(serde_json::json!({ "path": rel }));
+        std::fs::write(&at, pretty(&solution)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Writes `text` to `path` unless a file is there.
+fn write_new(path: &Path, text: &str) -> Result<(), String> {
+    if path.exists() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
     std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
 }

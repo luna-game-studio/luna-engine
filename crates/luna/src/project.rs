@@ -495,12 +495,18 @@ impl Project {
         }
     }
 
-    /// The script beside the manifest at `path`, if there is one: `<stem>.js`, or a `<stem>.ts`
-    /// without it, which `luna.script` refuses with what to do instead.
+    /// The script of the manifest at `path`, if it has one: its `script`, else `<stem>.js`
+    /// beside it, or a `<stem>.ts` without it, which `luna.script` refuses with what to do
+    /// instead.
     fn script_entry(&self, path: &str) -> Option<String> {
         let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
         let stem = file.strip_suffix(".luna").unwrap_or(file);
-        let entries = [".js", ".ts"].map(|ext| format!("{stem}{ext}"));
+        let tags = luna_app::builtin_tags();
+        let manifest = ModuleManifest::from_text(&self.read(path)?, &tags).ok();
+        let entries = match manifest.and_then(|m| m.script) {
+            Some(script) => vec![script],
+            None => [".js", ".ts"].map(|ext| format!("{stem}{ext}")).to_vec(),
+        };
         let at = |entry: &String| match dir {
             "" => entry.clone(),
             dir => format!("{dir}/{entry}"),
@@ -623,9 +629,28 @@ impl Project {
             let mut failed = Vec::new();
             let before = pending.len();
             for (path, text, listed) in pending {
-                if let Err(e) = self.load_module(app, &path, &text, listed) {
+                let Err(e) = self.load_module(app, &path, &text, listed) else {
+                    continue;
+                };
+                // One that failed once it was added stays registered with its error: tried
+                // again, it would say only that it is registered.
+                let name = header(&text).and_then(|(_, n)| n);
+                if !name.is_some_and(|n| app.module(&n).is_some()) {
                     failed.push((path, text, listed, e));
+                } else if self.keep_going {
+                    eprintln!("loading the module `{path}`: {e}");
+                } else {
+                    return Err(format!("loading the module `{path}`: {e}"));
                 }
+            }
+            if failed.len() == before
+                && let Some(cycle) = cycle(&failed, &app.tags())
+            {
+                return Err(format!(
+                    "the modules {} require each other in a cycle: {}",
+                    cycle[..cycle.len() - 1].join(", "),
+                    cycle.join(" → ")
+                ));
             }
             if failed.len() == before && self.keep_going {
                 for (path, _, _, e) in &failed {
@@ -807,4 +832,38 @@ fn agent_link() -> luna_agent_link::AgentLink {
 /// modules `linked`.
 pub fn run_project(path: impl AsRef<Path>, linked: &Linked) -> Result<(), String> {
     Project::open(path)?.run(linked, &[])
+}
+
+/// A cycle of `[requires]` among the manifests of `pending` (path, text, …), read for `tags`:
+/// its module names, the first again at the end.
+fn cycle<T, U>(pending: &[(String, String, T, U)], tags: &[String]) -> Option<Vec<String>> {
+    let manifests: Vec<ModuleManifest> = (pending.iter())
+        .filter_map(|(_, text, ..)| ModuleManifest::from_text(text, tags).ok())
+        .collect();
+    let requires = |name: &str| {
+        let m = manifests.iter().find(|m| m.name == name);
+        m.into_iter()
+            .flat_map(|m| m.requires.iter().map(|r| r.name.clone()))
+    };
+    // From each module, a walk along its requirements until one comes round again.
+    for start in &manifests {
+        let mut path = vec![start.name.clone()];
+        let mut todo = vec![requires(&start.name).collect::<Vec<_>>()];
+        while let Some(next) = todo.last_mut() {
+            let Some(name) = next.pop() else {
+                todo.pop();
+                path.pop();
+                continue;
+            };
+            if name == start.name {
+                path.push(name);
+                return Some(path);
+            }
+            if !path.contains(&name) && manifests.iter().any(|m| m.name == name) {
+                todo.push(requires(&name).collect());
+                path.push(name);
+            }
+        }
+    }
+    None
 }

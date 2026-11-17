@@ -1409,8 +1409,8 @@ fn the_repository_holds_typescript_only_where_a_tool_s_output_is_tested() {
         .output()
         .unwrap();
     assert!(tracked.status.success());
-    // luna's declarations, the declarations it generates as a test expects them, and the
-    // sources of tool output tests read.
+    // luna's declarations, the declarations it generates as a test expects them, the sources
+    // of tool output tests read, and the sample game a test builds with `tsc -b`.
     let kept = |file: &&str| {
         [
             "crates/luna-script/src/runtime/luna.d.ts",
@@ -1420,6 +1420,7 @@ fn the_repository_holds_typescript_only_where_a_tool_s_output_is_tested() {
         .contains(file)
             || file.starts_with("crates/luna-script/tests/declarations/")
             || file.starts_with("crates/luna-tsc/tests/emitted/src/")
+            || file.starts_with("crates/luna/tests/sample-game/")
     };
     let text = String::from_utf8(tracked.stdout).unwrap();
     let other: Vec<&str> = text.lines().filter(|f| !kept(f)).collect();

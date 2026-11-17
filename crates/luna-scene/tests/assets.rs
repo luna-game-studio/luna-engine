@@ -1282,6 +1282,86 @@ fn sources_descriptions_and_settings_are_not_in_the_pack() {
     assert!(!has(b"[importer"), "the project's importer defaults");
 }
 
+#[test]
+fn the_cook_packs_a_module_s_js_and_no_ts_or_d_ts() {
+    let root = cooking_project("cook-js", WEB);
+    for (path, text) in [
+        (
+            "modules/t/t.luna",
+            "[module t]\nversion = \"0.1.0\"\nscript = \"js/t.js\"\n",
+        ),
+        ("modules/t/js/t.js", "export function load() {}\n"),
+        (
+            "modules/t/js/t.d.ts",
+            "export declare function load(): void;\n",
+        ),
+        ("modules/t/ts/t.ts", "export function load(): void {}\n"),
+        ("modules/t/tsconfig.json", "{}\n"),
+    ] {
+        std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        std::fs::write(root.join(path), text).unwrap();
+    }
+    let mut app = app_with_project(&root, COOKING, &[]);
+    let (pack, _) = cook(&mut app, &root);
+    let modules: Vec<&str> = (pack.entries())
+        .map(|e| e.path)
+        .filter(|p| p.starts_with("modules/t/"))
+        .collect();
+    assert_eq!(modules, ["modules/t/js/t.js", "modules/t/t.luna"]);
+}
+
+/// The cooking project with `modules/<name>/<name>.luna` of `manifest` and an entry beside it.
+fn with_module(root: &Path, name: &str, manifest: &str) {
+    let dir = root.join("modules").join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{name}.luna")), manifest).unwrap();
+    std::fs::write(
+        dir.join(format!("{name}.js")),
+        "export function load() {}\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_tooling_module_is_left_out_of_the_pack() {
+    let root = cooking_project("cook-tooling", WEB);
+    with_module(
+        &root,
+        "lint",
+        "[module lint]\nversion = \"0.1.0\"\ntooling = true\n",
+    );
+    let mut app = app_with_project(&root, COOKING, &[]);
+    let (pack, _) = cook(&mut app, &root);
+    let lint: Vec<&str> = (pack.entries())
+        .map(|e| e.path)
+        .filter(|p| p.starts_with("modules/lint/"))
+        .collect();
+    assert!(lint.is_empty(), "{lint:?}");
+    assert!(pack.get_path("modules/m/m.js").is_some());
+}
+
+#[test]
+fn a_packed_module_that_requires_a_tooling_module_is_refused_naming_both() {
+    let root = cooking_project("cook-tooling-required", WEB);
+    with_module(
+        &root,
+        "lint",
+        "[module lint]\nversion = \"0.1.0\"\ntooling = true\n",
+    );
+    with_module(
+        &root,
+        "shop",
+        "[module shop]\nversion = \"0.1.0\"\n\n[requires lint version=\"*\"]\n",
+    );
+    let mut app = app_with_project(&root, COOKING, &[]);
+    let why = app
+        .invoke("asset.pack", json!({ "package": "web" }))
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains("`shop`") && why.contains("`lint`"), "{why}");
+    assert!(why.contains("tooling"), "{why}");
+}
+
 /// An App with the text importers and `pack` mounted, over a root without files.
 fn packed_app(pack: luna_scene::Pack) -> App {
     let mut app = App::new();

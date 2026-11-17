@@ -2,9 +2,10 @@
 //! that build's pack. Its roots (the project's `main_scene`, the package's `include` and the
 //! assets its `include_paths` match) and everything they reference become binary scenes;
 //! files its `include_paths` match that are no asset ship raw; the project file, the module
-//! manifests below its `module_dirs` and of its `[module]` sections and their sources (and
+//! manifests below its `module_dirs` and of its `[module]` sections and their JavaScript (and
 //! docs, when `docs` lists languages) ship as text, and a native package's compiled modules'
-//! libraries beside the pack. With `docs`, each enabled module's operations ship as `docs/<module>.json`, and
+//! libraries beside the pack. A module whose manifest says `tooling = true` stays out, and a
+//! module that ships may not require one. With `docs`, each enabled module's operations ship as `docs/<module>.json`, and
 //! its translations into each other language listed as `docs/<module>.<lang>.json`. The string
 //! tables of the package's `languages` ship as JSON: the project's as
 //! `strings/<lang>.strings.json` and those of the modules below `module_dirs` as
@@ -530,11 +531,44 @@ fn cook_in(
                         .is_some_and(|r| r.starts_with('/'))
             })
     };
+    // Tooling modules stay out of the pack, and no module it carries may require one.
+    let mut tooling = Vec::new();
+    let mut carried = Vec::new();
+    for (path, _) in (files.iter()).filter(|(p, e)| e.kind == "module" && in_dirs(p)) {
+        let bytes = read(&root, path).map_err(|e| e.to_string())?;
+        let text = String::from_utf8_lossy(&bytes);
+        let m = luna_app::ModuleManifest::from_text(&text, &tags);
+        let m = m.map_err(|e| format!("{path}:{e}"))?;
+        let dir = path.rsplit_once('/').map_or("", |(d, _)| d).to_string();
+        match m.tooling {
+            true => tooling.push((m.name, dir)),
+            false => carried.push(m),
+        }
+    }
+    for m in &carried {
+        let required = m.requires.iter().map(|r| &r.name);
+        if let Some(t) = required
+            .into_iter()
+            .find(|r| tooling.iter().any(|(n, _)| n == *r))
+        {
+            return Err(format!(
+                "`{}` would ship and requires `{t}`, a tooling module, which packs leave out",
+                m.name
+            ));
+        }
+    }
+    let in_tooling = |p: &str| {
+        (tooling.iter()).any(|(_, d)| {
+            p.strip_prefix(d.as_str())
+                .is_some_and(|r| r.starts_with('/'))
+        })
+    };
     // A native build carries the library of each compiled module, and of each module crate
-    // of Rust and TypeScript, whose Rust part runs from it in every form; the web build links
+    // of Rust and JavaScript, whose Rust part runs from it in every form; the web build links
     // them in.
     let mut libraries = Vec::new();
-    for s in sections.iter().filter(|_| package.platform != "web") {
+    let packed = |s: &&crate::ModuleSection| package.platform != "web" && !in_tooling(&s.path);
+    for s in sections.iter().filter(packed) {
         let manifest = Path::new(&root).join(&s.path);
         let dir = manifest.parent().unwrap_or(Path::new(""));
         let in_crate = dir.join("Cargo.toml").is_file();
@@ -557,9 +591,7 @@ fn cook_in(
         // A compiled script module's library must be of its files as they are.
         #[cfg(not(target_arch = "wasm32"))]
         if s.form == crate::Form::Compiled
-            && ["ts", "js"]
-                .iter()
-                .any(|e| manifest.with_extension(e).is_file())
+            && luna_tsc::entry(&manifest).is_ok_and(|e| dir.join(e).is_file())
         {
             let contracts = Path::new(&root).join(".luna-cache/contracts");
             library_fits(&s.name, &manifest, &from, &contracts).map_err(|why| {
@@ -572,7 +604,7 @@ fn cook_in(
         }
         libraries.push((file, from));
     }
-    let shipped = |p: &str| in_dirs(p) && !excluded(p);
+    let shipped = |p: &str| in_dirs(p) && !excluded(p) && !in_tooling(p);
 
     // The string tables: the project's, then those beside each module's manifest. `tables`
     // holds every message a packed language shows, the modules' compiled in among them.
@@ -884,7 +916,8 @@ fn cook_in(
     for (path, e) in files.iter().filter(|(p, _)| shipped(p)) {
         let ships = match e.kind.as_str() {
             "module" | "api" => true,
-            _ => path.ends_with(".ts") || path.ends_with(".js"),
+            // A module's JavaScript: its TypeScript and declarations are the author's tools'.
+            _ => path.ends_with(".js"),
         };
         if !ships {
             continue;

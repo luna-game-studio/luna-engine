@@ -1,0 +1,18 @@
+// A game of several modules: one in JavaScript (combat), one of Rust (regen), one in
+// TypeScript (turret) and one from outside, in TypeScript (addons/tween). `tsc -b` here
+// builds every TypeScript module into its `js/`.
+[project]
+name = "Sample"
+modules = [luna.scene, luna.script]
+
+[module game.combat]
+path = "modules/combat/combat.luna"
+
+[module game.regen]
+path = "modules/regen/regen.luna"
+
+[module game.turret]
+path = "modules/turret/turret.luna"
+
+[module ext.tween]
+path = "addons/tween/tween.luna"

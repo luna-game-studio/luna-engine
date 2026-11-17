@@ -1,0 +1,9 @@
+// The sample game's turret, in TypeScript: `ts/` is built into `js/` by `tsc -b`.
+[module game.turret]
+version = "0.1.0"
+script = "js/turret.js"
+contract.components = [game.turret::Turret]
+grants.registry_write = [game.combat]
+
+[requires game.combat version="^0.1"]
+[requires game.regen version="^0.1"]

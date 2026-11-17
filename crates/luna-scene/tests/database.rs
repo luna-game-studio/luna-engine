@@ -98,6 +98,28 @@ const NOTES: &str = "[import]\nid = \"w84e430t70\"\nimporter = \"game.text\"\n";
 const RED_FILE: &str = "[paint]\nid = \"e4k62kd2pa\"\nPaint = { tint = [1, 0, 0] }\n";
 
 #[test]
+fn the_scan_skips_node_modules_and_build() {
+    let root = project(
+        "scan-skips",
+        &[
+            ("project.luna", "[project]\n"),
+            ("modules/shop/shop.js", "export function load() {}\n"),
+            ("node_modules/typescript/lib/x.d.ts", "export {};\n"),
+            ("modules/shop/node_modules/a.js", "export {};\n"),
+            (
+                "build/web/skipped.scene.toml",
+                "[scene]\nid = \"6x7v05xdyj\"\n",
+            ),
+        ],
+    );
+    let mut app = app(&root);
+    assert!(list(&mut app).is_empty());
+    let index: Value = serde_json::from_str(&read(&root, ".luna-cache/index.json")).unwrap();
+    let paths: Vec<&String> = index["files"].as_object().unwrap().keys().collect();
+    assert_eq!(paths, ["modules/shop/shop.js", "project.luna"]);
+}
+
+#[test]
 fn the_scan_takes_toml_files_by_their_names_and_leaves_cargo_toml_alone() {
     let root = project(
         "scan",

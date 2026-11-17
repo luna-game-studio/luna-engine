@@ -517,8 +517,39 @@ pub struct Sources {
     pub imports: Vec<String>,
 }
 
-/// The sources of the script module whose manifest is at `path`: its entry is the `.js` file
-/// of the same stem beside it.
+/// The entry file of the script module whose manifest is at `path`, relative to the manifest:
+/// the manifest's `script`, or the `.js` file of the same stem beside it.
+pub fn entry(path: &std::path::Path) -> Result<String, String> {
+    use luna_format::{Op, Value};
+    let manifest = path.display();
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{manifest}: {e}"))?;
+    let doc = luna_format::parse(&text).map_err(|e| format!("{manifest}: {e}"))?;
+    let lines = doc
+        .sections
+        .first()
+        .map(|s| s.lines.as_slice())
+        .unwrap_or_default();
+    let script = lines
+        .iter()
+        .find(|l| l.key == "script")
+        .map(|l| match &l.op {
+            Op::Set(Value::Str(s)) => Ok(s.clone()),
+            _ => Err(format!("{manifest}: `script` takes a path in quotes")),
+        });
+    match script {
+        Some(script) => script,
+        None => {
+            let stem = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default();
+            Ok(format!("{stem}.js"))
+        }
+    }
+}
+
+/// The sources of the script module whose manifest is at `path`: its [`entry`] and every file
+/// it reaches by relative imports.
 pub fn sources(path: &std::path::Path) -> Result<Sources, String> {
     use std::path::Path;
     let manifest = path.display().to_string();
@@ -531,11 +562,7 @@ pub fn sources(path: &std::path::Path) -> Result<Sources, String> {
         .ok_or_else(|| format!("{manifest}: no `[module <name>]` section"))?
         .to_string();
     let dir = path.parent().unwrap_or(root).to_path_buf();
-    let stem = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or_default();
-    let entry = format!("{stem}.js");
+    let entry = entry(path)?;
     if !dir.join(&entry).is_file() {
         return Err(format!("{manifest}: no `{entry}` beside it"));
     }

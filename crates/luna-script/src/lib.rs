@@ -390,8 +390,9 @@ pub fn settings(registry: &Registry) -> ScriptSettings {
         .unwrap_or_default()
 }
 
-/// Adds the script module whose manifest is `path` (its entry file is the manifest's stem with
-/// `.js` beside it) and enables it; returns its name. `luna.script` must be enabled.
+/// Adds the script module whose manifest is `path` (its entry file is the manifest's `script`,
+/// or the manifest's stem with `.js` beside it) and enables it; returns its name.
+/// `luna.script` must be enabled.
 pub fn load(app: &mut App, path: impl AsRef<Path>) -> Result<String, ModuleError> {
     let path = path.as_ref();
     let text = std::fs::read_to_string(path)
@@ -403,11 +404,13 @@ pub fn load(app: &mut App, path: impl AsRef<Path>) -> Result<String, ModuleError
         manifest.docs = Some(dir.join(docs).display().to_string());
     }
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let entry = manifest.script_entry(&stem);
     // A TypeScript entry alone is named, so the load says to compile it.
-    let (js, ts) = (format!("{stem}.js"), format!("{stem}.ts"));
-    let entry = match !dir.join(&js).is_file() && dir.join(&ts).is_file() {
+    let ts = format!("{stem}.ts");
+    let lone_ts = manifest.script.is_none() && !dir.join(&entry).is_file();
+    let entry = match lone_ts && dir.join(&ts).is_file() {
         true => ts,
-        false => js,
+        false => entry,
     };
     add(app, manifest, Source::Dir(dir), entry)
 }
