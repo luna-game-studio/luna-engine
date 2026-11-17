@@ -782,12 +782,12 @@ JIT_FINISH = "import('./pkg/luna_demo.js').then((m) => m.script_jit_finish())"
 # many times what the same system compiled and linked into the module takes (Intel Core
 # i5-14490F).
 JIT_GATE = 1.5
-# The counter's, the orbit's and `game.combat`'s two tests each, on the browser backend and on
-# QuickJS-NG.
-JIT_TESTS = 12
+# The counter's, the orbit's and `game.combat`'s two tests each, on the browser backend, on
+# QuickJS-NG and on luna-js.
+JIT_TESTS = 18
 # The loads whose code is linked: the gate, the orbit, three Apps per example module and
 # backend for the tests, and the heap fixture.
-JIT_COMPILES = 1 + 1 + 3 * 3 * 2 + 1
+JIT_COMPILES = 1 + 1 + 3 * 3 * 3 + 1
 # A page whose `WebAssembly.compile` rejects, as under a content security policy without
 # 'wasm-unsafe-eval' (which would not let the engine module itself start, so the policy cannot
 # be the page's): the engine module loads by `instantiateStreaming`, the typed tier compiles.
@@ -841,7 +841,7 @@ def check_script_jit(browser):
         raise RuntimeError(f"the heap fixture by form: {forms}, hashes {hashes}, the typed tier {heap['jit']['ms']} ms, compiled {heap['compiled']['ms']} ms; the gate is {JIT_GATE}x")
     return {
         # The page's first compile (the gate's) and a later one (the orbit's); the tests' Apps
-        # are twelve loads in one call, whose compiles wait for it to return.
+        # are 27 loads in one call, whose compiles wait for it to return.
         "compile_ms": {"first": round(r["compile_ms"][0], 1), "later": round(r["compile_ms"][1], 1)},
         "jit": {name: l["jit"] for name, l in r["lists"].items()},
         "tests": tests,

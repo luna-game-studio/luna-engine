@@ -1173,7 +1173,7 @@ Gates are calibrated on the test machine, an Intel Core i5-14490F with an Intel 
 | jit §3's kernel, combat and agents shapes, interpreted (checked in by Q1 under `crates/luna-js/tests/shapes/`) | official QuickJS 8.04, 9.82, 3.32 ms per frame (jit §3.2) | each ≤ 1.25× official QuickJS in the same run — Q1; kernel ≤ 1.0×, combat ≤ 0.75×, agents ≤ 1.0× — P1 |
 | V8-v7 score | official QuickJS 1,696 in a public run (engine §2.4) | ≥ official QuickJS's in the same run — P3 |
 | `luna-js` without Intl, stripped native binary growth | QuickJS-NG +1.19 MB; as built +4.14 MB (`examples/hello.rs`): **fails** | ≤ 2.0 MB — H3 |
-| `luna-js` without Intl, web module growth | QuickJS-NG +1.11 MB, 406 KB gzipped | ≤ 1.6 MB, ≤ 600 KB gzipped — H4 |
+| `luna-js` without Intl, web module growth | QuickJS-NG +1.11 MB, 406 KB gzipped; as built +2.45 MB, 828 KB gzipped (scripting §6.12): **fails** | ≤ 1.6 MB, ≤ 600 KB gzipped — H4 |
 | Intl's code and data, every locale compiled in | as built (§10.1, AMD Ryzen 9 9950X): the stripped native library +19.4 MB (data 17.1 MB, code 1.1 MB), 7.3 MB gzipped; the wasm32 module +17.8 MB (data 16.5 MB, code 1.1 MB), 7.0 MB gzipped; the IANA database `jiff` bundles 207,040 bytes of it | recorded — I1–I5 |
 | Intl's code and data, web module, per build language | not measured | recorded per language; the build's growth with `en` and `zh-CN` ≤ 1.5 MB gzipped — I6 |
 | the full test262 run in scope, 16 threads | 104 s at package 8 (§11.1); 105.4 s with each test a copy of the harness's template (§13.7) | recorded — A3 onwards |
