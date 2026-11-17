@@ -104,8 +104,31 @@ fn call_raw(call: &mut Call<'_>, _: Value, values: &[Value]) -> Completion {
         .host::<Data>()
         .expect("a module's context has its data");
     let rt = &mut *call.rt;
-    let mut args = Vec::with_capacity(f.args.len());
-    for (k, kind) in f.args.iter().enumerate() {
+    let mut args = raw_args(rt, f.args, values)?;
+    /// Puts back the runtime a raw function nested in, also when the function panics.
+    struct Restore(*mut Runtime);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            NESTED.set(self.0);
+        }
+    }
+    let restore = Restore(NESTED.replace(rt as *mut Runtime));
+    let r = data.shared.raw(f.raw, &mut args);
+    drop(restore);
+    drop(args);
+    raw_result(rt, r)
+}
+
+/// The arguments of a raw function taking `kinds`, from the runtime's `values`. Out of line,
+/// as [`raw_result`]: calls that nest through the raw function do not keep their frames.
+#[inline(never)]
+fn raw_args<'a>(
+    rt: &mut Runtime,
+    kinds: &[Kind],
+    values: &'a [Value],
+) -> Result<Vec<Arg<'a>>, Exception> {
+    let mut args = Vec::with_capacity(kinds.len());
+    for (k, kind) in kinds.iter().enumerate() {
         let v = values.get(k).cloned().unwrap_or(Value::UNDEFINED);
         args.push(match kind {
             Kind::Num => Arg::Num(v.as_number().unwrap_or(f64::NAN)),
@@ -129,17 +152,12 @@ fn call_raw(call: &mut Call<'_>, _: Value, values: &[Value]) -> Completion {
             Kind::Ids => Arg::Ids(ids(rt, &v)?),
         });
     }
-    /// Puts back the runtime a raw function nested in, also when the function panics.
-    struct Restore(*mut Runtime);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            NESTED.set(self.0);
-        }
-    }
-    let restore = Restore(NESTED.replace(rt as *mut Runtime));
-    let r = data.shared.raw(f.raw, &mut args);
-    drop(restore);
-    drop(args);
+    Ok(args)
+}
+
+/// The runtime's value of what a raw function returned.
+#[inline(never)]
+fn raw_result(rt: &mut Runtime, r: Ret) -> Completion {
     Ok(match r {
         Ret::Undefined => Value::UNDEFINED,
         Ret::Num(n) => Value::number(n),
