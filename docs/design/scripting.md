@@ -389,6 +389,8 @@ All three backends run the same `luna` runtime (JavaScript embedded in `luna-scr
 
 `LUNA_SCRIPT_BACKEND` is `luna` or `browser` (and `quickjs` until Q2). Module tests run each module interpreted, compiled and through the typed tier.
 
+*As built (`js-engine.md` Q1)*: this table is what runs. `testing::backends()` is `luna-js` and, in the web build, the browser's engine; QuickJS-NG runs only when `LUNA_SCRIPT_BACKEND=quickjs` or `testing::with_backend` asks for it, sandboxed modules and evals included. The compiled form's reference is `luna-js`: `check_script_module`'s interpreted runs, `luna-tsc`'s differential tests and its test262 subset (`the_differential_reference_is_luna_js`), and `luna-script-rt`'s tests of arrays and maps. The compiled form's `new Array(n)` with no such length now throws `luna-js`'s `RangeError: Invalid array length`, with no frame of `Array` in its stack, since `luna-js` lists no frames of native functions. A module that is neither `platform` nor shipped compiled stores the NaN literal's bits on `luna-js` for a NaN it read with a payload (`a_nan_a_tiered_module_stores_is_the_nan_literal_before_and_after_its_code_lands`).
+
 ### 6.6 Determinism rules for script globals
 
 Every backend's context, before any module code runs:

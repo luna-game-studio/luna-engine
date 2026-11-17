@@ -132,21 +132,17 @@ pub(crate) fn choose(sandboxed: bool) -> Result<Backend, ModuleError> {
 }
 
 /// The backend a script module runs on in the web build when `web`, else natively, with
-/// `chosen` asked for: a sandboxed module (and `script.eval`) on `luna-js` when it is chosen,
-/// else on QuickJS-NG; a trusted module on the backend chosen, else on the browser's engine
-/// in the web build and on QuickJS-NG natively. Fails for a backend the build lacks.
+/// `chosen` asked for: a sandboxed module (and `script.eval`) on QuickJS-NG when it is chosen,
+/// else on `luna-js`; a trusted module on the backend chosen, else on the browser's engine in
+/// the web build and on `luna-js` natively. Fails for a backend the build lacks.
 pub(crate) fn pick(web: bool, chosen: Option<Backend>, sandboxed: bool) -> Result<Backend, String> {
     if sandboxed {
         return Ok(match chosen {
-            Some(Backend::Luna) => Backend::Luna,
-            _ => Backend::QuickJs,
+            Some(Backend::QuickJs) => Backend::QuickJs,
+            _ => Backend::Luna,
         });
     }
-    let backend = chosen.unwrap_or(if web {
-        Backend::Browser
-    } else {
-        Backend::QuickJs
-    });
+    let backend = chosen.unwrap_or(if web { Backend::Browser } else { Backend::Luna });
     if !backend.built_on(web) {
         return Err(format!(
             "the script backend `{}` is not built: it runs only in the web build (wasm32 in a \

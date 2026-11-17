@@ -598,9 +598,9 @@ return luna.registry.get(e, Transform).translation;";
 
 /// Runs the example script modules' tests (the counter, the orbit, the TypeScript gameplay
 /// module `game.combat`, and the mixed module `game.armor` compiled and interpreted) on the
-/// browser backend, on QuickJS-NG and on `luna-js` in the engine module (each the tests'
-/// driver too), and steps the `platform` orbit example 200 fixed steps with 300 bodies on
-/// each, hashing the snapshot of its tree (FNV-1a).
+/// browser backend and on `luna-js` in the engine module, the tests' driver, and steps the
+/// `platform` orbit example 200 fixed steps with 300 bodies on each and on QuickJS-NG, hashing
+/// the snapshot of its tree (FNV-1a).
 /// Returns the JSON of `ran`, `problems`, `orbit`, the hash by backend, and `armor`, by form
 /// what the armor's capability handler runs as and returns. The browser smoke calls it from
 /// the page.

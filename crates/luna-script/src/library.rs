@@ -557,7 +557,7 @@ pub(crate) fn ships(registry: &Registry, module: &str) -> bool {
     named(registry, module).is_some() || crate::testing::ships(module)
 }
 
-/// The name QuickJS-NG gives the function of `key` in a stack: its binding or property name,
+/// The name the interpreter gives the function of `key` in a stack: its binding or property name,
 /// `<anonymous>` for a callback passed by argument.
 fn frame_name(key: &str) -> &str {
     let last = key.rsplit(['#', '/']).next().unwrap_or(key);

@@ -447,3 +447,8 @@ fn a_long_run_finds_no_difference() {
         t.faults
     );
 }
+
+#[test]
+fn the_differential_reference_is_luna_js() {
+    assert_eq!(reference_backend(), "luna");
+}

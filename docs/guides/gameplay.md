@@ -464,7 +464,7 @@ fn the_static_module_passes_the_damage_zone_behaviour() {
 }
 ```
 
-The script module runs the same behaviour once per backend this build has (QuickJS-NG natively):
+The script module runs the same behaviour once per backend this build has (`luna-js` natively):
 
 ```rust
 #[test]

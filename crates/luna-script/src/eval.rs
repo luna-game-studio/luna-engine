@@ -1,5 +1,5 @@
 //! `script.eval`: an agent's TypeScript or JavaScript, run at the invoke boundary in a fresh
-//! sandboxed QuickJS-NG context as the body of an async function. It sees `luna.registry` (reads,
+//! sandboxed `luna-js` context as the body of an async function. It sees `luna.registry` (reads,
 //! and writes applied at once), every API table through `luna.api`, capabilities through
 //! `luna.invoke` and the contract module of every enabled module, within the grants it asked
 //! for and the policy allows.
@@ -207,7 +207,7 @@ fn call(
 }
 
 /// Runs test `test` of script module test file `file` of `source` against `app`, as eval code
-/// with every grant, on QuickJS-NG without limits, with `luna.math` for `Math` when `platform`
+/// with every grant, on `luna-js` without limits, with `luna.math` for `Math` when `platform`
 /// or the module ships `compiled`.
 /// The test gets `t`: `luna.registry`, `api`, `invoke`, `update(n)`, `fixed(n)` and asserts. With
 /// `test` "" it returns the JSON list of the file's tests.

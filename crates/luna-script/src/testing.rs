@@ -14,10 +14,10 @@ pub use crate::backend::Backend;
 use crate::backend::CHOSEN;
 use crate::source::Source;
 
-/// The backends this build runs trusted script modules on: QuickJS-NG, `luna-js` natively,
-/// and the browser's JS engine in the web build.
+/// The backends this build runs trusted script modules on: `luna-js`, and the browser's JS
+/// engine in the web build. QuickJS-NG runs only when [`with_backend`] asks for it.
 pub fn backends() -> Vec<Backend> {
-    [Backend::QuickJs, Backend::Luna, Backend::Browser]
+    [Backend::Luna, Backend::Browser]
         .into_iter()
         .filter(|b| b.built())
         .collect()
@@ -31,7 +31,7 @@ pub fn backend_on(web: bool, chosen: Option<Backend>, sandboxed: bool) -> Result
 }
 
 /// Runs `f` with the trusted script modules this thread adds running on `backend`, and its
-/// sandboxed modules and evals on `luna-js` when `backend` is it (else on QuickJS-NG). Adding
+/// sandboxed modules and evals on QuickJS-NG when `backend` is it (else on `luna-js`). Adding
 /// a module on a backend this build lacks fails.
 pub fn with_backend<R>(backend: Backend, f: impl FnOnce() -> R) -> R {
     struct Restore(Option<Backend>);
@@ -277,7 +277,7 @@ fn check(
             found.map(move |p| format!("{form}: {p}"))
         };
         with_form(&module, library.clone(), *jit, || {
-            with_backend(Backend::QuickJs, || {
+            with_backend(Backend::Luna, || {
                 problems.extend(named(check_module(make_app, &module)));
                 problems.extend(named(check_docs(make_app, &module).map(drop)));
                 let app = make_app();
@@ -411,7 +411,7 @@ type Outcome = (Result<String, String>, u64, String);
 /// (an entry of the `LIBRARIES` blob) and how they use the typed tier.
 type CompiledForm = (&'static str, Option<Value>, Jit);
 
-/// Runs each test of `files` on QuickJS-NG interpreted (with the library `reference` names,
+/// Runs each test of `files` on `luna-js` interpreted (with the library `reference` names,
 /// for a module crate's Rust part) and in each of `forms`, all with luna.math; each
 /// difference is a problem.
 fn compare_forms(
@@ -424,7 +424,7 @@ fn compare_forms(
     let mut problems = Vec::new();
     let run = |library: Option<Value>, jit: Jit, file: &str, name: &str| -> Outcome {
         with_form(module, library, jit, || {
-            with_backend(Backend::QuickJs, || {
+            with_backend(Backend::Luna, || {
                 let mut app = make_app();
                 let platform = app.module(module).map(|m| m.manifest.determinism);
                 let platform = platform == Some(Determinism::Platform);
@@ -485,7 +485,7 @@ fn hash(app: &mut App) -> u64 {
 /// `t.invoke` call any API table and capability, `t.update(n)` runs `n` frames and `t.fixed(n)`
 /// `n` fixed steps, and `t.assert(ok, message?)` and `t.equal(actual, expected, message?)`
 /// throw when they fail. Test files import the module's contract module by its name (and may
-/// import its other files) and run on QuickJS-NG, with `luna.math` for `Math` when the
+/// import its other files) and run on `luna-js`, with `luna.math` for `Math` when the
 /// module's manifest says `determinism = "platform"`; the module runs on each backend. Returns
 /// how many tests ran, or each failure with its backend, file, test and the TypeScript
 /// position of the throw.

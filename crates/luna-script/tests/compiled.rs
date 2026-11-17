@@ -1168,11 +1168,11 @@ export function load(): void {
     assert!(
         fault[0]
             .as_str()
-            .is_some_and(|e| e.contains("invalid array length")),
+            .is_some_and(|e| e.contains("Invalid array length")),
         "{fault}"
     );
     assert!(
-        fault[2]
+        fault[1]
             .as_str()
             .is_some_and(|e| e.contains("main.ts:59:22")),
         "{fault}"
@@ -1979,7 +1979,7 @@ export function load(): void {
     assert_eq!(r[2], json!({ "pushed": 2, "made": 3 }));
     // What is thrown is the length's error where there is no length, else the value's.
     for (n, thrown) in [
-        (-1.0, "RangeError: invalid array length"),
+        (-1.0, "RangeError: Invalid array length"),
         (2.0, "Error: boom"),
     ] {
         let (_, state, error) = same_in_both_forms("t.fill", code, &keys, |app| {

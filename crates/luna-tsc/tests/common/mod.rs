@@ -28,6 +28,13 @@ pub fn manifest(name: &str) -> String {
     format!("[module {name}]\nversion = \"0.1.0\"\n")
 }
 
+/// The engine the interpreted form of a module runs on, as `script.list` names it.
+pub fn reference_backend() -> String {
+    let mut app = app("t.reference", "export function load() {}\n", None);
+    let list = app.invoke("script.list", json!({})).unwrap();
+    list["scripts"][0]["backend"].as_str().unwrap().to_string()
+}
+
 /// The form a module runs in.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Run<'a> {

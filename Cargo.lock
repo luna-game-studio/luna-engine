@@ -3414,6 +3414,7 @@ dependencies = [
  "libc",
  "libm",
  "luna-abi",
+ "luna-js",
  "luna-js-num",
  "rquickjs",
 ]

@@ -610,8 +610,8 @@ LIMIT = -6
 ORBIT_SNAPSHOT = "a3a1ebf4e222f6d8"
 I18N = "import('./pkg/luna_demo.js').then((m) => m.script_i18n())"
 # The example counter's, orbit's and TypeScript gameplay module's two tests each and the mixed
-# module's in two forms, on the browser backend, on QuickJS-NG and on luna-js.
-SCRIPT_TESTS = 30
+# module's in two forms, on the browser backend and on luna-js.
+SCRIPT_TESTS = 20
 # The mixed module's capability, by form: what its handler runs as, and what it returns.
 ARMOR = {form: {"handler": form, "taken": {"taken": 5}} for form in ("compiled", "interpreted")}
 
@@ -636,8 +636,8 @@ def check_script(bridge, browser):
     a chunk's host calls and the engine's memory growing mid-chunk work on both; evals on
     luna-js give what they give on QuickJS-NG; and the example script modules' tests (the
     TypeScript gameplay module `game.combat`'s damage zone among them) run on the browser
-    backend, on QuickJS-NG and on luna-js in the engine module, where the `platform` orbit
-    example's snapshot hash is the same on all three and the one native luna-js gives."""
+    backend and on luna-js in the engine module, where the `platform` orbit example's snapshot
+    hash is the same on both, on QuickJS-NG, and the one native luna-js gives."""
 
     def invoke(capability, args=None):
         err, body = bridge.invoke(capability, args)
@@ -782,12 +782,12 @@ JIT_FINISH = "import('./pkg/luna_demo.js').then((m) => m.script_jit_finish())"
 # many times what the same system compiled and linked into the module takes (Intel Core
 # i5-14490F).
 JIT_GATE = 1.5
-# The counter's, the orbit's and `game.combat`'s two tests each, on the browser backend, on
-# QuickJS-NG and on luna-js.
-JIT_TESTS = 18
+# The counter's, the orbit's and `game.combat`'s two tests each, on the browser backend and on
+# luna-js.
+JIT_TESTS = 12
 # The loads whose code is linked: the gate, the orbit, three Apps per example module and
 # backend for the tests, and the heap fixture.
-JIT_COMPILES = 1 + 1 + 3 * 3 * 3 + 1
+JIT_COMPILES = 1 + 1 + 3 * 3 * 2 + 1
 # A page whose `WebAssembly.compile` rejects, as under a content security policy without
 # 'wasm-unsafe-eval' (which would not let the engine module itself start, so the policy cannot
 # be the page's): the engine module loads by `instantiateStreaming`, the typed tier compiles.
@@ -841,7 +841,7 @@ def check_script_jit(browser):
         raise RuntimeError(f"the heap fixture by form: {forms}, hashes {hashes}, the typed tier {heap['jit']['ms']} ms, compiled {heap['compiled']['ms']} ms; the gate is {JIT_GATE}x")
     return {
         # The page's first compile (the gate's) and a later one (the orbit's); the tests' Apps
-        # are 27 loads in one call, whose compiles wait for it to return.
+        # are 18 loads in one call, whose compiles wait for it to return.
         "compile_ms": {"first": round(r["compile_ms"][0], 1), "later": round(r["compile_ms"][1], 1)},
         "jit": {name: l["jit"] for name, l in r["lists"].items()},
         "tests": tests,

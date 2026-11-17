@@ -425,3 +425,8 @@ fn the_count_of_skipped_tests_does_not_grow() {
         listed.len()
     );
 }
+
+#[test]
+fn the_differential_reference_is_luna_js() {
+    assert_eq!(reference_backend(), "luna");
+}

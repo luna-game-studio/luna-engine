@@ -5,7 +5,7 @@ mod common;
 
 use common::*;
 use luna_app::{App, ModuleState};
-use luna_script::testing::{Backend, backends, check_script_module, with_backend};
+use luna_script::testing::{Backend, backend_on, backends, check_script_module, with_backend};
 use serde_json::json;
 
 /// Counts in its system and doubles numbers through a capability.
@@ -28,8 +28,19 @@ fn counter(app: &mut App, name: &str) -> luna_ecs::Entity {
 }
 
 #[test]
-fn a_trusted_module_runs_on_quickjs_ng_natively() {
-    assert_eq!(chosen(None), r#"trusted: "quickjs"; sandboxed: "quickjs""#);
+fn luna_js_runs_trusted_and_sandboxed_modules_by_default_natively() {
+    assert_eq!(chosen(None), r#"trusted: "luna"; sandboxed: "luna""#);
+    assert_eq!(backend_on(false, None, false), Ok(Backend::Luna));
+    assert_eq!(backend_on(false, None, true), Ok(Backend::Luna));
+}
+
+#[test]
+fn quickjs_ng_runs_only_when_luna_script_backend_asks_for_it() {
+    assert!(!backends().contains(&Backend::QuickJs));
+    assert_eq!(
+        chosen(Some("quickjs")),
+        r#"trusted: "quickjs"; sandboxed: "quickjs""#
+    );
 }
 
 /// What a trusted and a sandboxed module run on in a process of their own, so the variable
@@ -79,7 +90,7 @@ fn luna_js_is_built_natively_and_selected_by_luna_script_backend_luna() {
 
 #[test]
 fn the_backends_are_quickjs_ng_luna_js_and_the_browsers() {
-    assert_eq!(backends(), [Backend::QuickJs, Backend::Luna]);
+    assert_eq!(backends(), [Backend::Luna]);
     for backend in [Backend::QuickJs, Backend::Luna, Backend::Browser] {
         // The match names every backend there is.
         let name = match backend {
@@ -141,13 +152,9 @@ fn check_script_module_runs_every_example_in_every_form_of_the_build() {
         check_script_module(make, dir).unwrap_or_else(|p| panic!("{manifest}: {p:#?}"));
 
         let runs: Vec<String> = runs.into_inner().into_iter().collect();
-        let mut forms = vec![
-            "compiled on quickjs",
-            "interpreted on luna",
-            "interpreted on quickjs",
-        ];
+        let mut forms = vec!["compiled on luna", "interpreted on luna"];
         if cfg!(feature = "jit") {
-            forms.push("jit on quickjs");
+            forms.push("jit on luna");
         }
         assert_eq!(runs, forms, "{manifest}");
     }
@@ -446,27 +453,17 @@ fn a_trusted_module_on_luna_js_overflows_its_stack_with_a_range_error_like_quick
 
 #[test]
 fn luna_js_is_built_for_wasm32_and_runs_sandboxed_modules_there_when_chosen() {
-    use luna_script::testing::backend_on;
     assert!(Backend::Luna.built_on(true) && Backend::Luna.built_on(false));
     assert!(!Backend::Browser.built_on(false));
-    // The web build: QuickJS-NG for sandboxed modules and evals unless luna-js is chosen,
-    // and the browser's engine for trusted modules unless another is.
-    assert_eq!(backend_on(true, None, true), Ok(Backend::QuickJs));
-    assert_eq!(
-        backend_on(true, Some(Backend::Luna), true),
-        Ok(Backend::Luna)
-    );
-    assert_eq!(
-        backend_on(true, Some(Backend::Browser), true),
-        Ok(Backend::QuickJs)
-    );
-    assert_eq!(backend_on(true, None, false), Ok(Backend::Browser));
-    assert_eq!(
-        backend_on(true, Some(Backend::Luna), false),
-        Ok(Backend::Luna)
-    );
+    // The web build: luna-js for sandboxed modules and evals unless QuickJS-NG is chosen, and
+    // the browser's engine for trusted modules unless another is.
+    let web = |chosen, sandboxed| backend_on(true, chosen, sandboxed);
+    assert_eq!(web(None, true), Ok(Backend::Luna));
+    assert_eq!(web(Some(Backend::QuickJs), true), Ok(Backend::QuickJs));
+    assert_eq!(web(Some(Backend::Browser), true), Ok(Backend::Luna));
+    assert_eq!(web(None, false), Ok(Backend::Browser));
+    assert_eq!(web(Some(Backend::Luna), false), Ok(Backend::Luna));
     // Natively, the browser's engine is not built.
-    assert_eq!(backend_on(false, None, false), Ok(Backend::QuickJs));
     let refused = backend_on(false, Some(Backend::Browser), false).unwrap_err();
     assert!(refused.contains("only in the web build"), "{refused}");
 }
