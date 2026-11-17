@@ -415,3 +415,46 @@ fn a_deep_web_of_requirements_that_does_not_load_fails_at_once_naming_no_cycle()
     // Measured: 15 s while the search for a cycle walked every path, doubling per layer.
     assert!(took < std::time::Duration::from_secs(2), "{took:?}");
 }
+
+#[test]
+fn the_scaffold_adds_its_reference_to_the_solution_keeping_the_rest_of_its_text() {
+    let path = game("solution-text", "");
+    let root = path.parent().unwrap();
+    let solution =
+        "{\n  \"references\": [\n    { \"path\": \"modules/other\" }\n  ],\n  \"files\": []\n}\n";
+    std::fs::write(root.join("tsconfig.json"), solution).unwrap();
+    let (ok, out) = luna_module(&path, &["new", "ts", "game.shop"]);
+    assert!(ok, "{out}");
+    assert_eq!(
+        read(root, "tsconfig.json"),
+        "{\n  \"references\": [\n    { \"path\": \"modules/other\" },\n    \
+         { \"path\": \"modules/shop\" }\n  ],\n  \"files\": []\n}\n"
+    );
+    // A solution without references gains them last.
+    std::fs::write(root.join("tsconfig.json"), "{\n  \"files\": []\n}\n").unwrap();
+    let (ok, out) = luna_module(&path, &["new", "ts", "game.shop"]);
+    assert!(ok, "{out}");
+    assert_eq!(
+        read(root, "tsconfig.json"),
+        "{\n  \"files\": [],\n  \"references\": [{ \"path\": \"modules/shop\" }]\n}\n"
+    );
+}
+
+#[test]
+fn the_scaffold_refuses_a_solution_it_cannot_edit_and_writes_nothing() {
+    let path = game("solution-comments", "");
+    let root = path.parent().unwrap();
+    let solution = "// The game's TypeScript.\n{ \"files\": [], \"references\": [] }\n";
+    std::fs::write(root.join("tsconfig.json"), solution).unwrap();
+    let project = read(root, "project.luna");
+    let (ok, out) = luna_module(&path, &["new", "ts", "game.shop"]);
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains("tsconfig.json") && out.contains("by hand"),
+        "{out}"
+    );
+    assert!(!root.join("modules").exists());
+    assert!(!root.join("tsconfig.base.json").exists());
+    assert_eq!(read(root, "project.luna"), project);
+    assert_eq!(read(root, "tsconfig.json"), solution);
+}

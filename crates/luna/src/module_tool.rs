@@ -801,6 +801,23 @@ fn scaffold(path: &Path, typescript: bool, name: &str, addon: bool) -> Result<()
              in addons/, or give it another area)"
         ));
     }
+    // The game's solution gains the module's reference, worked out before anything is
+    // written.
+    let solution = match typescript {
+        true => {
+            let at = root.join("tsconfig.json");
+            let text =
+                std::fs::read_to_string(&at).unwrap_or_else(|_| "{\n  \"files\": []\n}\n".into());
+            let edited = with_reference(&text, &rel).map_err(|e| {
+                format!(
+                    "{}: {e}: add {{ \"path\": \"{rel}\" }} to its references by hand",
+                    at.display()
+                )
+            })?;
+            edited.map(|text| (at, text))
+        }
+        false => None,
+    };
     for (file, text) in files {
         write_new(&dir.join(file), &text)?;
     }
@@ -816,32 +833,96 @@ fn scaffold(path: &Path, typescript: bool, name: &str, addon: bool) -> Result<()
         let section = format!("{gap}[module {name}]\npath = \"{rel}/{area}.luna\"\n");
         std::fs::write(path, project + &section).map_err(|e| e.to_string())?;
     }
-    if !typescript {
-        return Ok(());
+    if typescript {
+        write_new(&root.join("tsconfig.base.json"), TSCONFIG_BASE)?;
     }
-    write_new(&root.join("tsconfig.base.json"), TSCONFIG_BASE)?;
-    let at = root.join("tsconfig.json");
-    let mut solution = match std::fs::read_to_string(&at) {
-        Ok(text) => serde_json::from_str::<Value>(&text).map_err(|e| {
-            format!(
-                "{}: {e}: add {{ \"path\": \"{rel}\" }} to its references by hand",
-                at.display()
-            )
-        })?,
-        Err(_) => serde_json::json!({ "files": [], "references": [] }),
-    };
-    let references = solution
-        .as_object_mut()
-        .ok_or_else(|| format!("{}: not an object", at.display()))?
-        .entry("references")
-        .or_insert_with(|| serde_json::json!([]));
-    let list = (references.as_array_mut())
-        .ok_or_else(|| format!("{}: `references` is not a list", at.display()))?;
-    if !list.iter().any(|r| r["path"] == rel.as_str()) {
-        list.push(serde_json::json!({ "path": rel }));
-        std::fs::write(&at, pretty(&solution)).map_err(|e| e.to_string())?;
+    if let Some((at, text)) = solution {
+        std::fs::write(&at, text).map_err(|e| format!("{}: {e}", at.display()))?;
     }
     Ok(())
+}
+
+/// The solution `tsconfig.json` `text` with `{ "path": "<rel>" }` added to its `references`,
+/// or a `references` holding it added last; the rest of the text as it was. None when it
+/// references `rel` already; an error for a text that is not a JSON object with a list of
+/// references (a comment, say).
+fn with_reference(text: &str, rel: &str) -> Result<Option<String>, String> {
+    let value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let refs = match value.as_object().ok_or("not an object")?.get("references") {
+        Some(r) => Some(r.as_array().ok_or("`references` is not a list")?),
+        None => None,
+    };
+    if refs.is_some_and(|l| l.iter().any(|r| r["path"] == rel)) {
+        return Ok(None);
+    }
+    let entry = format!("{{ \"path\": {} }}", Value::from(rel));
+    // The top-level object's `{` and `}`, and the references list's `[` and `]`.
+    let (mut open, mut close, mut list) = (None, 0, None::<(usize, usize)>);
+    let (mut depth, mut string, mut key, mut in_refs) = (0, false, (0, 0), false);
+    let mut i = 0;
+    let b = text.as_bytes();
+    while i < b.len() {
+        match b[i] {
+            b'\\' if string => i += 1,
+            b'"' if string => {
+                string = false;
+                key.1 = i;
+            }
+            _ if string => {}
+            b'"' => {
+                string = true;
+                key.0 = i + 1;
+            }
+            b':' if depth == 1 => in_refs = &text[key.0..key.1] == "references",
+            b',' if depth == 1 => in_refs = false,
+            b'{' | b'[' => {
+                depth += 1;
+                if depth == 1 {
+                    open = Some(i);
+                } else if depth == 2 && in_refs {
+                    list = Some((i, 0));
+                }
+            }
+            b'}' | b']' => {
+                if depth == 2 && in_refs {
+                    list = list.map(|(o, _)| (o, i));
+                } else if depth == 1 {
+                    close = i;
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    // After the last thing before `end` (from `start`): `, <new>` on one line, else a line
+    // of its own indented as that thing's line.
+    let after = |start: usize, end: usize, new: &str| {
+        let at = text[..end].trim_end().len();
+        let line = text[..at].rfind('\n').map_or(0, |n| n + 1);
+        let indent: String = text[line..]
+            .chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .collect();
+        let gap = match text[start..at].contains('\n') {
+            true => format!(",\n{indent}"),
+            false => ", ".to_string(),
+        };
+        format!("{}{gap}{new}{}", &text[..at], &text[at..])
+    };
+    let open = open.ok_or("not an object")?;
+    Ok(Some(match list {
+        Some((o, c)) if text[o + 1..c].trim().is_empty() => {
+            format!("{}{entry}{}", &text[..=o], &text[c..])
+        }
+        Some((o, c)) => after(o, c, &entry),
+        None if text[open + 1..close].trim().is_empty() => format!(
+            "{}\"references\": [{entry}]{}",
+            &text[..=open],
+            &text[close..]
+        ),
+        None => after(open, close, &format!("\"references\": [{entry}]")),
+    }))
 }
 
 /// Writes `text` to `path` unless a file is there.
