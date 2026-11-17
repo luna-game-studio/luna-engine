@@ -259,7 +259,7 @@ Errors: `DENIED`: eval is off, or the code writes, sends or invokes outside its 
                         "lang": { "type": "string", "enum": ["ts", "js"], "default": "ts",
                                   "description": "`ts` (default) or `js`." },
                         "fuel": { "type": "integer", "minimum": 1, "default": 50_000_000,
-                                  "description": "Units of luna-js's fuel it may spend." },
+                                  "description": "Units of `luna-js`'s fuel it may spend." },
                         "memory_mb": { "type": "integer", "minimum": 1, "default": 64,
                                        "description": "Its heap limit." },
                         "grants": { "type": "object", "description": "The grants it asks for, within the policy's." },
