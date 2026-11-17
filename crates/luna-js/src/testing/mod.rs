@@ -57,6 +57,12 @@ pub fn ic_stats(rt: &Runtime) -> IcStats {
     rt.ic.stats.get()
 }
 
+/// Lets go of the bytes `rt` holds for its megamorphic table, as if it had never counted
+/// them: what the accounted size then loses is what the table was counted as.
+pub fn release_ic_table(rt: &mut Runtime) {
+    rt.ic.room = None;
+}
+
 /// What `print` wrote: the host data of a test host's realm.
 #[derive(Default)]
 struct Printed(Mutex<String>);

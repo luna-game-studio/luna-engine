@@ -1,8 +1,11 @@
 //! Inline caches: a site remembers the shapes it saw and where their property is, and every
 //! cached answer is the answer the lookup gives.
 
+use luna_js::bytecode::{SlotKind, disassemble};
+use luna_js::front::Goal;
+use luna_js::heap::Accounted;
 use luna_js::limits::{Fuel, Limits};
-use luna_js::testing::{Host, IcStats, ic_stats, without_caches};
+use luna_js::testing::{Host, IcStats, ic_stats, release_ic_table, without_caches};
 
 /// What `source` prints, and the cache counts it added.
 fn run(host: &mut Host, source: &str) -> (String, IcStats) {
@@ -344,4 +347,46 @@ fn fuel_and_stack_counts_are_the_same_with_and_without_caches() {
         );
         assert_eq!(stats.property.hits, 0, "{stats:?}");
     });
+}
+
+#[test]
+fn a_runtime_counts_its_megamorphic_table_from_its_start() {
+    let mut host = Host::new();
+    // Before any site went megamorphic: the table's 1,024 entries of 16 bytes, in a cell of
+    // its own (a 40-byte header).
+    let before = host.rt.heap.accounted();
+    release_ic_table(&mut host.rt);
+    assert_eq!(before - host.rt.heap.accounted(), 16 * 1024 + 40);
+}
+
+#[test]
+fn a_global_site_is_counted_at_its_size() {
+    let mut host = Host::new();
+    let code = host
+        .rt
+        .compile("globals.js", "a; b; c; d; e;", Goal::Script)
+        .ok()
+        .unwrap();
+    assert!(
+        code.feedback.iter().all(|kind| *kind == SlotKind::Global),
+        "only global sites"
+    );
+    let globals = code.feedback.len() as u64;
+    assert!(globals >= 5, "a site for each read");
+    // What the code is counted as beside its feedback: its bytes and tables, and a decoded
+    // instruction of 32 bytes each.
+    let listing = disassemble(&host.rt, &code);
+    let instructions = listing
+        .lines()
+        .filter(|line| line.trim_start().starts_with(|c: char| c.is_ascii_digit()))
+        .count() as u64;
+    let rest = (code.bytes.len()
+        + 16 * code.constants.len()
+        + 16 * code.handlers.len()
+        + 8 * code.callees.len()
+        + code.positions.len()
+        + code.feedback.len()) as u64
+        + 32 * instructions;
+    // Each slot's index (4 bytes) and its global site (24).
+    assert_eq!(code.extra() - rest, (4 + 24) * globals);
 }
