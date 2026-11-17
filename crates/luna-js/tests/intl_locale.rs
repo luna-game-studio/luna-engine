@@ -64,6 +64,15 @@ mod with_intl {
     }
 
     #[test]
+    fn a_transformed_extensions_deprecated_value_takes_its_preferred_one() {
+        let source = r#"print(Intl.getCanonicalLocales(["und-Latn-t-und-hani-m0-names", "DE-T-M0-DIN-K0-QWERTZ", "en-t-iw"]).join(" "));"#;
+        assert_eq!(
+            printed(source),
+            "und-Latn-t-und-hani-m0-prprname de-t-k0-qwertz-m0-din en-t-he\n"
+        );
+    }
+
+    #[test]
     fn a_tag_that_does_not_parse_throws_a_range_error() {
         let source = r#"
             show(function () { return Intl.getCanonicalLocales("x-private"); });
