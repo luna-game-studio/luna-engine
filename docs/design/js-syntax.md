@@ -171,6 +171,22 @@ pub trait Budget {
 - **The tools** (`luna-tsc`, `luna-script`) pass `Unbounded`; `luna-script`'s loader passes a budget sized from the module's memory cap when the module is sandboxed, so a hostile file cannot make the host allocate past it before `luna-js` sees the file (§17.4).
 - **Tests** (`luna-js`): a compile under a cap ends out of memory exactly when its arena's next chunk does not fit, and raises the process's peak by at most the room it held and one chunk (`a_compile_holds_only_the_room_its_arena_took`); the tests of §11.1 that held compiles to a tenth of the cap keep their names and gate on the real room; a parse out of fuel ends inside the text (`a_parse_out_of_fuel_ends_where_it_got_to`).
 
+### 8.1 As built (X1)
+
+What X1 built differs from §3–§8 in these points; each was checked against official QuickJS at the pin (e585640) where QuickJS has the same question.
+
+- **WTF-8 is QuickJS's** (§4): `JS_ToCStringLen2` writes a lone surrogate as the three bytes of its code point, and `JS_Eval` parses that text, as §4 assumed.
+- **`Source`** holds the text only. The line table is made by the lexer as it passes each line terminator and lives on the tree's `Program` (`Program::lines`, `Program::position`), so it is in the arena and takes room there; `Source::position` scans the text, for a position without a tree.
+- **Names are not interned**: a name is a slice of the text, or for an identifier spelled with escapes its cooked name in the arena (cooked in a second pass after the lexer checked it, no longer than its text). Comparing two names compares their bytes.
+- **The tree**: where oxc's enums inherit another enum's variants by a macro and a transmute, luna's nest it (`Argument::Expression`, `PropertyKey::Expression`, `ForStatementInit::Expression`, `ForStatementLeft::AssignmentTarget`, `ArrowFunctionBody::Expression`, `ExportDefaultDeclarationKind::Expression`, `ArrayExpressionElement::Expression`, `AssignmentTargetMaybeDefault::AssignmentTarget`), since the module has no `unsafe`; `MemberExpression` is a view of the three member nodes, made from an `Expression` or a target. `ParenthesizedExpression` is kept in expressions; an assignment target written in parentheses (`(a) = 1`, `[(a.b)] = c`) is the target itself, its parentheses visible by its span, since no target of ECMA-262 is parenthesized. A class field's `PropertyDefinition` carries the `scope_id` of its initialiser's scope. `VariableDeclarator` carries its declaration's kind.
+- **`parse` returns `Parsed`**: the program, the scope tables made while parsing, and `stack_used`, the bytes of native stack the parse took at most, which the depth tests measure.
+- **Errors** pass up the recursion boxed, so every result on the stack is two words; with the recursion's cold tails moved out of its frames, a unit of depth takes at most 896 bytes of stack in dev and 864 in release.
+- **Labels and jumps** (`break`, `continue`, duplicate labels) are checked as the parser reads them, as QuickJS does, not by `early`. A label is a loop's when a loop follows it through other labels, decided when the loop is reached, so a chain of labels is read once.
+- **The depth bound**: `else if` is a recursion in the parser, counted a unit an `else`, so 1,023 `else if`s parse (§7's 511 was the bound of today's count of two units each); a spread in an array literal counts a unit, as in arguments; prefix `++` and `--` count a unit but cannot nest, so their test nests `++a[` (two units a level).
+- **Regular expressions**: the lexer checks the flags' letters and duplicates; the bodies are the engine's to compile, and the test262 test of the parser compiles each with `luna_js::regexp` as `luna-js` will.
+- **`await`** in the body of a non-async arrow inside an async function is an identifier where QuickJS lets it be one (not in the arrow's parameters).
+- **Memory**: bumpalo rounds a chunk's size and adds its footer, so before it lets the allocator make a chunk the arena takes the larger of its step (4 KiB first, doubling to 1 MiB) and twice the bytes the allocation needs with 8 KiB more, and caps the allocator at the room taken; its first take is so at least 8 KiB. The tables beside the arena (the names of the scopes; the parser's records of literals whose spread is followed by a comma, of identifiers assigned in parentheses, of each class's private names) take the room of their next table, with its control bytes and alignment, before they grow. Nothing else is allocated while parsing but an error's message. Measured (`syntax_budget.rs`, Intel Core i5-14490F): 207,974 bytes of mixed text take 8.95 MB of room and allocate at most 7.40 MB; a `var` of 100,000 names (788,893 bytes) takes 56.8 MB and allocates at most 39.7 MB.
+
 ## 9. Scope analysis
 
 ### 9.1 Made while parsing, resolved after
@@ -379,6 +395,11 @@ Calibrated on the Intel Core i5-14490F (release, pinned, no other test running),
 | memory: room a compile holds per byte of source, over the corpus | recorded (median and maximum); a compile under a cap never raises the peak past the room it held and one chunk — X3 |
 | stack: the deepest parse and compile at `MAX_DEPTH`, natively (dev and release) and in wasm32 | fits `NATIVE_STACK` with 256 re-entries — X1 measures, X3 checks |
 | `script.eval` of `return 1`, end to end | no regression against package 9's median — Y1 |
+
+Recorded by X1 (Intel Core i5-14490F):
+
+- **Stack**, the deepest parse at `MAX_DEPTH` (`syntax_depth.rs`, `cross_target.rs`): a template's substitutions nested 1,024 deep is the deepest, 918,112 bytes in dev (896 a unit) and 884,783 in release (864 a unit), of the 1,310,720 `NATIVE_STACK` leaves beside 256 re-entries of 2 KiB; in wasm32 under Node, 409,319 bytes of the stack in linear memory (399 a unit), of the 778,240 Rust's 1 MiB default leaves beside 256 re-entries of 1,060 bytes there.
+- **Throughput**, the parser alone (`syntax_speed.rs`, release, test262's `harness/` and its `language/` files in scope that parse, the oracle's corpus and the demo's scripts: 18,937 files, 38.3 MB; seven runs alternating with oxc in one process, load average 3.2 from another build): `luna_js::syntax` 160.6 MB/s (156.8 to 160.9), oxc 0.158's parse and semantic 306.2 MB/s (298.7 to 306.7). luna's number is without the resolution and early errors X2 adds; X2 records both again before it gates.
 
 ## 21. Decided with this design
 

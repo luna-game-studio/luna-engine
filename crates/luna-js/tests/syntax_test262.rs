@@ -113,9 +113,12 @@ fn check(path: &str, text: &str) -> (bool, Result<(), String>) {
     (negative, Ok(()))
 }
 
+/// Failures by path, with why.
+type Failures = Vec<(String, String)>;
+
 /// Runs every test in scope; the failures of the tests meant to parse and of those meant
 /// not to, by path.
-fn run_all() -> (Vec<(String, String)>, Vec<(String, String)>, usize) {
+fn run_all() -> (Failures, Failures, usize) {
     let tests = in_scope();
     let next = AtomicUsize::new(0);
     let failures = Mutex::new((Vec::new(), Vec::new()));
@@ -176,9 +179,8 @@ fn report(failures: &[(String, String)]) -> String {
 }
 
 /// The run, once for the tests of this file.
-fn results() -> &'static (Vec<(String, String)>, Vec<(String, String)>, usize) {
-    static RESULTS: std::sync::OnceLock<(Vec<(String, String)>, Vec<(String, String)>, usize)> =
-        std::sync::OnceLock::new();
+fn results() -> &'static (Failures, Failures, usize) {
+    static RESULTS: std::sync::OnceLock<(Failures, Failures, usize)> = std::sync::OnceLock::new();
     RESULTS.get_or_init(run_all)
 }
 

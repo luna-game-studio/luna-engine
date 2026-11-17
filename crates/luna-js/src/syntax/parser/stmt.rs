@@ -55,11 +55,10 @@ impl<'a, 'b> Parser<'a, 'b> {
             return Ok(false);
         }
         let next = self.peek()?;
-        Ok(match next.kind {
-            Kind::LBracket | Kind::LBrace => true,
-            Kind::Ident => true,
-            _ => false,
-        })
+        Ok(matches!(
+            next.kind,
+            Kind::LBracket | Kind::LBrace | Kind::Ident
+        ))
     }
 
     /// Whether the token is `async` before `function` on the same line.
@@ -147,6 +146,7 @@ impl<'a, 'b> Parser<'a, 'b> {
     /// A Statement: no declaration but what Annex B allows.
     pub(super) fn statement(&mut self) -> Result<Statement<'a>> {
         let in_clause = std::mem::take(&mut self.in_clause);
+        let label_chain = self.label_chain.take();
         let token = self.token();
         let start = token.start;
         match token.kind {
@@ -271,7 +271,7 @@ impl<'a, 'b> Parser<'a, 'b> {
                     && !(token.name == "yield" && self.scope.r#yield)
                     && !(token.name == "await" && (self.scope.r#await || self.scope.await_reserved))
                 {
-                    return self.labeled_statement(in_clause);
+                    return self.labeled_statement(in_clause, label_chain);
                 }
                 self.expression_statement()
             }
@@ -443,7 +443,12 @@ impl<'a, 'b> Parser<'a, 'b> {
         })
     }
 
-    fn labeled_statement(&mut self, in_clause: bool) -> Result<Statement<'a>> {
+    /// A labelled statement; `chain` is where the labels it is the body of start.
+    fn labeled_statement(
+        &mut self,
+        in_clause: bool,
+        chain: Option<usize>,
+    ) -> Result<Statement<'a>> {
         let start = self.start();
         let token = self.token();
         self.check_identifier(&token, false)?;
@@ -456,21 +461,18 @@ impl<'a, 'b> Parser<'a, 'b> {
         }
         self.next()?;
         self.expect(Kind::Colon)?;
-        // A label labels a loop when a loop follows, through other labels.
-        let mut is_loop = matches!(self.kind(), Kind::For | Kind::While | Kind::Do);
-        if !is_loop && self.at(Kind::Ident) {
-            let mark = self.lex.mark();
-            while self.at(Kind::Ident) && self.peek()?.kind == Kind::Colon {
-                self.next()?;
-                self.next()?;
-            }
-            is_loop = matches!(self.kind(), Kind::For | Kind::While | Kind::Do);
-            self.lex.reset(mark);
-        }
-        self.labels.push(Label {
+        let chain = chain.unwrap_or(self.labels.len());
+        let label = Label {
             name: token.name,
-            is_loop,
-        });
+            is_loop: false,
+        };
+        self.arena.push(self.budget, &mut self.labels, label)?;
+        // A label labels a loop when a loop follows, through other labels.
+        if matches!(self.kind(), Kind::For | Kind::While | Kind::Do) {
+            for label in &mut self.labels[chain..] {
+                label.is_loop = true;
+            }
+        }
         let jumps = self.jumps;
         self.jumps.in_breakable = true;
         let body = if self.at(Kind::Function) {
@@ -494,6 +496,7 @@ impl<'a, 'b> Parser<'a, 'b> {
         } else {
             self.enter(1)?;
             self.in_clause = in_clause;
+            self.label_chain = Some(chain);
             let statement = self.statement();
             self.in_clause = false;
             self.leave(1);
@@ -594,14 +597,18 @@ impl<'a, 'b> Parser<'a, 'b> {
                         true => {
                             let param_start = self.start();
                             let pattern = self.binding_pattern(Declare::CatchParameter)?;
-                            let mut names: std::vec::Vec<(&str, Span)> = std::vec::Vec::new();
+                            let budget = &mut *self.budget;
+                            let mut seen = FxMap::default();
+                            let mut found: Result<Option<Span>> = Ok(None);
                             pattern.bound_names(&mut |identifier| {
-                                names.push((identifier.name, identifier.span))
-                            });
-                            for (index, (name, span)) in names.iter().enumerate() {
-                                if names[..index].iter().any(|(other, _)| other == name) {
-                                    return self.error_at(*span, "duplicate catch parameter");
+                                if matches!(found, Ok(None)) {
+                                    let name = identifier.name;
+                                    found = Self::remember(budget, &mut seen, name, ())
+                                        .map(|old| old.map(|()| identifier.span));
                                 }
+                            });
+                            if let Some(span) = found? {
+                                return self.error_at(span, "duplicate catch parameter");
                             }
                             self.expect(Kind::RParen)?;
                             let span = self.span_from(param_start);

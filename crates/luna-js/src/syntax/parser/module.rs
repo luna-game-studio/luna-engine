@@ -112,7 +112,7 @@ impl<'a, 'b> Parser<'a, 'b> {
     fn module_export_name(&mut self) -> Result<ModuleExportName<'a>> {
         if self.at(Kind::String) {
             let literal = self.string_literal()?;
-            if matches!(literal.value(), super::super::Cooked::Units(_)) {
+            if !super::super::lexer::is_well_formed(literal.raw) {
                 return self.error_at(
                     literal.span,
                     "a module export name must be well-formed Unicode",
@@ -136,21 +136,27 @@ impl<'a, 'b> Parser<'a, 'b> {
         self.next()?;
         self.expect(Kind::LBrace)?;
         let mut with_entries: Vec<'a, ImportAttribute<'a>> = self.vec();
+        let mut keys = FxMap::default();
         while !self.at(Kind::RBrace) {
             let entry_start = self.start();
             let key = match self.kind() {
                 Kind::String => ImportAttributeKey::StringLiteral(self.string_literal()?),
                 _ => ImportAttributeKey::Identifier(self.identifier_name()?),
             };
-            let name_of = |key: &ImportAttributeKey| match key {
-                ImportAttributeKey::Identifier(it) => {
-                    it.name.encode_utf16().collect::<std::vec::Vec<u16>>()
-                }
-                ImportAttributeKey::StringLiteral(it) => it.value().units(),
+            // The key's value as code units, which a string's escapes may spell differently.
+            let mut units = self.vec();
+            let raw = match &key {
+                ImportAttributeKey::Identifier(it) => it.name.as_bytes(),
+                ImportAttributeKey::StringLiteral(it) => it.raw,
             };
-            let name = name_of(&key);
-            let duplicate = with_entries.iter().any(|entry| name_of(&entry.key) == name);
-            if duplicate {
+            self.arena.reserve(self.budget, &mut units, raw.len())?;
+            match &key {
+                ImportAttributeKey::Identifier(it) => units.extend(it.name.encode_utf16()),
+                ImportAttributeKey::StringLiteral(it) => {
+                    super::super::lexer::cook_string_units(it.raw, &mut |unit| units.push(unit));
+                }
+            }
+            if Self::remember(self.budget, &mut keys, units.into_bump_slice(), ())?.is_some() {
                 return self.error_at(key.span(), "duplicate import attribute");
             }
             self.expect(Kind::Colon)?;

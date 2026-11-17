@@ -300,7 +300,8 @@ impl Hasher for FxHasher {
 pub(super) type FxMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
 
 /// Inserts into `map`, taking the room of a larger table first when it would grow: the
-/// table's capacity rounded up to its buckets, with a control byte each.
+/// table's capacity rounded up to its buckets, with a control byte each, and the control
+/// group and alignment past them.
 pub(super) fn insert<K: std::hash::Hash + Eq, V>(
     budget: &mut dyn Budget,
     map: &mut FxMap<K, V>,
@@ -309,7 +310,7 @@ pub(super) fn insert<K: std::hash::Hash + Eq, V>(
 ) -> Result<Option<V>, Exhausted> {
     if map.len() == map.capacity() {
         let buckets = ((map.capacity() + 1) * 8 / 7).next_power_of_two().max(4) * 2;
-        budget.take(buckets * (size_of::<(K, V)>() + 1))?;
+        budget.take(buckets * (size_of::<(K, V)>() + 1) + 32)?;
         map.reserve(map.capacity().max(3));
     }
     Ok(map.insert(key, value))

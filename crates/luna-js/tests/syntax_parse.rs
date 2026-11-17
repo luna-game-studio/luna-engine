@@ -42,7 +42,7 @@ fn with_program<R>(text: &str, f: impl FnOnce(&Program) -> R) -> R {
     f(&parsed.program)
 }
 
-fn slice<'t>(text: &'t str, span: Span) -> &'t str {
+fn slice(text: &str, span: Span) -> &str {
     &text[span.start as usize..span.end as usize]
 }
 
@@ -614,11 +614,7 @@ fn an_eval_s_context_allows_new_target_super_and_private_names() {
             },
         ),
     ] {
-        assert_eq!(
-            with(text, Context::default()).is_some(),
-            true,
-            "{text} alone"
-        );
+        assert!(with(text, Context::default()).is_some(), "{text} alone");
         assert_eq!(with(text, context), None, "{text} in its context");
     }
     // What the context does not reach: a function of the eval's code has its own.

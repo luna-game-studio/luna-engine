@@ -13,7 +13,7 @@ mod stmt;
 use super::arena::{Arena, Box, Budget, Vec};
 use super::ast::*;
 use super::lexer::{Kind, Lexer, Token, error};
-use super::scope::{Builder, Declare, ReferenceFlags, ScopeFlags, ScopeId, SymbolId};
+use super::scope::{Builder, Declare, FxMap, ReferenceFlags, ScopeFlags, ScopeId, SymbolId};
 use super::{Context, Failure, FunctionKind, Goal, Parsed};
 
 /// How many units deep the tree may be.
@@ -102,9 +102,9 @@ impl Cover {
 struct ClassPrivates<'a> {
     /// Each private name declared, with whether it is static and which accessors it has
     /// (1 a getter, 2 a setter, 3 anything else).
-    declared: std::vec::Vec<(&'a str, bool, u8)>,
+    declared: FxMap<&'a str, (bool, u8)>,
     /// Private names referred to, with where.
-    referred: std::vec::Vec<(&'a str, Span)>,
+    referred: Vec<'a, (&'a str, Span)>,
 }
 
 pub(super) struct Parser<'a, 'b> {
@@ -118,7 +118,10 @@ pub(super) struct Parser<'a, 'b> {
     depth: u32,
     scope: Scope,
     jumps: Jumps,
-    labels: std::vec::Vec<Label<'a>>,
+    labels: Vec<'a, Label<'a>>,
+    /// Where the labels of the statement about to be read start, when it is a label's
+    /// body: a loop there is the loop of each.
+    label_chain: Option<usize>,
     cover: Cover,
     /// The start of the assignment expression being read: an arrow may start only there.
     assign_start: u32,
@@ -127,10 +130,10 @@ pub(super) struct Parser<'a, 'b> {
     yield_or_await: Option<Span>,
     await_identifier: Option<Span>,
     /// Literals whose spread is followed by a comma, which no pattern allows, by start.
-    rest_with_comma: std::vec::Vec<u32>,
+    rest_with_comma: FxMap<u32, ()>,
     /// Identifiers written in parentheses as assignment targets, by start: no binding.
-    parenthesized_targets: std::vec::Vec<u32>,
-    classes: std::vec::Vec<ClassPrivates<'a>>,
+    parenthesized_targets: FxMap<u32, ()>,
+    classes: Vec<'a, ClassPrivates<'a>>,
     /// `export default` lets a function or class declaration go without a name.
     anonymous_default: bool,
     /// The statement being read is the body of an `if`, a loop or a `with`.
@@ -165,14 +168,15 @@ pub(super) fn parse<'a>(
         depth: 0,
         scope: Scope::default(),
         jumps: Jumps::default(),
-        labels: std::vec::Vec::new(),
+        labels: arena.vec(),
+        label_chain: None,
         cover: Cover::default(),
         assign_start: u32::MAX,
         yield_or_await: None,
         await_identifier: None,
-        rest_with_comma: std::vec::Vec::new(),
-        parenthesized_targets: std::vec::Vec::new(),
-        classes: std::vec::Vec::new(),
+        rest_with_comma: FxMap::default(),
+        parenthesized_targets: FxMap::default(),
+        classes: arena.vec(),
         anonymous_default: false,
         in_clause: false,
     };
@@ -308,6 +312,16 @@ impl<'a, 'b> Parser<'a, 'b> {
 
     fn push<T>(&mut self, list: &mut Vec<'a, T>, value: T) -> Result<()> {
         Ok(self.arena.push(self.budget, list, value)?)
+    }
+
+    /// Records `key` in `map`, taking the room of the table's growth first.
+    fn remember<K: std::hash::Hash + Eq, V>(
+        budget: &mut dyn Budget,
+        map: &mut FxMap<K, V>,
+        key: K,
+        value: V,
+    ) -> Result<Option<V>> {
+        Ok(super::scope::insert(budget, map, key, value)?)
     }
 
     // The depth.

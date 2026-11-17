@@ -347,12 +347,18 @@ fn cooked(units: std::vec::Vec<u16>) -> Cooked<'static> {
 }
 
 fn push_units(units: &mut std::vec::Vec<u16>, code: u32) {
+    each_unit(code, &mut |unit| units.push(unit));
+}
+
+/// The UTF-16 code units of `code`.
+fn each_unit(code: u32, emit: &mut dyn FnMut(u16)) {
     match code {
         0x10000.. => {
             let code = code - 0x10000;
-            units.extend([0xD800 | (code >> 10) as u16, 0xDC00 | (code & 0x3FF) as u16]);
+            emit(0xD800 | (code >> 10) as u16);
+            emit(0xDC00 | (code & 0x3FF) as u16);
         }
-        _ => units.push(code as u16),
+        _ => emit(code as u16),
     }
 }
 
@@ -398,6 +404,30 @@ pub fn cook_template(raw: &[u8]) -> (Option<Cooked<'_>>, Cooked<'_>) {
 /// The code units of a string's or a template's text, `None` when an escape is not valid.
 fn cook(raw: &[u8], template: bool) -> Option<std::vec::Vec<u16>> {
     let mut units = std::vec::Vec::with_capacity(raw.len());
+    cook_each(raw, template, &mut |unit| units.push(unit))?;
+    Some(units)
+}
+
+/// Whether the value of a string literal whose text between the quotes is `raw` is
+/// well-formed Unicode: no lone surrogate.
+pub(super) fn is_well_formed(raw: &[u8]) -> bool {
+    let (mut high, mut lone) = (false, false);
+    cook_each(raw, false, &mut |unit| {
+        let low = (0xDC00..0xE000).contains(&unit);
+        lone |= high != low;
+        high = (0xD800..0xDC00).contains(&unit);
+    });
+    !lone && !high
+}
+
+/// Gives each code unit of a string's value, at most one a byte of `raw`.
+pub(super) fn cook_string_units(raw: &[u8], emit: &mut dyn FnMut(u16)) {
+    cook_each(raw, false, emit);
+}
+
+/// Gives each code unit of a string's or a template's text, `None` when an escape is not
+/// valid.
+fn cook_each(raw: &[u8], template: bool, emit: &mut dyn FnMut(u16)) -> Option<()> {
     let mut at = 0;
     while at < raw.len() {
         let (code, len) = decode(raw, at);
@@ -407,7 +437,7 @@ fn cook(raw: &[u8], template: bool) -> Option<std::vec::Vec<u16>> {
                 if raw.get(at) == Some(&b'\n') {
                     at += 1;
                 }
-                units.push(0x0A);
+                emit(0x0A);
             }
             0x5C => {
                 let (code, len) = decode(raw, at);
@@ -463,12 +493,12 @@ fn cook(raw: &[u8], template: bool) -> Option<std::vec::Vec<u16>> {
                     0x38 | 0x39 if template => return None,
                     other => other,
                 };
-                push_units(&mut units, value);
+                each_unit(value, emit);
             }
-            _ => push_units(&mut units, code),
+            _ => each_unit(code, emit),
         }
     }
-    Some(units)
+    Some(())
 }
 
 /// Saved state, to read ahead and come back.
@@ -704,9 +734,10 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn punct(&mut self, kind: Kind, len: usize) {
+    fn punct(&mut self, kind: Kind, len: usize) -> Result<(), Failure> {
         self.token.kind = kind;
         self.pos += len;
+        Ok(())
     }
 
     fn read_token(&mut self, budget: &mut dyn Budget) -> Result<(), Failure> {
@@ -743,90 +774,90 @@ impl<'a> Lexer<'a> {
                 self.pos += 1;
                 self.read_template(budget)
             }
-            b'{' => Ok(self.punct(Kind::LBrace, 1)),
-            b'}' => Ok(self.punct(Kind::RBrace, 1)),
-            b'(' => Ok(self.punct(Kind::LParen, 1)),
-            b')' => Ok(self.punct(Kind::RParen, 1)),
-            b'[' => Ok(self.punct(Kind::LBracket, 1)),
-            b']' => Ok(self.punct(Kind::RBracket, 1)),
-            b';' => Ok(self.punct(Kind::Semi, 1)),
-            b',' => Ok(self.punct(Kind::Comma, 1)),
-            b':' => Ok(self.punct(Kind::Colon, 1)),
-            b'~' => Ok(self.punct(Kind::Tilde, 1)),
+            b'{' => self.punct(Kind::LBrace, 1),
+            b'}' => self.punct(Kind::RBrace, 1),
+            b'(' => self.punct(Kind::LParen, 1),
+            b')' => self.punct(Kind::RParen, 1),
+            b'[' => self.punct(Kind::LBracket, 1),
+            b']' => self.punct(Kind::RBracket, 1),
+            b';' => self.punct(Kind::Semi, 1),
+            b',' => self.punct(Kind::Comma, 1),
+            b':' => self.punct(Kind::Colon, 1),
+            b'~' => self.punct(Kind::Tilde, 1),
             b'.' => match (next, third) {
-                (b'.', b'.') => Ok(self.punct(Kind::Ellipsis, 3)),
-                _ => Ok(self.punct(Kind::Dot, 1)),
+                (b'.', b'.') => self.punct(Kind::Ellipsis, 3),
+                _ => self.punct(Kind::Dot, 1),
             },
             b'<' => match (next, third) {
-                (b'<', b'=') => Ok(self.punct(Kind::ShlEq, 3)),
-                (b'<', _) => Ok(self.punct(Kind::Shl, 2)),
-                (b'=', _) => Ok(self.punct(Kind::LtEq, 2)),
-                _ => Ok(self.punct(Kind::Lt, 1)),
+                (b'<', b'=') => self.punct(Kind::ShlEq, 3),
+                (b'<', _) => self.punct(Kind::Shl, 2),
+                (b'=', _) => self.punct(Kind::LtEq, 2),
+                _ => self.punct(Kind::Lt, 1),
             },
             b'>' => match (next, third, self.byte(at + 3)) {
-                (b'>', b'>', b'=') => Ok(self.punct(Kind::UShrEq, 4)),
-                (b'>', b'>', _) => Ok(self.punct(Kind::UShr, 3)),
-                (b'>', b'=', _) => Ok(self.punct(Kind::ShrEq, 3)),
-                (b'>', _, _) => Ok(self.punct(Kind::Shr, 2)),
-                (b'=', _, _) => Ok(self.punct(Kind::GtEq, 2)),
-                _ => Ok(self.punct(Kind::Gt, 1)),
+                (b'>', b'>', b'=') => self.punct(Kind::UShrEq, 4),
+                (b'>', b'>', _) => self.punct(Kind::UShr, 3),
+                (b'>', b'=', _) => self.punct(Kind::ShrEq, 3),
+                (b'>', _, _) => self.punct(Kind::Shr, 2),
+                (b'=', _, _) => self.punct(Kind::GtEq, 2),
+                _ => self.punct(Kind::Gt, 1),
             },
             b'=' => match (next, third) {
-                (b'=', b'=') => Ok(self.punct(Kind::EqEqEq, 3)),
-                (b'=', _) => Ok(self.punct(Kind::EqEq, 2)),
-                (b'>', _) => Ok(self.punct(Kind::Arrow, 2)),
-                _ => Ok(self.punct(Kind::Eq, 1)),
+                (b'=', b'=') => self.punct(Kind::EqEqEq, 3),
+                (b'=', _) => self.punct(Kind::EqEq, 2),
+                (b'>', _) => self.punct(Kind::Arrow, 2),
+                _ => self.punct(Kind::Eq, 1),
             },
             b'!' => match (next, third) {
-                (b'=', b'=') => Ok(self.punct(Kind::NotEqEq, 3)),
-                (b'=', _) => Ok(self.punct(Kind::NotEq, 2)),
-                _ => Ok(self.punct(Kind::Bang, 1)),
+                (b'=', b'=') => self.punct(Kind::NotEqEq, 3),
+                (b'=', _) => self.punct(Kind::NotEq, 2),
+                _ => self.punct(Kind::Bang, 1),
             },
             b'+' => match next {
-                b'+' => Ok(self.punct(Kind::PlusPlus, 2)),
-                b'=' => Ok(self.punct(Kind::PlusEq, 2)),
-                _ => Ok(self.punct(Kind::Plus, 1)),
+                b'+' => self.punct(Kind::PlusPlus, 2),
+                b'=' => self.punct(Kind::PlusEq, 2),
+                _ => self.punct(Kind::Plus, 1),
             },
             b'-' => match next {
-                b'-' => Ok(self.punct(Kind::MinusMinus, 2)),
-                b'=' => Ok(self.punct(Kind::MinusEq, 2)),
-                _ => Ok(self.punct(Kind::Minus, 1)),
+                b'-' => self.punct(Kind::MinusMinus, 2),
+                b'=' => self.punct(Kind::MinusEq, 2),
+                _ => self.punct(Kind::Minus, 1),
             },
             b'*' => match (next, third) {
-                (b'*', b'=') => Ok(self.punct(Kind::StarStarEq, 3)),
-                (b'*', _) => Ok(self.punct(Kind::StarStar, 2)),
-                (b'=', _) => Ok(self.punct(Kind::StarEq, 2)),
-                _ => Ok(self.punct(Kind::Star, 1)),
+                (b'*', b'=') => self.punct(Kind::StarStarEq, 3),
+                (b'*', _) => self.punct(Kind::StarStar, 2),
+                (b'=', _) => self.punct(Kind::StarEq, 2),
+                _ => self.punct(Kind::Star, 1),
             },
             b'%' => match next {
-                b'=' => Ok(self.punct(Kind::PercentEq, 2)),
-                _ => Ok(self.punct(Kind::Percent, 1)),
+                b'=' => self.punct(Kind::PercentEq, 2),
+                _ => self.punct(Kind::Percent, 1),
             },
             b'&' => match (next, third) {
-                (b'&', b'=') => Ok(self.punct(Kind::AmpAmpEq, 3)),
-                (b'&', _) => Ok(self.punct(Kind::AmpAmp, 2)),
-                (b'=', _) => Ok(self.punct(Kind::AmpEq, 2)),
-                _ => Ok(self.punct(Kind::Amp, 1)),
+                (b'&', b'=') => self.punct(Kind::AmpAmpEq, 3),
+                (b'&', _) => self.punct(Kind::AmpAmp, 2),
+                (b'=', _) => self.punct(Kind::AmpEq, 2),
+                _ => self.punct(Kind::Amp, 1),
             },
             b'|' => match (next, third) {
-                (b'|', b'=') => Ok(self.punct(Kind::PipePipeEq, 3)),
-                (b'|', _) => Ok(self.punct(Kind::PipePipe, 2)),
-                (b'=', _) => Ok(self.punct(Kind::PipeEq, 2)),
-                _ => Ok(self.punct(Kind::Pipe, 1)),
+                (b'|', b'=') => self.punct(Kind::PipePipeEq, 3),
+                (b'|', _) => self.punct(Kind::PipePipe, 2),
+                (b'=', _) => self.punct(Kind::PipeEq, 2),
+                _ => self.punct(Kind::Pipe, 1),
             },
             b'^' => match next {
-                b'=' => Ok(self.punct(Kind::CaretEq, 2)),
-                _ => Ok(self.punct(Kind::Caret, 1)),
+                b'=' => self.punct(Kind::CaretEq, 2),
+                _ => self.punct(Kind::Caret, 1),
             },
             b'?' => match (next, third) {
-                (b'?', b'=') => Ok(self.punct(Kind::QuestionQuestionEq, 3)),
-                (b'?', _) => Ok(self.punct(Kind::QuestionQuestion, 2)),
-                (b'.', digit) if !digit.is_ascii_digit() => Ok(self.punct(Kind::QuestionDot, 2)),
-                _ => Ok(self.punct(Kind::Question, 1)),
+                (b'?', b'=') => self.punct(Kind::QuestionQuestionEq, 3),
+                (b'?', _) => self.punct(Kind::QuestionQuestion, 2),
+                (b'.', digit) if !digit.is_ascii_digit() => self.punct(Kind::QuestionDot, 2),
+                _ => self.punct(Kind::Question, 1),
             },
             b'/' => match next {
-                b'=' => Ok(self.punct(Kind::SlashEq, 2)),
-                _ => Ok(self.punct(Kind::Slash, 1)),
+                b'=' => self.punct(Kind::SlashEq, 2),
+                _ => self.punct(Kind::Slash, 1),
             },
             _ => error("unexpected character", at as u32, at as u32 + 1),
         }
@@ -862,9 +893,7 @@ impl<'a> Lexer<'a> {
             };
             return Ok(());
         }
-        let mut cooked = String::new();
         let mut escaped = false;
-        cooked.push_str(std::str::from_utf8(&self.text[start..self.pos]).unwrap_or_default());
         loop {
             if self.pos >= self.text.len() {
                 break;
@@ -907,20 +936,17 @@ impl<'a> Lexer<'a> {
                 self.pos += len;
                 code
             };
-            match char::from_u32(code) {
-                Some(char) => cooked.push(char),
-                None => {
-                    return error(
-                        "invalid identifier character in an escape",
-                        at as u32,
-                        self.pos as u32,
-                    );
-                }
+            if char::from_u32(code).is_none() {
+                return error(
+                    "invalid identifier character in an escape",
+                    at as u32,
+                    self.pos as u32,
+                );
             }
         }
         self.token.escaped = escaped;
         let name: &'a str = match escaped {
-            true => self.arena.alloc_str(budget, &cooked)?,
+            true => self.cook_identifier(budget, start)?,
             false => std::str::from_utf8(&self.text[start..self.pos]).unwrap_or_default(),
         };
         self.token.name = name;
@@ -930,6 +956,37 @@ impl<'a> Lexer<'a> {
             (false, false) => keyword(name).unwrap_or(Kind::Ident),
         };
         Ok(())
+    }
+
+    /// The name of the identifier from `start` to here, which has escapes the lexer has
+    /// checked, in the arena: no longer than its text.
+    fn cook_identifier(
+        &mut self,
+        budget: &mut dyn Budget,
+        start: usize,
+    ) -> Result<&'a str, Failure> {
+        let raw = &self.text[start..self.pos];
+        let mut cooked = self.arena.vec::<u8>();
+        self.arena.reserve(budget, &mut cooked, raw.len())?;
+        let mut at = 0;
+        while at < raw.len() {
+            let code = match raw[at] {
+                b'\\' => {
+                    let (code, end) = unicode_escape(raw, at + 2).expect("a checked escape");
+                    at = end;
+                    code
+                }
+                _ => {
+                    let (code, len) = decode(raw, at);
+                    at += len;
+                    code
+                }
+            };
+            let char = char::from_u32(code).expect("a checked character");
+            cooked.extend_from_slice(char.encode_utf8(&mut [0; 4]).as_bytes());
+        }
+        let cooked = bumpalo::collections::String::from_utf8(cooked);
+        Ok(cooked.expect("an identifier's characters").into_bump_str())
     }
 
     /// Digits of `radix` with separators between them, from the current position: whether

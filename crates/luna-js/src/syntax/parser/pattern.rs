@@ -201,7 +201,7 @@ impl<'a, 'b> Parser<'a, 'b> {
         match expression {
             Expression::ArrayExpression(array) => {
                 let array = ArenaBox::into_inner(array);
-                let rest_with_comma = self.rest_with_comma.contains(&array.span.start);
+                let rest_with_comma = self.rest_with_comma.contains_key(&array.span.start);
                 let mut elements = self.vec();
                 let mut rest = None;
                 let count = array.elements.len();
@@ -237,7 +237,7 @@ impl<'a, 'b> Parser<'a, 'b> {
             }
             Expression::ObjectExpression(object) => {
                 let object = ArenaBox::into_inner(object);
-                let rest_with_comma = self.rest_with_comma.contains(&object.span.start);
+                let rest_with_comma = self.rest_with_comma.contains_key(&object.span.start);
                 let mut properties = self.vec();
                 let mut rest = None;
                 let count = object.properties.len();
@@ -437,7 +437,10 @@ impl<'a, 'b> Parser<'a, 'b> {
         match target {
             AssignmentTarget::AssignmentTargetIdentifier(identifier) => {
                 let identifier = ArenaBox::into_inner(identifier);
-                if self.parenthesized_targets.contains(&identifier.span.start) {
+                if self
+                    .parenthesized_targets
+                    .contains_key(&identifier.span.start)
+                {
                     return self.error_at(identifier.span, "invalid arrow function parameter");
                 }
                 self.binding_from_reference(identifier)

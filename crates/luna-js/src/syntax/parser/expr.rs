@@ -278,7 +278,8 @@ impl<'a, 'b> Parser<'a, 'b> {
                     inner => self.to_simple(inner, flags, call)?,
                 };
                 if let Some(AssignmentTarget::AssignmentTargetIdentifier(identifier)) = &target {
-                    self.parenthesized_targets.push(identifier.span.start);
+                    let start = identifier.span.start;
+                    Self::remember(self.budget, &mut self.parenthesized_targets, start, ())?;
                 }
                 return Ok(target);
             }
@@ -475,7 +476,9 @@ impl<'a, 'b> Parser<'a, 'b> {
         let token = self.token();
         let span = token.span();
         match self.classes.last_mut() {
-            Some(class) => class.referred.push((token.name, span)),
+            Some(class) => self
+                .arena
+                .push(self.budget, &mut class.referred, (token.name, span))?,
             None => {
                 let allowed = self.context.private.is_some_and(|has| has(token.name));
                 if !allowed {
@@ -1414,7 +1417,7 @@ impl<'a, 'b> Parser<'a, 'b> {
                     let argument = self.assign_cover(false)?;
                     self.leave(1);
                     if self.at(Kind::Comma) {
-                        self.rest_with_comma.push(start);
+                        Self::remember(self.budget, &mut self.rest_with_comma, start, ())?;
                     }
                     let span = self.span_from(element_start);
                     ArrayExpressionElement::SpreadElement(
@@ -1470,7 +1473,7 @@ impl<'a, 'b> Parser<'a, 'b> {
             let argument = self.assign_cover(false)?;
             self.leave(1);
             if self.at(Kind::Comma) {
-                self.rest_with_comma.push(literal);
+                Self::remember(self.budget, &mut self.rest_with_comma, literal, ())?;
             }
             let span = self.span_from(start);
             return Ok(ObjectPropertyKind::SpreadProperty(

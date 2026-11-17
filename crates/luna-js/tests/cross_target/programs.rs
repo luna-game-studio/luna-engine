@@ -208,3 +208,45 @@ pub fn shared_memory() -> Vec<u64> {
         global(&mut host, "sum"),
     ]
 }
+
+/// The deepest parses: for each of the nests that take the most stack a unit, nested to the
+/// bound of the tree's depth, the bytes of stack its parse took; `u64::MAX` for a parse
+/// that failed.
+pub fn syntax_stack() -> Vec<u64> {
+    use luna_js::syntax::{
+        Arena, Context, FUNCTION_UNITS, Goal, MAX_DEPTH, Source, Unbounded, parse,
+    };
+    // What comes before, what opens a level, what is inside the deepest, what closes a
+    // level, and its units.
+    let nests: [(&str, &str, &str, &str, u32); 10] = [
+        ("", "(", "1", ")", 1),
+        ("", "f(", "1", ")", 1),
+        ("", "[", "1", "]", 1),
+        ("", "`${", "1", "}`", 1),
+        ("x = ", "{a:", "1", "}", 1),
+        ("", "function f() {", "", "}", FUNCTION_UNITS),
+        ("", "a => ", "1", "", FUNCTION_UNITS),
+        ("", "{", "", "}", 1),
+        ("", "", "f", "()", 1),
+        ("", "", "a", "&&a", 1),
+    ];
+    nests
+        .iter()
+        .map(|(head, open, inner, close, units)| {
+            let depth = (MAX_DEPTH / units) as usize - 1;
+            let text = format!("{head}{}{inner}{}", open.repeat(depth), close.repeat(depth));
+            let source = Source::new(&text).unwrap();
+            let arena = Arena::new();
+            match parse(
+                &arena,
+                &source,
+                Goal::Script,
+                &Context::default(),
+                &mut Unbounded,
+            ) {
+                Ok(parsed) => parsed.stack_used as u64,
+                Err(_) => u64::MAX,
+            }
+        })
+        .collect()
+}

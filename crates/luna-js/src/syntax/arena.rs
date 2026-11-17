@@ -55,13 +55,18 @@ const LARGEST_STEP: usize = 1 << 20;
 const CHUNK_SLACK: usize = 8 << 10;
 
 /// The memory of one parse.
-#[derive(Default)]
 pub struct Arena {
     bump: bumpalo::Bump,
     /// The room taken from the budget so far, which caps the allocator.
     taken: Cell<usize>,
     /// The next step of room.
     step: Cell<usize>,
+}
+
+impl Default for Arena {
+    fn default() -> Arena {
+        Arena::new()
+    }
 }
 
 impl std::fmt::Debug for Arena {
@@ -133,16 +138,6 @@ impl Arena {
         let layout = Layout::new::<T>();
         self.ensure(budget, layout.size(), layout.align())?;
         Ok(Box::new_in(value, &self.bump))
-    }
-
-    /// A copy of `text` in the arena.
-    pub(super) fn alloc_str<'a>(
-        &'a self,
-        budget: &mut dyn Budget,
-        text: &str,
-    ) -> Result<&'a str, Exhausted> {
-        self.ensure(budget, text.len(), 1)?;
-        Ok(self.bump.alloc_str(text))
     }
 
     /// An empty list, which allocates nothing.

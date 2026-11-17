@@ -289,30 +289,40 @@ impl<'a, 'b> Parser<'a, 'b> {
         {
             return self.error_at(span, "invalid function name in strict code");
         }
-        let mut names: std::vec::Vec<(&'a str, Span)> = std::vec::Vec::new();
-        let mut collect =
-            |identifier: &BindingIdentifier<'a>| names.push((identifier.name, identifier.span));
-        for item in &params.items {
-            item.pattern.bound_names(&mut collect);
-        }
-        if let Some(rest) = &params.rest {
-            rest.rest.argument.bound_names(&mut collect);
-        }
         let unique = strict
             || !params.is_simple_parameter_list()
             || kind != FormalParameterKind::FormalParameter;
-        for (index, (name, span)) in names.iter().enumerate() {
-            if again && (matches!(*name, "eval" | "arguments") || expr::is_strict_reserved(name)) {
-                return self.error_at(*span, "invalid argument name in strict code");
+        let budget = &mut *self.budget;
+        let mut seen = FxMap::default();
+        let mut found: Result<Option<(Span, &str)>> = Ok(None);
+        let mut check = |identifier: &BindingIdentifier<'a>| {
+            let (name, span) = (identifier.name, identifier.span);
+            if !matches!(found, Ok(None)) {
+                return;
             }
-            if unique && names[..index].iter().any(|(other, _)| other == name) {
-                return self.error_at(
-                    *span,
-                    "duplicate argument names not allowed in this context",
-                );
+            if again && (matches!(name, "eval" | "arguments") || expr::is_strict_reserved(name)) {
+                found = Ok(Some((span, "invalid argument name in strict code")));
+            } else if unique {
+                found = match Self::remember(budget, &mut seen, name, ()) {
+                    Ok(Some(())) => Ok(Some((
+                        span,
+                        "duplicate argument names not allowed in this context",
+                    ))),
+                    Ok(None) => Ok(None),
+                    Err(error) => Err(error),
+                };
             }
+        };
+        for item in &params.items {
+            item.pattern.bound_names(&mut check);
         }
-        Ok(())
+        if let Some(rest) = &params.rest {
+            rest.rest.argument.bound_names(&mut check);
+        }
+        match found? {
+            Some((span, message)) => self.error_at(span, message),
+            None => Ok(()),
+        }
     }
 
     /// A method's parameters and body, with its prefixes and key read.
@@ -581,10 +591,11 @@ impl<'a, 'b> Parser<'a, 'b> {
     fn class_body(&mut self, derived: bool) -> Result<Box<'a, ClassBody<'a>>> {
         let start = self.start();
         self.expect(Kind::LBrace)?;
-        self.classes.push(ClassPrivates {
-            declared: std::vec::Vec::new(),
-            referred: std::vec::Vec::new(),
-        });
+        let privates = ClassPrivates {
+            declared: FxMap::default(),
+            referred: self.vec(),
+        };
+        self.arena.push(self.budget, &mut self.classes, privates)?;
         let mut body = self.vec();
         let mut constructor = false;
         let result: Result<()> = (|| {
@@ -602,15 +613,13 @@ impl<'a, 'b> Parser<'a, 'b> {
         self.next()?;
         // Every private name referred to must be declared here or by a class around.
         for (name, span) in privates.referred {
-            if privates
-                .declared
-                .iter()
-                .any(|(declared, _, _)| *declared == name)
-            {
+            if privates.declared.contains_key(name) {
                 continue;
             }
             match self.classes.last_mut() {
-                Some(outer) => outer.referred.push((name, span)),
+                Some(outer) => self
+                    .arena
+                    .push(self.budget, &mut outer.referred, (name, span))?,
                 None => {
                     if !self.context.private.is_some_and(|has| has(name)) {
                         return self.error_at(
@@ -766,12 +775,8 @@ impl<'a, 'b> Parser<'a, 'b> {
         span: Span,
     ) -> Result<()> {
         let class = self.classes.last_mut().expect("inside a class");
-        match class
-            .declared
-            .iter_mut()
-            .find(|(declared, _, _)| *declared == name)
-        {
-            Some((_, other_static, other)) => {
+        match class.declared.get_mut(name) {
+            Some((other_static, other)) => {
                 let pair = *other_static == is_static
                     && (*other | accessor) == 3
                     && *other != 3
@@ -784,7 +789,12 @@ impl<'a, 'b> Parser<'a, 'b> {
                 Ok(())
             }
             None => {
-                class.declared.push((name, is_static, accessor));
+                Self::remember(
+                    self.budget,
+                    &mut class.declared,
+                    name,
+                    (is_static, accessor),
+                )?;
                 Ok(())
             }
         }
