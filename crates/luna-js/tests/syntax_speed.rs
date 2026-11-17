@@ -1,7 +1,7 @@
 //! How fast the parser reads: parse and analysis, in MB of text a second over a corpus of
 //! test262's harness and its `language` files in scope that parse, the oracle's corpus and
-//! the example modules, beside oxc's parse and semantic on the same corpus; how long
-//! `luna-js`'s compile of the corpus takes beside official QuickJS's; and how much of
+//! the example modules; how long `luna-js`'s compile of the corpus takes beside official
+//! QuickJS's; and how much of
 //! `luna-js`'s native library the parser is. Measurements and gates, run on their own in
 //! release: `cargo test --release -p luna-js --test syntax_speed -- --ignored
 //! --nocapture`. Needs the cache `tools/fetch-js-sources.sh` fills.
@@ -94,52 +94,20 @@ fn summary(mut rates: Vec<f64>) -> String {
 
 #[test]
 #[ignore = "a measurement: run on its own, in release"]
-fn the_parser_s_throughput_beside_oxc_s() {
+fn the_parser_s_throughput() {
     let corpus = corpus();
     let bytes: usize = corpus.iter().map(|(text, _)| text.len()).sum();
-    let luna = || parse_all(&corpus);
-    let oxc = || {
-        let mut nodes = 0;
-        for (text, module) in &corpus {
-            let allocator = oxc_allocator::Allocator::default();
-            let source_type = match module {
-                true => oxc_span::SourceType::mjs(),
-                false => oxc_span::SourceType::script(),
-            };
-            let options = oxc_parser::ParseOptions {
-                parse_regular_expression: false,
-                preserve_parens: true,
-                ..oxc_parser::ParseOptions::default()
-            };
-            let parsed = oxc_parser::Parser::new(&allocator, text, source_type)
-                .with_options(options)
-                .parse();
-            let built = oxc_semantic::SemanticBuilder::new()
-                .with_check_syntax_error(true)
-                .build(&parsed.program);
-            nodes += parsed.program.body.len() + built.semantic.scoping().scopes_len();
-        }
-        nodes
-    };
-    let rate = |times: Vec<f64>| times.iter().map(|t| bytes as f64 / t / 1e6).collect();
-    // Warm both, then alternate so the machine's state weighs on each alike.
-    luna();
-    oxc();
-    let (mut ours, mut theirs) = (Vec::new(), Vec::new());
-    for _ in 0..7 {
-        ours.extend(seconds(1, luna));
-        theirs.extend(seconds(1, oxc));
-    }
+    parse_all(&corpus);
+    let times = seconds(7, || parse_all(&corpus));
     println!(
-        "{} files, {:.1} MB: luna_js::syntax {}; oxc 0.158 parse and semantic {}",
+        "{} files, {:.1} MB: luna_js::syntax {}",
         corpus.len(),
         bytes as f64 / 1e6,
-        summary(rate(ours)),
-        summary(rate(theirs)),
+        summary(times.iter().map(|t| bytes as f64 / t / 1e6).collect()),
     );
 }
 
-/// Half the median throughput measured beside oxc on an Intel Core i5-14490F, in MB/s.
+/// Half the median throughput measured on an Intel Core i5-14490F, in MB/s.
 const LEAST_MB_A_SECOND: f64 = 74.9;
 
 #[test]

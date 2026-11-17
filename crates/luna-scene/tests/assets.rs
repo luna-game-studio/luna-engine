@@ -1171,7 +1171,7 @@ fn cooking_project(test: &str, package: &str) -> PathBuf {
             ("docs/readme.md", "read me"),
             ("docs/hidden.md", "hidden"),
             ("modules/m/m.luna", "[module m]\nversion = \"0.1.0\"\n"),
-            ("modules/m/m.ts", "export function load() {}\n"),
+            ("modules/m/m.js", "export function load() {}\n"),
             ("modules/m/docs/m.luna", "[docs]\n"),
             ("packages/web.luna", package),
         ],
@@ -1212,8 +1212,8 @@ fn cooking_collects_the_main_scene_and_everything_it_references() {
         kinds,
         [
             ("intl/data.postcard", "intl"),
+            ("modules/m/m.js", "raw"),
             ("modules/m/m.luna", "module"),
-            ("modules/m/m.ts", "raw"),
             ("project.luna", "project"),
             ("a.txt", "import"),
             ("scenes/main.scene.toml", "scene"),

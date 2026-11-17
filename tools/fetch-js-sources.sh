@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Fetches what luna-js is checked against, test262 and official QuickJS, each at the commit
-# crates/luna-js/sources.toml pins, and the files of the Unicode Character Database its
-# tables are generated from, at the version it pins, into $LUNA_JS_SOURCES or ~/.cache/luna:
+# crates/luna-js/sources.toml pins, the files of the Unicode Character Database its tables
+# are generated from, and the test-only TypeScript compiler, each at the version it pins, into
+# $LUNA_JS_SOURCES or ~/.cache/luna:
 #
 #     ~/.cache/luna/test262    ~/.cache/luna/quickjs    ~/.cache/luna/unicode/<version>
+#     ~/.cache/luna/tsc/<version>/tsc
 #
 # A directory already at its pin, and a file already fetched, are left alone, so the script
 # is cheap to run again.
@@ -56,3 +58,19 @@ for file in CaseFolding.txt CompositionExclusions.txt DerivedCoreProperties.txt 
     fi
 done
 echo "the Unicode $version files are in $directory"
+
+version="$(pin tsc version)"
+directory="$root/tsc/$version"
+if [ -x "$directory/tsc" ]; then
+    echo "tsc $version is in $directory"
+else
+    # shortcut: the Linux x86-64 build only, the one machine tests run on; pin another
+    # platform's package beside it when tests run elsewhere.
+    tarball="$root/tsc/$version.tgz"
+    mkdir -p "$directory"
+    curl --fail --silent --show-error --location --output "$tarball" "$(pin tsc tarball)"
+    echo "$(pin tsc sha256)  $tarball" | sha256sum --check --quiet
+    tar -xzf "$tarball" -C "$directory" --strip-components=2 package/lib
+    rm "$tarball"
+    echo "tsc $version fetched into $directory"
+fi

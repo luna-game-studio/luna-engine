@@ -114,11 +114,11 @@ fn a_module_in_a_section_is_not_looked_for_in_module_dirs() {
                  [module t.own]\npath = \"scripts/own/own.luna\"\n",
             ),
             ("mods/listed/listed.luna", &listed),
-            ("mods/listed/listed.ts", entry),
+            ("mods/listed/listed.js", entry),
             ("mods/other/listed.luna", broken),
-            ("mods/other/listed.ts", "syntax error ("),
+            ("mods/other/listed.js", "syntax error ("),
             ("scripts/own/own.luna", &own),
-            ("scripts/own/own.ts", entry),
+            ("scripts/own/own.js", entry),
         ],
     );
     let app = Project::open(&path).unwrap().app(&[]).unwrap();
@@ -138,7 +138,7 @@ fn a_section_whose_manifest_names_another_module_fails_the_load() {
                  [module t.listed]\npath = \"scripts/x/x.luna\"\n",
             ),
             ("scripts/x/x.luna", &other),
-            ("scripts/x/x.ts", entry),
+            ("scripts/x/x.js", entry),
         ],
     );
     let err = Project::open(&path).unwrap().app(&[]).err().unwrap();
@@ -160,7 +160,7 @@ fn module_dirs_still_load_dropped_in_modules_interpreted() {
                  module_dirs = [\"mods\"]\n",
             ),
             ("mods/dropped/dropped.luna", &dropped),
-            ("mods/dropped/dropped.ts", entry),
+            ("mods/dropped/dropped.js", entry),
         ],
     );
     let mut app = Project::open(&path).unwrap().app(&[]).unwrap();
@@ -200,7 +200,7 @@ fn project_run_adds_linked_modules_before_loading_script_modules() {
              [when debug]\nform = compiled\n",
         ),
         ("scripts/user/user.luna", user),
-        ("scripts/user/user.ts", "export function load() {}\n"),
+        ("scripts/user/user.js", "export function load() {}\n"),
     ];
     files.extend(COUNTER_FILES);
     let path = project("linked", &files);
@@ -267,7 +267,7 @@ fn a_compiled_module_of_a_pack_read_from_memory_says_its_library_is_not_linked()
     let pack = luna::luna_scene::write_pack(vec![
         packed("project", "project.luna", project),
         packed("module", "scripts/packed/packed.luna", &manifest),
-        packed("raw", "scripts/packed/packed.ts", ts),
+        packed("raw", "scripts/packed/packed.js", ts),
     ]);
     let mut app = Project::from_pack(pack).unwrap().app(&[]).unwrap();
     let listed = listed(&mut app, "t.packed");
@@ -428,7 +428,7 @@ fn luna_module_build_refreshes_contracts_generates_crates_and_builds_each_compil
 fn luna_module_build_web_generates_the_linked_list() {
     let path = gameplay("web");
     let root = path.parent().unwrap();
-    // A module crate of Rust and TypeScript, which the list links by its crate.
+    // A module crate of Rust and JavaScript, which the list links by its crate.
     let text = std::fs::read_to_string(&path).unwrap()
         + "\n[module t.mixed]\npath = \"modules/mixed/mixed.luna\"\nform = interpreted\n";
     std::fs::write(&path, text).unwrap();
@@ -440,7 +440,7 @@ fn luna_module_build_web_generates_the_linked_list() {
         "[module t.mixed]\nversion = \"0.1.0\"\n",
     )
     .unwrap();
-    std::fs::write(mixed.join("mixed.ts"), "export function load() {}\n").unwrap();
+    std::fs::write(mixed.join("mixed.js"), "export function load() {}\n").unwrap();
 
     let (ok, out) = luna_module(&path, &["build", "--web", "--release"], &[]);
     assert!(ok, "{out}");
@@ -530,7 +530,7 @@ fn armor_project(test: &str, project: &str, files: &[(&str, &str)]) -> PathBuf {
     for dir in ["src", "docs"] {
         copy_dir(&format!("examples/mixed/armor/{dir}"), &armor.join(dir));
     }
-    for file in ["armor.luna", "armor.ts", "build.rs"] {
+    for file in ["armor.luna", "armor.js", "build.rs"] {
         let from = workspace().join("examples/mixed/armor").join(file);
         std::fs::copy(from, armor.join(file)).unwrap();
     }
@@ -597,11 +597,11 @@ const WEARER: [(&str, &str); 2] = [
         "[module game.wearer]\nversion = \"0.1.0\"\n\n[requires game.armor version=\"*\"]\n",
     ),
     (
-        "scripts/wearer/wearer.ts",
-        "import { system } from \"luna\";\nimport type { Chunk } from \"luna\";\n\
+        "scripts/wearer/wearer.js",
+        "import { system } from \"luna\";\n\
          import { Health } from \"game.armor\";\n\n\
-         export function load(): void {\n  system({\n    name: \"game.wearer.tally\",\n    \
-         query: { read: [Health] },\n    run(chunk: Chunk) {\n      \
+         export function load() {\n  system({\n    name: \"game.wearer.tally\",\n    \
+         query: { read: [Health] },\n    run(chunk) {\n      \
          const health = chunk.read(Health);\n      let total = 0;\n      \
          for (let i = 0; i < chunk.len; i++) total += health.current(i);\n    \
          },\n  });\n}\n",
@@ -638,9 +638,9 @@ fn one_build_of_a_clean_project_compiles_a_module_that_imports_a_module_crate() 
     assert_eq!(out["libraries"].as_array().unwrap().len(), 2, "{out}");
 
     // An edit after the build: the library is stale, and no pack ships it.
-    let ts = root.join("scripts/wearer/wearer.ts");
-    let text = std::fs::read_to_string(&ts).unwrap() + "// healed every frame\n";
-    std::fs::write(&ts, text).unwrap();
+    let js = root.join("scripts/wearer/wearer.js");
+    let text = std::fs::read_to_string(&js).unwrap() + "// healed every frame\n";
+    std::fs::write(&js, text).unwrap();
     let err = pack(&mut app).unwrap_err().to_string();
     assert!(
         err.contains("`game.wearer`") && err.contains("luna-module build"),
@@ -677,10 +677,10 @@ fn luna_module_build_refuses_to_type_a_module_against_one_that_did_not_load() {
                  [when debug]\nform = compiled\n",
             ),
             ("scripts/broken/broken.luna", broken),
-            ("scripts/broken/broken.ts", "syntax error ("),
+            ("scripts/broken/broken.js", "syntax error ("),
             ("scripts/user/user.luna", user),
             (
-                "scripts/user/user.ts",
+                "scripts/user/user.js",
                 "import { Thing } from \"t.broken\";\nexport function load() {}\n",
             ),
             // A contract file an earlier load left, which no longer says what `t.broken` is.
@@ -803,7 +803,7 @@ impl luna_abi::HotModule for PlateRust {
     }
 }
 
-luna_abi::luna_module!(PlateRust, manifest = \"plate.luna\", script = \"plate.ts\");
+luna_abi::luna_module!(PlateRust, manifest = \"plate.luna\", script = \"plate.js\");
 ";
 
 #[test]
@@ -816,13 +816,13 @@ fn one_build_of_a_clean_project_builds_module_crates_that_import_named_modules()
     let path = armor_project("crate-imports", project, &[]);
     let root = path.parent().unwrap();
     // `game.armor` imports an engine module, and `game.plate`, listed first, imports it.
-    let ts = root.join("modules/armor/armor.ts");
-    let text = std::fs::read_to_string(&ts).unwrap().replacen(
+    let js = root.join("modules/armor/armor.js");
+    let text = std::fs::read_to_string(&js).unwrap().replacen(
         "import {",
         "import { FixedTime } from \"luna.core\";\nvoid FixedTime;\nimport {",
         1,
     );
-    std::fs::write(&ts, text).unwrap();
+    std::fs::write(&js, text).unwrap();
     let manifest = root.join("modules/armor/armor.luna");
     let text =
         std::fs::read_to_string(&manifest).unwrap() + "\n[requires luna.core version=\"*\"]\n";
@@ -844,7 +844,7 @@ fn one_build_of_a_clean_project_builds_module_crates_that_import_named_modules()
             "plate.luna",
             &manifest.1.replace("game.wearer", "game.plate"),
         ),
-        ("plate.ts", &script.1.replace("game.wearer", "game.plate")),
+        ("plate.js", &script.1.replace("game.wearer", "game.plate")),
     ];
     for (file, text) in files {
         std::fs::write(plate.join(file), text).unwrap();

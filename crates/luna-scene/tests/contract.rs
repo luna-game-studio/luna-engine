@@ -378,12 +378,12 @@ fn cook_ships_each_compiled_modules_library_and_files() {
             "scripts/fast/fast.luna",
             "[module t.fast]\nversion = \"0.1.0\"\n",
         ),
-        ("scripts/fast/fast.ts", "export function load() {}\n"),
+        ("scripts/fast/fast.js", "export function load() {}\n"),
         (
             "scripts/slow/slow.luna",
             "[module t.slow]\nversion = \"0.1.0\"\n",
         ),
-        ("scripts/slow/slow.ts", "export function load() {}\n"),
+        ("scripts/slow/slow.js", "export function load() {}\n"),
         (
             "packages/linux.luna",
             "[package linux]\nplatform = linux\nprofile = release\noutput = \"out/game.lpk\"\n",
@@ -423,7 +423,7 @@ fn cook_ships_each_compiled_modules_library_and_files() {
     );
     let lpk = || luna_scene::Pack::read(std::fs::read(root.join("out/game.lpk")).unwrap()).unwrap();
 
-    // A module crate of Rust and TypeScript ships its library in every form, for its Rust part;
+    // A module crate of Rust and JavaScript ships its library in every form, for its Rust part;
     // a module whose manifest is at the root ships its own files and no others.
     let project = "[project]\nname = \"Modules\"\n\n\
                    [module t.crate]\npath = \"modules/crate/crate.luna\"\nform = interpreted\n\n\
@@ -435,21 +435,18 @@ fn cook_ships_each_compiled_modules_library_and_files() {
             "modules/crate/crate.luna",
             "[module t.crate]\nversion = \"0.1.0\"\n",
         ),
-        ("modules/crate/crate.ts", "export function load() {}\n"),
+        ("modules/crate/crate.js", "export function load() {}\n"),
         (
             "modules/crate/Cargo.toml",
             "[package]\nname = \"t-crate\"\n",
         ),
         ("root.luna", "[module t.root]\nversion = \"0.1.0\"\n"),
         (
-            "root.ts",
+            "root.js",
             "import { half } from \"./half\";\nexport function load() {}\n",
         ),
-        (
-            "half.ts",
-            "export function half(x: number): number {\n  return x / 2;\n}\n",
-        ),
-        ("stray.ts", "export function stray() {}\n"),
+        ("half.js", "export function half(x) {\n  return x / 2;\n}\n"),
+        ("stray.js", "export function stray() {}\n"),
     ];
     for (path, text) in files {
         std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
@@ -468,18 +465,18 @@ fn cook_ships_each_compiled_modules_library_and_files() {
     let lpk = lpk();
     for path in [
         "modules/crate/crate.luna",
-        "modules/crate/crate.ts",
+        "modules/crate/crate.js",
         "scripts/slow/slow.luna",
-        "scripts/slow/slow.ts",
+        "scripts/slow/slow.js",
         "root.luna",
-        "root.ts",
-        "half.ts",
+        "root.js",
+        "half.js",
     ] {
         assert!(lpk.get_path(path).is_some(), "{path} ships");
     }
     for path in [
-        "stray.ts",
-        "scripts/fast/fast.ts",
+        "stray.js",
+        "scripts/fast/fast.js",
         "modules/crate/Cargo.toml",
     ] {
         assert!(lpk.get_path(path).is_none(), "{path} does not ship");

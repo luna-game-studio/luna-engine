@@ -294,3 +294,51 @@ fn the_tsconfig_sets_no_lib_and_maps_each_module() {
         assert_eq!(paths[module], json!([format!("./{file}")]), "{module}");
     }
 }
+
+#[test]
+fn the_generated_declarations_compile_with_tsc() {
+    let tsc = luna_js::testing::tsc().unwrap_or_else(|e| panic!("{e}"));
+    let mut app = common::app();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    app.add_module(luna_physics_module::PhysicsModule::default())
+        .unwrap();
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("declarations-tsc");
+    let _ = std::fs::remove_dir_all(&dir);
+    let files = luna_script::declarations(&mut app);
+    let mut declared = Vec::new();
+    for (file, text) in &files {
+        let path = dir.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+        if file.ends_with(".d.ts") {
+            declared.push(file.clone());
+        }
+    }
+    // Checks `files` through the generated settings: whether tsc passed them, and what it said.
+    let check = |files: &[String]| {
+        let check = json!({ "extends": "./tsconfig.json", "files": files });
+        std::fs::write(dir.join("check.json"), check.to_string()).unwrap();
+        let out = std::process::Command::new(&tsc)
+            .arg("-p")
+            .arg(dir.join("check.json"))
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+        (out.status.success(), said.into_owned())
+    };
+    let (passed, said) = check(&declared);
+    assert!(passed, "{said}");
+    // A script that reads time or randomness is reported: scripts have neither.
+    let script = "import { Transform } from \"luna.scene\";\n\
+                  export const t: Transform | null = null;\n\
+                  export const r = Math.random();\n\
+                  export const d = new Date();\n";
+    std::fs::write(dir.join("uses.ts"), script).unwrap();
+    let (passed, said) = check(&[declared, vec!["uses.ts".into()]].concat());
+    assert!(!passed, "{said}");
+    assert!(
+        said.contains("'random'") && said.contains("'Date'"),
+        "{said}"
+    );
+    assert_eq!(said.matches("error TS").count(), 2, "{said}");
+}

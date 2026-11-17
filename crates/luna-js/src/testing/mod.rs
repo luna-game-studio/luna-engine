@@ -1,5 +1,5 @@
 //! What tests run scripts with: a host whose `print` collects what a script writes, the
-//! test262 runner, and the comparison with an oracle.
+//! test262 runner, the comparison with an oracle, and the pinned TypeScript compiler.
 
 #![forbid(unsafe_code)]
 
@@ -7,6 +7,7 @@ mod agent;
 pub mod oracle;
 pub mod test262;
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use crate::atom::Atom;
@@ -17,6 +18,25 @@ use crate::object::{Call, Completion, Descriptor, Flags, JsObject, NativeFn};
 use crate::realm::Realm;
 use crate::runtime::{Exception, Runtime};
 use crate::string::JsString;
+
+/// The pinned TypeScript compiler, which only tests run: `tsc/<version>/tsc` in the directory
+/// `LUNA_JS_SOURCES` names or in `~/.cache/luna`, at the version `[tsc]` of `sources.toml`
+/// pins. Fails, naming the script that fetches it, when it is not there.
+pub fn tsc() -> Result<PathBuf, String> {
+    let pins = test262::tables(include_str!("../../sources.toml"))?;
+    let version = pins.get("tsc").and_then(|pin| pin.get("version"));
+    let version = version.ok_or("sources.toml pins no version of tsc")?;
+    let named = std::env::var_os("LUNA_JS_SOURCES").map(PathBuf::from);
+    let tsc = test262::cache(named)?.join("tsc").join(version).join("tsc");
+    match tsc.is_file() {
+        true => Ok(tsc),
+        false => Err(format!(
+            "tsc {version} is not at {}: run {}",
+            tsc.display(),
+            test262::FETCH
+        )),
+    }
+}
 
 /// What `print` wrote: the host data of a test host's realm.
 #[derive(Default)]

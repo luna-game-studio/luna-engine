@@ -495,11 +495,12 @@ impl Project {
         }
     }
 
-    /// The script beside the manifest at `path` (`<stem>.ts` or `.js`), if there is one.
+    /// The script beside the manifest at `path`, if there is one: `<stem>.js`, or a `<stem>.ts`
+    /// without it, which `luna.script` refuses with what to do instead.
     fn script_entry(&self, path: &str) -> Option<String> {
         let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
         let stem = file.strip_suffix(".luna").unwrap_or(file);
-        let entries = [".ts", ".js"].map(|ext| format!("{stem}{ext}"));
+        let entries = [".js", ".ts"].map(|ext| format!("{stem}{ext}"));
         let at = |entry: &String| match dir {
             "" => entry.clone(),
             dir => format!("{dir}/{entry}"),
@@ -569,7 +570,7 @@ impl Project {
     }
 
     /// Loads the manifests of the `[module]` sections and those below `module_dirs` of
-    /// modules no section lists: a script module (`<stem>.ts` or `.js` beside it) through
+    /// modules no section lists: a script module (`<stem>.js` beside it) through
     /// `luna.script`, a native one from its library beside it. Manifests are tried again while
     /// some load, so one may need another found after it.
     fn load_modules(&self, app: &mut App) -> Result<(), String> {
@@ -693,7 +694,7 @@ impl Project {
         match library {
             Some(library) => app.load_hot_module(library),
             None => Err(ModuleError::Failed(format!(
-                "no library `{prefix}{stem}.{ext}` and no script `{stem}.ts` beside it; \
+                "no library `{prefix}{stem}.{ext}` and no script `{stem}.js` beside it; \
                  its manifest names module `{}`",
                 ModuleManifest::from_text(text, &app.tags()).map_or("?".into(), |m| m.name)
             ))),

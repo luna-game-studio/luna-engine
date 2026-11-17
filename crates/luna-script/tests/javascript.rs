@@ -1,6 +1,7 @@
-//! JavaScript as other tools emit it: the example modules built by `tsc` and esbuild run as
-//! their TypeScript does, in both forms, and a `.js` file's own source map takes faults and
-//! compiled sites back to the author's file.
+//! JavaScript as other tools emit it: the example modules built by `tsc` and esbuild from their
+//! TypeScript run as the examples' JavaScript does, in both forms, and a `.js` file's own source
+//! map takes faults and compiled sites back to the author's file. And the repository itself:
+//! JavaScript first, with TypeScript only where a tool's output is tested, and no oxc.
 
 mod common;
 
@@ -1388,4 +1389,42 @@ fn a_sandboxed_module_s_file_past_its_memory_cap_fails_to_load_without_raising_t
     // The text and its copies, and at most the cap of the parse.
     assert!(grew < 64 << 20, "the peak grew by {grew} bytes");
     println!("refused");
+}
+
+#[test]
+fn no_crate_of_the_workspace_depends_on_oxc() {
+    let lock = std::fs::read_to_string(root().join("Cargo.lock")).unwrap();
+    let oxc: Vec<&str> = (lock.lines())
+        .filter_map(|l| l.strip_prefix("name = \""))
+        .filter(|name| name.starts_with("oxc"))
+        .collect();
+    assert!(oxc.is_empty(), "Cargo.lock holds {oxc:?}");
+}
+
+#[test]
+fn the_repository_holds_typescript_only_where_a_tool_s_output_is_tested() {
+    let tracked = std::process::Command::new("git")
+        .args(["ls-files", "--", "*.ts", ":!research/"])
+        .current_dir(root())
+        .output()
+        .unwrap();
+    assert!(tracked.status.success());
+    // luna's declarations, the declarations it generates as a test expects them, and the
+    // sources of tool output tests read.
+    let kept = |file: &&str| {
+        [
+            "crates/luna-script/src/runtime/luna.d.ts",
+            "crates/luna-script/src/runtime/lib.luna.d.ts",
+            "crates/luna-script/tests/fixtures/emitted/src/main.ts",
+        ]
+        .contains(file)
+            || file.starts_with("crates/luna-script/tests/declarations/")
+            || file.starts_with("crates/luna-tsc/tests/emitted/src/")
+    };
+    let text = String::from_utf8(tracked.stdout).unwrap();
+    let other: Vec<&str> = text.lines().filter(|f| !kept(f)).collect();
+    assert!(
+        other.is_empty(),
+        "TypeScript outside a test of tool output: {other:?}"
+    );
 }

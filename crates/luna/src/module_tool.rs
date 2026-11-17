@@ -66,7 +66,7 @@ struct Target {
     dir: PathBuf,
     /// A module crate: the crate's directory is the manifest's.
     krate: bool,
-    /// It has a script (`<stem>.ts` or `.js` beside its manifest): a module crate without one
+    /// It has a script (`<stem>.js` beside its manifest): a module crate without one
     /// is all Rust.
     script: bool,
 }
@@ -144,9 +144,7 @@ fn build(
             let manifest = root.join(&section.path);
             let dir = manifest.parent()?.to_path_buf();
             let krate = dir.join("Cargo.toml").is_file();
-            let script = ["ts", "js"]
-                .iter()
-                .any(|e| manifest.with_extension(e).is_file());
+            let script = manifest.with_extension("js").is_file();
             // A module crate's Rust part runs from its library in every form.
             let builds = section.form == Form::Compiled || krate;
             builds.then_some(Target {
