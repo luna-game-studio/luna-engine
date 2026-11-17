@@ -766,6 +766,9 @@ impl Runtime {
                 };
                 self.stack[r(0)] = result;
             }
+            Op::LoadThis => self.stack[r(0)] = self.frame().this.clone(),
+            Op::LoadCallee => self.stack[r(0)] = self.frame().function.clone(),
+            Op::LoadNewTarget => self.stack[r(0)] = self.frame().new_target.clone(),
             Op::Call => return self.call_quick(a, code, base, next),
             Op::Return => return self.return_quick(base + a[0] as usize, entry),
             Op::GetGlobal | Op::GetGlobalOrUndefined => {
@@ -1676,8 +1679,25 @@ impl Runtime {
             Op::ConstructArray => (a[0], a[1], None, List::Array(a[2]), a[3]),
             _ => (0, a[0], Some(a[1]), List::Regs(a[2], a[3]), a[4]),
         };
-        let constructs = matches!(op, Op::Construct | Op::ConstructArray);
         let register = |register: u32| base + register as usize;
+        const SHORT: usize = 8;
+        // A native function's few arguments, copied from the registers to the Rust stack
+        // rather than a list on the heap.
+        if op == Op::Call
+            && a[4] as usize <= SHORT
+            && let Some((Callee::Native(call, data), realm)) = self.callee(&self.stack[register(callee)])
+        {
+            self.note_call(code, slot, &self.stack[register(callee)]);
+            let (first, count) = (register(a[3]), a[4] as usize);
+            let this = self.stack[register(a[2])].clone();
+            let mut short: [Value; SHORT] = std::array::from_fn(|_| Value::UNDEFINED);
+            short[..count].clone_from_slice(&self.stack[first..first + count]);
+            let none = Value::UNDEFINED;
+            let value = self.run_native(realm, call, data, none, this, &short[..count])?;
+            self.stack[register(dst)] = value;
+            return Ok(Step::Next);
+        }
+        let constructs = matches!(op, Op::Construct | Op::ConstructArray);
         let function = self.stack[register(callee)].clone();
         self.note_call(code, slot, &function);
         let callable = match constructs {
@@ -1743,20 +1763,7 @@ impl Runtime {
                 Ok(Step::Enter)
             }
             (false, Some(this)) if !tail => {
-                const SHORT: usize = 8;
-                let value = match callee {
-                    // A native function's few arguments, copied from the registers to the
-                    // Rust stack rather than a list on the heap.
-                    Some((Callee::Native(call, data), realm))
-                        if spread.is_none() && count <= SHORT =>
-                    {
-                        let mut short: [Value; SHORT] = std::array::from_fn(|_| Value::UNDEFINED);
-                        short[..count].clone_from_slice(&self.stack[first..first + count]);
-                        let none = Value::UNDEFINED;
-                        self.run_native(realm, call, data, none, this, &short[..count])?
-                    }
-                    _ => self.call(&function, &this, &args(self, &mut spread))?,
-                };
+                let value = self.call(&function, &this, &args(self, &mut spread))?;
                 self.stack[register(dst)] = value;
                 Ok(Step::Next)
             }
