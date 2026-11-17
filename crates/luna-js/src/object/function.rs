@@ -115,7 +115,7 @@ pub(crate) fn function_to_string(call: &mut Call<'_>, this: Value, _: &[Value]) 
     let source = match rt.function(&this).map(|function| &function.kind) {
         Some(FunctionKind::Closure { code, .. }) => {
             let (start, end) = code.span;
-            Some(code.source.text[start as usize..end as usize].to_string())
+            Some(code.source.units(start, end))
         }
         Some(FunctionKind::Native { .. }) | None if rt.is_callable(&this) => None,
         _ => {
@@ -142,13 +142,21 @@ pub(crate) fn function_to_string(call: &mut Call<'_>, this: Value, _: &[Value]) 
         return Ok(rt.concat(&start, &end)?.into());
     };
     rt.charge(source.len() as u64 / BYTES_PER_UNIT)?;
-    Ok(rt.string(&source).into())
+    Ok(crate::string::JsString::from_utf16(&mut rt.heap, &source).into())
 }
 
-/// The function that throws a `TypeError` whatever it is called with: what reads and
-/// writes `callee` of the `arguments` of strict code, and `caller` and `arguments` of a
-/// function.
-pub(crate) fn throw_type_error(call: &mut Call<'_>, _: Value, _: &[Value]) -> Completion {
+/// The function that throws a `TypeError`: what reads and writes `callee` of the
+/// `arguments` of strict code, and `caller` and `arguments` of a function. As official
+/// QuickJS's, it gives `undefined` instead when it is called with no argument on a sloppy
+/// function that has a `prototype`, which is reading `caller` or `arguments` of one.
+pub(crate) fn throw_type_error(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
+    let sloppy = match call.rt.function(&this).map(|function| &function.kind) {
+        Some(FunctionKind::Closure { code, .. }) => code.kind == CodeKind::Function && !code.strict,
+        _ => false,
+    };
+    if sloppy && args.is_empty() {
+        return Ok(Value::UNDEFINED);
+    }
     Err(call.rt.type_error(
         "'callee' of strict arguments and 'caller' and 'arguments' of a function may not be read or written",
     ))

@@ -333,3 +333,66 @@ impl<'a> Visit<'a> for Initializers {
         self.within(false, |v| walk::walk_static_block(v, it));
     }
 }
+
+/// Source text made of UTF-16 code units, as the parser reads it: UTF-8, where each
+/// surrogate without its other half is the escape `\uXXXX` of it, or `uXXXX` after an odd
+/// run of backslashes, which then starts the escape. Inside a string literal or a cooked
+/// template the escape is the code unit; elsewhere it is no more an error than the code unit
+/// was, and the raw text of a template, a regular expression's body and a function's source
+/// take the code unit back where each escape starts (`lone`).
+#[derive(Default)]
+pub(crate) struct Text {
+    pub text: String,
+    /// Where each escape of a lone surrogate starts in `text`, in order.
+    pub lone: Vec<u32>,
+    /// How many code units the text was made of.
+    pub units: u64,
+}
+
+impl Text {
+    /// An empty text with room for `bytes` and for `lone` escapes.
+    pub fn with_capacity(bytes: usize, lone: usize) -> Text {
+        Text {
+            text: String::with_capacity(bytes),
+            lone: Vec::with_capacity(lone),
+            units: 0,
+        }
+    }
+
+    pub fn push_str(&mut self, text: &str) {
+        self.text.push_str(text);
+        self.units += text.encode_utf16().count() as u64;
+    }
+
+    pub fn push_units(&mut self, units: impl IntoIterator<Item = u16>) {
+        for decoded in char::decode_utf16(units) {
+            self.units += decoded.as_ref().map_or(1, |c| c.len_utf16() as u64);
+            let unit = match decoded {
+                Ok(c) => {
+                    self.text.push(c);
+                    continue;
+                }
+                Err(lone) => lone.unpaired_surrogate(),
+            };
+            let run = self
+                .text
+                .bytes()
+                .rev()
+                .take_while(|byte| *byte == b'\\')
+                .count();
+            self.lone.push(self.text.len() as u32);
+            if run % 2 == 0 {
+                self.text.push('\\');
+            }
+            self.text.push_str(&format!("u{unit:04X}"));
+        }
+    }
+}
+
+/// The bytes [`Text`] makes of `units` at most, and its escapes of lone surrogates.
+pub(crate) fn text_size(units: impl IntoIterator<Item = u16>) -> (u64, u64) {
+    char::decode_utf16(units).fold((0, 0), |(bytes, lone), c| match c {
+        Ok(c) => (bytes + c.len_utf8() as u64, lone),
+        Err(_) => (bytes + 6, lone + 1),
+    })
+}

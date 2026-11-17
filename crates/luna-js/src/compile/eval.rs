@@ -30,17 +30,24 @@ pub(crate) type EvalCode = (Ref<Code>, Vec<u32>);
 pub(crate) fn compile_eval(
     rt: &mut Runtime,
     name: &str,
-    text: &str,
+    given: &JsString,
     scope: &EvalScope,
     super_property: bool,
 ) -> Result<EvalCode, (SyntaxError, Ref<Source>)> {
     let prefix = if scope.strict { STRICT } else { "" };
-    let text = match text.strip_prefix("#!") {
+    let mut text = front::Text::default();
+    text.push_str(prefix);
+    let hashbang = (given.unit(0), given.unit(1)) == (Some(b'#'.into()), Some(b'!'.into()));
+    match hashbang && !prefix.is_empty() {
         // A hashbang comment starts the text only: after the prefix it is a line's comment.
-        Some(rest) if !prefix.is_empty() => format!("{prefix}//{rest}"),
-        _ => format!("{prefix}{text}"),
-    };
-    let source = rt.heap.alloc(Source::new(name, &text));
+        true => {
+            text.push_str("//");
+            text.push_units(given.units().skip(2));
+        }
+        false => text.push_units(given.units()),
+    }
+    let source = rt.heap.alloc(Source::of_units(name, text));
+    let text = &source.text;
     let allocator = Allocator::default();
     let compiled = (|| {
         let has_private = |name: &str| {
@@ -53,7 +60,8 @@ pub(crate) fn compile_eval(
             super_call: scope.super_call,
             private: Some(&has_private),
         };
-        let program = front::parse_in(&allocator, &text, Goal::Script, &context)?;
+        let program = front::parse_in(&allocator, text, Goal::Script, &context)
+            .map_err(|error| at_lone(error, &source))?;
         let mut semantic = front::analyze_in(&program, &context)?;
         let blocks = front::block_functions(semantic.scoping_mut(), &program);
         let mut compiler = Compiler::new(rt, &semantic, blocks, source.clone(), &program);
@@ -67,14 +75,16 @@ pub(crate) fn compile_eval(
 /// and whose body starts at `body`, or a `SyntaxError`.
 pub(crate) fn compile_function(
     rt: &mut Runtime,
-    text: &str,
+    text: front::Text,
     kind: CodeKind,
     (open, close, body): (u32, u32, u32),
 ) -> Result<Ref<Code>, (SyntaxError, Ref<Source>)> {
-    let source = rt.heap.alloc(Source::new("anonymous", text));
+    let source = rt.heap.alloc(Source::of_units("anonymous", text));
+    let text = &source.text;
     let allocator = Allocator::default();
     let compiled = (|| {
-        let program = front::parse(&allocator, text, Goal::Script)?;
+        let program = front::parse(&allocator, text, Goal::Script)
+            .map_err(|error| at_lone(error, &source))?;
         let mut semantic = front::analyze(&program)?;
         let blocks = front::block_functions(semantic.scoping_mut(), &program);
         let not_one = || {
@@ -124,6 +134,18 @@ pub(crate) fn compile_function(
         Ok(code)
     })();
     compiled.map_err(|error| (error, source))
+}
+
+/// A parse error at the escape of a lone surrogate is about the code unit, which starts
+/// no token.
+fn at_lone(error: SyntaxError, source: &Source) -> SyntaxError {
+    match source.in_escape(error.offset) {
+        true => SyntaxError {
+            message: "unexpected character".to_string(),
+            ..error
+        },
+        false => error,
+    }
 }
 
 impl<'a> Compiler<'a, '_> {
@@ -216,7 +238,10 @@ impl<'a> Compiler<'a, '_> {
         let chain = self.eval_node(site, &mut own)?;
         let var_region = chain.as_ref().map_or(0, |node| node.region);
         let strict = self.f().strict;
-        let own_object = self.dynamic.iter().find(|(object, _)| *object == var_scope);
+        let own_object = self
+            .dynamic
+            .iter()
+            .rfind(|(object, _)| *object == var_scope);
         let own_object = own_object.filter(|_| !strict && var_scope != root);
         let mut var_object = own_object.map(|(_, id)| *id).map(|id| self.hidden(id));
         let this = self.this_function();
@@ -266,67 +291,80 @@ impl<'a> Compiler<'a, '_> {
     /// The scope `scope` and those around it as the function being compiled reaches them,
     /// made the first time a call in them asks; `own` adds the bytes of what is made.
     fn eval_node(&mut self, scope: ScopeId, own: &mut u64) -> Compiled<Option<Rc<EvalNode>>> {
-        // The body's lexical declarations are not yet in scope in the parameters.
-        let in_params = self.f().in_params && scope == self.f().scope;
+        // Only the parameters and the function's own name are in scope in the parameters:
+        // the body's declarations are in a scope of their own.
+        let in_params = self.funcs.iter().any(|f| f.scope == scope && f.in_params);
         if let Some(node) = self.f().eval_nodes.get(&(scope, in_params)) {
             return Ok(Some(node.clone()));
         }
-        let parent = match self.scoping().scope_parent_id(scope) {
+        let mut parent = match self.scoping().scope_parent_id(scope) {
             Some(parent) => self.eval_node(parent, own)?,
             None => self.outer_node(own)?,
         };
-        let scoping = self.scoping();
-        let root = scoping.root_scope_id();
-        let mut symbols: Vec<SymbolId> = scoping.get_bindings(scope).values().copied().collect();
+        let mut symbols: Vec<SymbolId> = self
+            .scoping()
+            .get_bindings(scope)
+            .values()
+            .copied()
+            .collect();
         symbols.sort_unstable();
-        let mut bindings = HashMap::new();
-        for symbol in symbols {
-            if !matches!(self.locs[symbol.index()], Some(Loc::Cell(_))) {
-                continue;
-            }
-            let flags = self.scoping().symbol_flags(symbol);
-            if in_params && flags.intersects(SymbolFlags::BlockScopedVariable | SymbolFlags::Class)
-            {
-                continue;
-            }
+        let parameter = |c: &Self, symbol: &SymbolId| {
+            c.late_params[symbol.index()] || c.callee_names[symbol.index()]
+        };
+        // The objects of the evals of the scope, the innermost first: with parameters that
+        // are not plain, the body's, then the parameters'.
+        let mut objects: Vec<u32> = self
+            .dynamic
+            .iter()
+            .rev()
+            .filter(|(object, _)| *object == scope)
+            .map(|(_, id)| *id)
+            .collect();
+        // In the body of a function whose parameters are not plain, the parameters are a
+        // scope around the body's, outside the variables an eval of the body may declare.
+        let apart = !in_params
+            && symbols
+                .iter()
+                .any(|symbol| self.late_params[symbol.index()]);
+        if apart {
+            let params: Vec<SymbolId> = symbols
+                .iter()
+                .copied()
+                .filter(|symbol| parameter(self, symbol))
+                .collect();
+            let mut bindings = self.eval_bindings(&params, true);
+            self.eval_arguments(scope, &mut bindings);
+            let around: Vec<Reg> = objects
+                .pop()
+                .into_iter()
+                .map(|id| self.hidden(id))
+                .collect();
+            parent =
+                Some(self.made_node(bindings, around, HashMap::new(), u32::MAX, parent, own)?);
+            // A parameter that the body declares again is a binding of the body's too.
+            symbols
+                .retain(|symbol| !parameter(self, symbol) || self.param_cells.contains_key(symbol));
+        } else if in_params {
+            symbols.retain(|symbol| parameter(self, symbol));
+        }
+        let mut bindings = self.eval_bindings(&symbols, !apart);
+        if !apart {
+            self.eval_arguments(scope, &mut bindings);
+        }
+        let inner = self.class_inner.iter().find(|(class, ..)| *class == scope);
+        if let Some(&(_, symbol, hidden)) = inner {
             let name = self.rt.name(self.scoping().symbol_name(symbol));
-            let register = self.cell_of(Outer::Symbol(symbol));
-            let import = flags.contains(SymbolFlags::Import);
+            let register = self.hidden(hidden);
             let binding = EvalBinding {
                 name: name.clone(),
                 register,
-                lexical: self.is_lexical(symbol) || import,
-                constant: flags.contains(SymbolFlags::ConstVariable)
-                    || import
-                    || self.class_names.contains(&symbol),
-                quiet: self.callee_names[symbol.index()],
+                lexical: true,
+                constant: true,
+                quiet: false,
             };
             bindings.insert(name.atom(), binding);
         }
-        let flags = self.scoping().scope_flags(scope);
-        let function = flags.contains(ScopeFlags::Function) && !flags.contains(ScopeFlags::Arrow);
-        if function && scope != root {
-            let name = self.rt.name("arguments");
-            let has = self
-                .funcs
-                .iter()
-                .any(|f| f.scope == scope && f.arguments.is_some());
-            if has && !bindings.contains_key(&name.atom()) {
-                let register = self.cell_of(Outer::Arguments(scope));
-                let binding = EvalBinding {
-                    name: name.clone(),
-                    register,
-                    lexical: false,
-                    constant: false,
-                    quiet: false,
-                };
-                bindings.insert(name.atom(), binding);
-            }
-        }
-        let mut objects = Vec::new();
-        if let Some(&(_, id)) = self.dynamic.iter().find(|(object, _)| *object == scope) {
-            objects.push(self.hidden(id));
-        }
+        let objects: Vec<Reg> = objects.into_iter().map(|id| self.hidden(id)).collect();
         let mut private = HashMap::new();
         let names = self.class_privates.get(&scope).cloned().unwrap_or_default();
         for (name, id) in names {
@@ -336,6 +374,73 @@ impl<'a> Compiler<'a, '_> {
         let node = self.made_node(bindings, objects, private, var_scope, parent, own)?;
         self.f().eval_nodes.insert((scope, in_params), node.clone());
         Ok(Some(node))
+    }
+
+    /// The bindings of `symbols` that live in variable references, by name. With
+    /// `parameters`, a parameter is the parameters' binding, whose reads are checked until it
+    /// is bound; else it is the body's binding of the name.
+    fn eval_bindings(
+        &mut self,
+        symbols: &[SymbolId],
+        parameters: bool,
+    ) -> HashMap<crate::atom::Atom, EvalBinding> {
+        let mut bindings = HashMap::new();
+        for &symbol in symbols {
+            let index = symbol.index();
+            let register = match (parameters, self.param_cells.get(&symbol), self.locs[index]) {
+                (true, Some(&hidden), _) => self.hidden(hidden),
+                (_, _, Some(Loc::Cell(_))) => self.cell_of(Outer::Symbol(symbol)),
+                _ => continue,
+            };
+            let flags = self.scoping().symbol_flags(symbol);
+            let name = self.rt.name(self.scoping().symbol_name(symbol));
+            let import = flags.contains(SymbolFlags::Import);
+            let lexical = match parameters {
+                true => self.is_lexical(symbol),
+                false => flags.intersects(SymbolFlags::BlockScopedVariable | SymbolFlags::Class),
+            };
+            let binding = EvalBinding {
+                name: name.clone(),
+                register,
+                lexical: lexical || import,
+                constant: flags.contains(SymbolFlags::ConstVariable)
+                    || import
+                    || self.class_names.contains(&symbol),
+                quiet: self.callee_names[index],
+            };
+            bindings.insert(name.atom(), binding);
+        }
+        bindings
+    }
+
+    /// Adds the binding of `arguments` of the function of `scope`, when it has one and no
+    /// binding of the name is there already.
+    fn eval_arguments(
+        &mut self,
+        scope: ScopeId,
+        bindings: &mut HashMap<crate::atom::Atom, EvalBinding>,
+    ) {
+        let flags = self.scoping().scope_flags(scope);
+        let function = flags.contains(ScopeFlags::Function) && !flags.contains(ScopeFlags::Arrow);
+        if !function || scope == self.scoping().root_scope_id() {
+            return;
+        }
+        let name = self.rt.name("arguments");
+        let has = self
+            .funcs
+            .iter()
+            .any(|f| f.scope == scope && f.arguments.is_some());
+        if has && !bindings.contains_key(&name.atom()) {
+            let register = self.cell_of(Outer::Arguments(scope));
+            let binding = EvalBinding {
+                name: name.clone(),
+                register,
+                lexical: false,
+                constant: false,
+                quiet: false,
+            };
+            bindings.insert(name.atom(), binding);
+        }
     }
 
     /// A scope of [`Compiler::eval_node`]'s, charged a unit for it and for each of its

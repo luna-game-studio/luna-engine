@@ -170,7 +170,7 @@ pub fn metadata(source: &str) -> Metadata {
         return metadata;
     };
     let mut key = "";
-    for line in yaml.0.lines() {
+    for line in yaml.0.split(['\n', '\r']) {
         let (indented, line) = (line.starts_with([' ', '\t']), line.trim());
         if let (true, Some(item)) = (indented, line.strip_prefix("- ")) {
             let list = match key {

@@ -569,6 +569,26 @@ fn contexts_from_one_template_share_nothing_mutable() {
     assert_eq!(shown(&mut cx, read), ",1,,function");
 }
 
+#[test]
+fn a_function_the_template_evaluated_from_code_units_keeps_its_lone_surrogate_in_a_copy() {
+    // The eval's text holds the code unit 0xD800 itself, in a comment.
+    let prelude = r#"globalThis.g = eval("(function () { /*\uD800*/ })");"#;
+    let read = "[...String(g)].map((c) => c.charCodeAt(0).toString(16)).join()";
+    let built = Template::build(Limits::default(), |cx| {
+        cx.eval("prelude.js", prelude).map(drop)
+    });
+    let template = Arc::new(built.expect("the prelude makes a template"));
+    let mut fresh = Runtime::new();
+    let mut cx = fresh.context();
+    cx.eval("prelude.js", prelude).unwrap();
+    let want = shown(&mut cx, read);
+    assert!(want.contains(",d800,"), "{want}");
+    let mut copied = Runtime::new();
+    copied.set_template(template);
+    let mut cx = copied.context();
+    assert_eq!(shown(&mut cx, read), want);
+}
+
 /// What a test keeps for a native function, which a template has no way to copy.
 struct Kept;
 

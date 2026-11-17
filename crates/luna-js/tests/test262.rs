@@ -312,6 +312,21 @@ fn temporal_dependent_intl_tests_are_out_of_scope() {
 }
 
 #[test]
+fn front_matter_is_read_whatever_ends_its_lines() {
+    // YAML's line breaks: a test that uses carriage returns as its line terminators ends
+    // the lines of its front matter with them too.
+    for end in ["\r", "\r\n"] {
+        let text = "/*---\nincludes: [a.js]\nflags:\n  - raw\n---*/\n".replace('\n', end);
+        let read = metadata(&text);
+        assert_eq!(
+            (read.includes, read.flags),
+            (vec!["a.js".to_string()], vec!["raw".to_string()]),
+            "{end:?}"
+        );
+    }
+}
+
+#[test]
 fn front_matter_is_read_in_both_list_forms() {
     let read = metadata(
         "/*---\ndescription: |\n  flags: [not, these]\nincludes: [a.js, b.js]\nflags:\n  - onlyStrict\n  - async\nfeatures: [let]\nnegative:\n  phase: runtime\n  type: TypeError\n---*/\n",

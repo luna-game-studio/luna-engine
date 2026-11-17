@@ -202,3 +202,36 @@ fn a_compile_the_cap_lets_through_stays_a_tenth_under_the_cap() {
     );
     assert!(over.is_empty(), "{over:#?}");
 }
+
+/// How much the peak grows while `work` ends out of memory, after `setup`, under `room`.
+fn grown_out_of_memory(setup: &str, work: &str, room: u64) -> u64 {
+    let mut host = Host::new();
+    host.run("setup.js", setup).unwrap();
+    host.rt.collect();
+    host.rt.heap.set_cap(Some(host.rt.heap.accounted() + room));
+    reset_peak();
+    let before = status("VmHWM:").max(status("VmRSS:"));
+    let thrown = host.run("work.js", work).expect_err(work);
+    let grown = status("VmHWM:").saturating_sub(before) << 10;
+    assert_eq!(thrown.terminated, Some(Terminated::Memory), "{work}");
+    grown
+}
+
+#[test]
+fn a_functions_constructor_makes_text_of_lone_surrogates_only_with_room_for_all_it_takes() {
+    let _alone = alone();
+    // Each lone surrogate is six bytes of text and four of where its escape is.
+    const UNITS: u64 = 4 << 20;
+    let setup = format!("var text = '\\uD800'.repeat({UNITS});");
+    // No room for the text: it is not made.
+    let grown = grown_out_of_memory(&setup, "Function(text);", 32 << 20);
+    println!(
+        "without room for the text the peak grew {} MiB",
+        grown >> 20
+    );
+    assert!(grown < 4 << 20, "{} MiB", grown >> 20);
+    // Room for the text but not for its compile: the text takes what its room is for.
+    let grown = grown_out_of_memory(&setup, "Function(text);", 13 * UNITS);
+    println!("with room for the text the peak grew {} MiB", grown >> 20);
+    assert!(grown < 10 * UNITS + (4 << 20), "{} MiB", grown >> 20);
+}

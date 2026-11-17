@@ -221,8 +221,11 @@ struct Compiler<'a, 'r> {
     classes: Vec<Vec<(&'a str, u32)>>,
     /// The private names of each class body, by its scope.
     class_privates: std::collections::HashMap<ScopeId, Vec<(&'a str, u32)>>,
-    /// The bindings of the names of the classes being compiled.
+    /// The bindings of the names of the class expressions being compiled.
     class_names: Vec<SymbolId>,
+    /// The class declarations being compiled: the scope of each, the binding of its name
+    /// outside it, and the hidden value of the variable reference of its own binding inside.
+    class_inner: Vec<(ScopeId, SymbolId, u32)>,
     /// In a module's function: the register of the variable reference of its `export
     /// default` expression's binding, when it has one.
     default_cell: Option<Reg>,
@@ -239,6 +242,9 @@ struct Compiler<'a, 'r> {
     dynamic: Vec<(ScopeId, u32)>,
     /// When the code is an eval's: the scope of its caller.
     outside: Option<Outside>,
+    /// The parameters that the body of their function declares again, each with the hidden
+    /// value of its variable reference in the parameters, apart from the body's.
+    param_cells: std::collections::HashMap<SymbolId, u32>,
 }
 
 impl<'a, 'r> Compiler<'a, 'r> {
@@ -279,12 +285,14 @@ impl<'a, 'r> Compiler<'a, 'r> {
             classes: Vec::new(),
             class_privates: std::collections::HashMap::new(),
             class_names: Vec::new(),
+            class_inner: Vec::new(),
             default_cell: None,
             module_cell: None,
             eval_calls,
             var_objects,
             dynamic: Vec::new(),
             outside: None,
+            param_cells: std::collections::HashMap::new(),
         };
         compiler.names_arguments = compiler.functions_naming_arguments();
         compiler
@@ -547,7 +555,14 @@ impl<'a> Compiler<'a, '_> {
     fn access(&mut self, symbol: SymbolId) -> Resolved {
         let mut resolved = self.symbol(symbol);
         if !matches!(self.locs[symbol.index()], Some(Loc::Name)) {
-            let objects = self.objects_inside(Some(self.scoping().symbol_scope_id(symbol)));
+            let scope = self.scoping().symbol_scope_id(symbol);
+            let mut objects = self.objects_inside(Some(scope));
+            // In the body, a parameter is behind what the body's evals declare: the second
+            // object of evals of its function, made once the parameters are bound.
+            if self.late_params[symbol.index()] && !self.param_cells.contains_key(&symbol) {
+                let body = self.dynamic.iter().filter(|(object, _)| *object == scope);
+                objects.extend(body.skip(1).map(|(_, id)| *id));
+            }
             resolved.found = self.find(&objects, resolved.name);
         }
         resolved
@@ -632,6 +647,22 @@ impl<'a> Compiler<'a, '_> {
             .get()
             .expect("the analysis numbers each reference");
         if let Some(symbol) = self.scoping().get_reference(reference).symbol_id() {
+            let inner = self
+                .class_inner
+                .iter()
+                .rfind(|(_, name, _)| *name == symbol);
+            if let Some(&(_, _, hidden)) = inner {
+                let cell = self.hidden(hidden);
+                let name = self.name_const(identifier.name.as_str());
+                return Resolved {
+                    var: Var::Cell(cell),
+                    name,
+                    check: true,
+                    constant: true,
+                    quiet: false,
+                    found: None,
+                };
+            }
             let mut resolved = self.access(symbol);
             // Inside its class a class's name is a constant.
             resolved.constant |= self.class_names.contains(&symbol);
@@ -641,7 +672,11 @@ impl<'a> Compiler<'a, '_> {
             && let Some((var, owner)) = self.arguments_binding()
         {
             let name = self.name_const("arguments");
-            let objects = self.objects_inside(Some(owner));
+            let mut objects = self.objects_inside(Some(owner));
+            // In the body, the binding is behind what the body's evals declare, as a
+            // parameter is.
+            let body = self.dynamic.iter().filter(|(object, _)| *object == owner);
+            objects.extend(body.skip(1).map(|(_, id)| *id));
             let found = self.find(&objects, name);
             return Resolved {
                 var,
