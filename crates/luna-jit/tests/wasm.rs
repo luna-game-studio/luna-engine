@@ -133,7 +133,7 @@ fn a_generated_module_imports_the_memory_the_table_and_the_host_functions_by_nam
     // A module that calls less imports less.
     let small = "import { component, f64, system } from \"luna\";\n\
         const A = component(\"t.small::A\", { x: f64 });\n\
-        export function load(): void {\n  system({ name: \"t.small.s\", query: { write: [A] }, run(chunk) {\n    \
+        export function load() {\n  system({ name: \"t.small.s\", query: { write: [A] }, run(chunk) {\n    \
         const a = chunk.write(A);\n    for (let i = 0; i < chunk.len; i++) a.setX(i, a.x(i) + 1);\n  } });\n}\n";
     let small = tiers("t.small", small);
     assert!(luna_jit::wasm::imports(&small.web().lowered).len() < used.len());
@@ -295,7 +295,7 @@ fn the_deepest_function_the_typer_takes_is_typed_and_lowered_on_a_browser_engine
         format!(
             "import {{ component, f64, system }} from \"luna\";\n\
              const A = component(\"t.deep::A\", {{ x: f64, y: f64 }});\n\
-             export function load(): void {{\n  system({{ name: \"t.deep.s\", query: {{ write: [A] }}, run(chunk) {{\n    \
+             export function load() {{\n  system({{ name: \"t.deep.s\", query: {{ write: [A] }}, run(chunk) {{\n    \
              const a = chunk.write(A);\n    for (let i = 0; i < chunk.len; i++) a.setY(i, {sum});\n  }} }});\n}}\n"
         )
     };
@@ -304,7 +304,8 @@ fn the_deepest_function_the_typer_takes_is_typed_and_lowered_on_a_browser_engine
     let deepest = (1..=luna_tsc::NESTING).rev().find(|&n| typed(n));
     let deepest = deepest.expect("a sum the typer takes");
     assert!(deepest + 8 >= luna_tsc::NESTING, "{deepest} terms");
-    assert!(!typed(2000));
+    // Deeper than the typer takes.
+    assert!(!typed(1000));
 }
 
 /// Whether node's engine takes `bytes` as a WebAssembly module.
@@ -345,7 +346,7 @@ fn a_function_with_more_locals_than_a_browser_takes_and_its_callers_are_taken_ou
     );
     let module = luna_tsc::Module {
         name: "t.big".into(),
-        files: vec![("main.ts".into(), source)],
+        files: vec![("main.js".into(), source)],
         contracts: Vec::new(),
         provides: Vec::new(),
     };
@@ -365,11 +366,11 @@ fn a_function_with_more_locals_than_a_browser_takes_and_its_callers_are_taken_ou
         refused,
         [
             (
-                "main.ts#big".into(),
+                "main.js#big".into(),
                 "51005 locals, more than a browser takes".into()
             ),
             (
-                "main.ts#load/capability[t_big.big]".into(),
+                "main.js#load/capability[t_big.big]".into(),
                 "calls a function too large for a browser".into()
             )
         ]
