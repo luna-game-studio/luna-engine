@@ -41,9 +41,9 @@ pub use assets::{
 pub use contract::{CODECS_BLOB, CONTRACTS_BLOB};
 pub use cook::{Cooked, INTL_DATA, Lacking, Package, PackedFont, base_set, cook};
 pub use database::{
-    DrawnCharacters, NamedAsset, ProjectCheck, asset_path, check_packed_project, find, find_path,
-    importer_name, index_revision, keep_characters, load_asset, load_path, mount, named_asset,
-    project_files,
+    DrawnCharacters, FileSource, NamedAsset, ProjectCheck, asset_path, check_packed_project, find,
+    find_path, importer_name, index_revision, keep_characters, load_asset, load_path, mount,
+    named_asset, project_file_source, project_files,
 };
 pub use modules::{
     Form, ModuleSection, library_cpu_file, library_cpu_refused, library_dir, library_file,

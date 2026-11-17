@@ -132,6 +132,8 @@ impl Module for ScriptHost {
         let e = ctx.singleton();
         let later = Arc::new(Later::default());
         LATERS.set(ctx.registry(), &later);
+        let intl = Arc::new(IntlData::default());
+        INTL_DATA.set(ctx.registry(), &intl);
         let registry = ctx.registry();
         registry.register::<ScriptSettings>();
         registry.register_blob(SCRIPTS);
@@ -287,7 +289,11 @@ Errors: `DENIED`: eval is off, or the code writes, sends or invokes outside its 
                 docs: vec!["script.describe".into(), "op.script.agent".into()],
                 ..CapabilityDesc::new(eval::ID, Effects::Destructive)
             },
-            eval::run,
+            // The capability holds the App's Intl data for as long as the module is loaded.
+            move |app, args| {
+                let _ = &intl;
+                eval::run(app, args)
+            },
         )?;
         ctx.capability(
             CapabilityDesc {
@@ -339,20 +345,43 @@ Errors: `DENIED`: eval is off, or the code writes, sends or invokes outside its 
 
 /// The Intl data the project's packs hold for a web build's languages, which its scripts'
 /// `luna-js` runtimes read in place of the compiled data; `None` without it, or when it does
-/// not read.
-pub(crate) fn intl_data(registry: &Registry) -> Option<std::sync::Arc<luna_js::intl::Data>> {
+/// not read. Read once for the file where it is: every runtime shares it.
+pub fn intl_data(registry: &Registry) -> Option<Arc<luna_js::intl::Data>> {
+    let source = luna_scene::project_file_source(registry, luna_scene::INTL_DATA)?;
+    let cache = INTL_DATA.get(registry);
+    let mut cached = cache.as_ref().map(|cache| {
+        cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    });
+    if let Some(Some((from, data))) = cached.as_deref()
+        && *from == source
+    {
+        return data.clone();
+    }
     let files = luna_scene::project_files(registry, "intl/");
     let (_, bytes) = files
         .into_iter()
         .find(|(p, _)| p == luna_scene::INTL_DATA)?;
-    match luna_js::intl::Data::from_blob(bytes) {
-        Ok(data) => Some(std::sync::Arc::new(data)),
+    let data = match luna_js::intl::Data::from_blob(bytes) {
+        Ok(data) => Some(Arc::new(data)),
         Err(why) => {
             eprintln!("luna.script: {}: {why}", luna_scene::INTL_DATA);
             None
         }
+    };
+    if let Some(cached) = cached.as_deref_mut() {
+        *cached = Some((source, data.clone()));
     }
+    data
 }
+
+/// The Intl data an App's scripts read, and where it was read from.
+type IntlData =
+    std::sync::Mutex<Option<(luna_scene::FileSource, Option<Arc<luna_js::intl::Data>>)>>;
+
+/// The Intl data of each App's script host, found from its Registry.
+static INTL_DATA: luna_app::ModuleCache<IntlData> = luna_app::ModuleCache::new();
 
 /// The script host's settings, the defaults while it has none.
 pub fn settings(registry: &Registry) -> ScriptSettings {
