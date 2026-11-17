@@ -2036,8 +2036,8 @@ fn a_compile_of_many_names_takes_about_the_time_its_fuel_buys() {
         let growth = large / small;
         assert!(
             growth < 2.0,
-            "{}: {growth:.2} times as long a unit",
-            &text(1)
+            "{:?}: {growth:.2} times as long a unit",
+            text(1)
         );
     }
 }
