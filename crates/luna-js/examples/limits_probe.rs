@@ -63,10 +63,14 @@ pub extern "C" fn alloc(len: usize) -> *mut u8 {
 }
 
 /// The counts of a program of every Intl constructor with the blob at `ptr` as its data.
+///
+/// # Safety
+///
+/// `ptr` is `len` bytes from [`alloc`], which the caller filled.
 #[cfg(feature = "intl")]
 #[unsafe(no_mangle)]
-pub extern "C" fn blob_fuel_used(ptr: *const u8, len: usize) -> *const u64 {
-    // SAFETY: `ptr` is `len` bytes from `alloc`, which the caller filled.
+pub unsafe extern "C" fn blob_fuel_used(ptr: *const u8, len: usize) -> *const u64 {
+    // SAFETY: the caller's promise.
     let blob = unsafe { std::slice::from_raw_parts(ptr, len) };
     export(programs::blob_fuel_used(blob))
 }
