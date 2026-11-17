@@ -637,7 +637,8 @@ def check_script(bridge, browser):
     the position of its `throw` in `counter.ts`; and it loads again. Then the 100k-row timing
     gate runs in the page, beside the same system sandboxed on luna-js in the engine module;
     a chunk's host calls and the engine's memory growing mid-chunk work on both; evals run on
-    luna-js, whose Intl formats from the pack's data as native luna-js does; and the example script modules' tests (the TypeScript gameplay module
+    luna-js, whose Intl formats from the pack's data as native luna-js does; `script.list` gives the
+    module's interpreted time per frame; and the example script modules' tests (the TypeScript gameplay module
     `game.combat`'s damage zone among them) run on the browser backend and on luna-js in the
     engine module, where the `platform` orbit example's snapshot hash is the same on both and
     the one native luna-js gives."""
@@ -677,6 +678,10 @@ def check_script(bridge, browser):
     report["form"] = {k: script.get(k) for k in ("form", "library", "compiled", "interpreted")}
     if script.get("form") != "compiled" or script.get("library") != name or not script.get("compiled", 0) > 0:
         raise RuntimeError(f"{name} does not run compiled from the library linked in: {script}")
+    # The browser realm's interpreted time per frame, timed with the page's clock.
+    report["interpreted_ms"] = script.get("interpreted_ms")
+    if not isinstance(script.get("interpreted_ms"), (int, float)) or script["interpreted_ms"] < 0:
+        raise RuntimeError(f"{name}'s interpreted_ms: {script}")
 
     globals_ = page_json(js(REALM_GLOBALS))
     report["globals"] = globals_
