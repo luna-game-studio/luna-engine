@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 use std::fmt::Write;
-use std::sync::Arc;
+use std::rc::Rc;
 
 use crate::atom::{Atom, Name};
 use crate::heap::{Accounted, Kind, Nothing, Ref, Trace, Tracer, Value};
@@ -457,7 +457,7 @@ pub struct EvalScope {
     /// Whether the code that calls is strict: then so is the eval's.
     pub strict: bool,
     /// The innermost scope of the call, which leads to those around it.
-    pub chain: Option<Arc<EvalNode>>,
+    pub chain: Option<Rc<EvalNode>>,
     /// How many scopes of `chain`, from the innermost, are in the variable scope of the
     /// call: a lexical binding of those a `var` of the eval's may not have the name of.
     pub var_region: u32,
@@ -511,7 +511,7 @@ pub struct EvalNode {
     /// How many scopes from this one out are in its variable scope.
     pub region: u32,
     /// The scope around it.
-    pub parent: Option<Arc<EvalNode>>,
+    pub parent: Option<Rc<EvalNode>>,
 }
 
 impl EvalNode {

@@ -96,7 +96,7 @@ struct Resolved {
 /// the eval's function captures as its code first reaches each.
 struct Outside {
     /// The caller's innermost scope.
-    chain: Option<std::sync::Arc<crate::bytecode::EvalNode>>,
+    chain: Option<std::rc::Rc<crate::bytecode::EvalNode>>,
     /// The caller's first late register.
     late: u32,
     /// How many scopes of `chain` are in the caller's variable scope.
@@ -178,10 +178,9 @@ struct Func<'a> {
     /// The scopes a direct eval's call in the function reaches, as the function reaches
     /// them, by scope and whether the call is in the function's parameters: made once and
     /// shared by the calls in them.
-    eval_nodes:
-        std::collections::HashMap<(ScopeId, bool), std::sync::Arc<crate::bytecode::EvalNode>>,
+    eval_nodes: std::collections::HashMap<(ScopeId, bool), std::rc::Rc<crate::bytecode::EvalNode>>,
     /// In an eval's code: the scopes of the eval's caller, as the function reaches them.
-    outer_node: Option<Option<std::sync::Arc<crate::bytecode::EvalNode>>>,
+    outer_node: Option<Option<std::rc::Rc<crate::bytecode::EvalNode>>>,
 }
 
 struct Compiler<'a, 'r> {

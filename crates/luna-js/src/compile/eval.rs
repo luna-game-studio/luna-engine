@@ -3,7 +3,7 @@
 //! constructors of functions make.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::rc::Rc;
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::*;
@@ -22,6 +22,9 @@ use crate::string::JsString;
 /// What makes strict the code of an eval that strict code calls.
 const STRICT: &str = "\"use strict\";";
 
+/// The code of an eval and the caller's registers whose values it captures.
+pub(crate) type EvalCode = (Ref<Code>, Vec<u32>);
+
 /// Compiles `text`, the code of an eval called in the source `name`, in the scope `scope`
 /// describes; `super_property` says whether its code may use `super.x`.
 pub(crate) fn compile_eval(
@@ -30,7 +33,7 @@ pub(crate) fn compile_eval(
     text: &str,
     scope: &EvalScope,
     super_property: bool,
-) -> Result<(Ref<Code>, Vec<u32>), (SyntaxError, Ref<Source>)> {
+) -> Result<EvalCode, (SyntaxError, Ref<Source>)> {
     let prefix = if scope.strict { STRICT } else { "" };
     let text = match text.strip_prefix("#!") {
         // A hashbang comment starts the text only: after the prefix it is a line's comment.
@@ -262,7 +265,7 @@ impl<'a> Compiler<'a, '_> {
 
     /// The scope `scope` and those around it as the function being compiled reaches them,
     /// made the first time a call in them asks; `own` adds the bytes of what is made.
-    fn eval_node(&mut self, scope: ScopeId, own: &mut u64) -> Compiled<Option<Arc<EvalNode>>> {
+    fn eval_node(&mut self, scope: ScopeId, own: &mut u64) -> Compiled<Option<Rc<EvalNode>>> {
         // The body's lexical declarations are not yet in scope in the parameters.
         let in_params = self.f().in_params && scope == self.f().scope;
         if let Some(node) = self.f().eval_nodes.get(&(scope, in_params)) {
@@ -343,9 +346,9 @@ impl<'a> Compiler<'a, '_> {
         objects: Vec<Reg>,
         private: HashMap<String, Reg>,
         var_scope: u32,
-        parent: Option<Arc<EvalNode>>,
+        parent: Option<Rc<EvalNode>>,
         own: &mut u64,
-    ) -> Compiled<Arc<EvalNode>> {
+    ) -> Compiled<Rc<EvalNode>> {
         self.charge(1 + (bindings.len() + private.len()) as u64)?;
         let region = match &parent {
             Some(parent) if parent.var_scope == var_scope => parent.region + 1,
@@ -360,12 +363,12 @@ impl<'a> Compiler<'a, '_> {
             parent,
         };
         *own += node.size();
-        Ok(Arc::new(node))
+        Ok(Rc::new(node))
     }
 
     /// In an eval's code: the scopes of the eval's caller, as the function being compiled
     /// reaches them, made the first time a call of `eval` in it asks.
-    fn outer_node(&mut self, own: &mut u64) -> Compiled<Option<Arc<EvalNode>>> {
+    fn outer_node(&mut self, own: &mut u64) -> Compiled<Option<Rc<EvalNode>>> {
         if let Some(made) = &self.f().outer_node {
             return Ok(made.clone());
         }
@@ -417,7 +420,7 @@ impl<'a> Compiler<'a, '_> {
         program: &Program<'a>,
         scope: &EvalScope,
         prefix: u32,
-    ) -> Compiled<(Ref<Code>, Vec<u32>)> {
+    ) -> Compiled<EvalCode> {
         let root = program
             .scope_id
             .get()
