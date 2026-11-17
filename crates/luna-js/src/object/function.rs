@@ -95,7 +95,7 @@ pub(crate) fn function_to_string(call: &mut Call<'_>, this: Value, _: &[Value]) 
     let source = match rt.function(&this).map(|function| &function.kind) {
         Some(FunctionKind::Closure { code, .. }) => {
             let (start, end) = code.span;
-            Some(code.source.text[start as usize..end as usize].to_string())
+            Some(code.source.units(start, end))
         }
         Some(FunctionKind::Native { .. }) | None if rt.is_callable(&this) => None,
         _ => {
@@ -122,7 +122,7 @@ pub(crate) fn function_to_string(call: &mut Call<'_>, this: Value, _: &[Value]) 
         return Ok(rt.concat(&start, &end)?.into());
     };
     rt.charge(source.len() as u64 / BYTES_PER_UNIT)?;
-    Ok(rt.string(&source).into())
+    Ok(crate::string::JsString::from_utf16(&mut rt.heap, &source).into())
 }
 
 /// The function that throws a `TypeError` whatever it is called with: what reads and

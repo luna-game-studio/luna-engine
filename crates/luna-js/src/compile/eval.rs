@@ -22,6 +22,9 @@ use crate::string::JsString;
 /// What makes strict the code of an eval that strict code calls.
 const STRICT: &str = "\"use strict\";";
 
+/// The bytes an eval's code may have before the text it was given.
+pub(crate) const EVAL_PREFIX: u64 = STRICT.len() as u64;
+
 /// The code of an eval and the caller's registers whose values it captures.
 pub(crate) type EvalCode = (Ref<Code>, Vec<u32>);
 
@@ -30,17 +33,24 @@ pub(crate) type EvalCode = (Ref<Code>, Vec<u32>);
 pub(crate) fn compile_eval(
     rt: &mut Runtime,
     name: &str,
-    text: &str,
+    given: &JsString,
     scope: &EvalScope,
     super_property: bool,
 ) -> Result<EvalCode, (SyntaxError, Ref<Source>)> {
     let prefix = if scope.strict { STRICT } else { "" };
-    let text = match text.strip_prefix("#!") {
+    let mut text = front::Text::default();
+    text.push_str(prefix);
+    let hashbang = (given.unit(0), given.unit(1)) == (Some(b'#'.into()), Some(b'!'.into()));
+    match hashbang && !prefix.is_empty() {
         // A hashbang comment starts the text only: after the prefix it is a line's comment.
-        Some(rest) if !prefix.is_empty() => format!("{prefix}//{rest}"),
-        _ => format!("{prefix}{text}"),
-    };
-    let source = rt.heap.alloc(Source::new(name, &text));
+        true => {
+            text.push_str("//");
+            text.push_units(given.units().skip(2));
+        }
+        false => text.push_units(given.units()),
+    }
+    let source = rt.heap.alloc(Source::of_units(name, text));
+    let text = &source.text;
     let allocator = Allocator::default();
     let compiled = (|| {
         let has_private = |name: &str| {
@@ -53,7 +63,7 @@ pub(crate) fn compile_eval(
             super_call: scope.super_call,
             private: Some(&has_private),
         };
-        let program = front::parse_in(&allocator, &text, Goal::Script, &context)?;
+        let program = front::parse_in(&allocator, text, Goal::Script, &context)?;
         let mut semantic = front::analyze_in(&program, &context)?;
         let blocks = front::block_functions(semantic.scoping_mut(), &program);
         let mut compiler = Compiler::new(rt, &semantic, blocks, source.clone(), &program);
@@ -67,11 +77,12 @@ pub(crate) fn compile_eval(
 /// and whose body starts at `body`, or a `SyntaxError`.
 pub(crate) fn compile_function(
     rt: &mut Runtime,
-    text: &str,
+    text: front::Text,
     kind: CodeKind,
     (open, close, body): (u32, u32, u32),
 ) -> Result<Ref<Code>, (SyntaxError, Ref<Source>)> {
-    let source = rt.heap.alloc(Source::new("anonymous", text));
+    let source = rt.heap.alloc(Source::of_units("anonymous", text));
+    let text = &source.text;
     let allocator = Allocator::default();
     let compiled = (|| {
         let program = front::parse(&allocator, text, Goal::Script)?;

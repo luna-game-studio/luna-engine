@@ -561,6 +561,8 @@ pub struct Source {
     pub text: String,
     /// The offset each line starts at.
     line_starts: Vec<u32>,
+    /// Where `text` has the escape of a lone surrogate of the code units it was made of.
+    lone: Vec<u32>,
 }
 
 impl Source {
@@ -574,7 +576,40 @@ impl Source {
                 .into_iter()
                 .chain(breaks.map(|(_, next)| next))
                 .collect(),
+            lone: Vec::new(),
         }
+    }
+
+    /// A source called `name`, made of code units.
+    pub(crate) fn of_units(name: &str, text: crate::front::Text) -> Source {
+        Source {
+            lone: text.lone,
+            ..Source::new(name, &text.text)
+        }
+    }
+
+    /// The code units of the text from the byte `start` to `end`: each escape of a lone
+    /// surrogate is that code unit again.
+    pub fn units(&self, start: u32, end: u32) -> Vec<u16> {
+        let (mut units, mut at) = (Vec::new(), start as usize);
+        let first = self.lone.partition_point(|lone| *lone < start);
+        for &lone in self.lone[first..].iter().take_while(|lone| **lone < end) {
+            let lone = lone as usize;
+            units.extend(self.text.get(at..lone).unwrap_or_default().encode_utf16());
+            // `\uXXXX`, or `uXXXX` after a backslash of the text.
+            let hex = lone + 1 + usize::from(self.text.as_bytes()[lone] == b'\\');
+            let unit = u16::from_str_radix(&self.text[hex..hex + 4], 16);
+            units.push(unit.expect("an escape of a lone surrogate"));
+            at = hex + 4;
+        }
+        let end = end as usize;
+        units.extend(
+            self.text
+                .get(at.min(end)..end)
+                .unwrap_or_default()
+                .encode_utf16(),
+        );
+        units
     }
 
     /// The line and the column of the byte at `offset`, both counted from 1; the column in
@@ -583,16 +618,17 @@ impl Source {
         let line = self.line_starts.partition_point(|start| *start <= offset) - 1;
         let start = self.line_starts[line] as usize;
         let end = (offset as usize).min(self.text.len());
-        let before = self.text.get(start..end).unwrap_or_default();
-        (line as u32 + 1, before.encode_utf16().count() as u32 + 1)
+        let before = self.units(start as u32, end as u32);
+        (line as u32 + 1, before.len() as u32 + 1)
     }
 }
 
 impl Accounted for Source {
-    const SIZE: u64 = 104;
+    const SIZE: u64 = 128;
 
     fn extra(&self) -> u64 {
-        (self.name.len() + self.text.len() + 4 * self.line_starts.len()) as u64
+        let lists = self.line_starts.len() + self.lone.len();
+        (self.name.len() + self.text.len() + 4 * lists) as u64
     }
 }
 

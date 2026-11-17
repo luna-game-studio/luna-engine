@@ -403,3 +403,69 @@ fn a_var_an_eval_declares_in_parameters_is_apart_from_the_bodys_var_of_the_name(
         "param body outside\nparam body outside\nparam param undefined\nbody,param\n"
     );
 }
+
+#[test]
+fn text_given_to_eval_keeps_each_lone_surrogate_of_its_literals() {
+    let printed = run(r#"function units(s) {
+             var r = [];
+             for (var i = 0; i < s.length; i++) r.push(s.charCodeAt(i).toString(16));
+             return r.join(' ');
+         }
+         for (var c of ['\uD800', '\uDC00']) {
+             print(units(eval('"' + c + '0"')), units(eval("'\\" + c + "'")));
+             print(units(eval('`' + c + '`')), units(eval('String.raw`\\' + c + '${1}' + c + '`')));
+             print(units(eval('/\\' + c + '/').source), eval('/' + c + '/u').test(c));
+             var text = 'function () { return "' + c + '"; }';
+             print(eval('(' + text + ')').toString() === text, units(Function('return "' + c + '"')()));
+             try { eval('var a' + c); } catch (e) { print(e.constructor.name); }
+         }
+         print(units(eval('String.raw`\\uD800`')), units(eval('"\\uD800' + '\uDC00' + '"')));"#);
+    assert_eq!(
+        printed,
+        "d800,30 d800\nd800 5c,d800,31,d800\n5c,d800 true\ntrue d800\nSyntaxError\n\
+         dc00,30 dc00\ndc00 5c,dc00,31,dc00\n5c,dc00 true\ntrue dc00\nSyntaxError\n\
+         5c,75,44,38,30,30 d800,dc00\n"
+            .replace(',', " ")
+    );
+}
+
+#[test]
+fn compiling_text_with_lone_surrogates_costs_a_unit_a_code_unit() {
+    const UNITS: u64 = 100_000;
+    let setup = format!("var text = '\"' + '\\uD800'.repeat({UNITS}) + '\"', empty = '\"\"';");
+    for (long, short) in [
+        ("eval(text);", "eval(empty);"),
+        ("Function(text);", "Function(empty);"),
+    ] {
+        let compiled = fuel_of(&setup, long) - fuel_of(&setup, short);
+        // Each escape the parser reads is six bytes, but one code unit of the text.
+        assert!(
+            (UNITS - 100..2 * UNITS).contains(&compiled),
+            "{long}: {compiled}"
+        );
+    }
+}
+
+#[test]
+fn compiling_text_with_lone_surrogates_takes_room_for_each_byte_the_parser_reads() {
+    const UNITS: u64 = 10_000;
+    for work in ["eval(text);", "Function('return ' + text);"] {
+        // 320 bytes of room a byte the parser reads: a lone surrogate is six bytes of it.
+        for (unit, fits) in [("a", true), ("\\uD800", false)] {
+            let mut host = Host::new();
+            let setup = format!("var text = '\"' + '{unit}'.repeat({UNITS}) + '\"';");
+            host.run("setup.js", &setup).unwrap();
+            host.rt.collect();
+            host.rt
+                .heap
+                .set_cap(Some(host.rt.heap.accounted() + 320 * 3 * UNITS));
+            match host.run("work.js", work) {
+                Ok(_) => assert!(fits, "{work} of {unit} compiled"),
+                Err(thrown) => {
+                    assert!(!fits, "{work} of {unit}: {}", host.describe(&thrown));
+                    assert_eq!(thrown.terminated, Some(luna_js::limits::Terminated::Memory));
+                }
+            }
+        }
+    }
+}

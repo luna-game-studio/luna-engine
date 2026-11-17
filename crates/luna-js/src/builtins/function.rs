@@ -102,16 +102,26 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     }
     rt.can_compile_strings()?;
     // The text is made outside the heap: its room is taken before.
-    let length: usize = strings.iter().map(|string| 3 * string.len() + 1).sum();
-    let _room = rt.room(2 * length as u64 + 64)?;
-    let mut texts: Vec<String> = strings.iter().map(crate::testing::text).collect();
-    let body = texts.pop().unwrap_or_default();
-    let params = texts.join(",");
-    let head = format!("{prefix} anonymous(");
-    let open = head.len() as u32 - 1;
-    let close = (head.len() + params.len() + 2) as u32;
-    let source = format!("{head}{params}\n) {{\n{body}\n}}");
-    let code = rt.compile_function(&source, kind, (open, close, close + 1))?;
+    let length: u64 = strings
+        .iter()
+        .map(|s| crate::front::text_len(s.units()) + 1)
+        .sum();
+    let _room = rt.room(2 * length + 64)?;
+    let body = strings.pop();
+    let mut source = crate::front::Text::default();
+    source.push_str(&format!("{prefix} anonymous("));
+    let open = source.text.len() as u32 - 1;
+    for (index, param) in strings.iter().enumerate() {
+        if index > 0 {
+            source.push_str(",");
+        }
+        source.push_units(param.units());
+    }
+    let close = source.text.len() as u32 + 2;
+    source.push_str("\n) {\n");
+    source.push_units(body.iter().flat_map(|body| body.units()));
+    source.push_str("\n}");
+    let code = rt.compile_function(source, kind, (open, close, close + 1))?;
     let new_target = match call.new_target.is_undefined() {
         true => rt.intrinsic(which),
         false => call.new_target.clone(),
