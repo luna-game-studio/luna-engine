@@ -552,3 +552,12 @@ fn tests_on(
         Err(problems)
     }
 }
+
+/// Runs `f` with the calls into script modules on this thread not timed for `script.list`'s
+/// `interpreted_ms`: what measuring it costs is the difference.
+pub fn without_interpreted_timing<R>(f: impl FnOnce() -> R) -> R {
+    crate::timing::UNTIMED.set(true);
+    let r = f();
+    crate::timing::UNTIMED.set(false);
+    r
+}

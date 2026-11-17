@@ -181,15 +181,44 @@ fn integrate_in_rust(rows: usize, archetypes: usize) -> f64 {
     frame_ms(&mut app, 20)
 }
 
-/// About 22.2 ms on an Intel Core i5-14490F, the same while other builds run; 25.8 ms when every
-/// float store checked for a NaN in JavaScript, which this limit refuses.
+/// 108 ms on an Intel Core i5-14490F before luna-js had inline caches and fast paths; QuickJS-NG
+/// took 22.2 ms.
 #[test]
 #[ignore = "timing gate: release build, pinned"]
-fn a_100k_row_two_column_system_takes_at_most_25_ms_per_frame_on_luna_js() {
+fn a_100k_row_two_column_system_takes_at_most_10_ms_per_frame_on_luna_js() {
     let median = integrate_on(Backend::Luna, 100_000, 1);
     println!("100k rows, two columns, 4096-row chunks on luna-js: {median:.2} ms per frame");
     // Intel Core i5-14490F.
-    assert!(median <= 25.0, "{median:.2} ms per frame");
+    assert!(median <= 10.0, "{median:.2} ms per frame");
+}
+
+/// The system gate's frames with the host timing each call into the module for `script.list`'s
+/// `interpreted_ms` and without, in turn: 15 medians of 9 frames each way.
+#[test]
+#[ignore = "timing gate: release build, pinned"]
+fn measuring_interpreted_time_adds_at_most_1_percent_to_the_gate_system() {
+    use luna_script::testing::without_interpreted_timing;
+    let mut app = app();
+    with_backend(Backend::Luna, || {
+        script(&mut app, "t.gate", "", INTEGRATE).unwrap()
+    });
+    integrate_registry(&mut app, 100_000, 1);
+    let (mut timed, mut untimed) = (Vec::new(), Vec::new());
+    for _ in 0..15 {
+        timed.push(frame_ms(&mut app, 9));
+        untimed.push(without_interpreted_timing(|| frame_ms(&mut app, 9)));
+    }
+    let median = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    let (timed, untimed) = (median(timed), median(untimed));
+    println!("the system gate's frame: {timed:.3} ms timed, {untimed:.3} ms not");
+    // Intel Core i5-14490F.
+    assert!(
+        timed <= 1.01 * untimed,
+        "{timed:.3} ms against {untimed:.3} ms"
+    );
 }
 
 luna_ecs::component! {

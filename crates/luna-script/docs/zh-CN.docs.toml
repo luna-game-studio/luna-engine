@@ -76,6 +76,20 @@ steps = [
 ]
 source = "9653ece5cb90a5da"
 
+["op.script.untyped_time"]
+summary = "查看游戏中受信任的脚本模块每帧在解释代码里花费多少时间，以及是哪些函数。"
+keywords = ["解释时间", "脚本耗时", "帧时间", "性能分析", "未类型化代码"]
+goal = '''
+受信任的脚本模块中，luna 能推断类型的函数以编译形式运行，不能推断的以解释方式运行。解释的部分正是更快的解释器或基线 JIT 能够加速的部分：这里说明它有多大、在哪里。
+'''
+steps = [
+    "在你关心的场景和负载下运行游戏几秒钟，至少 120 帧。",
+    "调用 `script.list`。每个受信任模块的 `interpreted_ms` 是它最近 120 帧中每帧在解释代码里花费的毫秒数的中位数；它调用的编译函数或类型化层函数所花的时间不计入，编译代码回调解释函数所花的时间计入。在第一帧结束前它为 0，模块重载后重新开始；沙箱中的模块给出 null，因为沙箱中的代码总是以解释方式运行。",
+    "把各模块的 `interpreted_ms` 相加。每帧约 2 ms（在 Intel Core i5-14490F 上测得）是值得为 luna 设计基线 JIT 的界线；低于它时，为更多代码补全类型（让它们得以编译）是收回这些时间更省力的办法。",
+    "找出背后的函数：带 `module` 调用 `script.describe` 会列出每个函数的形式，以及它保持解释的原因。原因只需小改动就能消除的函数（缺少类型、`any`、动态属性）是着手之处；改完后重新构建，再查看 `interpreted_ms`。",
+]
+source = "4a85ff8032c32882"
+
 ["script.describe"]
 title = "描述脚本 API"
 summary = "返回模块、API 表、组件或通道供 script.eval 使用的 TypeScript 声明，或 `luna` 本身的声明。"
@@ -123,10 +137,10 @@ title = "列出脚本模块"
 summary = "列出脚本模块及其状态、后端、信任级别、入口文件、最近的错误和形式（编译、jit 或解释）。"
 keywords = ["脚本模块", "脚本错误", "故障"]
 details = '''
-每一项：`name`、`state`（enabled、disabled、faulted、suspended）、`entry`、`backend`（`luna`；web 构建中受信任的模块为 `browser`）、`trust`（`own` 或 `none`）、`error`：上次加载失败或模块故障的原因，带有脚本的文件、行、列和调用栈，或为 null；`form`（库链接了某个函数时为 `compiled`，否则类型化层编译了某个函数时为 `jit`，否则为 `interpreted`）以及 `library`（库的路径；库链接进二进制文件时为模块名；没有库时为 null）。有库时还给出 `shadow`（模块运行所用的库文件副本，仅当模块运行其中的代码时）、`build`，`compiled`、`interpreted` 和 `stale`（由一个从与模块不同的文件构建的库编译：任何文件的任何编辑都会让库的每个函数过期，直到重新构建）的函数各有多少，以及 `library_error`：库为什么什么都没有链接（App 启用了沙箱、是另一个模块的库、布局已改变、库已过期、库所需的 CPU 级别本机 CPU 不具备）。App 为模块指定了库、而本构建没有这个库时，给出 `library_error`，`library` 为 null。编译过的辅助函数因为捕获的变量无法读取、或类型与编译时不同而以解释方式运行其函数体时，给出 `capture_mismatches`：每个辅助函数的 `key`、`calls` 和最近的 `reason`。模块的文件运行完后，若某个枚举的对象不是库为它保存的常量，给出 `enum_errors`：读取它的函数以解释方式运行。`.js` 文件指明的源映射（`//# sourceMappingURL=` 注释：旁边的文件，或内联的 `data:` URL）无法读取或无法解析时，给出 `source_map_error`：源映射被忽略，该文件中的位置是 JavaScript 的位置。使用类型化层的模块给出 `jit`（加载时在内存中编译；在它们的代码于帧边界就位之前以解释方式运行）和 `interpreted` 的函数各有多少，以及 `jit_error`：类型化层为什么什么都没有编译，或者它的代码为什么没有到达（这时它统计的函数计为解释）。
+每一项：`name`、`state`（enabled、disabled、faulted、suspended）、`entry`、`backend`（`luna`；web 构建中受信任的模块为 `browser`）、`trust`（`own` 或 `none`）、`error`：上次加载失败或模块故障的原因，带有脚本的文件、行、列和调用栈，或为 null；`form`（库链接了某个函数时为 `compiled`，否则类型化层编译了某个函数时为 `jit`，否则为 `interpreted`）以及 `library`（库的路径；库链接进二进制文件时为模块名；没有库时为 null）。有库时还给出 `shadow`（模块运行所用的库文件副本，仅当模块运行其中的代码时）、`build`，`compiled`、`interpreted` 和 `stale`（由一个从与模块不同的文件构建的库编译：任何文件的任何编辑都会让库的每个函数过期，直到重新构建）的函数各有多少，以及 `library_error`：库为什么什么都没有链接（App 启用了沙箱、是另一个模块的库、布局已改变、库已过期、库所需的 CPU 级别本机 CPU 不具备）。App 为模块指定了库、而本构建没有这个库时，给出 `library_error`，`library` 为 null。编译过的辅助函数因为捕获的变量无法读取、或类型与编译时不同而以解释方式运行其函数体时，给出 `capture_mismatches`：每个辅助函数的 `key`、`calls` 和最近的 `reason`。模块的文件运行完后，若某个枚举的对象不是库为它保存的常量，给出 `enum_errors`：读取它的函数以解释方式运行。`.js` 文件指明的源映射（`//# sourceMappingURL=` 注释：旁边的文件，或内联的 `data:` URL）无法读取或无法解析时，给出 `source_map_error`：源映射被忽略，该文件中的位置是 JavaScript 的位置。使用类型化层的模块给出 `jit`（加载时在内存中编译；在它们的代码于帧边界就位之前以解释方式运行）和 `interpreted` 的函数各有多少，以及 `jit_error`：类型化层为什么什么都没有编译，或者它的代码为什么没有到达（这时它统计的函数计为解释）。`interpreted_ms` 是模块最近 120 帧中每帧在其解释代码里花费的毫秒数的中位数（不含这些代码调用的编译函数或类型化层函数所花的时间，加上编译代码回调它们所花的时间），由宿主计时；在第一帧结束前为 0，沙箱中的模块为 null。参见 `op.script.untyped_time`。
 '''
 examples.1.title = "列出脚本模块"
-source = "4b4892a88e3df554"
+source = "3a01749bd66b8b07"
 
 ["script.load"]
 title = "加载脚本模块"

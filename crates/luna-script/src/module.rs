@@ -141,6 +141,9 @@ impl ScriptModule {
             crate::library::watch(ctx.registry().id(), l);
         }
         Host::adopt(&host, library);
+        if !self.sandboxed {
+            crate::timing::watch(ctx.registry(), name, &host.timing);
+        }
         let mut scope = Scope::Load {
             ctx,
             owned: &mut self.owned,
