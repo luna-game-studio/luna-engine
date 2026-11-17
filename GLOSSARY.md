@@ -153,7 +153,7 @@ The point after the last stage of a frame where the host runs queued capability 
 ## Scripting
 
 **Script Module**:
-A Module written in JavaScript (TypeScript, or another language a tool compiles to JavaScript): an entry file exporting `load`, a sidecar Manifest and the files beside them, loaded at runtime by the Script Host and reloaded live; the cross-platform way to extend luna, and on the web the only way to add code at runtime.
+A Module written in JavaScript (by hand, or compiled by the author's own tool from TypeScript or another language; luna loads only the `.js` files and their source maps): an entry file exporting `load`, a sidecar Manifest and the files beside them, loaded at runtime by the Script Host and reloaded live; the cross-platform way to extend luna, and on the web the only way to add code at runtime.
 _Avoid_: Script (for a whole module), behaviour, mod
 
 **Script Host**:
@@ -171,6 +171,10 @@ _Avoid_: Static module (that is a Rust Module), built-in plugin
 **Contract Module**:
 The generated JavaScript module, named after a Module, through which a Script Module imports that Module's Components, Event Channels and API Tables.
 _Avoid_: Bindings module, typings
+
+**Generated Declarations**:
+The TypeScript declarations (`.d.ts`) luna writes for its runtime and for each Module's Contract Module and Rust part, from what the code registers; luna's whole TypeScript support, read by authors' tools to check TypeScript against luna.
+_Avoid_: Typings, type stubs
 
 **Trusted Module**:
 A Module the App's policy runs without a sandbox (static, native and linked Modules, and Script Modules while the policy trusts them; only then is a Script Module's Module Library opened); its Grants are still checked at every boundary.
@@ -193,7 +197,7 @@ A second JavaScript context of a Script Module on another worker thread, for the
 _Avoid_: Worker module, clone
 
 **Script Test**:
-A `test_*` export of a Script Module's `*.test.ts` file: it drives a fresh App holding the Module through the Registry and the Module's Contract Module, and runs against the Module on every JavaScript engine the build has.
+A `test_*` export of a Script Module's `*.test.js` file: it drives a fresh App holding the Module through the Registry and the Module's Contract Module, and runs against the Module on every JavaScript engine the build has.
 _Avoid_: Unit test (for these)
 
 **Compiled Form**:
@@ -201,11 +205,11 @@ A Script Module run with its Module Library: the functions the compiler could ty
 _Avoid_: AOT module, native script
 
 **Module Library**:
-The one Rust crate of a Script Module: the Rust `luna-tsc` generated from its TypeScript and, in a Mixed Module, hand-written Rust, under one `luna_module!`; a shared library natively, linked into the engine's wasm module on the web.
+The one Rust crate of a Script Module: the Rust `luna-tsc` generated from its JavaScript and, in a Mixed Module, hand-written Rust, under one `luna_module!`; a shared library natively, linked into the engine's wasm module on the web.
 _Avoid_: Script DLL, plugin library
 
 **Mixed Module**:
-A Module whose code is both TypeScript and hand-written Rust in one crate, with one Manifest, one Data Contract, calls both ways and one reload.
+A Module whose code is both JavaScript and hand-written Rust in one crate, with one Manifest, one Data Contract, calls both ways and one reload.
 _Avoid_: Hybrid module, two-part module
 
 **Fallback**:
