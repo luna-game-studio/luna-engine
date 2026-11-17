@@ -367,14 +367,15 @@ fn a_nan_a_platform_module_does_not_store_keeps_its_sign_and_payload() {
 }
 
 #[test]
-fn a_nan_stored_in_a_column_has_the_engine_s_bits_in_a_module_neither_platform_nor_compiled() {
-    with_backend(Backend::QuickJs, || {
+fn a_nan_stored_in_a_column_is_the_nan_literal_on_luna_js_in_a_module_neither_platform_nor_compiled()
+ {
+    with_backend(Backend::Luna, || {
         for rows in [1, 300] {
             let [dst, marked, sent] = stored_nans("", rows, &[0; 16]);
-            // QuickJS-NG copies a NaN with its sign and payload, and negates the sign.
-            assert_eq!(dst, ["efbeadde0000f8ff3412c0ff00000000"], "{rows} rows");
-            assert_eq!(marked, ["efbeadde0000f87f3412c07f00000000"], "{rows} rows");
-            // A record's setters store the literal in every module.
+            // luna-js holds every NaN as the literal, so neither its sign nor its payload
+            // survives a read.
+            assert_eq!(dst, [NAN_NAN], "{rows} rows");
+            assert_eq!(marked, [NAN_NAN], "{rows} rows");
             assert_eq!(sent, [NAN_NAN], "{rows} rows");
         }
     });

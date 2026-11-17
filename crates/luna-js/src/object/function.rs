@@ -3,7 +3,7 @@
 use super::{Class, Descriptor, Flags, JsObject, Object};
 use crate::atom::{Atom, Name};
 use crate::bytecode::{Code, CodeKind};
-use crate::heap::{Ref, Tracer, Value};
+use crate::heap::{Copier, Ref, Tracer, Value};
 use crate::limits::{BYTES_PER_UNIT, MAX_ARGUMENTS, MAX_REENTRIES};
 use crate::realm::{Intrinsic, Realm};
 use crate::runtime::{Exception, Room, Runtime};
@@ -28,6 +28,14 @@ pub struct Call<'a> {
     /// The constructor `new` was applied to, when the function is constructed; `undefined`
     /// when it is called.
     pub new_target: Value,
+}
+
+impl Call<'_> {
+    /// The data the embedder gave the function's realm, when it is a `T`.
+    pub fn host<T: std::any::Any + Send + Sync>(&self) -> Option<std::sync::Arc<T>> {
+        let data = self.rt.heap.get(&self.realm).host_data.clone()?;
+        data.downcast::<T>().ok()
+    }
 }
 
 /// What makes an object a function.
@@ -70,6 +78,18 @@ pub struct Bound {
     pub(crate) end: Value,
     pub(crate) this: Value,
     pub(crate) args: Vec<Value>,
+}
+
+impl Bound {
+    /// Its copy for the heap `copier` copies into.
+    pub(crate) fn copy(&self, copier: &mut Copier<'_>) -> Bound {
+        Bound {
+            target: copier.value(&self.target),
+            end: copier.value(&self.end),
+            this: copier.value(&self.this),
+            args: self.args.iter().map(|value| copier.value(value)).collect(),
+        }
+    }
 }
 
 /// What a call of a bound function runs in the end.
@@ -143,6 +163,48 @@ pub(crate) fn throw_type_error(call: &mut Call<'_>, this: Value, args: &[Value])
 }
 
 impl Function {
+    /// The function's copy for the heap `copier` copies into.
+    pub(crate) fn copy(&self, copier: &mut Copier<'_>) -> Function {
+        let kind = match &self.kind {
+            FunctionKind::Native {
+                call,
+                construct,
+                data,
+            } => FunctionKind::Native {
+                call: *call,
+                construct: *construct,
+                data: copier.value(data),
+            },
+            FunctionKind::Closure {
+                code,
+                captures,
+                this,
+                new_target,
+                home,
+                fields,
+            } => FunctionKind::Closure {
+                code: copier.cell(code),
+                captures: captures.iter().map(|value| copier.value(value)).collect(),
+                this: copier.value(this),
+                new_target: copier.value(new_target),
+                home: copier.value(home),
+                fields: copier.value(fields),
+            },
+        };
+        Function {
+            realm: copier.cell(&self.realm),
+            kind,
+        }
+    }
+
+    /// The data of a native function.
+    pub(crate) fn native_data(&self) -> Option<&Value> {
+        match &self.kind {
+            FunctionKind::Native { data, .. } => Some(data),
+            FunctionKind::Closure { .. } => None,
+        }
+    }
+
     /// A function of `realm` that runs `call` and is not a constructor.
     pub(crate) fn native(realm: Ref<Realm>, call: NativeFn) -> Function {
         let (construct, data) = (None, Value::UNDEFINED);
@@ -414,7 +476,7 @@ impl Runtime {
         // Native code calling native code nests on the Rust stack: a re-entry.
         let nested = self.in_native;
         if nested && self.reentries == MAX_REENTRIES {
-            return Err(self.range_error("Maximum call stack size exceeded"));
+            return Err(self.stack_overflow());
         }
         self.charge(1)?;
         self.reentries += u32::from(nested);

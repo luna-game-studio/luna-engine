@@ -177,6 +177,33 @@ pub(crate) fn snap(throws: &[Throw], line: usize, col: usize) -> (usize, usize) 
     inside.max_by_key(|t| t.from).map_or((line, col), |t| t.at)
 }
 
+/// Refuses `text`, file `path`, where parsing it could overflow the thread's stack: nested
+/// past what the engine compiles, or deeper than the stack left holds where the platform
+/// says how much is left. TypeScript the scan of JavaScript's nesting cannot read is held to
+/// the deepest compile.
+pub(crate) fn fits_the_stack(path: &str, text: &str) -> Result<(), String> {
+    let need = match luna_js::front::compile_stack(text, luna_js::front::Goal::Module) {
+        Ok(need) => need,
+        Err(_) if path.ends_with(".ts") => luna_js::front::DEEPEST_COMPILE_STACK,
+        Err(e) => {
+            let (line, col) = line_col(text, e.offset);
+            return Err(format!(
+                "SyntaxError: {}\n    at {path}:{line}:{col}",
+                e.message
+            ));
+        }
+    };
+    match luna_script_rt::stack_left() {
+        Some(left) if left < need => Err(format!(
+            "RangeError: Maximum call stack size exceeded: parsing {path} takes up to {} KiB \
+             of the thread's stack, which has {} KiB left",
+            need >> 10,
+            left >> 10
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// Line and column (both from 1) of byte `offset` in `text`.
 pub(crate) fn line_col(text: &str, offset: u32) -> (usize, usize) {
     let before = &text[..(offset as usize).min(text.len())];
@@ -551,18 +578,29 @@ impl<'a> VisitMut<'a> for Returns<'_, 'a, '_> {
 
     fn visit_return_statement(&mut self, it: &mut oxc_ast::ast::ReturnStatement<'a>) {
         let name = serde_json::to_string(&self.name).expect("a string");
-        let mut call = self.link.parsed(&format!(
-            "__luna_returns(undefined, \"{}\", {name})",
+        // Left of `??` the check is no tail call, so the function's frame stays on the stack
+        // of what it throws (an engine with proper tail calls would drop it); it returns its
+        // value, never `null`, and `undefined` only where `void 0` is the same.
+        let mut checked = self.link.parsed(&format!(
+            "__luna_returns(undefined, \"{}\", {name}) ?? void 0",
             self.code
         ));
-        if let Expression::CallExpression(c) = &mut call {
-            // The check throws where the `return` is.
+        if let Expression::LogicalExpression(l) = &mut checked
+            && let Expression::CallExpression(c) = &mut l.left
+        {
+            // The check throws where the value returned starts, or at a bare `return`: the
+            // callee's span is what the source map takes the call's position from.
             c.span = it.span;
             if let Some(value) = it.argument.take() {
+                c.span = value.span();
                 c.arguments[0] = Argument::from(value);
             }
+            let at = c.span;
+            if let Expression::Identifier(callee) = &mut c.callee {
+                callee.span = at;
+            }
         }
-        it.argument = Some(call);
+        it.argument = Some(checked);
     }
 }
 
@@ -656,6 +694,7 @@ pub(crate) fn transform_with(
         SourceType::mjs()
     }
     .with_module(true);
+    fits_the_stack(path, text)?;
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, text, source_type).parse();
     first_error(path, text, parsed.diagnostics.errors())?;

@@ -34,7 +34,7 @@ pub use schedule::{
     Touched,
 };
 pub use snapshot::SNAPSHOT_FORMAT;
-pub use symbol::Symbol;
+pub use symbol::{Symbol, name_size};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EcsError {

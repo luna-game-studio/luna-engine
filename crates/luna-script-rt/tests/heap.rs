@@ -1,14 +1,15 @@
-//! Arrays and maps of compiled code do what QuickJS-NG's do, on edge indices and keys: the same
-//! results and the same contents after every operation of generated sequences.
+//! Arrays and maps of compiled code do what the interpreter's (`luna-js`'s) do, on edge
+//! indices and keys: the same results and the same contents after every operation of
+//! generated sequences.
 
 use luna_script_rt::{Heap, JsArray, JsMap, num_to_string};
-use rquickjs::{Context, Runtime};
 
 /// What the script `code` evaluates to, a string.
 fn js(code: &str) -> String {
-    let rt = Runtime::new().unwrap();
-    let ctx = Context::full(&rt).unwrap();
-    ctx.with(|ctx| ctx.eval::<String, _>(code).unwrap())
+    let mut rt = luna_js::Runtime::new();
+    let mut cx = rt.context();
+    let value = cx.eval("test.js", code).unwrap();
+    cx.text(&value)
 }
 
 /// The helpers a script prints with: a number with `-0` told from `0`, `undefined`, an array.
@@ -207,8 +208,7 @@ fn an_array_s_length_is_checked_as_the_interpreter_checks_it() {
     for n in [-1.0, 1.5, f64::NAN, 4294967296.0, f64::INFINITY] {
         let e = JsArray::<f64>::length(3, n).expect_err("no such length");
         let thrown = js(&format!(
-            "let m; try {{ new Array({}).fill(0); }} catch (e) {{ m = e.name + ': ' + e.message \
-             + '\\n' + e.stack.split('\\n')[0]; }} m",
+            "let m; try {{ new Array({}).fill(0); }} catch (e) {{ m = e.name + ': ' + e.message; }} m",
             lit(n)
         ));
         assert_eq!((e.site, e.message), (3, thrown), "{n}");

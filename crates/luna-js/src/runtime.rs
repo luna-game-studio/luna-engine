@@ -126,6 +126,13 @@ pub struct Runtime {
     pub(crate) kept: crate::builtins::weak_ref::Kept,
     /// The modules loaded.
     pub(crate) modules: crate::module::Modules,
+    /// What the first context is a copy of.
+    pub(crate) template: Option<Arc<crate::embed::Template>>,
+    /// The values the embedder keeps with the runtime: in a template's copy, the copies of
+    /// those its prelude kept.
+    pub(crate) held: Vec<Value>,
+    /// The `RangeError` of the stack's last overflow, which a script may catch but not make.
+    pub(crate) overflow: Option<Value>,
 }
 
 /// `message` with each word longer than 64 characters cut to its first 64, as a name in a
@@ -226,6 +233,9 @@ impl Runtime {
             holder_room: Default::default(),
             kept: Default::default(),
             modules: Default::default(),
+            template: None,
+            held: Vec::new(),
+            overflow: None,
         };
         match limits.fuel {
             Fuel::Unlimited => rt.fuel = u64::MAX,
@@ -283,8 +293,9 @@ impl Runtime {
     }
 
     /// Charges `units` of fuel. Fails, ending the running call, when the fuel runs out, when
-    /// the accounted size passed the cap, or when the runtime was asked to stop.
-    pub(crate) fn charge(&mut self, units: u64) -> Result<(), Exception> {
+    /// the accounted size passed the cap, or when the runtime was asked to stop. An embedder
+    /// charges with it the work its native functions do for a script.
+    pub fn charge(&mut self, units: u64) -> Result<(), Exception> {
         if !self.charging {
             return Ok(());
         }
@@ -439,10 +450,28 @@ impl Runtime {
         self.heap.within_cap(size)
     }
 
+    /// Refuses a compile of `text` that would take more of the native stack than the host
+    /// says is left, by how deep `text` nests: the `RangeError` of a stack overflow.
+    fn compile_stack(&mut self, text: &str, goal: Goal) -> Result<(), Exception> {
+        let Some(left) = self.host.stack_left() else {
+            return Ok(());
+        };
+        if left >= crate::front::DEEPEST_COMPILE_STACK {
+            return Ok(());
+        }
+        // A source nested past the bound is refused by the parse, with its position.
+        let need = crate::front::compile_stack(text, goal).unwrap_or(0);
+        match need > left {
+            true => Err(self.stack_overflow()),
+            false => Ok(()),
+        }
+    }
+
     /// Compiles `text`, the source called `name`, without running it. A source that is not
     /// a program throws a `SyntaxError` whose position is where it stops being one.
     pub fn compile(&mut self, name: &str, text: &str, goal: Goal) -> Result<Ref<Code>, Exception> {
         self.charge(text.len() as u64)?;
+        self.compile_stack(text, goal)?;
         compile(self, name, text, goal)
             .map_err(|(error, source)| self.compile_error(name, error, &source))
     }
@@ -454,6 +483,7 @@ impl Runtime {
         text: &str,
     ) -> Result<(Ref<Code>, crate::module::ModuleInfo), Exception> {
         self.charge(text.len() as u64)?;
+        self.compile_stack(text, Goal::Module)?;
         crate::compile::compile_module(self, name, text)
             .map_err(|(error, source)| self.compile_error(name, error, &source))
     }
@@ -467,6 +497,10 @@ impl Runtime {
         super_property: bool,
     ) -> Result<(Ref<Code>, Vec<u32>), Exception> {
         self.charge(text.len() as u64)?;
+        if self.host.stack_left().is_some() {
+            let units: Vec<u16> = text.units().collect();
+            self.compile_stack(&String::from_utf16_lossy(&units), Goal::Script)?;
+        }
         // A byte of the text the parser reads, a code unit's escape as much as the others.
         let _room = self.room(COMPILE_ROOM * crate::front::text_size(text.units()).0)?;
         crate::compile::compile_eval(self, name, text, scope, super_property)
@@ -481,6 +515,7 @@ impl Runtime {
         parts: (u32, u32, u32),
     ) -> Result<Ref<Code>, Exception> {
         self.charge(text.units)?;
+        self.compile_stack(&text.text, Goal::Script)?;
         let _room = self.room(COMPILE_ROOM * text.text.len() as u64)?;
         crate::compile::compile_function(self, text, kind, parts)
             .map_err(|(error, source)| self.compile_error("anonymous", error, &source))

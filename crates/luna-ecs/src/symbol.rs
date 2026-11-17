@@ -6,6 +6,16 @@ use crate::{Entity, Registry};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Symbol(pub u32);
 
+/// The bytes a Registry keeps for one name of its symbol table or of its blobs: the name twice
+/// (in id order and by name) and its entries.
+pub fn name_size(name: &str) -> usize {
+    2 * name.len() + NAME_ENTRY
+}
+
+/// What a name's entries take beside its bytes: its two strings, its parent and its slot in
+/// the table by name.
+const NAME_ENTRY: usize = 96;
+
 /// Interned names in first-interned order, with each dotted name's parent.
 #[derive(Default)]
 pub(crate) struct Symbols {
@@ -30,6 +40,26 @@ impl Registry {
         t.parents.push(parent);
         t.by_name.insert(name.to_string(), s);
         s
+    }
+
+    /// The bytes interning `name` would add: the [`name_size`] of it and of each of its dotted
+    /// parents not interned yet.
+    pub fn intern_size(&self, name: &str) -> usize {
+        let mut size = 0;
+        let mut name = Some(name);
+        while let Some(n) = name.filter(|n| !self.symbols.by_name.contains_key(*n)) {
+            size += name_size(n);
+            name = n.rsplit_once('.').map(|(p, _)| p);
+        }
+        size
+    }
+
+    /// The bytes the Registry keeps for the names of its symbols and blobs, by [`name_size`].
+    pub fn names_size(&self) -> usize {
+        let symbols = self.symbols.names.iter().map(|n| name_size(n));
+        symbols
+            .chain(self.blob_names.iter().map(|n| name_size(n)))
+            .sum()
     }
 
     /// The symbol of `name` if it is interned.

@@ -12,7 +12,7 @@
 use std::borrow::Cow;
 use std::cmp::Ordering;
 
-use crate::heap::{Accounted, Kind, Nothing, Trace, Tracer, Value};
+use crate::heap::{Accounted, Copier, Kind, Nothing, Trace, Tracer, Value};
 
 /// The most bits a BigInt may have, its sign bit included: 2^20, official QuickJS's bound.
 pub const MAX_BITS: u64 = 1 << 20;
@@ -58,6 +58,16 @@ impl Trace for BigInt {
     const KIND: Kind = Kind::BigInt;
 
     fn trace(&self, _: &mut Tracer<'_>) {}
+
+    const COPIES: bool = true;
+
+    fn copy(&self, _: &mut Copier<'_>) -> BigInt {
+        let repr = match &self.repr {
+            Repr::Small(word) => Repr::Small(*word),
+            Repr::Big(limbs) => Repr::Big(limbs.clone()),
+        };
+        BigInt { repr }
+    }
 }
 
 impl BigInt {

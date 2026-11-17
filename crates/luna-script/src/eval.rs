@@ -1,5 +1,5 @@
 //! `script.eval`: an agent's TypeScript or JavaScript, run at the invoke boundary in a fresh
-//! sandboxed QuickJS-NG context as the body of an async function. It sees `luna.registry` (reads,
+//! sandboxed `luna-js` context as the body of an async function. It sees `luna.registry` (reads,
 //! and writes applied at once), every API table through `luna.api`, capabilities through
 //! `luna.invoke` and the contract module of every enabled module, within the grants it asked
 //! for and the policy allows.
@@ -16,7 +16,6 @@ use oxc_parser::{ParseOptions, Parser};
 use oxc_span::SourceType;
 use serde_json::Value;
 
-use crate::backend::Backend;
 use crate::contract::ContractModule;
 use crate::host::Host;
 use crate::raw::{Eval, Fail, Scope};
@@ -208,7 +207,7 @@ fn call(
 }
 
 /// Runs test `test` of script module test file `file` of `source` against `app`, as eval code
-/// with every grant, on QuickJS-NG without limits, with `luna.math` for `Math` when `platform`
+/// with every grant, on `luna-js` without limits, with `luna.math` for `Math` when `platform`
 /// or the module ships `compiled`.
 /// The test gets `t`: `luna.registry`, `api`, `invoke`, `update(n)`, `fixed(n)` and asserts. With
 /// `test` "" it returns the JSON list of the file's tests.
@@ -237,7 +236,8 @@ pub(crate) fn test(
     let boundary = app.boundary(&grants);
     let program = Program::build(source, file, platform, compiled, |name| contract(app, name))?;
     let program = Arc::new(program);
-    let host = Host::new(ID, program, Backend::QuickJs, None, named.clone())?;
+    let backend = crate::backend::choose(true).map_err(|e| e.to_string())?;
+    let host = Host::new(ID, program, backend, None, named.clone(), true)?;
     let eval = Eval {
         apis: Vec::new(),
         host: None,
@@ -297,17 +297,20 @@ pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
     let boundary = app.boundary(&grants);
 
     let entry = format!("eval.{lang}");
+    crate::transform::fits_the_stack(&entry, code).map_err(invalid)?;
     let files = BTreeMap::from([(entry.clone(), wrap(&entry, code))]);
     let source = Source::Files(Arc::new(files));
     let program = Program::build(&source, &entry, false, false, |name| contract(app, name))
         .map_err(invalid)?;
-    // The sandbox, whatever backend trusted modules run on.
+    // The sandbox, whatever backend trusted modules run on; evals are on, so strings compile.
+    let backend = crate::backend::choose(true).map_err(|e| CapError::Failed(e.to_string()))?;
     let host = Host::new(
         ID,
         Arc::new(program),
-        Backend::QuickJs,
+        backend,
         Some(&limits),
         grants.invoke,
+        true,
     )
     .map_err(CapError::Failed)?;
 

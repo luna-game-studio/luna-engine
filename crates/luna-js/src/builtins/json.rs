@@ -694,3 +694,18 @@ impl Stringify {
         Ok(())
     }
 }
+
+impl Runtime {
+    /// `JSON.stringify(value)`, as the current realm's `JSON` gives it: a string, or
+    /// `undefined` for a value that has no JSON text.
+    pub fn json_stringify(&mut self, value: &Value) -> Completion {
+        let realm = self.realm();
+        let mut call = Call {
+            rt: self,
+            realm,
+            data: Value::UNDEFINED,
+            new_target: Value::UNDEFINED,
+        };
+        stringify(&mut call, Value::UNDEFINED, std::slice::from_ref(value))
+    }
+}

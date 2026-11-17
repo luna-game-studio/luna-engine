@@ -13,7 +13,7 @@ use std::fmt::Write;
 use std::rc::Rc;
 
 use crate::atom::{Atom, Name};
-use crate::heap::{Accounted, Kind, Nothing, Ref, Trace, Tracer, Value};
+use crate::heap::{Accounted, Copier, Kind, Nothing, Ref, Trace, Tracer, Value};
 use crate::runtime::Runtime;
 use crate::string::JsString;
 
@@ -690,6 +690,17 @@ impl Trace for Source {
     const KIND: Kind = Kind::Internal;
 
     fn trace(&self, _: &mut Tracer<'_>) {}
+
+    const COPIES: bool = true;
+
+    fn copy(&self, _: &mut Copier<'_>) -> Source {
+        Source {
+            name: self.name.clone(),
+            text: self.text.clone(),
+            line_starts: self.line_starts.clone(),
+            lone: self.lone.clone(),
+        }
+    }
 }
 
 /// How a function's code is to be run.
@@ -839,6 +850,99 @@ impl Trace for Code {
     const KIND: Kind = Kind::Internal;
 
     fn trace(&self, _: &mut Tracer<'_>) {}
+
+    const COPIES: bool = true;
+
+    fn copy(&self, copier: &mut Copier<'_>) -> Code {
+        let constants: Box<[Constant]> = (self.constants.iter())
+            .map(|constant| constant.copy(copier))
+            .collect();
+        let names = |names: &[Name], copier: &mut Copier<'_>| {
+            names.iter().map(|name| name.copy(copier)).collect()
+        };
+        let globals = Globals {
+            vars: names(&self.globals.vars, copier),
+            functions: names(&self.globals.functions, copier),
+            lexicals: (self.globals.lexicals.iter())
+                .map(|(name, constant)| (name.copy(copier), *constant))
+                .collect(),
+            twins: names(&self.globals.twins, copier),
+            deletable: self.globals.deletable,
+        };
+        Code {
+            bytes: self.bytes.clone(),
+            constants,
+            registers: self.registers,
+            params: self.params,
+            length: self.length,
+            all_args: self.all_args,
+            handlers: self.handlers.clone(),
+            positions: self.positions.clone(),
+            feedback: self.feedback.clone(),
+            callees: self.callees.clone(),
+            strict: self.strict,
+            kind: self.kind,
+            name: self.name.copy(copier),
+            source: copier.cell(&self.source),
+            span: self.span,
+            globals,
+        }
+    }
+}
+
+impl Constant {
+    /// The constant's copy for the heap `copier` copies into.
+    fn copy(&self, copier: &mut Copier<'_>) -> Constant {
+        match self {
+            Constant::Value(value) => Constant::Value(copier.value(value)),
+            Constant::Name(name) => Constant::Name(name.copy(copier)),
+            Constant::Code(code) => Constant::Code(copier.cell(code)),
+            Constant::Template(cooked, raw) => Constant::Template(
+                (cooked.iter())
+                    .map(|string| string.as_ref().map(|string| string.copy(copier)))
+                    .collect(),
+                raw.iter().map(|string| string.copy(copier)).collect(),
+            ),
+            Constant::Eval(scope) => Constant::Eval(Box::new(EvalScope {
+                strict: scope.strict,
+                chain: scope.chain.as_ref().map(|node| node.copy(copier)),
+                var_region: scope.var_region,
+                var_object: scope.var_object,
+                this_cell: scope.this_cell,
+                callee: scope.callee,
+                new_target: scope.new_target,
+                super_call: scope.super_call,
+                parameters: scope.parameters,
+                field: scope.field,
+                late: scope.late,
+                own: scope.own,
+            })),
+        }
+    }
+}
+
+impl EvalNode {
+    /// The node's copy, and its parents', for the heap `copier` copies into.
+    fn copy(&self, copier: &mut Copier<'_>) -> Rc<EvalNode> {
+        let bindings = self.bindings.iter().map(|(atom, binding)| {
+            let copy = EvalBinding {
+                name: binding.name.copy(copier),
+                register: binding.register,
+                lexical: binding.lexical,
+                constant: binding.constant,
+                quiet: binding.quiet,
+            };
+            (*atom, copy)
+        });
+        Rc::new(EvalNode {
+            bindings: bindings.collect(),
+            objects: self.objects.clone(),
+            private: self.private.clone(),
+            var_scope: self.var_scope,
+            region: self.region,
+            parent: self.parent.as_ref().map(|parent| parent.copy(copier)),
+        })
+    }
 }
 
 impl Code {
@@ -925,9 +1029,11 @@ impl Code {
         at += 1;
         let mut operands = [0; 6];
         for (operand, kind) in operands.iter_mut().zip(op.operands()) {
-            let mut bytes = [0; 4];
-            bytes[..width].copy_from_slice(&self.bytes[at..at + width]);
-            let unsigned = u32::from_le_bytes(bytes);
+            let unsigned = match width {
+                1 => u32::from(self.bytes[at]),
+                2 => u32::from(u16::from_le_bytes([self.bytes[at], self.bytes[at + 1]])),
+                _ => u32::from_le_bytes(self.bytes[at..at + 4].try_into().expect("4 bytes")),
+            };
             let shift = 32 - 8 * width as u32;
             *operand = match kind {
                 Operand::Jump | Operand::Int => {

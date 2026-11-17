@@ -27,7 +27,8 @@ pub fn sandboxed_app() -> App {
     app
 }
 
-/// Lets agents run `script.eval` on `app`.
+/// Lets agents run `script.eval` on `app`, and its sandboxed script modules compile code from
+/// strings.
 pub fn enable_eval(app: &mut App) {
     let e = app.registry.find_singleton(luna_script::MODULE).unwrap();
     app.registry.get_mut::<ScriptSettings>(e).unwrap().eval = 1;

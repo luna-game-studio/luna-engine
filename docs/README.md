@@ -64,7 +64,7 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 - [0020](adr/0020-one-status-table-and-one-naming-scheme-for-c-hot-modules-and-agents.md) One status table and one naming scheme for C, hot modules and agents.
 - [0021](adr/0021-scenes-prefabs-and-assets-are-entities.md) Scenes, prefabs and assets are entities.
 - [0022](adr/0022-script-hosts-are-modules-whose-scripts-are-modules.md) Script hosts are modules, and each script they load is a module.
-- [0023](adr/0023-native-modules-are-shared-libraries-and-scripts-are-the-cross-platform-extension-path.md) Native modules are shared libraries, web modules are linked from source, and scripts are the cross-platform extension path (its V8 backend is removed, as 0044 and 0050 decided; its QuickJS-NG is superseded by 0050 and 0052).
+- [0023](adr/0023-native-modules-are-shared-libraries-and-scripts-are-the-cross-platform-extension-path.md) Native modules are shared libraries, web modules are linked from source, and scripts are the cross-platform extension path (its V8 backend is removed, as 0044 and 0050 decided; its QuickJS-NG is superseded by 0050 and 0052 and removed).
 - [0024](adr/0024-wasm-hot-modules-are-removed.md) wasm hot modules are removed; hot modules are native shared libraries.
 - [0025](adr/0025-one-sectioned-text-format-short-random-ids-and-imports-as-regenerable-caches.md) One sectioned text format for every pre-packaging file, 10-character random asset ids, and imports as regenerable caches (the text format is superseded by 0045, the hand-written docs and API descriptions by 0046).
 - [0027](adr/0027-runtime-resources-live-in-bounded-caches-outside-the-world.md) Runtime resources live in bounded caches outside the World, referenced by handles.

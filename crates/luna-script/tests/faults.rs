@@ -97,9 +97,9 @@ impl Module for After {
     }
 }
 
-/// A sandboxed module whose system runs `body` over one row, with `limits` in its manifest.
-fn runaway(limits: &str, body: &str) -> App {
-    let mut app = sandboxed_app();
+/// A script module of `app` whose system runs `body` over one row, with `limits` in its
+/// manifest.
+fn runaway(mut app: App, limits: &str, body: &str) -> App {
     app.add_module(After).unwrap();
     let js = format!(
         r#"
@@ -116,7 +116,12 @@ fn runaway(limits: &str, body: &str) -> App {
 }
 
 fn faults_with_limit(limits: &str, body: &str) {
-    let mut app = runaway(limits, body);
+    faults_with_limit_in(sandboxed_app(), limits, body);
+}
+
+/// [`faults_with_limit`] in `app`.
+fn faults_with_limit_in(app: App, limits: &str, body: &str) {
+    let mut app = runaway(app, limits, body);
     let before = AFTER.load(Ordering::Relaxed);
     app.update();
     assert!(AFTER.load(Ordering::Relaxed) > before, "the frame finished");
@@ -145,7 +150,11 @@ fn a_sandboxed_module_out_of_stack_faults_with_limit() {
 
 #[test]
 fn code_from_the_function_constructor_runs_out_of_fuel_like_the_module() {
-    faults_with_limit(
+    // A sandboxed module compiles code from strings only with evals on.
+    let mut app = sandboxed_app();
+    enable_eval(&mut app);
+    faults_with_limit_in(
+        app,
         "limits.fuel_per_frame = 1_000_000",
         "(() => {}).constructor('for (;;) {}')();",
     );
@@ -154,6 +163,7 @@ fn code_from_the_function_constructor_runs_out_of_fuel_like_the_module() {
 #[test]
 fn code_from_the_function_constructor_sees_the_pruned_globals_and_no_raw_functions() {
     let mut app = sandboxed_app();
+    enable_eval(&mut app);
     script(
         &mut app,
         "t.made",
@@ -390,4 +400,248 @@ fn an_ungranted_write_to_another_modules_component_is_denied() {
         &WRITER.replace("t.writer", "t.granted"),
     )
     .unwrap();
+}
+
+/// What `(() => {}).constructor("return 1")()` gives a script module of `app` on `luna-js`:
+/// the value, or the name of what it threw.
+fn made_from_a_string_on_luna_js(mut app: App) -> serde_json::Value {
+    use luna_script::testing::{Backend, with_backend};
+    let js = r#"
+        import { capability } from "luna";
+        export function load() {
+          capability({ id: "made.string.get", effects: "read_only", summary: "Compiles a string." }, () => {
+            try { return { made: (() => {}).constructor("return 1")() }; }
+            catch (e) { return { made: e.name }; }
+          });
+        }
+        "#;
+    with_backend(Backend::Luna, || {
+        script(&mut app, "t.strings", "", js).unwrap()
+    });
+    app.invoke("made.string.get", json!({})).unwrap()["made"].clone()
+}
+
+#[test]
+fn a_sandboxed_module_on_luna_js_compiles_no_code_from_strings_unless_evals_are_on() {
+    assert_eq!(made_from_a_string_on_luna_js(sandboxed_app()), "EvalError");
+    let mut evals = sandboxed_app();
+    enable_eval(&mut evals);
+    assert_eq!(made_from_a_string_on_luna_js(evals), 1);
+    assert_eq!(made_from_a_string_on_luna_js(app()), 1);
+}
+
+/// A sandboxed module whose capability `t.json.get` returns `value`, with `limits`; what its
+/// call gives, and the module's state after.
+fn returned(
+    limits: &str,
+    value: &str,
+) -> (Result<serde_json::Value, CapError>, Option<ModuleState>) {
+    let mut app = sandboxed_app();
+    let js = format!(
+        r#"
+        import {{ capability }} from "luna";
+        export function load() {{
+          capability({{ id: "t.json.get", effects: "read_only", summary: "Returns." }},
+            () => ({value}));
+        }}
+        "#
+    );
+    script(&mut app, "t.json", &format!("{limits}\n"), &js).unwrap();
+    let r = app.invoke("t.json.get", json!({}));
+    (r, state(&app, "t.json"))
+}
+
+/// What a capability returns becomes JSON within the module's limits: a `toJSON` or a getter
+/// that runs away is the module's fault.
+#[test]
+fn a_capability_s_result_turned_to_json_stays_within_the_sandbox_s_limits() {
+    let fuel = "limits.fuel_per_frame = 1_000_000";
+    for (limits, value) in [
+        (fuel, "{ toJSON() { for (;;) {} } }"),
+        (fuel, "{ get x() { for (;;) {} } }"),
+        (
+            "limits.memory_mb = 8",
+            "{ toJSON() { const keep = []; for (;;) keep.push(new Array(100000).fill(1.5)); } }",
+        ),
+    ] {
+        let (r, after) = returned(limits, value);
+        let e = r.expect_err(value);
+        assert_eq!(e.status(), luna_abi::status::LIMIT, "{value}: {e}");
+        assert_eq!(after, Some(ModuleState::Faulted), "{value}");
+    }
+}
+
+/// A thrown object's `name`, `message` and `stack` are read within the module's limits: a
+/// getter that runs away or allocates without end is the module's `LIMIT`, never its text.
+#[test]
+fn reading_what_a_sandboxed_module_threw_stays_within_its_limits() {
+    for (limits, thrown) in [
+        (
+            "limits.fuel_per_frame = 1_000_000",
+            "{ name: 'X', get message() { for (;;) {} } }",
+        ),
+        (
+            "limits.memory_mb = 8",
+            "{ name: 'X', get message() { const keep = []; for (;;) keep.push(new Array(100000).fill(1.5)); } }",
+        ),
+        (
+            "limits.fuel_per_frame = 1_000_000",
+            "{ name: 'Status', message: 'm', get status() { for (;;) {} } }",
+        ),
+    ] {
+        let mut app = sandboxed_app();
+        let js = format!("export function load() {{ throw {thrown}; }}\n");
+        let r = script(&mut app, "t.throws", &format!("{limits}\n"), &js);
+        let why = r.unwrap_err().to_string();
+        let limit = why.contains("ran out of fuel") || why.contains("out of memory");
+        assert!(limit, "{thrown}: {why}");
+    }
+}
+
+#[test]
+fn a_sandboxed_module_that_throws_the_overflow_s_message_itself_panics_rather_than_limit() {
+    let mut app = runaway(
+        sandboxed_app(),
+        "",
+        "throw new RangeError('Maximum call stack size exceeded');",
+    );
+    app.update();
+    assert_eq!(state(&app, "t.run"), Some(ModuleState::Faulted));
+    let error = error(&mut app, "t.run");
+    assert!(error.starts_with("PANIC: RangeError"), "{error}");
+}
+
+/// A string a raw function takes is copied out of the engine at a charge by its length: 40
+/// names of 16 Mi characters each are more than a frame of 1,000,000 units.
+#[test]
+fn a_long_string_handed_to_the_host_is_charged_by_its_length() {
+    let mut app = sandboxed_app();
+    let js = r#"
+        import { symbol } from "luna";
+        export function load() {
+          const long = "x".repeat(1 << 24);
+          // Each call is refused for the name's length, after the copy is charged.
+          for (let i = 0; i < 40; i++) try { symbol(long); } catch {}
+        }
+        "#;
+    let r = script(
+        &mut app,
+        "t.long",
+        "limits.fuel_per_frame = 1_000_000\n",
+        js,
+    );
+    let why = r.unwrap_err().to_string();
+    assert!(why.contains("ran out of fuel"), "{why}");
+}
+
+/// A name `symbol()`, `singleton()` or `blob()` takes is at most 1 KiB.
+#[test]
+fn a_name_longer_than_1_kib_is_refused() {
+    for f in ["symbol", "singleton", "blob"] {
+        let mut app = app();
+        let js = format!(
+            r#"
+            import {{ capability, {f} }} from "luna";
+            export function load() {{
+              capability({{ id: "t.name.get", effects: "read_only", summary: "Names.",
+                args: {{ n: "number" }} }}, (cx, {{ n }}) => ({{ id: {f}("a.".repeat(n).slice(0, n)) }}));
+            }}
+            "#
+        );
+        script(&mut app, "t.name", "", &js).unwrap();
+        let r = app.invoke("t.name.get", json!({ "n": 1024 }));
+        assert!(r.is_ok(), "{f}: {r:?}");
+        let e = app.invoke("t.name.get", json!({ "n": 1025 })).unwrap_err();
+        assert!(e.to_string().contains("1024 bytes"), "{f}: {e}");
+    }
+}
+
+/// The names a sandboxed module adds to the Registry (symbols with their dotted parents,
+/// singletons' names, blobs' names) are at most 1 MiB of what the Registry keeps for them,
+/// whatever fuel the module has; a singleton's or a blob's name is at most 1 KiB too.
+#[test]
+fn the_names_a_sandboxed_module_adds_to_the_registry_stay_within_1_mib() {
+    let calls = [
+        ("symbol(i + \".a\".repeat(510))", 100),
+        ("singleton(i + \".a\".repeat(510))", 100),
+        ("blob(\"b\".repeat(1000) + i)", 1000),
+        ("blob(\"b\".repeat(1 << 16) + i)", 40),
+        ("singleton(\"s\".repeat(1 << 16) + i)", 40),
+    ];
+    for (call, n) in calls {
+        let mut app = sandboxed_app();
+        let before = app.registry.names_size();
+        let js = format!(
+            r#"
+            import {{ blob, singleton, symbol }} from "luna";
+            export function load() {{
+              for (let i = 0; i < {n}; i++) try {{ {call}; }} catch {{}}
+            }}
+            "#
+        );
+        let _ = script(
+            &mut app,
+            "t.names",
+            "limits.fuel_per_frame = 1_000_000\n",
+            &js,
+        );
+        let added = app.registry.names_size() - before;
+        assert!(added <= 1 << 20, "{call}: {added} bytes");
+    }
+}
+
+/// What the Registry keeps for the names a module adds, dotted parents included, is charged:
+/// one symbol of 511 new names is more than a frame of 5,000 units, where a short one is not.
+#[test]
+fn interning_is_charged_by_what_the_registry_keeps() {
+    let load = |name: &str| {
+        let mut app = sandboxed_app();
+        let js = format!(
+            "import {{ symbol }} from \"luna\";\nexport function load() {{ symbol({name}); }}\n"
+        );
+        script(&mut app, "t.charge", "limits.fuel_per_frame = 5_000\n", &js)
+    };
+    load("\"x.a\"").unwrap();
+    let why = load("\"x\" + \".a\".repeat(510)").unwrap_err().to_string();
+    assert!(why.contains("ran out of fuel"), "{why}");
+}
+
+/// Runs `test` of this binary alone in a process of its own with `LUNA_TEST_CHILD` set: what
+/// it printed, and whether it passed (an abort fails it without taking this process along).
+fn in_child(test: &str) -> (bool, String) {
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--nocapture"])
+        .env("LUNA_TEST_CHILD", "1")
+        .output()
+        .unwrap();
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    (out.status.success(), text)
+}
+
+/// In the child: an eval of 1,000 nested brackets on a thread of 640 KiB, which has too
+/// little stack left for that compile.
+#[test]
+fn a_deep_compile_on_a_small_thread_in_a_child() {
+    if std::env::var_os("LUNA_TEST_CHILD").is_none() {
+        return;
+    }
+    let t = std::thread::Builder::new().stack_size(640 << 10).spawn(|| {
+        let mut app = sandboxed_app();
+        enable_eval(&mut app);
+        let deep = format!("return {}1{};", "[".repeat(1000), "]".repeat(1000));
+        let r = app.invoke("script.eval", json!({ "code": deep }));
+        println!(
+            "deep compile: {:?}",
+            r.map_err(|e| (e.status(), e.to_string()))
+        );
+    });
+    t.unwrap().join().unwrap();
+}
+
+#[test]
+fn a_compile_deeper_than_the_thread_s_stack_allows_fails_without_ending_the_process() {
+    let (passed, text) = in_child("a_deep_compile_on_a_small_thread_in_a_child");
+    assert!(passed, "{text}");
+    assert!(text.contains("deep compile: Err"), "{text}");
 }

@@ -9,7 +9,7 @@
 
 use super::{HIDDEN, arg};
 use crate::atom::{Atom, Name};
-use crate::heap::{Accounted, Kind, Nothing, Ref, Trace, Tracer, Value};
+use crate::heap::{Accounted, Copier, Kind, Nothing, Ref, Trace, Tracer, Value};
 use crate::limits::{BYTES_PER_UNIT, MAX_STRING_LENGTH, Terminated};
 use crate::object::{
     Call, Class, Completion, Descriptor, Flags, JsObject, NativeFn, Object, same_value,
@@ -41,6 +41,15 @@ impl Trace for Pattern {
     const KIND: Kind = Kind::Internal;
 
     fn trace(&self, _: &mut Tracer<'_>) {}
+
+    const COPIES: bool = true;
+
+    fn copy(&self, copier: &mut Copier<'_>) -> Pattern {
+        Pattern {
+            source: self.source.copy(copier),
+            program: self.program.clone(),
+        }
+    }
 }
 
 /// Why a pattern and its flags make no regular expression: the error and whether it is in

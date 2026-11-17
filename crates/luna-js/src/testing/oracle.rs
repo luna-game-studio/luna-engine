@@ -4,10 +4,10 @@
 
 use std::fmt::Write;
 
-use super::{Host, Printed};
+use super::Host;
 use crate::atom::Atom;
 use crate::front::Goal;
-use crate::heap::{Ref, Value};
+use crate::heap::Value;
 use crate::object::{Call, Completion, JsObject};
 use crate::runtime::Runtime;
 use crate::string::JsString;
@@ -113,8 +113,8 @@ fn print(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
         escape(&mut line, &call.rt.to_string(value)?);
     }
     line.push('\n');
-    let printed: Ref<Printed> = call.data.to_ref().expect("print's data is its output");
-    printed.0.borrow_mut().push_str(&line);
+    let printed = super::output(call);
+    printed.0.lock().expect("no print panicked").push_str(&line);
     Ok(Value::UNDEFINED)
 }
 

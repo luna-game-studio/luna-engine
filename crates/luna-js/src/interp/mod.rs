@@ -15,7 +15,7 @@ use luna_js_num::{to_int32, to_uint32};
 
 use crate::atom::{Atom, Key, Name};
 use crate::bytecode::{Code, CodeKind, Op};
-use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
+use crate::heap::{Accounted, Copier, Kind, Ref, References, Trace, Tracer, Value};
 use crate::limits::{
     BYTES_PER_UNIT, MAX_ARGUMENTS, MAX_REENTRIES, REENTRY_SLOTS, STACK_FRAMES, STACK_NAME_LENGTH,
 };
@@ -45,6 +45,12 @@ impl Trace for VarRef {
 
     fn trace(&self, tracer: &mut Tracer<'_>) {
         tracer.value(&self.0);
+    }
+
+    const COPIES: bool = true;
+
+    fn copy(&self, copier: &mut Copier<'_>) -> VarRef {
+        VarRef(copier.value(&self.0))
     }
 }
 
@@ -146,7 +152,7 @@ impl Runtime {
         let kept = if code.all_args { count } else { 0 };
         let top = base + registers + kept;
         if top > self.stack_limit() {
-            return Err(self.range_error("Maximum call stack size exceeded"));
+            return Err(self.stack_overflow());
         }
         self.stack.resize(top, Value::UNDEFINED);
         let params = code.params as usize;
@@ -196,7 +202,7 @@ impl Runtime {
         construct: bool,
     ) -> Completion {
         if self.reentries == MAX_REENTRIES {
-            return Err(self.range_error("Maximum call stack size exceeded"));
+            return Err(self.stack_overflow());
         }
         self.charge(1)?;
         // The frame that waits for this call is in the middle of an instruction.
@@ -277,7 +283,7 @@ impl Runtime {
         let base = self.stack.len();
         let top = base + code.registers as usize + extra;
         if top > self.stack_limit() {
-            return Err(self.range_error("Maximum call stack size exceeded"));
+            return Err(self.stack_overflow());
         }
         self.stack.resize(top, Value::UNDEFINED);
         (frame.base, frame.code) = (base, code);
@@ -1379,7 +1385,7 @@ impl Runtime {
                 };
                 let kept = if code.all_args { count } else { 0 };
                 if base + code.registers as usize + kept > self.stack_limit() {
-                    return Err(self.range_error("Maximum call stack size exceeded"));
+                    return Err(self.stack_overflow());
                 }
                 let frame = self.pop_frame();
                 let (args, result) = (Args::Slice(&args), frame.result);

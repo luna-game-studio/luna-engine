@@ -110,8 +110,10 @@ pub fn rust_failed(host: Host, name: &str, code: i32) -> i32 {
 /// faults the module with `LIMIT`. [`STACK_MARGIN`] bounds the stack the calls take too.
 pub const MAX_NESTED: u32 = 64;
 
-/// The native stack an entry into the interpreter may take: QuickJS's limit, counted from
-/// where each entry starts.
+/// The native stack an entry into the interpreter may take, counted from where each entry
+/// starts: luna-js's 256 re-entries of at most 2 KiB each. A compile takes more (up to about
+/// 1 MiB, by how deep its source nests) and checks the stack left itself: one that does not
+/// fit throws the overflow's `RangeError` instead of overflowing the thread.
 pub const SCRIPT_STACK: usize = 512 * 1024;
 
 /// The thread's stack a call from the Rust part into an exported TypeScript function needs
@@ -171,7 +173,18 @@ fn stack_end() -> Option<usize> {
     top.checked_sub(size)
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+// rustc links a wasm32 module with its stack first, from its size down to address 0.
+#[cfg(target_arch = "wasm32")]
+fn stack_end() -> Option<usize> {
+    Some(0)
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_vendor = "apple",
+    target_arch = "wasm32"
+)))]
 fn stack_end() -> Option<usize> {
     None
 }

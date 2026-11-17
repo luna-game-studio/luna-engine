@@ -9,12 +9,12 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 
 use crate::bigint::BigInt;
-use crate::heap::{Accounted, Heap, Kind, Nothing, Ref, Trace, Tracer, Value};
+use crate::heap::{Accounted, Copier, Heap, Kind, Nothing, Ref, Trace, Tracer, Value};
 use crate::limits::{BYTES_PER_UNIT, LIMB_OPS_PER_UNIT};
 
 /// A string's code units. A string that fits `Latin1` is never `Utf16`: equal strings have
 /// equal storage.
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Units {
     Latin1(Box<[u8]>),
     Utf16(Box<[u16]>),
@@ -25,6 +25,15 @@ enum Units {
 pub enum CodeUnits<'a> {
     Latin1(&'a [u8]),
     Utf16(&'a [u16]),
+}
+
+/// QuickJS's hash of a string's code units.
+fn hash_units(units: &Units) -> u32 {
+    let fold = |hash: u32, unit: u32| hash.wrapping_mul(263).wrapping_add(unit);
+    match units {
+        Units::Latin1(units) => units.iter().fold(0, |h, u| fold(h, u32::from(*u))),
+        Units::Utf16(units) => units.iter().fold(0, |h, u| fold(h, u32::from(*u))),
+    }
 }
 
 /// The payload of a string's cell.
@@ -55,6 +64,25 @@ impl Trace for StringData {
     const KIND: Kind = Kind::String;
 
     fn trace(&self, _: &mut Tracer<'_>) {}
+
+    const COPIES: bool = true;
+
+    const SHARES: bool = true;
+
+    fn share(&self) {
+        self.hash.get_or_init(|| hash_units(&self.units));
+    }
+
+    fn copy(&self, _: &mut Copier<'_>) -> StringData {
+        let hash = OnceCell::new();
+        if let Some(known) = self.hash.get() {
+            let _ = hash.set(*known);
+        }
+        StringData {
+            units: self.units.clone(),
+            hash,
+        }
+    }
 }
 
 /// A string. Cloning it takes another reference to the same cell.
@@ -62,6 +90,11 @@ impl Trace for StringData {
 pub struct JsString(Ref<StringData>);
 
 impl JsString {
+    /// The string's copy for the heap `copier` copies into.
+    pub fn copy(&self, copier: &mut Copier<'_>) -> JsString {
+        JsString(copier.cell(&self.0))
+    }
+
     /// The string of `text`'s characters, each one or two UTF-16 code units.
     pub fn from_str(heap: &mut Heap, text: &str) -> JsString {
         let mut builder = StringBuilder::new();
@@ -171,8 +204,7 @@ impl JsString {
 
     /// A hash of the code units: equal strings have equal hashes. QuickJS's function.
     pub fn hash(&self) -> u32 {
-        let fold = |hash: u32, unit: u16| hash.wrapping_mul(263).wrapping_add(u32::from(unit));
-        *self.0.hash.get_or_init(|| self.units().fold(0, fold))
+        *self.0.hash.get_or_init(|| hash_units(&self.0.units))
     }
 }
 

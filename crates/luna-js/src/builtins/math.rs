@@ -8,7 +8,7 @@ use luna_js_num::libm;
 
 use super::{HIDDEN, arg, number};
 use crate::atom::{Atom, Name};
-use crate::heap::{Accounted, Kind, Nothing, Ref, Trace, Tracer, Value};
+use crate::heap::{Accounted, Copier, Kind, Nothing, Ref, Trace, Tracer, Value};
 use crate::object::{Call, Completion, Flags, NativeFn};
 use crate::realm::Intrinsic;
 use crate::runtime::Runtime;
@@ -66,6 +66,12 @@ impl Trace for Random {
     const KIND: Kind = Kind::Internal;
 
     fn trace(&self, _: &mut Tracer<'_>) {}
+
+    const COPIES: bool = true;
+
+    fn copy(&self, _: &mut Copier<'_>) -> Random {
+        Random(Cell::new(self.0.get()))
+    }
 }
 
 /// Where every realm's `Math.random` starts.

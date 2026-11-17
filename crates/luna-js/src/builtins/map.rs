@@ -12,7 +12,7 @@ use std::hash::{Hash, Hasher};
 use super::{HIDDEN, arg};
 use crate::atom::{Atom, Name};
 use crate::bigint::BigInt;
-use crate::heap::{Ref, Tracer, Value, Weak};
+use crate::heap::{Copier, Ref, Tracer, Value, Weak};
 use crate::limits::{BYTES_PER_UNIT, LIMB_OPS_PER_UNIT};
 use crate::object::{Call, Class, Completion, Descriptor, Flags, JsObject, Object};
 use crate::realm::Intrinsic;
@@ -128,6 +128,28 @@ pub(crate) fn table_bytes(most: usize, entry: usize) -> u64 {
 }
 
 impl Table {
+    /// The table's copy for the heap `copier` copies into, without its iterators: a
+    /// template holds none.
+    pub(crate) fn copy(&self, copier: &mut Copier<'_>) -> Table {
+        let entries: Vec<Option<(Value, Value)>> = (self.entries.iter())
+            .map(|entry| {
+                (entry.as_ref()).map(|(key, value)| (copier.value(key), copier.value(value)))
+            })
+            .collect();
+        let index = (entries.iter().enumerate())
+            .filter_map(|(at, entry)| entry.as_ref().map(|(key, _)| (Key(key.clone()), at)))
+            .collect();
+        Table {
+            entries,
+            index,
+            live: self.live,
+            iterators: Vec::new(),
+            pruned: 0,
+            walks: 0,
+            most: self.most,
+        }
+    }
+
     /// The number of entries that are not holes.
     pub(crate) fn len(&self) -> usize {
         self.live
