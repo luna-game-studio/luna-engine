@@ -295,6 +295,22 @@ impl Runtime {
         self.stop.clone()
     }
 
+    /// Charges `units` of fuel when that is all a charge does now: nothing is owed, the fuel
+    /// held covers them and no stop was asked for. Whether it did; when not, [`Runtime::charge`]
+    /// is the charge to make.
+    #[inline]
+    pub(crate) fn charge_quick(&mut self, units: u64) -> bool {
+        if !self.charging {
+            return true;
+        }
+        if self.fuel < units || self.owes() || self.stop.0.load(Ordering::Relaxed) {
+            return false;
+        }
+        self.fuel -= units;
+        self.used += units;
+        true
+    }
+
     /// Charges `units` of fuel. Fails, ending the running call, when the fuel runs out, when
     /// the accounted size passed the cap, or when the runtime was asked to stop. An embedder
     /// charges with it the work its native functions do for a script.

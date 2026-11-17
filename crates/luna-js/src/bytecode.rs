@@ -764,7 +764,22 @@ pub struct Code {
     pub globals: Globals,
     /// What each feedback slot remembers.
     pub(crate) ic: Box<crate::ic::Feedback>,
+    /// The instructions decoded, which the interpreter runs: a jump's operand is the index
+    /// of the instruction it goes to.
+    pub(crate) insns: Box<[Insn]>,
+    /// Where each decoded instruction starts in `bytes`.
+    pub(crate) starts: Box<[u32]>,
 }
+
+/// An instruction decoded: its opcode and operands, a jump's the index of its target.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Insn {
+    pub(crate) op: Op,
+    pub(crate) a: [u32; 6],
+}
+
+/// The bytes the decoded form of an instruction is counted as.
+const INSN_SIZE: u64 = (size_of::<Insn>() + 4) as u64;
 
 /// The global declarations of a script.
 #[derive(Default)]
@@ -784,7 +799,7 @@ pub struct Globals {
 }
 
 impl Accounted for Code {
-    const SIZE: u64 = 280;
+    const SIZE: u64 = 312;
 
     fn extra(&self) -> u64 {
         let tables = 16 * self.constants.len() + 16 * self.handlers.len();
@@ -800,6 +815,7 @@ impl Accounted for Code {
         (self.bytes.len() + tables + calls + self.positions.len() + self.feedback.len()) as u64
             + scopes
             + self.ic.size()
+            + INSN_SIZE * self.insns.len() as u64
     }
 }
 
@@ -845,6 +861,8 @@ impl Trace for Code {
             span: self.span,
             globals,
             ic: Box::new(crate::ic::Feedback::new(&self.feedback)),
+            insns: self.insns.clone(),
+            starts: self.starts.clone(),
         }
     }
 }
@@ -967,6 +985,55 @@ impl Code {
     pub fn callee(&self, slot: u32) -> Option<&Name> {
         let found = self.callees.binary_search_by_key(&slot, |(slot, _)| *slot);
         found.ok().map(|index| self.name(self.callees[index].1))
+    }
+
+    /// Decodes every instruction for the interpreter, with the feedback's sites: what a
+    /// compiled code gets before it runs.
+    pub(crate) fn prepare(&mut self) {
+        self.ic = Box::new(crate::ic::Feedback::new(&self.feedback));
+        let mut starts = Vec::new();
+        let mut pc = 0;
+        while pc < self.bytes.len() {
+            starts.push(pc as u32);
+            pc = self.decode(pc).2;
+        }
+        let index = |byte: usize| {
+            starts
+                .binary_search(&(byte as u32))
+                .expect("an instruction's start")
+        };
+        let insns = starts
+            .iter()
+            .map(|&at| {
+                let (op, mut a, _) = self.decode(at as usize);
+                for (operand, kind) in a.iter_mut().zip(op.operands()) {
+                    if *kind == Operand::Jump {
+                        let target =
+                            (at as usize).wrapping_add_signed(operand.cast_signed() as isize);
+                        *operand = index(target) as u32;
+                    }
+                }
+                Insn { op, a }
+            })
+            .collect();
+        self.insns = insns;
+        self.starts = starts.into();
+    }
+
+    /// The index of the decoded instruction that starts at the byte `at`.
+    pub(crate) fn index_of(&self, at: u32) -> usize {
+        self.starts
+            .binary_search(&at)
+            .expect("an instruction's start")
+    }
+
+    /// Where in `bytes` the decoded instruction `index` starts; the end of the bytes past
+    /// the last.
+    pub(crate) fn start_of(&self, index: usize) -> u32 {
+        self.starts
+            .get(index)
+            .copied()
+            .unwrap_or(self.bytes.len() as u32)
     }
 
     /// The handler of an exception thrown by the instruction at `pc`.

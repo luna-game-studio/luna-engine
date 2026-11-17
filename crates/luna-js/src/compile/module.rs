@@ -337,6 +337,8 @@ impl<'a> Compiler<'a, '_> {
             span: (program.span.start, program.span.end),
             globals: Globals::default(),
             ic: Default::default(),
+            insns: Default::default(),
+            starts: Default::default(),
         })
     }
 

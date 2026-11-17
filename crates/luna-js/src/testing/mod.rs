@@ -18,7 +18,7 @@ use crate::realm::Realm;
 use crate::runtime::{Exception, Runtime};
 use crate::string::JsString;
 
-pub use crate::ic::{Counts, IcStats, PropertyCounts, without_caches};
+pub use crate::ic::{Counts, IcStats, PropertyCounts, without_caches, without_fast_paths};
 
 /// What the inline caches of `rt` did so far: the hits and misses of each kind of site.
 pub fn ic_stats(rt: &Runtime) -> IcStats {

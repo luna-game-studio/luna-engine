@@ -213,6 +213,8 @@ const TABLE: usize = 4096;
 /// the counts.
 pub(crate) struct Caches {
     pub(crate) on: bool,
+    /// Whether the interpreter takes its fast paths.
+    pub(crate) fast: bool,
     /// Changes when the shape of an object a handler reads through changes.
     epoch: u64,
     /// For megamorphic sites: a shape and a key, and the receiver's slot of that key.
@@ -223,12 +225,15 @@ pub(crate) struct Caches {
 thread_local! {
     /// Whether runtimes made on this thread start with their caches off.
     static OFF: Cell<bool> = const { Cell::new(false) };
+    /// Whether runtimes made on this thread start with the interpreter's fast paths off.
+    static SLOW: Cell<bool> = const { Cell::new(false) };
 }
 
 impl Caches {
     pub(crate) fn new() -> Caches {
         Caches {
             on: !OFF.with(Cell::get),
+            fast: !SLOW.with(Cell::get),
             epoch: 0,
             table: RefCell::new(Vec::new()),
             stats: IcStats::default(),
@@ -242,6 +247,15 @@ pub fn without_caches<R>(f: impl FnOnce() -> R) -> R {
     let was = OFF.with(|off| off.replace(true));
     let result = f();
     OFF.with(|off| off.set(was));
+    result
+}
+
+/// Runs `f` with the interpreter's fast paths off in every runtime it makes: each
+/// instruction takes the general path.
+pub fn without_fast_paths<R>(f: impl FnOnce() -> R) -> R {
+    let was = SLOW.with(|slow| slow.replace(true));
+    let result = f();
+    SLOW.with(|slow| slow.set(was));
     result
 }
 
@@ -412,6 +426,45 @@ impl Runtime {
             site.used.set(MEGAMORPHIC);
             self.remember(site, entry);
         }
+    }
+
+    /// The data property the site `slot` of `code` reads from `base`, when a handler of the
+    /// site holds and a charge is all its lookup costs; `None` sends the read to
+    /// [`Runtime::get_cached`].
+    #[inline]
+    pub(crate) fn get_quick(
+        &mut self,
+        code: &Code,
+        slot: u32,
+        base: &Value,
+        atom: Atom,
+    ) -> Option<Value> {
+        if !self.ic.on {
+            return None;
+        }
+        let shape = self.receiver(base)?;
+        let entry = self.lookup(code.ic.property(slot), shape, atom)?;
+        if !matches!(entry.handler, Handler::Own | Handler::Proto) {
+            return None;
+        }
+        if entry.depth != 0 && !self.charge_quick(entry.depth as u64) {
+            return None;
+        }
+        self.ic.stats.property.hits += 1;
+        let holder = self.above(base, entry.depth);
+        let object = self.heap.payload::<JsObject>(&holder)?;
+        Some(object.slots()[entry.slot as usize].clone())
+    }
+
+    /// The value of the global binding the site `slot` of `code` loads, when its entry holds.
+    #[inline]
+    pub(crate) fn global_quick(&mut self, code: &Code, slot: u32) -> Option<Value> {
+        if !self.ic.on {
+            return None;
+        }
+        let value = self.global_hit(code.ic.global(slot).get())?;
+        self.ic.stats.global.hits += 1;
+        Some(value)
     }
 
     /// The property `atom` of `base`, read at the site `slot` of `code`.

@@ -6,7 +6,7 @@
 
 use super::{Class, Descriptor, Flags, JsObject, Object};
 use crate::atom::{Atom, Key};
-use crate::builtins::array_buffer::View;
+use crate::builtins::array_buffer::{Data, View};
 use crate::heap::Value;
 use crate::runtime::{Exception, Runtime};
 use crate::string::JsString;
@@ -44,6 +44,66 @@ impl Runtime {
         }
         let length = self.typed_length(view)?;
         (index < length as f64).then_some(index as usize)
+    }
+
+    /// The element `index` of `object` when it is a typed array of Numbers over a buffer of
+    /// its own or the host's that has the element: what `[[Get]]` gives, without a key.
+    pub(crate) fn typed_element(&self, object: &Value, index: i32) -> Option<Value> {
+        let Class::TypedArray(view) = self.heap.payload::<JsObject>(object)?.class() else {
+            return None;
+        };
+        let (at, size) = self.element_place(view, index)?;
+        let bytes = match &self.buffer(&view.buffer).data {
+            Data::Owned(bytes) => &bytes[..],
+            Data::External(external) => external.bytes(),
+            _ => return None,
+        };
+        let mut raw = [0; 8];
+        raw[..size].copy_from_slice(&bytes[at..at + size]);
+        Some(crate::builtins::number(view.element.decode(raw)))
+    }
+
+    /// Writes the Number `value` to the element `index` of `object`, when it is a typed
+    /// array of Numbers over a writable buffer of its own or the host's that has the element:
+    /// what `[[Set]]` does, without a key. Whether it did.
+    pub(crate) fn set_typed_element(&mut self, object: &Value, index: i32, value: &Value) -> bool {
+        let Some(x) = value.as_number() else {
+            return false;
+        };
+        let Some(Class::TypedArray(view)) =
+            self.heap.payload::<JsObject>(object).map(JsObject::class)
+        else {
+            return false;
+        };
+        let Some((at, size)) = self.element_place(view, index) else {
+            return false;
+        };
+        let (buffer, element) = (view.buffer.clone(), view.element);
+        let raw = element.encode(x);
+        match &mut self.buffer_mut(&buffer).data {
+            Data::Owned(bytes) => bytes[at..at + size].copy_from_slice(&raw[..size]),
+            Data::External(external) => match external.bytes_mut() {
+                Some(bytes) => bytes[at..at + size].copy_from_slice(&raw[..size]),
+                None => return false,
+            },
+            _ => return false,
+        }
+        true
+    }
+
+    /// Where the element `index` of `view` starts in its buffer and its size, when the view
+    /// has the element and its elements are Numbers.
+    fn element_place(&self, view: &View, index: i32) -> Option<(usize, usize)> {
+        let index = usize::try_from(index).ok()?;
+        if view.element.is_bigint() {
+            return None;
+        }
+        let length = self.view_bytes(view)? / view.element.size();
+        if index >= length {
+            return None;
+        }
+        let size = view.element.size();
+        Some((view.offset + index * size, size))
     }
 
     /// ECMA-262's TypedArrayGetElement: `undefined` for an index the view does not have.

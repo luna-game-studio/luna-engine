@@ -14,7 +14,7 @@ mod literals;
 use luna_js_num::{to_int32, to_uint32};
 
 use crate::atom::{Atom, Key, Name};
-use crate::bytecode::{Code, CodeKind, Op};
+use crate::bytecode::{Code, CodeKind, Insn, Op};
 use crate::heap::{Accounted, Copier, Kind, Ref, References, Trace, Tracer, Value};
 use crate::limits::{
     BYTES_PER_UNIT, MAX_ARGUMENTS, MAX_REENTRIES, REENTRY_SLOTS, STACK_FRAMES, STACK_NAME_LENGTH,
@@ -305,7 +305,7 @@ impl Runtime {
     /// Where in its source the running frame's instruction at `pc` comes from.
     fn position(&self, pc: usize) -> Position {
         let code = &self.frame().code;
-        let (line, column) = code.source.position(code.offset_at(pc as u32));
+        let (line, column) = code.source.position(code.offset_at(code.start_of(pc)));
         Position {
             source: code.source.name.clone(),
             line,
@@ -328,7 +328,7 @@ impl Runtime {
             } else {
                 frame.pc
             };
-            let offset = code.offset_at(after.saturating_sub(1) as u32);
+            let offset = code.offset_at(code.start_of(after.saturating_sub(1)));
             let (line, column) = code.source.position(offset);
             let name = match code.kind {
                 CodeKind::Script => "<script>".to_string(),
@@ -366,10 +366,29 @@ impl Runtime {
         let (mut code, mut base, mut pc) = running(self);
         loop {
             let at = pc;
-            let (op, operands, next) = code.decode(at);
-            pc = next;
-            self.pc = next;
-            let mut step = self.step(op, &operands, &code, base, at, next);
+            let insn = code.insns[at];
+            let fast = match self.ic.fast {
+                true => self.fast(&insn, &code, base, at),
+                false => None,
+            };
+            let mut step = match fast {
+                Some(next) if !self.owes() => {
+                    pc = next;
+                    continue;
+                }
+                // What the instruction left owing is paid below. Only an instruction that
+                // goes on to the next leaves a debt.
+                Some(_) => {
+                    pc = at + 1;
+                    self.pc = pc;
+                    Ok(Step::Next)
+                }
+                None => {
+                    pc = at + 1;
+                    self.pc = pc;
+                    self.step(insn.op, &insn.a, &code, base, pc)
+                }
+            };
             if let Ok(Step::Goto(target)) = step
                 && target <= at
             {
@@ -444,9 +463,9 @@ impl Runtime {
     ) -> Result<Option<(Value, usize)>, Exception> {
         loop {
             let frame = self.frames.last_mut().expect("a frame is running");
-            let handler = frame.code.handler_at(thrower as u32);
+            let handler = frame.code.handler_at(frame.code.start_of(thrower));
             if let Some(handler) = handler.filter(|_| exception.terminated.is_none()) {
-                frame.pc = handler.target as usize;
+                frame.pc = frame.code.index_of(handler.target);
                 let register = frame.base + handler.register as usize;
                 self.caught = exception.at.map(|at| (exception.value.bits(), at));
                 self.stack[register] = exception.value;
@@ -608,6 +627,141 @@ impl Runtime {
         Ok(())
     }
 
+    /// Runs the instruction at `at` of the frame whose registers start at `base` when it is
+    /// one of the most common and its operands are the common ones: numbers for an operator,
+    /// a boolean for a branch, a cached global or property, a typed array's or a dense
+    /// array's element. Gives where to go on, or `None` before it changes anything, and
+    /// [`Runtime::step`] runs it. It throws nothing and calls nothing.
+    #[inline(always)]
+    fn fast(&mut self, insn: &Insn, code: &Code, base: usize, at: usize) -> Option<usize> {
+        let a = &insn.a;
+        let r = |operand: usize| base + a[operand] as usize;
+        let next = at + 1;
+        match insn.op {
+            Op::Move => {
+                let value = self.stack[r(1)].clone();
+                self.stack[r(0)] = value;
+            }
+            Op::LoadInt => self.stack[r(0)] = Value::int32(a[1].cast_signed()),
+            Op::LoadConst => self.stack[r(0)] = code.value(a[1]).clone(),
+            Op::LoadUndefined => self.stack[r(0)] = Value::UNDEFINED,
+            Op::LoadTrue => self.stack[r(0)] = Value::boolean(true),
+            Op::LoadFalse => self.stack[r(0)] = Value::boolean(false),
+            Op::LoadNull => self.stack[r(0)] = Value::NULL,
+            Op::Jump => return self.go(a[0] as usize, at),
+            Op::JumpIfTrue | Op::JumpIfFalse => {
+                let on = self.stack[r(0)].as_boolean()?;
+                return match on == (insn.op == Op::JumpIfTrue) {
+                    true => self.go(a[1] as usize, at),
+                    false => Some(next),
+                };
+            }
+            Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Mod => {
+                let (x, y) = (&self.stack[r(1)], &self.stack[r(2)]);
+                let value = arithmetic(insn.op, x, y)?;
+                self.note_operands(code, a[3], x, y);
+                self.stack[r(0)] = value;
+            }
+            Op::Lt | Op::Le | Op::Gt | Op::Ge | Op::StrictEq | Op::StrictNe => {
+                let (x, y) = (&self.stack[r(1)], &self.stack[r(2)]);
+                let (x_number, y_number) = (x.as_number()?, y.as_number()?);
+                self.note_operands(code, a[3], x, y);
+                let holds = match insn.op {
+                    Op::Lt => x_number < y_number,
+                    Op::Le => x_number <= y_number,
+                    Op::Gt => x_number > y_number,
+                    Op::Ge => x_number >= y_number,
+                    Op::StrictEq => x_number == y_number,
+                    _ => x_number != y_number,
+                };
+                self.stack[r(0)] = Value::boolean(holds);
+            }
+            Op::Inc | Op::Dec | Op::ToNumeric | Op::Neg => {
+                let value = &self.stack[r(1)];
+                let result = match (value.as_int32(), insn.op) {
+                    (Some(int), Op::Inc) => int
+                        .checked_add(1)
+                        .map_or_else(|| Value::number(f64::from(int) + 1.0), Value::int32),
+                    (Some(int), Op::Dec) => int
+                        .checked_sub(1)
+                        .map_or_else(|| Value::number(f64::from(int) - 1.0), Value::int32),
+                    (Some(int), Op::Neg) if int != 0 && int != i32::MIN => Value::int32(-int),
+                    (Some(_), Op::ToNumeric) => value.clone(),
+                    _ => {
+                        let number = value.as_double()?;
+                        Value::number(match insn.op {
+                            Op::Inc => number + 1.0,
+                            Op::Dec => number - 1.0,
+                            Op::Neg => -number,
+                            _ => number,
+                        })
+                    }
+                };
+                self.stack[r(0)] = result;
+            }
+            Op::GetGlobal | Op::GetGlobalOrUndefined => {
+                let value = self.global_quick(code, a[2])?;
+                self.stack[r(0)] = value;
+            }
+            Op::GetField => {
+                let atom = code.name(a[2]).atom();
+                let value = self.get_quick(code, a[3], &self.stack[r(1)].clone(), atom)?;
+                self.stack[r(0)] = value;
+            }
+            Op::GetElem => {
+                let (object, key) = (&self.stack[r(1)], &self.stack[r(2)]);
+                let index = key.as_int32()?;
+                let value = match self.fast_element(object, key) {
+                    Some(value) => value,
+                    None => self.typed_element(object, index)?,
+                };
+                self.stack[r(0)] = value;
+            }
+            Op::SetElem => {
+                let (object, key) = (&self.stack[r(0)], &self.stack[r(1)]);
+                let index = key.as_int32()?;
+                let (object, value) = (object.clone(), self.stack[r(2)].clone());
+                if !self.set_fast_element(&object, index, &value)
+                    && !self.set_typed_element(&object, index, &value)
+                {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        Some(next)
+    }
+
+    /// Goes to `target` from the instruction at `at`: a jump back charges its unit, when
+    /// that is all the charge does.
+    #[inline(always)]
+    fn go(&mut self, target: usize, at: usize) -> Option<usize> {
+        (target > at || self.charge_quick(1)).then_some(target)
+    }
+
+    /// Writes `value` to the element `index` of `object` when it is an array that keeps its
+    /// elements dense and has that one. Whether it did.
+    fn set_fast_element(&mut self, object: &Value, index: i32, value: &Value) -> bool {
+        let Ok(index) = usize::try_from(index) else {
+            return false;
+        };
+        let elements = match self
+            .heap
+            .payload_mut::<JsObject>(object)
+            .map(JsObject::class_mut)
+        {
+            Some(Class::Array(Some(elements))) => elements,
+            _ => return false,
+        };
+        match elements.get_mut(index) {
+            Some(slot) => {
+                *slot = value.clone();
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Runs one instruction of the frame whose registers start at `base`.
     fn step(
         &mut self,
@@ -615,7 +769,6 @@ impl Runtime {
         a: &[u32; 6],
         code: &Ref<Code>,
         base: usize,
-        at: usize,
         next: usize,
     ) -> Result<Step, Exception> {
         macro_rules! get {
@@ -629,8 +782,7 @@ impl Runtime {
                 self.stack[base + a[$operand] as usize] = value;
             }};
         }
-        let jump =
-            |operand: u32| Step::Goto(at.wrapping_add_signed(operand.cast_signed() as isize));
+        let jump = |target: u32| Step::Goto(target as usize);
         match op {
             Op::Wide | Op::ExtraWide | Op::Nop => {
                 unreachable!("a prefix or an instruction that is never encoded")
@@ -1483,6 +1635,35 @@ impl Runtime {
         }
         self.numeric(op, a, b)
     }
+}
+
+/// `x op y` for the operators `+`, `-`, `*`, `/` and `%` on two Numbers, as the general
+/// path computes it; `None` when an operand is not a Number.
+#[inline(always)]
+fn arithmetic(op: Op, x: &Value, y: &Value) -> Option<Value> {
+    if let (Some(i), Some(j)) = (x.as_int32(), y.as_int32()) {
+        let int = match op {
+            Op::Add => i.checked_add(j),
+            Op::Sub => i.checked_sub(j),
+            // A zero product is -0 when a factor is negative.
+            Op::Mul => i
+                .checked_mul(j)
+                .filter(|product| *product != 0 || (i >= 0 && j >= 0)),
+            Op::Mod if i >= 0 && j > 0 => Some(i % j),
+            _ => None,
+        };
+        if let Some(int) = int {
+            return Some(Value::int32(int));
+        }
+    }
+    let (x, y) = (x.as_number()?, y.as_number()?);
+    Some(Value::number(match op {
+        Op::Add => x + y,
+        Op::Sub => x - y,
+        Op::Mul => x * y,
+        Op::Div => x / y,
+        _ => x % y,
+    }))
 }
 
 /// The arithmetic or bitwise operator `op` on two Numbers.
