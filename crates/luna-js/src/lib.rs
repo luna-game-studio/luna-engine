@@ -38,6 +38,7 @@ pub mod regexp;
 mod runtime;
 pub mod shape;
 pub mod string;
+pub mod syntax;
 pub mod testing;
 pub mod unicode;
 
