@@ -480,6 +480,32 @@ fn an_unhandled_rejection_reaches_the_host_once() {
     assert_eq!(*seen.lock().unwrap(), ["Error: nobody"]);
 }
 
+/// How long `n` promises take to be rejected and then each handled, in one script.
+fn reject_then_handle(n: u32) -> std::time::Duration {
+    let mut rt = Runtime::new();
+    let mut cx = rt.context();
+    let source = format!(
+        "var all = []; for (let i = 0; i < {n}; i++) all.push(Promise.reject(i));
+         for (const p of all) p.catch(() => {{}}); 'done'"
+    );
+    let t = std::time::Instant::now();
+    assert_eq!(shown(&mut cx, &source), "done");
+    t.elapsed()
+}
+
+#[test]
+fn handling_rejected_promises_takes_time_linear_in_their_number() {
+    reject_then_handle(1_000);
+    let (few, many) = (reject_then_handle(10_000), reject_then_handle(80_000));
+    // Eight times the promises: about eight times the time, where a list searched at each
+    // handler would take about 64.
+    let ratio = many.as_secs_f64() / few.as_secs_f64();
+    assert!(
+        ratio < 24.0,
+        "{few:?} for 10k, {many:?} for 80k: {ratio:.1}x"
+    );
+}
+
 struct Clock(Option<f64>, TimeZone);
 
 impl luna_js::embed::Host for Clock {
