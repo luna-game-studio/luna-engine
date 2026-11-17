@@ -831,3 +831,30 @@ fn no_module_of_a_graph_runs_while_a_module_of_it_is_missing() {
     let printed = run(&files, Q_THEN_P).unwrap();
     assert_eq!(printed, "q failed\np failed: TypeError\n");
 }
+
+#[test]
+fn a_module_of_many_exports_takes_time_in_step_with_the_bytes_it_compiles() {
+    const EXPORTS: usize = 100_000;
+    let names: String = (0..EXPORTS).map(|n| format!("x as a{n}, ")).collect();
+    let files = vec![("x.js".to_string(), "export const x = 0;".to_string())];
+    let mut host = counted(&files);
+    // Exports of its own and exports of another module's, each a short name.
+    for (name, text) in [
+        ("own.js", format!("const x = 0; export {{ {names} }};")),
+        (
+            "indirect.js",
+            format!("export {{ {names} }} from './x.js';"),
+        ),
+    ] {
+        let (fuel, time) = spent(&mut host, name, &text);
+        assert!(
+            fuel >= text.len() as u64,
+            "{fuel} units for {} bytes",
+            text.len()
+        );
+        let each = time.as_nanos() as f64 / fuel as f64;
+        println!("{name}: {each} ns a unit over {fuel} units");
+        // Measured: 59 to 71 ns a unit, with a unit an export charged besides or not.
+        assert!(each < 150.0, "{name}: {each} ns a unit over {fuel} units");
+    }
+}

@@ -256,7 +256,6 @@ impl Runtime {
     /// A module record of the JavaScript `text`, of `realm`.
     fn source_module(&mut self, realm: &Ref<Realm>, name: &str, text: &str) -> Completion {
         let (body, info) = self.compile_module(name, text)?;
-        self.charge((info.locals.len() + info.indirect.len()) as u64)?;
         let env = info
             .slots
             .iter()
