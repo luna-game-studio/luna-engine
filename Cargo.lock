@@ -3414,6 +3414,7 @@ dependencies = [
  "luna-abi",
  "luna-js",
  "luna-js-num",
+ "luna-js-oracle",
 ]
 
 [[package]]

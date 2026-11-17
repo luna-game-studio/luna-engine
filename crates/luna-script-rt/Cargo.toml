@@ -15,5 +15,8 @@ luna-abi = { path = "../luna-abi" }
 libc = "0.2"
 
 [dev-dependencies]
-# The interpreter whose numbers, arrays and maps compiled code's must match.
+# The interpreter whose arrays and maps compiled code's must match, and whose typed arrays
+# store floats as compiled code does.
 luna-js = { path = "../luna-js", default-features = false }
+# The reference for the numbers: official QuickJS.
+luna-js-oracle = { path = "../luna-js-oracle" }
