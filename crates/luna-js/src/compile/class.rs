@@ -1,6 +1,8 @@
 //! Classes: their constructors, methods, fields, private names and static blocks, and
 //! `super`.
 
+use std::collections::HashMap;
+
 use crate::syntax::ast::GetSpan;
 use crate::syntax::ast::*;
 
@@ -77,7 +79,7 @@ impl<'a> Compiler<'a, '_> {
         dst: Reg,
     ) -> Compiled {
         // Each private name is made before anything of the class runs.
-        let mut privates: Vec<(&'a str, u32)> = Vec::new();
+        let mut privates: HashMap<&'a str, u32> = HashMap::new();
         for element in &class.body.body {
             let key = match element {
                 ClassElement::MethodDefinition(method) => &method.key,
@@ -85,13 +87,13 @@ impl<'a> Compiler<'a, '_> {
                 ClassElement::StaticBlock(_) => continue,
             };
             if let PropertyKey::PrivateIdentifier(private) = key
-                && !privates.iter().any(|(name, _)| *name == private.name)
+                && !privates.contains_key(private.name)
             {
                 let register = self.temp();
                 let description = self.name_const(&format!("#{}", private.name));
                 self.emit(Op::NewPrivateName, &[register, description]);
                 let id = self.hide(register);
-                privates.push((private.name, id));
+                privates.insert(private.name, id);
             }
         }
         self.class_privates
@@ -283,8 +285,7 @@ impl<'a> Compiler<'a, '_> {
 
     /// The hidden value that is the private name `name` where the code being compiled is.
     fn private_name(&mut self, name: &str) -> u32 {
-        let mut classes = self.classes.iter().rev().flatten();
-        if let Some((_, id)) = classes.find(|(private, _)| *private == name) {
+        if let Some(id) = self.classes.iter().rev().find_map(|class| class.get(name)) {
             return *id;
         }
         // In an eval's code: a class around the eval's call.

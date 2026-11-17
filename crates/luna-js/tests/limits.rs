@@ -1968,3 +1968,51 @@ fn a_built_in_that_iterates_closes_no_iterator_when_the_call_ends_out_of_memory(
         assert_eq!(global_number(&mut host, "closed"), 0.0, "{call}");
     }
 }
+
+/// How long a unit of fuel takes to compile `text` as `goal`; the least of three runs.
+fn compile_time_per_unit(text: &str, goal: luna_js::front::Goal) -> f64 {
+    (0..3)
+        .map(|_| {
+            let mut host = with_fuel(1 << 40);
+            let (before, start) = (host.rt.fuel_used(), std::time::Instant::now());
+            host.rt.compile("work.js", text, goal).unwrap();
+            let units = host.rt.fuel_used() - before;
+            start.elapsed().as_secs_f64() / units as f64
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+#[test]
+fn a_compile_of_many_names_takes_about_the_time_its_fuel_buys() {
+    use luna_js::front::Goal;
+    let names = |each: &dyn Fn(usize) -> String| (0..40_000).map(each).collect::<String>();
+    let works = [
+        // Private names, each declared and read.
+        (
+            format!(
+                "class C {{ {} m() {{ {} }} }}",
+                names(&|n| format!("#p{n}; ")),
+                names(&|n| format!("this.#p{n}; "))
+            ),
+            Goal::Script,
+        ),
+        // Imports, each from a module of its own.
+        (
+            names(&|n| format!("import {{ a{n} }} from 'm{n}';\n")),
+            Goal::Module,
+        ),
+        // Imports exported again.
+        (
+            (0..100_000)
+                .map(|n| format!("import {{ a{n} }} from 'm';\nexport {{ a{n} }};\n"))
+                .collect(),
+            Goal::Module,
+        ),
+    ];
+    for (text, goal) in works {
+        let each = compile_time_per_unit(&text, goal);
+        // Measured (Intel Core i5-14490F, debug): about 0.1 µs a unit; 9.7 µs for the
+        // private names and over 1 µs for the imports while each was looked for in a list.
+        assert!(each < 1e-6, "{}: {each:e} s a unit", &text[..40]);
+    }
+}

@@ -38,7 +38,7 @@ pub(crate) enum Slot {
 }
 
 /// A module request: the specifier and the import attributes, sorted by key.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct Request {
     pub(crate) specifier: String,
     pub(crate) attributes: Vec<(String, String)>,

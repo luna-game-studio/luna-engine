@@ -234,9 +234,9 @@ struct Compiler<'a, 'r> {
     hidden: Vec<(ScopeId, Reg)>,
     /// The private names of the class bodies being compiled, the innermost last: each
     /// name, with the hidden value that is its private name.
-    classes: Vec<Vec<(&'a str, u32)>>,
+    classes: Vec<HashMap<&'a str, u32>>,
     /// The private names of each class body, by its scope.
-    class_privates: std::collections::HashMap<ScopeId, Vec<(&'a str, u32)>>,
+    class_privates: std::collections::HashMap<ScopeId, HashMap<&'a str, u32>>,
     /// In a module's function: the register of the variable reference of its `export
     /// default` expression's binding, when it has one.
     default_cell: Option<Reg>,

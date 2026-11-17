@@ -1,6 +1,8 @@
 //! Modules: their import and export entries, the function that makes their function
 //! declarations at the link, and their body.
 
+use std::collections::HashMap;
+
 use crate::syntax::ast::*;
 use crate::syntax::scope::{SymbolFlags, SymbolId};
 use crate::syntax::visit::{Visit, walk};
@@ -115,6 +117,7 @@ impl<'a> Compiler<'a, '_> {
 
         // The records' entries.
         let mut requests: Vec<Request> = Vec::new();
+        let mut request_at: HashMap<Request, u32> = HashMap::new();
         let mut request =
             |source: &StringLiteral, with: &Option<crate::syntax::Box<WithClause>>| {
                 let mut attributes: Vec<(String, String)> = with
@@ -135,17 +138,19 @@ impl<'a> Compiler<'a, '_> {
                     specifier: js_text(source.value().units().into_iter()),
                     attributes,
                 };
-                match requests.iter().position(|r| *r == request) {
-                    Some(at) => at as u32,
+                match request_at.get(&request) {
+                    Some(&at) => at,
                     None => {
+                        let at = requests.len() as u32;
+                        request_at.insert(request.clone(), at);
                         requests.push(request);
-                        requests.len() as u32 - 1
+                        at
                     }
                 }
             };
         let mut imports = Vec::new();
         // The import of each import binding: its request and the name it imports.
-        let mut imported: Vec<(SymbolId, u32, Option<Name>)> = Vec::new();
+        let mut imported: HashMap<SymbolId, (u32, Option<Name>)> = HashMap::new();
         let mut locals = Vec::new();
         let mut indirect = Vec::new();
         let mut stars = Vec::new();
@@ -168,7 +173,7 @@ impl<'a> Compiler<'a, '_> {
                         };
                         let symbol = local.symbol_id.get().expect("an import binding");
                         imports.push((at, name.clone(), slot_of(symbol)));
-                        imported.push((symbol, at, name));
+                        imported.insert(symbol, (at, name));
                     }
                 }
                 Statement::ExportAllDeclaration(export) => {
@@ -205,10 +210,10 @@ impl<'a> Compiler<'a, '_> {
                             let message = format!("'{}' is not defined", local.name);
                             return Err(crate::front::SyntaxError::new(message, local.span.start));
                         };
-                        match imported.iter().find(|(s, ..)| *s == symbol) {
+                        match imported.get(&symbol) {
                             // A re-export of an import is the other module's binding, or
                             // its namespace.
-                            Some((_, at, name)) => indirect.push((exported, *at, name.clone())),
+                            Some((at, name)) => indirect.push((exported, *at, name.clone())),
                             None => locals.push((exported, slot_of(symbol))),
                         }
                     }
