@@ -138,6 +138,29 @@ fn a_cached_assignment_adds_no_property_to_an_object_that_stopped_being_extensib
 }
 
 #[test]
+fn a_megamorphic_write_site_never_writes_what_a_read_site_found() {
+    // Read sites fill the runtime's megamorphic table with the slots they read, writable or
+    // not; a write site past four shapes does not take them.
+    let printed = run(
+        &mut Host::new(),
+        "'use strict';
+         function set(o, v) { try { o.e = v; return 'set'; } catch (e) { return e.name; } }
+         function get(o) { return o.e; }
+         for (var i = 0; i < 8; i++) { var o = { e: 0 }; o['k' + i] = i; set(o, 1); get(o); }
+         var frozen = Object.freeze({ e: 0 }); get(frozen); get(frozen);
+         var readOnly = Object.defineProperty({ k: 1 }, 'e', { value: 0, writable: true });
+         Object.defineProperty(readOnly, 'e', { writable: false }); get(readOnly);
+         var array = [1, 2, 3]; function len(a) { return a.length; } len(array);
+         function setLength(o, v) { o.length = v; }
+         for (var i = 0; i < 8; i++) { var p = { length: 0 }; p['k' + i] = i; setLength(p, 1); }
+         setLength(array, 1);
+         print(set(frozen, 2), frozen.e, set(readOnly, 2), readOnly.e, array.length, array[1]);",
+    )
+    .0;
+    assert_eq!(printed, "TypeError 0 TypeError 0 1 undefined\n");
+}
+
+#[test]
 fn deleting_a_property_moves_the_object_to_its_own_shape_and_the_site_misses() {
     let mut host = Host::new();
     run(

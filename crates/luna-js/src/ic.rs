@@ -533,7 +533,13 @@ impl Runtime {
         };
         let site = code.ic.property(slot);
         let atom = key.atom();
-        if let Some(entry) = self.lookup(site, shape, atom) {
+        // The megamorphic table holds the slots read sites found, writable or not: a write
+        // site past its four shapes takes the general path.
+        let entry = match site.used.get() {
+            MEGAMORPHIC => None,
+            _ => self.lookup(site, shape, atom),
+        };
+        if let Some(entry) = entry {
             let object = base.to_ref::<JsObject>().expect("an object");
             match entry.handler {
                 Handler::Own => {
