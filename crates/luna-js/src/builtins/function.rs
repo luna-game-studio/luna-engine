@@ -2,6 +2,7 @@
 
 use super::arg;
 use crate::atom::{Atom, Name};
+use crate::bytecode::CodeKind;
 use crate::heap::Value;
 use crate::limits::MAX_ARGUMENTS;
 use crate::object::{
@@ -41,14 +42,15 @@ pub(super) fn install(rt: &mut Runtime) {
 }
 
 /// Makes the constructor `name` of the functions whose prototype is `prototype`, which
-/// compiles them from text: not yet, it throws. Its prototype is `%Function%`.
+/// compiles them from text. Its prototype is `%Function%`.
 pub(super) fn from_text(
     rt: &mut Runtime,
     name: &str,
     prototype: &crate::object::Object,
     which: Intrinsic,
 ) {
-    let constructor = rt.native_constructor(name, 1, construct, construct, Value::UNDEFINED);
+    let data = Value::int32(which as i32);
+    let constructor = rt.native_constructor(name, 1, construct, construct, data);
     rt.set_intrinsic(which, constructor.clone().into());
     let function = rt.intrinsic(Intrinsic::Function);
     let set = rt.set_prototype_of(&constructor, &function);
@@ -63,11 +65,63 @@ pub(super) fn from_text(
     rt.define(prototype, &key, constructor.into(), Flags::CONFIGURABLE);
 }
 
-/// `Function(...)`: compiling a function from text.
-fn construct(call: &mut Call<'_>, _: Value, _: &[Value]) -> Completion {
-    Err(call
-        .rt
-        .type_error("a function made from text is not supported yet"))
+/// ECMA-262's CreateDynamicFunction: `Function(...)` and the constructors of generator,
+/// async and async generator functions, which compile a function from the text of its
+/// parameters and of its body.
+fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
+    let which = match call.data.as_int32() {
+        Some(which) if which == Intrinsic::GeneratorFunction as i32 => Intrinsic::GeneratorFunction,
+        Some(which) if which == Intrinsic::AsyncFunction as i32 => Intrinsic::AsyncFunction,
+        Some(which) if which == Intrinsic::AsyncGeneratorFunction as i32 => {
+            Intrinsic::AsyncGeneratorFunction
+        }
+        _ => Intrinsic::Function,
+    };
+    let (prefix, kind, fallback) = match which {
+        Intrinsic::GeneratorFunction => (
+            "function*",
+            CodeKind::Generator,
+            Intrinsic::GeneratorFunctionPrototype,
+        ),
+        Intrinsic::AsyncFunction => (
+            "async function",
+            CodeKind::Async,
+            Intrinsic::AsyncFunctionPrototype,
+        ),
+        Intrinsic::AsyncGeneratorFunction => (
+            "async function*",
+            CodeKind::AsyncGenerator,
+            Intrinsic::AsyncGeneratorFunctionPrototype,
+        ),
+        _ => ("function", CodeKind::Function, Intrinsic::FunctionPrototype),
+    };
+    let rt = &mut *call.rt;
+    let mut strings = Vec::with_capacity(args.len());
+    for arg in args {
+        strings.push(rt.to_string(arg)?);
+    }
+    rt.can_compile_strings()?;
+    // The text is made outside the heap: its room is taken before.
+    let length: usize = strings.iter().map(|string| 3 * string.len() + 1).sum();
+    let _room = rt.room(2 * length as u64 + 64)?;
+    let mut texts: Vec<String> = strings.iter().map(crate::testing::text).collect();
+    let body = texts.pop().unwrap_or_default();
+    let params = texts.join(",");
+    let head = format!("{prefix} anonymous(");
+    let open = head.len() as u32 - 1;
+    let close = (head.len() + params.len() + 2) as u32;
+    let source = format!("{head}{params}\n) {{\n{body}\n}}");
+    let code = rt.compile_function(&source, kind, (open, close, close + 1))?;
+    let new_target = match call.new_target.is_undefined() {
+        true => rt.intrinsic(which),
+        false => call.new_target.clone(),
+    };
+    let proto = rt.prototype_from_constructor(&new_target, fallback)?;
+    let function = rt.closure(code, Value::UNDEFINED, Value::UNDEFINED);
+    if proto.bits() != rt.intrinsic(fallback).bits() {
+        rt.set_prototype_of(&function, &proto)?;
+    }
+    Ok(function.into())
 }
 
 fn not_a_function(rt: &mut Runtime, method: &str) -> Exception {

@@ -198,7 +198,7 @@ pub const CHARGES: [Charge; 33] = [
     },
     Charge {
         work: "CreateListFromArrayLike",
-        per: "element (Function.prototype.apply, and until iteration Object.fromEntries and AggregateError)",
+        per: "element (Function.prototype.apply and Reflect)",
     },
     Charge {
         work: "a bound function's call",

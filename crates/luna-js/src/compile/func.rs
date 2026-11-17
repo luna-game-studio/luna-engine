@@ -44,7 +44,33 @@ impl<'a> Compiler<'a, '_> {
             };
             scoping.scope_ancestors(from).find(owns)
         };
-        references.filter_map(owner).collect()
+        let mut owners: Vec<ScopeId> = references.filter_map(owner).collect();
+        // An eval may name it too.
+        let owns = |scope: &ScopeId| {
+            let flags = scoping.scope_flags(*scope);
+            flags.contains(ScopeFlags::Function) && !flags.contains(ScopeFlags::Arrow)
+        };
+        let calls = self.eval_calls.values();
+        owners.extend(calls.filter_map(|call| scoping.scope_ancestors(*call).find(owns)));
+        owners
+    }
+
+    /// The references to `arguments` that no function but arrows is around.
+    pub(super) fn functions_naming_arguments_at_top(&self) -> Vec<oxc_semantic::ReferenceId> {
+        let scoping = self.scoping();
+        let unresolved = scoping.root_unresolved_references();
+        let references = unresolved.get("arguments").into_iter().flatten();
+        let owned = |reference: &&oxc_semantic::ReferenceId| {
+            let from = scoping.get_reference(**reference).scope_id();
+            scoping.scope_ancestors(from).any(|scope| {
+                let flags = scoping.scope_flags(scope);
+                flags.contains(ScopeFlags::Function) && !flags.contains(ScopeFlags::Arrow)
+            })
+        };
+        references
+            .filter(|reference| !owned(reference))
+            .copied()
+            .collect()
     }
 
     /// The register of this function that holds the variable reference of `outer`, a
@@ -62,7 +88,7 @@ impl<'a> Compiler<'a, '_> {
 
     /// The register of the function being compiled that holds the variable reference of
     /// `outer`, which a function nested in it captures.
-    fn cell_of(&mut self, outer: Outer) -> Reg {
+    pub(super) fn cell_of(&mut self, outer: Outer) -> Reg {
         let here = self.f().scope;
         match outer {
             Outer::Symbol(symbol) => {
@@ -103,8 +129,10 @@ impl<'a> Compiler<'a, '_> {
 
     /// The function nearest the code being compiled that is not an arrow: what `this`,
     /// `super` and `new.target` are those of.
-    fn this_function(&self) -> usize {
-        let index = self.funcs.iter().rposition(|f| !f.kind.is_arrow());
+    pub(super) fn this_function(&self) -> usize {
+        // An eval's code has those of its caller, which its hidden values hold.
+        let own = |f: &Func| !f.kind.is_arrow() || f.kind == CodeKind::Eval;
+        let index = self.funcs.iter().rposition(own);
         index.expect("the script is not an arrow")
     }
 
@@ -125,6 +153,9 @@ impl<'a> Compiler<'a, '_> {
     /// A register that holds the method `super` refers to in the code being compiled.
     pub(super) fn super_function(&mut self) -> Reg {
         let index = self.this_function();
+        if let Some(id) = self.funcs[index].callee {
+            return self.hidden(id);
+        }
         if index + 1 == self.funcs.len() {
             let register = self.temp();
             self.emit(Op::LoadCallee, &[register]);
@@ -146,20 +177,23 @@ impl<'a> Compiler<'a, '_> {
         self.hidden(id)
     }
 
-    /// How the code being compiled reaches `arguments`, when a function around it has one.
-    pub(super) fn arguments_binding(&mut self) -> Option<Var> {
+    /// How the code being compiled reaches `arguments`, when a function around it has one,
+    /// and that function's scope.
+    pub(super) fn arguments_binding(&mut self) -> Option<(Var, ScopeId)> {
         let owner = self.funcs.iter().rev().find(|f| !f.kind.is_arrow())?;
-        if owner.kind == CodeKind::Script {
+        if owner.scope == self.scoping().root_scope_id() {
+            // A script's or a module's top level: `arguments` is a global's name there.
             return None;
         }
         let scope = owner.scope;
-        Some(Var::Cell(match scope == self.f().scope {
+        let var = Var::Cell(match scope == self.f().scope {
             true => self
                 .f()
                 .arguments
                 .expect("the function has its own arguments"),
             false => self.capture(Outer::Arguments(scope)),
-        }))
+        });
+        Some((var, scope))
     }
 
     /// Compiles a function and leaves its function object in `dst`.
@@ -244,7 +278,7 @@ impl<'a> Compiler<'a, '_> {
     }
 
     /// Compiles a function to its code and what it captures, in the order it numbers them.
-    fn function(
+    pub(super) fn function(
         &mut self,
         definition: &Definition<'a, '_>,
     ) -> Compiled<(crate::heap::Ref<Code>, Vec<Outer>)> {
@@ -353,6 +387,14 @@ impl<'a> Compiler<'a, '_> {
             self.callee_name(id);
         }
         let mark = self.enter_scope(scope);
+        let var_object = self.var_objects.contains(&scope);
+        if var_object {
+            // What the evals the function calls declare.
+            let object = self.temp();
+            self.emit(Op::NewVarScope, &[object]);
+            let id = self.hide(object);
+            self.dynamic.push((scope, id));
+        }
 
         if own_arguments {
             let (object, cell) = (self.temp(), self.temp());
@@ -369,6 +411,7 @@ impl<'a> Compiler<'a, '_> {
             }
         }
         if !simple {
+            self.f().in_params = true;
             for (register, item) in (0..).zip(&params.items) {
                 if let Some(initializer) = &item.initializer {
                     let given = self.label();
@@ -385,6 +428,7 @@ impl<'a> Compiler<'a, '_> {
                 self.emit(Op::CreateRest, &[array, count]);
                 self.bind_pattern(&rest.rest.argument, array)?;
             }
+            self.f().in_params = false;
         }
 
         match &definition.body {
@@ -402,6 +446,9 @@ impl<'a> Compiler<'a, '_> {
                 self.position(expression.span());
                 self.return_value(expression)?;
             }
+        }
+        if var_object {
+            self.dynamic.pop();
         }
         self.exit_scope(scope, mark);
 
@@ -586,7 +633,7 @@ impl<'a> Compiler<'a, '_> {
     fn tail_calls(&mut self) -> bool {
         let f = self.f();
         f.strict
-            && f.kind != CodeKind::Script
+            && !matches!(f.kind, CodeKind::Script | CodeKind::Eval)
             && !f.kind.suspends()
             && f.this_cell.is_none()
             && f.control
@@ -621,6 +668,9 @@ impl<'a> Compiler<'a, '_> {
                     && !call.callee.is_super()
                     && !call.arguments.iter().any(Argument::is_spread) =>
             {
+                if let Some(&site) = self.eval_calls.get(&call.span.start) {
+                    return self.tail_eval(call, site);
+                }
                 let (callee, this, first) = self.call_parts(call)?;
                 self.position(call.span);
                 let count = call.arguments.len() as u32;
@@ -817,7 +867,19 @@ impl<'a> Compiler<'a, '_> {
             self.emit(Op::Rethrow, &[exception]);
             self.bind(block);
             self.f().finalizers += 1;
+            // What the block's statements give is not the statement's value.
+            let completion = self.f().completion;
+            let kept = completion.map(|completion| {
+                let kept = self.temp();
+                self.emit(Op::Move, &[kept, completion]);
+                // A `break` out of the block leaves the block's own value.
+                self.emit(Op::LoadUndefined, &[completion]);
+                kept
+            });
             self.block(finalizer)?;
+            if let (Some(completion), Some(kept)) = (completion, kept) {
+                self.emit(Op::Move, &[completion, kept]);
+            }
             self.f().finalizers -= 1;
             self.emit(Op::Ret, &[ret]);
         }
@@ -850,6 +912,11 @@ impl Func<'_> {
             this_cell: None,
             callee: None,
             async_records: Vec::new(),
+            completion: None,
+            in_params: false,
+            in_field: false,
+            eval_nodes: std::collections::HashMap::new(),
+            outer_node: None,
         }
     }
 }

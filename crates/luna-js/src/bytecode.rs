@@ -10,8 +10,9 @@
 
 use std::collections::HashMap;
 use std::fmt::Write;
+use std::rc::Rc;
 
-use crate::atom::Name;
+use crate::atom::{Atom, Name};
 use crate::heap::{Accounted, Kind, Nothing, Ref, Trace, Tracer, Value};
 use crate::runtime::Runtime;
 use crate::string::JsString;
@@ -389,6 +390,41 @@ ops! {
     /// Gives the global `var` twin of a function declared in a block the value in the
     /// register, when the script's instantiation made the twin.
     SetGlobalTwin(Const, Reg);
+    /// `import(specifier, options)`: the result, the specifier, the options.
+    ImportCall(Reg, Reg, Reg);
+    /// `import.meta` of the module whose variable reference is in the second register.
+    ImportMeta(Reg, Reg);
+    /// A call of what a name `eval` resolves to: the result, the function, `this`, the
+    /// first argument's register, their count, and the constant that describes the scope
+    /// of the call for the code a direct eval compiles.
+    CallEval(Reg, Reg, Reg, Reg, Count, Const);
+    /// `CallEval` with the arguments in an array, for a call with a spread argument.
+    CallEvalArray(Reg, Reg, Reg, Reg, Const);
+    /// Where a name is found among the objects of `with` statements and the variables an
+    /// eval declared: the first register, while it holds `undefined`, becomes the object in
+    /// the second when that has the named binding.
+    ScopeFind(Reg, Reg, Const);
+    /// Reads the named binding of the object in the second register, which `ScopeFind`
+    /// found: `undefined`, or in strict code a `ReferenceError`, once it is gone.
+    ScopeGet(Reg, Reg, Const);
+    /// Assigns the named binding of the object in the first register.
+    ScopeSet(Reg, Const, Reg);
+    /// `delete name` for a binding of the object in the second register.
+    ScopeDelete(Reg, Reg, Const);
+    /// The `this` of a call of a name found in the object in the second register: the
+    /// object of a `with` statement, else `undefined`.
+    ScopeThis(Reg, Reg);
+    /// A new object for the variables a sloppy direct eval declares in a function.
+    NewVarScope(Reg);
+    /// Declares a variable of an eval's in the object of its function's variables, as
+    /// `undefined` unless it has the variable already.
+    ScopeDeclare(Reg, Const);
+    /// Binds a function an eval declares in the object of its function's variables.
+    ScopeDefine(Reg, Const, Reg);
+    /// The object a `with` statement is about: a `TypeError` for `null` and `undefined`.
+    WithObject(Reg, Reg);
+    /// Jumps unless the register holds the current realm's `eval`.
+    JumpIfNotEval(Reg, Jump);
 }
 
 impl Op {
@@ -409,6 +445,99 @@ pub enum Constant {
     /// A tagged template's strings: each cooked one (`None` where an escape is invalid), and
     /// each raw one.
     Template(Box<[Option<JsString>]>, Box<[JsString]>),
+    /// The scope a direct eval runs in.
+    Eval(Box<EvalScope>),
+}
+
+/// The scope of a direct eval's call, as the code the eval compiles reaches it: the
+/// bindings visible there, the objects names may be found in, and where the eval's own
+/// variables go. Registers are the calling frame's, as the compiler names them: one from
+/// `LATE` on is the register `late + (named - LATE)`.
+pub struct EvalScope {
+    /// Whether the code that calls is strict: then so is the eval's.
+    pub strict: bool,
+    /// The innermost scope of the call, which leads to those around it.
+    pub chain: Option<Rc<EvalNode>>,
+    /// How many scopes of `chain`, from the innermost, are in the variable scope of the
+    /// call: a lexical binding of those a `var` of the eval's may not have the name of.
+    pub var_region: u32,
+    /// In sloppy code in a function: the register of the object that takes the variables
+    /// the eval declares; `None` when they are the global object's.
+    pub var_object: Option<u32>,
+    /// In a derived class's constructor: the register of the variable reference of `this`.
+    pub this_cell: Option<u32>,
+    /// In a function that is not an arrow: the register of the function, whose home object
+    /// `super` starts from.
+    pub callee: Option<u32>,
+    /// Whether `new.target` may be used: the call is in a function.
+    pub new_target: bool,
+    /// Whether `super()` may be called: the call is in a derived class's constructor.
+    pub super_call: bool,
+    /// Whether the call is in the parameters of a function that has an `arguments`
+    /// object, which a `var` of the eval's may not name then.
+    pub parameters: bool,
+    /// Whether the call is in the value of a class's field, where the eval's code may not
+    /// name `arguments`.
+    pub field: bool,
+    /// The first late register of the calling function, set when it is assembled.
+    pub late: u32,
+    /// The bytes of the scopes of `chain` this call made, which its code counts: scopes are
+    /// shared by the calls of a function in them.
+    pub own: u64,
+}
+
+impl EvalScope {
+    /// The register the compiler named `named`.
+    pub fn register(&self, named: u32) -> u32 {
+        match named >= LATE {
+            true => self.late + (named - LATE),
+            false => named,
+        }
+    }
+}
+
+/// One scope of an [`EvalScope`], as a function reaches it.
+pub struct EvalNode {
+    /// Its bindings, by name.
+    pub bindings: HashMap<Atom, EvalBinding>,
+    /// The registers of the objects of a `with` statement or of a function's eval variables
+    /// a name is looked for in after the bindings.
+    pub objects: Vec<u32>,
+    /// The private names of a class's body, without their `#`, each with the register of
+    /// its value.
+    pub private: HashMap<String, u32>,
+    /// The variable scope it is in, by a number the compiler gives.
+    pub var_scope: u32,
+    /// How many scopes from this one out are in its variable scope.
+    pub region: u32,
+    /// The scope around it.
+    pub parent: Option<Rc<EvalNode>>,
+}
+
+impl EvalNode {
+    /// The scopes from this one out.
+    pub fn chain(&self) -> impl Iterator<Item = &EvalNode> {
+        std::iter::successors(Some(self), |node| node.parent.as_deref())
+    }
+
+    /// The bytes it is counted as.
+    pub fn size(&self) -> u64 {
+        64 + 48 * (self.bindings.len() + self.private.len()) as u64 + 4 * self.objects.len() as u64
+    }
+}
+
+/// A binding an eval's code may reach.
+pub struct EvalBinding {
+    pub name: Name,
+    /// The register of its variable reference.
+    pub register: u32,
+    /// A `let`, `const` or class: not initialised before its declaration runs, and no `var`
+    /// of an eval in its scope may have its name.
+    pub lexical: bool,
+    /// Assigning to it throws.
+    pub constant: bool,
+    /// Assigning to it does nothing: the name of a function expression in sloppy code.
+    pub quiet: bool,
 }
 
 /// Where an instruction range hands an exception to.
@@ -497,12 +626,17 @@ pub enum CodeKind {
     AsyncArrow,
     /// An async generator function or method.
     AsyncGenerator,
+    /// The code of an eval: `this` and `new.target` are those of where it is called.
+    Eval,
 }
 
 impl CodeKind {
     /// Whether the code is an arrow's: `this` and `new.target` are where it was made.
     pub fn is_arrow(self) -> bool {
-        matches!(self, CodeKind::Arrow | CodeKind::AsyncArrow)
+        matches!(
+            self,
+            CodeKind::Arrow | CodeKind::AsyncArrow | CodeKind::Eval
+        )
     }
 
     /// Whether a call of the code gives a promise its frame settles.
@@ -588,15 +722,26 @@ pub struct Globals {
     /// each made only where no global lexical binding has the name and the global object
     /// can take it, and skipped, with no error, otherwise.
     pub twins: Vec<Name>,
+    /// Whether the bindings may be deleted: those an eval declares.
+    pub deletable: bool,
 }
 
 impl Accounted for Code {
-    const SIZE: u64 = 264;
+    const SIZE: u64 = 272;
 
     fn extra(&self) -> u64 {
         let tables = 16 * self.constants.len() + 16 * self.handlers.len();
         let calls = 8 * self.callees.len();
+        let scopes: u64 = self
+            .constants
+            .iter()
+            .map(|constant| match constant {
+                Constant::Eval(scope) => scope.own,
+                _ => 0,
+            })
+            .sum();
         (self.bytes.len() + tables + calls + self.positions.len() + self.feedback.len()) as u64
+            + scopes
     }
 }
 
@@ -747,6 +892,9 @@ pub fn disassemble(rt: &Runtime, code: &Code) -> String {
                         Some(string) => write!(text, "{separator}{string:?}"),
                         None => write!(text, "{separator}{value:?}"),
                     },
+                    Constant::Eval(scope) => {
+                        write!(text, "{separator}eval scope of {}", scope.var_region)
+                    }
                 },
             };
         }
@@ -918,7 +1066,7 @@ impl Builder {
                 Some(string) => ConstantKey::String(string),
                 None => ConstantKey::Bits(value.bits()),
             },
-            Constant::Code(_) | Constant::Template(..) => {
+            Constant::Code(_) | Constant::Template(..) | Constant::Eval(_) => {
                 self.constants.push(constant);
                 return self.constants.len() as u32 - 1;
             }
@@ -1060,6 +1208,12 @@ impl Builder {
             number(((moved << 1) ^ (moved >> 31)).cast_unsigned());
             (last_pc, last_offset) = (pc, offset);
         }
+        let mut constants = self.constants;
+        for constant in &mut constants {
+            if let Constant::Eval(scope) = constant {
+                scope.late = most;
+            }
+        }
         Assembled {
             bytes: bytes.into(),
             registers: most + late,
@@ -1067,7 +1221,7 @@ impl Builder {
             positions: encoded.into(),
             feedback: self.feedback.into(),
             callees: self.callees.into(),
-            constants: self.constants.into(),
+            constants: constants.into(),
         }
     }
 }

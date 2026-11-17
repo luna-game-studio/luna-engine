@@ -127,10 +127,13 @@ fn a_negative_test_does_not_pass_on_an_error_for_what_is_not_supported_yet() {
     };
     let tests = [
         // No syntax error, but syntax the compiler does not take yet.
-        ("test/language/a/unsupported.js", negative("import('a');")),
+        (
+            "test/language/a/unsupported.js",
+            negative("import.source('a');"),
+        ),
         (
             "test/language/a/unsupported-module.js",
-            negative("export var a;").replace("---*/", "flags: [module]\n---*/"),
+            negative("import source a from 'a';").replace("---*/", "flags: [module]\n---*/"),
         ),
         // A syntax error in such syntax is one all the same.
         (
@@ -168,7 +171,7 @@ fn a_negative_test_does_not_pass_on_an_error_for_what_is_not_supported_yet() {
     assert!(
         report.failures[1]
             .1
-            .contains("a module's syntax is not supported yet"),
+            .contains("an import phase is not supported yet"),
         "{:?}",
         report.failures[1]
     );
@@ -349,16 +352,7 @@ fn show(name: &str, counts: Counts) {
 #[test]
 fn the_sample_runs() {
     let mut run = Run::at_the_pin().unwrap();
-    let scope = run.scope().unwrap();
-    let (intl, ecma262): (Vec<String>, Vec<String>) = scope
-        .into_iter()
-        .partition(|path| path.starts_with("test/intl402/"));
-    // Without Intl, intl402 is not run.
-    let intl = match cfg!(feature = "intl") {
-        true => sample(&intl, 100),
-        false => Vec::new(),
-    };
-    run.only = Some([sample(&ecma262, 500), intl].concat());
+    run.only = Some(the_sample(&run));
     if std::env::var_os("LUNA_JS_PRUNE_KNOWN").is_some() {
         // Rewrites the list without the tests that pass now, the others under what each
         // waits for. A failing test the list does not have is not added: it fails below.
@@ -385,11 +379,96 @@ fn the_sample_runs() {
     );
 }
 
+/// The tests of the sample: 500 of ECMA-262's scope and 100 of ECMA-402's, each evenly
+/// spaced through the sorted list of them at the pin.
+fn the_sample(run: &Run) -> Vec<String> {
+    let scope = run.scope().unwrap();
+    let (intl, ecma262): (Vec<String>, Vec<String>) = scope
+        .into_iter()
+        .partition(|path| path.starts_with("test/intl402/"));
+    // Without Intl, intl402 is not run.
+    let intl = match cfg!(feature = "intl") {
+        true => sample(&intl, 100),
+        false => Vec::new(),
+    };
+    [sample(&ecma262, 500), intl].concat()
+}
+
+/// Each entry of `known_failures.toml`: the test, and the reason it is listed under.
+fn known_entries(known: &str) -> Vec<(String, String, String)> {
+    let mut entries = Vec::new();
+    let mut table = String::new();
+    for line in known.lines().filter(|line| !line.starts_with('#')) {
+        if let Some(name) = line.strip_prefix('[') {
+            table = name.trim_end_matches(']').trim_matches('"').to_string();
+        } else if let Some((path, slice)) = line.split_once(" = ") {
+            let unquoted = |text: &str| text.trim().trim_matches('"').to_string();
+            entries.push((unquoted(path), table.clone(), unquoted(slice)));
+        }
+    }
+    entries
+}
+
+#[test]
+fn every_known_failure_has_a_reason_and_still_fails() {
+    let mut run = Run::at_the_pin().unwrap();
+    let entries = known_entries(&run.known_failures);
+    let sampled = the_sample(&run);
+    for (path, table, slice) in &entries {
+        assert!(
+            !table.is_empty() && !slice.is_empty(),
+            "{path} is listed without a reason"
+        );
+        assert!(
+            sampled.contains(path),
+            "{path} is listed but not in the sample"
+        );
+    }
+    run.known_failures = String::new();
+    run.only = Some(entries.iter().map(|(path, ..)| path.clone()).collect());
+    let report = run.run(threads()).unwrap();
+    let failing: Vec<&String> = report.failures.iter().map(|(path, _)| path).collect();
+    for (path, ..) in &entries {
+        assert!(failing.contains(&path), "{path} is listed but passes");
+    }
+}
+
+/// The sample's tests pass and fail in the sample run as they do in the full run: the
+/// sample stands for the scope.
+#[test]
+#[ignore = "the whole of test262 in scope: minutes"]
+fn the_sample_run_matches_the_full_runs_counts_for_its_tests() {
+    let mut run = Run::at_the_pin().unwrap();
+    run.known_failures = String::new();
+    let full = run.run(threads()).unwrap();
+    run.only = Some(the_sample(&run));
+    let sampled = run.run(threads()).unwrap();
+    let sample = run.only.clone().unwrap();
+    let failing_in = |report: &luna_js::testing::test262::Report| {
+        let mut failing: Vec<String> = report
+            .failures
+            .iter()
+            .map(|(path, _)| path.clone())
+            .filter(|path| sample.contains(path))
+            .collect();
+        failing.sort();
+        failing
+    };
+    assert_eq!(failing_in(&sampled), failing_in(&full));
+}
+
 /// Every test in scope: the counts per directory go to `target/test262/report.json`.
 #[test]
 #[ignore = "the whole of test262 in scope: minutes"]
 fn the_full_run() {
-    let run = Run::at_the_pin().unwrap();
+    let mut run = Run::at_the_pin().unwrap();
+    // Only the tests under the paths `LUNA_JS_ONLY` names, with commas between them.
+    if let Ok(only) = std::env::var("LUNA_JS_ONLY") {
+        let prefixes: Vec<&str> = only.split(',').filter(|p| !p.is_empty()).collect();
+        let scope = run.scope().unwrap();
+        let within = |path: &String| prefixes.iter().any(|prefix| path.starts_with(prefix));
+        run.only = Some(scope.into_iter().filter(within).collect());
+    }
     let started = Instant::now();
     let report = match run.run(threads()) {
         Ok(report) => report,

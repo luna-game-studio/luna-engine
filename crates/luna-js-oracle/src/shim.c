@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "quickjs.h"
 
@@ -114,10 +115,80 @@ static JSValue print(JSContext *ctx, JSValueConst this_val, int argc, JSValueCon
     return JS_UNDEFINED;
 }
 
+/* How long a program may run, in seconds, before it counts as one that does not end:
+   a bound on what the count of questions misses, such as a slow built-in in a loop. */
+#define SECONDS_MOST 20
+
+typedef struct {
+    int times;
+    time_t started;
+    /* Whether a question came after the time ran out. */
+    int timed_out;
+} Asked;
+
 static int asked(JSRuntime *rt, void *opaque)
 {
-    int *times = opaque;
-    return ++*times > ASKED_MOST;
+    Asked *asked = opaque;
+    if (difftime(time(NULL), asked->started) > SECONDS_MOST)
+        asked->timed_out = 1;
+    return ++asked->times > ASKED_MOST || asked->timed_out;
+}
+
+/* A program's modules: each starts at a line `//# module <name>`, and what is before the
+   first runs as a script before them. */
+#define MODULE_MARK "\n//# module "
+
+typedef struct {
+    const char *source;
+    size_t len;
+} Modules;
+
+/* The text of the module called `name`, in a buffer the caller frees; NULL when there is
+   none. */
+static char *section(Modules *modules, const char *name, size_t *len)
+{
+    const char *at = modules->source, *end = modules->source + modules->len;
+    size_t mark = strlen(MODULE_MARK), named = strlen(name);
+    while ((at = strstr(at, MODULE_MARK)) != NULL) {
+        const char *text = at + mark, *line = strchr(text, '\n');
+        if (!line)
+            line = end;
+        if ((size_t)(line - text) == named && !memcmp(text, name, named)) {
+            const char *next = strstr(line, MODULE_MARK);
+            char *copy;
+            *len = (next ? next : end) - line;
+            copy = malloc(*len + 1);
+            memcpy(copy, line, *len);
+            copy[*len] = 0;
+            return copy;
+        }
+        at = text;
+    }
+    return NULL;
+}
+
+/* Compiles the module called `name`, which then counts as loaded. */
+static JSValue compile_section(JSContext *ctx, Modules *modules, const char *name)
+{
+    size_t len;
+    char *text = section(modules, name, &len);
+    JSValue compiled;
+    if (!text)
+        return JS_ThrowReferenceError(ctx, "no module called '%s'", name);
+    compiled = JS_Eval(ctx, text, len, name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+    free(text);
+    return compiled;
+}
+
+static JSModuleDef *load_section(JSContext *ctx, const char *name, void *opaque)
+{
+    JSValue compiled = compile_section(ctx, opaque, name);
+    JSModuleDef *module;
+    if (JS_IsException(compiled))
+        return NULL;
+    module = JS_VALUE_GET_PTR(compiled);
+    JS_FreeValue(ctx, compiled);
+    return module;
 }
 
 /* The name of the constructor of `thrown`, when it is an object that has one that is a
@@ -143,32 +214,55 @@ static void constructor_of(JSContext *ctx, JSValueConst thrown, Text *name)
    realm, then the jobs it queued. The caller frees `outcome` with luna_oracle_free. */
 void luna_oracle_run(const char *source, size_t len, Outcome *outcome)
 {
-    int times = 0;
+    Asked asking = {0, time(NULL), 0};
     JSRuntime *rt = JS_NewRuntime();
     JSContext *ctx = rt ? JS_NewContext(rt) : NULL;
-    JSValue global, program, result;
+    JSValue global, program, result, evaluated = JS_UNDEFINED;
+    const char *first = strstr(source, MODULE_MARK);
+    Modules modules = {source, len};
 
     memset(outcome, 0, sizeof *outcome);
     if (!ctx || JS_AddIntrinsicIntl(ctx))
         abort();
     JS_SetMemoryLimit(rt, (size_t)1 << 30);
-    JS_SetInterruptHandler(rt, asked, &times);
+    JS_SetInterruptHandler(rt, asked, &asking);
+    JS_SetModuleLoaderFunc(rt, NULL, load_section, &modules);
     JS_SetContextOpaque(ctx, outcome);
     global = JS_GetGlobalObject(ctx);
     JS_SetPropertyStr(ctx, global, "print", JS_NewCFunction(ctx, print, "print", 0));
     JS_SetPropertyStr(ctx, global, "gc", JS_NewCFunction(ctx, gc, "gc", 0));
     JS_FreeValue(ctx, global);
 
-    program = JS_Eval(ctx, source, len, "program.js",
-                      JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
+    {
+        /* QuickJS reads a zero byte after the text. */
+        size_t script_len = first ? (size_t)(first - source) : len;
+        char *script = malloc(script_len + 1);
+        memcpy(script, source, script_len);
+        script[script_len] = 0;
+        program = JS_Eval(ctx, script, script_len, "program.js",
+                          JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
+        free(script);
+    }
     if (JS_IsException(program)) {
         outcome->ended = ENDED_SYNTAX_ERROR;
         JS_FreeValue(ctx, JS_GetException(ctx));
     } else {
         result = JS_EvalFunction(ctx, program);
+        if (first && !JS_IsException(result)) {
+            /* Then the first module, which imports the others. */
+            const char *name = first + strlen(MODULE_MARK), *line = strchr(name, '\n');
+            char entry[256] = {0};
+            JSValue compiled;
+            memcpy(entry, name, line && line - name < 255 ? (size_t)(line - name) : 0);
+            compiled = compile_section(ctx, &modules, entry);
+            JS_FreeValue(ctx, result);
+            result = JS_IsException(compiled) ? JS_EXCEPTION : JS_EvalFunction(ctx, compiled);
+            if (!JS_IsException(result))
+                evaluated = JS_DupValue(ctx, result);
+        }
         if (JS_IsException(result)) {
             JSValue thrown = JS_GetException(ctx);
-            if (times > ASKED_MOST) {
+            if (asking.times > ASKED_MOST || asking.timed_out) {
                 outcome->ended = ENDED_NEVER;
             } else {
                 outcome->ended = ENDED_THREW;
@@ -185,7 +279,7 @@ void luna_oracle_run(const char *source, size_t len, Outcome *outcome)
             if (ran == 0)
                 break;
             if (ran < 0) {
-                if (times > ASKED_MOST) {
+                if (asking.times > ASKED_MOST || asking.timed_out) {
                     outcome->ended = ENDED_NEVER;
                 } else {
                     outcome->job_errors++;
@@ -194,6 +288,15 @@ void luna_oracle_run(const char *source, size_t len, Outcome *outcome)
             }
         }
     }
+    /* A module whose evaluation was rejected threw what it was rejected with. */
+    if (outcome->ended == ENDED_NORMAL && JS_IsObject(evaluated)
+        && JS_PromiseState(ctx, evaluated) == JS_PROMISE_REJECTED) {
+        JSValue reason = JS_PromiseResult(ctx, evaluated);
+        outcome->ended = ENDED_THREW;
+        constructor_of(ctx, reason, &outcome->constructor);
+        JS_FreeValue(ctx, reason);
+    }
+    JS_FreeValue(ctx, evaluated);
     JS_FreeContext(ctx);
     JS_FreeRuntime(rt);
 }

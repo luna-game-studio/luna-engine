@@ -41,7 +41,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::regexp::{Budget, Flags, Program};
-use crate::testing::oracle::{Ended, Outcome, difference, program, run};
+use crate::testing::oracle::{Ended, MODULE_MARK, Outcome, difference, program, run};
 
 /// The edge values operands take, as JavaScript writes them.
 pub const EDGES: &[&str] = &[
@@ -581,6 +581,8 @@ struct Generator {
     function: Option<bool>,
     /// What the next name made is numbered.
     next: usize,
+    /// What the next statement of [`Generator::dynamic`] numbers its names.
+    dynamic: usize,
 }
 
 impl Generator {
@@ -1538,6 +1540,48 @@ impl Generator {
         format!("try {{ {body} }} catch (e) {{ out(e); }}")
     }
 
+    /// Sloppy code that names its scope at run time: a direct eval that declares in its
+    /// function and reads the function's names, an indirect one, a `with` statement, the
+    /// values of statements an eval gives, and a function made from text.
+    fn dynamic(&mut self) -> String {
+        let n = self.dynamic;
+        self.dynamic += 1;
+        let (a, b, c) = (self.expr(2), self.expr(2), self.edge());
+        let key = self.rng.pick(PROPERTIES);
+        let body = match self.rng.below(4) {
+            0 => format!(
+                "function E{n}(p) {{ var x{n} = {a}; eval(\"var y{n} = p; function g{n}() {{ return x{n}; }}\"); \
+                 out(y{n}, g{n}(), delete y{n}, typeof y{n}, eval(\"typeof x{n}\")); return eval(\"arguments.length\"); }} \
+                 out(E{n}({b}), typeof y{n}, (0, eval)(\"typeof x{n}\"));"
+            ),
+            1 => format!(
+                "var W{n} = {{ {key}: {a}, u: 1 }}; W{n}[Symbol.unscopables] = {{ u: true }}; var u = {c}; \
+                 with (W{n}) {{ out({key}, u); {key} = {c}; var u = 2; out(typeof {key}); }} out(W{n}.{key}, W{n}.u, u);"
+            ),
+            2 => format!(
+                "var e{n} = {a}; out(eval(\"e{n}; if (e{n}) {{}}\"), eval(\"e{n};\"), eval(\"do {{ e{n}; break; }} while (false)\"), \
+                 eval(\"try {{ e{n} }} finally {{ 3 }}\"), eval(e{n}));"
+            ),
+            _ => format!(
+                "var F{n} = Function(\"a\", \"b\", \"return [a, b];\"); out(F{n}({a}, {b}), F{n}.name, F{n}.length, String(F{n}));"
+            ),
+        };
+        guarded(&body)
+    }
+
+    /// Two modules that import each other, which the program runs after its script: a
+    /// binding read before its module runs, a namespace, and at times a top-level `await`.
+    fn modules(&mut self) -> String {
+        let (a, b) = (self.rng.below(12), self.rng.below(12));
+        let wait = if self.rng.chance(50) { "await 0; " } else { "" };
+        format!(
+            "{MODULE_MARK}main.js\nimport {{ v, f }} from \"./m.js\"; import * as ns from \"./m.js\"; \
+             out(\"main\", v, f(), Object.keys(ns)); export let w = {a};\
+             {MODULE_MARK}m.js\nimport {{ w }} from \"./main.js\"; export var v = {b}; out(\"m\"); {wait}\
+             export function f() {{ try {{ return w; }} catch (e) {{ return e.constructor.name; }} }}"
+        )
+    }
+
     /// A declaration of a variable, an object or an array.
     fn declaration(&mut self) -> String {
         let n = self.next;
@@ -1625,7 +1669,9 @@ pub fn generate(seed: u64) -> Generated {
         calls: true,
         function: None,
         next: 0,
+        dynamic: 0,
     };
+    let mut extra = Rng::new(!seed);
     for _ in 0..5 {
         statements.push(g.declaration());
     }
@@ -1649,6 +1695,12 @@ pub fn generate(seed: u64) -> Generated {
             98 if g.rng.chance(25) => statements.push(format!("throw {};", g.expr(2))),
             _ => statements.push(g.simple()),
         }
+        // From a stream of its own, so that the statements of the first stay as they were.
+        std::mem::swap(&mut g.rng, &mut extra);
+        if g.rng.chance(4) {
+            statements.push(g.dynamic());
+        }
+        std::mem::swap(&mut g.rng, &mut extra);
     }
     // After the others, so that the statements before are what the seed gave before.
     for _ in 0..g.rng.below(3) {
@@ -1658,6 +1710,11 @@ pub fn generate(seed: u64) -> Generated {
         statements.push(g.typed());
     }
     statements.push(guarded(&format!("out({});", g.names.join(", "))));
+    // Last, as what follows the first module's mark is modules.
+    std::mem::swap(&mut g.rng, &mut extra);
+    if g.rng.chance(20) {
+        statements.push(g.modules());
+    }
     Generated {
         statements,
         reached,

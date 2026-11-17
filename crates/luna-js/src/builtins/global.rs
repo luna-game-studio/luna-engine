@@ -55,6 +55,10 @@ pub(super) fn install(rt: &mut Runtime) {
     for (key, value) in values {
         rt.define(&global, &Name::fixed(key), value, Flags::NONE);
     }
+    let eval = rt.native_function("eval", 1, crate::eval::indirect, Value::UNDEFINED);
+    rt.set_intrinsic(Intrinsic::Eval, eval.clone().into());
+    let key = rt.name("eval");
+    rt.define(&global, &key, eval.into(), HIDDEN);
     name(
         rt,
         &[

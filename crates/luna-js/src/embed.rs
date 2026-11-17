@@ -1,6 +1,7 @@
 //! What the embedder answers the engine: the current time, the local time zone with its
 //! identifier, and the default locale. A runtime without an embedder's answers has no clock, runs in UTC, as
-//! `luna.script`'s, and speaks `en-US`. Also what it keeps for the engine: the timers of
+//! `luna.script`'s, and speaks `en-US`. The modules a script imports, which a runtime without
+//! an embedder's answers has none of. Also what it keeps for the engine: the timers of
 //! `Atomics.waitAsync`, and a shared buffer's bytes passed to a runtime on another thread.
 
 #![forbid(unsafe_code)]
@@ -9,9 +10,47 @@ use std::sync::Arc;
 
 pub use crate::builtins::atomics::{SharedBytes, Timer};
 
+/// The text of a module the embedder gives the engine.
+pub struct ModuleSource {
+    /// The module's name: what the embedder resolved the specifier to. A second request
+    /// that resolves to the same name, with the same `type` attribute, is the same module.
+    pub name: String,
+    /// Its text: JavaScript, or JSON when the import asked for `type: "json"`.
+    pub text: String,
+}
+
 /// The questions a runtime asks its embedder. Each has the answer of a runtime that was
 /// given none.
 pub trait Host: Send {
+    /// The module that `specifier`, imported by the module or script called `referrer`
+    /// with `attributes` (the `type` attribute alone, when it has one), names: its
+    /// resolved name and its text. What the error says is the message of the `TypeError`
+    /// the import fails with. The default loads no module.
+    fn load_module(
+        &mut self,
+        referrer: &str,
+        specifier: &str,
+        attributes: &[(String, String)],
+    ) -> Result<ModuleSource, String> {
+        let _ = (referrer, attributes);
+        let shown: String = specifier.chars().take(64).collect();
+        let cut = if shown.len() < specifier.len() {
+            "..."
+        } else {
+            ""
+        };
+        Err(format!(
+            "cannot load the module '{shown}{cut}': the host loads none"
+        ))
+    }
+
+    /// The properties of the `import.meta` object of the module called `module`, each a
+    /// string, asked once when the module first reads it. The default gives none.
+    fn import_meta(&mut self, module: &str) -> Vec<(String, String)> {
+        let _ = module;
+        Vec::new()
+    }
+
     /// The current time in milliseconds since 1970-01-01 UTC, or `None` when the host
     /// gives no clock: then what reads it (`Date.now`, `new Date()`, `Date()`) throws a
     /// `TypeError`.

@@ -176,7 +176,7 @@ fn start(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
 /// with `receiveBroadcast`, until none is left or it is stopped.
 fn run_agent(agents: Arc<Agents>, index: usize, source: String) {
     let mut host = Host::new();
-    host.rt.set_host(Box::new(SystemClock));
+    host.rt.set_host(Box::new(SystemClock::default()));
     host.rt.refuel(super::test262::FUEL);
     host.rt.set_can_block(true);
     host.install_262();

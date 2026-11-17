@@ -121,10 +121,11 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
         rt.define(&error, &Name::fixed(Atom::CAUSE), cause, HIDDEN);
     }
     if kind == AGGREGATE {
-        // shortcut: the errors are read as an array-like's elements; the iteration protocol
-        // replaces this when `for…of` exists.
-        let (errors, _room) = rt.list_from_array_like(&arg(args, 0), usize::MAX)?;
-        let errors = rt.new_array(errors);
+        let errors = rt.new_array(Vec::new());
+        let (iterator, next) = rt.get_iterator(&arg(args, 0))?;
+        while let Some(value) = rt.iterator_step(&iterator, &next)? {
+            rt.array_append(&errors, value)?;
+        }
         rt.define(&error, &Name::fixed(Atom::ERRORS), errors.into(), HIDDEN);
     }
     rt.capture_stack(&error);

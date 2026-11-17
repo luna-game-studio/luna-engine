@@ -124,7 +124,33 @@ pub struct Runtime {
     pub(crate) holder_room: crate::builtins::weak::HolderRoom,
     /// What `WeakRef`s made or read in the current job keep alive until it ends.
     pub(crate) kept: crate::builtins::weak_ref::Kept,
+    /// The modules loaded.
+    pub(crate) modules: crate::module::Modules,
 }
+
+/// `message` with each word longer than 64 characters cut to its first 64, as a name in a
+/// message is: the source's names the parser's messages quote can be any length.
+fn shortened(message: &str) -> String {
+    const SHOWN: usize = 64;
+    let (mut shown, mut word) = (String::with_capacity(message.len().min(1024)), 0);
+    for c in message.chars() {
+        let ends = c.is_whitespace() || matches!(c, '`' | '\'' | '"');
+        word = if ends { 0 } else { word + 1 };
+        match word {
+            n if n <= SHOWN => shown.push(c),
+            n if n == SHOWN + 1 => shown.push_str("..."),
+            _ => {}
+        }
+    }
+    shown
+}
+
+/// The bytes of room a compile of a script's text takes for each byte: the syntax tree,
+/// the analysis and the code being made, outside the heap until the compile ends. So a
+/// text longer than a 320th of the room left under the cap is refused before it parses.
+/// Measured (Intel Core i5-14490F): at most 268 bytes a byte of the process's peak, for an
+/// array of arrow functions; 30 to 220 for other statements.
+const COMPILE_ROOM: u64 = 320;
 
 /// Room under the memory cap for a list native code builds outside the heap from what a
 /// script gave it, counted in the accounted size for as long as it is held.
@@ -199,6 +225,7 @@ impl Runtime {
             weak_holders: HashMap::new(),
             holder_room: Default::default(),
             kept: Default::default(),
+            modules: Default::default(),
         };
         match limits.fuel {
             Fuel::Unlimited => rt.fuel = u64::MAX,
@@ -416,21 +443,71 @@ impl Runtime {
     /// a program throws a `SyntaxError` whose position is where it stops being one.
     pub fn compile(&mut self, name: &str, text: &str, goal: Goal) -> Result<Ref<Code>, Exception> {
         self.charge(text.len() as u64)?;
-        compile(self, name, text, goal).map_err(|(error, source)| {
-            if let Some(why) = error.stopped {
-                return Exception::terminated(why);
-            }
-            let (line, column) = source.position(error.offset);
-            let mut exception = self.syntax_error(&error.message);
-            exception.unsupported = error.unsupported;
-            let source = name.to_string();
-            exception.at = Some(Box::new(Position {
-                source,
-                line,
-                column,
-            }));
-            exception
-        })
+        compile(self, name, text, goal)
+            .map_err(|(error, source)| self.compile_error(name, error, &source))
+    }
+
+    /// Compiles `text`, the module called `name`: its body's code and its records' entries.
+    pub(crate) fn compile_module(
+        &mut self,
+        name: &str,
+        text: &str,
+    ) -> Result<(Ref<Code>, crate::module::ModuleInfo), Exception> {
+        self.charge(text.len() as u64)?;
+        crate::compile::compile_module(self, name, text)
+            .map_err(|(error, source)| self.compile_error(name, error, &source))
+    }
+
+    /// Compiles `text`, the code of an eval, in the scope `scope` describes.
+    pub(crate) fn compile_eval(
+        &mut self,
+        name: &str,
+        text: &JsString,
+        scope: &crate::bytecode::EvalScope,
+        super_property: bool,
+    ) -> Result<(Ref<Code>, Vec<u32>), Exception> {
+        self.charge(text.len() as u64)?;
+        let _room = self.room(COMPILE_ROOM * text.len() as u64)?;
+        // shortcut: a lone surrogate of the text reads as U+FFFD, until the front end
+        // takes UTF-16.
+        let text = crate::testing::text(text);
+        crate::compile::compile_eval(self, name, &text, scope, super_property)
+            .map_err(|(error, source)| self.compile_error(name, error, &source))
+    }
+
+    /// Compiles `text`, the source of a function the constructor of functions made.
+    pub(crate) fn compile_function(
+        &mut self,
+        text: &str,
+        kind: crate::bytecode::CodeKind,
+        parts: (u32, u32, u32),
+    ) -> Result<Ref<Code>, Exception> {
+        self.charge(text.len() as u64)?;
+        let _room = self.room(COMPILE_ROOM * text.len() as u64)?;
+        crate::compile::compile_function(self, text, kind, parts)
+            .map_err(|(error, source)| self.compile_error("anonymous", error, &source))
+    }
+
+    /// The exception of a compile that failed.
+    fn compile_error(
+        &mut self,
+        name: &str,
+        error: crate::front::SyntaxError,
+        source: &crate::bytecode::Source,
+    ) -> Exception {
+        if let Some(why) = error.stopped {
+            return Exception::terminated(why);
+        }
+        let (line, column) = source.position(error.offset);
+        let mut exception = self.syntax_error(&shortened(&error.message));
+        exception.unsupported = error.unsupported;
+        let source = name.to_string();
+        exception.at = Some(Box::new(Position {
+            source,
+            line,
+            column,
+        }));
+        exception
     }
 
     /// Runs `text`, the source called `name`, as a script of the current realm.

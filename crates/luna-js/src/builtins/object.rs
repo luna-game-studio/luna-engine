@@ -535,16 +535,23 @@ fn from_entries(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     let entries = arg(args, 0);
     rt.require_object_coercible(&entries)?;
     let object = rt.new_object();
-    // shortcut: the entries are read as an array-like's elements; the iteration protocol
-    // replaces this when `for…of` exists.
-    let (entries, _room) = rt.list_from_array_like(&entries, usize::MAX)?;
-    for entry in entries {
-        let Some(pair) = entry.to_ref::<JsObject>() else {
-            return Err(rt.type_error("an entry is an object with a key and a value"));
-        };
-        let (key, value) = (rt.element(&pair, 0)?, rt.element(&pair, 1)?);
-        let key = rt.to_property_key(&key)?;
-        rt.create_data_property(&object, &key, value)?;
+    let (iterator, next) = rt.get_iterator(&entries)?;
+    while let Some(entry) = rt.iterator_step(&iterator, &next)? {
+        let added = (|| {
+            let Some(pair) = entry.to_ref::<JsObject>() else {
+                return Err(rt.type_error("an entry is an object with a key and a value"));
+            };
+            let (key, value) = (rt.element(&pair, 0)?, rt.element(&pair, 1)?);
+            let key = rt.to_property_key(&key)?;
+            rt.create_data_property(&object, &key, value)
+        })();
+        if let Err(thrown) = added {
+            // A limit that ends the call ends it without closing.
+            if thrown.terminated.is_none() {
+                rt.iterator_close_quietly(&iterator)?;
+            }
+            return Err(thrown);
+        }
     }
     Ok(object.into())
 }

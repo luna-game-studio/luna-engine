@@ -108,6 +108,15 @@ impl<'a> Compiler<'a, '_> {
     /// key, or a name's reference.
     fn prepare(&mut self, elem: Elem<'a, '_>) -> Compiled<Prepared> {
         Ok(match elem {
+            // A `var` a `with` object may have: its object is found before the value.
+            Elem::Bind(BindingPattern::BindingIdentifier(identifier))
+                if !self.dynamic.is_empty() =>
+            {
+                match self.binding(identifier) {
+                    (_, binding) if binding.found.is_some() => Prepared::Reference(binding),
+                    _ => Prepared::Nothing,
+                }
+            }
             Elem::Bind(_) => Prepared::Nothing,
             Elem::Name(identifier) => Prepared::Reference(self.reference(identifier)),
             Elem::Assign(AssignmentTarget::AssignmentTargetIdentifier(identifier)) => {

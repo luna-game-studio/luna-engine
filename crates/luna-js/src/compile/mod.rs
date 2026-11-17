@@ -10,8 +10,10 @@
 #![forbid(unsafe_code)]
 
 mod class;
+mod eval;
 mod expr;
 mod func;
+mod module;
 mod pattern;
 mod stmt;
 
@@ -23,8 +25,10 @@ use oxc_span::Span;
 use crate::bytecode::{Builder, Code, CodeKind, Constant, Globals, Label, Op, Reg, Source};
 use crate::front::{self, Goal, SyntaxError};
 use crate::heap::{Ref, Value};
+use crate::module::ModuleInfo;
 use crate::runtime::Runtime;
 use crate::string::JsString;
+pub(crate) use eval::{compile_eval, compile_function};
 
 type Compiled<T = ()> = Result<T, SyntaxError>;
 
@@ -45,6 +49,9 @@ enum Loc {
     Reg(Reg),
     /// In the variable reference this register holds.
     Cell(Reg),
+    /// Found by its name, as a name no declaration binds is: a `var` or a function of a
+    /// sloppy eval's code, which the eval's caller declares.
+    Name,
 }
 
 /// A binding of a function that a function inside it reaches through a variable reference.
@@ -79,6 +86,32 @@ struct Resolved {
     /// Whether an assignment to the binding does nothing: the name of a function
     /// expression, in sloppy code.
     quiet: bool,
+    /// The register that holds the object of a `with` statement or of an eval's variables
+    /// the name was found in before the binding, or `undefined` when it was in none; `None`
+    /// when no such object can have it.
+    found: Option<Reg>,
+}
+
+/// The scope a direct eval's code is compiled in: the caller's scopes, whose registers
+/// the eval's function captures as its code first reaches each.
+struct Outside {
+    /// The caller's innermost scope.
+    chain: Option<std::rc::Rc<crate::bytecode::EvalNode>>,
+    /// The caller's first late register.
+    late: u32,
+    /// How many scopes of `chain` are in the caller's variable scope.
+    var_region: u32,
+    /// The hidden value of the object that takes the eval's variables in a function's
+    /// sloppy code.
+    var_object: Option<u32>,
+    new_target: bool,
+    super_call: bool,
+    /// Whether the eval is called in the value of a class's field.
+    field: bool,
+    /// The hidden value of each register of the caller's the code reads.
+    captured: std::collections::HashMap<u32, u32>,
+    /// Those registers, in the order the eval's function captures them.
+    regs: Vec<u32>,
 }
 
 /// What a statement inside it has to know of a statement being compiled.
@@ -135,6 +168,19 @@ struct Func<'a> {
     callee: Option<u32>,
     /// The iterator records of the `for await` loops being compiled: closing one awaits.
     async_records: Vec<Reg>,
+    /// In a script or an eval's code: the register of the value of the last statement that
+    /// had one, which the code returns.
+    completion: Option<Reg>,
+    /// Whether the code being compiled is the function's parameters' values.
+    in_params: bool,
+    /// Whether the code being compiled is the value of a class's field.
+    in_field: bool,
+    /// The scopes a direct eval's call in the function reaches, as the function reaches
+    /// them, by scope and whether the call is in the function's parameters: made once and
+    /// shared by the calls in them.
+    eval_nodes: std::collections::HashMap<(ScopeId, bool), std::rc::Rc<crate::bytecode::EvalNode>>,
+    /// In an eval's code: the scopes of the eval's caller, as the function reaches them.
+    outer_node: Option<Option<std::rc::Rc<crate::bytecode::EvalNode>>>,
 }
 
 struct Compiler<'a, 'r> {
@@ -173,33 +219,52 @@ struct Compiler<'a, 'r> {
     /// The private names of the class bodies being compiled, the innermost last: each
     /// name, with the hidden value that is its private name.
     classes: Vec<Vec<(&'a str, u32)>>,
+    /// The private names of each class body, by its scope.
+    class_privates: std::collections::HashMap<ScopeId, Vec<(&'a str, u32)>>,
     /// The bindings of the names of the classes being compiled.
     class_names: Vec<SymbolId>,
+    /// In a module's function: the register of the variable reference of its `export
+    /// default` expression's binding, when it has one.
+    default_cell: Option<Reg>,
+    /// In a module: the hidden value that is the variable reference holding the module,
+    /// which `import.meta` reads.
+    module_cell: Option<u32>,
+    /// The scope of each call that may be a direct eval, by where the call starts.
+    eval_calls: std::collections::HashMap<u32, ScopeId>,
+    /// The scopes of the functions of sloppy code that call `eval` directly: each has an
+    /// object for the variables the eval declares.
+    var_objects: std::collections::HashSet<ScopeId>,
+    /// The objects of the `with` statements and of the eval variables around the code
+    /// being compiled, the innermost last: each scope that has one, and its hidden value.
+    dynamic: Vec<(ScopeId, u32)>,
+    /// When the code is an eval's: the scope of its caller.
+    outside: Option<Outside>,
 }
 
-/// Compiles `text`, the source called `name`, to the code of a script or module.
-pub(crate) fn compile(
-    rt: &mut Runtime,
-    name: &str,
-    text: &str,
-    goal: Goal,
-) -> Result<Ref<Code>, (SyntaxError, Ref<Source>)> {
-    let source = rt.heap.alloc(Source::new(name, text));
-    let allocator = Allocator::default();
-    let compiled = (|| {
-        let program = front::parse(&allocator, text, goal)?;
-        let mut semantic = front::analyze(&program)?;
-        if goal == Goal::Module {
-            return Err(SyntaxError::unsupported("modules are", 0));
-        }
-        let blocks = front::block_functions(semantic.scoping_mut(), &program);
-        let symbols = semantic.scoping().symbols_len();
+impl<'a, 'r> Compiler<'a, 'r> {
+    fn new(
+        rt: &'r mut Runtime,
+        semantic: &'a Semantic<'a>,
+        blocks: front::BlockFunctions,
+        source: Ref<Source>,
+        program: &Program<'a>,
+    ) -> Self {
+        let scoping = semantic.scoping();
+        let symbols = scoping.symbols_len();
+        let eval_calls = front::eval_calls(program);
+        let var_objects = eval_calls
+            .values()
+            .map(|scope| front::function_scope(scoping, *scope))
+            .filter(|scope| {
+                *scope != scoping.root_scope_id() && !scoping.scope_flags(*scope).is_strict_mode()
+            })
+            .collect();
         let mut compiler = Compiler {
             rt,
-            semantic: &semantic,
+            semantic,
             blocks,
-            source: source.clone(),
-            captured: front::captured(semantic.scoping(), &program),
+            source,
+            captured: front::captured(scoping, program),
             locs: vec![None; symbols],
             initialized: vec![false; symbols],
             uninit: vec![None; symbols],
@@ -212,10 +277,57 @@ pub(crate) fn compile(
             depth: 0,
             hidden: Vec::new(),
             classes: Vec::new(),
+            class_privates: std::collections::HashMap::new(),
             class_names: Vec::new(),
+            default_cell: None,
+            module_cell: None,
+            eval_calls,
+            var_objects,
+            dynamic: Vec::new(),
+            outside: None,
         };
         compiler.names_arguments = compiler.functions_naming_arguments();
+        compiler
+    }
+}
+
+/// Compiles `text`, the source called `name`, to the code of a script or module.
+pub(crate) fn compile(
+    rt: &mut Runtime,
+    name: &str,
+    text: &str,
+    goal: Goal,
+) -> Result<Ref<Code>, (SyntaxError, Ref<Source>)> {
+    if goal == Goal::Module {
+        return compile_module(rt, name, text).map(|(code, _)| code);
+    }
+    let source = rt.heap.alloc(Source::new(name, text));
+    let allocator = Allocator::default();
+    let compiled = (|| {
+        let program = front::parse(&allocator, text, goal)?;
+        let mut semantic = front::analyze(&program)?;
+        let blocks = front::block_functions(semantic.scoping_mut(), &program);
+        let mut compiler = Compiler::new(rt, &semantic, blocks, source.clone(), &program);
         compiler.script(&program)
+    })();
+    compiled.map_err(|error| (error, source))
+}
+
+/// Compiles `text`, the module called `name`: the code of its body, and what its records
+/// need to know of it.
+pub(crate) fn compile_module(
+    rt: &mut Runtime,
+    name: &str,
+    text: &str,
+) -> Result<(Ref<Code>, ModuleInfo), (SyntaxError, Ref<Source>)> {
+    let source = rt.heap.alloc(Source::new(name, text));
+    let allocator = Allocator::default();
+    let compiled = (|| {
+        let program = front::parse(&allocator, text, Goal::Module)?;
+        let mut semantic = front::analyze(&program)?;
+        let blocks = front::block_functions(semantic.scoping_mut(), &program);
+        let mut compiler = Compiler::new(rt, &semantic, blocks, source.clone(), &program);
+        compiler.module(&program)
     })();
     compiled.map_err(|error| (error, source))
 }
@@ -321,7 +433,7 @@ impl<'a> Compiler<'a, '_> {
     /// needs to free them.
     fn enter_scope(&mut self, scope: ScopeId) -> Reg {
         let mark = self.f().b.top;
-        let global = scope == self.scoping().root_scope_id();
+        let global = scope == self.scoping().root_scope_id() && self.outside.is_none();
         let mut symbols: Vec<SymbolId> = self
             .scoping()
             .get_bindings(scope)
@@ -362,6 +474,10 @@ impl<'a> Compiler<'a, '_> {
     /// Frees the registers of the scope that `enter_scope` returned `mark` for, and drops
     /// the marking of each binding that no access checks.
     fn exit_scope(&mut self, scope: ScopeId, mark: Reg) {
+        // A scope compiled again, as a `finally` block is, has other registers.
+        for in_params in [false, true] {
+            self.f().eval_nodes.remove(&(scope, in_params));
+        }
         for symbol in self.scoping().get_bindings(scope).values() {
             if let Some(inst) = self.uninit[symbol.index()].take() {
                 self.f().b.drop_inst(inst);
@@ -387,13 +503,16 @@ impl<'a> Compiler<'a, '_> {
 
     /// How the function being compiled reaches `symbol`.
     fn symbol(&mut self, symbol: SymbolId) -> Resolved {
-        let home = front::function_scope(self.scoping(), self.scoping().symbol_scope_id(symbol));
-        let same_function = home == self.f().scope;
         let loc = self.locs[symbol.index()]
             .expect("a binding's scope is entered before it is referred to");
+        if let Loc::Name = loc {
+            return self.by_name(self.scoping().symbol_name(symbol));
+        }
+        let home = front::function_scope(self.scoping(), self.scoping().symbol_scope_id(symbol));
+        let same_function = home == self.f().scope;
         let name = self.name_const(self.scoping().symbol_name(symbol));
         let var = match loc {
-            Loc::Global => Var::Global(name),
+            Loc::Global | Loc::Name => Var::Global(name),
             Loc::Reg(register) => Var::Reg(register),
             Loc::Cell(register) if same_function => Var::Cell(register),
             Loc::Cell(_) => Var::Cell(self.capture(Outer::Symbol(symbol))),
@@ -406,13 +525,105 @@ impl<'a> Compiler<'a, '_> {
         }
         let flags = self.scoping().symbol_flags(symbol);
         let (callee_name, strict) = (self.callee_names[symbol.index()], self.f().strict);
+        // An import binding is another module's, which may not be initialised yet.
+        let import = flags.contains(SymbolFlags::Import);
+        if import {
+            self.uninit[symbol.index()] = None;
+        }
         Resolved {
             var,
             name,
-            check,
-            constant: flags.contains(SymbolFlags::ConstVariable) || (callee_name && strict),
+            check: check || import,
+            constant: flags.contains(SymbolFlags::ConstVariable)
+                || (callee_name && strict)
+                || import,
             quiet: callee_name && !strict,
+            found: None,
         }
+    }
+
+    /// How the code being compiled reaches `symbol` from where it is: through the objects
+    /// of `with` statements and of eval variables between, which may have the name too.
+    fn access(&mut self, symbol: SymbolId) -> Resolved {
+        let mut resolved = self.symbol(symbol);
+        if !matches!(self.locs[symbol.index()], Some(Loc::Name)) {
+            let objects = self.objects_inside(Some(self.scoping().symbol_scope_id(symbol)));
+            resolved.found = self.find(&objects, resolved.name);
+        }
+        resolved
+    }
+
+    /// The hidden values of the objects of `with` statements and of eval variables around
+    /// the code being compiled that are inside `scope`, the innermost first: all of them
+    /// when `scope` is `None`.
+    fn objects_inside(&self, scope: Option<ScopeId>) -> Vec<u32> {
+        let scoping = self.scoping();
+        let inside = |object: ScopeId| match scope {
+            None => true,
+            Some(scope) => scoping
+                .scope_ancestors(object)
+                .skip(1)
+                .any(|up| up == scope),
+        };
+        let objects = self
+            .dynamic
+            .iter()
+            .rev()
+            .filter(|(object, _)| inside(*object));
+        objects.map(|(_, id)| *id).collect()
+    }
+
+    /// Looks for the name `name` in the objects `objects`, in their order: the register
+    /// that holds the first that has it, or `undefined`.
+    fn find(&mut self, objects: &[u32], name: u32) -> Option<Reg> {
+        if objects.is_empty() {
+            return None;
+        }
+        let found = self.temp();
+        self.emit(Op::LoadUndefined, &[found]);
+        for id in objects {
+            let object = self.hidden(*id);
+            self.emit(Op::ScopeFind, &[found, object, name]);
+        }
+        Some(found)
+    }
+
+    /// How the code being compiled reaches a name no declaration of its own binds: in the
+    /// objects around, then in an eval's caller, then among the globals.
+    fn by_name(&mut self, text: &str) -> Resolved {
+        let name = self.name_const(text);
+        let mut objects = self.objects_inside(None);
+        let mut resolved = Resolved {
+            var: Var::Global(name),
+            name,
+            check: false,
+            constant: false,
+            quiet: false,
+            found: None,
+        };
+        let chain = self
+            .outside
+            .as_ref()
+            .and_then(|outside| outside.chain.clone());
+        let atom = self.rt.name(text).atom();
+        for node in chain.iter().flat_map(|node| node.chain()) {
+            if let Some(binding) = node.bindings.get(&atom) {
+                // `quiet` marks a function expression's own name, which strict code may not
+                // assign either.
+                let strict = self.f().strict;
+                let id = self.outside_value(binding.register);
+                resolved.var = Var::Cell(self.hidden(id));
+                resolved.check = binding.lexical;
+                resolved.constant = binding.constant || (binding.quiet && strict);
+                resolved.quiet = binding.quiet && !strict;
+                break;
+            }
+            for object in &node.objects {
+                objects.push(self.outside_value(*object));
+            }
+        }
+        resolved.found = self.find(&objects, name);
+        resolved
     }
 
     fn reference(&mut self, identifier: &IdentifierReference<'a>) -> Resolved {
@@ -421,23 +632,27 @@ impl<'a> Compiler<'a, '_> {
             .get()
             .expect("the analysis numbers each reference");
         if let Some(symbol) = self.scoping().get_reference(reference).symbol_id() {
-            let mut resolved = self.symbol(symbol);
+            let mut resolved = self.access(symbol);
             // Inside its class a class's name is a constant.
             resolved.constant |= self.class_names.contains(&symbol);
             return resolved;
         }
-        let name = self.name_const(identifier.name.as_str());
-        let arguments = match identifier.name.as_str() {
-            "arguments" => self.arguments_binding(),
-            _ => None,
-        };
-        Resolved {
-            var: arguments.unwrap_or(Var::Global(name)),
-            name,
-            check: false,
-            constant: false,
-            quiet: false,
+        if identifier.name.as_str() == "arguments"
+            && let Some((var, owner)) = self.arguments_binding()
+        {
+            let name = self.name_const("arguments");
+            let objects = self.objects_inside(Some(owner));
+            let found = self.find(&objects, name);
+            return Resolved {
+                var,
+                name,
+                check: false,
+                constant: false,
+                quiet: false,
+                found,
+            };
         }
+        self.by_name(identifier.name.as_str())
     }
 
     fn binding(&mut self, identifier: &BindingIdentifier<'a>) -> (SymbolId, Resolved) {
@@ -445,7 +660,11 @@ impl<'a> Compiler<'a, '_> {
             .symbol_id
             .get()
             .expect("the analysis numbers each binding");
-        self.binding_of(symbol)
+        // A declaration gives the binding its value without reading the marking.
+        let marking = self.uninit[symbol.index()];
+        let resolved = self.access(symbol);
+        self.uninit[symbol.index()] = marking;
+        (symbol, resolved)
     }
 
     /// The binding a function declaration makes: for one in a block of sloppy code, the
@@ -455,10 +674,17 @@ impl<'a> Compiler<'a, '_> {
             .scope_id
             .get()
             .expect("the analysis numbers each scope");
-        match self.blocks.inner.get(&scope) {
-            Some(&symbol) => self.binding_of(symbol),
-            None => self.binding(function.id.as_ref().expect("a declaration has a name")),
-        }
+        let symbol = match self.blocks.inner.get(&scope) {
+            Some(&symbol) => symbol,
+            None => function
+                .id
+                .as_ref()
+                .expect("a declaration has a name")
+                .symbol_id
+                .get()
+                .expect("the analysis numbers each binding"),
+        };
+        self.binding_of(symbol)
     }
 
     fn binding_of(&mut self, symbol: SymbolId) -> (SymbolId, Resolved) {
@@ -469,8 +695,38 @@ impl<'a> Compiler<'a, '_> {
         (symbol, resolved)
     }
 
+    /// Emits `otherwise` for a binding found where the code says, and `on_object` for
+    /// one found in the object in `found`, when there may be one.
+    fn branch(
+        &mut self,
+        found: Option<Reg>,
+        on_object: impl FnOnce(&mut Self, Reg),
+        otherwise: impl FnOnce(&mut Self),
+    ) {
+        let Some(found) = found else {
+            return otherwise(self);
+        };
+        let (object, end) = (self.label(), self.label());
+        self.jump(Op::JumpIfNotUndefined, Some(found), object);
+        otherwise(self);
+        self.jump(Op::Jump, None, end);
+        self.bind(object);
+        on_object(self, found);
+        self.bind(end);
+    }
+
     /// Reads a binding into `dst`.
     fn read(&mut self, from: Resolved, dst: Reg) {
+        let name = from.name;
+        self.branch(
+            from.found,
+            |c, object| c.emit(Op::ScopeGet, &[dst, object, name]),
+            |c| c.read_here(from, dst),
+        );
+    }
+
+    /// Reads a binding into `dst`, where the code says it is.
+    fn read_here(&mut self, from: Resolved, dst: Reg) {
         match from.var {
             Var::Global(name) => self.emit(Op::GetGlobal, &[dst, name]),
             Var::Reg(register) => {
@@ -488,13 +744,24 @@ impl<'a> Compiler<'a, '_> {
 
     /// Assigns the value in `src` to a binding.
     fn write(&mut self, to: Resolved, src: Reg) {
+        let name = to.name;
+        self.branch(
+            to.found,
+            |c, object| c.emit(Op::ScopeSet, &[object, name, src]),
+            |c| c.write_here(to, src),
+        );
+    }
+
+    /// Assigns the value in `src` to a binding, where the code says it is.
+    fn write_here(&mut self, mut to: Resolved, src: Reg) {
+        to.found = None;
         if to.quiet {
             return;
         }
         if to.constant {
             if to.check {
                 let scratch = self.temp();
-                self.read(to, scratch);
+                self.read_here(to, scratch);
             }
             return self.emit(Op::ThrowConstAssign, &[to.name]);
         }
@@ -515,6 +782,12 @@ impl<'a> Compiler<'a, '_> {
 
     /// Gives a binding its first value, from `src`: what its declaration does.
     fn initialize(&mut self, symbol: SymbolId, to: Resolved, src: Reg) {
+        if to.found.is_some() || matches!(self.locs[symbol.index()], Some(Loc::Name)) {
+            // A `var` in a `with` statement, or an eval's: whatever has the name takes it.
+            self.write(to, src);
+            self.initialized[symbol.index()] = true;
+            return;
+        }
         match to.var {
             Var::Global(name) if self.is_lexical(symbol) => self.emit(Op::InitGlobal, &[name, src]),
             Var::Global(name) => self.emit(Op::SetGlobal, &[name, src]),
@@ -536,11 +809,19 @@ impl<'a> Compiler<'a, '_> {
         self.funcs.push(Func::new(scope, strict, CodeKind::Script));
         let mark = self.enter_scope(scope);
         let globals = self.globals(scope, &program.body);
+        // Placed after the other registers, which keep their numbers.
+        let completion = self.f().b.late_register();
+        match program.directives.last() {
+            Some(directive) => {
+                let units: Vec<u16> = directive.expression.value.encode_utf16().collect();
+                self.load_string(&units, completion);
+            }
+            None => self.emit(Op::LoadUndefined, &[completion]),
+        }
+        self.f().completion = Some(completion);
         self.hoist(&program.body, true)?;
         self.run(&program.body)?;
-        let result = self.temp();
-        self.emit(Op::LoadUndefined, &[result]);
-        self.emit(Op::Return, &[result]);
+        self.emit(Op::Return, &[completion]);
         self.exit_scope(scope, mark);
 
         let Func { b, .. } = self.funcs.pop().expect("the script");
@@ -607,6 +888,54 @@ fn declared_function<'s, 'a>(
     match statement {
         Statement::FunctionDeclaration(function) => Some(function),
         Statement::LabeledStatement(labeled) => declared_function(&labeled.body),
+        Statement::ExportDeclaration(export) => match &export.declaration {
+            oxc_ast::ast::Declaration::FunctionDeclaration(function) => Some(function),
+            _ => None,
+        },
+        Statement::ExportDefaultDeclaration(export) => match &export.declaration {
+            oxc_ast::ast::ExportDefaultDeclarationKind::FunctionDeclaration(function)
+                if function.id.is_some() =>
+            {
+                Some(function)
+            }
+            _ => None,
+        },
         _ => None,
+    }
+}
+
+impl Compiler<'_, '_> {
+    /// Charges `units` of fuel for work of the compile's: a compile that runs out stops.
+    fn charge(&mut self, units: u64) -> Compiled {
+        self.rt.charge(units).map_err(|thrown| {
+            let why = thrown
+                .terminated
+                .expect("a charge fails only when the call ends");
+            SyntaxError::stopped(why, 0)
+        })
+    }
+
+    /// The hidden value of an eval's code that holds what the caller's register `named`
+    /// holds: captured by the eval's function the first time its code reaches it.
+    fn outside_value(&mut self, named: u32) -> u32 {
+        let outside = self.outside.as_mut().expect("an eval's code");
+        let register = match named >= crate::bytecode::LATE {
+            true => outside.late + (named - crate::bytecode::LATE),
+            false => named,
+        };
+        if let Some(id) = outside.captured.get(&register) {
+            return *id;
+        }
+        let slot = outside.regs.len() as u32;
+        outside.regs.push(register);
+        let root = &mut self.funcs[0];
+        let local = root.b.late_register();
+        root.b.emit_first(Op::GetCapture, &[local, slot]);
+        self.hidden.push((root.scope, local));
+        let id = self.hidden.len() as u32 - 1;
+        self.funcs[0].captures.push((Outer::Hidden(id), local));
+        let outside = self.outside.as_mut().expect("an eval's code");
+        outside.captured.insert(register, id);
+        id
     }
 }

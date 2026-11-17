@@ -428,6 +428,18 @@ impl Runtime {
     /// A function object of the current realm for `code`, with no captured variable yet;
     /// `this` and `new_target` are those an arrow keeps.
     pub(crate) fn closure(&mut self, code: Ref<Code>, this: Value, new_target: Value) -> Object {
+        self.closure_capturing(code, this, new_target, Vec::new())
+    }
+
+    /// [`Runtime::closure`] with the variable references and values it captures, counted
+    /// in its size as it is made.
+    pub(crate) fn closure_capturing(
+        &mut self,
+        code: Ref<Code>,
+        this: Value,
+        new_target: Value,
+        captures: Vec<Value>,
+    ) -> Object {
         let realm = self.realm();
         let (proto, generators) = match code.kind {
             CodeKind::Generator => (
@@ -449,7 +461,7 @@ impl Runtime {
         );
         let kind = FunctionKind::Closure {
             code,
-            captures: Vec::new(),
+            captures,
             this,
             new_target,
             home: Value::UNDEFINED,

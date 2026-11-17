@@ -515,7 +515,9 @@ impl Run {
     ) -> Result<(), String> {
         let flag = |name: &str| metadata.flags.iter().any(|flag| flag == name);
         let mut host = Host::new();
-        host.rt.set_host(Box::new(super::SystemClock));
+        host.rt.set_host(Box::new(super::SystemClock {
+            root: Some(self.test262.clone()),
+        }));
         host.rt.refuel(FUEL);
         host.rt.set_can_block(!flag("CanBlockIsFalse"));
         host.install_262();
@@ -564,7 +566,7 @@ impl Run {
             source.to_string()
         };
         if let Some((phase, _)) = negative
-            && phase != "runtime"
+            && phase == "parse"
         {
             // The source is not a program: it fails before any of it runs.
             return match host.rt.compile(path, &source, goal) {
@@ -589,10 +591,7 @@ impl Run {
         }
         let ended = match goal {
             Goal::Script => host.run(path, &source),
-            Goal::Module => host
-                .rt
-                .compile(path, &source, goal)
-                .map(|_| Value::UNDEFINED),
+            Goal::Module => host.run_module(path, &source),
         };
         // An async test ends once its `waitAsync` promises are settled too.
         let ended = match ended {
@@ -620,66 +619,94 @@ impl Run {
 }
 
 impl Host {
-    /// Gives the global object `$262`, test262's host object, with `global` and `gc`, which
-    /// lets go what `WeakRef`s kept and runs the cycle pass.
+    /// Gives the global object `$262`, test262's host object.
     pub fn install_262(&mut self) {
-        fn gc(
-            call: &mut crate::object::Call<'_>,
-            _: Value,
-            _: &[Value],
-        ) -> crate::object::Completion {
-            call.rt.clear_kept();
-            call.rt.collect();
-            Ok(Value::UNDEFINED)
-        }
-        /// DetachArrayBuffer with no key: an `ArrayBuffer` the host did not lend.
-        fn detach_array_buffer(
-            call: &mut crate::object::Call<'_>,
-            _: Value,
-            args: &[Value],
-        ) -> crate::object::Completion {
-            let buffer = args.first().cloned().unwrap_or(Value::UNDEFINED);
-            let lent = call.rt.buffer_of(&buffer).is_some_and(|buffer| {
-                matches!(
-                    buffer.data,
-                    crate::builtins::array_buffer::Data::External(_)
-                )
-            });
-            if lent || !call.rt.detach(&buffer) {
-                return Err(call
-                    .rt
-                    .type_error("not an ArrayBuffer that can be detached"));
-            }
-            Ok(Value::NULL)
-        }
-        let rt = &mut self.rt;
-        let (host, global) = (rt.new_object(), rt.global());
-        let gc = rt.native_function("gc", 0, gc, Value::UNDEFINED);
-        let detach = rt.native_function(
-            "detachArrayBuffer",
-            1,
-            detach_array_buffer,
-            Value::UNDEFINED,
-        );
-        let fields = [
-            ("global", Value::from(global.clone())),
-            ("gc", gc.into()),
-            ("detachArrayBuffer", detach.into()),
-        ];
-        let flags = crate::object::Flags::WRITABLE.with(crate::object::Flags::CONFIGURABLE);
-        let define =
-            |rt: &mut crate::Runtime, object: &crate::object::Object, key: &str, value: Value| {
-                let key = rt.name(key);
-                let property = crate::object::Descriptor::data(value, flags);
-                rt.define_own_property(object, &key, &property)
-                    .expect("an ordinary object takes a property");
-            };
-        for (key, value) in fields {
-            define(rt, &host, key, value);
-        }
-        define(rt, &global, "$262", host.into());
+        install_262(&mut self.rt);
     }
+}
 
+fn gc(call: &mut crate::object::Call<'_>, _: Value, _: &[Value]) -> crate::object::Completion {
+    call.rt.clear_kept();
+    call.rt.collect();
+    Ok(Value::UNDEFINED)
+}
+
+/// DetachArrayBuffer with no key: an `ArrayBuffer` the host did not lend.
+fn detach_array_buffer(
+    call: &mut crate::object::Call<'_>,
+    _: Value,
+    args: &[Value],
+) -> crate::object::Completion {
+    let buffer = args.first().cloned().unwrap_or(Value::UNDEFINED);
+    let lent = call.rt.buffer_of(&buffer).is_some_and(|buffer| {
+        matches!(
+            buffer.data,
+            crate::builtins::array_buffer::Data::External(_)
+        )
+    });
+    if lent || !call.rt.detach(&buffer) {
+        return Err(call
+            .rt
+            .type_error("not an ArrayBuffer that can be detached"));
+    }
+    Ok(Value::NULL)
+}
+
+/// `$262.createRealm()`: a new realm with a `$262` of its own, which it gives.
+fn create_realm(
+    call: &mut crate::object::Call<'_>,
+    _: Value,
+    _: &[Value],
+) -> crate::object::Completion {
+    let rt = &mut *call.rt;
+    let realm = rt.new_realm();
+    let outer = rt.enter(&realm);
+    let host = install_262(rt);
+    rt.leave(outer);
+    Ok(host.into())
+}
+
+/// `$262.evalScript(text)`: runs `text` as a script of the realm of this `$262`, and gives
+/// its value.
+fn eval_script(
+    call: &mut crate::object::Call<'_>,
+    _: Value,
+    args: &[Value],
+) -> crate::object::Completion {
+    let rt = &mut *call.rt;
+    let text = rt.to_string(&args.first().cloned().unwrap_or(Value::UNDEFINED))?;
+    rt.eval("evalScript", &super::text(&text))
+}
+
+/// Gives the global object of the current realm `$262`, test262's host object, with
+/// `global`; `gc`, which lets go what `WeakRef`s kept and runs the cycle pass;
+/// `detachArrayBuffer`; `createRealm` and `evalScript`. Returns it.
+fn install_262(rt: &mut crate::Runtime) -> crate::object::Object {
+    let (host, global) = (rt.new_object(), rt.global());
+    let functions: [(&str, u32, crate::object::NativeFn); 4] = [
+        ("gc", 0, gc),
+        ("detachArrayBuffer", 1, detach_array_buffer),
+        ("createRealm", 0, create_realm),
+        ("evalScript", 1, eval_script),
+    ];
+    let flags = crate::object::Flags::WRITABLE.with(crate::object::Flags::CONFIGURABLE);
+    let define =
+        |rt: &mut crate::Runtime, object: &crate::object::Object, key: &str, value: Value| {
+            let key = rt.name(key);
+            let property = crate::object::Descriptor::data(value, flags);
+            rt.define_own_property(object, &key, &property)
+                .expect("an ordinary object takes a property");
+        };
+    define(rt, &host, "global", global.clone().into());
+    for (name, length, function) in functions {
+        let function = rt.native_function(name, length, function, Value::UNDEFINED);
+        define(rt, &host, name, function.into());
+    }
+    define(rt, &global, "$262", host.clone().into());
+    host
+}
+
+impl Host {
     /// The name of the constructor of what was thrown: its `constructor.name`, or the
     /// `name` it inherits when it has no constructor.
     fn constructor_name(&mut self, thrown: &Exception) -> String {
@@ -709,7 +736,7 @@ pub fn sample(scope: &[String], count: usize) -> Vec<String> {
 
 /// The syntax the compiler refuses as not supported yet, as its message names it, with the
 /// slice that brings it.
-const LATER_SYNTAX: [(&str, &str); 11] = [
+const LATER_SYNTAX: [(&str, &str); 7] = [
     ("this property key", "C2"),
     ("a class", "B2"),
     ("super", "B2"),
@@ -717,15 +744,11 @@ const LATER_SYNTAX: [(&str, &str); 11] = [
     ("a generator", "B3"),
     ("an async function", "B4"),
     ("a regular expression", "R3"),
-    ("with", "M2"),
-    ("a module's syntax", "M1"),
-    ("modules", "M1"),
-    ("a function made from text", "M2"),
 ];
 
 /// The global names of ECMA-262 that a slice after the fundamental objects brings, with
 /// that slice.
-const LATER_GLOBALS: [(&str, &str); 41] = [
+const LATER_GLOBALS: [(&str, &str); 40] = [
     ("Array", "C4"),
     ("ArrayBuffer", "C5"),
     ("Atomics", "M3"),
@@ -765,16 +788,11 @@ const LATER_GLOBALS: [(&str, &str); 41] = [
     ("encodeURI", "C3"),
     ("encodeURIComponent", "C3"),
     ("escape", "C3"),
-    ("eval", "M2"),
     ("unescape", "C3"),
 ];
 
 /// The functions of test262's host object that later slices bring.
-const LATER_HOST: [(&str, &str); 3] = [
-    ("createRealm", "M2"),
-    ("evalScript", "M2"),
-    ("detachArrayBuffer", "C5"),
-];
+const LATER_HOST: [(&str, &str); 1] = [("detachArrayBuffer", "C5")];
 
 /// What tells a failure that waits for a later slice from one that is the engine's to fix:
 /// the names the engine has now, and the names ECMA-262's built-ins have.

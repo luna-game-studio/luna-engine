@@ -66,10 +66,48 @@ impl embed::Host for Embedder {
     }
 }
 
-/// test262's embedder: the system clock, and UTC.
-pub(crate) struct SystemClock;
+/// test262's embedder: the system clock, UTC, and the files of a checkout of test262 as
+/// modules, each named by its path in the checkout.
+#[derive(Default)]
+pub(crate) struct SystemClock {
+    /// The checkout's directory, when modules are loaded from it.
+    pub(crate) root: Option<std::path::PathBuf>,
+}
+
+/// The path `specifier` names relative to the file `referrer`, both relative to a checkout,
+/// with `.` and `..` resolved.
+fn resolve(referrer: &str, specifier: &str) -> String {
+    let mut parts: Vec<&str> = referrer.split('/').collect();
+    parts.pop();
+    for part in specifier.split('/') {
+        match part {
+            "." | "" => {}
+            ".." => {
+                parts.pop();
+            }
+            part => parts.push(part),
+        }
+    }
+    parts.join("/")
+}
 
 impl embed::Host for SystemClock {
+    fn load_module(
+        &mut self,
+        referrer: &str,
+        specifier: &str,
+        _: &[(String, String)],
+    ) -> Result<embed::ModuleSource, String> {
+        let Some(root) = &self.root else {
+            return Err(format!("cannot load the module '{specifier}'"));
+        };
+        let name = resolve(referrer, specifier);
+        match std::fs::read_to_string(root.join(&name)) {
+            Ok(text) => Ok(embed::ModuleSource { name, text }),
+            Err(error) => Err(format!("cannot load the module '{name}': {error}")),
+        }
+    }
+
     fn now_ms(&mut self) -> Option<f64> {
         let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         since.ok().map(|since| since.as_millis() as f64)
@@ -152,6 +190,20 @@ impl Host {
         }
         let drained = self.rt.run_jobs();
         completion.and_then(|value| drained.map(|()| value))
+    }
+
+    /// Runs `text`, the module called `name`, with the modules it imports, then the jobs:
+    /// fails with what its evaluation was rejected with, or when it never settled.
+    pub fn run_module(&mut self, name: &str, text: &str) -> Completion {
+        let promise = self.rt.run_module(name, text)?;
+        self.rt.run_jobs()?;
+        match self.rt.promise_state(&promise) {
+            Some((crate::PromiseState::Rejected, reason)) => Err(Exception::new(reason)),
+            Some((crate::PromiseState::Pending, _)) => {
+                Err(self.rt.type_error("the module's evaluation did not settle"))
+            }
+            _ => Ok(Value::UNDEFINED),
+        }
     }
 
     /// Everything `print` wrote so far, and nothing of it the next time.
