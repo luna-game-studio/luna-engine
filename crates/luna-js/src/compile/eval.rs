@@ -22,9 +22,6 @@ use crate::string::JsString;
 /// What makes strict the code of an eval that strict code calls.
 const STRICT: &str = "\"use strict\";";
 
-/// The bytes an eval's code may have before the text it was given.
-pub(crate) const EVAL_PREFIX: u64 = STRICT.len() as u64;
-
 /// The code of an eval and the caller's registers whose values it captures.
 pub(crate) type EvalCode = (Ref<Code>, Vec<u32>);
 

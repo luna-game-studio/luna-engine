@@ -28,7 +28,7 @@ use crate::heap::{Ref, Value};
 use crate::module::ModuleInfo;
 use crate::runtime::Runtime;
 use crate::string::JsString;
-pub(crate) use eval::{EVAL_PREFIX, compile_eval, compile_function};
+pub(crate) use eval::{compile_eval, compile_function};
 
 type Compiled<T = ()> = Result<T, SyntaxError>;
 
