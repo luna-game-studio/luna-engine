@@ -468,7 +468,7 @@ impl Runtime {
     ) -> Result<(Ref<Code>, Vec<u32>), Exception> {
         self.charge(text.len() as u64)?;
         // A byte of the text the parser reads, a code unit's escape as much as the others.
-        let _room = self.room(COMPILE_ROOM * crate::front::text_len(text.units()))?;
+        let _room = self.room(COMPILE_ROOM * crate::front::text_size(text.units()).0)?;
         crate::compile::compile_eval(self, name, text, scope, super_property)
             .map_err(|(error, source)| self.compile_error(name, error, &source))
     }

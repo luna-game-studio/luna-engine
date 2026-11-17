@@ -350,6 +350,15 @@ pub(crate) struct Text {
 }
 
 impl Text {
+    /// An empty text with room for `bytes` and for `lone` escapes.
+    pub fn with_capacity(bytes: usize, lone: usize) -> Text {
+        Text {
+            text: String::with_capacity(bytes),
+            lone: Vec::with_capacity(lone),
+            units: 0,
+        }
+    }
+
     pub fn push_str(&mut self, text: &str) {
         self.text.push_str(text);
         self.units += text.encode_utf16().count() as u64;
@@ -380,8 +389,10 @@ impl Text {
     }
 }
 
-/// The bytes [`Text`] makes of `units` at most.
-pub(crate) fn text_len(units: impl IntoIterator<Item = u16>) -> u64 {
-    let bytes = char::decode_utf16(units).map(|c| c.map_or(6, char::len_utf8));
-    bytes.sum::<usize>() as u64
+/// The bytes [`Text`] makes of `units` at most, and its escapes of lone surrogates.
+pub(crate) fn text_size(units: impl IntoIterator<Item = u16>) -> (u64, u64) {
+    char::decode_utf16(units).fold((0, 0), |(bytes, lone), c| match c {
+        Ok(c) => (bytes + c.len_utf8() as u64, lone),
+        Err(_) => (bytes + 6, lone + 1),
+    })
 }

@@ -101,14 +101,16 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
         strings.push(rt.to_string(arg)?);
     }
     rt.can_compile_strings()?;
-    // The text is made outside the heap: its room is taken before.
-    let length: u64 = strings
-        .iter()
-        .map(|s| crate::front::text_len(s.units()) + 1)
-        .sum();
-    let _room = rt.room(2 * length + 64)?;
+    // The text is made outside the heap, no larger than its room: its bytes, a comma or a
+    // line feed after each argument, what is around them, and where each escape is.
+    let (mut bytes, mut lone) = (64, 0);
+    for string in &strings {
+        let (more, escapes) = crate::front::text_size(string.units());
+        (bytes, lone) = (bytes + more + 1, lone + escapes);
+    }
+    let _room = rt.room(bytes + 4 * lone)?;
     let body = strings.pop();
-    let mut source = crate::front::Text::default();
+    let mut source = crate::front::Text::with_capacity(bytes as usize, lone as usize);
     source.push_str(&format!("{prefix} anonymous("));
     let open = source.text.len() as u32 - 1;
     for (index, param) in strings.iter().enumerate() {

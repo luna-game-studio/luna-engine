@@ -568,23 +568,31 @@ pub struct Source {
 impl Source {
     /// A source called `name`.
     pub fn new(name: &str, text: &str) -> Source {
-        let breaks = text.bytes().zip(1..).filter(|(byte, _)| *byte == b'\n');
-        Source {
-            name: name.to_string(),
-            text: text.to_string(),
-            line_starts: [0]
-                .into_iter()
-                .chain(breaks.map(|(_, next)| next))
-                .collect(),
-            lone: Vec::new(),
-        }
+        Source::of_units(
+            name,
+            crate::front::Text {
+                text: text.to_string(),
+                ..Default::default()
+            },
+        )
     }
 
     /// A source called `name`, made of code units.
     pub(crate) fn of_units(name: &str, text: crate::front::Text) -> Source {
+        let breaks = text
+            .text
+            .bytes()
+            .zip(1..)
+            .filter(|(byte, _)| *byte == b'\n');
+        let line_starts = [0]
+            .into_iter()
+            .chain(breaks.map(|(_, next)| next))
+            .collect();
         Source {
+            name: name.to_string(),
+            text: text.text,
+            line_starts,
             lone: text.lone,
-            ..Source::new(name, &text.text)
         }
     }
 
