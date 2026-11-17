@@ -52,6 +52,12 @@ pub fn run(source: &str) -> Result<Outcome, String> {
     quickjs::run(source, false)
 }
 
+/// [`run`] without a bound on the program's time, with `__now` in its realm: for a benchmark
+/// that ends by itself.
+pub fn run_unstopped(source: &str) -> Result<Outcome, String> {
+    quickjs::run(source, true)
+}
+
 /// What a timed run measured: each frame's milliseconds, and the outcome.
 #[derive(Debug, Clone)]
 pub struct Timed {
