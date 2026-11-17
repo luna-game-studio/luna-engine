@@ -487,7 +487,7 @@ fn intl_languages(pack: &Pack) -> Vec<String> {
         .expect("the pack holds Intl's data");
     assert_eq!(entry.kind, "intl");
     let data = luna_js::intl::Data::from_blob(entry.data.to_vec()).unwrap();
-    data.languages().unwrap()
+    luna_js::testing::intl_languages(&data).unwrap()
 }
 
 const LISTING: &str = "[project]\nname = \"Game\"\nlanguages = [en, zh-CN, fr]\n";

@@ -12,38 +12,64 @@
 use icu_provider::prelude::*;
 use icu_provider_blob::BlobDataProvider;
 
+use icu_locale_core::LanguageIdentifier;
+
 use super::locale::Locale;
 
 /// The data a runtime's Intl reads: compiled, or a blob over the compiled plural and decimal
 /// data.
 pub struct Data {
     blob: Option<BlobDataProvider>,
+    /// A blob's locales: those it holds data of their own for, with their likely subtags
+    /// added, and each one's without its region likewise.
+    packed: Vec<LanguageIdentifier>,
 }
 
 impl Data {
     /// Every locale's compiled data (in wasm32, the components a blob would carry have none).
     pub fn compiled() -> Data {
-        Data { blob: None }
+        Data {
+            blob: None,
+            packed: Vec::new(),
+        }
     }
 
     /// The data of an ICU4X blob, for the components that read one.
     pub fn from_blob(bytes: Vec<u8>) -> Result<Data, String> {
+        use icu_provider::prelude::IterableDynamicDataProvider;
         let blob = BlobDataProvider::try_new_from_blob(bytes.into_boxed_slice())
             .map_err(|e| format!("Intl's data blob does not read: {e}"))?;
-        Ok(Data { blob: Some(blob) })
+        let mut packed = Vec::new();
+        for marker in BLOB_MARKERS {
+            for id in blob.iter_ids_for_marker(*marker).into_iter().flatten() {
+                let id = id.locale.into_locale().id;
+                if id.language.is_unknown() {
+                    continue;
+                }
+                let mut without_region = id.clone();
+                without_region.region = None;
+                for id in [id, without_region] {
+                    let id = super::locale::maximized(&Locale::from(id)).id;
+                    if !packed.contains(&id) {
+                        packed.push(id);
+                    }
+                }
+            }
+        }
+        Ok(Data {
+            blob: Some(blob),
+            packed,
+        })
     }
 
     /// The languages a blob has data for, sorted, or `None` for the compiled data of every
     /// locale.
-    pub fn languages(&self) -> Option<Vec<String>> {
-        use icu_provider::prelude::IterableDynamicDataProvider;
-        let blob = self.blob.as_ref()?;
-        let ids = blob.iter_ids_for_marker(icu_list::provider::ListAndV1::INFO);
-        let mut languages: Vec<String> = ids
-            .into_iter()
-            .flatten()
-            .map(|id| id.locale.language.to_string())
-            .filter(|language| language != "und")
+    pub(crate) fn languages(&self) -> Option<Vec<String>> {
+        self.blob.as_ref()?;
+        let mut languages: Vec<String> = self
+            .packed
+            .iter()
+            .map(|id| id.language.to_string())
             .collect();
         languages.sort();
         languages.dedup();
@@ -64,6 +90,15 @@ impl Data {
                 .id
                 .region
                 .is_some_and(|region| !super::negotiate::is_place(region.as_str()))
+        {
+            return false;
+        }
+        // A blob's locale is one it holds, or one that is the same with likely subtags (`zh`
+        // for `zh-CN`), not one that only falls back to it (`en-GB` to `en`).
+        if self.blob.is_some()
+            && !self
+                .packed
+                .contains(&super::locale::maximized(&Locale::from(locale.id.clone())).id)
         {
             return false;
         }
@@ -197,6 +232,10 @@ macro_rules! markers {
         }
     };
     (@blob $( $bbaked:path => $bmodule:ident [ $($bmarker:ident),* ] )*) => {
+        /// The markers a blob carries.
+        const BLOB_MARKERS: &[DataMarkerInfo] = &[
+            $($( <$bmodule::$bmarker as DataMarker>::INFO, )*)*
+        ];
         $($(
             impl DataProvider<$bmodule::$bmarker> for Data {
                 fn load(&self, request: DataRequest) -> Result<DataResponse<$bmodule::$bmarker>, DataError> {

@@ -92,6 +92,31 @@ fn a_locale_outside_the_blob_negotiates_down_to_a_language_it_has() {
 }
 
 #[test]
+fn a_region_the_blob_does_not_hold_is_not_available_though_its_language_is() {
+    // The blob holds en and zh-CN: en-GB, en-AU and de-CH are none of them, zh-TW's script
+    // differs; zh-Hans-CN and zh are zh-CN, en-US is en. supportedLocalesOf keeps a locale
+    // whose prefix is available (ECMA-402's LookupSupportedLocales), so en-GB stays there,
+    // and a format of it resolves to that prefix.
+    let source = r#"
+        print(Intl.DateTimeFormat.supportedLocalesOf(["en-GB", "en-AU", "de-CH", "zh-TW", "zh-Hans-CN", "zh", "en-US"]).join());
+        var locales = ["en-GB", "zh-TW", "de-CH"];
+        for (var i = 0; i < locales.length; i++) {
+            var f = new Intl.DateTimeFormat(locales[i], { timeZone: "UTC" });
+            print(f.resolvedOptions().locale, f.format(d));
+        }
+    "#;
+    assert_eq!(
+        printed(Some(en_and_zh()), source),
+        "en-GB,en-AU,zh-TW,zh-Hans-CN,zh,en-US\nen 3/5/2024\nzh 2024/3/5\nen-US 3/5/2024\n"
+    );
+    let native = printed(None, source);
+    assert!(
+        native.starts_with("en-GB,en-AU,de-CH,zh-TW,zh-Hans-CN,zh,en-US\nen-GB 05/03/2024\n"),
+        "{native}"
+    );
+}
+
+#[test]
 fn supported_locales_of_lists_only_the_blobs_languages() {
     let source = r#"
         var asked = ["en", "zh-CN", "fr", "de-AT", "ja"];
