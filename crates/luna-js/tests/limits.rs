@@ -1969,13 +1969,17 @@ fn a_built_in_that_iterates_closes_no_iterator_when_the_call_ends_out_of_memory(
     }
 }
 
-/// How long a unit of fuel takes to compile `text` as `goal`; the least of three runs.
-fn compile_time_per_unit(text: &str, goal: luna_js::front::Goal) -> f64 {
+/// How long a unit of fuel takes to compile `text` as `goal`, or with `run` to compile and
+/// run it as a script; the least of three runs.
+fn compile_time_per_unit(text: &str, goal: luna_js::front::Goal, run: bool) -> f64 {
     (0..3)
         .map(|_| {
             let mut host = with_fuel(1 << 40);
             let (before, start) = (host.rt.fuel_used(), std::time::Instant::now());
-            host.rt.compile("work.js", text, goal).unwrap();
+            match run {
+                true => drop(host.run("work.js", text).unwrap()),
+                false => drop(host.rt.compile("work.js", text, goal).unwrap()),
+            }
             let units = host.rt.fuel_used() - before;
             start.elapsed().as_secs_f64() / units as f64
         })
@@ -1985,8 +1989,31 @@ fn compile_time_per_unit(text: &str, goal: luna_js::front::Goal) -> f64 {
 #[test]
 fn a_compile_of_many_names_takes_about_the_time_its_fuel_buys() {
     use luna_js::front::Goal;
-    type Work = (fn(usize) -> String, usize, Goal);
-    let works: [Work; 4] = [
+    type Work = (fn(usize) -> String, usize, Goal, bool);
+    let works: [Work; 6] = [
+        // Functions declared at a script's top level.
+        (
+            |count| {
+                (0..count)
+                    .map(|n| format!("function f{n}() {{}}\n"))
+                    .collect()
+            },
+            20_000,
+            Goal::Script,
+            false,
+        ),
+        // Functions declared by an eval's code.
+        (
+            |count| {
+                let declared: String = (0..count)
+                    .map(|n| format!("function f{n}() {{}} "))
+                    .collect();
+                format!("eval('{declared}');")
+            },
+            20_000,
+            Goal::Script,
+            true,
+        ),
         // A function reading each variable of the function around it.
         (
             |count| {
@@ -1996,6 +2023,7 @@ fn a_compile_of_many_names_takes_about_the_time_its_fuel_buys() {
             },
             10_000,
             Goal::Script,
+            false,
         ),
         // Private names, each declared and read.
         (
@@ -2006,6 +2034,7 @@ fn a_compile_of_many_names_takes_about_the_time_its_fuel_buys() {
             },
             10_000,
             Goal::Script,
+            false,
         ),
         // Imports, each from a module of its own.
         (
@@ -2016,6 +2045,7 @@ fn a_compile_of_many_names_takes_about_the_time_its_fuel_buys() {
             },
             10_000,
             Goal::Module,
+            false,
         ),
         // Imports exported again.
         (
@@ -2026,11 +2056,12 @@ fn a_compile_of_many_names_takes_about_the_time_its_fuel_buys() {
             },
             25_000,
             Goal::Module,
+            false,
         ),
     ];
-    for (text, count, goal) in works {
-        let small = compile_time_per_unit(&text(count), goal);
-        let large = compile_time_per_unit(&text(4 * count), goal);
+    for (text, count, goal, run) in works {
+        let small = compile_time_per_unit(&text(count), goal, run);
+        let large = compile_time_per_unit(&text(4 * count), goal, run);
         // A unit takes about as long in a source four times as large; where each name was
         // looked for in a list, the large source took 2.3 to 3.3 times as long a unit.
         let growth = large / small;

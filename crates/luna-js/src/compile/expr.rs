@@ -254,7 +254,7 @@ impl<'a> Compiler<'a, '_> {
             Expression::PrivateInExpression(private) => self.private_in(private, dst)?,
             Expression::YieldExpression(expression) => self.yield_expression(expression, dst)?,
             Expression::AwaitExpression(expression) => self.await_expression(expression, dst)?,
-            other => return self.unsupported(expression_name(other), other.span()),
+            other => return self.unsupported("this syntax", other.span()),
         }
         Ok(())
     }
@@ -1395,13 +1395,4 @@ fn regexp_of(
         let message = format!("invalid regular expression: {}", invalid.error.message);
         SyntaxError::new(message, offset)
     })
-}
-
-/// What an expression the compiler does not take yet is called.
-fn expression_name(e: &Expression) -> &'static str {
-    match e {
-        Expression::TaggedTemplateExpression(_) => "a tagged template",
-        Expression::ImportExpression(_) => "a module's syntax",
-        _ => "this syntax",
-    }
 }

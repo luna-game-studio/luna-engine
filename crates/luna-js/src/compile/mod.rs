@@ -894,7 +894,7 @@ impl<'a> Compiler<'a, '_> {
         let declared = body
             .iter()
             .filter_map(|statement| declared_function(statement)?.id.as_ref()?.symbol_id.get());
-        let declared: Vec<SymbolId> = declared.collect();
+        let declared: HashSet<SymbolId> = declared.collect();
         let mut globals = Globals::default();
         let mut symbols: Vec<SymbolId> = self
             .scoping()

@@ -553,7 +553,7 @@ impl<'a> Compiler<'a, '_> {
             deletable: true,
             ..Globals::default()
         };
-        let functions: Vec<SymbolId> = program
+        let functions: std::collections::HashSet<SymbolId> = program
             .body
             .iter()
             .filter_map(|statement| {
