@@ -443,10 +443,12 @@ impl Link<'_> {
                     let after = format!("), \"{code}\", {name}) ?? void 0");
                     self.edits.insert(value.end, after);
                 }
+                // The whole statement, ended by a `;`: what follows a bare `return` on its
+                // next line is a statement of its own.
                 None => self.edits.replace(
                     span.start,
-                    span.start + "return".len() as u32,
-                    format!("return __luna_returns(undefined, \"{code}\", {name}) ?? void 0"),
+                    span.end,
+                    format!("return __luna_returns(undefined, \"{code}\", {name}) ?? void 0;"),
                 ),
             }
         }
@@ -954,4 +956,33 @@ fn remap_to(text: &str, path: &str, to: impl Fn(u32, u32) -> Option<String>) -> 
     }
     out.push_str(rest);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_checked_bare_return_ends_its_statement_as_it_did() {
+        let text = "function f(x) {\n  if (x) return\n  (x)\n  return 7;\n}\n\
+                    function g(x) {\n  if (x) return\n  +5\n  return 7;\n}\n\
+                    function h(x) { if (x) return; else return 2; }\n\
+                    print([f(1), f(0), g(1), g(0), h(1), h(0)].join());\n";
+        let at = |name: &str| text.find(&format!("function {name}")).unwrap() as u32;
+        let plan: Vec<Rewrite> = ["f", "g", "h"]
+            .map(|name| Rewrite::Returns {
+                start: at(name),
+                code: 'n',
+                name: name.into(),
+            })
+            .into();
+        let out = transform_with("m.js", text, &plan, false, &mut Unbounded).unwrap();
+        let mut host = luna_js::testing::Host::new();
+        // The runtime's check, as a global: it passes every value through.
+        let (_, code) = out.code.split_once("from \"luna:contract\";").unwrap();
+        let code = format!("globalThis.__luna_returns = (v) => v;\n{code}");
+        host.run_module("m.js", &code)
+            .unwrap_or_else(|e| panic!("{e:?}\n{}", out.code));
+        assert_eq!(host.take_output(), ",7,,7,,2\n", "{}", out.code);
+    }
 }

@@ -460,3 +460,12 @@ fn an_eval_that_throws_an_object_whose_message_runs_away_is_limit() {
     let r = eval_with(&mut app, code, json!({ "fuel": 100_000 })).unwrap_err();
     assert_eq!(r.status(), status::LIMIT, "{r}");
 }
+
+#[test]
+fn an_import_between_statements_keeps_where_each_ends() {
+    let mut app = eval_app();
+    let code = "const v = \"abc\"\nimport { utf8 } from \"luna\"\n[0]\nreturn v";
+    assert_eq!(eval(&mut app, code).unwrap()["value"], "abc");
+    let code = "let a = 1\nimport \"luna\"\n-1\nreturn a";
+    assert_eq!(eval(&mut app, code).unwrap()["value"], 1);
+}

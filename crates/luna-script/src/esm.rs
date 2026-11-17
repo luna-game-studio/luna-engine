@@ -183,8 +183,9 @@ pub(crate) fn function_module(
             _ => {}
         }
     }
+    // A `;` in its place, so the statements around it end where they did.
     for s in &removed {
-        edits.replace(s.start, s.end, "");
+        edits.replace(s.start, s.end, ";");
     }
     References {
         analysis: &parsed.analysis,
@@ -257,6 +258,18 @@ mod tests {
         let value = cx.eval("modules.js", &script);
         let value = value.unwrap_or_else(|e| panic!("{e:?}"));
         cx.text(&value)
+    }
+
+    #[test]
+    fn a_removed_import_or_export_keeps_where_each_statement_ends() {
+        let main = "import { n } from \"counter\"\nconst v = \"abc\"\n\
+                    import { inc } from \"counter\"\n[0]\n\
+                    let a = 1\nexport { a }\n-1\nexport function read() { return v + a; }";
+        let counter = "export let n = 0;\nexport function inc() { n++; }";
+        assert_eq!(
+            run(&[("main", main), ("counter", counter)], "m.read()"),
+            "abc1"
+        );
     }
 
     #[test]

@@ -132,7 +132,7 @@ fn concrete(app: &App, mut grants: Grants) -> Grants {
 
 /// `code` as the body of the default export, an async function of `luna`, with the map of
 /// its positions back to `code`. Its import declarations move after the function, where a
-/// module may have them, and their text is blanked in place. Code that does not parse is an
+/// module may have them, and their text is blanked in place, to a `;`. Code that does not parse is an
 /// error with its position in `code`.
 fn wrap(path: &str, code: &str) -> Result<crate::edit::Edited, String> {
     let source = crate::transform::source(path, code)?;
@@ -147,7 +147,13 @@ fn wrap(path: &str, code: &str) -> Result<crate::edit::Edited, String> {
             let text = &code[d.span.start as usize..d.span.end as usize];
             imports += text;
             imports.push('\n');
-            let blank = text.chars().map(|c| if c == '\n' { c } else { ' ' });
+            // Blanked to a `;`, so the statements around it end where they did.
+            let blank = text.chars().enumerate();
+            let blank = blank.map(|(i, c)| match (i, c) {
+                (0, _) => ';',
+                (_, '\n') => c,
+                _ => ' ',
+            });
             edits.replace(d.span.start, d.span.end, blank.collect::<String>());
         }
     }
