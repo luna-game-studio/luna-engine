@@ -909,8 +909,9 @@ fn cook_in(
     #[cfg(all(not(target_arch = "wasm32"), not(feature = "intl-export")))]
     if package.platform == "web" {
         return Err(
-            "a web package carries Intl's data, which this build cannot export: build it with \
-             luna-scene's feature `intl-export`"
+            "a web package carries Intl's data, which this build cannot export: build the game \
+             with the feature `luna/intl-export`, or cook with `cargo run -p luna --features \
+             intl-export --bin luna-asset -- …`"
                 .into(),
         );
     }

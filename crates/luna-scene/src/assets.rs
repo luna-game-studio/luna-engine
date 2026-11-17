@@ -1643,7 +1643,9 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           it ships, a library that is not built, or a compiled module's library \
                           that is not of the module as it is (stale: built from other files or \
                           contracts), and for a web package in a build without the feature \
-                          `intl-export`, which exports Intl's data; FAILED in the browser, which \
+                          `luna/intl-export`, which exports Intl's data (a cooking `luna-asset`: \
+                          `cargo run -p luna --features intl-export --bin luna-asset -- …`); \
+                          FAILED in the browser, which \
                           has no project files."
                 .into(),
             keywords: ["asset", "pack", "package", "cook", "build", "export", "lpk"]
