@@ -1341,6 +1341,22 @@ fn a_tooling_module_is_left_out_of_the_pack() {
 }
 
 #[test]
+fn a_tooling_module_listed_in_the_project_is_left_out_of_the_packed_project() {
+    let root = cooking_project("cook-tooling-section", WEB);
+    let dir = root.join("tools/lint");
+    std::fs::create_dir_all(&dir).unwrap();
+    let manifest = "[module lint]\nversion = \"0.1.0\"\ntooling = true\n";
+    std::fs::write(dir.join("lint.luna"), manifest).unwrap();
+    std::fs::write(dir.join("lint.js"), "export function load() {}\n").unwrap();
+    let project = format!("{COOKING}\n[module lint]\npath = \"tools/lint/lint.luna\"\n");
+    let mut app = app_with_project(&root, &project, &[]);
+    let (pack, _) = cook(&mut app, &root);
+    assert!(pack.get_path("tools/lint/lint.luna").is_none());
+    let packed = std::str::from_utf8(pack.get_path("project.luna").unwrap().data).unwrap();
+    assert!(!packed.contains("lint"), "{packed}");
+}
+
+#[test]
 fn a_packed_module_that_requires_a_tooling_module_is_refused_naming_both() {
     let root = cooking_project("cook-tooling-required", WEB);
     with_module(

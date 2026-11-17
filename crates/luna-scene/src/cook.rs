@@ -896,7 +896,15 @@ fn cook_in(
                 .push(Line::set("languages", Value::List(list)));
         }
         doc.sections.extend(sections_of(&project_doc, "singleton"));
-        doc.sections.extend(sections_of(&project_doc, "module"));
+        // A tooling module's section, with the `[when]` sections after it, stays out with it.
+        let mut packed = true;
+        let modules = sections_of(&project_doc, "module").into_iter().filter(|s| {
+            if s.kind != "when" {
+                packed = !tooling.iter().any(|(n, _)| Some(n) == s.name.as_ref());
+            }
+            packed
+        });
+        doc.sections.extend(modules);
         doc.sections.extend(sections_of(&package_doc, "singleton"));
         if !fonts.is_empty() {
             // The fonts the packed game holds: the entries as cooked, for any tags.
