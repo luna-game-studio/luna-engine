@@ -92,6 +92,28 @@ impl Runtime {
         next: &Value,
     ) -> Result<Option<Value>, Exception> {
         self.charge(1)?;
+        // `%ArrayIteratorPrototype%.next` of this realm on one of its iterators: the call
+        // as it charges and nests, without the result object, which nothing else sees.
+        let array_next = self.intrinsic(crate::realm::Intrinsic::ArrayIteratorNext);
+        let is_array_iterator = || {
+            let object = self.heap.payload::<JsObject>(iterator);
+            object.is_some_and(|object| {
+                matches!(object.class(), crate::object::Class::ArrayIterator(_))
+            })
+        };
+        if next.bits() == array_next.bits() && is_array_iterator() {
+            let nested = self.in_native;
+            if nested && self.reentries == crate::limits::MAX_REENTRIES {
+                return Err(self.stack_overflow());
+            }
+            self.charge(1)?;
+            self.reentries += u32::from(nested);
+            self.in_native = true;
+            let step = crate::builtins::iterator::array_iteration_step(self, iterator);
+            self.in_native = nested;
+            self.reentries -= u32::from(nested);
+            return step;
+        }
         let result = self.iterator_next(iterator, next, None)?;
         if self.iterator_complete(&result)? {
             return Ok(None);

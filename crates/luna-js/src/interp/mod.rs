@@ -14,7 +14,7 @@ mod literals;
 use luna_js_num::{to_int32, to_uint32};
 
 use crate::atom::{Atom, Key, Name};
-use crate::bytecode::{Code, CodeKind, Insn, Op};
+use crate::bytecode::{Code, CodeKind, Fused, Insn, Op};
 use crate::heap::{Accounted, Copier, Kind, Ref, References, Trace, Tracer, Value};
 use crate::limits::{
     BYTES_PER_UNIT, MAX_ARGUMENTS, MAX_REENTRIES, REENTRY_SLOTS, STACK_FRAMES, STACK_NAME_LENGTH,
@@ -367,21 +367,25 @@ impl Runtime {
         loop {
             let at = pc;
             let insn = code.insns[at];
+            #[cfg(feature = "profile-pairs")]
+            crate::testing::note_pair(insn.op);
             let fast = match self.ic.fast {
                 true => self.fast(&insn, &code, base, at),
                 false => None,
             };
             let mut step = match fast {
-                Some(next) if !self.owes() => {
+                Some(next) => {
                     pc = next;
-                    continue;
-                }
-                // What the instruction left owing is paid below. Only an instruction that
-                // goes on to the next leaves a debt.
-                Some(_) => {
-                    pc = at + 1;
-                    self.pc = pc;
-                    Ok(Step::Next)
+                    if !self.owes() {
+                        continue;
+                    }
+                    // What the instructions left owing is paid before the next runs; what
+                    // ends a call on it is no exception a handler takes.
+                    self.pc = next;
+                    match self.charge(0) {
+                        Ok(()) => continue,
+                        Err(ended) => Err(ended),
+                    }
                 }
                 None => {
                     pc = at + 1;
@@ -637,6 +641,53 @@ impl Runtime {
         let a = &insn.a;
         let r = |operand: usize| base + a[operand] as usize;
         let next = at + 1;
+        // A superinstruction's later parts run while each can; where one cannot, the
+        // loop goes on at it.
+        match insn.fused {
+            Fused::None => {}
+            Fused::CompareBranch => {
+                let holds = self.compare(insn, code, base)?;
+                return Some(self.branch(&code.insns[next], holds, next).unwrap_or(next));
+            }
+            Fused::IntCompareBranch => {
+                self.stack[r(0)] = Value::int32(a[1].cast_signed());
+                let Some(holds) = self.compare(&code.insns[next], code, base) else {
+                    return Some(next);
+                };
+                let jump = next + 1;
+                return Some(self.branch(&code.insns[jump], holds, jump).unwrap_or(jump));
+            }
+            Fused::GlobalElement => {
+                let value = self.global_quick(code, a[2])?;
+                self.stack[r(0)] = value;
+                return Some(match self.read_element(&code.insns[next], base) {
+                    Some(()) => next + 1,
+                    None => next,
+                });
+            }
+            Fused::ThisField => {
+                let this = self.frame().this.clone();
+                self.stack[r(0)] = this;
+                let field = &code.insns[next];
+                let atom = code.name(field.a[2]).atom();
+                let object = self.stack[base + field.a[1] as usize].clone();
+                return Some(match self.get_quick(code, field.a[3], &object, atom) {
+                    Some(value) => {
+                        self.stack[base + field.a[0] as usize] = value;
+                        next + 1
+                    }
+                    None => next,
+                });
+            }
+            Fused::MoveMove => {
+                let value = self.stack[r(1)].clone();
+                self.stack[r(0)] = value;
+                let second = &code.insns[next].a;
+                let value = self.stack[base + second[1] as usize].clone();
+                self.stack[base + second[0] as usize] = value;
+                return Some(next + 1);
+            }
+        }
         match insn.op {
             Op::Move => {
                 let value = self.stack[r(1)].clone();
@@ -663,18 +714,7 @@ impl Runtime {
                 self.stack[r(0)] = value;
             }
             Op::Lt | Op::Le | Op::Gt | Op::Ge | Op::StrictEq | Op::StrictNe => {
-                let (x, y) = (&self.stack[r(1)], &self.stack[r(2)]);
-                let (x_number, y_number) = (x.as_number()?, y.as_number()?);
-                self.note_operands(code, a[3], x, y);
-                let holds = match insn.op {
-                    Op::Lt => x_number < y_number,
-                    Op::Le => x_number <= y_number,
-                    Op::Gt => x_number > y_number,
-                    Op::Ge => x_number >= y_number,
-                    Op::StrictEq => x_number == y_number,
-                    _ => x_number != y_number,
-                };
-                self.stack[r(0)] = Value::boolean(holds);
+                self.compare(insn, code, base)?;
             }
             Op::Inc | Op::Dec | Op::ToNumeric | Op::Neg => {
                 let value = &self.stack[r(1)];
@@ -708,15 +748,7 @@ impl Runtime {
                 let value = self.get_quick(code, a[3], &self.stack[r(1)].clone(), atom)?;
                 self.stack[r(0)] = value;
             }
-            Op::GetElem => {
-                let (object, key) = (&self.stack[r(1)], &self.stack[r(2)]);
-                let index = key.as_int32()?;
-                let value = match self.fast_element(object, key) {
-                    Some(value) => value,
-                    None => self.typed_element(object, index)?,
-                };
-                self.stack[r(0)] = value;
-            }
+            Op::GetElem => self.read_element(insn, base)?,
             Op::SetElem => {
                 let (object, key) = (&self.stack[r(0)], &self.stack[r(1)]);
                 let index = key.as_int32()?;
@@ -730,6 +762,55 @@ impl Runtime {
             _ => return None,
         }
         Some(next)
+    }
+
+    /// The comparison `insn` of two Numbers, its result written: whether it holds.
+    #[inline(always)]
+    fn compare(&mut self, insn: &Insn, code: &Code, base: usize) -> Option<bool> {
+        let a = &insn.a;
+        let (x, y) = (
+            &self.stack[base + a[1] as usize],
+            &self.stack[base + a[2] as usize],
+        );
+        let (x_number, y_number) = (x.as_number()?, y.as_number()?);
+        self.note_operands(code, a[3], x, y);
+        let holds = match insn.op {
+            Op::Lt => x_number < y_number,
+            Op::Le => x_number <= y_number,
+            Op::Gt => x_number > y_number,
+            Op::Ge => x_number >= y_number,
+            Op::StrictEq => x_number == y_number,
+            _ => x_number != y_number,
+        };
+        self.stack[base + a[0] as usize] = Value::boolean(holds);
+        Some(holds)
+    }
+
+    /// Where the branch `insn`, at `at`, goes on the boolean `holds`; `None` when a jump back
+    /// cannot charge its unit here.
+    #[inline(always)]
+    fn branch(&mut self, insn: &Insn, holds: bool, at: usize) -> Option<usize> {
+        match holds == (insn.op == Op::JumpIfTrue) {
+            true => self.go(insn.a[1] as usize, at),
+            false => Some(at + 1),
+        }
+    }
+
+    /// The element read `insn` of a dense array or a typed array at an int32 index.
+    #[inline(always)]
+    fn read_element(&mut self, insn: &Insn, base: usize) -> Option<()> {
+        let a = &insn.a;
+        let (object, key) = (
+            &self.stack[base + a[1] as usize],
+            &self.stack[base + a[2] as usize],
+        );
+        let index = key.as_int32()?;
+        let value = match self.fast_element(object, key) {
+            Some(value) => value,
+            None => self.typed_element(object, index)?,
+        };
+        self.stack[base + a[0] as usize] = value;
+        Some(())
     }
 
     /// Goes to `target` from the instruction at `at`: a jump back charges its unit, when

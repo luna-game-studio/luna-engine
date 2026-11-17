@@ -144,6 +144,29 @@ impl<'a> Compiler<'a, '_> {
         Ok(dst)
     }
 
+    /// Evaluates `e` for what it does, its value unused: an update of a binding that lives
+    /// in a register is one instruction in place, since `x++` and `++x` differ only in
+    /// their value.
+    pub(super) fn effect(&mut self, e: &Expression<'a>) -> Compiled {
+        if let Expression::UpdateExpression(update) = e.without_parentheses()
+            && let SimpleAssignmentTarget::AssignmentTargetIdentifier(identifier) = &update.argument
+            && let resolved = self.reference(identifier)
+            && let Var::Reg(register) = resolved.var
+            && !resolved.check
+            && !resolved.constant
+            && !resolved.quiet
+            && resolved.found.is_none()
+        {
+            let op = match update.operator {
+                UpdateOperator::Increment => Op::Inc,
+                UpdateOperator::Decrement => Op::Dec,
+            };
+            self.emit(op, &[register, register]);
+            return Ok(());
+        }
+        self.value(e).map(|_| ())
+    }
+
     /// A register holding the value of `e`: the binding's own when `e` names one that
     /// lives in a register and `stable` says nothing evaluated before the value is used
     /// can assign to it.

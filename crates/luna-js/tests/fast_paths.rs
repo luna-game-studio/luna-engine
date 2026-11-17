@@ -152,6 +152,33 @@ fn int32_arithmetic_that_overflows_gives_the_double_it_would_have_given() {
     );
 }
 
+#[test]
+fn stepping_an_array_iterator_charges_what_calling_its_next_charges() {
+    // Another realm's array iterator steps through a call of its `next`, which makes a result
+    // object; this realm's steps without one, for the same fuel: in a loop and inside a
+    // built-in that iterates.
+    let fuel = |realm: &str| {
+        let mut host = Host::with_limits(Limits {
+            fuel: Fuel::Units(u64::MAX / 2),
+            ..Limits::default()
+        });
+        host.install_262();
+        let source = format!(
+            "var here = globalThis, away = $262.createRealm().global;
+             var a = []; for (var i = 0; i < 300; i++) a.push(i);
+             function iterable() {{ var it = {realm}.Array.prototype.values.call(a); return {{ [Symbol.iterator]() {{ return it; }} }}; }}
+             var s = 0; for (var x of iterable()) s += x;
+             var [first, second, ...rest] = iterable();
+             print(s, Array.from(iterable()).length, new Set(iterable()).size, first, second, rest.length);"
+        );
+        host.run("steps.js", &source).unwrap();
+        (host.take_output(), host.rt.fuel_used())
+    };
+    let (printed, mine) = fuel("here");
+    assert_eq!(printed, "44850 300 300 0 1 298\n");
+    assert_eq!((printed, mine), fuel("away"));
+}
+
 /// luna's three shapes at a small size, and the oracle corpus.
 fn programs() -> Vec<(String, String)> {
     let shapes = [

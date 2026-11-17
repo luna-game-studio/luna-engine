@@ -20,6 +20,38 @@ use crate::string::JsString;
 
 pub use crate::ic::{Counts, IcStats, PropertyCounts, without_caches, without_fast_paths};
 
+#[cfg(feature = "profile-pairs")]
+thread_local! {
+    /// The instruction run last, and how often each pair ran on this thread.
+    static PAIRS: std::cell::RefCell<(Option<crate::bytecode::Op>, std::collections::HashMap<(crate::bytecode::Op, crate::bytecode::Op), u64>)> =
+        Default::default();
+}
+
+/// Counts the pair the instruction `op` ends.
+#[cfg(feature = "profile-pairs")]
+pub(crate) fn note_pair(op: crate::bytecode::Op) {
+    PAIRS.with_borrow_mut(|(last, counts)| {
+        if let Some(last) = last.replace(op) {
+            *counts.entry((last, op)).or_default() += 1;
+        }
+    });
+}
+
+/// The pairs of instructions run one after the other on this thread since the last call,
+/// the most frequent first, by their names.
+#[cfg(feature = "profile-pairs")]
+pub fn pairs() -> Vec<((&'static str, &'static str), u64)> {
+    PAIRS.with_borrow_mut(|(last, counts)| {
+        *last = None;
+        let mut pairs: Vec<_> = counts
+            .drain()
+            .map(|((a, b), n)| ((a.name(), b.name()), n))
+            .collect();
+        pairs.sort_by(|x, y| y.1.cmp(&x.1).then(x.0.cmp(&y.0)));
+        pairs
+    })
+}
+
 /// What the inline caches of `rt` did so far: the hits and misses of each kind of site.
 pub fn ic_stats(rt: &Runtime) -> IcStats {
     rt.ic.stats

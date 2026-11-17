@@ -155,6 +155,8 @@ pub enum Intrinsic {
     IntlDurationFormatPrototype,
     /// %Intl%.[[FallbackSymbol]], the key a legacy-constructed format sits under.
     IntlFallbackSymbol,
+    /// `%ArrayIteratorPrototype%.next`, which an iteration steps without a result object.
+    ArrayIteratorNext,
     /// `eval`: a call of it by that name is a direct eval.
     Eval,
 }

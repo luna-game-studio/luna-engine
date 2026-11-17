@@ -52,7 +52,7 @@ pub enum SlotKind {
 macro_rules! ops {
     ($($(#[$doc:meta])* $name:ident($($operand:ident),*) $(: $slot:ident)?;)*) => {
         /// The instructions.
-        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
         #[repr(u8)]
         pub enum Op {
             $($(#[$doc])* $name),*
@@ -771,11 +771,32 @@ pub struct Code {
     pub(crate) starts: Box<[u32]>,
 }
 
-/// An instruction decoded: its opcode and operands, a jump's the index of its target.
+/// An instruction decoded: its opcode and operands, a jump's the index of its target, and
+/// the superinstruction it starts, if any.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Insn {
     pub(crate) op: Op,
+    pub(crate) fused: Fused,
     pub(crate) a: [u32; 6],
+}
+
+/// A superinstruction: an instruction and the ones after it that the interpreter runs as one
+/// when their operands allow, each part with the charges and feedback it has alone. No
+/// instruction but the first is a jump's target, so nothing enters it in the middle; the
+/// instructions keep their own forms, which run when a part cannot.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Fused {
+    None,
+    /// A comparison, and a branch on its result.
+    CompareBranch,
+    /// An integer loaded, a comparison with it, and a branch on the result.
+    IntCompareBranch,
+    /// A global loaded, and its element read.
+    GlobalElement,
+    /// `this` loaded, and its property read.
+    ThisField,
+    /// Two moves.
+    MoveMove,
 }
 
 /// The bytes the decoded form of an instruction is counted as.
@@ -1013,11 +1034,82 @@ impl Code {
                         *operand = index(target) as u32;
                     }
                 }
-                Insn { op, a }
+                Insn {
+                    op,
+                    fused: Fused::None,
+                    a,
+                }
             })
             .collect();
         self.insns = insns;
         self.starts = starts.into();
+        self.fuse();
+    }
+
+    /// Marks the superinstructions: the pairs of instructions run most often together in
+    /// luna's shapes and example modules, where the second is no jump's target.
+    fn fuse(&mut self) {
+        let count = self.insns.len();
+        let mut target = vec![false; count + 1];
+        for (index, insn) in self.insns.iter().enumerate() {
+            for (operand, kind) in insn.a.iter().zip(insn.op.operands()) {
+                if *kind == Operand::Jump {
+                    target[*operand as usize] = true;
+                }
+            }
+            // A `finally` block returns to the instruction after the one that entered it.
+            if insn.op == Op::Gosub {
+                target[index + 1] = true;
+            }
+        }
+        for handler in &self.handlers {
+            target[self.starts.binary_search(&handler.target).expect("a start")] = true;
+        }
+        let compare = |op: Op| {
+            matches!(
+                op,
+                Op::Lt | Op::Le | Op::Gt | Op::Ge | Op::StrictEq | Op::StrictNe
+            )
+        };
+        let branch = |op: Op| matches!(op, Op::JumpIfTrue | Op::JumpIfFalse);
+        for index in 0..count {
+            let free = |n: usize| (1..=n).all(|k| index + k < count && !target[index + k]);
+            let at = |k: usize| self.insns.get(index + k).copied();
+            let (first, second, third) = (self.insns[index], at(1), at(2));
+            let fused = match (first.op, second, third) {
+                (op, Some(next), _)
+                    if compare(op) && branch(next.op) && next.a[0] == first.a[0] =>
+                {
+                    (free(1)).then_some(Fused::CompareBranch)
+                }
+                (Op::LoadInt, Some(cmp), Some(next))
+                    if compare(cmp.op)
+                        && branch(next.op)
+                        && cmp.a[2] == first.a[0]
+                        && cmp.a[1] != first.a[0]
+                        && next.a[0] == cmp.a[0] =>
+                {
+                    free(2).then_some(Fused::IntCompareBranch)
+                }
+                (Op::GetGlobal, Some(next), _)
+                    if next.op == Op::GetElem
+                        && next.a[1] == first.a[0]
+                        && next.a[2] != first.a[0] =>
+                {
+                    free(1).then_some(Fused::GlobalElement)
+                }
+                (Op::LoadThis, Some(next), _)
+                    if next.op == Op::GetField && next.a[1] == first.a[0] =>
+                {
+                    free(1).then_some(Fused::ThisField)
+                }
+                (Op::Move, Some(next), _) if next.op == Op::Move => {
+                    free(1).then_some(Fused::MoveMove)
+                }
+                _ => None,
+            };
+            self.insns[index].fused = fused.unwrap_or(Fused::None);
+        }
     }
 
     /// The index of the decoded instruction that starts at the byte `at`.
