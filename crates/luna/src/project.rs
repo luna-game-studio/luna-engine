@@ -835,33 +835,49 @@ pub fn run_project(path: impl AsRef<Path>, linked: &Linked) -> Result<(), String
 }
 
 /// A cycle of `[requires]` among the manifests of `pending` (path, text, …), read for `tags`:
-/// its module names, the first again at the end.
+/// its module names, the first again at the end. A depth-first walk that visits each module
+/// once: one on the walk's path met again closes a cycle.
 fn cycle<T, U>(pending: &[(String, String, T, U)], tags: &[String]) -> Option<Vec<String>> {
     let manifests: Vec<ModuleManifest> = (pending.iter())
         .filter_map(|(_, text, ..)| ModuleManifest::from_text(text, tags).ok())
         .collect();
-    let requires = |name: &str| {
-        let m = manifests.iter().find(|m| m.name == name);
-        m.into_iter()
-            .flat_map(|m| m.requires.iter().map(|r| r.name.clone()))
-    };
-    // From each module, a walk along its requirements until one comes round again.
-    for start in &manifests {
-        let mut path = vec![start.name.clone()];
-        let mut todo = vec![requires(&start.name).collect::<Vec<_>>()];
-        while let Some(next) = todo.last_mut() {
-            let Some(name) = next.pop() else {
-                todo.pop();
+    let index = |name: &str| manifests.iter().position(|m| m.name == name);
+    let requires: Vec<Vec<usize>> = (manifests.iter())
+        .map(|m| m.requires.iter().filter_map(|r| index(&r.name)).collect())
+        .collect();
+    // 0 unvisited, 1 on the path, 2 done.
+    let mut state = vec![0u8; manifests.len()];
+    for start in 0..manifests.len() {
+        if state[start] != 0 {
+            continue;
+        }
+        let mut path = vec![start];
+        let mut next = vec![0usize];
+        state[start] = 1;
+        while let (Some(&at), Some(k)) = (path.last(), next.last_mut()) {
+            let Some(&to) = requires[at].get(*k) else {
+                state[at] = 2;
                 path.pop();
+                next.pop();
                 continue;
             };
-            if name == start.name {
-                path.push(name);
-                return Some(path);
-            }
-            if !path.contains(&name) && manifests.iter().any(|m| m.name == name) {
-                todo.push(requires(&name).collect());
-                path.push(name);
+            *k += 1;
+            match state[to] {
+                0 => {
+                    state[to] = 1;
+                    path.push(to);
+                    next.push(0);
+                }
+                1 => {
+                    let from = path.iter().position(|&p| p == to).unwrap();
+                    let mut names: Vec<String> = path[from..]
+                        .iter()
+                        .map(|&p| manifests[p].name.clone())
+                        .collect();
+                    names.push(manifests[to].name.clone());
+                    return Some(names);
+                }
+                _ => {}
             }
         }
     }

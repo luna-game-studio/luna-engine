@@ -383,3 +383,35 @@ fn the_scaffold_refuses_a_name_that_makes_no_identifier() {
     assert!(!root.join("modules").exists());
     assert!(!root.join("tsconfig.json").exists());
 }
+
+#[test]
+fn a_deep_web_of_requirements_that_does_not_load_fails_at_once_naming_no_cycle() {
+    // 24 layers of two modules, each requiring both of the layer below; the last layer
+    // requires a module the game does not have.
+    let name = |layer: usize, k: usize| format!("game.l{layer}m{k}");
+    let mut project = String::new();
+    for layer in 0..24 {
+        for k in 0..2 {
+            project += &section("modules", &name(layer, k));
+        }
+    }
+    let path = game("deep-web", &project);
+    for layer in 0..24 {
+        let below: Vec<String> = match layer {
+            23 => vec!["game.missing".into()],
+            _ => (0..2).map(|k| name(layer + 1, k)).collect(),
+        };
+        let below: Vec<&str> = below.iter().map(String::as_str).collect();
+        for k in 0..2 {
+            js_module(&path, "modules", &name(layer, k), &below, "");
+        }
+    }
+    let started = std::time::Instant::now();
+    let Err(why) = Project::open(&path).unwrap().app(&[]) else {
+        panic!("a module without its requirement loaded");
+    };
+    let took = started.elapsed();
+    assert!(!why.contains("cycle"), "{why}");
+    // Measured: 15 s while the search for a cycle walked every path, doubling per layer.
+    assert!(took < std::time::Duration::from_secs(2), "{took:?}");
+}
