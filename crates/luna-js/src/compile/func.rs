@@ -403,7 +403,7 @@ impl<'a> Compiler<'a, '_> {
             self.emit(Op::NewRef, &[cell]);
             self.emit(Op::StoreRef, &[cell, object]);
             self.f().arguments = Some(cell);
-            if let Some(symbol) = var_arguments.filter(|_| !kind.is_arrow()) {
+            if let Some(symbol) = var_arguments.filter(|_| simple) {
                 let binding = self.symbol(symbol);
                 self.initialize(symbol, binding, object);
             }
@@ -431,6 +431,13 @@ impl<'a> Compiler<'a, '_> {
             // a `var` named as a parameter starts with its value, and the evals of the
             // body declare in an object of their own.
             self.split_body_vars(&names, &rest, params.span.end);
+            // A `var arguments` starts with what the parameters left of the arguments object.
+            if let (Some(symbol), Some(cell)) = (var_arguments, self.f().arguments) {
+                let value = self.temp();
+                self.emit(Op::LoadRef, &[value, cell]);
+                let binding = self.symbol(symbol);
+                self.initialize(symbol, binding, value);
+            }
             if var_object {
                 self.var_scope(scope);
             }
@@ -510,7 +517,9 @@ impl<'a> Compiler<'a, '_> {
             self.read_here(resolved, value);
             let register = self.temp();
             let loc = match self.locs[index] {
-                Some(Loc::Cell(_)) => {
+                Some(Loc::Cell(cell)) => {
+                    let hidden = self.hide(cell);
+                    self.param_cells.insert(symbol, hidden);
                     self.emit(Op::NewRef, &[register]);
                     self.emit(Op::StoreRef, &[register, value]);
                     Loc::Cell(register)

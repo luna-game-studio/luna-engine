@@ -242,6 +242,9 @@ struct Compiler<'a, 'r> {
     dynamic: Vec<(ScopeId, u32)>,
     /// When the code is an eval's: the scope of its caller.
     outside: Option<Outside>,
+    /// The parameters that the body of their function declares again, each with the hidden
+    /// value of its variable reference in the parameters, apart from the body's.
+    param_cells: std::collections::HashMap<SymbolId, u32>,
 }
 
 impl<'a, 'r> Compiler<'a, 'r> {
@@ -289,6 +292,7 @@ impl<'a, 'r> Compiler<'a, 'r> {
             var_objects,
             dynamic: Vec::new(),
             outside: None,
+            param_cells: std::collections::HashMap::new(),
         };
         compiler.names_arguments = compiler.functions_naming_arguments();
         compiler
@@ -551,7 +555,14 @@ impl<'a> Compiler<'a, '_> {
     fn access(&mut self, symbol: SymbolId) -> Resolved {
         let mut resolved = self.symbol(symbol);
         if !matches!(self.locs[symbol.index()], Some(Loc::Name)) {
-            let objects = self.objects_inside(Some(self.scoping().symbol_scope_id(symbol)));
+            let scope = self.scoping().symbol_scope_id(symbol);
+            let mut objects = self.objects_inside(Some(scope));
+            // In the body, a parameter is behind what the body's evals declare: the second
+            // object of evals of its function, made once the parameters are bound.
+            if self.late_params[symbol.index()] && !self.param_cells.contains_key(&symbol) {
+                let body = self.dynamic.iter().filter(|(object, _)| *object == scope);
+                objects.extend(body.skip(1).map(|(_, id)| *id));
+            }
             resolved.found = self.find(&objects, resolved.name);
         }
         resolved
@@ -661,7 +672,11 @@ impl<'a> Compiler<'a, '_> {
             && let Some((var, owner)) = self.arguments_binding()
         {
             let name = self.name_const("arguments");
-            let objects = self.objects_inside(Some(owner));
+            let mut objects = self.objects_inside(Some(owner));
+            // In the body, the binding is behind what the body's evals declare, as a
+            // parameter is.
+            let body = self.dynamic.iter().filter(|(object, _)| *object == owner);
+            objects.extend(body.skip(1).map(|(_, id)| *id));
             let found = self.find(&objects, name);
             return Resolved {
                 var,

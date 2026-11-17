@@ -458,3 +458,12 @@ fn caller_and_arguments_of_a_sloppy_function_with_a_prototype_read_undefined_and
          TypeError TypeError\ntrue\nTypeError TypeError TypeError\nfalse false\n"
     );
 }
+
+#[test]
+fn a_var_named_arguments_starts_with_the_value_the_parameters_left_it() {
+    let source = "print((function (a = (arguments = 5)) { var arguments; return arguments; })());
+        print((function (a = (arguments = 5), b = () => arguments) { var arguments = 6; return [arguments, b()]; })());
+        print((function (a = 1) { var arguments; return arguments.length; })(1, 2));
+        print((function (a) { var arguments; return arguments.length; })(1, 2, 3));";
+    assert_eq!(printed(source), "5\n6,5\n2\n3\n");
+}
