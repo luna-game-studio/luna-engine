@@ -39,6 +39,24 @@ fn number_format_groups_and_rounds_per_locale() {
 }
 
 #[test]
+fn every_listed_numbering_system_writes_its_own_digits() {
+    // ICU4X 2.4 has the digits of the numbering systems locales use by default alone.
+    let source = r#"
+        print(nf("en", { numberingSystem: "bali" }).format(1234.5), nf("en-u-nu-ahom", { notation: "scientific" }).format(-120));
+        print(parts(nf("en", { numberingSystem: "bali", style: "percent" }).formatToParts(0.5)));
+        var all = Intl.supportedValuesOf("numberingSystem"), latin = [];
+        for (var i = 0; i < all.length; i++) if (/[0-9]/.test(nf("en", { numberingSystem: all[i] }).format(1234567890))) latin.push(all[i]);
+        print(latin.join());
+    "#;
+    assert_eq!(
+        printed(source),
+        "\u{1b51},\u{1b52}\u{1b53}\u{1b54}.\u{1b55} -\u{11731}.\u{11732}E\u{11732}\n\
+         integer:\u{1b55}\u{1b50}|percentSign:%\n\
+         latn\n"
+    );
+}
+
+#[test]
 fn the_same_number_formats_alike_in_intl_and_luna_i18n() {
     // A message's number argument and Intl.NumberFormat's default options write a number
     // alike.

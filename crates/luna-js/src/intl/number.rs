@@ -434,6 +434,9 @@ struct Formatters {
     decimal: DecimalFormatter,
     /// The locale's digits and separators: the characters a number's text is made of.
     number_chars: Vec<char>,
+    /// The zero of the numbering system's digits, where `icu_decimal` writes Latin digits
+    /// for want of its data: ICU4X has the digits of locales' default systems alone.
+    zero: Option<char>,
     /// For `useGrouping: "always"`, which `icu_decimal` writes as "auto" where the locale
     /// groups only from five digits: the separator and the primary and secondary sizes of
     /// the groups the integer is cut into here.
@@ -552,20 +555,86 @@ fn default_numbering_system(data: &super::Data, locale: &Locale) -> String {
         .to_string()
 }
 
-/// The zero digit of the numbering systems CLDR makes a locale's default.
-const NUMBERING_ZEROS: [(&str, char); 12] = [
-    ("latn", '0'),
+/// The zero digit of each numbering system of simple digits whose digits follow it in
+/// Unicode: all but `hanidec`.
+const NUMBERING_ZEROS: [(&str, char); 77] = [
+    ("adlm", '\u{1e950}'),
+    ("ahom", '\u{11730}'),
     ("arab", '\u{660}'),
     ("arabext", '\u{6f0}'),
+    ("bali", '\u{1b50}'),
     ("beng", '\u{9e6}'),
-    ("deva", '\u{966}'),
-    ("mymr", '\u{1040}'),
-    ("olck", '\u{1c50}'),
-    ("adlm", '\u{1e950}'),
-    ("tibt", '\u{f20}'),
-    ("mtei", '\u{abf0}'),
+    ("bhks", '\u{11c50}'),
+    ("brah", '\u{11066}'),
     ("cakm", '\u{11136}'),
+    ("cham", '\u{aa50}'),
+    ("deva", '\u{966}'),
+    ("diak", '\u{11950}'),
+    ("fullwide", '\u{ff10}'),
+    ("gara", '\u{10d40}'),
+    ("gong", '\u{11da0}'),
+    ("gonm", '\u{11d50}'),
+    ("gujr", '\u{ae6}'),
+    ("gukh", '\u{16130}'),
+    ("guru", '\u{a66}'),
+    ("hmng", '\u{16b50}'),
     ("hmnp", '\u{1e140}'),
+    ("java", '\u{a9d0}'),
+    ("kali", '\u{a900}'),
+    ("kawi", '\u{11f50}'),
+    ("khmr", '\u{17e0}'),
+    ("knda", '\u{ce6}'),
+    ("krai", '\u{16d70}'),
+    ("lana", '\u{1a80}'),
+    ("lanatham", '\u{1a90}'),
+    ("laoo", '\u{ed0}'),
+    ("latn", '\u{30}'),
+    ("lepc", '\u{1c40}'),
+    ("limb", '\u{1946}'),
+    ("mathbold", '\u{1d7ce}'),
+    ("mathdbl", '\u{1d7d8}'),
+    ("mathmono", '\u{1d7f6}'),
+    ("mathsanb", '\u{1d7ec}'),
+    ("mathsans", '\u{1d7e2}'),
+    ("mlym", '\u{d66}'),
+    ("modi", '\u{11650}'),
+    ("mong", '\u{1810}'),
+    ("mroo", '\u{16a60}'),
+    ("mtei", '\u{abf0}'),
+    ("mymr", '\u{1040}'),
+    ("mymrepka", '\u{116da}'),
+    ("mymrpao", '\u{116d0}'),
+    ("mymrshan", '\u{1090}'),
+    ("mymrtlng", '\u{a9f0}'),
+    ("nagm", '\u{1e4f0}'),
+    ("newa", '\u{11450}'),
+    ("nkoo", '\u{7c0}'),
+    ("olck", '\u{1c50}'),
+    ("onao", '\u{1e5f1}'),
+    ("orya", '\u{b66}'),
+    ("osma", '\u{104a0}'),
+    ("outlined", '\u{1ccf0}'),
+    ("rohg", '\u{10d30}'),
+    ("saur", '\u{a8d0}'),
+    ("segment", '\u{1fbf0}'),
+    ("shrd", '\u{111d0}'),
+    ("sind", '\u{112f0}'),
+    ("sinh", '\u{de6}'),
+    ("sora", '\u{110f0}'),
+    ("sund", '\u{1bb0}'),
+    ("sunu", '\u{11bf0}'),
+    ("takr", '\u{116c0}'),
+    ("talu", '\u{19d0}'),
+    ("tamldec", '\u{be6}'),
+    ("telu", '\u{c66}'),
+    ("thai", '\u{e50}'),
+    ("tibt", '\u{f20}'),
+    ("tirh", '\u{114d0}'),
+    ("tnsa", '\u{16ac0}'),
+    ("tols", '\u{11de0}'),
+    ("vaii", '\u{a620}'),
+    ("wara", '\u{118e0}'),
+    ("wcho", '\u{1e2f0}'),
 ];
 
 /// InitializeNumberFormat: a new `NumberFormat` whose prototype is `new_target`'s.
@@ -764,6 +833,14 @@ fn formatters(
         |grouped| grouped.format_to_string(&sample),
     );
     let number_chars: Vec<char> = grouped_text.chars().collect();
+    let zero = locale::keyword(locale, "nu")
+        .and_then(|nu| NUMBERING_ZEROS.iter().find(|(name, _)| *name == nu))
+        .map(|(_, zero)| *zero)
+        .filter(|zero| {
+            !decimal
+                .format_to_string(&Decimal::from(0))
+                .starts_with(*zero)
+        });
     let always = (use_grouping == Some("always"))
         .then(|| group_sizes(&grouped_text))
         .flatten();
@@ -822,6 +899,7 @@ fn formatters(
     Some(Formatters {
         decimal,
         number_chars,
+        zero,
         always,
         minus,
         plus,
@@ -1475,6 +1553,21 @@ fn partition_with(slots: &NumberFormatSlots, x: &Mv) -> Vec<Part2> {
             out.extend(core);
             affix_parts(&after, &minus, &plus, "literal", &mut out);
             affix_parts(&unit_after, &minus, &plus, "unit", &mut out);
+        }
+    }
+    if let Some(zero) = icu.zero {
+        for (kind, text) in &mut out {
+            if matches!(*kind, "integer" | "fraction" | "exponentInteger") {
+                *text = text
+                    .chars()
+                    .map(|c| match c.to_digit(10) {
+                        Some(digit) if c.is_ascii_digit() => {
+                            char::from_u32(zero as u32 + digit).unwrap_or(c)
+                        }
+                        _ => c,
+                    })
+                    .collect();
+            }
         }
     }
     out
