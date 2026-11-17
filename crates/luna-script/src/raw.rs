@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::marker::PhantomData;
-use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use luna_abi::status;
@@ -168,21 +168,68 @@ pub(crate) struct Shared {
     cells: OnceLock<Box<[AtomicU64]>>,
     /// The components the module's Rust part registered in this load, by id.
     pub(crate) rust: Mutex<Vec<u32>>,
+    /// For a sandboxed module, the bytes the names it may still add to the Registry may take,
+    /// shared with its replicas.
+    names: Option<Arc<AtomicUsize>>,
+    /// The bytes the names it added since its engine last charged for them take.
+    unpaid: AtomicUsize,
 }
 
 impl Shared {
-    pub(crate) fn new(module: &str, invoke: Vec<String>) -> Shared {
+    /// The state of module `module`, which `sandboxed` limits to [`NAME_BYTES`] of names.
+    pub(crate) fn new(module: &str, invoke: Vec<String>, sandboxed: bool) -> Shared {
         Shared {
             module: module.to_string(),
             invoke,
+            names: sandboxed.then(|| Arc::new(AtomicUsize::new(NAME_BYTES))),
             ..Shared::default()
         }
+    }
+
+    /// The bytes the names the module added since the last call take, for its engine to
+    /// charge.
+    pub(crate) fn take_unpaid(&self) -> usize {
+        self.unpaid.swap(0, Ordering::Relaxed)
+    }
+
+    /// Lets `name` into the Registry that `sc` changes, where it adds `size` of that Registry:
+    /// refused past [`MAX_NAME`] bytes, and for a sandboxed module past what is left of its
+    /// [`NAME_BYTES`]. What it adds is kept for the engine to charge.
+    fn name(
+        &self,
+        sc: &mut Scope,
+        name: &str,
+        size: impl FnOnce(&Registry) -> usize,
+    ) -> Result<(), Fail> {
+        if name.len() > MAX_NAME {
+            let why = format!("a name is at most {MAX_NAME} bytes, and is {}", name.len());
+            return Err((status::INVALID, why));
+        }
+        if !matches!(sc, Scope::Load { .. } | Scope::Invoke { .. }) {
+            return Ok(());
+        }
+        let size = size(sc.reader());
+        if let Some(left) = &self.names {
+            let room = left.try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+                left.checked_sub(size)
+            });
+            if room.is_err() {
+                let why = format!(
+                    "the names the module added to the Registry would take more than {} KiB",
+                    NAME_BYTES / 1024
+                );
+                return Err((status::LIMIT, why));
+            }
+        }
+        self.unpaid.fetch_add(size, Ordering::Relaxed);
+        Ok(())
     }
 
     /// The state of a replica of the same module: the same module name, grants and tables.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn sibling(&self) -> Shared {
-        let s = Shared::new(&self.module, self.invoke.clone());
+        let mut s = Shared::new(&self.module, self.invoke.clone(), false);
+        s.names.clone_from(&self.names);
         if let Some(apis) = self.apis.get() {
             let _ = s.apis.set(apis.clone());
         }
@@ -452,14 +499,6 @@ impl Scope<'_, '_> {
     }
 
     pub(crate) fn symbol_intern(&mut self, name: &str) -> Result<f64, Fail> {
-        // The Registry keeps every name and each of its dotted parents for good.
-        if name.len() > MAX_SYMBOL {
-            let why = format!(
-                "a symbol's name is at most {MAX_SYMBOL} bytes, and is {}",
-                name.len()
-            );
-            return Err((status::INVALID, why));
-        }
         Ok(f64::from(self.registry("symbol()")?.intern(name).0))
     }
 
@@ -1260,8 +1299,12 @@ pub(crate) struct RawFn {
     pub(crate) args: &'static [Kind],
 }
 
-/// The longest name `symbol()` interns, in bytes.
-const MAX_SYMBOL: usize = 1024;
+/// The longest name `symbol()`, `singleton()` and `blob()` take, in bytes.
+const MAX_NAME: usize = 1024;
+
+/// What the names a sandboxed module adds to the Registry may take of it, by
+/// [`luna_ecs::name_size`]: the Registry keeps them for good.
+pub(crate) const NAME_BYTES: usize = 1 << 20;
 
 const fn f(name: &'static str, raw: Raw, args: &'static [Kind]) -> RawFn {
     RawFn { name, raw, args }
@@ -1396,9 +1439,20 @@ impl Shared {
             }
             Raw::RegisterComponent => num(&|sc| sc.register_component(a[0].text())),
             Raw::RegisterChannel => num(&|sc| sc.register_channel(a[0].text())),
-            Raw::BlobId => num(&|sc| sc.blob_id(a[0].text())),
-            Raw::Singleton => num(&|sc| sc.singleton(a[0].text())),
-            Raw::SymbolIntern => num(&|sc| sc.symbol_intern(a[0].text())),
+            Raw::BlobId => num(&|sc| {
+                let name = a[0].text();
+                let new = |r: &Registry| r.blob_id(name).map_or(luna_ecs::name_size(name), |_| 0);
+                self.name(sc, name, new)?;
+                sc.blob_id(name)
+            }),
+            Raw::Singleton => num(&|sc| {
+                self.name(sc, a[0].text(), |r| r.intern_size(a[0].text()))?;
+                sc.singleton(a[0].text())
+            }),
+            Raw::SymbolIntern => num(&|sc| {
+                self.name(sc, a[0].text(), |r| r.intern_size(a[0].text()))?;
+                sc.symbol_intern(a[0].text())
+            }),
             Raw::SymbolName => self.ret(|sc| sc.symbol_name(a[0].u32()), Ret::Text),
             Raw::RegisterSystem => num(&|sc| sc.register_system(a[0].text(), a[1].u32())),
             Raw::RegisterCapability => num(&|sc| sc.register_capability(a[0].text(), a[1].u32())),

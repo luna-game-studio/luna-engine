@@ -534,23 +534,76 @@ fn a_long_string_handed_to_the_host_is_charged_by_its_length() {
     assert!(why.contains("ran out of fuel"), "{why}");
 }
 
-/// A symbol's name is at most 1 KiB, so a module cannot grow the Registry's symbol table by
-/// a long name (or by its many dotted parents) at a call.
+/// A name `symbol()`, `singleton()` or `blob()` takes is at most 1 KiB.
 #[test]
-fn a_symbol_name_longer_than_1_kib_is_refused() {
-    let mut app = app();
-    let js = r#"
-        import { capability, symbol } from "luna";
-        export function load() {
-          capability({ id: "t.sym.get", effects: "read_only", summary: "Interns.",
-            args: { n: "number" } }, (cx, { n }) => ({ id: symbol("a.".repeat(n).slice(0, n)) }));
-        }
-        "#;
-    script(&mut app, "t.sym", "", js).unwrap();
-    assert!(app.invoke("t.sym.get", json!({ "n": 1024 })).is_ok());
-    let r = app.invoke("t.sym.get", json!({ "n": 1025 }));
-    let e = r.unwrap_err();
-    assert!(e.to_string().contains("1024 bytes"), "{e}");
+fn a_name_longer_than_1_kib_is_refused() {
+    for f in ["symbol", "singleton", "blob"] {
+        let mut app = app();
+        let js = format!(
+            r#"
+            import {{ capability, {f} }} from "luna";
+            export function load() {{
+              capability({{ id: "t.name.get", effects: "read_only", summary: "Names.",
+                args: {{ n: "number" }} }}, (cx, {{ n }}) => ({{ id: {f}("a.".repeat(n).slice(0, n)) }}));
+            }}
+            "#
+        );
+        script(&mut app, "t.name", "", &js).unwrap();
+        let r = app.invoke("t.name.get", json!({ "n": 1024 }));
+        assert!(r.is_ok(), "{f}: {r:?}");
+        let e = app.invoke("t.name.get", json!({ "n": 1025 })).unwrap_err();
+        assert!(e.to_string().contains("1024 bytes"), "{f}: {e}");
+    }
+}
+
+/// The names a sandboxed module adds to the Registry (symbols with their dotted parents,
+/// singletons' names, blobs' names) are at most 1 MiB of what the Registry keeps for them,
+/// whatever fuel the module has; a singleton's or a blob's name is at most 1 KiB too.
+#[test]
+fn the_names_a_sandboxed_module_adds_to_the_registry_stay_within_1_mib() {
+    let calls = [
+        ("symbol(i + \".a\".repeat(510))", 100),
+        ("singleton(i + \".a\".repeat(510))", 100),
+        ("blob(\"b\".repeat(1000) + i)", 1000),
+        ("blob(\"b\".repeat(1 << 16) + i)", 40),
+        ("singleton(\"s\".repeat(1 << 16) + i)", 40),
+    ];
+    for (call, n) in calls {
+        let mut app = sandboxed_app();
+        let before = app.registry.names_size();
+        let js = format!(
+            r#"
+            import {{ blob, singleton, symbol }} from "luna";
+            export function load() {{
+              for (let i = 0; i < {n}; i++) try {{ {call}; }} catch {{}}
+            }}
+            "#
+        );
+        let _ = script(
+            &mut app,
+            "t.names",
+            "limits.fuel_per_frame = 1_000_000\n",
+            &js,
+        );
+        let added = app.registry.names_size() - before;
+        assert!(added <= 1 << 20, "{call}: {added} bytes");
+    }
+}
+
+/// What the Registry keeps for the names a module adds, dotted parents included, is charged:
+/// one symbol of 511 new names is more than a frame of 5,000 units, where a short one is not.
+#[test]
+fn interning_is_charged_by_what_the_registry_keeps() {
+    let load = |name: &str| {
+        let mut app = sandboxed_app();
+        let js = format!(
+            "import {{ symbol }} from \"luna\";\nexport function load() {{ symbol({name}); }}\n"
+        );
+        script(&mut app, "t.charge", "limits.fuel_per_frame = 5_000\n", &js)
+    };
+    load("\"x.a\"").unwrap();
+    let why = load("\"x\" + \".a\".repeat(510)").unwrap_err().to_string();
+    assert!(why.contains("ran out of fuel"), "{why}");
 }
 
 /// Runs `test` of this binary alone in a process of its own with `LUNA_TEST_CHILD` set: what

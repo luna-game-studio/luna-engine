@@ -59,7 +59,7 @@ impl Host {
         invoke: Vec<String>,
         strings: bool,
     ) -> Result<Host, String> {
-        let shared = Arc::new(Shared::new(name, invoke));
+        let shared = Arc::new(Shared::new(name, invoke, sandbox.is_some()));
         let engine =
             crate::backend::engine(backend, program.clone(), shared.clone(), sandbox, strings)?;
         Ok(Host::with(name, engine, program, shared, None))

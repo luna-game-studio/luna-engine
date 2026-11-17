@@ -116,6 +116,9 @@ fn call_raw(call: &mut Call<'_>, _: Value, values: &[Value]) -> Completion {
     let r = data.shared.raw(f.raw, &mut args);
     drop(restore);
     drop(args);
+    // The names it added to the Registry, which keeps them for good.
+    let names = data.shared.take_unpaid() as u64;
+    rt.charge(names.div_ceil(luna_js::limits::BYTES_PER_UNIT))?;
     raw_result(rt, r)
 }
 
