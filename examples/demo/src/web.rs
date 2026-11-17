@@ -148,21 +148,48 @@ export function load() {
 }
 "#;
 
-/// Runs a script system on the browser backend that calls another script module's API table
-/// from its chunk, sends and reads events, reads a blob a capability set and a symbol's name:
-/// returns the JSON of its row's fields after three frames. The browser smoke calls it.
-#[wasm_bindgen]
-pub fn script_paths() -> String {
+/// An App with only the script host, whose script modules run on the browser backend, or
+/// sandboxed on `luna-js` when `sandboxed`; and `f` run with the backend chosen, to add them.
+fn host_on<R>(sandboxed: bool, f: impl FnOnce(&mut luna::App) -> R) -> (luna::App, R) {
+    use luna::luna_script::testing::{Backend, with_backend};
+    use luna::luna_script::{MODULE, ScriptSettings, TRUST_NONE};
     let mut app = luna::App::new();
     app.add_module(luna::luna_script::ScriptHost)
         .expect("luna.script module");
-    let manifest = "[module check.p]\nversion = \"0.1.0\"\n\
-                    provides.apis = [{name = \"check.p.v1\", minor = 0}]\n";
-    let files = [("p.js", PROVIDER), ("api/check.p.v1.luna", DOUBLE)];
-    luna::luna_script::load_files(&mut app, manifest, "p.js", files).expect("the provider");
-    let manifest = "[module check.u]\nversion = \"0.1.0\"\n\
-                    uses.apis = [{name = \"check.p.v1\", minor = 0}]\n";
-    luna::luna_script::load_files(&mut app, manifest, "u.js", [("u.js", USER)]).expect("the user");
+    if sandboxed {
+        let host = app.registry.find_singleton(MODULE).expect("luna.script");
+        let settings = app.registry.get_mut::<ScriptSettings>(host);
+        settings.expect("the script settings").trust = TRUST_NONE;
+    }
+    let backend = if sandboxed {
+        Backend::Luna
+    } else {
+        Backend::Browser
+    };
+    let r = with_backend(backend, || f(&mut app));
+    (app, r)
+}
+
+/// Runs a script system that calls another script module's API table from its chunk, sends
+/// and reads events, reads a blob a capability set and a symbol's name, on the browser backend
+/// and sandboxed on `luna-js`: returns the JSON of its row's fields after three frames on each
+/// (`browser`, `luna`). The browser smoke calls it.
+#[wasm_bindgen]
+pub fn script_paths() -> String {
+    let on = |sandboxed| paths_on(sandboxed);
+    serde_json::json!({ "browser": on(false), "luna": on(true) }).to_string()
+}
+
+fn paths_on(sandboxed: bool) -> serde_json::Value {
+    let (mut app, ()) = host_on(sandboxed, |app| {
+        let manifest = "[module check.p]\nversion = \"0.1.0\"\n\
+                        provides.apis = [{name = \"check.p.v1\", minor = 0}]\n";
+        let files = [("p.js", PROVIDER), ("api/check.p.v1.luna", DOUBLE)];
+        luna::luna_script::load_files(app, manifest, "p.js", files).expect("the provider");
+        let manifest = "[module check.u]\nversion = \"0.1.0\"\n\
+                        uses.apis = [{name = \"check.p.v1\", minor = 0}]\n";
+        luna::luna_script::load_files(app, manifest, "u.js", [("u.js", USER)]).expect("the user");
+    });
     let r = app
         .registry
         .component_id_by_name("check.u::R")
@@ -177,20 +204,25 @@ pub fn script_paths() -> String {
     // SAFETY: `check.u::R` is five u32s.
     let [doubled, events, _, blob, named] = unsafe { *p };
     serde_json::json!({ "doubled": doubled, "events": events, "blob": blob, "named": named })
-        .to_string()
 }
 
 /// Runs a script system whose host call grows the engine module's memory in the middle of a
-/// chunk: returns the JSON of `grew` (whether the memory grew) and `written`, the rows of the
-/// 1,000 whose write landed. The browser smoke calls it from the page.
+/// chunk, on the browser backend and sandboxed on `luna-js`: returns the JSON of `grew`
+/// (whether the memory grew) and `written`, the rows of the 1,000 whose write landed, on each
+/// (`browser`, `luna`). The browser smoke calls it from the page.
 #[wasm_bindgen]
 pub fn script_memory_growth() -> String {
-    let mut app = luna::App::new();
-    app.add_module(luna::luna_script::ScriptHost)
-        .expect("luna.script module");
-    let manifest = "[module grow]\nversion = \"0.1.0\"\n";
-    luna::luna_script::load_files(&mut app, manifest, "grow.js", [("grow.js", GROW)])
-        .expect("the growth script module");
+    let on = |sandboxed| growth_on(sandboxed);
+    serde_json::json!({ "browser": on(false), "luna": on(true) }).to_string()
+}
+
+fn growth_on(sandboxed: bool) -> serde_json::Value {
+    let (mut app, ()) = host_on(sandboxed, |app| {
+        // Room for the 64 MiB the system makes when it is sandboxed.
+        let manifest = "[module grow]\nversion = \"0.1.0\"\nlimits.memory_mb = 256\n";
+        luna::luna_script::load_files(app, manifest, "grow.js", [("grow.js", GROW)])
+            .expect("the growth script module");
+    });
     let x = app
         .registry
         .component_id_by_name("grow::X")
@@ -206,7 +238,7 @@ pub fn script_memory_growth() -> String {
         // SAFETY: the row's `grow::X` is one f32.
         unsafe { *p == 1.0 }
     });
-    serde_json::json!({ "grew": grew, "written": written.count() }).to_string()
+    serde_json::json!({ "grew": grew, "written": written.count() })
 }
 
 /// An App with only the script host, whose loads use the typed tier as `jit` says
@@ -331,13 +363,53 @@ fn listed(app: &mut luna::App) -> serde_json::Value {
 /// Times a 100k-row two-column script system on the browser backend, in an App of its own with
 /// only the script host. Returns the JSON of `ms`, the median over 20 batches of 10 frames in
 /// milliseconds per frame after three warm-up frames, the module's `backend`, and `x`, the
-/// first row's position after them. The browser smoke calls it from the page.
+/// first row's position after them; and `luna`, the same system sandboxed on `luna-js`, its
+/// median over 5 frames after one. The browser smoke calls it from the page.
 #[wasm_bindgen]
 pub fn script_gate() -> String {
     let (mut app, first) = gate_app(luna::luna_script::JIT_OFF, None);
     let mut gate = gate_ms(&mut app, first, "gate::P");
     gate["backend"] = gate["listed"]["backend"].clone();
+    gate["luna"] = luna_gate();
     gate.to_string()
+}
+
+/// The gate's system sandboxed on `luna-js`: `ms`, the median of 5 frames after one, the
+/// module's `backend` and the first row's `x`.
+fn luna_gate() -> serde_json::Value {
+    let (mut app, ()) = host_on(true, |app| {
+        luna::luna_script::load_files(app, GATE_MANIFEST, "gate.js", [("gate.js", GATE)])
+            .expect("the gate script module");
+    });
+    let id = |name| app.registry.component_id_by_name(name).expect("registered");
+    let (p, v) = (id("gate::P"), id("gate::V"));
+    let vel: Vec<u8> = [1.0f32, 2.0, 3.0]
+        .iter()
+        .flat_map(|f| f.to_ne_bytes())
+        .collect();
+    let first = app.registry.spawn_raw(&[(p, &[0; 12]), (v, &vel)]);
+    let first = first.expect("a row");
+    for _ in 1..100_000 {
+        app.registry
+            .spawn_raw(&[(p, &[0; 12]), (v, &vel)])
+            .expect("a row");
+    }
+    app.update();
+    let mut frames: Vec<f64> = (0..5)
+        .map(|_| {
+            let t = now();
+            app.update();
+            now() - t
+        })
+        .collect();
+    frames.sort_by(f64::total_cmp);
+    let x = app.registry.get_raw(first, p).expect("a position") as *const f32;
+    serde_json::json!({
+        "ms": frames[2],
+        "backend": listed(&mut app)["backend"],
+        // SAFETY: `gate::P` starts with its f32 `x`.
+        "x": unsafe { *x },
+    })
 }
 
 /// An example script module's name, manifest, entry file, files (its tests among them), and
@@ -484,10 +556,51 @@ fn orbit_hash(app: &mut luna::App) -> String {
     format!("{hash:016x}")
 }
 
+/// Evals with `luna-js` chosen and with QuickJS-NG, in an App of each with `luna.scene` and the
+/// script host: `return 1`, one that spawns a body and reads its `Transform` back, and a loop
+/// given 100,000 units of fuel. Returns the JSON of each eval's `value`, or its error's
+/// `status` and text, by engine (`luna`, `quickjs`). The browser smoke calls it from the page.
+#[wasm_bindgen]
+pub fn script_eval_on_luna_js() -> String {
+    use luna::luna_script::testing::{Backend, with_backend};
+    const SPAWN: &str = "import { Transform } from \"luna.scene\";
+const e = luna.registry.spawn([[Transform, { translation: [1, 2, 3] }]]);
+return luna.registry.get(e, Transform).translation;";
+    let evals = [
+        serde_json::json!({ "code": "return 1;" }),
+        serde_json::json!({ "code": SPAWN }),
+        serde_json::json!({ "code": "for (;;) {}", "fuel": 100_000 }),
+    ];
+    let run = |backend: Backend| {
+        with_backend(backend, || {
+            let mut app = luna::App::new();
+            app.add_module(luna::luna_scene::SceneModule)
+                .expect("luna.scene module");
+            app.add_module(luna::luna_script::ScriptHost)
+                .expect("luna.script module");
+            let host = app.registry.find_singleton(luna::luna_script::MODULE);
+            let host = host.expect("luna.script");
+            let settings = app
+                .registry
+                .get_mut::<luna::luna_script::ScriptSettings>(host);
+            settings.expect("the script settings").eval = 1;
+            let out = evals
+                .iter()
+                .map(|args| match app.invoke("script.eval", args.clone()) {
+                    Ok(out) => out["value"].clone(),
+                    Err(e) => serde_json::json!({ "status": e.status(), "error": e.to_string() }),
+                });
+            out.collect::<Vec<_>>()
+        })
+    };
+    serde_json::json!({ "luna": run(Backend::Luna), "quickjs": run(Backend::QuickJs) }).to_string()
+}
+
 /// Runs the example script modules' tests (the counter, the orbit, the TypeScript gameplay
 /// module `game.combat`, and the mixed module `game.armor` compiled and interpreted) on the
-/// browser backend and on QuickJS-NG in the engine module, and steps the `platform` orbit
-/// example 200 fixed steps with 300 bodies on each, hashing the snapshot of its tree (FNV-1a).
+/// browser backend, on QuickJS-NG and on `luna-js` in the engine module (each the tests'
+/// driver too), and steps the `platform` orbit example 200 fixed steps with 300 bodies on
+/// each, hashing the snapshot of its tree (FNV-1a).
 /// Returns the JSON of `ran`, `problems`, `orbit`, the hash by backend, and `armor`, by form
 /// what the armor's capability handler runs as and returns. The browser smoke calls it from
 /// the page.
@@ -523,7 +636,11 @@ pub fn script_tests() -> String {
     serde_json::json!({
         "ran": ran,
         "problems": problems,
-        "orbit": { "browser": orbit(Backend::Browser), "quickjs": orbit(Backend::QuickJs) },
+        "orbit": {
+            "browser": orbit(Backend::Browser),
+            "quickjs": orbit(Backend::QuickJs),
+            "luna": orbit(Backend::Luna),
+        },
         "armor": armor,
     })
     .to_string()

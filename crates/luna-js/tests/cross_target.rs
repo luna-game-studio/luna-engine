@@ -143,6 +143,24 @@ fn in_wasm32_atomics_wait_throws_and_there_are_no_agents() {
 }
 
 #[test]
+fn the_web_module_s_stack_holds_the_native_stack_luna_js_needs() {
+    use luna_js::limits::{MAX_REENTRIES, NATIVE_STACK};
+    let native = programs::stack();
+    assert_eq!(native[1..], [u64::from(MAX_REENTRIES), 1, 1]);
+    let Some(module) = module() else { return };
+    // The probe's stack is the one a web module that runs luna-js links with, from
+    // `NATIVE_STACK`; wasm32's stack starts at its size and grows down.
+    let wasm = in_wasm32(module, "stack");
+    let size = NATIVE_STACK as u64;
+    assert!(
+        wasm[0] <= size && wasm[0] > size - (64 << 10),
+        "{} of {size}",
+        wasm[0]
+    );
+    assert_eq!(wasm[1..], native[1..]);
+}
+
+#[test]
 #[ignore = "prints the Rust stack a re-entry takes in wasm32"]
 fn the_rust_stack_of_a_re_entry_in_wasm32() {
     let Some(module) = module() else { return };

@@ -50,3 +50,8 @@ pub extern "C" fn jobs() -> *const u64 {
 pub extern "C" fn shared_memory() -> *const u64 {
     export(programs::shared_memory())
 }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn stack() -> *const u64 {
+    export(programs::stack())
+}

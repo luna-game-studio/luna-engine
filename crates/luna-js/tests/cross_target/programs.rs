@@ -208,3 +208,23 @@ pub fn shared_memory() -> Vec<u64> {
         global(&mut host, "sum"),
     ]
 }
+
+/// The stack a runtime runs on: the address of a local of this function, where the stack
+/// starts in wasm32, which grows down from its size; then how many re-entries from native
+/// code a recursion opened, 1 when it ended in a `RangeError`, and 1 when code nested as deep
+/// as the compiler takes it compiled (brackets 1,020 deep, object literals 500).
+pub fn stack() -> Vec<u64> {
+    let here = 0u8;
+    let top = std::hint::black_box(&here) as *const u8 as u64;
+    let mut host = Host::new();
+    let source = "var depth = 0, range = 0, compiled = 0;
+        var o = { get x() { depth++; return this.x; } };
+        try { o.x; } catch (e) { range = e instanceof RangeError ? 1 : 0; }
+        Function('return ' + '('.repeat(1020) + '1' + ')'.repeat(1020));
+        Function('return ' + '{ a: '.repeat(500) + '1' + ' }'.repeat(500));
+        compiled = 1;";
+    host.run("program.js", source).unwrap();
+    let mut counts = vec![top];
+    counts.extend(["depth", "range", "compiled"].map(|name| global(&mut host, name)));
+    counts
+}
