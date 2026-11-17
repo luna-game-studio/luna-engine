@@ -62,6 +62,20 @@ steps = [
 ]
 source = "8772fad9bf1b8b7f"
 
+["op.script.format"]
+summary = "在脚本中用 Intl 以游戏的语言格式化数字、日期、列表和其他与区域设置相关的文本。"
+keywords = ["区域设置", "格式化", "本地化格式", "数字格式", "日期格式"]
+goal = '''
+在脚本模块或 `script.eval` 中，以玩家选择的语言写出数字、日期、列表或相对时间。
+'''
+steps = [
+    "不带区域设置创建 `Intl.NumberFormat`、`Intl.DateTimeFormat`、`Intl.ListFormat` 等格式化器，或不带区域设置调用 `toLocaleString()`、`toLocaleUpperCase()` 和 `localeCompare`：在沙箱模块和 `script.eval` 中，区域设置是 `luna.i18n` 的当前语言（`i18n.language()`），App 没有该模块时为 `en`。Web 上的受信任模块运行在浏览器的引擎上，它的默认值是浏览器的语言：把 `i18n.language()` 作为区域设置传入，才能在每个引擎上格式化得一样。",
+    "切换语言会改变之后创建的对象的默认值；对象保留创建时的区域设置。收到 `LanguageChanged` 时重新创建格式化器，就像重建代码中构建的文本一样。",
+    "显式给出日期和时间：脚本没有时钟（`Date` 被裁掉，不带日期的 `DateTimeFormat.format()` 会抛出 `TypeError`），时区为 UTC，除非 `timeZone` 指定了其他时区。",
+    "在原生环境中每个区域设置都有数据。Web 构建带有它的包配置的 `languages` 和英语的数据，由 `asset.pack` 写进包；这些语言之外的区域设置回退到它拥有的某个区域设置（包配置只列出 `en` 时，`en-GB` 按 `en` 格式化），`supportedLocalesOf` 也只列出这些语言及其地区。在 Web 构建中，数字和复数格式同样保有每个区域设置的数据。在 Web 上，`Intl.Segmenter` 只按规则切分单词：词与词之间没有空格的文本（中文、日文、泰文）的切分结果与原生环境不同。",
+]
+source = "9653ece5cb90a5da"
+
 ["script.describe"]
 title = "描述脚本 API"
 summary = "返回模块、API 表、组件或通道供 script.eval 使用的 TypeScript 声明，或 `luna` 本身的声明。"

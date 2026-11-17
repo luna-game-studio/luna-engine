@@ -43,6 +43,16 @@ pub fn canonicalize(locale: &mut Locale) {
             keywords.set(key, canonical);
         }
     }
+    // ICU4X's canonicalizer keeps the deprecated transformed-extension value `m0-names`.
+    let fields = &mut locale.extensions.transform.fields;
+    let m0 = icu_locale_core::extensions::transform::key!("m0");
+    if fields
+        .get(&m0)
+        .is_some_and(|value| value.to_string() == "names")
+    {
+        let preferred = icu_locale_core::extensions::transform::Value::try_from_str("prprname");
+        fields.set(m0, preferred.expect("a transformed value parses"));
+    }
 }
 
 /// The canonical form of a deprecated value of a Unicode extension keyword (CLDR's bcp47

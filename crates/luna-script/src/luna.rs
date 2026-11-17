@@ -199,8 +199,9 @@ fn ids(rt: &mut Runtime, v: &Value) -> Result<Vec<u32>, Exception> {
 }
 
 /// Resolves imports and loads modules from the script module's program, whose imports were
-/// checked when it was built; no clock, UTC and `en`.
-struct Load(Arc<Program>);
+/// checked when it was built; no clock, UTC, and the active language of `luna.i18n` as the
+/// default locale, read through the module's shared state.
+struct Load(Arc<Program>, Arc<Shared>);
 
 impl embed::Host for Load {
     fn stack_left(&mut self) -> Option<usize> {
@@ -237,7 +238,7 @@ impl embed::Host for Load {
     }
 
     fn default_locale(&mut self) -> String {
-        "en".into()
+        self.1.language()
     }
 }
 
@@ -426,7 +427,10 @@ impl Luna {
             _ => JsLimits::default(),
         };
         let mut rt = Runtime::with_limits(limits);
-        rt.set_host(Box::new(Load(program.clone())));
+        rt.set_host(Box::new(Load(program.clone(), shared.clone())));
+        if let Some(data) = &shared.intl {
+            rt.set_intl_data(data.clone());
+        }
         rt.set_template(template(program.platform)?);
         let (realm, raw) = {
             let mut cx = rt.context();

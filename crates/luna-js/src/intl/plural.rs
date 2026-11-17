@@ -4,7 +4,7 @@
 use fixed_decimal::Decimal;
 use icu_plurals::{PluralCategory, PluralRules, PluralRulesWithRanges};
 
-use super::negotiate::{self, data_available};
+use super::negotiate;
 use super::number::{self, Digits};
 use super::options;
 use super::{Member, Slots};
@@ -40,7 +40,7 @@ pub(super) fn install(rt: &mut Runtime, intl: &crate::object::Object) {
 }
 
 fn supported_locales_of(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
-    negotiate::supported_locales_of(call.rt, &data_available, args)
+    negotiate::supported_locales_of(call.rt, args)
 }
 
 /// InitializePluralRules.
@@ -61,7 +61,7 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     let digits = number::digit_options(rt, &options, 0, 3, false)?;
     let default = rt.default_locale();
     let resolved = negotiate::resolve(
-        &data_available,
+        &|locale: &super::locale::Locale| rt.intl_data.available(locale),
         &requested,
         &matcher,
         &[],
@@ -71,12 +71,14 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     );
     rt.charge(super::DATA_UNITS)?;
     let prefs = (&resolved.data_locale).into();
+    let data = &*rt.intl_data;
     let rules = match ordinal {
-        true => PluralRulesWithRanges::try_new_ordinal(prefs),
-        false => PluralRulesWithRanges::try_new_cardinal(prefs),
+        true => PluralRulesWithRanges::try_new_ordinal_unstable(data, prefs),
+        false => PluralRulesWithRanges::try_new_cardinal_unstable(data, prefs),
     };
-    let rules = rules.or_else(|_| PluralRulesWithRanges::try_new_cardinal(Default::default()));
-    let rules = rules.expect("compiled plural data has a root");
+    let rules = rules
+        .or_else(|_| PluralRulesWithRanges::try_new_cardinal_unstable(data, Default::default()));
+    let rules = rules.map_err(|_| super::no_data(rt, "PluralRules"))?;
     let slots = PluralRulesSlots {
         locale: resolved.locale.to_string(),
         ordinal,

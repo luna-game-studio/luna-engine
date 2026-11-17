@@ -191,6 +191,13 @@ fn luna_asset_pack_prints_what_it_packed_per_language_and_the_pack_runs_with_its
     ] {
         assert!(lines.contains(&line), "no line `{line}` in:\n{out}");
     }
+    for language in ["en", "zh-CN"] {
+        let intl = format!("{language} Intl data: ");
+        let line = lines.iter().find(|l| l.starts_with(&intl));
+        let bytes = line.and_then(|l| l[intl.len()..].strip_suffix(" bytes"));
+        let bytes: usize = bytes.and_then(|b| b.parse().ok()).unwrap_or(0);
+        assert!(bytes > 1000, "no Intl data for {language} in:\n{out}");
+    }
     let cut = lines
         .iter()
         .find(|l| l.starts_with("zh-CN fonts/cjk.ttf: "));

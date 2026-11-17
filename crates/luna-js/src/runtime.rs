@@ -133,6 +133,9 @@ pub struct Runtime {
     pub(crate) held: Vec<Value>,
     /// The `RangeError` of the stack's last overflow, which a script may catch but not make.
     pub(crate) overflow: Option<Value>,
+    /// The data Intl's constructors read.
+    #[cfg(feature = "intl")]
+    pub(crate) intl_data: Arc<crate::intl::Data>,
 }
 
 /// `message` with each word longer than 64 characters cut to its first 64, as a name in a
@@ -229,6 +232,8 @@ impl Runtime {
             template: None,
             held: Vec::new(),
             overflow: None,
+            #[cfg(feature = "intl")]
+            intl_data: Arc::new(crate::intl::Data::compiled()),
         };
         match limits.fuel {
             Fuel::Unlimited => rt.fuel = u64::MAX,
@@ -241,6 +246,13 @@ impl Runtime {
     /// Gives the runtime its embedder's answers: the clock and the time zone.
     pub fn set_host(&mut self, host: Box<dyn Host>) {
         self.host = host;
+    }
+
+    /// Gives Intl the data its constructors read from now on; a runtime starts with the
+    /// compiled data.
+    #[cfg(feature = "intl")]
+    pub fn set_intl_data(&mut self, data: Arc<crate::intl::Data>) {
+        self.intl_data = data;
     }
 
     /// Drops the atoms nothing names any more, once a cycle pass has run since the last

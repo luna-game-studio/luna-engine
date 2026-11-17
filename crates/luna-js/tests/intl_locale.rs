@@ -64,6 +64,15 @@ mod with_intl {
     }
 
     #[test]
+    fn a_transformed_extensions_deprecated_value_takes_its_preferred_one() {
+        let source = r#"print(Intl.getCanonicalLocales(["und-Latn-t-und-hani-m0-names", "DE-T-M0-DIN-K0-QWERTZ", "en-t-iw"]).join(" "));"#;
+        assert_eq!(
+            printed(source),
+            "und-Latn-t-und-hani-m0-prprname de-t-k0-qwertz-m0-din en-t-he\n"
+        );
+    }
+
+    #[test]
     fn a_tag_that_does_not_parse_throws_a_range_error() {
         let source = r#"
             show(function () { return Intl.getCanonicalLocales("x-private"); });
@@ -152,23 +161,25 @@ mod with_intl {
     #[test]
     fn best_fit_matcher_returns_a_supported_locale_or_the_default() {
         let default = locale("en-US");
-        let data = negotiate::data_available;
+        let compiled = luna_js::intl::Data::compiled();
+        let data = |l: &Locale| compiled.available(l);
         let found = negotiate::best_fit(&data, &[locale("tlh"), locale("de-CH")], &default);
         assert_eq!(found.locale, locale("de-CH"));
         let found = negotiate::best_fit(&data, &[locale("zxx"), locale("tlh")], &default);
         assert_eq!(found.locale, default);
-        assert!(negotiate::data_available(&locale("zh-Hans-CN")));
-        assert!(!negotiate::data_available(&locale("und")));
-        assert!(!negotiate::data_available(&locale("zxx")));
+        assert!(compiled.available(&locale("zh-Hans-CN")));
+        assert!(!compiled.available(&locale("und")));
+        assert!(!compiled.available(&locale("zxx")));
     }
 
     #[test]
     fn a_region_of_private_use_or_a_grouping_has_no_data_of_its_own() {
+        let compiled = luna_js::intl::Data::compiled();
         for tag in ["en-ZZ", "en-XA", "en-QO", "en-AA", "en-EU", "en-UN"] {
-            assert!(!negotiate::data_available(&locale(tag)), "{tag}");
+            assert!(!compiled.available(&locale(tag)), "{tag}");
         }
         for tag in ["en-GB", "es-419", "en-001", "zh-Hant-HK"] {
-            assert!(negotiate::data_available(&locale(tag)), "{tag}");
+            assert!(compiled.available(&locale(tag)), "{tag}");
         }
         let source = "print(new Intl.NumberFormat('en-ZZ').resolvedOptions().locale, Intl.NumberFormat.supportedLocalesOf(['en-ZZ', 'xx-ZZ']).join());";
         assert_eq!(printed(source), "en en-ZZ\n");
@@ -176,7 +187,8 @@ mod with_intl {
 
     #[test]
     fn unicode_extension_keys_survive_negotiation_only_when_the_service_supports_them() {
-        let data = negotiate::data_available;
+        let compiled = luna_js::intl::Data::compiled();
+        let data = |l: &Locale| compiled.available(l);
         let values = |key: &str, _: &Locale| -> Vec<String> {
             match key {
                 "nu" => vec![

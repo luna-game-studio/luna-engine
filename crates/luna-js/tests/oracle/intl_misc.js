@@ -149,3 +149,13 @@ kind("duration call without new", function () { return Intl.DurationFormat("en")
 kind("duration supportedLocalesOf", function () {
     return Intl.DurationFormat.supportedLocalesOf(["en-US", "fr"]).join();
 });
+kind("relative time options a primitive", function () {
+    return keys(new Intl.RelativeTimeFormat("en", true).resolvedOptions());
+});
+kind("relative time options null", function () { return new Intl.RelativeTimeFormat("en", null); });
+kind("display names prototype read first", function () {
+    var target = new Proxy(function () {}, {
+        get: function (t, key) { if (key === "prototype") throw new SyntaxError(); return t[key]; },
+    });
+    return Reflect.construct(Intl.DisplayNames, [], target);
+});

@@ -5,7 +5,7 @@ use icu_list::ListFormatter;
 use icu_list::options::{ListFormatterOptions, ListLength};
 use writeable::{Part, PartsWrite, Writeable};
 
-use super::negotiate::{self, data_available};
+use super::negotiate;
 use super::options;
 use super::{Member, Slots};
 use crate::atom::{Atom, Name};
@@ -43,7 +43,7 @@ pub(super) fn install(rt: &mut Runtime, intl: &Object) {
 }
 
 fn supported_locales_of(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
-    negotiate::supported_locales_of(call.rt, &data_available, args)
+    negotiate::supported_locales_of(call.rt, args)
 }
 
 /// `new Intl.ListFormat(locales, options)`.
@@ -55,7 +55,7 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     let matcher = negotiate::matcher(rt, &options)?;
     let default = rt.default_locale();
     let resolved = negotiate::resolve(
-        &data_available,
+        &|locale: &super::locale::Locale| rt.intl_data.available(locale),
         &requested,
         &matcher,
         &[],
@@ -82,7 +82,8 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
         pick(style, &["long", "short", "narrow"]),
     );
     rt.charge(super::DATA_UNITS)?;
-    let formatter = formatter(&resolved.data_locale, kind, style);
+    let formatter = formatter(&rt.intl_data, &resolved.data_locale, kind, style)
+        .ok_or_else(|| super::no_data(rt, "ListFormat"))?;
     let slots = ListFormatSlots {
         locale: resolved.locale.to_string(),
         kind,
@@ -107,8 +108,14 @@ pub(crate) fn pick(chosen: Option<String>, values: &[&'static str]) -> &'static 
         .unwrap_or(values[0])
 }
 
-/// ICU4X's list formatter of `kind` and `style` for `locale`.
-pub(crate) fn formatter(locale: &super::locale::Locale, kind: &str, style: &str) -> ListFormatter {
+/// ICU4X's list formatter of `kind` and `style` for `locale` from `data`, or the root
+/// locale's; `None` when the data has neither.
+pub(crate) fn formatter(
+    data: &super::Data,
+    locale: &super::locale::Locale,
+    kind: &str,
+    style: &str,
+) -> Option<ListFormatter> {
     let length = match style {
         "short" => ListLength::Short,
         "narrow" => ListLength::Narrow,
@@ -117,12 +124,12 @@ pub(crate) fn formatter(locale: &super::locale::Locale, kind: &str, style: &str)
     let options = ListFormatterOptions::default().with_length(length);
     let prefs: icu_list::ListFormatterPreferences = locale.into();
     let made = match kind {
-        "disjunction" => ListFormatter::try_new_or(prefs, options),
-        "unit" => ListFormatter::try_new_unit(prefs, options),
-        _ => ListFormatter::try_new_and(prefs, options),
+        "disjunction" => ListFormatter::try_new_or_unstable(data, prefs, options),
+        "unit" => ListFormatter::try_new_unit_unstable(data, prefs, options),
+        _ => ListFormatter::try_new_and_unstable(data, prefs, options),
     };
-    made.or_else(|_| ListFormatter::try_new_and(Default::default(), options))
-        .expect("compiled list data has a root")
+    made.or_else(|_| ListFormatter::try_new_and_unstable(data, Default::default(), options))
+        .ok()
 }
 
 fn slots_of<'a>(

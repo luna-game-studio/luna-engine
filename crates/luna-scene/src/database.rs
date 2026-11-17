@@ -1109,6 +1109,55 @@ pub fn check_packed_project(registry: &Registry, check: ProjectCheck) {
     }
 }
 
+/// Where a project file's bytes are, as [`project_file_source`] finds them: two sources are
+/// equal while they are the same bytes, so a reader can keep what it made of them.
+#[derive(Clone)]
+pub struct FileSource(Source);
+
+#[derive(Clone)]
+enum Source {
+    /// A mounted pack's entry: the pack, and where in it the entry's bytes start.
+    Packed(std::sync::Weak<dyn AsRef<[u8]> + Send + Sync>, usize),
+    /// A file of the root: its path, when it was written and its length.
+    Disk(std::path::PathBuf, Option<std::time::SystemTime>, u64),
+}
+
+impl PartialEq for FileSource {
+    fn eq(&self, other: &FileSource) -> bool {
+        match (&self.0, &other.0) {
+            (Source::Packed(a, at), Source::Packed(b, bt)) => a.ptr_eq(b) && at == bt,
+            (Source::Disk(a, am, al), Source::Disk(b, bm, bl)) => a == b && am == bm && al == bl,
+            _ => false,
+        }
+    }
+}
+
+/// Where the project file `path` is, as [`project_files`] would read it (the newest mount that
+/// holds it, then natively the root), without reading it; `None` when there is none.
+pub fn project_file_source(registry: &Registry, path: &str) -> Option<FileSource> {
+    let db = get(registry)?;
+    let (root, mounts) = {
+        let d = lock(&db);
+        (d.root.clone(), d.mounts.clone())
+    };
+    for pack in mounts.iter().rev() {
+        if let Some(e) = pack.get_path(path) {
+            let at = e.data.as_ptr() as usize;
+            return Some(FileSource(Source::Packed(pack.identity(), at)));
+        }
+    }
+    if cfg!(target_arch = "wasm32") {
+        return None;
+    }
+    let file = Path::new(&root).join(path);
+    let meta = std::fs::metadata(&file).ok().filter(|m| m.is_file())?;
+    Some(FileSource(Source::Disk(
+        file,
+        meta.modified().ok(),
+        meta.len(),
+    )))
+}
+
 /// The files below directory `prefix` of the project (`strings/`), by path relative to the
 /// root, each path once: the mounted packs' entries, newest mount first, then natively the files
 /// below that directory of the root. Empty while `luna.assets` is not loaded.

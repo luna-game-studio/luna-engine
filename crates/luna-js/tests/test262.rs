@@ -372,7 +372,14 @@ fn the_sample_runs() {
         // Rewrites the list without the tests that pass now, the others under what each
         // waits for. A failing test the list does not have is not added: it fails below.
         let listed = std::mem::take(&mut run.known_failures);
-        let failing = run.run(threads()).unwrap().failures;
+        let mut failing = run.run(threads()).unwrap().failures;
+        // The intl402 failures outside the sample are not run here: they stay as listed.
+        let sample = run.only.clone().unwrap_or_default();
+        let unrun = known_entries(&listed)
+            .into_iter()
+            .filter(|(path, ..)| !sample.contains(path))
+            .map(|(path, ..)| (path, String::new()));
+        failing.extend(unrun);
         let later = Later::new(&run.test262).unwrap();
         run.known_failures = pruned(&listed, &failing, &later).unwrap();
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("test262/known_failures.toml");
@@ -435,7 +442,7 @@ fn every_known_failure_has_a_reason_and_still_fails() {
             "{path} is listed without a reason"
         );
         assert!(
-            sampled.contains(path),
+            sampled.contains(path) || path.starts_with("test/intl402/"),
             "{path} is listed but not in the sample"
         );
     }
@@ -445,6 +452,55 @@ fn every_known_failure_has_a_reason_and_still_fails() {
     let failing: Vec<&String> = report.failures.iter().map(|(path, _)| path).collect();
     for (path, ..) in &entries {
         assert!(failing.contains(&path), "{path} is listed but passes");
+    }
+}
+
+/// The reason of a known `intl402` failure, and the directory of `intl402` it is listed
+/// under.
+#[test]
+fn every_known_intl_failure_has_a_reason_and_a_directory() {
+    let run = Run::at_the_pin().unwrap();
+    let entries = known_entries(&run.known_failures);
+    let intl: Vec<_> = entries
+        .iter()
+        .filter(|(path, ..)| path.starts_with("test/intl402/"))
+        .collect();
+    assert!(!intl.is_empty());
+    for (path, table, reason) in intl {
+        let directory = path.split('/').nth(2).unwrap_or_default();
+        assert_eq!(table, &format!("intl402/{directory}"), "{path}'s table");
+        let (kind, why) = reason.split_once(": ").unwrap_or_default();
+        assert!(
+            matches!(kind, "data" | "icu4x") && !why.is_empty(),
+            "{path}'s reason: {reason}"
+        );
+    }
+}
+
+/// A known failure for a locale-data difference names the locale, the text the test expects
+/// and the text the data gives: `data: <locale>: … expects «…», gives «…»`.
+#[test]
+fn a_data_failure_names_the_locale_and_the_expected_text() {
+    let run = Run::at_the_pin().unwrap();
+    let entries = known_entries(&run.known_failures);
+    let data: Vec<_> = entries
+        .iter()
+        .filter_map(|(path, _, reason)| Some((path, reason.strip_prefix("data: ")?)))
+        .collect();
+    assert!(!data.is_empty());
+    for (path, why) in data {
+        let (tag, texts) = why.split_once(": ").unwrap_or_default();
+        let subtag =
+            |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric());
+        assert!(tag.split('-').all(subtag), "{path} names no locale: {why}");
+        let expects = texts.find("expects «");
+        let gives = texts.find("», gives ");
+        assert!(
+            expects
+                .zip(gives)
+                .is_some_and(|(expects, gives)| expects < gives),
+            "{path} gives no expected and given text: {why}"
+        );
     }
 }
 

@@ -52,6 +52,28 @@ pub fn fuel_used() -> Vec<u64> {
     PROGRAMS.into_iter().map(used).collect()
 }
 
+/// The fuel a program of every constructor used, with `blob` as Intl's data: the same blob
+/// gives the same data natively and in wasm32.
+#[cfg(feature = "intl")]
+pub fn blob_fuel_used(blob: &[u8]) -> Vec<u64> {
+    let data = std::sync::Arc::new(luna_js::intl::Data::from_blob(blob.to_vec()).unwrap());
+    let source = "var n = 0, locales = ['en', 'zh-CN', 'fr-FR'];
+     for (var i = 0; i < 30; i++) { var l = locales[i % 3];
+     n += new Intl.DateTimeFormat(l, { dateStyle: 'full', timeStyle: 'long', timeZone: 'UTC' }).format(i * 1e9).length;
+     n += new Intl.DateTimeFormat(l, { month: 'long', day: 'numeric', timeZone: 'UTC' }).formatRange(0, i * 1e9).length;
+     n += new Intl.NumberFormat(l, { notation: 'compact', compactDisplay: 'long' }).format(i * 12345).length;
+     n += new Intl.NumberFormat(l, { style: 'unit', unit: 'kilometer', unitDisplay: 'long' }).format(i).length;
+     n += new Intl.ListFormat(l, { type: 'disjunction' }).format(['a', 'b' + i]).length;
+     n += new Intl.Collator(l).compare('a' + i, 'b') + new Intl.RelativeTimeFormat(l).format(-i, 'day').length;
+     n += new Intl.DisplayNames(l, { type: 'region' }).of('JP').length + new Intl.DurationFormat(l).format({ hours: i }).length;
+     n += new Intl.PluralRules(l).select(i).length + Intl.DateTimeFormat.supportedLocalesOf(locales).length; }";
+    let mut host = Host::new();
+    host.rt.set_intl_data(data);
+    host.run("program.js", source).unwrap();
+    let n = global(&mut host, "n");
+    vec![host.rt.fuel_used(), n]
+}
+
 /// The global `name` as an integer.
 fn global(host: &mut Host, name: &str) -> u64 {
     let (global, key) = (host.rt.global(), host.rt.name(name));

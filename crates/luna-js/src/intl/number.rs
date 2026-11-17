@@ -23,7 +23,7 @@ use writeable::{Part, PartsWrite, Writeable};
 
 use super::decimal::Mv;
 use super::locale::{self, Locale};
-use super::negotiate::{self, data_available};
+use super::negotiate;
 use super::options::{self, BooleanOrString, Options};
 use super::{Member, Slots};
 use crate::builtins::arg;
@@ -434,6 +434,9 @@ struct Formatters {
     decimal: DecimalFormatter,
     /// The locale's digits and separators: the characters a number's text is made of.
     number_chars: Vec<char>,
+    /// The zero of the numbering system's digits, where `icu_decimal` writes Latin digits
+    /// for want of its data: ICU4X has the digits of locales' default systems alone.
+    zero: Option<char>,
     /// For `useGrouping: "always"`, which `icu_decimal` writes as "auto" where the locale
     /// groups only from five digits: the separator and the primary and secondary sizes of
     /// the groups the integer is cut into here.
@@ -478,7 +481,7 @@ pub(super) fn install(rt: &mut Runtime, intl: &Object) {
 }
 
 fn supported_locales_of(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
-    negotiate::supported_locales_of(call.rt, &data_available, args)
+    negotiate::supported_locales_of(call.rt, args)
 }
 
 /// `Intl.NumberFormat(...)` without `new`: a new one all the same, chained onto `this`
@@ -521,11 +524,11 @@ fn is_well_formed_unit(unit: &str) -> bool {
 }
 
 /// The values the relevant key `nu` takes in a locale: its default numbering system first.
-pub(crate) fn numbering_systems(key: &str, locale: &Locale) -> Vec<String> {
+pub(crate) fn numbering_systems(data: &super::Data, key: &str, locale: &Locale) -> Vec<String> {
     if key != "nu" {
         return Vec::new();
     }
-    let default = default_numbering_system(locale);
+    let default = default_numbering_system(data, locale);
     let mut values = vec![default.clone()];
     values.extend(
         negotiate::NUMBERING_SYSTEMS
@@ -537,8 +540,9 @@ pub(crate) fn numbering_systems(key: &str, locale: &Locale) -> Vec<String> {
 }
 
 /// The numbering system `icu_decimal` writes `locale`'s numbers in by default.
-fn default_numbering_system(locale: &Locale) -> String {
-    let formatter = DecimalFormatter::try_new(locale.into(), DecimalFormatterOptions::default());
+fn default_numbering_system(data: &super::Data, locale: &Locale) -> String {
+    let formatter =
+        DecimalFormatter::try_new_unstable(data, locale.into(), DecimalFormatterOptions::default());
     let Ok(formatter) = formatter else {
         return "latn".to_string();
     };
@@ -551,20 +555,86 @@ fn default_numbering_system(locale: &Locale) -> String {
         .to_string()
 }
 
-/// The zero digit of the numbering systems CLDR makes a locale's default.
-const NUMBERING_ZEROS: [(&str, char); 12] = [
-    ("latn", '0'),
+/// The zero digit of each numbering system of simple digits whose digits follow it in
+/// Unicode: all but `hanidec`.
+const NUMBERING_ZEROS: [(&str, char); 77] = [
+    ("adlm", '\u{1e950}'),
+    ("ahom", '\u{11730}'),
     ("arab", '\u{660}'),
     ("arabext", '\u{6f0}'),
+    ("bali", '\u{1b50}'),
     ("beng", '\u{9e6}'),
-    ("deva", '\u{966}'),
-    ("mymr", '\u{1040}'),
-    ("olck", '\u{1c50}'),
-    ("adlm", '\u{1e950}'),
-    ("tibt", '\u{f20}'),
-    ("mtei", '\u{abf0}'),
+    ("bhks", '\u{11c50}'),
+    ("brah", '\u{11066}'),
     ("cakm", '\u{11136}'),
+    ("cham", '\u{aa50}'),
+    ("deva", '\u{966}'),
+    ("diak", '\u{11950}'),
+    ("fullwide", '\u{ff10}'),
+    ("gara", '\u{10d40}'),
+    ("gong", '\u{11da0}'),
+    ("gonm", '\u{11d50}'),
+    ("gujr", '\u{ae6}'),
+    ("gukh", '\u{16130}'),
+    ("guru", '\u{a66}'),
+    ("hmng", '\u{16b50}'),
     ("hmnp", '\u{1e140}'),
+    ("java", '\u{a9d0}'),
+    ("kali", '\u{a900}'),
+    ("kawi", '\u{11f50}'),
+    ("khmr", '\u{17e0}'),
+    ("knda", '\u{ce6}'),
+    ("krai", '\u{16d70}'),
+    ("lana", '\u{1a80}'),
+    ("lanatham", '\u{1a90}'),
+    ("laoo", '\u{ed0}'),
+    ("latn", '\u{30}'),
+    ("lepc", '\u{1c40}'),
+    ("limb", '\u{1946}'),
+    ("mathbold", '\u{1d7ce}'),
+    ("mathdbl", '\u{1d7d8}'),
+    ("mathmono", '\u{1d7f6}'),
+    ("mathsanb", '\u{1d7ec}'),
+    ("mathsans", '\u{1d7e2}'),
+    ("mlym", '\u{d66}'),
+    ("modi", '\u{11650}'),
+    ("mong", '\u{1810}'),
+    ("mroo", '\u{16a60}'),
+    ("mtei", '\u{abf0}'),
+    ("mymr", '\u{1040}'),
+    ("mymrepka", '\u{116da}'),
+    ("mymrpao", '\u{116d0}'),
+    ("mymrshan", '\u{1090}'),
+    ("mymrtlng", '\u{a9f0}'),
+    ("nagm", '\u{1e4f0}'),
+    ("newa", '\u{11450}'),
+    ("nkoo", '\u{7c0}'),
+    ("olck", '\u{1c50}'),
+    ("onao", '\u{1e5f1}'),
+    ("orya", '\u{b66}'),
+    ("osma", '\u{104a0}'),
+    ("outlined", '\u{1ccf0}'),
+    ("rohg", '\u{10d30}'),
+    ("saur", '\u{a8d0}'),
+    ("segment", '\u{1fbf0}'),
+    ("shrd", '\u{111d0}'),
+    ("sind", '\u{112f0}'),
+    ("sinh", '\u{de6}'),
+    ("sora", '\u{110f0}'),
+    ("sund", '\u{1bb0}'),
+    ("sunu", '\u{11bf0}'),
+    ("takr", '\u{116c0}'),
+    ("talu", '\u{19d0}'),
+    ("tamldec", '\u{be6}'),
+    ("telu", '\u{c66}'),
+    ("thai", '\u{e50}'),
+    ("tibt", '\u{f20}'),
+    ("tirh", '\u{114d0}'),
+    ("tnsa", '\u{16ac0}'),
+    ("tols", '\u{11de0}'),
+    ("vaii", '\u{a620}'),
+    ("wara", '\u{118e0}'),
+    ("wcho", '\u{1e2f0}'),
 ];
 
 /// InitializeNumberFormat: a new `NumberFormat` whose prototype is `new_target`'s.
@@ -586,12 +656,12 @@ pub(crate) fn create(
     }
     let default = rt.default_locale();
     let resolved = negotiate::resolve(
-        &data_available,
+        &|locale: &super::locale::Locale| rt.intl_data.available(locale),
         &requested,
         &matcher,
         &["nu"],
         &[("nu", nu)],
-        &numbering_systems,
+        &|key: &str, locale: &Locale| numbering_systems(&rt.intl_data, key, locale),
         &default,
     );
     let numbering_system = resolved.value("nu").to_string();
@@ -642,11 +712,6 @@ pub(crate) fn create(
         .filter(|_| style == Style::Currency)
         .map(|code| code.to_ascii_uppercase());
     let unit = unit.filter(|_| style == Style::Unit);
-    let (mnfd, mxfd) = match (&currency, style) {
-        (Some(code), _) => (currency_digits(code), currency_digits(code)),
-        (None, Style::Percent) => (0, 0),
-        _ => (0, 3),
-    };
     let notations = ["standard", "scientific", "engineering", "compact"];
     let notation = options::get_string(rt, &options, "notation", &notations, Some("standard"))?;
     let notation = match notation.as_deref() {
@@ -654,6 +719,14 @@ pub(crate) fn create(
         Some("engineering") => Notation::Engineering,
         Some("compact") => Notation::Compact,
         _ => Notation::Standard,
+    };
+    // A currency's digits are the defaults in standard notation only.
+    let (mnfd, mxfd) = match (&currency, style) {
+        (Some(code), _) if notation == Notation::Standard => {
+            (currency_digits(code), currency_digits(code))
+        }
+        (None, Style::Percent) => (0, 0),
+        _ => (0, 3),
     };
     let digits = digit_options(rt, &options, mnfd, mxfd, notation == Notation::Compact)?;
     let compact_display = options::get_string(
@@ -687,6 +760,7 @@ pub(crate) fn create(
     let mut data_locale = resolved.data_locale.clone();
     locale::set_keyword(&mut data_locale, "nu", Some(&numbering_system));
     let icu = formatters(
+        &rt.intl_data,
         &data_locale,
         style,
         &currency,
@@ -698,6 +772,7 @@ pub(crate) fn create(
         compact_display.as_deref() == Some("long"),
         use_grouping,
     );
+    let icu = icu.ok_or_else(|| super::no_data(rt, "NumberFormat"))?;
     let slots = NumberFormatSlots {
         locale: resolved.locale.to_string(),
         numbering_system,
@@ -727,6 +802,7 @@ pub(crate) fn create(
 /// system.
 #[allow(clippy::too_many_arguments)]
 fn formatters(
+    data: &super::Data,
     locale: &Locale,
     style: Style,
     currency: &Option<String>,
@@ -737,7 +813,7 @@ fn formatters(
     notation: Notation,
     compact_long: bool,
     use_grouping: Option<&str>,
-) -> Formatters {
+) -> Option<Formatters> {
     let strategy = match use_grouping {
         None | Some("always") => GroupingStrategy::Never,
         Some("min2") => GroupingStrategy::Min2,
@@ -745,18 +821,26 @@ fn formatters(
     };
     let mut options = DecimalFormatterOptions::default();
     options.grouping_strategy = Some(strategy);
-    let decimal = DecimalFormatter::try_new(locale.into(), options)
-        .or_else(|_| DecimalFormatter::try_new(Default::default(), options))
-        .expect("compiled decimal data has a root");
+    let decimal = DecimalFormatter::try_new_unstable(data, locale.into(), options)
+        .or_else(|_| DecimalFormatter::try_new_unstable(data, Default::default(), options))
+        .ok()?;
     let sample = Decimal::try_from_str("1234567890.5").expect("a decimal");
     let mut always = DecimalFormatterOptions::default();
     always.grouping_strategy = Some(GroupingStrategy::Always);
-    let grouped = DecimalFormatter::try_new(locale.into(), always).ok();
+    let grouped = DecimalFormatter::try_new_unstable(data, locale.into(), always).ok();
     let grouped_text = grouped.as_ref().map_or_else(
         || decimal.format_to_string(&sample),
         |grouped| grouped.format_to_string(&sample),
     );
     let number_chars: Vec<char> = grouped_text.chars().collect();
+    let zero = locale::keyword(locale, "nu")
+        .and_then(|nu| NUMBERING_ZEROS.iter().find(|(name, _)| *name == nu))
+        .map(|(_, zero)| *zero)
+        .filter(|zero| {
+            !decimal
+                .format_to_string(&Decimal::from(0))
+                .starts_with(*zero)
+        });
     let always = (use_grouping == Some("always"))
         .then(|| group_sizes(&grouped_text))
         .flatten();
@@ -777,8 +861,12 @@ fn formatters(
         .then(|| {
             let options = CompactDecimalFormatterOptions::default();
             let made = match compact_long {
-                true => CompactDecimalFormatter::try_new_long(locale.into(), options),
-                false => CompactDecimalFormatter::try_new_short(locale.into(), options),
+                true => {
+                    CompactDecimalFormatter::try_new_long_unstable(data, locale.into(), options)
+                }
+                false => {
+                    CompactDecimalFormatter::try_new_short_unstable(data, locale.into(), options)
+                }
             };
             made.ok()
         })
@@ -792,23 +880,26 @@ fn formatters(
         let options = CurrencyFormatterOptions::from(usage);
         let prefs = locale.into();
         match currency_display {
-            "code" => CurrencyFormatter::try_new_code(prefs, code, options),
-            "narrowSymbol" => CurrencyFormatter::try_new_symbol_narrow(prefs, code, options),
-            "name" => CurrencyFormatter::try_new_name(prefs, code),
-            _ => CurrencyFormatter::try_new_symbol(prefs, code, options),
+            "code" => CurrencyFormatter::try_new_code_unstable(data, prefs, code, options),
+            "narrowSymbol" => {
+                CurrencyFormatter::try_new_symbol_narrow_unstable(data, prefs, code, options)
+            }
+            "name" => CurrencyFormatter::try_new_name_unstable(data, prefs, code),
+            _ => CurrencyFormatter::try_new_symbol_unstable(data, prefs, code, options),
         }
         .ok()
     });
     let percent = (style == Style::Percent)
-        .then(|| PercentFormatter::try_new(locale.into(), Default::default()).ok())
+        .then(|| PercentFormatter::try_new_unstable(data, locale.into(), Default::default()).ok())
         .flatten();
-    let plurals = PluralRules::try_new_cardinal(locale.into()).ok();
+    let plurals = PluralRules::try_new_cardinal_unstable(data, locale.into()).ok();
     let unit = unit
         .as_ref()
-        .map(|unit| unit_patterns(locale, unit, unit_display));
-    Formatters {
+        .map(|unit| unit_patterns(data, locale, unit, unit_display));
+    Some(Formatters {
         decimal,
         number_chars,
+        zero,
         always,
         minus,
         plus,
@@ -818,7 +909,7 @@ fn formatters(
         plurals,
         nan: nan_symbol(locale),
         unit,
-    }
+    })
 }
 
 /// The locale's word for NaN: CLDR's, by the language and script of the locale with its likely
@@ -916,13 +1007,13 @@ struct UnitPatterns {
 
 /// The patterns of `unit` in `locale` at `width` from ICU4X's unit data; a unit it has no
 /// name for is written by its identifier.
-fn unit_patterns(locale: &Locale, unit: &str, width: &str) -> UnitPatterns {
+fn unit_patterns(data: &super::Data, locale: &Locale, unit: &str, width: &str) -> UnitPatterns {
     let (numerator, denominator) = match unit.split_once("-per-") {
         Some((numerator, denominator)) => (numerator, Some(denominator)),
         None => (unit, None),
     };
-    let numerator_patterns = unit_names(locale, numerator, width)
-        .or_else(|| percent_affixes(locale, numerator, width))
+    let numerator_patterns = unit_names(data, locale, numerator, width)
+        .or_else(|| percent_affixes(data, locale, numerator, width))
         .unwrap_or_else(|| {
             vec![(
                 icu_plurals::PluralCategory::Other,
@@ -930,7 +1021,7 @@ fn unit_patterns(locale: &Locale, unit: &str, width: &str) -> UnitPatterns {
             )]
         });
     let per = denominator.map(|denominator| {
-        let names = unit_names(locale, denominator, width);
+        let names = unit_names(data, locale, denominator, width);
         let name = names
             .as_ref()
             .and_then(|names| {
@@ -941,10 +1032,12 @@ fn unit_patterns(locale: &Locale, unit: &str, width: &str) -> UnitPatterns {
                     .map(|(_, (before, after))| format!("{before}{after}").trim().to_string())
             })
             .unwrap_or_else(|| denominator.to_string());
-        let pattern = units_per_pattern(locale, width).unwrap_or_else(|| "{0}/{1}".to_string());
-        let (prefix, rest) = pattern.split_once("{0}").unwrap_or(("", &pattern));
-        let (middle, suffix) = rest.split_once("{1}").unwrap_or((rest, ""));
-        (prefix.to_string(), format!("{middle}{name}{suffix}"))
+        let pattern =
+            units_per_pattern(data, locale, width).unwrap_or_else(|| "{0}/{1}".to_string());
+        // The denominator's name may come before the number, as in Chinese's "每{1}{0}".
+        let pattern = pattern.replace("{1}", &name);
+        let (prefix, suffix) = pattern.split_once("{0}").unwrap_or(("", &pattern));
+        (prefix.to_string(), suffix.to_string())
     });
     UnitPatterns {
         numerator: numerator_patterns,
@@ -955,6 +1048,7 @@ fn unit_patterns(locale: &Locale, unit: &str, width: &str) -> UnitPatterns {
 /// The short and narrow `percent`, which ICU4X 2.4's unit data lacks: the text around the
 /// number in the locale's percent pattern.
 fn percent_affixes(
+    data: &super::Data,
     locale: &Locale,
     unit: &str,
     width: &str,
@@ -963,10 +1057,10 @@ fn percent_affixes(
         return None;
     }
     let seven = Decimal::from(7);
-    let digit = DecimalFormatter::try_new(locale.into(), Default::default())
+    let digit = DecimalFormatter::try_new_unstable(data, locale.into(), Default::default())
         .ok()?
         .format_to_string(&seven);
-    let text = PercentFormatter::try_new(locale.into(), Default::default())
+    let text = PercentFormatter::try_new_unstable(data, locale.into(), Default::default())
         .ok()?
         .format(&seven)
         .write_to_string()
@@ -979,6 +1073,7 @@ fn percent_affixes(
 /// The names of the simple unit `unit` for each plural category, as the text before and
 /// after its number; `None` when ICU4X's unit data has no name for it.
 fn unit_names(
+    data: &super::Data,
     locale: &Locale,
     unit: &str,
     width: &str,
@@ -994,7 +1089,7 @@ fn unit_names(
         id: DataIdentifierBorrowed::for_marker_attributes_and_locale(attribute, &data_locale),
         metadata,
     };
-    let provider = icu_experimental::provider::Baked;
+    let provider = data;
     // The first of the categories' data that has the unit for the locale itself, else the
     // root locale's.
     let (mut found, mut root) = (None, None);
@@ -1030,7 +1125,7 @@ fn unit_names(
         UnitsNamesDurationOutlierV1
     );
     let payload = found.or(root)?;
-    let rules = PluralRules::try_new_cardinal(locale.into()).ok()?;
+    let rules = PluralRules::try_new_cardinal_unstable(data, locale.into()).ok()?;
     let names = payload.get();
     let mut out = Vec::new();
     for category in rules.categories() {
@@ -1064,7 +1159,7 @@ fn sample_operands(
 
 /// The locale's pattern for a compound unit, `{0}` the numerator's text and `{1}` the
 /// denominator.
-fn units_per_pattern(locale: &Locale, width: &str) -> Option<String> {
+fn units_per_pattern(data: &super::Data, locale: &Locale, width: &str) -> Option<String> {
     use icu_experimental::dimension::provider::units::essentials::UnitsEssentialsV1;
     use icu_provider::prelude::*;
     let attribute = DataMarkerAttributes::try_from_str(width).ok()?;
@@ -1075,8 +1170,7 @@ fn units_per_pattern(locale: &Locale, width: &str) -> Option<String> {
         id: DataIdentifierBorrowed::for_marker_attributes_and_locale(attribute, &data_locale),
         metadata,
     };
-    let loaded: DataResponse<UnitsEssentialsV1> =
-        icu_experimental::provider::Baked.load(request).ok()?;
+    let loaded: DataResponse<UnitsEssentialsV1> = data.load(request).ok()?;
     Some(loaded.payload.get().per.to_string())
 }
 
@@ -1449,15 +1543,31 @@ fn partition_with(slots: &NumberFormatSlots, x: &Mv) -> Vec<Part2> {
                 Some(false) => icu.plus.clone(),
                 None => (String::new(), String::new()),
             };
-            affix_parts(&before, &minus, &plus, "literal", &mut out);
             let (unit_before, unit_after) = match &icu.unit {
                 Some(patterns) => unit_affixes(icu, patterns, magnitude_value.as_ref()),
                 None => (String::new(), String::new()),
             };
+            // A unit's pattern holds the signed number.
             affix_parts(&unit_before, &minus, &plus, "unit", &mut out);
+            affix_parts(&before, &minus, &plus, "literal", &mut out);
             out.extend(core);
             affix_parts(&after, &minus, &plus, "literal", &mut out);
             affix_parts(&unit_after, &minus, &plus, "unit", &mut out);
+        }
+    }
+    if let Some(zero) = icu.zero {
+        for (kind, text) in &mut out {
+            if matches!(*kind, "integer" | "fraction" | "exponentInteger") {
+                *text = text
+                    .chars()
+                    .map(|c| match c.to_digit(10) {
+                        Some(digit) if c.is_ascii_digit() => {
+                            char::from_u32(zero as u32 + digit).unwrap_or(c)
+                        }
+                        _ => c,
+                    })
+                    .collect();
+            }
         }
     }
     out

@@ -14,7 +14,7 @@ use icu_experimental::duration::{
 use writeable::{Part, PartsWrite, Writeable};
 
 use super::list::pick;
-use super::negotiate::{self, data_available};
+use super::negotiate;
 use super::number::{self, Part2};
 use super::options::{self, Options};
 use super::{Member, Slots, locale};
@@ -99,7 +99,7 @@ pub(super) fn install(rt: &mut Runtime, intl: &Object) {
 }
 
 fn supported_locales_of(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
-    negotiate::supported_locales_of(call.rt, &data_available, args)
+    negotiate::supported_locales_of(call.rt, args)
 }
 
 /// GetDurationUnitOptions, with ValidateDurationUnitStyle: the style and display of `unit`.
@@ -240,12 +240,12 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     }
     let default = rt.default_locale();
     let resolved = negotiate::resolve(
-        &data_available,
+        &|locale: &super::locale::Locale| rt.intl_data.available(locale),
         &requested,
         &matcher,
         &["nu"],
         &[("nu", nu)],
-        &number::numbering_systems,
+        &|key: &str, locale: &locale::Locale| number::numbering_systems(&rt.intl_data, key, locale),
         &default,
     );
     let style = options::get_string(rt, &options, "style", &STYLES, Some("short"))?;
@@ -270,16 +270,22 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     let mut data_locale = resolved.data_locale.clone();
     locale::set_keyword(&mut data_locale, "nu", Some(&numbering_system));
     let prefs: DurationFormatterPreferences = (&data_locale).into();
-    let formatter = DurationFormatter::try_new(prefs, validated)
-        .or_else(|_| DurationFormatter::try_new(Default::default(), validated))
-        .expect("compiled duration data has a root");
-    let minus = icu_decimal::DecimalFormatter::try_new((&data_locale).into(), Default::default())
-        .map(|decimal| {
-            let text = decimal.format_to_string(&fixed_decimal::Decimal::from(-1));
-            let one = text.chars().last().map_or(0, char::len_utf8);
-            text[..text.len() - one].to_string()
-        })
-        .unwrap_or_else(|_| "-".to_string());
+    let data = &*rt.intl_data;
+    let formatter = DurationFormatter::try_new_unstable(data, prefs, validated)
+        .or_else(|_| DurationFormatter::try_new_unstable(data, Default::default(), validated));
+    let formatter = formatter.map_err(|_| super::no_data(rt, "DurationFormat"))?;
+    let data = &*rt.intl_data;
+    let minus = icu_decimal::DecimalFormatter::try_new_unstable(
+        data,
+        (&data_locale).into(),
+        Default::default(),
+    )
+    .map(|decimal| {
+        let text = decimal.format_to_string(&fixed_decimal::Decimal::from(-1));
+        let one = text.chars().last().map_or(0, char::len_utf8);
+        text[..text.len() - one].to_string()
+    })
+    .unwrap_or_else(|_| "-".to_string());
     let slots = DurationFormatSlots {
         locale: resolved.locale.to_string(),
         numbering_system,

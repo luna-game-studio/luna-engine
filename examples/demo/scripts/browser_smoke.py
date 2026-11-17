@@ -603,6 +603,9 @@ GROWTH = "import('./pkg/luna_demo.js').then((m) => m.script_memory_growth())"
 PATHS = "import('./pkg/luna_demo.js').then((m) => m.script_paths())"
 TESTS = "import('./pkg/luna_demo.js').then((m) => m.script_tests())"
 EVALS = "import('./pkg/luna_demo.js').then((m) => m.script_eval_on_luna_js())"
+# A date in Chinese through `script.eval`, and what native luna-js writes for it.
+INTL_EVAL = 'return new Intl.DateTimeFormat("zh-CN", { dateStyle: "long", timeZone: "UTC" }).format(0);'
+INTL_TEXT = "1970年1月1日"
 # The status of a call that ran out of a limit (`luna_abi::status::LIMIT`).
 LIMIT = -6
 # The orbit's snapshot hash after 200 fixed steps of 300 bodies, as native luna-js gives it
@@ -634,7 +637,7 @@ def check_script(bridge, browser):
     the position of its `throw` in `counter.ts`; and it loads again. Then the 100k-row timing
     gate runs in the page, beside the same system sandboxed on luna-js in the engine module;
     a chunk's host calls and the engine's memory growing mid-chunk work on both; evals run on
-    luna-js; and the example script modules' tests (the TypeScript gameplay module
+    luna-js, whose Intl formats from the pack's data as native luna-js does; and the example script modules' tests (the TypeScript gameplay module
     `game.combat`'s damage zone among them) run on the browser backend and on luna-js in the
     engine module, where the `platform` orbit example's snapshot hash is the same on both and
     the one native luna-js gives."""
@@ -740,6 +743,13 @@ def check_script(bridge, browser):
     out_of_fuel = limit.get("status") == LIMIT and limit.get("error", "").startswith("ran out of fuel")
     if evals[:2] != [1, [1, 2, 3]] or not out_of_fuel:
         raise RuntimeError(f"script.eval on luna-js: {evals}")
+
+    # Intl on luna-js in the engine module, from the data the pack holds for its languages: the
+    # text native luna-js gives (`a_blob_provider_serves_every_constructor_for_its_languages`).
+    intl = invoke("script.eval", {"code": INTL_EVAL, "lang": "js"})["value"]
+    report["intl"] = intl
+    if intl != INTL_TEXT:
+        raise RuntimeError(f"Intl on luna-js in the engine module: {intl!r}, natively {INTL_TEXT!r}")
 
     # The example modules' own tests on the browser backend and on luna-js in the engine
     # module (the gameplay module's damage zone, the mixed module `game.armor` compiled and

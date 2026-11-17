@@ -466,8 +466,8 @@
 - [x] ES2025 范围的剩余修复：eval 文本里的孤立代理、类名在类内的绑定、参数里的 eval 与函数体分开的作用域、`caller` 按官方 QuickJS（宽松函数读到 `undefined`）、测试运行器读 `\r` 换行的元数据；ES2025 范围只剩 oxc 拒绝的 7 个 `f() = 1`（i5-14490F 上 42,337/42,344，99.98%；全部 43,468/43,522） — #521
 - [ ] 包 9 嵌入与切换（H2、H3、H4、Q1、Q2）：嵌入 API 与上下文模板；`luna.script` 的 `Backend::Luna`（原生与网页模块）；`luna-js` 成为默认、编译器的参照随之迁移；移除 QuickJS-NG — #495
   - 已建 H2、H3、H4、Q1、Q2（分支 `t495`）：`luna-js` 已是默认引擎，QuickJS-NG 已移除；但五个完成门槛未达到，所以本项不勾，须在 map-396 合入 main 之前还上：10 万行双列系统 108 ms（门槛 25 ms）；从 chunk 调用 API 6.16 µs（门槛 0.74 µs）；kernel/combat/agents 形状是官方 QuickJS 的 12.6×/7.7×/10.5×（门槛 1.25×）；原生体积 +4.14 MB（门槛 2.0 MB，其中 oxc 约 0.93 MB）；网页模块 +2.45 MB（门槛 1.6 MB）。速度归包 11（#507），体积归即将开始的去掉 oxc 的自研解析器工作和包 11
-- [ ] 包 10 Intl（I1–I7）：locale 与协商、`Intl.Locale`；`NumberFormat` 与 `PluralRules`；`Collator`、`Segmenter`；`DateTimeFormat`；`ListFormat`、`DisplayNames`、`RelativeTimeFormat`、`DurationFormat`；构建里的 Intl 数据与 `luna.script` 里的 Intl；Intl 符合度扫尾 — #500
-  - 已建 I1–I5，及 I7 中属于它们自身代码的扫尾（分支 `t500`）：ECMA-402 第 12 版的每个构造器都已存在，`intl402` 在范围内全量通过 591/1178（50.17%）；其余失败大多等包 3 和包 5。I6（构建里的 Intl 数据、`luna.script` 里的 Intl）与 I7 的其余部分未做，所以本项不勾
+- [x] 包 10 Intl（I1–I7）：locale 与协商、`Intl.Locale`；`NumberFormat` 与 `PluralRules`；`Collator`、`Segmenter`；`DateTimeFormat`；`ListFormat`、`DisplayNames`、`RelativeTimeFormat`、`DurationFormat`；构建里的 Intl 数据与 `luna.script` 里的 Intl；Intl 符合度扫尾 — #500
+  - 已建 I6 与 I7 的其余部分（分支 `t500b`）：Web 构建的 Intl 数据由 cooker 按包的语言加 `en` 写入包内 blob，Web 模块增长 562 KB（gzip），`en` 与 `zh-CN` 合计 894 KB（gzip），在 1.5 MB 门限内；`luna.script` 的默认 locale 跟随 `luna.i18n` 的当前语言；`intl402` 1145/1178（97.20%），其余 33 个列入 `known_failures.toml`（`data` 或 `icu4x`）。待合并后勾选
 - [ ] 包 11 提速（P1–P3）：内联缓存与反馈；快速路径与分发；无类型脚本的耗时与 V8-v7 门槛 — #507
 - [x] 包 12 类型层（J1–J5）：Cranelift 降级与 `Library::Jit`；类型层上的编辑循环与带它的构建；网页上降到 WebAssembly；T4 的构造进两种降级（在 T4 之后） — #510
 - [ ] 包 13 编译器读 JavaScript（K1、K2）：工具产出的 JavaScript 作为输入与组合的 source map；`luna-js` 上的编译形式（在包 9、T4 和包 15 之后） — #515

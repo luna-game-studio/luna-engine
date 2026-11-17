@@ -58,8 +58,11 @@ impl Host {
         sandbox: Option<&Limits>,
         invoke: Vec<String>,
         strings: bool,
+        intl: Option<Arc<luna_js::intl::Data>>,
     ) -> Result<Host, String> {
-        let shared = Arc::new(Shared::new(name, invoke, sandbox.is_some()));
+        let mut shared = Shared::new(name, invoke, sandbox.is_some());
+        shared.intl = intl;
+        let shared = Arc::new(shared);
         let engine =
             crate::backend::engine(backend, program.clone(), shared.clone(), sandbox, strings)?;
         Ok(Host::with(name, engine, program, shared, None))

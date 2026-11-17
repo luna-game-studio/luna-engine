@@ -159,6 +159,9 @@ fn run(app: &mut App, args: &[&str]) -> Result<bool, String> {
                     text(&l, "characters")
                 );
             }
+            for l in list("intl") {
+                println!("{} Intl data: {} bytes", text(&l, "language"), l["bytes"]);
+            }
             let output = out["output"].as_str().unwrap_or_default();
             println!("{output}: {} entries", out["entries"]);
             Ok(true)
