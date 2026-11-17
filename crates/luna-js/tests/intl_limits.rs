@@ -4,17 +4,28 @@
 
 #![cfg(feature = "intl")]
 
+use std::sync::Arc;
+
+use luna_js::intl::Data;
 use luna_js::limits::{Fuel, Limits};
 use luna_js::testing::Host;
 
 /// The seconds a unit of fuel took in `work`, run once after `setup`, the least of three runs.
 fn time_per_unit(setup: &str, work: &str) -> f64 {
+    time_per_unit_with(None, setup, work)
+}
+
+/// [`time_per_unit`] in a runtime that reads `data`, or the compiled data when `None`.
+fn time_per_unit_with(data: Option<&Arc<Data>>, setup: &str, work: &str) -> f64 {
     (0..3)
         .map(|_| {
             let mut host = Host::with_limits(Limits {
                 fuel: Fuel::Units(1 << 50),
                 ..Limits::default()
             });
+            if let Some(data) = data {
+                host.rt.set_intl_data(data.clone());
+            }
             host.run("setup.js", setup).unwrap();
             let (before, start) = (host.rt.fuel_used(), std::time::Instant::now());
             if let Err(thrown) = host.run("work.js", work) {
@@ -33,10 +44,15 @@ fn loop_unit() -> f64 {
 
 /// Each case's unit is within four times a loop's.
 fn assert_charged(cases: &[(&str, &str)]) {
+    assert_charged_with(None, cases)
+}
+
+/// [`assert_charged`] in a runtime that reads `data`.
+fn assert_charged_with(data: Option<&Arc<Data>>, cases: &[(&str, &str)]) {
     let plain = loop_unit();
     let mut slow = Vec::new();
     for (setup, work) in cases {
-        let unit = time_per_unit(setup, work);
+        let unit = time_per_unit_with(data, setup, work);
         println!("{work}: {:.2} times a loop's", unit / plain);
         if unit > 4.0 * plain {
             slow.push(format!(
@@ -161,4 +177,41 @@ fn segmenting_words_is_charged_as_it_runs() {
         .map(|setup| (setup.as_str(), "s.segment(text);"))
         .collect();
     assert_charged(&cases);
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn formats_made_from_a_blob_are_charged_for_the_data_they_load() {
+    // A blob's data is read and deserialized at each load, where compiled data is not.
+    let blob = luna_js::intl::export_blob(&["zh-CN".to_string()]).unwrap();
+    let data = Arc::new(Data::from_blob(blob).unwrap());
+    let made = |make: &str| format!("for (var i = 0; i < 200; i++) {make};");
+    let cases = [
+        made(
+            "new Intl.DateTimeFormat(i % 2 ? 'zh-CN' : 'en', { dateStyle: 'full', timeStyle: 'long', timeZone: 'UTC' })",
+        ),
+        made(
+            "new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' }).formatRange(0, 864e6)",
+        ),
+        made("new Intl.DisplayNames(i % 2 ? 'zh-CN' : 'en', { type: 'language' }).of('fr-CA')"),
+        made("new Intl.DisplayNames('zh-CN', { type: 'currency' }).of('JPY')"),
+        made("new Intl.Collator(i % 2 ? 'zh-CN' : 'en').compare('a', 'b')"),
+        made("new Intl.ListFormat('zh-CN', { type: 'unit' }).format(['a', 'b'])"),
+        made(
+            "new Intl.NumberFormat('zh-CN', { notation: 'compact', compactDisplay: 'long' }).format(12345)",
+        ),
+        made(
+            "new Intl.NumberFormat('zh-CN', { style: 'unit', unit: 'kilometer-per-hour', unitDisplay: 'long' }).format(5)",
+        ),
+        made(
+            "new Intl.NumberFormat('en', { style: 'currency', currency: 'EUR', currencyDisplay: 'name' }).format(5)",
+        ),
+        made("new Intl.RelativeTimeFormat('zh-CN', { numeric: 'auto' }).format(-1, 'day')"),
+        made(
+            "new Intl.DurationFormat('zh-CN', { style: 'long' }).format({ hours: 1, minutes: 2 })",
+        ),
+        made("(1234.5).toLocaleString('zh-CN', { style: 'currency', currency: 'CNY' })"),
+    ];
+    let cases: Vec<(&str, &str)> = cases.iter().map(|work| ("", work.as_str())).collect();
+    assert_charged_with(Some(&data), &cases);
 }
