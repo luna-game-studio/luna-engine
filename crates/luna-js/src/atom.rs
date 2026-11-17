@@ -10,7 +10,7 @@
 use crate::limits::CELLS_PER_UNIT;
 use std::fmt;
 
-use crate::heap::{Accounted, Heap, Kind, Nothing, Ref, Trace, Tracer, Value};
+use crate::heap::{Accounted, Copier, Heap, Kind, Nothing, Ref, Trace, Tracer, Value};
 use crate::string::JsString;
 
 /// The bit that marks an atom as an integer.
@@ -123,6 +123,14 @@ impl Name {
         Atom::from_index(index).map(Name::fixed)
     }
 
+    /// The name's copy for the heap `copier` copies into, whose atoms are this one's.
+    pub fn copy(&self, copier: &mut Copier<'_>) -> Name {
+        Name {
+            atom: self.atom,
+            hold: copier.value(&self.hold),
+        }
+    }
+
     /// The atom, good for as long as this name or a clone of it lives.
     pub fn atom(&self) -> Atom {
         self.atom
@@ -169,6 +177,16 @@ impl Trace for SymbolData {
     const KIND: Kind = Kind::Symbol;
 
     fn trace(&self, _: &mut Tracer<'_>) {}
+
+    const COPIES: bool = true;
+
+    fn copy(&self, copier: &mut Copier<'_>) -> SymbolData {
+        SymbolData {
+            atom: self.atom,
+            private: self.private,
+            description: self.description.as_ref().map(|d| d.copy(copier)),
+        }
+    }
 }
 
 /// A symbol: a property key equal to no other. Cloning it takes another reference to the
@@ -177,6 +195,11 @@ impl Trace for SymbolData {
 pub struct Symbol(Ref<SymbolData>);
 
 impl Symbol {
+    /// The symbol's copy for the heap `copier` copies into.
+    pub fn copy(&self, copier: &mut Copier<'_>) -> Symbol {
+        Symbol(copier.cell(&self.0))
+    }
+
     /// The symbol `value` refers to, when it refers to one.
     pub fn from_value(value: &Value) -> Option<Symbol> {
         value.to_ref().map(Symbol)
@@ -308,6 +331,23 @@ pub struct AtomTable {
 }
 
 impl AtomTable {
+    /// The table's copy for the heap `copier` copies into: the same ids for the same keys.
+    pub(crate) fn copy(&self, copier: &mut Copier<'_>) -> AtomTable {
+        let entries = self.entries.iter().map(|entry| {
+            entry.as_ref().map(|entry| match entry {
+                Entry::String(string) => Entry::String(string.copy(copier)),
+                Entry::Symbol(symbol) => Entry::Symbol(symbol.copy(copier)),
+            })
+        });
+        AtomTable {
+            slots: self.slots.clone(),
+            used: self.used,
+            excess: 0,
+            entries: entries.collect(),
+            free: self.free.clone(),
+        }
+    }
+
     /// A table with the predefined names and well-known symbols, whose strings are
     /// allocated in `heap`.
     pub fn new(heap: &mut Heap) -> AtomTable {

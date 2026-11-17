@@ -7,7 +7,7 @@ use crate::atom::{Atom, Name};
 use std::collections::HashMap;
 
 use crate::bytecode::{Code, Globals};
-use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
+use crate::heap::{Accounted, Copier, Kind, Ref, References, Trace, Tracer, Value};
 use crate::interp::VarRef;
 use crate::object::{
     Call, Class, Completion, Descriptor, Flags, Function, Object, throw_type_error,
@@ -213,7 +213,12 @@ pub struct Realm {
     pub(crate) modules: HashMap<(String, Option<String>), Value>,
     /// The bytes of the names of `modules`.
     pub(crate) module_names: u64,
+    /// What the embedder gave the realm for its native functions to read.
+    pub(crate) host_data: Option<HostData>,
 }
+
+/// What an embedder gives a realm for its native functions: any type of its own.
+pub type HostData = std::sync::Arc<dyn std::any::Any + Send + Sync>;
 
 impl Realm {
     /// The intrinsic `which`, or `undefined` when the realm does not have it yet.
@@ -262,7 +267,7 @@ impl Realm {
 }
 
 impl Accounted for Realm {
-    const SIZE: u64 = 248 + 8 * Intrinsic::COUNT as u64;
+    const SIZE: u64 = 264 + 8 * Intrinsic::COUNT as u64;
 
     fn extra(&self) -> u64 {
         40 * self.lexicals.len() as u64
@@ -293,6 +298,46 @@ impl Trace for Realm {
                 .for_each(|(_, template)| tracer.value(template));
         }
     }
+
+    const COPIES: bool = true;
+
+    /// The copy has no host data: its embedder gives it its own.
+    fn copy(&self, copier: &mut Copier<'_>) -> Realm {
+        let lexicals: Vec<Lexical> = (self.lexicals.iter())
+            .map(|lexical| Lexical {
+                _name: lexical._name.copy(copier),
+                cell: copier.value(&lexical.cell),
+                constant: lexical.constant,
+            })
+            .collect();
+        let templates: Vec<(Ref<Code>, Sites)> = (self.templates.iter())
+            .map(|(code, sites)| {
+                let code = copier.cell(code);
+                let sites = sites.iter().map(|(at, object)| (*at, copier.value(object)));
+                (code, sites.collect())
+            })
+            .collect();
+        let template_index = (templates.iter().zip(0..))
+            .map(|((code, _), at)| (Value::from(code.clone()).bits(), at))
+            .collect();
+        let modules = (self.modules.iter())
+            .map(|(key, module)| (key.clone(), copier.value(module)))
+            .collect();
+        Realm {
+            intrinsics: std::array::from_fn(|which| copier.value(&self.intrinsics[which])),
+            global: copier.value(&self.global),
+            lexicals,
+            lexical_index: self.lexical_index.clone(),
+            templates,
+            template_index,
+            sites: self.sites,
+            kept: self.kept,
+            compile_strings: self.compile_strings,
+            modules,
+            module_names: self.module_names,
+            host_data: None,
+        }
+    }
 }
 
 /// What `%Function.prototype%` does when it is called: nothing.
@@ -318,6 +363,7 @@ impl Runtime {
             compile_strings: true,
             modules: HashMap::new(),
             module_names: 0,
+            host_data: None,
         });
         let outer = self.enter(&realm);
 

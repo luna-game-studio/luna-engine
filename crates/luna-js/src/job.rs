@@ -48,6 +48,9 @@ type RejectionHook = Box<dyn FnMut(&Value, Rejection)>;
 #[derive(Default)]
 pub(crate) struct Jobs {
     queue: VecDeque<Job>,
+    /// The promises rejected with no handler that none was added to since, which the host
+    /// is told of when a drain ends.
+    unhandled: Vec<Value>,
     /// The queue counted against the memory cap, in steps of [`JOBS_PER_ROOM`].
     room: Option<Ref<Room>>,
     queued: Option<Box<dyn FnMut()>>,
@@ -71,9 +74,12 @@ impl Runtime {
         !self.jobs.queue.is_empty()
     }
 
-    /// Runs the queued jobs in order, and those they queue, until none is left. Stops at
-    /// what ends a job: a limit, or an exception a job does not catch, which then fails the
-    /// drain and leaves the rest queued.
+    /// Runs the queued jobs in the order they were queued, promise jobs and the cleanup jobs
+    /// of finalization registries alike, as official QuickJS does, and those they queue,
+    /// until none is left. Stops at what ends a job: a limit, or an exception a job does not
+    /// catch, which then fails the drain and leaves the rest queued. A drain that empties the
+    /// queue tells the host of each promise rejected with no handler that none was added to
+    /// since, once.
     /// What a `WeakRef` kept is let go when the script before the drain ends and when each
     /// job ends. The `Atomics.waitAsync` waits notified or timed out since are settled
     /// before the first job and after each.
@@ -105,7 +111,23 @@ impl Runtime {
             ran?;
             self.take_settlements();
         }
+        self.report_unhandled();
         Ok(())
+    }
+
+    /// Tells the host of each promise still rejected with no handler.
+    fn report_unhandled(&mut self) {
+        let unhandled = std::mem::take(&mut self.jobs.unhandled);
+        if unhandled.is_empty() {
+            return;
+        }
+        let mut host = std::mem::replace(&mut self.host, Box::new(crate::embed::NoHost));
+        for promise in unhandled {
+            if let Some((crate::PromiseState::Rejected, reason)) = self.promise_state(&promise) {
+                host.unhandled_rejection(self, &promise, &reason);
+            }
+        }
+        self.host = host;
     }
 
     /// Ends a job: lets go what it kept, and queues the cleanup jobs of what died.
@@ -150,6 +172,13 @@ impl Runtime {
 
     /// ECMA-262's HostPromiseRejectionTracker.
     pub(crate) fn track_rejection(&mut self, promise: &Value, operation: Rejection) {
+        match operation {
+            Rejection::Unhandled => self.jobs.unhandled.push(promise.clone()),
+            Rejection::Handled => {
+                let bits = promise.bits();
+                self.jobs.unhandled.retain(|p| p.bits() != bits);
+            }
+        }
         if let Some(mut hook) = self.jobs.rejection.take() {
             hook(promise, operation);
             self.jobs.rejection.get_or_insert(hook);

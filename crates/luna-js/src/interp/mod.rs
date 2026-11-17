@@ -15,7 +15,7 @@ use luna_js_num::{to_int32, to_uint32};
 
 use crate::atom::{Atom, Key, Name};
 use crate::bytecode::{Code, CodeKind, Op};
-use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
+use crate::heap::{Accounted, Copier, Kind, Ref, References, Trace, Tracer, Value};
 use crate::limits::{
     BYTES_PER_UNIT, MAX_ARGUMENTS, MAX_REENTRIES, REENTRY_SLOTS, STACK_FRAMES, STACK_NAME_LENGTH,
 };
@@ -45,6 +45,12 @@ impl Trace for VarRef {
 
     fn trace(&self, tracer: &mut Tracer<'_>) {
         tracer.value(&self.0);
+    }
+
+    const COPIES: bool = true;
+
+    fn copy(&self, copier: &mut Copier<'_>) -> VarRef {
+        VarRef(copier.value(&self.0))
     }
 }
 

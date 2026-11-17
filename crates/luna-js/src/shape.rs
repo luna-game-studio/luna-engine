@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
 use crate::atom::{Atom, Name};
-use crate::heap::{Accounted, Heap, Kind, Ref, References, Trace, Tracer, Value};
+use crate::heap::{Accounted, Copier, Heap, Kind, Ref, References, Trace, Tracer, Value};
 
 /// A property's attributes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -127,6 +127,19 @@ impl Trace for Shape {
     fn trace(&self, tracer: &mut Tracer<'_>) {
         // The keys refer to strings and symbols, which hold no reference a cycle needs.
         tracer.value(&self.proto);
+    }
+
+    const COPIES: bool = true;
+
+    /// The hash of a copy follows its prototype's new address.
+    fn copy(&self, copier: &mut Copier<'_>) -> Shape {
+        let props = (self.props.iter())
+            .map(|prop| Prop {
+                key: prop.key.copy(copier),
+                flags: prop.flags,
+            })
+            .collect();
+        Shape::new(copier.value(&self.proto), props, self.shared)
     }
 }
 
@@ -274,6 +287,12 @@ impl Trace for ShapeList {
     fn trace(&self, tracer: &mut Tracer<'_>) {
         self.0.iter().for_each(|shape| tracer.weak(shape));
     }
+
+    const COPIES: bool = true;
+
+    fn copy(&self, copier: &mut Copier<'_>) -> ShapeList {
+        ShapeList(self.0.iter().map(|shape| copier.cell(shape)).collect())
+    }
 }
 
 /// The shared shapes of a runtime, one for each prototype and list of properties in use.
@@ -296,6 +315,24 @@ impl Shapes {
             swept: heap.passes(),
             excess: Cell::new(0),
         }
+    }
+
+    /// The shapes' copy for the heap `copier` copies into; [`Shapes::index`] finds them once
+    /// the copy is finished.
+    pub(crate) fn copy(&self, copier: &mut Copier<'_>) -> Shapes {
+        Shapes {
+            list: copier.cell(&self.list),
+            by_hash: HashMap::default(),
+            swept: 0,
+            excess: Cell::new(0),
+        }
+    }
+
+    /// Finds the shapes of the list by their hashes again, as after a pass, in `heap`.
+    pub(crate) fn index(&mut self, heap: &mut Heap) {
+        self.swept = heap.passes().wrapping_sub(1);
+        self.sweep(heap);
+        self.excess.set(0);
     }
 
     /// Takes out the shapes a cycle pass freed since the last time.

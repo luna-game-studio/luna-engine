@@ -25,6 +25,16 @@ pub struct Proxy {
 }
 
 impl Proxy {
+    /// Its copy for the heap `copier` copies into.
+    pub(super) fn copy(&self, copier: &mut crate::heap::Copier<'_>) -> Proxy {
+        Proxy {
+            target: copier.value(&self.target),
+            handler: copier.value(&self.handler),
+            callable: self.callable,
+            constructor: self.constructor,
+        }
+    }
+
     pub(super) fn trace(&self, tracer: &mut Tracer<'_>) {
         tracer.value(&self.target);
         tracer.value(&self.handler);

@@ -126,6 +126,11 @@ pub struct Runtime {
     pub(crate) kept: crate::builtins::weak_ref::Kept,
     /// The modules loaded.
     pub(crate) modules: crate::module::Modules,
+    /// What the first context is a copy of.
+    pub(crate) template: Option<Arc<crate::embed::Template>>,
+    /// The values the embedder keeps with the runtime: in a template's copy, the copies of
+    /// those its prelude kept.
+    pub(crate) held: Vec<Value>,
 }
 
 /// `message` with each word longer than 64 characters cut to its first 64, as a name in a
@@ -226,6 +231,8 @@ impl Runtime {
             holder_room: Default::default(),
             kept: Default::default(),
             modules: Default::default(),
+            template: None,
+            held: Vec::new(),
         };
         match limits.fuel {
             Fuel::Unlimited => rt.fuel = u64::MAX,

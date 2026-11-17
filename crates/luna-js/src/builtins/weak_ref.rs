@@ -20,6 +20,13 @@ pub(crate) struct Kept {
     room: Option<Ref<Room>>,
 }
 
+impl Kept {
+    /// Whether nothing is kept.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+}
+
 impl Runtime {
     /// ECMA-262's AddToKeptObjects.
     fn keep(&mut self, value: &Value) -> Result<(), Exception> {

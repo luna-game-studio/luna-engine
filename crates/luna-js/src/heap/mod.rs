@@ -71,6 +71,29 @@ pub trait Trace: Accounted + 'static {
 
     /// Tells `tracer` every reference to a cell the payload owns, each once.
     fn trace(&self, tracer: &mut Tracer<'_>);
+
+    /// Whether a cell of this type can be copied into another heap: [`Trace::copy`] is
+    /// written for it.
+    const COPIES: bool = false;
+
+    /// Whether a cell of this type that a template holds can be shared by its copies
+    /// instead of copied: it refers to no cell, nothing changes it once [`Trace::share`]
+    /// ran, and it can be read on several threads at once.
+    const SHARES: bool = false;
+
+    /// Readies the payload to be shared: fills in what it would compute when first asked.
+    fn share(&self) {}
+
+    /// A copy of the payload for another heap, each reference to a cell made by `copier`.
+    /// Called only for a type whose `COPIES` is true; it reads the payload and changes
+    /// nothing, since other threads may copy the same cell at once.
+    fn copy(&self, copier: &mut Copier<'_>) -> Self
+    where
+        Self: Sized,
+    {
+        let _ = copier;
+        unreachable!("a cell of a type that is not copied was copied")
+    }
 }
 
 /// What the cells of a type can hold: [`References`] or [`Nothing`].
@@ -247,6 +270,11 @@ struct VTable {
     layout: Layout,
     drop_payload: unsafe fn(NonNull<Header>),
     trace: unsafe fn(NonNull<Header>, &mut Tracer<'_>),
+    copies: bool,
+    copy: unsafe fn(NonNull<Header>, NonNull<Header>, &mut Copier<'_>),
+    shares: bool,
+    share: unsafe fn(NonNull<Header>),
+    name: fn() -> &'static str,
 }
 
 /// A header and its payload: what a `Ref` and a `Value` point to. The header comes first, so
@@ -267,7 +295,49 @@ impl<T: Trace> VTableOf<T> {
         layout: Layout::new::<CellBox<T>>(),
         drop_payload: drop_payload::<T>,
         trace: trace_payload::<T>,
+        copies: T::COPIES,
+        copy: copy_payload::<T>,
+        shares: T::SHARES,
+        share: share_payload::<T>,
+        name: std::any::type_name::<T>,
     };
+}
+
+/// Readies the payload of `cell` to be shared.
+///
+/// # Safety
+/// `cell` is a cell of payload type `T` with its payload, which nothing borrows mutably.
+unsafe fn share_payload<T: Trace>(cell: NonNull<Header>) {
+    // SAFETY: as the caller says.
+    unsafe { (*cell.cast::<CellBox<T>>().as_ptr()).payload.share() }
+}
+
+/// Writes the copy of `from`'s payload into `to`.
+///
+/// # Safety
+/// `from` is a cell of payload type `T` with its payload, which nothing changes while the
+/// copy is made; `to` is a cell of the same type whose payload is not written yet.
+unsafe fn copy_payload<T: Trace>(
+    from: NonNull<Header>,
+    to: NonNull<Header>,
+    copier: &mut Copier<'_>,
+) {
+    // SAFETY: as the caller says; the copy reads the payload through a shared reference.
+    // The copy is counted as its own size, which its lists' capacities may make another.
+    unsafe {
+        let payload = (*from.cast::<CellBox<T>>().as_ptr()).payload.copy(copier);
+        let size = T::SIZE + payload.extra();
+        ptr::write(
+            &raw mut (*to.cast::<CellBox<T>>().as_ptr()).payload,
+            payload,
+        );
+        let header = to.as_ref();
+        let state = &*header.heap.get();
+        state
+            .accounted
+            .set(state.accounted.get() - header.size.get() + size);
+        header.size.set(size);
+    }
 }
 
 /// Drops the payload in place.
@@ -295,12 +365,19 @@ unsafe fn trace_payload<T: Trace>(header: NonNull<Header>, tracer: &mut Tracer<'
     }
 }
 
+/// The count of a shared cell, which no reference changes and which is never freed.
+const SHARED: u32 = u32::MAX;
+
 impl Header {
-    /// Takes one more count.
+    /// Takes one more count; none of a shared cell.
     fn retain(&self) {
-        let count = self.count.get().checked_add(1);
+        let count = self.count.get();
+        if count == SHARED {
+            return;
+        }
+        let count = count.checked_add(1).filter(|count| *count != SHARED);
         self.count
-            .set(count.expect("fewer than 2^32 references to one cell"));
+            .set(count.expect("fewer than 2^32 - 1 references to one cell"));
     }
 }
 
@@ -576,6 +653,9 @@ unsafe fn release(header: NonNull<Header>) {
     let (inner, vtable) = {
         // SAFETY: allocated, as the caller says.
         let header = unsafe { header.as_ref() };
+        if header.count.get() == SHARED {
+            return;
+        }
         let count = header.count.get() - 1;
         header.count.set(count);
         if count != 0 {
@@ -920,6 +1000,220 @@ impl Heap {
     }
 }
 
+impl Heap {
+    /// What copies cells of other heaps into this one.
+    pub fn copier(&mut self) -> Copier<'_> {
+        Copier {
+            to: self.inner,
+            copies: HashMap::default(),
+            work: Vec::new(),
+            share: false,
+            _heap: PhantomData,
+        }
+    }
+
+    /// What copies cells of other heaps into this one, except the cells of a type that
+    /// shares, which it makes shared: never changed, counted or freed again, and from then
+    /// on what every copy refers to in place of a copy of its own. Shared cells stay
+    /// allocated until the process ends, with the state of the heap they were made in.
+    /// Used on a template before any other thread has it: what other threads do with a
+    /// template is read it.
+    pub(crate) fn sharing_copier(&mut self) -> Copier<'_> {
+        let mut copier = self.copier();
+        copier.share = true;
+        copier
+    }
+
+    /// The name of the type of the cell `value` refers to, when it refers to one.
+    pub fn type_name(value: &Value) -> Option<&'static str> {
+        // SAFETY: the value owns a count, so its cell is allocated.
+        value
+            .header()
+            .map(|header| (unsafe { header.as_ref() }.vtable.name)())
+    }
+
+    /// Whether the cell `value` refers to can be copied into another heap; true for a value
+    /// that refers to none.
+    pub fn copies(value: &Value) -> bool {
+        // SAFETY: the value owns a count, so its cell is allocated.
+        value
+            .header()
+            .is_none_or(|header| unsafe { header.as_ref() }.vtable.copies)
+    }
+
+    /// The values the payload of the cell `value` refers to holds, as its `trace` reports
+    /// them; none for a cell that holds no references or has lost its payload.
+    pub fn children(value: &Value) -> Vec<Value> {
+        let Some(header) = value.header() else {
+            return Vec::new();
+        };
+        // SAFETY: the value owns a count, so its cell is allocated.
+        let cell = unsafe { header.as_ref() };
+        if cell.heap.get().is_null() {
+            return Vec::new();
+        }
+        let mut children = Vec::new();
+        let mut visit = |child: NonNull<Header>, _| {
+            // SAFETY: a traced reference owns a count, so `child` is allocated; the clone
+            // takes the count the new value owns.
+            unsafe { child.as_ref() }.retain();
+            children.push(Value::from_cell(child));
+        };
+        // SAFETY: a cell with its payload, of the type its vtable was made for, borrowed
+        // shared only.
+        unsafe { (cell.vtable.trace)(header, &mut Tracer { visit: &mut visit }) };
+        children
+    }
+}
+
+/// The hasher of the copier's table: a cell's address.
+#[derive(Default)]
+struct AddressHasher(u64);
+
+impl std::hash::Hasher for AddressHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.0 = (self.0 << 8 | u64::from(*byte)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        }
+    }
+
+    fn write_usize(&mut self, address: usize) {
+        self.0 = (address as u64 >> 3).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+}
+
+/// Copies cells of other heaps into one heap: each cell once, however often it is reached,
+/// its references to cells of its heap made references to their copies, so the copies have
+/// the same graph, cycles included. The cells copied are only read, so a heap that nothing
+/// changes may be copied from on several threads at once.
+pub struct Copier<'a> {
+    to: NonNull<Inner>,
+    copies: HashMap<NonNull<Header>, NonNull<Header>, std::hash::BuildHasherDefault<AddressHasher>>,
+    /// The copies whose payload is not written yet, with the cells they copy.
+    work: Vec<(NonNull<Header>, NonNull<Header>)>,
+    /// Whether the cells of a type that shares are made shared instead of copied.
+    share: bool,
+    _heap: PhantomData<&'a mut Heap>,
+}
+
+impl Copier<'_> {
+    /// The copy of `value`: a value that refers to no cell is itself.
+    pub fn value(&mut self, value: &Value) -> Value {
+        match value.header() {
+            Some(header) => Value::from_cell(self.copy(header)),
+            None => value.clone(),
+        }
+    }
+
+    /// The copy of `cell`.
+    pub fn cell<T: Trace>(&mut self, cell: &Ref<T>) -> Ref<T> {
+        let copy = self.copy(cell.cell.cast());
+        Ref {
+            cell: copy.cast(),
+            _owns: PhantomData,
+        }
+    }
+
+    /// A count of the copy of `from`, made first when there is none; `from` itself when it
+    /// is shared.
+    fn copy(&mut self, from: NonNull<Header>) -> NonNull<Header> {
+        // SAFETY: a reference to `from` is held by what is copied, so it is allocated.
+        let header = unsafe { from.as_ref() };
+        if header.count.get() == SHARED {
+            return from;
+        }
+        if self.share && header.vtable.shares && !header.heap.get().is_null() {
+            // SAFETY: a cell with its payload; `sharing_copier`'s caller promises that no
+            // other thread reads it now.
+            unsafe { (header.vtable.share)(from) };
+            header.count.set(SHARED);
+            return from;
+        }
+        let to = match self.copies.get(&from) {
+            Some(to) => *to,
+            None => {
+                // SAFETY: a reference to `from` is held by what is copied, so it is allocated.
+                let header = unsafe { from.as_ref() };
+                assert!(
+                    !header.heap.get().is_null() && header.vtable.copies,
+                    "a cell that is copied has its payload and a type that copies"
+                );
+                let vtable = header.vtable;
+                // SAFETY: a cell's layout has a non-zero size: its header.
+                let cell = unsafe { std::alloc::alloc(vtable.layout) };
+                let Some(cell) = NonNull::new(cell.cast::<Header>()) else {
+                    std::alloc::handle_alloc_error(vtable.layout);
+                };
+                assert!(
+                    cell.as_ptr().addr() as u64 <= layout::PAYLOAD,
+                    "a cell's address fits a value's payload"
+                );
+                // SAFETY: the target heap's state is allocated while its heap exists, which
+                // the copier's borrow of it keeps.
+                let state = unsafe { self.to.as_ref() };
+                let size = header.size.get();
+                // SAFETY: allocated just above with the layout of a cell of this type,
+                // whose header comes first; the payload is written by `finish`.
+                unsafe {
+                    cell.write(Header {
+                        count: Cell::new(0),
+                        index: Cell::new(0),
+                        vtable,
+                        heap: Cell::new(self.to.as_ptr()),
+                        size: Cell::new(size),
+                    })
+                };
+                if !vtable.leaf {
+                    let mut list = state.list.borrow_mut();
+                    let index = u32::try_from(list.len()).expect("fewer than 2^32 cells");
+                    // SAFETY: written just above.
+                    unsafe { cell.as_ref() }.index.set(index);
+                    list.push(cell);
+                }
+                state.accounted.set(state.accounted.get() + size);
+                state.cells.set(state.cells.get() + 1);
+                self.copies.insert(from, cell);
+                self.work.push((from, cell));
+                cell
+            }
+        };
+        // SAFETY: allocated above, and freed only once its counts are given back.
+        unsafe { to.as_ref() }.retain();
+        to
+    }
+
+    /// Writes the payload of every copy, copying what each refers to in turn. Until it
+    /// returns, the copies' payloads are not to be read.
+    pub fn finish(mut self) {
+        /// Aborts when a copy panics: the target heap then has cells without a payload.
+        struct Abort;
+        impl Drop for Abort {
+            fn drop(&mut self) {
+                if std::thread::panicking() {
+                    std::process::abort();
+                }
+            }
+        }
+        let abort = Abort;
+        while let Some((from, to)) = self.work.pop() {
+            // SAFETY: `from` is allocated and has its payload (checked when its copy was
+            // made), and `to` is its copy, a cell of the same type not written yet.
+            unsafe { (from.as_ref().vtable.copy)(from, to, &mut self) };
+        }
+        drop(abort);
+        // SAFETY: as in `copy`.
+        let state = unsafe { self.to.as_ref() };
+        let live = state.accounted.get();
+        state
+            .threshold
+            .set(state.threshold.get().max(live + live / 2));
+    }
+}
+
 impl Default for Heap {
     fn default() -> Heap {
         Heap::new()
@@ -938,3 +1232,37 @@ impl Drop for Heap {
         unsafe { Inner::close(self.inner) };
     }
 }
+
+/// A runtime on its way to another thread. A runtime is not `Send` by itself: its values
+/// count their cells without atomics, so one kept outside it while it runs on another
+/// thread would race with it.
+pub struct Sendable(crate::Runtime);
+
+// SAFETY: `Sendable::new`'s caller promises that nothing outside the runtime refers to its
+// cells or shares what it holds, so everything that touches its heap moves with it.
+unsafe impl Send for Sendable {}
+
+impl Sendable {
+    /// `runtime`, to move to another thread.
+    ///
+    /// # Safety
+    /// Until [`Sendable::into_inner`] gives it back on the thread it moved to, nothing
+    /// outside `runtime` refers to its cells (no `Value`, `Ref` or string of it is kept
+    /// elsewhere) or shares state with what it holds (the hooks it was given).
+    pub unsafe fn new(runtime: crate::Runtime) -> Sendable {
+        Sendable(runtime)
+    }
+
+    /// The runtime, on the thread it moved to.
+    pub fn into_inner(self) -> crate::Runtime {
+        self.0
+    }
+}
+
+// SAFETY: a template's runtime is built on one thread and never run, changed or counted
+// after: copies read its cells through shared references only (`Copier`, whose `copy`s
+// change nothing), and nothing outside the template refers to its cells, so it is dropped
+// once, by the last owner of the template, with everything of it.
+unsafe impl Send for crate::embed::Template {}
+// SAFETY: as above: what other threads do with a template is read it.
+unsafe impl Sync for crate::embed::Template {}

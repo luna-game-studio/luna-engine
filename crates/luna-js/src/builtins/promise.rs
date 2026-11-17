@@ -6,7 +6,7 @@
 use super::iterator::to_string_tag;
 use super::{HIDDEN, arg};
 use crate::atom::{Atom, Name};
-use crate::heap::{Tracer, Value};
+use crate::heap::{Copier, Tracer, Value};
 use crate::interp::generator::Resume;
 use crate::job::{Job, Rejection};
 use crate::object::{Call, Class, Completion, Descriptor, Flags, JsObject, same_value};
@@ -47,6 +47,25 @@ impl PromiseData {
         for (fulfilled, rejected) in &self.reactions {
             fulfilled.trace(tracer);
             rejected.trace(tracer);
+        }
+    }
+
+    /// Whether a reaction waits for it to settle.
+    pub(crate) fn has_reactions(&self) -> bool {
+        !self.reactions.is_empty()
+    }
+
+    /// Its copy for the heap `copier` copies into; never one with reactions.
+    pub(crate) fn copy(&self, copier: &mut Copier<'_>) -> PromiseData {
+        assert!(
+            self.reactions.is_empty(),
+            "a promise with reactions was copied"
+        );
+        PromiseData {
+            state: self.state,
+            result: copier.value(&self.result),
+            reactions: Vec::new(),
+            handled: self.handled,
         }
     }
 

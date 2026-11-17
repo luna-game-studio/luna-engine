@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use super::{arg, map::species};
 use crate::bigint::BigInt;
-use crate::heap::{External, SharedBlock, Value};
+use crate::heap::{Copier, External, SharedBlock, Value};
 use crate::limits::{BYTES_PER_UNIT, Terminated};
 use crate::object::{Call, Class, Completion, JsObject, Object};
 use crate::realm::Intrinsic;
@@ -38,6 +38,24 @@ pub(crate) enum Data {
     Shared(Arc<SharedBlock>),
     /// None: the buffer was detached.
     Detached,
+}
+
+impl Buffer {
+    /// The buffer's copy for another heap: its own bytes copied; never a buffer the host
+    /// lends or shares.
+    pub(crate) fn copy(&self) -> Buffer {
+        let data = match &self.data {
+            Data::Owned(bytes) => Data::Owned(bytes.clone()),
+            Data::Detached => Data::Detached,
+            Data::External(_) | Data::Shared(_) => {
+                unreachable!("a buffer a template cannot hold was copied")
+            }
+        };
+        Buffer {
+            data,
+            max: self.max,
+        }
+    }
 }
 
 impl Buffer {
@@ -415,6 +433,41 @@ impl Runtime {
         let proto = self.intrinsic(Intrinsic::ArrayBufferPrototype);
         self.alloc_object(&proto, Vec::new(), Vec::new(), Class::ArrayBuffer(buffer))
     }
+
+    /// A new `ArrayBuffer` of the current realm that owns `bytes`, counted against the
+    /// memory cap and charged as a copy of them.
+    pub fn new_array_buffer(&mut self, bytes: Vec<u8>) -> Result<Object, Exception> {
+        if !self.fits(bytes.len() as u64) {
+            return Err(Exception::terminated(Terminated::Memory));
+        }
+        self.charge_bytes(bytes.len() as u64)?;
+        let buffer = Box::new(Buffer {
+            data: Data::Owned(bytes),
+            max: None,
+        });
+        let proto = self.intrinsic(Intrinsic::ArrayBufferPrototype);
+        let object = Class::ArrayBuffer(buffer);
+        Ok(self.alloc_object(&proto, Vec::new(), Vec::new(), object))
+    }
+
+    /// Where the bytes of the `ArrayBuffer` `value` are now, and how many there are: `None`
+    /// for any other value, a detached buffer and a `SharedArrayBuffer`. The place stays
+    /// the bytes' until a script resizes, transfers or detaches the buffer, or the host
+    /// detaches it.
+    pub fn array_buffer_bytes(&mut self, value: &Value) -> Option<(*mut u8, usize)> {
+        let object = value.to_ref::<JsObject>()?;
+        if !matches!(self.heap.get(&object).class(), Class::ArrayBuffer(_)) {
+            return None;
+        }
+        match &mut self.buffer_mut(&object).data {
+            Data::Owned(bytes) => Some((bytes.as_mut_ptr(), bytes.len())),
+            Data::External(external) => {
+                let bytes = external.bytes();
+                Some((bytes.as_ptr().cast_mut(), bytes.len()))
+            }
+            Data::Shared(_) | Data::Detached => None,
+        }
+    }
 }
 
 pub(super) fn install(rt: &mut Runtime) {
@@ -683,6 +736,18 @@ pub struct View {
     pub(crate) length: Option<usize>,
     /// What it reads the bytes as: a `DataView`'s are `Uint8`.
     pub(crate) element: Element,
+}
+
+impl View {
+    /// The view's copy for the heap `copier` copies into.
+    pub(crate) fn copy(&self, copier: &mut Copier<'_>) -> View {
+        View {
+            buffer: copier.cell(&self.buffer),
+            offset: self.offset,
+            length: self.length,
+            element: self.element,
+        }
+    }
 }
 
 impl Runtime {
