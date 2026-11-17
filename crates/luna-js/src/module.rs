@@ -382,15 +382,16 @@ impl Runtime {
     /// ECMA-262's LoadRequestedModules, with a host that loads at once: every module the
     /// graph from `root` requests, depth first in the order of the requests, a unit for
     /// each request and each module it walks.
-    /// Only a module that is new is walked into: one whose requests are all loaded is
-    /// unlinked; one whose load failed is asked for again by the next import that reaches
-    /// it.
+    /// Only a module that is new is walked into. The modules walked are unlinked once the
+    /// whole graph is loaded: when a load fails they stay new, and the next import that
+    /// reaches any of them walks the graph again.
     fn load_requested(&mut self, root: &Value) -> Result<(), Exception> {
         if self.module(root).status != Status::New {
             return Ok(());
         }
         let mut visited = HashSet::from([root.bits()]);
         let mut stack = vec![(root.clone(), 0)];
+        let mut loaded = Vec::new();
         while let Some((module, at)) = stack.last().cloned() {
             self.charge(1)?;
             let record = self.module(&module);
@@ -399,10 +400,7 @@ impl Runtime {
                 continue;
             };
             if at == info.requests.len() {
-                let record = self.module_mut(&module);
-                if record.status == Status::New {
-                    record.status = Status::Unlinked;
-                }
+                loaded.push(module);
                 stack.pop();
                 continue;
             }
@@ -420,6 +418,9 @@ impl Runtime {
             if self.module(&required).status == Status::New && visited.insert(required.bits()) {
                 stack.push((required, 0));
             }
+        }
+        for module in loaded {
+            self.module_mut(&module).status = Status::Unlinked;
         }
         Ok(())
     }

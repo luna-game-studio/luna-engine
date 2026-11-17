@@ -801,3 +801,33 @@ fn a_module_record_counts_its_name_and_its_lists() {
         "{imported} against {plain}"
     );
 }
+
+/// Imports `q.js`, then `p.js`, which `q.js` imports, and prints how each ended.
+const Q_THEN_P: &str = "import('./q.js').then(() => print('q loaded'), e => print('q failed'))
+      .then(() => import('./p.js'))
+      .then(() => print('p loaded'), e => print('p failed: ' + e.constructor.name));";
+
+#[test]
+fn a_graph_whose_load_failed_is_walked_again_by_the_next_import() {
+    // `p.js`'s requests all load, but `q.js`, which it imports, fails on another: the next
+    // import of `p.js` loads `q.js`'s requests again, and fails as the first did.
+    let files = [
+        ("q.js", "import './p.js'; export { x } from './missing.js';"),
+        ("p.js", "import { x } from './q.js'; print('p sees ' + x);"),
+    ];
+    let printed = run(&files, Q_THEN_P).unwrap();
+    assert_eq!(printed, "q failed\np failed: TypeError\n");
+}
+
+#[test]
+fn no_module_of_a_graph_runs_while_a_module_of_it_is_missing() {
+    let files = [
+        (
+            "q.js",
+            "import './p.js'; import './missing.js'; export const y = 'Y';",
+        ),
+        ("p.js", "import { y } from './q.js'; print('p sees ' + y);"),
+    ];
+    let printed = run(&files, Q_THEN_P).unwrap();
+    assert_eq!(printed, "q failed\np failed: TypeError\n");
+}
