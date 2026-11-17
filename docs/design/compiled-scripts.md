@@ -92,11 +92,11 @@ With T4, every callback and helper of luna's example modules (`counter`, `orbit`
 | record of shape S | layout values, literals, spreads of known shapes | a struct; by value or in the arena (§4.4) |
 | `T \| undefined` | `chunk.get`, `Map.get`, optional fields | `Option<T>` |
 
-**Helpers and exports.** A module function's parameter types come from its callers: when every caller passes the same types it is compiled for them (one instance); when callers disagree it is interpreted (reason `polymorphic`). A function exported to the module's Rust part is typed by its annotations, which become a contract checked at that boundary in both forms (§6.2).
+**Helpers and exports.** A module function's parameter types come from its callers: when every caller passes the same types it is compiled for them (one instance); when callers disagree it is interpreted (reason `polymorphic`). A function exported to the module's Rust part is typed by its annotations, which become a contract checked at that boundary in both forms (§6.2). *Amended by ADR 0055:* by the Rust part's declaration of it (§18.9).
 
-**What annotations do.** They are erased, as today. An annotation that disagrees with luna's type is a warning (`shop.ts:47:13: 'h' is annotated string, luna says Health | undefined`), since it is almost always a bug; it never changes the type.
+**What annotations do.** They are erased, as today. An annotation that disagrees with luna's type is a warning (`shop.ts:47:13: 'h' is annotated string, luna says Health | undefined`), since it is almost always a bug; it never changes the type. *Amended by ADR 0055:* the compiler reads JavaScript only, so there are no annotations and no such warning (§18.9).
 
-**Unsound constructs.** `any`, `as`, `!` and an index the typer cannot prove keep the function interpreted, unless luna's declarations prove the claim: `cx.commands!` in an entry its API description marks `exclusive`, where `commands` always exists (turret's `reload`), compiles with no check.
+**Unsound constructs.** *Amended by ADR 0055:* `any`, `as` and `!` are TypeScript's and never reach the compiler; an index the typer cannot prove stays. `any`, `as`, `!` and an index the typer cannot prove keep the function interpreted, unless luna's declarations prove the claim: `cx.commands!` in an entry its API description marks `exclusive`, where `commands` always exists (turret's `reload`), compiles with no check.
 
 ### 2.3 Rejected in every form
 
@@ -498,7 +498,7 @@ import { Armor, mitigate } from "game.armor/rust";
 ```
 
   Compiled TypeScript calls `crate::script::mitigate` directly; interpreted TypeScript through a binding to `luna_module_call`.
-- **TypeScript to Rust.** Every function the entry file exports has a Rust symbol in `crate::ts`: its compiled body, or a trampoline when it runs interpreted. Its annotated parameter and result types are its contract, checked at that boundary: a Rust caller passes typed values; an interpreted body's result that does not match is a fault at its `return` (both forms agree: a compiled body is proven to match).
+- **TypeScript to Rust.** *Amended by ADR 0055:* the Rust part declares the exports it calls (`luna_abi::script_exports!`, §18.9), and those declarations, not annotations, are the contract below. Every function the entry file exports has a Rust symbol in `crate::ts`: its compiled body, or a trampoline when it runs interpreted. Its annotated parameter and result types are its contract, checked at that boundary: a Rust caller passes typed values; an interpreted body's result that does not match is a fault at its `return` (both forms agree: a compiled body is proven to match).
 - **Components.** A component declared in TypeScript gets a generated `#[repr(C)]` struct with its `NAME` in `crate::ts`; one declared in Rust with `layout!` gets a TypeScript handle and declaration in `"<module>/rust"`. Both come from the layout descriptor the registration sends (`component_json`); a component registered by both parts with different layouts is `CONFLICT` at build time and at load.
 - **No inheritance across the languages.** The parts compose through components, channels, functions and API tables (decision 7).
 
@@ -880,8 +880,8 @@ The decisions of 2026-11-14 on map #396 and ADRs 0050–0053 change four things 
 
 ### 18.1 The input is JavaScript
 
-- **What luna compiles** is the JavaScript the runtime loads: each file of `Program::build` after luna's transform, a `.ts` file stripped by oxc as today, a `.js` file as written. The `.js` may come from the author's tool: `tsc`, esbuild, swc, a bundler, another language's compiler to JavaScript. `luna.script` loads ES modules with static imports inside the module's directory (scripting §4.3), so the tool emits ES modules (`"module": "es2020"` or later, esbuild's `--format=esm`). The fingerprint is taken over the module's files as they are written (§4.1).
-- **Types do not change** (§2.2): luna's declarations and proofs. A `.js` file has no annotations, so the warning for a disagreeing annotation exists only for `.ts` files luna transforms.
+- **What luna compiles** is the JavaScript the runtime loads: each file of `Program::build` after luna's transform, a `.ts` file stripped by oxc as today, a `.js` file as written. *Amended by ADR 0055:* luna loads no `.ts` file; every file is the author's JavaScript (§18.9). The `.js` may come from the author's tool: `tsc`, esbuild, swc, a bundler, another language's compiler to JavaScript. `luna.script` loads ES modules with static imports inside the module's directory (scripting §4.3), so the tool emits ES modules (`"module": "es2020"` or later, esbuild's `--format=esm`). The fingerprint is taken over the module's files as they are written (§4.1).
+- **Types do not change** (§2.2): luna's declarations and proofs. A `.js` file has no annotations, so the warning for a disagreeing annotation exists only for `.ts` files luna transforms. *Amended by ADR 0055:* that warning goes with the `.ts` files.
 - **What tools emit** (K1): the subset admits each construct it has in the forms `tsc` (targets ES2020 and ES2022) and esbuild (target es2020, ESM) write for it.
 
 | Emitted | From | Admitted as |
@@ -969,3 +969,14 @@ T2 kept recursion interpreted because compiled code's native stack has no limit 
 - **Annotations.** Nothing to build: `luna-tsc` warns of a disagreeing annotation where it reads one, and a `.js` file has none.
 - **Tests.** The Apps of `spin`, `turret` and `game.combat` need `luna.scene`, `luna.physics` and `luna.logic`, so `luna-tsc` and `luna-script` take those crates as dev-dependencies, and `luna_script::testing::module(make_app, dir)` gives a module as the compiler takes it (its files, the contract modules it imports, the tables it provides). T3's test262 runner still turns `var` into `let`.
 - **Docs.** `luna.script`'s docs had no operation for compiling a module; `op.script.compile` (`crates/luna-script/docs/compile.md`) is new, and `script.list`'s entry describes `source_map_error`.
+
+### 18.9 Revision: JavaScript only (ADR 0055)
+
+The user's decisions of 2026-11-16 (ADR 0055, design [`js-syntax.md`](js-syntax.md)) change the input once more: luna reads JavaScript only, through the parser of `luna-js` (`luna_js::syntax`), which the compiler and `luna-script` share, and TypeScript is compiled by the author's tool. For the compiled form (slice Y2):
+
+- **The input** is the `.js` files of the module as the author or the author's tool wrote them; a `.ts` file is a load error (`js-syntax.md` §15.1). The fingerprint is over those files, as §18.8 has it.
+- **Annotations are gone from the compiler**: the warnings of §2.2 for a disagreeing annotation and for a callback's parameter annotated other than `Chunk`, `CapabilityContext` or `ApiContext`, and the reasons `as`, `<T>`, `!` and `satisfies` gave. Type checking a TypeScript source is `tsc`'s, against luna's generated declarations (§7.6).
+- **Exports the Rust part calls are declared in Rust** (§6.2, §6.5): in `src/script.rs`, `luna_abi::script_exports! { fn absorbed(reduction: f64) -> f64; }`, with parameter and result types `f64`, `bool` and `luna_script_rt::Entity`, and `()` for no result. The build script reads it with `syn`; a declared function the entry file does not export, or exports with another number of parameters, is a build error naming both; an export without a declaration has no Rust symbol. The run-time check of each `return` takes its type from the declaration.
+- **Enums from plain JavaScript** (§18.8's rule otherwise unchanged): a `const` declared at a file's top level whose value is an object literal of number literals, or `Object.freeze` of one, is an enum like the emitted shapes, held to the same allow-list of uses and checked by `__luna_enum` when the top-level code has finished.
+- **The corpus** keeps its tool output; the five examples' TypeScript it was built from moves to `crates/luna-tsc/tests/emitted/src/<example>/`, and the examples themselves become JavaScript, so `the_example_modules_built_by_tsc_and_esbuild_compile_as_the_example_s_javascript_does` compares the tools' output with the JavaScript an author writes (Y3).
+- **The differential fuzzer** writes JavaScript, and a mixed module's exports with their Rust declarations.

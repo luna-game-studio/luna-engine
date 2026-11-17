@@ -1,13 +1,13 @@
-# luna reads JavaScript: `luna-js-syntax`, and JavaScript only
+# luna reads JavaScript: `luna_js::syntax`, and JavaScript only
 
 Turns the user's decisions of 2026-11-16 on map #396 into a design (ADR 0055): oxc leaves luna; one parser of luna's own reads JavaScript for the engine, the compiler and the script host; luna reads no TypeScript, and its TypeScript support is the declarations it generates. Written against [`js-engine.md`](js-engine.md) as built through package 8 and #521, [`compiled-scripts.md`](compiled-scripts.md) as built through K1 and T4–T6, and [`scripting.md`](scripting.md). Decision record: [ADR 0055](../adr/0055-luna-reads-only-javascript-with-a-parser-of-its-own.md), which supersedes the oxc parts of [ADR 0050](../adr/0050-luna-runs-javascript-on-its-own-engine-modeled-on-official-quickjs.md) and [ADR 0053](../adr/0053-the-compiler-reads-javascript-as-tools-emit-it.md). Slices: [`js-engine-slices/`](js-engine-slices/) X1–X3 and Y1–Y3 (§19).
 
-Crates are named here as they are today (`luna-js`, `luna-tsc`, `luna-script-rt`, `luna-jit`). They are renamed last (§19.3): `luna-js-engine`, `luna-js-compiler`, `luna-js-compiler-rt`, `luna-js-jit`; the new crate is `luna-js-syntax` from the start.
+Crates are named here as they are today (`luna-js`, `luna-js-num`, `luna-js-oracle`, `luna-tsc`, `luna-jit`, `luna-script-rt`). They are merged and renamed last (§3.1, §19.3): `luna-js` keeps its name and holds the parser as its module `syntax` from the start; `luna-tsc` and `luna-jit` become `luna-js-compiler`; `luna-js-num` and `luna-script-rt` become `luna-js-rt`; the oracle moves to `tools/js-oracle/`.
 
 ## 0. The design in twelve points
 
 1. **JavaScript first.** Every luna feature works from plain JavaScript; TypeScript is the author's choice, compiled by the author's tool, and nothing in luna depends on its syntax or annotations (§16, §17).
-2. **One crate reads JavaScript**: `luna-js-syntax`, a lexer, a parser, a syntax tree, scope analysis, early errors and module records, for ECMAScript 2025 with Annex B. `luna-js`, `luna-tsc` and `luna-script` all read through it (§3).
+2. **One parser reads JavaScript**: `luna_js::syntax`, a module of the engine: a lexer, a parser, a syntax tree, scope analysis, early errors and module records, for ECMAScript 2025 with Annex B. `luna-js`, `luna-tsc` and `luna-script` all read through it; the compiler depends on `luna-js` for it (§3).
 3. **The parser follows official QuickJS's** (its lexer, its recursive descent, its scopes made while parsing and resolved after), but builds a tree, as the compiler and the script host's rewrites need one (§5, §6).
 4. **The tree keeps oxc's node names** for JavaScript's nodes, so the code that walks it today moves by its imports; what JavaScript lacks (TypeScript, JSX) is not in it, and parentheses are (§6.2).
 5. **Input is WTF-8.** Any JavaScript string is source, lone surrogates included, without the escape scheme `luna-js` has today; positions are UTF-16 columns (§4).
@@ -17,23 +17,23 @@ Crates are named here as they are today (`luna-js`, `luna-tsc`, `luna-script-rt`
 9. **Every early error test262 tests**, and Annex B's run-time `ReferenceError` for an assignment to a call in sloppy code: the 7 tests `luna-js` fails today pass (§10, §11).
 10. **The script host loads `.js` only.** Its rewrites become edits of the source text with a source map of luna's own, composed with the tool's; `.ts` is a load error (§15).
 11. **`script.eval` takes JavaScript**; `lang` goes (§18).
-12. **Two packages**: 14 (X1–X3, the crate and the engine on it, before package 11) and 15 (Y1–Y3, the compiler and the script host on it, JavaScript only, oxc out of the workspace, before K2) (§19).
+12. **Two packages**: 14 (X1–X3, the parser and the engine on it, before package 11) and 15 (Y1–Y3, the compiler and the script host on it, JavaScript only, oxc out of the workspace, before K2) (§19).
 
 ## 1. What oxc does today
 
 | Where | What it uses | What replaces it |
 |---|---|---|
-| `luna-js` `front/` (`mod.rs`, `annex_b.rs`, `depth.rs`, `nesting.rs`) | `oxc_parser` (no regular expressions, no parentheses kept), `oxc_semantic` with its syntax checks, `Visit`; the scan before the parse, the walk after it, the rewrite of block functions, oxc's messages matched to allow what an eval's context permits | `luna-js-syntax`'s parse and analysis with the eval's context as input (§6.4, §9); all four files shrink to the glue of §14 |
-| `luna-js` `compile/` (about 7,500 lines) | oxc's tree and `Scoping` (`scope_flags`, `symbol_flags`, `get_bindings`, `scope_parent_id`, `symbol_name`, `root_scope_id`, the ids in the nodes) | the same names in `luna-js-syntax` (§6.2, §9.3) |
+| `luna-js` `front/` (`mod.rs`, `annex_b.rs`, `depth.rs`, `nesting.rs`) | `oxc_parser` (no regular expressions, no parentheses kept), `oxc_semantic` with its syntax checks, `Visit`; the scan before the parse, the walk after it, the rewrite of block functions, oxc's messages matched to allow what an eval's context permits | `luna_js::syntax`'s parse and analysis with the eval's context as input (§6.4, §9); all four files shrink to the glue of §14 |
+| `luna-js` `compile/` (about 7,500 lines) | oxc's tree and `Scoping` (`scope_flags`, `symbol_flags`, `get_bindings`, `scope_parent_id`, `symbol_name`, `root_scope_id`, the ids in the nodes) | the same names in `luna_js::syntax` (§6.2, §9.3) |
 | `luna-js` `eval.rs`, `Source`, `front::Text` | UTF-8 only: lone surrogates escaped as `\uXXXX`, mapped back by `Source::units` | WTF-8 (§4) |
 | `luna-tsc` `front.rs`, `check.rs`, `decl.rs`, `rust.rs`, `lib.rs` | oxc's tree with TypeScript's nodes, `Semantic` with its node table (`AstKind`, `parent_kind`, `ancestor_kinds`), the module record | the tree and the node table of §9.4; TypeScript's nodes go (§16) |
-| `luna-tsc` `tests/test262.rs` | oxc to turn `var` into `let` in T3's subset | `luna-js-syntax`, with edits (§15.2) |
+| `luna-tsc` `tests/test262.rs` | oxc to turn `var` into `let` in T3's subset | `luna_js::syntax`, with edits (§15.2) |
 | `luna-script` `transform.rs` | `oxc_transformer` (TypeScript to ES2022), `oxc_codegen` with a source map, `AstBuilder` and `VisitMut` for the `Math.pow` and library rewrites, `oxc_semantic` for imports and scopes | the parse of §6, edits of the text and luna's own maps (§15) |
 | `luna-script` `inline.rs` | `AstBuilder`, `VisitMut`, `Scoping` | the parse of §6 and edits (§15.2) |
 | `luna-script` `esm.rs` | `oxc_parser`, the node table (`parent_kind` for shorthand properties) | the parse and the node table; it already writes edits |
 | `luna-script` `source.rs`, `eval.rs` | the source map type, a parse of `script.eval`'s code with `return` at top level | luna's own maps; the parse with the `return` context (§18) |
 | `luna-script` `oxc_sourcemap` 9 | reading, writing and looking up source maps | `luna-script`'s `sourcemap.rs` (§15.3) |
-| test files (`crates/luna-tsc/tests/front.rs`, `crates/luna-script/tests/declarations.rs`, `crates/luna-js/tests/front.rs`) | oxc directly | `luna-js-syntax`; the generated declarations' check of §17.3 |
+| test files (`crates/luna-tsc/tests/front.rs`, `crates/luna-script/tests/declarations.rs`, `crates/luna-js/tests/front.rs`) | oxc directly | `luna_js::syntax`; the generated declarations' check of §17.3 |
 
 The research crates under `research/` keep oxc: they are not workspace members.
 
@@ -41,7 +41,7 @@ The research crates under `research/` keep oxc: they are not workspace members.
 
 | Concept | Meaning | Where |
 |---|---|---|
-| `luna-js-syntax` | luna's JavaScript front end: lexer, parser, tree, analysis, early errors, module records | crate `luna-js-syntax` |
+| `luna_js::syntax` | luna's JavaScript front end: lexer, parser, tree, analysis, early errors, module records | module `syntax` of `luna-js` |
 | Source | a text in WTF-8 with its name and its line table | `luna_js_syntax::Source` |
 | Goal | what the text is parsed as: a script, a module, an eval's code, a function's parameters or body from text, script code with `return` at top level | `Goal` |
 | Context | what the code around an eval or a function from text allows: `new.target`, `super`, private names, being in parameters or a field initialiser | `Context` |
@@ -52,9 +52,9 @@ The research crates under `research/` keep oxc: they are not workspace members.
 | Generated declarations | the TypeScript declarations luna writes for the runtime and every module's contract: luna's whole TypeScript support | `luna-script`'s `dts.rs` |
 | Author declarations | a `.d.ts` a module's author ships for the module's own exports, passed on by luna and never read for meaning | §17.2 |
 
-## 3. The crate
+## 3. The module
 
-`luna-js-syntax` depends on `luna-js-num` (numeric literals' values, so every crate reads `0x1p` the same way) and on nothing else. It has no `unsafe`. It builds for every target the engine does, wasm32 included.
+The parser is the module `syntax` of `luna-js`, public, beside `front` (which becomes the engine's glue to it, §14). It uses nothing of the engine outside itself but `luna-js-num` (numeric literals' values, so the engine and the compiler read `0x1p3` the same way): no heap, no `Runtime`. A test reads the module's sources and fails on a `use crate::` that leaves `syntax`, so the compiler's use of the parser never reaches the engine's state. It has no `unsafe` and builds for every target the engine does, wasm32 included. The compiler and the script host take `luna-js` with `default-features = false` where they need only the parser, which leaves Intl's ICU4X data out of their builds.
 
 | Module | Holds | Lines |
 |---|---|---:|
@@ -69,6 +69,20 @@ The research crates under `research/` keep oxc: they are not workspace members.
 | `module` | the module record: requests with their attributes, import and export entries | 0.4k |
 | `nodes` | the node table on request | 0.3k |
 | tests | per production, per early error, per bound; test262's parse phase | 4.5k |
+
+### 3.1 The crates around it
+
+The user asked for fewer JavaScript crates (2026-11-16). The layout after the rename of #520, which is done last:
+
+| Crate | Holds | From today's | Depends on |
+|---|---|---|---|
+| `luna-js-rt` | the number semantics (ToInt32 and its kin, `dtoa`, `libm`) and the host calls compiled module libraries make; small, since every compiled library links it | `luna-js-num`, `luna-script-rt` | `luna-abi` |
+| `luna-js` | the engine, and the parser as its module `syntax` | `luna-js` | `luna-js-rt` |
+| `luna-js-compiler` | front, checker, typer, IR, emitter; the typed tier's Cranelift and WebAssembly lowerings behind the feature `jit` | `luna-tsc`, `luna-jit` | `luna-js`, `luna-js-rt`, `luna-abi`, `luna-format`; Cranelift only with `jit` |
+| `luna-script` | the host `luna.script` | `luna-script` | `luna-js`, `luna-js-compiler` (with `jit` where the build carries the typed tier), `luna-js-rt` |
+| `luna-js-oracle`, in `tools/js-oracle/` | official QuickJS built for tests, run in-process as today | `crates/luna-js-oracle` | nothing of luna's; a dev-dependency of `luna-js`'s tests only, never shipped |
+
+Dependencies point one way, `luna-js-rt` ← `luna-js` ← `luna-js-compiler` ← `luna-script`, with `luna-js-rt` also reached directly by the two outer ones, so no cycle arises. The engine never depends on Cranelift. The compiler's tests keep `luna-script` as a dev-dependency, as `luna-tsc`'s do today, which Cargo allows. A compiled module library links `luna-js-rt` alone, as it links `luna-script-rt` today.
 
 About 19,500 lines with tests; the code alone about 15,000 (estimates for slicing, as js-engine §3's are).
 
@@ -138,7 +152,7 @@ A directive prologue's `"use strict"` makes the function strict from its start: 
 - **A function costs more**: entering a function, an arrow or a class adds `FUNCTION_UNITS` = 3, as the bound on the tree does today (js-engine §12.4), since the compiler's frame per function is larger.
 - **`MAX_DEPTH` = 1,024 units**, today's bound on the tree, so what compiles today at the bound (a sum of 1,022 terms, 511 `else if`s; js-engine §12.4) compiles here. The analysis, `Visit` and both compilers recurse along the tree, whose depth the counter bounds, so they are bounded by construction.
 - **What goes**: `front::nesting` (the scan before the parse, 860 lines, `MAX_NESTING`), `front::depth` (the walk after it, `MAX_DEPTH` moves to the parser), the scan's rule refusing `/` after `yield`, `await` or `of` when its two readings differ, and the compiler's own count of 4,096.
-- **Tests** (`crates/luna-js-syntax/tests/depth.rs`, and `luna-js`'s `a_source_nested_past_the_bound_fails_with_a_syntax_error_instead_of_overflowing` kept by name): for each recursive production above, a source nested exactly to the bound parses, a source one deeper fails with the error at its position, and a source 100,000 deep fails without overflowing; in `luna-js`, every source at the bound compiles and runs on a thread of `NATIVE_STACK`. `random_nests_of_every_construct_compile_or_are_refused_on_the_published_stack` stays, over the new parser. The deepest parse and compile is measured in the dev and release profiles natively and in wasm32, and `NATIVE_STACK` (1.75 MiB) holds it with 256 re-entries, as today.
+- **Tests** (`crates/luna-js/tests/syntax_depth.rs`, and `luna-js`'s `a_source_nested_past_the_bound_fails_with_a_syntax_error_instead_of_overflowing` kept by name): for each recursive production above, a source nested exactly to the bound parses, a source one deeper fails with the error at its position, and a source 100,000 deep fails without overflowing; in `luna-js`, every source at the bound compiles and runs on a thread of `NATIVE_STACK`. `random_nests_of_every_construct_compile_or_are_refused_on_the_published_stack` stays, over the new parser. The deepest parse and compile is measured in the dev and release profiles natively and in wasm32, and `NATIVE_STACK` (1.75 MiB) holds it with 256 re-entries, as today.
 - **No departure for valid programs**: what the scan refused that was not deep (a `/` after `yield` in an ambiguous place) parses.
 
 ## 8. Memory and work
@@ -215,9 +229,10 @@ A `SyntaxError` is a message and a span. `luna-js` turns the span into the sourc
 ## 14. What `luna-js` takes (X3)
 
 - `front` becomes glue: a parse with `luna-js`'s `Budget` and `Context`, and the conversion of a `SyntaxError` into an exception. `front::nesting`, `front::depth`, `front::annex_b`, `front::Text` and `Context::allows` are deleted.
-- `compile/` changes its imports to `luna-js-syntax`'s, reads `ParenthesizedExpression` where it reconstructed parentheses from spans, reads the symbols of §9.2 where it patched oxc's (`eval.rs`'s parameter and body scopes, `class.rs`'s inner binding, the catch parameter in `stmt.rs`, the block functions), and compiles §11.
+- `compile/` changes its imports to `luna_js::syntax`'s, reads `ParenthesizedExpression` where it reconstructed parentheses from spans, reads the symbols of §9.2 where it patched oxc's (`eval.rs`'s parameter and body scopes, `class.rs`'s inner binding, the catch parameter in `stmt.rs`, the block functions), and compiles §11.
 - `eval.rs` converts the text to WTF-8 instead of escaping it; the room for a function's constructor's text is the text's.
 - `Cargo.toml` loses the eight oxc crates.
+- A test (`the_parser_uses_nothing_of_the_engine`) holds §3's rule.
 - The test262 runner's `known_failures.toml` loses its last entries of the ES2025 scope: **42,344 of 42,344**.
 
 ## 15. The script host reads JavaScript (Y1)
@@ -226,7 +241,7 @@ A `SyntaxError` is a message and a span. `luna-js` turns the span into the sourc
 
 - A script module's files are `.js`. The entry is `<stem>.js` beside the manifest; an import resolves as today without the TypeScript steps: the path as written, then with `.js` added. Script tests are `*.test.js`.
 - **A `.ts` file is a load error**, wherever it is named (the entry, an import, `luna_module!`'s `script`): `` main.ts is TypeScript, which luna does not load: compile it to JavaScript with your tool (tsc, esbuild, swc, …) and point the module at the `.js` it writes ``, with the importing file's position. An import that finds only `aim.ts` beside the importer says the same of `aim.ts`. Nothing else about TypeScript is checked: a `.js` file holding TypeScript syntax is a `SyntaxError` at its first TypeScript token.
-- Each file is parsed once by `luna-js-syntax` for its imports, its `throw`s, its first `**`, code built from strings and its source map comment, as `transform` reads them from oxc's parse today, and compiled by `luna-js` from its text after the rewrites.
+- Each file is parsed once by `luna_js::syntax` for its imports, its `throw`s, its first `**`, code built from strings and its source map comment, as `transform` reads them from oxc's parse today, and compiled by `luna-js` from its text after the rewrites.
 
 ### 15.2 Rewrites are edits
 
@@ -248,7 +263,7 @@ The watcher reloads a module when one of its `.js` files or their maps changes, 
 
 ## 16. What the compiler takes (Y2)
 
-`luna-tsc` reads JavaScript only, through `luna-js-syntax`, with the node table of §9.4. Its typing never came from annotations (ADR 0042), so what goes is what read them:
+`luna-tsc` reads JavaScript only, through `luna_js::syntax`, with the node table of §9.4. Its typing never came from annotations (ADR 0042), so what goes is what read them:
 
 | Today | Here |
 |---|---|
@@ -293,7 +308,7 @@ TypeScript 7.0.2 and esbuild 0.28.2 are recorded as what the compiler's corpus w
 A script module is distributed as an npm package is:
 
 - **What its directory holds**: the manifest; the entry and the other files as `.js` (ES modules, imports inside the directory, as scripting §4.3 has them); optionally a source map per file (a `.js.map` or an inline `data:` URL, with or without `sourcesContent`); optionally the author's own `.d.ts` for the module's exports, as `<stem>.d.ts` beside `<stem>.js`, which is where TypeScript itself looks for it; its docs directory; its tests (`*.test.js`); and for a mixed module its crate.
-- **How luna loads it**: the `.js` files only, each parsed by `luna-js-syntax` within its bounds; maps composed for positions when present, positions in the JavaScript when not; a `.ts` file is the load error of §15.1. A pack carries the `.js` files and their maps, not `.d.ts` files.
+- **How luna loads it**: the `.js` files only, each parsed by `luna_js::syntax` within its bounds; maps composed for positions when present, positions in the JavaScript when not; a `.ts` file is the load error of §15.1. A pack carries the `.js` files and their maps, not `.d.ts` files.
 - **Author declarations and generated ones**: the generated declarations stay the source of truth for what registration defines (components, channels, blobs, API tables, contract modules): another module reaches a module only through its contract module, which luna generates from what the module registered. An author's `.d.ts` describes only the module's own JavaScript exports (`load`, a mixed module's exports, the test exports, any helper types the author shares). luna never parses it; `script.describe { module }` returns it as `author_declarations` beside the generated ones, and `luna-script-types` copies it to `types/<module>/exports.d.ts`, so a TypeScript user of the module sees its types.
 - **luna's own TypeScript-authored modules**, should a repository of luna's keep some outside the engine: building them is a development step of that repository, an option and not a requirement. A pinned `tsc` fetched into the shared cache by a script, as `tools/fetch-js-sources.sh` fetches test262, and the JavaScript either checked in or built by CI. It is never part of luna's runtime or loader.
 
@@ -332,16 +347,16 @@ A sandboxed module is JavaScript only, like every module. Its files are parsed b
 
 | Package | Slices | Issue | Lines | Starts after |
 |---|---|---|---:|---|
-| 14. The syntax | X1, X2, X3 | to be opened | 19.5k written, 1.5k deleted | X1 and X2 at once (a new crate); X3 after package 9 merges |
+| 14. The syntax | X1, X2, X3 | to be opened | 19.5k written, 1.5k deleted | X1 and X2 at once (a new module nothing uses yet); X3 after package 9 merges |
 | 15. JavaScript only | Y1, Y2, Y3 | to be opened | 6.5k written, 6k converted, oxc's code removed | package 14 and package 9 |
 
 | Slice | Title | Depends on | Lines |
 |---|---|---|---:|
-| [X1](js-engine-slices/X1.md) | `luna-js-syntax` I: source, arena and budget, lexer, tree, parser, the depth bound | — | 11k |
-| [X2](js-engine-slices/X2.md) | `luna-js-syntax` II: scope analysis, early errors, module records, the node table; test262's parse phase whole | X1 | 6k |
-| [X3](js-engine-slices/X3.md) | `luna-js` on `luna-js-syntax`: oxc, the scan and the escapes out; the 7 tests; gates | X2, package 9 | 2.5k (−1.5k) |
+| [X1](js-engine-slices/X1.md) | `luna_js::syntax` I: source, arena and budget, lexer, tree, parser, the depth bound | — | 11k |
+| [X2](js-engine-slices/X2.md) | `luna_js::syntax` II: scope analysis, early errors, module records, the node table; test262's parse phase whole | X1 | 6k |
+| [X3](js-engine-slices/X3.md) | `luna-js`'s compiler on its parser: oxc, the scan and the escapes out; the 7 tests; gates | X2, package 9 | 2.5k (−1.5k) |
 | [Y1](js-engine-slices/Y1.md) | `luna-script` reads JavaScript: `.js` only, rewrites as edits, luna's source maps, `script.eval` and MCP in JavaScript | X3 | 3k |
-| [Y2](js-engine-slices/Y2.md) | The compiler reads JavaScript through `luna-js-syntax`: TypeScript's uses out, exports declared in Rust, enums from plain objects | X3 | 2.5k |
+| [Y2](js-engine-slices/Y2.md) | The compiler reads JavaScript through `luna_js::syntax`: TypeScript's uses out, exports declared in Rust, enums from plain objects | X3 | 2.5k |
 | [Y3](js-engine-slices/Y3.md) | The repository goes JavaScript-first; guides; oxc leaves the workspace | Y1, Y2 | 1k written, 6k converted |
 
 ### 19.2 Why two packages
@@ -350,11 +365,11 @@ The user prefers few, large packages. These two cannot be one: package 14 must l
 
 ### 19.3 Order with the open work
 
-1. **Package 9** (#495, being fixed) merges. X1 and X2 build meanwhile: a new crate, no conflict.
+1. **Package 9** (#495, being fixed) merges. X1 and X2 build meanwhile: a new module of `luna-js` that nothing uses yet, so no conflict.
 2. **X3**, then **package 11** (#507) on the new front end.
 3. **Package 15** after package 9 and X3. It may run beside package 11 (different crates) and beside **I6** (#500), whose `luna.script` change is small: whichever merges second merges the other in.
 4. **K2** (#515, package 13) after package 15: both change `luna-tsc`'s checker and `luna-script`'s `library.rs` and `transform.rs`, and K2's are the smaller.
-5. **The rename**, last (#520), folds in decision 5 of ADR 0055: `luna-js` → `luna-js-engine`, `luna-tsc` → `luna-js-compiler` (where #520 proposed `luna-script-compiler`), `luna-script-rt` → `luna-js-compiler-rt`, `luna-jit` → `luna-js-jit`; `luna-js-syntax`, `luna-js-num`, `luna-js-oracle` and `luna-script` keep their names.
+5. **The rename and merge**, last (#520, whose scope ADR 0055 replaces): `luna-tsc` and `luna-jit` into `luna-js-compiler` with the feature `jit` (where #520 proposed renaming `luna-tsc` alone to `luna-script-compiler`), `luna-js-num` and `luna-script-rt` into `luna-js-rt`, `luna-js-oracle` moved to `tools/js-oracle/`; `luna-js` and `luna-script` keep their names (§3.1).
 
 ## 20. Gates
 
@@ -363,12 +378,12 @@ Calibrated on the Intel Core i5-14490F (release, pinned, no other test running),
 | What | Gate, owned by |
 |---|---|
 | test262, the ES2025 scope (`language`, `built-ins`, `annexB`) | 42,344 of 42,344 — X3 |
-| test262's parse phase: every test in scope with `negative: phase: parse` or `resolution` fails as it expects, every other test parses | all — X2 (with `luna-js-syntax` alone) and X3 (through `luna-js`) |
-| the syntax oracle: test262's files in scope, and mutations of each (tokens dropped, doubled and swapped, by a seeded generator in the test), parsed by `luna-js-syntax` and compiled without running by official QuickJS (`JS_EVAL_FLAG_COMPILE_ONLY`) | the same accept or reject for every input under the depth bound, inputs QuickJS refuses for its own stack left out; no panic, no overflow; a 10-minute run finds no difference — X2, X3 |
+| test262's parse phase: every test in scope with `negative: phase: parse` or `resolution` fails as it expects, every other test parses | all — X2 (with the parser alone) and X3 (through `luna-js`) |
+| the syntax oracle: test262's files in scope, and mutations of each (tokens dropped, doubled and swapped, by a seeded generator in the test), parsed by `luna_js::syntax` and compiled without running by official QuickJS (`JS_EVAL_FLAG_COMPILE_ONLY`) | the same accept or reject for every input under the depth bound, inputs QuickJS refuses for its own stack left out; no panic, no overflow; a 10-minute run finds no difference — X2, X3 |
 | the program generator's long run (js-engine §14.3) | no difference over 120 s — X3 |
 | parse speed: `luna-js`'s compile of a corpus (test262's `harness/` and `language/` files in scope, the oracle's corpus, the example modules) against official QuickJS's compile without running, in the same run | ≤ 1.5× — X3 |
-| parse speed, `luna-js-syntax` alone (parse and analysis, MB/s over the same corpus) | recorded with oxc 0.158's parse and semantic on the same corpus, then gated at half the median's throughput once oxc is gone — X2 |
-| size: `luna-js-syntax`'s share of `luna-js`'s stripped native library | ≤ 0.5 MB (oxc's share: about 0.93 MB) — X3 |
+| parse speed, the parser alone (parse and analysis, MB/s over the same corpus) | recorded with oxc 0.158's parse and semantic on the same corpus, then gated at half the median's throughput once oxc is gone — X2 |
+| size: the `syntax` module's share of `luna-js`'s stripped native library | ≤ 0.5 MB (oxc's share: about 0.93 MB) — X3 |
 | size: the demo's web module, default release profile | recorded before and after; the module shrinks by oxc's parser and transformer — Y1 |
 | memory: room a compile holds per byte of source, over the corpus | recorded (median and maximum); a compile under a cap never raises the peak past the room it held and one chunk — X3 |
 | stack: the deepest parse and compile at `MAX_DEPTH`, natively (dev and release) and in wasm32 | fits `NATIVE_STACK` with 256 re-entries — X1 measures, X3 checks |

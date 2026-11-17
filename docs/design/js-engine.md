@@ -9,7 +9,7 @@ Today luna interprets scripts on QuickJS-NG through rquickjs, natively and in th
 ## 0. The design in twelve points
 
 1. **`luna-js` follows official QuickJS** (Bellard, master at a pinned commit): its object model, atoms, 8- and 16-bit strings, NaN-boxed values with an int32 fast path, reference counting with cycle removal, and its regular-expression, Unicode and number libraries ported (MIT). ECMA-262 and ECMA-402 decide correctness; QuickJS decides what they leave open (§1).
-2. **Departures, each for a reason**: a front end that builds a tree, `luna-js-syntax`, shared with `luna-tsc` and `luna-script` (§4; oxc until X3, ADR 0055); register bytecode with feedback slots and inline caches (§5); luna's limits, counted the same on every target (§12); `Math`'s transcendentals are `libm`, the functions compiled code calls (§7).
+2. **Departures, each for a reason**: a front end of its own that builds a tree, `luna_js::syntax`, shared with `luna-tsc` and `luna-script` (§4; oxc until X3, ADR 0055); register bytecode with feedback slots and inline caches (§5); luna's limits, counted the same on every target (§12); `Math`'s transcendentals are `libm`, the functions compiled code calls (§7).
 3. **Scope: all of ECMAScript 2025** (Annex B, `with`, direct `eval`, realms, `SharedArrayBuffer`, `Atomics`, proper tail calls) **plus ECMA-402 12th edition** over the ICU4X crates `luna-i18n` uses (§9–§11). ES2026's seven additions wait until the baseline moves (§1.1, ADR 0054), and Temporal for ES2027. luna's pruning of script globals stays above the engine.
 4. **Memory is QuickJS's**: reference counts free a value when it dies; a cycle pass, triggered by an accounted size equal on every target, removes cycles; weak collections are ephemerons. `unsafe` lives in one audited module (§6).
 5. **One implementation of JavaScript's numbers**: the leaf crate `luna-js-num` holds ToInt32 and its kin, Number-to-string and string-to-number (QuickJS's `dtoa` ported) and the `libm` calls; `luna-js` and compiled code both call it (§7).
@@ -49,7 +49,7 @@ The model and the oracle is github.com/bellard/quickjs at **`e585640`** (2026-11
 
 | Departure | Why | Where |
 |---|---|---|
-| a parser of luna's own that builds a tree (`luna-js-syntax`, after QuickJS's lexer and parser); no single-pass compile from tokens | one parser with `luna-tsc` and `luna-script`; luna's bounds on its depth, memory and work (ADR 0055; oxc parsed until X3) | §4 |
+| a parser of luna's own that builds a tree (`luna_js::syntax`, after QuickJS's lexer and parser); no single-pass compile from tokens | one parser with `luna-tsc` and `luna-script`; luna's bounds on its depth, memory and work (ADR 0055; oxc parsed until X3) | §4 |
 | register bytecode, feedback slots, inline caches | fewer dispatches; what a baseline JIT translates | §5 |
 | JavaScript calls do not recurse on the Rust stack; the stack limit counts slots | the same depth on every target | §5.2, §12 |
 | fuel charged by every long built-in, not an interrupt counter | deterministic, and no built-in escapes it (engine §2.5) | §12 |
@@ -97,11 +97,12 @@ The research measured the directory-level core scope of ES2026, not ES2025, at 4
 | `luna-js` (new) | the engine | everywhere |
 | `luna-js-num` (new, leaf) | ToInt32 and the other conversions, Number-to-string and string-to-number (`dtoa`), `Math`'s `libm` calls and the ECMA-262 corrections to them | everywhere, in `luna-js` and in every module library through `luna-script-rt` |
 | `luna-js-oracle` (new, dev-only) | official QuickJS at the pin, built with `cc` natively, and a call to run a program on it | tests only |
-| `luna-js-syntax` (new, ADR 0055) | lexer, parser, tree, scope analysis, early errors and module records for JavaScript (`js-syntax.md`) | everywhere, in `luna-js`, `luna-tsc` and `luna-script` |
 | `luna-jit` (new) | the typed tier's two lowerings of `luna-tsc`'s IR | builds that carry the JIT (§16) |
-| `luna-tsc` | front, checker, typer, IR, emitter; the front is shared with `luna-js` through `luna-js-syntax` (through oxc until Y2); the checker and typer also run at load for the typed tier | its front and, with the JIT, its checker |
+| `luna-tsc` | front, checker, typer, IR, emitter; the front is shared with `luna-js` through its parser, `luna_js::syntax` (through oxc until Y2); the checker and typer also run at load for the typed tier | its front and, with the JIT, its checker |
 | `luna-script` | `Backend::Luna` replaces `Backend::QuickJs` and `Backend::V8` | everywhere |
 | `luna-script-rt` | re-exports `luna-js-num` for compiled code (K2) | in module libraries |
+
+*Amended by ADR 0055:* the parser is `luna-js`'s module `syntax` (`js-syntax.md` §3), and the crates are merged last (#520): `luna-js-rt` (`luna-js-num` and `luna-script-rt`), `luna-js-compiler` (`luna-tsc` and `luna-jit`, the typed tier behind the feature `jit`), `luna-js` and `luna-script` as they are, the oracle in `tools/js-oracle/`; dependencies run `luna-js-rt` ← `luna-js` ← `luna-js-compiler` ← `luna-script` (`js-syntax.md` §3.1).
 
 `luna-js`'s modules, with the code each holds (estimates for slicing, §19):
 
@@ -110,7 +111,8 @@ The research measured the directory-level core scope of ES2026, not ES2025, at 4
 | `heap` | `Value`, cells, reference counts, the cycle pass, accounted size; all of the crate's `unsafe` | 4k |
 | `atom`, `string` | atoms, 8/16-bit strings, builders | 2.5k |
 | `object`, `shape` | objects, shapes, properties, descriptors, ordinary and exotic internal methods | 5k |
-| `front` | oxc parse and semantic analysis, scopes, early errors oxc leaves | 3k |
+| `front` | oxc parse and semantic analysis, scopes, early errors oxc leaves (after X3: glue to `syntax`) | 3k |
+| `syntax` (ADR 0055) | luna's parser: lexer, tree, parser, scope analysis, early errors, module records (`js-syntax.md` §3) | 15k |
 | `bytecode`, `compile` | the instruction set, the compiler from oxc's AST | 10k |
 | `interp` | dispatch, frames, calls, exceptions, generators, the operators | 7k |
 | `realm`, `module`, `job`, `eval` | realms, module records, the job queue, eval and dynamic functions | 5k |
@@ -120,11 +122,11 @@ The research measured the directory-level core scope of ES2026, not ES2025, at 4
 | `limits`, `embed` | fuel, the API of §13.1, the context template | 3.5k |
 | `testing` | the test262 host (`$262`), the runner, the program generator | 4k |
 
-Run-time dependencies: `luna-js-syntax` (until X3 oxc 0.158: `oxc_allocator`, `oxc_ast`, `oxc_parser`, `oxc_semantic`, `oxc_span`, `oxc_syntax`, as `luna-tsc` locks them); `libm` 0.2.16 through `luna-js-num`; with the default feature `intl`, the ICU4X 2.4 crates of §10. Nothing else.
+Run-time dependencies: none for the parser, which is the module `syntax` (until X3 oxc 0.158: `oxc_allocator`, `oxc_ast`, `oxc_parser`, `oxc_semantic`, `oxc_span`, `oxc_syntax`, as `luna-tsc` locks them); `libm` 0.2.16 through `luna-js-num`; with the default feature `intl`, the ICU4X 2.4 crates of §10. Nothing else.
 
-## 4. The front end: `luna-js-syntax`
+## 4. The front end: `luna_js::syntax`
 
-*Superseded by ADR 0055 (2026-11-16):* `luna-js` parses with `luna-js-syntax`, a parser of luna's own for JavaScript, designed in [`js-syntax.md`](js-syntax.md) and built by X1–X3: a lexer and recursive-descent parser after official QuickJS's that builds a tree with oxc's node names, WTF-8 input, one bound of the tree's depth counted inside the parser (§12.4's scan and walk go), memory taken from `Room` at the arena's real capacity and fuel charged as it reads, ECMA-262's environments in its analysis, every early error test262 tests, and Annex B's run-time error for an assignment to a call. The bullets below are the design as it stood for oxc, which the as-built sections of §5–§12 describe; what holds after X3 is `js-syntax.md` §14.
+*Superseded by ADR 0055 (2026-11-16):* `luna-js` parses with its own parser for JavaScript, the module `syntax`, designed in [`js-syntax.md`](js-syntax.md) and built by X1–X3: a lexer and recursive-descent parser after official QuickJS's that builds a tree with oxc's node names, WTF-8 input, one bound of the tree's depth counted inside the parser (§12.4's scan and walk go), memory taken from `Room` at the arena's real capacity and fuel charged as it reads, ECMA-262's environments in its analysis, every early error test262 tests, and Annex B's run-time error for an assignment to a call. The bullets below are the design as it stood for oxc, which the as-built sections of §5–§12 describe; what holds after X3 is `js-syntax.md` §14.
 
 - **Parse and analyse with oxc**, as `luna-tsc` does: `oxc_parser` for scripts and modules (oxc passes all of test262's positive and negative parser tests, engine §6), `oxc_semantic` with its syntax checks on for scopes, symbols, references and the early errors it reports. `front` adds what the compiler needs beyond them: which bindings are captured, which need a TDZ check, which functions contain a direct `eval` or sit inside a `with` (their names resolve dynamically, §5.3), and the early errors a test262 negative test shows oxc missing, each with that test named.
 - **Source text stays** with each function: `Function.prototype.toString` returns the slice ECMA-262 asks for, and positions are oxc spans, turned into `line:column` by a line table per source.
@@ -1182,7 +1184,7 @@ Gates are calibrated on the test machine, an Intel Core i5-14490F with an Intel 
 | the typed tier on the web: the heap fixture's system in Chrome (objects, an array, a map, captures, a module cell, `try`) | as built 0.92–0.94 ms against 0.81–1.06 ms linked, median 1.08× (0.88–1.14×, headless; §16.9) | within 1.5× the compiled form linked into the module — J5 |
 | a checked entry, scalar arguments, on `luna-js` | QuickJS-NG 0.59 µs (compiled-scripts §14) | ≤ 0.2 µs — K2 |
 | compiling a corpus (test262's `harness/` and `language/` files in scope, the oracle's corpus, the example modules) | not measured; oxc's parse and semantic recorded by X1–X2 | ≤ 1.5× official QuickJS's compile without running, same run — X3 (`js-syntax.md` §20) |
-| `luna-js`'s front end, stripped native size | oxc about 0.93 MB of `luna-js`'s +4.14 MB (package 9's review) | `luna-js-syntax` ≤ 0.5 MB — X3 |
+| `luna-js`'s front end, stripped native size | oxc about 0.93 MB of `luna-js`'s +4.14 MB (package 9's review) | the `syntax` module ≤ 0.5 MB — X3 |
 
 Equality is a count and holds on every machine: snapshot hashes, events and faults equal in every form, fuel and stack counts equal natively and in wasm32.
 
@@ -1227,7 +1229,7 @@ Two tracks can run side by side:
 
 Recommended: E0 first; J1 and T4 early on the second track, since without V8 typed code otherwise develops at QuickJS-NG's speed; Intl after the switch, so QuickJS-NG leaves as early as the conformance allows and Intl's data question (§20) can be answered meanwhile.
 
-*Added by ADR 0055:* package 14 (X1–X3) builds `luna-js-syntax` beside package 9 and switches `luna-js` to it once package 9 has merged, before package 11 (#507) rewrites the compiler's and interpreter's hot paths; package 15 (Y1–Y3) follows package 9 and X3, before K2 (#515), and the crates' rename (#520) stays last (`js-syntax.md` §19).
+*Added by ADR 0055:* package 14 (X1–X3) builds the parser (`luna_js::syntax`) beside package 9 and switches `luna-js` to it once package 9 has merged, before package 11 (#507) rewrites the compiler's and interpreter's hot paths; package 15 (Y1–Y3) follows package 9 and X3, before K2 (#515), and the crates' rename (#520) stays last (`js-syntax.md` §19).
 
 ### 19.4 Slices
 
@@ -1310,11 +1312,11 @@ Packages 2 to 7 widen once the core runs: 3 and 4 beside each other after 2, the
 | [J5](js-engine-slices/J5.md) | T4's constructs in the WebAssembly lowering | J3, J4 | 2k |
 | [K1](js-engine-slices/K1.md) | JavaScript input: what tools emit, and composed source maps | T3 | 3k |
 | [K2](js-engine-slices/K2.md) | The compiled form on `luna-js`: shared numbers, native checked entries, recursion | Q2, T4, Y2 | 2.5k |
-| [X1](js-engine-slices/X1.md) | `luna-js-syntax` I: source, arena, lexer, tree, parser, the depth bound | — | 11k |
-| [X2](js-engine-slices/X2.md) | `luna-js-syntax` II: scope analysis, early errors, module records, the node table | X1 | 6k |
-| [X3](js-engine-slices/X3.md) | `luna-js` on `luna-js-syntax` | X2, Q2 | 2.5k (−1.5k) |
+| [X1](js-engine-slices/X1.md) | `luna_js::syntax` I: source, arena, lexer, tree, parser, the depth bound | — | 11k |
+| [X2](js-engine-slices/X2.md) | `luna_js::syntax` II: scope analysis, early errors, module records, the node table | X1 | 6k |
+| [X3](js-engine-slices/X3.md) | `luna-js`'s compiler on its own parser | X2, Q2 | 2.5k (−1.5k) |
 | [Y1](js-engine-slices/Y1.md) | `luna-script` reads JavaScript | X3, Q2 | 3k |
-| [Y2](js-engine-slices/Y2.md) | The compiler reads JavaScript through `luna-js-syntax` | X3 | 2.5k |
+| [Y2](js-engine-slices/Y2.md) | The compiler reads JavaScript through `luna-js`'s parser | X3 | 2.5k |
 | [Y3](js-engine-slices/Y3.md) | The repository goes JavaScript-first, and oxc leaves the workspace | Y1, Y2 | 1k, 6k converted |
 
 ### 19.5 The size, honestly
@@ -1334,7 +1336,7 @@ The questions this design raised, decided by the lead on 2026-11-14 (the user de
 5. **Intl's place**: after the switch (§19.3), so QuickJS-NG leaves earlier.
 6. **The second track**: J1, T4 and K1 start beside the engine on today's boundary (§19.3).
 7. **Proper tail calls**: implemented in strict mode, as ES2025 and every edition since ES2015 require, though official QuickJS, V8 and SpiderMonkey skip them.
-8. **The front end and TypeScript** (the user's, 2026-11-16, ADR 0055): oxc leaves luna; `luna-js-syntax` reads JavaScript for the engine, the compiler and the script host; luna reads no TypeScript and generates declarations for those who write it; packages 14 and 15 (`js-syntax.md`). The crates are renamed last, with #520: `luna-js-engine`, `luna-js-compiler`, `luna-js-compiler-rt`, `luna-js-jit`.
+8. **The front end and TypeScript** (the user's, 2026-11-16, ADR 0055): oxc leaves luna; the engine's own parser, `luna_js::syntax`, reads JavaScript for the engine, the compiler and the script host; luna reads no TypeScript and generates declarations for those who write it; packages 14 and 15 (`js-syntax.md`). The crates are merged and renamed last, with #520 (`js-syntax.md` §3.1): `luna-tsc` and `luna-jit` into `luna-js-compiler` (the typed tier behind its feature `jit`), `luna-js-num` and `luna-script-rt` into `luna-js-rt`, the oracle to `tools/js-oracle/`; `luna-js` and `luna-script` keep their names.
 
 ## 21. What this design does not do
 
