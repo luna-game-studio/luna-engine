@@ -66,7 +66,6 @@ fn assignment_operator(kind: Kind) -> AssignmentOperator {
         Kind::AmpEq => AssignmentOperator::BitwiseAnd,
         Kind::PipePipeEq => AssignmentOperator::LogicalOr,
         Kind::AmpAmpEq => AssignmentOperator::LogicalAnd,
-        Kind::SlashEq => AssignmentOperator::Division,
         _ => AssignmentOperator::LogicalNullish,
     }
 }
@@ -131,6 +130,17 @@ impl<'a, 'b> Parser<'a, 'b> {
         if !self.at(Kind::Comma) {
             return Ok(first);
         }
+        self.sequence(start, first, no_in)
+    }
+
+    /// The rest of a comma list after its first item, out of the recursion's frames.
+    #[inline(never)]
+    fn sequence(
+        &mut self,
+        start: u32,
+        first: Expression<'a>,
+        no_in: bool,
+    ) -> Result<Expression<'a>> {
         let mut expressions = self.vec();
         self.push(&mut expressions, first)?;
         while self.eat(Kind::Comma)? {
@@ -163,6 +173,7 @@ impl<'a, 'b> Parser<'a, 'b> {
         Ok(expression)
     }
 
+    #[inline(always)]
     fn assign_inner(&mut self, no_in: bool) -> Result<Expression<'a>> {
         let start = self.start();
         if self.scope.r#yield && self.at(Kind::Ident) && self.token().name == "yield" {
@@ -177,6 +188,18 @@ impl<'a, 'b> Parser<'a, 'b> {
         if !kind.is_assign() || is_bare_arrow(&left) {
             return Ok(left);
         }
+        self.assignment(start, left, no_in)
+    }
+
+    /// An assignment after its left-hand side, out of the recursion's frames.
+    #[inline(never)]
+    fn assignment(
+        &mut self,
+        start: u32,
+        left: Expression<'a>,
+        no_in: bool,
+    ) -> Result<Expression<'a>> {
+        let kind = self.kind();
         let operator = assignment_operator(kind);
         let target = match (kind, &left) {
             (Kind::Eq, Expression::ObjectExpression(_) | Expression::ArrayExpression(_)) => {
@@ -302,6 +325,17 @@ impl<'a, 'b> Parser<'a, 'b> {
         if !self.at(Kind::Question) || is_bare_arrow(&test) {
             return Ok(test);
         }
+        self.conditional_rest(start, test, no_in)
+    }
+
+    /// `? a : b` after the test, out of the recursion's frames.
+    #[inline(never)]
+    fn conditional_rest(
+        &mut self,
+        start: u32,
+        test: Expression<'a>,
+        no_in: bool,
+    ) -> Result<Expression<'a>> {
         self.next()?;
         self.enter(1)?;
         let consequent = self.assign(false)?;
@@ -364,42 +398,7 @@ impl<'a, 'b> Parser<'a, 'b> {
                 Ok(right) => right,
                 Err(error) => break Err(error),
             };
-            let span = self.span_from(start);
-            let made = match kind {
-                Kind::AmpAmp | Kind::PipePipe | Kind::QuestionQuestion => {
-                    let operator = match kind {
-                        Kind::AmpAmp => LogicalOperator::And,
-                        Kind::PipePipe => LogicalOperator::Or,
-                        _ => LogicalOperator::Coalesce,
-                    };
-                    let mixes = |expression: &Expression, coalesce: bool| match expression {
-                        Expression::LogicalExpression(logical) => {
-                            (logical.operator == LogicalOperator::Coalesce) != coalesce
-                        }
-                        _ => false,
-                    };
-                    let coalesce = operator == LogicalOperator::Coalesce;
-                    if mixes(&left, coalesce) || mixes(&right, coalesce) {
-                        break self
-                            .error_at(span, "cannot mix ?? with && or || without parentheses");
-                    }
-                    self.alloc(LogicalExpression {
-                        span,
-                        left,
-                        operator,
-                        right,
-                    })
-                    .map(Expression::LogicalExpression)
-                }
-                _ => self
-                    .alloc(BinaryExpression {
-                        span,
-                        left,
-                        operator: binary_operator(kind),
-                        right,
-                    })
-                    .map(Expression::BinaryExpression),
-            };
+            let made = self.binary_node(kind, start, left, right);
             left = match made {
                 Ok(made) => made,
                 Err(error) => break Err(error),
@@ -407,6 +406,50 @@ impl<'a, 'b> Parser<'a, 'b> {
         };
         self.leave(wraps);
         result
+    }
+
+    /// The node of one binary operator, out of the recursion's frames.
+    #[inline(never)]
+    fn binary_node(
+        &mut self,
+        kind: Kind,
+        start: u32,
+        left: Expression<'a>,
+        right: Expression<'a>,
+    ) -> Result<Expression<'a>> {
+        let span = self.span_from(start);
+        let operator = match kind {
+            Kind::AmpAmp => LogicalOperator::And,
+            Kind::PipePipe => LogicalOperator::Or,
+            Kind::QuestionQuestion => LogicalOperator::Coalesce,
+            _ => {
+                let operator = binary_operator(kind);
+                let binary = BinaryExpression {
+                    span,
+                    left,
+                    operator,
+                    right,
+                };
+                return Ok(Expression::BinaryExpression(self.alloc(binary)?));
+            }
+        };
+        let coalesce = operator == LogicalOperator::Coalesce;
+        let mixes = |expression: &Expression| match expression {
+            Expression::LogicalExpression(logical) => {
+                (logical.operator == LogicalOperator::Coalesce) != coalesce
+            }
+            _ => false,
+        };
+        if mixes(&left) || mixes(&right) {
+            return self.error_at(span, "cannot mix ?? with && or || without parentheses");
+        }
+        let logical = LogicalExpression {
+            span,
+            left,
+            operator,
+            right,
+        };
+        Ok(Expression::LogicalExpression(self.alloc(logical)?))
     }
 
     /// `#x in object`.
@@ -578,6 +621,7 @@ impl<'a, 'b> Parser<'a, 'b> {
 
     /// LeftHandSideExpression: `new`, `super`, `import`, or a primary, and the chain of
     /// members, calls and tagged templates after it.
+    #[inline(always)]
     pub(super) fn left_hand_side(&mut self) -> Result<Expression<'a>> {
         let start = self.start();
         let expression = match self.kind() {
@@ -618,7 +662,11 @@ impl<'a, 'b> Parser<'a, 'b> {
                 break Err(error);
             }
             wraps += 1;
-            let step = self.chain_step(start, expression, calls, &mut optional_chain);
+            let step = match kind {
+                Kind::LParen => (self.arguments())
+                    .and_then(|arguments| self.call_node(start, expression, arguments, false)),
+                _ => self.chain_step(start, expression, calls, &mut optional_chain),
+            };
             expression = match step {
                 Ok(next) => next,
                 Err(error) => {
@@ -629,25 +677,35 @@ impl<'a, 'b> Parser<'a, 'b> {
         };
         self.leave(wraps);
         result?;
-        if optional_chain {
-            let span = self.span_from(start);
-            let element = match expression {
-                Expression::CallExpression(it) => ChainElement::CallExpression(it),
-                Expression::StaticMemberExpression(it) => ChainElement::StaticMemberExpression(it),
-                Expression::ComputedMemberExpression(it) => {
-                    ChainElement::ComputedMemberExpression(it)
-                }
-                Expression::PrivateFieldExpression(it) => ChainElement::PrivateFieldExpression(it),
-                other => return self.error_at(other.span(), "invalid optional chain"),
-            };
-            expression = Expression::ChainExpression(self.alloc(ChainExpression {
-                span,
-                expression: element,
-            })?);
+        match optional_chain {
+            true => self.chain_expression(start, expression),
+            false => Ok(expression),
         }
-        Ok(expression)
     }
 
+    /// An optional chain's `ChainExpression`, out of the recursion's frames.
+    #[inline(never)]
+    fn chain_expression(
+        &mut self,
+        start: u32,
+        expression: Expression<'a>,
+    ) -> Result<Expression<'a>> {
+        let span = self.span_from(start);
+        let element = match expression {
+            Expression::CallExpression(it) => ChainElement::CallExpression(it),
+            Expression::StaticMemberExpression(it) => ChainElement::StaticMemberExpression(it),
+            Expression::ComputedMemberExpression(it) => ChainElement::ComputedMemberExpression(it),
+            Expression::PrivateFieldExpression(it) => ChainElement::PrivateFieldExpression(it),
+            other => return self.error_at(other.span(), "invalid optional chain"),
+        };
+        let chain = ChainExpression {
+            span,
+            expression: element,
+        };
+        Ok(Expression::ChainExpression(self.alloc(chain)?))
+    }
+
+    #[inline(never)]
     fn chain_step(
         &mut self,
         start: u32,
@@ -772,6 +830,7 @@ impl<'a, 'b> Parser<'a, 'b> {
         })
     }
 
+    #[inline(never)]
     fn call(
         &mut self,
         start: u32,
@@ -779,13 +838,26 @@ impl<'a, 'b> Parser<'a, 'b> {
         optional: bool,
     ) -> Result<Expression<'a>> {
         let arguments = self.arguments()?;
+        self.call_node(start, callee, arguments, optional)
+    }
+
+    /// A call's node, out of the recursion's frames.
+    #[inline(never)]
+    fn call_node(
+        &mut self,
+        start: u32,
+        callee: Expression<'a>,
+        arguments: Vec<'a, Argument<'a>>,
+        optional: bool,
+    ) -> Result<Expression<'a>> {
         let span = self.span_from(start);
-        Ok(Expression::CallExpression(self.alloc(CallExpression {
+        let call = CallExpression {
             span,
             callee,
             arguments,
             optional,
-        })?))
+        };
+        Ok(Expression::CallExpression(self.alloc(call)?))
     }
 
     /// `( arguments )`.
@@ -931,6 +1003,26 @@ impl<'a, 'b> Parser<'a, 'b> {
     }
 
     fn primary(&mut self) -> Result<Expression<'a>> {
+        match self.kind() {
+            Kind::Ident => self.identifier_expression(),
+            Kind::LParen => self.parenthesized(),
+            Kind::LBracket => self.array_literal(),
+            Kind::LBrace => self.object_literal(),
+            Kind::Template => self.template_expression(),
+            _ => self.literal_or_function(),
+        }
+    }
+
+    #[inline(never)]
+    fn template_expression(&mut self) -> Result<Expression<'a>> {
+        let template = self.template(false)?;
+        Ok(Expression::TemplateLiteral(self.alloc(template)?))
+    }
+
+    /// The primaries that do not nest an expression directly, out of the recursion's
+    /// frames.
+    #[inline(never)]
+    fn literal_or_function(&mut self) -> Result<Expression<'a>> {
         let token = self.token();
         let span = token.span();
         match token.kind {
@@ -940,7 +1032,6 @@ impl<'a, 'b> Parser<'a, 'b> {
                     self.alloc(ThisExpression { span })?,
                 ))
             }
-            Kind::Ident => self.identifier_expression(),
             Kind::Number => {
                 self.next()?;
                 let raw =
@@ -979,9 +1070,6 @@ impl<'a, 'b> Parser<'a, 'b> {
                 self.next()?;
                 Ok(Expression::NullLiteral(self.alloc(NullLiteral { span })?))
             }
-            Kind::LBracket => self.array_literal(),
-            Kind::LBrace => self.object_literal(),
-            Kind::LParen => self.parenthesized(),
             Kind::Function => {
                 let function =
                     self.function(token.start, FunctionType::FunctionExpression, false)?;
@@ -990,10 +1078,6 @@ impl<'a, 'b> Parser<'a, 'b> {
             Kind::Class => {
                 let class = self.class(ClassType::ClassExpression)?;
                 Ok(Expression::ClassExpression(class))
-            }
-            Kind::Template => {
-                let template = self.template(false)?;
-                Ok(Expression::TemplateLiteral(self.alloc(template)?))
             }
             Kind::Slash | Kind::SlashEq => {
                 self.lex.reread_regexp(self.budget)?;
@@ -1028,6 +1112,7 @@ impl<'a, 'b> Parser<'a, 'b> {
 
     /// An identifier in an expression: `async` functions and arrows, a one-parameter
     /// arrow, or a reference.
+    #[inline(never)]
     fn identifier_expression(&mut self) -> Result<Expression<'a>> {
         let token = self.token();
         let arrow_here = token.start == self.assign_start;
@@ -1108,6 +1193,7 @@ impl<'a, 'b> Parser<'a, 'b> {
     }
 
     /// `( … )`: a parenthesized expression, or the parameters of an arrow when `=>` follows.
+    #[inline(never)]
     fn parenthesized(&mut self) -> Result<Expression<'a>> {
         let start = self.start();
         let arrow_here = start == self.assign_start;
@@ -1305,6 +1391,7 @@ impl<'a, 'b> Parser<'a, 'b> {
     }
 
     /// `[ … ]`, which may become an array pattern.
+    #[inline(never)]
     fn array_literal(&mut self) -> Result<Expression<'a>> {
         let start = self.start();
         self.next()?;
@@ -1323,7 +1410,9 @@ impl<'a, 'b> Parser<'a, 'b> {
             let element_start = self.start();
             let element = match self.eat(Kind::Ellipsis)? {
                 true => {
+                    self.enter(1)?;
                     let argument = self.assign_cover(false)?;
+                    self.leave(1);
                     if self.at(Kind::Comma) {
                         self.rest_with_comma.push(start);
                     }
@@ -1348,6 +1437,7 @@ impl<'a, 'b> Parser<'a, 'b> {
     }
 
     /// `{ … }`, which may become an object pattern.
+    #[inline(never)]
     fn object_literal(&mut self) -> Result<Expression<'a>> {
         let start = self.start();
         self.next()?;

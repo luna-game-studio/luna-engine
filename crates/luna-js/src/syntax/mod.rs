@@ -113,6 +113,16 @@ impl From<Exhausted> for Error {
     }
 }
 
+/// An error as the parser passes it up: boxed, so that every result on the recursion's
+/// frames is two words.
+type Failure = std::boxed::Box<Error>;
+
+impl From<Exhausted> for Failure {
+    fn from(exhausted: Exhausted) -> Failure {
+        Failure::new(Error::Exhausted(exhausted))
+    }
+}
+
 /// A program and what its analysis found.
 #[derive(Debug)]
 pub struct Parsed<'a> {
@@ -120,6 +130,9 @@ pub struct Parsed<'a> {
     pub program: ast::Program<'a>,
     /// Its scopes, symbols and references.
     pub analysis: Analysis<'a>,
+    /// How many bytes of the native stack the parse took at most beyond where it started,
+    /// measured where it went deeper.
+    pub stack_used: usize,
 }
 
 /// Parses `source` as `goal` in `context`, with the tree in `arena` and the room and the
@@ -131,5 +144,5 @@ pub fn parse<'a>(
     context: &Context<'_>,
     budget: &mut dyn Budget,
 ) -> Result<Parsed<'a>, Error> {
-    parser::parse(arena, source.text(), goal, context, budget)
+    parser::parse(arena, source.text(), goal, context, budget).map_err(|error| *error)
 }

@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use super::arena::{Arena, Budget, Vec};
 use super::ident_tables::{ID_CONTINUE, ID_START};
 use super::source::decode;
-use super::{Error, Span, SyntaxError};
+use super::{Error, Failure, Span, SyntaxError};
 
 /// What a token is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -243,11 +243,13 @@ const EMPTY: Token<'static> = Token {
     cooks: true,
 };
 
-pub(super) fn error<T>(message: impl Into<String>, start: u32, end: u32) -> Result<T, Error> {
-    Err(Error::Syntax(SyntaxError {
+#[cold]
+#[inline(never)]
+pub(super) fn error<T>(message: impl Into<String>, start: u32, end: u32) -> Result<T, Failure> {
+    Err(Failure::new(Error::Syntax(SyntaxError {
         message: message.into(),
         span: Span::new(start, end),
-    }))
+    })))
 }
 
 /// Whether `code` may start an identifier.
@@ -536,7 +538,7 @@ impl<'a> Lexer<'a> {
     }
 
     /// Reads the current token again, in the lexer's current mode.
-    pub(super) fn relex(&mut self, budget: &mut dyn Budget) -> Result<(), Error> {
+    pub(super) fn relex(&mut self, budget: &mut dyn Budget) -> Result<(), Failure> {
         let start = self.token.start;
         let newline_before = self.token.newline_before;
         self.pos = start as usize;
@@ -567,7 +569,7 @@ impl<'a> Lexer<'a> {
     }
 
     /// Records that a line starts at `at`.
-    fn line(&mut self, budget: &mut dyn Budget, at: usize) -> Result<(), Error> {
+    fn line(&mut self, budget: &mut dyn Budget, at: usize) -> Result<(), Failure> {
         let at = at as u32;
         if self.lines.last().is_none_or(|last| *last < at) {
             self.arena.push(budget, &mut self.lines, at)?;
@@ -576,7 +578,7 @@ impl<'a> Lexer<'a> {
     }
 
     /// Reads the next token.
-    pub(super) fn next(&mut self, budget: &mut dyn Budget) -> Result<(), Error> {
+    pub(super) fn next(&mut self, budget: &mut dyn Budget) -> Result<(), Failure> {
         self.prev_end = self.token.end;
         self.token = EMPTY;
         let newline = self.skip_trivia(budget)?;
@@ -588,7 +590,7 @@ impl<'a> Lexer<'a> {
     }
 
     /// Charges the bytes up to the current token's end.
-    fn charge(&mut self, budget: &mut dyn Budget) -> Result<(), Error> {
+    fn charge(&mut self, budget: &mut dyn Budget) -> Result<(), Failure> {
         if self.token.end > self.charged {
             budget.charge(u64::from(self.token.end - self.charged))?;
             self.charged = self.token.end;
@@ -597,7 +599,7 @@ impl<'a> Lexer<'a> {
     }
 
     /// The token after the current one, which stays current.
-    pub(super) fn peek(&mut self, budget: &mut dyn Budget) -> Result<Token<'a>, Error> {
+    pub(super) fn peek(&mut self, budget: &mut dyn Budget) -> Result<Token<'a>, Failure> {
         let mark = self.mark();
         let next = self.next(budget).map(|()| self.token);
         self.reset(mark);
@@ -605,7 +607,7 @@ impl<'a> Lexer<'a> {
     }
 
     /// Skips white space and comments; whether a line terminator was among them.
-    fn skip_trivia(&mut self, budget: &mut dyn Budget) -> Result<bool, Error> {
+    fn skip_trivia(&mut self, budget: &mut dyn Budget) -> Result<bool, Failure> {
         let mut newline = false;
         loop {
             let byte = self.byte(self.pos);
@@ -707,7 +709,7 @@ impl<'a> Lexer<'a> {
         self.pos += len;
     }
 
-    fn read_token(&mut self, budget: &mut dyn Budget) -> Result<(), Error> {
+    fn read_token(&mut self, budget: &mut dyn Budget) -> Result<(), Failure> {
         let at = self.pos;
         if at >= self.text.len() {
             self.token.kind = Kind::Eof;
@@ -839,7 +841,7 @@ impl<'a> Lexer<'a> {
     }
 
     /// Reads an identifier (or a private name's, after its `#`).
-    fn read_identifier(&mut self, budget: &mut dyn Budget, private: bool) -> Result<(), Error> {
+    fn read_identifier(&mut self, budget: &mut dyn Budget, private: bool) -> Result<(), Failure> {
         let start = self.pos;
         // ASCII without escapes, the common case.
         while self.pos < self.text.len() {
@@ -932,7 +934,7 @@ impl<'a> Lexer<'a> {
 
     /// Digits of `radix` with separators between them, from the current position: whether
     /// any were read.
-    fn digits(&mut self, radix: u32) -> Result<bool, Error> {
+    fn digits(&mut self, radix: u32) -> Result<bool, Failure> {
         let start = self.pos;
         let mut last_separator = false;
         while self.pos < self.text.len() {
@@ -963,7 +965,7 @@ impl<'a> Lexer<'a> {
         Ok(self.pos > start)
     }
 
-    fn read_number(&mut self) -> Result<(), Error> {
+    fn read_number(&mut self) -> Result<(), Failure> {
         let start = self.pos;
         let first = self.text[start];
         let second = self.byte(start + 1).to_ascii_lowercase();
@@ -1050,7 +1052,7 @@ impl<'a> Lexer<'a> {
     }
 
     /// A decimal's fraction and exponent, if any: whether it had neither.
-    fn fraction_and_exponent(&mut self) -> Result<bool, Error> {
+    fn fraction_and_exponent(&mut self) -> Result<bool, Failure> {
         let mut integer = true;
         if self.byte(self.pos) == b'.' {
             integer = false;
@@ -1081,7 +1083,7 @@ impl<'a> Lexer<'a> {
         Ok(integer)
     }
 
-    fn read_string(&mut self, budget: &mut dyn Budget, quote: u8) -> Result<(), Error> {
+    fn read_string(&mut self, budget: &mut dyn Budget, quote: u8) -> Result<(), Failure> {
         let start = self.pos;
         self.pos += 1;
         loop {
@@ -1121,13 +1123,13 @@ impl<'a> Lexer<'a> {
         budget: &mut dyn Budget,
         escape: usize,
         template: bool,
-    ) -> Result<(), Error> {
+    ) -> Result<(), Failure> {
         if self.pos >= self.text.len() {
             return error("unexpected end of string", escape as u32, self.pos as u32);
         }
         let (code, len) = decode(self.text, self.pos);
         self.pos += len;
-        let invalid = |lexer: &mut Lexer, message: &str| -> Result<(), Error> {
+        let invalid = |lexer: &mut Lexer, message: &str| -> Result<(), Failure> {
             match template {
                 true => {
                     lexer.token.cooks = false;
@@ -1179,7 +1181,7 @@ impl<'a> Lexer<'a> {
     }
 
     /// Reads a template's part from the current position, just after its `` ` `` or `}`.
-    fn read_template(&mut self, budget: &mut dyn Budget) -> Result<(), Error> {
+    fn read_template(&mut self, budget: &mut dyn Budget) -> Result<(), Failure> {
         let start = self.pos.saturating_sub(1);
         self.token.kind = Kind::Template;
         loop {
@@ -1226,7 +1228,7 @@ impl<'a> Lexer<'a> {
     }
 
     /// Reads the current token, a `}`, again as the next part of a template.
-    pub(super) fn reread_template(&mut self, budget: &mut dyn Budget) -> Result<(), Error> {
+    pub(super) fn reread_template(&mut self, budget: &mut dyn Budget) -> Result<(), Failure> {
         let start = self.token.start as usize;
         let newline_before = self.token.newline_before;
         self.token = EMPTY;
@@ -1239,7 +1241,7 @@ impl<'a> Lexer<'a> {
     }
 
     /// Reads the current token, a `/` or `/=`, again as a regular expression.
-    pub(super) fn reread_regexp(&mut self, budget: &mut dyn Budget) -> Result<(), Error> {
+    pub(super) fn reread_regexp(&mut self, budget: &mut dyn Budget) -> Result<(), Failure> {
         let start = self.token.start as usize;
         let newline_before = self.token.newline_before;
         self.token = EMPTY;

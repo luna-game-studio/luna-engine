@@ -14,7 +14,7 @@ use super::arena::{Arena, Box, Budget, Vec};
 use super::ast::*;
 use super::lexer::{Kind, Lexer, Token, error};
 use super::scope::{Builder, Declare, ReferenceFlags, ScopeFlags, ScopeId, SymbolId};
-use super::{Context, Error, FunctionKind, Goal, Parsed};
+use super::{Context, Failure, FunctionKind, Goal, Parsed};
 
 /// How many units deep the tree may be.
 pub const MAX_DEPTH: u32 = 1024;
@@ -23,7 +23,7 @@ pub const MAX_DEPTH: u32 = 1024;
 /// larger.
 pub const FUNCTION_UNITS: u32 = 3;
 
-pub(super) type Result<T> = std::result::Result<T, Error>;
+pub(super) type Result<T> = std::result::Result<T, Failure>;
 
 /// What the code being parsed may use, which changes at function boundaries.
 #[derive(Clone, Copy, Debug, Default)]
@@ -135,6 +135,10 @@ pub(super) struct Parser<'a, 'b> {
     anonymous_default: bool,
     /// The statement being read is the body of an `if`, a loop or a `with`.
     in_clause: bool,
+    /// Where the native stack was when the parse started, and the lowest it went at a
+    /// recursion.
+    stack_top: usize,
+    stack_low: usize,
 }
 
 /// Parses `text` as `goal`.
@@ -146,7 +150,11 @@ pub(super) fn parse<'a>(
     budget: &mut dyn Budget,
 ) -> Result<Parsed<'a>> {
     let module = goal == Goal::Module;
+    let here = 0u8;
+    let stack_top = std::hint::black_box(&here) as *const u8 as usize;
     let mut parser = Parser {
+        stack_top,
+        stack_low: stack_top,
         arena,
         budget,
         lex: Lexer::new(text, arena),
@@ -170,8 +178,13 @@ pub(super) fn parse<'a>(
     };
     parser.lex.html_comments = !module;
     let program = parser.program()?;
+    let stack_used = parser.stack_top.saturating_sub(parser.stack_low);
     let analysis = parser.scopes.analysis;
-    Ok(Parsed { program, analysis })
+    Ok(Parsed {
+        program,
+        analysis,
+        stack_used,
+    })
 }
 
 /// The message of a token that is not what the grammar allows there.
@@ -236,6 +249,8 @@ impl<'a, 'b> Parser<'a, 'b> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn unexpected<T>(&self) -> Result<T> {
         let token = self.token();
         let message = match (token.kind, token.name) {
@@ -247,6 +262,8 @@ impl<'a, 'b> Parser<'a, 'b> {
         error(message, token.start, token.end.max(token.start))
     }
 
+    #[cold]
+    #[inline(never)]
     fn error_at<T>(&self, span: Span, message: impl Into<String>) -> Result<T> {
         error(message, span.start, span.end)
     }
@@ -297,6 +314,9 @@ impl<'a, 'b> Parser<'a, 'b> {
 
     /// Goes `units` deeper, failing at the token where the tree gets too deep.
     fn enter(&mut self, units: u32) -> Result<()> {
+        let here = 0u8;
+        let at = std::hint::black_box(&here) as *const u8 as usize;
+        self.stack_low = self.stack_low.min(at);
         self.depth += units;
         match self.depth > MAX_DEPTH {
             true => {
