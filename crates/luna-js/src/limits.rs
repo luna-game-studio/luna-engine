@@ -183,7 +183,8 @@ pub const CHARGES: [Charge; 33] = [
     },
     Charge {
         work: "compiling",
-        per: "byte of the source",
+        per: "byte of the source, charged as each token is read; and scope a reference's \
+              resolution walks, and binding declared",
     },
     Charge {
         work: "a concatenation",

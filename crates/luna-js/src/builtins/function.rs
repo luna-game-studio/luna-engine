@@ -102,27 +102,28 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     }
     rt.can_compile_strings()?;
     // The text is made outside the heap, no larger than its room: its bytes, a comma or a
-    // line feed after each argument, what is around them, and where each escape is.
-    let (mut bytes, mut lone) = (64, 0);
+    // line feed after each argument, and what is around them.
+    let mut bytes = format!("{prefix} anonymous(").len() + "\n) {\n\n}".len();
     for string in &strings {
-        let (more, escapes) = crate::front::text_size(string.units());
-        (bytes, lone) = (bytes + more + 1, lone + escapes);
+        bytes += crate::syntax::wtf8_len(string.units()) + 1;
     }
-    let _room = rt.room(bytes + 4 * lone)?;
+    let room = rt.room(bytes as u64)?;
     let body = strings.pop();
-    let mut source = crate::front::Text::with_capacity(bytes as usize, lone as usize);
-    source.push_str(&format!("{prefix} anonymous("));
-    let open = source.text.len() as u32 - 1;
+    let mut source = Vec::with_capacity(bytes);
+    source.extend_from_slice(format!("{prefix} anonymous(").as_bytes());
+    let open = source.len() as u32 - 1;
     for (index, param) in strings.iter().enumerate() {
         if index > 0 {
-            source.push_str(",");
+            source.push(b',');
         }
-        source.push_units(param.units());
+        crate::syntax::push_utf16(&mut source, param.units());
     }
-    let close = source.text.len() as u32 + 2;
-    source.push_str("\n) {\n");
-    source.push_units(body.iter().flat_map(|body| body.units()));
-    source.push_str("\n}");
+    let close = source.len() as u32 + 2;
+    source.extend_from_slice(b"\n) {\n");
+    crate::syntax::push_utf16(&mut source, body.iter().flat_map(|body| body.units()));
+    source.extend_from_slice(b"\n}");
+    // The code's source takes the text over, and its room with it.
+    drop(room);
     let code = rt.compile_function(source, kind, (open, close, close + 1))?;
     let new_target = match call.new_target.is_undefined() {
         true => rt.intrinsic(which),

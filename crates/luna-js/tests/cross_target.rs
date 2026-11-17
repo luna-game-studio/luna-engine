@@ -207,6 +207,29 @@ fn the_rust_stack_of_a_re_entry_in_wasm32() {
     );
 }
 
+#[test]
+fn the_deepest_parse_fits_the_stack_in_wasm32() {
+    let native = programs::syntax_stack();
+    assert!(native.iter().all(|&bytes| bytes != u64::MAX), "{native:?}");
+    let Some(module) = module() else { return };
+    let parses = in_wasm32(module, "syntax_stack");
+    let reentry = in_wasm32(module, "reentry_stack")[0];
+    let deepest = parses.iter().copied().max().unwrap();
+    assert!(
+        deepest != u64::MAX,
+        "a parse at the bound failed in wasm32: {parses:?}"
+    );
+    // wasm32's stack in linear memory is Rust's default for the target, 1 MiB.
+    let room = (1u64 << 20) - u64::from(luna_js::limits::MAX_REENTRIES) * reentry;
+    println!(
+        "the deepest parse takes {deepest} bytes of wasm32's stack in linear memory ({} a unit), \
+         {} natively; {room} are left beside the re-entries",
+        deepest / u64::from(luna_js::syntax::MAX_DEPTH),
+        native.iter().max().unwrap(),
+    );
+    assert!(deepest < room, "{deepest} bytes of {room}");
+}
+
 /// Calls `main` of a test binary built for wasm32 with no arguments: it returns once every
 /// test passed, and a test that fails traps, wasm32 aborting on a panic.
 const NODE_TESTS: &str = r#"

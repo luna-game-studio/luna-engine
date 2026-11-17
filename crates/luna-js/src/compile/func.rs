@@ -1,8 +1,8 @@
 //! Functions: their parameters, `arguments`, what they capture, and `try` statements.
 
-use oxc_ast::ast::*;
-use oxc_semantic::{ScopeFlags, ScopeId, SymbolFlags, SymbolId};
-use oxc_span::{GetSpan, Span};
+use crate::syntax::ast::*;
+use crate::syntax::ast::{GetSpan, Span};
+use crate::syntax::scope::{ScopeFlags, ScopeId, SymbolFlags, SymbolId};
 
 use super::{Compiled, Compiler, Control, Func, Loc, Outer, Var, utf16};
 use crate::bytecode::{Builder, Code, CodeKind, Constant, Globals, Op, Reg};
@@ -34,55 +34,64 @@ impl<'a> Compiler<'a, '_> {
     /// names `arguments`.
     pub(super) fn functions_naming_arguments(&self) -> Vec<ScopeId> {
         let scoping = self.scoping();
-        let unresolved = scoping.root_unresolved_references();
-        let references = unresolved.get("arguments").into_iter().flatten();
-        let owner = |reference: &oxc_semantic::ReferenceId| {
-            let from = scoping.get_reference(*reference).scope_id();
+        let owner = |(_, from): (_, ScopeId)| {
             let owns = |scope: &ScopeId| {
                 let flags = scoping.scope_flags(*scope);
                 flags.contains(ScopeFlags::Function) && !flags.contains(ScopeFlags::Arrow)
             };
-            scoping.scope_ancestors(from).find(owns)
+            scoping.ancestors(from).find(owns)
         };
-        let mut owners: Vec<ScopeId> = references.filter_map(owner).collect();
+        let mut owners: Vec<ScopeId> = self.naming_arguments().filter_map(owner).collect();
         // An eval may name it too.
         let owns = |scope: &ScopeId| {
             let flags = scoping.scope_flags(*scope);
             flags.contains(ScopeFlags::Function) && !flags.contains(ScopeFlags::Arrow)
         };
         let calls = self.eval_calls.values();
-        owners.extend(calls.filter_map(|call| scoping.scope_ancestors(*call).find(owns)));
+        owners.extend(calls.filter_map(|call| scoping.ancestors(*call).find(owns)));
         owners
     }
 
     /// The references to `arguments` that no function but arrows is around.
-    pub(super) fn functions_naming_arguments_at_top(&self) -> Vec<oxc_semantic::ReferenceId> {
+    pub(super) fn functions_naming_arguments_at_top(
+        &self,
+    ) -> Vec<crate::syntax::scope::ReferenceId> {
         let scoping = self.scoping();
-        let unresolved = scoping.root_unresolved_references();
-        let references = unresolved.get("arguments").into_iter().flatten();
-        let owned = |reference: &&oxc_semantic::ReferenceId| {
-            let from = scoping.get_reference(**reference).scope_id();
-            scoping.scope_ancestors(from).any(|scope| {
+        let owned = |from: ScopeId| {
+            scoping.ancestors(from).any(|scope| {
                 let flags = scoping.scope_flags(scope);
                 flags.contains(ScopeFlags::Function) && !flags.contains(ScopeFlags::Arrow)
             })
         };
+        let references = self.naming_arguments();
         references
-            .filter(|reference| !owned(reference))
-            .copied()
+            .filter(|(_, from)| !owned(*from))
+            .map(|(reference, _)| reference)
             .collect()
+    }
+
+    /// The references to `arguments` that no declaration binds, each with its scope.
+    fn naming_arguments(
+        &self,
+    ) -> impl Iterator<Item = (crate::syntax::scope::ReferenceId, ScopeId)> + 'a {
+        let references = self.scoping().references();
+        references.filter_map(|(id, reference)| {
+            let unbound = reference.symbol_id().is_none() && !reference.removed;
+            (unbound && reference.name == "arguments").then_some((id, reference.scope))
+        })
     }
 
     /// The register of this function that holds the variable reference of `outer`, a
     /// binding of a function around it.
     pub(super) fn capture(&mut self, outer: Outer) -> Reg {
         let f = self.f();
-        if let Some((_, register)) = f.captures.iter().find(|(captured, _)| *captured == outer) {
+        if let Some(register) = f.captured.get(&outer) {
             return *register;
         }
         let register = f.b.late_register();
         f.b.emit_first(Op::GetCapture, &[register, f.captures.len() as u32]);
         f.captures.push((outer, register));
+        f.captured.insert(outer, register);
         register
     }
 
@@ -94,11 +103,7 @@ impl<'a> Compiler<'a, '_> {
             Outer::Symbol(symbol) => {
                 let scope = self.scoping().symbol_scope_id(symbol);
                 match self.locs[symbol.index()] {
-                    Some(Loc::Cell(cell))
-                        if crate::front::function_scope(self.scoping(), scope) == here =>
-                    {
-                        cell
-                    }
+                    Some(Loc::Cell(cell)) if self.scoping().function_scope(scope) == here => cell,
                     _ => self.capture(outer),
                 }
             }
@@ -198,11 +203,9 @@ impl<'a> Compiler<'a, '_> {
 
     /// Compiles a function and leaves its function object in `dst`.
     pub(super) fn closure(&mut self, definition: Definition<'a, '_>, dst: Reg) -> Compiled {
-        self.enter(definition.span)?;
         let labels = std::mem::take(&mut self.labels);
         let compiled = self.function(&definition);
         self.labels = labels;
-        self.leave();
         let (code, captures) = compiled?;
         self.emit_closure(code, captures, dst);
         Ok(())
@@ -235,17 +238,15 @@ impl<'a> Compiler<'a, '_> {
         span: Span,
         body: impl FnOnce(&mut Self) -> Compiled,
     ) -> Compiled<(crate::heap::Ref<Code>, Vec<Outer>)> {
-        self.enter(span)?;
         let labels = std::mem::take(&mut self.labels);
         self.funcs.push(Func::new(scope, true, kind));
         let compiled = body(self);
         let Func { b, captures, .. } = self.funcs.pop().expect("the function");
         self.labels = labels;
-        self.leave();
         compiled?;
         let assembled = b.assemble(span.start);
         let name = JsString::from_utf16(&mut self.rt.heap, name);
-        let code = self.rt.heap.alloc(Code {
+        let code = self.code(Code {
             bytes: assembled.bytes,
             constants: assembled.constants,
             registers: assembled.registers,
@@ -262,7 +263,7 @@ impl<'a> Compiler<'a, '_> {
             source: self.source.clone(),
             span: (span.start, span.end),
             globals: Globals::default(),
-        });
+        })?;
         let captures = captures.into_iter().map(|(outer, _)| outer).collect();
         Ok((code, captures))
     }
@@ -348,9 +349,14 @@ impl<'a> Compiler<'a, '_> {
             });
         // A `var arguments` of the function is a binding of its own, which starts as the
         // arguments object all the same.
-        let mut declared = self.scoping().get_bindings(scope).iter();
-        let declared = declared.find(|(name, _)| name.as_str() == "arguments");
-        let var_arguments = declared.map(|(_, symbol)| *symbol).filter(|symbol| {
+        // With parameters that are not plain, the body's `var`s are a scope of their own.
+        let body_scope = match simple {
+            true => None,
+            false => self.scoping().body_scope(scope),
+        };
+        let mut declared = self.scoping().get_bindings(body_scope.unwrap_or(scope));
+        let declared = declared.find(|(name, _)| *name == "arguments");
+        let var_arguments = declared.map(|(_, symbol)| symbol).filter(|symbol| {
             let flags = self.scoping().symbol_flags(*symbol);
             let var = flags.contains(SymbolFlags::FunctionScopedVariable);
             var && !flags.contains(SymbolFlags::Function) && !names.contains(symbol)
@@ -415,7 +421,7 @@ impl<'a> Compiler<'a, '_> {
                     let given = self.label();
                     self.jump(Op::JumpIfNotUndefined, Some(register), given);
                     let name = item.pattern.get_identifier_name();
-                    let name = name.map(|name| utf16(name.as_str())).unwrap_or_default();
+                    let name = name.map(utf16).unwrap_or_default();
                     self.named(initializer, &name, register)?;
                     self.bind(given);
                 }
@@ -430,7 +436,9 @@ impl<'a> Compiler<'a, '_> {
             // The body's variables are in a scope of their own, inside the parameters':
             // a `var` named as a parameter starts with its value, and the evals of the
             // body declare in an object of their own.
-            self.split_body_vars(&names, &rest, params.span.end);
+            if let Some(body) = body_scope {
+                self.enter_body(scope, body);
+            }
             // A `var arguments` starts with what the parameters left of the arguments object.
             if let (Some(symbol), Some(cell)) = (var_arguments, self.f().arguments) {
                 let value = self.temp();
@@ -460,13 +468,16 @@ impl<'a> Compiler<'a, '_> {
             }
         }
         self.dynamic.retain(|(object, _)| *object != scope);
+        if let Some(body) = body_scope {
+            self.exit_scope(body, mark);
+        }
         self.exit_scope(scope, mark);
 
         let Func { b, captures, .. } = self.funcs.pop().expect("the function");
         let assembled = b.assemble(span.start);
         let name = JsString::from_utf16(&mut self.rt.heap, definition.name);
         let is_plain = |item: &FormalParameter| item.initializer.is_none();
-        let code = self.rt.heap.alloc(Code {
+        let code = self.code(Code {
             bytes: assembled.bytes,
             constants: assembled.constants,
             registers: assembled.registers,
@@ -487,7 +498,7 @@ impl<'a> Compiler<'a, '_> {
             source: self.source.clone(),
             span: (span.start, span.end),
             globals: Globals::default(),
-        });
+        })?;
         let captures = captures.into_iter().map(|(outer, _)| outer).collect();
         Ok((code, captures))
     }
@@ -503,33 +514,32 @@ impl<'a> Compiler<'a, '_> {
         self.dynamic.push((scope, id));
     }
 
-    /// Gives each parameter of `names` and `rest` that a `var` or a function of the body,
-    /// past `body`, declares again a binding of the body's own, which starts with the
-    /// parameter's value: closures of the parameters keep the parameter's.
-    fn split_body_vars(&mut self, names: &[SymbolId], rest: &[SymbolId], body: u32) {
-        for &symbol in names.iter().chain(rest) {
-            let again = self.scoping().symbol_redeclarations(symbol);
-            if !again.iter().any(|declared| declared.span.start >= body) {
+    /// Enters the scope `body` of the body of the function whose parameters' scope is
+    /// `scope`: each `var` of it named as a parameter starts with the parameter's value, and
+    /// each other one in a register undefined, whatever the parameters left there.
+    fn enter_body(&mut self, scope: ScopeId, body: ScopeId) {
+        self.enter_scope(body);
+        let analysis = self.scoping();
+        for (name, symbol) in analysis.get_bindings(body) {
+            let flags = analysis.symbol_flags(symbol);
+            if !flags.contains(SymbolFlags::StartsWithParameter) {
+                if let Some(Loc::Reg(register)) = self.locs[symbol.index()]
+                    && !self.is_lexical(symbol)
+                {
+                    self.emit(Op::LoadUndefined, &[register]);
+                }
                 continue;
             }
+            let parameter = analysis
+                .get_binding(scope, name)
+                .expect("a var that starts with a parameter's value names one");
+            let mark = self.f().b.top;
             let value = self.temp();
-            let (resolved, index) = (self.symbol(symbol), symbol.index());
+            let resolved = self.symbol(parameter);
             self.read_here(resolved, value);
-            let register = self.temp();
-            let loc = match self.locs[index] {
-                Some(Loc::Cell(cell)) => {
-                    let hidden = self.hide(cell);
-                    self.param_cells.insert(symbol, hidden);
-                    self.emit(Op::NewRef, &[register]);
-                    self.emit(Op::StoreRef, &[register, value]);
-                    Loc::Cell(register)
-                }
-                _ => {
-                    self.emit(Op::Move, &[register, value]);
-                    Loc::Reg(register)
-                }
-            };
-            self.locs[index] = Some(loc);
+            let (symbol, binding) = self.binding_of(symbol);
+            self.initialize(symbol, binding, value);
+            self.f().b.top = mark;
         }
     }
 
@@ -590,11 +600,9 @@ impl<'a> Compiler<'a, '_> {
             (false, true) => CodeKind::Generator,
             (false, false) => kind,
         };
-        let Some(body) = &function.body else {
-            return self.unsupported("TypeScript", function.span);
-        };
+        let body = function.body.as_ref().expect("a function has a body");
         let id = function.id.as_ref();
-        let own = id.map(|id| utf16(id.name.as_str()));
+        let own = id.map(|id| utf16(id.name));
         let definition = Definition {
             kind,
             scope: function
@@ -641,7 +649,7 @@ impl<'a> Compiler<'a, '_> {
     /// Compiles `e` into `dst`; a function or an arrow without a name of its own is called
     /// `name`.
     pub(super) fn named(&mut self, e: &Expression<'a>, name: &[u16], dst: Reg) -> Compiled {
-        match e {
+        match e.without_parentheses() {
             Expression::FunctionExpression(function) if function.id.is_none() => {
                 self.function_object(function, CodeKind::Function, name, function.span, dst)
             }
@@ -701,17 +709,15 @@ impl<'a> Compiler<'a, '_> {
             self.leave_function(value);
             return Ok(());
         }
-        self.enter(e.span())?;
         let mark = self.f().b.top;
         let compiled = self.tail(e);
         self.f().b.top = mark;
-        self.leave();
         compiled
     }
 
     /// `return e` where a call in tail position is a tail call.
     fn tail(&mut self, e: &Expression<'a>) -> Compiled {
-        match e {
+        match e.without_parentheses() {
             Expression::CallExpression(call)
                 if !call.optional
                     && !call.callee.is_super()
@@ -858,36 +864,25 @@ impl<'a> Compiler<'a, '_> {
             let catch = self.label();
             self.bind(catch);
             self.f().b.handler(start, end, catch, exception);
-            let scope = handler
-                .body
+            let catch_scope = handler
                 .scope_id
                 .get()
                 .expect("the analysis numbers each scope");
-            let mark = self.enter_scope(scope);
+            let catch_mark = self.enter_scope(catch_scope);
             let mut outside = None;
             match handler.param.as_ref().map(|param| &param.pattern) {
                 Some(BindingPattern::BindingIdentifier(name)) => {
-                    let symbol = name
-                        .symbol_id
-                        .get()
-                        .expect("the analysis numbers each binding");
-                    if self.scoping().symbol_scope_id(symbol) != scope {
-                        // A `var` of the parameter's name in the block: the analysis has
-                        // one symbol for the two bindings, in the function's scope. Inside
-                        // the block the name is the parameter, a binding made here; outside
-                        // it is the `var`, which the block never assigns.
-                        outside = Some((symbol, self.locs[symbol.index()]));
-                        let register = self.temp();
-                        self.locs[symbol.index()] = Some(match self.captured[symbol.index()] {
-                            true => {
-                                self.emit(Op::NewRef, &[register]);
-                                Loc::Cell(register)
-                            }
-                            false => Loc::Reg(register),
-                        });
-                    }
                     let (symbol, binding) = self.binding(name);
                     self.initialize(symbol, binding, exception);
+                    // A `var` of the parameter's name in the block is a binding of the
+                    // function, but what its declaration assigns is the parameter.
+                    let var_scope = self.scoping().function_scope(catch_scope);
+                    if let Some(var) = self.scoping().get_binding(var_scope, name.name)
+                        && var != symbol
+                        && self.scoping().symbol_flags(var).is_var()
+                    {
+                        outside = Some((var, self.catch_names.insert(var, symbol)));
+                    }
                 }
                 Some(pattern) => {
                     let value = self.temp();
@@ -896,12 +891,22 @@ impl<'a> Compiler<'a, '_> {
                 }
                 None => {}
             }
+            let scope = handler
+                .body
+                .scope_id
+                .get()
+                .expect("the analysis numbers each scope");
+            let mark = self.enter_scope(scope);
             let body = self.statements(&handler.body.body);
-            if let Some((symbol, loc)) = outside {
-                self.locs[symbol.index()] = loc;
+            if let Some((var, around)) = outside {
+                match around {
+                    Some(parameter) => self.catch_names.insert(var, parameter),
+                    None => self.catch_names.remove(&var),
+                };
             }
             body?;
             self.exit_scope(scope, mark);
+            self.exit_scope(catch_scope, catch_mark);
             covered = self.label();
             self.bind(covered);
             leave(self);
@@ -955,6 +960,7 @@ impl Func<'_> {
             control: Vec::new(),
             chains: Vec::new(),
             captures: Vec::new(),
+            captured: std::collections::HashMap::new(),
             arguments: None,
             returned: Vec::new(),
             finalizers: 0,

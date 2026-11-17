@@ -52,11 +52,44 @@ pub fn run(source: &str) -> Result<Outcome, String> {
     quickjs::run(source)
 }
 
+/// What official QuickJS made of a source it compiled without running it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Compiled {
+    /// It compiled.
+    Compiled,
+    /// It is not a program: a SyntaxError.
+    SyntaxError,
+    /// QuickJS met one of its own limits (its stack, its memory) before it knew.
+    Limit,
+}
+
+/// Compiles `source`, WTF-8 text, as a script or as a module of a new realm of official
+/// QuickJS, without running it. Fails when this crate was built without QuickJS's sources.
+pub fn compile(source: &[u8], module: bool) -> Result<Compiled, String> {
+    quickjs::compile(source, module)
+}
+
+/// Compiles each of `sources`, WTF-8 text that a zero byte ends, as a script or as a
+/// module without running it, one after another in one new realm of official QuickJS: how
+/// many compiled. Fails when this crate was built without QuickJS's sources.
+pub fn compile_all(sources: &[(&[u8], bool)]) -> Result<usize, String> {
+    assert!(sources.iter().all(|(text, _)| text.last() == Some(&0)));
+    quickjs::compile_all(sources)
+}
+
 #[cfg(not(quickjs))]
 mod quickjs {
     use std::path::PathBuf;
 
     use super::*;
+
+    pub fn compile(_: &[u8], _: bool) -> Result<Compiled, String> {
+        run("").map(|_| Compiled::Compiled)
+    }
+
+    pub fn compile_all(_: &[(&[u8], bool)]) -> Result<usize, String> {
+        run("").map(|_| 0)
+    }
 
     pub fn run(_: &str) -> Result<Outcome, String> {
         let named = std::env::var_os("LUNA_JS_SOURCES").map(PathBuf::from);
@@ -106,6 +139,13 @@ mod quickjs {
     }
 
     unsafe extern "C" {
+        fn luna_oracle_compile(source: *const c_char, len: usize, module: c_int) -> c_int;
+        fn luna_oracle_compile_all(
+            sources: *const *const c_char,
+            lens: *const usize,
+            modules: *const c_int,
+            count: usize,
+        ) -> usize;
         fn luna_oracle_run(source: *const c_char, len: usize, outcome: *mut Raw);
         fn luna_oracle_free(outcome: *mut Raw);
         fn tzset();
@@ -127,6 +167,42 @@ mod quickjs {
                 tzset();
             }
         });
+    }
+
+    pub fn compile_all(sources: &[(&[u8], bool)]) -> Result<usize, String> {
+        let texts: Vec<*const c_char> = sources
+            .iter()
+            .map(|(text, _)| text.as_ptr().cast())
+            .collect();
+        let lens: Vec<usize> = sources.iter().map(|(text, _)| text.len() - 1).collect();
+        let modules: Vec<c_int> = sources
+            .iter()
+            .map(|(_, module)| c_int::from(*module))
+            .collect();
+        // SAFETY: each text is followed by the zero byte QuickJS reads after it, and the
+        // three lists are as long as `sources`.
+        Ok(unsafe {
+            luna_oracle_compile_all(
+                texts.as_ptr(),
+                lens.as_ptr(),
+                modules.as_ptr(),
+                sources.len(),
+            )
+        })
+    }
+
+    pub fn compile(source: &[u8], module: bool) -> Result<Compiled, String> {
+        // QuickJS reads a zero byte after the text, which may hold zero bytes of its own.
+        let mut text = source.to_vec();
+        text.push(0);
+        // SAFETY: `text` is `source` with the zero byte QuickJS reads after it.
+        let ended =
+            unsafe { luna_oracle_compile(text.as_ptr().cast(), source.len(), c_int::from(module)) };
+        Ok(match ended {
+            0 => Compiled::Compiled,
+            1 => Compiled::SyntaxError,
+            _ => Compiled::Limit,
+        })
     }
 
     pub fn run(source: &str) -> Result<Outcome, String> {

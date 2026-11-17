@@ -1,9 +1,11 @@
 //! Modules: their import and export entries, the function that makes their function
 //! declarations at the link, and their body.
 
-use oxc_ast::ast::*;
-use oxc_ast_visit::{Visit, walk};
-use oxc_semantic::{ScopeFlags, SymbolFlags, SymbolId};
+use std::collections::HashMap;
+
+use crate::syntax::ast::*;
+use crate::syntax::scope::{SymbolFlags, SymbolId};
+use crate::syntax::visit::{Visit, walk};
 
 use super::class::ClassName;
 use super::{Compiled, Compiler, Func, Loc, utf16};
@@ -19,34 +21,28 @@ use crate::string::JsString;
 struct TopLevelAwait(bool);
 
 impl<'a> Visit<'a> for TopLevelAwait {
-    fn visit_await_expression(&mut self, _: &AwaitExpression<'a>) {
+    fn visit_await_expression(&mut self, _: &'a AwaitExpression<'a>) {
         self.0 = true;
     }
 
-    fn visit_for_of_statement(&mut self, it: &ForOfStatement<'a>) {
+    fn visit_for_of_statement(&mut self, it: &'a ForOfStatement<'a>) {
         self.0 |= it.r#await;
         walk::walk_for_of_statement(self, it);
     }
 
-    fn visit_function(&mut self, _: &Function<'a>, _: ScopeFlags) {}
+    fn visit_function(&mut self, _: &'a Function<'a>) {}
 
-    fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {}
+    fn visit_arrow_function_expression(&mut self, _: &'a ArrowFunctionExpression<'a>) {}
 
-    fn visit_static_block(&mut self, _: &StaticBlock<'a>) {}
+    fn visit_static_block(&mut self, _: &'a StaticBlock<'a>) {}
 
-    fn visit_property_definition(&mut self, it: &PropertyDefinition<'a>) {
+    fn visit_property_definition(&mut self, it: &'a PropertyDefinition<'a>) {
         if it.computed {
             self.visit_property_key(&it.key);
         }
     }
 
-    fn visit_accessor_property(&mut self, it: &AccessorProperty<'a>) {
-        if it.computed {
-            self.visit_property_key(&it.key);
-        }
-    }
-
-    fn visit_method_definition(&mut self, it: &MethodDefinition<'a>) {
+    fn visit_method_definition(&mut self, it: &'a MethodDefinition<'a>) {
         if it.computed {
             self.visit_property_key(&it.key);
         }
@@ -59,8 +55,8 @@ fn js_text(units: impl Iterator<Item = u16>) -> String {
 }
 
 /// The text of an export or import name.
-fn export_name<'a>(name: &ModuleExportName<'a>) -> &'a str {
-    name.name().as_str()
+fn export_name<'a>(name: &ModuleExportName<'a>) -> std::borrow::Cow<'a, str> {
+    name.name()
 }
 
 impl<'a> Compiler<'a, '_> {
@@ -71,14 +67,12 @@ impl<'a> Compiler<'a, '_> {
         let mut symbols: Vec<SymbolId> = self
             .scoping()
             .get_bindings(root)
-            .values()
-            .copied()
+            .map(|(_, symbol)| symbol)
             .collect();
         symbols.sort_unstable();
         let slot_of = |symbol: SymbolId| {
             symbols
-                .iter()
-                .position(|s| *s == symbol)
+                .binary_search(&symbol)
                 .expect("a binding of the module") as u32
         };
         let mut slots: Vec<Slot> = symbols
@@ -122,8 +116,9 @@ impl<'a> Compiler<'a, '_> {
 
         // The records' entries.
         let mut requests: Vec<Request> = Vec::new();
+        let mut request_at: HashMap<Request, u32> = HashMap::new();
         let mut request =
-            |source: &StringLiteral, with: &Option<oxc_allocator::Box<WithClause>>| {
+            |source: &StringLiteral, with: &Option<crate::syntax::Box<WithClause>>| {
                 let mut attributes: Vec<(String, String)> = with
                     .iter()
                     .flat_map(|with| &with.with_entries)
@@ -131,42 +126,41 @@ impl<'a> Compiler<'a, '_> {
                         let key = match &entry.key {
                             ImportAttributeKey::Identifier(name) => name.name.to_string(),
                             ImportAttributeKey::StringLiteral(text) => {
-                                js_text(text.value.encode_utf16())
+                                js_text(text.value().units().into_iter())
                             }
                         };
-                        (key, js_text(entry.value.value.encode_utf16()))
+                        (key, js_text(entry.value.value().units().into_iter()))
                     })
                     .collect();
                 attributes.sort();
                 let request = Request {
-                    specifier: js_text(source.value.encode_utf16()),
+                    specifier: js_text(source.value().units().into_iter()),
                     attributes,
                 };
-                match requests.iter().position(|r| *r == request) {
-                    Some(at) => at as u32,
+                match request_at.get(&request) {
+                    Some(&at) => at,
                     None => {
+                        let at = requests.len() as u32;
+                        request_at.insert(request.clone(), at);
                         requests.push(request);
-                        requests.len() as u32 - 1
+                        at
                     }
                 }
             };
         let mut imports = Vec::new();
         // The import of each import binding: its request and the name it imports.
-        let mut imported: Vec<(SymbolId, u32, Option<Name>)> = Vec::new();
+        let mut imported: HashMap<SymbolId, (u32, Option<Name>)> = HashMap::new();
         let mut locals = Vec::new();
         let mut indirect = Vec::new();
         let mut stars = Vec::new();
         for statement in &program.body {
             match statement {
                 Statement::ImportDeclaration(import) => {
-                    if import.phase.is_some() {
-                        return self.unsupported("an import phase", import.span);
-                    }
                     let at = request(&import.source, &import.with_clause);
                     for specifier in import.specifiers.iter().flatten() {
                         let (local, name) = match specifier {
                             ImportDeclarationSpecifier::ImportSpecifier(specifier) => {
-                                let name = self.rt.name(export_name(&specifier.imported));
+                                let name = self.rt.name(&export_name(&specifier.imported));
                                 (&specifier.local, Some(name))
                             }
                             ImportDeclarationSpecifier::ImportDefaultSpecifier(specifier) => {
@@ -178,14 +172,14 @@ impl<'a> Compiler<'a, '_> {
                         };
                         let symbol = local.symbol_id.get().expect("an import binding");
                         imports.push((at, name.clone(), slot_of(symbol)));
-                        imported.push((symbol, at, name));
+                        imported.insert(symbol, (at, name));
                     }
                 }
                 Statement::ExportAllDeclaration(export) => {
                     let at = request(&export.source, &export.with_clause);
                     match &export.exported {
                         Some(name) => {
-                            indirect.push((self.rt.name(export_name(name)), at, None));
+                            indirect.push((self.rt.name(&export_name(name)), at, None));
                         }
                         None => stars.push(at),
                     }
@@ -193,8 +187,8 @@ impl<'a> Compiler<'a, '_> {
                 Statement::ExportFromDeclaration(export) => {
                     let at = request(&export.source, &export.with_clause);
                     for specifier in &export.specifiers {
-                        let exported = self.rt.name(export_name(&specifier.exported));
-                        let local = self.rt.name(export_name(&specifier.local));
+                        let exported = self.rt.name(&export_name(&specifier.exported));
+                        let local = self.rt.name(&export_name(&specifier.local));
                         indirect.push((exported, at, Some(local)));
                     }
                 }
@@ -205,7 +199,7 @@ impl<'a> Compiler<'a, '_> {
             match statement {
                 Statement::ExportNamedDeclaration(export) => {
                     for specifier in &export.specifiers {
-                        let exported = self.rt.name(export_name(&specifier.exported));
+                        let exported = self.rt.name(&export_name(&specifier.exported));
                         let ModuleExportName::IdentifierReference(local) = &specifier.local else {
                             return self.unsupported("this export", specifier.span);
                         };
@@ -215,10 +209,10 @@ impl<'a> Compiler<'a, '_> {
                             let message = format!("'{}' is not defined", local.name);
                             return Err(crate::front::SyntaxError::new(message, local.span.start));
                         };
-                        match imported.iter().find(|(s, ..)| *s == symbol) {
+                        match imported.get(&symbol) {
                             // A re-export of an import is the other module's binding, or
                             // its namespace.
-                            Some((_, at, name)) => indirect.push((exported, *at, name.clone())),
+                            Some((at, name)) => indirect.push((exported, *at, name.clone())),
                             None => locals.push((exported, slot_of(symbol))),
                         }
                     }
@@ -233,11 +227,10 @@ impl<'a> Compiler<'a, '_> {
                         }
                         Declaration::FunctionDeclaration(function) => bound.extend(&function.id),
                         Declaration::ClassDeclaration(class) => bound.extend(&class.id),
-                        _ => return self.unsupported("TypeScript", export.span),
                     }
                     for identifier in bound {
                         let symbol = identifier.symbol_id.get().expect("a binding");
-                        locals.push((self.rt.name(identifier.name.as_str()), slot_of(symbol)));
+                        locals.push((self.rt.name(identifier.name), slot_of(symbol)));
                     }
                 }
                 Statement::ExportDefaultDeclaration(export) => {
@@ -326,7 +319,7 @@ impl<'a> Compiler<'a, '_> {
         compiled?;
         let assembled = b.assemble(program.span.start);
         let name = JsString::from_str(&mut self.rt.heap, "");
-        Ok(self.rt.heap.alloc(Code {
+        self.code(Code {
             bytes: assembled.bytes,
             constants: assembled.constants,
             registers: assembled.registers,
@@ -343,7 +336,7 @@ impl<'a> Compiler<'a, '_> {
             source: self.source.clone(),
             span: (program.span.start, program.span.end),
             globals: Globals::default(),
-        }))
+        })
     }
 
     /// What a module's environment makes at the link: its function declarations, and the
@@ -383,7 +376,6 @@ impl<'a> Compiler<'a, '_> {
                     let constructor = self.temp();
                     self.class(class, ClassName::Units(&[]), constructor)
                 }
-                _ => self.unsupported("TypeScript", export.span),
             },
             Statement::ExportDefaultDeclaration(export) => {
                 let name = utf16("default");
@@ -397,10 +389,9 @@ impl<'a> Compiler<'a, '_> {
                             return Ok(());
                         }
                     }
-                    ExportDefaultDeclarationKind::TSInterfaceDeclaration(interface) => {
-                        return self.unsupported("TypeScript", interface.span);
+                    ExportDefaultDeclarationKind::Expression(expression) => {
+                        self.named(expression, &name, value)?
                     }
-                    other => self.named(other.to_expression(), &name, value)?,
                 }
                 let cell = self.default_cell.expect("a default binding");
                 self.emit(Op::StoreRef, &[cell, value]);

@@ -1,4 +1,4 @@
-//! The compiler: from oxc's syntax tree to register bytecode, a function at a time and all
+//! The compiler: from luna's syntax tree to register bytecode, a function at a time and all
 //! of a source at once.
 //!
 //! A binding no closure captures is a register of its function's frame; a captured one is a
@@ -17,10 +17,11 @@ mod module;
 mod pattern;
 mod stmt;
 
-use oxc_allocator::Allocator;
-use oxc_ast::ast::{BindingIdentifier, IdentifierReference, Program, Statement};
-use oxc_semantic::{ScopeId, Scoping, Semantic, SymbolFlags, SymbolId};
-use oxc_span::Span;
+use std::collections::{HashMap, HashSet};
+
+use crate::syntax::ast::{BindingIdentifier, IdentifierReference, Program, Span, Statement};
+use crate::syntax::scope::{ScopeId, SymbolFlags, SymbolId};
+use crate::syntax::{self, Analysis, Arena};
 
 use crate::bytecode::{Builder, Code, CodeKind, Constant, Globals, Label, Op, Reg, Source};
 use crate::front::{self, Goal, SyntaxError};
@@ -37,9 +38,6 @@ fn utf16(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
 
-/// How deep the compiler follows nested expressions and statements.
-const MAX_DEPTH: u32 = 4 * front::MAX_NESTING;
-
 /// Where a binding lives in the frame of the function that declares it.
 #[derive(Clone, Copy)]
 enum Loc {
@@ -55,7 +53,7 @@ enum Loc {
 }
 
 /// A binding of a function that a function inside it reaches through a variable reference.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Outer {
     Symbol(SymbolId),
     /// The `arguments` of the function with this scope.
@@ -151,6 +149,8 @@ struct Func<'a> {
     /// The bindings of the functions around this one that it reaches, in the order its
     /// function object holds their variable references, each with the register it is in.
     captures: Vec<(Outer, Reg)>,
+    /// The register each of `captures` is in, by what it captures.
+    captured: HashMap<Outer, Reg>,
     /// The register of the variable reference `arguments` lives in, when the function has
     /// its own.
     arguments: Option<Reg>,
@@ -183,11 +183,30 @@ struct Func<'a> {
     outer_node: Option<Option<std::rc::Rc<crate::bytecode::EvalNode>>>,
 }
 
+/// Whether a binding with `flags` is a `let`, a `const` or a class's: not initialised
+/// before its declaration runs.
+fn temporal_dead_zone(flags: SymbolFlags) -> bool {
+    let lexical = SymbolFlags::BlockScopedVariable
+        | SymbolFlags::ConstVariable
+        | SymbolFlags::Class
+        | SymbolFlags::ClassName;
+    flags.intersects(lexical) && !flags.contains(SymbolFlags::Import)
+}
+
+/// What the compiler needs to know of the functions declared in blocks of sloppy code.
+struct BlockFunctions {
+    /// The `var`, its twin, that each such function's binding in its block also is.
+    twins: HashMap<SymbolId, SymbolId>,
+    /// The twins made for such functions alone, where no other declaration binds the name:
+    /// in global code such a twin is made only where the realm lets it be.
+    made: HashSet<SymbolId>,
+}
+
 struct Compiler<'a, 'r> {
     rt: &'r mut Runtime,
-    semantic: &'a Semantic<'a>,
+    analysis: &'a Analysis<'a>,
     /// The bindings of the functions declared in blocks of sloppy code, and their twins.
-    blocks: front::BlockFunctions,
+    blocks: BlockFunctions,
     source: Ref<Source>,
     /// For each symbol, whether a closure captures it.
     captured: Vec<bool>,
@@ -211,29 +230,23 @@ struct Compiler<'a, 'r> {
     switches: Vec<ScopeId>,
     /// The labels of the statement about to be compiled.
     labels: Vec<&'a str>,
-    depth: u32,
     /// The values the code keeps that no name in the source binds, such as a class's
     /// private names: the scope of the function that keeps each, and its register there.
     /// A function inside reaches one by capturing it, as it would a variable reference.
     hidden: Vec<(ScopeId, Reg)>,
     /// The private names of the class bodies being compiled, the innermost last: each
     /// name, with the hidden value that is its private name.
-    classes: Vec<Vec<(&'a str, u32)>>,
+    classes: Vec<HashMap<&'a str, u32>>,
     /// The private names of each class body, by its scope.
-    class_privates: std::collections::HashMap<ScopeId, Vec<(&'a str, u32)>>,
-    /// The bindings of the names of the class expressions being compiled.
-    class_names: Vec<SymbolId>,
-    /// The class declarations being compiled: the scope of each, the binding of its name
-    /// outside it, and the hidden value of the variable reference of its own binding inside.
-    class_inner: Vec<(ScopeId, SymbolId, u32)>,
+    class_privates: std::collections::HashMap<ScopeId, HashMap<&'a str, u32>>,
     /// In a module's function: the register of the variable reference of its `export
     /// default` expression's binding, when it has one.
     default_cell: Option<Reg>,
     /// In a module: the hidden value that is the variable reference holding the module,
     /// which `import.meta` reads.
     module_cell: Option<u32>,
-    /// The scope of each call that may be a direct eval, by where the call starts.
-    eval_calls: std::collections::HashMap<u32, ScopeId>,
+    /// The scope of each direct eval's call, by where the call starts.
+    eval_calls: HashMap<u32, ScopeId>,
     /// The scopes of the functions of sloppy code that call `eval` directly: each has an
     /// object for the variables the eval declares.
     var_objects: std::collections::HashSet<ScopeId>,
@@ -245,32 +258,52 @@ struct Compiler<'a, 'r> {
     /// The parameters that the body of their function declares again, each with the hidden
     /// value of its variable reference in the parameters, apart from the body's.
     param_cells: std::collections::HashMap<SymbolId, u32>,
+    /// In a catch block, each `var` named as the catch's parameter, which its declarations
+    /// assign instead.
+    catch_names: HashMap<SymbolId, SymbolId>,
 }
 
 impl<'a, 'r> Compiler<'a, 'r> {
-    fn new(
-        rt: &'r mut Runtime,
-        semantic: &'a Semantic<'a>,
-        blocks: front::BlockFunctions,
-        source: Ref<Source>,
-        program: &Program<'a>,
-    ) -> Self {
-        let scoping = semantic.scoping();
-        let symbols = scoping.symbols_len();
-        let eval_calls = front::eval_calls(program);
+    fn new(rt: &'r mut Runtime, analysis: &'a Analysis<'a>, source: Ref<Source>) -> Self {
+        let symbols = analysis.symbols_len();
+        let eval_calls: HashMap<u32, ScopeId> = analysis.eval_calls().iter().copied().collect();
         let var_objects = eval_calls
             .values()
-            .map(|scope| front::function_scope(scoping, *scope))
+            .map(|scope| analysis.function_scope(*scope))
             .filter(|scope| {
-                *scope != scoping.root_scope_id() && !scoping.scope_flags(*scope).is_strict_mode()
+                *scope != analysis.root_scope_id() && !analysis.scope_flags(*scope).is_strict_mode()
             })
             .collect();
+        // A binding a function other than its own refers to, or that a direct eval may
+        // reach, lives in a variable reference.
+        let mut captured: Vec<bool> = (0..symbols)
+            .map(|symbol| analysis.captured(SymbolId::new(symbol)))
+            .collect();
+        for scope in eval_calls.values() {
+            for around in analysis.ancestors(*scope) {
+                for (_, symbol) in analysis.get_bindings(around) {
+                    captured[symbol.index()] = true;
+                }
+            }
+        }
+        let blocks = BlockFunctions {
+            twins: analysis.annex_b_vars().collect(),
+            made: analysis
+                .annex_b_vars()
+                .map(|(_, twin)| twin)
+                .filter(|twin| {
+                    analysis
+                        .symbol_flags(*twin)
+                        .contains(SymbolFlags::AnnexBVar)
+                })
+                .collect(),
+        };
         let mut compiler = Compiler {
             rt,
-            semantic,
+            analysis,
             blocks,
             source,
-            captured: front::captured(scoping, program),
+            captured,
             locs: vec![None; symbols],
             initialized: vec![false; symbols],
             uninit: vec![None; symbols],
@@ -280,23 +313,27 @@ impl<'a, 'r> Compiler<'a, 'r> {
             funcs: Vec::new(),
             switches: Vec::new(),
             labels: Vec::new(),
-            depth: 0,
             hidden: Vec::new(),
             classes: Vec::new(),
-            class_privates: std::collections::HashMap::new(),
-            class_names: Vec::new(),
-            class_inner: Vec::new(),
+            class_privates: HashMap::new(),
             default_cell: None,
             module_cell: None,
             eval_calls,
             var_objects,
             dynamic: Vec::new(),
             outside: None,
-            param_cells: std::collections::HashMap::new(),
+            param_cells: HashMap::new(),
+            catch_names: HashMap::new(),
         };
         compiler.names_arguments = compiler.functions_naming_arguments();
         compiler
     }
+}
+
+/// The text of `source` as the parser reads it.
+fn text_of(source: &Source) -> Result<syntax::Source<'_>, SyntaxError> {
+    syntax::Source::from_wtf8(&source.text)
+        .map_err(|_| SyntaxError::new("the source is too long to compile", 0))
 }
 
 /// Compiles `text`, the source called `name`, to the code of a script or module.
@@ -310,13 +347,13 @@ pub(crate) fn compile(
         return compile_module(rt, name, text).map(|(code, _)| code);
     }
     let source = rt.heap.alloc(Source::new(name, text));
-    let allocator = Allocator::default();
     let compiled = (|| {
-        let program = front::parse(&allocator, text, goal)?;
-        let mut semantic = front::analyze(&program)?;
-        let blocks = front::block_functions(semantic.scoping_mut(), &program);
-        let mut compiler = Compiler::new(rt, &semantic, blocks, source.clone(), &program);
-        compiler.script(&program)
+        let arena = Arena::new();
+        let text = text_of(&source)?;
+        let context = syntax::Context::default();
+        let read = front::parse(rt, &arena, &text, syntax::Goal::Script, context)?;
+        let mut compiler = Compiler::new(rt, &read.parsed.analysis, source.clone());
+        compiler.script(&read.parsed.program)
     })();
     compiled.map_err(|error| (error, source))
 }
@@ -329,20 +366,20 @@ pub(crate) fn compile_module(
     text: &str,
 ) -> Result<(Ref<Code>, ModuleInfo), (SyntaxError, Ref<Source>)> {
     let source = rt.heap.alloc(Source::new(name, text));
-    let allocator = Allocator::default();
     let compiled = (|| {
-        let program = front::parse(&allocator, text, Goal::Module)?;
-        let mut semantic = front::analyze(&program)?;
-        let blocks = front::block_functions(semantic.scoping_mut(), &program);
-        let mut compiler = Compiler::new(rt, &semantic, blocks, source.clone(), &program);
-        compiler.module(&program)
+        let arena = Arena::new();
+        let text = text_of(&source)?;
+        let context = syntax::Context::default();
+        let read = front::parse(rt, &arena, &text, syntax::Goal::Module, context)?;
+        let mut compiler = Compiler::new(rt, &read.parsed.analysis, source.clone());
+        compiler.module(&read.parsed.program)
     })();
     compiled.map_err(|error| (error, source))
 }
 
 impl<'a> Compiler<'a, '_> {
-    fn scoping(&self) -> &'a Scoping {
-        self.semantic.scoping()
+    fn scoping(&self) -> &'a Analysis<'a> {
+        self.analysis
     }
 
     fn f(&mut self) -> &mut Func<'a> {
@@ -376,25 +413,21 @@ impl<'a> Compiler<'a, '_> {
         self.f().b.position(span.start);
     }
 
-    fn unsupported<T>(&self, what: &str, span: Span) -> Compiled<T> {
-        Err(SyntaxError::unsupported(&format!("{what} is"), span.start))
-    }
-
-    /// One level deeper into the tree, for as long as the returned guard is not given back
-    /// with [`Compiler::leave`].
-    fn enter(&mut self, span: Span) -> Compiled {
-        self.depth += 1;
-        match self.depth > MAX_DEPTH {
-            true => Err(SyntaxError::new(
-                "the source is nested too deeply",
-                span.start,
-            )),
-            false => Ok(()),
+    /// `code` on the heap, when it fits under the memory cap.
+    fn code(&mut self, code: Code) -> Compiled<Ref<Code>> {
+        use crate::heap::Accounted;
+        if !self.rt.fits(Code::SIZE + code.extra()) {
+            let at = code.span.0;
+            return Err(SyntaxError::stopped(crate::limits::Terminated::Memory, at));
         }
+        Ok(self.rt.heap.alloc(code))
     }
 
-    fn leave(&mut self) {
-        self.depth -= 1;
+    fn unsupported<T>(&self, what: &str, span: Span) -> Compiled<T> {
+        Err(SyntaxError::new(
+            format!("{what} is not supported"),
+            span.start,
+        ))
     }
 
     // Constants.
@@ -445,8 +478,7 @@ impl<'a> Compiler<'a, '_> {
         let mut symbols: Vec<SymbolId> = self
             .scoping()
             .get_bindings(scope)
-            .values()
-            .copied()
+            .map(|(_, symbol)| symbol)
             .collect();
         symbols.sort_unstable();
         for symbol in symbols {
@@ -486,7 +518,7 @@ impl<'a> Compiler<'a, '_> {
         for in_params in [false, true] {
             self.f().eval_nodes.remove(&(scope, in_params));
         }
-        for symbol in self.scoping().get_bindings(scope).values() {
+        for symbol in self.scoping().get_bindings(scope).map(|(_, symbol)| symbol) {
             if let Some(inst) = self.uninit[symbol.index()].take() {
                 self.f().b.drop_inst(inst);
             }
@@ -498,8 +530,7 @@ impl<'a> Compiler<'a, '_> {
     /// declaration runs.
     fn is_lexical(&self, symbol: SymbolId) -> bool {
         let flags = self.scoping().symbol_flags(symbol);
-        flags.intersects(SymbolFlags::BlockScopedVariable | SymbolFlags::Class)
-            || self.late_params[symbol.index()]
+        temporal_dead_zone(flags) || self.late_params[symbol.index()]
     }
 
     /// Whether the binding's scope is a `switch`: its declaration may be compiled and
@@ -516,7 +547,9 @@ impl<'a> Compiler<'a, '_> {
         if let Loc::Name = loc {
             return self.by_name(self.scoping().symbol_name(symbol));
         }
-        let home = front::function_scope(self.scoping(), self.scoping().symbol_scope_id(symbol));
+        let home = self
+            .scoping()
+            .function_scope(self.scoping().symbol_scope_id(symbol));
         let same_function = home == self.f().scope;
         let name = self.name_const(self.scoping().symbol_name(symbol));
         let var = match loc {
@@ -575,10 +608,7 @@ impl<'a> Compiler<'a, '_> {
         let scoping = self.scoping();
         let inside = |object: ScopeId| match scope {
             None => true,
-            Some(scope) => scoping
-                .scope_ancestors(object)
-                .skip(1)
-                .any(|up| up == scope),
+            Some(scope) => scoping.ancestors(object).skip(1).any(|up| up == scope),
         };
         let objects = self
             .dynamic
@@ -647,28 +677,10 @@ impl<'a> Compiler<'a, '_> {
             .get()
             .expect("the analysis numbers each reference");
         if let Some(symbol) = self.scoping().get_reference(reference).symbol_id() {
-            let inner = self
-                .class_inner
-                .iter()
-                .rfind(|(_, name, _)| *name == symbol);
-            if let Some(&(_, _, hidden)) = inner {
-                let cell = self.hidden(hidden);
-                let name = self.name_const(identifier.name.as_str());
-                return Resolved {
-                    var: Var::Cell(cell),
-                    name,
-                    check: true,
-                    constant: true,
-                    quiet: false,
-                    found: None,
-                };
-            }
-            let mut resolved = self.access(symbol);
-            // Inside its class a class's name is a constant.
-            resolved.constant |= self.class_names.contains(&symbol);
+            let resolved = self.access(symbol);
             return resolved;
         }
-        if identifier.name.as_str() == "arguments"
+        if identifier.name == "arguments"
             && let Some((var, owner)) = self.arguments_binding()
         {
             let name = self.name_const("arguments");
@@ -687,7 +699,7 @@ impl<'a> Compiler<'a, '_> {
                 found,
             };
         }
-        self.by_name(identifier.name.as_str())
+        self.by_name(identifier.name)
     }
 
     fn binding(&mut self, identifier: &BindingIdentifier<'a>) -> (SymbolId, Resolved) {
@@ -695,6 +707,7 @@ impl<'a> Compiler<'a, '_> {
             .symbol_id
             .get()
             .expect("the analysis numbers each binding");
+        let symbol = self.catch_names.get(&symbol).copied().unwrap_or(symbol);
         // A declaration gives the binding its value without reading the marking.
         let marking = self.uninit[symbol.index()];
         let resolved = self.access(symbol);
@@ -704,21 +717,14 @@ impl<'a> Compiler<'a, '_> {
 
     /// The binding a function declaration makes: for one in a block of sloppy code, the
     /// block's.
-    fn declared(&mut self, function: &oxc_ast::ast::Function<'a>) -> (SymbolId, Resolved) {
-        let scope = function
-            .scope_id
+    fn declared(&mut self, function: &crate::syntax::ast::Function<'a>) -> (SymbolId, Resolved) {
+        let symbol = function
+            .id
+            .as_ref()
+            .expect("a declaration has a name")
+            .symbol_id
             .get()
-            .expect("the analysis numbers each scope");
-        let symbol = match self.blocks.inner.get(&scope) {
-            Some(&symbol) => symbol,
-            None => function
-                .id
-                .as_ref()
-                .expect("a declaration has a name")
-                .symbol_id
-                .get()
-                .expect("the analysis numbers each binding"),
-        };
+            .expect("the analysis numbers each binding");
         self.binding_of(symbol)
     }
 
@@ -848,7 +854,7 @@ impl<'a> Compiler<'a, '_> {
         let completion = self.f().b.late_register();
         match program.directives.last() {
             Some(directive) => {
-                let units: Vec<u16> = directive.expression.value.encode_utf16().collect();
+                let units: Vec<u16> = directive.expression.value().units();
                 self.load_string(&units, completion);
             }
             None => self.emit(Op::LoadUndefined, &[completion]),
@@ -862,7 +868,7 @@ impl<'a> Compiler<'a, '_> {
         let Func { b, .. } = self.funcs.pop().expect("the script");
         let assembled = b.assemble(program.span.start);
         let name = JsString::from_str(&mut self.rt.heap, "");
-        Ok(self.rt.heap.alloc(Code {
+        self.code(Code {
             bytes: assembled.bytes,
             constants: assembled.constants,
             registers: assembled.registers,
@@ -879,7 +885,7 @@ impl<'a> Compiler<'a, '_> {
             source: self.source.clone(),
             span: (program.span.start, program.span.end),
             globals,
-        }))
+        })
     }
 
     /// What a script declares at its top level.
@@ -888,13 +894,12 @@ impl<'a> Compiler<'a, '_> {
         let declared = body
             .iter()
             .filter_map(|statement| declared_function(statement)?.id.as_ref()?.symbol_id.get());
-        let declared: Vec<SymbolId> = declared.collect();
+        let declared: HashSet<SymbolId> = declared.collect();
         let mut globals = Globals::default();
         let mut symbols: Vec<SymbolId> = self
             .scoping()
             .get_bindings(scope)
-            .values()
-            .copied()
+            .map(|(_, symbol)| symbol)
             .collect();
         symbols.sort_unstable();
         for symbol in symbols {
@@ -919,16 +924,16 @@ impl<'a> Compiler<'a, '_> {
 /// The function `statement` declares, also behind labels.
 fn declared_function<'s, 'a>(
     statement: &'s Statement<'a>,
-) -> Option<&'s oxc_ast::ast::Function<'a>> {
+) -> Option<&'s crate::syntax::ast::Function<'a>> {
     match statement {
         Statement::FunctionDeclaration(function) => Some(function),
         Statement::LabeledStatement(labeled) => declared_function(&labeled.body),
         Statement::ExportDeclaration(export) => match &export.declaration {
-            oxc_ast::ast::Declaration::FunctionDeclaration(function) => Some(function),
+            crate::syntax::ast::Declaration::FunctionDeclaration(function) => Some(function),
             _ => None,
         },
         Statement::ExportDefaultDeclaration(export) => match &export.declaration {
-            oxc_ast::ast::ExportDefaultDeclarationKind::FunctionDeclaration(function)
+            crate::syntax::ast::ExportDefaultDeclarationKind::FunctionDeclaration(function)
                 if function.id.is_some() =>
             {
                 Some(function)
@@ -969,6 +974,7 @@ impl Compiler<'_, '_> {
         self.hidden.push((root.scope, local));
         let id = self.hidden.len() as u32 - 1;
         self.funcs[0].captures.push((Outer::Hidden(id), local));
+        self.funcs[0].captured.insert(Outer::Hidden(id), local);
         let outside = self.outside.as_mut().expect("an eval's code");
         outside.captured.insert(register, id);
         id

@@ -1,6 +1,7 @@
-//! The bound on how deep oxc's parser recurses, which it does not bound itself. A source is
-//! read as a lexer would before it is parsed, and refused where it could make the parser
-//! recurse more than [`MAX_NESTING`] units deep.
+//! The bound on how deep oxc's parser recurses, which it does not bound itself, for what
+//! `luna-js`'s parser cannot read first: TypeScript, and the code `script.eval` is given. A
+//! module's source is read as a lexer would before it is parsed, and refused where it could
+//! make the parser recurse more than [`MAX_NESTING`] units deep.
 //!
 //! The count may only be too high, never too low. Every token that can make the parser
 //! recurse adds a unit: a bracket for as long as it is open, and a prefix operator, an
@@ -19,7 +20,21 @@
 //! brackets, strings or comments: brackets that pair up are the same either way, and are
 //! counted as the division would have them.
 
-use super::{Goal, SyntaxError};
+/// Why a source is refused: what is wrong, and the byte where.
+#[derive(Debug)]
+pub(crate) struct SyntaxError {
+    pub message: String,
+    pub offset: u32,
+}
+
+impl SyntaxError {
+    fn new(message: impl Into<String>, offset: u32) -> SyntaxError {
+        SyntaxError {
+            message: message.into(),
+            offset,
+        }
+    }
+}
 
 /// How many units deep the parser may recurse.
 pub const MAX_NESTING: u32 = 1024;
@@ -88,25 +103,20 @@ enum Before {
     Restricted,
 }
 
-/// Fails at the first place where `text` could make the parser recurse deeper than
-/// [`MAX_NESTING`] units.
-pub(super) fn check(text: &str, goal: Goal) -> Result<(), SyntaxError> {
-    scan(text, goal).run()
-}
-
-/// The most units deep `text` could make the parser recurse, or why [`check`] refuses it.
-pub(super) fn deepest(text: &str, goal: Goal) -> Result<u32, SyntaxError> {
-    let mut scan = scan(text, goal);
+/// The most units deep `text`, a module, could make the parser recurse, or why it is
+/// refused: past [`MAX_NESTING`] units, or where a `/` could start a regular expression or a
+/// division that would see different brackets.
+pub(crate) fn deepest(text: &str) -> Result<u32, SyntaxError> {
+    let mut scan = scan(text);
     scan.run()?;
     Ok(scan.deepest)
 }
 
-fn scan(text: &str, goal: Goal) -> Scan<'_> {
+fn scan(text: &str) -> Scan<'_> {
     Scan {
         text,
         bytes: text.as_bytes(),
         at: 0,
-        goal,
         levels: Vec::new(),
         outer: 0,
         units: Units::default(),
@@ -124,7 +134,6 @@ struct Scan<'a> {
     text: &'a str,
     bytes: &'a [u8],
     at: usize,
-    goal: Goal,
     levels: Vec<Level>,
     /// The units of every open level's outside, and a unit for each open bracket.
     outer: u32,
@@ -285,14 +294,6 @@ impl Scan<'_> {
             if breaks > 0 {
                 self.line_break = true;
                 self.at += breaks;
-                // An HTML-like closing comment starts a line in a script.
-                let mut after = self.at;
-                while matches!(self.byte(after), b' ' | b'\t') {
-                    after += 1;
-                }
-                if self.goal == Goal::Script && self.bytes[after..].starts_with(b"-->") {
-                    self.skip_line();
-                }
             } else if matches!(byte, b' ' | b'\t' | 0x0B | 0x0C) {
                 self.at += 1;
             } else if byte == b'/' && self.byte(at + 1) == b'/' {
@@ -305,10 +306,8 @@ impl Scan<'_> {
                     self.line_break = true;
                 }
                 self.at = end;
-            } else if (self.goal == Goal::Script && self.bytes[at..].starts_with(b"<!--"))
-                || (at == 0 && self.bytes.starts_with(b"#!"))
-            {
-                // An HTML-like opening comment in a script, or a hashbang.
+            } else if at == 0 && self.bytes.starts_with(b"#!") {
+                // A hashbang.
                 self.skip_line();
             } else if let Some(c) = self.wide_char(at).filter(|c| is_space(*c)) {
                 self.at += c.len_utf8();
@@ -471,7 +470,7 @@ impl Scan<'_> {
                 self.before = Before::Statement;
             }
             "try" | "finally" => self.before = Before::Statement,
-            "export" if self.goal == Goal::Module => self.before = Before::Statement,
+            "export" => self.before = Before::Statement,
             "default" if matches!(before, Before::Statement | Before::BlockEnd) => {
                 // `export default`, or a switch's `default:`.
                 self.units.case = true;

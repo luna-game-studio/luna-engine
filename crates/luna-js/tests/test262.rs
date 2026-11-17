@@ -121,63 +121,6 @@ fn a_tag_features_toml_does_not_classify_fails_the_run_naming_it() {
 }
 
 #[test]
-fn a_negative_test_does_not_pass_on_an_error_for_what_is_not_supported_yet() {
-    let negative = |source: &str| {
-        format!("/*---\nnegative:\n  phase: parse\n  type: SyntaxError\n---*/\n{source}\n")
-    };
-    let tests = [
-        // No syntax error, but syntax the compiler does not take yet.
-        (
-            "test/language/a/unsupported.js",
-            negative("import.source('a');"),
-        ),
-        (
-            "test/language/a/unsupported-module.js",
-            negative("import source a from 'a';").replace("---*/", "flags: [module]\n---*/"),
-        ),
-        // A syntax error in such syntax is one all the same.
-        (
-            "test/language/a/real.js",
-            negative("class A { constructor() {} constructor() {} }"),
-        ),
-        ("test/language/a/plain.js", negative("var = 1;")),
-    ];
-    let tests: Vec<(&str, &str)> = tests
-        .iter()
-        .map(|(path, source)| (*path, source.as_str()))
-        .collect();
-    let report = run(checkout("unsupported", &tests), FEATURES, "")
-        .run(2)
-        .unwrap();
-    let counts = Counts {
-        passed: 2,
-        failed: 2,
-        known: 0,
-        skipped: 0,
-    };
-    assert_eq!(report.directories["language/a"], counts);
-    let failures: Vec<&str> = report
-        .failures
-        .iter()
-        .map(|(path, _)| path.as_str())
-        .collect();
-    assert_eq!(
-        failures,
-        [
-            "test/language/a/unsupported-module.js",
-            "test/language/a/unsupported.js"
-        ]
-    );
-    assert!(
-        report.failures[1]
-            .1
-            .contains("an import phase is not supported yet"),
-        "{:?}",
-        report.failures[1]
-    );
-}
-
-#[test]
 fn a_listed_known_failure_that_passes_fails_the_run() {
     let tests = [
         ("test/language/a/passes.js", PASSES),

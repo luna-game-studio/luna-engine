@@ -67,6 +67,8 @@ intl-compiled-data = [
 
 [dependencies]
 luna-js-num = { path = "../luna-js-num" }
+# The arena `syntax` builds its tree in, which takes its chunks from the parse's budget.
+bumpalo = { version = "3.20.3", features = ["boxed", "collections"] }
 icu_locale_core = { version = "2.4.0", default-features = false, features = ["alloc"], optional = true }
 icu_locale = { version = "2.4.0", default-features = false, features = ["compiled_data"], optional = true }
 # The fallback a blob's data is looked up along.
@@ -98,14 +100,6 @@ icu_calendar = { version = "2.4.0", default-features = false, features = ["compi
 icu_time = { version = "2.4.0", default-features = false, features = ["compiled_data", "alloc"], optional = true }
 # The offsets of time zones at an instant: the IANA database, bundled.
 jiff = { version = "0.2.39", default-features = false, features = ["std", "tzdb-bundle-always"], optional = true }
-oxc_allocator = "0.158"
-oxc_ast = "0.158"
-oxc_ast_visit = "0.158"
-oxc_diagnostics = "0.158"
-oxc_parser = "0.158"
-oxc_semantic = "0.158"
-oxc_span = "0.158"
-oxc_syntax = "0.158"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Natively, every locale's compiled data of the components a web build reads from a blob, and
@@ -126,6 +120,11 @@ zerovec = { version = "0.11.9", default-features = false, optional = true }
 paste = { version = "1.0.15", optional = true }
 
 [dev-dependencies]
+# What the parser's throughput is measured beside, until oxc leaves the workspace.
+oxc_allocator = "0.158"
+oxc_parser = "0.158"
+oxc_semantic = "0.158"
+oxc_span = "0.158"
 # What a game's messages write a number with, which Intl.NumberFormat is compared with.
 luna-i18n = { path = "../luna-i18n", default-features = false }
 # Official QuickJS: what the corpus and the generated programs are compared with.

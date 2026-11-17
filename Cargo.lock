@@ -3207,6 +3207,7 @@ dependencies = [
 name = "luna-js"
 version = "0.1.0"
 dependencies = [
+ "bumpalo",
  "fixed_decimal",
  "icu_calendar",
  "icu_casemap",
@@ -3240,13 +3241,9 @@ dependencies = [
  "luna-js-oracle",
  "luna-script-rt",
  "oxc_allocator",
- "oxc_ast",
- "oxc_ast_visit",
- "oxc_diagnostics",
  "oxc_parser",
  "oxc_semantic",
  "oxc_span",
- "oxc_syntax",
  "paste",
  "serde",
  "writeable",

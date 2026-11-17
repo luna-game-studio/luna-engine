@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use luna_js_oracle::{COMMIT, Ended, Outcome, run, sources_in};
+use luna_js_oracle::{COMMIT, Compiled, Ended, Outcome, compile, run, sources_in};
 
 fn ran(source: &str) -> Outcome {
     run(source).expect("official QuickJS runs the program")
@@ -49,6 +49,22 @@ fn the_oracle_prints_what_the_program_prints_and_reports_a_thrown_constructor() 
     assert_eq!(ran("print(typeof kept)").printed, "undefined\n");
     let endless = run("for (;;) {}").unwrap_err();
     assert!(endless.contains("did not end"), "{endless}");
+}
+
+#[test]
+fn compiling_without_running_tells_a_program_from_a_syntax_error_and_a_limit() {
+    let compiled = |text: &str, module| compile(text.as_bytes(), module).unwrap();
+    // Compiled, not run: the throw does not happen.
+    assert_eq!(compiled("throw 1; print(2)", false), Compiled::Compiled);
+    assert_eq!(compiled("let x; let x;", false), Compiled::SyntaxError);
+    assert_eq!(compiled("/(/", false), Compiled::SyntaxError);
+    assert_eq!(
+        compiled("import x from 'nowhere'; export { x };", true),
+        Compiled::Compiled
+    );
+    assert_eq!(compiled("export { x };", true), Compiled::SyntaxError);
+    let deep = format!("{}1{}", "(".repeat(100_000), ")".repeat(100_000));
+    assert_eq!(compiled(&deep, false), Compiled::Limit);
 }
 
 #[test]

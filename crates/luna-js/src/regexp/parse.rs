@@ -10,10 +10,14 @@ use super::program::UNBOUNDED;
 use super::{Budget, Error, Flags, Stop};
 use crate::unicode::{self, CharSet};
 
-/// How deep disjunctions and classes may nest, the pattern's own disjunction counted, so 255
-/// groups inside one another: what keeps the parser, the compiler and the tree's release
-/// within a thread's stack.
-const MAX_DEPTH: u32 = 256;
+/// How deep disjunctions and classes may nest in units, the pattern's own disjunction
+/// counted, so 1,023 groups inside one another: as deep as a source's tree, which a pattern
+/// in a source nests in, and what keeps the parser, the compiler and the tree's release
+/// within the stack a compile of the deepest source takes.
+const MAX_DEPTH: u32 = crate::syntax::MAX_DEPTH;
+
+/// The units of a class, whose recursion takes about twice a group's stack.
+const CLASS_UNITS: u32 = 2;
 
 /// How many groups a pattern may have.
 const MAX_GROUPS: usize = 0xFFFF;
@@ -406,8 +410,8 @@ impl Parser<'_> {
         Some(unit)
     }
 
-    fn enter(&mut self) -> Result<(), Failure> {
-        self.depth += 1;
+    fn enter(&mut self, units: u32) -> Result<(), Failure> {
+        self.depth += units;
         if self.depth > MAX_DEPTH {
             self.fail("regular expression nested too deeply")
         } else {
@@ -416,7 +420,7 @@ impl Parser<'_> {
     }
 
     fn disjunction(&mut self) -> Result<Node, Failure> {
-        self.enter()?;
+        self.enter(1)?;
         // A name may be given again in another alternative of the same disjunction.
         self.open.push((self.named, self.named));
         let mut alternatives = Vec::new();
@@ -1199,7 +1203,7 @@ impl Parser<'_> {
     /// Reads a class, at its `[`.
     fn class(&mut self) -> Result<ClassSet, Failure> {
         let start = self.at;
-        self.enter()?;
+        self.enter(CLASS_UNITS)?;
         self.at += 1;
         let negate = self.eat('^');
         let mut class = if self.unicode_sets {
@@ -1216,7 +1220,7 @@ impl Parser<'_> {
             }
             class.set.invert();
         }
-        self.depth -= 1;
+        self.depth -= CLASS_UNITS;
         Ok(class)
     }
 
