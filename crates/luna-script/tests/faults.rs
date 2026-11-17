@@ -552,3 +552,43 @@ fn a_symbol_name_longer_than_1_kib_is_refused() {
     let e = r.unwrap_err();
     assert!(e.to_string().contains("1024 bytes"), "{e}");
 }
+
+/// Runs `test` of this binary alone in a process of its own with `LUNA_TEST_CHILD` set: what
+/// it printed, and whether it passed (an abort fails it without taking this process along).
+fn in_child(test: &str) -> (bool, String) {
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--nocapture"])
+        .env("LUNA_TEST_CHILD", "1")
+        .output()
+        .unwrap();
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    (out.status.success(), text)
+}
+
+/// In the child: an eval of 1,000 nested brackets on a thread of 640 KiB, which has too
+/// little stack left for that compile.
+#[test]
+fn a_deep_compile_on_a_small_thread_in_a_child() {
+    if std::env::var_os("LUNA_TEST_CHILD").is_none() {
+        return;
+    }
+    let t = std::thread::Builder::new().stack_size(640 << 10).spawn(|| {
+        let mut app = sandboxed_app();
+        enable_eval(&mut app);
+        let deep = format!("return {}1{};", "[".repeat(1000), "]".repeat(1000));
+        let r = app.invoke("script.eval", json!({ "code": deep }));
+        println!(
+            "deep compile: {:?}",
+            r.map_err(|e| (e.status(), e.to_string()))
+        );
+    });
+    t.unwrap().join().unwrap();
+}
+
+#[test]
+fn a_compile_deeper_than_the_thread_s_stack_allows_fails_without_ending_the_process() {
+    let (passed, text) = in_child("a_deep_compile_on_a_small_thread_in_a_child");
+    assert!(passed, "{text}");
+    assert!(text.contains("deep compile: Err"), "{text}");
+}

@@ -297,6 +297,7 @@ pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
     let boundary = app.boundary(&grants);
 
     let entry = format!("eval.{lang}");
+    crate::transform::fits_the_stack(&entry, code).map_err(invalid)?;
     let files = BTreeMap::from([(entry.clone(), wrap(&entry, code))]);
     let source = Source::Files(Arc::new(files));
     let program = Program::build(&source, &entry, false, false, |name| contract(app, name))

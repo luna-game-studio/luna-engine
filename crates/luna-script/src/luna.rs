@@ -182,6 +182,10 @@ fn ids(rt: &mut Runtime, v: &Value) -> Result<Vec<u32>, Exception> {
 struct Load(Arc<Program>);
 
 impl embed::Host for Load {
+    fn stack_left(&mut self) -> Option<usize> {
+        luna_script_rt::stack_left()
+    }
+
     fn load_module(
         &mut self,
         referrer: &str,

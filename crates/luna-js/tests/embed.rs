@@ -506,6 +506,37 @@ fn handling_rejected_promises_takes_time_linear_in_their_number() {
     );
 }
 
+/// A host that says the thread has `.0` bytes of native stack left.
+struct Short(usize);
+
+impl luna_js::embed::Host for Short {
+    fn stack_left(&mut self) -> Option<usize> {
+        Some(self.0)
+    }
+}
+
+#[test]
+fn a_compile_deeper_than_the_stack_the_host_says_is_left_throws_the_overflow() {
+    let mut rt = Runtime::new();
+    rt.set_host(Box::new(Short(256 << 10)));
+    let mut cx = rt.context();
+    assert_eq!(shown(&mut cx, "eval('[[[1]]]').flat(2)[0]"), "1");
+    let deep = format!("eval('{}1{}')", "[".repeat(1000), "]".repeat(1000));
+    let Error::Thrown(thrown) = failure(&mut cx, &deep) else {
+        panic!("a thrown value");
+    };
+    assert!(cx.is_stack_overflow(&thrown.value), "{}", thrown.message);
+    let deep = format!(
+        "new Function('return {}1{}')",
+        "[".repeat(1000),
+        "]".repeat(1000)
+    );
+    let Error::Thrown(thrown) = failure(&mut cx, &deep) else {
+        panic!("a thrown value");
+    };
+    assert!(cx.is_stack_overflow(&thrown.value), "{}", thrown.message);
+}
+
 struct Clock(Option<f64>, TimeZone);
 
 impl luna_js::embed::Host for Clock {

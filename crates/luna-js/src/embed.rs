@@ -106,6 +106,14 @@ pub trait Host: Send {
         Vec::new()
     }
 
+    /// How many bytes of the native stack are left to the thread the runtime runs on, below
+    /// the caller, or `None` when the host does not know. A compile that would take more
+    /// (by how deep its source nests) throws the `RangeError` of a stack overflow instead of
+    /// overflowing the thread's stack. The default does not know.
+    fn stack_left(&mut self) -> Option<usize> {
+        None
+    }
+
     /// The current time in milliseconds since 1970-01-01 UTC, or `None` when the host
     /// gives no clock: then what reads it (`Date.now`, `new Date()`, `Date()`) throws a
     /// `TypeError`.
