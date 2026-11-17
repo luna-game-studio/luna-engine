@@ -266,7 +266,8 @@ impl<'a> Compiler<'a, '_> {
     /// The scope `scope` and those around it as the function being compiled reaches them,
     /// made the first time a call in them asks; `own` adds the bytes of what is made.
     fn eval_node(&mut self, scope: ScopeId, own: &mut u64) -> Compiled<Option<Rc<EvalNode>>> {
-        // The body's lexical declarations are not yet in scope in the parameters.
+        // Only the parameters and the function's own name are in scope in the parameters:
+        // the body's declarations are in a scope of their own.
         let in_params = self.f().in_params && scope == self.f().scope;
         if let Some(node) = self.f().eval_nodes.get(&(scope, in_params)) {
             return Ok(Some(node.clone()));
@@ -284,11 +285,11 @@ impl<'a> Compiler<'a, '_> {
             if !matches!(self.locs[symbol.index()], Some(Loc::Cell(_))) {
                 continue;
             }
-            let flags = self.scoping().symbol_flags(symbol);
-            if in_params && flags.intersects(SymbolFlags::BlockScopedVariable | SymbolFlags::Class)
-            {
+            let index = symbol.index();
+            if in_params && !self.late_params[index] && !self.callee_names[index] {
                 continue;
             }
+            let flags = self.scoping().symbol_flags(symbol);
             let name = self.rt.name(self.scoping().symbol_name(symbol));
             let register = self.cell_of(Outer::Symbol(symbol));
             let import = flags.contains(SymbolFlags::Import);

@@ -372,3 +372,34 @@ fn the_function_of_an_eval_counts_what_it_captures() {
         "{all} against {nothing}"
     );
 }
+
+#[test]
+fn a_var_an_eval_declares_in_parameters_is_apart_from_the_bodys_var_of_the_name() {
+    let printed = run("var x = 'outside', probe;
+         var arrow = (a = eval('var x = \"param\"'), read = () => x) => {
+             var x = 'body';
+             probe = () => x;
+             return read();
+         };
+         print(arrow(), probe(), x);
+         function plain(a = eval('var x = \"param\"'), read = () => x) {
+             var x = 'body';
+             probe = () => x;
+             return read();
+         }
+         print(plain(), probe(), x);
+         var unshadowed = (a = eval('var y = \"param\"'), read = () => y) => {
+             probe = () => y;
+             return read();
+         };
+         print(unshadowed(), probe(), typeof y);
+         var args = (a = eval('var arguments = \"param\"'), read = () => arguments) => {
+             var arguments = 'body';
+             return [arguments, read()];
+         };
+         print(args());");
+    assert_eq!(
+        printed,
+        "param body outside\nparam body outside\nparam param undefined\nbody,param\n"
+    );
+}
