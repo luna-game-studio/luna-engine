@@ -18,6 +18,13 @@ use crate::realm::Realm;
 use crate::runtime::{Exception, Runtime};
 use crate::string::JsString;
 
+pub use crate::ic::{Counts, IcStats, PropertyCounts, without_caches};
+
+/// What the inline caches of `rt` did so far: the hits and misses of each kind of site.
+pub fn ic_stats(rt: &Runtime) -> IcStats {
+    rt.ic.stats
+}
+
 /// What `print` wrote: the host data of a test host's realm.
 #[derive(Default)]
 struct Printed(Mutex<String>);

@@ -187,8 +187,17 @@ struct Lexical {
 /// The template objects of one code's tagged templates: each site's constant and object.
 type Sites = Vec<(u32, Value)>;
 
+/// The identity the next realm takes: what an inline cache tells realms apart by.
+static NEXT_REALM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_realm() -> u64 {
+    NEXT_REALM.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// A realm.
 pub struct Realm {
+    /// Never another realm's.
+    id: u64,
     /// Each intrinsic, or `undefined` until it is created.
     intrinsics: [Value; Intrinsic::COUNT],
     /// The global object.
@@ -231,6 +240,34 @@ impl Realm {
         self.global.clone()
     }
 
+    /// The realm's identity, never another realm's.
+    pub(crate) fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// The global object.
+    pub(crate) fn global_value(&self) -> &Value {
+        &self.global
+    }
+
+    /// How many lexical bindings the global declarative record has.
+    pub(crate) fn lexical_count(&self) -> u32 {
+        self.lexicals.len() as u32
+    }
+
+    /// The variable reference of the lexical binding at `index`.
+    pub(crate) fn lexical_at(&self, index: u32) -> Option<&Value> {
+        self.lexicals
+            .get(index as usize)
+            .map(|lexical| &lexical.cell)
+    }
+
+    /// Where the lexical binding `atom` is, and whether it is a constant.
+    pub(crate) fn lexical_index(&self, atom: crate::atom::Atom) -> Option<(u32, bool)> {
+        let index = *self.lexical_index.get(&atom)?;
+        Some((index, self.lexicals[index as usize].constant))
+    }
+
     /// The template object of the site `key`: the bits of its code as a value, and its
     /// constant.
     pub(crate) fn template(&self, (code, site): (u64, u32)) -> Option<Value> {
@@ -267,7 +304,7 @@ impl Realm {
 }
 
 impl Accounted for Realm {
-    const SIZE: u64 = 264 + 8 * Intrinsic::COUNT as u64;
+    const SIZE: u64 = 272 + 8 * Intrinsic::COUNT as u64;
 
     fn extra(&self) -> u64 {
         40 * self.lexicals.len() as u64
@@ -324,6 +361,7 @@ impl Trace for Realm {
             .map(|(key, module)| (key.clone(), copier.value(module)))
             .collect();
         Realm {
+            id: next_realm(),
             intrinsics: std::array::from_fn(|which| copier.value(&self.intrinsics[which])),
             global: copier.value(&self.global),
             lexicals,
@@ -352,6 +390,7 @@ impl Runtime {
         // Making the intrinsics costs a script no fuel, and cannot fail for want of it.
         self.charging = false;
         let realm = self.heap.alloc(Realm {
+            id: next_realm(),
             intrinsics: [const { Value::UNDEFINED }; Intrinsic::COUNT],
             global: Value::UNDEFINED,
             lexicals: Vec::new(),

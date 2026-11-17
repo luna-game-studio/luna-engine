@@ -674,7 +674,9 @@ impl Runtime {
             | Op::Le
             | Op::Gt
             | Op::Ge => {
-                set!(0, self.binary(op, &get!(1), &get!(2))?)
+                let (x, y) = (get!(1), get!(2));
+                self.note_operands(code, a[3], &x, &y);
+                set!(0, self.binary(op, &x, &y)?)
             }
             Op::In => {
                 let (key, object) = (get!(1), get!(2));
@@ -682,7 +684,10 @@ impl Runtime {
                     return Err(self.type_error("the right-hand side of 'in' is not an object"));
                 };
                 let key = self.to_property_key(&key)?;
-                set!(0, Value::boolean(self.has_property(&object, key.atom())?))
+                set!(
+                    0,
+                    Value::boolean(self.has_cached(code, a[3], &object, key.atom())?)
+                )
             }
             Op::InstanceOf => set!(0, Value::boolean(self.instance_of(&get!(1), &get!(2))?)),
             Op::Neg | Op::Plus | Op::BitNot | Op::Inc | Op::Dec | Op::ToNumeric => {
@@ -700,8 +705,11 @@ impl Runtime {
                 set!(0, self.key_value(&key))
             }
 
-            Op::GetField => set!(0, self.get_v(&get!(1), code.name(a[2]).atom())?),
-            Op::SetField => self.set_v(&get!(0), code.name(a[1]), get!(2), code.strict)?,
+            Op::GetField => set!(
+                0,
+                self.get_cached(code, a[3], &get!(1), code.name(a[2]).atom())?
+            ),
+            Op::SetField => self.set_cached(code, a[3], &get!(0), code.name(a[1]), get!(2))?,
             Op::GetElem => {
                 let (object, key) = (get!(1), get!(2));
                 let value = match self.fast_element(&object, &key) {
@@ -709,7 +717,7 @@ impl Runtime {
                     None => {
                         self.nullish_base(&object, &key, "read")?;
                         let key = self.to_property_key(&key)?;
-                        self.get_v(&object, key.atom())?
+                        self.get_cached(code, a[3], &object, key.atom())?
                     }
                 };
                 set!(0, value)
@@ -718,7 +726,7 @@ impl Runtime {
                 let (object, key) = (get!(0), get!(1));
                 self.nullish_base(&object, &key, "set")?;
                 let key = self.to_property_key(&key)?;
-                self.set_v(&object, &key, get!(2), code.strict)?
+                self.set_cached(code, a[3], &object, &key, get!(2))?
             }
             Op::DeleteField | Op::DeleteElem => {
                 let object = get!(1);
@@ -789,14 +797,14 @@ impl Runtime {
 
             Op::GetGlobal | Op::GetGlobalOrUndefined => {
                 let name = code.name(a[1]);
-                let value = match self.get_global(name)? {
+                let value = match self.get_global_cached(code, a[2], name)? {
                     Some(value) => value,
                     None if op == Op::GetGlobal => return Err(self.not_defined(name)),
                     None => Value::UNDEFINED,
                 };
                 set!(0, value)
             }
-            Op::SetGlobal => self.set_global(code.name(a[0]), get!(1), code.strict)?,
+            Op::SetGlobal => self.set_global_cached(code, a[2], code.name(a[0]), get!(1))?,
             Op::InitGlobal => self.init_global(code.name(a[0]), get!(1)),
             Op::HasGlobal => set!(0, Value::boolean(self.has_global(code.name(a[1]))?)),
             Op::DeleteGlobal => set!(0, Value::boolean(self.delete_global(code.name(a[1]))?)),
@@ -1287,6 +1295,7 @@ impl Runtime {
         let constructs = matches!(op, Op::Construct | Op::ConstructArray);
         let register = |register: u32| base + register as usize;
         let function = self.stack[register(callee)].clone();
+        self.note_call(code, slot, &function);
         let callable = match constructs {
             true => self.is_constructor(&function),
             false => self.is_callable(&function),

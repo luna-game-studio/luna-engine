@@ -762,6 +762,8 @@ pub struct Code {
     pub span: (u32, u32),
     /// What a script declares at the top level.
     pub globals: Globals,
+    /// What each feedback slot remembers.
+    pub(crate) ic: Box<crate::ic::Feedback>,
 }
 
 /// The global declarations of a script.
@@ -782,7 +784,7 @@ pub struct Globals {
 }
 
 impl Accounted for Code {
-    const SIZE: u64 = 272;
+    const SIZE: u64 = 280;
 
     fn extra(&self) -> u64 {
         let tables = 16 * self.constants.len() + 16 * self.handlers.len();
@@ -797,6 +799,7 @@ impl Accounted for Code {
             .sum();
         (self.bytes.len() + tables + calls + self.positions.len() + self.feedback.len()) as u64
             + scopes
+            + self.ic.size()
     }
 }
 
@@ -841,6 +844,7 @@ impl Trace for Code {
             source: copier.cell(&self.source),
             span: self.span,
             globals,
+            ic: Box::new(crate::ic::Feedback::new(&self.feedback)),
         }
     }
 }

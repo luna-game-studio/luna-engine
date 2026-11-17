@@ -131,6 +131,8 @@ pub struct Runtime {
     /// The data Intl's constructors read.
     #[cfg(feature = "intl")]
     pub(crate) intl_data: Arc<crate::intl::Data>,
+    /// The inline caches' runtime-wide state.
+    pub(crate) ic: crate::ic::Caches,
 }
 
 /// `message` with each word longer than 64 characters cut to its first 64, as a name in a
@@ -229,6 +231,7 @@ impl Runtime {
             overflow: None,
             #[cfg(feature = "intl")]
             intl_data: Arc::new(crate::intl::Data::compiled()),
+            ic: crate::ic::Caches::new(),
         };
         match limits.fuel {
             Fuel::Unlimited => rt.fuel = u64::MAX,

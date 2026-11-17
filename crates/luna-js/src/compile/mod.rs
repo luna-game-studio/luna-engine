@@ -414,8 +414,9 @@ impl<'a> Compiler<'a, '_> {
     }
 
     /// `code` on the heap, when it fits under the memory cap.
-    fn code(&mut self, code: Code) -> Compiled<Ref<Code>> {
+    fn code(&mut self, mut code: Code) -> Compiled<Ref<Code>> {
         use crate::heap::Accounted;
+        code.ic = Box::new(crate::ic::Feedback::new(&code.feedback));
         if !self.rt.fits(Code::SIZE + code.extra()) {
             let at = code.span.0;
             return Err(SyntaxError::stopped(crate::limits::Terminated::Memory, at));
@@ -885,6 +886,7 @@ impl<'a> Compiler<'a, '_> {
             source: self.source.clone(),
             span: (program.span.start, program.span.end),
             globals,
+            ic: Default::default(),
         })
     }
 

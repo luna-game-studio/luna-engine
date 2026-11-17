@@ -30,6 +30,7 @@ pub mod front;
 pub mod fuzz;
 #[allow(unsafe_code)]
 pub mod heap;
+mod ic;
 pub mod interp;
 #[cfg(feature = "intl")]
 pub mod intl;
