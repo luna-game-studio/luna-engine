@@ -517,7 +517,9 @@ impl<'a> Compiler<'a, '_> {
             self.read_here(resolved, value);
             let register = self.temp();
             let loc = match self.locs[index] {
-                Some(Loc::Cell(_)) => {
+                Some(Loc::Cell(cell)) => {
+                    let hidden = self.hide(cell);
+                    self.param_cells.insert(symbol, hidden);
                     self.emit(Op::NewRef, &[register]);
                     self.emit(Op::StoreRef, &[register, value]);
                     Loc::Cell(register)

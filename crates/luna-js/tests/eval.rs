@@ -522,3 +522,21 @@ fn a_syntax_error_at_a_lone_surrogate_is_at_its_code_unit_and_names_an_unexpecte
     let (message, at) = error("eval('/\\uD800\\uD800[b-a]/')");
     assert_eq!(at, error("eval('/ab[b-a]/')").1, "{message}");
 }
+
+#[test]
+fn an_eval_in_the_body_declares_a_var_named_as_a_parameter_in_the_bodys_scope() {
+    let printed = run("function kind(get) { try { return String(get()); } catch (e) { return e.constructor.name; } }
+         print(kind(() => (function (a, b = 1) { eval('var a = 11'); return a; })(4)),
+               kind(() => (function (a = 1) { eval('var a = 11'); return a; })(4)),
+               kind(() => (function (a, b = 1) { eval('function a() {}'); return typeof a; })(4)));
+         print(kind(() => ((a, b = 1) => { eval('var a = 11'); return a; })(4)),
+               kind(() => ((a, b = 1) => { eval('function a() {}'); return typeof a; })(4)),
+               kind(() => (function (a, b = 1) { { eval('var a = 11'); } return (() => a)(); })(4)));
+         print(kind(() => (function (a, b = () => a) { eval('var a = 11'); return [a, b(), delete a, a]; })(4)));
+         print(kind(() => (function (a, b = 1) { let c; eval('var c = 11'); return c; })(4)),
+               kind(() => (function (a = eval('var a = 5')) { return a; })()));");
+    assert_eq!(
+        printed,
+        "11 11 function\n11 function 11\n11,4,true,4\nSyntaxError SyntaxError\n"
+    );
+}
