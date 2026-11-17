@@ -48,7 +48,7 @@ pub(crate) fn function_module(
     js: &str,
     link: impl Fn(&str) -> Option<String>,
 ) -> Result<FunctionModule, String> {
-    crate::transform::fits_the_stack(name, js)?;
+    crate::transform::fits_the_stack(name, js, true)?;
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, js, SourceType::mjs()).parse();
     if let Some(e) = parsed.diagnostics.errors().next() {

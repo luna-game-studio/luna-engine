@@ -28,6 +28,7 @@ mod inline;
 mod library;
 mod luna;
 mod module;
+mod nesting;
 mod raw;
 mod replica;
 mod source;

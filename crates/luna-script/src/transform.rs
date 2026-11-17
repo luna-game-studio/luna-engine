@@ -179,42 +179,47 @@ pub(crate) fn snap(throws: &[Throw], line: usize, col: usize) -> (usize, usize) 
 
 /// Refuses `text`, file `path`, where parsing it could overflow the thread's stack: nested
 /// past what the engine compiles, or deeper than the stack left holds where the platform
-/// says how much is left. TypeScript, which the engine's parser cannot read to its end, is
-/// held to the deepest compile.
-pub(crate) fn fits_the_stack(path: &str, text: &str) -> Result<(), String> {
+/// says how much is left. A JavaScript `module` is read by `luna-js`'s parser, which bounds
+/// its own depth, and refused at its first error, which `luna-js` would refuse too.
+/// TypeScript and the code of `script.eval`, which that parser cannot read, are scanned for
+/// how deep they could make a parser recurse.
+pub(crate) fn fits_the_stack(path: &str, text: &str, module: bool) -> Result<(), String> {
     use luna_js::syntax::{Arena, Context, Error, Exhausted, Goal, Source, Unbounded, parse};
     let left = luna_script_rt::stack_left();
-    let overflow = |left: usize| {
+    let most = left.and_then(luna_js::front::depth_for_stack);
+    let overflow = || {
         Err(format!(
             "RangeError: Maximum call stack size exceeded: parsing {path} nests deeper than \
              the {} KiB left of the thread's stack hold",
-            left >> 10
+            left.unwrap_or(0) >> 10
         ))
     };
+    let syntax_error = |message: &str, offset: u32| {
+        let (line, col) = line_col(text, offset);
+        Err(format!(
+            "SyntaxError: {message}\n    at {path}:{line}:{col}"
+        ))
+    };
+    if !module || path.ends_with(".ts") {
+        return match crate::nesting::deepest(text) {
+            Err(e) => syntax_error(&e.message, e.offset),
+            Ok(deepest) if most.is_some_and(|most| deepest > most) => overflow(),
+            Ok(_) => Ok(()),
+        };
+    }
     let Ok(source) = Source::new(text) else {
-        return Ok(());
+        return syntax_error("the source is too long", 0);
     };
     let context = Context {
-        max_depth: left.and_then(luna_js::front::depth_for_stack),
+        max_depth: most,
         ..Context::default()
     };
     let arena = Arena::new();
     match parse(&arena, &source, Goal::Module, &context, &mut Unbounded) {
         Ok(_) => Ok(()),
-        Err(Error::Exhausted(Exhausted::Stack)) => overflow(left.unwrap_or(0)),
-        Err(Error::Syntax(e)) if e.message == "the source is nested too deeply" => {
-            let (line, col) = line_col(text, e.span.start);
-            Err(format!(
-                "SyntaxError: {}\n    at {path}:{line}:{col}",
-                e.message
-            ))
-        }
-        Err(_) => match left {
-            Some(left) if path.ends_with(".ts") && left < luna_js::front::DEEPEST_COMPILE_STACK => {
-                overflow(left)
-            }
-            _ => Ok(()),
-        },
+        Err(Error::Syntax(e)) => syntax_error(&e.message, e.span.start),
+        Err(Error::Exhausted(Exhausted::Stack)) => overflow(),
+        Err(Error::Exhausted(why)) => Err(format!("parsing {path} stopped: {why:?}")),
     }
 }
 
@@ -708,7 +713,7 @@ pub(crate) fn transform_with(
         SourceType::mjs()
     }
     .with_module(true);
-    fits_the_stack(path, text)?;
+    fits_the_stack(path, text, true)?;
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, text, source_type).parse();
     first_error(path, text, parsed.diagnostics.errors())?;
