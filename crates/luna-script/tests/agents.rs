@@ -380,7 +380,7 @@ fn script_eval_runs_on_luna_js_by_default() {
     let mut app = eval_app();
     let r = eval_with(&mut app, "for (;;) {}", json!({ "fuel": 100_000 })).unwrap_err();
     assert_eq!(r.status(), status::LIMIT, "{r}");
-    // luna-js counts fuel in units, QuickJS-NG in checkpoints.
+    // luna-js counts fuel in units.
     assert!(r.to_string().contains("units per frame"), "{r}");
 }
 

@@ -15,7 +15,5 @@ luna-abi = { path = "../luna-abi" }
 libc = "0.2"
 
 [dev-dependencies]
-# The reference: what the interpreter makes of the same numbers.
-rquickjs = { version = "0.14.0", features = ["disable-assertions", "loader", "parallel"] }
-# The interpreter whose arrays and maps compiled code's must match.
+# The interpreter whose numbers, arrays and maps compiled code's must match.
 luna-js = { path = "../luna-js", default-features = false }

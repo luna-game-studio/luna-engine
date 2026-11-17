@@ -1,6 +1,6 @@
 //! The differential fuzzer: functions generated inside the compiled subset run interpreted
-//! (QuickJS-NG with `luna.math`), compiled and through the typed tier, and give the same
-//! columns, events, results and faults, bit for bit; no compiled run panics.
+//! (luna-js), compiled and through the typed tier, and give the same columns, events, results
+//! and faults, bit for bit; no compiled run panics.
 
 mod common;
 

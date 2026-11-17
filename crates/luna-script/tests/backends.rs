@@ -34,15 +34,6 @@ fn luna_js_runs_trusted_and_sandboxed_modules_by_default_natively() {
     assert_eq!(backend_on(false, None, true), Ok(Backend::Luna));
 }
 
-#[test]
-fn quickjs_ng_runs_only_when_luna_script_backend_asks_for_it() {
-    assert!(!backends().contains(&Backend::QuickJs));
-    assert_eq!(
-        chosen(Some("quickjs")),
-        r#"trusted: "quickjs"; sandboxed: "quickjs""#
-    );
-}
-
 /// What a trusted and a sandboxed module run on in a process of their own, so the variable
 /// reaches no other test, with `LUNA_SCRIPT_BACKEND` set to `backend` or unset.
 fn chosen(backend: Option<&str>) -> String {
@@ -89,30 +80,38 @@ fn luna_js_is_built_natively_and_selected_by_luna_script_backend_luna() {
 }
 
 #[test]
-fn the_backends_are_quickjs_ng_luna_js_and_the_browsers() {
+fn the_backends_are_luna_js_and_the_browsers() {
     assert_eq!(backends(), [Backend::Luna]);
-    for backend in [Backend::QuickJs, Backend::Luna, Backend::Browser] {
+    for backend in [Backend::Luna, Backend::Browser] {
         // The match names every backend there is.
         let name = match backend {
-            Backend::QuickJs => "quickjs",
             Backend::Luna => "luna",
             Backend::Browser => "browser",
         };
         assert_eq!(backend.name(), name);
     }
-    // In a process of its own, so the variable reaches no other test.
+    // A backend no build has is refused.
+    for other in ["quickjs", "v8"] {
+        let why = format!("LUNA_SCRIPT_BACKEND is `{other}`; it is `luna` or `browser`");
+        let text = refused(other);
+        assert!(text.contains(&why), "{text}");
+    }
+}
+
+/// What a module's load prints with `LUNA_SCRIPT_BACKEND` set to `backend`, which it refuses,
+/// in a process of its own so the variable reaches no other test.
+fn refused(backend: &str) -> String {
     let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
             "the_backends_a_trusted_and_a_sandboxed_module_and_an_eval_run_on",
         ])
-        .env("LUNA_SCRIPT_BACKEND", "v8")
+        .env("LUNA_SCRIPT_BACKEND", backend)
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(!out.status.success(), "the module loaded: {text}");
-    let why = "LUNA_SCRIPT_BACKEND is `v8`; it is `quickjs`, `luna` or `browser`";
-    assert!(text.contains(why), "{text}");
+    text
 }
 
 #[test]
@@ -342,10 +341,10 @@ fn chunk_calls(backend: Backend) -> Vec<[u32; 3]> {
 
 #[test]
 fn a_system_sees_the_same_calls_of_run_on_every_backend() {
-    let quickjs = chunk_calls(Backend::QuickJs);
-    assert!(quickjs.iter().any(|&[_, len, _]| len > 1), "{quickjs:?}");
+    let luna = chunk_calls(Backend::Luna);
+    assert!(luna.iter().any(|&[_, len, _]| len > 1), "{luna:?}");
     for backend in backends() {
-        assert_eq!(chunk_calls(backend), quickjs, "{backend:?}");
+        assert_eq!(chunk_calls(backend), luna, "{backend:?}");
     }
 }
 
@@ -423,7 +422,7 @@ fn a_sandboxed_module_on_luna_js_faults_with_limit_out_of_fuel_memory_and_stack(
 }
 
 #[test]
-fn a_trusted_module_on_luna_js_overflows_its_stack_with_a_range_error_like_quickjs_ng() {
+fn a_trusted_module_on_luna_js_overflows_its_stack_with_a_catchable_range_error() {
     let js = r#"
         import { capability } from "luna";
         export function load() {
@@ -437,29 +436,28 @@ fn a_trusted_module_on_luna_js_overflows_its_stack_with_a_range_error_like_quick
           });
         }
         "#;
-    for backend in [Backend::QuickJs, Backend::Luna] {
-        let mut app = app();
-        with_backend(backend, || script(&mut app, "t.deep", "", js).unwrap());
-        let caught = app.invoke("deep.probe.get", json!({}));
-        assert_eq!(caught, Ok(json!({ "caught": "RangeError" })), "{backend:?}");
-        let fault = app
-            .invoke("deep.fault.get", json!({}))
-            .unwrap_err()
-            .to_string();
-        assert!(fault.contains("RangeError"), "{backend:?}: {fault}");
-        assert!(!fault.starts_with("LIMIT"), "{backend:?}: {fault}");
-    }
+    let mut app = app();
+    with_backend(Backend::Luna, || {
+        script(&mut app, "t.deep", "", js).unwrap()
+    });
+    let caught = app.invoke("deep.probe.get", json!({}));
+    assert_eq!(caught, Ok(json!({ "caught": "RangeError" })));
+    let fault = app
+        .invoke("deep.fault.get", json!({}))
+        .unwrap_err()
+        .to_string();
+    assert!(fault.contains("RangeError"), "{fault}");
+    assert!(!fault.starts_with("LIMIT"), "{fault}");
 }
 
 #[test]
 fn luna_js_is_built_for_wasm32_and_runs_sandboxed_modules_there_when_chosen() {
     assert!(Backend::Luna.built_on(true) && Backend::Luna.built_on(false));
     assert!(!Backend::Browser.built_on(false));
-    // The web build: luna-js for sandboxed modules and evals unless QuickJS-NG is chosen, and
-    // the browser's engine for trusted modules unless another is.
+    // The web build: luna-js for sandboxed modules and evals, and the browser's engine for
+    // trusted modules unless luna-js is chosen.
     let web = |chosen, sandboxed| backend_on(true, chosen, sandboxed);
     assert_eq!(web(None, true), Ok(Backend::Luna));
-    assert_eq!(web(Some(Backend::QuickJs), true), Ok(Backend::QuickJs));
     assert_eq!(web(Some(Backend::Browser), true), Ok(Backend::Luna));
     assert_eq!(web(None, false), Ok(Backend::Browser));
     assert_eq!(web(Some(Backend::Luna), false), Ok(Backend::Luna));

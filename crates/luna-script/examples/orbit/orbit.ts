@@ -2,7 +2,7 @@
 // stepped by a fixed-step system with transcendental `Math` functions (pow, sin, cos, atan2,
 // hypot, exp, log1p, tanh, cbrt). Its manifest says `determinism = "platform"`, so these are
 // luna.math's and the bodies move the same on every backend and target; without it they would
-// drift apart between QuickJS-NG, the compiled form and the browser. A capability spawns bodies
+// drift apart between the compiled form and the browser. A capability spawns bodies
 // as children of the singleton.
 
 import { capability, component, f64, singleton, system, Status } from "luna";

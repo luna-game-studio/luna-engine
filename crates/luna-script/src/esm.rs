@@ -272,7 +272,7 @@ impl FunctionModule {
 mod tests {
     use super::*;
 
-    /// Evaluates the function forms of `modules` (imports by module name) on QuickJS-NG through a
+    /// Evaluates the function forms of `modules` (imports by module name) on `luna-js` through a
     /// loader that runs each once, and returns `expr` over `m`, the namespace of the first one.
     fn run(modules: &[(&str, &str)], expr: &str) -> String {
         let defs: Vec<String> = modules
@@ -292,14 +292,11 @@ mod tests {
             defs.join(",\n"),
             quote(modules[0].0)
         );
-        let rt = rquickjs::Runtime::new().unwrap();
-        let ctx = rquickjs::Context::full(&rt).unwrap();
-        ctx.with(|ctx| {
-            ctx.eval::<String, _>(script).unwrap_or_else(|_| {
-                let e = ctx.catch();
-                panic!("{e:?}")
-            })
-        })
+        let mut rt = luna_js::Runtime::new();
+        let mut cx = rt.context();
+        let value = cx.eval("modules.js", &script);
+        let value = value.unwrap_or_else(|e| panic!("{e:?}"));
+        cx.text(&value)
     }
 
     #[test]

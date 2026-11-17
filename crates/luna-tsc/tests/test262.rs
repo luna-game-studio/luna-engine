@@ -1,7 +1,7 @@
 //! The test262 tests of the built-ins the compiled subset admits, vendored under `tests/test262/`
 //! with test262's licence and harness (the commit is in `tests/test262/UPSTREAM`). Each test is
 //! the body of a capability of one module, with the harness in the subset's form; a test whose
-//! capability compiles runs interpreted (QuickJS-NG with `luna.math`) and compiled and must pass
+//! capability compiles runs interpreted (luna-js) and compiled and must pass
 //! in both. Every other test is skipped with its reason, listed in `tests/test262/skipped.lock`,
 //! and the count may only fall.
 

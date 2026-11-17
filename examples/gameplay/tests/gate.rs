@@ -6,7 +6,7 @@
 //! trigger events, which `game.combat.track` turns into 1,000 written `Inside`s), and each
 //! zone's timer fires twice (2,000 events, which `game.combat.apply_damage` turns into 10,000
 //! hits on 5,000 creatures). The step is timed with the module compiled, through the typed
-//! tier, interpreted on QuickJS-NG, and without it; the two systems' time is the step's less the
+//! tier, interpreted on luna-js, and without it; the two systems' time is the step's less the
 //! step without them. The typed tier's gate steps its three Apps in turn.
 
 use std::path::Path;
@@ -201,7 +201,7 @@ fn combat_app(combat: bool, library: Option<&Path>) -> (App, Entity) {
 
 #[test]
 #[ignore = "timing gate: release build, pinned"]
-fn game_combat_s_two_systems_with_1000_zones_and_10000_hits_a_step_run_at_least_10x_faster_compiled_than_on_quickjs()
+fn game_combat_s_two_systems_with_1000_zones_and_10000_hits_a_step_run_at_least_10x_faster_compiled_than_on_luna_js()
  {
     let built = luna_script::testing::build_library(script_app, "scripts/combat").unwrap();
     let report = built.output.report.json();
@@ -221,12 +221,12 @@ fn game_combat_s_two_systems_with_1000_zones_and_10000_hits_a_step_run_at_least_
     let (c, i) = (compiled - without, interpreted - without);
     println!(
         "game.combat, {ZONES} zones and {} hits a step: compiled {compiled:.3} ms a step, \
-         QuickJS-NG {interpreted:.3} ms, without the module {without:.3} ms; its two systems \
-         {c:.3} ms compiled, {i:.3} ms on QuickJS-NG ({:.1}x)",
+         luna-js {interpreted:.3} ms, without the module {without:.3} ms; its two systems \
+         {c:.3} ms compiled, {i:.3} ms on luna-js ({:.1}x)",
         ZONES * INSIDE * FIRES,
         i / c
     );
-    assert!(i >= 10.0 * c, "compiled {c:.3} ms, QuickJS-NG {i:.3} ms");
+    assert!(i >= 10.0 * c, "compiled {c:.3} ms, luna-js {i:.3} ms");
 }
 
 #[test]

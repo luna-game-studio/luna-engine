@@ -611,9 +611,7 @@ fn a_checked_entry_with_scalar_arguments_costs_at_most_1_us() {
     let before = compiled_calls();
     let entry = us_per_call(&mut compiled);
     let interpreted = us_per_call(&mut counter(&manifest, None));
-    println!(
-        "scaled from QuickJS-NG: {entry:.3} us through its checked entry, {interpreted:.3} us interpreted"
-    );
+    println!("{entry:.3} us through its checked entry, {interpreted:.3} us interpreted");
     assert!(compiled_calls() >= before + 5_000_000);
     assert!(entry <= 1.0, "a checked entry costs {entry:.3} us");
 }

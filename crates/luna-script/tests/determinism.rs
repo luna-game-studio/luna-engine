@@ -170,17 +170,11 @@ fn orbit_hash(library: Option<std::path::PathBuf>) -> u32 {
 
 #[test]
 fn orbit_is_platform_deterministic_interpreted_and_compiled() {
-    assert_eq!(orbit_hash(None), 0xf6f07fed, "interpreted on QuickJS-NG");
+    assert_eq!(orbit_hash(None), 0xf6f07fed, "interpreted on luna-js");
     let library = build_library(orbit_app, "examples/orbit").unwrap().library;
     let calls = compiled_calls();
     assert_eq!(orbit_hash(Some(library)), 0xf6f07fed, "compiled");
     assert!(compiled_calls() > calls, "the step ran interpreted");
-    // Without `platform` the two forms drift apart: QuickJS-NG's own `Math.sin` is not
-    // luna.math's.
-    let mut app = mathbits_app(Backend::QuickJs);
-    let (luna, engine) = (results(&mut app, "sin"), results(&mut app, "engine_sin"));
-    let differ = luna.iter().zip(&engine).filter(|(l, e)| !same(l[2], e[2]));
-    assert!(differ.count() > 0, "QuickJS-NG's Math.sin is luna.math's");
 }
 
 #[test]
@@ -197,14 +191,6 @@ fn luna_math_on_luna_js_is_the_engines_own_math() {
     let (luna, engine) = (results(&mut app, "sin"), results(&mut app, "engine_sin"));
     let differ = luna.iter().zip(&engine).filter(|(l, e)| !same(l[2], e[2]));
     assert_eq!(differ.count(), 0, "luna-js's Math.sin is luna.math's");
-}
-
-#[test]
-fn the_orbit_hash_is_the_same_on_luna_js_and_on_quickjs_ng_with_luna_math() {
-    for backend in [Backend::QuickJs, Backend::Luna] {
-        let hash = with_backend(backend, || orbit_hash(None));
-        assert_eq!(hash, 0xf6f07fed, "on {}", backend.name());
-    }
 }
 
 #[test]
@@ -241,6 +227,5 @@ const ORBIT_SNAPSHOT: &str = "a3a1ebf4e222f6d8";
 fn a_platform_module_gives_the_same_snapshot_on_luna_js_natively_and_on_the_web() {
     let luna = with_backend(Backend::Luna, orbit_snapshot_hash);
     println!("the orbit's snapshot hash on luna-js natively: {luna}");
-    assert_eq!(luna, with_backend(Backend::QuickJs, orbit_snapshot_hash));
     assert_eq!(luna, ORBIT_SNAPSHOT);
 }

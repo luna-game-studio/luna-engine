@@ -199,17 +199,10 @@ fn replicas_are_dropped_on_unload_and_rebuilt_after_reload() {
 
 #[test]
 fn fuel_is_shared_across_replicas() {
-    for backend in [Backend::QuickJs, Backend::Luna] {
-        fuel_is_shared_across_replicas_on(backend);
-    }
-}
-
-fn fuel_is_shared_across_replicas_on(backend: Backend) {
     on_threads(8, || {
-        with_backend(backend, || {
+        with_backend(Backend::Luna, || {
             let mut app = sandboxed_app();
-            // About 65,536 x (iterations + 2) checkpoints (QuickJS-NG) or units (luna-js) per frame
-            // against 2,000,000: 10 iterations fit, 75 do not, though an eighth of them would fit
+            // About 65,536 x (iterations + 2) units per frame against 2,000,000: 10 iterations fit, 75 do not, though an eighth of them would fit
             // on each replica.
             script(
                 &mut app,
@@ -253,10 +246,7 @@ fn fuel_is_shared_across_replicas_on(backend: Backend) {
             app.update();
             assert_eq!(state(&app, "t.fuel"), Some(ModuleState::Faulted));
             let error = error(&mut app, "t.fuel");
-            assert!(
-                error.starts_with("LIMIT: ran out of fuel"),
-                "{backend:?}: {error}"
-            );
+            assert!(error.starts_with("LIMIT: ran out of fuel"), "{error}");
         })
     });
 }

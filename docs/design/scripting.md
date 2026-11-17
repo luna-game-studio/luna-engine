@@ -334,7 +334,7 @@ All three backends run the same `luna` runtime (JavaScript embedded in `luna-scr
 
 ### 6.2 QuickJS-NG
 
-*Replaced by `luna-js` at the switch* (ADR 0050; `js-engine.md` §12, §13). What follows describes QuickJS-NG until slice Q2 removes it.
+*Replaced by `luna-js` at the switch* (ADR 0050; `js-engine.md` §12, §13) and *removed by slice Q2*: rquickjs, `Backend::QuickJs` and the `quickjs` value of `LUNA_SCRIPT_BACKEND` are gone. What follows describes QuickJS-NG as it was built.
 
 - rquickjs (with `disable-assertions`), natively and compiled into the web engine module (+1.11 MB, +406 KB gzipped, §11.1).
 - One `Runtime` and `Context` per script module (and per replica). Globals are pruned before the module is evaluated (§6.6).
@@ -390,6 +390,8 @@ All three backends run the same `luna` runtime (JavaScript embedded in `luna-scr
 `LUNA_SCRIPT_BACKEND` is `luna` or `browser` (and `quickjs` until Q2). Module tests run each module interpreted, compiled and through the typed tier.
 
 *As built (`js-engine.md` Q1)*: this table is what runs. `testing::backends()` is `luna-js` and, in the web build, the browser's engine; QuickJS-NG runs only when `LUNA_SCRIPT_BACKEND=quickjs` or `testing::with_backend` asks for it, sandboxed modules and evals included. The compiled form's reference is `luna-js`: `check_script_module`'s interpreted runs, `luna-tsc`'s differential tests and its test262 subset (`the_differential_reference_is_luna_js`), and `luna-script-rt`'s tests of arrays and maps. The compiled form's `new Array(n)` with no such length now throws `luna-js`'s `RangeError: Invalid array length`, with no frame of `Array` in its stack, since `luna-js` lists no frames of native functions. A module that is neither `platform` nor shipped compiled stores the NaN literal's bits on `luna-js` for a NaN it read with a payload (`a_nan_a_tiered_module_stores_is_the_nan_literal_before_and_after_its_code_lands`).
+
+*As built (`js-engine.md` Q2)*: QuickJS-NG is removed. `LUNA_SCRIPT_BACKEND` is `luna` or `browser`, and any other value, `quickjs` included, fails the load naming those two (`the_backends_are_luna_js_and_the_browsers`). `luna-js` holds every NaN as the literal, so a NaN stored in a column is the literal's bits in every module, compiled or not (`a_nan_stored_in_a_column_is_the_nan_literal_on_luna_js_in_a_module_neither_platform_nor_compiled`); a module's own `Math` is `luna.math` on `luna-js` (§6.11), so whether a module ships compiled no longer changes its `Math`.
 
 ### 6.6 Determinism rules for script globals
 
@@ -629,6 +631,7 @@ The sample is `scripts/turret.ts`, a 3.5 KB script module in the shape of §5.2 
 | swc `swc_ts_fast_strip` 60, strip-only | +5.64 MB | +1.38 MB | 0.035 ms | 0.06 ms (0.055–0.08) |
 | swc `swc_ts_fast_strip` 60, transform mode | (same crate) | | 0.069 ms | 0.13 ms |
 | QuickJS-NG, for scale | +1.11 MB | +406 KB | | |
+| `luna-js` without Intl, which replaced it (the demo's web module, scripting §6.12) | +2.45 MB | +828 KB | | |
 
 **Answer: oxc.** It adds less than half of swc's size to the web module (746 KB against 1.38 MB gzipped) and is the faster of the two in both places. swc's strip-only mode would have kept every line and column without a source map, at the price of erasable syntax only and 2.3× the size; oxc keeps full TypeScript syntax and maps positions through its source map, and its module record gives the import list the script host needs (§5.1, §6.4). Transformation costs far less than creating a context (0.7 ms), so it is done on every load and eval, without a cache.
 

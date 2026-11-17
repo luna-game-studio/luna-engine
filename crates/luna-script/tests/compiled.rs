@@ -8,9 +8,7 @@ use std::path::{Path, PathBuf};
 use common::*;
 use luna_app::{App, ModuleState};
 use luna_script::Library;
-use luna_script::testing::{
-    Backend, build_library, check_script_module, compiled_calls, with_backend,
-};
+use luna_script::testing::{build_library, check_script_module, compiled_calls};
 use luna_tsc::{Form, Reason};
 use serde_json::{Value, json};
 
@@ -172,10 +170,6 @@ fn a_module_that_ships_compiled_uses_luna_math_in_its_interpreted_runs() {
         (json!(true), json!(true)),
         "{r}"
     );
-    // A module that does not ship compiled keeps the engine's `Math`, which on QuickJS-NG is
-    // not luna.math.
-    let r = with_backend(Backend::QuickJs, || math_module(false, false)).unwrap();
-    assert_eq!(r["sin"], json!(false), "{r}");
     // Spin's interpreted run under its library gives the compiled run's Registry.
     check_script_module(spin_app, "examples/guide").unwrap();
 }
@@ -560,8 +554,8 @@ export function load(): void {
 "#;
     let built = build_ts("t.recurse", code);
     // An overflow faults the module, so each deep call runs in an App of its own. Its error
-    // is the same but for the frame it names first: QuickJS-NG's limit counts the native frames
-    // of the compiled caller too, so the recursion stops a call sooner or later.
+    // is the same but for the frame it names first: luna-js's limit counts the native frames of
+    // the compiled caller too, so the recursion stops a call sooner or later.
     let calls = |calls: &'static [(&'static str, u32)]| {
         move |app: &mut App| {
             let ask = |&(id, n): &(&str, u32)| {

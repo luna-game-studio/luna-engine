@@ -556,13 +556,12 @@ fn orbit_hash(app: &mut luna::App) -> String {
     format!("{hash:016x}")
 }
 
-/// Evals with `luna-js` chosen and with QuickJS-NG, in an App of each with `luna.scene` and the
-/// script host: `return 1`, one that spawns a body and reads its `Transform` back, and a loop
-/// given 100,000 units of fuel. Returns the JSON of each eval's `value`, or its error's
-/// `status` and text, by engine (`luna`, `quickjs`). The browser smoke calls it from the page.
+/// Evals on `luna-js`, in an App with `luna.scene` and the script host: `return 1`, one that
+/// spawns a body and reads its `Transform` back, and a loop given 100,000 units of fuel.
+/// Returns the JSON of each eval's `value`, or its error's `status` and text. The browser smoke
+/// calls it from the page.
 #[wasm_bindgen]
 pub fn script_eval_on_luna_js() -> String {
-    use luna::luna_script::testing::{Backend, with_backend};
     const SPAWN: &str = "import { Transform } from \"luna.scene\";
 const e = luna.registry.spawn([[Transform, { translation: [1, 2, 3] }]]);
 return luna.registry.get(e, Transform).translation;";
@@ -571,36 +570,31 @@ return luna.registry.get(e, Transform).translation;";
         serde_json::json!({ "code": SPAWN }),
         serde_json::json!({ "code": "for (;;) {}", "fuel": 100_000 }),
     ];
-    let run = |backend: Backend| {
-        with_backend(backend, || {
-            let mut app = luna::App::new();
-            app.add_module(luna::luna_scene::SceneModule)
-                .expect("luna.scene module");
-            app.add_module(luna::luna_script::ScriptHost)
-                .expect("luna.script module");
-            let host = app.registry.find_singleton(luna::luna_script::MODULE);
-            let host = host.expect("luna.script");
-            let settings = app
-                .registry
-                .get_mut::<luna::luna_script::ScriptSettings>(host);
-            settings.expect("the script settings").eval = 1;
-            let out = evals
-                .iter()
-                .map(|args| match app.invoke("script.eval", args.clone()) {
-                    Ok(out) => out["value"].clone(),
-                    Err(e) => serde_json::json!({ "status": e.status(), "error": e.to_string() }),
-                });
-            out.collect::<Vec<_>>()
-        })
-    };
-    serde_json::json!({ "luna": run(Backend::Luna), "quickjs": run(Backend::QuickJs) }).to_string()
+    let mut app = luna::App::new();
+    app.add_module(luna::luna_scene::SceneModule)
+        .expect("luna.scene module");
+    app.add_module(luna::luna_script::ScriptHost)
+        .expect("luna.script module");
+    let host = app.registry.find_singleton(luna::luna_script::MODULE);
+    let host = host.expect("luna.script");
+    let settings = app
+        .registry
+        .get_mut::<luna::luna_script::ScriptSettings>(host);
+    settings.expect("the script settings").eval = 1;
+    let out = evals
+        .iter()
+        .map(|args| match app.invoke("script.eval", args.clone()) {
+            Ok(out) => out["value"].clone(),
+            Err(e) => serde_json::json!({ "status": e.status(), "error": e.to_string() }),
+        });
+    serde_json::Value::from(out.collect::<Vec<_>>()).to_string()
 }
 
 /// Runs the example script modules' tests (the counter, the orbit, the TypeScript gameplay
 /// module `game.combat`, and the mixed module `game.armor` compiled and interpreted) on the
 /// browser backend and on `luna-js` in the engine module, the tests' driver, and steps the
-/// `platform` orbit example 200 fixed steps with 300 bodies on each and on QuickJS-NG, hashing
-/// the snapshot of its tree (FNV-1a).
+/// `platform` orbit example 200 fixed steps with 300 bodies on each, hashing the snapshot of
+/// its tree (FNV-1a).
 /// Returns the JSON of `ran`, `problems`, `orbit`, the hash by backend, and `armor`, by form
 /// what the armor's capability handler runs as and returns. The browser smoke calls it from
 /// the page.
@@ -638,7 +632,6 @@ pub fn script_tests() -> String {
         "problems": problems,
         "orbit": {
             "browser": orbit(Backend::Browser),
-            "quickjs": orbit(Backend::QuickJs),
             "luna": orbit(Backend::Luna),
         },
         "armor": armor,
@@ -857,7 +850,7 @@ export function load() {
 }
 "#;
 
-/// Runs a script module that calls `i18n.text` on the browser backend and on QuickJS-NG in the
+/// Runs a script module that calls `i18n.text` on the browser backend and on `luna-js` in the
 /// engine module, in an App with `luna.i18n` started in English and in Chinese. Returns the JSON
 /// of each backend's two answers (`text`, `language`, `languages`), each with `rust`, what the
 /// Rust `text` gives, and the module's `backend`. The browser smoke calls it from the page.
@@ -888,6 +881,6 @@ pub fn script_i18n() -> String {
         })
     };
     let both = |backend: Backend| [run(backend, "en-US"), run(backend, "zh-CN")];
-    serde_json::json!({ "browser": both(Backend::Browser), "quickjs": both(Backend::QuickJs) })
+    serde_json::json!({ "browser": both(Backend::Browser), "luna": both(Backend::Luna) })
         .to_string()
 }
