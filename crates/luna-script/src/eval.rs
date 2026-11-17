@@ -140,6 +140,11 @@ fn wrap(path: &str, code: &str, room: usize) -> Result<crate::edit::Edited, Stri
     let goal = Goal::ModuleWithReturn;
     let mut room = crate::transform::Room { left: room };
     let parsed = crate::transform::parse(&arena, &source, path, goal, &mut room)?;
+    if parsed.program.hashbang.is_some() {
+        return Err(format!(
+            "SyntaxError: a hashbang (`#!`) is not allowed in eval code\n    at {path}:1:1"
+        ));
+    }
     let mut edits = crate::edit::Edits::default();
     edits.insert(0, "export default async function (luna) {");
     let mut imports = String::new();
