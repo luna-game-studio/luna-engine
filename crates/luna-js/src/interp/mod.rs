@@ -1684,7 +1684,7 @@ impl Runtime {
             true => self.is_constructor(&function),
             false => self.is_callable(&function),
         };
-        if let (false, Some(name)) = (callable, code.callee(slot)) {
+        if !callable && let Some(name) = code.callee(slot) {
             let kind = match constructs {
                 true => "constructor",
                 false => "function",

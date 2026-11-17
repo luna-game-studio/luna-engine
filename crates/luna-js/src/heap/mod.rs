@@ -645,6 +645,13 @@ impl Inner {
     }
 }
 
+/// What a heap does with a cell it does not hold.
+#[cold]
+#[inline(never)]
+fn not_owned() -> ! {
+    panic!("the cell was freed by a cycle pass or belongs to another heap")
+}
+
 /// Gives back one count of a cell, and frees the cell when it was the last.
 ///
 /// # Safety
@@ -866,11 +873,11 @@ impl Heap {
     }
 
     /// Panics unless `header` is a cell of this heap that has its payload.
+    #[inline(always)]
     fn owns(&self, header: &Header) {
-        assert!(
-            ptr::eq(header.heap.get(), self.inner.as_ptr()),
-            "the cell was freed by a cycle pass or belongs to another heap"
-        );
+        if !ptr::eq(header.heap.get(), self.inner.as_ptr()) {
+            not_owned();
+        }
     }
 
     /// The payload of `cell`.
