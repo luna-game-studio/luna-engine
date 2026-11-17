@@ -146,6 +146,18 @@ fn display_names_fallback_none_returns_undefined_for_an_unknown_code() {
 }
 
 #[test]
+fn display_names_name_the_currencies_supported_values_of_lists() {
+    // A former currency, the Andorran peseta, has a name in CLDR but is not listed: Node
+    // names it.
+    let source = r#"
+        var names = dn("en", { type: "currency", fallback: "none" }), listed = Intl.supportedValuesOf("currency"), named = 0;
+        for (var i = 0; i < listed.length; i++) if (typeof names.of(listed[i]) === "string") named++;
+        print(named === listed.length, String(names.of("ADP")), dn("en", { type: "currency" }).of("ADP"), names.of("EUR"));
+    "#;
+    assert_eq!(printed(source), "true undefined ADP Euro\n");
+}
+
+#[test]
 fn display_names_take_languages_of_five_to_eight_letters() {
     let source = r#"
         var names = dn("en", { type: "language" }), none = dn("en", { type: "language", fallback: "none" });

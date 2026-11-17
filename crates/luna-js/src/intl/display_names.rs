@@ -273,6 +273,8 @@ fn name_of(data: &super::Data, slots: &DisplayNamesSlots, code: &str) -> Option<
         Names::Script(names) => names
             .of(Script::try_from_str(code).ok()?)
             .map(str::to_string),
+        // The currencies `supportedValuesOf` lists, though CLDR names former ones too.
+        Names::Currency if !super::negotiate::CURRENCIES.contains(&code) => None,
         Names::Currency => {
             let attributes = DataMarkerAttributes::try_from_str(code).ok()?;
             let locale = DataLocale::from(&slots.data_locale);
