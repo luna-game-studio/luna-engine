@@ -672,6 +672,13 @@ fn load_with_script(test: &str, script: &str) -> (App, Option<String>) {
 }
 
 #[test]
+fn script_load_s_description_names_the_script_key_and_where_its_file_must_be() {
+    let (app, _) = load_with_script("described", "lib/main.js");
+    let desc = &app.capabilities().get("script.load").unwrap().description;
+    assert!(desc.contains("`script`") && desc.contains("module's directory"), "{desc}");
+}
+
+#[test]
 fn an_entry_outside_the_module_s_directory_is_refused() {
     for (test, script) in [
         ("up", "../outside.js"),
