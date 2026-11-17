@@ -186,7 +186,7 @@ impl Feedback {
         let property = (WAYS * size_of::<Entry>() + 8) as u64;
         4 * self.index.len() as u64
             + property * self.properties.len() as u64
-            + 16 * self.globals.len() as u64
+            + size_of::<Cell<Global>>() as u64 * self.globals.len() as u64
             + 8 * self.calls.len() as u64
             + self.operators.len() as u64
     }
@@ -207,7 +207,11 @@ impl Feedback {
 }
 
 /// The runtime's entries for megamorphic sites, found by shape and key.
-const TABLE: usize = 4096;
+const TABLE: usize = 1024;
+
+/// The bytes of the megamorphic table, accounted from the runtime's start whether or not a
+/// site uses it, so that the accounted size does not depend on what is cached.
+pub(crate) const TABLE_BYTES: u64 = (TABLE * size_of::<(u64, Atom, u32)>()) as u64;
 
 /// A runtime's caches: whether they are on, the prototype epoch, the megamorphic table and
 /// the counts.
@@ -219,6 +223,8 @@ pub(crate) struct Caches {
     epoch: u64,
     /// For megamorphic sites: a shape and a key, and the receiver's slot of that key.
     table: RefCell<Vec<(u64, Atom, u32)>>,
+    /// The table's bytes, held for the runtime's life.
+    pub(crate) room: Option<crate::heap::Ref<crate::runtime::Room>>,
     pub(crate) stats: IcStats,
 }
 
@@ -236,6 +242,7 @@ impl Caches {
             fast: !SLOW.with(Cell::get),
             epoch: 0,
             table: RefCell::new(Vec::new()),
+            room: None,
             stats: IcStats::default(),
         }
     }

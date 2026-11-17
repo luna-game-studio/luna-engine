@@ -233,6 +233,7 @@ impl Runtime {
             intl_data: Arc::new(crate::intl::Data::compiled()),
             ic: crate::ic::Caches::new(),
         };
+        rt.ic.room = Some(rt.heap.alloc(Room(crate::ic::TABLE_BYTES)));
         match limits.fuel {
             Fuel::Unlimited => rt.fuel = u64::MAX,
             Fuel::Units(units) => rt.fuel = units,

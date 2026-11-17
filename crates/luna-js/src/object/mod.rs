@@ -715,6 +715,8 @@ impl Runtime {
     fn remove_property(&mut self, object: &Object, slot: u32) {
         self.reshaped(object);
         let own = self.own_shape(object);
+        // The keys after it move down and the index is built again: a unit for each 4.
+        self.owed += self.heap.get(&own).len() as u64 / 4;
         self.heap.get_mut(&own).remove(slot);
         self.heap.reaccount(&own);
         self.heap.get_mut(object).slots.remove(slot as usize);
@@ -740,6 +742,7 @@ impl Runtime {
         if gone.contains(&true) {
             self.reshaped(object);
             let shape = self.own_shape(object);
+            self.owed += self.heap.get(&shape).len() as u64 / 4;
             self.heap.get_mut(&shape).remove_all(&gone);
             self.heap.reaccount(&shape);
             let mut slots = gone.iter();

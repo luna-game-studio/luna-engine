@@ -127,3 +127,17 @@ fn a_sandboxed_module_reports_no_interpreted_time() {
     }
     assert_eq!(interpreted_ms(&mut app, "t.boxed"), Value::Null);
 }
+
+#[test]
+fn a_script_reading_script_list_gets_no_interpreted_time() {
+    // The host's clock stays the host's: a script that lists the modules sees no timing.
+    let mut app = eval_app();
+    load_spinner(&mut app, "t.seen", 1000);
+    for _ in 0..3 {
+        app.update();
+    }
+    assert!(interpreted_ms(&mut app, "t.seen").is_f64());
+    let code = r#"return luna.invoke("script.list", {}).scripts.map((s) => [s.name, "interpreted_ms" in s]);"#;
+    let out = app.invoke("script.eval", json!({ "code": code })).unwrap();
+    assert_eq!(out["value"], json!([["t.seen", false]]));
+}

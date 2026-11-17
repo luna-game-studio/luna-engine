@@ -779,7 +779,15 @@ impl Scope<'_, '_> {
         if let Some(eval) = eval {
             crate::eval::check_invoke(app, eval, id)?;
         }
-        app.invoke(id, args).map(|v| v.to_string()).map_err(cap)
+        let mut result = app.invoke(id, args).map_err(cap)?;
+        // The host's clock stays the host's: a script never reads its timings.
+        if id == "script.list"
+            && let Some(scripts) = result["scripts"].as_array_mut()
+        {
+            let timed = scripts.iter_mut().filter_map(Json::as_object_mut);
+            timed.for_each(|script| drop(script.remove("interpreted_ms")));
+        }
+        Ok(result.to_string())
     }
 
     /// Runs `n` frames of a test's App, or with `fixed` `n` fixed steps.

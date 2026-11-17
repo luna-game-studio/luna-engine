@@ -127,12 +127,17 @@ pub struct Shape {
     shared: bool,
 }
 
+/// The most shapes made from a shape by adding a property that it keeps a list of.
+const TRANSITIONS: usize = 8;
+
 impl Accounted for Shape {
     const SIZE: u64 = 120;
 
     fn extra(&self) -> u64 {
         let per_prop = if self.index.is_some() { 40 } else { 24 };
-        per_prop * self.props.len() as u64
+        let transitions = self.transitions.as_ref();
+        let transitions = transitions.map_or(0, |list| 24 + 8 * list.capacity() as u64);
+        per_prop * self.props.len() as u64 + transitions
     }
 }
 
@@ -475,9 +480,16 @@ impl Shapes {
             debug_assert_eq!(next.hash, hash);
             self.insert(heap, next)
         });
+        // The first few shapes made from this one are kept; past them a shape is found by its
+        // hash, whose probes past the fourth are charged.
         let transitions = heap.get_mut(shape).transitions.get_or_insert_default();
-        transitions.retain(Ref::has_payload);
-        transitions.push(next.clone());
+        if transitions.len() == TRANSITIONS {
+            transitions.retain(Ref::has_payload);
+        }
+        if transitions.len() < TRANSITIONS {
+            transitions.push(next.clone());
+            heap.reaccount(shape);
+        }
         next
     }
 

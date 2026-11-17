@@ -252,7 +252,7 @@ pub const CHARGES: [Charge; 33] = [
     },
     Charge {
         work: "String's methods, the URI functions, escape and unescape",
-        per: "64 bytes of the string made, and 64 code units searched, compared or read; RegExp.escape a unit per 16 code units it reads",
+        per: "64 bytes of the string made, and 64 code units searched, compared or read; RegExp.escape a unit per 8 code units it reads",
     },
     Charge {
         work: "JSON.parse and JSON.stringify",
