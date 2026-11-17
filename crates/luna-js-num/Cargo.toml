@@ -11,5 +11,5 @@ libm = "0.2.16"
 [dev-dependencies]
 # The re-export compiled code reaches these functions through.
 luna-script-rt = { path = "../luna-script-rt" }
-# The reference: what the interpreter makes of the same numbers.
-rquickjs = { version = "0.14.0", features = ["disable-assertions", "loader", "parallel"] }
+# The reference: what official QuickJS makes of the same numbers.
+luna-js-oracle = { path = "../luna-js-oracle" }

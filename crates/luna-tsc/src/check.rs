@@ -665,8 +665,9 @@ impl<'a> Ctx<'a> {
                 continue;
             }
             // Recursion in compiled code would use the native stack, which no check bounds: a
-            // deep one would abort the process where QuickJS-NG faults the module. Every helper
-            // on a cycle of calls runs interpreted, and the module is typed again without them.
+            // deep one would abort the process where the interpreter faults the module. Every
+            // helper on a cycle of calls runs interpreted, and the module is typed again without
+            // them.
             let cyclic = on_cycles(round.calls.iter().map(|&(f, g, ..)| (f, g)));
             if cyclic.is_subset(&self.recursive) {
                 return self.typed(results, round);

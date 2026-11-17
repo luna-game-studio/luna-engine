@@ -7,28 +7,25 @@ mod agent;
 pub mod oracle;
 pub mod test262;
 
-use std::cell::RefCell;
+use std::sync::{Arc, Mutex};
 
 use crate::atom::Atom;
 use crate::embed::{self, TimeZone};
-use crate::heap::{Accounted, Kind, Nothing, Ref, Trace, Tracer, Value};
+use crate::heap::Value;
 use crate::limits::Limits;
 use crate::object::{Call, Completion, Descriptor, Flags, JsObject, NativeFn};
+use crate::realm::Realm;
 use crate::runtime::{Exception, Runtime};
 use crate::string::JsString;
 
-/// What `print` wrote.
-struct Printed(RefCell<String>);
+/// What `print` wrote: the host data of a test host's realm.
+#[derive(Default)]
+struct Printed(Mutex<String>);
 
-impl Accounted for Printed {
-    const SIZE: u64 = 64;
-}
-
-impl Trace for Printed {
-    type Holds = Nothing;
-    const KIND: Kind = Kind::Internal;
-
-    fn trace(&self, _: &mut Tracer<'_>) {}
+/// The output `print` of `call`'s realm writes to.
+fn output(call: &Call<'_>) -> Arc<Printed> {
+    call.host::<Printed>()
+        .expect("print's realm has its output")
 }
 
 /// `print(...values)`: a line of the values as strings, a space between them.
@@ -37,8 +34,8 @@ fn print(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     for value in args {
         line.push(text(&call.rt.to_string(value)?));
     }
-    let printed: Ref<Printed> = call.data.to_ref().expect("print's data is its output");
-    let mut printed = printed.0.borrow_mut();
+    let printed = output(call);
+    let mut printed = printed.0.lock().expect("no print panicked");
     printed.push_str(&line.join(" "));
     printed.push('\n');
     Ok(Value::UNDEFINED)
@@ -150,7 +147,7 @@ pub fn summer_time() -> TimeZone {
 pub struct Host {
     /// The runtime.
     pub rt: Runtime,
-    printed: Ref<Printed>,
+    printed: Arc<Printed>,
 }
 
 impl Host {
@@ -168,9 +165,9 @@ impl Host {
     /// its data.
     fn printing(print: NativeFn, limits: Limits) -> Host {
         let mut rt = Runtime::with_limits(limits);
-        rt.new_realm();
-        let printed = rt.heap.alloc(Printed(RefCell::default()));
-        let function = rt.native_function("print", 0, print, printed.clone().into());
+        let realm = rt.new_realm();
+        let printed = Host::print_to(&mut rt, &realm);
+        let function = rt.native_function("print", 0, print, Value::UNDEFINED);
         let hidden = Flags::WRITABLE.with(Flags::CONFIGURABLE);
         let (global, name) = (rt.global(), rt.name("print"));
         let property = Descriptor::data(function.into(), hidden);
@@ -178,6 +175,22 @@ impl Host {
             .expect("the global object takes a property");
         // Making `print` is the host's work, not a script's to pay for.
         rt.forgive();
+        Host { rt, printed }
+    }
+
+    /// Gives `realm` a new output for its `print`.
+    fn print_to(rt: &mut Runtime, realm: &crate::heap::Ref<Realm>) -> Arc<Printed> {
+        let printed = Arc::new(Printed::default());
+        rt.heap.get_mut(realm).host_data = Some(printed.clone());
+        printed
+    }
+
+    /// A runtime whose first realm is a copy of `template`'s, which has `print`.
+    pub(crate) fn from_template(template: &Arc<embed::Template>) -> Host {
+        let mut rt = Runtime::new();
+        rt.set_template(template.clone());
+        let realm = rt.context().realm();
+        let printed = Host::print_to(&mut rt, &realm);
         Host { rt, printed }
     }
 
@@ -208,7 +221,7 @@ impl Host {
 
     /// Everything `print` wrote so far, and nothing of it the next time.
     pub fn take_output(&mut self) -> String {
-        std::mem::take(&mut self.printed.0.borrow_mut())
+        std::mem::take(&mut self.printed.0.lock().expect("no print panicked"))
     }
 
     /// What an exception reads as: `Name: message` for an error object, else the thrown

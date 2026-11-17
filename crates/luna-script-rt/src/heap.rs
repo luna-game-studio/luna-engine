@@ -198,11 +198,11 @@ impl<T: Copy> JsArray<T> {
     /// checked before the value `fill` is given is evaluated.
     pub fn length(site: u32, n: f64) -> Result<usize, Fault> {
         if !(n.fract() == 0.0 && (0.0..4294967296.0).contains(&n)) {
-            // The interpreter's error, with the frame of `Array` its stack starts with.
+            // The interpreter's error.
             return Err(Fault::throw(
                 site,
                 Throw::RangeError,
-                "invalid array length\n    at Array (native)",
+                "Invalid array length",
             ));
         }
         if n > MAX_LEN as f64 {

@@ -1,6 +1,5 @@
-//! Runs a script module in each form: interpreted (QuickJS-NG with `luna.math`, as every
-//! interpreted run of a module that ships compiled), compiled (with its library linked) and
-//! through the typed tier.
+//! Runs a script module in each form: interpreted (luna-js, whose `Math` is `luna.math`),
+//! compiled (with its library linked) and through the typed tier.
 
 #![allow(dead_code)]
 
@@ -28,10 +27,17 @@ pub fn manifest(name: &str) -> String {
     format!("[module {name}]\nversion = \"0.1.0\"\n")
 }
 
+/// The engine the interpreted form of a module runs on, as `script.list` names it.
+pub fn reference_backend() -> String {
+    let mut app = app("t.reference", "export function load() {}\n", None);
+    let list = app.invoke("script.list", json!({})).unwrap();
+    list["scripts"][0]["backend"].as_str().unwrap().to_string()
+}
+
 /// The form a module runs in.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Run<'a> {
-    /// On QuickJS-NG with `luna.math`.
+    /// On luna-js.
     Interpreted,
     /// With this library linked.
     Library(&'a Path),

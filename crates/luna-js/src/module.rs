@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use crate::atom::{Atom, Key, Name};
 use crate::builtins::promise::{Handler, PromiseState};
 use crate::bytecode::Code;
-use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
+use crate::heap::{Accounted, Copier, Kind, Ref, References, Trace, Tracer, Value};
 use crate::interp::VarRef;
 use crate::job::Job;
 use crate::object::{Class, Completion, Descriptor, Flags, JsObject, Object, same_value};
@@ -163,6 +163,60 @@ impl Trace for Module {
             tracer.value(error);
         }
     }
+
+    const COPIES: bool = true;
+
+    fn copy(&self, copier: &mut Copier<'_>) -> Module {
+        let values = |values: &[Value], copier: &mut Copier<'_>| -> Vec<Value> {
+            values.iter().map(|value| copier.value(value)).collect()
+        };
+        let info = self.info.as_ref().map(|info| {
+            let name = |name: &Option<Name>, copier: &mut Copier<'_>| {
+                name.as_ref().map(|name| name.copy(copier))
+            };
+            Box::new(ModuleInfo {
+                slots: info.slots.clone(),
+                requests: info.requests.clone(),
+                imports: (info.imports.iter())
+                    .map(|(request, imported, slot)| (*request, name(imported, copier), *slot))
+                    .collect(),
+                locals: (info.locals.iter())
+                    .map(|(local, slot)| (local.copy(copier), *slot))
+                    .collect(),
+                indirect: (info.indirect.iter())
+                    .map(|(export, request, imported)| {
+                        (export.copy(copier), *request, name(imported, copier))
+                    })
+                    .collect(),
+                stars: info.stars.clone(),
+                has_await: info.has_await,
+                init: copier.cell(&info.init),
+            })
+        });
+        Module {
+            name: self.name.clone(),
+            body: self.body.as_ref().map(|body| copier.cell(body)),
+            info,
+            locals: self.locals.clone(),
+            indirect: self.indirect.clone(),
+            loaded: values(&self.loaded, copier),
+            env: values(&self.env, copier),
+            function: copier.value(&self.function),
+            realm: copier.value(&self.realm),
+            status: self.status,
+            dfs_index: self.dfs_index,
+            dfs_ancestor: self.dfs_ancestor,
+            cycle_root: copier.value(&self.cycle_root),
+            async_evaluation: self.async_evaluation,
+            async_order: self.async_order,
+            pending: self.pending,
+            async_parents: values(&self.async_parents, copier),
+            error: self.error.as_ref().map(|error| copier.value(error)),
+            capability: copier.value(&self.capability),
+            namespace: copier.value(&self.namespace),
+            meta: copier.value(&self.meta),
+        }
+    }
 }
 
 /// A namespace object's exports: their names, sorted, and what each resolves to, found
@@ -193,6 +247,23 @@ impl Namespace {
     pub(crate) fn size(&self) -> u64 {
         32 + 8 * self.names.len() as u64 + 32 * self.exports.len() as u64
     }
+
+    /// Its copy for the heap `copier` copies into.
+    pub(crate) fn copy(&self, copier: &mut Copier<'_>) -> Namespace {
+        let exports = (self.exports.iter())
+            .map(|(atom, export)| {
+                let copy = match export {
+                    Export::Binding(value) => Export::Binding(copier.value(value)),
+                    Export::Namespace(value) => Export::Namespace(copier.value(value)),
+                };
+                (*atom, copy)
+            })
+            .collect();
+        Namespace {
+            names: self.names.iter().map(|name| name.copy(copier)).collect(),
+            exports,
+        }
+    }
 }
 
 /// What a runtime keeps of modules besides its realms' tables.
@@ -200,6 +271,15 @@ impl Namespace {
 pub(crate) struct Modules {
     /// The last [[AsyncEvaluationOrder]] given.
     async_count: u64,
+}
+
+impl Modules {
+    /// Its copy for a runtime that copies this one's modules.
+    pub(crate) fn copy(&self) -> Modules {
+        Modules {
+            async_count: self.async_count,
+        }
+    }
 }
 
 /// What a message shows of a name or specifier a script chose: its first 64 characters.
@@ -220,6 +300,15 @@ impl Runtime {
         self.heap
             .payload_mut::<Module>(value)
             .expect("a module record")
+    }
+
+    /// The namespace object of the module called `name` that ran in the current realm.
+    pub fn namespace_of(&mut self, name: &str) -> Option<Value> {
+        let realm = self.realm();
+        let key = (name.to_string(), None);
+        let module = self.heap.get(&realm).modules.get(&key)?.clone();
+        let namespace = self.module_namespace(&module);
+        self.settle(namespace).ok()
     }
 
     /// Runs `text`, the module called `name`, in the current realm: loads the modules it
@@ -431,7 +520,7 @@ impl Runtime {
         step: impl FnOnce(&mut Self) -> Result<T, Exception>,
     ) -> Result<T, Exception> {
         if self.reentries == crate::limits::MAX_REENTRIES {
-            return Err(self.range_error("Maximum call stack size exceeded"));
+            return Err(self.stack_overflow());
         }
         self.reentries += 1;
         let done = step(self);

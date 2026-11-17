@@ -170,8 +170,6 @@ fn a_module_that_ships_compiled_uses_luna_math_in_its_interpreted_runs() {
         (json!(true), json!(true)),
         "{r}"
     );
-    let r = math_module(false, false).unwrap();
-    assert_eq!(r["sin"], json!(false), "{r}");
     // Spin's interpreted run under its library gives the compiled run's Registry.
     check_script_module(spin_app, "examples/guide").unwrap();
 }
@@ -556,8 +554,8 @@ export function load(): void {
 "#;
     let built = build_ts("t.recurse", code);
     // An overflow faults the module, so each deep call runs in an App of its own. Its error
-    // is the same but for the frame it names first: QuickJS-NG's limit counts the native frames
-    // of the compiled caller too, so the recursion stops a call sooner or later.
+    // is the same but for the frame it names first: luna-js's limit counts the native frames of
+    // the compiled caller too, so the recursion stops a call sooner or later.
     let calls = |calls: &'static [(&'static str, u32)]| {
         move |app: &mut App| {
             let ask = |&(id, n): &(&str, u32)| {
@@ -1164,11 +1162,11 @@ export function load(): void {
     assert!(
         fault[0]
             .as_str()
-            .is_some_and(|e| e.contains("invalid array length")),
+            .is_some_and(|e| e.contains("Invalid array length")),
         "{fault}"
     );
     assert!(
-        fault[2]
+        fault[1]
             .as_str()
             .is_some_and(|e| e.contains("main.ts:59:22")),
         "{fault}"
@@ -1975,7 +1973,7 @@ export function load(): void {
     assert_eq!(r[2], json!({ "pushed": 2, "made": 3 }));
     // What is thrown is the length's error where there is no length, else the value's.
     for (n, thrown) in [
-        (-1.0, "RangeError: invalid array length"),
+        (-1.0, "RangeError: Invalid array length"),
         (2.0, "Error: boom"),
     ] {
         let (_, state, error) = same_in_both_forms("t.fill", code, &keys, |app| {

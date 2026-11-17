@@ -602,9 +602,15 @@ GATE = "import('./pkg/luna_demo.js').then((m) => m.script_gate())"
 GROWTH = "import('./pkg/luna_demo.js').then((m) => m.script_memory_growth())"
 PATHS = "import('./pkg/luna_demo.js').then((m) => m.script_paths())"
 TESTS = "import('./pkg/luna_demo.js').then((m) => m.script_tests())"
+EVALS = "import('./pkg/luna_demo.js').then((m) => m.script_eval_on_luna_js())"
+# The status of a call that ran out of a limit (`luna_abi::status::LIMIT`).
+LIMIT = -6
+# The orbit's snapshot hash after 200 fixed steps of 300 bodies, as native luna-js gives it
+# (`a_platform_module_gives_the_same_snapshot_on_luna_js_natively_and_on_the_web`).
+ORBIT_SNAPSHOT = "a3a1ebf4e222f6d8"
 I18N = "import('./pkg/luna_demo.js').then((m) => m.script_i18n())"
-# The example counter's, orbit's and TypeScript gameplay module's two tests each, on the browser
-# backend and on QuickJS-NG.
+# The example counter's, orbit's and TypeScript gameplay module's two tests each and the mixed
+# module's in two forms, on the browser backend and on luna-js.
 SCRIPT_TESTS = 20
 # The mixed module's capability, by form: what its handler runs as, and what it returns.
 ARMOR = {form: {"handler": form, "taken": {"taken": 5}} for form in ("compiled", "interpreted")}
@@ -626,10 +632,12 @@ def check_script(bridge, browser):
     steps it and scales it by the gain; the realm has no `Math.random` and `Date` while the
     page keeps them; a reload keeps the counter; a scaled value past u32 faults the module with
     the position of its `throw` in `counter.ts`; and it loads again. Then the 100k-row timing
-    gate runs in the page, and the example script modules' tests (the TypeScript gameplay module
-    `game.combat`'s damage zone among them) run on the browser backend and on QuickJS-NG in the
-    engine module, where the `platform` orbit example's snapshot hash is the
-    same on both."""
+    gate runs in the page, beside the same system sandboxed on luna-js in the engine module;
+    a chunk's host calls and the engine's memory growing mid-chunk work on both; evals run on
+    luna-js; and the example script modules' tests (the TypeScript gameplay module
+    `game.combat`'s damage zone among them) run on the browser backend and on luna-js in the
+    engine module, where the `platform` orbit example's snapshot hash is the same on both and
+    the one native luna-js gives."""
 
     def invoke(capability, args=None):
         err, body = bridge.invoke(capability, args)
@@ -703,30 +711,46 @@ def check_script(bridge, browser):
     report["gate"] = gate
     if gate.get("backend") != "browser" or not gate.get("x", 0) > 0 or gate["ms"] > GATE_MS:
         raise RuntimeError(f"100k-row script system in Chrome (gate {GATE_MS} ms): {gate}")
+    # The same system sandboxed on luna-js in the engine module: recorded, not gated.
+    luna = gate.get("luna") or {}
+    if luna.get("backend") != "luna" or not luna.get("x", 0) > 0:
+        raise RuntimeError(f"100k-row script system on luna-js in Chrome: {luna}")
 
-    # A host call that grows the engine's memory mid-chunk: the rows written after it land too.
+    # A host call that grows the engine's memory mid-chunk: the rows written after it land too,
+    # on the browser backend and sandboxed on luna-js.
     grown = page_json(js(GROWTH))
     report["memory_growth"] = grown
-    if grown != {"grew": True, "written": 1000}:
+    if grown != {b: {"grew": True, "written": 1000} for b in ("browser", "luna")}:
         raise RuntimeError(f"a chunk's writes after the engine's memory grew: {grown}")
 
-    # Another script module's API entry from a chunk, events, a blob and a symbol's name.
+    # Another script module's API entry from a chunk, events, a blob and a symbol's name, on the
+    # browser backend and sandboxed on luna-js.
     paths = page_json(js(PATHS))
     report["paths"] = paths
     want = {"doubled": 42, "blob": 5, "named": 1}
-    if any(paths.get(k) != v for k, v in want.items()) or not paths.get("events", 0) > 0 or paths["events"] % 7:
-        raise RuntimeError(f"the browser backend's host calls: {paths}")
+    for backend in ("browser", "luna"):
+        got = paths.get(backend) or {}
+        if any(got.get(k) != v for k, v in want.items()) or not got.get("events", 0) > 0 or got["events"] % 7:
+            raise RuntimeError(f"host calls on {backend}: {paths}")
 
-    # The example modules' own tests on the browser backend and on QuickJS-NG in the engine
+    # Evals on luna-js give their values, and an eval out of fuel is LIMIT.
+    evals = page_json(js(EVALS))
+    report["evals"] = evals
+    limit = evals[2] if len(evals) == 3 and isinstance(evals[2], dict) else {}
+    out_of_fuel = limit.get("status") == LIMIT and limit.get("error", "").startswith("ran out of fuel")
+    if evals[:2] != [1, [1, 2, 3]] or not out_of_fuel:
+        raise RuntimeError(f"script.eval on luna-js: {evals}")
+
+    # The example modules' own tests on the browser backend and on luna-js in the engine
     # module (the gameplay module's damage zone, the mixed module `game.armor` compiled and
     # interpreted; the orbit's checks the hash its bodies reach
     # natively), and the `platform` orbit's snapshot hash the same on both.
     # A script module's `i18n.text` on the browser backend: the Rust result, in English and in
-    # Chinese, as on QuickJS-NG.
+    # Chinese, as on luna-js.
     i18n = page_json(js(I18N))
     report["i18n"] = i18n
     want = [("en", "12,345 keys"), ("zh-CN", "12,345 把钥匙")]
-    for backend in ("browser", "quickjs"):
+    for backend in ("browser", "luna"):
         got = [(a.get("language"), a.get("text")) for a in i18n.get(backend, [])]
         same = all(a.get("text") == a.get("rust") and a.get("languages") == ["en", "zh-CN"] for a in i18n[backend])
         if got != want or not same or i18n[backend][0].get("backend") != backend:
@@ -735,7 +759,8 @@ def check_script(bridge, browser):
     tests = page_json(js(TESTS))
     report["tests"] = tests
     orbit = tests.get("orbit") or {}
-    if tests.get("problems") or tests.get("ran") != SCRIPT_TESTS or orbit.get("browser") != orbit.get("quickjs"):
+    hashes = {orbit.get(b) for b in ("browser", "luna")}
+    if tests.get("problems") or tests.get("ran") != SCRIPT_TESTS or hashes != {ORBIT_SNAPSHOT}:
         raise RuntimeError(f"the example script modules' tests in Chrome: {tests}")
     # The mixed module: compiled, its TypeScript calls its Rust part in the library; interpreted,
     # through the binding, and the Rust part calls back through the trampoline.
@@ -757,7 +782,7 @@ JIT_FINISH = "import('./pkg/luna_demo.js').then((m) => m.script_jit_finish())"
 # i5-14490F).
 JIT_GATE = 1.5
 # The counter's, the orbit's and `game.combat`'s two tests each, on the browser backend and on
-# QuickJS-NG.
+# luna-js.
 JIT_TESTS = 12
 # The loads whose code is linked: the gate, the orbit, three Apps per example module and
 # backend for the tests, and the heap fixture.
@@ -815,7 +840,7 @@ def check_script_jit(browser):
         raise RuntimeError(f"the heap fixture by form: {forms}, hashes {hashes}, the typed tier {heap['jit']['ms']} ms, compiled {heap['compiled']['ms']} ms; the gate is {JIT_GATE}x")
     return {
         # The page's first compile (the gate's) and a later one (the orbit's); the tests' Apps
-        # are twelve loads in one call, whose compiles wait for it to return.
+        # are 18 loads in one call, whose compiles wait for it to return.
         "compile_ms": {"first": round(r["compile_ms"][0], 1), "later": round(r["compile_ms"][1], 1)},
         "jit": {name: l["jit"] for name, l in r["lists"].items()},
         "tests": tests,
@@ -850,7 +875,7 @@ def check_script_jit_refused(browser):
 
 
 def check_eval(bridge):
-    """One step through `script.eval` on QuickJS-NG in the engine module, as an agent scripts
+    """One step through `script.eval` on luna-js in the engine module, as an agent scripts
     the engine: spawn a body, let the page step, read its position back."""
     body = spawn_body(bridge, {"kind": "sphere", "radius": 0.4}, [-6.0, 10.0, -2.0])
 

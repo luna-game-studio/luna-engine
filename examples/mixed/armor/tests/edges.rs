@@ -153,16 +153,40 @@ fn calls_that_nest_through_the_rust_part_fault_the_module_past_a_bound_in_both_f
 }
 
 #[test]
-fn calls_that_nest_through_the_rust_part_fault_the_module_on_a_small_thread_too() {
-    // On 1 MiB the interpreter's frames take the stack the calls may use before 64 levels;
-    // compiled code's take a fraction of a KiB a level.
+fn calls_that_nest_through_the_rust_part_fault_the_module_past_the_bound_on_a_small_thread_too() {
+    // On 1 MiB a level takes a few KiB of the thread's stack in either form: the interpreter
+    // keeps script frames on its own stack.
     on_stack(1 << 20, || {
         let reasons = nesting();
+        assert_eq!(reasons[0], reasons[1], "the forms fault alike");
         assert!(reasons[0].contains("nest deeper than 64"), "{}", reasons[0]);
+    });
+}
+
+#[test]
+fn a_call_through_the_rust_part_faults_the_module_on_a_thread_with_less_than_its_margin() {
+    // Less than the margin a call from the Rust part needs left: its first call faults.
+    on_stack(512 << 10, || {
+        let mut reasons = Vec::new();
+        for (form, name) in FORMS {
+            let mut app = edges(form);
+            assert_eq!(listed(&mut app, EDGES)["form"], name);
+            let past = app.invoke("edges.deep.get", json!({ "n": 2 })).unwrap_err();
+            assert_eq!(past.status(), luna_abi::status::LIMIT, "{name}: {past:?}");
+            assert_eq!(app.module_state(EDGES), Some(ModuleState::Faulted));
+            reasons.push(
+                past.message()
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .to_string(),
+            );
+        }
+        assert_eq!(reasons[0], reasons[1], "the forms fault alike");
         assert!(
-            reasons[1].contains("of the thread's stack"),
+            reasons[0].contains("of the thread's stack"),
             "{}",
-            reasons[1]
+            reasons[0]
         );
     });
 }
@@ -597,36 +621,26 @@ fn the_rust_parts_api_table_calls_the_typescript_part_alike_in_both_forms() {
 }
 
 /// `n` levels of calls through the Rust part, each `k` script calls deep, in each form: the
-/// module faults with `LIMIT` before the thread's stack runs out. The recursive `pad` runs
-/// interpreted in both, so every level holds `k` interpreter frames.
+/// calls end without a fault, the script frames on the interpreter's own stack. The recursive
+/// `pad` runs interpreted in both, so every level holds `k` interpreter frames.
 fn padded_nesting() {
-    let mut reasons = Vec::new();
     for (form, name) in FORMS {
         let mut app = edges(form);
         assert_eq!(listed(&mut app, EDGES)["form"], name);
         assert_eq!(form_of(&mut app, "edges.ts#pad"), "interpreted");
-        let past = app.invoke("edges.padded.get", json!({ "n": 60, "k": 100 }));
-        let past = past.unwrap_err();
-        assert_eq!(past.status(), luna_abi::status::LIMIT, "{name}: {past:?}");
-        assert_eq!(app.module_state(EDGES), Some(ModuleState::Faulted));
-        let message = past.message();
-        reasons.push(message.lines().next().unwrap_or_default().to_string());
+        let deep = app.invoke("edges.padded.get", json!({ "n": 60, "k": 100 }));
+        assert_eq!(deep, Ok(json!({ "depth": 60 })), "{name}");
+        assert_eq!(app.module_state(EDGES), Some(ModuleState::Enabled));
     }
-    assert_eq!(reasons[0], reasons[1], "the forms fault alike");
-    assert!(
-        reasons[0].contains("of the thread's stack"),
-        "{}",
-        reasons[0]
-    );
 }
 
 #[test]
-fn deep_script_calls_under_each_rust_call_fault_before_an_8_mib_thread_runs_out() {
+fn deep_script_calls_under_each_rust_call_run_on_an_8_mib_thread() {
     on_stack(8 << 20, padded_nesting);
 }
 
 #[test]
-fn deep_script_calls_under_each_rust_call_fault_before_a_1_mib_thread_runs_out() {
+fn deep_script_calls_under_each_rust_call_run_on_a_1_mib_thread() {
     on_stack(1 << 20, padded_nesting);
 }
 

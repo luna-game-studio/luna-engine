@@ -13,7 +13,7 @@ mod typed_array;
 
 use crate::atom::{Atom, Key, Name, array_index};
 use crate::bigint::BigInt;
-use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
+use crate::heap::{Accounted, Copier, Kind, Ref, References, Trace, Tracer, Value};
 use crate::interp::VarRef;
 use crate::runtime::{Exception, Room, Runtime};
 use crate::shape::{Prop, Shape, Shapes};
@@ -208,6 +208,105 @@ impl Trace for JsObject {
             _ => {}
         }
     }
+
+    const COPIES: bool = true;
+
+    fn copy(&self, copier: &mut Copier<'_>) -> JsObject {
+        JsObject {
+            shape: copier.cell(&self.shape),
+            slots: self.slots.iter().map(|slot| copier.value(slot)).collect(),
+            class: self.class.copy(copier),
+            extensible: self.extensible,
+            reshapes: self.reshapes,
+            fixed_proto: self.fixed_proto,
+        }
+    }
+}
+
+impl Class {
+    /// What a copy of an object of this class into another heap cannot keep, when it
+    /// cannot: what the host lends or shares, what refers to its holders weakly, and what
+    /// is in the middle of running.
+    pub fn refusal(&self) -> Option<&'static str> {
+        use crate::builtins::array_buffer::Data;
+        match self {
+            Class::ArrayBuffer(buffer) => match buffer.data {
+                Data::External(_) => Some("an external buffer"),
+                Data::Shared(_) => Some("a SharedArrayBuffer"),
+                Data::Owned(_) | Data::Detached => None,
+            },
+            Class::Promise(promise) if promise.has_reactions() => {
+                Some("a pending promise with reactions")
+            }
+            Class::Generator(_) | Class::AsyncGenerator => Some("a generator"),
+            Class::RegExpStringIterator(_)
+            | Class::MapIterator(_)
+            | Class::IteratorHelper(_)
+            | Class::ArrayIterator(_)
+            | Class::StringIterator(_) => Some("an iterator"),
+            Class::WeakMap(table) | Class::WeakSet(table) if !table.is_empty() => {
+                Some("a WeakMap or a WeakSet with entries")
+            }
+            Class::WeakRef(_) => Some("a WeakRef"),
+            Class::FinalizationRegistry(_) => Some("a FinalizationRegistry"),
+            #[cfg(feature = "intl")]
+            Class::Intl(_) => Some("an object of Intl"),
+            _ => None,
+        }
+    }
+
+    /// The class's copy for the heap `copier` copies into; never one [`Class::refusal`]
+    /// refuses.
+    fn copy(&self, copier: &mut Copier<'_>) -> Class {
+        let refused = || unreachable!("an object a template cannot hold was copied");
+        match self {
+            Class::Ordinary => Class::Ordinary,
+            Class::Array(elements) => Class::Array(
+                (elements.as_ref()).map(|all| all.iter().map(|v| copier.value(v)).collect()),
+            ),
+            Class::Function(function) => Class::Function(Box::new(function.copy(copier))),
+            Class::BoundFunction(bound) => Class::BoundFunction(Box::new(bound.copy(copier))),
+            Class::Arguments => Class::Arguments,
+            Class::VarScope => Class::VarScope,
+            Class::Error => Class::Error,
+            Class::Boolean(value) => Class::Boolean(copier.value(value)),
+            Class::Number(value) => Class::Number(copier.value(value)),
+            Class::String(value) => Class::String(copier.value(value)),
+            Class::Symbol(value) => Class::Symbol(copier.value(value)),
+            Class::BigInt(value) => Class::BigInt(copier.value(value)),
+            Class::Date(time) => Class::Date(*time),
+            Class::RegExp(pattern) => Class::RegExp(copier.cell(pattern)),
+            Class::Map(table) => Class::Map(Box::new(table.copy(copier))),
+            Class::Set(table) => Class::Set(Box::new(table.copy(copier))),
+            Class::ArrayBuffer(buffer) => Class::ArrayBuffer(Box::new(buffer.copy())),
+            Class::TypedArray(view) => Class::TypedArray(Box::new(view.copy(copier))),
+            Class::DataView(view) => Class::DataView(Box::new(view.copy(copier))),
+            Class::Promise(promise) => Class::Promise(Box::new(promise.copy(copier))),
+            Class::Proxy(proxy) => Class::Proxy(Box::new(proxy.copy(copier))),
+            Class::WrappedIterator(record) => {
+                Class::WrappedIterator(Box::new(record.each_ref().map(|v| copier.value(v))))
+            }
+            Class::ModuleNamespace(namespace) => {
+                Class::ModuleNamespace(Box::new(namespace.copy(copier)))
+            }
+            Class::Record(values) => {
+                Class::Record(Box::new(values.iter().map(|v| copier.value(v)).collect()))
+            }
+            Class::WeakMap(table) => Class::WeakMap(Box::new(table.copy_empty())),
+            Class::WeakSet(table) => Class::WeakSet(Box::new(table.copy_empty())),
+            Class::RegExpStringIterator(_)
+            | Class::MapIterator(_)
+            | Class::WeakRef(_)
+            | Class::FinalizationRegistry(_)
+            | Class::Generator(_)
+            | Class::AsyncGenerator
+            | Class::IteratorHelper(_)
+            | Class::ArrayIterator(_)
+            | Class::StringIterator(_) => refused(),
+            #[cfg(feature = "intl")]
+            Class::Intl(_) => refused(),
+        }
+    }
 }
 
 /// What the slot of an accessor property holds.
@@ -229,6 +328,15 @@ impl Trace for Accessor {
     fn trace(&self, tracer: &mut Tracer<'_>) {
         tracer.value(&self.get);
         tracer.value(&self.set);
+    }
+
+    const COPIES: bool = true;
+
+    fn copy(&self, copier: &mut Copier<'_>) -> Accessor {
+        Accessor {
+            get: copier.value(&self.get),
+            set: copier.value(&self.set),
+        }
     }
 }
 

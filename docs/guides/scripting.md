@@ -240,25 +240,25 @@ Trust is the App's policy, never something a module declares. `luna-script::Scri
 |---|---|---|
 | grants | what the manifest asks for | the same, except `modules` and `io_write` |
 | checks | every call against the declaration, grants and ownership | the same |
-| limits | none: a module that loops hangs the frame, as native code would | the manifest's `limits`: `fuel_per_frame` interpreter checkpoints per frame, `memory_mb`, a 512 KiB stack; out of any is `LIMIT` |
-| backend | the browser's JS engine on the web, QuickJS-NG natively | QuickJS-NG, natively and in the web build |
+| limits | none: a module that loops hangs the frame, as native code would | the manifest's `limits`: `fuel_per_frame` units of fuel per frame (a loop's turn or a call is one), `memory_mb`, the interpreter's stack (256 Ki slots, 256 calls back in from native code); out of any is `LIMIT` |
+| backend | the browser's JS engine on the web, `luna-js` natively | `luna-js`, natively and in the web build |
 
-`script.eval` always runs sandboxed on QuickJS-NG. The same source runs on every backend, and a module's tests run it on each one built (§13).
+`script.eval` always runs sandboxed on `luna-js`, luna's own JavaScript engine. A sandboxed module compiles no code from strings (the `Function` constructor) unless `ScriptSettings.eval` is 1. The same source runs on every backend, and a module's tests run it on each one built (§13).
 
 **Performance per backend** (release; the 100k-row two-column system of `crates/luna-script/tests/gate.rs`, against 0.072 ms for the same system in Rust):
 
 | Backend | 100k rows per frame | other costs |
 |---|---|---|
 | the browser's engine (web) | 0.19 ms in Chrome | text and bytes crossing into the engine are copied, which `chunk.get` and API calls pay |
-| QuickJS-NG (native default, sandbox, eval) | 17.1 ms | an API call 0.74 µs; `script.eval` about 0.8 ms; a parallel system over 1M rows 4.9 to 7.1 times faster on 8 threads than on one |
+| `luna-js` (native default, sandbox, eval) | 108 ms natively, 146 ms in Chrome (Intel Core i5-14490F) | an API call 6.2 µs; `script.eval` about 0.45 ms |
 
-Natively every interpreted module runs on QuickJS-NG, which gives every build the whole feature set; a game whose script systems carry real per-frame work natively ships them compiled (§16), the fast native path. Per-frame work belongs in a few systems over many rows: a host call per row (`chunk.get`, an API entry) costs far more than a view's indexed load.
+Natively every interpreted module runs on `luna-js`, which gives every build the whole feature set. Its interpreter is about five times slower than the engine it replaced until its performance work lands; a game whose script systems carry real per-frame work ships them compiled (§16) or runs them through the typed tier, the fast native paths. Per-frame work belongs in a few systems over many rows: a host call per row (`chunk.get`, an API entry) costs far more than a view's indexed load.
 
 ## 11. Determinism
 
 Every backend removes the globals that read time, randomness or the collector before any module code runs: `Math.random`, `Date`, `performance`, `WeakRef`, `FinalizationRegistry`, `setTimeout`, `setInterval`, `SharedArrayBuffer`, `Atomics`, `eval` and `Function`. Using one throws a `ReferenceError` naming the replacement: `luna-ecs::FixedTime` and `Time` for time, `luna-logic::Rng` for randomness. Arithmetic, `Math.sqrt`, `Math.fround`, `Math.abs`, `floor`, `ceil`, `round`, `trunc`, `sign`, `min`, `max`, `imul`, `clz32`, typed-array conversions, `JSON`, strings and `Array.prototype.sort` give the same bits on every engine and target, so f32 component math written with them (`Math.fround` after each operation, as `game.combat` does) matches a Rust module's.
 
-The transcendental `Math` functions (`sin`, `cos`, `exp`, `pow`, …) differ between engines, and even between QuickJS-NG natively and in the web build. A module that must give the same bits everywhere says so in its manifest:
+The transcendental `Math` functions (`sin`, `cos`, `exp`, `pow`, …) differ between engines: `luna-js`'s are the Rust `libm`'s natively and in the web build, the browser's engine's are its own. A module that must give the same bits everywhere says so in its manifest:
 
 ```luna
 [module example.orbit]
@@ -268,7 +268,7 @@ determinism = platform
 
 Its `Math` functions are then `luna.math`'s (importable as `math` from `luna` by any module): the Rust `libm` the physics module uses, ported to JavaScript arithmetic, so they agree on every engine and with Rust. `**` and `**=` fail the load of a `platform` module with their position, since they are the engine's own `pow`; write `Math.pow`. A module without `platform` is at most `threads`-deterministic. A NaN a `platform` module stores in a component is always the NaN literal's bits; in a module without `platform` it keeps the sign and payload the engine left, unless the module ships compiled.
 
-**No async callbacks on the web.** QuickJS-NG settles a promise a callback returns within the call, but the browser runs promises only after the whole frame, so on the browser backend a `load`, `run`, capability or API entry that returns a promise faults (`PANIC: a promise was still pending…`). Write callbacks as plain functions; `async` code does not finish within a call there.
+**No async callbacks on the web.** `luna-js` settles a promise a callback returns within the call, but the browser runs promises only after the whole frame, so on the browser backend a `load`, `run`, capability or API entry that returns a promise faults (`PANIC: a promise was still pending…`). Write callbacks as plain functions; `async` code does not finish within a call there.
 
 ## 12. Static declarations
 
@@ -297,7 +297,7 @@ export function test_a_half_turn_per_second_turns_half_way_in_a_second(t: Test):
 }
 ```
 
-The Rust side runs them with `luna_script::testing::check_script_module(make_app, dir)`: on every backend this build has (QuickJS-NG, and the browser's engine in the web build) it runs `check_module`, `check_docs`, `check_capabilities` when the module has capabilities, and every test; a failure names the backend, file and test, with the TypeScript position of the throw. `make_app` builds an App with what the module requires and adds it:
+The Rust side runs them with `luna_script::testing::check_script_module(make_app, dir)`: on every backend this build has (`luna-js`, and the browser's engine in the web build) it runs `check_module`, `check_docs`, `check_capabilities` when the module has capabilities, and every test; a failure names the backend, file and test, with the TypeScript position of the throw. `make_app` builds an App with what the module requires and adds it:
 
 ```rust
 fn spin_app() -> App {
@@ -313,7 +313,7 @@ fn the_guide_module_keeps_the_module_contract_and_passes_its_tests() {
 }
 ```
 
-Test files themselves run on QuickJS-NG with every grant; the module under test runs on each backend in turn. `cargo test --workspace` covers QuickJS-NG; the web demo's `script_tests` export runs the examples' tests on the browser backend in `browser_smoke.py`. A parallel system is checked at 1 and 8 threads by comparing snapshot hashes, a `platform` module by comparing them across backends.
+Test files themselves run on `luna-js` with every grant; the module under test runs on each backend in turn. `cargo test --workspace` covers `luna-js`; the web demo's `script_tests` export runs the examples' tests on the browser backend in `browser_smoke.py`. A parallel system is checked at 1 and 8 threads by comparing snapshot hashes, a `platform` module by comparing them across backends.
 
 ## 14. Editor setup
 
@@ -331,7 +331,7 @@ The gameplay guide's damage zone is written as a script module too: `examples/ga
 
 ## 16. Compiled modules (T1–T9)
 
-A script module runs in one of two forms, chosen per build by the project. **Interpreted** is everything above: the source on QuickJS-NG or the browser's engine. **Compiled** is the same source plus a module library: at build time `luna-tsc` compiles each function it can type completely to Rust, and the rest of the module keeps running on the interpreter. Nothing about the module changes: manifest, contract, tests and faults are the same, and its tests pass in both forms with equal snapshot hashes (design §11).
+A script module runs in one of two forms, chosen per build by the project. **Interpreted** is everything above: the source on `luna-js` or the browser's engine. **Compiled** is the same source plus a module library: at build time `luna-tsc` compiles each function it can type completely to Rust, and the rest of the module keeps running on the interpreter. Nothing about the module changes: manifest, contract, tests and faults are the same, and its tests pass in both forms with equal snapshot hashes (design §11).
 
 **What compiles.** Systems, capability handlers, API entries and helpers, function by function: numbers, views, chunk and registry reads, commands, events, sends, API calls, `Math`, and thrown messages first (T2); then records, arrays, `Map`, closures and `try` (T4). `load` and top-level code always run interpreted: they register the module once per load. Types come from luna (layouts, channels, API descriptions, capability `args`), never from annotations alone, so `any`, `as` and `!` keep a function interpreted unless luna proves them. `eval` of a string and `new Function` fail the load in every form. Write what the module means; the compiler takes what it can type.
 

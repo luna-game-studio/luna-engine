@@ -4,6 +4,8 @@
 
 use luna_vgeo::builder::{SourceMesh, build, cube_sphere};
 
+include!("../../crates/luna-js/src/stack.rs");
+
 /// Grid cells per cube face edge: 12 * 128^2 = 196,608 triangles per sphere.
 const SPHERE_SUBDIVISIONS: u32 = 128;
 /// Grid cells per cube face edge.
@@ -15,6 +17,11 @@ fn main() {
     // table as the page compiles them, so the web build's table must be able to grow.
     if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") {
         println!("cargo::rustc-link-arg-cdylib=--growable-table");
+        // The stack luna-js needs, with the engine's own use below a script call on top: the
+        // 1 MiB a wasm32 module gets by default.
+        println!("cargo::rerun-if-changed=../../crates/luna-js/src/stack.rs");
+        let stack = NATIVE_STACK + (1 << 20);
+        println!("cargo::rustc-link-arg-cdylib=-zstack-size={stack}");
         // The compiled form of three script modules, linked into the web build for its page
         // checks to compare the typed tier with.
         let orbit = "../../crates/luna-script/examples/orbit/orbit.ts";

@@ -12,13 +12,14 @@ use std::fmt::Write as _;
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use super::agent::Watchdog;
 use super::{Host, text};
 use crate::atom::Atom;
+use crate::embed::Template;
 use crate::front::Goal;
 use crate::heap::Value;
 use crate::object::{JsObject, Object};
@@ -411,6 +412,7 @@ impl Run {
             Some(only) => only.clone(),
             None => self.list()?,
         };
+        let harness = self.harness()?;
         let next = AtomicUsize::new(0);
         // For each test: whether it is in scope, and how it ended.
         let results: Mutex<Vec<(usize, Result<Ended, String>)>> = Mutex::default();
@@ -420,7 +422,7 @@ impl Run {
                     loop {
                         let index = next.fetch_add(1, Ordering::Relaxed);
                         let Some(path) = tests.get(index) else { break };
-                        let result = self.one(&features, path);
+                        let result = self.one(&features, &harness, path);
                         results
                             .lock()
                             .expect("no worker panics")
@@ -467,10 +469,35 @@ impl Run {
         }
     }
 
+    /// The template every test that is not raw starts from: a context with `print`, `$262`
+    /// and the harness files every such test runs first, `assert.js` and `sta.js`.
+    fn harness(&self) -> Result<Arc<Template>, String> {
+        let read = |name: &str| {
+            let file = self.test262.join("harness").join(name);
+            fs::read_to_string(&file).map_err(|error| format!("{}: {error}", file.display()))
+        };
+        let files = [
+            ("assert.js", read("assert.js")?),
+            ("sta.js", read("sta.js")?),
+        ];
+        let built = Template::build(crate::limits::Limits::default(), |cx| {
+            let print = cx.function("print", 0, super::print);
+            cx.set_global("print", print);
+            install_262(cx);
+            for (name, text) in &files {
+                cx.eval(name, text)?;
+                cx.run_jobs()?;
+            }
+            Ok(())
+        });
+        built.map(Arc::new)
+    }
+
     /// Runs one test: `None` when it is out of scope, else how it ended.
     fn one(
         &self,
         features: &HashMap<String, BTreeMap<String, String>>,
+        harness: &Arc<Template>,
         path: &str,
     ) -> Result<Ended, String> {
         let source = fs::read_to_string(self.test262.join(path))
@@ -487,7 +514,7 @@ impl Run {
         };
         for strict in modes {
             let ran = catch_unwind(AssertUnwindSafe(|| {
-                self.in_mode(path, &source, &metadata, *strict)
+                self.in_mode(harness, path, &source, &metadata, *strict)
             }));
             let ran = ran.unwrap_or_else(|panic| {
                 let message = panic.downcast_ref::<String>().map(String::as_str);
@@ -505,22 +532,30 @@ impl Run {
         Ok(Some(Ok(())))
     }
 
-    /// Runs a test once, in strict or in sloppy mode, on a new runtime.
+    /// Runs a test once, in strict or in sloppy mode, on a new runtime: a copy of the
+    /// harness's context, or for a raw test a fresh one.
     fn in_mode(
         &self,
+        harness: &Arc<Template>,
         path: &str,
         source: &str,
         metadata: &Metadata,
         strict: bool,
     ) -> Result<(), String> {
         let flag = |name: &str| metadata.flags.iter().any(|flag| flag == name);
-        let mut host = Host::new();
+        let mut host = match flag("raw") {
+            true => {
+                let mut host = Host::new();
+                host.install_262();
+                host
+            }
+            false => Host::from_template(harness),
+        };
         host.rt.set_host(Box::new(super::SystemClock {
             root: Some(self.test262.clone()),
         }));
         host.rt.refuel(FUEL);
         host.rt.set_can_block(!flag("CanBlockIsFalse"));
-        host.install_262();
         let agents = host.install_agents();
         // Agents end with the test; a wait nothing notifies ends at the time limit.
         let _watchdog = source
@@ -575,7 +610,8 @@ impl Run {
             };
         }
         if !flag("raw") {
-            let mut includes = vec!["assert.js", "sta.js"];
+            // `assert.js` and `sta.js` are in the template the host is a copy of.
+            let mut includes = Vec::new();
             if flag("async") {
                 includes.push("doneprintHandle.js");
             }

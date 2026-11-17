@@ -91,7 +91,18 @@ enum Before {
 /// Fails at the first place where `text` could make the parser recurse deeper than
 /// [`MAX_NESTING`] units.
 pub(super) fn check(text: &str, goal: Goal) -> Result<(), SyntaxError> {
-    let mut scan = Scan {
+    scan(text, goal).run()
+}
+
+/// The most units deep `text` could make the parser recurse, or why [`check`] refuses it.
+pub(super) fn deepest(text: &str, goal: Goal) -> Result<u32, SyntaxError> {
+    let mut scan = scan(text, goal);
+    scan.run()?;
+    Ok(scan.deepest)
+}
+
+fn scan(text: &str, goal: Goal) -> Scan<'_> {
+    Scan {
         text,
         bytes: text.as_bytes(),
         at: 0,
@@ -105,8 +116,8 @@ pub(super) fn check(text: &str, goal: Goal) -> Result<(), SyntaxError> {
         control_next: false,
         async_before: None,
         class_next: false,
-    };
-    scan.run()
+        deepest: 0,
+    }
 }
 
 struct Scan<'a> {
@@ -130,6 +141,8 @@ struct Scan<'a> {
     async_before: Option<Before>,
     /// Whether the token before was `class`: a `{` is its body.
     class_next: bool,
+    /// The most units deep the scan has been.
+    deepest: u32,
 }
 
 /// Reserved words after which an operand starts: none ends an expression.
@@ -182,6 +195,7 @@ impl Scan<'_> {
             true => self.units.statement += 1,
             false => self.units.expression += 1,
         }
+        self.deepest = self.deepest.max(self.depth());
         match self.depth() > MAX_NESTING {
             true => Err(self.too_deep(at)),
             false => Ok(()),
@@ -192,6 +206,7 @@ impl Scan<'_> {
         let outside = std::mem::take(&mut self.units);
         self.outer += 1 + outside.statement + outside.expression;
         self.levels.push(Level { kind, outside });
+        self.deepest = self.deepest.max(self.outer);
         match self.outer > MAX_NESTING {
             true => Err(self.too_deep(at)),
             false => Ok(()),

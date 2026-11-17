@@ -3,7 +3,7 @@
 //!
 //! The system gate adds three f32 velocity fields times `dt` to three position fields per row:
 //! nine view accessor calls per row in the source, which the transform turns into indexing of
-//! the columns, so QuickJS-NG interprets no call per row.
+//! the columns, so the engine interprets no call per row.
 //!
 //! The API call gate times a chunk whose every row calls a Rust module's `chunk` entry through
 //! the wrapper `api.use` made: the input record written, the host call and the output read.
@@ -14,7 +14,7 @@
 //! The compiled gates build the system gate's module and the counter's `scale` system with
 //! `luna_tsc::testing::build` (in release, as the test binary is) and time them from their
 //! libraries: the system against the same system in Rust in the same run, `scale` against
-//! itself on QuickJS-NG.
+//! itself on luna-js.
 //!
 //! The typed tier's gates (feature `jit`) time the same two systems from the code the typed
 //! tier generates at load against their libraries in the same run, and how long that code
@@ -185,9 +185,10 @@ fn integrate_in_rust(rows: usize, archetypes: usize) -> f64 {
 /// float store checked for a NaN in JavaScript, which this limit refuses.
 #[test]
 #[ignore = "timing gate: release build, pinned"]
-fn a_100k_row_two_column_system_takes_at_most_25_ms_per_frame_on_quickjs() {
-    let median = integrate_on(Backend::QuickJs, 100_000, 1);
-    println!("100k rows, two columns, 4096-row chunks on QuickJS-NG: {median:.2} ms per frame");
+fn a_100k_row_two_column_system_takes_at_most_25_ms_per_frame_on_luna_js() {
+    let median = integrate_on(Backend::Luna, 100_000, 1);
+    println!("100k rows, two columns, 4096-row chunks on luna-js: {median:.2} ms per frame");
+    // Intel Core i5-14490F.
     assert!(median <= 25.0, "{median:.2} ms per frame");
 }
 
@@ -255,10 +256,11 @@ fn api_call_us(backend: Backend) -> f64 {
 
 #[test]
 #[ignore = "timing gate: release build, pinned"]
-fn a_script_api_call_from_a_chunk_takes_at_most_2_us_on_quickjs() {
-    let median = api_call_us(Backend::QuickJs);
-    println!("one API call from a script chunk on QuickJS-NG: {median:.3} µs");
-    assert!(median <= 2.0, "{median:.3} µs per call");
+fn a_script_api_call_from_a_chunk_takes_at_most_0_74_us_on_luna_js() {
+    let median = api_call_us(Backend::Luna);
+    println!("one API call from a script chunk on luna-js: {median:.3} µs");
+    // Intel Core i5-14490F.
+    assert!(median <= 0.74, "{median:.3} µs per call");
 }
 
 #[test]
@@ -282,9 +284,8 @@ fn transforming_the_turret_script_takes_at_most_0_2_ms() {
     assert!(median <= 0.2, "{median:.4} ms");
 }
 
-#[test]
-#[ignore = "timing gate: release build, pinned"]
-fn an_eval_of_return_1_takes_at_most_5_ms_end_to_end() {
+/// The median time of `script.eval` of `return 1`, invoke to result, in milliseconds.
+fn eval_ms() -> f64 {
     let mut app = eval_app();
     let run = |app: &mut luna_app::App| {
         let t = Instant::now();
@@ -297,9 +298,16 @@ fn an_eval_of_return_1_takes_at_most_5_ms_end_to_end() {
     }
     let mut times: Vec<f64> = (0..50).map(|_| run(&mut app)).collect();
     times.sort_by(f64::total_cmp);
-    let median = times[times.len() / 2];
-    println!("script.eval of `return 1`, invoke to result: {median:.3} ms");
-    assert!(median <= 5.0, "{median:.3} ms");
+    times[times.len() / 2]
+}
+
+#[test]
+#[ignore = "timing gate: release build, pinned"]
+fn an_eval_of_return_1_takes_at_most_0_79_ms_on_luna_js() {
+    let median = with_backend(Backend::Luna, eval_ms);
+    println!("script.eval of `return 1` on luna-js, invoke to result: {median:.3} ms");
+    // Intel Core i5-14490F.
+    assert!(median <= 0.79, "{median:.3} ms");
 }
 
 /// Runs `f` on a pool of `threads` threads.
@@ -327,13 +335,13 @@ fn parallel_integrate_on(backend: Backend, threads: usize, rows: usize) -> f64 {
 
 #[test]
 #[ignore = "timing gate: release build, pinned"]
-fn a_1m_row_parallel_system_on_8_threads_is_at_least_4x_faster_than_on_1_on_quickjs() {
-    let one = parallel_integrate_on(Backend::QuickJs, 1, 1_000_000);
-    let eight = parallel_integrate_on(Backend::QuickJs, 8, 1_000_000);
-    let twelve = parallel_integrate_on(Backend::QuickJs, 12, 1_000_000);
+fn a_1m_row_parallel_system_on_8_threads_is_at_least_4x_faster_than_on_1() {
+    let one = parallel_integrate_on(Backend::Luna, 1, 1_000_000);
+    let eight = parallel_integrate_on(Backend::Luna, 8, 1_000_000);
+    let twelve = parallel_integrate_on(Backend::Luna, 12, 1_000_000);
     let speedup = one / eight;
     println!(
-        "1M rows, parallel, on QuickJS-NG: {one:.2} ms on 1 thread, {eight:.2} ms on 8 \
+        "1M rows, parallel, on luna-js: {one:.2} ms on 1 thread, {eight:.2} ms on 8 \
          ({speedup:.2}x), {twelve:.2} ms on 12"
     );
     assert!(speedup >= 4.0, "{speedup:.2}x");
@@ -508,9 +516,9 @@ fn frame_on(backend: Backend, threads: usize, frames: usize) -> f64 {
 #[test]
 #[ignore = "timing gate: release build, pinned"]
 fn the_large_scale_frame_of_eight_systems_at_1m_entities_on_12_threads() {
-    let quickjs = frame_on(Backend::QuickJs, 12, 5);
+    let luna = frame_on(Backend::Luna, 12, 5);
     println!(
-        "8 systems over 1M entities on 12 threads: QuickJS-NG {quickjs:.1} ms per frame \
+        "8 systems over 1M entities on 12 threads: luna-js {luna:.1} ms per frame \
          (the study's quickjs-par 249 ms, rust-par 3.58 ms)"
     );
 }
@@ -538,7 +546,7 @@ fn script_app(name: &str, js: &str, library: Option<&std::path::Path>) -> App {
     if let Some(l) = library {
         luna_script::add_library(&mut app, name, luna_script::Library::File(l.to_path_buf()));
     }
-    with_backend(Backend::QuickJs, || script(&mut app, name, "", js).unwrap());
+    with_backend(Backend::Luna, || script(&mut app, name, "", js).unwrap());
     app
 }
 
@@ -616,18 +624,18 @@ fn scale_ms(mut app: App) -> f64 {
 
 #[test]
 #[ignore = "timing gate: release build, pinned"]
-fn the_counters_scale_over_100k_counters_runs_at_least_20x_faster_compiled_than_on_quickjs() {
+fn the_counters_scale_over_100k_counters_runs_at_least_20x_faster_compiled_than_on_luna_js() {
     let library = compiled_library("example.counter_js", SCALE);
     let compiled = scale_ms(script_app("example.counter_js", SCALE, Some(&library)));
     let interpreted = scale_ms(script_app("example.counter_js", SCALE, None));
     println!(
-        "counter's scale over 100k counters: compiled {compiled:.3} ms per frame, QuickJS-NG \
+        "counter's scale over 100k counters: compiled {compiled:.3} ms per frame, luna-js \
          {interpreted:.2} ms ({:.0}x)",
         interpreted / compiled
     );
     assert!(
         interpreted >= 20.0 * compiled,
-        "compiled {compiled:.3} ms, QuickJS-NG {interpreted:.2} ms"
+        "compiled {compiled:.3} ms, luna-js {interpreted:.2} ms"
     );
 }
 
@@ -664,10 +672,10 @@ mod tier {
         assert_eq!(state(&app, "t.gate"), Some(ModuleState::Enabled));
         let mut app = script_app("t.gate", INTEGRATE, None);
         integrate_registry(&mut app, 100_000, 1);
-        let quickjs = frame_ms(&mut app, 10);
+        let luna = frame_ms(&mut app, 10);
         println!(
             "100k rows, two columns: typed tier {tier:.3} ms per frame, compiled {compiled:.3} \
-             ms ({:.2}x), QuickJS-NG {quickjs:.2} ms",
+             ms ({:.2}x), luna-js {luna:.2} ms",
             tier / compiled
         );
         assert!(

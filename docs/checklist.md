@@ -289,7 +289,7 @@
 - [x] 调研：脚本语言与运行时 — #167
 - [x] 设计：`docs/design/scripting.md`、ADR 0023、术语表、切片 S1–S12 — #175
 - [x] 移除 wasm 热模块（原生扩展只用动态库） — #176
-- [x] S1 `luna.script` 基于 QuickJS-NG：JavaScript 脚本模块（沙箱：授权、fuel、内存与栈限额） — #177
+- [x] S1 `luna.script` 基于 QuickJS-NG：JavaScript 脚本模块（沙箱：授权、fuel、内存与栈限额；QuickJS-NG 已由 C28 的 Q2 换成 `luna-js`） — #177
 - [x] S2 用 oxc 支持 TypeScript、契约模块与生成的类型声明 — #178
 - [x] S3 脚本在查询之外的数据访问；脚本提供与使用 API 表 — #179
 - [x] S4 `script.eval` 与 `script.describe` — #180
@@ -465,6 +465,7 @@
 - [x] 包 8 模块、realm 与符合度收尾（M1、M2、M4）：模块记录、链接、顶层 `await`、attributes、JSON 模块、`import()`；realm、`eval`、`with` 与动态函数；符合度扫尾到 ES2025 范围的 99.0%（i5-14490F 上 ES2025 范围 42,302/42,344，99.90%；全部 43,433/43,522） — #490
 - [x] ES2025 范围的剩余修复：eval 文本里的孤立代理、类名在类内的绑定、参数里的 eval 与函数体分开的作用域、`caller` 按官方 QuickJS（宽松函数读到 `undefined`）、测试运行器读 `\r` 换行的元数据；ES2025 范围只剩 oxc 拒绝的 7 个 `f() = 1`（i5-14490F 上 42,337/42,344，99.98%；全部 43,468/43,522） — #521
 - [ ] 包 9 嵌入与切换（H2、H3、H4、Q1、Q2）：嵌入 API 与上下文模板；`luna.script` 的 `Backend::Luna`（原生与网页模块）；`luna-js` 成为默认、编译器的参照随之迁移；移除 QuickJS-NG — #495
+  - 已建 H2、H3、H4、Q1、Q2（分支 `t495`）：`luna-js` 已是默认引擎，QuickJS-NG 已移除；但五个完成门槛未达到，所以本项不勾，须在 map-396 合入 main 之前还上：10 万行双列系统 108 ms（门槛 25 ms）；从 chunk 调用 API 6.16 µs（门槛 0.74 µs）；kernel/combat/agents 形状是官方 QuickJS 的 12.6×/7.7×/10.5×（门槛 1.25×）；原生体积 +4.14 MB（门槛 2.0 MB，其中 oxc 约 0.93 MB）；网页模块 +2.45 MB（门槛 1.6 MB）。速度归包 11（#507），体积归即将开始的去掉 oxc 的自研解析器工作和包 11
 - [ ] 包 10 Intl（I1–I7）：locale 与协商、`Intl.Locale`；`NumberFormat` 与 `PluralRules`；`Collator`、`Segmenter`；`DateTimeFormat`；`ListFormat`、`DisplayNames`、`RelativeTimeFormat`、`DurationFormat`；构建里的 Intl 数据与 `luna.script` 里的 Intl；Intl 符合度扫尾 — #500
   - 已建 I1–I5，及 I7 中属于它们自身代码的扫尾（分支 `t500`）：ECMA-402 第 12 版的每个构造器都已存在，`intl402` 在范围内全量通过 591/1178（50.17%）；其余失败大多等包 3 和包 5。I6（构建里的 Intl 数据、`luna.script` 里的 Intl）与 I7 的其余部分未做，所以本项不勾
 - [ ] 包 11 提速（P1–P3）：内联缓存与反馈；快速路径与分发；无类型脚本的耗时与 V8-v7 门槛 — #507
@@ -472,8 +473,8 @@
 - [ ] 包 13 编译器读 JavaScript（K1、K2）：工具产出的 JavaScript 作为输入与组合的 source map；`luna-js` 上的编译形式（在包 9、T4 和包 15 之后） — #515
 - [x] 设计：移除 oxc，luna 自己的 JavaScript 解析器，只读 JavaScript，TypeScript 只提供生成的声明文件（测试用固定版本的 `tsc` 检查），JavaScript 相关 crate 合并；游戏项目的布局、外部导入的模块、为模块创建 TypeScript 项目和模块自带的声明文件由之后的游戏项目调研决定；ADR 0055，切片 X1–X3、Y1–Y3 — 已合入 map-396
 - [ ] 包 14 语法（X1–X3）：`luna-js` 的 `syntax` 模块（WTF-8 源文本、按真实容量向 `Room` 取内存的 arena、参照官方 QuickJS 的词法与递归下降解析、沿用 oxc 节点名的语法树、一个深度计数器限制嵌套）；作用域分析（参数与函数体分开的环境、类自身的名字绑定、`catch` 参数、Annex B 的块级函数）、全部早期错误、模块记录；`luna-js` 换用它，去掉 oxc、解析前的扫描和孤立代理的转义，`f() = 1` 在非严格代码里运行时抛 `ReferenceError`，ES2025 范围 42,344/42,344（X1、X2 可以马上开始，X3 在包 9 之后、包 11 之前） — #523
-- [ ] 包 15 只读 JavaScript（Y1–Y3）：`luna-script` 只加载 `.js`（`.ts` 报加载错误），改写改为对源文本的编辑并生成 luna 自己的 source map、与工具的 map 组合，`script.eval` 只收 JavaScript、去掉 `lang`，MCP 说明改为 JavaScript；编译器经 `luna-js` 的解析器读 JavaScript，去掉读 TypeScript 注解的部分，混合模块的导出用 `luna_abi::script_exports!` 在 Rust 一侧声明，普通对象常量也算枚举；示例、测试夹具和测试改写为 JavaScript，指南以 JavaScript 为先，oxc 从工作区移除（在包 14 与包 9 之后、K2 之前；Y1 先读游戏项目调研 #522 的结论） — #524
-- [ ] 调研：游戏项目怎么组织（多个模块各带脚本、Rust 部分和资产，外部导入模块与类似 Godot `addons/` 的外围扩展的专门目录，导入模块可带 TypeScript 源码，luna 为模块或游戏创建的 TypeScript 项目，模块自带的声明文件，仅编辑器用的模块，哪些进版本控制） — #522
+- [ ] 包 15 只读 JavaScript（Y1–Y4）：`luna-script` 只加载 `.js`（`.ts` 报加载错误），改写改为对源文本的编辑并生成 luna 自己的 source map、与工具的 map 组合，`script.eval` 只收 JavaScript、去掉 `lang`，MCP 说明改为 JavaScript；编译器经 `luna-js` 的解析器读 JavaScript，去掉读 TypeScript 注解的部分，混合模块的导出用 `luna_abi::script_exports!` 在 Rust 一侧声明，普通对象常量也算枚举；示例、测试夹具和测试改写为 JavaScript，指南以 JavaScript 为先，oxc 从工作区移除（在包 14 与包 9 之后、K2 之前；Y4 按 #522 的决定做游戏项目布局：没有 addons 概念、TS 脚手架、`tooling` 模块不进包） — #524
+- [x] 调研：游戏项目怎么组织（多个模块各带脚本、Rust 部分和资产，外部导入模块与类似 Godot `addons/` 的外围扩展的专门目录，导入模块可带 TypeScript 源码，luna 为模块或游戏创建的 TypeScript 项目，模块自带的声明文件，仅编辑器用的模块，哪些进版本控制；决定记在 #522：没有 addons 概念，`addons/` 只是脚手架放外来模块的目录，依赖沿用 `requires` 的拓扑顺序、环是错误，由包 15 的 Y4 实现） — #522
 
 ## D. 遗留缺口
 

@@ -251,8 +251,9 @@ export function load() {
         literal.extend([0; 4]);
         assert_eq!(stored(Jit::Hold), (literal.clone(), 0), "interpreted");
         assert_eq!(stored(Jit::Wait), (literal, 1), "through its code");
-        // Without the tier the same module keeps the bits its engine stores.
-        assert_ne!(stored(Jit::Off).0[..8], f64::NAN.to_ne_bytes());
+        // Without the tier the same module stores the NaN its engine keeps: luna-js keeps
+        // one NaN, the literal's, whatever payload it read.
+        assert_eq!(stored(Jit::Off).0[..8], f64::NAN.to_ne_bytes());
     }
 
     #[test]

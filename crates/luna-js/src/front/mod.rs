@@ -29,6 +29,22 @@ pub(crate) use annex_b::{BlockFunctions, block_functions};
 pub use depth::{FUNCTION_UNITS, MAX_DEPTH};
 pub use nesting::MAX_NESTING;
 
+/// The native stack a parse and compile take besides their nesting.
+const COMPILE_BASE_STACK: usize = 64 << 10;
+/// The most native stack a parse and compile take a unit of nesting: [`MAX_NESTING`] units,
+/// the deepest compile, take about 1.0 MiB on x86-64.
+const COMPILE_UNIT_STACK: usize = 1 << 10;
+/// The native stack the deepest parse and compile may take.
+pub const DEEPEST_COMPILE_STACK: usize =
+    COMPILE_BASE_STACK + COMPILE_UNIT_STACK * MAX_NESTING as usize;
+
+/// The native stack parsing and compiling `text` may take, by how deep it nests, or why the
+/// parse refuses it before it recurses (nested past [`MAX_NESTING`] units, say).
+pub fn compile_stack(text: &str, goal: Goal) -> Result<usize, SyntaxError> {
+    let deepest = nesting::deepest(text, goal)?;
+    Ok(COMPILE_BASE_STACK + COMPILE_UNIT_STACK * deepest as usize)
+}
+
 /// What a source is parsed as.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Goal {

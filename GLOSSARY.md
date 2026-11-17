@@ -161,7 +161,7 @@ The Module `luna.script`, which adds Script Modules as Modules that require it a
 _Avoid_: Script engine (for the Module), VM (for the Module)
 
 **JavaScript Engine**:
-What runs a Script Module's JavaScript inside the Script Host: luna-js, luna's own, modeled on official QuickJS, for every script natively and for Sandboxed Modules and `script.eval` on the web; the browser's own for trusted Script Modules on the web. QuickJS-NG serves until luna-js replaces it.
+What runs a Script Module's JavaScript inside the Script Host: luna-js, luna's own, modeled on official QuickJS, for every script natively and for Sandboxed Modules and `script.eval` on the web; the browser's own for trusted Script Modules on the web.
 _Avoid_: VM, Backend (an RHI term), luna's engine (that is luna)
 
 **Linked Module**:

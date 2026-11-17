@@ -25,6 +25,23 @@ pub struct WeakTable {
 }
 
 impl WeakTable {
+    /// Whether it has no entry.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// A copy of an empty table for another heap.
+    pub(crate) fn copy_empty(&self) -> WeakTable {
+        assert!(
+            self.entries.is_empty(),
+            "a weak table with entries was copied"
+        );
+        WeakTable {
+            entries: HashMap::new(),
+            most: self.most,
+        }
+    }
+
     pub(crate) fn trace(&self, tracer: &mut Tracer<'_>) {
         for (key, value) in self.entries.values() {
             tracer.ephemeron(key, value);
