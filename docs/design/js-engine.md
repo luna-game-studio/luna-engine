@@ -102,7 +102,7 @@ The research measured the directory-level core scope of ES2026, not ES2025, at 4
 | `luna-script` | `Backend::Luna` replaces `Backend::QuickJs` and `Backend::V8` | everywhere |
 | `luna-script-rt` | re-exports `luna-js-num` for compiled code (K2) | in module libraries |
 
-*Amended by ADR 0055:* the parser is `luna-js`'s module `syntax` (`js-syntax.md` §3), and the crates are merged last (#520): `luna-js-rt` (`luna-js-num` and `luna-script-rt`), `luna-js-compiler` (`luna-tsc` and `luna-jit`, the typed tier behind the feature `jit`), `luna-js` and `luna-script` as they are, the oracle in `tools/js-oracle/`; dependencies run `luna-js-rt` ← `luna-js` ← `luna-js-compiler` ← `luna-script` (`js-syntax.md` §3.1).
+*Amended by ADR 0055:* the parser is `luna-js`'s module `syntax` (`js-syntax.md` §3), and the crates are merged last (#520): `luna-js-rt` (`luna-js-num` and `luna-script-rt`), `luna-js2rs` (`luna-tsc` and `luna-jit`, the typed tier behind the feature `jit`), `luna-js` and `luna-script` as they are, the oracle in `tools/js-oracle/`; dependencies run `luna-js-rt` ← `luna-js` ← `luna-js2rs` ← `luna-script` (`js-syntax.md` §3.1).
 
 `luna-js`'s modules, with the code each holds (estimates for slicing, §19):
 
@@ -1336,7 +1336,7 @@ The questions this design raised, decided by the lead on 2026-11-14 (the user de
 5. **Intl's place**: after the switch (§19.3), so QuickJS-NG leaves earlier.
 6. **The second track**: J1, T4 and K1 start beside the engine on today's boundary (§19.3).
 7. **Proper tail calls**: implemented in strict mode, as ES2025 and every edition since ES2015 require, though official QuickJS, V8 and SpiderMonkey skip them.
-8. **The front end and TypeScript** (the user's, 2026-11-16, ADR 0055): oxc leaves luna; the engine's own parser, `luna_js::syntax`, reads JavaScript for the engine, the compiler and the script host; luna reads no TypeScript and generates declarations for those who write it; packages 14 and 15 (`js-syntax.md`). The crates are merged and renamed last, with #520 (`js-syntax.md` §3.1): `luna-tsc` and `luna-jit` into `luna-js-compiler` (the typed tier behind its feature `jit`), `luna-js-num` and `luna-script-rt` into `luna-js-rt`, the oracle to `tools/js-oracle/`; `luna-js` and `luna-script` keep their names.
+8. **The front end and TypeScript** (the user's, 2026-11-16, ADR 0055): oxc leaves luna; the engine's own parser, `luna_js::syntax`, reads JavaScript for the engine, the compiler and the script host; luna reads no TypeScript and generates declarations for those who write it; packages 14 and 15 (`js-syntax.md`). The crates are merged and renamed last, with #520 (`js-syntax.md` §3.1): `luna-tsc` and `luna-jit` into `luna-js2rs` (the typed tier behind its feature `jit`), `luna-js-num` and `luna-script-rt` into `luna-js-rt`, the oracle to `tools/js-oracle/`; `luna-js` and `luna-script` keep their names.
 
 ## 21. What this design does not do
 

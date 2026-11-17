@@ -2,7 +2,7 @@
 
 Turns the user's decisions of 2026-11-16 on map #396 into a design (ADR 0055): oxc leaves luna; one parser of luna's own reads JavaScript for the engine, the compiler and the script host; luna reads no TypeScript, and its TypeScript support is the declarations it generates. Written against [`js-engine.md`](js-engine.md) as built through package 8 and #521, [`compiled-scripts.md`](compiled-scripts.md) as built through K1 and T4–T6, and [`scripting.md`](scripting.md). Decision record: [ADR 0055](../adr/0055-luna-reads-only-javascript-with-a-parser-of-its-own.md), which supersedes the oxc parts of [ADR 0050](../adr/0050-luna-runs-javascript-on-its-own-engine-modeled-on-official-quickjs.md) and [ADR 0053](../adr/0053-the-compiler-reads-javascript-as-tools-emit-it.md). Slices: [`js-engine-slices/`](js-engine-slices/) X1–X3 and Y1–Y3 (§19).
 
-Crates are named here as they are today (`luna-js`, `luna-js-num`, `luna-js-oracle`, `luna-tsc`, `luna-jit`, `luna-script-rt`). They are merged and renamed last (§3.1, §19.3): `luna-js` keeps its name and holds the parser as its module `syntax` from the start; `luna-tsc` and `luna-jit` become `luna-js-compiler`; `luna-js-num` and `luna-script-rt` become `luna-js-rt`; the oracle moves to `tools/js-oracle/`.
+Crates are named here as they are today (`luna-js`, `luna-js-num`, `luna-js-oracle`, `luna-tsc`, `luna-jit`, `luna-script-rt`). They are merged and renamed last (§3.1, §19.3): `luna-js` keeps its name and holds the parser as its module `syntax` from the start; `luna-tsc` and `luna-jit` become `luna-js2rs`; `luna-js-num` and `luna-script-rt` become `luna-js-rt`; the oracle moves to `tools/js-oracle/`.
 
 ## 0. The design in twelve points
 
@@ -80,11 +80,11 @@ The user asked for fewer JavaScript crates (2026-11-16). The layout after the re
 |---|---|---|---|
 | `luna-js-rt` | the number semantics (ToInt32 and its kin, `dtoa`, `libm`) and the host calls compiled module libraries make; small, since every compiled library links it | `luna-js-num`, `luna-script-rt` | `luna-abi` |
 | `luna-js` | the engine, and the parser as its module `syntax` | `luna-js` | `luna-js-rt` |
-| `luna-js-compiler` | front, checker, typer, IR, emitter; the typed tier's Cranelift and WebAssembly lowerings behind the feature `jit` | `luna-tsc`, `luna-jit` | `luna-js`, `luna-js-rt`, `luna-abi`, `luna-format`; Cranelift only with `jit` |
-| `luna-script` | the host `luna.script` | `luna-script` | `luna-js`, `luna-js-compiler` (with `jit` where the build carries the typed tier), `luna-js-rt` |
+| `luna-js2rs` | front, checker, typer, IR, emitter; the typed tier's Cranelift and WebAssembly lowerings behind the feature `jit` | `luna-tsc`, `luna-jit` | `luna-js`, `luna-js-rt`, `luna-abi`, `luna-format`; Cranelift only with `jit` |
+| `luna-script` | the host `luna.script` | `luna-script` | `luna-js`, `luna-js2rs` (with `jit` where the build carries the typed tier), `luna-js-rt` |
 | `luna-js-oracle`, in `tools/js-oracle/` | official QuickJS built for tests, run in-process as today | `crates/luna-js-oracle` | nothing of luna's; a dev-dependency of `luna-js`'s tests only, never shipped |
 
-Dependencies point one way, `luna-js-rt` ← `luna-js` ← `luna-js-compiler` ← `luna-script`, with `luna-js-rt` also reached directly by the two outer ones, so no cycle arises. The engine never depends on Cranelift. The compiler's tests keep `luna-script` as a dev-dependency, as `luna-tsc`'s do today, which Cargo allows. A compiled module library links `luna-js-rt` alone, as it links `luna-script-rt` today.
+Dependencies point one way, `luna-js-rt` ← `luna-js` ← `luna-js2rs` ← `luna-script`, with `luna-js-rt` also reached directly by the two outer ones, so no cycle arises. The engine never depends on Cranelift. The compiler's tests keep `luna-script` as a dev-dependency, as `luna-tsc`'s do today, which Cargo allows. A compiled module library links `luna-js-rt` alone, as it links `luna-script-rt` today.
 
 ## 4. Input: WTF-8
 
@@ -369,7 +369,7 @@ The user prefers few, large packages. These two cannot be one: package 14 must l
 2. **X3**, then **package 11** (#507) on the new front end.
 3. **Package 15** after package 9 and X3. It may run beside package 11 (different crates) and beside **I6** (#500), whose `luna.script` change is small: whichever merges second merges the other in.
 4. **K2** (#515, package 13) after package 15: both change `luna-tsc`'s checker and `luna-script`'s `library.rs` and `transform.rs`, and K2's are the smaller.
-5. **The rename and merge**, last (#520, whose scope ADR 0055 replaces): `luna-tsc` and `luna-jit` into `luna-js-compiler` with the feature `jit` (where #520 proposed renaming `luna-tsc` alone to `luna-script-compiler`), `luna-js-num` and `luna-script-rt` into `luna-js-rt`, `luna-js-oracle` moved to `tools/js-oracle/`; `luna-js` and `luna-script` keep their names (§3.1).
+5. **The rename and merge**, last (#520, whose scope ADR 0055 replaces): `luna-tsc` and `luna-jit` into `luna-js2rs` with the feature `jit` (where #520 proposed renaming `luna-tsc` alone to `luna-script-compiler`), `luna-js-num` and `luna-script-rt` into `luna-js-rt`, `luna-js-oracle` moved to `tools/js-oracle/`; `luna-js` and `luna-script` keep their names (§3.1).
 
 ## 20. Gates
 

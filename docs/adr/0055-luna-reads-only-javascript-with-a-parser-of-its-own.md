@@ -12,12 +12,12 @@ JavaScript is the language luna supports first; TypeScript is support offered fo
 - **`script.eval` takes JavaScript only.** Its `lang` argument goes. `luna-mcp` forwards the code as it is, and the MCP instructions and the agent guides say JavaScript. `script.describe` still gives TypeScript declarations, as the reference an agent reads for names and types.
 - **Fewer JavaScript crates** (renamed and merged last, in #520, whose scope this replaces):
   - `luna-js`: the engine, with the parser as its module `syntax`. It keeps its name.
-  - `luna-js-compiler`: today's `luna-tsc` and `luna-jit` in one crate, the typed tier behind its feature `jit`, so Cranelift is optional and the engine never depends on it.
+  - `luna-js2rs`: today's `luna-tsc` and `luna-jit` in one crate, the compiler from JavaScript to Rust, with the typed tier behind its feature `jit`, so Cranelift is optional and the engine never depends on it. The name says what it compiles to, which `luna-js-compiler`, first proposed, did not.
   - `luna-js-rt`: today's `luna-js-num` and `luna-script-rt` in one crate, what the engine and compiled module libraries share (the number semantics, the host calls). Every compiled library links it, so it stays small.
   - `luna-script`: the host `luna.script`, unchanged.
   - `luna-js-oracle`, official QuickJS built for tests, stays a crate run in-process as today, but moves out of `crates/` to `tools/js-oracle/`: a dev-dependency of `luna-js`'s tests, never shipped.
 
-  Dependencies point one way: `luna-js-rt` depends on neither of the others; `luna-js` on `luna-js-rt`; `luna-js-compiler` on `luna-js` and `luna-js-rt`; `luna-script` on all three. No cycle arises. The compiler's tests use `luna-script` as a dev-dependency, as `luna-tsc`'s do today, which Cargo allows.
+  Dependencies point one way: `luna-js-rt` depends on neither of the others; `luna-js` on `luna-js-rt`; `luna-js2rs` on `luna-js` and `luna-js-rt`; `luna-script` on all three. No cycle arises. The compiler's tests use `luna-script` as a dev-dependency, as `luna-tsc`'s do today, which Cargo allows.
 
 We chose this because the user decided it on 2026-11-16 (map #396): "remove oxc completely", "JavaScript is the first-class language luna supports; TypeScript is support offered for convenience and to constrain code", and "we only provide generated `.d.ts`, for users who write TS code". The reasons:
 
