@@ -60,7 +60,8 @@ pub(crate) fn compile_eval(
             super_call: scope.super_call,
             private: Some(&has_private),
         };
-        let program = front::parse_in(&allocator, text, Goal::Script, &context)?;
+        let program = front::parse_in(&allocator, text, Goal::Script, &context)
+            .map_err(|error| at_lone(error, &source))?;
         let mut semantic = front::analyze_in(&program, &context)?;
         let blocks = front::block_functions(semantic.scoping_mut(), &program);
         let mut compiler = Compiler::new(rt, &semantic, blocks, source.clone(), &program);
@@ -82,7 +83,8 @@ pub(crate) fn compile_function(
     let text = &source.text;
     let allocator = Allocator::default();
     let compiled = (|| {
-        let program = front::parse(&allocator, text, Goal::Script)?;
+        let program = front::parse(&allocator, text, Goal::Script)
+            .map_err(|error| at_lone(error, &source))?;
         let mut semantic = front::analyze(&program)?;
         let blocks = front::block_functions(semantic.scoping_mut(), &program);
         let not_one = || {
@@ -132,6 +134,18 @@ pub(crate) fn compile_function(
         Ok(code)
     })();
     compiled.map_err(|error| (error, source))
+}
+
+/// A parse error at the escape of a lone surrogate is about the code unit, which starts
+/// no token.
+fn at_lone(error: SyntaxError, source: &Source) -> SyntaxError {
+    match source.in_escape(error.offset) {
+        true => SyntaxError {
+            message: "unexpected character".to_string(),
+            ..error
+        },
+        false => error,
+    }
 }
 
 impl<'a> Compiler<'a, '_> {

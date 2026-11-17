@@ -1276,26 +1276,21 @@ fn regexp_of(
     let flags = &raw[raw.rfind('/').map_or(raw.len(), |slash| slash + 1)..];
     let start = literal.span.start + 1;
     let body = source.units(start, start + text.len() as u32);
-    let source = crate::string::JsString::from_utf16(&mut rt.heap, &body);
+    let pattern = crate::string::JsString::from_utf16(&mut rt.heap, &body);
     let flag_text = rt.string(flags);
-    let compiled = rt.compile_pattern(&source, &flag_text).map_err(|stopped| {
-        let why = stopped.terminated.expect("a compile stops only at a limit");
-        SyntaxError::stopped(why, literal.span.start)
-    })?;
+    let compiled = rt
+        .compile_pattern(&pattern, &flag_text)
+        .map_err(|stopped| {
+            let why = stopped.terminated.expect("a compile stops only at a limit");
+            SyntaxError::stopped(why, literal.span.start)
+        })?;
     compiled.map_err(|invalid| {
         // The byte of the source where the code unit the error names starts.
-        let byte = |text: &str, unit: usize| {
-            let mut units = 0;
-            let found = text.char_indices().find(|(_, c)| {
-                units += c.len_utf16();
-                units > unit
-            });
-            found.map_or(text.len(), |(at, _)| at) as u32
+        let from = match invalid.in_flags {
+            true => start + text.len() as u32 + 1,
+            false => start,
         };
-        let offset = match invalid.in_flags {
-            true => start + text.len() as u32 + 1 + byte(flags, invalid.error.position),
-            false => start + byte(text, invalid.error.position),
-        };
+        let offset = source.byte_of_unit(from, invalid.error.position);
         let message = format!("invalid regular expression: {}", invalid.error.message);
         SyntaxError::new(message, offset)
     })

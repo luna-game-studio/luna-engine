@@ -493,3 +493,32 @@ fn the_vars_of_an_eval_in_the_body_are_apart_from_those_of_an_eval_in_the_parame
          print(h());");
     assert_eq!(printed, "3,1\n3,1\n2\n");
 }
+
+#[test]
+fn a_syntax_error_at_a_lone_surrogate_is_at_its_code_unit_and_names_an_unexpected_character() {
+    let error = |source: &str| {
+        let mut host = Host::new();
+        let thrown = host.run("test.js", source).unwrap_err();
+        let column = thrown.at.as_ref().expect("a position").column;
+        (host.describe(&thrown), column)
+    };
+    for (source, column) in [
+        ("eval('\\uD800')", 1),
+        ("eval('\\uD800\\uD800 1')", 1),
+        ("eval('1 + \\uDC00')", 5),
+        ("Function('\\uD800\\uD800', '')", 20),
+    ] {
+        let (message, at) = error(source);
+        assert!(
+            message.contains("unexpected character"),
+            "{source}: {message}"
+        );
+        assert_eq!(at, column, "{source}: {message}");
+    }
+    // A regular expression's error is where it is in the same pattern of other characters.
+    let (message, at) = error("eval('/\\uD800\\uD800(/')");
+    assert!(message.contains("invalid regular expression"), "{message}");
+    assert_eq!(at, error("eval('/ab(/')").1, "{message}");
+    let (message, at) = error("eval('/\\uD800\\uD800[b-a]/')");
+    assert_eq!(at, error("eval('/ab[b-a]/')").1, "{message}");
+}

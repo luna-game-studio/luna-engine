@@ -37,8 +37,9 @@ enum Init<'a, 'b> {
 }
 
 impl<'a> Compiler<'a, '_> {
-    /// Compiles a class definition and leaves its constructor in `dst`. Its binding, when it
-    /// has a name, is initialised before its static fields and blocks run.
+    /// Compiles a class definition and leaves its constructor in `dst`. The binding of its
+    /// name inside it, when it has one, is initialised before its static fields and blocks
+    /// run; a declaration's binding outside it, once they have run.
     pub(super) fn class(&mut self, class: &Class<'a>, name: ClassName<'_>, dst: Reg) -> Compiled {
         if let Some(decorator) = class.decorators.first() {
             return self.unsupported("a decorator", decorator.span);

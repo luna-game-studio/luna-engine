@@ -591,35 +591,80 @@ impl Source {
     /// The code units of the text from the byte `start` to `end`: each escape of a lone
     /// surrogate is that code unit again.
     pub fn units(&self, start: u32, end: u32) -> Vec<u16> {
-        let (mut units, mut at) = (Vec::new(), start as usize);
-        let first = self.lone.partition_point(|lone| *lone < start);
-        for &lone in self.lone[first..].iter().take_while(|lone| **lone < end) {
-            let lone = lone as usize;
-            units.extend(self.text.get(at..lone).unwrap_or_default().encode_utf16());
-            // `\uXXXX`, or `uXXXX` after a backslash of the text.
-            let hex = lone + 1 + usize::from(self.text.as_bytes()[lone] == b'\\');
-            let unit = u16::from_str_radix(&self.text[hex..hex + 4], 16);
-            units.push(unit.expect("an escape of a lone surrogate"));
-            at = hex + 4;
-        }
-        let end = end as usize;
-        units.extend(
-            self.text
-                .get(at.min(end)..end)
-                .unwrap_or_default()
-                .encode_utf16(),
-        );
+        let mut units = Vec::new();
+        self.walk(start, end, |piece| match piece {
+            Ok(text) => units.extend(text.encode_utf16()),
+            Err(unit) => units.push(unit),
+        });
         units
     }
 
+    /// Gives the text from the byte `start` to `end` in pieces: text as it reads, or the
+    /// code unit of an escape of a lone surrogate that ends by `end`.
+    fn walk<'s>(&'s self, start: u32, end: u32, mut piece: impl FnMut(Result<&'s str, u16>)) {
+        let (mut at, mut stop) = (start as usize, end as usize);
+        let first = self.lone.partition_point(|lone| *lone < start);
+        for &lone in &self.lone[first..] {
+            let lone = lone as usize;
+            // `\uXXXX`, or `uXXXX` after a backslash of the text.
+            let hex = lone + 1 + usize::from(self.text.as_bytes()[lone] == b'\\');
+            if hex + 4 > stop {
+                stop = stop.min(lone);
+                break;
+            }
+            piece(Ok(self.text.get(at..lone).unwrap_or_default()));
+            let unit = u16::from_str_radix(&self.text[hex..hex + 4], 16);
+            piece(Err(unit.expect("an escape of a lone surrogate")));
+            at = hex + 4;
+        }
+        piece(Ok(self.text.get(at.min(stop)..stop).unwrap_or_default()));
+    }
+
+    /// The byte where the code unit `index` of the text from the byte `start` is.
+    pub fn byte_of_unit(&self, start: u32, index: usize) -> u32 {
+        let (mut at, mut count) = (start as usize, 0);
+        let mut lone = self.lone[self.lone.partition_point(|lone| *lone < start)..].iter();
+        let mut next = lone.next();
+        while count < index && at < self.text.len() {
+            if next.is_some_and(|lone| *lone as usize == at) {
+                at += 5 + usize::from(self.text.as_bytes()[at] == b'\\');
+                next = lone.next();
+                count += 1;
+                continue;
+            }
+            let Some(c) = self.text[at..].chars().next() else {
+                break;
+            };
+            (at, count) = (at + c.len_utf8(), count + c.len_utf16());
+        }
+        at as u32
+    }
+
+    /// Whether the byte `offset` is in the escape of a lone surrogate, its backslash
+    /// included.
+    pub(crate) fn in_escape(&self, offset: u32) -> bool {
+        let before = self.lone.partition_point(|lone| *lone <= offset + 1);
+        let Some(&lone) = before.checked_sub(1).map(|last| &self.lone[last]) else {
+            return false;
+        };
+        let backslash = match self.text.as_bytes()[lone as usize] == b'\\' {
+            true => lone,
+            false => lone - 1,
+        };
+        (backslash..backslash + 6).contains(&offset)
+    }
+
     /// The line and the column of the byte at `offset`, both counted from 1; the column in
-    /// UTF-16 code units.
+    /// UTF-16 code units, where a lone surrogate counts once its escape is whole before it.
     pub fn position(&self, offset: u32) -> (u32, u32) {
         let line = self.line_starts.partition_point(|start| *start <= offset) - 1;
-        let start = self.line_starts[line] as usize;
-        let end = (offset as usize).min(self.text.len());
-        let before = self.units(start as u32, end as u32);
-        (line as u32 + 1, before.len() as u32 + 1)
+        let start = self.line_starts[line];
+        let end = offset.min(self.text.len() as u32);
+        let mut column = 1;
+        self.walk(start, end, |piece| {
+            column += piece.map_or(1, |text| text.encode_utf16().count() as u32);
+        });
+        (line as u32 + 1, column)
     }
 }
 
