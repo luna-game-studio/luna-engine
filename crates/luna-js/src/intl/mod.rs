@@ -46,11 +46,11 @@ use crate::runtime::{Exception, Runtime};
 use crate::string::JsString;
 
 /// The fuel a constructor pays for the data it loads.
-pub const DATA_UNITS: u64 = 64;
+pub const DATA_UNITS: u64 = 256;
 
 /// The code units a unit of fuel pays for where ICU4X walks a text: a comparison or a
-/// segmentation, whose worst inputs take a few times a loop's unit per 64.
-pub const TEXT_UNITS: u64 = 16;
+/// segmentation, whose worst inputs take a few times a loop's unit per 16.
+pub const TEXT_UNITS: u64 = 4;
 
 /// The error of a constructor the runtime's Intl data has nothing for, not even the root
 /// locale's: a web build whose blob was not given.

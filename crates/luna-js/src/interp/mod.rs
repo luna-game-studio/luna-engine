@@ -374,18 +374,12 @@ impl Runtime {
                 false => None,
             };
             let mut step = match fast {
+                // A fast instruction allocates nothing and charges only what it can pay at
+                // once, so it leaves nothing owed but a weak reference's death, which the
+                // next charge sees.
                 Some(next) => {
                     pc = next;
-                    if !self.owes() {
-                        continue;
-                    }
-                    // What the instructions left owing is paid before the next runs; what
-                    // ends a call on it is no exception a handler takes.
-                    self.pc = next;
-                    match self.charge(0) {
-                        Ok(()) => continue,
-                        Err(ended) => Err(ended),
-                    }
+                    continue;
                 }
                 None => {
                     pc = at + 1;

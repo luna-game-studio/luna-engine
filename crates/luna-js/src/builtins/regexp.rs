@@ -426,7 +426,9 @@ fn escape(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     let Some(text) = JsString::from_value(&arg(args, 0)) else {
         return Err(rt.type_error("RegExp.escape needs a string"));
     };
-    rt.charge(text.len() as u64 / BYTES_PER_UNIT)?;
+    // Each code point is classified, and may be written as an escape: four times a read's
+    // rate.
+    rt.charge(text.len() as u64 * 4 / BYTES_PER_UNIT)?;
     let mut out = StringBuilder::new();
     let hex = |out: &mut StringBuilder, prefix: &str, value: u32, digits: usize| {
         out.push_str(&format!("{prefix}{value:0digits$x}"));

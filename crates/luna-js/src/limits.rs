@@ -148,7 +148,7 @@ pub const MAX_ARGUMENTS: usize = 65_535;
 pub const MAX_STRING_LENGTH: usize = (1 << 30) - 1;
 
 /// How many cells a cycle pass walks for a unit of fuel.
-pub const CELLS_PER_UNIT: u64 = 16;
+pub const CELLS_PER_UNIT: u64 = 4;
 
 /// How many bytes copied a unit of fuel pays for.
 pub const BYTES_PER_UNIT: u64 = 64;
@@ -159,7 +159,7 @@ pub const SLOTS_PER_UNIT: u64 = 64;
 
 /// The limb operations of the big numbers writing a Number takes that a unit of fuel pays
 /// for: a unit takes about as long as one of a loop's.
-pub const LIMB_OPS_PER_UNIT: u64 = 128;
+pub const LIMB_OPS_PER_UNIT: u64 = 32;
 
 /// A work whose time grows with what a script gives it, and what it is charged.
 #[derive(Clone, Copy, Debug)]
@@ -244,15 +244,15 @@ pub const CHARGES: [Charge; 33] = [
     },
     Charge {
         work: "a Number's digits",
-        per: "128 limb operations of the big numbers writing a Number takes, and 64 characters toString with a radix, toFixed, toExponential and toPrecision write",
+        per: "32 limb operations of the big numbers writing a Number takes, and 16 characters toString with a radix, toFixed, toExponential and toPrecision write",
     },
     Charge {
         work: "BigInt arithmetic and conversions",
-        per: "128 limb operations (the product of the operands' limbs for *, / and %, the square of the result's for **, half the limbs times the chunks of digits for converting to and from text, the limbs for comparing and copying)",
+        per: "32 limb operations (the product of the operands' limbs for *, / and %, the square of the result's for **, half the limbs times the chunks of digits for converting to and from text, the limbs for comparing and copying)",
     },
     Charge {
         work: "String's methods, the URI functions, escape and unescape",
-        per: "64 bytes of the string made, and 64 code units searched, compared or read",
+        per: "64 bytes of the string made, and 64 code units searched, compared or read; RegExp.escape a unit per 16 code units it reads",
     },
     Charge {
         work: "JSON.parse and JSON.stringify",

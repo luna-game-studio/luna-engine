@@ -125,11 +125,11 @@ fn digits(rt: &mut Runtime, count: f64, from_one: bool) -> Result<u32, Exception
     }
 }
 
-/// `x` written in `form`, as a string; charged for the work and a unit of fuel per 64 of
-/// its digits.
+/// `x` written in `form`, as a string; charged for the work and a unit of fuel per 16 of
+/// its digits, each worked out one by one.
 fn text(rt: &mut Runtime, x: f64, form: Form) -> Completion {
     let text = rt.number_text(x, form)?;
-    rt.charge(text.len() as u64 / BYTES_PER_UNIT)?;
+    rt.charge(text.len() as u64 * 4 / BYTES_PER_UNIT)?;
     Ok(rt.string(&text).into())
 }
 

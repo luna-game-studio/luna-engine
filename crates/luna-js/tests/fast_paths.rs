@@ -212,6 +212,21 @@ fn an_object_literal_allocated_on_the_fast_path_has_the_shape_and_order_of_the_s
     );
 }
 
+#[test]
+fn a_string_built_in_a_loop_is_the_same_string_and_charges_the_same_fuel() {
+    let printed = same(
+        "function build(n, piece) { var s = ''; for (var i = 0; i < n; i++) s += piece + i; return s; }
+         var narrow = build(300, 'ab'), wide = build(50, '\\u20ac'), mixed = build(3, 'x') + build(2, '\\ud83d');
+         var g = ''; for (var i = 0; i < 100; i++) { g += i; if (i === 50) var half = g; }
+         print(narrow.length, narrow.slice(-8), wide.length, wide.charCodeAt(0), mixed.length,
+               mixed.charCodeAt(5), half.length, g.length, g.slice(0, 12));",
+    );
+    assert_eq!(
+        printed,
+        "1390 298ab299 140 8364 10 50 92 190 012345678910\n"
+    );
+}
+
 /// luna's three shapes at a small size, and the oracle corpus.
 fn programs() -> Vec<(String, String)> {
     let shapes = [
