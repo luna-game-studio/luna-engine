@@ -434,3 +434,27 @@ fn a_var_of_the_body_named_as_a_parameter_is_its_own_binding_when_the_parameters
         print((function (a, b = () => a) { var a = 9; return eval('a') + b(); })(4));";
     assert_eq!(printed(source), "9,4\n4,4\n9,4\nfunction,4\n4\n13\n");
 }
+
+#[test]
+fn caller_and_arguments_of_a_sloppy_function_with_a_prototype_read_undefined_and_others_throw() {
+    let source = "function kind(get) { try { return String(get()); } catch (e) { return e.constructor.name; } }
+        function f() {}
+        print(kind(() => f.caller), kind(() => f.arguments), kind(() => (function () {}).caller),
+              kind(() => Function('').arguments));
+        print(kind(() => (function () { 'use strict'; }).caller), kind(() => f.bind().caller),
+              kind(() => (() => 1).caller), kind(() => ({ m() {} }).m.arguments),
+              kind(() => (class {}).caller), kind(() => (function* () {}).caller),
+              kind(() => (async function () {}).arguments), kind(() => Function.prototype.caller));
+        print(kind(() => { f.caller = 1; }), kind(() => { f.arguments = 1; }));
+        var caller = Object.getOwnPropertyDescriptor(Function.prototype, 'caller');
+        var args = Object.getOwnPropertyDescriptor(Function.prototype, 'arguments');
+        print(caller.get === caller.set && caller.get === args.get && args.get === args.set);
+        print(kind(() => caller.get()), kind(() => caller.get.call(f, 1)), kind(() => caller.get.call({})));
+        print(Object.hasOwn(f, 'caller'), Object.hasOwn(f, 'arguments'));";
+    assert_eq!(
+        printed(source),
+        "undefined undefined undefined undefined\n\
+         TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError\n\
+         TypeError TypeError\ntrue\nTypeError TypeError TypeError\nfalse false\n"
+    );
+}
