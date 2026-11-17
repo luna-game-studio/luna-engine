@@ -116,7 +116,9 @@ pub struct Shape {
     proto: Value,
     props: Vec<Prop>,
     /// The shared shapes made from this one by adding a property: each has this one's
-    /// properties and one more. Weak, as the runtime's list of shapes is.
+    /// properties and one more. Weak, as the runtime's list of shapes is. Boxed, so that a
+    /// shape without any takes one word for them.
+    #[allow(clippy::box_collection)]
     transitions: Option<Box<Vec<Ref<Shape>>>>,
     /// The slot of each key, once there are more than a scan finds quickly.
     index: Option<AtomMap<u32>>,

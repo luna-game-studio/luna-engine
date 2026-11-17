@@ -1011,7 +1011,7 @@ impl Code {
     /// Decodes every instruction for the interpreter, with the feedback's sites: what a
     /// compiled code gets before it runs.
     pub(crate) fn prepare(&mut self) {
-        self.ic = Box::new(crate::ic::Feedback::new(&self.feedback));
+        *self.ic = crate::ic::Feedback::new(&self.feedback);
         let mut starts = Vec::new();
         let mut pc = 0;
         while pc < self.bytes.len() {
