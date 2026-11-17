@@ -303,6 +303,15 @@ fn duration_format_digital_style_pads_hours_minutes_and_seconds() {
 }
 
 #[test]
+fn duration_format_shows_seconds_that_only_a_fraction_makes_nonzero() {
+    let source = r#"
+        var o = { hours: "numeric", minutesDisplay: "auto", secondsDisplay: "auto" };
+        print(df("en", o).format({ hours: 1, milliseconds: 1 }), "|", df("en", Object.assign({ fractionalDigits: 0 }, o)).format({ hours: 1, nanoseconds: 1 }), "|", df("en", o).format({ hours: 1 }));
+    "#;
+    assert_eq!(printed(source), "1:00:00.001 | 1:00:00 | 1\n");
+}
+
+#[test]
 fn duration_format_fractional_digits_fold_subseconds_into_seconds() {
     let source = r#"
         print(df("en", { style: "digital", fractionalDigits: 3 }).format({ seconds: 1, milliseconds: 234, microseconds: 567 }), "|", df("en", { style: "digital" }).format({ seconds: 1, milliseconds: 234, microseconds: 567, nanoseconds: 891 }), "|", df("en", { fractionalDigits: 2 }).format({ seconds: 3, milliseconds: 456 }), "|", df("en", { style: "short", milliseconds: "numeric" }).format({ seconds: 3, milliseconds: 456 }), "|", df("en", { style: "digital", fractionalDigits: 0 }).format({ seconds: 1, milliseconds: 999 }));

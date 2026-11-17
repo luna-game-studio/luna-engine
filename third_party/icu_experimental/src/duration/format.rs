@@ -377,8 +377,8 @@ impl FormattedDuration<'_> {
         // a. Let secondsFormatted be true.
         // 13. Else,
         // a. Let secondsFormatted be false.
-        let seconds_formatted =
-            self.duration.seconds != 0 || self.fmt.options.second_visibility != FieldDisplay::Auto;
+        let seconds_formatted = !seconds_value.absolute.is_zero()
+            || self.fmt.options.second_visibility != FieldDisplay::Auto;
 
         // 14. Let minutesFormatted be false.
         let mut minutes_formatted = false;
