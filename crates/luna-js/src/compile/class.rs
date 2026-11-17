@@ -51,18 +51,43 @@ impl<'a> Compiler<'a, '_> {
         let strict = std::mem::replace(&mut self.f().strict, true);
         let mark = self.enter_scope(scope);
         let symbol = class.id.as_ref().and_then(|id| id.symbol_id.get());
-        self.class_names.extend(symbol);
-        let compiled = self.class_body(class, name, dst);
-        self.class_names
-            .truncate(self.class_names.len() - usize::from(symbol.is_some()));
+        // Inside a class declaration its name is a binding of its own, apart from the one
+        // the declaration makes outside, which is initialised once the class is defined.
+        let inner = symbol.filter(|_| class.is_declaration()).map(|symbol| {
+            let cell = self.temp();
+            self.emit(Op::NewRefUninit, &[cell]);
+            (scope, symbol, self.hide(cell))
+        });
+        self.class_inner.extend(inner);
+        let constant_name = symbol.filter(|_| inner.is_none());
+        self.class_names.extend(constant_name);
+        let compiled = self.class_body(class, name, inner.map(|(_, _, hidden)| hidden), dst);
+        if inner.is_some() {
+            self.class_inner.pop();
+        }
+        if constant_name.is_some() {
+            self.class_names.pop();
+        }
         self.classes.pop();
         self.f().strict = strict;
         compiled?;
+        if let (Some(_), Some(id)) = (inner, &class.id) {
+            let (symbol, binding) = self.binding(id);
+            self.initialize(symbol, binding, dst);
+        }
         self.exit_scope(scope, mark);
         Ok(())
     }
 
-    fn class_body(&mut self, class: &Class<'a>, name: ClassName<'_>, dst: Reg) -> Compiled {
+    /// Compiles what [`Compiler::class`] does inside the class's scope; `inner` is the
+    /// hidden value of the variable reference of a declaration's own binding of its name.
+    fn class_body(
+        &mut self,
+        class: &Class<'a>,
+        name: ClassName<'_>,
+        inner: Option<u32>,
+        dst: Reg,
+    ) -> Compiled {
         // Each private name is made before anything of the class runs.
         let mut privates: Vec<(&'a str, u32)> = Vec::new();
         for element in &class.body.body {
@@ -263,9 +288,16 @@ impl<'a> Compiler<'a, '_> {
             let name = self.hidden(name);
             self.emit(Op::AddPrivateMethod, &[function, name, method, kind]);
         }
-        if let Some(id) = &class.id {
-            let (symbol, binding) = self.binding(id);
-            self.initialize(symbol, binding, function);
+        match (&class.id, inner) {
+            (Some(_), Some(hidden)) => {
+                let cell = self.hidden(hidden);
+                self.emit(Op::StoreRef, &[cell, function]);
+            }
+            (Some(id), None) => {
+                let (symbol, binding) = self.binding(id);
+                self.initialize(symbol, binding, function);
+            }
+            (None, _) => {}
         }
         if !statics.is_empty() {
             let initializer = self.temp();

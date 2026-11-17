@@ -324,6 +324,19 @@ impl<'a> Compiler<'a, '_> {
                 bindings.insert(name.atom(), binding);
             }
         }
+        let inner = self.class_inner.iter().find(|(class, ..)| *class == scope);
+        if let Some(&(_, symbol, hidden)) = inner {
+            let name = self.rt.name(self.scoping().symbol_name(symbol));
+            let register = self.hidden(hidden);
+            let binding = EvalBinding {
+                name: name.clone(),
+                register,
+                lexical: true,
+                constant: true,
+                quiet: false,
+            };
+            bindings.insert(name.atom(), binding);
+        }
         let mut objects = Vec::new();
         if let Some(&(_, id)) = self.dynamic.iter().find(|(object, _)| *object == scope) {
             objects.push(self.hidden(id));

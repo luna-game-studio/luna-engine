@@ -126,3 +126,31 @@ fn a_returned_object_from_a_base_constructor_receives_the_derived_fields() {
         "stamped 1 true false\nTypeError\nvisible\n"
     );
 }
+
+#[test]
+fn a_class_declarations_name_inside_it_is_its_own_binding_apart_from_the_outer_one() {
+    let source = "var probeHeritage, setHeritage;
+        class C extends (probeHeritage = function () { return C; },
+                         setHeritage = function () { C = null; }, Object) {
+            method() { return C; }
+            viaEval() { return eval('C'); }
+            assign() { C = 1; }
+        }
+        var cls = C;
+        C = null;
+        print(cls.prototype.method() === cls, probeHeritage() === cls,
+              cls.prototype.viaEval() === cls, C);
+        try { setHeritage(); } catch (e) { print(e.constructor.name); }
+        try { cls.prototype.assign(); } catch (e) { print(e.constructor.name); }
+        print(probeHeritage() === cls);
+        var probe = function () { return D; }, seen;
+        class D {
+            static inner = D;
+            static { try { seen = probe(); } catch (e) { seen = e.constructor.name; } }
+        }
+        print(D.inner === D, seen);";
+    assert_eq!(
+        printed(source),
+        "true true true null\nTypeError\nTypeError\ntrue\ntrue ReferenceError\n"
+    );
+}
