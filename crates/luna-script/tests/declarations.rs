@@ -342,3 +342,84 @@ fn the_generated_declarations_compile_with_tsc() {
     );
     assert_eq!(said.matches("error TS").count(), 2, "{said}");
 }
+
+/// The files below `dir`, by path, outside `skip`.
+fn files_below(dir: &std::path::Path, skip: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(at) = todo.pop() {
+        for entry in std::fs::read_dir(&at).unwrap().flatten() {
+            let path = entry.path();
+            let name = path
+                .strip_prefix(dir)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            if name == skip {
+                continue;
+            }
+            match path.is_dir() {
+                true => todo.push(path),
+                false => drop(out.insert(name)),
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn the_editor_files_luna_script_types_writes_are_read_by_tsc_which_writes_nothing() {
+    let tsc = luna_js::testing::tsc().unwrap_or_else(|e| panic!("{e}"));
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("script-types");
+    let _ = std::fs::remove_dir_all(&dir);
+    let guide = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/guide");
+    std::fs::create_dir_all(dir.join("guide")).unwrap();
+    for file in ["spin.luna", "spin.js", "spin.test.js"] {
+        std::fs::copy(guide.join(file), dir.join("guide").join(file)).unwrap();
+    }
+    // An author's TypeScript, which its own tool builds: no `.js` may appear beside it.
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("src/util.ts"), "export const x: number = 1;\n").unwrap();
+    // The example program, built as it is now beside the tests.
+    let mut build = std::process::Command::new(env!("CARGO"));
+    build.args([
+        "build",
+        "-q",
+        "-p",
+        "luna-script",
+        "--example",
+        "luna-script-types",
+    ]);
+    if !cfg!(debug_assertions) {
+        build.arg("--release");
+    }
+    let built = build.status().unwrap();
+    assert!(built.success());
+    let exe = std::env::current_exe().unwrap();
+    let program = exe.parent().unwrap().join("../examples/luna-script-types");
+    let out = std::process::Command::new(program)
+        .arg(&dir)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        out.status.success(),
+        "{said}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let config = said
+        .strip_prefix("wrote ")
+        .unwrap()
+        .split(" and ")
+        .next()
+        .unwrap();
+    let before = files_below(&dir, "types");
+    let out = std::process::Command::new(tsc)
+        .arg("-p")
+        .arg(config)
+        .output()
+        .unwrap();
+    let checked = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{checked}");
+    assert_eq!(files_below(&dir, "types"), before, "tsc wrote files");
+}

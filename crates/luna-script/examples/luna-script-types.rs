@@ -1,13 +1,14 @@
-//! Writes what editors need to type-check the script modules in `<dir>`: `types/luna.d.ts`,
+//! Writes what editors need to complete the script modules in `<dir>`: `types/luna.d.ts`,
 //! `types/<module>.d.ts` for every module of the App, `types/lib.luna.d.ts` and
 //! `types/tsconfig.json`, which maps each module name to its declarations, and a
-//! `tsconfig.json` that extends it with the scripts.
+//! `jsconfig.json` that extends it with the JavaScript: completion only (`checkJs` off), and
+//! `noEmit`, so a `tsc -p` over it writes nothing beside a file of the author's.
 //!
 //! `cargo run -p luna-script --example luna-script-types -- <dir>`
 //!
 //! The App here is the script host, `luna.scene`, `luna.physics` and every script module in
-//! `<dir>` (a `<stem>.luna` beside its `<stem>.ts` or `<stem>.js`); a game writes the same files
-//! from its own App with `luna_script::declarations`.
+//! `<dir>` (a `<stem>.luna` whose entry, its `script` or a `<stem>.js` beside it, is there); a
+//! game writes the same files from its own App with `luna_script::declarations`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,7 +27,7 @@ fn manifests(dir: &Path, out: &mut Vec<PathBuf>) {
         if p.is_dir() {
             manifests(&p, out);
         } else if p.extension().is_some_and(|e| e == "luna")
-            && ["ts", "js"].iter().any(|e| p.with_extension(e).is_file())
+            && luna_tsc::entry(&p).is_ok_and(|e| p.with_file_name(e).is_file())
         {
             out.push(p);
         }
@@ -60,14 +61,15 @@ fn main() {
         fs::write(at, text).expect("write a declaration file");
         modules += usize::from(file.ends_with(".d.ts") && file != "lib.luna.d.ts");
     }
-    // The scripts below `dir`, typed by the declarations' own `tsconfig.json`.
-    let tsconfig = json!({
+    // The JavaScript below `dir`, completed from the declarations' own settings.
+    let jsconfig = json!({
         "extends": "./types/tsconfig.json",
-        "include": ["**/*.ts"],
+        "compilerOptions": { "checkJs": false, "noEmit": true },
+        "include": ["**/*.js"],
         "exclude": ["types"],
     });
-    let text = serde_json::to_string_pretty(&tsconfig).expect("JSON serializes") + "\n";
-    fs::write(dir.join("tsconfig.json"), text).expect("write tsconfig.json");
-    let at = dir.join("tsconfig.json");
+    let text = serde_json::to_string_pretty(&jsconfig).expect("JSON serializes") + "\n";
+    let at = dir.join("jsconfig.json");
+    fs::write(&at, text).expect("write jsconfig.json");
     println!("wrote {} and {modules} declaration files", at.display());
 }

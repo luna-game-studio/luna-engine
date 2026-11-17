@@ -315,7 +315,7 @@ Test files themselves run on `luna-js` with every grant; the module under test r
 
 ## 14. Editor setup
 
-The engine generates the TypeScript declarations editors need: `luna.d.ts` for the runtime and a `<module>.d.ts` per contract module (component interfaces and views, channel records, API entries with their summaries), from the running App, so they always match the providers. The example program writes them, with a `tsconfig.json` mapping each module name to its declarations, for the script modules under a directory:
+The engine generates the TypeScript declarations editors need: `luna.d.ts` for the runtime and a `<module>.d.ts` per contract module (component interfaces and views, channel records, API entries with their summaries), from the running App, so they always match the providers. The example program writes them to `types/`, with a `tsconfig.json` there mapping each module name to its declarations, and a `jsconfig.json` beside the script modules under a directory, for completion (`checkJs` off, `noEmit`):
 
 ```text
 cargo run -p luna-script --example luna-script-types -- crates/luna-script/examples
