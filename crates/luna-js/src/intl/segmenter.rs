@@ -5,7 +5,7 @@
 use icu_segmenter::options::{SentenceBreakInvariantOptions, WordBreakInvariantOptions};
 use icu_segmenter::{GraphemeClusterSegmenter, SentenceSegmenter, WordSegmenter};
 
-use super::negotiate::{self, data_available};
+use super::negotiate;
 use super::options;
 use super::{Member, Slots};
 use crate::atom::{Atom, Name};
@@ -117,7 +117,7 @@ pub(super) fn install(rt: &mut Runtime, intl: &Object) {
 }
 
 fn supported_locales_of(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
-    negotiate::supported_locales_of(call.rt, &data_available, args)
+    negotiate::supported_locales_of(call.rt, args)
 }
 
 /// `new Intl.Segmenter(locales, options)`.
@@ -129,7 +129,7 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     let matcher = negotiate::matcher(rt, &options)?;
     let default = rt.default_locale();
     let resolved = negotiate::resolve(
-        &data_available,
+        &|locale: &super::locale::Locale| rt.intl_data.available(locale),
         &requested,
         &matcher,
         &[],
@@ -204,7 +204,13 @@ fn find_breaks(units: &[u16], granularity: Granularity) -> (Vec<u32>, Vec<bool>)
             breaks.extend(segmenter.segment_utf16(units).map(|at| at as u32));
         }
         Granularity::Word => {
+            // The web module leaves out the dictionaries of Chinese, Japanese and the scripts
+            // of South-East Asia, whose words then break by rules alone.
+            #[cfg(not(target_arch = "wasm32"))]
             let segmenter = WordSegmenter::new_dictionary(WordBreakInvariantOptions::default());
+            #[cfg(target_arch = "wasm32")]
+            let segmenter =
+                WordSegmenter::new_for_non_complex_scripts(WordBreakInvariantOptions::default());
             for (at, kind) in segmenter.segment_utf16(units).iter_with_word_type() {
                 breaks.push(at as u32);
                 // The type of the segment before the break, so none for the first.

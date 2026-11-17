@@ -10,7 +10,7 @@ use writeable::{Part, PartsWrite, Writeable};
 
 use super::decimal::{self, Mv};
 use super::list::pick;
-use super::negotiate::{self, data_available};
+use super::negotiate;
 use super::number;
 use super::options;
 use super::{Member, Slots, locale};
@@ -60,7 +60,7 @@ pub(super) fn install(rt: &mut Runtime, intl: &crate::object::Object) {
 }
 
 fn supported_locales_of(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
-    negotiate::supported_locales_of(call.rt, &data_available, args)
+    negotiate::supported_locales_of(call.rt, args)
 }
 
 /// InitializeRelativeTimeFormat.
@@ -79,12 +79,12 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     }
     let default = rt.default_locale();
     let resolved = negotiate::resolve(
-        &data_available,
+        &|locale: &super::locale::Locale| rt.intl_data.available(locale),
         &requested,
         &matcher,
         &["nu"],
         &[("nu", nu)],
-        &number::numbering_systems,
+        &|key: &str, locale: &locale::Locale| number::numbering_systems(&rt.intl_data, key, locale),
         &default,
     );
     let style = options::get_string(rt, &options, "style", &STYLES, Some("long"))?;
@@ -133,47 +133,50 @@ fn slots_of<'a>(
     }
 }
 
-/// ICU4X's formatter of `unit` in `style`, `auto` or not.
+/// ICU4X's formatter of `unit` in `style`, `auto` or not, from `data` for `locale` or the
+/// root locale; `None` when the data has neither.
 fn formatter(
+    data: &super::Data,
     locale: &locale::Locale,
     style: &str,
     unit: &str,
     auto: bool,
-) -> RelativeTimeFormatter {
+) -> Option<RelativeTimeFormatter> {
     type New = fn(
+        &super::Data,
         RelativeTimeFormatterPreferences,
         RelativeTimeFormatterOptions,
     ) -> Result<RelativeTimeFormatter, icu_provider::DataError>;
     let constructors: [[New; 8]; 3] = [
         [
-            RelativeTimeFormatter::try_new_long_second,
-            RelativeTimeFormatter::try_new_long_minute,
-            RelativeTimeFormatter::try_new_long_hour,
-            RelativeTimeFormatter::try_new_long_day,
-            RelativeTimeFormatter::try_new_long_week,
-            RelativeTimeFormatter::try_new_long_month,
-            RelativeTimeFormatter::try_new_long_quarter,
-            RelativeTimeFormatter::try_new_long_year,
+            RelativeTimeFormatter::try_new_long_second_unstable::<super::Data>,
+            RelativeTimeFormatter::try_new_long_minute_unstable::<super::Data>,
+            RelativeTimeFormatter::try_new_long_hour_unstable::<super::Data>,
+            RelativeTimeFormatter::try_new_long_day_unstable::<super::Data>,
+            RelativeTimeFormatter::try_new_long_week_unstable::<super::Data>,
+            RelativeTimeFormatter::try_new_long_month_unstable::<super::Data>,
+            RelativeTimeFormatter::try_new_long_quarter_unstable::<super::Data>,
+            RelativeTimeFormatter::try_new_long_year_unstable::<super::Data>,
         ],
         [
-            RelativeTimeFormatter::try_new_short_second,
-            RelativeTimeFormatter::try_new_short_minute,
-            RelativeTimeFormatter::try_new_short_hour,
-            RelativeTimeFormatter::try_new_short_day,
-            RelativeTimeFormatter::try_new_short_week,
-            RelativeTimeFormatter::try_new_short_month,
-            RelativeTimeFormatter::try_new_short_quarter,
-            RelativeTimeFormatter::try_new_short_year,
+            RelativeTimeFormatter::try_new_short_second_unstable::<super::Data>,
+            RelativeTimeFormatter::try_new_short_minute_unstable::<super::Data>,
+            RelativeTimeFormatter::try_new_short_hour_unstable::<super::Data>,
+            RelativeTimeFormatter::try_new_short_day_unstable::<super::Data>,
+            RelativeTimeFormatter::try_new_short_week_unstable::<super::Data>,
+            RelativeTimeFormatter::try_new_short_month_unstable::<super::Data>,
+            RelativeTimeFormatter::try_new_short_quarter_unstable::<super::Data>,
+            RelativeTimeFormatter::try_new_short_year_unstable::<super::Data>,
         ],
         [
-            RelativeTimeFormatter::try_new_narrow_second,
-            RelativeTimeFormatter::try_new_narrow_minute,
-            RelativeTimeFormatter::try_new_narrow_hour,
-            RelativeTimeFormatter::try_new_narrow_day,
-            RelativeTimeFormatter::try_new_narrow_week,
-            RelativeTimeFormatter::try_new_narrow_month,
-            RelativeTimeFormatter::try_new_narrow_quarter,
-            RelativeTimeFormatter::try_new_narrow_year,
+            RelativeTimeFormatter::try_new_narrow_second_unstable::<super::Data>,
+            RelativeTimeFormatter::try_new_narrow_minute_unstable::<super::Data>,
+            RelativeTimeFormatter::try_new_narrow_hour_unstable::<super::Data>,
+            RelativeTimeFormatter::try_new_narrow_day_unstable::<super::Data>,
+            RelativeTimeFormatter::try_new_narrow_week_unstable::<super::Data>,
+            RelativeTimeFormatter::try_new_narrow_month_unstable::<super::Data>,
+            RelativeTimeFormatter::try_new_narrow_quarter_unstable::<super::Data>,
+            RelativeTimeFormatter::try_new_narrow_year_unstable::<super::Data>,
         ],
     ];
     let row = STYLES.iter().position(|s| *s == style).unwrap_or(0);
@@ -181,9 +184,9 @@ fn formatter(
     let numeric = if auto { Numeric::Auto } else { Numeric::Always };
     let options = RelativeTimeFormatterOptions::default().with_numeric(numeric);
     let new = constructors[row][column];
-    new(locale.into(), options)
-        .or_else(|_| new(Default::default(), options))
-        .expect("compiled relative time data has a root")
+    new(data, locale.into(), options)
+        .or_else(|_| new(data, Default::default(), options))
+        .ok()
 }
 
 /// A sink for a relative time's text: the number's runs and the pattern's.
@@ -242,12 +245,14 @@ fn partition(
         return Err(rt.range_error("the unit is not a relative time unit"));
     };
     rt.charge(super::DATA_UNITS)?;
+    let data = rt.intl_data.clone();
     let slots = slots_of(rt, this, method)?;
     // The locale's word for a day or year away, when ToString(value) names one: only an
     // integer from -9 to 9 can.
     let auto = slots.auto && value.fract() == 0.0 && value.abs() < 10.0;
-    let icu = formatter(&slots.data_locale, slots.style, unit, auto);
+    let icu = formatter(&data, &slots.data_locale, slots.style, unit, auto);
     let number_format = slots.number_format.clone();
+    let icu = icu.ok_or_else(|| super::no_data(rt, "RelativeTimeFormat"))?;
     let past = value < 0.0 || (value == 0.0 && value.is_sign_negative() && !auto);
     // ResolvePlural's digits: at most three fraction digits, rounded half away from zero.
     let mut plural = decimal::exact(value.abs());

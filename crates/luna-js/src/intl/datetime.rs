@@ -21,7 +21,7 @@ use icu_time::{DateTime, Time, ZonedDateTime};
 use writeable::{Part, PartsWrite, Writeable};
 
 use super::locale::{self, Locale};
-use super::negotiate::{self, data_available};
+use super::negotiate;
 use super::timezone::{self, Zone};
 use super::{Member, Slots, options};
 use crate::builtins::arg;
@@ -104,18 +104,24 @@ enum Range {
 }
 
 impl Range {
-    fn new(prefs: DateTimeFormatterPreferences, field_set: CompositeFieldSet) -> Option<Range> {
+    fn new(
+        data: &super::Data,
+        prefs: DateTimeFormatterPreferences,
+        field_set: CompositeFieldSet,
+    ) -> Option<Range> {
         Some(match field_set {
             CompositeFieldSet::Date(set) => {
-                Range::Date(DateRangeFormatter::try_new(prefs, set).ok()?)
+                Range::Date(DateRangeFormatter::try_new_unstable(data, prefs, set).ok()?)
             }
             CompositeFieldSet::Time(set) => {
-                Range::Time(DateRangeFormatter::try_new(prefs, set).ok()?)
+                Range::Time(DateRangeFormatter::try_new_unstable(data, prefs, set).ok()?)
             }
             CompositeFieldSet::DateTime(set) => {
-                Range::DateTime(DateRangeFormatter::try_new(prefs, set).ok()?)
+                Range::DateTime(DateRangeFormatter::try_new_unstable(data, prefs, set).ok()?)
             }
-            set => Range::Other(Box::new(DateRangeFormatter::try_new(prefs, set).ok()?)),
+            set => Range::Other(Box::new(
+                DateRangeFormatter::try_new_unstable(data, prefs, set).ok()?,
+            )),
         })
     }
 
@@ -198,7 +204,7 @@ pub(super) fn install(rt: &mut Runtime, intl: &Object) {
 }
 
 fn supported_locales_of(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
-    negotiate::supported_locales_of(call.rt, &data_available, args)
+    negotiate::supported_locales_of(call.rt, args)
 }
 
 /// `Intl.DateTimeFormat(...)` without `new`: a new one all the same, chained onto `this`
@@ -260,7 +266,7 @@ fn calendar_name(kind: icu_calendar::AnyCalendarKind) -> &'static str {
 
 /// The values the relevant keys `ca`, `hc` and `nu` take in `locale`, the default first: the
 /// empty string for `hc`, whose default is the locale's.
-fn key_values(key: &str, locale: &Locale) -> Vec<String> {
+fn key_values(data: &super::Data, key: &str, locale: &Locale) -> Vec<String> {
     match key {
         "ca" => {
             let prefs = icu_calendar::preferences::CalendarPreferences::from(locale);
@@ -276,7 +282,7 @@ fn key_values(key: &str, locale: &Locale) -> Vec<String> {
             .iter()
             .map(|value| value.to_string())
             .collect(),
-        _ => super::number::numbering_systems(key, locale),
+        _ => super::number::numbering_systems(data, key, locale),
     }
 }
 
@@ -320,7 +326,7 @@ pub(crate) fn create(
     let hour_cycle = if hour12.is_some() { None } else { hour_cycle };
     let default = rt.default_locale();
     let mut resolved = negotiate::resolve(
-        &data_available,
+        &|locale: &super::locale::Locale| rt.intl_data.available(locale),
         &requested,
         &matcher,
         &["ca", "hc", "nu"],
@@ -329,7 +335,7 @@ pub(crate) fn create(
             ("hc", hour_cycle),
             ("nu", numbering_system),
         ],
-        &key_values,
+        &|key: &str, locale: &Locale| key_values(&rt.intl_data, key, locale),
         &default,
     );
     // hour12 makes the option hc null, which takes the place of the extension's value.
@@ -451,10 +457,11 @@ pub(crate) fn create(
     let field_set =
         field_set.map_err(|_| rt.type_error("the options name no format the data has"))?;
     rt.charge(super::DATA_UNITS)?;
-    let formatter = DateTimeFormatter::try_new(prefs, field_set)
+    let data = &*rt.intl_data.clone();
+    let formatter = DateTimeFormatter::try_new_unstable(data, prefs, field_set)
         .map_err(|_| rt.range_error("the data has no format for these options"))?;
-    let range = Range::new(prefs, field_set);
-    let whole = DateRangeFormatter::try_new(prefs, field_set).ok();
+    let range = Range::new(data, prefs, field_set);
+    let whole = DateRangeFormatter::try_new_unstable(data, prefs, field_set).ok();
     // What the pattern shows.
     let pattern = {
         let input = zoned(&zone.zone, 0.0);

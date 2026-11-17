@@ -15,6 +15,10 @@
 // they may run code in.
 #![allow(clippy::wrong_self_convention)]
 
+// The paths ICU4X's compiled data names, which the exporter of Intl's blobs includes.
+#[cfg(all(feature = "intl", not(target_arch = "wasm32")))]
+extern crate alloc;
+
 pub mod atom;
 pub mod bigint;
 mod builtins;

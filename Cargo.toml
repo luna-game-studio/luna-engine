@@ -41,5 +41,9 @@ debug-assertions = false
 
 # icu_collator 2.4.0 with one change: a comparison that steps back over a long common prefix
 # prepends what it stepped over in linear time, not one insertion at the front at a time.
+# icu_experimental 0.7.0 with one change: a duration formatter made from a provider names each
+# unit by its CLDR identifier, as one made from compiled data does, where 0.7.0 parsed a unit
+# without one and panicked.
 [patch.crates-io]
 icu_collator = { path = "third_party/icu_collator" }
+icu_experimental = { path = "third_party/icu_experimental" }

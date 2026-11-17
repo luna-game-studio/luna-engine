@@ -24,8 +24,8 @@ WebAssembly.instantiate(require('fs').readFileSync(file), {}).then(({ instance }
 });
 "#;
 
-/// Runs `cargo` with `args` for wasm32 in a target directory of its own, with Intl when this
-/// test has it, so the two realms are the same; returns that
+/// Runs `cargo` with `args` for wasm32 in a target directory of its own, with Intl and its
+/// compiled data when this test has it, so the two realms are the same; returns that
 /// directory and what cargo wrote on its error output; `None` when Node or the target is
 /// missing.
 fn for_wasm32(args: &[&str]) -> Option<(PathBuf, String)> {
@@ -36,7 +36,11 @@ fn for_wasm32(args: &[&str]) -> Option<(PathBuf, String)> {
     let target_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("limits-wasm");
     let out = Command::new(env!("CARGO"))
         .args(args)
-        .args((!cfg!(feature = "intl")).then_some("--no-default-features"))
+        .args(match cfg!(feature = "intl") {
+            // Every locale's compiled data, as natively, where a web build reads a blob.
+            true => ["--features", "intl-compiled-data"].as_slice(),
+            false => ["--no-default-features"].as_slice(),
+        })
         .args(["-p", "luna-js", "--target", WASM_TARGET, "--target-dir"])
         .arg(&target_dir)
         .current_dir(env!("CARGO_MANIFEST_DIR"))

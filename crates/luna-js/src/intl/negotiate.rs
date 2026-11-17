@@ -19,49 +19,9 @@ use crate::string::JsString;
 /// Which locales a service has data for.
 pub type Available<'a> = &'a dyn Fn(&Locale) -> bool;
 
-/// Whether ICU4X's compiled data has locale data for `locale`: a locale without variants
-/// or extensions, of a place where it has a region, whose data does not fall back to the
-/// root locale. The patterns of lists
-/// stand for every service: each ICU4X component has data for the languages CLDR covers,
-/// and every language's word for "and" differs from the root locale's comma, so its data is
-/// never folded into the root's as identical data is.
-pub fn data_available(locale: &Locale) -> bool {
-    if !locale.extensions.is_empty()
-        || !locale.id.variants.is_empty()
-        || locale.id.language.is_unknown()
-        || locale
-            .id
-            .region
-            .is_some_and(|region| !is_place(region.as_str()))
-    {
-        return false;
-    }
-    let requested = DataLocale::from(&locale.id);
-    let request = DataRequest {
-        id: DataIdentifierBorrowed::for_marker_attributes_and_locale(
-            icu_list::provider::ListFormatterPatterns::WIDE,
-            &requested,
-        ),
-        metadata: {
-            let mut metadata = DataRequestMetadata::default();
-            metadata.silent = true;
-            metadata
-        },
-    };
-    let loaded: Result<DataResponse<icu_list::provider::ListAndV1>, _> =
-        icu_list::provider::Baked.load(request);
-    match loaded {
-        Ok(response) => response
-            .metadata
-            .locale
-            .is_none_or(|found| !found.language.is_unknown()),
-        Err(_) => false,
-    }
-}
-
 /// Whether `region` names a place a locale can be of: not a code of private use (AA, QM to
 /// QZ, XA to XZ, ZZ) nor a grouping of countries (EU, EZ, UN).
-fn is_place(region: &str) -> bool {
+pub(crate) fn is_place(region: &str) -> bool {
     let private = match region.as_bytes() {
         [b'Q', second] => (b'M'..=b'Z').contains(second),
         [b'X', _] => true,
@@ -315,14 +275,13 @@ pub fn matcher(rt: &mut Runtime, options: &Options) -> Result<String, Exception>
     Ok(matcher.unwrap_or_default())
 }
 
-/// `supportedLocalesOf(locales, options)` of a constructor whose data `available` has.
-pub(crate) fn supported_locales_of(
-    rt: &mut Runtime,
-    available: Available,
-    args: &[Value],
-) -> crate::object::Completion {
+/// `supportedLocalesOf(locales, options)` of a constructor: the locales the runtime's data
+/// has.
+pub(crate) fn supported_locales_of(rt: &mut Runtime, args: &[Value]) -> crate::object::Completion {
     let requested = canonicalize_locale_list(rt, &crate::builtins::arg(args, 0))?;
-    let supported = supported_locales(rt, available, &requested, &crate::builtins::arg(args, 1))?;
+    let data = rt.intl_data.clone();
+    let available = |locale: &Locale| data.available(locale);
+    let supported = supported_locales(rt, &available, &requested, &crate::builtins::arg(args, 1))?;
     let texts: Vec<String> = supported.iter().map(ToString::to_string).collect();
     Ok(rt.string_array(&texts).into())
 }
@@ -333,7 +292,9 @@ impl Runtime {
     pub fn default_locale(&mut self) -> Locale {
         let tag = self.host.default_locale();
         let locale = locale::canonical(&tag).map(|locale| without_unicode(&locale));
-        let found = locale.and_then(|locale| best_available(&data_available, &locale));
+        let data = self.intl_data.clone();
+        let available = |locale: &Locale| data.available(locale);
+        let found = locale.and_then(|locale| best_available(&available, &locale));
         found.unwrap_or_else(|| {
             Locale::from(LanguageIdentifier::from(
                 icu_locale_core::subtags::language!("en"),
@@ -344,13 +305,13 @@ impl Runtime {
 
 /// `Intl.supportedValuesOf(key)`'s list for `key`, sorted, or `None` for a key it does
 /// not take.
-pub fn supported_values(key: &str) -> Option<Vec<String>> {
+pub fn supported_values(data: &super::Data, key: &str) -> Option<Vec<String>> {
     let values: Vec<&'static str> = match key {
         "calendar" => CALENDARS.to_vec(),
         "collation" => COLLATIONS.to_vec(),
         "currency" => CURRENCIES
             .into_iter()
-            .filter(|code| super::display_names::has_currency_name(code))
+            .filter(|code| super::display_names::has_currency_name(data, code))
             .collect(),
         "numberingSystem" => NUMBERING_SYSTEMS.to_vec(),
         "timeZone" => return Some(super::timezone::available()),
