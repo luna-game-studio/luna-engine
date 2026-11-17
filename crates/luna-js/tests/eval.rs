@@ -469,3 +469,27 @@ fn compiling_text_with_lone_surrogates_takes_room_for_each_byte_the_parser_reads
         }
     }
 }
+
+#[test]
+fn an_eval_in_a_closure_of_the_parameters_sees_none_of_the_bodys_declarations() {
+    let printed = run("var x = 'g';
+         print((function (a = () => eval('x')) { var x = 1; return a(); })());
+         print((function (a = () => eval('typeof h')) { function h() {} return a(); })());
+         print((function (a = () => eval('typeof l')) { let l = 1; return a(); })());
+         print(((a = () => eval('x')) => { var x = 1; return a(); })());");
+    assert_eq!(printed, "g\nundefined\nundefined\ng\n");
+}
+
+#[test]
+fn the_vars_of_an_eval_in_the_body_are_apart_from_those_of_an_eval_in_the_parameters() {
+    let printed = run("var f = function (a = eval('var x = 1'), b = () => x) {
+             eval('var x = 3');
+             return [x, b()];
+         };
+         print(f());
+         var g = (a = eval('var y = 1'), b = () => y) => { eval('var y = 3'); return [y, b()]; };
+         print(g());
+         var h = function (a = eval('var z = 1')) { eval('z = 2'); return z; };
+         print(h());");
+    assert_eq!(printed, "3,1\n3,1\n2\n");
+}

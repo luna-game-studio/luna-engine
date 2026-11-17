@@ -224,7 +224,10 @@ impl<'a> Compiler<'a, '_> {
         let chain = self.eval_node(site, &mut own)?;
         let var_region = chain.as_ref().map_or(0, |node| node.region);
         let strict = self.f().strict;
-        let own_object = self.dynamic.iter().find(|(object, _)| *object == var_scope);
+        let own_object = self
+            .dynamic
+            .iter()
+            .rfind(|(object, _)| *object == var_scope);
         let own_object = own_object.filter(|_| !strict && var_scope != root);
         let mut var_object = own_object.map(|(_, id)| *id).map(|id| self.hidden(id));
         let this = self.this_function();
@@ -276,7 +279,7 @@ impl<'a> Compiler<'a, '_> {
     fn eval_node(&mut self, scope: ScopeId, own: &mut u64) -> Compiled<Option<Rc<EvalNode>>> {
         // Only the parameters and the function's own name are in scope in the parameters:
         // the body's declarations are in a scope of their own.
-        let in_params = self.f().in_params && scope == self.f().scope;
+        let in_params = self.funcs.iter().any(|f| f.scope == scope && f.in_params);
         if let Some(node) = self.f().eval_nodes.get(&(scope, in_params)) {
             return Ok(Some(node.clone()));
         }
@@ -346,7 +349,14 @@ impl<'a> Compiler<'a, '_> {
             bindings.insert(name.atom(), binding);
         }
         let mut objects = Vec::new();
-        if let Some(&(_, id)) = self.dynamic.iter().find(|(object, _)| *object == scope) {
+        let here: Vec<u32> = self
+            .dynamic
+            .iter()
+            .rev()
+            .filter(|(object, _)| *object == scope)
+            .map(|(_, id)| *id)
+            .collect();
+        for id in here {
             objects.push(self.hidden(id));
         }
         let mut private = HashMap::new();

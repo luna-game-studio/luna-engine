@@ -422,3 +422,15 @@ fn a_value_defined_on_an_element_of_arguments_reaches_its_parameter() {
         })(0, 1);";
     assert_eq!(printed(source), "20 20 30 30\n1 20 2 2\n");
 }
+
+#[test]
+fn a_var_of_the_body_named_as_a_parameter_is_its_own_binding_when_the_parameters_have_expressions()
+{
+    let source = "print((function (a, b = () => a) { var a = 9; return [a, b()]; })(4));
+        print((function (a, b = () => a) { var a; return [a, b()]; })(4));
+        print(((a, b = () => a) => { var a = 9; return [a, b()]; })(4));
+        print((function (a, b = () => a) { function a() {} return [typeof a, b()]; })(4));
+        print((function (a, b = () => { a = 5; }) { var a; b(); return a; })(4));
+        print((function (a, b = () => a) { var a = 9; return eval('a') + b(); })(4));";
+    assert_eq!(printed(source), "9,4\n4,4\n9,4\nfunction,4\n4\n13\n");
+}
