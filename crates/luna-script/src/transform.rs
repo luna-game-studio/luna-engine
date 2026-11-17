@@ -6,9 +6,7 @@
 
 use luna_js::syntax::ast::*;
 use luna_js::syntax::visit::{Visit, walk};
-use luna_js::syntax::{
-    Analysis, Arena, Budget, Context, Error, Exhausted, Goal, Parsed, Source, Unbounded,
-};
+use luna_js::syntax::{Arena, Budget, Context, Error, Exhausted, Goal, Parsed, Source, Unbounded};
 
 use crate::edit::{EditMap, Edits};
 use crate::sourcemap::SourceMap;
@@ -263,45 +261,6 @@ pub(crate) fn snap(throws: &[Throw], line: usize, col: usize) -> (usize, usize) 
     inside.max_by_key(|t| t.from).map_or((line, col), |t| t.at)
 }
 
-/// Finds `eval(…)`, `Function(…)` and `new Function(…)` of the globals.
-struct FromString<'s, 'a> {
-    analysis: &'s Analysis<'a>,
-    found: Option<(u32, &'static str)>,
-}
-
-const EVAL: &str = "`eval` of a string is not allowed in a script module";
-const FUNCTION: &str =
-    "`Function`, which builds code from a string, is not allowed in a script module";
-
-impl FromString<'_, '_> {
-    fn global(&self, e: &Expression, name: &str) -> bool {
-        let unbound = |id: &IdentifierReference| {
-            (id.reference_id.get()).is_none_or(|r| self.analysis.get_reference(r).symbol.is_none())
-        };
-        matches!(e.without_parentheses(), Expression::Identifier(id) if id.name == name && unbound(id))
-    }
-}
-
-impl<'a> Visit<'a> for FromString<'_, 'a> {
-    fn visit_call_expression(&mut self, it: &'a CallExpression<'a>) {
-        if self.found.is_none() {
-            if self.global(&it.callee, "eval") {
-                self.found = Some((it.span.start, EVAL));
-            } else if self.global(&it.callee, "Function") {
-                self.found = Some((it.span.start, FUNCTION));
-            }
-        }
-        walk::walk_call_expression(self, it);
-    }
-
-    fn visit_new_expression(&mut self, it: &'a NewExpression<'a>) {
-        if self.found.is_none() && self.global(&it.callee, "Function") {
-            self.found = Some((it.span.start, FUNCTION));
-        }
-        walk::walk_new_expression(self, it);
-    }
-}
-
 /// A string literal's value; a lone surrogate as U+FFFD.
 pub(crate) fn string(s: &StringLiteral) -> String {
     match s.value() {
@@ -457,9 +416,7 @@ impl Link<'_> {
                 else {
                     return None;
                 };
-                // shortcut: a method is found by where its parameters start, as the compiler
-                // reading TypeScript names it, until the compiler reads luna's tree.
-                let Some(Rewrite::Tag { key, captures, .. }) = self.at(f.params.span.start) else {
+                let Some(Rewrite::Tag { key, captures, .. }) = self.at(f.span.start) else {
                     return None;
                 };
                 let name = serde_json::to_string(&name).expect("a string");
@@ -749,12 +706,8 @@ pub(crate) fn transform_with(
             at: line_col(text, at),
         })
         .collect();
-    let mut from_string = FromString {
-        analysis: &parsed.analysis,
-        found: None,
-    };
-    from_string.visit_program(program);
-    let from_string = from_string.found.map(|(at, why)| {
+    let from_string = luna_tsc::front::code_from_string(program, &parsed.analysis);
+    let from_string = from_string.map(|(at, why)| {
         let (line, col) = line_col(text, at);
         format!("{why}\n    at {path}:{line}:{col}")
     });

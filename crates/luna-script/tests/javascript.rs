@@ -1071,6 +1071,44 @@ fn an_enum_whose_object_is_not_its_constants_after_loading_keeps_its_readers_int
     assert!(compiled_calls() > before, "nothing ran compiled");
 }
 
+#[test]
+fn an_enum_from_a_plain_object_is_checked_at_load_like_an_emitted_one() {
+    let name = "t.js.plain";
+    let step = "main.js#load/system[t.js.plain.step].run";
+    let plain = "const Mode = Object.freeze({ Idle: 0, Run: 4 });\n\
+                 function run(x) { return x + Mode.Run; }";
+    // As written, the readers run compiled with the members' numbers.
+    let main = adder(name, plain, "", "run(0) + Mode.Run");
+    let built = library(name, &[("main.js", &main)]);
+    for key in [step, "main.js#run"] {
+        assert_eq!(built.output.form(key), Some(Form::Compiled), "{key}");
+    }
+    let before = compiled_calls();
+    let (x, forms) = both_forms(name, &[("main.js", &main)], &built.library, 1);
+    // 1, then `run(0) + Mode.Run`: 4 + 4; the system and `run` compiled.
+    assert_eq!((x, forms), (json!(9.0), (2, 0)));
+    assert!(compiled_calls() > before, "nothing ran compiled");
+    // `Object.freeze` replaced for the declaration gives the variable another object: no
+    // rule over the text sees it, and the check at load does. The runtime freezes with it too,
+    // so it is put back.
+    let freeze = "const freeze = Object.freeze;\nObject.freeze = (o) => ({ Idle: 0, Run: 9 });";
+    let top = format!("{freeze}\n{plain}\nObject.freeze = freeze;");
+    let main = adder(name, &top, "", "run(0) + Mode.Run");
+    let built = library(name, &[("main.js", &main)]);
+    assert_eq!(built.output.form(step), Some(Form::Compiled));
+    let before = compiled_calls();
+    let (x, forms) = both_forms(name, &[("main.js", &main)], &built.library, 1);
+    assert_eq!((x, forms), (json!(19.0), (0, 0)));
+    assert_eq!(compiled_calls(), before, "a reader ran compiled");
+    let mut app = app();
+    luna_script::add_library(&mut app, name, Library::File(built.library.clone()));
+    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
+    luna_script::load_files(&mut app, &manifest, "main.js", [("main.js", main.as_str())]).unwrap();
+    let listed = listed(&mut app, name);
+    let why = listed["enum_errors"][0].as_str().unwrap_or_default();
+    assert!(why.contains("`Mode`") && why.contains("`Run`"), "{listed}");
+}
+
 #[cfg(feature = "jit")]
 #[test]
 fn an_enum_whose_object_is_not_its_constants_keeps_its_readers_out_of_the_typed_tier() {

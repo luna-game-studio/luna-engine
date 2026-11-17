@@ -123,7 +123,7 @@ impl ScriptModule {
                 };
                 failed(format!(
                     "it imports `{rust}`, the Rust part of a module crate of Rust and \
-                     TypeScript, and {why}"
+                     JavaScript, and {why}"
                 ))
             })?;
             program.set_code(&rust, binding);

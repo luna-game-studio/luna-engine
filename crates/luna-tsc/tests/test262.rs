@@ -12,16 +12,13 @@ use std::path::{Path, PathBuf};
 
 use common::*;
 use luna_app::ModuleState;
-use luna_tsc::Form;
-use oxc_allocator::Allocator;
-use oxc_ast::ast::{
-    Argument, BinaryOperator, CallExpression, Expression, NewExpression, UnaryOperator,
-    VariableDeclaration, VariableDeclarationKind,
+use luna_js::syntax::ast::{
+    Argument, BinaryOperator, CallExpression, Expression, GetSpan, MemberExpression, NewExpression,
+    UnaryOperator, VariableDeclaration, VariableDeclarationKind,
 };
-use oxc_ast_visit::{Visit, walk};
-use oxc_parser::Parser;
-use oxc_semantic::SemanticBuilder;
-use oxc_span::{GetSpan, SourceType, Span};
+use luna_js::syntax::visit::{Visit, walk};
+use luna_js::syntax::{Arena, Context, Error, Goal, Source, Span, Unbounded};
+use luna_tsc::Form;
 use serde_json::json;
 
 /// The vendored files.
@@ -34,9 +31,9 @@ fn root() -> PathBuf {
 /// `assert.compareArray` of arrays of numbers and `Test262Error` (a `FAILED` status), with
 /// test262's messages.
 const HARNESS: &str = r#"import { capability, Status } from "luna";
-import type { CapabilityContext } from "luna";
 
-function sameValue(actual: number, expected: number): void {
+
+function sameValue(actual, expected) {
   if (actual === expected) {
     if (actual !== 0 || 1 / actual === 1 / expected) return;
   } else if (actual !== actual && expected !== expected) {
@@ -45,7 +42,7 @@ function sameValue(actual: number, expected: number): void {
   throw new Status("FAILED", `Expected SameValue(«${actual}», «${expected}») to be true`);
 }
 
-function notSameValue(actual: number, unexpected: number): void {
+function notSameValue(actual, unexpected) {
   if (actual === unexpected) {
     if (actual !== 0 || 1 / actual === 1 / unexpected) {
       throw new Status("FAILED", `Expected SameValue(«${actual}», «${unexpected}») to be false`);
@@ -55,17 +52,17 @@ function notSameValue(actual: number, unexpected: number): void {
   }
 }
 
-function sameBool(actual: boolean, expected: boolean): void {
+function sameBool(actual, expected) {
   if (actual !== expected) {
     throw new Status("FAILED", `Expected SameValue(«${actual}», «${expected}») to be true`);
   }
 }
 
-function ok(value: boolean): void {
+function ok(value) {
   if (!value) throw new Status("FAILED", "Expected true but got false");
 }
 
-function compareArray(actual: number[], expected: number[]): void {
+function compareArray(actual, expected) {
   if (actual.length !== expected.length) {
     throw new Status("FAILED", `Actual and expected should have the same contents (${actual.length} and ${expected.length} elements)`);
   }
@@ -167,7 +164,8 @@ struct Harness<'s> {
 
 impl Harness<'_> {
     fn text(&self, a: &Argument) -> &str {
-        a.span().source_text(self.source)
+        let span = a.span();
+        &self.source[span.start as usize..span.end as usize]
     }
 }
 
@@ -187,16 +185,14 @@ fn boolean(e: &Expression) -> bool {
                 | BinaryOperator::StrictEquality
                 | BinaryOperator::StrictInequality
         ),
-        Expression::CallExpression(c) => c.callee.as_member_expression().is_some_and(|m| {
-            m.static_property_name()
-                .is_some_and(|p| p.starts_with("is"))
-        }),
+        Expression::CallExpression(c) => matches!(c.callee.as_member_expression(),
+            Some(MemberExpression::StaticMemberExpression(m)) if m.property.name.starts_with("is")),
         _ => false,
     }
 }
 
 impl<'a> Visit<'a> for Harness<'_> {
-    fn visit_call_expression(&mut self, c: &CallExpression<'a>) {
+    fn visit_call_expression(&mut self, c: &'a CallExpression<'a>) {
         let args: Vec<&Argument> = c.arguments.iter().collect();
         let named = match &c.callee {
             Expression::Identifier(id) if id.name == "assert" && !args.is_empty() => {
@@ -210,7 +206,7 @@ impl<'a> Visit<'a> for Harness<'_> {
                 let bools = [args[0], args[1]]
                     .iter()
                     .any(|x| x.as_expression().is_some_and(boolean));
-                match m.property.name.as_str() {
+                match m.property.name {
                     "sameValue" if bools => Some(format!("sameBool({a}, {b})")),
                     "sameValue" => Some(format!("sameValue({a}, {b})")),
                     "notSameValue" => Some(format!("notSameValue({a}, {b})")),
@@ -226,7 +222,7 @@ impl<'a> Visit<'a> for Harness<'_> {
         }
     }
 
-    fn visit_new_expression(&mut self, n: &NewExpression<'a>) {
+    fn visit_new_expression(&mut self, n: &'a NewExpression<'a>) {
         if matches!(&n.callee, Expression::Identifier(id) if id.name == "Test262Error") {
             let message = n.arguments.first().map(|a| format!(", {}", self.text(a)));
             let text = format!("new Status(\"FAILED\"{})", message.unwrap_or_default());
@@ -236,7 +232,7 @@ impl<'a> Visit<'a> for Harness<'_> {
         }
     }
 
-    fn visit_variable_declaration(&mut self, d: &VariableDeclaration<'a>) {
+    fn visit_variable_declaration(&mut self, d: &'a VariableDeclaration<'a>) {
         if d.kind == VariableDeclarationKind::Var {
             let at = d.span.start;
             self.edits.push((Span::new(at, at + 3), "let".into()));
@@ -245,13 +241,38 @@ impl<'a> Visit<'a> for Harness<'_> {
     }
 }
 
+/// Why `text` does not parse as a module.
+fn parse_error(text: &str) -> Option<String> {
+    let arena = Arena::new();
+    let source = Source::new(text).ok()?;
+    match luna_js::syntax::parse(
+        &arena,
+        &source,
+        Goal::Module,
+        &Context::default(),
+        &mut Unbounded,
+    ) {
+        Err(Error::Syntax(e)) => Some(e.message.to_string()),
+        Err(Error::Exhausted(why)) => Some(format!("{why:?}")),
+        Ok(_) => None,
+    }
+}
+
 /// The test's code with the subset's harness, or why it does not parse as a module.
 fn rewrite(source: &str) -> Result<String, String> {
-    let alloc = Allocator::default();
-    let parsed = Parser::new(&alloc, source, SourceType::mjs()).parse();
-    if let Some(e) = parsed.diagnostics.errors().next() {
-        return Err(format!("does not parse as a module: {}", e.message));
+    if let Some(e) = parse_error(source) {
+        return Err(format!("does not parse as a module: {e}"));
     }
+    let arena = Arena::new();
+    let text = Source::new(source).map_err(|e| format!("{e:?}"))?;
+    let parsed = luna_js::syntax::parse(
+        &arena,
+        &text,
+        Goal::Module,
+        &Context::default(),
+        &mut Unbounded,
+    )
+    .map_err(|e| format!("{e:?}"))?;
     let mut h = Harness {
         source,
         edits: Vec::new(),
@@ -263,25 +284,22 @@ fn rewrite(source: &str) -> Result<String, String> {
         text.replace_range(span.start as usize..span.end as usize, &with);
     }
     // A `var` declared twice is a `let` declared twice.
-    let alloc = Allocator::default();
-    let parsed = Parser::new(&alloc, &text, SourceType::mjs()).parse();
-    let checked = SemanticBuilder::new_compiler().build(&parsed.program);
-    if let Some(e) = checked.diagnostics.errors().next() {
-        return Err(format!("does not load with `let` for `var`: {}", e.message));
+    if let Some(e) = parse_error(&text) {
+        return Err(format!("does not load with `let` for `var`: {e}"));
     }
     Ok(text)
 }
 
 /// A module with the harness and capability `t.t262.t<k>` of each of `bodies`, with its key.
 fn module(bodies: &[&str]) -> (String, Vec<String>) {
-    let mut source = format!("{HARNESS}export function load(): void {{\n");
+    let mut source = format!("{HARNESS}export function load() {{\n");
     let mut keys = Vec::new();
     for (k, body) in bodies.iter().enumerate() {
         let id = format!("{MODULE}.t{k}");
         source.push_str(&format!(
-            "  capability({{ id: \"{id}\", effects: \"mutating\", summary: \"A test262 test.\", args: {{}} }},\n    (cx: CapabilityContext) => {{\n{body}\n    }});\n"
+            "  capability({{ id: \"{id}\", effects: \"mutating\", summary: \"A test262 test.\", args: {{}} }},\n    (cx) => {{\n{body}\n    }});\n"
         ));
-        keys.push(format!("main.ts#load/capability[{id}]"));
+        keys.push(format!("main.js#load/capability[{id}]"));
     }
     source.push_str("}\n");
     (source, keys)
@@ -299,7 +317,7 @@ fn classify(tests: &[Test]) -> Vec<Result<String, String>> {
             let (source, keys) = module(&[&body]);
             let m = luna_tsc::Module {
                 name: MODULE.into(),
-                files: vec![("main.ts".into(), source)],
+                files: vec![("main.js".into(), source)],
                 contracts: Vec::new(),
                 provides: Vec::new(),
             };
@@ -360,7 +378,7 @@ fn the_test262_subset_passes_in_every_form() {
         "ok",
         "compareArray",
     ] {
-        let e = built.output.entry(&format!("main.ts#{helper}"));
+        let e = built.output.entry(&format!("main.js#{helper}"));
         let form = e.map(|e| (e.form, e.detail.as_str()));
         assert_eq!(
             form.map(|f| f.0),

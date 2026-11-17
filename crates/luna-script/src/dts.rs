@@ -223,6 +223,32 @@ fn rust_declarations(app: &mut App, module: &str, rust: &Value) -> String {
             rust_type(&f["result"])
         );
     }
+    let exports = rust["exports"].as_array().into_iter().flatten();
+    let exports: Vec<String> = exports
+        .map(|e| {
+            let letter = |v: &Value| match v.as_str() {
+                Some("b") => "boolean",
+                Some("e") => "Entity",
+                Some("v") => "void",
+                _ => "number",
+            };
+            let params = e["params"].as_array().into_iter().flatten();
+            let params: Vec<String> = params
+                .map(|p| format!("{}: {}", p[0].as_str().unwrap_or_default(), letter(&p[1])))
+                .collect();
+            let name = e["name"].as_str().unwrap_or_default();
+            format!(
+                "//   export function {name}({}): {};\n",
+                params.join(", "),
+                letter(&e["result"])
+            )
+        })
+        .collect();
+    if !exports.is_empty() {
+        s += "\n// The functions of the script part that the Rust part calls, as it declares them with\n\
+              // `luna_abi::script_exports!`: the entry file exports each.\n";
+        s += &exports.concat();
+    }
     s
 }
 

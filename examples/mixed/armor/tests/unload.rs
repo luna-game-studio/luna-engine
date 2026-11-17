@@ -1,4 +1,4 @@
-//! The Rust part's `unload` of a module of Rust and TypeScript runs only for a load of it that
+//! The Rust part's `unload` of a module of Rust and JavaScript runs only for a load of it that
 //! succeeded. A test binary of its own: the count is the process's.
 
 use std::sync::atomic::Ordering;

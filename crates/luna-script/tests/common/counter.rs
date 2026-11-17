@@ -1,5 +1,5 @@
 //! The test counter module (`tests/library/counter`), installed per test with the library its
-//! TypeScript was compiled to.
+//! JavaScript was compiled to.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -145,7 +145,7 @@ pub fn overflow(manifest: &Path, library: Option<Library>) -> String {
     error(&mut app, MODULE)
 }
 
-/// The fault's message and the TypeScript position it names first.
+/// The fault's message and the script position it names first.
 pub fn first_two_lines(fault: &str) -> String {
     fault.lines().take(2).collect::<Vec<_>>().join("\n")
 }

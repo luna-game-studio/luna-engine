@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 pub fn build(name: &str, source: &str) -> Result<luna_tsc::testing::Built, String> {
     let module = luna_tsc::Module {
         name: name.into(),
-        files: vec![("main.ts".into(), source.into())],
+        files: vec![("main.js".into(), source.into())],
         contracts: Vec::new(),
         provides: Vec::new(),
     };
@@ -78,7 +78,7 @@ pub fn app_in(name: &str, source: &str, form: Run) -> App {
         Jit::Off
     };
     with_jit(jit, || {
-        luna_script::load_files(&mut app, &manifest(name), "main.ts", [("main.ts", source)])
+        luna_script::load_files(&mut app, &manifest(name), "main.js", [("main.js", source)])
             .unwrap_or_else(|e| panic!("loading `{name}`: {e}\n{source}"))
     });
     // A tier that compiles nothing leaves the module interpreted: not the form asked for.

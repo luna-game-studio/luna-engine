@@ -78,7 +78,7 @@ impl Fault {
     }
 
     /// Rust function `name` of the module's Rust part returned status `code`: the status the
-    /// TypeScript side throws, with the reason of the host call that failed, if one did.
+    /// script side throws, with the reason of the host call that failed, if one did.
     pub fn rust(name: &str, code: i32) -> Fault {
         Fault::status(luna_abi::RUST_SITE, code, rust_message(name, code))
     }
@@ -105,8 +105,8 @@ pub fn rust_failed(host: Host, name: &str, code: i32) -> i32 {
     code
 }
 
-/// How deep calls between a module's Rust and TypeScript parts may nest on one thread: each
-/// call from Rust into an exported TypeScript function counts one, and a call past the bound
+/// How deep calls between a module's Rust and script parts may nest on one thread: each
+/// call from Rust into an exported script function counts one, and a call past the bound
 /// faults the module with `LIMIT`. [`STACK_MARGIN`] bounds the stack the calls take too.
 pub const MAX_NESTED: u32 = 64;
 
@@ -116,7 +116,7 @@ pub const MAX_NESTED: u32 = 64;
 /// fit throws the overflow's `RangeError` instead of overflowing the thread.
 pub const SCRIPT_STACK: usize = 512 * 1024;
 
-/// The thread's stack a call from the Rust part into an exported TypeScript function needs
+/// The thread's stack a call from the Rust part into an exported script function needs
 /// left: an interpreter entry's [`SCRIPT_STACK`] and the host's frames around it. Below it the
 /// call faults the module with `LIMIT`, where the thread's stack would overflow and abort the
 /// process.
@@ -189,7 +189,7 @@ fn stack_end() -> Option<usize> {
     None
 }
 
-/// A call from the Rust part into exported TypeScript function `name` in progress: see
+/// A call from the Rust part into exported script function `name` in progress: see
 /// [`MAX_NESTED`] and [`STACK_MARGIN`].
 pub struct Nested(());
 
@@ -200,13 +200,13 @@ impl Nested {
         let depth = NESTED.get();
         let why = if depth >= MAX_NESTED {
             format!(
-                "calls between the module's Rust and TypeScript parts nest deeper than \
+                "calls between the module's Rust and script parts nest deeper than \
                  {MAX_NESTED}, at `{name}`"
             )
         } else if stack_left().is_some_and(|left| left < STACK_MARGIN) {
             format!(
-                "calls between the module's Rust and TypeScript parts leave less than {} KiB \
-                 of the thread's stack, which a call into the TypeScript part may take, at \
+                "calls between the module's Rust and script parts leave less than {} KiB \
+                 of the thread's stack, which a call into the script part may take, at \
                  `{name}`",
                 STACK_MARGIN / 1024
             )
@@ -225,7 +225,7 @@ impl Drop for Nested {
     }
 }
 
-/// The entity exported TypeScript function `name` returned as `v` to the Rust part: refused,
+/// The entity exported script function `name` returned as `v` to the Rust part: refused,
 /// as the interpreted function's check refuses it, when `v` is no entity's bits.
 pub fn entity_result(host: Host, name: &str, v: f64) -> Result<u64, i32> {
     if v.fract() == 0.0 && (0.0..18_446_744_073_709_551_616.0).contains(&v) {

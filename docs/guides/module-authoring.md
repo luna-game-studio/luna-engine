@@ -22,7 +22,7 @@ Every module, whatever language or build, has:
 
 What may differ between modules are three properties, never the contract:
 
-- **build**: `static` (Rust linked into the binary), `native` (a `cdylib` loaded from a file), `linked` (a `native` module's crate linked into the binary, which is how the web build runs it, §4) or `script` (TypeScript that the script host `luna.script` loads at runtime, on every target, §5; it may also carry a library of its TypeScript compiled to Rust and Rust of its own, §5.1). There are no wasm hot modules: scripts are the flexible, cross-platform extension;
+- **build**: `static` (Rust linked into the binary), `native` (a `cdylib` loaded from a file), `linked` (a `native` module's crate linked into the binary, which is how the web build runs it, §4) or `script` (JavaScript that the script host `luna.script` loads at runtime, on every target, §5; it may also carry a library of its JavaScript compiled to Rust and Rust of its own, §5.1). There are no wasm hot modules: scripts are the flexible, cross-platform extension;
 - **grants**: what the App's policy gives it; native and static code is trusted but still checked at every host and API boundary;
 - **restart**: every module can be disabled and enabled live; `native` and `script` modules reload code live; `static` and `linked` modules need a process restart for new code.
 
@@ -239,13 +239,13 @@ luna_module_end(app);
 - A C system's chunk callback gets the same `LunaChunk` as a hot module; a non-zero status faults the module.
 - A script host is a module whose scripts are child modules registered the same way, each with its own manifest and grants (paradigm §14).
 
-The same module as a TypeScript script module (`crates/luna-script/examples/guide/`; the whole path is [scripting.md](scripting.md)): `spin.luna` is a manifest like the hot module's (without `abi`: scripts do not speak the C ABI), and `spin.ts` registers the component and the system in `load`, reading and writing columns through typed views:
+The same module as a script module (`crates/luna-script/examples/guide/`; the whole path is [scripting.md](scripting.md)): `spin.luna` is a manifest like the hot module's (without `abi`: scripts do not speak the C ABI), and `spin.js` registers the component and the system in `load`, reading and writing columns through typed views:
 
-```ts
+```js
 /** Radians per second about the entity's Y axis. */
 export const Spin = component("game.spin::Spin", { speed: f32 });
 
-export function load(): void {
+export function load() {
   system({
     name: "game.spin.rotate", stage: "fixed", labels: ["game.spin.rotate"],
     query: { read: [Spin], writeMarked: [Transform] },
@@ -258,18 +258,18 @@ export function load(): void {
 - **No async callbacks on the web.** The browser runs promises only after the frame, so there a `load`, `run`, capability or API entry that returns a promise faults the module. Write callbacks as plain functions.
 - A script system with `parallel: true` runs its chunks on the job pool natively, each worker thread on its own replica of the script module: its own context with its own module-level variables. So a parallel `run` writes nothing at module level (a counter or cache there would differ per thread and per thread count); what it keeps goes into components. A replica runs the module's `load` again and must register the same things in the same order, so `load` depends on nothing but its own source. On the web, parallel systems run serially.
 
-### 5.1 Rust and TypeScript in one module
+### 5.1 Rust and JavaScript in one module
 
-A module may hold hand-written Rust beside its TypeScript: one manifest, one crate, one contract, one fault scope. The crate's build script compiles the TypeScript to Rust (scripting guide §16), typed against the Rust part, and `luna_module!` puts both parts under one entry table (design `compiled-scripts.md` §6). The whole example is `examples/mixed/armor` (crate `luna-example-armor`, module `game.armor`):
+A module may hold hand-written Rust beside its JavaScript: one manifest, one crate, one contract, one fault scope. The crate's build script compiles the JavaScript to Rust (scripting guide §16), typed against the Rust part, and `luna_module!` puts both parts under one entry table (design `compiled-scripts.md` §6). The whole example is `examples/mixed/armor` (crate `luna-example-armor`, module `game.armor`):
 
 ```text
 examples/mixed/armor/
   Cargo.toml     crate-type cdylib + rlib, feature linked; luna-abi, luna-script-rt; build-dependency luna-tsc
   build.rs       luna_tsc::build("armor.luna")
   armor.luna     the manifest: contract.components lists both parts' components
-  armor.ts       the TypeScript part, its entry file; armor.test.ts its tests
+  armor.js       the script part, its entry file; armor.test.js its tests
   src/lib.rs     the Rust part: layout! components, its load, luna_module!
-  src/script.rs  the Rust functions the TypeScript calls
+  src/script.rs  the Rust functions the JavaScript calls
 ```
 
 ```rust
@@ -284,7 +284,7 @@ fn main() {
 ```rust
 // src/lib.rs
 luna_abi::layout! {
-    /// An entity's armor: it takes `reduction` of each hit off, at most what the TypeScript
+    /// An entity's armor: it takes `reduction` of each hit off, at most what the JavaScript
     /// part's `absorbed` allows.
     pub struct Armor = "game.armor::Armor" { reduction: f32 }
 }
@@ -306,7 +306,7 @@ impl luna_abi::HotModule for ArmorRust {
     fn load(host: luna_abi::Host) -> Result<(), i32> {
         host.register_component(&Armor::descriptor())?;
         host.register_component(&Regen::descriptor())?;
-        // The TypeScript part's `Health`, which the system writes, registered as it registers it.
+        // The script part's `Health`, which the system writes, registered as it registers it.
         host.register_component(&ts::Health::descriptor())?;
         let regen = luna_abi::System {
             name: "game.armor.regen",
@@ -343,7 +343,7 @@ impl luna_abi::HotModule for ArmorRust {
     }
 }
 
-luna_abi::luna_module!(ArmorRust, manifest = "armor.luna", script = "armor.ts");
+luna_abi::luna_module!(ArmorRust, manifest = "armor.luna", script = "armor.js");
 ```
 
 ```rust
@@ -353,7 +353,7 @@ use luna_abi::{Host, status};
 use crate::{Armor, ts};
 
 /// The damage a hit of `amount` does through `armor`: `amount` less the share of it that the
-/// TypeScript part's `absorbed` says the armor takes off. A negative or non-finite `amount` is
+/// script part's `absorbed` says the armor takes off. A negative or non-finite `amount` is
 /// `INVALID`.
 pub fn mitigate(host: Host, armor: Armor, amount: f32) -> Result<f32, i32> {
     if !(amount.is_finite() && amount >= 0.0) {
@@ -364,9 +364,9 @@ pub fn mitigate(host: Host, armor: Armor, amount: f32) -> Result<f32, i32> {
 }
 ```
 
-`armor.ts`, the TypeScript part, imports the Rust part and exports what Rust calls back:
+`armor.js`, the script part, imports the Rust part and exports what Rust calls back:
 
-```ts
+```js
 import { Armor, mitigate } from "game.armor/rust";
 
 /** An entity's health; never below zero. */
@@ -376,14 +376,23 @@ export const Hit = component("game.armor::Hit", { amount: f32 });
 
 /** The share of a hit armor of `reduction` takes off: at most 0.9. The Rust part's `mitigate`
  *  calls it, so the tuning stays with the gameplay. */
-export function absorbed(reduction: number): number {
+export function absorbed(reduction) {
   return Math.min(Math.max(reduction, 0), 0.9);
+}
+```
+
+`src/script.rs` declares that function, as the Rust part calls it:
+
+```rust
+luna_abi::script_exports! {
+    /// The share of a hit armor of `reduction` takes off: at most 0.9.
+    fn absorbed(reduction: f64) -> f64;
 }
 ```
 
 Its system reads the Rust component through the handle and calls the Rust function:
 
-```ts
+```js
       const armor = chunk.read(Armor), health = chunk.write(Health), hit = chunk.write(Hit);
       for (let i = 0; i < chunk.len; i++) {
         const amount = hit.amount(i);
@@ -394,13 +403,13 @@ Its system reads the Rust component through the handle and calls the Rust functi
       }
 ```
 
-- **The Rust part's load** registers what any hot module registers: components, channels, systems, capabilities and API tables, all the module's. Its systems are where Rust earns its place, hot loops like `game.armor.regen` above; they run from the library in both forms. A Rust system that writes a TypeScript component registers it first by `ts::<Name>::descriptor()`, the layout the library was built with; an edit of that component's layout in the TypeScript then conflicts at load until the crate is built again.
-- **`layout!`** declares a component in Rust: a `#[repr(C)]` struct of scalars (no padding) with its `NAME` and the `descriptor()` its `load` registers it by. TypeScript imports it from `"<module>/rust"` as a handle (`chunk.read(Armor)`, `registry.get(e, Armor)`) and passes it to Rust as a record (`{ reduction: … }`).
-- **Rust functions TypeScript calls** are the `pub fn`s of `src/script.rs`. Their parameters and results are `f64`, `f32`, `i32`, `u32`, `bool` and `layout!` structs; an optional first `luna_abi::Host` is the current call; `Result<T, i32>` returns a status, which throws on the TypeScript side and, uncaught, faults the module with `mitigate` named. Compiled TypeScript calls them directly; interpreted TypeScript through a binding luna-script generates from the library.
-- **TypeScript functions Rust calls** are the functions the entry file exports, as `crate::ts::<name>(host, …)`, with numbers as `f64`, entities as `u64` and a `Result` of the call's status. Compiled, the call goes straight to the compiled body; interpreted, through a trampoline into the script. The TypeScript annotations are the contract: an interpreted body that returns another type faults at its `return`, and one that ends without returning at its closing brace. TypeScript components are Rust structs in `crate::ts` too (`ts::Health`, with its `NAME` and `descriptor()`).
-- **One contract.** A component declared by both parts with different layouts is `CONFLICT`, at build time and at load; with the same layout it is one component. The Rust part's `load` runs first, so TypeScript can use what it registered; `module.list` shows both parts' registrations under the one module.
-- **One fault scope, one reload.** A fault in either part faults the module and suspends its dependents; `module.reload` reloads both, the library's newest build and the script read again, and layouts migrate by field name. A watched module whose library is a file reloads when the file is rebuilt, as when a script file is saved. Calls inside the module may nest (TypeScript to Rust to TypeScript), at most 64 deep on a thread and while 640 KiB of the thread's stack is left; past either the module faults with `LIMIT`. A call back from another module, into either part, is `WRONG_PHASE`, as everywhere. A reload that fails on a conflict leaves the rows as they were: layouts migrate only once both parts declared theirs.
-- **Conditions.** `#[cfg]` and `#[cfg_attr]` on a `layout!` or a function of `src/script.rs` are read as the build script sees the build (features and the target's `CARGO_CFG_*`), so `#[cfg(target_arch = "wasm32")]` gives the TypeScript a function only on the web. A condition the build script cannot read, such as `test`, and one on a field inside `layout!`, are build errors.
+- **The Rust part's load** registers what any hot module registers: components, channels, systems, capabilities and API tables, all the module's. Its systems are where Rust earns its place, hot loops like `game.armor.regen` above; they run from the library in both forms. A Rust system that writes a script component registers it first by `ts::<Name>::descriptor()`, the layout the library was built with; an edit of that component's layout in the script then conflicts at load until the crate is built again.
+- **`layout!`** declares a component in Rust: a `#[repr(C)]` struct of scalars (no padding) with its `NAME` and the `descriptor()` its `load` registers it by. The script imports it from `"<module>/rust"` as a handle (`chunk.read(Armor)`, `registry.get(e, Armor)`) and passes it to Rust as a record (`{ reduction: … }`).
+- **Rust functions the script calls** are the `pub fn`s of `src/script.rs`. Their parameters and results are `f64`, `f32`, `i32`, `u32`, `bool` and `layout!` structs; an optional first `luna_abi::Host` is the current call; `Result<T, i32>` returns a status, which throws in the script and, uncaught, faults the module with `mitigate` named. Compiled code calls them directly; interpreted code through a binding luna-script generates from the library.
+- **Script functions Rust calls** are the ones `src/script.rs` declares with `luna_abi::script_exports!`, which expands to nothing: the build reads it and gives each as `crate::ts::<name>(host, …)`, with numbers as `f64`, entities as `u64` and a `Result` of the call's status. A declared function is one the entry file exports by `export function`, with as many parameters, or the build fails naming both; parameters and results are `f64`, `bool` and `luna_script_rt::Entity`, and a result may be `()`. Compiled, the call goes straight to the compiled body; interpreted, through a trampoline into the script. The declarations are the contract: an interpreted body that returns another type faults at its `return`, and one that ends without returning at its closing brace. An exported function without a declaration has no Rust symbol. Script components are Rust structs in `crate::ts` too (`ts::Health`, with its `NAME` and `descriptor()`).
+- **One contract.** A component declared by both parts with different layouts is `CONFLICT`, at build time and at load; with the same layout it is one component. The Rust part's `load` runs first, so the script can use what it registered; `module.list` shows both parts' registrations under the one module.
+- **One fault scope, one reload.** A fault in either part faults the module and suspends its dependents; `module.reload` reloads both, the library's newest build and the script read again, and layouts migrate by field name. A watched module whose library is a file reloads when the file is rebuilt, as when a script file is saved. Calls inside the module may nest (script to Rust to script), at most 64 deep on a thread and while 640 KiB of the thread's stack is left; past either the module faults with `LIMIT`. A call back from another module, into either part, is `WRONG_PHASE`, as everywhere. A reload that fails on a conflict leaves the rows as they were: layouts migrate only once both parts declared theirs.
+- **Conditions.** `#[cfg]` and `#[cfg_attr]` on a `layout!` or a function of `src/script.rs` are read as the build script sees the build (features and the target's `CARGO_CFG_*`), so `#[cfg(target_arch = "wasm32")]` gives the script a function only on the web. A condition the build script cannot read, such as `test`, and one on a field inside `layout!`, are build errors.
 - **Running it.** The App names the crate's library for the module before it loads, and the manifest loads as for any script module:
 
 ```rust
@@ -408,8 +417,8 @@ luna_script::add_library(&mut app, "game.armor", Library::Linked(luna_example_ar
 luna_script::load(&mut app, "examples/mixed/armor/armor.luna")?;
 ```
 
-  `luna_script::set_form(&mut app, "game.armor", Form::Interpreted)`, after `add_library`, runs the TypeScript interpreted and the Rust part still from the library. Loading a mixed module without a library that runs fails, and says why: the Rust part has nowhere else to run. `luna_script::declarations` writes `game.armor/rust.d.ts` for editors.
-- **Testing.** `luna_script::testing::check_mixed_module(make_app, dir, luna_example_armor::linked())` runs the module's checks and its `*.test.ts` in both forms on every backend and compares their hashes.
+  `luna_script::set_form(&mut app, "game.armor", Form::Interpreted)`, after `add_library`, runs the JavaScript interpreted and the Rust part still from the library. Loading a mixed module without a library that runs fails, and says why: the Rust part has nowhere else to run. `luna_script::declarations` writes `game.armor/rust.d.ts` for editors.
+- **Testing.** `luna_script::testing::check_mixed_module(make_app, dir, luna_example_armor::linked())` runs the module's checks and its `*.test.js` in both forms on every backend and compares their hashes.
 
 ## 6. API tables
 
@@ -476,7 +485,7 @@ Requests to enable, disable or reload modules are applied after the frame, at th
 
 - Test through a headless App: spawn entities, `app.update()` (one fixed step per update when no platform writes `Time`), read components and channels.
 - `luna_app::testing::check_module(|| make_app(), "game.spin")`: name and semver version, contract against what `load` registered, system labels listed in `provides.labels`, at most two exclusive systems.
-- A script module's tests are `*.test.ts` files beside its manifest whose `test_*` exports get `t` (`t.registry`, `t.invoke`, `t.api`, `t.update(n)`, `t.fixed(n)`, `t.assert`, `t.equal`); `luna_script::testing::check_script_module(make_app, dir)` runs `check_module`, `check_docs`, `check_capabilities` and those tests on every backend the build has, naming the backend and the TypeScript line of a failure; with a library (T2) it runs them interpreted and compiled and compares snapshot hashes, events and faults. `crates/luna-script/examples/orbit` is the model: its `orbit.test.ts` pins a snapshot hash that a `platform` module reaches on every backend (scripting §13).
+- A script module's tests are `*.test.js` files beside its manifest whose `test_*` exports get `t` (`t.registry`, `t.invoke`, `t.api`, `t.update(n)`, `t.fixed(n)`, `t.assert`, `t.equal`); `luna_script::testing::check_script_module(make_app, dir)` runs `check_module`, `check_docs`, `check_capabilities` and those tests on every backend the build has, naming the backend and the script line of a failure; with a library (T2) it runs them interpreted and compiled and compares snapshot hashes, events and faults. `crates/luna-script/examples/orbit` is the model: its `orbit.test.js` pins a snapshot hash that a `platform` module reaches on every backend (scripting §13).
 - `check_capabilities(|| make_app(), "game.spin")`: ids, schemas and every example run against a fresh App.
 - Run tests in debug: the access guard faults a system that touches undeclared data.
 - Reload: `reload_keeps_system_order`-style tests that disable and enable your module and compare `schedule.list`.

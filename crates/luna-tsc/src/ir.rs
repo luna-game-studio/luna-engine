@@ -430,7 +430,7 @@ pub enum Cmd {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum S {
-    /// A TypeScript line, written as a comment above its statements.
+    /// A JavaScript line, written as a comment above its statements.
     Line(String),
     Let {
         name: String,

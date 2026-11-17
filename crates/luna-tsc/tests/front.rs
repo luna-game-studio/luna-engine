@@ -10,7 +10,7 @@ import { half } from "./util";
 export const Counter = component("t.front::Counter", { value: u32 });
 const LIMIT = 100;
 
-export function load(): void {
+export function load() {
   const input = singleton("t.front");
   system({
     name: "t.front.step",
@@ -24,25 +24,25 @@ export function load(): void {
   api.provide("t.front.v1", {
     value(cx, input) { return { value: clamp(input.value) }; },
   });
-  function local(x: number) { return x + 1; }
+  function local(x) { return x + 1; }
   local(1);
 }
 
-function next(v: number): number {
+function next(v) {
   return clamp(v + 1);
 }
 
-const clamp = (v: number) => (v > LIMIT ? LIMIT : v);
+const clamp = (v) => (v > LIMIT ? LIMIT : v);
 "#;
 
-const UTIL: &str = r#"export function half(x: number): number {
+const UTIL: &str = r#"export function half(x) {
   return x / 2;
 }
 "#;
 
 /// The module's functions, `main.ts` importing `./util` (`util.ts`).
 fn front(main: &str) -> Vec<Function> {
-    functions(&[("main.ts", main), ("util.ts", UTIL)]).unwrap()
+    functions(&[("main.js", main), ("util.ts", UTIL)]).unwrap()
 }
 
 #[test]
@@ -51,13 +51,13 @@ fn keys_name_callbacks_by_their_system_capability_or_entry_and_helpers_by_name()
     assert_eq!(
         keys,
         [
-            "main.ts#load",
-            "main.ts#load/system[t.front.step].run",
-            "main.ts#load/capability[t_front.get]",
-            "main.ts#load/api[t.front.v1].value",
-            "main.ts#load/local",
-            "main.ts#next",
-            "main.ts#clamp",
+            "main.js#load",
+            "main.js#load/system[t.front.step].run",
+            "main.js#load/capability[t_front.get]",
+            "main.js#load/api[t.front.v1].value",
+            "main.js#load/local",
+            "main.js#next",
+            "main.js#clamp",
             "util.ts#half",
         ]
     );
@@ -67,7 +67,7 @@ fn keys_name_callbacks_by_their_system_capability_or_entry_and_helpers_by_name()
 fn a_module_s_fingerprint_is_of_its_name_every_byte_of_its_files_and_the_contracts_it_is_typed_against()
  {
     let name = "t.front";
-    let files = [("main.ts", MAIN), ("util.ts", UTIL)];
+    let files = [("main.js", MAIN), ("util.ts", UTIL)];
     let of = fingerprint(name, &files, &[]);
     assert_eq!(of, fingerprint(name, &files, &[]));
     // The order the files are read in is not the module.
@@ -82,12 +82,12 @@ fn a_module_s_fingerprint_is_of_its_name_every_byte_of_its_files_and_the_contrac
     let others = [
         fingerprint("t.other", &files, &[]),
         // A comment, a space in another file, a byte moved from one file to the next.
-        fingerprint(name, &[("main.ts", &commented), files[1]], &[]),
+        fingerprint(name, &[("main.js", &commented), files[1]], &[]),
         fingerprint(name, &[files[0], ("util.ts", &spaced)], &[]),
         fingerprint(
             name,
             &[
-                ("main.ts", &MAIN[..MAIN.len() - 1]),
+                ("main.js", &MAIN[..MAIN.len() - 1]),
                 ("util.ts", &format!("\n{UTIL}")),
             ],
             &[],
@@ -109,7 +109,7 @@ fn a_module_s_fingerprint_is_of_its_name_every_byte_of_its_files_and_the_contrac
 
 #[test]
 fn a_module_s_fingerprint_changes_with_the_compiler_that_types_it() {
-    let files = [("main.ts", MAIN), ("util.ts", UTIL)];
+    let files = [("main.js", MAIN), ("util.ts", UTIL)];
     let of = fingerprint("t.front", &files, &[]);
     // What the compiler emits is set by its sources, not by its crate's version.
     assert_ne!(luna_tsc::COMPILER, env!("CARGO_PKG_VERSION"));
@@ -129,14 +129,17 @@ fn the_compiler_s_part_of_a_fingerprint_takes_the_runtime_its_code_calls() {
         luna_tsc::COMPILER,
         luna_tsc::testing::compiler_hash(&crates, &lock)
     );
-    // A copy of the crates it reads, with a change to the runtime's source alone.
+    // A copy of the sources it reads, with a change to the runtime's source alone.
     let copy = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("compiler-crates");
     let _ = std::fs::remove_dir_all(&copy);
-    for krate in ["luna-tsc", "luna-script-rt", "luna-abi", "luna-format"] {
-        copy_dir(
-            &crates.join(krate).join("src"),
-            &copy.join(krate).join("src"),
-        );
+    for dir in [
+        "luna-tsc/src",
+        "luna-script-rt/src",
+        "luna-abi/src",
+        "luna-format/src",
+        "luna-js/src/syntax",
+    ] {
+        copy_dir(&crates.join(dir), &copy.join(dir));
     }
     assert_eq!(
         luna_tsc::testing::compiler_hash(&copy, &lock),
@@ -149,10 +152,29 @@ fn the_compiler_s_part_of_a_fingerprint_takes_the_runtime_its_code_calls() {
         luna_tsc::testing::compiler_hash(&copy, &lock),
         luna_tsc::COMPILER
     );
-    // And the versions of the parser it is built with.
+    // And the parser it reads scripts with: luna-js's own.
+    let parser = crates.join("luna-js/src/syntax");
+    copy_dir(&parser, &copy.join("luna-js/src/syntax"));
+    std::fs::copy(
+        crates.join("luna-script-rt/src/lib.rs"),
+        copy.join("luna-script-rt/src/lib.rs"),
+    )
+    .unwrap();
+    assert_eq!(
+        luna_tsc::testing::compiler_hash(&copy, &lock),
+        luna_tsc::COMPILER
+    );
+    let lexer = copy.join("luna-js/src/syntax/lexer.rs");
+    let text = std::fs::read_to_string(&lexer).unwrap() + "\n// another parser\n";
+    std::fs::write(&lexer, text).unwrap();
+    assert_ne!(
+        luna_tsc::testing::compiler_hash(&copy, &lock),
+        luna_tsc::COMPILER
+    );
+    // And the version of `syn`, which reads a module crate's Rust part.
     let older = lock.replacen(
-        "name = \"oxc_parser\"\nversion = \"",
-        "name = \"oxc_parser\"\nversion = \"0.",
+        "name = \"syn\"\nversion = \"",
+        "name = \"syn\"\nversion = \"0.",
         1,
     );
     assert_ne!(

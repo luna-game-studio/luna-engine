@@ -8,7 +8,7 @@ use luna_tsc::{Form, Module, Output};
 /// capability with arguments and a record result, throws, an API entry, and calls that take the
 /// context whose arguments call functions that take it too.
 const MAIN: &str = r#"import { api, array, bool, capability, channel, component, entity, f32, f64, i16, i64, system, u8, u32, Status } from "luna";
-import type { ApiContext, CapabilityContext, Chunk, Entity } from "luna";
+
 
 const Body = component("t.emit::Body", {
   pos: array(f32, 3), speed: f64, hits: u32, small: u8, tilt: i16, live: bool, owner: entity, big: i64,
@@ -16,27 +16,27 @@ const Body = component("t.emit::Body", {
 const Hit = channel("t.emit::Hit", { who: entity, at: f64 });
 const LIMIT = 100;
 
-function clampSpeed(v: number, max: number): number {
+function clampSpeed(v, max) {
   if (v > max) return max;
   return v < -max ? -max : v;
 }
 
-function clamp(x: number, lo: number, hi: number): number {
+function clamp(x, lo, hi) {
   return x < lo ? lo : x > hi ? hi : x;
 }
 
-function lerp(a: number, b: number, t: number): number {
+function lerp(a, b, t) {
   return a + (b - a) * t;
 }
 
-function note(x: number): void {
+function note(x) {
   console.log(x);
 }
 
-export function load(): void {
+export function load() {
   system({
     name: "t.emit.move", query: { write: [Body] }, sends: [Hit],
-    run(chunk: Chunk) {
+    run(chunk) {
       const b = chunk.write(Body);
       outer: for (let i = 0; i < chunk.len; i++) {
         const s = clampSpeed(b.speed(i), LIMIT);
@@ -68,7 +68,7 @@ export function load(): void {
   });
 
   capability({ id: "t.emit.boost", summary: "Boost.", args: { e: "entity", by: "number", hard: "boolean" } },
-    (cx: CapabilityContext, { e, by, hard }: { e: Entity; by: number; hard: boolean }) => {
+    (cx, { e, by, hard }) => {
       const body = cx.registry.get(e, Body);
       if (!body) throw new Status("NOT_FOUND", `no body on ${e}`);
       if (by < 0) throw new RangeError(`boost ${by} below 0 (${hard})`);
@@ -77,7 +77,7 @@ export function load(): void {
     });
 
   capability({ id: "t.emit.adopt", summary: "Adopt.", args: { parent: "entity" } },
-    (cx: CapabilityContext, { parent }: { parent: Entity }) => {
+    (cx, { parent }) => {
       const e = cx.commands.spawn([[Body, { speed: 2, pos: [1, 2, 3] }]]);
       cx.commands.attach(e, parent);
       cx.commands.detach(parent);
@@ -87,7 +87,7 @@ export function load(): void {
     });
 
   api.provide("t.emit.v1", {
-    speed(cx: ApiContext, { e }: { e: Entity }) {
+    speed(cx, { e }) {
       return { v: cx.registry.get(e, Body)?.speed ?? -1 };
     },
   });
@@ -103,7 +103,7 @@ fn module(name: &str) -> Module {
     }] });
     Module {
         name: name.into(),
-        files: vec![("main.ts".into(), MAIN.into())],
+        files: vec![("main.js".into(), MAIN.into())],
         contracts: Vec::new(),
         provides: vec![table],
     }
@@ -160,7 +160,7 @@ fn emitted_code_has_no_unwrap_unchecked_index_saturating_cast_or_integer_divisio
     }
     // Division and remainder of integers in TypeScript are of doubles in Rust.
     let step = out
-        .function("main.ts#load/system[t.emit.move].run")
+        .function("main.js#load/system[t.emit.move].run")
         .unwrap();
     assert!(
         step.contains("let l_per: f64 = (f64::from(t0[l_i].hits) / f64::from((rt::to_int32(f64::from(t0[l_i].small)) | (1_i32))));"),
@@ -173,7 +173,7 @@ fn emitted_code_has_no_unwrap_unchecked_index_saturating_cast_or_integer_divisio
 fn each_typescript_line_is_a_comment_above_its_statements() {
     let out = luna_tsc::compile(&module("t.emit.lines")).unwrap();
     let step = out
-        .function("main.ts#load/system[t.emit.move].run")
+        .function("main.js#load/system[t.emit.move].run")
         .unwrap();
     // Every line of the body that starts a statement is a comment, in order, each above the
     // Rust it became.

@@ -180,12 +180,11 @@ fn the_example_modules_built_by_tsc_and_esbuild_compile_as_their_typescript_does
     let mut compared = 0;
     for (name, manifest, add) in EXAMPLES {
         let dir = root().join(manifest).parent().unwrap().to_path_buf();
-        let typescript = luna_script::testing::module(|| app(manifest, add), &dir).unwrap();
-        let [(entry, _)] = typescript.files.as_slice() else {
+        let javascript = luna_script::testing::module(|| app(manifest, add), &dir).unwrap();
+        let [(entry, _)] = javascript.files.as_slice() else {
             panic!("{name} is more than one file");
         };
-        let entry = entry.replace(".ts", ".js");
-        let expected = luna_tsc::compile(&typescript).unwrap();
+        let expected = luna_tsc::compile(&javascript).unwrap();
         let compiled = |out: &Output| {
             let all = out.report.functions.iter();
             all.filter(|e| e.form == Form::Compiled).count()
@@ -203,10 +202,10 @@ fn the_example_modules_built_by_tsc_and_esbuild_compile_as_their_typescript_does
             let path = corpus().join(format!("{tool}/{name}/{entry}"));
             let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
             let emitted = luna_tsc::compile(&Module {
-                name: typescript.name.clone(),
+                name: javascript.name.clone(),
                 files: vec![(entry.clone(), text)],
-                contracts: typescript.contracts.clone(),
-                provides: typescript.provides.clone(),
+                contracts: javascript.contracts.clone(),
+                provides: javascript.provides.clone(),
             });
             let emitted = emitted.unwrap();
             assert_eq!(forms(&emitted), forms(&expected), "{name} built by {tool}");
@@ -430,9 +429,18 @@ const OPS_ESBUILD: &str = include_str!("emitted/esbuild-es2019/ops/main.js");
 #[test]
 fn downleveled_optional_chaining_and_nullish_coalescing_type_as_the_operators() {
     let step = |file: &str| format!("{file}#load/system[t.ops.step].run");
-    // The operators as the author wrote them, through luna's own transform.
-    let expected = compile_module(&[("main.ts", OPS)]);
-    let rust = compiled(&expected, &step("main.ts"));
+    // The operators as the author wrote them, the types gone.
+    let mut ops = OPS.to_string();
+    for (typed, plain) in [
+        ("import type { Chunk } from \"luna\";\n", ""),
+        ("load(): void", "load()"),
+        ("chunk: Chunk", "chunk"),
+    ] {
+        assert!(ops.contains(typed), "{typed}");
+        ops = ops.replace(typed, plain);
+    }
+    let expected = compile_module(&[("main.js", &ops)]);
+    let rust = compiled(&expected, &step("main.js"));
     assert!(rust.contains("None => 2.0_f64"), "{rust}");
     for (tool, text, written) in [
         (
@@ -453,7 +461,7 @@ fn downleveled_optional_chaining_and_nullish_coalescing_type_as_the_operators() 
             let ty = out.type_of(&step("main.js"), local);
             assert_eq!(
                 ty,
-                expected.type_of(&step("main.ts"), local),
+                expected.type_of(&step("main.js"), local),
                 "{tool}: {local}"
             );
         }

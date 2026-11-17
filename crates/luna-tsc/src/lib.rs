@@ -1,4 +1,4 @@
-//! `luna-tsc`, the compiler of script modules' TypeScript to Rust. [`compile`] types every
+//! `luna-tsc`, the compiler of script modules' JavaScript to Rust. [`compile`] types every
 //! function it can type completely and writes the module library's Rust; every other function
 //! runs interpreted, reported with its reason. [`front`] names a module's functions, and
 //! [`fingerprint`] is of everything a library is built from: `luna.script` links a library at
@@ -13,14 +13,13 @@ pub mod fuzz;
 pub mod ir;
 mod report;
 pub mod rust;
+mod sema;
 pub mod testing;
 
 use std::collections::{BTreeMap, HashMap};
 
-use oxc_allocator::Allocator;
-use oxc_parser::Parser;
-use oxc_semantic::Semantic;
-use oxc_span::SourceType;
+use luna_js::syntax::Arena;
+use luna_js::syntax::module::ModuleRecord;
 use serde_json::Value;
 
 pub use check::NESTING;
@@ -50,6 +49,9 @@ pub struct Contract {
     /// The functions of a module crate's Rust part, by name: their signatures as
     /// [`rust::read`] gives them. Only the contract `"<module>/rust"` has any.
     pub functions: Vec<(String, Value)>,
+    /// The functions of the entry file the Rust part calls, as it declares them with
+    /// `luna_abi::script_exports!`. Only the contract `"<module>/rust"` has any.
+    pub exports: Vec<rust::Export>,
 }
 
 impl Contract {
@@ -128,7 +130,7 @@ pub struct Output {
     /// The module library's Rust: layouts, compiled functions, dispatch and description.
     pub rust: String,
     pub report: Report,
-    /// One per function that runs interpreted, and one per annotation luna disagrees with.
+    /// One per function that runs interpreted.
     pub warnings: Vec<String>,
     /// Per compiled function, its Rust and the types of its locals.
     functions: BTreeMap<String, (String, BTreeMap<String, String>)>,
@@ -176,7 +178,7 @@ pub struct Typed {
     /// signatures, captures, fault sites and layouts.
     pub description: String,
     pub report: Report,
-    /// One per function that runs interpreted, and one per annotation luna disagrees with.
+    /// One per function that runs interpreted.
     pub warnings: Vec<String>,
 }
 
@@ -286,13 +288,19 @@ fn checked<R>(
     let texts: Vec<(&str, &str)> = (module.files.iter())
         .map(|(p, t)| (p.as_str(), t.as_str()))
         .collect();
-    let front = front::functions(&texts)?;
-    let allocator = Allocator::default();
+    let arena = Arena::new();
+    let sources = (texts.iter())
+        .map(|(path, text)| sema::source(path, text))
+        .collect::<Result<Vec<_>, _>>()?;
+    let parsed = (texts.iter().zip(&sources))
+        .map(|((path, _), source)| sema::parse(&arena, source, path))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut front = Vec::new();
     let mut files = Vec::new();
-    for (path, text) in &texts {
-        let file = check::File::parse(&allocator, path, text)?;
-        refuse_eval(path, text, file.semantic())?;
-        files.push(file);
+    for ((path, text), parsed) in texts.iter().zip(&parsed) {
+        refuse_eval(path, text, parsed)?;
+        front.extend(front::functions_of(path, &parsed.program));
+        files.push(check::File::new(&arena, parsed, path, text)?);
     }
     // A module crate's own Rust part is built with its library: no fingerprint holds it.
     let own = rust::specifier(&module.name);
@@ -303,14 +311,13 @@ fn checked<R>(
         .collect();
     typed_against.sort_by(|a, b| a.module.cmp(&b.module));
     let mut cx = check::Ctx::new(files, &front, &module.contracts, &module.provides);
-    // The functions the Rust part may call are typed by their annotations, as a compiled
-    // caller types a helper.
-    let (exports, warned) = match rust {
-        Some(_) => rust::exports(cx.files[0].semantic().nodes().program(), &cx.files[0].path),
-        None => Default::default(),
-    };
-    let exports: Vec<(String, rust::Export)> = (exports.into_iter())
-        .map(|e| (format!("{}#{}", cx.files[0].path, e.name), e))
+    // The functions the Rust part calls are typed by its declarations, as a compiled caller
+    // types a helper.
+    let declared = rust.map_or(&[][..], |r| &r.exports[..]);
+    let entry = &cx.files[0];
+    rust::exported(declared, entry.semantic().program(), &entry.path)?;
+    let exports: Vec<(String, rust::Export)> = (declared.iter())
+        .map(|e| (format!("{}#{}", entry.path, e.name), e.clone()))
         .collect();
     for (key, e) in &exports {
         let params: Vec<char> = e.params.iter().map(|(_, c)| *c).collect();
@@ -320,8 +327,7 @@ fn checked<R>(
     if let Some(rust) = rust {
         rust::conflicts(rust, &ts)?;
     }
-    let mut typed = cx.check();
-    typed.warnings.extend(warned);
+    let typed = cx.check();
     let scripts = (typed.scripts.iter())
         .map(|(g, p)| (cx.funs[*g].key.clone(), p.clone()))
         .collect();
@@ -390,8 +396,12 @@ fn entries(cx: &check::Ctx, typed: &check::Typed) -> (Vec<Entry>, Vec<String>) {
 }
 
 /// Fails on code built from a string, with its position.
-fn refuse_eval(path: &str, text: &str, semantic: &Semantic) -> Result<(), String> {
-    match front::code_from_string(semantic.nodes().program(), semantic.scoping()) {
+fn refuse_eval<'a>(
+    path: &str,
+    text: &str,
+    parsed: &'a luna_js::syntax::Parsed<'a>,
+) -> Result<(), String> {
+    match front::code_from_string(&parsed.program, &parsed.analysis) {
         Some((at, what)) => {
             let before = &text[..at as usize];
             let line = before.matches('\n').count() + 1;
@@ -403,9 +413,9 @@ fn refuse_eval(path: &str, text: &str, semantic: &Semantic) -> Result<(), String
     }
 }
 
-/// Compiles, in the `build.rs` of a module crate of Rust and TypeScript, the TypeScript of the
+/// Compiles, in the `build.rs` of a module crate of Rust and JavaScript, the JavaScript of the
 /// script module whose manifest is `manifest` (a path from the crate's directory; its entry is
-/// the `.ts` or `.js` file of the same stem), typed against the crate's Rust part as
+/// the `.js` file of the same stem), typed against the crate's Rust part as
 /// [`rust::read`] reads it from `src/` and, when the environment names a directory of contract
 /// files in `LUNA_CONTRACTS` (as `luna-module build` does) or else those of the project the
 /// crate is in, the contract modules it imports:
@@ -507,8 +517,8 @@ pub struct Sources {
     pub imports: Vec<String>,
 }
 
-/// The sources of the script module whose manifest is at `path`: its entry is the `.ts` or
-/// `.js` file of the same stem beside it.
+/// The sources of the script module whose manifest is at `path`: its entry is the `.js` file
+/// of the same stem beside it.
 pub fn sources(path: &std::path::Path) -> Result<Sources, String> {
     use std::path::Path;
     let manifest = path.display().to_string();
@@ -525,14 +535,13 @@ pub fn sources(path: &std::path::Path) -> Result<Sources, String> {
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or_default();
-    let entry = [".ts", ".js"]
-        .map(|e| format!("{stem}{e}"))
-        .into_iter()
-        .find(|e| dir.join(e).is_file())
-        .ok_or_else(|| format!("{manifest}: no `{stem}.ts` or `{stem}.js` beside it"))?;
+    let entry = format!("{stem}.js");
+    if !dir.join(&entry).is_file() {
+        return Err(format!("{manifest}: no `{entry}` beside it"));
+    }
     // The entry and every file it reaches by relative imports, as `luna.script` reads the
     // module: the same files under the same paths, so the library holds the fingerprint of
-    // the module the host loads. An `import type` reaches nothing.
+    // the module the host loads.
     let mut files: Vec<(String, String)> = Vec::new();
     // The modules the files import by name, whose contract modules type them.
     let mut imported: Vec<String> = Vec::new();
@@ -543,21 +552,12 @@ pub fn sources(path: &std::path::Path) -> Result<Sources, String> {
             continue;
         }
         let text = read(&dir.join(&file))?;
-        let allocator = Allocator::default();
-        let ty = if file.ends_with(".ts") {
-            SourceType::ts()
-        } else {
-            SourceType::mjs()
-        };
-        let parsed = Parser::new(&allocator, &text, ty.with_module(true)).parse();
-        for (spec, uses) in &parsed.module_record.requested_modules {
+        for spec in requests(&file, &text)? {
+            let spec = spec.as_str();
             let relative = spec.starts_with("./") || spec.starts_with("../");
-            if uses.iter().all(|u| u.is_type) {
-                continue;
-            }
             if !relative {
-                let named = spec.as_str() != "luna" && spec.as_str() != rust_part;
-                if named && !imported.iter().any(|i| i == spec.as_str()) {
+                let named = spec != "luna" && spec != rust_part;
+                if named && !imported.iter().any(|i| i == spec) {
                     imported.push(spec.to_string());
                 }
                 continue;
@@ -578,16 +578,9 @@ pub fn sources(path: &std::path::Path) -> Result<Sources, String> {
                 }
             }
             let base = parts.join("/");
-            let ts = base.strip_suffix(".js").map(|b| format!("{b}.ts"));
-            let found = [
-                Some(base.clone()),
-                Some(format!("{base}.ts")),
-                Some(format!("{base}.js")),
-                ts,
-            ]
-            .into_iter()
-            .flatten()
-            .find(|c| dir.join(c).is_file());
+            let found = [base.clone(), format!("{base}.js")]
+                .into_iter()
+                .find(|c| !c.ends_with(".ts") && dir.join(c).is_file());
             queue.extend(found);
         }
         files.push((file, text));
@@ -600,6 +593,19 @@ pub fn sources(path: &std::path::Path) -> Result<Sources, String> {
         files,
         imports: imported,
     })
+}
+
+/// The specifiers the module file `text`, at `path`, imports from, in source order.
+fn requests(path: &str, text: &str) -> Result<Vec<String>, String> {
+    let arena = Arena::new();
+    let source = sema::source(path, text)?;
+    let parsed = sema::parse(&arena, &source, path)?;
+    let record = ModuleRecord::new(&arena, &mut luna_js::syntax::Unbounded, &parsed.program)
+        .map_err(|_| format!("{path}: nests too deep to read"))?;
+    let specs = record.requests.iter();
+    Ok(specs
+        .map(|r| String::from_utf16_lossy(r.specifier))
+        .collect())
 }
 
 /// The contracts of `imports`, which module `name` in `dir` imports, from the contract files in
@@ -758,17 +764,16 @@ mod tests {
         let write = |p: &str, t: &str| std::fs::write(dir.join(p), t).unwrap();
         write("m.luna", "[module t.build]\nversion = \"0.1.0\"\n");
         write(
-            "m.ts",
-            "import { twice } from \"./lib/math\";\nimport type { Count } from \"./types\";\n\
-             export function load(): void { const n: Count = 1; twice(n); }\n",
+            "m.js",
+            "import { twice } from \"./lib/math\";\n\
+             export function load() { const n = 1; twice(n); }\n",
         );
         write(
-            "lib/math.ts",
+            "lib/math.js",
             "import { one } from \"../lib/./one.js\";\n\
-             export function twice(x: number): number { return [x].length + one; }\n",
+             export function twice(x) { return [x].length + one; }\n",
         );
-        write("lib/one.ts", "export const one = 1;\n");
-        write("types.ts", "export type Count = number;\n");
+        write("lib/one.js", "export const one = 1;\n");
         let lines = super::build_at(&dir.join("m.luna"), None, &dir, None).unwrap();
         // With no project above it, the directory a project file would be in is watched.
         let watched = format!("cargo:rerun-if-changed={}", dir.display());
@@ -777,7 +782,7 @@ mod tests {
             .iter()
             .filter(|l| l.starts_with("cargo:rerun-if-changed=") && **l != watched)
             .collect();
-        // The manifest and the files the module runs: not the one it imports types from.
+        // The manifest and the files the module runs.
         assert_eq!(read.len(), 4, "{lines:?}");
         let warned: Vec<&String> = lines
             .iter()
@@ -785,7 +790,7 @@ mod tests {
             .collect();
         assert_eq!(warned.len(), 1, "{lines:?}");
         assert!(
-            warned[0].contains("=lib/math.ts:2:8 'twice' runs interpreted"),
+            warned[0].contains("=lib/math.js:2:8 'twice' runs interpreted"),
             "{}",
             warned[0]
         );
@@ -801,7 +806,7 @@ mod tests {
         let loaded = luna_script::testing::module(host, &dir).unwrap();
         let mut paths: Vec<&str> = loaded.files.iter().map(|(p, _)| p.as_str()).collect();
         paths.sort();
-        assert_eq!(paths, ["lib/math.ts", "lib/one.ts", "m.ts"]);
+        assert_eq!(paths, ["lib/math.js", "lib/one.js", "m.js"]);
         let files: Vec<(&str, &str)> = (loaded.files.iter())
             .map(|(p, t)| (p.as_str(), t.as_str()))
             .collect();

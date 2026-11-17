@@ -1,6 +1,6 @@
-//! What Rust compiled from a script module's TypeScript needs to mean what the TypeScript
+//! What Rust compiled from a script module's JavaScript needs to mean what the JavaScript
 //! means: JavaScript's number conversions where Rust's differ, faults that carry their
-//! TypeScript site, and the call, chunk and values that cross to the host through the host
+//! script site, and the call, chunk and values that cross to the host through the host
 //! table (`luna-abi`).
 
 mod call;

@@ -1,5 +1,5 @@
 //! The emitter: the module library's Rust from the typed IR. One Rust function per compiled
-//! function with its TypeScript lines as comments above their statements, the layout structs,
+//! function with its JavaScript lines as comments above their statements, the layout structs,
 //! the capture records, the dispatch the description's ids name, and the description.
 //!
 //! Every conversion is JavaScript's, through `luna-script-rt`: no `as` to an integer type, no
@@ -49,7 +49,7 @@ pub(crate) struct Module<'a> {
     pub(crate) cells: Vec<(String, Option<String>, String)>,
     /// The functions that run interpreted: key, reason and detail.
     pub(crate) interpreted: Vec<(String, &'static str, String)>,
-    /// The module's own Rust part, in a module crate of Rust and TypeScript.
+    /// The module's own Rust part, in a module crate of Rust and JavaScript.
     pub(crate) rust: Option<&'a crate::Contract>,
     /// The public functions of its Rust part, as `E::Rust` numbers them.
     pub(crate) rust_fns: Vec<RustFn>,
@@ -128,7 +128,7 @@ pub(crate) fn emit(m: &Module) -> Emitted {
         .expect("a description is an object");
     let hashes = "#".repeat(longest_hash_run(description) + 1);
     let rust = format!(
-        "// The module library of script module `{name}`, compiled from its TypeScript by\n\
+        "// The module library of script module `{name}`, compiled from its JavaScript by\n\
          // luna-tsc. Generated: do not edit.\n\
          #[allow(\n    non_snake_case,\n    non_camel_case_types,\n    non_upper_case_globals,\n    \
          dead_code,\n    unused_variables,\n    unused_assignments,\n    unused_labels,\n    \
@@ -1404,9 +1404,9 @@ impl Em<'_, '_> {
         out
     }
 
-    /// For a module crate of Rust and TypeScript: what the library adds inside its module
+    /// For a module crate of Rust and JavaScript: what the library adds inside its module
     /// (the records of the Rust part's layouts, the compiled bodies the Rust part calls) and
-    /// the module `ts` beside it (the TypeScript part's components and exported functions).
+    /// the module `ts` beside it (the script part's components and exported functions).
     fn parts(&self) -> (String, String) {
         let Some(rust) = self.m.rust else {
             return Default::default();
@@ -1423,7 +1423,7 @@ impl Em<'_, '_> {
             );
         }
         let mut ts = String::from(
-            "\n/// The TypeScript part as the Rust part uses it: its components as structs and its\n\
+            "\n/// The script part as the Rust part uses it: its components as structs and its\n\
              /// exported functions as functions.\n\
              #[allow(clippy::all, unused_mut, unused_imports)]\npub mod ts {\n    use luna_script_rt as rt;\n",
         );
@@ -1451,10 +1451,10 @@ impl Em<'_, '_> {
             desc["flags"] = serde_json::json!([]);
             let _ = write!(
                 ts,
-                "\n    /// Component `{full}` of the TypeScript part.\n    #[repr(C)]\n    \
+                "\n    /// Component `{full}` of the script part.\n    #[repr(C)]\n    \
                  #[derive(Clone, Copy, Debug, PartialEq)]\n    pub struct {name} {{\n{}\n    }}\n\n    \
                  impl {name} {{\n        pub const NAME: &'static str = {full:?};\n\n        \
-                 /// The descriptor the TypeScript part registers it by, for the Rust part to\n        \
+                 /// The descriptor the script part registers it by, for the Rust part to\n        \
                  /// register it first.\n        \
                  pub fn descriptor() -> String {{\n            {desc:?}.to_string()\n        }}\n    }}\n",
                 fields.join("\n"),
@@ -1560,7 +1560,7 @@ impl Em<'_, '_> {
             };
             let _ = write!(
                 ts,
-                "\n    /// The TypeScript part's exported function `{name}`: its compiled body when the \
+                "\n    /// The script part's exported function `{name}`: its compiled body when the \
                  App runs\n    /// the module compiled, else the interpreted one through the trampoline.\n    \
                  pub fn {name}({sig}) -> Result<{result}, i32> {{\n        \
                  let _nested = rt::Nested::enter(__host, {shown})?;\n{first}        \
@@ -1771,6 +1771,7 @@ pub(crate) fn description(m: &Module, ids: u32) -> String {
         d["rust"] = json!({
             "components": rust.components.iter().map(|(_, d)| d).collect::<Vec<_>>(),
             "functions": functions.collect::<Vec<_>>(),
+            "exports": m.exports.iter().map(|(_, x)| x.json()).collect::<Vec<_>>(),
         });
     }
     serde_json::to_string(&d).expect("JSON serializes")

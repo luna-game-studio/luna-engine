@@ -456,7 +456,7 @@ impl Scope<'_, '_> {
             let want = luna_app::reflect::describe(&d);
             if have.as_ref().map(crate::library::layout) != Some(crate::library::layout(&want)) {
                 let why = format!(
-                    "component `{}` is declared by the module's Rust part and by its TypeScript \
+                    "component `{}` is declared by the module's Rust part and by its script \
                      part with different layouts",
                     d.name
                 );

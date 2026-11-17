@@ -11,7 +11,7 @@ fn compile(main: &str) -> Output {
 fn try_compile(main: &str) -> Result<Output, String> {
     luna_tsc::compile(&Module {
         name: "t.typing".into(),
-        files: vec![("main.ts".into(), main.into())],
+        files: vec![("main.js".into(), main.into())],
         contracts: Vec::new(),
         provides: vec![table()],
     })
@@ -35,15 +35,15 @@ fn table() -> serde_json::Value {
 fn system(query: &str, body: &str) -> String {
     format!(
         r#"import {{ component, f32, f64, system, u32 }} from "luna";
-import type {{ Chunk }} from "luna";
+
 const P = component("t.typing::P", {{ x: f64, y: f64 }});
 const U = component("t.typing::U", {{ a: u32, b: u32 }});
 const F = component("t.typing::F", {{ x: f32, y: f32 }});
-export function load(): void {{
+export function load() {{
   system({{
     name: "t.typing.step",
     query: {query},
-    run(chunk: Chunk) {{
+    run(chunk) {{
 {body}
     }},
   }});
@@ -52,7 +52,7 @@ export function load(): void {{
     )
 }
 
-const STEP: &str = "main.ts#load/system[t.typing.step].run";
+const STEP: &str = "main.js#load/system[t.typing.step].run";
 
 fn compiled(out: &Output, key: &str) -> String {
     let e = out
@@ -175,104 +175,34 @@ fn bit_operators_give_int32() {
 }
 
 #[test]
-fn an_annotation_never_changes_a_type_and_a_disagreeing_one_warns() {
-    let out = compile(&system(
-        "{ write: [P] }",
-        "      const p = chunk.write(P);
-      for (let i = 0; i < chunk.len; i++) {
-        const k: number = i;
-        const s: string = p.y(i);
-        p.setX(i, k + s);
-      }",
-    ));
-    compiled(&out, STEP);
-    assert_eq!(out.type_of(STEP, "k"), Some("index"));
-    assert_eq!(out.type_of(STEP, "s"), Some("num"));
-    let annotated: Vec<&String> = out
-        .warnings
-        .iter()
-        .filter(|w| w.contains("annotated"))
-        .collect();
-    assert_eq!(annotated.len(), 1, "{:?}", out.warnings);
-    assert!(
-        annotated[0].starts_with("main.ts:14:15: 's' is annotated string, luna says number"),
-        "{}",
-        annotated[0]
-    );
-}
-
-#[test]
-fn as_any_and_non_null_keep_a_function_interpreted_unless_luna_proves_them() {
-    let out = compile(&system(
-        "{ write: [P] }",
-        "      const p = chunk.write(P);
-      for (let i = 0; i < chunk.len; i++) {
-        p.setX(i, (p.y(i) as any) + 1);
-      }",
-    ));
-    let (reason, detail) = interpreted(&out, STEP);
-    assert_eq!(reason, Reason::Unsound);
-    assert!(detail.contains("'as' at main.ts:13:20"), "{detail}");
-
-    let out = compile(
-        r#"import { api, capability, component, f64 } from "luna";
-import type { ApiContext, CapabilityContext, Entity } from "luna";
-const P = component("t.typing::P", { x: f64, y: f64 });
-export function load(): void {
-  capability({ id: "t.typing.x", args: { e: "entity" } }, (cx: CapabilityContext, { e }: { e: Entity }) => {
-    return { x: cx.registry.get(e, P)!.x };
-  });
-  api.provide("t.typing.v1", {
-    peek(cx: ApiContext, { e }: { e: Entity }) {
-      return { v: cx.registry.get(e, P)?.x ?? 0 };
-    },
-    poke(cx: ApiContext, { e }: { e: Entity }) {
-      cx.commands!.insert(e, P, { x: 1 });
-      return { v: 1 };
-    },
-  });
-}
-"#,
-    );
-    let (reason, detail) = interpreted(&out, "main.ts#load/capability[t.typing.x]");
-    assert_eq!(reason, Reason::Unsound);
-    assert!(detail.contains("'!' at main.ts:6:17"), "{detail}");
-    compiled(&out, "main.ts#load/api[t.typing.v1].peek");
-    let rust = compiled(&out, "main.ts#load/api[t.typing.v1].poke");
-    assert!(rust.contains("cx.insert("), "{rust}");
-}
-
-#[test]
 fn eval_of_a_string_new_function_and_function_fail_the_build_with_their_position() {
     for (line, at) in [
-        ("  eval(\"1 + 1\");", "main.ts:3:3: `eval` of a string"),
+        ("  eval(\"1 + 1\");", "main.js:3:3: `eval` of a string"),
         (
             "  const f = new Function(\"return 1\");",
-            "main.ts:3:13: `Function`",
+            "main.js:3:13: `Function`",
         ),
         (
             "  const g = Function(\"return 1\");",
-            "main.ts:3:13: `Function`",
+            "main.js:3:13: `Function`",
         ),
     ] {
         let e = try_compile(&format!(
-            "export function load(): void {{\n  const x = 1;\n{line}\n}}\n"
+            "export function load() {{\n  const x = 1;\n{line}\n}}\n"
         ))
         .err()
         .unwrap_or_else(|| panic!("{line} built"));
         assert!(e.starts_with(at), "{e}");
     }
-    // A binding of the module named `eval` is not the global.
-    try_compile(
-        "function eval(x: number) { return x; }\nexport function load(): void { eval(1); }\n",
-    )
-    .unwrap();
+    // A binding of the module named `Function` is not the global.
+    try_compile("function Function(x) { return x; }\nexport function load() { Function(1); }\n")
+        .unwrap();
 }
 
 #[test]
 fn a_helper_called_with_two_types_is_interpreted_as_polymorphic() {
     let out = compile(&format!(
-        "{}function note(x: number | boolean): void {{}}\n",
+        "{}function note(x) {{}}\n",
         system(
             "{ read: [P] }",
             "      const p = chunk.read(P);
@@ -282,10 +212,10 @@ fn a_helper_called_with_two_types_is_interpreted_as_polymorphic() {
       }",
         )
     ));
-    let (reason, detail) = interpreted(&out, "main.ts#note");
+    let (reason, detail) = interpreted(&out, "main.js#note");
     assert_eq!(reason, Reason::Polymorphic);
     assert!(
-        detail.contains("(number) at main.ts:13:9") && detail.contains("(boolean) at main.ts:14:9"),
+        detail.contains("(number) at main.js:13:9") && detail.contains("(boolean) at main.js:14:9"),
         "{detail}"
     );
 }
@@ -300,17 +230,15 @@ fn using_the_result_of_an_interpreted_function_keeps_the_caller_interpreted() {
       }",
     );
     let out = compile(&format!(
-        "{module}function twice(x: number): number {{ return `${{x}}`.length; }}\n"
+        "{module}function twice(x) {{ return `${{x}}`.length; }}\n"
     ));
-    assert_eq!(interpreted(&out, "main.ts#twice").0, Reason::Construct);
+    assert_eq!(interpreted(&out, "main.js#twice").0, Reason::Construct);
     let (reason, detail) = interpreted(&out, STEP);
     assert_eq!(reason, Reason::UntypedResult);
     assert!(detail.contains("'twice'"), "{detail}");
     // Once it compiles, so does its caller.
-    let out = compile(&format!(
-        "{module}function twice(x: number): number {{ return x * 2; }}\n"
-    ));
-    compiled(&out, "main.ts#twice");
+    let out = compile(&format!("{module}function twice(x) {{ return x * 2; }}\n"));
+    compiled(&out, "main.js#twice");
     let rust = compiled(&out, STEP);
     assert!(
         rust.contains("t0[l_i].x = rt::store_f64(f1_twice(cx, hp, &Cap1 {  }, t0[l_i].y)?);"),
@@ -323,7 +251,7 @@ fn operands_are_evaluated_in_source_order() {
     // `a[l_i] += f()` of an array compiles with arrays; here the same order on a column and a
     // local: the left operand is read before `f` runs, and arguments run left to right.
     let out = compile(&format!(
-        "{}function f(x: number): number {{ return x + 1; }}\nfunction g(x: number): number {{ return x * 2; }}\n",
+        "{}function f(x) {{ return x + 1; }}\nfunction g(x) {{ return x * 2; }}\n",
         system(
             "{ write: [P] }",
             "      const p = chunk.write(P);
@@ -370,7 +298,7 @@ fn math_hypot_is_the_runtime_s_hypot_compiled_in_its_own_crate() {
 fn a_record_written_after_it_is_stored_in_a_map_is_written_in_the_map() {
     let out = compile(&system(
         "{ read: [P] }",
-        "      const seen = new Map<number, { x: number; y: number }>();
+        "      const seen = new Map();
       for (let i = 0; i < chunk.len; i++) {
         const e = chunk.entity(i);
         const r = seen.get(e) ?? chunk.get(e, P);
@@ -419,13 +347,13 @@ fn a_record_that_is_only_read_stays_a_value() {
 fn an_input_record_written_through_another_name_is_one_object_of_the_heap() {
     let out = compile(
         r#"import { api } from "luna";
-import type { ApiContext, Entity } from "luna";
-export function load(): void {
+
+export function load() {
   api.provide("t.typing.v1", {
-    peek(cx: ApiContext, input: { e: Entity }) {
+    peek(cx, input) {
       return { v: input.e };
     },
-    poke(cx: ApiContext, input: { e: Entity }) {
+    poke(cx, input) {
       const other = input;
       other.e = input.e;
       return { v: input.e };
@@ -435,9 +363,9 @@ export function load(): void {
 "#,
     );
     // Only read: the record the host handed over, by value.
-    let rust = compiled(&out, "main.ts#load/api[t.typing.v1].peek");
+    let rust = compiled(&out, "main.js#load/api[t.typing.v1].peek");
     assert!(!rust.contains("hp.alloc("), "{rust}");
-    let rust = compiled(&out, "main.ts#load/api[t.typing.v1].poke");
+    let rust = compiled(&out, "main.js#load/api[t.typing.v1].poke");
     assert!(
         rust.contains("let l_input: &'h Object")
             && rust.contains("= ({ let __t1 = input; hp.alloc("),
@@ -472,7 +400,7 @@ fn an_array_element_is_written_only_where_luna_proves_the_index() {
     let out = compile(&body("xs[n++] = x;"));
     let (reason, detail) = interpreted(&out, STEP);
     assert_eq!(reason, Reason::Unsound, "{detail}");
-    assert!(detail.contains("main.ts:16:9"), "{detail}");
+    assert!(detail.contains("main.js:16:9"), "{detail}");
 }
 
 #[test]
@@ -480,14 +408,14 @@ fn an_event_is_read_only_by_the_number_a_loop_over_its_events_counts() {
     let code = |read: &str| {
         format!(
             r#"import {{ channel, component, f64, system }} from "luna";
-import type {{ Chunk }} from "luna";
+
 
 const P = component("t.typing::P", {{ x: f64, y: f64 }});
 const Hit = channel("t.typing::Hit", {{ amount: f64 }});
 
-export function load(): void {{
+export function load() {{
   system({{ name: "t.typing.step", stage: "fixed", query: {{ write: [P] }}, readsEvents: [Hit],
-    run(chunk: Chunk) {{
+    run(chunk) {{
       const p = chunk.write(P);
       const hits = chunk.events(Hit, 0), more = chunk.events(Hit, hits.next);
       for (let r = 0; r < chunk.len; r++) {{
@@ -533,7 +461,7 @@ export function load(): void {{
         let out = compile(&code(read));
         let (reason, detail) = interpreted(&out, STEP);
         assert_eq!(reason, Reason::Unsound, "{read}: {detail}");
-        assert!(detail.contains("main.ts:15:"), "{read}: {detail}");
+        assert!(detail.contains("main.js:15:"), "{read}: {detail}");
     }
 }
 
@@ -542,14 +470,14 @@ export function load(): void {{
 fn counting(flags: &str, top: &str, body: &str) -> String {
     format!(
         r#"import {{ component, f64, system }} from "luna";
-import type {{ Chunk }} from "luna";
+
 const P = component("t.typing::P", {{ x: f64, y: f64 }});
 let count = 0;
 {top}
-export function load(): void {{
+export function load() {{
   let seen = -1;
   system({{ name: "t.typing.step", query: {{ write: [P] }},{flags}
-    run(chunk: Chunk) {{
+    run(chunk) {{
       const p = chunk.write(P);
 {body}
       for (let i = 0; i < chunk.len; i++) p.setX(i, count + seen);
@@ -570,7 +498,7 @@ fn a_captured_let_a_callback_writes_is_a_cell_of_the_module() {
     let rust = compiled(&out, STEP);
     assert!(rust.contains("cx.set_cell(0, 2, 0, __c)?;"), "{rust}");
     assert!(rust.contains("cx.cell(0, 2, 1)?"), "{rust}");
-    let cells = r#""cells":[{"file":"main.ts","function":null,"name":"count"},{"file":"main.ts","function":"main.ts#load","name":"seen"}]"#;
+    let cells = r#""cells":[{"file":"main.js","function":null,"name":"count"},{"file":"main.js","function":"main.js#load","name":"seen"}]"#;
     assert!(out.rust.contains(cells), "{}", out.rust);
     assert!(out.rust.contains(r#""cells":[0,1]"#), "{}", out.rust);
     // What a cell holds is a number: a binding assigned anything else is no cell.
@@ -598,15 +526,11 @@ fn a_binding_an_interpreted_function_assigns_a_non_number_is_no_cell() {
     // `note` runs interpreted, since it builds a string; what it stores in `count` is a boolean.
     let note = |value: &str| {
         format!(
-            r#"export function note(s: string): void {{ count = {value}; }}
-export function noted(): string {{ return `${{count}}`; }}"#
+            r#"export function note(s) {{ count = {value}; }}
+export function noted() {{ return `${{count}}`; }}"#
         )
     };
-    let out = compile(&counting(
-        "",
-        &note("(s.length > 5) as any"),
-        "      count++;",
-    ));
+    let out = compile(&counting("", &note("s.length > 5"), "      count++;"));
     let (reason, detail) = interpreted(&out, STEP);
     assert_eq!(reason, Reason::Capture, "{detail}");
     assert!(
@@ -629,13 +553,13 @@ export function noted(): string {{ return `${{count}}`; }}"#
     // So do increments anywhere; a destructuring write is no assignment luna types.
     let out = compile(&counting(
         "",
-        "export function up(): void { count--; }",
+        "export function up() { count--; }",
         "      count++;",
     ));
     compiled(&out, STEP);
     let out = compile(&counting(
         "",
-        "export function set(a: number[]): void { [count] = a; }",
+        "export function set(a) { [count] = a; }",
         "      count++;",
     ));
     assert_eq!(interpreted(&out, STEP).0, Reason::Capture);
@@ -647,11 +571,11 @@ fn a_let_of_load_after_a_registration_or_a_return_is_no_cell() {
     let module = |before: &str, after: &str| {
         format!(
             r#"import {{ capability }} from "luna";
-import type {{ CapabilityContext }} from "luna";
-export function load(): void {{
+
+export function load() {{
 {before}
   capability({{ id: "t.typing.bump", effects: "mutating", summary: "Adds one." }},
-    (cx: CapabilityContext) => {{
+    (cx) => {{
     n += 1;
     return {{ n }};
   }});
@@ -660,7 +584,7 @@ export function load(): void {{
 "#
         )
     };
-    const BUMP: &str = "main.ts#load/capability[t.typing.bump]";
+    const BUMP: &str = "main.js#load/capability[t.typing.bump]";
     let out = compile(&module("  let n = 0;", ""));
     compiled(&out, BUMP);
     for (before, after) in [
@@ -680,19 +604,19 @@ export function load(): void {{
 #[test]
 fn an_element_or_the_length_of_a_record_s_array_field_is_read_without_an_array() {
     let code = r#"import { array, capability, component, f32 } from "luna";
-import type { CapabilityContext, Entity } from "luna";
+
 const Path = component("t.typing::Path", { at: array(f32, 3) });
-export function load(): void {
+export function load() {
   capability({ id: "t.typing.at", effects: "read_only", summary: "An element.",
     args: { e: "entity", i: "number" } },
-    (cx: CapabilityContext, { e, i }: { e: Entity; i: number }) => {
+    (cx, { e, i }) => {
     const p = cx.registry.get(e, Path);
     if (!p) return { at: -1, n: 0 };
     return { at: p.at[i] ?? -2, n: p.at.length };
   });
 }
 "#;
-    let rust = compiled(&compile(code), "main.ts#load/capability[t.typing.at]");
+    let rust = compiled(&compile(code), "main.js#load/capability[t.typing.at]");
     assert!(!rust.contains("JsArray"), "{rust}");
 }
 
@@ -715,7 +639,7 @@ fn a_parallel_system_that_writes_a_cell_is_interpreted_with_parallel_cell() {
     // Each replica has the module's variables for itself, so reading one is no better.
     let out = compile(&counting(
         " parallel: true,",
-        "function bump(): void { count++; }",
+        "function bump() { count++; }",
         "",
     ));
     let (reason, detail) = interpreted(&out, STEP);
@@ -781,12 +705,12 @@ fn a_closure_that_captures_a_string_is_interpreted_with_capture() {
     let code = |declared: &str, used: &str| {
         format!(
             r#"import {{ component, f64, system }} from "luna";
-import type {{ Chunk }} from "luna";
+
 const P = component("t.typing::P", {{ x: f64, y: f64 }});
-export function load(): void {{
+export function load() {{
   {declared}
   system({{ name: "t.typing.step", query: {{ write: [P] }},
-    run(chunk: Chunk) {{
+    run(chunk) {{
       const p = chunk.write(P);
       for (let i = 0; i < chunk.len; i++) p.setX(i, {used});
     }},
@@ -811,7 +735,7 @@ export function load(): void {{
             "captures 'names', an array",
         ),
         (
-            "const sizes = new Map<number, number>();",
+            "const sizes = new Map();",
             "sizes.size",
             "captures 'sizes', an object",
         ),
@@ -841,8 +765,9 @@ fn sum(terms: usize) -> String {
 
 #[test]
 fn a_function_nested_deeper_than_the_typer_follows_runs_interpreted_and_says_so() {
-    // Far past the bound: the typer stops there, on any stack.
-    let out = on_a_small_stack(|| compile(&sum(2000)));
+    // Far past the bound, and within what the parser reads: the typer stops there, on any
+    // stack.
+    let out = on_a_small_stack(|| compile(&sum(800)));
     let e = out.entry(STEP).unwrap();
     assert_eq!(
         (e.form, e.reason),
@@ -978,4 +903,92 @@ fn a_module_built_without_a_contracts_directory_watches_where_its_project_keeps_
     copy(&alone);
     let lines = luna_tsc::build_at(&alone.join("combat.luna"), None, &out, None).unwrap();
     assert!(has(&lines, watched(alone.clone())), "{lines:#?}");
+}
+
+/// A module with `top` at its top level, whose system adds `Mode.Run + Mode.Back` to `x`.
+fn reads_mode(top: &str) -> String {
+    let body = "      const p = chunk.write(P);
+      for (let i = 0; i < chunk.len; i++) {
+        const m = Mode.Run + Mode.Back;
+        p.setX(i, p.x(i) + m);
+      }";
+    let main = system("{ write: [P] }", body);
+    main.replacen(
+        "export function load",
+        &format!("{top}\nexport function load"),
+        1,
+    )
+}
+
+/// Asserts that `out`'s system reads `Mode` as the constants 4 and -1, and that the library
+/// lists it for the host to check at load.
+fn reads_constants(out: &Output) {
+    let rust = compiled(out, STEP);
+    assert_eq!(out.type_of(STEP, "m"), Some("int53"));
+    let numbers = compile(&reads_mode("").replace("Mode.Run + Mode.Back", "4 + -1"));
+    // The same Rust, under comments that quote each its own source.
+    let code = |rust: &str| {
+        let lines = rust.lines().filter(|l| !l.trim_start().starts_with("//"));
+        lines.collect::<Vec<_>>().join("\n")
+    };
+    assert_eq!(code(&rust), code(&compiled(&numbers, STEP)));
+    assert!(out.rust.contains(r#""name":"Mode""#), "{}", out.rust);
+}
+
+#[test]
+fn a_const_object_of_number_literals_is_an_enum() {
+    reads_constants(&compile(&reads_mode(
+        "const Mode = { Idle: 0, Run: 4, \"Back\": -1 };",
+    )));
+    reads_constants(&compile(&reads_mode(
+        "export const Mode = { Idle: 0, Run: 4, Back: -1 };",
+    )));
+}
+
+#[test]
+fn a_frozen_const_object_of_number_literals_is_an_enum() {
+    reads_constants(&compile(&reads_mode(
+        "const Mode = Object.freeze({ Idle: 0, Run: 4, Back: -1 });",
+    )));
+}
+
+#[test]
+fn a_const_object_with_a_computed_key_or_a_method_is_no_enum_with_its_reason() {
+    for top in [
+        "const Mode = { [\"Idle\"]: 0, Run: 4, Back: -1 };",
+        "const Mode = { Run: 4, Back: -1, idle() { return 0; } };",
+        "const Mode = { Run: 4, Back: -1, ...{} };",
+        "const Mode = { Run: 4, Back: -1, Idle: \"idle\" };",
+        "const Mode = { Run: 4, Back: -1, get Idle() { return 0; } };",
+        "let Mode = { Run: 4, Back: -1 };",
+    ] {
+        let out = compile(&reads_mode(top));
+        let (reason, detail) = interpreted(&out, STEP);
+        assert_eq!(reason, Reason::Capture, "{top}: {detail}");
+        assert!(
+            !detail.contains("enum"),
+            "{top}: an ordinary object's reason: {detail}"
+        );
+    }
+}
+
+#[test]
+fn a_plain_enum_written_after_its_declaration_keeps_its_readers_interpreted() {
+    for later in [
+        "function later() { Mode.Run = 9; }",
+        "function later() { delete Mode.Run; }",
+        "function later(f) { f(Mode); }",
+        "export default Mode;",
+    ] {
+        let top = format!("const Mode = {{ Idle: 0, Run: 4, Back: -1 }};\n{later}");
+        let out = compile(&reads_mode(&top));
+        let (reason, detail) = interpreted(&out, STEP);
+        assert_eq!(reason, Reason::Capture, "{later}: {detail}");
+        assert!(
+            detail.contains(
+                "captures 'Mode', an enum that is written or handed on after its declaration"
+            ),
+            "{later}: {detail}"
+        );
+    }
 }

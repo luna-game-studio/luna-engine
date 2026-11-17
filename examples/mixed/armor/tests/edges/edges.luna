@@ -1,4 +1,4 @@
-// A module of Rust and TypeScript the armor example's tests run at the edges of what crosses
+// A module of Rust and JavaScript the armor example's tests run at the edges of what crosses
 // between its parts.
 [module t.edges]
 version = "0.1.0"

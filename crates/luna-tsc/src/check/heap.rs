@@ -201,7 +201,7 @@ impl<'c, 'a> Fx<'c, 'a> {
         let around = |mut id| loop {
             id = nodes.parent_id(id);
             match nodes.kind(id) {
-                AstKind::ParenthesizedExpression(_) | AstKind::TSNonNullExpression(_) => {}
+                AstKind::ParenthesizedExpression(_) => {}
                 kind => return (id, kind),
             }
         };
@@ -218,7 +218,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                     if written(id, m.span) {
                         return true;
                     }
-                    if !is_array(m.property.name.as_str()) {
+                    if !is_array(m.property.name) {
                         return false;
                     }
                     // An array field: read in place, or it may be changed or shared.
@@ -229,7 +229,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                         {
                             let call = matches!(around(outer).1, AstKind::CallExpression(c)
                                 if c.callee.span().contains_inclusive(m2.span));
-                            match m2.property.name.as_str() {
+                            match m2.property.name {
                                 "length" => written(outer, m2.span),
                                 "slice" | "indexOf" | "includes" => !call,
                                 _ => true,
@@ -251,7 +251,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                 AstKind::SpreadElement(_) => {
                     let to_host = matches!(around(around(id).0).1, AstKind::CallExpression(c)
                         if matches!(&c.callee, Expression::StaticMemberExpression(m)
-                            if matches!(m.property.name.as_str(), "insert" | "send")));
+                            if matches!(m.property.name, "insert" | "send")));
                     has_array && !to_host
                 }
                 // What a function returns of its own is the caller's alone; a parameter it
@@ -269,7 +269,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                     match &c.callee {
                         // The host copies what it is handed.
                         Expression::StaticMemberExpression(m) => {
-                            !matches!(m.property.name.as_str(), "insert" | "send")
+                            !matches!(m.property.name, "insert" | "send")
                         }
                         Expression::Identifier(g) => {
                             let callee = (g.reference_id.get())
@@ -526,7 +526,7 @@ impl<'c, 'a> Fx<'c, 'a> {
     /// `new Map()`.
     pub(super) fn new_object(&mut self, n: &'a NewExpression<'a>) -> R<Expr> {
         let name = match &n.callee {
-            Expression::Identifier(id) if self.symbol(id).is_none() => id.name.as_str(),
+            Expression::Identifier(id) if self.symbol(id).is_none() => id.name,
             _ => return construct("constructs an object of a class"),
         };
         match (name, n.arguments.len()) {
@@ -765,7 +765,7 @@ impl<'c, 'a> Fx<'c, 'a> {
         op: Option<BinaryOperator>,
         value: Expr,
     ) -> R<Vec<S>> {
-        let p = m.property.name.as_str();
+        let p = m.property.name;
         let obj = self.expr(&m.object)?;
         let Ty::Obj(s) = obj.ty.real() else {
             return construct(format!(
@@ -837,7 +837,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                     }
                     SimpleAssignmentTarget::StaticMemberExpression(m) => {
                         let obj = self.expr(&m.object)?;
-                        self.field_of(obj, m.property.name.as_str(), false, m.span)?
+                        self.field_of(obj, m.property.name, false, m.span)?
                     }
                     _ => return construct("increments something that is not a variable"),
                 };

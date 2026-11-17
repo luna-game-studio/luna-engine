@@ -1,12 +1,13 @@
-//! A module crate of Rust and TypeScript, the parts as each other sees them. The Rust part, as
-//! the TypeScript imports it from `"<module>/rust"`: the crate's `layout!` components and the
-//! public functions of its `script` module, read with `syn`. The TypeScript part, as the Rust
-//! calls it: the functions its entry file exports, typed by their annotations.
+//! A module crate of Rust and JavaScript, the parts as each other sees them. The Rust part, as
+//! the script imports it from `"<module>/rust"`: the crate's `layout!` components and the
+//! public functions of its `script` module, read with `syn`. The script part, as the Rust calls
+//! it: the functions of its entry file that the `script` module declares with
+//! `luna_abi::script_exports!`.
 
 use std::path::{Path, PathBuf};
 use syn::ext::IdentExt;
 
-use oxc_ast::ast::{BindingPattern, Declaration, Statement, TSType, TSTypeAnnotation, TSTypeName};
+use luna_js::syntax::ast::{BindingPattern, Declaration, Program, Statement};
 use serde_json::{Value, json};
 use syn::parse::{Parse, ParseStream};
 
@@ -67,7 +68,7 @@ pub(crate) struct RustFn {
     pub(crate) host: bool,
     pub(crate) params: Vec<(String, RustTy)>,
     pub(crate) result: RustTy,
-    /// Returns `Result<_, i32>`: an `Err` is a status the TypeScript side throws.
+    /// Returns `Result<_, i32>`: an `Err` is a status the script throws.
     pub(crate) fallible: bool,
 }
 
@@ -444,11 +445,25 @@ fn read_with(
     }
     let script = [src.join("script.rs"), src.join("script/mod.rs")];
     let mut functions = Vec::new();
+    let mut exports = Vec::new();
     for (path, file) in &parsed {
         if !script.contains(path) {
             continue;
         }
         for item in &file.items {
+            if let syn::Item::Macro(m) = item
+                && m.mac
+                    .path
+                    .segments
+                    .last()
+                    .is_some_and(|s| s.ident == "script_exports")
+            {
+                let at = path.display().to_string();
+                if enabled(&m.attrs, &format!("{at}: script_exports!"), var)? {
+                    exports.extend(declared(m, &at)?);
+                }
+                continue;
+            }
             let syn::Item::Fn(f) = item else { continue };
             if !matches!(f.vis, syn::Visibility::Public(_)) {
                 continue;
@@ -460,7 +475,7 @@ fn read_with(
             }
             if RESERVED.contains(&name.as_str()) {
                 return Err(format!(
-                    "{at} is named by a reserved word of JavaScript, which TypeScript cannot \
+                    "{at} is named by a reserved word of JavaScript, which a script cannot \
                      import: rename it"
                 ));
             }
@@ -497,7 +512,7 @@ fn read_with(
                 }
                 let ty = crossing(&p.ty).ok_or_else(|| {
                     format!(
-                        "{at}: parameter `{pname}` does not cross to TypeScript (f64, f32, \
+                        "{at}: parameter `{pname}` does not cross to the script (f64, f32, \
                          i32, u32, bool, a layout! struct, and a first luna_abi::Host)"
                     )
                 })?;
@@ -539,7 +554,7 @@ fn read_with(
                 .filter(|r| !matches!(r, RustTy::Layout { .. }))
                 .ok_or_else(|| {
                     format!(
-                        "{at}: its result does not cross to TypeScript (f64, f32, i32, u32, \
+                        "{at}: its result does not cross to the script (f64, f32, i32, u32, \
                          bool or nothing, or `Result` of one with an `i32` status)"
                     )
                 })?;
@@ -557,6 +572,7 @@ fn read_with(
             module: specifier(module),
             components,
             functions,
+            exports,
             ..Contract::default()
         },
         files,
@@ -564,7 +580,7 @@ fn read_with(
 }
 
 /// Fails with `CONFLICT` when a component the Rust part `rust` declares is declared with
-/// another layout by the TypeScript part, whose layouts are `ts`.
+/// another layout by the script part, whose layouts are `ts`.
 pub(crate) fn conflicts(rust: &Contract, ts: &[Layout]) -> Result<(), String> {
     for (_, desc) in &rust.components {
         let Some(ours) = Layout::from_json(desc) else {
@@ -575,7 +591,7 @@ pub(crate) fn conflicts(rust: &Contract, ts: &[Layout]) -> Result<(), String> {
         {
             return Err(format!(
                 "CONFLICT: component `{}` is declared by the Rust part ({}) and by the \
-                 TypeScript part ({}) with different layouts",
+                 script part ({}) with different layouts",
                 ours.name,
                 ours.json(),
                 theirs.json()
@@ -585,73 +601,151 @@ pub(crate) fn conflicts(rust: &Contract, ts: &[Layout]) -> Result<(), String> {
     Ok(())
 }
 
-/// A function the entry file exports, as the Rust part calls it.
-#[derive(Clone, Debug)]
-pub(crate) struct Export {
-    pub(crate) name: String,
-    /// Its parameters' names and types, `n`, `e` or `b`.
-    pub(crate) params: Vec<(String, char)>,
-    /// `n`, `e`, `b` or `v`.
-    pub(crate) result: char,
+/// A function of the entry file the Rust part calls, as `script_exports!` declares it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Export {
+    pub name: String,
+    /// Its parameters' names and types: `n` (`f64`), `e` (`Entity`) or `b` (`bool`).
+    pub params: Vec<(String, char)>,
+    /// `n`, `e`, `b`, or `v` for `()`.
+    pub result: char,
+    /// Its doc comment.
+    pub doc: String,
 }
 
-/// The type an annotation gives a value crossing to Rust: `n` (number), `e` (`Entity`), `b`
-/// (boolean), `v` (void, for a result).
-fn letter(a: Option<&TSTypeAnnotation>) -> Option<char> {
-    Some(match &a?.type_annotation {
-        TSType::TSNumberKeyword(_) => 'n',
-        TSType::TSBooleanKeyword(_) => 'b',
-        TSType::TSVoidKeyword(_) => 'v',
-        TSType::TSTypeReference(r) => match &r.type_name {
-            TSTypeName::IdentifierReference(id) if id.name == "Entity" => 'e',
-            _ => return None,
-        },
+impl Export {
+    pub(crate) fn json(&self) -> Value {
+        let params: Vec<Value> = (self.params.iter())
+            .map(|(n, c)| json!([n, c.to_string()]))
+            .collect();
+        json!({
+            "name": self.name, "params": params, "result": self.result.to_string(),
+            "doc": self.doc,
+        })
+    }
+
+    pub(crate) fn from_json(v: &Value) -> Option<Export> {
+        let letter = |v: &Value| v.as_str()?.chars().next();
+        let params = v["params"].as_array()?.iter();
+        let params = params.map(|p| Some((p[0].as_str()?.to_string(), letter(&p[1])?)));
+        Some(Export {
+            name: v["name"].as_str()?.into(),
+            params: params.collect::<Option<_>>()?,
+            result: letter(&v["result"])?,
+            doc: v["doc"].as_str().unwrap_or_default().into(),
+        })
+    }
+}
+
+/// `luna_abi::script_exports! { fn name(param: type, …) -> type; … }`.
+struct Declared(Vec<syn::ForeignItemFn>);
+
+impl Parse for Declared {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let mut out = Vec::new();
+        while !input.is_empty() {
+            out.push(input.parse()?);
+        }
+        Ok(Declared(out))
+    }
+}
+
+/// The letter of a type crossing from the script part: `n` (`f64`), `b` (`bool`), `e`
+/// (`Entity`), `v` (`()`, for a result).
+fn crossing_letter(ty: &syn::Type) -> Option<char> {
+    if let syn::Type::Tuple(t) = ty
+        && t.elems.is_empty()
+    {
+        return Some('v');
+    }
+    Some(match single(ty)?.as_str() {
+        "f64" => 'n',
+        "bool" => 'b',
+        "Entity" => 'e',
         _ => return None,
     })
 }
 
-/// The functions `program`, a module's entry file, exports by declaration other than `load`
-/// and `unload`, whose parameters and result are annotated with types that cross to Rust;
-/// the rest are warnings.
-pub(crate) fn exports(program: &oxc_ast::ast::Program, path: &str) -> (Vec<Export>, Vec<String>) {
-    let (mut out, mut warnings) = (Vec::new(), Vec::new());
-    for s in &program.body {
-        let Statement::ExportDeclaration(d) = s else {
-            continue;
-        };
-        let Declaration::FunctionDeclaration(f) = &d.declaration else {
-            continue;
-        };
-        let Some(id) = &f.id else { continue };
-        let name = id.name.to_string();
-        if name == "load" || name == "unload" || f.r#async || f.generator {
-            continue;
-        }
-        let params = f.params.items.iter().map(|p| match &p.pattern {
-            BindingPattern::BindingIdentifier(b) => {
-                Some((b.name.to_string(), letter(p.type_annotation.as_deref())?))
+/// The exports `m`, a `script_exports!` of the file at `at`, declares.
+fn declared(m: &syn::ItemMacro, at: &str) -> Result<Vec<Export>, String> {
+    let Declared(fns) = m
+        .mac
+        .parse_body()
+        .map_err(|e| format!("{at}: script_exports!: {e}"))?;
+    let mut out = Vec::new();
+    for f in fns {
+        let name = f.sig.ident.unraw().to_string();
+        let at = format!("{at}: script_exports! `{name}`");
+        let crosses = "does not cross from the script (f64, bool, luna_script_rt::Entity, \
+                       and () for a result)";
+        let mut params = Vec::new();
+        for (k, input) in f.sig.inputs.iter().enumerate() {
+            let syn::FnArg::Typed(p) = input else {
+                return Err(format!("{at} takes `self`"));
+            };
+            let pname = match &*p.pat {
+                syn::Pat::Ident(i) => i.ident.unraw().to_string(),
+                _ => format!("arg{k}"),
+            };
+            match crossing_letter(&p.ty) {
+                Some(c) if c != 'v' => params.push((pname, c)),
+                _ => return Err(format!("{at}: parameter `{pname}` {crosses}")),
             }
+        }
+        let result = match &f.sig.output {
+            syn::ReturnType::Default => 'v',
+            syn::ReturnType::Type(_, ty) => {
+                crossing_letter(ty).ok_or_else(|| format!("{at}: its result {crosses}"))?
+            }
+        };
+        out.push(Export {
+            name,
+            params,
+            result,
+            doc: doc(&f.attrs),
+        });
+    }
+    Ok(out)
+}
+
+/// The declared `exports` held against `program`, the entry file at `path`: each one must be
+/// a function the file exports by declaration, with as many parameters. A declaration the file
+/// does not meet is an error naming both.
+pub(crate) fn exported(exports: &[Export], program: &Program, path: &str) -> Result<(), String> {
+    for e in exports {
+        let found = program.body.iter().find_map(|s| match s {
+            Statement::ExportDeclaration(d) => match &d.declaration {
+                Declaration::FunctionDeclaration(f)
+                    if f.id.as_ref().is_some_and(|id| id.name == e.name) =>
+                {
+                    Some(f)
+                }
+                _ => None,
+            },
             _ => None,
         });
-        let params: Option<Vec<(String, char)>> = params.collect();
-        let result = letter(f.return_type.as_deref());
-        match (params, result) {
-            (Some(params), Some(result))
-                if f.params.rest.is_none() && params.iter().all(|(_, c)| *c != 'v') =>
-            {
-                out.push(Export {
-                    name,
-                    params,
-                    result,
-                })
-            }
-            _ => warnings.push(format!(
-                "{path}: `{name}` has no Rust symbol: annotate its parameters and result with \
-                 number, boolean or Entity (void for no result)"
-            )),
+        let declared = format!(
+            "`{}`, which the Rust part declares with script_exports!",
+            e.name
+        );
+        let Some(f) = found.filter(|f| !f.r#async && !f.generator) else {
+            return Err(format!(
+                "{declared}, is no function {path} exports by declaration \
+                 (`export function {}(…)`)",
+                e.name
+            ));
+        };
+        let simple = (f.params.items.iter())
+            .all(|p| matches!(p.pattern, BindingPattern::BindingIdentifier(_)));
+        if f.params.items.len() != e.params.len() || f.params.rest.is_some() || !simple {
+            return Err(format!(
+                "{declared} with {} parameters, takes {} in {path}",
+                e.params.len(),
+                f.params.items.len()
+            ));
         }
     }
-    (out, warnings)
+    Ok(())
 }
 
 /// The Rust functions `contracts` give, in the order the checker and the emitter number them.
@@ -675,10 +769,15 @@ pub fn from_description(module: &str, rust: &Value) -> Contract {
         let name = f["name"].as_str().unwrap_or_default().to_string();
         (name, f)
     });
+    let exports = list("exports")
+        .iter()
+        .filter_map(Export::from_json)
+        .collect();
     Contract {
         module: specifier(module),
         components: components.collect(),
         functions: functions.collect(),
+        exports,
         ..Contract::default()
     }
 }

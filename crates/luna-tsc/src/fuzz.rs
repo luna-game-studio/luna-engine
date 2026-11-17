@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::decl::{Kind, Layout};
 
-/// The edge values operands take, as TypeScript writes them.
+/// The edge values operands take, as JavaScript writes them.
 pub const EDGES: &[&str] = &[
     "NaN",
     "0",
@@ -227,7 +227,7 @@ pub struct Batch {
     pub seed: u64,
     /// The module's name; its systems, capabilities and layouts are named under it.
     pub module: String,
-    /// `main.ts`.
+    /// `main.js`.
     pub source: String,
     pub functions: Vec<Generated>,
     /// Each operator of [`OPERATORS`] with each index into [`EDGES`] it took as an operand.
@@ -238,7 +238,7 @@ pub struct Batch {
 pub struct Generated {
     /// Its key: a system's `run`, a capability's handler or a helper.
     pub key: String,
-    /// Its first and last line in `main.ts`.
+    /// Its first and last line in `main.js`.
     pub lines: (usize, usize),
     /// Whether it must compile; a function that calls itself runs interpreted by rule.
     pub compiles: bool,
@@ -271,12 +271,12 @@ impl Batch {
         let lines: Vec<&str> = self.source.lines().collect();
         let text = lines[f.lines.0 - 1..f.lines.1].join("\n");
         format!(
-            "seed {} ({}), `{}`, main.ts lines {}–{}:\n{text}",
+            "seed {} ({}), `{}`, main.js lines {}–{}:\n{text}",
             self.seed, self.module, f.key, f.lines.0, f.lines.1
         )
     }
 
-    /// The function whose text holds `line` of `main.ts`.
+    /// The function whose text holds `line` of `main.js`.
     pub fn at_line(&self, line: usize) -> Option<usize> {
         let mut found = None;
         for (k, f) in self.functions.iter().enumerate() {
@@ -1299,7 +1299,7 @@ impl Body<'_> {
             .map(|_| self.edge_or_small())
             .collect();
         let kw = self.constant();
-        self.line(&format!("{kw} {n}_m = new Map<number, number>();"));
+        self.line(&format!("{kw} {n}_m = new Map();"));
         let v = self.num(1);
         self.line(&format!("{n}_m.set({}, {v});", keys[0]));
         for _ in 0..2 + self.rng.below(5) {
@@ -1371,9 +1371,7 @@ impl Body<'_> {
         self.line(&format!("const {n}_q = {{ ...{n}_o, b: {} }};", v[3]));
         self.line(&format!("{n}_o.b++;"));
         self.line(&format!("{n}_q.a -= {};", v[4]));
-        self.line(&format!(
-            "const {n}_m = new Map<number, {{ a: number; b: number }}>();"
-        ));
+        self.line(&format!("const {n}_m = new Map();"));
         self.line(&format!("{n}_m.set(1, {n}_o);"));
         self.line(&format!("{n}_m.set(2, {n}_q);"));
         let key = self.rng.below(4);
@@ -1718,9 +1716,7 @@ fn registration(module: &str, tag: &str, body: &str) -> String {
     let desc = format!(
         "{{ id: \"{module}.{tag}\", effects: \"mutating\", summary: \"Generated.\", args: {{ a: \"number\", b: \"number\", e: \"entity\" }} }}"
     );
-    format!(
-        "  capability({desc},\n    (cx: CapabilityContext, {{ a, b, e }}: {{ a: number; b: number; e: Entity }}) => {{\n{body}    }});\n"
-    )
+    format!("  capability({desc},\n    (cx, {{ a, b, e }}) => {{\n{body}    }});\n")
 }
 
 fn setter(name: &str) -> String {
@@ -1842,24 +1838,23 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
                 &format!("return {};", result.0),
                 &format!("return {};", result.1),
             );
-            let params: Vec<String> = (0..h.params).map(|p| format!("p{p}: number")).collect();
-            let ret = if h.boolean { "boolean" } else { "number" };
+            let params: Vec<String> = (0..h.params).map(|p| format!("p{p}")).collect();
             let text = format!(
-                "function {}({}): {ret} {{\n{}}}\n",
+                "function {}({}) {{\n{}}}\n",
                 h.name,
                 params.join(", "),
                 body.text()
             );
-            module_functions.push((text, Generated::new(format!("main.ts#{}", h.name), true)));
+            module_functions.push((text, Generated::new(format!("main.js#{}", h.name), true)));
             mine.push(h.clone());
             helpers.push(h);
         }
         let script = rng.chance(15).then(|| {
             let name = format!("r{k}");
             let text = format!(
-                "function {name}(n: number): void {{\n  if (n > 64) throw new RangeError(`{name} ${{n}}`);\n  if (n > 0) {name}(n - 1);\n}}\n"
+                "function {name}(n) {{\n  if (n > 64) throw new RangeError(`{name} ${{n}}`);\n  if (n > 0) {name}(n - 1);\n}}\n"
             );
-            module_functions.push((text, Generated::new(format!("main.ts#{name}"), false)));
+            module_functions.push((text, Generated::new(format!("main.js#{name}"), false)));
             name
         });
         // The function's body.
@@ -2009,7 +2004,7 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
                     let _ = write!(desc, ", sends: [{c}], readsEvents: [{c}]");
                 }
                 let text = format!(
-                    "  system({{ {desc},\n    run(chunk: Chunk) {{\n{}    }},\n  }});\n",
+                    "  system({{ {desc},\n    run(chunk) {{\n{}    }},\n  }});\n",
                     body.text()
                 );
                 // Rows: every entity has every term, and some have the layout `get` reads.
@@ -2031,7 +2026,7 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
                     }
                     generated.rows.push(parts);
                 }
-                generated.key = format!("main.ts#load/system[{module}.{tag}].run");
+                generated.key = format!("main.js#load/system[{module}.{tag}].run");
                 text
             }
             _ => {
@@ -2113,7 +2108,7 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
                     };
                     generated.calls.push((args, row));
                 }
-                generated.key = format!("main.ts#load/capability[{module}.{tag}]");
+                generated.key = format!("main.js#load/capability[{module}.{tag}]");
                 text
             }
         };
@@ -2174,10 +2169,10 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
     }
     if !body.out.is_empty() {
         let text = format!(
-            "  system({{ name: \"{module}.{tag}\", stage: \"fixed\", query: {{ write: [S] }},\n    run(chunk: Chunk) {{\n      const v0 = chunk.write(S);\n      for (let i = 0; i < chunk.len; i++) {{\n{}      }}\n    }},\n  }});\n",
+            "  system({{ name: \"{module}.{tag}\", stage: \"fixed\", query: {{ write: [S] }},\n    run(chunk) {{\n      const v0 = chunk.write(S);\n      for (let i = 0; i < chunk.len; i++) {{\n{}      }}\n    }},\n  }});\n",
             body.out
         );
-        let mut g = Generated::new(format!("main.ts#load/system[{module}.{tag}].run"), true);
+        let mut g = Generated::new(format!("main.js#load/system[{module}.{tag}].run"), true);
         let size = layouts.last().expect("the layout").size as usize;
         g.rows.push(vec![(format!("{module}::S"), vec![0; size])]);
         g.components.push(format!("{module}::S"));
@@ -2186,8 +2181,7 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
     // Declarations, then helpers, then `load` with the systems and capabilities.
     let mut source = String::from(
         "import { array, bool, capability, channel, component, entity, f32, f64, i16, i32, i8, \
-         system, u16, u32, u8, Status } from \"luna\";\n\
-         import type { CapabilityContext, Chunk, Entity } from \"luna\";\n\n",
+         system, u16, u32, u8, Status } from \"luna\";\n\n",
     );
     for (n, l) in layouts.iter().enumerate() {
         let fields: Vec<String> = (l.fields.iter())
@@ -2228,7 +2222,7 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
     for (text, g) in module_functions {
         add(&mut source, &format!("{text}\n"), g);
     }
-    source.push_str("export function load(): void {\n");
+    source.push_str("export function load() {\n");
     for (text, g) in registered {
         add(&mut source, &text, g);
     }

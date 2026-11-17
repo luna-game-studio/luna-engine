@@ -1,6 +1,6 @@
-//! `game.armor`, one module of Rust and TypeScript in one crate: the parts call each other as
+//! `game.armor`, one module of Rust and JavaScript in one crate: the parts call each other as
 //! Rust functions, declare into one contract, fault and reload together, and the Rust part runs
-//! in both forms of the TypeScript part.
+//! in both forms of the script part.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -12,9 +12,9 @@ use luna_script::{Form, Library, ScriptHost, ScriptSettings};
 use serde_json::{Value, json};
 
 const MODULE: &str = "game.armor";
-const DAMAGE: &str = "armor.ts#load/system[game.armor.damage].run";
-const MITIGATE: &str = "armor.ts#load/capability[armor.damage.get]";
-const ABSORBED: &str = "armor.ts#absorbed";
+const DAMAGE: &str = "armor.js#load/system[game.armor.damage].run";
+const MITIGATE: &str = "armor.js#load/capability[armor.damage.get]";
+const ABSORBED: &str = "armor.js#absorbed";
 
 /// The crate's directory: the module's manifest, files and docs.
 fn crate_dir() -> PathBuf {
@@ -28,8 +28,8 @@ fn copy(test: &str) -> PathBuf {
     std::fs::create_dir_all(dir.join("docs/component")).unwrap();
     let files = [
         "armor.luna",
-        "armor.ts",
-        "armor.test.ts",
+        "armor.js",
+        "armor.test.js",
         "docs/zh-CN.docs.toml",
     ];
     let components = ["Armor", "Health", "Hit", "Regen"].map(|c| format!("docs/component/{c}.md"));
@@ -181,7 +181,7 @@ fn rust_calls_an_exported_typescript_function_compiled_or_through_a_trampoline()
 fn a_rust_layout_is_a_typescript_handle_and_a_typescript_component_a_rust_struct() {
     for form in [Form::Compiled, Form::Interpreted] {
         let mut app = armor(form);
-        // The Rust part's layout, a handle the TypeScript reads entities' armor through.
+        // The Rust part's layout, a handle the script reads entities' armor through.
         let desc = app.registry.component_desc(id(&app, Armor::NAME)).unwrap();
         let rust: Value = serde_json::from_str(&Armor::descriptor()).unwrap();
         assert_eq!(json!(desc.size), rust["size"]);
@@ -190,7 +190,7 @@ fn a_rust_layout_is_a_typescript_handle_and_a_typescript_component_a_rust_struct
             json!({ "reduction": 0.25, "amount": 8 }),
         );
         assert_eq!(taken, Ok(json!({ "taken": 6 })));
-        // The TypeScript part's components, Rust structs of their layouts.
+        // The script part's components, Rust structs of their layouts.
         for (name, size) in [
             (ts::Health::NAME, size_of::<ts::Health>()),
             (ts::Hit::NAME, size_of::<ts::Hit>()),
@@ -218,7 +218,7 @@ fn a_component_declared_by_both_parts_with_different_layouts_is_a_conflict() {
         "export const Plate = component(\"game.armor::Armor\", { reduction: f32, worn: f32 });\n";
     edit(
         &dir,
-        "armor.ts",
+        "armor.js",
         "/** An entity's health",
         &format!("{other}/** An entity's health"),
     );
@@ -243,7 +243,7 @@ fn a_component_declared_by_both_parts_with_different_layouts_is_a_conflict() {
     let one = "export const Plate = component(\"game.armor::Armor\", { reduction: f32 });\n";
     edit(
         &same,
-        "armor.ts",
+        "armor.js",
         "/** An entity's health",
         &format!("{one}/** An entity's health"),
     );
@@ -255,7 +255,7 @@ fn a_component_declared_by_both_parts_with_different_layouts_is_a_conflict() {
 
 #[test]
 fn typescript_to_rust_to_typescript_in_one_call_is_allowed() {
-    // TypeScript's handler calls Rust's `mitigate`, which calls TypeScript's `absorbed`, in one
+    // The script's handler calls Rust's `mitigate`, which calls the script's `absorbed`, in one
     // call into the module: interpreted, all three cross the boundary.
     for (form, how) in [
         (Form::Interpreted, "interpreted"),
@@ -305,7 +305,7 @@ fn both_parts_register_into_one_contract_that_module_list_shows() {
                 "game.armor::Regen"
             ]
         );
-        // The Rust part's system writes the TypeScript part's `Health`.
+        // The Rust part's system writes the script part's `Health`.
         let e = armored(&mut app, 0.5, 50.0, 0.0);
         let regen = Regen { per_second: 120.0 };
         app.registry
@@ -354,7 +354,7 @@ fn a_reload_reloads_both_parts_and_migrates_changed_layouts() {
     // not: the Rust part registers it with that layout first, and the edited one conflicts.)
     edit(
         &dir,
-        "armor.ts",
+        "armor.js",
         "{ amount: f32 }",
         "{ amount: f32, pierce: f32 }",
     );
@@ -367,7 +367,7 @@ fn a_reload_reloads_both_parts_and_migrates_changed_layouts() {
     assert_eq!(app.registry.component_desc(hit).unwrap().size, 8);
     assert_eq!(read::<[f32; 2]>(&app, e, ts::Hit::NAME), [0.0, 0.0]);
     assert_eq!(health(&app, e), 95.0);
-    // Both parts run: the edited TypeScript interpreted, through the Rust part.
+    // Both parts run: the edited script interpreted, through the Rust part.
     assert_eq!(function(&mut app, DAMAGE)["form"], "stale");
     app.registry
         .insert_raw(e, &[(hit, bytes(&[10.0f32, 0.0]))])
