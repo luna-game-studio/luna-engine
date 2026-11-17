@@ -959,7 +959,13 @@ fn range_parts(
     let slots = slots_of(call.rt, this).expect("a DateTimeFormat");
     let (x, y) = (zoned(&slots.zone, x), zoned(&slots.zone, y));
     let mut sink = Collect::new(true);
-    if let Some(range) = &slots.range {
+    // Dates whose fields are all alike are one date, its parts shared.
+    let (mut one, mut other) = (Collect::new(false), Collect::new(false));
+    let _ = slots.formatter.format(&x).write_to_parts(&mut one);
+    let _ = slots.formatter.format(&y).write_to_parts(&mut other);
+    if one.out == other.out {
+        let _ = slots.formatter.format(&x).write_to_parts(&mut sink);
+    } else if let Some(range) = &slots.range {
         range.write(&x, &y, &mut sink);
         // A range pattern whose names the data does not load writes a field the dates do
         // not show alone.

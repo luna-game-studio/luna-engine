@@ -643,11 +643,6 @@ pub(crate) fn create(
         .filter(|_| style == Style::Currency)
         .map(|code| code.to_ascii_uppercase());
     let unit = unit.filter(|_| style == Style::Unit);
-    let (mnfd, mxfd) = match (&currency, style) {
-        (Some(code), _) => (currency_digits(code), currency_digits(code)),
-        (None, Style::Percent) => (0, 0),
-        _ => (0, 3),
-    };
     let notations = ["standard", "scientific", "engineering", "compact"];
     let notation = options::get_string(rt, &options, "notation", &notations, Some("standard"))?;
     let notation = match notation.as_deref() {
@@ -655,6 +650,14 @@ pub(crate) fn create(
         Some("engineering") => Notation::Engineering,
         Some("compact") => Notation::Compact,
         _ => Notation::Standard,
+    };
+    // A currency's digits are the defaults in standard notation only.
+    let (mnfd, mxfd) = match (&currency, style) {
+        (Some(code), _) if notation == Notation::Standard => {
+            (currency_digits(code), currency_digits(code))
+        }
+        (None, Style::Percent) => (0, 0),
+        _ => (0, 3),
     };
     let digits = digit_options(rt, &options, mnfd, mxfd, notation == Notation::Compact)?;
     let compact_display = options::get_string(

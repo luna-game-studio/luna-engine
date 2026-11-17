@@ -219,7 +219,12 @@ impl Runtime {
         slots: Slots,
     ) -> Result<Object, Exception> {
         let proto = self.prototype_from_constructor(new_target, default)?;
-        Ok(self.alloc_object(&proto, Vec::new(), Vec::new(), Class::Intl(Box::new(slots))))
+        Ok(self.intl_object(&proto, slots))
+    }
+
+    /// A new Intl object whose prototype is `proto`, with `slots`.
+    pub(crate) fn intl_object(&mut self, proto: &Value, slots: Slots) -> Object {
+        self.alloc_object(proto, Vec::new(), Vec::new(), Class::Intl(Box::new(slots)))
     }
 
     /// Gives `intl` a constructor called `name`, which `new` runs `construct` for and a

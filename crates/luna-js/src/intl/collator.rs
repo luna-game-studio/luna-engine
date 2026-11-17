@@ -82,7 +82,7 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
 }
 
 /// Whether `data` has the collation `co` for `locale` or for a locale it falls back to.
-fn has_collation(data: &super::Data, locale: &Locale, co: &str) -> bool {
+pub(crate) fn has_collation(data: &super::Data, locale: &Locale, co: &str) -> bool {
     let Ok(attributes) = DataMarkerAttributes::try_from_str(co) else {
         return false;
     };

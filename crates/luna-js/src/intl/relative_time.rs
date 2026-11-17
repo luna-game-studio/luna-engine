@@ -68,7 +68,7 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     let new_target = call.new_target.clone();
     let rt = &mut *call.rt;
     let requested = negotiate::canonicalize_locale_list(rt, &arg(args, 0))?;
-    let options = options::get_options_object(rt, &arg(args, 1))?;
+    let options = options::coerce_options_to_object(rt, &arg(args, 1))?;
     let matcher = negotiate::matcher(rt, &options)?;
     let nu = options::get_string(rt, &options, "numberingSystem", &[], None)?;
     if nu

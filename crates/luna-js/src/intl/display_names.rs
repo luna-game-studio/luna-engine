@@ -92,6 +92,8 @@ fn supported_locales_of(call: &mut Call<'_>, _: Value, args: &[Value]) -> Comple
 fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     let new_target = call.new_target.clone();
     let rt = &mut *call.rt;
+    // The prototype first, as OrdinaryCreateFromConstructor comes before the options.
+    let proto = rt.prototype_from_constructor(&new_target, Intrinsic::IntlDisplayNamesPrototype)?;
     let requested = negotiate::canonicalize_locale_list(rt, &arg(args, 0))?;
     if arg(args, 1).is_undefined() {
         return Err(rt.type_error("Intl.DisplayNames needs options with a type"));
@@ -155,9 +157,7 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
         names,
     };
     let slots = Slots::DisplayNames(Box::new(slots));
-    Ok(rt
-        .new_intl(&new_target, Intrinsic::IntlDisplayNamesPrototype, slots)?
-        .into())
+    Ok(rt.intl_object(&proto, slots).into())
 }
 
 fn slots_of<'a>(

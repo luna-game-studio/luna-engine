@@ -50,6 +50,21 @@ fn collator_orders_by_locale() {
 }
 
 #[test]
+fn every_listed_collation_is_one_a_collator_takes() {
+    // A locale CLDR tailors each collation for.
+    let source = r#"
+        var locales = ["en", "ar", "de", "es", "hi", "ko", "ln", "si", "sv", "zh"], listed = Intl.supportedValuesOf("collation"), refused = [];
+        for (var i = 0; i < listed.length; i++) {
+            var taken = false;
+            for (var j = 0; j < locales.length; j++) if (new Intl.Collator(locales[j], { collation: listed[i] }).resolvedOptions().collation === listed[i]) taken = true;
+            if (!taken) refused.push(listed[i]);
+        }
+        print(listed.length > 5, refused.join());
+    "#;
+    assert_eq!(printed(source), "true \n");
+}
+
+#[test]
 fn collator_sensitivity_base_accent_case_and_variant_compare_as_the_spec_lists() {
     let source = r#"
         var s = ["base", "accent", "case", "variant"];

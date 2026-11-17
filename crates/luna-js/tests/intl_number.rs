@@ -149,6 +149,22 @@ fn compact_notation_short_and_long_formats_thousands_and_millions() {
 }
 
 #[test]
+fn a_currencys_digits_are_the_default_in_standard_notation_only() {
+    let source = r#"
+        var notations = ["standard", "compact", "engineering", "scientific"], currencies = ["JPY", "KWD", "USD"];
+        for (var i = 0; i < notations.length; i++) {
+            var line = [];
+            for (var j = 0; j < currencies.length; j++) { var o = nf("en-US", { style: "currency", currency: currencies[j], notation: notations[i] }).resolvedOptions(); line.push(o.minimumFractionDigits + "-" + o.maximumFractionDigits); }
+            print(notations[i], line.join(" "));
+        }
+    "#;
+    assert_eq!(
+        printed(source),
+        "standard 0-0 3-3 2-2\ncompact 0-0 0-0 0-0\nengineering 0-3 0-3 0-3\nscientific 0-3 0-3 0-3\n"
+    );
+}
+
+#[test]
 fn scientific_and_engineering_notation_place_the_exponent() {
     let source = r#"
         var s = nf("en", { notation: "scientific" }), e = nf("en", { notation: "engineering" });

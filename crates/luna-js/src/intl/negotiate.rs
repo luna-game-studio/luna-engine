@@ -308,7 +308,10 @@ impl Runtime {
 pub fn supported_values(data: &super::Data, key: &str) -> Option<Vec<String>> {
     let values: Vec<&'static str> = match key {
         "calendar" => CALENDARS.to_vec(),
-        "collation" => COLLATIONS.to_vec(),
+        "collation" => COLLATIONS
+            .into_iter()
+            .filter(|co| super::collator::has_collation(data, &tailored_in(co), co))
+            .collect(),
         "currency" => CURRENCIES
             .into_iter()
             .filter(|code| super::display_names::has_currency_name(data, code))
@@ -361,6 +364,21 @@ pub const CALENDARS: [&str; 16] = [
     "persian",
     "roc",
 ];
+
+/// A locale CLDR tailors the collation `co` for.
+fn tailored_in(co: &str) -> Locale {
+    let tag = match co {
+        "compat" => "ar",
+        "dict" => "si",
+        "phonebk" => "de",
+        "phonetic" => "ln",
+        "searchjl" => "ko",
+        "trad" => "es",
+        "pinyin" | "stroke" | "unihan" | "zhuyin" => "zh",
+        _ => "en",
+    };
+    locale::canonical(tag).expect("a language tag")
+}
 
 /// The collations CLDR tailors that `icu_collator` has, but "standard" and "search", which
 /// ECMA-402 keeps out of the list.

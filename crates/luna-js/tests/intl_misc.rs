@@ -229,6 +229,33 @@ fn relative_time_format_reads_no_option_inherited_from_object_prototype() {
 }
 
 #[test]
+fn relative_time_format_takes_primitive_options_as_their_wrapper_objects() {
+    let source = r#"
+        show(function () { var o = rtf("en", true).resolvedOptions(); return o.style + " " + o.numeric; });
+        show(function () { return rtf("en", 7).format(1, "day"); });
+        Boolean.prototype.numeric = "auto";
+        show(function () { return rtf("en", true).format(-1, "day"); });
+        delete Boolean.prototype.numeric;
+        show(function () { return rtf("en", null); });
+    "#;
+    assert_eq!(
+        printed(source),
+        "long always\nin 1 day\nyesterday\nTypeError\n"
+    );
+}
+
+#[test]
+fn display_names_reads_the_new_targets_prototype_before_its_options() {
+    // Without options the constructor throws a TypeError for the missing type, after the read.
+    let source = r#"
+        var target = new Proxy(function () {}, { get: function (t, key) { if (key === "prototype") throw new SyntaxError(); return t[key]; } });
+        show(function () { return Reflect.construct(Intl.DisplayNames, [], target); });
+        show(function () { return new Intl.DisplayNames(); });
+    "#;
+    assert_eq!(printed(source), "SyntaxError\nTypeError\n");
+}
+
+#[test]
 fn relative_time_format_to_parts_carries_the_numbers_unit() {
     let source = r#"
         print(parts(rtf("en").formatToParts(-1234.5, "day")));

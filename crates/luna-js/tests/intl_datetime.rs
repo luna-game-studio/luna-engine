@@ -334,6 +334,28 @@ fn format_range_collapses_the_shared_fields_and_marks_shared_parts() {
 }
 
 #[test]
+fn format_range_of_dates_alike_in_every_shown_field_is_the_one_date() {
+    // A millisecond apart, so that only fields the format does not show differ.
+    let source = r#"
+        var a = new Date(Date.UTC(2019, 7, 10, 1, 2, 3, 234)), b = new Date(a.getTime() + 1);
+        var styles = [{ year: "numeric", month: "short", day: "numeric" }, { month: "short", day: "numeric", minute: "numeric" }, { dateStyle: "long", timeStyle: "short" }];
+        for (var i = 0; i < styles.length; i++) {
+            var f = dtf("en", merged(styles[i], { timeZone: "UTC" }));
+            print(f.formatRange(a, b), "|", parts(f.formatRangeToParts(a, b)).replace(/\/shared/g, "") === parts(f.formatToParts(a)));
+        }
+        print(parts(dtf("en", { dateStyle: "long", timeZone: "UTC" }).formatRangeToParts(a, b)));
+        // ICU4X has no minute-and-second format, so this one shows the hour too.
+        var ms = dtf("en", { minute: "numeric", second: "numeric", timeZone: "UTC" });
+        print(parts(ms.formatRangeToParts(a, b)).replace(/\/shared/g, "") === parts(ms.formatToParts(a)));
+    "#;
+    assert_eq!(
+        printed(source),
+        "Aug 10, 2019 | true\nAug 10, 1:02\u{202f}AM | true\nAugust 10, 2019 at 1:02\u{202f}AM | true\n\
+         month:August/shared|literal: /shared|day:10/shared|literal:, /shared|year:2019/shared\ntrue\n"
+    );
+}
+
+#[test]
 fn format_without_a_date_uses_the_host_clock_and_throws_when_it_has_none() {
     let source = r#"
         var f = dtf("en-US", { dateStyle: "short", timeStyle: "short" });
