@@ -933,6 +933,13 @@ impl<'a> Builder<'a> {
                 break;
             }
         }
+        // A function's `arguments` is never a block function's twin.
+        let var_flags = self.analysis.scope_flags(scope);
+        if symbol.name == "arguments"
+            && (var_flags.is_function() || var_flags.contains(ScopeFlags::FunctionBody))
+        {
+            return Ok(());
+        }
         // The parameters of a body that is an environment of its own.
         if self
             .analysis
