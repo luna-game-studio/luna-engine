@@ -426,15 +426,15 @@ const EXAMPLES: [Example; 3] = [
     (
         "example.counter_js",
         include_str!("../assets/modules/counter/counter.luna"),
-        "counter.ts",
+        "counter.js",
         [
             (
-                "counter.ts",
-                include_str!("../assets/modules/counter/counter.ts"),
+                "counter.js",
+                include_str!("../assets/modules/counter/counter.js"),
             ),
             (
-                "counter.test.ts",
-                include_str!("../assets/modules/counter/counter.test.ts"),
+                "counter.test.js",
+                include_str!("../assets/modules/counter/counter.test.js"),
             ),
         ],
         false,
@@ -442,15 +442,15 @@ const EXAMPLES: [Example; 3] = [
     (
         "example.orbit",
         include_str!("../../../crates/luna-script/examples/orbit/orbit.luna"),
-        "orbit.ts",
+        "orbit.js",
         [
             (
-                "orbit.ts",
-                include_str!("../../../crates/luna-script/examples/orbit/orbit.ts"),
+                "orbit.js",
+                include_str!("../../../crates/luna-script/examples/orbit/orbit.js"),
             ),
             (
-                "orbit.test.ts",
-                include_str!("../../../crates/luna-script/examples/orbit/orbit.test.ts"),
+                "orbit.test.js",
+                include_str!("../../../crates/luna-script/examples/orbit/orbit.test.js"),
             ),
         ],
         false,
@@ -458,15 +458,15 @@ const EXAMPLES: [Example; 3] = [
     (
         "game.combat",
         include_str!("../../gameplay/scripts/combat/combat.luna"),
-        "combat.ts",
+        "combat.js",
         [
             (
-                "combat.ts",
-                include_str!("../../gameplay/scripts/combat/combat.ts"),
+                "combat.js",
+                include_str!("../../gameplay/scripts/combat/combat.js"),
             ),
             (
-                "combat.test.ts",
-                include_str!("../../gameplay/scripts/combat/combat.test.ts"),
+                "combat.test.js",
+                include_str!("../../gameplay/scripts/combat/combat.test.js"),
             ),
         ],
         true,

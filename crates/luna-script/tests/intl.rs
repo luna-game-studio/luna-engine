@@ -74,7 +74,7 @@ fn switch(app: &mut App, tag: &str) {
 
 /// What `script.eval` returns for `code`.
 fn eval(app: &mut App, code: &str) -> Value {
-    let out = app.invoke("script.eval", json!({ "code": code, "lang": "js" }));
+    let out = app.invoke("script.eval", json!({ "code": code }));
     out.unwrap_or_else(|e| panic!("{e:?}"))["value"].clone()
 }
 

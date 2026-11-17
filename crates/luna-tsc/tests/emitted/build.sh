@@ -18,14 +18,14 @@ examples() {
   tsc es2022 "$name" "$@"
   esbuild es2020 "$name" "$@"
 }
-examples counter examples/demo/assets/modules/counter/counter.ts examples/demo/assets/modules/counter/counter.test.ts
-examples orbit crates/luna-script/examples/orbit/orbit.ts crates/luna-script/examples/orbit/orbit.test.ts
-examples spin crates/luna-script/examples/guide/spin.ts crates/luna-script/examples/guide/spin.test.ts
-examples turret crates/luna-script/examples/turret/turret.ts crates/luna-script/examples/turret/turret.test.ts
-examples game.combat examples/gameplay/scripts/combat/combat.ts examples/gameplay/scripts/combat/combat.test.ts
+examples counter "$OUT/src/counter/counter.ts" "$OUT/src/counter/counter.test.ts"
+examples orbit "$OUT/src/orbit/orbit.ts" "$OUT/src/orbit/orbit.test.ts"
+examples spin "$OUT/src/spin/spin.ts" "$OUT/src/spin/spin.test.ts"
+examples turret "$OUT/src/turret/turret.ts" "$OUT/src/turret/turret.test.ts"
+examples game.combat "$OUT/src/game.combat/combat.ts" "$OUT/src/game.combat/combat.test.ts"
 # Below ES2020 the tools write `?.`, `??` and enums out.
 for build in tsc esbuild; do
-  $build es2019 counter examples/demo/assets/modules/counter/counter.ts examples/demo/assets/modules/counter/counter.test.ts
+  $build es2019 counter "$OUT/src/counter/counter.ts" "$OUT/src/counter/counter.test.ts"
   $build es2019 ops "$OUT/src/ops/main.ts"
   $build es2019 enums "$OUT/src/enums/main.ts" "$OUT/src/enums/mode.ts"
   $build es2019 computed "$OUT/src/computed/main.ts" "$OUT/src/computed/mode.ts"

@@ -1,4 +1,4 @@
-//! `script.eval`: an agent's TypeScript or JavaScript, run at the invoke boundary in a fresh
+//! `script.eval`: an agent's JavaScript, run at the invoke boundary in a fresh
 //! sandboxed `luna-js` context as the body of an async function. It sees `luna.registry` (reads,
 //! and writes applied at once), every API table through `luna.api`, capabilities through
 //! `luna.invoke` and the contract module of every enabled module, within the grants it asked
@@ -10,10 +10,8 @@ use std::sync::Arc;
 use luna_abi::status;
 use luna_app::{App, Boundary, CapError, Effects, Grants, Limits};
 use luna_ecs::{ChannelId, Registry};
-use oxc_allocator::Allocator;
-use oxc_ast::ast::Statement;
-use oxc_parser::{ParseOptions, Parser};
-use oxc_span::SourceType;
+use luna_js::syntax::ast::Statement;
+use luna_js::syntax::{Arena, Goal, Unbounded};
 use serde_json::Value;
 
 use crate::contract::ContractModule;
@@ -132,37 +130,29 @@ fn concrete(app: &App, mut grants: Grants) -> Grants {
     grants
 }
 
-/// `code` as the body of the default export, an async function of `luna`. Its import
-/// declarations move after the function, where a module may have them; their text is blanked in
-/// place, so every other line keeps its number.
-fn wrap(path: &str, code: &str) -> String {
-    let source_type = if path.ends_with(".ts") {
-        SourceType::ts()
-    } else {
-        SourceType::mjs()
-    };
-    let allocator = Allocator::default();
-    let options = ParseOptions {
-        allow_return_outside_function: true,
-        ..ParseOptions::default()
-    };
-    let parsed = Parser::new(&allocator, code, source_type.with_module(true))
-        .with_options(options)
-        .parse();
-    let mut body = code.to_string();
+/// `code` as the body of the default export, an async function of `luna`, with the map of
+/// its positions back to `code`. Its import declarations move after the function, where a
+/// module may have them, and their text is blanked in place. Code that does not parse is an
+/// error with its position in `code`.
+fn wrap(path: &str, code: &str) -> Result<crate::edit::Edited, String> {
+    let source = crate::transform::source(path, code)?;
+    let arena = Arena::new();
+    let goal = Goal::ModuleWithReturn;
+    let parsed = crate::transform::parse(&arena, &source, path, goal, &mut Unbounded)?;
+    let mut edits = crate::edit::Edits::default();
+    edits.insert(0, "export default async function (luna) {");
     let mut imports = String::new();
     for s in &parsed.program.body {
         if let Statement::ImportDeclaration(d) = s {
-            let range = d.span.start as usize..d.span.end as usize;
-            imports += &code[range.clone()];
+            let text = &code[d.span.start as usize..d.span.end as usize];
+            imports += text;
             imports.push('\n');
-            let blank = code[range.clone()]
-                .bytes()
-                .map(|b| if b == b'\n' { '\n' } else { ' ' });
-            body.replace_range(range, &blank.collect::<String>());
+            let blank = text.chars().map(|c| if c == '\n' { c } else { ' ' });
+            edits.replace(d.span.start, d.span.end, blank.collect::<String>());
         }
     }
-    format!("export default async function (luna) {{{body}\n}}\n{imports}")
+    edits.insert(code.len() as u32, format!("\n}}\n{imports}"));
+    Ok(edits.apply(code))
 }
 
 /// The contract module of `name`, enabled or not: a disabled or faulted module's data stays in
@@ -234,7 +224,10 @@ pub(crate) fn test(
     named.sort();
     named.dedup();
     let boundary = app.boundary(&grants);
-    let program = Program::build(source, file, platform, compiled, |name| contract(app, name))?;
+    let build = Program::build(source, file, platform, compiled, None, |name| {
+        contract(app, name)
+    });
+    let program = build?;
     let program = Arc::new(program);
     let backend = crate::backend::choose(true).map_err(|e| e.to_string())?;
     let intl = crate::intl_data(&app.registry);
@@ -251,7 +244,7 @@ pub(crate) fn test(
     }
 }
 
-/// Runs `script.eval { code, lang?, fuel?, memory_mb?, grants? }`; returns `{ value, logs }`.
+/// Runs `script.eval { code, fuel?, memory_mb?, grants? }`; returns `{ value, logs }`.
 pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
     if crate::settings(&app.registry).eval != 1 {
         return Err(CapError::Denied(
@@ -263,11 +256,6 @@ pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
     let code = args["code"]
         .as_str()
         .ok_or_else(|| invalid("`code` must be a string"))?;
-    let lang = match args.get("lang").map(Value::as_str) {
-        None | Some(Some("ts")) => "ts",
-        Some(Some("js")) => "js",
-        _ => return Err(invalid("`lang` is \"ts\" or \"js\"")),
-    };
     let number = |key: &str, default: u64| match args.get(key) {
         None => Ok(default),
         Some(v) => v
@@ -297,12 +285,16 @@ pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
     let grants = concrete(app, grants);
     let boundary = app.boundary(&grants);
 
-    let entry = format!("eval.{lang}");
-    crate::transform::fits_the_stack(&entry, code, false).map_err(invalid)?;
-    let files = BTreeMap::from([(entry.clone(), wrap(&entry, code))]);
+    let entry = "eval.js".to_string();
+    let wrapped = wrap(&entry, code).map_err(invalid)?;
+    let files = BTreeMap::from([(entry.clone(), wrapped.code)]);
     let source = Source::Files(Arc::new(files));
-    let program = Program::build(&source, &entry, false, false, |name| contract(app, name))
-        .map_err(invalid)?;
+    let room = (limits.memory_mb as usize) << 20;
+    let build = Program::build(&source, &entry, false, false, Some(room), |name| {
+        contract(app, name)
+    });
+    let mut program = build.map_err(invalid)?;
+    program.wrapped(&entry, wrapped.map);
     // The sandbox, whatever backend trusted modules run on; evals are on, so strings compile.
     let backend = crate::backend::choose(true).map_err(|e| CapError::Failed(e.to_string()))?;
     let host = Host::new(

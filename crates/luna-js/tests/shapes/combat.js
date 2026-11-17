@@ -1,5 +1,5 @@
 // The combat shape of the JIT study, written anew from its description:
-// `game.combat`'s `apply_damage` (examples/gameplay/scripts/combat/combat.ts) over `zones` zones
+// `game.combat`'s `apply_damage` (examples/gameplay/scripts/combat/combat.js) over `zones` zones
 // of 8 targets, each zone firing once a step (10,000 hits for 1,250 zones). `get` returns a
 // fresh record per call, as the interpreted runtime's `chunk.get` does; the `hurt` Map,
 // `slice`, `for … of`, `Math.fround`, a hit record per hit pushed to an array, and the records

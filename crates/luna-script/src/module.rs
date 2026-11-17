@@ -77,15 +77,24 @@ impl ScriptModule {
         // The Rust part of a module crate of Rust and TypeScript, whose binding module is
         // made from its library once that is linked.
         let rust = luna_tsc::rust::specifier(name);
-        let program = Program::build(&self.source, &self.entry, platform, compiled, |import| {
-            if import == rust {
-                return Ok(String::new());
-            }
-            let exports = (ctx.dependency(import)).ok_or_else(|| not_required(name, import))?;
-            let contract = ContractModule::new(ctx.registry(), &exports);
-            typed.push(contract.typed(import));
-            Ok(contract.js())
-        });
+        // A sandboxed module's files are read within its memory cap.
+        let room = (self.sandboxed).then(|| (self.manifest.limits.memory_mb as usize) << 20);
+        let program = Program::build(
+            &self.source,
+            &self.entry,
+            platform,
+            compiled,
+            room,
+            |import| {
+                if import == rust {
+                    return Ok(String::new());
+                }
+                let exports = (ctx.dependency(import)).ok_or_else(|| not_required(name, import))?;
+                let contract = ContractModule::new(ctx.registry(), &exports);
+                typed.push(contract.typed(import));
+                Ok(contract.js())
+            },
+        );
         let mut program = program.map_err(failed)?;
         // What the typed tier types the module against: the declarations of the running App.
         let tier = tiered.then(|| luna_tsc::Module {
@@ -127,7 +136,9 @@ impl ScriptModule {
         }
         program.relink(&plans).map_err(failed)?;
         #[cfg(not(target_arch = "wasm32"))]
-        let files: Vec<String> = program.sources.iter().map(|(p, _)| p.clone()).collect();
+        let files: Vec<String> = (program.sources.iter().map(|(p, _)| p.clone()))
+            .chain(program.maps_read.iter().cloned())
+            .collect();
         let program = Arc::new(program);
         let invoke = self.manifest.grants.invoke.clone();
         let sandbox = self.sandboxed.then_some(&self.manifest.limits);

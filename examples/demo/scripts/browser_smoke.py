@@ -16,7 +16,7 @@ searches the page's own docs
 (`luna_search` through `docs.search`, `docs.get`), checks the linked counter and jump modules
 are listed with `build: linked` and run, checks the example counter script module runs on
 the browser backend in its script realm, compiled from the library linked in (pruned globals,
-reload, a fault at its TypeScript line,
+reload, a fault at its line,
 the 100k-row timing gate, `i18n.text` in a script module giving the Rust result), checks the typed tier (the typed functions of the counter, the orbit,
 `game.combat`, the gate and the heap fixture compiled by the page as WebAssembly: their tests, the
 orbit's snapshot hash and the heap fixture's rows against the interpreted run and the library
@@ -33,7 +33,7 @@ with physics debug drawing on, then opens the
 page again with a WebGPU adapter request that never finishes and waits for `render.stats` to report
 that the renderer gave up on the device while physics keeps stepping. Fails unless all of that
 worked and the screenshot shows more than sky. In between it builds the advanced physics scene
-(`advanced_scene.ts`: chain, character, cloth, car, ragdoll, GPU hair), checks each object
+(`advanced_scene.js`: chain, character, cloth, car, ragdoll, GPU hair), checks each object
 moves and screenshots it and the hair, then reads `render.stats` again for an error the advanced
 scene's pipelines raised.
 
@@ -582,7 +582,7 @@ def check_linked(bridge):
     return {"counter_total": total, "jump": jumps}
 
 
-COUNTER_TS = ROOT / "examples" / "demo" / "assets" / "modules" / "counter" / "counter.ts"
+COUNTER_JS = ROOT / "examples" / "demo" / "assets" / "modules" / "counter" / "counter.js"
 
 REALM_GLOBALS = """(() => {
   const f = document.querySelector('iframe[data-luna-script="example.counter_js"]');
@@ -612,7 +612,7 @@ LIMIT = -6
 # (`a_platform_module_gives_the_same_snapshot_on_luna_js_natively_and_on_the_web`).
 ORBIT_SNAPSHOT = "a3a1ebf4e222f6d8"
 I18N = "import('./pkg/luna_demo.js').then((m) => m.script_i18n())"
-# The example counter's, orbit's and TypeScript gameplay module's two tests each and the mixed
+# The example counter's, orbit's and gameplay module's two tests each and the mixed
 # module's in two forms, on the browser backend and on luna-js.
 SCRIPT_TESTS = 20
 # The mixed module's capability, by form: what its handler runs as, and what it returns.
@@ -629,15 +629,15 @@ def page_json(text):
 
 
 def check_script(bridge, browser):
-    """The example counter script module, TypeScript that the page's App loads from its text and
-    transforms with oxc, runs on the browser backend in its script realm, its typed functions
+    """The example counter script module, JavaScript that the page's App loads from its text,
+    runs on the browser backend in its script realm, its typed functions
     compiled from the library the project's modules link into the engine's module: it spawns a counter,
     steps it and scales it by the gain; the realm has no `Math.random` and `Date` while the
     page keeps them; a reload keeps the counter; a scaled value past u32 faults the module with
-    the position of its `throw` in `counter.ts`; and it loads again. Then the 100k-row timing
+    the position of its `throw` in `counter.js`; and it loads again. Then the 100k-row timing
     gate runs in the page, beside the same system sandboxed on luna-js in the engine module;
     a chunk's host calls and the engine's memory growing mid-chunk work on both; evals run on
-    luna-js, whose Intl formats from the pack's data as native luna-js does; and the example script modules' tests (the TypeScript gameplay module
+    luna-js, whose Intl formats from the pack's data as native luna-js does; and the example script modules' tests (the gameplay module
     `game.combat`'s damage zone among them) run on the browser backend and on luna-js in the
     engine module, where the `platform` orbit example's snapshot hash is the same on both and
     the one native luna-js gives."""
@@ -692,15 +692,15 @@ def check_script(bridge, browser):
     )
     report["reload"] = {"before": before, "after": after}
 
-    # Past u32 the scale system throws: the module faults with the throw's TypeScript position.
+    # Past u32 the scale system throws: the module faults with the throw's position.
     singleton = invoke("script.eval", {"code": f'return luna.registry.singleton("{name}");'})["value"]
     invoke("counter_js.gain.set", {"gain": 2**31})
     wait_for("the module faulting", 10, lambda: (state().get("state") == "faulted", state()))
-    line = next(i for i, l in enumerate(COUNTER_TS.read_text().splitlines(), 1) if "throw new RangeError" in l)
+    line = next(i for i, l in enumerate(COUNTER_JS.read_text().splitlines(), 1) if "throw new RangeError" in l)
     error = listed().get("error") or ""
     report["fault"] = error.splitlines()[:2]
-    if "overflows u32" not in error or f"counter.ts:{line}:" not in error:
-        raise RuntimeError(f"the fault does not name counter.ts:{line}: {error}")
+    if "overflows u32" not in error or f"counter.js:{line}:" not in error:
+        raise RuntimeError(f"the fault does not name counter.js:{line}: {error}")
 
     run_eval(bridge, f'import {{ Gain }} from "{name}";\nluna.registry.set({singleton}, Gain, {{ value: 1 }});')
     invoke("module.enable", {"name": name})
@@ -746,7 +746,7 @@ def check_script(bridge, browser):
 
     # Intl on luna-js in the engine module, from the data the pack holds for its languages: the
     # text native luna-js gives (`a_blob_provider_serves_every_constructor_for_its_languages`).
-    intl = invoke("script.eval", {"code": INTL_EVAL, "lang": "js"})["value"]
+    intl = invoke("script.eval", {"code": INTL_EVAL})["value"]
     report["intl"] = intl
     if intl != INTL_TEXT:
         raise RuntimeError(f"Intl on luna-js in the engine module: {intl!r}, natively {INTL_TEXT!r}")

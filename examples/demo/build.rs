@@ -24,16 +24,16 @@ fn main() {
         println!("cargo::rustc-link-arg-cdylib=-zstack-size={stack}");
         // The compiled form of three script modules, linked into the web build for its page
         // checks to compare the typed tier with.
-        let orbit = "../../crates/luna-script/examples/orbit/orbit.ts";
+        let orbit = "../../crates/luna-script/examples/orbit/orbit.js";
         compile("gate", "gate.js", "src/gate/gate.js", "gate_compiled.rs");
-        compile("example.orbit", "orbit.ts", orbit, "orbit_compiled.rs");
+        compile("example.orbit", "orbit.js", orbit, "orbit_compiled.rs");
         compile("heap", "heap.js", "src/heap/heap.js", "heap_compiled.rs");
         // The project's compiled module (`[module example.counter_js]` of
         // `assets/project.luna`), which the web build runs from its library.
-        let counter = "assets/modules/counter/counter.ts";
+        let counter = "assets/modules/counter/counter.js";
         compile(
             "example.counter_js",
-            "counter.ts",
+            "counter.js",
             counter,
             "counter_compiled.rs",
         );

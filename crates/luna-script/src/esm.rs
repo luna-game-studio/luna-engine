@@ -10,15 +10,13 @@
 
 use std::collections::HashMap;
 
-use oxc_allocator::Allocator;
-use oxc_ast::AstKind;
-use oxc_ast::ast::{
-    Declaration, ExportDefaultDeclarationKind, ImportDeclarationSpecifier, ModuleDeclaration,
-    StringLiteral,
-};
-use oxc_parser::Parser;
-use oxc_semantic::SemanticBuilder;
-use oxc_span::{GetSpan, SourceType, Span};
+use luna_js::syntax::ast::*;
+use luna_js::syntax::scope::SymbolId;
+use luna_js::syntax::visit::{Visit, walk};
+use luna_js::syntax::{Analysis, Arena, Goal, Unbounded};
+
+use crate::edit::{EditMap, Edits};
+use crate::transform::string;
 
 /// A module rewritten as a function.
 pub(crate) struct FunctionModule {
@@ -26,9 +24,7 @@ pub(crate) struct FunctionModule {
     pub(crate) code: String,
     /// The modules it imports, by the names `link` gave, in source order.
     pub(crate) imports: Vec<String>,
-    source: String,
-    /// Per edit: its start and end in `source`, then in `code`.
-    edits: Vec<[usize; 4]>,
+    map: EditMap,
 }
 
 const HEADER: &str = "(function (__luna_import, __luna_exports) {\"use strict\"; ";
@@ -37,8 +33,44 @@ fn quote(s: &str) -> String {
     serde_json::Value::from(s).to_string()
 }
 
-fn specifier(s: &StringLiteral) -> String {
-    s.value.as_str().unwrap_or_default().to_string()
+/// Rewrites every reference to an imported binding outside `removed` as the expression that
+/// reads it.
+struct References<'s, 'a> {
+    analysis: &'s Analysis<'a>,
+    imported: &'s HashMap<SymbolId, String>,
+    removed: &'s [Span],
+    edits: &'s mut Edits,
+}
+
+impl References<'_, '_> {
+    /// The expression that reads the imported binding `id` refers to, where it is rewritten.
+    fn value(&self, id: &IdentifierReference) -> Option<&String> {
+        let r = id.reference_id.get()?;
+        let value = self.imported.get(&self.analysis.get_reference(r).symbol?)?;
+        let span = id.span;
+        let removed = (self.removed.iter()).any(|s| s.start <= span.start && span.end <= s.end);
+        (!removed).then_some(value)
+    }
+}
+
+impl<'a> Visit<'a> for References<'_, 'a> {
+    fn visit_object_property(&mut self, it: &'a ObjectProperty<'a>) {
+        if let (true, Expression::Identifier(id)) = (it.shorthand, &it.value)
+            && let Some(value) = self.value(id)
+        {
+            let text = format!("{}: {value}", id.name);
+            self.edits.replace(it.span.start, it.span.end, text);
+            return;
+        }
+        walk::walk_object_property(self, it);
+    }
+
+    fn visit_identifier_reference(&mut self, it: &'a IdentifierReference<'a>) {
+        if let Some(value) = self.value(it) {
+            let value = value.clone();
+            self.edits.replace(it.span.start, it.span.end, value);
+        }
+    }
 }
 
 /// Rewrites `js`, ES module `name`, as a function; `link` names the module an import
@@ -48,23 +80,10 @@ pub(crate) fn function_module(
     js: &str,
     link: impl Fn(&str) -> Option<String>,
 ) -> Result<FunctionModule, String> {
-    crate::transform::fits_the_stack(name, js, true)?;
-    let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, js, SourceType::mjs()).parse();
-    if let Some(e) = parsed.diagnostics.errors().next() {
-        return Err(format!("{name}: {}", e.message));
-    }
-    let program = parsed.program;
-    let semantic = SemanticBuilder::new()
-        .with_build_nodes(true)
-        .build(&program)
-        .semantic;
-    let declarations = || {
-        program
-            .body
-            .iter()
-            .filter_map(|s| s.as_module_declaration())
-    };
+    let source = crate::transform::source(name, js)?;
+    let arena = Arena::new();
+    let parsed = crate::transform::parse(&arena, &source, name, Goal::Module, &mut Unbounded)?;
+    let program = &parsed.program;
 
     let mut imports: Vec<String> = Vec::new();
     let mut import = |spec: &str| -> Result<usize, String> {
@@ -78,79 +97,74 @@ pub(crate) fn function_module(
         })
     };
     let member = |k: usize, field: &str| format!("__luna_i{k}[{}]", quote(field));
-    // (start, end, replacement) in `js`.
-    let mut edits: Vec<(u32, u32, String)> = Vec::new();
+    let mut edits = Edits::default();
     let mut removed: Vec<Span> = Vec::new();
-    // Local binding name to the expression that reads it.
-    let mut imported: HashMap<String, String> = HashMap::new();
-    let mut symbols = Vec::new();
-    for d in declarations() {
-        let ModuleDeclaration::ImportDeclaration(d) = d else {
+    // Local binding to the expression that reads it, by name and by symbol.
+    let mut by_name: HashMap<String, String> = HashMap::new();
+    let mut imported: HashMap<SymbolId, String> = HashMap::new();
+    for s in &program.body {
+        let Statement::ImportDeclaration(d) = s else {
             continue;
         };
-        let k = import(&specifier(&d.source))?;
+        let k = import(&string(&d.source))?;
         removed.push(d.span);
         for s in d.specifiers.iter().flatten() {
-            let (local, value) = match s {
-                ImportDeclarationSpecifier::ImportSpecifier(s) => {
-                    (&s.local, member(k, &s.imported.name()))
-                }
-                ImportDeclarationSpecifier::ImportDefaultSpecifier(s) => {
-                    (&s.local, member(k, "default"))
-                }
-                ImportDeclarationSpecifier::ImportNamespaceSpecifier(s) => {
-                    (&s.local, format!("__luna_i{k}"))
-                }
+            let value = match s {
+                ImportDeclarationSpecifier::ImportSpecifier(s) => member(k, &s.imported.name()),
+                ImportDeclarationSpecifier::ImportDefaultSpecifier(_) => member(k, "default"),
+                ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => format!("__luna_i{k}"),
             };
-            imported.insert(local.name.to_string(), value.clone());
-            symbols.push((local.symbol_id(), value));
+            let local = s.local();
+            by_name.insert(local.name.to_string(), value.clone());
+            imported.insert(local.symbol_id(), value);
         }
     }
 
     // (exported name, expression), and modules whose exports are all re-exported.
     let mut exports: Vec<(String, String)> = Vec::new();
     let mut stars = Vec::new();
-    let local = |name: &str| imported.get(name).cloned().unwrap_or_else(|| name.into());
-    for d in declarations() {
-        match d {
-            ModuleDeclaration::ExportDeclaration(d) => {
+    let local = |name: &str| by_name.get(name).cloned().unwrap_or_else(|| name.into());
+    for s in &program.body {
+        match s {
+            Statement::ExportDeclaration(d) => {
                 let decl = &d.declaration;
-                edits.push((d.span.start, decl.span().start, String::new()));
-                let ids = match decl {
-                    Declaration::VariableDeclaration(v) => v
-                        .declarations
-                        .iter()
+                edits.replace(d.span.start, decl.span().start, "");
+                let names: Vec<String> = match decl {
+                    Declaration::VariableDeclaration(v) => (v.declarations.iter())
                         .flat_map(|d| d.id.get_binding_identifiers())
+                        .map(|id| id.name.to_string())
                         .collect(),
-                    other => other.id().into_iter().collect::<Vec<_>>(),
+                    Declaration::FunctionDeclaration(f) => {
+                        f.id.iter().map(|id| id.name.to_string()).collect()
+                    }
+                    Declaration::ClassDeclaration(c) => {
+                        c.id.iter().map(|id| id.name.to_string()).collect()
+                    }
                 };
-                exports.extend(
-                    ids.iter()
-                        .map(|id| (id.name.to_string(), id.name.to_string())),
-                );
+                exports.extend(names.into_iter().map(|n| (n.clone(), n)));
             }
-            ModuleDeclaration::ExportNamedDeclaration(d) => {
+            Statement::ExportNamedDeclaration(d) => {
                 removed.push(d.span);
                 for s in &d.specifiers {
                     exports.push((s.exported.name().to_string(), local(&s.local.name())));
                 }
             }
-            ModuleDeclaration::ExportFromDeclaration(d) => {
-                let k = import(&specifier(&d.source))?;
+            Statement::ExportFromDeclaration(d) => {
+                let k = import(&string(&d.source))?;
                 removed.push(d.span);
                 for s in &d.specifiers {
                     exports.push((s.exported.name().to_string(), member(k, &s.local.name())));
                 }
             }
-            ModuleDeclaration::ExportAllDeclaration(d) => {
-                let k = import(&specifier(&d.source))?;
+            Statement::ExportAllDeclaration(d) => {
+                let k = import(&string(&d.source))?;
                 removed.push(d.span);
                 match &d.exported {
                     Some(n) => exports.push((n.name().to_string(), format!("__luna_i{k}"))),
                     None => stars.push(k),
                 }
             }
-            ModuleDeclaration::ExportDefaultDeclaration(d) => {
+            Statement::ExportDefaultDeclaration(d) => {
                 let start = d.declaration.span().start;
                 let id = match &d.declaration {
                     ExportDefaultDeclarationKind::FunctionDeclaration(f) => f.id.as_ref(),
@@ -158,38 +172,27 @@ pub(crate) fn function_module(
                     _ => None,
                 };
                 if let Some(id) = id {
-                    edits.push((d.span.start, start, String::new()));
+                    edits.replace(d.span.start, start, "");
                     exports.push(("default".into(), id.name.to_string()));
                 } else {
-                    edits.push((d.span.start, start, "const __luna_default = ".into()));
-                    edits.push((d.span.end, d.span.end, ";".into()));
+                    edits.replace(d.span.start, start, "const __luna_default = ");
+                    edits.insert(d.span.end, ";");
                     exports.push(("default".into(), "__luna_default".into()));
                 }
             }
             _ => {}
         }
     }
-    edits.extend(removed.iter().map(|s| (s.start, s.end, String::new())));
-
-    let nodes = semantic.nodes();
-    for (symbol, value) in symbols {
-        for r in semantic.symbol_references(symbol) {
-            let span = semantic.reference_span(r);
-            if removed
-                .iter()
-                .any(|s| s.start <= span.start && span.end <= s.end)
-            {
-                continue;
-            }
-            match nodes.parent_kind(r.node_id()) {
-                AstKind::ObjectProperty(p) if p.shorthand => {
-                    let name = semantic.reference_name(r);
-                    edits.push((p.span.start, p.span.end, format!("{name}: {value}")));
-                }
-                _ => edits.push((span.start, span.end, value.clone())),
-            }
-        }
+    for s in &removed {
+        edits.replace(s.start, s.end, "");
     }
+    References {
+        analysis: &parsed.analysis,
+        imported: &imported,
+        removed: &removed,
+        edits: &mut edits,
+    }
+    .visit_program(program);
 
     let mut head = HEADER.to_string();
     for (name, value) in &exports {
@@ -207,65 +210,21 @@ pub(crate) fn function_module(
              Object.defineProperty(__luna_exports, k, {{ enumerable: true, get: () => __luna_i{k}[k] }}); "
         );
     }
-    let end = js.len() as u32;
-    edits.push((0, 0, head));
-    edits.push((end, end, "\n})".into()));
-    edits.sort_by_key(|e| (e.0, e.1));
-
-    let mut code = String::with_capacity(js.len() + 1024);
-    let mut map = Vec::with_capacity(edits.len());
-    let mut at = 0;
-    for (start, end, text) in edits {
-        let (start, end) = (start as usize, end as usize);
-        if start < at {
-            continue;
-        }
-        code.push_str(&js[at..start]);
-        let from = code.len();
-        code.push_str(&text);
-        map.push([start, end, from, code.len()]);
-        at = end;
-    }
-    code.push_str(&js[at..]);
+    edits.insert(0, head);
+    edits.insert(js.len() as u32, "\n})");
+    let edited = edits.apply(js);
     Ok(FunctionModule {
-        code,
+        code: edited.code,
         imports,
-        source: js.to_string(),
-        edits: map,
+        map: edited.map,
     })
-}
-
-/// The byte offset of `line`, `col` (both from 1, the column in characters) in `text`.
-fn offset(text: &str, line: u32, col: u32) -> Option<usize> {
-    let start = if line <= 1 {
-        0
-    } else {
-        text.match_indices('\n').nth(line as usize - 2)?.0 + 1
-    };
-    let rest = &text[start..];
-    let at = rest.char_indices().nth(col.checked_sub(1)? as usize);
-    Some(start + at.map_or(rest.len(), |(i, _)| i))
-}
-
-/// The line and column (both from 1, the column in characters) of byte `at` in `text`.
-fn line_col(text: &str, at: usize) -> (u32, u32) {
-    let before = &text[..at.min(text.len())];
-    let line = before.matches('\n').count() + 1;
-    let start = before.rfind('\n').map_or(0, |i| i + 1);
-    (line as u32, before[start..].chars().count() as u32 + 1)
 }
 
 impl FunctionModule {
     /// The position in the module's source of `line`, `col` in its function form; a position in
     /// code the rewrite added is the start of what it replaced.
     pub(crate) fn position(&self, line: u32, col: u32) -> Option<(u32, u32)> {
-        let at = offset(&self.code, line, col)?;
-        let source = match self.edits.iter().rev().find(|e| e[2] <= at) {
-            None => at,
-            Some(&[start, _, _, to]) if at < to => start,
-            Some(&[_, end, _, to]) => end + (at - to),
-        };
-        Some(line_col(&self.source, source))
+        self.map.position(line, col)
     }
 }
 
@@ -353,7 +312,8 @@ export function b() { return a() + "b"; }"#;
         let m = function_module("main", js, |s| Some(s.to_string())).unwrap();
         let at = |needle: &str| {
             let i = m.code.find(needle).unwrap();
-            line_col(&m.code, i)
+            let (line, col) = crate::transform::line_col(&m.code, i as u32);
+            (line as u32, col as u32)
         };
         // Line 2 grew and lost its `export `; line 3 is as written.
         let (line, col) = at("throw");

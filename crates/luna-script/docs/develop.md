@@ -1,7 +1,7 @@
 +++
 id = "op.script.develop"
 summary = "Develop a script module with the typed tier: save a file, the module reloads at the next frame, and its typed functions run compiled code without a build."
-keywords = ["script", "typescript", "reload", "watch", "jit", "typed tier", "save", "hot reload"]
+keywords = ["script", "javascript", "reload", "watch", "jit", "typed tier", "save", "hot reload"]
 refs = ["script.list", "script.describe", "module.reload"]
 +++
 
@@ -17,7 +17,8 @@ its library.
    Registry's data stays, the module's own variables are the new load's, and `load()` runs again. A save that
    does not read (a syntax error, an import the manifest does not allow) leaves the module
    running as it was; `script.list` shows the error with its file, line and column until the
-   next save.
+   next save. A tool in watch mode (`tsc --watch`, `esbuild --watch`) writes a file's JavaScript
+   and its source map one after the other; the module reloads once both are saved.
 3. In a build with the typed tier (`jit` of `luna-script::ScriptSettings`: on in debug builds
    unless it is set), the functions `luna-tsc` types completely are compiled in memory at each
    load. `script.list` counts them as `jit`, and `script.describe` of the module lists every

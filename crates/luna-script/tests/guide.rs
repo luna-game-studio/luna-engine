@@ -1,6 +1,6 @@
 //! The scripting guide: its example module works, and every code block of the guide is an
-//! excerpt of the example script modules or of this file, and so is every TypeScript block of
-//! the module-authoring guide (the mixed module's among them).
+//! excerpt of the example script modules or of this file, and so is every script block of the
+//! module-authoring guide (the mixed module's among them).
 
 mod common;
 
@@ -62,12 +62,12 @@ fn every_code_block_of_the_scripting_guide_is_an_excerpt_of_the_examples() {
     let guide = blocks(&root, "docs/guides/scripting.md", |lang| lang != "text");
     // The module-authoring guide's other blocks are sketches in Rust, C and the text format.
     let authoring = blocks(&root, "docs/guides/module-authoring.md", |lang| {
-        lang == "ts"
+        lang == "ts" || lang == "js"
     });
     assert!(guide.len() >= 10, "only {} code blocks found", guide.len());
     assert!(
         !authoring.is_empty(),
-        "the module-authoring guide shows no TypeScript"
+        "the module-authoring guide shows no script"
     );
     for (lang, code) in guide.iter().chain(&authoring) {
         assert!(

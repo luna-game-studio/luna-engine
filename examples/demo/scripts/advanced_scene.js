@@ -19,7 +19,7 @@ import { PhysicsHair } from "luna.physics_hair";
 import { Transform } from "luna.scene";
 
 // A shape entity made from the shape's JSON by the codec entity files use.
-function shape(desc: object): number {
+function shape(desc) {
   const e = luna.registry.spawn([]);
   luna.registry.setBlob(e, blob("luna-scene::value"), utf8(JSON.stringify(desc)));
   luna.api(codec).decode({ entity: e, blob: blob("luna-physics-module::shape").id });
@@ -27,7 +27,7 @@ function shape(desc: object): number {
 }
 
 // A rigid body at `at` owning its shape entity.
-function body(desc: object, at: number[], motion_type: number): number {
+function body(desc, at, motion_type) {
   const s = shape(desc);
   const e = luna.registry.spawn([
     [Transform, { translation: at }],
@@ -38,7 +38,7 @@ function body(desc: object, at: number[], motion_type: number): number {
   return e;
 }
 
-const named: Record<string, number> = {};
+const named = {};
 
 // A chain of five links hanging from a hinge in the world.
 const links = [-5.3, -4.9, -4.5, -4.1, -3.7].map((x) =>
@@ -70,7 +70,7 @@ named.walker = luna.registry.spawn([
 luna.registry.attach(capsule, named.walker);
 
 // Soft bodies, the car and the ragdoll come from the module's presets.
-const make = (id: string, args: object) => luna.invoke(id, args).entity;
+const make = (id, args) => luna.invoke(id, args).entity;
 named.cloth = make("physics.soft.create", { preset: "cloth", position: [-0.5, 3.0, 8.5], size_x: 16, spacing: 0.1 });
 named.rope = make("physics.soft.create", { preset: "rope", position: [-2.6, 3.5, 10.0], segments: 20, length: 1.5 });
 named.balloon = make("physics.soft.create", { preset: "sphere", position: [0.4, 1.0, 10.0], radius: 0.35 });

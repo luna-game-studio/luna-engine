@@ -35,7 +35,7 @@ The manifest is the module manifest in the text format (kind `module`), the same
 
 ```luna
 // The example spin script module's manifest, read before any of its code runs. Its entry file is
-// `spin.ts` beside it.
+// `spin.js` beside it.
 [module game.spin]
 version = "0.1.0"
 provides.labels = [game.spin.rotate]
@@ -61,9 +61,8 @@ The map is the file that the `//# sourceMappingURL=` comment at the end of a `.j
 
 Imports reach only three places, checked before any code runs: `luna` (the runtime), relative paths inside the module's directory (`.ts` and `.js` files import each other), and the **contract module** of a module it depends on (a `[requires]` section, or the provider of a table in `uses.apis`), named after that module. A contract module is generated when the importing module loads, from the running provider: a handle per component and channel of its data contract, named after the part after `::`, and a constant per API table it provides. Importing any other module fails the load and names the missing requirement, so dependencies stay declared:
 
-```ts
+```js
 import { component, f32, system } from "luna";
-import type { Chunk } from "luna";
 import { Transform } from "luna.scene";
 ```
 
@@ -71,16 +70,16 @@ import { Transform } from "luna.scene";
 
 The entry module exports `load()`. Registration (`component`, `channel`, `system`, `api.provide`, `api.use`, `capability`, `singleton`, `symbol`) is valid at its top level and in `load`; called later it throws `luna.Status("WRONG_PHASE")`. The whole of `game.spin`:
 
-```ts
+```js
 /** Radians per second about the entity's Y axis. */
 export const Spin = component("game.spin::Spin", { speed: f32 });
 
-export function load(): void {
+export function load() {
   system({
     name: "game.spin.rotate", stage: "fixed", labels: ["game.spin.rotate"],
     query: { read: [Spin], writeMarked: [Transform] },
     parallel: true,
-    run(chunk: Chunk) {
+    run(chunk) {
       const s = chunk.read(Spin), t = chunk.write(Transform);
       for (let i = 0; i < chunk.len; i++) {
         const speed = s.speed(i);
@@ -104,7 +103,7 @@ It writes `luna-scene::Transform`, another module's input, so its manifest asks 
 
 `component(name, fields, opts)` registers a POD component: fields in declaration order, laid out with C alignment, of the descriptor kinds `u8 u16 u32 i8 i16 i32 f32 f64 bool entity u64 i64`, or `array(kind, n)`. Numbers are JS numbers; `u64` and `i64` are `BigInt`; a `bool` is a JS boolean; an `entity` is a number, exact because entity ids stay below 2^53. `opts` gives `default` values and `flags` (`output`, `transient`, `rollback`). `channel(name, fields, { capacity, payloadBytes })` registers an event channel whose record is that layout. Each returns a **handle**: the name, the id and the layout, which the module exports so tests, eval and other scripts import it through the contract module:
 
-```ts
+```js
 export const Counter = component("example.counter_js::Counter", { value: u32 });
 export const Scaled = component("example.counter_js::Scaled", { value: u32 });
 export const Gain = component("example.counter_js::Gain", { value: u32 }, { default: { value: 1 } });
@@ -125,12 +124,12 @@ Names follow `<module>::<Type>` and the manifest's `contract.*` lines list them;
 
 A system that sends one event per row:
 
-```ts
+```js
   system({
     name: "example.counter_js.increment",
     query: { write: [Counter] },
     sends: [Stepped],
-    run(chunk: Chunk) {
+    run(chunk) {
       const c = chunk.write(Counter);
       for (let i = 0; i < chunk.len; i++) {
         const v = c.value(i) + 1;
@@ -143,13 +142,13 @@ A system that sends one event per row:
 
 A system that runs once per fixed step, on the one row of the `luna-ecs::FixedTime` query (the `luna.core` singleton), and follows a channel: `chunk.events(ch, since)` returns the records from cursor `since` on, with the record's accessors, `seq(i)`, `step(i)` (the fixed step it was sent in) and `next`, the cursor to read from next. `chunk.get` returns a plain object of the fields (array fields as arrays) or `undefined`, and writes beyond the query are commands:
 
-```ts
+```js
   // Membership follows trigger edges, never a scan of all entities.
   system({
     name: "game.combat.track", stage: "fixed", after: ["luna.physics.events"],
     query: { read: [FixedTime] },
     reads: [Tags, DamageZone, Inside], writes: [Inside], readsEvents: [TriggerEvent],
-    run(chunk: Chunk) {
+    run(chunk) {
       const ev = chunk.events(TriggerEvent, triggers);
       triggers = ev.next;
 ```
@@ -173,7 +172,7 @@ uses.apis = [{name = luna.physics.query.v1, minor = 0}]
 
 **Use.** `api.use(table)` in `load` takes the contract module's constant (or the table's name) and returns a wrapper whose entries take the input record and return the output record (reused by the next call of the same entry); a negative status throws `luna.Status`. The host knows the call in progress, so the wrapper takes no chunk. An `exclusive` entry called from a chunk throws `WRONG_PHASE`; a chunk calls `chunk` entries:
 
-```ts
+```js
         const hit = physics.raycast({
           origin: [t.translation(i, 0), t.translation(i, 1), t.translation(i, 2)],
           direction: [0, 0, 1], max_distance: tu.range(i),
@@ -182,15 +181,15 @@ uses.apis = [{name = luna.physics.query.v1, minor = 0}]
 
 **Provide.** `api.provide(name, impl)` registers the table described by `api/<name>.luna`: `impl[entry](cx, input)` returns the output record or fills `cx.out`, and a thrown `luna.Status` is the caller's status, without a fault. A `chunk` entry's `cx.registry.get` reads only the module's own components (a parallel caller may be writing any other column); an `exclusive` entry also gets `cx.commands`, `cx.send` and `cx.api`, with its commands applied when it returns:
 
-```ts
+```js
   api.provide("game.turret.v1", {
-    state(cx: ApiContext, { turret: e }: { turret: Entity }) {
+    state(cx, { turret: e }) {
       const t = turret(cx, e);
       return { target: t.target, shots: t.shots, cooldown: t.cooldown };
     },
-    reload(cx: ApiContext, { turret: e, cooldown }: { turret: Entity; cooldown: number }) {
+    reload(cx, { turret: e, cooldown }) {
       const t = turret(cx, e);
-      cx.commands!.insert(e, Turret, { ...t, cooldown });
+      cx.commands.insert(e, Turret, { ...t, cooldown });
       return { shots: t.shots };
     },
   });
@@ -202,15 +201,15 @@ Rust modules call a script's table through `api_facade!` exactly as any other pr
 
 Plain data edits and API entries need no capability: agents reach every component through `luna.registry` and every entry through `luna.api(name)` in `script.eval`. Register one only for what eval cannot do from inside the invoke boundary (module-authoring §7). `capability(desc, handler)` takes the descriptor (`id`, `summary`, `effects`, `args` as a JSON schema or the short form `{ name: type }`, `examples`) and a handler of `cx` and the arguments; `cx.registry.get` reads, `cx.commands` and `cx.send` are checked against the module's grants, `cx.api(table)` returns a wrapper `load` made, and `cx.invoke(id, args)` runs another capability whose area the manifest's `grants.invoke` names. The returned value is the result; a thrown `luna.Status` is the error:
 
-```ts
+```js
   capability({
     id: "counter_js.spawn", effects: "mutating",
     summary: "Spawns `count` counters starting at 0; returns their entities.",
     args: { count: "integer" },
     examples: [{ args: { count: 2 }, note: "spawn two counters" }],
-  }, (cx: CapabilityContext, { count }: { count: number }) => {
+  }, (cx, { count }) => {
     if (!(count >= 1 && count <= 10000)) throw new Status("INVALID", "`count` must be 1 to 10000");
-    const entities: Entity[] = [];
+    const entities = [];
     for (let i = 0; i < count; i++) {
       entities.push(cx.commands.spawn([[Counter, { value: 0 }], [Scaled, { value: 0 }]]));
     }
@@ -283,15 +282,14 @@ The runtime enforces what is cheap (registration outside `load` is `WRONG_PHASE`
 
 A module's tests are `*.test.ts` files in its directory. Each `test_*` export runs in a fresh App and gets `t`: `t.registry` (reads, and writes applied at once, as `luna.registry` in `script.eval`), `t.api(table)`, `t.invoke(id, args)`, `t.update(n)` (frames), `t.fixed(n)` (fixed steps), `t.assert(ok, message?)` and `t.equal(actual, expected, message?)`. A test imports the module through its contract module, by the module's name:
 
-```ts
-import type { Test } from "luna";
+```js
 import { Transform } from "luna.scene";
 import { Spin } from "game.spin";
 
-export function test_a_half_turn_per_second_turns_half_way_in_a_second(t: Test): void {
+export function test_a_half_turn_per_second_turns_half_way_in_a_second(t) {
   const e = t.registry.spawn([[Transform, {}], [Spin, { speed: Math.PI }]]);
   t.fixed(60);
-  const [x, y, z, w] = t.registry.get(e, Transform)!.rotation;
+  const [x, y, z, w] = t.registry.get(e, Transform).rotation;
   t.assert(Math.abs(x) + Math.abs(z) + Math.abs(w) < 1e-4 && Math.abs(Math.abs(y) - 1) < 1e-4,
     `rotation ${[x, y, z, w]}`);
 }

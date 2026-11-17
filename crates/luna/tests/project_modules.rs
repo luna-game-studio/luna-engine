@@ -177,12 +177,12 @@ const COUNTER_FILES: [(&str, &str); 3] = [
         include_str!("../../luna-script/tests/library/counter/counter.luna"),
     ),
     (
-        "scripts/counter/counter.ts",
-        include_str!("../../luna-script/tests/library/counter/counter.ts"),
+        "scripts/counter/counter.js",
+        include_str!("../../luna-script/tests/library/counter/counter.js"),
     ),
     (
-        "scripts/counter/lib/memory.ts",
-        include_str!("../../luna-script/tests/library/counter/lib/memory.ts"),
+        "scripts/counter/lib/memory.js",
+        include_str!("../../luna-script/tests/library/counter/lib/memory.js"),
     ),
 ];
 
@@ -421,7 +421,7 @@ fn luna_module_build_refreshes_contracts_generates_crates_and_builds_each_compil
         ok && out.contains("game.combat: 2 compiled, 1 interpreted"),
         "{out}"
     );
-    assert!(out.contains("'combat.ts#load' runs interpreted"), "{out}");
+    assert!(out.contains("'combat.js#load' runs interpreted"), "{out}");
 }
 
 #[test]

@@ -63,17 +63,17 @@ export function load() {
 }
 "#;
 
-const TESTED_TESTS: &str = r#"import type { Test } from "luna";
+const TESTED_TESTS: &str = r#"
 import { N } from "t.tested";
 
-export function test_counts_fixed_steps(t: Test): void {
+export function test_counts_fixed_steps(t) {
   const e = t.registry.spawn([[N, { n: 0 }]]);
   t.fixed(3);
   t.equal(t.registry.get(e, N)?.n, 3);
 }
 
-export function test_fails(t: Test): void {
-  const two: number = 1 + 1;
+export function test_fails(t) {
+  const two = 1 + 1;
   t.equal(two, 3, "arithmetic");
 }
 "#;
@@ -82,15 +82,15 @@ export function test_fails(t: Test): void {
 fn a_script_test_failure_reports_its_typescript_position() {
     let make_app = || {
         let mut app = app();
-        ts(&mut app, "t.tested", "", TESTED).unwrap();
+        script(&mut app, "t.tested", "", TESTED).unwrap();
         app
     };
-    let files = [("main.ts", TESTED), ("main.test.ts", TESTED_TESTS)];
+    let files = [("main.js", TESTED), ("main.test.js", TESTED_TESTS)];
     let problems = run_script_tests(make_app, "t.tested", files).unwrap_err();
     let line = TESTED_TESTS
         .lines()
         .position(|l| l.contains("\"arithmetic\""));
-    let at = format!("main.test.ts:{}:", line.unwrap() + 1);
+    let at = format!("main.test.js:{}:", line.unwrap() + 1);
     assert_eq!(problems.len(), backends().len(), "{problems:#?}");
     for p in &problems {
         assert!(p.contains("test_fails") && p.contains(&at), "{p}");
@@ -126,7 +126,7 @@ fn the_example_counter_counts_scales_and_sends() {
     assert_eq!(app.registry.read_events(&mut cursor).unwrap().count(), 8);
     assert_eq!(
         listed(&mut app, "example.counter_js")["entry"],
-        "counter.ts"
+        "counter.js"
     );
 }
 
@@ -144,7 +144,7 @@ fn the_example_counter_faults_at_its_typescript_line_when_a_scaled_value_overflo
         state(&app, "example.counter_js"),
         Some(ModuleState::Faulted)
     );
-    let ts = include_str!("../../../examples/demo/assets/modules/counter/counter.ts");
+    let ts = include_str!("../../../examples/demo/assets/modules/counter/counter.js");
     let line = ts
         .lines()
         .position(|l| l.contains("throw new RangeError"))
@@ -152,7 +152,7 @@ fn the_example_counter_faults_at_its_typescript_line_when_a_scaled_value_overflo
         + 1;
     let error = listed(&mut app, "example.counter_js")["error"].to_string();
     assert!(error.contains("overflows u32"), "{error}");
-    assert!(error.contains(&format!("counter.ts:{line}:")), "{error}");
+    assert!(error.contains(&format!("counter.js:{line}:")), "{error}");
 }
 
 #[test]

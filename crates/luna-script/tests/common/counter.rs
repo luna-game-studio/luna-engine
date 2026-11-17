@@ -12,21 +12,21 @@ use super::*;
 
 pub const MODULE: &str = "example.counter_js";
 
-pub const INCREMENT: &str = "counter.ts#load/system[example.counter_js.increment].run";
+pub const INCREMENT: &str = "counter.js#load/system[example.counter_js.increment].run";
 
-pub const SCALE: &str = "counter.ts#load/system[example.counter_js.scale].run";
+pub const SCALE: &str = "counter.js#load/system[example.counter_js.scale].run";
 
-pub const CLOCK: &str = "counter.ts#load/system[example.counter_js.clock].run";
+pub const CLOCK: &str = "counter.js#load/system[example.counter_js.clock].run";
 
-pub const EDGES: &str = "counter.ts#load/system[example.counter_js.edges].run";
+pub const EDGES: &str = "counter.js#load/system[example.counter_js.edges].run";
 
-pub const GAIN_SET: &str = "counter.ts#load/capability[counter_js.gain.set]";
+pub const GAIN_SET: &str = "counter.js#load/capability[counter_js.gain.set]";
 
-pub const SCALED: &str = "counter.ts#scaled";
+pub const SCALED: &str = "counter.js#scaled";
 
-pub const SCALED_SUM: &str = "counter.ts#load/capability[counter_js.scaled_sum]";
+pub const SCALED_SUM: &str = "counter.js#load/capability[counter_js.scaled_sum]";
 
-pub const SPAWN_COUNTER: &str = "counter.ts#spawnCounter";
+pub const SPAWN_COUNTER: &str = "counter.js#spawnCounter";
 
 pub fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -63,7 +63,7 @@ pub fn install(test: &str) -> (PathBuf, PathBuf) {
     std::fs::create_dir_all(&dir).unwrap();
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/library/counter");
     std::fs::create_dir_all(dir.join("lib")).unwrap();
-    for f in ["counter.luna", "counter.ts", "lib/memory.ts"] {
+    for f in ["counter.luna", "counter.js", "lib/memory.js"] {
         std::fs::copy(fixture.join(f), dir.join(f)).unwrap();
     }
     let lib = dir.join(format!("counter.{}", std::env::consts::DLL_EXTENSION));
@@ -122,11 +122,11 @@ pub fn play(app: &mut App) {
     }
 }
 
-/// Replaces `from` with `to` in the installed `counter.ts` beside `manifest`.
+/// Replaces `from` with `to` in the installed `counter.js` beside `manifest`.
 pub fn edit(manifest: &Path, from: &str, to: &str) {
-    let path = manifest.with_extension("ts");
+    let path = manifest.with_extension("js");
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.contains(from), "counter.ts has no {from:?}");
+    assert!(text.contains(from), "counter.js has no {from:?}");
     std::fs::write(&path, text.replacen(from, to, 1)).unwrap();
 }
 

@@ -52,25 +52,26 @@ command = "esbuild <files> --bundle --format=esm --target=es2020 --external:luna
 modules = ["bundle"]
 
 # Each module's directory under a tool's, the directory its TypeScript is in, and the files
-# the tool is given.
+# the tool is given. The example modules are JavaScript; their TypeScript here is how they were
+# written before, the source these tools are given.
 [module.counter]
-source = "examples/demo/assets/modules/counter"
+source = "crates/luna-tsc/tests/emitted/src/counter"
 files = ["counter.ts", "counter.test.ts"]
 
 [module.orbit]
-source = "crates/luna-script/examples/orbit"
+source = "crates/luna-tsc/tests/emitted/src/orbit"
 files = ["orbit.ts", "orbit.test.ts"]
 
 [module.spin]
-source = "crates/luna-script/examples/guide"
+source = "crates/luna-tsc/tests/emitted/src/spin"
 files = ["spin.ts", "spin.test.ts"]
 
 [module.turret]
-source = "crates/luna-script/examples/turret"
+source = "crates/luna-tsc/tests/emitted/src/turret"
 files = ["turret.ts", "turret.test.ts"]
 
 [module."game.combat"]
-source = "examples/gameplay/scripts/combat"
+source = "crates/luna-tsc/tests/emitted/src/game.combat"
 files = ["combat.ts", "combat.test.ts"]
 
 # Not example modules: the forms the examples do not hold, written for this corpus.

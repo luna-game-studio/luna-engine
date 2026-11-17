@@ -7,18 +7,21 @@ use std::collections::BTreeSet;
 
 use serde_json::json;
 
-use oxc_allocator::Allocator;
-use oxc_ast::ast::{Declaration, Statement};
-use oxc_parser::Parser;
-use oxc_span::SourceType;
+use luna_js::syntax::ast::{Declaration, Statement};
+use luna_js::syntax::{Arena, Context, Goal, Source, Unbounded, parse};
 
-/// The values (not types) a module exports by declaration.
+/// The values a JavaScript module exports by declaration.
 fn value_exports(path: &str, text: &str) -> BTreeSet<String> {
-    let allocator = Allocator::default();
-    let source_type = SourceType::from_path(path).unwrap();
-    let parsed = Parser::new(&allocator, text, source_type).parse();
-    let errors: Vec<_> = parsed.diagnostics.errors().map(|e| e.to_string()).collect();
-    assert!(errors.is_empty(), "{path}: {errors:?}");
+    let source = Source::new(text).unwrap();
+    let arena = Arena::new();
+    let parsed = parse(
+        &arena,
+        &source,
+        Goal::Module,
+        &Context::default(),
+        &mut Unbounded,
+    );
+    let parsed = parsed.unwrap_or_else(|e| panic!("{path}: {e:?}"));
     let mut names = BTreeSet::new();
     for s in &parsed.program.body {
         let Statement::ExportDeclaration(e) = s else {
@@ -38,16 +41,42 @@ fn value_exports(path: &str, text: &str) -> BTreeSet<String> {
             Declaration::ClassDeclaration(c) => {
                 names.extend(c.id.as_ref().map(|i| i.name.to_string()));
             }
-            _ => {}
         }
     }
     names
 }
 
+/// The values declarations export: each `export declare const`, `function` or `class`.
+fn declared_values(text: &str) -> BTreeSet<String> {
+    let kinds = [
+        "export declare const ",
+        "export declare function ",
+        "export declare class ",
+    ];
+    let names = text.lines().filter_map(|line| {
+        let rest = kinds.iter().find_map(|k| line.strip_prefix(k))?;
+        let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'));
+        Some(rest[..end.unwrap_or(rest.len())].to_string())
+    });
+    names.collect()
+}
+
+/// Compares generated declarations with the expected file `tests/declarations/<name>`;
+/// `LUNA_WRITE_DECLARATIONS=1` writes the file instead.
+fn expected(name: &str, text: &str) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/declarations");
+    if std::env::var_os("LUNA_WRITE_DECLARATIONS").is_some() {
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join(name), text).unwrap();
+    }
+    let want = std::fs::read_to_string(path.join(name)).unwrap_or_default();
+    assert_eq!(text, want, "{name} is not the expected declarations");
+}
+
 #[test]
 fn luna_d_ts_matches_the_runtime() {
     let runtime = value_exports("luna.js", include_str!("../src/runtime/luna.js"));
-    let declared = value_exports("luna.d.ts", luna_script::LUNA_D_TS);
+    let declared = declared_values(luna_script::LUNA_D_TS);
     assert!(runtime.contains("component") && runtime.contains("Status"));
     assert_eq!(runtime, declared);
 }
@@ -150,7 +179,7 @@ fn cx_api_and_api_use_of_a_table_name_are_typed_by_the_table() {
         "{text}"
     );
     assert!(text.contains("export interface QueryEntries {\n"), "{text}");
-    value_exports("luna.physics.d.ts", &text);
+    expected("luna.physics.d.ts", &text);
 }
 
 #[test]
@@ -172,43 +201,39 @@ fn lib_globals() -> (
     BTreeSet<String>,
     std::collections::BTreeMap<String, BTreeSet<String>>,
 ) {
-    use oxc_ast::ast::{PropertyKey, TSSignature};
     let mut app = common::app();
     let files = luna_script::declarations(&mut app);
     let lib = files.iter().find(|(f, _)| f == "lib.luna.d.ts");
     let (_, text) = lib.expect("lib.luna.d.ts is among the declarations");
-    let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, text, SourceType::d_ts()).parse();
-    let errors: Vec<_> = parsed.diagnostics.errors().map(|e| e.to_string()).collect();
-    assert!(errors.is_empty(), "{errors:?}");
+    let name = |rest: &str| {
+        let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'));
+        rest[..end.unwrap_or(rest.len())].to_string()
+    };
     let mut values = BTreeSet::new();
     let mut interfaces: std::collections::BTreeMap<String, BTreeSet<String>> = Default::default();
-    for s in &parsed.program.body {
-        match s {
-            Statement::VariableDeclaration(v) => {
-                let ids = v
-                    .declarations
-                    .iter()
-                    .filter_map(|d| d.id.get_identifier_name());
-                values.extend(ids.map(|n| n.to_string()));
+    let mut open: Option<String> = None;
+    for line in text.lines() {
+        if let Some(rest) = ["declare var ", "declare function "]
+            .iter()
+            .find_map(|k| line.strip_prefix(k))
+        {
+            values.insert(name(rest));
+        } else if let Some(rest) = line.strip_prefix("interface ") {
+            open = Some(name(rest));
+        } else if line.starts_with('}') {
+            open = None;
+        } else if let Some(interface) = &open
+            && let Some(member) = line.strip_prefix("    ")
+            && !member.starts_with([' ', '/', '*', '[', '('])
+        {
+            let member = member.strip_prefix("readonly ").unwrap_or(member);
+            let member = name(member);
+            if !member.is_empty() {
+                interfaces
+                    .entry(interface.clone())
+                    .or_default()
+                    .insert(member);
             }
-            Statement::FunctionDeclaration(f) => {
-                values.extend(f.id.as_ref().map(|i| i.name.to_string()));
-            }
-            Statement::TSInterfaceDeclaration(i) => {
-                let members = interfaces.entry(i.id.name.to_string()).or_default();
-                for m in &i.body.body {
-                    let key = match m {
-                        TSSignature::TSPropertySignature(p) => &p.key,
-                        TSSignature::TSMethodSignature(m) => &m.key,
-                        _ => continue,
-                    };
-                    if let PropertyKey::StaticIdentifier(k) = key {
-                        members.insert(k.name.to_string());
-                    }
-                }
-            }
-            _ => {}
         }
     }
     (values, interfaces)

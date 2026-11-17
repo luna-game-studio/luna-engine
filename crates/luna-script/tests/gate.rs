@@ -266,21 +266,21 @@ fn a_script_api_call_from_a_chunk_takes_at_most_0_74_us_on_luna_js() {
 #[test]
 #[ignore = "timing gate: release build, pinned"]
 fn transforming_the_turret_script_takes_at_most_0_2_ms() {
-    let src = include_str!("../../../research/scripting-bench/scripts/turret.ts");
+    let src = include_str!("../examples/turret/turret.js");
     for _ in 0..50 {
-        luna_script::transform("turret.ts", src).unwrap();
+        luna_script::transform("turret.js", src).unwrap();
     }
     let mut times: Vec<f64> = (0..500)
         .map(|_| {
             let t = Instant::now();
-            luna_script::transform("turret.ts", src).unwrap();
+            luna_script::transform("turret.js", src).unwrap();
             t.elapsed().as_secs_f64() * 1e3
         })
         .collect();
     times.sort_by(f64::total_cmp);
     let median = times[times.len() / 2];
     let size = src.len();
-    println!("turret.ts ({size} bytes) to JavaScript with a source map: {median:.4} ms");
+    println!("turret.js ({size} bytes) read and rewritten: {median:.4} ms");
     assert!(median <= 0.2, "{median:.4} ms");
 }
 
@@ -575,7 +575,7 @@ fn a_compiled_100k_row_two_column_system_takes_at_most_twice_rust_and_0_3_ms() {
     assert!(compiled <= 0.3, "{compiled:.3} ms per frame");
 }
 
-/// The counter's `scale` system (`examples/demo/assets/modules/counter/counter.ts`) in the update
+/// The counter's `scale` system (`examples/demo/assets/modules/counter/counter.js`) in the update
 /// stage, alone.
 const SCALE: &str = r#"
 import { component, singleton, system, u32 } from "luna";

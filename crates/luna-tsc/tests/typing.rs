@@ -916,7 +916,7 @@ fn a_module_is_typed_from_contract_files_without_an_app() {
     std::fs::write(root.join("project.luna"), "[project]\nname = \"Typed\"\n").unwrap();
     let inside = root.join("scripts/combat");
     std::fs::create_dir_all(&inside).unwrap();
-    for file in ["combat.luna", "combat.ts"] {
+    for file in ["combat.luna", "combat.js"] {
         std::fs::copy(manifest.parent().unwrap().join(file), inside.join(file)).unwrap();
     }
     let found = root.join("found");
@@ -939,7 +939,7 @@ fn a_module_built_without_a_contracts_directory_watches_where_its_project_keeps_
     let combat = workspace.join("examples/gameplay/scripts/combat");
     let copy = |dir: &std::path::Path| {
         std::fs::create_dir_all(dir).unwrap();
-        for file in ["combat.luna", "combat.ts"] {
+        for file in ["combat.luna", "combat.js"] {
             std::fs::copy(combat.join(file), dir.join(file)).unwrap();
         }
     };

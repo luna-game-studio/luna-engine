@@ -1,9 +1,9 @@
 //! The front: a script module's functions, each with a stable key.
 //!
 //! A **key** names a function by where it is registered or declared, never by its position:
-//! `combat.ts#load/system[game.combat.track].run` for the `run` of a system, `…/capability[id]`
+//! `combat.js#load/system[game.combat.track].run` for the `run` of a system, `…/capability[id]`
 //! for a capability's handler, `…/api[table].entry` for an entry of a table the module
-//! provides, and `turret.ts#aim` or `turret.ts#load/aim` for a function declared (or bound to a
+//! provides, and `turret.js#aim` or `turret.js#load/aim` for a function declared (or bound to a
 //! `const`) by name, at the top level or inside another keyed function. Functions with no such
 //! name have no key: they are part of the function around them.
 

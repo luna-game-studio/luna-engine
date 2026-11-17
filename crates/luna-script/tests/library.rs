@@ -33,7 +33,7 @@ fn a_library_built_from_the_module_as_it_is_loaded_runs_every_function_it_compil
     let (manifest, lib) = install("runs");
     let mut compiled = counter(&manifest, Some(Library::File(lib)));
     // The test library is written by hand; its build script writes the fingerprint of
-    // `counter.ts` and `lib/memory.ts` into its description.
+    // `counter.js` and `lib/memory.js` into its description.
     let listed = listed(&mut compiled, MODULE);
     assert_eq!(listed["library_error"], Value::Null, "{listed}");
     for key in COMPILED {
@@ -60,9 +60,9 @@ fn a_library_built_by_another_compiler_is_stale() {
     all_stale(&mut app);
 }
 
-/// `counter.ts` with function `scaled` (and its doc comment) moved to the end of the file.
+/// `counter.js` with function `scaled` (and its doc comment) moved to the end of the file.
 fn move_scaled_down(manifest: &Path) {
-    let path = manifest.with_extension("ts");
+    let path = manifest.with_extension("js");
     let text = std::fs::read_to_string(&path).unwrap();
     let start = text.find("/** Counter `e`'s value times").unwrap();
     let end = start + text[start..].find("\n}\n").unwrap() + 3;
@@ -118,12 +118,12 @@ fn a_comment_a_space_or_an_edit_of_another_file_makes_the_whole_library_stale() 
     let edits = [
         (
             "comment",
-            "counter.ts",
+            "counter.js",
             body,
             "const v = value * gain; // scaled",
         ),
-        ("space", "counter.ts", body, "const v = value  * gain;"),
-        ("other", "lib/memory.ts", "export", "/* kept */ export"),
+        ("space", "counter.js", body, "const v = value  * gain;"),
+        ("other", "lib/memory.js", "export", "/* kept */ export"),
     ];
     for (name, file, from, to) in edits {
         let (manifest, lib) = install(name);
@@ -262,7 +262,7 @@ fn a_fault_in_compiled_code_names_the_typescript_file_line_and_column() {
         compiled.starts_with("PANIC: RangeError: counter "),
         "{compiled}"
     );
-    assert!(compiled.contains("at scaled (counter.ts:"), "{compiled}");
+    assert!(compiled.contains("at scaled (counter.js:"), "{compiled}");
     assert_eq!(first_two_lines(&compiled), first_two_lines(&interpreted));
 }
 
