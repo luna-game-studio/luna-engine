@@ -540,3 +540,15 @@ fn an_eval_in_the_body_declares_a_var_named_as_a_parameter_in_the_bodys_scope() 
         "11 11 function\n11 function 11\n11,4,true,4\nSyntaxError SyntaxError\n"
     );
 }
+
+#[test]
+fn a_var_arguments_an_eval_of_the_body_declares_is_what_the_body_reads_as_arguments() {
+    let printed = run("print((function (b = 1) { eval('var arguments = 3'); return arguments; })());
+         print((function (b) { eval('var arguments = 3'); return arguments; })());
+         print((function (b = 1) { eval('var arguments = 3'); return eval('arguments'); })());
+         print((function (b = 1) { eval('var arguments = 3'); return (() => arguments)(); })());
+         print((function (b = () => arguments) { eval('var arguments = 3'); return typeof b(); })());
+         print((function* (b = 1) { eval('var arguments = 3'); yield arguments; })().next().value);
+         (async function (b = 1) { eval('var arguments = 3'); print(arguments); })();");
+    assert_eq!(printed, "3\n3\n3\n3\nobject\n3\n3\n");
+}

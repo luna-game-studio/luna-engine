@@ -672,7 +672,11 @@ impl<'a> Compiler<'a, '_> {
             && let Some((var, owner)) = self.arguments_binding()
         {
             let name = self.name_const("arguments");
-            let objects = self.objects_inside(Some(owner));
+            let mut objects = self.objects_inside(Some(owner));
+            // In the body, the binding is behind what the body's evals declare, as a
+            // parameter is.
+            let body = self.dynamic.iter().filter(|(object, _)| *object == owner);
+            objects.extend(body.skip(1).map(|(_, id)| *id));
             let found = self.find(&objects, name);
             return Resolved {
                 var,
