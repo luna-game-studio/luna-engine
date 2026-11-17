@@ -38,6 +38,17 @@ impl Source {
         }
     }
 
+    /// The size in bytes of the file at `path`, when it is one of the module's.
+    fn size(&self, path: &str) -> Option<u64> {
+        match self {
+            Source::Dir(dir) => {
+                let p = dir.join(luna_app::module_path(path)?);
+                std::fs::metadata(p).ok().map(|m| m.len())
+            }
+            Source::Files(files) => files.get(path).map(|t| t.len() as u64),
+        }
+    }
+
     fn has(&self, path: &str) -> bool {
         match self {
             Source::Dir(dir) => luna_app::module_path(path).is_some_and(|p| dir.join(p).is_file()),
@@ -162,16 +173,24 @@ impl Program {
                 return Err(why.clone());
             }
             if let (true, Some(url)) = (path.ends_with(".js"), &t.map_url) {
+                let mut budget = program.budget();
                 let maps = &mut program.maps_read;
+                let room = program.room;
                 let beside = |url: &str| {
                     let file = source.relative(&path, url);
                     let outside = format!("`{url}` is not a file in the module's directory");
                     let file = file.map_err(|_| outside)?;
+                    // Not read at all when its text alone is past the module's memory.
+                    if room.is_some_and(|r| source.size(&file).is_some_and(|n| n > r as u64)) {
+                        return Err(format!(
+                            "`{file}` is larger than the module's memory may hold"
+                        ));
+                    }
                     let text = source.read(&file)?;
                     maps.push(file.clone());
                     Ok((text, file))
                 };
-                match tool_map(url, beside) {
+                match tool_map(url, beside, &mut *budget) {
                     Ok((map, file)) => {
                         let from = file.unwrap_or_else(|| path.clone());
                         program.tools.insert(path.clone(), (map, from));

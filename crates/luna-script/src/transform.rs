@@ -847,6 +847,7 @@ pub(crate) fn author(tool: &ToolMap, line: u32, col: u32) -> Option<(String, u32
 pub(crate) fn tool_map(
     url: &str,
     read: impl FnOnce(&str) -> Result<(String, String), String>,
+    budget: &mut dyn Budget,
 ) -> Result<(SourceMap, Option<String>), String> {
     let (json, file, named) = match url.strip_prefix("data:") {
         Some(data) => {
@@ -864,7 +865,7 @@ pub(crate) fn tool_map(
             (json, Some(file), format!("source map `{path}`"))
         }
     };
-    match SourceMap::from_json(&json) {
+    match SourceMap::from_json(&json, budget) {
         Ok(map) => Ok((map, file)),
         Err(e) => Err(format!("its {named} does not parse: {e}")),
     }

@@ -11,7 +11,7 @@ use luna_abi::status;
 use luna_app::{App, Boundary, CapError, Effects, Grants, Limits};
 use luna_ecs::{ChannelId, Registry};
 use luna_js::syntax::ast::Statement;
-use luna_js::syntax::{Arena, Goal, Unbounded};
+use luna_js::syntax::{Arena, Goal};
 use serde_json::Value;
 
 use crate::contract::ContractModule;
@@ -133,12 +133,13 @@ fn concrete(app: &App, mut grants: Grants) -> Grants {
 /// `code` as the body of the default export, an async function of `luna`, with the map of
 /// its positions back to `code`. Its import declarations move after the function, where a
 /// module may have them, and their text is blanked in place, to a `;`. Code that does not parse is an
-/// error with its position in `code`.
-fn wrap(path: &str, code: &str) -> Result<crate::edit::Edited, String> {
+/// error with its position in `code`; so is code whose parse takes more than `room` bytes.
+fn wrap(path: &str, code: &str, room: usize) -> Result<crate::edit::Edited, String> {
     let source = crate::transform::source(path, code)?;
     let arena = Arena::new();
     let goal = Goal::ModuleWithReturn;
-    let parsed = crate::transform::parse(&arena, &source, path, goal, &mut Unbounded)?;
+    let mut room = crate::transform::Room { left: room };
+    let parsed = crate::transform::parse(&arena, &source, path, goal, &mut room)?;
     let mut edits = crate::edit::Edits::default();
     edits.insert(0, "export default async function (luna) {");
     let mut imports = String::new();
@@ -292,10 +293,10 @@ pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
     let boundary = app.boundary(&grants);
 
     let entry = "eval.js".to_string();
-    let wrapped = wrap(&entry, code).map_err(invalid)?;
+    let room = (limits.memory_mb as usize) << 20;
+    let wrapped = wrap(&entry, code, room).map_err(invalid)?;
     let files = BTreeMap::from([(entry.clone(), wrapped.code)]);
     let source = Source::Files(Arc::new(files));
-    let room = (limits.memory_mb as usize) << 20;
     let build = Program::build(&source, &entry, false, false, Some(room), |name| {
         contract(app, name)
     });

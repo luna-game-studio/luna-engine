@@ -1,6 +1,7 @@
 //! Version 3 source maps, as the tools that write a module's JavaScript leave them: read, and
 //! looked up from a position of the JavaScript to the author's file and position.
 
+use luna_js::syntax::Budget;
 use serde_json::Value;
 
 /// A segment of the generated file: its `(line, column)` and the `(source, line, column)` it
@@ -52,9 +53,15 @@ fn vlq(segment: &[u8]) -> Option<Vec<i64>> {
     (shift == 0).then_some(out)
 }
 
+/// Why a map is not read: what reading it takes is past what the module may take.
+const TOO_LARGE: &str = "it takes more memory than the module may have";
+
 impl SourceMap {
-    /// Reads a map from its JSON. An index map (`sections`) is refused.
-    pub(crate) fn from_json(json: &str) -> Result<SourceMap, String> {
+    /// Reads a map from its JSON, with what that takes from `budget`: the JSON's values, about
+    /// its text's size, and the segments, as their list's capacity grows. An index map
+    /// (`sections`) is refused.
+    pub(crate) fn from_json(json: &str, budget: &mut dyn Budget) -> Result<SourceMap, String> {
+        budget.take(json.len()).map_err(|_| TOO_LARGE)?;
         let map: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
         if map.get("sections").is_some() {
             return Err("an index map (`sections`) is not read".into());
@@ -89,6 +96,12 @@ impl SourceMap {
                 };
                 if col < 0 {
                     return Err("a segment's column is negative".into());
+                }
+                if tokens.len() == tokens.capacity() {
+                    let more = tokens.capacity().max(64);
+                    let bytes = more.saturating_mul(std::mem::size_of::<Token>());
+                    budget.take(bytes).map_err(|_| TOO_LARGE)?;
+                    tokens.reserve_exact(more);
                 }
                 tokens.push((line as u32, col as u32, from));
             }
@@ -169,7 +182,7 @@ mod tests {
     fn a_lookup_finds_the_last_segment_at_or_before_the_position_on_its_line() {
         // Line 0: column 0 from a.ts 0:0, column 6 from a.ts 1:2; line 1: column 4 from 2:0.
         let json = r#"{"version":3,"sources":["a.ts"],"names":[],"mappings":"AAAA,MACE;IACF"}"#;
-        let map = SourceMap::from_json(json).unwrap();
+        let map = SourceMap::from_json(json, &mut luna_js::syntax::Unbounded).unwrap();
         assert_eq!(map.lookup(0, 3), Some(("a.ts".into(), 0, 0)));
         assert_eq!(map.lookup(0, 9), Some(("a.ts".into(), 1, 2)));
         assert_eq!(map.lookup(1, 4), Some(("a.ts".into(), 2, 0)));
@@ -186,7 +199,11 @@ mod tests {
             let json = format!(
                 r#"{{"version":3,"sourceRoot":"{root}","sources":["a.ts"],"mappings":"AAAA"}}"#
             );
-            SourceMap::from_json(&json).unwrap().lookup(0, 0).unwrap().0
+            SourceMap::from_json(&json, &mut luna_js::syntax::Unbounded)
+                .unwrap()
+                .lookup(0, 0)
+                .unwrap()
+                .0
         };
         assert_eq!(map("src"), "src/a.ts");
         assert_eq!(map("src/"), "src/a.ts");
@@ -198,9 +215,9 @@ mod tests {
     fn a_map_with_sources_content_reads_and_an_index_map_does_not() {
         let json =
             r#"{"version":3,"sources":["a.ts"],"sourcesContent":["let a = 1;"],"mappings":"AAAA"}"#;
-        assert!(SourceMap::from_json(json).is_ok());
+        assert!(SourceMap::from_json(json, &mut luna_js::syntax::Unbounded).is_ok());
         let index = r#"{"version":3,"sections":[]}"#;
-        let err = SourceMap::from_json(index).unwrap_err();
+        let err = SourceMap::from_json(index, &mut luna_js::syntax::Unbounded).unwrap_err();
         assert!(err.contains("sections"), "{err}");
     }
 }
