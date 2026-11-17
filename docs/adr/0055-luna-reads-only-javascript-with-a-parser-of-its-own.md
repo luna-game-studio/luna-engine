@@ -36,7 +36,7 @@ We chose this because the user decided it on 2026-11-16 (map #396): "remove oxc 
 - **esbuild**: rejected as a part of luna. It is a Go program, and luna could only run it as an outside process. As the author's tool it is welcome, and the corpus already holds its output.
 - **luna drives a pinned `tsc`** (fetched into a cache, a watch process in the editor, a step in builds and packs): proposed first on 2026-11-16 and withdrawn by the user on the same day. Running the tool is the author's business; luna's part is the declarations.
 - **`tsc`'s `checkJs` with JSDoc as a luna feature for JavaScript authors**: not taken. An author may run it against the same generated declarations; luna neither configures nor runs it.
-- **An AST of a new shape**: weighed against one close to oxc's ESTree-like shape. Most of the engine's compiler (`compile/`, about 7,500 lines) and the compiler's checker (`check.rs`, about 5,000 lines) match on oxc's node names. A tree with those names for JavaScript's nodes moves that code by its imports and keeps the code reviewable. The design keeps the shape and drops what JavaScript does not have (`docs/design/js-syntax.md` §4).
+- **An AST of a new shape**: weighed against one close to oxc's ESTree-like shape. Most of the engine's compiler (`compile/`, about 7,500 lines) and the compiler's checker (`check.rs`, about 5,000 lines) match on oxc's node names. A tree with those names for JavaScript's nodes moves that code by its imports and keeps the code reviewable. The design keeps the shape and drops what JavaScript does not have (`docs/design/js-syntax.md` §6.2).
 
 ## Consequences
 

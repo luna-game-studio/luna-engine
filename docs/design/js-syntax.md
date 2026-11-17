@@ -42,7 +42,7 @@ The research crates under `research/` keep oxc: they are not workspace members.
 | Concept | Meaning | Where |
 |---|---|---|
 | `luna_js::syntax` | luna's JavaScript front end: lexer, parser, tree, analysis, early errors, module records | module `syntax` of `luna-js` |
-| Source | a text in WTF-8 with its name and its line table | `luna_js_syntax::Source` |
+| Source | a text in WTF-8 with its name and its line table | `luna_js::syntax::Source` |
 | Goal | what the text is parsed as: a script, a module, an eval's code, a function's parameters or body from text, script code with `return` at top level | `Goal` |
 | Context | what the code around an eval or a function from text allows: `new.target`, `super`, private names, being in parameters or a field initialiser | `Context` |
 | Budget | what the embedder lends a parse: room for its memory and fuel for its work | `trait Budget` |
@@ -70,6 +70,8 @@ The parser is the module `syntax` of `luna-js`, public, beside `front` (which be
 | `nodes` | the node table on request | 0.3k |
 | tests | per production, per early error, per bound; test262's parse phase | 4.5k |
 
+About 19,500 lines with tests; the code alone about 15,000 (estimates for slicing, as js-engine §3's are).
+
 ### 3.1 The crates around it
 
 The user asked for fewer JavaScript crates (2026-11-16). The layout after the rename of #520, which is done last:
@@ -83,8 +85,6 @@ The user asked for fewer JavaScript crates (2026-11-16). The layout after the re
 | `luna-js-oracle`, in `tools/js-oracle/` | official QuickJS built for tests, run in-process as today | `crates/luna-js-oracle` | nothing of luna's; a dev-dependency of `luna-js`'s tests only, never shipped |
 
 Dependencies point one way, `luna-js-rt` ← `luna-js` ← `luna-js-compiler` ← `luna-script`, with `luna-js-rt` also reached directly by the two outer ones, so no cycle arises. The engine never depends on Cranelift. The compiler's tests keep `luna-script` as a dev-dependency, as `luna-tsc`'s do today, which Cargo allows. A compiled module library links `luna-js-rt` alone, as it links `luna-script-rt` today.
-
-About 19,500 lines with tests; the code alone about 15,000 (estimates for slicing, as js-engine §3's are).
 
 ## 4. Input: WTF-8
 
