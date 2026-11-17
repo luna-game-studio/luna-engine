@@ -295,13 +295,16 @@ fn arguments_in_a_function_is_its_own_whatever_the_functions_around_declare() {
 
 #[test]
 fn a_block_function_named_arguments_has_no_twin_in_a_function() {
-    analyze("function f() { { function arguments() {} } } { function arguments() {} }", |analysis| {
-        let twins: Vec<_> = analysis.annex_b_vars().collect();
-        // Only the one at the top of the script.
-        assert_eq!(twins.len(), 1, "{twins:?}");
-        let (_, twin) = twins[0];
-        assert_eq!(analysis.symbol_scope_id(twin), analysis.root_scope_id());
-    });
+    analyze(
+        "function f() { { function arguments() {} } } { function arguments() {} }",
+        |analysis| {
+            let twins: Vec<_> = analysis.annex_b_vars().collect();
+            // Only the one at the top of the script.
+            assert_eq!(twins.len(), 1, "{twins:?}");
+            let (_, twin) = twins[0];
+            assert_eq!(analysis.symbol_scope_id(twin), analysis.root_scope_id());
+        },
+    );
 }
 
 /// A budget that counts the units charged.

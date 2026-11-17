@@ -262,3 +262,44 @@ fn luna_js_syntax_s_share_of_the_stripped_library_is_at_most_0_5_mb() {
     );
     assert!(syntax <= 500_000, "{syntax} bytes");
 }
+
+#[test]
+#[ignore = "a measurement: run on its own"]
+fn the_room_a_compile_holds_a_byte_of_the_corpus() {
+    use luna_js::syntax::{Budget, Exhausted};
+    /// A budget that counts the room taken.
+    struct Counted(u64);
+    impl Budget for Counted {
+        fn take(&mut self, bytes: usize) -> Result<(), Exhausted> {
+            self.0 += bytes as u64;
+            Ok(())
+        }
+        fn charge(&mut self, _: u64) -> Result<(), Exhausted> {
+            Ok(())
+        }
+    }
+    let mut each = Vec::new();
+    let (mut room, mut bytes) = (0u64, 0u64);
+    for (text, module) in corpus() {
+        let source = Source::new(&text).unwrap();
+        let arena = Arena::new();
+        let goal = if module { Goal::Module } else { Goal::Script };
+        let mut counted = Counted(0);
+        if parse(&arena, &source, goal, &Context::default(), &mut counted).is_ok() {
+            // Files of a few hundred bytes hold mostly the arena's first step.
+            if text.len() >= 4096 {
+                each.push(counted.0 as f64 / text.len() as f64);
+            }
+            (room, bytes) = (room + counted.0, bytes + text.len() as u64);
+        }
+    }
+    each.sort_by(f64::total_cmp);
+    println!(
+        "{} files of 4 KiB or more: a median of {:.0} bytes of room a byte, at most {:.0}; \
+         over the whole corpus {:.0}",
+        each.len(),
+        each[each.len() / 2],
+        each[each.len() - 1],
+        room as f64 / bytes as f64
+    );
+}

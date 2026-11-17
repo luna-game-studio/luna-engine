@@ -420,7 +420,7 @@ impl<'a> Compiler<'a, '_> {
                     let given = self.label();
                     self.jump(Op::JumpIfNotUndefined, Some(register), given);
                     let name = item.pattern.get_identifier_name();
-                    let name = name.map(|name| utf16(name)).unwrap_or_default();
+                    let name = name.map(utf16).unwrap_or_default();
                     self.named(initializer, &name, register)?;
                     self.bind(given);
                 }
