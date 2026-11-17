@@ -6,7 +6,7 @@ Crates are named here as they are today (`luna-js`, `luna-js-num`, `luna-js-orac
 
 ## 0. The design in twelve points
 
-1. **JavaScript first.** Every luna feature works from plain JavaScript; TypeScript is the author's choice, compiled by the author's tool, and nothing in luna depends on its syntax or annotations (§16, §17).
+1. **JavaScript first.** Every luna feature works from plain JavaScript; TypeScript is the author's choice, compiled by the author's tool, and nothing in luna depends on its syntax or annotations. luna's TypeScript support is the declarations it generates (§16, §17).
 2. **One parser reads JavaScript**: `luna_js::syntax`, a module of the engine: a lexer, a parser, a syntax tree, scope analysis, early errors and module records, for ECMAScript 2025 with Annex B. `luna-js`, `luna-tsc` and `luna-script` all read through it; the compiler depends on `luna-js` for it (§3).
 3. **The parser follows official QuickJS's** (its lexer, its recursive descent, its scopes made while parsing and resolved after), but builds a tree, as the compiler and the script host's rewrites need one (§5, §6).
 4. **The tree keeps oxc's node names** for JavaScript's nodes, so the code that walks it today moves by its imports; what JavaScript lacks (TypeScript, JSX) is not in it, and parentheses are (§6.2).
@@ -49,8 +49,7 @@ The research crates under `research/` keep oxc: they are not workspace members.
 | Analysis | scopes, symbols and references of a program, built while parsing and resolved after | `Analysis` |
 | Node table | every node with its parent, built on request for the tools that walk upwards | `Nodes` |
 | Edits | changes to a source's text by span, which produce the new text and a source map of luna's own | `luna_script::edit` |
-| Generated declarations | the TypeScript declarations luna writes for the runtime and every module's contract: luna's whole TypeScript support | `luna-script`'s `dts.rs` |
-| Author declarations | a `.d.ts` a module's author ships for the module's own exports, passed on by luna and never read for meaning | §17.2 |
+| Generated declarations | the TypeScript declarations luna writes for its runtime and every module's contract: luna's whole TypeScript support | `luna-script`'s `dts.rs` |
 
 ## 3. The module
 
@@ -292,27 +291,12 @@ The watcher reloads a module when one of its `.js` files or their maps changes, 
 
 ### 17.1 What luna gives a TypeScript author
 
-The generated declarations, as built (scripting §5.11, compiled-scripts §7.7): `luna.d.ts` and `lib.luna.d.ts` (TypeScript 7.0.2's ES2022 library without the globals luna removes), one `<module>.d.ts` per contract module, `<module>/rust.d.ts` per mixed module, and a `tsconfig.json` with `paths`, `"noLib": true` and `noEmit`. `script.describe` returns them and `luna-script-types <dir>` writes them. That is all of it: luna does not fetch, pin, ship or run any TypeScript tool.
+- **The generated declarations**, as built (scripting §5.11, compiled-scripts §7.7): `luna.d.ts` and `lib.luna.d.ts` (TypeScript 7.0.2's ES2022 library without the globals luna removes), one `<module>.d.ts` per contract module, `<module>/rust.d.ts` per mixed module, and a `tsconfig.json` with `paths`, `"noLib": true` and `noEmit`. `script.describe` returns them, and `luna-script-types` writes them. luna does not fetch, pin, ship or run any TypeScript tool for an author, in the editor, in builds, in packs or at run time: the author compiles with `tsc`, esbuild or another tool, and type-checks with it against these declarations.
+- **The story for a TypeScript author** (Y3 writes it in the guides): write the generated declarations into the project; compile the TypeScript with one's tool in watch mode to ES modules with source maps where the module's manifest names its `.js`; luna loads the JavaScript, reloads it when the tool writes it again (§15.4) and names the TypeScript's `file:line:column` through the map (§15.3). A JavaScript author may run `tsc --checkJs` against the same declarations; luna neither configures nor runs it.
+- **A game project's layout, modules imported from outside the project, a TypeScript project luna may create for a module, and declarations of a module's own**: decided by the game-project research (to come).
+- TypeScript 7.0.2 and esbuild 0.28.2 are recorded as what the compiler's corpus was built with (compiled-scripts §18.8): evidence that what common tools emit is what luna reads, not a dependency. A pinned `tsc` serves luna's own tests only (§17.3).
 
-The guides' story for a TypeScript author (Y3 writes it):
-
-1. Write the generated declarations into the project (`luna-script-types`), and again when a module's contract changes.
-2. Keep the TypeScript in a source directory of one's own, and compile it with any tool to ES modules beside the manifest: `tsc --watch` with `"module": "es2020"` or later, `"outDir"` the module's directory and `"sourceMap": true`, or `esbuild --watch --format=esm --sourcemap`. `noEmit` is then the author's to drop.
-3. luna loads the `.js`, reloads it when the tool writes it again, and names the TypeScript's `file:line:column` through the map.
-4. Type checking is the tool's: `tsc` against the generated declarations. A JavaScript author may run `tsc --checkJs` against the same declarations; luna neither configures nor runs it.
-
-TypeScript 7.0.2 and esbuild 0.28.2 are recorded as what the compiler's corpus was built with (compiled-scripts §18.8), evidence that what common tools emit is what luna reads, not a dependency.
-
-### 17.2 Module packages
-
-A script module is distributed as an npm package is:
-
-- **What its directory holds**: the manifest; the entry and the other files as `.js` (ES modules, imports inside the directory, as scripting §4.3 has them); optionally a source map per file (a `.js.map` or an inline `data:` URL, with or without `sourcesContent`); optionally the author's own `.d.ts` for the module's exports, as `<stem>.d.ts` beside `<stem>.js`, which is where TypeScript itself looks for it; its docs directory; its tests (`*.test.js`); and for a mixed module its crate.
-- **How luna loads it**: the `.js` files only, each parsed by `luna_js::syntax` within its bounds; maps composed for positions when present, positions in the JavaScript when not; a `.ts` file is the load error of §15.1. A pack carries the `.js` files and their maps, not `.d.ts` files.
-- **Author declarations and generated ones**: the generated declarations stay the source of truth for what registration defines (components, channels, blobs, API tables, contract modules): another module reaches a module only through its contract module, which luna generates from what the module registered. An author's `.d.ts` describes only the module's own JavaScript exports (`load`, a mixed module's exports, the test exports, any helper types the author shares). luna never parses it; `script.describe { module }` returns it as `author_declarations` beside the generated ones, and `luna-script-types` copies it to `types/<module>/exports.d.ts`, so a TypeScript user of the module sees its types.
-- **luna's own TypeScript-authored modules**, should a repository of luna's keep some outside the engine: building them is a development step of that repository, an option and not a requirement. A pinned `tsc` fetched into the shared cache by a script, as `tools/fetch-js-sources.sh` fetches test262, and the JavaScript either checked in or built by CI. It is never part of luna's runtime or loader.
-
-### 17.3 The repository goes JavaScript-first (Y3)
+### 17.2 The repository goes JavaScript-first (Y3)
 
 The repository has 27 tracked `.ts` files outside `research/` (two of them luna's declarations), and about 150 names of `.ts` files in some 30 Rust files, most of them TypeScript sources written inline in tests (`crates/luna/tests/project_modules.rs`, `examples/demo/src/web.rs`, `crates/luna-scene/tests/contract.rs`, `luna-tsc`'s and `luna-script`'s tests, the `armor` example's).
 
@@ -327,9 +311,16 @@ The repository has 27 tracked `.ts` files outside `research/` (two of them luna'
 | `luna.d.ts`, `lib.luna.d.ts` | stay: they are luna's declarations |
 | `research/**` | untouched |
 
-`crates/luna-script/tests/declarations.rs` parses the generated declarations with oxc's TypeScript parser today. It becomes a comparison with checked-in expected files, which are checked by `tsc` when they change: `crates/luna-script/tests/declarations/check.sh` takes the directory holding `tsc`, as the corpus's `build.sh` does, and runs it over the expected files and the examples. No test runs a TypeScript tool.
+`crates/luna-script/tests/declarations.rs` parses the generated declarations with oxc's TypeScript parser today. It becomes a comparison with checked-in expected files, and the tests of §17.3 compile them with `tsc`.
 
 The guides (`docs/guides/scripting.md`, `gameplay.md` §6, `module-authoring.md`), `luna-script`'s operations (`op.script.agent`, `op.script.compile`, `op.script.develop`) with their `zh-CN.docs.toml` entries, and the design docs' examples show JavaScript, with one section on writing a module in TypeScript (§17.1).
+
+### 17.3 A pinned `tsc` for luna's own tests
+
+A test-only tool, as test262 and official QuickJS are (js-engine §20.3): `tools/fetch-js-sources.sh` also fetches TypeScript's native compiler at a pinned version (7.0.2, the corpus's, recorded in `crates/luna-js/sources.toml` with each platform's URL and SHA-256) into the shared cache (`~/.cache/luna/tsc/<version>/`). No build, pack or shipped binary uses it, and luna never runs it for an author. Tests that need it fail naming the script when it is missing, as the test262 tests do:
+
+- `the_generated_declarations_compile_with_tsc` (`luna-script`): the declarations of an App with every engine module and the examples, under the generated `tsconfig.json`, with no error; and a script that uses a pruned global (`Math.random`, `Date`) reported, as compiled-scripts §7.7 checked by hand.
+- `the_corpus_rebuilds_byte_for_byte` (`luna-tsc`): `build.sh` with the pinned `tsc` reproduces `tests/emitted/tsc-*` (esbuild's part stays by hand: no esbuild is fetched).
 
 ### 17.4 Sandboxed modules
 
@@ -401,17 +392,16 @@ The user's decisions of 2026-11-16 are ADR 0055's. The design's own choices:
 6. **Rewrites as text edits with luna's own maps** (§15.2), not a printer: luna has nothing left to print.
 7. **Export declarations live in `src/script.rs`** through `luna_abi::script_exports!` (§16).
 8. **A plain-object enum is a `const` of number literals**, frozen or not (§16).
-9. **Author declarations are passed on, never parsed** (§17.2).
-10. **The generated declarations' test compares with checked-in files**, checked by `tsc` by hand when they change (§17.3).
+9. **The generated declarations' test compares with checked-in files**, and a pinned `tsc`, a test-only tool, compiles them (§17.3).
+10. **The game project's layout, imported modules, a TypeScript project for a module, and declarations of a module's own**: decided by the game-project research (to come).
 
-## 22. Open questions for the user
+## 22. Answered questions
 
-1. **A test that type-checks the generated declarations with a pinned `tsc`**, fetched into the shared cache by `tools/fetch-js-sources.sh` beside test262 and failing with the script's name when it is missing, as the test262 tests do. It is test tooling, not a luna feature, but it fetches and runs `tsc` in luna's own tests, which the decision of 2026-11-16 may mean to exclude. Without it, §17.3's hand-run check stands.
-2. **Author declarations** (§17.2): another module reaches a module only through its generated contract module, so an author's `.d.ts` mostly serves the module's own tests and a mixed module's exports. Passing it on costs little; dropping it from the design is the alternative.
+The two questions this design first left to the user were answered on 2026-11-16: a pinned `tsc` in luna's own tests is allowed, as a test-only tool (§17.3); whether modules ship declarations of their own, with the layout of a game project and the TypeScript project luna may create for a module, goes to the game-project research (to come).
 
 ## 23. What this design does not do
 
-- No TypeScript reader in luna, at run time or in builds, and no tool luna drives.
+- No TypeScript reader in luna, at run time or in builds, and no tool luna runs for an author.
 - No new syntax beyond ECMAScript 2025 with Annex B: ES2026's and later proposals' syntax (source phase imports, `import defer`, decorators) fails to parse until the baseline moves.
 - No printer from the tree to text.
 - No lazy compile of function bodies (js-engine §4 leaves it to a gate that asks).

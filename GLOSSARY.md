@@ -173,7 +173,7 @@ The generated JavaScript module, named after a Module, through which a Script Mo
 _Avoid_: Bindings module, typings
 
 **Generated Declarations**:
-The TypeScript declarations (`.d.ts`) luna writes for its runtime and for each Module's Contract Module and Rust part, from what the code registers; luna's whole TypeScript support, read by authors' tools to check TypeScript (or JavaScript) against luna. A Module's author may ship a `.d.ts` of their own for the Module's exports, which luna passes on and never reads.
+The TypeScript declarations (`.d.ts`) luna writes for its runtime and for each Module's Contract Module and Rust part, from what the code registers; luna's whole TypeScript support, read by authors' tools to check TypeScript against luna.
 _Avoid_: Typings, type stubs
 
 **Trusted Module**:
