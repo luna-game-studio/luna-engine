@@ -109,7 +109,13 @@ fn call_raw(call: &mut Call<'_>, _: Value, values: &[Value]) -> Completion {
         let v = values.get(k).cloned().unwrap_or(Value::UNDEFINED);
         args.push(match kind {
             Kind::Num => Arg::Num(v.as_number().unwrap_or(f64::NAN)),
-            Kind::Text => Arg::Text(text(&v)),
+            Kind::Text => {
+                // Copied out of the engine (and hashed, for a symbol): charged by its length,
+                // as the engine charges its own string work.
+                let len = luna_js::string::JsString::from_value(&v).map_or(0, |s| s.len());
+                rt.charge(1 + len as u64 / 64)?;
+                Arg::Text(text(&v))
+            }
             Kind::Bytes => {
                 let (at, len) = rt
                     .array_buffer_bytes(&v)
@@ -123,9 +129,16 @@ fn call_raw(call: &mut Call<'_>, _: Value, values: &[Value]) -> Completion {
             Kind::Ids => Arg::Ids(ids(rt, &v)?),
         });
     }
-    let outer = NESTED.replace(rt as *mut Runtime);
+    /// Puts back the runtime a raw function nested in, also when the function panics.
+    struct Restore(*mut Runtime);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            NESTED.set(self.0);
+        }
+    }
+    let restore = Restore(NESTED.replace(rt as *mut Runtime));
     let r = data.shared.raw(f.raw, &mut args);
-    NESTED.set(outer);
+    drop(restore);
     drop(args);
     Ok(match r {
         Ret::Undefined => Value::UNDEFINED,
@@ -234,27 +247,44 @@ unsafe impl Send for Luna {}
 // SAFETY: as above; `&Luna` reaches the runtime only through the lock.
 unsafe impl Sync for Luna {}
 
-/// What ended a call, as a status and its text, with the stack's positions as they are.
-fn caught(rt: &mut Runtime, e: Exception) -> Fail {
-    match rt.uncaught(e) {
-        Error::Terminated(why) => (status::LIMIT, terminated(why)),
-        Error::Thrown(t) => {
-            if t.value.to_ref::<JsObject>().is_none() {
-                let shown = rt.json_stringify(&t.value).ok();
-                let shown = shown.as_ref().map(text).filter(|s| !s.is_empty());
-                return (
-                    status::PANIC,
-                    format!("threw {}", shown.unwrap_or_else(|| "a value".into())),
-                );
-            }
-            let key = rt.name("status").atom();
-            let code = rt
-                .get_v(&t.value, key)
-                .ok()
-                .and_then(|v| v.as_number())
-                .map(|n| n as i32);
-            thrown(&t.name, &t.message, &t.stack, code)
-        }
+/// What ended a call, as a status and its text, with the stack's positions as they are; a
+/// thrown value that runs away when it is read ends the call on that limit. `sandboxed`: the
+/// engine's own stack overflow is `LIMIT`.
+fn caught(rt: &mut Runtime, e: Exception, sandboxed: bool) -> Fail {
+    let t = match rt.uncaught(e) {
+        Error::Terminated(why) => return (status::LIMIT, terminated(why)),
+        Error::Thrown(t) => t,
+    };
+    // A read of what was thrown runs its getters and `toJSON`: a limit they reach ends the
+    // call, anything they throw leaves the read empty.
+    let read = |rt: &mut Runtime, r: Completion| match r {
+        Ok(v) => Ok(Some(v)),
+        Err(e) => match rt.uncaught(e) {
+            Error::Terminated(why) => Err((status::LIMIT, terminated(why))),
+            Error::Thrown(_) => Ok(None),
+        },
+    };
+    if t.value.to_ref::<JsObject>().is_none() {
+        let shown = rt.json_stringify(&t.value);
+        let shown = match read(rt, shown) {
+            Ok(shown) => shown.map(|v| text(&v)).filter(|s| !s.is_empty()),
+            Err(fail) => return fail,
+        };
+        return (
+            status::PANIC,
+            format!("threw {}", shown.unwrap_or_else(|| "a value".into())),
+        );
+    }
+    let key = rt.name("status").atom();
+    let code = rt.get_v(&t.value, key);
+    let code = match read(rt, code) {
+        Ok(code) => code.and_then(|v| v.as_number()).map(|n| n as i32),
+        Err(fail) => return fail,
+    };
+    let (code, why) = thrown(&t.name, &t.message, &t.stack, code);
+    match sandboxed && rt.is_stack_overflow(&t.value) {
+        true => (status::LIMIT, why),
+        false => (code, why),
     }
 }
 
@@ -408,9 +438,6 @@ impl Luna {
             };
             return (status::LIMIT, why);
         }
-        if self.sandbox.is_some() && why.contains("call stack size exceeded") {
-            return (status::LIMIT, why);
-        }
         (code, why)
     }
 
@@ -427,7 +454,7 @@ impl Luna {
             let r = f(rt, raw, exports).and_then(|v| settle(rt, v));
             match r {
                 Ok(v) => Ok(done(rt, v)),
-                Err(e) => Err(caught(rt, e)),
+                Err(e) => Err(caught(rt, e, self.sandbox.is_some())),
             }
         };
         let nested = NESTED.get();
@@ -507,10 +534,11 @@ impl Engine for Luna {
         let outer = rt.enter(realm);
         let key = rt.name("run_chunk").atom();
         let r = match rt.get_v(raw, key) {
-            Err(e) => Err(caught(rt, e)),
+            Err(e) => Err(caught(rt, e, self.sandbox.is_some())),
             Ok(run) => feed(&mut |c: &ChunkCall| {
                 let r = run_chunk(rt, raw, &run, system, c, dt, step);
-                r.map(|_| ()).map_err(|e| self.limit(caught(rt, e)))
+                r.map(|_| ())
+                    .map_err(|e| self.limit(caught(rt, e, self.sandbox.is_some())))
             }),
         };
         rt.leave(outer);
@@ -521,9 +549,12 @@ impl Engine for Luna {
         let text = self.call(
             |rt, raw, _| {
                 let args = rt.string(args).into();
-                entry(rt, raw, "invoke", &[Value::number(f64::from(index)), args])
+                let v = entry(rt, raw, "invoke", &[Value::number(f64::from(index)), args])?;
+                // Within the call: `toJSON` and getters run under the module's limits.
+                let v = settle(rt, v)?;
+                rt.json_stringify(&v)
             },
-            |rt, v| rt.json_stringify(&v).ok().map(|s| text(&s)),
+            |_, v| Some(text(&v)),
         )?;
         Ok(text
             .filter(|t| !t.is_empty())

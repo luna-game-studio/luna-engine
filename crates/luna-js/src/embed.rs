@@ -61,7 +61,7 @@ pub use template::Template;
 use crate::atom::Atom;
 use crate::heap::{External, Ref, Value};
 use crate::limits::Terminated;
-use crate::object::{Descriptor, Flags, JsObject, NativeFn};
+use crate::object::{Completion, Descriptor, Flags, JsObject, NativeFn};
 use crate::realm::Realm;
 use crate::runtime::{Exception, Position, Runtime};
 
@@ -266,12 +266,25 @@ impl Runtime {
         }
         let value = exception.value;
         let position = exception.at.map(|at| *at);
-        let field = |rt: &mut Runtime, object: &crate::object::Object, key: Atom| {
-            let field = rt.get(object, key, &value).ok()?;
-            match field.is_undefined() {
-                true => None,
-                false => rt.to_string(&field).ok().map(|s| crate::testing::text(&s)),
+        // A getter or `toString` that throws leaves its field empty; one that runs out of fuel
+        // or memory, or is stopped, ends the reading: the call ends terminated.
+        let mut ended = None;
+        let mut read = |read: Completion| match read {
+            Ok(field) => Some(field),
+            Err(e) => {
+                ended = ended.or(e.terminated);
+                None
             }
+        };
+        let mut field = |rt: &mut Runtime, object: &crate::object::Object, key: Atom| {
+            let got = rt.get(object, key, &value);
+            let field = read(got)?;
+            if field.is_undefined() {
+                return None;
+            }
+            let text = rt.to_string(&field).map(Value::from);
+            let text = read(text)?;
+            crate::string::JsString::from_value(&text).map(|s| crate::testing::text(&s))
         };
         let (name, message, stack) = match value.to_ref::<JsObject>() {
             Some(object) => (
@@ -280,13 +293,23 @@ impl Runtime {
                 field(self, &object, Atom::STACK).unwrap_or_default(),
             ),
             None => {
-                let text = self.to_string(&value).map(|s| crate::testing::text(&s));
-                let text = text.unwrap_or_else(|_| "a value that is not a string".into());
+                let text = self.to_string(&value).map(Value::from);
+                let text = read(text).and_then(|t| crate::string::JsString::from_value(&t));
+                let text = text.map(|s| crate::testing::text(&s));
+                let text = text.unwrap_or_else(|| "a value that is not a string".into());
                 (String::new(), text, String::new())
             }
         };
-        // Reading them may have stopped on a limit: that is over with the call.
-        self.settle(Ok(Value::UNDEFINED)).ok();
+        // Reading them may have stopped on a limit: that is over with the call, which ends
+        // with it.
+        let read = ended.map_or(Ok(Value::UNDEFINED), |why| Err(Exception::terminated(why)));
+        if let Err(Exception {
+            terminated: Some(why),
+            ..
+        }) = self.settle(read)
+        {
+            return Error::Terminated(why);
+        }
         Error::Thrown(Thrown {
             value,
             name,

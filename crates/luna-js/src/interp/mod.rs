@@ -152,7 +152,7 @@ impl Runtime {
         let kept = if code.all_args { count } else { 0 };
         let top = base + registers + kept;
         if top > self.stack_limit() {
-            return Err(self.range_error("Maximum call stack size exceeded"));
+            return Err(self.stack_overflow());
         }
         self.stack.resize(top, Value::UNDEFINED);
         let params = code.params as usize;
@@ -202,7 +202,7 @@ impl Runtime {
         construct: bool,
     ) -> Completion {
         if self.reentries == MAX_REENTRIES {
-            return Err(self.range_error("Maximum call stack size exceeded"));
+            return Err(self.stack_overflow());
         }
         self.charge(1)?;
         // The frame that waits for this call is in the middle of an instruction.
@@ -283,7 +283,7 @@ impl Runtime {
         let base = self.stack.len();
         let top = base + code.registers as usize + extra;
         if top > self.stack_limit() {
-            return Err(self.range_error("Maximum call stack size exceeded"));
+            return Err(self.stack_overflow());
         }
         self.stack.resize(top, Value::UNDEFINED);
         (frame.base, frame.code) = (base, code);
@@ -1385,7 +1385,7 @@ impl Runtime {
                 };
                 let kept = if code.all_args { count } else { 0 };
                 if base + code.registers as usize + kept > self.stack_limit() {
-                    return Err(self.range_error("Maximum call stack size exceeded"));
+                    return Err(self.stack_overflow());
                 }
                 let frame = self.pop_frame();
                 let (args, result) = (Args::Slice(&args), frame.result);

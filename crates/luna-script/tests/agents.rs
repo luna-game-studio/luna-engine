@@ -419,3 +419,11 @@ fn script_eval_runs_on_luna_js_when_it_is_chosen() {
         assert_eq!(u32_of(&app, e, "t.b::N"), Some(0));
     });
 }
+
+#[test]
+fn an_eval_that_throws_an_object_whose_message_runs_away_is_limit() {
+    let mut app = eval_app();
+    let code = "throw { name: 'X', get message() { for (;;) {} } };";
+    let r = eval_with(&mut app, code, json!({ "fuel": 100_000 })).unwrap_err();
+    assert_eq!(r.status(), status::LIMIT, "{r}");
+}

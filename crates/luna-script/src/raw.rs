@@ -452,6 +452,14 @@ impl Scope<'_, '_> {
     }
 
     pub(crate) fn symbol_intern(&mut self, name: &str) -> Result<f64, Fail> {
+        // The Registry keeps every name and each of its dotted parents for good.
+        if name.len() > MAX_SYMBOL {
+            let why = format!(
+                "a symbol's name is at most {MAX_SYMBOL} bytes, and is {}",
+                name.len()
+            );
+            return Err((status::INVALID, why));
+        }
         Ok(f64::from(self.registry("symbol()")?.intern(name).0))
     }
 
@@ -1251,6 +1259,9 @@ pub(crate) struct RawFn {
     pub(crate) raw: Raw,
     pub(crate) args: &'static [Kind],
 }
+
+/// The longest name `symbol()` interns, in bytes.
+const MAX_SYMBOL: usize = 1024;
 
 const fn f(name: &'static str, raw: Raw, args: &'static [Kind]) -> RawFn {
     RawFn { name, raw, args }

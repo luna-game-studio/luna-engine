@@ -102,7 +102,7 @@ impl Runtime {
         method: impl FnOnce(&mut Runtime) -> Result<T, Exception>,
     ) -> Result<T, Exception> {
         if self.reentries >= MAX_REENTRIES {
-            return Err(self.range_error("Maximum call stack size exceeded"));
+            return Err(self.stack_overflow());
         }
         self.reentries += 1;
         let result = method(self);

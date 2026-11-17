@@ -483,6 +483,21 @@ impl Runtime {
         Exception::new(self.error(Intrinsic::RangeErrorPrototype, message))
     }
 
+    /// The `RangeError` of a stack that overflowed, which [`Runtime::is_stack_overflow`]
+    /// tells from one a script made.
+    pub fn stack_overflow(&mut self) -> Exception {
+        let e = self.range_error("Maximum call stack size exceeded");
+        self.overflow = Some(e.value.clone());
+        e
+    }
+
+    /// Whether `value` is the error of the stack's last overflow.
+    pub fn is_stack_overflow(&self, value: &Value) -> bool {
+        self.overflow
+            .as_ref()
+            .is_some_and(|o| o.bits() == value.bits())
+    }
+
     /// A `URIError` to throw.
     pub fn uri_error(&mut self, message: &str) -> Exception {
         Exception::new(self.error(Intrinsic::UriErrorPrototype, message))

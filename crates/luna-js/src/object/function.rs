@@ -476,7 +476,7 @@ impl Runtime {
         // Native code calling native code nests on the Rust stack: a re-entry.
         let nested = self.in_native;
         if nested && self.reentries == MAX_REENTRIES {
-            return Err(self.range_error("Maximum call stack size exceeded"));
+            return Err(self.stack_overflow());
         }
         self.charge(1)?;
         self.reentries += u32::from(nested);

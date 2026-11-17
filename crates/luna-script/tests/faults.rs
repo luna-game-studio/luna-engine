@@ -429,3 +429,126 @@ fn a_sandboxed_module_on_luna_js_compiles_no_code_from_strings_unless_evals_are_
     assert_eq!(made_from_a_string_on_luna_js(evals), 1);
     assert_eq!(made_from_a_string_on_luna_js(app()), 1);
 }
+
+/// A sandboxed module whose capability `t.json.get` returns `value`, with `limits`; what its
+/// call gives, and the module's state after.
+fn returned(
+    limits: &str,
+    value: &str,
+) -> (Result<serde_json::Value, CapError>, Option<ModuleState>) {
+    let mut app = sandboxed_app();
+    let js = format!(
+        r#"
+        import {{ capability }} from "luna";
+        export function load() {{
+          capability({{ id: "t.json.get", effects: "read_only", summary: "Returns." }},
+            () => ({value}));
+        }}
+        "#
+    );
+    script(&mut app, "t.json", &format!("{limits}\n"), &js).unwrap();
+    let r = app.invoke("t.json.get", json!({}));
+    (r, state(&app, "t.json"))
+}
+
+/// What a capability returns becomes JSON within the module's limits: a `toJSON` or a getter
+/// that runs away is the module's fault.
+#[test]
+fn a_capability_s_result_turned_to_json_stays_within_the_sandbox_s_limits() {
+    let fuel = "limits.fuel_per_frame = 1_000_000";
+    for (limits, value) in [
+        (fuel, "{ toJSON() { for (;;) {} } }"),
+        (fuel, "{ get x() { for (;;) {} } }"),
+        (
+            "limits.memory_mb = 8",
+            "{ toJSON() { const keep = []; for (;;) keep.push(new Array(100000).fill(1.5)); } }",
+        ),
+    ] {
+        let (r, after) = returned(limits, value);
+        let e = r.expect_err(value);
+        assert_eq!(e.status(), luna_abi::status::LIMIT, "{value}: {e}");
+        assert_eq!(after, Some(ModuleState::Faulted), "{value}");
+    }
+}
+
+/// A thrown object's `name`, `message` and `stack` are read within the module's limits: a
+/// getter that runs away or allocates without end is the module's `LIMIT`, never its text.
+#[test]
+fn reading_what_a_sandboxed_module_threw_stays_within_its_limits() {
+    for (limits, thrown) in [
+        (
+            "limits.fuel_per_frame = 1_000_000",
+            "{ name: 'X', get message() { for (;;) {} } }",
+        ),
+        (
+            "limits.memory_mb = 8",
+            "{ name: 'X', get message() { const keep = []; for (;;) keep.push(new Array(100000).fill(1.5)); } }",
+        ),
+        (
+            "limits.fuel_per_frame = 1_000_000",
+            "{ name: 'Status', message: 'm', get status() { for (;;) {} } }",
+        ),
+    ] {
+        let mut app = sandboxed_app();
+        let js = format!("export function load() {{ throw {thrown}; }}\n");
+        let r = script(&mut app, "t.throws", &format!("{limits}\n"), &js);
+        let why = r.unwrap_err().to_string();
+        let limit = why.contains("ran out of fuel") || why.contains("out of memory");
+        assert!(limit, "{thrown}: {why}");
+    }
+}
+
+#[test]
+fn a_sandboxed_module_that_throws_the_overflow_s_message_itself_panics_rather_than_limit() {
+    let mut app = runaway(
+        sandboxed_app(),
+        "",
+        "throw new RangeError('Maximum call stack size exceeded');",
+    );
+    app.update();
+    assert_eq!(state(&app, "t.run"), Some(ModuleState::Faulted));
+    let error = error(&mut app, "t.run");
+    assert!(error.starts_with("PANIC: RangeError"), "{error}");
+}
+
+/// A string a raw function takes is copied out of the engine at a charge by its length: 40
+/// names of 16 Mi characters each are more than a frame of 1,000,000 units.
+#[test]
+fn a_long_string_handed_to_the_host_is_charged_by_its_length() {
+    let mut app = sandboxed_app();
+    let js = r#"
+        import { symbol } from "luna";
+        export function load() {
+          const long = "x".repeat(1 << 24);
+          // Each call is refused for the name's length, after the copy is charged.
+          for (let i = 0; i < 40; i++) try { symbol(long); } catch {}
+        }
+        "#;
+    let r = script(
+        &mut app,
+        "t.long",
+        "limits.fuel_per_frame = 1_000_000\n",
+        js,
+    );
+    let why = r.unwrap_err().to_string();
+    assert!(why.contains("ran out of fuel"), "{why}");
+}
+
+/// A symbol's name is at most 1 KiB, so a module cannot grow the Registry's symbol table by
+/// a long name (or by its many dotted parents) at a call.
+#[test]
+fn a_symbol_name_longer_than_1_kib_is_refused() {
+    let mut app = app();
+    let js = r#"
+        import { capability, symbol } from "luna";
+        export function load() {
+          capability({ id: "t.sym.get", effects: "read_only", summary: "Interns.",
+            args: { n: "number" } }, (cx, { n }) => ({ id: symbol("a.".repeat(n).slice(0, n)) }));
+        }
+        "#;
+    script(&mut app, "t.sym", "", js).unwrap();
+    assert!(app.invoke("t.sym.get", json!({ "n": 1024 })).is_ok());
+    let r = app.invoke("t.sym.get", json!({ "n": 1025 }));
+    let e = r.unwrap_err();
+    assert!(e.to_string().contains("1024 bytes"), "{e}");
+}

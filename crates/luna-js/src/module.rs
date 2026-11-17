@@ -520,7 +520,7 @@ impl Runtime {
         step: impl FnOnce(&mut Self) -> Result<T, Exception>,
     ) -> Result<T, Exception> {
         if self.reentries == crate::limits::MAX_REENTRIES {
-            return Err(self.range_error("Maximum call stack size exceeded"));
+            return Err(self.stack_overflow());
         }
         self.reentries += 1;
         let done = step(self);

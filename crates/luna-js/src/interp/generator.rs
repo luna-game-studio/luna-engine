@@ -278,7 +278,7 @@ impl Runtime {
         sent: Value,
     ) -> Result<Resumed, Exception> {
         if self.reentries == MAX_REENTRIES {
-            return Err(self.range_error("Maximum call stack size exceeded"));
+            return Err(self.stack_overflow());
         }
         self.charge(1)?;
         let Some(mut saved) = self.generator_data(generator).frame.take() else {
@@ -287,7 +287,7 @@ impl Runtime {
         let base = self.stack.len();
         if base + saved.slots.len() > self.stack_limit() {
             self.generator_data(generator).frame = Some(saved);
-            return Err(self.range_error("Maximum call stack size exceeded"));
+            return Err(self.stack_overflow());
         }
         // The frame moves back onto the stack: a unit for each 64 of its slots.
         if let Err(exception) = self.charge(saved.slots.len() as u64 / SLOTS_PER_UNIT) {

@@ -131,6 +131,8 @@ pub struct Runtime {
     /// The values the embedder keeps with the runtime: in a template's copy, the copies of
     /// those its prelude kept.
     pub(crate) held: Vec<Value>,
+    /// The `RangeError` of the stack's last overflow, which a script may catch but not make.
+    pub(crate) overflow: Option<Value>,
 }
 
 /// `message` with each word longer than 64 characters cut to its first 64, as a name in a
@@ -233,6 +235,7 @@ impl Runtime {
             modules: Default::default(),
             template: None,
             held: Vec::new(),
+            overflow: None,
         };
         match limits.fuel {
             Fuel::Unlimited => rt.fuel = u64::MAX,
@@ -290,8 +293,9 @@ impl Runtime {
     }
 
     /// Charges `units` of fuel. Fails, ending the running call, when the fuel runs out, when
-    /// the accounted size passed the cap, or when the runtime was asked to stop.
-    pub(crate) fn charge(&mut self, units: u64) -> Result<(), Exception> {
+    /// the accounted size passed the cap, or when the runtime was asked to stop. An embedder
+    /// charges with it the work its native functions do for a script.
+    pub fn charge(&mut self, units: u64) -> Result<(), Exception> {
         if !self.charging {
             return Ok(());
         }
