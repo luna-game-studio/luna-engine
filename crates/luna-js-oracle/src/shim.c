@@ -306,3 +306,56 @@ void luna_oracle_free(Outcome *outcome)
     free(outcome->printed.bytes);
     free(outcome->constructor.bytes);
 }
+
+/* Every module a module compiled without running requests: an empty one, since a compile
+   loads what a module imports but links nothing. */
+static JSModuleDef *load_empty(JSContext *ctx, const char *name, void *opaque)
+{
+    JSValue compiled = JS_Eval(ctx, "", 0, name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+    JSModuleDef *module;
+    (void)opaque;
+    if (JS_IsException(compiled))
+        return NULL;
+    module = JS_VALUE_GET_PTR(compiled);
+    JS_FreeValue(ctx, compiled);
+    return module;
+}
+
+/* Compiles the `len` bytes of `source`, which a zero byte follows, as a script or as a
+   module without running it: 0 when it compiles, 1 on a SyntaxError, 2 when QuickJS met one
+   of its own limits (its stack, its memory). */
+int luna_oracle_compile(const char *source, size_t len, int module)
+{
+    JSRuntime *rt = JS_NewRuntime();
+    JSContext *ctx = rt ? JS_NewContextRaw(rt) : NULL;
+    JSValue compiled;
+    int ended = 0;
+
+    if (!ctx || JS_AddIntrinsicBaseObjects(ctx) || JS_AddIntrinsicEval(ctx))
+        abort();
+    JS_AddIntrinsicRegExpCompiler(ctx);
+    JS_SetMemoryLimit(rt, (size_t)1 << 30);
+    JS_SetModuleLoaderFunc(rt, NULL, load_empty, NULL);
+    compiled = JS_Eval(ctx, source, len, module ? "module.js" : "script.js",
+                       (module ? JS_EVAL_TYPE_MODULE : JS_EVAL_TYPE_GLOBAL) |
+                       JS_EVAL_FLAG_COMPILE_ONLY);
+    if (JS_IsException(compiled)) {
+        JSValue thrown = JS_GetException(ctx);
+        JSValue name = JS_GetPropertyStr(ctx, thrown, "name");
+        JSValue message = JS_GetPropertyStr(ctx, thrown, "message");
+        const char *text = JS_ToCString(ctx, name), *why = JS_ToCString(ctx, message);
+        /* The parser reports its stack's limit as a SyntaxError. */
+        ended = text && strcmp(text, "SyntaxError") == 0 &&
+                !(why && strstr(why, "stack overflow")) ? 1 : 2;
+        JS_FreeCString(ctx, why);
+        JS_FreeCString(ctx, text);
+        JS_FreeValue(ctx, message);
+        JS_FreeValue(ctx, name);
+        JS_FreeValue(ctx, thrown);
+    } else {
+        JS_FreeValue(ctx, compiled);
+    }
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+    return ended;
+}

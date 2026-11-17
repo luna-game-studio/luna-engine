@@ -49,7 +49,20 @@ fn corpus() -> Vec<(String, bool)> {
     files
 }
 
-/// The seconds `parse_all` takes over the corpus, its fastest of `runs`.
+/// Parses and analyzes each file of `corpus`; the statements of those that parse.
+fn parse_all(corpus: &[(String, bool)]) -> usize {
+    let mut nodes = 0;
+    for (text, module) in corpus {
+        let source = Source::new(text).unwrap();
+        let arena = Arena::new();
+        let goal = if *module { Goal::Module } else { Goal::Script };
+        let parsed = parse(&arena, &source, goal, &Context::default(), &mut Unbounded);
+        nodes += parsed.map(|parsed| parsed.program.body.len()).unwrap_or(0);
+    }
+    nodes
+}
+
+/// The seconds each of `runs` runs of `parse_all` takes.
 fn seconds(runs: usize, mut parse_all: impl FnMut() -> usize) -> Vec<f64> {
     (0..runs)
         .map(|_| {
@@ -58,6 +71,12 @@ fn seconds(runs: usize, mut parse_all: impl FnMut() -> usize) -> Vec<f64> {
             start.elapsed().as_secs_f64()
         })
         .collect()
+}
+
+/// The median of `rates`.
+fn median(mut rates: Vec<f64>) -> f64 {
+    rates.sort_by(f64::total_cmp);
+    rates[rates.len() / 2]
 }
 
 /// The median and the range of `rates`.
@@ -76,17 +95,7 @@ fn summary(mut rates: Vec<f64>) -> String {
 fn the_parser_s_throughput_beside_oxc_s() {
     let corpus = corpus();
     let bytes: usize = corpus.iter().map(|(text, _)| text.len()).sum();
-    let luna = || {
-        let mut nodes = 0;
-        for (text, module) in &corpus {
-            let source = Source::new(text).unwrap();
-            let arena = Arena::new();
-            let goal = if *module { Goal::Module } else { Goal::Script };
-            let parsed = parse(&arena, &source, goal, &Context::default(), &mut Unbounded);
-            nodes += parsed.map(|parsed| parsed.program.body.len()).unwrap_or(0);
-        }
-        nodes
-    };
+    let luna = || parse_all(&corpus);
     let oxc = || {
         let mut nodes = 0;
         for (text, module) in &corpus {
@@ -125,5 +134,22 @@ fn the_parser_s_throughput_beside_oxc_s() {
         bytes as f64 / 1e6,
         summary(rate(ours)),
         summary(rate(theirs)),
+    );
+}
+
+/// Half the median throughput measured beside oxc on an Intel Core i5-14490F, in MB/s.
+const LEAST_MB_A_SECOND: f64 = 74.9;
+
+#[test]
+#[ignore = "a gate: run on its own, in release, on an Intel Core i5-14490F"]
+fn the_parser_reads_at_least_half_its_measured_throughput() {
+    let corpus = corpus();
+    let bytes: usize = corpus.iter().map(|(text, _)| text.len()).sum();
+    parse_all(&corpus);
+    let times = seconds(7, || parse_all(&corpus));
+    let rate = median(times.iter().map(|t| bytes as f64 / t / 1e6).collect());
+    assert!(
+        rate >= LEAST_MB_A_SECOND,
+        "{rate:.1} MB/s, below {LEAST_MB_A_SECOND} MB/s"
     );
 }
