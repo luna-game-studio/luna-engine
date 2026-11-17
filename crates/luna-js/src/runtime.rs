@@ -146,10 +146,11 @@ fn shortened(message: &str) -> String {
 }
 
 /// The bytes of room a compile of a script's text takes for each byte: the syntax tree,
-/// the analysis and the code being made, outside the heap until the compile ends. Measured
-/// (release, Intel Core i5-14490F): at most 217 bytes a byte of the process's peak, for 4 MB
-/// of `_=>0;`; 30 to 180 for other statements.
-const COMPILE_ROOM: u64 = 256;
+/// the analysis and the code being made, outside the heap until the compile ends. So a
+/// text longer than a 320th of the room left under the cap is refused before it parses.
+/// Measured (Intel Core i5-14490F): at most 268 bytes a byte of the process's peak, for an
+/// array of arrow functions; 30 to 220 for other statements.
+const COMPILE_ROOM: u64 = 320;
 
 /// Room under the memory cap for a list native code builds outside the heap from what a
 /// script gave it, counted in the accounted size for as long as it is held.

@@ -1,11 +1,22 @@
 //! One call of a built-in over a large array allocates little past the memory cap: the
 //! process's peak resident memory, inside the heap and out, grows by a small multiple of
-//! the cap at most. Linux only, and alone in its binary, as the peak is the process's.
+//! the cap at most. Linux only, and alone in its binary, its tests one at a time, as the
+//! peak is the process's.
 
 #![cfg(target_os = "linux")]
 
 use luna_js::limits::Terminated;
 use luna_js::testing::Host;
+use std::sync::{Mutex, MutexGuard};
+
+/// Held by each test, so that no other runs while it measures the peak.
+static ALONE: Mutex<()> = Mutex::new(());
+
+fn alone() -> MutexGuard<'static, ()> {
+    ALONE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 /// A field of `/proc/self/status`, in KiB.
 fn status(field: &str) -> u64 {
@@ -29,6 +40,7 @@ fn reset_peak() {
 
 #[test]
 fn one_call_over_a_large_array_stays_within_a_few_caps_of_memory() {
+    let _alone = alone();
     const ROOM: u64 = 32 << 20;
     // Calls that make a key, a string, a descriptor or an entry for each element, or
     // change each element; the last two change the array.
@@ -119,6 +131,7 @@ impl luna_js::embed::Host for OneModule {
 
 #[test]
 fn the_specifiers_of_imports_are_not_kept() {
+    let _alone = alone();
     const ROOM: u64 = 32 << 20;
     let mut host = Host::new();
     host.rt.set_host(Box::new(OneModule));
@@ -135,4 +148,57 @@ fn the_specifiers_of_imports_are_not_kept() {
     let grown = status("VmHWM:").saturating_sub(before) << 10;
     // Measured: 250 MB when a table of the requests kept each specifier.
     assert!(grown < 4 * ROOM, "{} MiB", grown >> 20);
+}
+
+#[test]
+fn a_compile_the_cap_lets_through_stays_a_tenth_under_the_cap() {
+    let _alone = alone();
+    const ROOM: u64 = 32 << 20;
+    // The text that takes the most memory a byte to compile of those measured: arrow
+    // functions in an array. Each length either fits the room a compile takes under the
+    // cap, and compiles, or does not, and ends out of memory before it parses.
+    let mut compiled = Vec::new();
+    let mut over = Vec::new();
+    for parts in [600, 400, 330, 260, 200, 150] {
+        let length = ROOM / parts;
+        for work in ["Function(text);", "eval(text);"] {
+            let mut host = Host::new();
+            let setup = format!("var text = '[' + 'a=>a,'.repeat({}) + ']';", length / 5);
+            host.run("setup.js", &setup).unwrap();
+            host.rt.collect();
+            host.rt.heap.set_cap(Some(host.rt.heap.accounted() + ROOM));
+            reset_peak();
+            let before = status("VmHWM:").max(status("VmRSS:"));
+            let ended = host.run("work.js", work);
+            let grown = status("VmHWM:").saturating_sub(before) << 10;
+            let what = match ended {
+                Ok(_) => "compiled",
+                Err(thrown) => {
+                    assert_eq!(thrown.terminated, Some(Terminated::Memory), "{work}");
+                    "refused"
+                }
+            };
+            if what == "compiled" {
+                compiled.push(format!("{work} of {length} bytes"));
+            }
+            let each = grown / length;
+            println!("{work} of {length} bytes {what}: the peak grew {each} bytes a byte");
+            if grown >= ROOM / 10 * 9 {
+                over.push(format!("{work} of {length} bytes: {} KiB", grown >> 10));
+            }
+        }
+    }
+    // Measured (Intel Core i5-14490F, debug and release): 219 to 268 bytes a byte; the cap
+    // let a text of a 260th of it through at 256 bytes of room a byte. The shortest texts
+    // compile; none that compiles takes the process within a tenth of the cap.
+    let shortest = ROOM / 600;
+    assert!(
+        compiled.contains(&format!("eval(text); of {shortest} bytes")),
+        "{compiled:?}"
+    );
+    assert!(
+        compiled.contains(&format!("Function(text); of {shortest} bytes")),
+        "{compiled:?}"
+    );
+    assert!(over.is_empty(), "{over:#?}");
 }
