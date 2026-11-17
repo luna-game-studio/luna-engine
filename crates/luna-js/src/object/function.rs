@@ -464,7 +464,7 @@ impl Runtime {
     }
 
     /// Runs a native function in its realm.
-    fn run_native(
+    pub(crate) fn run_native(
         &mut self,
         realm: Ref<Realm>,
         function: NativeFn,

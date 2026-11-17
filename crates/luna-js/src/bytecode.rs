@@ -169,7 +169,7 @@ ops! {
     /// Appends a hole to an array literal.
     ArrayHole(Reg);
     /// A property of an object literal: the object, the name, the value.
-    DefineField(Reg, Const, Reg);
+    DefineField(Reg, Const, Reg, Slot): Property;
     /// A property of an object literal by a computed key.
     DefineElem(Reg, Reg, Reg);
     /// A getter of an object literal: the object, the key, the function.

@@ -998,12 +998,13 @@ impl Runtime {
                 let key = key.expect("an array literal has fewer than 2^31 elements");
                 self.define_own_property(&array, &key, &descriptor)?;
             }
-            Op::DefineField | Op::DefineElem => {
+            Op::DefineField => {
                 let object = get!(0).to_ref().expect("an object literal");
-                let key = match op {
-                    Op::DefineField => code.name(a[1]).clone(),
-                    _ => self.to_property_key(&get!(1))?,
-                };
+                self.define_cached(code, a[3], &object, code.name(a[1]), get!(2))?;
+            }
+            Op::DefineElem => {
+                let object = get!(0).to_ref().expect("an object literal");
+                let key = self.to_property_key(&get!(1))?;
                 self.define_own_property(&object, &key, &Descriptor::data(get!(2), Flags::ALL))?;
             }
 
@@ -1591,7 +1592,20 @@ impl Runtime {
                 Ok(Step::Enter)
             }
             (false, Some(this)) if !tail => {
-                let value = self.call(&function, &this, &args(self, &mut spread))?;
+                const SHORT: usize = 8;
+                let value = match self.callee(&function) {
+                    // A native function's few arguments, copied from the registers to the
+                    // Rust stack rather than a list on the heap.
+                    Some((Callee::Native(call, data), realm))
+                        if spread.is_none() && count <= SHORT =>
+                    {
+                        let mut short: [Value; SHORT] = std::array::from_fn(|_| Value::UNDEFINED);
+                        short[..count].clone_from_slice(&self.stack[first..first + count]);
+                        let none = Value::UNDEFINED;
+                        self.run_native(realm, call, data, none, this, &short[..count])?
+                    }
+                    _ => self.call(&function, &this, &args(self, &mut spread))?,
+                };
                 self.stack[register(dst)] = value;
                 Ok(Step::Next)
             }

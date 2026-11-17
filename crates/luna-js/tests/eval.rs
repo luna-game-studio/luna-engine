@@ -308,9 +308,10 @@ fn eval_calls_in_a_scope_with_many_names_share_one_list_of_them() {
     const NAMES: usize = 2000;
     let sites = |count: usize| many_names(NAMES, &"eval('');".repeat(count));
     let (one, many) = (compiled_size(&sites(1)), compiled_size(&sites(1001)));
-    // A call's own instructions, constant and feedback: no list of the names of its own.
+    // A call's own instructions, decoded too, its constant and feedback: no list of the
+    // 2,000 names of its own.
     let each = (many - one) / 1000;
-    assert!(each < 128, "{each} bytes for each call");
+    assert!(each < 512, "{each} bytes for each call");
 }
 
 #[test]

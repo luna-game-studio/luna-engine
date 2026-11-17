@@ -179,6 +179,39 @@ fn stepping_an_array_iterator_charges_what_calling_its_next_charges() {
     assert_eq!((printed, mine), fuel("away"));
 }
 
+#[test]
+fn an_object_literal_allocated_on_the_fast_path_has_the_shape_and_order_of_the_slow_path() {
+    // A literal site that saw its shape adds each property without looking for it: the
+    // same keys in the same order, a duplicate key kept once at its first place, an index
+    // key among the elements, and a literal whose earlier object was changed under it.
+    let source = "function make(a, b) { return { b, a, z: a + b, 1: 'one', a: 'again', [a]: b }; }
+         var out = [], made = [];
+         for (var i = 0; i < 6; i++) made.push(make(i, 'k' + i));
+         made[2].extra = 1; delete made[3].b; Object.freeze(made[4]);
+         for (var o of made) out.push(Object.keys(o).join(':') + '=' + Object.values(o).join(':'));
+         var p = make('x', 'y'); out.push(JSON.stringify(p), Object.isFrozen(made[4]));
+         print(out.join(' '));";
+    assert_eq!(
+        same(source),
+        "0:1:b:a:z=k0:one:k0:again:0k0 1:b:a:z=k1:k1:again:1k1 \
+         1:2:b:a:z:extra=one:k2:k2:again:2k2:1 1:3:a:z=one:k3:again:3k3 \
+         1:4:b:a:z=one:k4:k4:again:4k4 1:5:b:a:z=one:k5:k5:again:5k5 \
+         {\"1\":\"one\",\"b\":\"y\",\"a\":\"again\",\"z\":\"xy\",\"x\":\"y\"} true\n"
+    );
+    let mut host = Host::new();
+    let warm =
+        "function make(i) { return { x: i, y: i, z: i }; } for (var i = 0; i < 100; i++) make(i);";
+    host.run("warm.js", warm).unwrap();
+    let before = luna_js::testing::ic_stats(&host.rt);
+    host.run("again.js", "for (var i = 0; i < 100; i++) make(i);")
+        .unwrap();
+    let after = luna_js::testing::ic_stats(&host.rt) - before;
+    assert_eq!(
+        after.property.hits, 300,
+        "every property of a warm literal site hits"
+    );
+}
+
 /// luna's three shapes at a small size, and the oracle corpus.
 fn programs() -> Vec<(String, String)> {
     let shapes = [

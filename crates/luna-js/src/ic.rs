@@ -19,7 +19,7 @@ use std::ops::Sub;
 use crate::atom::{Atom, Name};
 use crate::bytecode::{Code, SlotKind};
 use crate::heap::Value;
-use crate::object::{Class, Completion, Flags, JsObject, Object};
+use crate::object::{Class, Completion, Descriptor, Flags, JsObject, Object};
 use crate::runtime::{Exception, Runtime};
 
 /// The hits and misses of one kind of site.
@@ -573,6 +573,56 @@ impl Runtime {
             self.remember(site, entry);
         }
         self.set_v(base, key, value, code.strict)
+    }
+
+    /// A property of an object literal: a site that saw the literal's shape without the key
+    /// adds it there without looking for it.
+    pub(crate) fn define_cached(
+        &mut self,
+        code: &Code,
+        slot: u32,
+        object: &Object,
+        key: &Name,
+        value: Value,
+    ) -> Result<(), Exception> {
+        let base = Value::from(object.clone());
+        let shape = match self.ic.on {
+            true => self.receiver(&base),
+            false => None,
+        };
+        let atom = key.atom();
+        let plain = |rt: &Runtime| {
+            let object = rt.heap.get(object);
+            matches!(object.class(), Class::Ordinary) && object.extensible()
+        };
+        if let Some(shape) = shape {
+            let site = code.ic.property(slot);
+            let entry = self.lookup(site, shape, atom);
+            if entry.is_some_and(|entry| entry.handler == Handler::Add) && plain(self) {
+                self.ic.stats.property.hits += 1;
+                self.add_property(object, key, Flags::ALL, value);
+                return Ok(());
+            }
+            self.ic.stats.property.misses += 1;
+            let absent = || {
+                self.heap
+                    .get(self.heap.get(object).shape())
+                    .find(atom)
+                    .is_none()
+            };
+            if atom.index().is_none() && plain(self) && absent() {
+                let entry = Entry {
+                    shape,
+                    epoch: self.ic.epoch,
+                    atom,
+                    handler: Handler::Add,
+                    ..EMPTY
+                };
+                self.remember(site, entry);
+            }
+        }
+        self.define_own_property(object, key, &Descriptor::data(value, Flags::ALL))?;
+        Ok(())
     }
 
     /// A refused assignment: a `TypeError` in strict code.
