@@ -474,7 +474,6 @@ impl<'a, 'b> Parser<'a, 'b> {
             }
         }
         let jumps = self.jumps;
-        self.jumps.in_breakable = true;
         let body = if self.at(Kind::Function) {
             if self.strict() || in_clause {
                 self.labels.pop();
@@ -597,6 +596,9 @@ impl<'a, 'b> Parser<'a, 'b> {
                         true => {
                             let param_start = self.start();
                             let pattern = self.binding_pattern(Declare::CatchParameter)?;
+                            if !matches!(pattern, BindingPattern::BindingIdentifier(_)) {
+                                self.scopes.set_flag(scope_id, ScopeFlags::CatchPattern);
+                            }
                             let budget = &mut *self.budget;
                             let mut seen = FxMap::default();
                             let mut found: Result<Option<Span>> = Ok(None);
@@ -849,10 +851,5 @@ impl<'a, 'b> Parser<'a, 'b> {
         Ok(Expression::SequenceExpression(
             self.alloc(SequenceExpression { span, expressions })?,
         ))
-    }
-
-    /// What ends a program: the checks of a module's exports.
-    pub(super) fn end_of_program(&mut self) -> Result<()> {
-        Ok(())
     }
 }

@@ -381,4 +381,98 @@ impl<'a, 'b> Parser<'a, 'b> {
             }
         }
     }
+
+    /// A module's exports: each name exported once, and each local export a binding the
+    /// module declares.
+    pub(super) fn check_exports(&mut self, body: &[Statement<'a>]) -> Result<()> {
+        let mut exported = FxMap::default();
+        let root = self.scopes.analysis.root_scope_id();
+        for statement in body {
+            match statement {
+                Statement::ExportNamedDeclaration(export) => {
+                    for specifier in &export.specifiers {
+                        if let ModuleExportName::IdentifierReference(local) = &specifier.local
+                            && self.scopes.analysis.get_binding(root, local.name).is_none()
+                        {
+                            let message =
+                                format!("export '{}' is not defined", shorten(local.name));
+                            return self.error_at(local.span, message);
+                        }
+                        self.export_name(&mut exported, &specifier.exported)?;
+                    }
+                }
+                Statement::ExportFromDeclaration(export) => {
+                    for specifier in &export.specifiers {
+                        self.export_name(&mut exported, &specifier.exported)?;
+                    }
+                }
+                Statement::ExportAllDeclaration(export) => {
+                    if let Some(name) = &export.exported {
+                        self.export_name(&mut exported, name)?;
+                    }
+                }
+                Statement::ExportDefaultDeclaration(export) => {
+                    let name = IdentifierName {
+                        span: export.span,
+                        name: "default",
+                    };
+                    self.export_name(&mut exported, &ModuleExportName::IdentifierName(name))?;
+                }
+                Statement::ExportDeclaration(export) => {
+                    let each =
+                        |name: &mut dyn FnMut(&BindingIdentifier<'a>)| match &export.declaration {
+                            Declaration::VariableDeclaration(declaration) => {
+                                for declarator in &declaration.declarations {
+                                    declarator.id.bound_names(&mut &mut *name);
+                                }
+                            }
+                            Declaration::FunctionDeclaration(function) => {
+                                function.id.iter().for_each(name)
+                            }
+                            Declaration::ClassDeclaration(class) => class.id.iter().for_each(name),
+                        };
+                    let mut count = 0;
+                    each(&mut |_| count += 1);
+                    let mut names = self.vec();
+                    self.arena.reserve(self.budget, &mut names, count)?;
+                    each(&mut |identifier| {
+                        let name = IdentifierName {
+                            span: identifier.span,
+                            name: identifier.name,
+                        };
+                        names.push(ModuleExportName::IdentifierName(name));
+                    });
+                    for name in &names {
+                        self.export_name(&mut exported, name)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Records the exported `name`, failing when the module exports it already.
+    fn export_name(
+        &mut self,
+        exported: &mut FxMap<&'a [u16], ()>,
+        name: &ModuleExportName<'a>,
+    ) -> Result<()> {
+        let (raw, string) = match name {
+            ModuleExportName::IdentifierName(it) => (it.name.as_bytes(), false),
+            ModuleExportName::IdentifierReference(it) => (it.name.as_bytes(), false),
+            ModuleExportName::StringLiteral(it) => (it.raw, true),
+        };
+        let mut units = self.vec();
+        self.arena.reserve(self.budget, &mut units, raw.len())?;
+        match string {
+            true => super::super::lexer::cook_string_units(raw, &mut |unit| units.push(unit)),
+            false => units.extend(name.name().encode_utf16()),
+        }
+        if Self::remember(self.budget, exported, units.into_bump_slice(), ())?.is_some() {
+            let message = format!("duplicate exported name '{}'", shorten(&name.name()));
+            return self.error_at(name.span(), message);
+        }
+        Ok(())
+    }
 }

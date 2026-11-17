@@ -71,7 +71,11 @@ impl<'a, 'b> Parser<'a, 'b> {
         let name_token = self.token();
         if name_token.kind == Kind::Ident {
             if declaration {
-                id = Some(self.binding_identifier(Declare::Function)?);
+                let what = match generator || is_async {
+                    true => Declare::GeneratorOrAsync,
+                    false => Declare::Function,
+                };
+                id = Some(self.binding_identifier(what)?);
             } else {
                 // An expression's name is checked as its own body would check it.
                 let outer = self.scope;

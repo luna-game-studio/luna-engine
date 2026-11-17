@@ -12,7 +12,7 @@ mod stmt;
 
 use super::arena::{Arena, Box, Budget, Vec};
 use super::ast::*;
-use super::lexer::{Kind, Lexer, Token, error};
+use super::lexer::{Kind, Lexer, Token, error, shorten};
 use super::scope::{Builder, Declare, FxMap, ReferenceFlags, ScopeFlags, ScopeId, SymbolId};
 use super::{Context, Failure, FunctionKind, Goal, Parsed};
 
@@ -182,6 +182,7 @@ pub(super) fn parse<'a>(
     };
     parser.lex.html_comments = !module;
     let program = parser.program()?;
+    parser.scopes.resolve(parser.arena, parser.budget)?;
     let stack_used = parser.stack_top.saturating_sub(parser.stack_low);
     let analysis = parser.scopes.analysis;
     Ok(Parsed {
@@ -361,9 +362,8 @@ impl<'a, 'b> Parser<'a, 'b> {
     }
 
     fn declare(&mut self, name: &'a str, span: Span, what: Declare) -> Result<SymbolId> {
-        Ok(self
-            .scopes
-            .declare(self.arena, self.budget, name, span, what)?)
+        self.scopes
+            .declare(self.arena, self.budget, name, span, what)
     }
 
     fn reference(
@@ -457,7 +457,9 @@ impl<'a, 'b> Parser<'a, 'b> {
         }
         let end = self.lex.text().len() as u32;
         self.scopes.exit(end);
-        self.end_of_program()?;
+        if self.module {
+            self.check_exports(&body)?;
+        }
         let lines = std::mem::replace(&mut self.lex.lines, self.arena.vec());
         Ok(Program {
             span: Span::new(0, end),
@@ -546,12 +548,4 @@ fn continues_expression(kind: Kind) -> bool {
             | Kind::Instanceof
     ) || kind.is_assign()
         || expr::binary_precedence(kind).is_some()
-}
-
-/// At most 64 characters of `name`, for a message.
-pub(super) fn shorten(name: &str) -> &str {
-    match name.char_indices().nth(64) {
-        Some((at, _)) => &name[..at],
-        None => name,
-    }
 }

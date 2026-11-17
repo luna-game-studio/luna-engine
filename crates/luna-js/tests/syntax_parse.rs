@@ -440,7 +440,7 @@ export let p = 2;
 export function q() {}
 export class R {}
 export async function s() {}
-export { o as t, p as 'u v', q };
+export { o as t, p as 'u v', q as r };
 export * from 'g';
 export * as w from 'h' with { 'type': 'json' };
 export * as 'x y' from 'i';

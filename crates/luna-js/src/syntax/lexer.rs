@@ -252,6 +252,14 @@ pub(super) fn error<T>(message: impl Into<String>, start: u32, end: u32) -> Resu
     })))
 }
 
+/// `name`, cut to its first 64 characters for a message.
+pub(super) fn shorten(name: &str) -> &str {
+    match name.char_indices().nth(64) {
+        Some((at, _)) => &name[..at],
+        None => name,
+    }
+}
+
 /// Whether `code` may start an identifier.
 pub(super) fn is_id_start(code: u32) -> bool {
     match code {

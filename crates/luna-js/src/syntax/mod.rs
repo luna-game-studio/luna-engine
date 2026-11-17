@@ -10,6 +10,8 @@ mod arena;
 pub mod ast;
 mod ident_tables;
 mod lexer;
+pub mod module;
+pub mod nodes;
 mod parser;
 pub mod scope;
 mod source;

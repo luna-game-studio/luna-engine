@@ -5,8 +5,10 @@
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
+use super::Failure;
 use super::arena::{Arena, Budget, Exhausted, Vec};
 use super::ast::Span;
+use super::lexer::{error, shorten};
 
 macro_rules! id {
     ($name:ident) => {
@@ -116,6 +118,9 @@ flags!(ScopeFlags: u32 {
     Method = 18,
     /// The code of an eval: its scope is the eval's, around which the caller's are.
     Eval = 19,
+    /// A catch clause whose parameter is a pattern, not a name: a `var` of a name it binds
+    /// is an error.
+    CatchPattern = 20,
 });
 
 impl ScopeFlags {
@@ -178,9 +183,8 @@ flags!(SymbolFlags: u32 {
     StartsWithParameter = 11,
     /// A top-level `var` or function of a script: a property of the global object.
     Global = 12,
-    /// A catch parameter's binding or a `var` of the same name in its block, whose
-    /// initialiser in `for (var e = x in o)` assigns the parameter.
-    ForInInitializer = 13,
+    /// A function other than the one whose scope holds it refers to it.
+    Captured = 13,
 });
 
 impl SymbolFlags {
@@ -324,6 +328,15 @@ pub struct Analysis<'a> {
     pub(super) references: Vec<'a, Reference<'a>>,
     /// The binding of each name in each scope.
     pub(super) names: FxMap<(ScopeId, &'a str), SymbolId>,
+    /// The `var` each Annex B block function is also, by the block's symbol.
+    pub(super) annex_b: FxMap<SymbolId, SymbolId>,
+    /// The scope of each direct `eval`, in source order.
+    pub(super) eval_calls: Vec<'a, ScopeId>,
+    /// For each `var` symbol, the innermost scope of its declarations: the one made last,
+    /// since a scope is open while what it holds is read.
+    var_reach: FxMap<SymbolId, ScopeId>,
+    /// The block functions of sloppy code, each perhaps also a `var` (Annex B).
+    block_functions: Vec<'a, SymbolId>,
 }
 
 impl<'a> Analysis<'a> {
@@ -333,6 +346,10 @@ impl<'a> Analysis<'a> {
             symbols: arena.vec(),
             references: arena.vec(),
             names: FxMap::default(),
+            annex_b: FxMap::default(),
+            eval_calls: arena.vec(),
+            var_reach: FxMap::default(),
+            block_functions: arena.vec(),
         }
     }
 
@@ -411,6 +428,22 @@ impl<'a> Analysis<'a> {
             .map(|(index, reference)| (ReferenceId::new(index), reference))
     }
 
+    /// Whether a function other than its own refers to `symbol`.
+    pub fn captured(&self, symbol: SymbolId) -> bool {
+        self.symbol_flags(symbol).contains(SymbolFlags::Captured)
+    }
+
+    /// The scope of each direct `eval`, in source order.
+    pub fn eval_calls(&self) -> &[ScopeId] {
+        &self.eval_calls
+    }
+
+    /// The `var` an Annex B block function also is, by the block's symbol; `None` for a
+    /// block function that is no `var` (strict code, or a lexical binding between).
+    pub fn annex_b_var(&self, symbol: SymbolId) -> Option<SymbolId> {
+        self.annex_b.get(&symbol).copied()
+    }
+
     /// The scope whose `var`s `scope`'s are: the nearest function, static block, field
     /// initialiser or top around it, or it.
     pub fn function_scope(&self, scope: ScopeId) -> ScopeId {
@@ -435,6 +468,8 @@ pub(super) enum Declare {
     ClassName,
     /// A function declaration.
     Function,
+    /// A generator's or an async function's declaration, which stays lexical in a block.
+    GeneratorOrAsync,
     /// A named function expression's own name.
     FunctionName,
     Parameter,
@@ -450,7 +485,7 @@ impl Declare {
             Declare::Const => SymbolFlags::ConstVariable,
             Declare::Class => SymbolFlags::Class,
             Declare::ClassName => SymbolFlags::ClassName | SymbolFlags::ConstVariable,
-            Declare::Function => SymbolFlags::Function,
+            Declare::Function | Declare::GeneratorOrAsync => SymbolFlags::Function,
             Declare::FunctionName => SymbolFlags::FunctionName,
             Declare::Parameter => SymbolFlags::Parameter | SymbolFlags::FunctionScopedVariable,
             Declare::CatchParameter => SymbolFlags::CatchVariable,
@@ -528,6 +563,7 @@ impl<'a> Builder<'a> {
         span: Span,
         flags: SymbolFlags,
     ) -> Result<SymbolId, Exhausted> {
+        budget.charge(1)?;
         let id = SymbolId::new(self.analysis.symbols.len());
         let symbol = Symbol {
             name,
@@ -542,7 +578,8 @@ impl<'a> Builder<'a> {
         Ok(id)
     }
 
-    /// Declares `name` as `what` in the scope it belongs to.
+    /// Declares `name` as `what` in the scope it belongs to, failing on a redeclaration
+    /// ECMA-262 forbids.
     pub(super) fn declare(
         &mut self,
         arena: &'a Arena,
@@ -550,21 +587,186 @@ impl<'a> Builder<'a> {
         name: &'a str,
         span: Span,
         what: Declare,
-    ) -> Result<SymbolId, Exhausted> {
-        let scope = match what {
-            Declare::Var => self.analysis.function_scope_for_var(self.current),
-            _ => self.current,
-        };
-        if matches!(what, Declare::Var | Declare::Parameter)
-            && let Some(existing) = self.analysis.get_binding(scope, name)
-            && !self
-                .analysis
-                .symbol_flags(existing)
-                .contains(SymbolFlags::FunctionName)
-        {
-            return Ok(existing);
+    ) -> Result<SymbolId, Failure> {
+        let here = self.analysis.scope_flags(self.current);
+        let var_like_function = here.is_var() && !here.contains(ScopeFlags::Module);
+        match what {
+            Declare::Var => self.declare_var(arena, budget, name, span, what.flags()),
+            Declare::Function | Declare::GeneratorOrAsync if var_like_function => {
+                let flags = SymbolFlags::Function | SymbolFlags::FunctionScopedVariable;
+                self.declare_var(arena, budget, name, span, flags)
+            }
+            Declare::Parameter => {
+                let scope = self.current;
+                if let Some(existing) = self.analysis.get_binding(scope, name)
+                    && !self
+                        .analysis
+                        .symbol_flags(existing)
+                        .contains(SymbolFlags::FunctionName)
+                {
+                    return Ok(existing);
+                }
+                Ok(self.bind(arena, budget, scope, name, span, what.flags())?)
+            }
+            Declare::CatchParameter | Declare::FunctionName | Declare::ClassName => {
+                Ok(self.bind(arena, budget, self.current, name, span, what.flags())?)
+            }
+            _ => self.declare_lexical(arena, budget, name, span, what),
         }
-        self.bind(arena, budget, scope, name, span, what.flags())
+    }
+
+    /// A `var`, or a function where `var`s are: a binding of the scope `var`s go to, which
+    /// no lexical binding of the name may stand between.
+    fn declare_var(
+        &mut self,
+        arena: &'a Arena,
+        budget: &mut dyn Budget,
+        name: &'a str,
+        span: Span,
+        flags: SymbolFlags,
+    ) -> Result<SymbolId, Failure> {
+        let from = self.current;
+        let mut scope = from;
+        loop {
+            let scope_flags = self.analysis.scope_flags(scope);
+            if let Some(existing) = self.analysis.get_binding(scope, name) {
+                let existing_flags = self.analysis.symbol_flags(existing);
+                // A catch parameter that is a name lets a `var` of its name through.
+                let catch_name = existing_flags.contains(SymbolFlags::CatchVariable)
+                    && !scope_flags.contains(ScopeFlags::CatchPattern);
+                if existing_flags.is_lexical() && !catch_name {
+                    return redeclaration(name, span);
+                }
+                if existing_flags.contains(SymbolFlags::CatchVariable) && !catch_name {
+                    return redeclaration(name, span);
+                }
+            }
+            if scope_flags.is_var() {
+                break;
+            }
+            scope = self.analysis.scope_parent_id(scope).unwrap_or(ScopeId(0));
+            budget.charge(1)?;
+        }
+        let symbol = match self.analysis.get_binding(scope, name) {
+            Some(existing)
+                if !self
+                    .analysis
+                    .symbol_flags(existing)
+                    .contains(SymbolFlags::FunctionName) =>
+            {
+                let symbol = &mut self.analysis.symbols[existing.index()];
+                symbol.flags.insert(flags);
+                existing
+            }
+            _ => {
+                let mut flags = flags;
+                let scope_flags = self.analysis.scope_flags(scope);
+                if scope_flags.contains(ScopeFlags::FunctionBody)
+                    && !flags.contains(SymbolFlags::Function)
+                    && let Some(parameters) = self.analysis.scope_parent_id(scope)
+                    && let Some(parameter) = self.analysis.get_binding(parameters, name)
+                    && self
+                        .analysis
+                        .symbol_flags(parameter)
+                        .contains(SymbolFlags::Parameter)
+                {
+                    flags.insert(SymbolFlags::StartsWithParameter);
+                }
+                if scope_flags.is_top()
+                    && !scope_flags.intersects(ScopeFlags::Module | ScopeFlags::Eval)
+                {
+                    flags.insert(SymbolFlags::Global);
+                }
+                self.bind(arena, budget, scope, name, span, flags)?
+            }
+        };
+        let reach = self.analysis.var_reach.get(&symbol).copied();
+        if reach.is_none_or(|reach| reach < from) {
+            insert(budget, &mut self.analysis.var_reach, symbol, from)?;
+        }
+        Ok(symbol)
+    }
+
+    /// A lexical binding of the current scope: no other binding of the name there, no
+    /// parameter or catch parameter of it around a function's or a catch's body, and no
+    /// `var` of it declared inside.
+    fn declare_lexical(
+        &mut self,
+        arena: &'a Arena,
+        budget: &mut dyn Budget,
+        name: &'a str,
+        span: Span,
+        what: Declare,
+    ) -> Result<SymbolId, Failure> {
+        let scope = self.current;
+        let scope_flags = self.analysis.scope_flags(scope);
+        let sloppy_block_function =
+            what == Declare::Function && !scope_flags.is_strict_mode() && !scope_flags.is_var();
+        if let Some(existing) = self.analysis.get_binding(scope, name) {
+            let existing_flags = self.analysis.symbol_flags(existing);
+            // Annex B lets plain functions of one block of sloppy code share a name.
+            let both_plain = sloppy_block_function && existing_flags.contains(SymbolFlags::AnnexB);
+            if !existing_flags.contains(SymbolFlags::FunctionName) && !both_plain {
+                return redeclaration(name, span);
+            }
+        }
+        if let Some(around) = self.analysis.scope_parent_id(scope)
+            && let Some(outer) = self.analysis.get_binding(around, name)
+        {
+            let outer_flags = self.analysis.symbol_flags(outer);
+            let body_of = |flag| scope_flags.contains(flag);
+            let parameter =
+                body_of(ScopeFlags::FunctionBody) && outer_flags.contains(SymbolFlags::Parameter);
+            let catch_parameter = !scope_flags.is_function()
+                && self
+                    .analysis
+                    .scope_flags(around)
+                    .contains(ScopeFlags::CatchClause)
+                && outer_flags.contains(SymbolFlags::CatchVariable);
+            if parameter || catch_parameter {
+                return redeclaration(name, span);
+            }
+        }
+        // A `var` declared inside this scope has passed through it to the scope `var`s go to.
+        if !scope_flags.is_var() {
+            let mut var_scope = scope;
+            while !self.analysis.scope_flags(var_scope).is_var() {
+                var_scope = self
+                    .analysis
+                    .scope_parent_id(var_scope)
+                    .unwrap_or(ScopeId(0));
+                budget.charge(1)?;
+            }
+            if let Some(var) = self.analysis.get_binding(var_scope, name)
+                && self
+                    .analysis
+                    .var_reach
+                    .get(&var)
+                    .is_some_and(|reach| *reach >= scope)
+            {
+                return redeclaration(name, span);
+            }
+        }
+        let mut flags = what.flags();
+        if sloppy_block_function {
+            flags.insert(SymbolFlags::AnnexB);
+        }
+        let symbol = self.bind(arena, budget, scope, name, span, flags)?;
+        if sloppy_block_function {
+            arena.push(budget, &mut self.analysis.block_functions, symbol)?;
+        }
+        Ok(symbol)
+    }
+
+    /// Marks the current scope as one with a direct `eval`.
+    pub(super) fn direct_eval(
+        &mut self,
+        arena: &'a Arena,
+        budget: &mut dyn Budget,
+    ) -> Result<(), Exhausted> {
+        let scope = self.current;
+        self.set_flag(scope, ScopeFlags::ContainsEval);
+        arena.push(budget, &mut self.analysis.eval_calls, scope)
     }
 
     /// Records a reference to `name` from the current scope.
@@ -608,8 +810,8 @@ impl<'a> Builder<'a> {
         scopes: usize,
         references: usize,
     ) {
-        for scope in &mut self.analysis.scopes[scopes..] {
-            if scope.parent == Some(from) {
+        for (index, scope) in self.analysis.scopes.iter_mut().enumerate().skip(scopes) {
+            if scope.parent == Some(from) && index != to.index() {
                 scope.parent = Some(to);
             }
         }
@@ -621,11 +823,120 @@ impl<'a> Builder<'a> {
     }
 }
 
-impl Analysis<'_> {
-    /// The scope a `var` declared in `scope` belongs to: the nearest that holds `var`s.
-    fn function_scope_for_var(&self, scope: ScopeId) -> ScopeId {
-        self.ancestors(scope)
-            .find(|scope| self.scope_flags(*scope).is_var())
-            .unwrap_or(ScopeId(0))
+impl<'a> Builder<'a> {
+    /// Resolves what the parse declared and referred: Annex B's block functions that are
+    /// also `var`s, then each reference to the binding it names, walking its scopes
+    /// outwards (a unit of work a scope), and the symbols closures capture.
+    pub(super) fn resolve(
+        &mut self,
+        arena: &'a Arena,
+        budget: &mut dyn Budget,
+    ) -> Result<(), Exhausted> {
+        let functions = std::mem::replace(&mut self.analysis.block_functions, arena.vec());
+        for &function in &functions {
+            self.annex_b(arena, budget, function)?;
+        }
+        let analysis = &mut self.analysis;
+        for index in 0..analysis.references.len() {
+            let reference = analysis.references[index];
+            if reference.removed {
+                continue;
+            }
+            let mut scope = Some(reference.scope);
+            let mut crossed_function = false;
+            while let Some(here) = scope {
+                budget.charge(1)?;
+                if let Some(symbol) = analysis.get_binding(here, reference.name) {
+                    analysis.references[index].symbol = Some(symbol);
+                    if crossed_function {
+                        analysis.symbols[symbol.index()]
+                            .flags
+                            .insert(SymbolFlags::Captured);
+                    }
+                    break;
+                }
+                crossed_function |= analysis.scope_flags(here).is_var();
+                scope = analysis.scope_parent_id(here);
+            }
+        }
+        Ok(())
     }
+
+    /// Makes the block function `function` also a `var` of its function, unless a `var` of
+    /// its name would be an error: a lexical binding of the name between, or a parameter.
+    fn annex_b(
+        &mut self,
+        arena: &'a Arena,
+        budget: &mut dyn Budget,
+        function: SymbolId,
+    ) -> Result<(), Exhausted> {
+        let analysis = &self.analysis;
+        let symbol = *analysis.symbol(function);
+        let mut scope = symbol.scope;
+        loop {
+            scope = analysis.scope_parent_id(scope).unwrap_or(ScopeId(0));
+            budget.charge(1)?;
+            let flags = analysis.scope_flags(scope);
+            if let Some(other) = analysis.get_binding(scope, symbol.name) {
+                let other_flags = analysis.symbol_flags(other);
+                // A catch parameter that is a name lets a `var` of its name through.
+                let catch_pattern = other_flags.contains(SymbolFlags::CatchVariable)
+                    && flags.contains(ScopeFlags::CatchPattern);
+                if other_flags.is_lexical()
+                    || catch_pattern
+                    || other_flags.contains(SymbolFlags::Parameter)
+                {
+                    return Ok(());
+                }
+            }
+            if flags.is_var() {
+                break;
+            }
+        }
+        // The parameters of a body that is an environment of its own.
+        if self
+            .analysis
+            .scope_flags(scope)
+            .contains(ScopeFlags::FunctionBody)
+            && let Some(parameters) = self.analysis.scope_parent_id(scope)
+            && let Some(other) = self.analysis.get_binding(parameters, symbol.name)
+            && self
+                .analysis
+                .symbol_flags(other)
+                .contains(SymbolFlags::Parameter)
+        {
+            return Ok(());
+        }
+        let var = match self.analysis.get_binding(scope, symbol.name) {
+            Some(var)
+                if !self
+                    .analysis
+                    .symbol_flags(var)
+                    .contains(SymbolFlags::FunctionName) =>
+            {
+                var
+            }
+            _ => {
+                let mut flags = SymbolFlags::FunctionScopedVariable;
+                let scope_flags = self.analysis.scope_flags(scope);
+                if scope_flags.is_top()
+                    && !scope_flags.intersects(ScopeFlags::Module | ScopeFlags::Eval)
+                {
+                    flags.insert(SymbolFlags::Global);
+                }
+                self.bind(arena, budget, scope, symbol.name, symbol.span, flags)?
+            }
+        };
+        insert(budget, &mut self.analysis.annex_b, function, var)?;
+        Ok(())
+    }
+}
+
+/// The error of a binding ECMA-262 forbids to declare again.
+fn redeclaration<T>(name: &str, span: Span) -> Result<T, Failure> {
+    let message = format!(
+        "invalid redefinition of lexical identifier '{}'",
+        shorten(name)
+    );
+    error(message, span.start, span.end)
 }

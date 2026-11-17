@@ -854,6 +854,12 @@ impl<'a, 'b> Parser<'a, 'b> {
         optional: bool,
     ) -> Result<Expression<'a>> {
         let span = self.span_from(start);
+        if !optional
+            && let Expression::Identifier(identifier) = callee.without_parentheses()
+            && identifier.name == "eval"
+        {
+            self.scopes.direct_eval(self.arena, self.budget)?;
+        }
         let call = CallExpression {
             span,
             callee,
