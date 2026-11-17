@@ -651,17 +651,21 @@ impl Parse for Declared {
 }
 
 /// The letter of a type crossing from the script part: `n` (`f64`), `b` (`bool`), `e`
-/// (`Entity`), `v` (`()`, for a result).
+/// (`Entity` or `luna_script_rt::Entity`), `v` (`()`, for a result).
 fn crossing_letter(ty: &syn::Type) -> Option<char> {
-    if let syn::Type::Tuple(t) = ty
-        && t.elems.is_empty()
-    {
-        return Some('v');
+    let syn::Type::Path(p) = ty else {
+        return matches!(ty, syn::Type::Tuple(t) if t.elems.is_empty()).then_some('v');
+    };
+    let names: Vec<String> = (p.path.segments.iter())
+        .map(|s| s.arguments.is_empty().then(|| s.ident.to_string()))
+        .collect::<Option<_>>()?;
+    if p.qself.is_some() {
+        return None;
     }
-    Some(match single(ty)?.as_str() {
+    Some(match names.join("::").as_str() {
         "f64" => 'n',
         "bool" => 'b',
-        "Entity" => 'e',
+        "Entity" | "luna_script_rt::Entity" => 'e',
         _ => return None,
     })
 }

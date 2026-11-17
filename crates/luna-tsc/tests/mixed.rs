@@ -96,3 +96,29 @@ fn an_export_without_a_declaration_has_no_rust_symbol_and_no_warning() {
     assert!(!rust.contains("pub fn twice("), "{rust}");
     assert!(!rust.contains("pub fn negative("), "{rust}");
 }
+
+#[test]
+fn a_declared_type_crosses_by_its_whole_path_not_its_last_name() {
+    for ty in ["other::Entity", "luna_abi::f64", "my::bool"] {
+        let why = build(
+            "path",
+            SCRIPT,
+            &format!("luna_abi::script_exports! {{\n    fn twice(x: {ty}) -> f64;\n}}\n"),
+        )
+        .unwrap_err();
+        assert!(why.contains("does not cross"), "{ty}: {why}");
+    }
+    for ty in [
+        "Entity",
+        "luna_script_rt::Entity",
+        "::luna_script_rt::Entity",
+    ] {
+        let rust = build(
+            "path",
+            SCRIPT,
+            &format!("luna_abi::script_exports! {{\n    fn twice(x: {ty}) -> f64;\n}}\n"),
+        )
+        .unwrap();
+        assert!(rust.contains("pub fn twice("), "{ty}: {rust}");
+    }
+}
