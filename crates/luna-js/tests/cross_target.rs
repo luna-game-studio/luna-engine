@@ -12,12 +12,22 @@ mod programs;
 
 const WASM_TARGET: &str = "wasm32-unknown-unknown";
 
-/// Instantiates the module, calls the export named, and prints its counts, one a line.
+/// Instantiates the module, calls the export named (with the bytes of the file `input` copied
+/// into the module's memory, when one is given), and prints its counts, one a line.
 const NODE_RUNNER: &str = r#"
-const [file, name] = process.argv.slice(1);
-WebAssembly.instantiate(require('fs').readFileSync(file), {}).then(({ instance }) => {
+const [file, name, input] = process.argv.slice(1);
+const fs = require('fs');
+WebAssembly.instantiate(fs.readFileSync(file), {}).then(({ instance }) => {
   const e = instance.exports;
-  const ptr = e[name]();
+  let ptr;
+  if (input) {
+    const bytes = fs.readFileSync(input);
+    const at = e.alloc(bytes.length);
+    new Uint8Array(e.memory.buffer, at, bytes.length).set(bytes);
+    ptr = e[name](at, bytes.length);
+  } else {
+    ptr = e[name]();
+  }
   const length = Number(new BigUint64Array(e.memory.buffer, ptr, 1)[0]);
   const counts = new BigUint64Array(e.memory.buffer, ptr + 8, length);
   console.log(Array.from(counts, c => c.toString()).join('\n'));
@@ -75,10 +85,16 @@ fn module() -> Option<&'static Path> {
 
 /// What the export `name` of the wasm32 module counts.
 fn in_wasm32(module: &Path, name: &str) -> Vec<u64> {
+    in_wasm32_with(module, name, None)
+}
+
+/// What the export `name` of the wasm32 module counts, given the bytes of the file `input`.
+fn in_wasm32_with(module: &Path, name: &str, input: Option<&Path>) -> Vec<u64> {
     let out = Command::new("node")
         .args(["-e", NODE_RUNNER, "--"])
         .arg(module)
         .arg(name)
+        .args(input)
         .output()
         .expect("node runs");
     assert!(
@@ -97,6 +113,21 @@ fn in_wasm32(module: &Path, name: &str) -> Vec<u64> {
 fn fuel_used_is_the_same_natively_and_in_wasm32() {
     let Some(module) = module() else { return };
     assert_eq!(in_wasm32(module, "fuel_used"), programs::fuel_used());
+}
+
+#[test]
+#[cfg(feature = "intl")]
+fn the_same_intl_blob_uses_the_same_fuel_natively_and_in_wasm32() {
+    let Some(module) = module() else { return };
+    let blob = luna_js::intl::export_blob(&["zh-CN".to_string()]).unwrap();
+    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cross-target-intl.postcard");
+    std::fs::write(&file, &blob).unwrap();
+    let native = programs::blob_fuel_used(&blob);
+    assert!(native[1] > 1000, "the program formats: {native:?}");
+    assert_eq!(
+        in_wasm32_with(module, "blob_fuel_used", Some(&file)),
+        native
+    );
 }
 
 #[test]

@@ -22,8 +22,11 @@ script module or `script.eval`.
    unless `timeZone` names another.
 4. Natively every locale has its data. A web build carries the data of its package's
    `languages` and English, which `asset.pack` writes into the pack; a locale outside them falls
-   back to one it has, and `supportedLocalesOf` lists only those. Number and plural formats
-   keep every locale's data in a web build too.
+   back to one it has (`en-GB`, when the package lists `en` alone, formats as `en`), and
+   `supportedLocalesOf` lists only those and their regions. Number and plural formats keep
+   every locale's data in a web build too. On the web `Intl.Segmenter` finds words by rules
+   alone: text without spaces between words (Chinese, Japanese, Thai) splits otherwise than
+   natively.
 
 ## Example
 

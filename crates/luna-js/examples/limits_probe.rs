@@ -55,3 +55,18 @@ pub extern "C" fn shared_memory() -> *const u64 {
 pub extern "C" fn stack() -> *const u64 {
     export(programs::stack())
 }
+
+/// Room for `len` bytes the caller fills (leaked).
+#[unsafe(no_mangle)]
+pub extern "C" fn alloc(len: usize) -> *mut u8 {
+    vec![0u8; len].leak().as_mut_ptr()
+}
+
+/// The counts of a program of every Intl constructor with the blob at `ptr` as its data.
+#[cfg(feature = "intl")]
+#[unsafe(no_mangle)]
+pub extern "C" fn blob_fuel_used(ptr: *const u8, len: usize) -> *const u64 {
+    // SAFETY: `ptr` is `len` bytes from `alloc`, which the caller filled.
+    let blob = unsafe { std::slice::from_raw_parts(ptr, len) };
+    export(programs::blob_fuel_used(blob))
+}
