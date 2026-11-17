@@ -389,6 +389,52 @@ fn termination_comes_back_as_terminated_with_its_cause() {
 }
 
 #[test]
+fn reading_what_was_thrown_ends_terminated_when_a_getter_runs_out() {
+    let limits = Limits {
+        fuel: Fuel::Units(100_000),
+        memory: Some(4 << 20),
+        ..Limits::default()
+    };
+    let mut rt = Runtime::with_limits(limits);
+    let mut cx = rt.context();
+    let loops = "throw { name: 'X', get message() { for (;;) {} } }";
+    assert!(matches!(
+        failure(&mut cx, loops),
+        Error::Terminated(Terminated::Fuel)
+    ));
+    cx.refuel(u64::MAX);
+    let grows = "throw { get stack() { const a = []; for (;;) a.push({}); } }";
+    assert!(matches!(
+        failure(&mut cx, grows),
+        Error::Terminated(Terminated::Memory)
+    ));
+    // A getter that throws leaves its field empty.
+    let throws = "throw { name: 'X', get message() { throw 1; } }";
+    let Error::Thrown(thrown) = failure(&mut cx, throws) else {
+        panic!("a thrown value");
+    };
+    assert_eq!((thrown.name.as_str(), thrown.message.as_str()), ("X", ""));
+}
+
+#[test]
+fn a_stack_overflow_is_the_engine_s_own_error_not_one_a_script_makes() {
+    let mut rt = Runtime::new();
+    let mut cx = rt.context();
+    let Error::Thrown(made) = failure(
+        &mut cx,
+        "throw new RangeError('Maximum call stack size exceeded')",
+    ) else {
+        panic!("a thrown value");
+    };
+    assert!(!cx.is_stack_overflow(&made.value));
+    let Error::Thrown(real) = failure(&mut cx, "const deep = (n) => deep(n + 1) + 1; deep(0)")
+    else {
+        panic!("a thrown value");
+    };
+    assert!(cx.is_stack_overflow(&real.value));
+}
+
+#[test]
 fn run_jobs_drains_promise_jobs_then_cleanup_jobs_in_order() {
     let mut rt = Runtime::new();
     let mut cx = rt.context();
