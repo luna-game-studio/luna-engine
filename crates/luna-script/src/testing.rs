@@ -312,7 +312,8 @@ struct Found {
 }
 
 /// The script module in `dir`: its manifest is the one `<stem>.luna` whose entry, its
-/// `script` or a `<stem>.js` beside it, is there.
+/// `script` or a `<stem>.js` beside it, is there; its tests are the `*.test.js` files beside
+/// the manifest and beside the entry, and it has at least one.
 fn find(dir: &Path) -> Result<Found, String> {
     let mut manifests = Vec::new();
     let mut tests = Vec::new();
@@ -337,6 +338,23 @@ fn find(dir: &Path) -> Result<Found, String> {
     };
     let text = std::fs::read_to_string(dir.join(manifest)).map_err(|e| e.to_string())?;
     let module = ModuleManifest::from_text(&text, &luna_app::builtin_tags())?.name;
+    // A tool's output directory holds the tests it built beside the entry.
+    if let Some((built, _)) = entry.rsplit_once('/') {
+        let entries = std::fs::read_dir(dir.join(built)).map_err(|e| e.to_string())?;
+        let names = entries
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned());
+        tests.extend(
+            names
+                .filter(|n| n.ends_with(".test.js"))
+                .map(|n| format!("{built}/{n}")),
+        );
+    }
+    if tests.is_empty() {
+        return Err(format!(
+            "no tests: no `*.test.js` beside the manifest or the entry `{entry}`"
+        ));
+    }
     tests.sort();
     Ok(Found {
         manifest: text,
