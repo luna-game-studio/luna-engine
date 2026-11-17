@@ -225,7 +225,7 @@ pub(crate) struct Caches {
     table: RefCell<Vec<(u64, Atom, u32)>>,
     /// The table's bytes, held for the runtime's life.
     pub(crate) room: Option<crate::heap::Ref<crate::runtime::Room>>,
-    pub(crate) stats: IcStats,
+    pub(crate) stats: Cell<IcStats>,
 }
 
 thread_local! {
@@ -236,6 +236,14 @@ thread_local! {
 }
 
 impl Caches {
+    /// Counts a hit or a miss.
+    #[inline(always)]
+    fn count(&self, f: impl FnOnce(&mut IcStats)) {
+        let mut stats = self.stats.get();
+        f(&mut stats);
+        self.stats.set(stats);
+    }
+
     pub(crate) fn new() -> Caches {
         Caches {
             on: !OFF.with(Cell::get),
@@ -243,7 +251,7 @@ impl Caches {
             epoch: 0,
             table: RefCell::new(Vec::new()),
             room: None,
-            stats: IcStats::default(),
+            stats: Cell::new(IcStats::default()),
         }
     }
 }
@@ -381,10 +389,10 @@ impl Runtime {
     }
 
     /// The handler of `site` for an object of the shape `shape` and the key `atom`.
-    fn lookup(&mut self, site: &PropertySite, shape: u64, atom: Atom) -> Option<Entry> {
+    fn lookup(&self, site: &PropertySite, shape: u64, atom: Atom) -> Option<Entry> {
         let used = site.used.get();
         if used == MEGAMORPHIC {
-            self.ic.stats.property.megamorphic += 1;
+            self.ic.count(|stats| stats.property.megamorphic += 1);
             let table = self.ic.table.borrow();
             let found = table.get(table_index(shape, atom));
             return found
@@ -435,32 +443,113 @@ impl Runtime {
         }
     }
 
-    /// The data property the site `slot` of `code` reads from `base`, when a handler of the
-    /// site holds and a charge is all its lookup costs; `None` sends the read to
-    /// [`Runtime::get_cached`].
+    /// The data property the named site `slot` of `code`, whose key is the name `name`, reads
+    /// from the value at `base` on the value stack, when a handler of the site holds and a
+    /// charge is all its lookup costs; `None` sends the read to [`Runtime::get_cached`].
     #[inline]
     pub(crate) fn get_quick(
         &mut self,
         code: &Code,
         slot: u32,
-        base: &Value,
-        atom: Atom,
+        name: u32,
+        base: usize,
     ) -> Option<Value> {
+        let (depth, index) = self.quick_entry(code, slot, name, &self.stack[base], Access::Get)?;
+        if depth != 0 && !self.charge_quick(u64::from(depth)) {
+            return None;
+        }
+        self.ic.count(|stats| stats.property.hits += 1);
+        let holder = self.holder(&self.stack[base], depth)?;
+        Some(self.heap.payload::<JsObject>(holder)?.slots()[index as usize].clone())
+    }
+
+    /// Writes the value at `value` on the value stack to the property the named site `slot`
+    /// of `code` writes on the object at `base`, when the site's handler for its shape is an
+    /// own writable data property. Whether it did; when not, [`Runtime::set_cached`] writes.
+    #[inline]
+    pub(crate) fn set_quick(&mut self, code: &Code, slot: u32, base: usize, value: usize) -> bool {
+        let Some((_, index)) = self.quick_entry(code, slot, 0, &self.stack[base], Access::Set)
+        else {
+            return false;
+        };
+        self.ic.count(|stats| stats.property.hits += 1);
+        let value = self.stack[value].clone();
+        match self.heap.payload_mut::<JsObject>(&self.stack[base]) {
+            Some(object) => object.slots_mut()[index as usize] = value,
+            None => unreachable!("the site found an object"),
+        }
+        true
+    }
+
+    /// The depth and the slot of the data property the named site `slot` of `code` finds on
+    /// `base`: its entry for the shape of `base`, compared by shape alone, as every entry of
+    /// the site is of its one key. A write takes only an own property, and no megamorphic
+    /// entry.
+    #[inline(always)]
+    fn quick_entry(
+        &self,
+        code: &Code,
+        slot: u32,
+        name: u32,
+        base: &Value,
+        access: Access,
+    ) -> Option<(u32, u32)> {
         if !self.ic.on {
             return None;
         }
-        let shape = self.receiver(base)?;
-        let entry = self.lookup(code.ic.property(slot), shape, atom)?;
-        if !matches!(entry.handler, Handler::Own | Handler::Proto) {
+        let object = self.heap.payload::<JsObject>(base)?;
+        if !ordinary(object.class()) {
             return None;
         }
-        if entry.depth != 0 && !self.charge_quick(entry.depth as u64) {
-            return None;
+        let shape = self.heap.get(object.shape()).id();
+        let site = code.ic.property(slot);
+        let entry = match site.used.get() {
+            MEGAMORPHIC if access == Access::Get => {
+                self.lookup(site, shape, code.name(name).atom())?
+            }
+            MEGAMORPHIC => return None,
+            used => site.entries[..used as usize]
+                .iter()
+                .map(Cell::get)
+                .find(|entry| entry.shape == shape)?,
+        };
+        match entry.handler {
+            Handler::Own => Some((0, entry.slot)),
+            Handler::Proto if access == Access::Get && entry.epoch == self.ic.epoch => {
+                Some((entry.depth, entry.slot))
+            }
+            _ => None,
         }
-        self.ic.stats.property.hits += 1;
-        let holder = self.above(base, entry.depth);
-        let object = self.heap.payload::<JsObject>(&holder)?;
-        Some(object.slots()[entry.slot as usize].clone())
+    }
+
+    /// The object `depth` prototypes above `object`.
+    #[inline(always)]
+    fn holder<'a>(&'a self, object: &'a Value, depth: u32) -> Option<&'a Value> {
+        let mut current = object;
+        for _ in 0..depth {
+            let payload = self.heap.payload::<JsObject>(current)?;
+            current = self.heap.get(payload.shape()).proto();
+        }
+        Some(current)
+    }
+
+    /// Assigns the value at `value` on the value stack to the global binding the site `slot`
+    /// of `code` stores to, when its entry holds. Whether it did.
+    #[inline]
+    pub(crate) fn set_global_quick(&mut self, code: &Code, slot: u32, value: usize) -> bool {
+        if !self.ic.on {
+            return false;
+        }
+        let Some(place) = self.global_place(code.ic.global(slot).get()) else {
+            return false;
+        };
+        self.ic.count(|stats| stats.global.hits += 1);
+        let value = self.stack[value].clone();
+        match place {
+            Place::Cell(cell) => self.store_cell(&cell, value),
+            Place::Slot(global, slot) => self.heap.get_mut(&global).slots_mut()[slot as usize] = value,
+        }
+        true
     }
 
     /// The value of the global binding the site `slot` of `code` loads, when its entry holds.
@@ -470,7 +559,7 @@ impl Runtime {
             return None;
         }
         let value = self.global_hit(code.ic.global(slot).get())?;
-        self.ic.stats.global.hits += 1;
+        self.ic.count(|stats| stats.global.hits += 1);
         Some(value)
     }
 
@@ -487,12 +576,12 @@ impl Runtime {
             false => None,
         };
         let Some(shape) = shape else {
-            self.ic.stats.property.misses += 1;
+            self.ic.count(|stats| stats.property.misses += 1);
             return self.get_v(base, atom);
         };
         let site = code.ic.property(slot);
         if let Some(entry) = self.lookup(site, shape, atom) {
-            self.ic.stats.property.hits += 1;
+            self.ic.count(|stats| stats.property.hits += 1);
             if entry.depth != 0 {
                 self.charge(entry.depth as u64)?;
             }
@@ -513,7 +602,7 @@ impl Runtime {
                 Handler::Absent | Handler::Add => Ok(Value::UNDEFINED),
             };
         }
-        self.ic.stats.property.misses += 1;
+        self.ic.count(|stats| stats.property.misses += 1);
         let value = self.get_v(base, atom)?;
         if let Some(entry) = self.locate(base, atom, Access::Get) {
             self.remember(site, entry);
@@ -535,7 +624,7 @@ impl Runtime {
             false => None,
         };
         let Some(shape) = shape else {
-            self.ic.stats.property.misses += 1;
+            self.ic.count(|stats| stats.property.misses += 1);
             return self.set_v(base, key, value, code.strict);
         };
         let site = code.ic.property(slot);
@@ -550,12 +639,12 @@ impl Runtime {
             let object = base.to_ref::<JsObject>().expect("an object");
             match entry.handler {
                 Handler::Own => {
-                    self.ic.stats.property.hits += 1;
+                    self.ic.count(|stats| stats.property.hits += 1);
                     self.heap.get_mut(&object).slots_mut()[entry.slot as usize] = value;
                     return Ok(());
                 }
                 Handler::Accessor => {
-                    self.ic.stats.property.hits += 1;
+                    self.ic.count(|stats| stats.property.hits += 1);
                     if entry.depth != 0 {
                         self.charge(entry.depth as u64)?;
                     }
@@ -569,7 +658,7 @@ impl Runtime {
                 }
                 // A receiver that stopped being extensible keeps its shape.
                 Handler::Add if self.heap.get(&object).extensible() => {
-                    self.ic.stats.property.hits += 1;
+                    self.ic.count(|stats| stats.property.hits += 1);
                     if entry.depth != 0 {
                         self.charge(entry.depth as u64)?;
                     }
@@ -579,7 +668,7 @@ impl Runtime {
                 _ => {}
             }
         }
-        self.ic.stats.property.misses += 1;
+        self.ic.count(|stats| stats.property.misses += 1);
         // The handler describes the lookup the assignment makes, before it changes the
         // object.
         if let Some(entry) = self.locate(base, atom, Access::Set) {
@@ -612,11 +701,11 @@ impl Runtime {
             let site = code.ic.property(slot);
             let entry = self.lookup(site, shape, atom);
             if entry.is_some_and(|entry| entry.handler == Handler::Add) && plain(self) {
-                self.ic.stats.property.hits += 1;
+                self.ic.count(|stats| stats.property.hits += 1);
                 self.add_property(object, key, Flags::ALL, value);
                 return Ok(());
             }
-            self.ic.stats.property.misses += 1;
+            self.ic.count(|stats| stats.property.misses += 1);
             let absent = || {
                 self.heap
                     .get(self.heap.get(object).shape())
@@ -661,18 +750,18 @@ impl Runtime {
             false => None,
         };
         let Some(shape) = shape else {
-            self.ic.stats.property.misses += 1;
+            self.ic.count(|stats| stats.property.misses += 1);
             return self.has_property(object, atom);
         };
         let site = code.ic.property(slot);
         if let Some(entry) = self.lookup(site, shape, atom) {
-            self.ic.stats.property.hits += 1;
+            self.ic.count(|stats| stats.property.hits += 1);
             if entry.depth != 0 {
                 self.charge(entry.depth as u64)?;
             }
             return Ok(!matches!(entry.handler, Handler::Absent | Handler::Add));
         }
-        self.ic.stats.property.misses += 1;
+        self.ic.count(|stats| stats.property.misses += 1);
         let has = self.has_property(object, atom)?;
         if let Some(entry) = self.locate(&base, atom, Access::Has) {
             self.remember(site, entry);
@@ -691,15 +780,15 @@ impl Runtime {
         if self.ic.on {
             let site = code.ic.global(slot);
             if let Some(value) = self.global_hit(site.get()) {
-                self.ic.stats.global.hits += 1;
+                self.ic.count(|stats| stats.global.hits += 1);
                 return Ok(Some(value));
             }
-            self.ic.stats.global.misses += 1;
+            self.ic.count(|stats| stats.global.misses += 1);
             let value = self.get_global(name)?;
             site.set(self.global_entry(name, false));
             return Ok(value);
         }
-        self.ic.stats.global.misses += 1;
+        self.ic.count(|stats| stats.global.misses += 1);
         self.get_global(name)
     }
 
@@ -714,7 +803,7 @@ impl Runtime {
         if self.ic.on {
             let site = code.ic.global(slot);
             if let Some(place) = self.global_place(site.get()) {
-                self.ic.stats.global.hits += 1;
+                self.ic.count(|stats| stats.global.hits += 1);
                 match place {
                     Place::Cell(cell) => self.store_cell(&cell, value),
                     Place::Slot(global, slot) => {
@@ -723,12 +812,12 @@ impl Runtime {
                 }
                 return Ok(());
             }
-            self.ic.stats.global.misses += 1;
+            self.ic.count(|stats| stats.global.misses += 1);
             self.set_global(name, value, code.strict)?;
             site.set(self.global_entry(name, true));
             return Ok(());
         }
-        self.ic.stats.global.misses += 1;
+        self.ic.count(|stats| stats.global.misses += 1);
         self.set_global(name, value, code.strict)
     }
 
@@ -829,8 +918,8 @@ impl Runtime {
         }
         let site = &code.ic.calls[code.ic.index[slot as usize] as usize];
         match site.replace(callee.bits()) == callee.bits() {
-            true => self.ic.stats.call.hits += 1,
-            false => self.ic.stats.call.misses += 1,
+            true => self.ic.count(|stats| stats.call.hits += 1),
+            false => self.ic.count(|stats| stats.call.misses += 1),
         }
     }
 

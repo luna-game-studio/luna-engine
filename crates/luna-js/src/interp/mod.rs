@@ -663,9 +663,8 @@ impl Runtime {
                 let this = self.frame().this.clone();
                 self.stack[r(0)] = this;
                 let field = &code.insns[next];
-                let atom = code.name(field.a[2]).atom();
-                let object = self.stack[base + field.a[1] as usize].clone();
-                return Some(match self.get_quick(code, field.a[3], &object, atom) {
+                let object = base + field.a[1] as usize;
+                return Some(match self.get_quick(code, field.a[3], field.a[2], object) {
                     Some(value) => {
                         self.stack[base + field.a[0] as usize] = value;
                         next + 1
@@ -738,9 +737,30 @@ impl Runtime {
                 self.stack[r(0)] = value;
             }
             Op::GetField => {
-                let atom = code.name(a[2]).atom();
-                let value = self.get_quick(code, a[3], &self.stack[r(1)].clone(), atom)?;
+                let value = self.get_quick(code, a[3], a[2], r(1))?;
                 self.stack[r(0)] = value;
+            }
+            Op::SetField => {
+                if !self.set_quick(code, a[3], r(0), r(2)) {
+                    return None;
+                }
+            }
+            Op::SetGlobal => {
+                if !self.set_global_quick(code, a[2], r(1)) {
+                    return None;
+                }
+            }
+            Op::BitAnd | Op::BitOr | Op::BitXor | Op::Shl | Op::Shr => {
+                let (x, y) = (&self.stack[r(1)], &self.stack[r(2)]);
+                let (int_x, int_y) = (x.as_int32()?, y.as_int32()?);
+                self.note_operands(code, a[3], x, y);
+                self.stack[r(0)] = Value::int32(match insn.op {
+                    Op::BitAnd => int_x & int_y,
+                    Op::BitOr => int_x | int_y,
+                    Op::BitXor => int_x ^ int_y,
+                    Op::Shl => int_x.wrapping_shl(int_y.cast_unsigned()),
+                    _ => int_x.wrapping_shr(int_y.cast_unsigned()),
+                });
             }
             Op::GetElem => self.read_element(insn, base)?,
             Op::SetElem => {

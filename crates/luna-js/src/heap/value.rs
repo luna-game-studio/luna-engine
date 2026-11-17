@@ -5,7 +5,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::ptr::NonNull;
 
-use super::{CellBox, Header, Kind, Ref, Trace, release};
+use super::{CellBox, Header, Kind, Ref, Trace, VTableOf, release};
 
 /// How a value's 64 bits are read. The same on every target, so that code generated for one
 /// reads values as the interpreter does.
@@ -232,8 +232,11 @@ impl Value {
         let header = self.header()?;
         // SAFETY: the value owns a count, so its cell is allocated.
         let shared = unsafe { header.as_ref() };
-        // The vtable is the one made for `T`, so the cell is a `CellBox<T>`.
-        (shared.vtable.type_id == TypeId::of::<T>()).then(|| header.cast())
+        // The vtable is the one made for `T`, so the cell is a `CellBox<T>`. Most often it is
+        // the very table this code names, a compare of addresses; a copy of the table made
+        // elsewhere by the compiler is told by its type's identity.
+        let ours = std::ptr::eq(shared.vtable, VTableOf::<T>::VTABLE);
+        (ours || shared.vtable.type_id == TypeId::of::<T>()).then(|| header.cast())
     }
 
     /// Whether the value refers to a cell of payload `T`.

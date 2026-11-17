@@ -54,7 +54,7 @@ pub fn pairs() -> Vec<((&'static str, &'static str), u64)> {
 
 /// What the inline caches of `rt` did so far: the hits and misses of each kind of site.
 pub fn ic_stats(rt: &Runtime) -> IcStats {
-    rt.ic.stats
+    rt.ic.stats.get()
 }
 
 /// What `print` wrote: the host data of a test host's realm.
