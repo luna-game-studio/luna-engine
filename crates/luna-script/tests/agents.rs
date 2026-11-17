@@ -473,6 +473,11 @@ fn an_import_between_statements_keeps_where_each_ends() {
 #[test]
 fn eval_code_starting_with_a_hashbang_is_refused_saying_so() {
     let mut app = eval_app();
-    let why = eval(&mut app, "#!/usr/bin/env luna\nreturn 1").unwrap_err().to_string();
-    assert!(why.contains("hashbang") && why.contains("eval code"), "{why}");
+    let why = eval(&mut app, "#!/usr/bin/env luna\nreturn 1")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        why.contains("hashbang") && why.contains("eval code"),
+        "{why}"
+    );
 }
