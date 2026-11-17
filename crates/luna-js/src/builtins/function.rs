@@ -101,17 +101,29 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
         strings.push(rt.to_string(arg)?);
     }
     rt.can_compile_strings()?;
-    // The text is made outside the heap: its room is taken before.
-    let length: usize = strings.iter().map(|string| 3 * string.len() + 1).sum();
-    let _room = rt.room(2 * length as u64 + 64)?;
-    let mut texts: Vec<String> = strings.iter().map(crate::testing::text).collect();
-    let body = texts.pop().unwrap_or_default();
-    let params = texts.join(",");
-    let head = format!("{prefix} anonymous(");
-    let open = head.len() as u32 - 1;
-    let close = (head.len() + params.len() + 2) as u32;
-    let source = format!("{head}{params}\n) {{\n{body}\n}}");
-    let code = rt.compile_function(&source, kind, (open, close, close + 1))?;
+    // The text is made outside the heap, no larger than its room: its bytes, a comma or a
+    // line feed after each argument, what is around them, and where each escape is.
+    let (mut bytes, mut lone) = (64, 0);
+    for string in &strings {
+        let (more, escapes) = crate::front::text_size(string.units());
+        (bytes, lone) = (bytes + more + 1, lone + escapes);
+    }
+    let _room = rt.room(bytes + 4 * lone)?;
+    let body = strings.pop();
+    let mut source = crate::front::Text::with_capacity(bytes as usize, lone as usize);
+    source.push_str(&format!("{prefix} anonymous("));
+    let open = source.text.len() as u32 - 1;
+    for (index, param) in strings.iter().enumerate() {
+        if index > 0 {
+            source.push_str(",");
+        }
+        source.push_units(param.units());
+    }
+    let close = source.text.len() as u32 + 2;
+    source.push_str("\n) {\n");
+    source.push_units(body.iter().flat_map(|body| body.units()));
+    source.push_str("\n}");
+    let code = rt.compile_function(source, kind, (open, close, close + 1))?;
     let new_target = match call.new_target.is_undefined() {
         true => rt.intrinsic(which),
         false => call.new_target.clone(),

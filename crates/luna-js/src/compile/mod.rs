@@ -221,8 +221,11 @@ struct Compiler<'a, 'r> {
     classes: Vec<Vec<(&'a str, u32)>>,
     /// The private names of each class body, by its scope.
     class_privates: std::collections::HashMap<ScopeId, Vec<(&'a str, u32)>>,
-    /// The bindings of the names of the classes being compiled.
+    /// The bindings of the names of the class expressions being compiled.
     class_names: Vec<SymbolId>,
+    /// The class declarations being compiled: the scope of each, the binding of its name
+    /// outside it, and the hidden value of the variable reference of its own binding inside.
+    class_inner: Vec<(ScopeId, SymbolId, u32)>,
     /// In a module's function: the register of the variable reference of its `export
     /// default` expression's binding, when it has one.
     default_cell: Option<Reg>,
@@ -279,6 +282,7 @@ impl<'a, 'r> Compiler<'a, 'r> {
             classes: Vec::new(),
             class_privates: std::collections::HashMap::new(),
             class_names: Vec::new(),
+            class_inner: Vec::new(),
             default_cell: None,
             module_cell: None,
             eval_calls,
@@ -632,6 +636,22 @@ impl<'a> Compiler<'a, '_> {
             .get()
             .expect("the analysis numbers each reference");
         if let Some(symbol) = self.scoping().get_reference(reference).symbol_id() {
+            let inner = self
+                .class_inner
+                .iter()
+                .rfind(|(_, name, _)| *name == symbol);
+            if let Some(&(_, _, hidden)) = inner {
+                let cell = self.hidden(hidden);
+                let name = self.name_const(identifier.name.as_str());
+                return Resolved {
+                    var: Var::Cell(cell),
+                    name,
+                    check: true,
+                    constant: true,
+                    quiet: false,
+                    found: None,
+                };
+            }
             let mut resolved = self.access(symbol);
             // Inside its class a class's name is a constant.
             resolved.constant |= self.class_names.contains(&symbol);

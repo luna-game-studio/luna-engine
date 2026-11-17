@@ -205,7 +205,7 @@ impl<'a> Compiler<'a, '_> {
                 self.load_string(&units, dst);
             }
             Expression::RegExpLiteral(literal) => {
-                let pattern = regexp_of(self.rt, literal)?;
+                let pattern = regexp_of(self.rt, &self.source, literal)?;
                 let constant = self
                     .f()
                     .b
@@ -560,14 +560,20 @@ impl<'a> Compiler<'a, '_> {
         });
         let cooked: Box<[_]> = cooked.collect();
         let raw = quasis.iter().map(|quasi| {
+            let raw = self.source.units(quasi.span.start, quasi.span.end);
             // The raw text's line terminators are each a line feed.
-            let raw = quasi
-                .value
-                .raw
-                .as_str()
-                .replace("\r\n", "\n")
-                .replace('\r', "\n");
-            crate::string::JsString::from_str(&mut self.rt.heap, &raw)
+            let (cr, lf) = (u16::from(b'\r'), u16::from(b'\n'));
+            let mut units = raw.into_iter().peekable();
+            let raw: Vec<u16> = std::iter::from_fn(|| {
+                let unit = units.next()?;
+                if unit == cr {
+                    units.next_if_eq(&lf);
+                    return Some(lf);
+                }
+                Some(unit)
+            })
+            .collect();
+            crate::string::JsString::from_utf16(&mut self.rt.heap, &raw)
         });
         let raw: Box<[_]> = raw.collect();
         let constant = self
@@ -1262,31 +1268,29 @@ fn bigint_of(
 /// unit where they are wrong.
 fn regexp_of(
     rt: &mut Runtime,
+    source: &crate::bytecode::Source,
     literal: &RegExpLiteral,
 ) -> Result<crate::heap::Ref<crate::builtins::regexp::Pattern>, SyntaxError> {
     let text = literal.regex.pattern.text.as_str();
     let raw = literal.raw.as_deref().unwrap_or_default();
     let flags = &raw[raw.rfind('/').map_or(raw.len(), |slash| slash + 1)..];
-    let (source, flag_text) = (rt.string(text), rt.string(flags));
     let start = literal.span.start + 1;
-    let compiled = rt.compile_pattern(&source, &flag_text).map_err(|stopped| {
-        let why = stopped.terminated.expect("a compile stops only at a limit");
-        SyntaxError::stopped(why, literal.span.start)
-    })?;
+    let body = source.units(start, start + text.len() as u32);
+    let pattern = crate::string::JsString::from_utf16(&mut rt.heap, &body);
+    let flag_text = rt.string(flags);
+    let compiled = rt
+        .compile_pattern(&pattern, &flag_text)
+        .map_err(|stopped| {
+            let why = stopped.terminated.expect("a compile stops only at a limit");
+            SyntaxError::stopped(why, literal.span.start)
+        })?;
     compiled.map_err(|invalid| {
         // The byte of the source where the code unit the error names starts.
-        let byte = |text: &str, unit: usize| {
-            let mut units = 0;
-            let found = text.char_indices().find(|(_, c)| {
-                units += c.len_utf16();
-                units > unit
-            });
-            found.map_or(text.len(), |(at, _)| at) as u32
+        let from = match invalid.in_flags {
+            true => start + text.len() as u32 + 1,
+            false => start,
         };
-        let offset = match invalid.in_flags {
-            true => start + text.len() as u32 + 1 + byte(flags, invalid.error.position),
-            false => start + byte(text, invalid.error.position),
-        };
+        let offset = source.byte_of_unit(from, invalid.error.position);
         let message = format!("invalid regular expression: {}", invalid.error.message);
         SyntaxError::new(message, offset)
     })

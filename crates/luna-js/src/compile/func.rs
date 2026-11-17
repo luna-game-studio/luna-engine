@@ -389,11 +389,9 @@ impl<'a> Compiler<'a, '_> {
         let mark = self.enter_scope(scope);
         let var_object = self.var_objects.contains(&scope);
         if var_object {
-            // What the evals the function calls declare.
-            let object = self.temp();
-            self.emit(Op::NewVarScope, &[object]);
-            let id = self.hide(object);
-            self.dynamic.push((scope, id));
+            // What the evals the function calls declare; with parameters that are not
+            // plain, what those of the parameters declare.
+            self.var_scope(scope);
         }
 
         if own_arguments {
@@ -429,6 +427,13 @@ impl<'a> Compiler<'a, '_> {
                 self.bind_pattern(&rest.rest.argument, array)?;
             }
             self.f().in_params = false;
+            // The body's variables are in a scope of their own, inside the parameters':
+            // a `var` named as a parameter starts with its value, and the evals of the
+            // body declare in an object of their own.
+            self.split_body_vars(&names, &rest, params.span.end);
+            if var_object {
+                self.var_scope(scope);
+            }
         }
 
         match &definition.body {
@@ -447,9 +452,7 @@ impl<'a> Compiler<'a, '_> {
                 self.return_value(expression)?;
             }
         }
-        if var_object {
-            self.dynamic.pop();
-        }
+        self.dynamic.retain(|(object, _)| *object != scope);
         self.exit_scope(scope, mark);
 
         let Func { b, captures, .. } = self.funcs.pop().expect("the function");
@@ -484,6 +487,43 @@ impl<'a> Compiler<'a, '_> {
 
     /// Gives each of `symbols` a register, or a variable reference when a closure captures
     /// it, marked as not initialised.
+    /// A new object for the variables the sloppy direct evals of the code of `scope` that
+    /// follows declare, found before the ones made before it.
+    fn var_scope(&mut self, scope: ScopeId) {
+        let object = self.temp();
+        self.emit(Op::NewVarScope, &[object]);
+        let id = self.hide(object);
+        self.dynamic.push((scope, id));
+    }
+
+    /// Gives each parameter of `names` and `rest` that a `var` or a function of the body,
+    /// past `body`, declares again a binding of the body's own, which starts with the
+    /// parameter's value: closures of the parameters keep the parameter's.
+    fn split_body_vars(&mut self, names: &[SymbolId], rest: &[SymbolId], body: u32) {
+        for &symbol in names.iter().chain(rest) {
+            let again = self.scoping().symbol_redeclarations(symbol);
+            if !again.iter().any(|declared| declared.span.start >= body) {
+                continue;
+            }
+            let value = self.temp();
+            let (resolved, index) = (self.symbol(symbol), symbol.index());
+            self.read_here(resolved, value);
+            let register = self.temp();
+            let loc = match self.locs[index] {
+                Some(Loc::Cell(_)) => {
+                    self.emit(Op::NewRef, &[register]);
+                    self.emit(Op::StoreRef, &[register, value]);
+                    Loc::Cell(register)
+                }
+                _ => {
+                    self.emit(Op::Move, &[register, value]);
+                    Loc::Reg(register)
+                }
+            };
+            self.locs[index] = Some(loc);
+        }
+    }
+
     pub(super) fn declare(&mut self, symbols: impl Iterator<Item = SymbolId>) {
         for symbol in symbols {
             let register = self.temp();
