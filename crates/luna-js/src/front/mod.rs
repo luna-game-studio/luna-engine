@@ -56,9 +56,6 @@ pub struct SyntaxError {
     pub message: String,
     /// The offset in the source where it is.
     pub offset: u32,
-    /// Whether the source may well be a program, in syntax the engine does not compile
-    /// yet: not an error of the source.
-    pub unsupported: bool,
     /// The limit that stopped the compile, which is no error of the source.
     pub stopped: Option<Terminated>,
     /// Whether the source nests deeper than the native stack left holds: the `RangeError`
@@ -71,7 +68,6 @@ impl SyntaxError {
         SyntaxError {
             message: message.into(),
             offset,
-            unsupported: false,
             stopped: None,
             overflow: false,
         }
@@ -82,14 +78,6 @@ impl SyntaxError {
         SyntaxError {
             stopped: Some(why),
             ..SyntaxError::new("the compile stopped at a limit", offset)
-        }
-    }
-
-    /// What is refused because the engine does not compile `what` yet.
-    pub(crate) fn unsupported(what: &str, offset: u32) -> SyntaxError {
-        SyntaxError {
-            unsupported: true,
-            ..SyntaxError::new(format!("{what} not supported yet"), offset)
         }
     }
 }

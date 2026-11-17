@@ -41,31 +41,26 @@ pub struct Exception {
     /// Why the call ended without an exception a script may catch, when it did: no `catch`
     /// or `finally` block ran, and `value` is `undefined`.
     pub terminated: Option<Terminated>,
-    /// Whether it is the `SyntaxError` for syntax the engine does not compile yet, which
-    /// says nothing about the source.
-    pub(crate) unsupported: bool,
 }
 
 impl Exception {
     /// `value`, thrown.
     pub fn new(value: Value) -> Exception {
-        let (at, terminated, unsupported) = (None, None, false);
+        let (at, terminated) = (None, None);
         Exception {
             value,
             at,
             terminated,
-            unsupported,
         }
     }
 
     /// The end of a call that ran out of what `why` names.
     pub(crate) fn terminated(why: Terminated) -> Exception {
-        let (value, at, terminated, unsupported) = (Value::UNDEFINED, None, Some(why), false);
+        let (value, at, terminated) = (Value::UNDEFINED, None, Some(why));
         Exception {
             value,
             at,
             terminated,
-            unsupported,
         }
     }
 }
@@ -511,7 +506,6 @@ impl Runtime {
         }
         let (line, column) = source.position(error.offset);
         let mut exception = self.syntax_error(&shortened(&error.message));
-        exception.unsupported = error.unsupported;
         let source = name.to_string();
         exception.at = Some(Box::new(Position {
             source,

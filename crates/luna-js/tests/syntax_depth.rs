@@ -6,7 +6,8 @@
 
 use luna_js::limits::{MAX_REENTRIES, NATIVE_STACK};
 use luna_js::syntax::{
-    Arena, Context, Error, Exhausted, FUNCTION_UNITS, Goal, MAX_DEPTH, Source, Unbounded, parse,
+    ASYNC_CALL_UNITS, Arena, Context, Error, Exhausted, FUNCTION_UNITS, Goal, MAX_DEPTH,
+    OPTIONAL_UNITS, Source, Unbounded, parse,
 };
 
 /// A nest: what comes before it, what opens and closes each level, what is inside, what
@@ -201,7 +202,8 @@ depth_tests! {
     computed_member_chains: SCRIPT, shape("", "", "a", "[0]", 1, 0);
     call_chains: SCRIPT, shape("", "", "f", "()", 1, 0);
     tagged_template_chains: SCRIPT, shape("", "", "f", "``", 1, 0);
-    optional_chains: SCRIPT, shape("", "", "a", "?.b", 1, 0);
+    optional_chains: SCRIPT, shape("", "", "a", "?.b", OPTIONAL_UNITS, 0);
+    async_calls: SCRIPT, shape("", "async(", "1", ")", ASYNC_CALL_UNITS, 0);
     function_bodies: SCRIPT, shape("", "function f() {", "", "}", F, 0);
     method_bodies: SCRIPT, shape("", "class C# { m() {", "", "} }", 2 * F, 0);
     class_fields: SCRIPT, shape("", "class C# { x = () => {", "", "} }", 3 * F, 0);

@@ -933,17 +933,8 @@ impl<'a> Compiler<'a, '_> {
                         .expect("a member expression"),
                 );
                 self.position(argument.span());
-                match self.place(object, key, false, true)? {
-                    Place::Super(..) => {
-                        let message = self.name_const("a property of super cannot be deleted");
-                        self.emit(Op::ThrowReferenceError, &[message]);
-                    }
-                    Place::Field(object, name) => self.emit(Op::DeleteField, &[dst, object, name]),
-                    Place::Elem(object, key) => self.emit(Op::DeleteElem, &[dst, object, key]),
-                    Place::Private(..) => {
-                        unreachable!("the analysis refuses deleting a private name")
-                    }
-                }
+                let place = self.place(object, key, false, true)?;
+                self.delete_place(place, dst);
             }
             Expression::Identifier(identifier) => {
                 let resolved = self.reference(identifier);
@@ -958,8 +949,23 @@ impl<'a> Compiler<'a, '_> {
                     },
                 );
             }
-            Expression::ChainExpression(chain) => {
-                return self.unsupported("delete of an optional chain", chain.span);
+            // `delete a?.b`: the property, when the chain gets that far; else `true`.
+            Expression::ChainExpression(chain)
+                if !matches!(chain.expression, ChainElement::CallExpression(_)) =>
+            {
+                let element = chain.expression.as_member_expression();
+                let (object, key, optional) = member(element.expect("a member expression"));
+                let (short, end) = (self.label(), self.label());
+                self.f().chains.push(short);
+                let place = self.place(object, key, optional, true);
+                self.f().chains.pop();
+                let place = place?;
+                self.position(chain.span);
+                self.delete_place(place, dst);
+                self.jump(Op::Jump, None, end);
+                self.bind(short);
+                self.emit(Op::LoadTrue, &[dst]);
+                self.bind(end);
             }
             other => {
                 self.value(other)?;
@@ -967,6 +973,19 @@ impl<'a> Compiler<'a, '_> {
             }
         }
         Ok(())
+    }
+
+    /// Deletes the property `place` names, into `dst`.
+    fn delete_place(&mut self, place: Place, dst: Reg) {
+        match place {
+            Place::Super(..) => {
+                let message = self.name_const("a property of super cannot be deleted");
+                self.emit(Op::ThrowReferenceError, &[message]);
+            }
+            Place::Field(object, name) => self.emit(Op::DeleteField, &[dst, object, name]),
+            Place::Elem(object, key) => self.emit(Op::DeleteElem, &[dst, object, key]),
+            Place::Private(..) => unreachable!("the analysis refuses deleting a private name"),
+        }
     }
 
     #[inline(never)]

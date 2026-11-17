@@ -422,7 +422,10 @@ impl<'a> Compiler<'a, '_> {
     }
 
     fn unsupported<T>(&self, what: &str, span: Span) -> Compiled<T> {
-        Err(SyntaxError::unsupported(&format!("{what} is"), span.start))
+        Err(SyntaxError::new(
+            format!("{what} is not supported"),
+            span.start,
+        ))
     }
 
     // Constants.

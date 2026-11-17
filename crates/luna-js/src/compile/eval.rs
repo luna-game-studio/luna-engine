@@ -268,16 +268,42 @@ impl<'a> Compiler<'a, '_> {
     /// The scope `scope` and those around it as the function being compiled reaches them,
     /// made the first time a call in them asks; `own` adds the bytes of what is made.
     fn eval_node(&mut self, scope: ScopeId, own: &mut u64) -> Compiled<Option<Rc<EvalNode>>> {
-        // Only the parameters and the function's own name are in scope in the parameters:
-        // the body's declarations are in a scope of their own.
-        let in_params = self.funcs.iter().any(|f| f.scope == scope && f.in_params);
-        if let Some(node) = self.f().eval_nodes.get(&(scope, in_params)) {
-            return Ok(Some(node.clone()));
-        }
-        let mut parent = match self.scoping().scope_parent_id(scope) {
-            Some(parent) => self.eval_node(parent, own)?,
-            None => self.outer_node(own)?,
+        // The scopes from `scope` out to the first whose node is made, or to the outermost,
+        // walked in a loop: a source may nest them as deep as its tree.
+        let mut unmade = Vec::new();
+        let mut at = Some(scope);
+        let mut parent = loop {
+            let Some(here) = at else {
+                break self.outer_node(own)?;
+            };
+            let in_params = self.in_params(here);
+            if let Some(node) = self.f().eval_nodes.get(&(here, in_params)) {
+                break Some(node.clone());
+            }
+            unmade.push(here);
+            at = self.scoping().scope_parent_id(here);
         };
+        for here in unmade.into_iter().rev() {
+            parent = Some(self.made_eval_node(here, parent, own)?);
+        }
+        Ok(parent)
+    }
+
+    /// Whether the parameters of the function whose scope is `scope` are being compiled:
+    /// only they and the function's own name are in scope there, the body's declarations
+    /// being in a scope of their own.
+    fn in_params(&self, scope: ScopeId) -> bool {
+        self.funcs.iter().any(|f| f.scope == scope && f.in_params)
+    }
+
+    /// The node of `scope`, inside `parent`, made and kept for the next call that asks.
+    fn made_eval_node(
+        &mut self,
+        scope: ScopeId,
+        mut parent: Option<Rc<EvalNode>>,
+        own: &mut u64,
+    ) -> Compiled<Rc<EvalNode>> {
+        let in_params = self.in_params(scope);
         let mut symbols: Vec<SymbolId> = self
             .scoping()
             .get_bindings(scope)
@@ -336,7 +362,7 @@ impl<'a> Compiler<'a, '_> {
         let var_scope = self.scoping().function_scope(scope).index() as u32;
         let node = self.made_node(bindings, objects, private, var_scope, parent, own)?;
         self.f().eval_nodes.insert((scope, in_params), node.clone());
-        Ok(Some(node))
+        Ok(node)
     }
 
     /// The bindings of `symbols` that live in variable references, by name. With

@@ -20,7 +20,7 @@ pub mod visit;
 pub use arena::{Arena, Box, Budget, Exhausted, Unbounded, Vec};
 pub use ast::Span;
 pub use lexer::{Cooked, cook_string, cook_template};
-pub use parser::{FUNCTION_UNITS, MAX_DEPTH};
+pub use parser::{ASYNC_CALL_UNITS, FUNCTION_UNITS, MAX_DEPTH, OPTIONAL_UNITS};
 pub use scope::Analysis;
 pub use source::{LineColumn, Source, SourceError, push_utf16, wtf8_len};
 

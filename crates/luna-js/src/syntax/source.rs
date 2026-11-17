@@ -182,7 +182,6 @@ fn check_wtf8(bytes: &[u8], from: usize) -> Result<(), SourceError> {
     Ok(())
 }
 
-/// Appends `code`, a code point or a lone surrogate, in WTF-8.
 /// Appends `units`, UTF-16 code units, to `text` as WTF-8: a lone surrogate as the three
 /// bytes of its code point.
 pub fn push_utf16(text: &mut Vec<u8>, units: impl IntoIterator<Item = u16>) {
@@ -202,6 +201,7 @@ pub fn wtf8_len(units: impl IntoIterator<Item = u16>) -> usize {
         .sum()
 }
 
+/// Appends `code`, a code point or a lone surrogate, in WTF-8.
 pub(super) fn push_code_point(text: &mut Vec<u8>, code: u32) {
     match code {
         0..=0x7F => text.push(code as u8),

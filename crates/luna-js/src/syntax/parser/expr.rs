@@ -661,10 +661,15 @@ impl<'a, 'b> Parser<'a, 'b> {
             if !wraps_now {
                 break Ok(());
             }
-            if let Err(error) = self.enter(1) {
+            // An optional link takes the compile a frame more than another.
+            let units = match kind {
+                Kind::QuestionDot => OPTIONAL_UNITS,
+                _ => 1,
+            };
+            if let Err(error) = self.enter(units) {
                 break Err(error);
             }
-            wraps += 1;
+            wraps += units;
             let step = match kind {
                 Kind::LParen => (self.arguments())
                     .and_then(|arguments| self.call_node(start, expression, arguments, false)),
@@ -1313,7 +1318,7 @@ impl<'a, 'b> Parser<'a, 'b> {
         let callee = Expression::Identifier(self.alloc(callee)?);
         self.next()?;
         self.next()?;
-        self.enter(1)?;
+        self.enter(ASYNC_CALL_UNITS)?;
         let mut items = self.vec();
         let mut rest = None;
         while !self.at(Kind::RParen) {
@@ -1333,7 +1338,7 @@ impl<'a, 'b> Parser<'a, 'b> {
             }
         }
         self.next()?;
-        self.leave(1);
+        self.leave(ASYNC_CALL_UNITS);
         let next = self.token();
         let inner_yield = self.yield_or_await.take();
         let inner_await = self.await_identifier.take();

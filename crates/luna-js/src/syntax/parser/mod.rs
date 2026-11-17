@@ -23,6 +23,13 @@ pub const MAX_DEPTH: u32 = 1024;
 /// larger.
 pub const FUNCTION_UNITS: u32 = 3;
 
+/// The units a link of an optional chain (`?.`) adds, since the compiler takes a frame
+/// more for it than for another link.
+pub const OPTIONAL_UNITS: u32 = 2;
+
+/// The units `async(…)` adds, read as either an async arrow's parameters or a call.
+pub const ASYNC_CALL_UNITS: u32 = 2;
+
 pub(super) type Result<T> = std::result::Result<T, Failure>;
 
 /// What the code being parsed may use, which changes at function boundaries.

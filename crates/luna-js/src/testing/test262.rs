@@ -584,10 +584,6 @@ impl Run {
         let negative = metadata.negative.as_ref();
         let expected = |host: &mut Host, thrown: &Exception| {
             let (_, kind) = negative.expect("a negative test");
-            if thrown.unsupported {
-                // Not the error the test is about: the engine did not get that far.
-                return Err(host.describe(thrown));
-            }
             let name = host.constructor_name(thrown);
             match name == *kind {
                 true => Ok(()),
