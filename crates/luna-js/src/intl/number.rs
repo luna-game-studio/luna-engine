@@ -956,9 +956,10 @@ fn unit_patterns(data: &super::Data, locale: &Locale, unit: &str, width: &str) -
             .unwrap_or_else(|| denominator.to_string());
         let pattern =
             units_per_pattern(data, locale, width).unwrap_or_else(|| "{0}/{1}".to_string());
-        let (prefix, rest) = pattern.split_once("{0}").unwrap_or(("", &pattern));
-        let (middle, suffix) = rest.split_once("{1}").unwrap_or((rest, ""));
-        (prefix.to_string(), format!("{middle}{name}{suffix}"))
+        // The denominator's name may come before the number, as in Chinese's "每{1}{0}".
+        let pattern = pattern.replace("{1}", &name);
+        let (prefix, suffix) = pattern.split_once("{0}").unwrap_or(("", &pattern));
+        (prefix.to_string(), suffix.to_string())
     });
     UnitPatterns {
         numerator: numerator_patterns,
@@ -1464,12 +1465,13 @@ fn partition_with(slots: &NumberFormatSlots, x: &Mv) -> Vec<Part2> {
                 Some(false) => icu.plus.clone(),
                 None => (String::new(), String::new()),
             };
-            affix_parts(&before, &minus, &plus, "literal", &mut out);
             let (unit_before, unit_after) = match &icu.unit {
                 Some(patterns) => unit_affixes(icu, patterns, magnitude_value.as_ref()),
                 None => (String::new(), String::new()),
             };
+            // A unit's pattern holds the signed number.
             affix_parts(&unit_before, &minus, &plus, "unit", &mut out);
+            affix_parts(&before, &minus, &plus, "literal", &mut out);
             out.extend(core);
             affix_parts(&after, &minus, &plus, "literal", &mut out);
             affix_parts(&unit_after, &minus, &plus, "unit", &mut out);

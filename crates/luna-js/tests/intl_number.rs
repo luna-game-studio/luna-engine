@@ -229,6 +229,20 @@ fn a_unit_of_several_words_is_one_part() {
 }
 
 #[test]
+fn a_per_pattern_may_write_the_denominator_before_the_number() {
+    // Chinese's long per pattern is "每{1}{0}".
+    let source = r#"
+        var f = nf("zh-TW", { style: "unit", unit: "kilometer-per-hour", unitDisplay: "long" });
+        print(f.format(-987));
+        print(parts(f.formatToParts(-987)));
+    "#;
+    assert_eq!(
+        printed(source),
+        "每小時 -987 公里\nunit:每小時|literal: |minusSign:-|integer:987|literal: |unit:公里\n"
+    );
+}
+
+#[test]
 fn format_to_parts_labels_every_part() {
     let source = r#"
         print(parts(nf("en").formatToParts(-1234.5)));
