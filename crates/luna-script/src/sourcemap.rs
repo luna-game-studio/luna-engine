@@ -3,14 +3,17 @@
 
 use serde_json::Value;
 
+/// A segment of the generated file: its `(line, column)` and the `(source, line, column)` it
+/// comes from, all from 0; a segment that maps to nothing has none.
+type Token = (u32, u32, Option<(u32, u32, u32)>);
+
 /// A source map: where each segment of the generated file comes from.
 #[derive(Clone, Debug)]
 pub(crate) struct SourceMap {
     sources: Vec<String>,
     root: Option<String>,
-    /// `(line, column, source, line, column)`, all from 0, in the order of the generated
-    /// file; a segment that maps to nothing has none.
-    tokens: Vec<(u32, u32, Option<(u32, u32, u32)>)>,
+    /// In the order of the generated file.
+    tokens: Vec<Token>,
 }
 
 /// The base64 digit `c`'s value.

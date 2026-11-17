@@ -937,7 +937,7 @@ impl<'c, 'a> Fx<'c, 'a> {
             if ty.unknown() {
                 return construct("iterates values whose type is not known yet");
             }
-            let rust = local(&id.name);
+            let rust = local(id.name);
             fx.local_types.insert(id.name.to_string(), ty.clone());
             fx.env.insert(
                 sym,

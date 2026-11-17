@@ -423,7 +423,7 @@ fn tuner(name: &str, body: &str) -> String {
 /// many of its functions `script.list` counts as compiled and as stale.
 type Stepped = (Value, Option<ModuleState>, String, (u64, u64));
 
-/// Loads module `name` of `files` (its entry is `main.js`, or `main.ts` when it has one),
+/// Loads module `name` of `files` (its entry is `main.js`),
 /// linked to `library` when there is one, and runs `steps` fixed steps over a row whose `x`
 /// is 1.
 fn stepped(name: &str, files: &[(&str, &str)], library: Option<&Path>, steps: u64) -> Stepped {
@@ -432,9 +432,7 @@ fn stepped(name: &str, files: &[(&str, &str)], library: Option<&Path>, steps: u6
         luna_script::add_library(&mut app, name, Library::File(lib.to_path_buf()));
     }
     let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
-    let typescript = files.iter().any(|(path, _)| *path == "main.js");
-    let entry = if typescript { "main.js" } else { "main.js" };
-    let loaded = luna_script::load_files(&mut app, &manifest, entry, files.iter().copied());
+    let loaded = luna_script::load_files(&mut app, &manifest, "main.js", files.iter().copied());
     if let Err(e) = loaded {
         let first = e.to_string().lines().next().unwrap_or_default().to_string();
         return (Value::Null, state(&app, name), first, (0, 0));

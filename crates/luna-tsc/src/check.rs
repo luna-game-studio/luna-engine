@@ -1512,7 +1512,7 @@ impl<'c, 'a> Fx<'c, 'a> {
         match pattern {
             BindingPattern::BindingIdentifier(id) => {
                 let sym = id.symbol_id.get().expect("a bound identifier");
-                let rust = local(&id.name);
+                let rust = local(id.name);
                 // A record the function writes or shares is an object of the heap from here
                 // on: no other name holds what the host handed over.
                 let init = if self.needs_heap(self.fun().file, sym, shape, 0) {
@@ -1555,7 +1555,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                     };
                     let value = self.field(record.clone(), field)?;
                     let sym = id.symbol_id.get().expect("a bound identifier");
-                    let rust = local(&id.name);
+                    let rust = local(id.name);
                     self.local_types
                         .insert(id.name.to_string(), value.ty.clone());
                     self.env.insert(
@@ -1815,8 +1815,8 @@ impl<'c, 'a> Fx<'c, 'a> {
                 continue;
             };
             let mutable = self.mutated(sym);
-            let rust = local(&id.name);
-            if !mutable && let Some((read, events)) = self.events_decl(sym, &id.name, init)? {
+            let rust = local(id.name);
+            if !mutable && let Some((read, events)) = self.events_decl(sym, id.name, init)? {
                 out.push(read);
                 self.env.insert(sym, Bind::Obj(events));
                 continue;
@@ -1989,7 +1989,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                 ty,
                 mutable: true,
             }) => Ok((rust.clone(), ty.clone())),
-            _ if sym.is_some_and(|s| self.unset.contains(&s)) => unset(&id.name),
+            _ if sym.is_some_and(|s| self.unset.contains(&s)) => unset(id.name),
             _ => construct(format!(
                 "assigns to `{}`, which is not a local variable",
                 id.name
@@ -2024,10 +2024,10 @@ impl<'c, 'a> Fx<'c, 'a> {
             return Ok(None);
         };
         let file = self.fun().file;
-        let cell = self.cell(file, sym, &id.name, true)?;
+        let cell = self.cell(file, sym, id.name, true)?;
         if cell.is_none() {
             // Why the binding outside the function is no cell.
-            self.free(file, sym, &id.name)?;
+            self.free(file, sym, id.name)?;
         }
         Ok(cell)
     }
@@ -2317,7 +2317,7 @@ impl<'c, 'a> Fx<'c, 'a> {
         if !only {
             return None;
         }
-        let rust = local(&id.name);
+        let rust = local(id.name);
         // A row of the chunk is an index of its columns; an event's number is a number that
         // only its own events take.
         let ty = match &events {
@@ -2950,7 +2950,7 @@ impl<'c, 'a> Fx<'c, 'a> {
     /// An identifier outside the function: what it is here.
     fn free_ident(&mut self, id: &IdentifierReference) -> R<V> {
         match self.symbol(id) {
-            Some(sym) => self.free(self.fun().file, sym, &id.name),
+            Some(sym) => self.free(self.fun().file, sym, id.name),
             None => Ok(V::Obj(Obj::Global(id.name.to_string()))),
         }
     }
@@ -3099,7 +3099,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                                 let sym = id.reference_id.get().and_then(|r| {
                                     self.cx.files[file].scoping().get_reference(r).symbol_id()
                                 });
-                                match sym.map(|s| self.free(file, s, &id.name)) {
+                                match sym.map(|s| self.free(file, s, id.name)) {
                                     Some(Ok(V::Obj(Obj::Table(t)))) => Some(t),
                                     _ => None,
                                 }
@@ -3447,7 +3447,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                 });
             }
             if self.unset.contains(&sym) {
-                return unset(&id.name);
+                return unset(id.name);
             }
             let fun = self.fun();
             let declared = self.file.scoping().symbol_span(sym).start;
