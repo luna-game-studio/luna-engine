@@ -1642,7 +1642,9 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           NOT_FOUND for an unknown package; INVALID for errors in it or the files \
                           it ships, a library that is not built, or a compiled module's library \
                           that is not of the module as it is (stale: built from other files or \
-                          contracts); FAILED in the browser, which has no project files."
+                          contracts), and for a web package in a build without the feature \
+                          `intl-export`, which exports Intl's data; FAILED in the browser, which \
+                          has no project files."
                 .into(),
             keywords: ["asset", "pack", "package", "cook", "build", "export", "lpk"]
                 .map(String::from)

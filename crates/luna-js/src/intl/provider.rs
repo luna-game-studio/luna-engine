@@ -186,7 +186,7 @@ macro_rules! markers {
         markers!(@blob $( $bbaked => $bmodule [ $($bmarker),* ] )* $( $sbaked => $smodule [ $($smarker),* ] )*);
 
         /// What exports a blob: the data crates' compiled data of the markers a blob carries.
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(feature = "intl-export", not(target_arch = "wasm32")))]
         mod source {
             use super::*;
 
@@ -375,7 +375,7 @@ icu_provider::marker::impl_data_provider_never_marker!(Data);
 /// The blob of Intl's data for `languages` and `en`, with each language's fallback parents and
 /// the root: the markers a blob carries, from every locale's compiled data. Segmentation
 /// dictionaries are not among them (a web build's `Segmenter` breaks words by rules).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "intl-export", not(target_arch = "wasm32")))]
 pub fn export_blob(languages: &[String]) -> Result<Vec<u8>, String> {
     use icu_provider_export::{DataLocaleFamily, DeduplicationStrategy, ExportDriver};
 

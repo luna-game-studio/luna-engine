@@ -2,7 +2,7 @@
 //! over the compiled plural and decimal data, as a web build carries it. A runtime's
 //! constructors format, negotiate and list what the data it was given holds.
 
-#![cfg(all(feature = "intl", not(target_arch = "wasm32")))]
+#![cfg(all(feature = "intl-export", not(target_arch = "wasm32")))]
 
 use std::sync::{Arc, OnceLock};
 

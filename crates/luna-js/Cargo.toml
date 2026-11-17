@@ -6,11 +6,10 @@ license.workspace = true
 description = "luna's JavaScript engine: the heap, objects, the compiler to bytecode, the interpreter, regular expressions and Unicode"
 
 [features]
-default = ["intl"]
+default = ["intl", "intl-export"]
 # ECMA-402 over ICU4X 2.4: the `Intl` object and the locale-sensitive methods of `String`,
 # `Number`, `BigInt` and `Date`. Without it those methods keep ECMA-262's behaviour. Natively
-# its data is every locale's compiled data, and the exporter of the blobs a web build reads;
-# in wasm32 the plural, decimal, calendar, time-zone, case and segmentation data is compiled
+# its data is every locale's compiled data; in wasm32 the plural, decimal, calendar, time-zone, case and segmentation data is compiled
 # in and the rest comes from a blob the embedder gives (`intl::Data`).
 intl = [
     "dep:icu_locale_core",
@@ -32,6 +31,13 @@ intl = [
     "dep:icu_time",
     "dep:jiff",
     "dep:serde",
+    "dep:icu_normalizer",
+]
+# What exports the blob of some languages' Intl data a web build reads (`intl::export_blob`),
+# natively: ICU4X's exporter over the data crates. It adds about 15 MB to a native binary that
+# reaches it, so only what cooks web packages needs it.
+intl-export = [
+    "intl",
     "dep:icu_provider_export",
     "dep:icu_datetime_data",
     "dep:icu_experimental_data",
@@ -41,8 +47,13 @@ intl = [
     "dep:zerovec",
     "dep:icu_collections",
     "dep:icu_pattern",
-    "dep:icu_normalizer",
     "dep:paste",
+    "icu_provider/export",
+    "icu_list/datagen",
+    "icu_experimental/datagen",
+    "icu_collator/datagen",
+    "icu_datetime/datagen",
+    "icu_decimal/datagen",
 ]
 # A wasm32 build with every locale's compiled data, as natively, for tests that compare the
 # two targets.
@@ -98,13 +109,11 @@ oxc_syntax = "0.158"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Natively, every locale's compiled data of the components a web build reads from a blob, and
-# what exports that blob: ICU4X's exporter over the same compiled data.
-icu_list = { version = "2.4.0", default-features = false, features = ["compiled_data", "datagen"], optional = true }
-icu_experimental = { version = "0.7.0", default-features = false, features = ["compiled_data", "datagen"], optional = true }
-icu_collator = { version = "2.4.0", default-features = false, features = ["compiled_data", "datagen"], optional = true }
-icu_datetime = { version = "2.4.0", default-features = false, features = ["compiled_data", "datagen"], optional = true }
-icu_decimal = { version = "2.4.0", default-features = false, features = ["datagen"], optional = true }
-icu_provider = { version = "2.4.0", default-features = false, features = ["export"], optional = true }
+# what exports that blob (the feature `intl-export`): ICU4X's exporter over the same data.
+icu_list = { version = "2.4.0", default-features = false, features = ["compiled_data"], optional = true }
+icu_experimental = { version = "0.7.0", default-features = false, features = ["compiled_data"], optional = true }
+icu_collator = { version = "2.4.0", default-features = false, features = ["compiled_data"], optional = true }
+icu_datetime = { version = "2.4.0", default-features = false, features = ["compiled_data"], optional = true }
 icu_provider_export = { version = "2.4.0", default-features = false, features = ["blob_exporter"], optional = true }
 icu_datetime_data = { version = "2.4.0", optional = true }
 icu_experimental_data = { version = "0.7.0", optional = true }

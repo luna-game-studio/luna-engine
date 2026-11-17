@@ -34,7 +34,7 @@ pub mod segmenter;
 pub mod timezone;
 
 pub use provider::Data;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "intl-export", not(target_arch = "wasm32")))]
 pub use provider::export_blob;
 
 use crate::atom::{Atom, Name};

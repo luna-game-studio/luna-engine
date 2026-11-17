@@ -906,7 +906,15 @@ fn cook_in(
     }
     // A web build reads Intl's data for the languages packed (each table's, when nothing lists
     // them) from the pack.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(feature = "intl-export")))]
+    if package.platform == "web" {
+        return Err(
+            "a web package carries Intl's data, which this build cannot export: build it with \
+             luna-scene's feature `intl-export`"
+                .into(),
+        );
+    }
+    #[cfg(all(not(target_arch = "wasm32"), feature = "intl-export"))]
     let intl = match package.platform == "web" {
         true => {
             let spoken: Vec<String> = counts.iter().map(|(l, _)| l.clone()).collect();
@@ -921,7 +929,7 @@ fn cook_in(
         }
         false => Vec::new(),
     };
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", not(feature = "intl-export")))]
     let intl = Vec::new();
     let mut paths = HashSet::new();
     entries.retain(|e| paths.insert(e.path.clone()));
@@ -938,11 +946,11 @@ fn cook_in(
 }
 
 /// Bytes per language: `en`'s alone, then what each other language adds to it.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "intl-export"))]
 type LanguageBytes = Vec<(String, usize)>;
 
 /// Intl's data for `languages` and `en`, and its bytes per language.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "intl-export"))]
 fn intl_data(languages: &[String]) -> Result<(Vec<u8>, LanguageBytes), String> {
     let others: Vec<String> = languages.iter().filter(|l| *l != "en").cloned().collect();
     let en = luna_js::intl::export_blob(&[])?.len();

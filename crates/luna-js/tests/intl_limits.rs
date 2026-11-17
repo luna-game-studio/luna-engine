@@ -180,7 +180,7 @@ fn segmenting_words_is_charged_as_it_runs() {
 }
 
 #[test]
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "intl-export", not(target_arch = "wasm32")))]
 fn formats_made_from_a_blob_are_charged_for_the_data_they_load() {
     // A blob's data is read and deserialized at each load, where compiled data is not.
     let blob = luna_js::intl::export_blob(&["zh-CN".to_string()]).unwrap();

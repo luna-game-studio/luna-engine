@@ -116,7 +116,7 @@ fn fuel_used_is_the_same_natively_and_in_wasm32() {
 }
 
 #[test]
-#[cfg(feature = "intl")]
+#[cfg(feature = "intl-export")]
 fn the_same_intl_blob_uses_the_same_fuel_natively_and_in_wasm32() {
     let Some(module) = module() else { return };
     let blob = luna_js::intl::export_blob(&["zh-CN".to_string()]).unwrap();

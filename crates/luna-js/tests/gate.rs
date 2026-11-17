@@ -219,7 +219,9 @@ fn probe(intl: bool) -> Vec<u8> {
         ])
         .args(["--target", "wasm32-unknown-unknown", "--target-dir"])
         .arg(&target_dir)
-        .args((!intl).then_some("--no-default-features"))
+        // As the web build has it: Intl without its exporter, or no Intl.
+        .arg("--no-default-features")
+        .args(intl.then_some(["--features", "intl"]).into_iter().flatten())
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
         .expect("cargo runs");
@@ -231,7 +233,7 @@ fn probe(intl: bool) -> Vec<u8> {
 
 /// The web module's growth for Intl's code and compiled data, and the pack's Intl data for
 /// `en` and `zh-CN`, all gzipped, at most 1.5 MB together.
-#[cfg(feature = "intl")]
+#[cfg(feature = "intl-export")]
 #[test]
 #[ignore = "size gate: two release builds for wasm32"]
 fn intl_growth_of_the_web_module_stays_within_its_gate() {
