@@ -22,11 +22,13 @@ pub(crate) enum Source {
 }
 
 impl Source {
-    /// The file at `path`, relative to the module's directory.
+    /// The file at `path`, relative to the module's directory; never one outside it.
     pub(crate) fn read(&self, path: &str) -> Result<String, String> {
         match self {
             Source::Dir(dir) => {
-                let p = dir.join(path);
+                let inside = luna_app::module_path(path);
+                let inside = inside.ok_or_else(|| outside(path))?;
+                let p = dir.join(inside);
                 std::fs::read_to_string(&p).map_err(|e| format!("cannot read {}: {e}", p.display()))
             }
             Source::Files(files) => files
@@ -38,7 +40,7 @@ impl Source {
 
     fn has(&self, path: &str) -> bool {
         match self {
-            Source::Dir(dir) => dir.join(path).is_file(),
+            Source::Dir(dir) => luna_app::module_path(path).is_some_and(|p| dir.join(p).is_file()),
             Source::Files(files) => files.contains_key(path),
         }
     }
@@ -75,6 +77,11 @@ impl Source {
             None => format!("the module has no file `{path}`"),
         })
     }
+}
+
+/// Why `path` is not read: it is outside the module's directory.
+fn outside(path: &str) -> String {
+    format!("`{path}` is outside the module's directory, which is all a module may read")
 }
 
 /// The module only contract modules import: the runtime's handle maker.

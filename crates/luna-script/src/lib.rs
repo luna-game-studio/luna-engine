@@ -404,7 +404,7 @@ pub fn load(app: &mut App, path: impl AsRef<Path>) -> Result<String, ModuleError
         manifest.docs = Some(dir.join(docs).display().to_string());
     }
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    let entry = manifest.script_entry(&stem);
+    let entry = manifest.script_entry(&stem).map_err(ModuleError::Failed)?;
     // A TypeScript entry alone is named, so the load says to compile it.
     let ts = format!("{stem}.ts");
     let lone_ts = manifest.script.is_none() && !dir.join(&entry).is_file();

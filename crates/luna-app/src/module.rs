@@ -317,9 +317,17 @@ impl ModuleManifest {
     }
 
     /// The entry file of a script module whose manifest is `<stem>.luna`, relative to the
-    /// manifest.
-    pub fn script_entry(&self, stem: &str) -> String {
-        (self.script.clone()).unwrap_or_else(|| format!("{stem}.js"))
+    /// manifest; a `script` outside the manifest's directory is refused.
+    pub fn script_entry(&self, stem: &str) -> Result<String, String> {
+        let Some(script) = &self.script else {
+            return Ok(format!("{stem}.js"));
+        };
+        module_path(script).ok_or_else(|| {
+            format!(
+                "`script = \"{script}\"` names a file outside the module's directory, where \
+                 its entry must be"
+            )
+        })
     }
 
     /// Names the module's doc directory.
@@ -327,6 +335,21 @@ impl ModuleManifest {
         self.docs = Some(dir.into());
         self
     }
+}
+
+/// `path`, relative to a module's directory, with `.` and `..` resolved: none when it is
+/// absolute or leaves the directory.
+pub fn module_path(path: &str) -> Option<String> {
+    let absolute = path.starts_with(['/', '\\']) || path.contains(':');
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            ".." => drop(parts.pop()?),
+            part => parts.push(part),
+        }
+    }
+    (!absolute && !parts.is_empty()).then(|| parts.join("/"))
 }
 
 /// The blob on the `luna.core` singleton listing an App's active feature tags, one per line,
