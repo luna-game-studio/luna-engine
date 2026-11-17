@@ -937,10 +937,13 @@ fn cook_in(
     })
 }
 
-/// Intl's data for `languages` and `en`, and its bytes per language: `en`'s alone, then what
-/// each other language adds to it.
+/// Bytes per language: `en`'s alone, then what each other language adds to it.
 #[cfg(not(target_arch = "wasm32"))]
-fn intl_data(languages: &[String]) -> Result<(Vec<u8>, Vec<(String, usize)>), String> {
+type LanguageBytes = Vec<(String, usize)>;
+
+/// Intl's data for `languages` and `en`, and its bytes per language.
+#[cfg(not(target_arch = "wasm32"))]
+fn intl_data(languages: &[String]) -> Result<(Vec<u8>, LanguageBytes), String> {
     let others: Vec<String> = languages.iter().filter(|l| *l != "en").cloned().collect();
     let en = luna_js::intl::export_blob(&[])?.len();
     let mut bytes = vec![("en".to_string(), en)];
