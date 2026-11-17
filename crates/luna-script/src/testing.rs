@@ -225,6 +225,13 @@ fn check(
     mixed: Option<luna_abi::LinkedModule>,
 ) -> Result<(), Vec<String>> {
     let found = find(dir).map_err(|why| vec![format!("{}: {why}", dir.display())])?;
+    if found.tests.is_empty() {
+        return Err(vec![format!(
+            "{}: no tests: no `*.test.js` beside the manifest or the entry `{}`",
+            dir.display(),
+            found.entry
+        )]);
+    }
     let module = found.module.clone();
     let mut problems = Vec::new();
     let source = Source::Dir(dir.to_path_buf());
@@ -313,7 +320,7 @@ struct Found {
 
 /// The script module in `dir`: its manifest is the one `<stem>.luna` whose entry, its
 /// `script` or a `<stem>.js` beside it, is there; its tests are the `*.test.js` files beside
-/// the manifest and beside the entry, and it has at least one.
+/// the manifest and beside the entry.
 fn find(dir: &Path) -> Result<Found, String> {
     let mut manifests = Vec::new();
     let mut tests = Vec::new();
@@ -349,11 +356,6 @@ fn find(dir: &Path) -> Result<Found, String> {
                 .filter(|n| n.ends_with(".test.js"))
                 .map(|n| format!("{built}/{n}")),
         );
-    }
-    if tests.is_empty() {
-        return Err(format!(
-            "no tests: no `*.test.js` beside the manifest or the entry `{entry}`"
-        ));
     }
     tests.sort();
     Ok(Found {
