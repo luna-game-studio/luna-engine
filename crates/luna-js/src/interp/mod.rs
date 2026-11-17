@@ -20,7 +20,8 @@ use crate::limits::{
     BYTES_PER_UNIT, MAX_ARGUMENTS, MAX_REENTRIES, REENTRY_SLOTS, STACK_FRAMES, STACK_NAME_LENGTH,
 };
 use crate::object::{
-    Callee, Class, Completion, Descriptor, Flags, Function, FunctionKind, JsObject, PrivateKind, length_value,
+    Callee, Class, Completion, Descriptor, Flags, Function, FunctionKind, JsObject, PrivateKind,
+    length_value,
 };
 use crate::realm::{Intrinsic, Realm};
 use crate::runtime::{Exception, Position, Room, Runtime};
@@ -1685,7 +1686,8 @@ impl Runtime {
         // rather than a list on the heap.
         if op == Op::Call
             && a[4] as usize <= SHORT
-            && let Some((Callee::Native(call, data), realm)) = self.callee(&self.stack[register(callee)])
+            && let Some((Callee::Native(call, data), realm)) =
+                self.callee(&self.stack[register(callee)])
         {
             self.note_call(code, slot, &self.stack[register(callee)]);
             let (first, count) = (register(a[3]), a[4] as usize);

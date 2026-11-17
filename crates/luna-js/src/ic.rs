@@ -547,7 +547,9 @@ impl Runtime {
         let value = self.stack[value].clone();
         match place {
             Place::Cell(cell) => self.store_cell(&cell, value),
-            Place::Slot(global, slot) => self.heap.get_mut(&global).slots_mut()[slot as usize] = value,
+            Place::Slot(global, slot) => {
+                self.heap.get_mut(&global).slots_mut()[slot as usize] = value
+            }
         }
         true
     }
