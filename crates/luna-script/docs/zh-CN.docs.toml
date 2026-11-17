@@ -2,7 +2,7 @@
 summary = "`luna.script` 如何运行脚本模块：`trust`（0 受信任，1 沙箱）、`eval`（0 关闭，1 开启）、`jit`（0 由构建决定，1 开启，2 关闭）、`watch_ms`（0 关闭）。"
 keywords = ["脚本设置", "沙箱", "信任级别", "脚本权限"]
 details = '''
-位于 `luna.script` 单例上。`trust` 在添加脚本模块时读取：0 不加限制地运行它，就像游戏自己的脚本；1 把它放进沙箱，于是它的清单中的 `limits` 生效（每帧和每次能力调用 `fuel_per_frame` 个解释器检查点、`memory_mb` 的堆、512 KiB 的栈），它也得不到 `modules` 和 `io_write` 授权。任何一项限制用尽，都会让模块以 `LIMIT` 故障。
+位于 `luna.script` 单例上。`trust` 在添加脚本模块时读取：0 不加限制地运行它，就像游戏自己的脚本；1 把它放进沙箱，于是它的清单中的 `limits` 生效（每帧和每次能力调用 `fuel_per_frame` 个解释器检查点、`memory_mb` 的堆、512 KiB 的栈），它也得不到 `modules` 和 `io_write` 授权。任何一项限制用尽，都会让模块以 `LIMIT` 故障。在 `luna-js` 上，沙箱中的模块不从字符串编译代码（`Function` 构造函数、间接 `eval`），这样做会抛出 `EvalError`，除非 `eval` 为 1；`eval` 为 1 时 agent 也可以运行 `script.eval`。
 
 在 `luna.script` 单例上，blob `luna-script::scripts` 是一个以脚本模块名为键的 JSON 对象，含每个模块的入口文件、后端、信任级别和最近的错误，`script.list` 显示的就是它。blob `luna-script::eval_grants` 由 App 设置，保存任何 `script.eval` 最多能得到的授权，形式为 JSON，形状与清单的 `grants` 相同（`{"registry_write": ["game"], "send": [], "invoke": ["physics"]}`），列表中的 `*` 指所有模块、通道或能力领域（`invoke` 的 `*` 不包括领域 `module`，它必须写明）。没有它时，eval 可以写入每个模块的输入、向每个通道发送，并调用除 `module` 外每个领域的只读能力；会改变引擎的能力需要写明它的领域，不能通过 `*` 获得。eval 从不改变这个单例。blob `luna-script::libraries` 由 `luna_script::add_library` 在模块加载前写入，以模块名为键给出每个脚本模块的库（它的 TypeScript 编译成的 Rust），形式为 `{"file": path}` 或 `{"linked": n}`。
 
@@ -10,7 +10,7 @@ details = '''
 
 `watch_ms` 是系统 `luna.script.watch` 查看每个从目录加载的受信任脚本模块的文件大小和修改时间的间隔，单位为毫秒；默认值 0 关闭它，它只在原生环境中运行。文件有变化、且下一次查看时没有再变（这样不会加载仍在写入的文件）的模块，在该帧的 invoke 边界重载，与 `module.reload` 的重载相同。有类型化层时，每个函数都从保存的源码重新编译；在这些代码链接之前，模块以解释方式运行。源码无法读取的保存（语法错误、清单不允许的导入）让模块照常运行，`script.list` 显示该错误，直到下一次保存。
 '''
-source = "c9e62a78f0638904"
+source = "c654f09d4aa8e6c3"
 
 ["luna.script"]
 summary = "`luna.script` 的单例。"
@@ -109,10 +109,10 @@ title = "列出脚本模块"
 summary = "列出脚本模块及其状态、后端、信任级别、入口文件、最近的错误和形式（编译、jit 或解释）。"
 keywords = ["脚本模块", "脚本错误", "故障"]
 details = '''
-每一项：`name`、`state`（enabled、disabled、faulted、suspended）、`entry`、`backend`（`quickjs`；web 构建中受信任的模块为 `browser`）、`trust`（`own` 或 `none`）、`error`：上次加载失败或模块故障的原因，带有脚本的文件、行、列和调用栈，或为 null；`form`（库链接了某个函数时为 `compiled`，否则类型化层编译了某个函数时为 `jit`，否则为 `interpreted`）以及 `library`（库的路径；库链接进二进制文件时为模块名；没有库时为 null）。有库时还给出 `shadow`（模块运行所用的库文件副本，仅当模块运行其中的代码时）、`build`，`compiled`、`interpreted` 和 `stale`（由一个从与模块不同的文件构建的库编译：任何文件的任何编辑都会让库的每个函数过期，直到重新构建）的函数各有多少，以及 `library_error`：库为什么什么都没有链接（App 启用了沙箱、是另一个模块的库、布局已改变、库已过期、库所需的 CPU 级别本机 CPU 不具备）。App 为模块指定了库、而本构建没有这个库时，给出 `library_error`，`library` 为 null。编译过的辅助函数因为捕获的变量无法读取、或类型与编译时不同而以解释方式运行其函数体时，给出 `capture_mismatches`：每个辅助函数的 `key`、`calls` 和最近的 `reason`。模块的文件运行完后，若某个枚举的对象不是库为它保存的常量，给出 `enum_errors`：读取它的函数以解释方式运行。`.js` 文件指明的源映射（`//# sourceMappingURL=` 注释：旁边的文件，或内联的 `data:` URL）无法读取或无法解析时，给出 `source_map_error`：源映射被忽略，该文件中的位置是 JavaScript 的位置。使用类型化层的模块给出 `jit`（加载时在内存中编译；在它们的代码于帧边界就位之前以解释方式运行）和 `interpreted` 的函数各有多少，以及 `jit_error`：类型化层为什么什么都没有编译，或者它的代码为什么没有到达（这时它统计的函数计为解释）。
+每一项：`name`、`state`（enabled、disabled、faulted、suspended）、`entry`、`backend`（`quickjs`；原生环境中 `LUNA_SCRIPT_BACKEND` 选择 luna-js 时为 `luna`；web 构建中受信任的模块为 `browser`）、`trust`（`own` 或 `none`）、`error`：上次加载失败或模块故障的原因，带有脚本的文件、行、列和调用栈，或为 null；`form`（库链接了某个函数时为 `compiled`，否则类型化层编译了某个函数时为 `jit`，否则为 `interpreted`）以及 `library`（库的路径；库链接进二进制文件时为模块名；没有库时为 null）。有库时还给出 `shadow`（模块运行所用的库文件副本，仅当模块运行其中的代码时）、`build`，`compiled`、`interpreted` 和 `stale`（由一个从与模块不同的文件构建的库编译：任何文件的任何编辑都会让库的每个函数过期，直到重新构建）的函数各有多少，以及 `library_error`：库为什么什么都没有链接（App 启用了沙箱、是另一个模块的库、布局已改变、库已过期、库所需的 CPU 级别本机 CPU 不具备）。App 为模块指定了库、而本构建没有这个库时，给出 `library_error`，`library` 为 null。编译过的辅助函数因为捕获的变量无法读取、或类型与编译时不同而以解释方式运行其函数体时，给出 `capture_mismatches`：每个辅助函数的 `key`、`calls` 和最近的 `reason`。模块的文件运行完后，若某个枚举的对象不是库为它保存的常量，给出 `enum_errors`：读取它的函数以解释方式运行。`.js` 文件指明的源映射（`//# sourceMappingURL=` 注释：旁边的文件，或内联的 `data:` URL）无法读取或无法解析时，给出 `source_map_error`：源映射被忽略，该文件中的位置是 JavaScript 的位置。使用类型化层的模块给出 `jit`（加载时在内存中编译；在它们的代码于帧边界就位之前以解释方式运行）和 `interpreted` 的函数各有多少，以及 `jit_error`：类型化层为什么什么都没有编译，或者它的代码为什么没有到达（这时它统计的函数计为解释）。
 '''
 examples.1.title = "列出脚本模块"
-source = "525d3fb6584833c7"
+source = "d0cc306f43aecdf7"
 
 ["script.load"]
 title = "加载脚本模块"

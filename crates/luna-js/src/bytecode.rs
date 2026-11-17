@@ -939,9 +939,11 @@ impl Code {
         at += 1;
         let mut operands = [0; 6];
         for (operand, kind) in operands.iter_mut().zip(op.operands()) {
-            let mut bytes = [0; 4];
-            bytes[..width].copy_from_slice(&self.bytes[at..at + width]);
-            let unsigned = u32::from_le_bytes(bytes);
+            let unsigned = match width {
+                1 => u32::from(self.bytes[at]),
+                2 => u32::from(u16::from_le_bytes([self.bytes[at], self.bytes[at + 1]])),
+                _ => u32::from_le_bytes(self.bytes[at..at + 4].try_into().expect("4 bytes")),
+            };
             let shift = 32 - 8 * width as u32;
             *operand = match kind {
                 Operand::Jump | Operand::Int => {

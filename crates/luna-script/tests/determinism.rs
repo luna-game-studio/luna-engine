@@ -126,8 +126,10 @@ fn a_platform_module_sees_luna_math_for_math_sin() {
             let mut app = common::app();
             ts(&mut app, "t.plain", "", PLATFORM).unwrap();
             let r = app.invoke("plat.check", json!({})).unwrap();
+            // luna-js's own `Math` is luna.math.
             assert_eq!(
-                r["same"], false,
+                r["same"],
+                backend == Backend::Luna,
                 "on {on}: a module without `platform` keeps Math"
             );
         });
@@ -182,6 +184,30 @@ fn orbit_is_platform_deterministic_interpreted_and_compiled() {
 }
 
 #[test]
+fn luna_math_on_luna_js_is_the_engines_own_math() {
+    with_backend(Backend::Luna, || {
+        let mut app = app();
+        ts(&mut app, "t.plain", "", PLATFORM).unwrap();
+        let r = app.invoke("plat.check", json!({})).unwrap();
+        assert_eq!(r["same"], true, "{r}");
+        assert_eq!(r["sin"].as_f64(), Some(libm::sin(1e22)));
+        assert_eq!(r["pow"].as_f64(), Some(libm::pow(2.5, 7.3)));
+    });
+    let mut app = mathbits_app(Backend::Luna);
+    let (luna, engine) = (results(&mut app, "sin"), results(&mut app, "engine_sin"));
+    let differ = luna.iter().zip(&engine).filter(|(l, e)| !same(l[2], e[2]));
+    assert_eq!(differ.count(), 0, "luna-js's Math.sin is luna.math's");
+}
+
+#[test]
+fn the_orbit_hash_is_the_same_on_luna_js_and_on_quickjs_ng_with_luna_math() {
+    for backend in [Backend::QuickJs, Backend::Luna] {
+        let hash = with_backend(backend, || orbit_hash(None));
+        assert_eq!(hash, 0xf6f07fed, "on {}", backend.name());
+    }
+}
+
+#[test]
 fn a_platform_module_may_not_use_the_power_operator() {
     let code = "export function load() {\n  let x: number = 2.5;\n  x **= 1.5;\n}\n";
     let mut app = app();
@@ -194,4 +220,27 @@ fn a_platform_module_may_not_use_the_power_operator() {
     // Elsewhere `**` is the engine's, as any `Math` function is.
     let mut app = common::app();
     ts(&mut app, "t.pow", "", code).unwrap();
+}
+
+/// The FNV-1a hash of the snapshot the orbit example's tree leaves after 300 bodies took 200
+/// fixed steps, as the web demo's `script_tests` takes it.
+fn orbit_snapshot_hash() -> String {
+    let mut app = orbit_app();
+    app.invoke("orbit.spawn", json!({ "count": 300 })).unwrap();
+    app.run_fixed(200);
+    let root = app.registry.find_singleton("example.orbit").unwrap();
+    let tree = app.registry.snapshot_tree(root).unwrap();
+    let fnv = |h: u64, b: &u8| (h ^ u64::from(*b)).wrapping_mul(0x100000001b3);
+    format!("{:016x}", tree.iter().fold(0xcbf29ce484222325, fnv))
+}
+
+/// The hash `examples/demo/scripts/browser_smoke.py` requires of the web module's `luna-js`.
+const ORBIT_SNAPSHOT: &str = "a3a1ebf4e222f6d8";
+
+#[test]
+fn a_platform_module_gives_the_same_snapshot_on_luna_js_natively_and_on_the_web() {
+    let luna = with_backend(Backend::Luna, orbit_snapshot_hash);
+    println!("the orbit's snapshot hash on luna-js natively: {luna}");
+    assert_eq!(luna, with_backend(Backend::QuickJs, orbit_snapshot_hash));
+    assert_eq!(luna, ORBIT_SNAPSHOT);
 }

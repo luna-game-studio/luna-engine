@@ -41,10 +41,14 @@ serde_json = "1"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Parallel systems run their chunks on the job pool, one replica per pool thread.
 rayon.workspace = true
+# luna's own JavaScript engine, with Intl.
+luna-js = { path = "../luna-js" }
 
 # The browser backend: the engine module's exports and its script realm's page-side code.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2.130"
+# luna's own JavaScript engine, without Intl's data in the web module.
+luna-js = { path = "../luna-js", default-features = false }
 
 [build-dependencies]
 luna-abi = { path = "../luna-abi" }

@@ -131,7 +131,9 @@ impl ScriptModule {
         let program = Arc::new(program);
         let invoke = self.manifest.grants.invoke.clone();
         let sandbox = self.sandboxed.then_some(&self.manifest.limits);
-        let host = Host::new(name, program, self.backend, sandbox, invoke);
+        // A sandboxed module compiles no code from strings unless evals are on.
+        let strings = !self.sandboxed || crate::settings(ctx.registry()).eval == 1;
+        let host = Host::new(name, program, self.backend, sandbox, invoke, strings);
         let host = Arc::new(host.map_err(failed)?);
         let library = library.map(Arc::new);
         if let Some(l) = &library {

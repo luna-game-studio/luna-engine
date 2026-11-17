@@ -97,9 +97,9 @@ impl Module for After {
     }
 }
 
-/// A sandboxed module whose system runs `body` over one row, with `limits` in its manifest.
-fn runaway(limits: &str, body: &str) -> App {
-    let mut app = sandboxed_app();
+/// A script module of `app` whose system runs `body` over one row, with `limits` in its
+/// manifest.
+fn runaway(mut app: App, limits: &str, body: &str) -> App {
     app.add_module(After).unwrap();
     let js = format!(
         r#"
@@ -116,7 +116,12 @@ fn runaway(limits: &str, body: &str) -> App {
 }
 
 fn faults_with_limit(limits: &str, body: &str) {
-    let mut app = runaway(limits, body);
+    faults_with_limit_in(sandboxed_app(), limits, body);
+}
+
+/// [`faults_with_limit`] in `app`.
+fn faults_with_limit_in(app: App, limits: &str, body: &str) {
+    let mut app = runaway(app, limits, body);
     let before = AFTER.load(Ordering::Relaxed);
     app.update();
     assert!(AFTER.load(Ordering::Relaxed) > before, "the frame finished");
@@ -145,7 +150,11 @@ fn a_sandboxed_module_out_of_stack_faults_with_limit() {
 
 #[test]
 fn code_from_the_function_constructor_runs_out_of_fuel_like_the_module() {
-    faults_with_limit(
+    // A sandboxed module compiles code from strings only with evals on.
+    let mut app = sandboxed_app();
+    enable_eval(&mut app);
+    faults_with_limit_in(
+        app,
         "limits.fuel_per_frame = 1_000_000",
         "(() => {}).constructor('for (;;) {}')();",
     );
@@ -154,6 +163,7 @@ fn code_from_the_function_constructor_runs_out_of_fuel_like_the_module() {
 #[test]
 fn code_from_the_function_constructor_sees_the_pruned_globals_and_no_raw_functions() {
     let mut app = sandboxed_app();
+    enable_eval(&mut app);
     script(
         &mut app,
         "t.made",
@@ -390,4 +400,32 @@ fn an_ungranted_write_to_another_modules_component_is_denied() {
         &WRITER.replace("t.writer", "t.granted"),
     )
     .unwrap();
+}
+
+/// What `(() => {}).constructor("return 1")()` gives a script module of `app` on `luna-js`:
+/// the value, or the name of what it threw.
+fn made_from_a_string_on_luna_js(mut app: App) -> serde_json::Value {
+    use luna_script::testing::{Backend, with_backend};
+    let js = r#"
+        import { capability } from "luna";
+        export function load() {
+          capability({ id: "made.string.get", effects: "read_only", summary: "Compiles a string." }, () => {
+            try { return { made: (() => {}).constructor("return 1")() }; }
+            catch (e) { return { made: e.name }; }
+          });
+        }
+        "#;
+    with_backend(Backend::Luna, || {
+        script(&mut app, "t.strings", "", js).unwrap()
+    });
+    app.invoke("made.string.get", json!({})).unwrap()["made"].clone()
+}
+
+#[test]
+fn a_sandboxed_module_on_luna_js_compiles_no_code_from_strings_unless_evals_are_on() {
+    assert_eq!(made_from_a_string_on_luna_js(sandboxed_app()), "EvalError");
+    let mut evals = sandboxed_app();
+    enable_eval(&mut evals);
+    assert_eq!(made_from_a_string_on_luna_js(evals), 1);
+    assert_eq!(made_from_a_string_on_luna_js(app()), 1);
 }

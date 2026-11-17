@@ -14,17 +14,25 @@ pub use crate::backend::Backend;
 use crate::backend::CHOSEN;
 use crate::source::Source;
 
-/// The backends this build runs trusted script modules on: QuickJS-NG, and the browser's JS
-/// engine in the web build.
+/// The backends this build runs trusted script modules on: QuickJS-NG, `luna-js` natively,
+/// and the browser's JS engine in the web build.
 pub fn backends() -> Vec<Backend> {
-    [Backend::QuickJs, Backend::Browser]
+    [Backend::QuickJs, Backend::Luna, Backend::Browser]
         .into_iter()
         .filter(|b| b.built())
         .collect()
 }
 
-/// Runs `f` with the trusted script modules this thread adds running on `backend`; sandboxed
-/// ones stay on QuickJS-NG. Adding a module on a backend this build lacks fails.
+/// The backend a script module runs on in the web build when `web`, else natively, sandboxed
+/// or trusted, with `chosen` asked for by [`with_backend`]: the rules of either build, read in
+/// this one. An error says why a build cannot run the backend chosen.
+pub fn backend_on(web: bool, chosen: Option<Backend>, sandboxed: bool) -> Result<Backend, String> {
+    crate::backend::pick(web, chosen, sandboxed)
+}
+
+/// Runs `f` with the trusted script modules this thread adds running on `backend`, and its
+/// sandboxed modules and evals on `luna-js` when `backend` is it (else on QuickJS-NG). Adding
+/// a module on a backend this build lacks fails.
 pub fn with_backend<R>(backend: Backend, f: impl FnOnce() -> R) -> R {
     struct Restore(Option<Backend>);
     impl Drop for Restore {

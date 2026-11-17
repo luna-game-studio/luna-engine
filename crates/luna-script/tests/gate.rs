@@ -191,6 +191,15 @@ fn a_100k_row_two_column_system_takes_at_most_25_ms_per_frame_on_quickjs() {
     assert!(median <= 25.0, "{median:.2} ms per frame");
 }
 
+#[test]
+#[ignore = "timing gate: release build, pinned"]
+fn a_100k_row_two_column_system_takes_at_most_25_ms_per_frame_on_luna_js() {
+    let median = integrate_on(Backend::Luna, 100_000, 1);
+    println!("100k rows, two columns, 4096-row chunks on luna-js: {median:.2} ms per frame");
+    // Intel Core i5-14490F.
+    assert!(median <= 25.0, "{median:.2} ms per frame");
+}
+
 luna_ecs::component! {
     #[derive(Default)]
     pub struct Number { pub value: f32 }
@@ -263,6 +272,15 @@ fn a_script_api_call_from_a_chunk_takes_at_most_2_us_on_quickjs() {
 
 #[test]
 #[ignore = "timing gate: release build, pinned"]
+fn a_script_api_call_from_a_chunk_takes_at_most_0_74_us_on_luna_js() {
+    let median = api_call_us(Backend::Luna);
+    println!("one API call from a script chunk on luna-js: {median:.3} µs");
+    // Intel Core i5-14490F.
+    assert!(median <= 0.74, "{median:.3} µs per call");
+}
+
+#[test]
+#[ignore = "timing gate: release build, pinned"]
 fn transforming_the_turret_script_takes_at_most_0_2_ms() {
     let src = include_str!("../../../research/scripting-bench/scripts/turret.ts");
     for _ in 0..50 {
@@ -282,9 +300,8 @@ fn transforming_the_turret_script_takes_at_most_0_2_ms() {
     assert!(median <= 0.2, "{median:.4} ms");
 }
 
-#[test]
-#[ignore = "timing gate: release build, pinned"]
-fn an_eval_of_return_1_takes_at_most_5_ms_end_to_end() {
+/// The median time of `script.eval` of `return 1`, invoke to result, in milliseconds.
+fn eval_ms() -> f64 {
     let mut app = eval_app();
     let run = |app: &mut luna_app::App| {
         let t = Instant::now();
@@ -297,9 +314,24 @@ fn an_eval_of_return_1_takes_at_most_5_ms_end_to_end() {
     }
     let mut times: Vec<f64> = (0..50).map(|_| run(&mut app)).collect();
     times.sort_by(f64::total_cmp);
-    let median = times[times.len() / 2];
-    println!("script.eval of `return 1`, invoke to result: {median:.3} ms");
+    times[times.len() / 2]
+}
+
+#[test]
+#[ignore = "timing gate: release build, pinned"]
+fn an_eval_of_return_1_takes_at_most_5_ms_end_to_end() {
+    let median = with_backend(Backend::QuickJs, eval_ms);
+    println!("script.eval of `return 1` on QuickJS-NG, invoke to result: {median:.3} ms");
     assert!(median <= 5.0, "{median:.3} ms");
+}
+
+#[test]
+#[ignore = "timing gate: release build, pinned"]
+fn an_eval_of_return_1_takes_at_most_0_79_ms_on_luna_js() {
+    let median = with_backend(Backend::Luna, eval_ms);
+    println!("script.eval of `return 1` on luna-js, invoke to result: {median:.3} ms");
+    // Intel Core i5-14490F.
+    assert!(median <= 0.79, "{median:.3} ms");
 }
 
 /// Runs `f` on a pool of `threads` threads.

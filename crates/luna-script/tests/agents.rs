@@ -374,3 +374,39 @@ fn javascript_evals_keep_the_first_1000_log_lines() {
     assert_eq!((logs.len(), &logs[999]), (1000, &json!("999")));
     assert_eq!(out["value"], "done");
 }
+
+#[test]
+fn script_eval_runs_on_luna_js_when_it_is_chosen() {
+    use luna_script::testing::{Backend, with_backend};
+    with_backend(Backend::Luna, || {
+        let mut app = eval_app();
+        data_module(&mut app, "t.a");
+        data_module(&mut app, "t.b");
+        set_eval_grants(&mut app, json!({ "registry_write": ["t.a"] }));
+        let e = spawn(&mut app, &[("t.a::N", &[0; 4]), ("t.b::N", &[0; 4])]);
+        let bits = e.to_bits();
+
+        let out = eval(
+            &mut app,
+            &format!(
+                r#"import {{ N }} from "t.a";
+                   luna.registry.set({bits}, N, {{ value: 5 }});
+                   console.log("set", 5);
+                   await Promise.resolve();
+                   return {{ read: luna.registry.get({bits}, N).value }};"#
+            ),
+        )
+        .unwrap();
+        assert_eq!(out, json!({ "value": { "read": 5 }, "logs": ["set 5"] }));
+
+        let write =
+            format!(r#"import {{ N }} from "t.b"; luna.registry.set({bits}, N, {{ value: 3 }});"#);
+        let r = eval(&mut app, &write).unwrap_err();
+        assert_eq!(r.status(), status::DENIED, "{r}");
+
+        let r = eval_with(&mut app, "for (;;) {}", json!({ "fuel": 1_000_000 })).unwrap_err();
+        assert_eq!(r.status(), status::LIMIT, "{r}");
+        assert_eq!(u32_of(&app, e, "t.a::N"), Some(5));
+        assert_eq!(u32_of(&app, e, "t.b::N"), Some(0));
+    });
+}

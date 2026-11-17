@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use common::*;
 use luna_app::{App, ModuleState};
 use luna_script::Library;
-use luna_script::testing::{build_library, check_script_module, compiled_calls};
+use luna_script::testing::{
+    Backend, build_library, check_script_module, compiled_calls, with_backend,
+};
 use luna_tsc::{Form, Reason};
 use serde_json::{Value, json};
 
@@ -170,7 +172,9 @@ fn a_module_that_ships_compiled_uses_luna_math_in_its_interpreted_runs() {
         (json!(true), json!(true)),
         "{r}"
     );
-    let r = math_module(false, false).unwrap();
+    // A module that does not ship compiled keeps the engine's `Math`, which on QuickJS-NG is
+    // not luna.math.
+    let r = with_backend(Backend::QuickJs, || math_module(false, false)).unwrap();
     assert_eq!(r["sin"], json!(false), "{r}");
     // Spin's interpreted run under its library gives the compiled run's Registry.
     check_script_module(spin_app, "examples/guide").unwrap();

@@ -3384,6 +3384,7 @@ dependencies = [
  "luna-ecs",
  "luna-i18n",
  "luna-jit",
+ "luna-js",
  "luna-logic",
  "luna-physics-module",
  "luna-scene",

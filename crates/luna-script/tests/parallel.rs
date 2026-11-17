@@ -199,15 +199,23 @@ fn replicas_are_dropped_on_unload_and_rebuilt_after_reload() {
 
 #[test]
 fn fuel_is_shared_across_replicas() {
+    for backend in [Backend::QuickJs, Backend::Luna] {
+        fuel_is_shared_across_replicas_on(backend);
+    }
+}
+
+fn fuel_is_shared_across_replicas_on(backend: Backend) {
     on_threads(8, || {
-        let mut app = sandboxed_app();
-        // About 65,536 x (iterations + 2) checkpoints per frame against 2,000,000: 10 iterations
-        // fit, 75 do not, though an eighth of them would fit on each replica.
-        script(
-            &mut app,
-            "t.fuel",
-            "limits.fuel_per_frame = 2_000_000\n",
-            r#"
+        with_backend(backend, || {
+            let mut app = sandboxed_app();
+            // About 65,536 x (iterations + 2) checkpoints (QuickJS-NG) or units (luna-js) per frame
+            // against 2,000,000: 10 iterations fit, 75 do not, though an eighth of them would fit
+            // on each replica.
+            script(
+                &mut app,
+                "t.fuel",
+                "limits.fuel_per_frame = 2_000_000\n",
+                r#"
             import { component, singleton, system, u32 } from "luna";
             const C = component("t.fuel::C", { v: u32 });
             const Work = component("t.fuel::Work", { iterations: u32 });
@@ -224,28 +232,32 @@ fn fuel_is_shared_across_replicas() {
                 }});
             }
             "#,
-        )
-        .unwrap();
-        for _ in 0..65_536 {
-            spawn(&mut app, &[("t.fuel::C", &[0; 4])]);
-        }
-        let work = app.registry.find_singleton("t.fuel.work").unwrap();
-        let w = id(&app, "t.fuel::Work");
-        app.registry
-            .insert_raw(work, &[(w, &10u32.to_ne_bytes())])
+            )
             .unwrap();
+            for _ in 0..65_536 {
+                spawn(&mut app, &[("t.fuel::C", &[0; 4])]);
+            }
+            let work = app.registry.find_singleton("t.fuel.work").unwrap();
+            let w = id(&app, "t.fuel::Work");
+            app.registry
+                .insert_raw(work, &[(w, &10u32.to_ne_bytes())])
+                .unwrap();
 
-        app.update();
-        assert_eq!(state(&app, "t.fuel"), Some(ModuleState::Enabled));
-        assert_eq!(replicas("t.fuel"), 8);
+            app.update();
+            assert_eq!(state(&app, "t.fuel"), Some(ModuleState::Enabled));
+            assert_eq!(replicas("t.fuel"), 8);
 
-        app.registry
-            .insert_raw(work, &[(w, &75u32.to_ne_bytes())])
-            .unwrap();
-        app.update();
-        assert_eq!(state(&app, "t.fuel"), Some(ModuleState::Faulted));
-        let error = error(&mut app, "t.fuel");
-        assert!(error.starts_with("LIMIT: ran out of fuel"), "{error}");
+            app.registry
+                .insert_raw(work, &[(w, &75u32.to_ne_bytes())])
+                .unwrap();
+            app.update();
+            assert_eq!(state(&app, "t.fuel"), Some(ModuleState::Faulted));
+            let error = error(&mut app, "t.fuel");
+            assert!(
+                error.starts_with("LIMIT: ran out of fuel"),
+                "{backend:?}: {error}"
+            );
+        })
     });
 }
 

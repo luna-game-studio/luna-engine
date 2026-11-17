@@ -16,7 +16,6 @@ use oxc_parser::{ParseOptions, Parser};
 use oxc_span::SourceType;
 use serde_json::Value;
 
-use crate::backend::Backend;
 use crate::contract::ContractModule;
 use crate::host::Host;
 use crate::raw::{Eval, Fail, Scope};
@@ -237,7 +236,8 @@ pub(crate) fn test(
     let boundary = app.boundary(&grants);
     let program = Program::build(source, file, platform, compiled, |name| contract(app, name))?;
     let program = Arc::new(program);
-    let host = Host::new(ID, program, Backend::QuickJs, None, named.clone())?;
+    let backend = crate::backend::choose(true).map_err(|e| e.to_string())?;
+    let host = Host::new(ID, program, backend, None, named.clone(), true)?;
     let eval = Eval {
         apis: Vec::new(),
         host: None,
@@ -301,13 +301,15 @@ pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
     let source = Source::Files(Arc::new(files));
     let program = Program::build(&source, &entry, false, false, |name| contract(app, name))
         .map_err(invalid)?;
-    // The sandbox, whatever backend trusted modules run on.
+    // The sandbox, whatever backend trusted modules run on; evals are on, so strings compile.
+    let backend = crate::backend::choose(true).map_err(|e| CapError::Failed(e.to_string()))?;
     let host = Host::new(
         ID,
         Arc::new(program),
-        Backend::QuickJs,
+        backend,
         Some(&limits),
         grants.invoke,
+        true,
     )
     .map_err(CapError::Failed)?;
 
