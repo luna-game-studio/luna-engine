@@ -173,6 +173,9 @@ pub(crate) struct Shared {
     names: Option<Arc<AtomicUsize>>,
     /// The bytes the names it added since its engine last charged for them take.
     unpaid: AtomicUsize,
+    /// The Intl data its `luna-js` runtimes read in place of the compiled data: the pack's,
+    /// in a web build.
+    pub(crate) intl: Option<Arc<luna_js::intl::Data>>,
 }
 
 impl Shared {
@@ -183,6 +186,17 @@ impl Shared {
             invoke,
             names: sandboxed.then(|| Arc::new(AtomicUsize::new(NAME_BYTES))),
             ..Shared::default()
+        }
+    }
+
+    /// The active language of `luna.i18n` in the Registry the call in progress reads; `en`
+    /// without the module, or outside a call.
+    pub(crate) fn language(&self) -> String {
+        let p = self.scope.load(Ordering::Acquire) as *mut Scope;
+        // SAFETY: as in `call`.
+        match unsafe { p.as_mut() } {
+            Some(scope) => luna_i18n::language(scope.reader()),
+            None => "en".into(),
         }
     }
 
@@ -230,6 +244,7 @@ impl Shared {
     pub(crate) fn sibling(&self) -> Shared {
         let mut s = Shared::new(&self.module, self.invoke.clone(), false);
         s.names.clone_from(&self.names);
+        s.intl.clone_from(&self.intl);
         if let Some(apis) = self.apis.get() {
             let _ = s.apis.set(apis.clone());
         }

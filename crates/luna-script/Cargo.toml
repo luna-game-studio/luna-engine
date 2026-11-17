@@ -25,6 +25,8 @@ luna-app = { path = "../luna-app" }
 luna-ecs = { path = "../luna-ecs" }
 # `luna.i18n` in scripts: messages, the language and a switch, resolved by the Rust functions.
 luna-i18n = { path = "../luna-i18n", default-features = false, features = ["contract"] }
+# The pack's Intl data, through `luna.assets`'s project files.
+luna-scene = { path = "../luna-scene", default-features = false, features = ["contract"] }
 oxc_allocator = "0.158"
 oxc_ast = "0.158"
 oxc_ast_visit = "0.158"
@@ -46,8 +48,9 @@ luna-js = { path = "../luna-js" }
 # The browser backend: the engine module's exports and its script realm's page-side code.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2.130"
-# luna's own JavaScript engine, without Intl's data in the web module.
-luna-js = { path = "../luna-js", default-features = false }
+# luna's own JavaScript engine, with Intl; the web module reads the data a blob carries from
+# the pack.
+luna-js = { path = "../luna-js", default-features = false, features = ["intl"] }
 
 [build-dependencies]
 luna-abi = { path = "../luna-abi" }

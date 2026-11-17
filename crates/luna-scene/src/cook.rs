@@ -168,7 +168,13 @@ pub struct Cooked {
     pub languages: Vec<(String, usize)>,
     pub fonts: Vec<PackedFont>,
     pub lacking: Vec<Lacking>,
+    /// A web package's Intl data, per language: `en`'s bytes, then each other language's
+    /// beyond `en`'s.
+    pub intl: Vec<(String, usize)>,
 }
+
+/// Where a web package's pack holds Intl's data for its languages: an ICU4X blob.
+pub const INTL_DATA: &str = "intl/data.postcard";
 
 /// A font packed for one key of `[fonts]`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -898,6 +904,21 @@ fn cook_in(
         let path = format!("docs/{module}.{lang}.json");
         entries.push(text(&path, table.to_string(), "docs"));
     }
+    // A web build reads Intl's data for the languages packed (each table's, when nothing lists
+    // them) from the pack.
+    let mut intl = Vec::new();
+    #[cfg(not(target_arch = "wasm32"))]
+    if package.platform == "web" {
+        let spoken: Vec<String> = counts.iter().map(|(l, _)| l.clone()).collect();
+        let (blob, bytes) = intl_data(&spoken)?;
+        entries.push(PackEntry {
+            id: 0,
+            kind: "intl".into(),
+            path: INTL_DATA.into(),
+            data: blob,
+        });
+        intl = bytes;
+    }
     let mut paths = HashSet::new();
     entries.retain(|e| paths.insert(e.path.clone()));
     imported.sort();
@@ -908,7 +929,22 @@ fn cook_in(
         languages: counts,
         fonts: packed_fonts,
         lacking,
+        intl,
     })
+}
+
+/// Intl's data for `languages` and `en`, and its bytes per language: `en`'s alone, then what
+/// each other language adds to it.
+#[cfg(not(target_arch = "wasm32"))]
+fn intl_data(languages: &[String]) -> Result<(Vec<u8>, Vec<(String, usize)>), String> {
+    let others: Vec<String> = languages.iter().filter(|l| *l != "en").cloned().collect();
+    let en = luna_js::intl::export_blob(&[])?.len();
+    let mut bytes = vec![("en".to_string(), en)];
+    for language in &others {
+        let with = luna_js::intl::export_blob(std::slice::from_ref(language))?.len();
+        bytes.push((language.clone(), with.saturating_sub(en)));
+    }
+    Ok((luna_js::intl::export_blob(&others)?, bytes))
 }
 
 /// Whether the library at `file` holds script module `module` as its manifest at `manifest`

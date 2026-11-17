@@ -337,6 +337,23 @@ Errors: `DENIED`: eval is off, or the code writes, sends or invokes outside its 
     }
 }
 
+/// The Intl data the project's packs hold for a web build's languages, which its scripts'
+/// `luna-js` runtimes read in place of the compiled data; `None` without it, or when it does
+/// not read.
+pub(crate) fn intl_data(registry: &Registry) -> Option<std::sync::Arc<luna_js::intl::Data>> {
+    let files = luna_scene::project_files(registry, "intl/");
+    let (_, bytes) = files
+        .into_iter()
+        .find(|(p, _)| p == luna_scene::INTL_DATA)?;
+    match luna_js::intl::Data::from_blob(bytes) {
+        Ok(data) => Some(std::sync::Arc::new(data)),
+        Err(why) => {
+            eprintln!("luna.script: {}: {why}", luna_scene::INTL_DATA);
+            None
+        }
+    }
+}
+
 /// The script host's settings, the defaults while it has none.
 pub fn settings(registry: &Registry) -> ScriptSettings {
     let e = registry.find_singleton(MODULE);
