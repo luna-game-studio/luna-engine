@@ -338,9 +338,9 @@ Measured on the Intel Core i5-14490F (Arc B580), release, each number the median
 
 | Measure | Before P1 | After P3 | Official QuickJS, same run | Gate |
 |---|---|---|---|---|
-| kernel shape, ms per frame | 117.5 | 22.7 | 9.4 | ≤ 1.0×: **fails**, 2.4× |
-| combat shape | 55.9 | 34.4 | 7.6 | ≤ 0.75×: **fails**, 4.5× |
-| agents shape | 20.8 | 10.9 | 2.0 | ≤ 1.0×: **fails**, 5.4× |
+| kernel shape, ms per frame (`tests/shapes.rs`, best of five runs each, load 8 to 11) | 118.6 (12.6×) | 22.97 | 9.39 | ≤ 1.0×: **fails**, 2.45× |
+| combat shape | 58.4 (7.7×) | 35.50 | 7.65 | ≤ 0.75×: **fails**, 4.64× |
+| agents shape | 21.6 (10.5×) | 21.34 | 4.10 | ≤ 1.0×: **fails**, 5.20× |
 | 100k-row system (`luna-script` `gate.rs`) | 108.2 ms | 24.7 ms | QuickJS-NG 22.2 ms | ≤ 10 ms: **fails** |
 | an API call from a chunk | 6.16 µs | 3.98 µs | | ≤ 0.74 µs: **fails** |
 | V8-v7 score | | 439 (Richards 289, DeltaBlue 239, Crypto 389, RayTrace 495, EarleyBoyer 692, RegExp 134, Splay 975, NavierStokes 1,131) | 2,119 | ≥ official: **fails**, 0.21× |
@@ -1230,7 +1230,7 @@ Gates are calibrated on the test machine, an Intel Core i5-14490F with an Intel 
 | `script.eval` of `return 1`, end to end | QuickJS-NG 0.73–0.86 ms (scripting §8.4, §6.10); as built on `luna-js` 0.45 ms, QuickJS-NG 2.04 ms in the same run; 0.45 ms after Q2 | ≤ 0.79 ms — H3; recorded with the template — H2 |
 | an API call from a chunk | QuickJS-NG 0.74 µs (scripting §6.9); as built on `luna-js` 6.21 µs against QuickJS-NG's 1.06 µs in the same run: **fails**; 6.16 µs after Q2; 3.98 µs after P3 | ≤ 0.74 µs — H3: **fails** |
 | a context from the template | QuickJS-NG's context about 0.7 ms (Ryzen 9 9950X, RES §8.3); as built 0.21 ms, a fresh context with the same prelude 3.9 ms (§13.7) | ≤ 0.3 ms — H2 |
-| jit §3's kernel, combat and agents shapes, interpreted (checked in by Q1 under `crates/luna-js/tests/shapes/`) | official QuickJS 8.04, 9.82, 3.32 ms per frame (jit §3.2); as built `luna-js` 118.6, 58.4, 21.6 ms against official QuickJS's 9.38, 7.62, 2.06 ms in the same run, 12.6×, 7.7×, 10.5× (load 6): **fails** (§13.8); after P3 22.7, 34.4, 10.9 ms against 9.4, 7.6, 2.0 ms, 2.4×, 4.5×, 5.4× (§5.14) | each ≤ 1.25× official QuickJS in the same run — Q1; kernel ≤ 1.0×, combat ≤ 0.75×, agents ≤ 1.0× — P1 |
+| jit §3's kernel, combat and agents shapes, interpreted (checked in by Q1 under `crates/luna-js/tests/shapes/`) | official QuickJS 8.04, 9.82, 3.32 ms per frame (jit §3.2); as built `luna-js` 118.6, 58.4, 21.6 ms against official QuickJS's 9.38, 7.62, 2.06 ms in the same run, 12.6×, 7.7×, 10.5× (load 6): **fails** (§13.8); after P3 22.97, 35.50, 21.34 ms against 9.39, 7.65, 4.10 ms, 2.45×, 4.64×, 5.20× (§5.14) | each ≤ 1.25× official QuickJS in the same run — Q1; kernel ≤ 1.0×, combat ≤ 0.75×, agents ≤ 1.0× — P1 |
 | V8-v7 score | official QuickJS 1,696 in a public run (engine §2.4); as built `luna-js` 439 against official QuickJS's 2,119 in the same run: **fails** (§5.14) | ≥ official QuickJS's in the same run — P3 |
 | `luna-js` without Intl, stripped native binary growth | QuickJS-NG +1.19 MB; as built +4.14 MB (`examples/hello.rs`): **fails**; Q2's removal of QuickJS-NG takes 1.36 MB off the stripped native demo (§13.8) | ≤ 2.0 MB — H3 |
 | `luna-js` without Intl, web module growth | QuickJS-NG +1.11 MB, 406 KB gzipped; as built +2.45 MB, 828 KB gzipped (scripting §6.12): **fails**; Q2's removal of QuickJS-NG takes 1.14 MB, 487 KB gzipped, off the web module (§13.8) | ≤ 1.6 MB, ≤ 600 KB gzipped — H4 |
