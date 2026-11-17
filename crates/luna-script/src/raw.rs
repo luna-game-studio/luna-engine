@@ -176,6 +176,8 @@ pub(crate) struct Shared {
     /// The Intl data its `luna-js` runtimes read in place of the compiled data: the pack's,
     /// in a web build.
     pub(crate) intl: Option<Arc<luna_js::intl::Data>>,
+    /// The `luna.i18n` language the module's load saw, which its replicas' loads see.
+    load_language: Mutex<Option<String>>,
 }
 
 impl Shared {
@@ -190,11 +192,22 @@ impl Shared {
     }
 
     /// The active language of `luna.i18n` in the Registry the call in progress reads; `en`
-    /// without the module, or outside a call.
+    /// without the module, or outside a call. A replica's load sees the language the module's
+    /// own load saw, so the two make the same things.
     pub(crate) fn language(&self) -> String {
         let p = self.scope.load(Ordering::Acquire) as *mut Scope;
+        let loaded = || self.load_language.lock().unwrap().clone();
         // SAFETY: as in `call`.
         match unsafe { p.as_mut() } {
+            Some(Scope::Replay { registry, .. }) => loaded().unwrap_or_else(|| {
+                // SAFETY: see `Scope::Chunk::registry`.
+                luna_i18n::language(unsafe { &**registry })
+            }),
+            Some(scope @ Scope::Load { .. }) => {
+                let language = luna_i18n::language(scope.reader());
+                *self.load_language.lock().unwrap() = Some(language.clone());
+                language
+            }
             Some(scope) => luna_i18n::language(scope.reader()),
             None => "en".into(),
         }
@@ -245,6 +258,7 @@ impl Shared {
         let mut s = Shared::new(&self.module, self.invoke.clone(), false);
         s.names.clone_from(&self.names);
         s.intl.clone_from(&self.intl);
+        s.load_language = Mutex::new(self.load_language.lock().unwrap().clone());
         if let Some(apis) = self.apis.get() {
             let _ = s.apis.set(apis.clone());
         }
