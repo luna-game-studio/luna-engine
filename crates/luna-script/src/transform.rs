@@ -551,18 +551,29 @@ impl<'a> VisitMut<'a> for Returns<'_, 'a, '_> {
 
     fn visit_return_statement(&mut self, it: &mut oxc_ast::ast::ReturnStatement<'a>) {
         let name = serde_json::to_string(&self.name).expect("a string");
-        let mut call = self.link.parsed(&format!(
-            "__luna_returns(undefined, \"{}\", {name})",
+        // Left of `??` the check is no tail call, so the function's frame stays on the stack
+        // of what it throws (an engine with proper tail calls would drop it); it returns its
+        // value, never `null`, and `undefined` only where `void 0` is the same.
+        let mut checked = self.link.parsed(&format!(
+            "__luna_returns(undefined, \"{}\", {name}) ?? void 0",
             self.code
         ));
-        if let Expression::CallExpression(c) = &mut call {
-            // The check throws where the `return` is.
+        if let Expression::LogicalExpression(l) = &mut checked
+            && let Expression::CallExpression(c) = &mut l.left
+        {
+            // The check throws where the value returned starts, or at a bare `return`: the
+            // callee's span is what the source map takes the call's position from.
             c.span = it.span;
             if let Some(value) = it.argument.take() {
+                c.span = value.span();
                 c.arguments[0] = Argument::from(value);
             }
+            let at = c.span;
+            if let Expression::Identifier(callee) = &mut c.callee {
+                callee.span = at;
+            }
         }
-        it.argument = Some(call);
+        it.argument = Some(checked);
     }
 }
 
