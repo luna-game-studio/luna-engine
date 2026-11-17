@@ -349,3 +349,86 @@ fn a_nan_a_platform_module_stores_in_a_parallel_chunk_is_the_nan_literal() {
         assert_eq!(stored, [literal], "on {}", backend.name());
     }
 }
+
+#[test]
+fn a_replica_formats_in_the_language_its_module_loaded_in() {
+    // The load makes a format in the default locale; the replicas load after a language
+    // switch, and their chunks must write what the module's own would.
+    on_threads(8, || {
+        luna_i18n::testing::set_system_languages(&["en-US"]);
+        let mut app = app();
+        app.add_module(luna_i18n::I18nModule::default()).unwrap();
+        luna_i18n::set_languages(&mut app.registry, &["en", "zh-CN"]);
+        luna_i18n::set_language(&mut app.registry, "zh-CN").unwrap();
+        app.update();
+        script(
+            &mut app,
+            "t.lang",
+            "",
+            r#"
+            import { component, u32, system } from "luna";
+            const C = component("t.lang::C", { v: u32 });
+            export function load() {
+              const locale = new Intl.NumberFormat().resolvedOptions().locale;
+              system({ name: "t.lang.mark", parallel: true, query: { write: [C] }, run(chunk) {
+                const c = chunk.write(C);
+                for (let i = 0; i < chunk.len; i++) c.setV(i, locale === "zh-CN" ? 1 : 2);
+              }});
+            }
+            "#,
+        )
+        .unwrap();
+        let rows: Vec<_> = (0..ROWS)
+            .map(|_| spawn(&mut app, &[("t.lang::C", &[0; 4])]))
+            .collect();
+        luna_i18n::set_language(&mut app.registry, "en").unwrap();
+        app.update();
+        assert_eq!(
+            state(&app, "t.lang"),
+            Some(ModuleState::Enabled),
+            "{}",
+            error(&mut app, "t.lang")
+        );
+        assert_eq!(replicas("t.lang"), 8);
+        let marks: std::collections::BTreeSet<Vec<u8>> = rows
+            .iter()
+            .map(|e| read(&app, *e, "t.lang::C").unwrap())
+            .collect();
+        assert_eq!(marks, [1u32.to_ne_bytes().to_vec()].into());
+    });
+}
+
+#[test]
+fn a_system_formats_in_the_active_language_without_declaring_luna_i18n() {
+    on_threads(1, || {
+        luna_i18n::testing::set_system_languages(&["en-US"]);
+        let mut app = app();
+        app.add_module(luna_i18n::I18nModule::default()).unwrap();
+        luna_i18n::set_languages(&mut app.registry, &["en", "zh-CN"]);
+        app.update();
+        script(
+            &mut app,
+            "t.now",
+            "",
+            r#"
+            import { component, u32, system } from "luna";
+            const C = component("t.now::C", { v: u32 });
+            export function load() {
+              system({ name: "t.now.mark", query: { write: [C] }, run(chunk) {
+                const zh = new Intl.NumberFormat().resolvedOptions().locale === "zh-CN";
+                const c = chunk.write(C);
+                for (let i = 0; i < chunk.len; i++) c.setV(i, zh ? 1 : 2);
+              }});
+            }
+            "#,
+        )
+        .unwrap();
+        let e = spawn(&mut app, &[("t.now::C", &[0; 4])]);
+        app.update();
+        assert_eq!(read(&app, e, "t.now::C").unwrap(), 2u32.to_ne_bytes());
+        luna_i18n::set_language(&mut app.registry, "zh-CN").unwrap();
+        app.update();
+        assert_eq!(state(&app, "t.now"), Some(ModuleState::Enabled));
+        assert_eq!(read(&app, e, "t.now::C").unwrap(), 1u32.to_ne_bytes());
+    });
+}

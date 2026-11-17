@@ -12,7 +12,7 @@ use icu_locale_core::subtags::{Region, Script};
 use icu_provider::prelude::*;
 
 use super::list::pick;
-use super::negotiate::{self, data_available};
+use super::negotiate;
 use super::options;
 use super::{Member, Slots, locale};
 use crate::builtins::arg;
@@ -85,13 +85,15 @@ pub(super) fn install(rt: &mut Runtime, intl: &Object) {
 }
 
 fn supported_locales_of(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
-    negotiate::supported_locales_of(call.rt, &data_available, args)
+    negotiate::supported_locales_of(call.rt, args)
 }
 
 /// `new Intl.DisplayNames(locales, options)`.
 fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     let new_target = call.new_target.clone();
     let rt = &mut *call.rt;
+    // The prototype first, as OrdinaryCreateFromConstructor comes before the options.
+    let proto = rt.prototype_from_constructor(&new_target, Intrinsic::IntlDisplayNamesPrototype)?;
     let requested = negotiate::canonicalize_locale_list(rt, &arg(args, 0))?;
     if arg(args, 1).is_undefined() {
         return Err(rt.type_error("Intl.DisplayNames needs options with a type"));
@@ -100,7 +102,7 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     let matcher = negotiate::matcher(rt, &options)?;
     let default = rt.default_locale();
     let resolved = negotiate::resolve(
-        &data_available,
+        &|locale: &super::locale::Locale| rt.intl_data.available(locale),
         &requested,
         &matcher,
         &[],
@@ -133,16 +135,15 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     }
     rt.charge(super::DATA_UNITS)?;
     let prefs: DisplayNamesPreferences = (&resolved.data_locale).into();
+    let data = &*rt.intl_data;
     // A locale without names of its own has the root's: none.
     let names = match kind {
-        "language" => LocaleDisplayNamesFormatter::try_new(prefs, icu_options)
+        "language" => LocaleDisplayNamesFormatter::try_new_unstable(data, prefs, icu_options)
             .map_or(Names::None, |names| Names::Language(Box::new(names))),
-        "region" => {
-            RegionDisplayNames::try_new(prefs, icu_options).map_or(Names::None, Names::Region)
-        }
-        "script" => {
-            ScriptDisplayNames::try_new(prefs, icu_options).map_or(Names::None, Names::Script)
-        }
+        "region" => RegionDisplayNames::try_new_unstable(data, prefs, icu_options)
+            .map_or(Names::None, Names::Region),
+        "script" => ScriptDisplayNames::try_new_unstable(data, prefs, icu_options)
+            .map_or(Names::None, Names::Script),
         "currency" => Names::Currency,
         _ => Names::None,
     };
@@ -156,9 +157,7 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
         names,
     };
     let slots = Slots::DisplayNames(Box::new(slots));
-    Ok(rt
-        .new_intl(&new_target, Intrinsic::IntlDisplayNamesPrototype, slots)?
-        .into())
+    Ok(rt.intl_object(&proto, slots).into())
 }
 
 fn slots_of<'a>(
@@ -234,8 +233,8 @@ fn held_language(code: &str) -> (String, Option<String>) {
     }
 }
 
-/// Whether ICU4X's data names the currency `code` in English.
-pub(crate) fn has_currency_name(code: &str) -> bool {
+/// Whether `data` names the currency `code` in English.
+pub(crate) fn has_currency_name(data: &super::Data, code: &str) -> bool {
     let Ok(attributes) = DataMarkerAttributes::try_from_str(code) else {
         return false;
     };
@@ -248,15 +247,14 @@ pub(crate) fn has_currency_name(code: &str) -> bool {
         id: DataIdentifierBorrowed::for_marker_attributes_and_locale(attributes, &locale),
         metadata,
     };
-    let loaded: Result<DataResponse<CurrencyDisplaynameV1>, _> =
-        icu_experimental::provider::Baked.load(request);
+    let loaded: Result<DataResponse<CurrencyDisplaynameV1>, _> = data.load(request);
     loaded.is_ok()
 }
 
 /// The name of the canonical `code` in the data, when it has one: a language without a name
 /// of its own has one only for the fallback "code", which writes its code in the place of
 /// its name.
-fn name_of(slots: &DisplayNamesSlots, code: &str) -> Option<String> {
+fn name_of(data: &super::Data, slots: &DisplayNamesSlots, code: &str) -> Option<String> {
     match &slots.names {
         Names::Language(names) => {
             let (held, language) = held_language(code);
@@ -275,6 +273,8 @@ fn name_of(slots: &DisplayNamesSlots, code: &str) -> Option<String> {
         Names::Script(names) => names
             .of(Script::try_from_str(code).ok()?)
             .map(str::to_string),
+        // The currencies `supportedValuesOf` lists, though CLDR names former ones too.
+        Names::Currency if !super::negotiate::CURRENCIES.contains(&code) => None,
         Names::Currency => {
             let attributes = DataMarkerAttributes::try_from_str(code).ok()?;
             let locale = DataLocale::from(&slots.data_locale);
@@ -282,8 +282,7 @@ fn name_of(slots: &DisplayNamesSlots, code: &str) -> Option<String> {
                 id: DataIdentifierBorrowed::for_marker_attributes_and_locale(attributes, &locale),
                 ..Default::default()
             };
-            let loaded: DataResponse<CurrencyDisplaynameV1> =
-                icu_experimental::provider::Baked.load(request).ok()?;
+            let loaded: DataResponse<CurrencyDisplaynameV1> = data.load(request).ok()?;
             Some(loaded.payload.get().to_string())
         }
         Names::None => None,
@@ -304,9 +303,10 @@ fn of(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     if kind == "currency" {
         rt.charge(super::DATA_UNITS)?;
     }
+    let data = rt.intl_data.clone();
     let slots = slots_of(rt, &this, "of")?;
     let fallback_code = slots.fallback_code;
-    match name_of(slots, &code) {
+    match name_of(&data, slots, &code) {
         Some(name) => Ok(rt.string(&name).into()),
         None if fallback_code => Ok(rt.string(&code).into()),
         None => Ok(Value::UNDEFINED),

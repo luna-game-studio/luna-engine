@@ -237,7 +237,8 @@ pub(crate) fn test(
     let program = Program::build(source, file, platform, compiled, |name| contract(app, name))?;
     let program = Arc::new(program);
     let backend = crate::backend::choose(true).map_err(|e| e.to_string())?;
-    let host = Host::new(ID, program, backend, None, named.clone(), true)?;
+    let intl = crate::intl_data(&app.registry);
+    let host = Host::new(ID, program, backend, None, named.clone(), true, intl)?;
     let eval = Eval {
         apis: Vec::new(),
         host: None,
@@ -311,6 +312,7 @@ pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
         Some(&limits),
         grants.invoke,
         true,
+        crate::intl_data(&app.registry),
     )
     .map_err(CapError::Failed)?;
 

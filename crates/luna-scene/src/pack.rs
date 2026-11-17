@@ -236,6 +236,11 @@ impl Pack {
     }
 
     /// The entry at `path`.
+    /// A handle that names this pack's bytes while any is held, and keeps no bytes alive.
+    pub(crate) fn identity(&self) -> std::sync::Weak<dyn AsRef<[u8]> + Send + Sync> {
+        Arc::downgrade(&self.bytes)
+    }
+
     pub fn get_path(&self, path: &str) -> Option<Packed<'_>> {
         let at = |n: &u32| &self.index[*n as usize];
         let i = self.by_path.partition_point(|n| at(n).path.as_str() < path);

@@ -920,7 +920,7 @@ impl Later {
 /// was under. `failing` is every test of the list's run that fails, with why.
 pub fn pruned(known: &str, failing: &[(String, String)], later: &Later) -> Result<String, String> {
     let listed = tables(known)?;
-    let mut kept: BTreeMap<(String, String), BTreeSet<&String>> = BTreeMap::new();
+    let mut kept: BTreeMap<String, BTreeMap<&String, String>> = BTreeMap::new();
     for (path, why) in failing {
         let Some((table, entries)) = listed
             .iter()
@@ -932,16 +932,16 @@ pub fn pruned(known: &str, failing: &[(String, String)], later: &Later) -> Resul
             Some((what, slice)) => (what, slice.to_string()),
             None => (table.trim_matches('"').to_string(), entries[path].clone()),
         };
-        kept.entry((slice, table)).or_default().insert(path);
+        kept.entry(table).or_default().insert(path, slice);
     }
     let header: Vec<&str> = known
         .lines()
         .take_while(|line| line.starts_with('#'))
         .collect();
     let mut text = header.join("\n");
-    for ((slice, table), paths) in kept {
+    for (table, paths) in kept {
         let _ = write!(text, "\n\n[\"{table}\"]");
-        for path in paths {
+        for (path, slice) in paths {
             let _ = write!(text, "\n\"{path}\" = \"{slice}\"");
         }
     }

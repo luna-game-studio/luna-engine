@@ -28,9 +28,14 @@ pub mod negotiate;
 pub mod number;
 pub mod options;
 pub mod plural;
+pub mod provider;
 pub mod relative_time;
 pub mod segmenter;
 pub mod timezone;
+
+pub use provider::Data;
+#[cfg(all(feature = "intl-export", not(target_arch = "wasm32")))]
+pub use provider::export_blob;
 
 use crate::atom::{Atom, Name};
 use crate::heap::{Tracer, Value};
@@ -46,6 +51,14 @@ pub const DATA_UNITS: u64 = 64;
 /// The code units a unit of fuel pays for where ICU4X walks a text: a comparison or a
 /// segmentation, whose worst inputs take a few times a loop's unit per 64.
 pub const TEXT_UNITS: u64 = 16;
+
+/// The error of a constructor the runtime's Intl data has nothing for, not even the root
+/// locale's: a web build whose blob was not given.
+pub(crate) fn no_data(rt: &mut Runtime, service: &str) -> Exception {
+    rt.range_error(&format!(
+        "Intl has no data for {service}: the build's Intl data was not loaded"
+    ))
+}
 
 /// What an Intl object holds: its kind and its internal slots.
 pub enum Slots {
@@ -89,9 +102,10 @@ impl Slots {
             Slots::Locale(slots) => locale::bytes(&slots.locale),
             Slots::NumberFormat(_) => 3072,
             Slots::PluralRules(_) => 512,
-            Slots::Collator(_) => 512,
+            Slots::Collator(_) => 1536,
             Slots::DateTimeFormat(_) => 8192,
-            Slots::ListFormat(_) | Slots::RelativeTimeFormat(_) => 512,
+            Slots::ListFormat(_) => 768,
+            Slots::RelativeTimeFormat(_) => 512,
             Slots::DisplayNames(_) => 2048,
             Slots::DurationFormat(_) => 6144,
             Slots::Segmenter(_) | Slots::SegmentIterator(_) => 256,
@@ -205,7 +219,12 @@ impl Runtime {
         slots: Slots,
     ) -> Result<Object, Exception> {
         let proto = self.prototype_from_constructor(new_target, default)?;
-        Ok(self.alloc_object(&proto, Vec::new(), Vec::new(), Class::Intl(Box::new(slots))))
+        Ok(self.intl_object(&proto, slots))
+    }
+
+    /// A new Intl object whose prototype is `proto`, with `slots`.
+    pub(crate) fn intl_object(&mut self, proto: &Value, slots: Slots) -> Object {
+        self.alloc_object(proto, Vec::new(), Vec::new(), Class::Intl(Box::new(slots)))
     }
 
     /// Gives `intl` a constructor called `name`, which `new` runs `construct` for and a
@@ -314,7 +333,8 @@ fn supported_values_of(call: &mut Call<'_>, _: Value, args: &[Value]) -> Complet
     let rt = &mut *call.rt;
     let key = rt.to_string(&crate::builtins::arg(args, 0))?;
     let key = rt.ascii(&key)?.unwrap_or_default();
-    let Some(texts) = negotiate::supported_values(&key) else {
+    let data = rt.intl_data.clone();
+    let Some(texts) = negotiate::supported_values(&data, &key) else {
         return Err(rt.range_error("Intl.supportedValuesOf takes calendar, collation, currency, numberingSystem, timeZone or unit"));
     };
     rt.charge(texts.len() as u64)?;

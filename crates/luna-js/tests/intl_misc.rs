@@ -146,6 +146,18 @@ fn display_names_fallback_none_returns_undefined_for_an_unknown_code() {
 }
 
 #[test]
+fn display_names_name_the_currencies_supported_values_of_lists() {
+    // A former currency, the Andorran peseta, has a name in CLDR but is not listed: Node
+    // names it.
+    let source = r#"
+        var names = dn("en", { type: "currency", fallback: "none" }), listed = Intl.supportedValuesOf("currency"), named = 0;
+        for (var i = 0; i < listed.length; i++) if (typeof names.of(listed[i]) === "string") named++;
+        print(named === listed.length, String(names.of("ADP")), dn("en", { type: "currency" }).of("ADP"), names.of("EUR"));
+    "#;
+    assert_eq!(printed(source), "true undefined ADP Euro\n");
+}
+
+#[test]
 fn display_names_take_languages_of_five_to_eight_letters() {
     let source = r#"
         var names = dn("en", { type: "language" }), none = dn("en", { type: "language", fallback: "none" });
@@ -229,6 +241,33 @@ fn relative_time_format_reads_no_option_inherited_from_object_prototype() {
 }
 
 #[test]
+fn relative_time_format_takes_primitive_options_as_their_wrapper_objects() {
+    let source = r#"
+        show(function () { var o = rtf("en", true).resolvedOptions(); return o.style + " " + o.numeric; });
+        show(function () { return rtf("en", 7).format(1, "day"); });
+        Boolean.prototype.numeric = "auto";
+        show(function () { return rtf("en", true).format(-1, "day"); });
+        delete Boolean.prototype.numeric;
+        show(function () { return rtf("en", null); });
+    "#;
+    assert_eq!(
+        printed(source),
+        "long always\nin 1 day\nyesterday\nTypeError\n"
+    );
+}
+
+#[test]
+fn display_names_reads_the_new_targets_prototype_before_its_options() {
+    // Without options the constructor throws a TypeError for the missing type, after the read.
+    let source = r#"
+        var target = new Proxy(function () {}, { get: function (t, key) { if (key === "prototype") throw new SyntaxError(); return t[key]; } });
+        show(function () { return Reflect.construct(Intl.DisplayNames, [], target); });
+        show(function () { return new Intl.DisplayNames(); });
+    "#;
+    assert_eq!(printed(source), "SyntaxError\nTypeError\n");
+}
+
+#[test]
 fn relative_time_format_to_parts_carries_the_numbers_unit() {
     let source = r#"
         print(parts(rtf("en").formatToParts(-1234.5, "day")));
@@ -273,6 +312,15 @@ fn duration_format_digital_style_pads_hours_minutes_and_seconds() {
         printed(source),
         "1:02:03 | 0:02:00 | 10:00:05 | 0:00:05 | 1 day, 2:00:00 | 03:04:00\n"
     );
+}
+
+#[test]
+fn duration_format_shows_seconds_that_only_a_fraction_makes_nonzero() {
+    let source = r#"
+        var o = { hours: "numeric", minutesDisplay: "auto", secondsDisplay: "auto" };
+        print(df("en", o).format({ hours: 1, milliseconds: 1 }), "|", df("en", Object.assign({ fractionalDigits: 0 }, o)).format({ hours: 1, nanoseconds: 1 }), "|", df("en", o).format({ hours: 1 }));
+    "#;
+    assert_eq!(printed(source), "1:00:00.001 | 1:00:00 | 1\n");
 }
 
 #[test]

@@ -39,6 +39,24 @@ fn number_format_groups_and_rounds_per_locale() {
 }
 
 #[test]
+fn every_listed_numbering_system_writes_its_own_digits() {
+    // ICU4X 2.4 has the digits of the numbering systems locales use by default alone.
+    let source = r#"
+        print(nf("en", { numberingSystem: "bali" }).format(1234.5), nf("en-u-nu-ahom", { notation: "scientific" }).format(-120));
+        print(parts(nf("en", { numberingSystem: "bali", style: "percent" }).formatToParts(0.5)));
+        var all = Intl.supportedValuesOf("numberingSystem"), latin = [];
+        for (var i = 0; i < all.length; i++) if (/[0-9]/.test(nf("en", { numberingSystem: all[i] }).format(1234567890))) latin.push(all[i]);
+        print(latin.join());
+    "#;
+    assert_eq!(
+        printed(source),
+        "\u{1b51},\u{1b52}\u{1b53}\u{1b54}.\u{1b55} -\u{11731}.\u{11732}E\u{11732}\n\
+         integer:\u{1b55}\u{1b50}|percentSign:%\n\
+         latn\n"
+    );
+}
+
+#[test]
 fn the_same_number_formats_alike_in_intl_and_luna_i18n() {
     // A message's number argument and Intl.NumberFormat's default options write a number
     // alike.
@@ -149,6 +167,22 @@ fn compact_notation_short_and_long_formats_thousands_and_millions() {
 }
 
 #[test]
+fn a_currencys_digits_are_the_default_in_standard_notation_only() {
+    let source = r#"
+        var notations = ["standard", "compact", "engineering", "scientific"], currencies = ["JPY", "KWD", "USD"];
+        for (var i = 0; i < notations.length; i++) {
+            var line = [];
+            for (var j = 0; j < currencies.length; j++) { var o = nf("en-US", { style: "currency", currency: currencies[j], notation: notations[i] }).resolvedOptions(); line.push(o.minimumFractionDigits + "-" + o.maximumFractionDigits); }
+            print(notations[i], line.join(" "));
+        }
+    "#;
+    assert_eq!(
+        printed(source),
+        "standard 0-0 3-3 2-2\ncompact 0-0 0-0 0-0\nengineering 0-3 0-3 0-3\nscientific 0-3 0-3 0-3\n"
+    );
+}
+
+#[test]
 fn scientific_and_engineering_notation_place_the_exponent() {
     let source = r#"
         var s = nf("en", { notation: "scientific" }), e = nf("en", { notation: "engineering" });
@@ -209,6 +243,20 @@ fn a_unit_of_several_words_is_one_part() {
          minusSign:-|integer:2|literal: |unit:fluid ounces\n\
          integer:1|literal: |unit:meter per second\n\
          integer:2|literal: |unit:Kilometer pro Stunde\n"
+    );
+}
+
+#[test]
+fn a_per_pattern_may_write_the_denominator_before_the_number() {
+    // Chinese's long per pattern is "每{1}{0}".
+    let source = r#"
+        var f = nf("zh-TW", { style: "unit", unit: "kilometer-per-hour", unitDisplay: "long" });
+        print(f.format(-987));
+        print(parts(f.formatToParts(-987)));
+    "#;
+    assert_eq!(
+        printed(source),
+        "每小時 -987 公里\nunit:每小時|literal: |minusSign:-|integer:987|literal: |unit:公里\n"
     );
 }
 

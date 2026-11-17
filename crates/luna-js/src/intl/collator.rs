@@ -4,12 +4,12 @@
 use std::cmp::Ordering;
 
 use icu_collator::options::{AlternateHandling, CaseLevel, CollatorOptions, Strength};
-use icu_collator::provider::{Baked, CollationMetadataV1};
-use icu_collator::{Collator, CollatorBorrowed, CollatorPreferences};
+use icu_collator::provider::CollationMetadataV1;
+use icu_collator::{Collator, CollatorPreferences};
 use icu_provider::prelude::*;
 
 use super::locale::{self, Locale};
-use super::negotiate::{self, data_available};
+use super::negotiate;
 use super::options;
 use super::{Member, Slots};
 use crate::builtins::arg;
@@ -28,7 +28,7 @@ pub struct CollatorSlots {
     collation: String,
     numeric: bool,
     case_first: &'static str,
-    collator: CollatorBorrowed<'static>,
+    collator: Collator,
     /// The function `compare` gives, once made.
     bound_compare: Value,
 }
@@ -57,7 +57,7 @@ pub(super) fn install(rt: &mut Runtime, intl: &crate::object::Object) {
 }
 
 fn supported_locales_of(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
-    negotiate::supported_locales_of(call.rt, &data_available, args)
+    negotiate::supported_locales_of(call.rt, args)
 }
 
 /// `Intl.Collator(...)` without `new`: a new one all the same.
@@ -81,9 +81,8 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
         .into())
 }
 
-/// Whether the compiled data has the collation `co` for `locale` or for a locale it falls
-/// back to.
-fn has_collation(locale: &Locale, co: &str) -> bool {
+/// Whether `data` has the collation `co` for `locale` or for a locale it falls back to.
+pub(crate) fn has_collation(data: &super::Data, locale: &Locale, co: &str) -> bool {
     let Ok(attributes) = DataMarkerAttributes::try_from_str(co) else {
         return false;
     };
@@ -94,19 +93,19 @@ fn has_collation(locale: &Locale, co: &str) -> bool {
         id: DataIdentifierBorrowed::for_marker_attributes_and_locale(attributes, &data_locale),
         metadata,
     };
-    DataProvider::<CollationMetadataV1>::load(&Baked, request).is_ok()
+    DataProvider::<CollationMetadataV1>::load(data, request).is_ok()
 }
 
-/// The values the relevant keys `co`, `kf` and `kn` take in `locale`: the default first,
-/// the empty string for the default collation.
-fn key_values(key: &str, locale: &Locale) -> Vec<String> {
+/// The values the relevant keys `co`, `kf` and `kn` take in `locale` with `data`: the default
+/// first, the empty string for the default collation.
+fn key_values(data: &super::Data, key: &str, locale: &Locale) -> Vec<String> {
     let values: Vec<&str> = match key {
         "co" => std::iter::once("")
             .chain(
                 negotiate::COLLATIONS
                     .iter()
                     .copied()
-                    .filter(|co| has_collation(locale, co)),
+                    .filter(|co| has_collation(data, locale, co)),
             )
             .collect(),
         "kf" => vec!["false", "lower", "upper"],
@@ -142,12 +141,12 @@ fn create(rt: &mut Runtime, locales: &Value, options: &Value) -> Result<Collator
     let explicit_case_first = case_first.is_some();
     let default = rt.default_locale();
     let resolved = negotiate::resolve(
-        &data_available,
+        &|locale: &super::locale::Locale| rt.intl_data.available(locale),
         &requested,
         &matcher,
         &["co", "kf", "kn"],
         &[("co", collation), ("kf", case_first), ("kn", numeric)],
-        &key_values,
+        &|key: &str, locale: &Locale| key_values(&rt.intl_data, key, locale),
         &default,
     );
     let sensitivity = options::get_string(
@@ -200,10 +199,11 @@ fn create(rt: &mut Runtime, locales: &Value, options: &Value) -> Result<Collator
     });
     rt.charge(super::DATA_UNITS)?;
     let prefs = CollatorPreferences::from(&data_locale);
-    let collator = Collator::try_new(prefs, collator_options)
-        .or_else(|_| Collator::try_new(Default::default(), collator_options))
-        .expect("compiled collation data has a root");
-    let used = collator.resolved_options();
+    let data = &*rt.intl_data;
+    let collator = Collator::try_new_unstable(data, prefs, collator_options)
+        .or_else(|_| Collator::try_new_unstable(data, Default::default(), collator_options));
+    let collator = collator.map_err(|_| super::no_data(rt, "Collator"))?;
+    let used = collator.as_borrowed().resolved_options();
     let case_first = match (explicit_case_first, used.case_first) {
         (true, _) => case_first,
         (false, icu_collator::preferences::CollationCaseFirst::Upper) => "upper",
@@ -265,7 +265,7 @@ fn bound_compare(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     let y = call.rt.to_string(&arg(args, 1))?;
     let (x, y, _room) = read_pair(call.rt, &x, &y)?;
     let slots = slots_of(call.rt, &collator).expect("bound to a Collator");
-    Ok(order(slots.collator.compare_utf16(&x, &y)))
+    Ok(order(slots.collator.as_borrowed().compare_utf16(&x, &y)))
 }
 
 /// Two strings' code units, and the room comparing them takes.
@@ -353,7 +353,7 @@ pub(crate) fn locale_compare(
 ) -> Completion {
     let slots = create(rt, locales, options)?;
     let (x, y, _room) = read_pair(rt, x, y)?;
-    Ok(order(slots.collator.compare_utf16(&x, &y)))
+    Ok(order(slots.collator.as_borrowed().compare_utf16(&x, &y)))
 }
 
 fn resolved_options(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {

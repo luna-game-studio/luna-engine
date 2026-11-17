@@ -1,12 +1,50 @@
-# The tests of the sample (tests/test262.rs) that are in scope and fail, under what is
-# missing, each with the slice that brings it. A test listed here that passes fails the run.
+# The tests that are in scope and fail. A test of the sample (tests/test262.rs) is listed under
+# what is missing, with the slice that brings it. An `intl402` test is listed under its
+# directory, with its reason: `data` where ICU4X's CLDR data gives other text than the test
+# expects (the locale, the text the test expects, the text the data gives), `icu4x` where
+# ICU4X 2.4 cannot do what the test asks. A test listed here that passes fails the run.
 
-["the built-in function includes"]
-"test/intl402/Intl/supportedValuesOf/currencies-accepted-by-DisplayNames.js" = "C"
+["intl402/Collator"]
+"test/intl402/Collator/usage-de.js" = "icu4x: no search collation, so usage search sorts as usage sort does: de expects «AE,Ä», gives «Ä,AE»"
 
-["Intl.NumberFormat"]
-"test/intl402/NumberFormat/prototype/format/unit-en-US.js" = "I2"
+["intl402/DateTimeFormat"]
+"test/intl402/DateTimeFormat/constructor-options-dayPeriod-valid.js" = "icu4x: no flexible day periods (in the morning, noon), so dayPeriod is not resolved"
+"test/intl402/DateTimeFormat/prototype/format/dayPeriod-long-en.js" = "icu4x: no flexible day periods: en expects «at night», gives «12 AM»"
+"test/intl402/DateTimeFormat/prototype/format/dayPeriod-narrow-en.js" = "icu4x: no flexible day periods: en expects «at night», gives «12 AM»"
+"test/intl402/DateTimeFormat/prototype/format/dayPeriod-short-en.js" = "icu4x: no flexible day periods: en expects «at night», gives «12 AM»"
+"test/intl402/DateTimeFormat/prototype/format/fractionalSecondDigits.js" = "icu4x: no field set of minutes and seconds without hours: en expects «02:03», gives «1:02:03 AM»"
+"test/intl402/DateTimeFormat/prototype/format/german-weekday-no-year.js" = "icu4x: a field set has one length for all its fields, so a short weekday beside a long month is long: de expects «Sa., 24. Dezember», gives «Samstag, 24. Dezember»"
+"test/intl402/DateTimeFormat/prototype/format/numbering-system.js" = "icu4x: no field set of minutes and seconds without hours: en-US-u-nu-arab expects the minutes and seconds alone"
+"test/intl402/DateTimeFormat/prototype/format/timedatestyle-en.js" = "icu4x: a short year is written whole outside the century around now: en expects «5/1/86», gives «5/1/1886»"
+"test/intl402/DateTimeFormat/prototype/formatRange/fractionalSecondDigits.js" = "icu4x: no field set of minutes and seconds without hours: en expects «02:03», gives «1:02:03 AM»"
+"test/intl402/DateTimeFormat/prototype/formatRangeToParts/fractionalSecondDigits.js" = "icu4x: no field set of minutes and seconds without hours: en expects 3 parts, gives 7"
+"test/intl402/DateTimeFormat/prototype/formatToParts/dayPeriod-long-en.js" = "icu4x: no flexible day periods: en expects the day period alone, gives «12 AM» in 3 parts"
+"test/intl402/DateTimeFormat/prototype/formatToParts/dayPeriod-narrow-en.js" = "icu4x: no flexible day periods: en expects the day period alone, gives «12 AM» in 3 parts"
+"test/intl402/DateTimeFormat/prototype/formatToParts/dayPeriod-short-en.js" = "icu4x: no flexible day periods: en expects the day period alone, gives «12 AM» in 3 parts"
+"test/intl402/DateTimeFormat/prototype/formatToParts/fractionalSecondDigits.js" = "icu4x: no field set of minutes and seconds without hours: en expects 3 parts, gives 7"
+"test/intl402/DateTimeFormat/prototype/resolvedOptions/hourCycle-default.js" = "data: ja: hourCycle of hour12 expects «h11», gives «h12»"
+"test/intl402/DateTimeFormat/prototype/resolvedOptions/order-dayPeriod.js" = "icu4x: no flexible day periods, so resolvedOptions has no dayPeriod to order"
 
-["Intl.DateTimeFormat"]
-"test/intl402/DateTimeFormat/prototype/formatRange/date-same-returns-single-date.js" = "I4"
-"test/intl402/DateTimeFormat/prototype/formatToParts/dayPeriod-short-en.js" = "I4"
+["intl402/Intl"]
+"test/intl402/Intl/getCanonicalLocales/non-iana-canon.js" = "icu4x: no language subtag of five to eight letters: «posix» is refused"
+"test/intl402/Intl/supportedValuesOf/calendars-accepted-by-DisplayNames.js" = "icu4x: no names of calendars: en expects «Buddhist Calendar», gives undefined"
+
+["intl402/Locale"]
+"test/intl402/Locale/constructor-non-iana-canon.js" = "icu4x: no language subtag of five to eight letters: «posix» is refused"
+"test/intl402/Locale/likely-subtags.js" = "data: und-150: maximize expects «en-Latn-150», gives «und-150»"
+"test/intl402/Locale/prototype/minimize/removing-likely-subtags-first-adds-likely-subtags.js" = "data: und-150: minimize expects «en-150», gives «und-150»"
+
+["intl402/NumberFormat"]
+"test/intl402/NumberFormat/prototype/format/unit-de-DE.js" = "icu4x: its unit data has no speed units, so a compound unit is written with the per pattern: de-DE expects «-987 km/h», gives «-987 km/Std.»"
+"test/intl402/NumberFormat/prototype/format/unit-en-US.js" = "icu4x: its unit data has no speed units, so a compound unit is written with the per pattern: en-US expects «-987 km/h», gives «-987 km/hr»"
+"test/intl402/NumberFormat/prototype/format/unit-ja-JP.js" = "icu4x: its unit data has no speed units, so a compound unit is written with the per pattern: ja-JP expects «-987 km/h», gives «-987 km/時間»"
+"test/intl402/NumberFormat/prototype/format/unit-ko-KR.js" = "icu4x: its unit data has no speed units, so a compound unit is written with the per pattern: ko-KR expects «-987km/h», gives «-987km/시간»"
+"test/intl402/NumberFormat/prototype/formatRange/en-US.js" = "icu4x: no number range patterns, so a range shares no affix: en-US expects «+$2.90–3.10», gives «+$2.90 – +$3.10»"
+"test/intl402/NumberFormat/prototype/formatRange/pt-PT.js" = "icu4x: no number range patterns, so a range shares no affix: pt-PT expects «3 - 5 €», gives «3 € – 5 €»"
+"test/intl402/NumberFormat/prototype/formatToParts/unit-de-DE.js" = "icu4x: its unit data has no speed units, so a compound unit is written with the per pattern: de-DE expects «km/h», gives «km/Std.»"
+"test/intl402/NumberFormat/prototype/formatToParts/unit-en-US.js" = "icu4x: its unit data has no speed units, so a compound unit is written with the per pattern: en-US expects «km/h», gives «km/hr»"
+"test/intl402/NumberFormat/prototype/formatToParts/unit-ja-JP.js" = "icu4x: its unit data has no speed units, so a compound unit is written with the per pattern: ja-JP expects «km/h», gives «km/時間»"
+"test/intl402/NumberFormat/prototype/formatToParts/unit-ko-KR.js" = "icu4x: its unit data has no speed units, so a compound unit is written with the per pattern: ko-KR expects «km/h», gives «km/시간»"
+
+["intl402/PluralRules"]
+"test/intl402/PluralRules/prototype/resolvedOptions/plural-categories-order.js" = "data: gv: ICU4X's compiled data has no Manx plural rules: expects «one,two,few,many,other», gives «one,other» (en-US)"

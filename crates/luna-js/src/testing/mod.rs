@@ -253,3 +253,10 @@ impl Default for Host {
         Host::new()
     }
 }
+
+/// The languages of the locales Intl's data `data` holds of its own, sorted, or `None` for
+/// the compiled data of every locale.
+#[cfg(feature = "intl")]
+pub fn intl_languages(data: &crate::intl::Data) -> Option<Vec<String>> {
+    data.languages()
+}

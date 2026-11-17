@@ -14,7 +14,7 @@ luna-platform-module = { path = "../luna-platform-module" }
 luna-agent-link = { path = "../luna-agent-link" }
 luna-renderer = { path = "../luna-renderer" }
 luna-resource = { path = "../luna-resource" }
-luna-scene = { path = "../luna-scene" }
+luna-scene = { path = "../luna-scene", default-features = false, features = ["module"] }
 luna-script = { path = "../luna-script" }
 luna-ui = { path = "../luna-ui" }
 luna-i18n = { path = "../luna-i18n" }
@@ -35,9 +35,14 @@ vulkan = ["luna-renderer/vulkan"]
 # Script modules' typed functions compiled at load (the typed tier); a build that never wants
 # it leaves the feature out.
 jit = ["luna-script/jit"]
+# Cooking web packages (`asset pack` of a package whose platform is `web`), which carry Intl's
+# data: luna-js's exporter, about 15 MB of a native binary. The build that cooks turns it on.
+intl-export = ["luna-scene/intl-export"]
 
 [dev-dependencies]
 luna-data = { path = "../luna-data" }
+# The tests cook web packages.
+luna-scene = { path = "../luna-scene", features = ["intl-export"] }
 # Linked into the tests as a web build links its modules: a native module and a module library.
 luna-example-hot-counter = { path = "../../examples/hot-counter", features = ["linked"] }
 luna-test-counter-library = { path = "../luna-script/tests/library/counter", features = ["linked"] }

@@ -128,3 +128,11 @@ kind("legacy call", function () {
 kind("legacy call on a plain object", function () {
     return Intl.NumberFormat.call({}, "de").resolvedOptions().locale;
 });
+
+// A currency's digits are the default fraction digits in standard notation alone.
+["standard", "compact", "engineering", "scientific"].forEach(function (notation) {
+    kind("currency digits " + notation, function () {
+        var o = nf("en-US", { style: "currency", currency: "JPY", notation: notation }).resolvedOptions();
+        return o.minimumFractionDigits + "-" + o.maximumFractionDigits;
+    });
+});
