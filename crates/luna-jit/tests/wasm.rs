@@ -300,12 +300,15 @@ fn the_deepest_function_the_typer_takes_is_typed_and_lowered_on_a_browser_engine
         )
     };
     let forms = tiers("t.small", &sum(1));
-    let typed = |terms: usize| forms.web().ask(json!({ "lower": sum(terms) }))["typed"] == 1;
+    // How many functions are typed; `u32::MAX` when the module is refused before typing.
+    let count = |source: &str| forms.web().ask(json!({ "lower": source }))["typed"].clone();
+    let typed = |terms: usize| count(&sum(terms)) == 1;
     let deepest = (1..=luna_tsc::NESTING).rev().find(|&n| typed(n));
     let deepest = deepest.expect("a sum the typer takes");
     assert!(deepest + 8 >= luna_tsc::NESTING, "{deepest} terms");
-    // Deeper than the typer takes.
-    assert!(!typed(1000));
+    // One term deeper than the typer takes: parsed, then left untyped by the typer.
+    assert_eq!(count(&sum(luna_tsc::NESTING + 1)), 0);
+    assert_eq!(count("export function load( {"), u32::MAX);
 }
 
 /// Whether node's engine takes `bytes` as a WebAssembly module.

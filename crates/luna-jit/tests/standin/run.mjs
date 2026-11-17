@@ -40,12 +40,12 @@ function run(request) {
 }
 
 /** How many functions of the module whose only file is `source` the stand-in types, lowers
- *  and writes as WebAssembly, on this engine's stack. */
+ *  and writes as WebAssembly, on this engine's stack (4294967295 when it is refused). */
 function lower(source) {
   const text = Buffer.from(source);
   const at = standin.standin_alloc(text.length);
   new Uint8Array(memory.buffer, at, text.length).set(text);
-  return JSON.stringify({ typed: standin.standin_lower(at, text.length) });
+  return JSON.stringify({ typed: standin.standin_lower(at, text.length) >>> 0 });
 }
 
 for await (const line of readline.createInterface({ input: process.stdin })) {
