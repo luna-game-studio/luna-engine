@@ -351,3 +351,35 @@ fn a_script_importing_a_module_it_does_not_require_fails_at_load_naming_the_fix(
     assert!(why.contains("game.combat"), "{why}");
     assert!(why.contains("[requires game.combat"), "{why}");
 }
+
+#[test]
+fn the_scaffold_refuses_a_directory_another_module_has_and_writes_nothing() {
+    let path = game("new-clash", "");
+    let root = path.parent().unwrap();
+    let (ok, out) = luna_module(&path, &["new", "js", "game.combat"]);
+    assert!(ok, "{out}");
+    let project = read(root, "project.luna");
+    let (ok, out) = luna_module(&path, &["new", "js", "ext.combat"]);
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains("game.combat") && out.contains("modules/combat"),
+        "{out}"
+    );
+    assert_eq!(read(root, "project.luna"), project);
+    // Under addons/, its own directory, it is a module of its own.
+    let (ok, out) = luna_module(&path, &["new", "js", "ext.combat", "--addon"]);
+    assert!(ok, "{out}");
+}
+
+#[test]
+fn the_scaffold_refuses_a_name_that_makes_no_identifier() {
+    let path = game("new-name", "");
+    let root = path.parent().unwrap();
+    for name in ["game.1x", "game.x-y", "1game.x", "game"] {
+        let (ok, out) = luna_module(&path, &["new", "ts", name]);
+        assert!(!ok, "{name}: {out}");
+        assert!(out.contains(name), "{out}");
+    }
+    assert!(!root.join("modules").exists());
+    assert!(!root.join("tsconfig.json").exists());
+}

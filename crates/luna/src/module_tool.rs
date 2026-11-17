@@ -674,10 +674,19 @@ const TSCONFIG_BASE: &str = r#"{
 /// solution `tsconfig.json` and sharing `tsconfig.base.json`. It writes no file that exists,
 /// adds to the project and the solution only what they lack, and runs no tool.
 fn scaffold(path: &Path, typescript: bool, name: &str, addon: bool) -> Result<(), String> {
-    let word = |w: &str| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    // Each part starts with a letter, so the component's handle is an identifier.
+    let word = |w: &str| {
+        w.starts_with(|c: char| c.is_ascii_alphabetic())
+            && w.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
     let area = match name.rsplit_once('.') {
         Some((owner, area)) if owner.split('.').all(word) && word(area) => area,
-        _ => return Err(format!("a module's name is `<owner>.<area>`, not `{name}`")),
+        _ => {
+            return Err(format!(
+                "a module's name is `<owner>.<area>`, each part a letter and then letters, \
+                 digits or `_`; not `{name}`"
+            ));
+        }
     };
     let handle: String = area
         .split('_')
@@ -764,15 +773,38 @@ fn scaffold(path: &Path, typescript: bool, name: &str, addon: bool) -> Result<()
         files.push((".gitignore".into(), "js/\n".into()));
     }
     let dir = root.join(&rel);
-    for (file, text) in files {
-        write_new(&dir.join(file), &text)?;
-    }
-
     // The project lists it, as it lists every module of the game's.
     let project = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let doc = luna_format::parse(&project).map_err(|e| format!("{}: {e}", path.display()))?;
     let listed =
         (doc.sections.iter()).any(|s| s.kind == "module" && s.name.as_deref() == Some(name));
+    // The directory is one module's: another's, there or listed there, is refused.
+    let manifest = format!("{rel}/{area}.luna");
+    let elsewhere = (doc.sections.iter()).find_map(|s| {
+        let at = s.lines.iter().find(|l| l.key == "path")?;
+        let here =
+            matches!(&at.op, luna_format::Op::Set(luna_format::Value::Str(p)) if *p == manifest);
+        (s.kind == "module" && here && s.name.as_deref() != Some(name)).then(|| s.name.clone())?
+    });
+    let other = elsewhere.or_else(|| {
+        let text = std::fs::read_to_string(root.join(&manifest)).ok()?;
+        let first = luna_format::parse(&text)
+            .ok()?
+            .sections
+            .into_iter()
+            .next()?;
+        first.name.filter(|n| n != name)
+    });
+    if let Some(other) = other {
+        return Err(format!(
+            "{rel}/ is the directory of `{other}`: `{name}` needs another (`--addon` puts it \
+             in addons/, or give it another area)"
+        ));
+    }
+    for (file, text) in files {
+        write_new(&dir.join(file), &text)?;
+    }
+
     if !listed {
         let gap = if project.ends_with("\n\n") || project.is_empty() {
             ""
