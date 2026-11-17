@@ -180,17 +180,13 @@ impl DurationUnitFormatter {
             CategorizedFormatter::<crate::measure::category::Duration>::try_new_outlier_unstable(
                 provider,
                 (&prefs).into(),
-                match unit {
-                    Unit::Year => crate::measure::category::Duration::year(),
-                    Unit::Month => crate::measure::category::Duration::month(),
-                    Unit::Week => crate::measure::category::Duration::week(),
-                    Unit::Day => crate::measure::category::Duration::day(),
-                    Unit::Hour => crate::measure::category::Duration::hour(),
-                    Unit::Minute => crate::measure::category::Duration::minute(),
-                    Unit::Second => crate::measure::category::Duration::second(),
-                    Unit::Millisecond => crate::measure::category::Duration::millisecond(),
-                    Unit::Microsecond => crate::measure::category::Duration::microsecond(),
-                    Unit::Nanosecond => crate::measure::category::Duration::nanosecond(),
+                CategorizedMeasureUnit {
+                    _category: PhantomData,
+                    unit: MeasureUnit {
+                        // The CLDR identifier the formatter finds the unit's names by.
+                        id: Some(unit.as_unit_formatter_name()),
+                        ..MeasureUnit::try_from_str(unit.as_unit_formatter_name()).unwrap()
+                    },
                 },
                 options,
             )

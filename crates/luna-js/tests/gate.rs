@@ -159,3 +159,105 @@ fn the_kernel_combat_and_agent_shapes_run_within_1_25x_official_quickjs() {
     }
     assert!(slow.is_empty(), "past 1.25x official QuickJS: {slow:?}");
 }
+
+/// `module` without its custom sections (names, producers): what a release web build ships.
+#[cfg(feature = "intl")]
+fn stripped(module: &[u8]) -> Vec<u8> {
+    let mut out = module[..8].to_vec();
+    let mut at = 8;
+    while at < module.len() {
+        let id = module[at];
+        let (mut size, mut shift, mut end) = (0usize, 0, at + 1);
+        loop {
+            let byte = module[end];
+            size |= usize::from(byte & 0x7f) << shift;
+            shift += 7;
+            end += 1;
+            if byte & 0x80 == 0 {
+                break;
+            }
+        }
+        if id != 0 {
+            out.extend_from_slice(&module[at..end + size]);
+        }
+        at = end + size;
+    }
+    out
+}
+
+/// The bytes of `data` compressed by `gzip -9`.
+#[cfg(feature = "intl")]
+fn gzipped(data: &[u8]) -> usize {
+    use std::io::Write;
+    let mut gzip = std::process::Command::new("gzip")
+        .args(["-9", "-c"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("gzip runs");
+    let mut stdin = gzip.stdin.take().unwrap();
+    let data = data.to_vec();
+    let writer = std::thread::spawn(move || stdin.write_all(&data).unwrap());
+    let out = gzip.wait_with_output().unwrap();
+    writer.join().unwrap();
+    out.stdout.len()
+}
+
+/// The limits probe built in release for wasm32, with Intl or without, stripped.
+#[cfg(feature = "intl")]
+fn probe(intl: bool) -> Vec<u8> {
+    let target_dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("intl-gate-wasm");
+    let target_dir = target_dir.join(if intl { "with" } else { "without" });
+    let out = std::process::Command::new(env!("CARGO"))
+        .args([
+            "build",
+            "--release",
+            "--example",
+            "limits_probe",
+            "-p",
+            "luna-js",
+        ])
+        .args(["--target", "wasm32-unknown-unknown", "--target-dir"])
+        .arg(&target_dir)
+        .args((!intl).then_some("--no-default-features"))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("cargo runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "building the probe failed:\n{stderr}");
+    let file = target_dir.join("wasm32-unknown-unknown/release/examples/limits_probe.wasm");
+    stripped(&std::fs::read(file).unwrap())
+}
+
+/// The web module's growth for Intl's code and compiled data, and the pack's Intl data for
+/// `en` and `zh-CN`, all gzipped, at most 1.5 MB together.
+#[cfg(feature = "intl")]
+#[test]
+#[ignore = "size gate: two release builds for wasm32"]
+fn intl_growth_of_the_web_module_stays_within_its_gate() {
+    let (with, without) = (probe(true), probe(false));
+    let code = gzipped(&with) - gzipped(&without);
+    let en = luna_js::intl::export_blob(&[]).unwrap();
+    let both = luna_js::intl::export_blob(&["zh-CN".to_string()]).unwrap();
+    let (en_gz, both_gz) = (gzipped(&en), gzipped(&both));
+    println!(
+        "the web module: {} bytes stripped, {} without Intl (+{}); gzipped +{code}",
+        with.len(),
+        without.len(),
+        with.len() - without.len()
+    );
+    println!(
+        "the pack's Intl data: en {} bytes ({en_gz} gzipped); en and zh-CN {} bytes ({both_gz} \
+         gzipped), zh-CN +{} (+{} gzipped)",
+        en.len(),
+        both.len(),
+        both.len() - en.len(),
+        both_gz - en_gz
+    );
+    let total = code + both_gz;
+    println!("Intl in a web build of en and zh-CN: {total} bytes gzipped");
+    assert!(
+        total <= 1_500_000,
+        "{total} bytes gzipped, the gate is 1.5 MB"
+    );
+}

@@ -906,19 +906,23 @@ fn cook_in(
     }
     // A web build reads Intl's data for the languages packed (each table's, when nothing lists
     // them) from the pack.
-    let mut intl = Vec::new();
     #[cfg(not(target_arch = "wasm32"))]
-    if package.platform == "web" {
-        let spoken: Vec<String> = counts.iter().map(|(l, _)| l.clone()).collect();
-        let (blob, bytes) = intl_data(&spoken)?;
-        entries.push(PackEntry {
-            id: 0,
-            kind: "intl".into(),
-            path: INTL_DATA.into(),
-            data: blob,
-        });
-        intl = bytes;
-    }
+    let intl = match package.platform == "web" {
+        true => {
+            let spoken: Vec<String> = counts.iter().map(|(l, _)| l.clone()).collect();
+            let (blob, bytes) = intl_data(&spoken)?;
+            entries.push(PackEntry {
+                id: 0,
+                kind: "intl".into(),
+                path: INTL_DATA.into(),
+                data: blob,
+            });
+            bytes
+        }
+        false => Vec::new(),
+    };
+    #[cfg(target_arch = "wasm32")]
+    let intl = Vec::new();
     let mut paths = HashSet::new();
     entries.retain(|e| paths.insert(e.path.clone()));
     imported.sort();
