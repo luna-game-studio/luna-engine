@@ -1985,34 +1985,59 @@ fn compile_time_per_unit(text: &str, goal: luna_js::front::Goal) -> f64 {
 #[test]
 fn a_compile_of_many_names_takes_about_the_time_its_fuel_buys() {
     use luna_js::front::Goal;
-    let names = |each: &dyn Fn(usize) -> String| (0..40_000).map(each).collect::<String>();
-    let works = [
+    type Work = (fn(usize) -> String, usize, Goal);
+    let works: [Work; 4] = [
+        // A function reading each variable of the function around it.
+        (
+            |count| {
+                let declared: String = (0..count).map(|n| format!("let v{n} = {n};\n")).collect();
+                let read: String = (0..count).map(|n| format!("v{n}; ")).collect();
+                format!("function outer() {{\n{declared}return () => {{ {read} }};\n}}")
+            },
+            10_000,
+            Goal::Script,
+        ),
         // Private names, each declared and read.
         (
-            format!(
-                "class C {{ {} m() {{ {} }} }}",
-                names(&|n| format!("#p{n}; ")),
-                names(&|n| format!("this.#p{n}; "))
-            ),
+            |count| {
+                let declared: String = (0..count).map(|n| format!("#p{n}; ")).collect();
+                let read: String = (0..count).map(|n| format!("this.#p{n}; ")).collect();
+                format!("class C {{ {declared} m() {{ {read} }} }}")
+            },
+            10_000,
             Goal::Script,
         ),
         // Imports, each from a module of its own.
         (
-            names(&|n| format!("import {{ a{n} }} from 'm{n}';\n")),
+            |count| {
+                (0..count)
+                    .map(|n| format!("import {{ a{n} }} from 'm{n}';\n"))
+                    .collect()
+            },
+            10_000,
             Goal::Module,
         ),
         // Imports exported again.
         (
-            (0..100_000)
-                .map(|n| format!("import {{ a{n} }} from 'm';\nexport {{ a{n} }};\n"))
-                .collect(),
+            |count| {
+                (0..count)
+                    .map(|n| format!("import {{ a{n} }} from 'm';\nexport {{ a{n} }};\n"))
+                    .collect()
+            },
+            25_000,
             Goal::Module,
         ),
     ];
-    for (text, goal) in works {
-        let each = compile_time_per_unit(&text, goal);
-        // Measured (Intel Core i5-14490F, debug): about 0.1 µs a unit; 9.7 µs for the
-        // private names and over 1 µs for the imports while each was looked for in a list.
-        assert!(each < 1e-6, "{}: {each:e} s a unit", &text[..40]);
+    for (text, count, goal) in works {
+        let small = compile_time_per_unit(&text(count), goal);
+        let large = compile_time_per_unit(&text(4 * count), goal);
+        // A unit takes about as long in a source four times as large; where each name was
+        // looked for in a list, the large source took 2.3 to 3.3 times as long a unit.
+        let growth = large / small;
+        assert!(
+            growth < 2.0,
+            "{}: {growth:.2} times as long a unit",
+            &text(1)
+        );
     }
 }

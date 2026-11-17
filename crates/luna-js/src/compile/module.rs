@@ -72,8 +72,7 @@ impl<'a> Compiler<'a, '_> {
         symbols.sort_unstable();
         let slot_of = |symbol: SymbolId| {
             symbols
-                .iter()
-                .position(|s| *s == symbol)
+                .binary_search(&symbol)
                 .expect("a binding of the module") as u32
         };
         let mut slots: Vec<Slot> = symbols

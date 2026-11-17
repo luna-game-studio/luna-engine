@@ -85,12 +85,13 @@ impl<'a> Compiler<'a, '_> {
     /// binding of a function around it.
     pub(super) fn capture(&mut self, outer: Outer) -> Reg {
         let f = self.f();
-        if let Some((_, register)) = f.captures.iter().find(|(captured, _)| *captured == outer) {
+        if let Some(register) = f.captured.get(&outer) {
             return *register;
         }
         let register = f.b.late_register();
         f.b.emit_first(Op::GetCapture, &[register, f.captures.len() as u32]);
         f.captures.push((outer, register));
+        f.captured.insert(outer, register);
         register
     }
 
@@ -959,6 +960,7 @@ impl Func<'_> {
             control: Vec::new(),
             chains: Vec::new(),
             captures: Vec::new(),
+            captured: std::collections::HashMap::new(),
             arguments: None,
             returned: Vec::new(),
             finalizers: 0,

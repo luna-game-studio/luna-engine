@@ -53,7 +53,7 @@ enum Loc {
 }
 
 /// A binding of a function that a function inside it reaches through a variable reference.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Outer {
     Symbol(SymbolId),
     /// The `arguments` of the function with this scope.
@@ -149,6 +149,8 @@ struct Func<'a> {
     /// The bindings of the functions around this one that it reaches, in the order its
     /// function object holds their variable references, each with the register it is in.
     captures: Vec<(Outer, Reg)>,
+    /// The register each of `captures` is in, by what it captures.
+    captured: HashMap<Outer, Reg>,
     /// The register of the variable reference `arguments` lives in, when the function has
     /// its own.
     arguments: Option<Reg>,
@@ -972,6 +974,7 @@ impl Compiler<'_, '_> {
         self.hidden.push((root.scope, local));
         let id = self.hidden.len() as u32 - 1;
         self.funcs[0].captures.push((Outer::Hidden(id), local));
+        self.funcs[0].captured.insert(Outer::Hidden(id), local);
         let outside = self.outside.as_mut().expect("an eval's code");
         outside.captured.insert(register, id);
         id
