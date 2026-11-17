@@ -1,7 +1,7 @@
 //! Timing gates, run in release, pinned and with no other test running:
 //! `taskset -c 0-11 cargo test --release -p luna-js --test gate -- --ignored --nocapture --test-threads=1`.
 //!
-//! The shapes gate runs the kernel, combat and agents shapes of `docs/research/js-jit.md` §3.1
+//! The shapes gate runs the kernel, combat and agents shapes of the JIT study
 //! (`tests/shapes/`) on `luna-js` and on official QuickJS (`luna-js-oracle`) in the same run:
 //! each program times itself with `Date.now()`, a mean over 50 frames after 10, and the
 //! fastest of five runs counts.

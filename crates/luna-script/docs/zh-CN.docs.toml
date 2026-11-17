@@ -2,7 +2,7 @@
 summary = "`luna.script` 如何运行脚本模块：`trust`（0 受信任，1 沙箱）、`eval`（0 关闭，1 开启）、`jit`（0 由构建决定，1 开启，2 关闭）、`watch_ms`（0 关闭）。"
 keywords = ["脚本设置", "沙箱", "信任级别", "脚本权限"]
 details = '''
-位于 `luna.script` 单例上。`trust` 在添加脚本模块时读取：0 不加限制地运行它，就像游戏自己的脚本；1 把它放进沙箱，于是它的清单中的 `limits` 生效（每帧和每次能力调用 `fuel_per_frame` 个解释器检查点、`memory_mb` 的堆、512 KiB 的栈），它也得不到 `modules` 和 `io_write` 授权。任何一项限制用尽，都会让模块以 `LIMIT` 故障。在 `luna-js` 上，沙箱中的模块不从字符串编译代码（`Function` 构造函数、间接 `eval`），这样做会抛出 `EvalError`，除非 `eval` 为 1；`eval` 为 1 时 agent 也可以运行 `script.eval`。
+位于 `luna.script` 单例上。`trust` 在添加脚本模块时读取：0 不加限制地运行它，就像游戏自己的脚本；1 把它放进沙箱，于是它的清单中的 `limits` 生效（每帧和每次能力调用 `fuel_per_frame` 个 `luna-js` 燃料单位、`memory_mb` 的堆、256 Ki 个值槽和 256 层原生重入的栈），它也得不到 `modules` 和 `io_write` 授权。任何一项限制用尽，都会让模块以 `LIMIT` 故障。在 `luna-js` 上，沙箱中的模块不从字符串编译代码（`Function` 构造函数、间接 `eval`），这样做会抛出 `EvalError`，除非 `eval` 为 1；`eval` 为 1 时 agent 也可以运行 `script.eval`。
 
 在 `luna.script` 单例上，blob `luna-script::scripts` 是一个以脚本模块名为键的 JSON 对象，含每个模块的入口文件、后端、信任级别和最近的错误，`script.list` 显示的就是它。blob `luna-script::eval_grants` 由 App 设置，保存任何 `script.eval` 最多能得到的授权，形式为 JSON，形状与清单的 `grants` 相同（`{"registry_write": ["game"], "send": [], "invoke": ["physics"]}`），列表中的 `*` 指所有模块、通道或能力领域（`invoke` 的 `*` 不包括领域 `module`，它必须写明）。没有它时，eval 可以写入每个模块的输入、向每个通道发送，并调用除 `module` 外每个领域的只读能力；会改变引擎的能力需要写明它的领域，不能通过 `*` 获得。eval 从不改变这个单例。blob `luna-script::libraries` 由 `luna_script::add_library` 在模块加载前写入，以模块名为键给出每个脚本模块的库（它的 TypeScript 编译成的 Rust），形式为 `{"file": path}` 或 `{"linked": n}`。
 
@@ -10,7 +10,7 @@ details = '''
 
 `watch_ms` 是系统 `luna.script.watch` 查看每个从目录加载的受信任脚本模块的文件大小和修改时间的间隔，单位为毫秒；默认值 0 关闭它，它只在原生环境中运行。文件有变化、且下一次查看时没有再变（这样不会加载仍在写入的文件）的模块，在该帧的 invoke 边界重载，与 `module.reload` 的重载相同。有类型化层时，每个函数都从保存的源码重新编译；在这些代码链接之前，模块以解释方式运行。源码无法读取的保存（语法错误、清单不允许的导入）让模块照常运行，`script.list` 显示该错误，直到下一次保存。
 '''
-source = "c654f09d4aa8e6c3"
+source = "8ec4763a2fc1c677"
 
 ["luna.script"]
 summary = "`luna.script` 的单例。"
@@ -90,19 +90,19 @@ details = '''
 
 授权：`grants`（清单的 `grants`：`registry_write` 和 `send` 按所有者模块和通道，`invoke` 按能力领域，`*` 表示全部）与策略的 eval 授权（即 blob `luna-script::eval_grants`）的交集；不带 `grants` 时，使用策略的授权。对输出组件和托管组件的写入会被拒绝，与每个模块相同。
 
-限制：`fuel` 个解释器检查点（默认 50,000,000）和 `memory_mb`（默认 64）；任何一项用尽时以 `LIMIT` 结束，之前的写入保留。结果是 `{ value, logs }`：`value` 是代码返回值的 `JSON.stringify`（实体是数字，BigInt 是字符串，`undefined` 是 null）；`logs` 保存前 1,000 行 `console` 输出（`warn: ` 和 `error: ` 行带前缀）。异常会让调用失败，并给出异常消息和代码的行号；抛出的 `luna.Status` 让调用以该状态码失败。
+限制：`fuel` 个 `luna-js` 燃料单位（默认 50,000,000）和 `memory_mb`（默认 64）；任何一项用尽时以 `LIMIT` 结束，之前的写入保留。结果是 `{ value, logs }`：`value` 是代码返回值的 `JSON.stringify`（实体是数字，BigInt 是字符串，`undefined` 是 null）；`logs` 保存前 1,000 行 `console` 输出（`warn: ` 和 `error: ` 行带前缀）。异常会让调用失败，并给出异常消息和代码的行号；抛出的 `luna.Status` 让调用以该状态码失败。
 
 错误：`DENIED`：eval 已关闭，或代码在授权之外写入、发送或调用；`INVALID`：语法错误、导入了未启用的模块，或宿主调用的参数错误；`LIMIT`：燃料或内存耗尽；`PANIC`：代码抛出了异常。
 '''
 params.code = "异步函数的函数体。"
-params.fuel = "它可以消耗的解释器检查点数。"
+params.fuel = "它可以消耗的 `luna-js` 燃料单位数。"
 params.grants = "它请求的授权，不超出策略的授权。"
 params.lang = "`ts`（默认）或 `js`。"
 params.memory_mb = "它的堆限制。"
 examples.1.title = "统计实体数量"
 examples.2.title = "通过契约模块读取组件"
 examples.3.title = "生成一个实体并读回"
-source = "615d14ecbfb174eb"
+source = "fe0b3fc7affac2fb"
 
 ["script.list"]
 title = "列出脚本模块"

@@ -1,4 +1,4 @@
-// The kernel of docs/research/js-jit.md §3.1: a loop over four Float32Array columns, the
+// The kernel of the JIT study: a loop over four Float32Array columns, the
 // position moved by the velocity times dt and the velocity reversed where the position would
 // leave 0 to 100. `setup(rows)`, then `frame()` once a frame; `checksum()` is the FNV-1a hash
 // of the columns' bytes (734657d6 for 100,000 rows after 60 frames).

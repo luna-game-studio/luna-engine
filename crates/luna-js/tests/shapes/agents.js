@@ -1,4 +1,4 @@
-// The agents shape of docs/research/js-jit.md §3.1, written anew from its description:
+// The agents shape of the JIT study, written anew from its description:
 // `count` instances of four classes extending one base class, a polymorphic
 // `think(world, t)` with `super` calls, string states compared by `switch` and `===`, a Map
 // memory with string keys, and template-literal logs. `setup(count)`, then `frame()` once a

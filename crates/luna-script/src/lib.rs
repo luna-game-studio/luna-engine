@@ -238,7 +238,7 @@ It may import `luna` and the contract module of any of the App's modules (enable
 
 Grants: `grants` (a manifest's `grants`: `registry_write` and `send` by owner module and channel, `invoke` by capability area, `*` for all) intersected with the policy's eval grants, the blob `luna-script::eval_grants`; without `grants`, the policy's. Writes to outputs and managed components are refused as for every module.
 
-Limits: `fuel` interpreter checkpoints (default 50,000,000) and `memory_mb` (default 64); out of either it ends with `LIMIT`, and writes made before stay. The result is `{ value, logs }`: `value` is `JSON.stringify` of what the code returned (entities are numbers, BigInts strings, `undefined` null); `logs` holds the first 1,000 `console` lines (`warn: ` and `error: ` lines prefixed). An exception fails the call with its message and the code's line; a thrown `luna.Status` fails it with that status.
+Limits: `fuel` units of `luna-js`'s fuel (default 50,000,000) and `memory_mb` (default 64); out of either it ends with `LIMIT`, and writes made before stay. The result is `{ value, logs }`: `value` is `JSON.stringify` of what the code returned (entities are numbers, BigInts strings, `undefined` null); `logs` holds the first 1,000 `console` lines (`warn: ` and `error: ` lines prefixed). An exception fails the call with its message and the code's line; a thrown `luna.Status` fails it with that status.
 
 Errors: `DENIED`: eval is off, or the code writes, sends or invokes outside its grants; `INVALID`: a syntax error, an import of a module that is not enabled, or bad arguments of a host call; `LIMIT`: it ran out of fuel or memory; `PANIC`: the code threw an exception."#
                     .into(),
@@ -259,7 +259,7 @@ Errors: `DENIED`: eval is off, or the code writes, sends or invokes outside its 
                         "lang": { "type": "string", "enum": ["ts", "js"], "default": "ts",
                                   "description": "`ts` (default) or `js`." },
                         "fuel": { "type": "integer", "minimum": 1, "default": 50_000_000,
-                                  "description": "Interpreter checkpoints it may spend." },
+                                  "description": "Units of luna-js's fuel it may spend." },
                         "memory_mb": { "type": "integer", "minimum": 1, "default": 64,
                                        "description": "Its heap limit." },
                         "grants": { "type": "object", "description": "The grants it asks for, within the policy's." },
