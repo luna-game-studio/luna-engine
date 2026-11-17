@@ -120,6 +120,37 @@ fn the_scan_skips_node_modules_and_build() {
 }
 
 #[test]
+fn the_scan_skips_only_the_build_of_the_project_and_of_a_module() {
+    let root = project(
+        "scan-build",
+        &[
+            ("project.luna", "[project]\n"),
+            (
+                "modules/shop/shop.luna",
+                "[module game.shop]\nversion = \"0.1.0\"\n",
+            ),
+            ("modules/shop/build/out.js", "export {};\n"),
+            (
+                "assets/ui/build/kept.scene.toml",
+                "[scene]\nid = \"34ymbsdj8c\"\n",
+            ),
+        ],
+    );
+    let mut app = app(&root);
+    assert_eq!(list(&mut app).len(), 1);
+    let index: Value = serde_json::from_str(&read(&root, ".luna-cache/index.json")).unwrap();
+    let paths: Vec<&String> = index["files"].as_object().unwrap().keys().collect();
+    assert_eq!(
+        paths,
+        [
+            "assets/ui/build/kept.scene.toml",
+            "modules/shop/shop.luna",
+            "project.luna"
+        ]
+    );
+}
+
+#[test]
 fn the_scan_takes_toml_files_by_their_names_and_leaves_cargo_toml_alone() {
     let root = project(
         "scan",
