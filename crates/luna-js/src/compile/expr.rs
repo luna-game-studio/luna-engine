@@ -1,8 +1,8 @@
 //! Expressions.
 
-use oxc_ast::ast::*;
-use oxc_span::GetSpan;
-use oxc_syntax::operator::{
+use crate::syntax::ast::GetSpan;
+use crate::syntax::ast::*;
+use crate::syntax::ast::{
     AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator, UpdateOperator,
 };
 
@@ -44,7 +44,7 @@ fn binary_op(operator: BinaryOperator) -> Op {
 /// compiled straight into a variable's register.
 fn writes_result_last(e: &Expression) -> bool {
     matches!(
-        e,
+        e.without_parentheses(),
         Expression::BooleanLiteral(_)
             | Expression::NullLiteral(_)
             | Expression::NumericLiteral(_)
@@ -64,7 +64,7 @@ fn writes_result_last(e: &Expression) -> bool {
 /// Whether evaluating `e` runs no code and assigns nothing.
 fn is_simple(e: &Expression) -> bool {
     matches!(
-        e,
+        e.without_parentheses(),
         Expression::BooleanLiteral(_)
             | Expression::NullLiteral(_)
             | Expression::NumericLiteral(_)
@@ -83,16 +83,16 @@ pub(super) enum Key<'a, 'b> {
     Private(&'b str),
 }
 
-fn member<'a, 'b>(member: &'b MemberExpression<'a>) -> (&'b Expression<'a>, Key<'a, 'b>, bool) {
+fn member<'a, 'b>(member: MemberExpression<'b, 'a>) -> (&'b Expression<'a>, Key<'a, 'b>, bool) {
     match member {
         MemberExpression::StaticMemberExpression(m) => {
-            (&m.object, Key::Name(m.property.name.as_str()), m.optional)
+            (&m.object, Key::Name(m.property.name), m.optional)
         }
         MemberExpression::ComputedMemberExpression(m) => {
             (&m.object, Key::Computed(&m.expression), m.optional)
         }
         MemberExpression::PrivateFieldExpression(m) => {
-            (&m.object, Key::Private(m.field.name.as_str()), m.optional)
+            (&m.object, Key::Private(m.field.name), m.optional)
         }
     }
 }
@@ -130,11 +130,10 @@ impl Place {
 impl<'a> Compiler<'a, '_> {
     /// Compiles `e` so that its value ends in `dst`.
     pub(super) fn expr(&mut self, e: &Expression<'a>, dst: Reg) -> Compiled {
-        self.enter(e.span())?;
+        let e = e.without_parentheses();
         let mark = self.f().b.top;
         let compiled = self.expr_inner(e, dst);
         self.f().b.top = mark;
-        self.leave();
         compiled
     }
 
@@ -150,7 +149,7 @@ impl<'a> Compiler<'a, '_> {
     /// can assign to it.
     pub(super) fn operand(&mut self, e: &Expression<'a>, stable: bool) -> Compiled<Reg> {
         if stable
-            && let Expression::Identifier(identifier) = e
+            && let Expression::Identifier(identifier) = e.without_parentheses()
             && let resolved = self.reference(identifier)
             && let Var::Reg(register) = resolved.var
             && !resolved.check
@@ -190,34 +189,12 @@ impl<'a> Compiler<'a, '_> {
                 );
             }
             Expression::NullLiteral(_) => self.emit(Op::LoadNull, &[dst]),
-            Expression::NumericLiteral(literal) => self.load_number(number_of(literal), dst),
-            Expression::BigIntLiteral(literal) => {
-                let limbs = bigint_of(self.rt, literal)?;
-                let value = self.rt.heap.alloc(crate::bigint::BigInt::from_limbs(limbs));
-                let constant = self
-                    .f()
-                    .b
-                    .constant(crate::bytecode::Constant::Value(value.into()));
-                self.emit(Op::LoadConst, &[dst, constant]);
-            }
-            Expression::StringLiteral(literal) => {
-                let units: Vec<u16> = literal.value.encode_utf16().collect();
-                self.load_string(&units, dst);
-            }
-            Expression::RegExpLiteral(literal) => {
-                let pattern = regexp_of(self.rt, &self.source, literal)?;
-                let constant = self
-                    .f()
-                    .b
-                    .constant(crate::bytecode::Constant::Value(pattern.into()));
-                self.emit(Op::NewRegExp, &[dst, constant]);
-            }
+            Expression::NumericLiteral(_)
+            | Expression::BigIntLiteral(_)
+            | Expression::StringLiteral(_)
+            | Expression::RegExpLiteral(_) => self.literal(e, dst)?,
             Expression::TemplateLiteral(template) => self.template(template, dst)?,
-            Expression::Identifier(identifier) => {
-                let resolved = self.reference(identifier);
-                self.position(identifier.span);
-                self.read(resolved, dst);
-            }
+            Expression::Identifier(identifier) => self.identifier(identifier, dst),
             Expression::ThisExpression(_) => self.load_this(dst),
             Expression::ArrayExpression(array) => {
                 let literal = self.temp();
@@ -254,69 +231,18 @@ impl<'a> Compiler<'a, '_> {
             Expression::StaticMemberExpression(_)
             | Expression::ComputedMemberExpression(_)
             | Expression::PrivateFieldExpression(_) => {
-                let (object, key, optional) = member(e.to_member_expression());
-                let place = self.place(object, key, optional, true)?;
-                self.position(e.span());
-                self.get(place, dst);
+                let member_expression = e.as_member_expression().expect("a member expression");
+                self.member_get(member_expression, e.span(), dst)?;
             }
-            Expression::ChainExpression(chain) => {
-                let (short, end) = (self.label(), self.label());
-                self.f().chains.push(short);
-                let compiled = match &chain.expression {
-                    ChainElement::CallExpression(call) => self.call(call, dst),
-                    ChainElement::TSNonNullExpression(non_null) => {
-                        self.unsupported("TypeScript", non_null.span)
-                    }
-                    element => {
-                        let (object, key, optional) = member(element.to_member_expression());
-                        let place = self.place(object, key, optional, true)?;
-                        self.position(chain.span);
-                        self.get(place, dst);
-                        Ok(())
-                    }
-                };
-                self.f().chains.pop();
-                compiled?;
-                self.jump(Op::Jump, None, end);
-                self.bind(short);
-                self.emit(Op::LoadUndefined, &[dst]);
-                self.bind(end);
-            }
+            Expression::ChainExpression(chain) => self.chain(chain, dst)?,
             Expression::CallExpression(call) => self.call(call, dst)?,
-            Expression::NewExpression(new) => {
-                let callee = self.value(&new.callee)?;
-                match self.arguments(&new.arguments, false)? {
-                    Arguments::Registers(first) => {
-                        self.position(new.span);
-                        let count = new.arguments.len() as u32;
-                        self.emit(Op::Construct, &[dst, callee, first, count]);
-                    }
-                    Arguments::Array(array) => {
-                        self.position(new.span);
-                        self.emit(Op::ConstructArray, &[dst, callee, array]);
-                    }
-                }
-                self.name_callee(&new.callee);
-            }
+            Expression::NewExpression(new) => self.new_expression(new, dst)?,
             Expression::NewTarget(_) => self.emit(Op::LoadNewTarget, &[dst]),
             Expression::ImportMeta(_) => {
                 let module = self.module_register();
                 self.emit(Op::ImportMeta, &[dst, module]);
             }
-            Expression::ImportExpression(import) => {
-                if import.phase.is_some() {
-                    return self.unsupported("an import phase", import.span);
-                }
-                let specifier = self.temp();
-                self.expr(&import.source, specifier)?;
-                let options = self.temp();
-                match &import.options {
-                    Some(options_expression) => self.expr(options_expression, options)?,
-                    None => self.emit(Op::LoadUndefined, &[options]),
-                }
-                self.position(import.span);
-                self.emit(Op::ImportCall, &[dst, specifier, options]);
-            }
+            Expression::ImportExpression(import) => self.import_call(import, dst)?,
             Expression::FunctionExpression(function) => {
                 self.function_object(function, CodeKind::Function, &[], function.span, dst)?;
             }
@@ -327,13 +253,171 @@ impl<'a> Compiler<'a, '_> {
             }
             Expression::PrivateInExpression(private) => self.private_in(private, dst)?,
             Expression::YieldExpression(expression) => self.yield_expression(expression, dst)?,
-            Expression::AwaitExpression(expression) => {
-                let value = self.value(&expression.argument)?;
-                self.position(expression.span);
-                self.emit_await(value, dst);
-            }
+            Expression::AwaitExpression(expression) => self.await_expression(expression, dst)?,
             other => return self.unsupported(expression_name(other), other.span()),
         }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn callee_binding(&mut self, identifier: &IdentifierReference<'a>, callee: Reg, this: Reg) {
+        let resolved = self.reference(identifier);
+        self.position(identifier.span);
+        self.read(resolved, callee);
+        match resolved.found {
+            Some(found) => self.emit(Op::ScopeThis, &[this, found]),
+            None => self.emit(Op::LoadUndefined, &[this]),
+        }
+    }
+
+    #[inline(never)]
+    fn callee_member(
+        &mut self,
+        e: MemberExpression<'_, 'a>,
+        span: Span,
+        callee: Reg,
+        this: Reg,
+    ) -> Compiled {
+        let (object, key, optional) = member(e);
+        let place = self.place(object, key, optional, false)?;
+        self.emit(Op::Move, &[this, place.this()]);
+        self.position(span);
+        self.get(place, callee);
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn callee_chain(
+        &mut self,
+        e: MemberExpression<'_, 'a>,
+        span: Span,
+        callee: Reg,
+        this: Reg,
+    ) -> Compiled {
+        let (object, key, optional) = member(e);
+        let (short, end) = (self.label(), self.label());
+        self.emit(Op::LoadUndefined, &[this]);
+        self.f().chains.push(short);
+        let place = self.place(object, key, optional, false);
+        self.f().chains.pop();
+        let place = place?;
+        self.emit(Op::Move, &[this, place.this()]);
+        self.position(span);
+        self.get(place, callee);
+        self.jump(Op::Jump, None, end);
+        self.bind(short);
+        self.emit(Op::LoadUndefined, &[callee]);
+        self.bind(end);
+        Ok(())
+    }
+
+    // What `expr_inner` hands on: each out of line, so that the recursion through it keeps
+    // a small frame.
+
+    #[inline(never)]
+    fn literal(&mut self, e: &Expression<'a>, dst: Reg) -> Compiled {
+        match e {
+            Expression::NumericLiteral(literal) => self.load_number(number_of(literal), dst),
+            Expression::BigIntLiteral(literal) => {
+                let limbs = bigint_of(self.rt, literal)?;
+                let value = self.rt.heap.alloc(crate::bigint::BigInt::from_limbs(limbs));
+                let constant = self
+                    .f()
+                    .b
+                    .constant(crate::bytecode::Constant::Value(value.into()));
+                self.emit(Op::LoadConst, &[dst, constant]);
+            }
+            Expression::StringLiteral(literal) => {
+                let units: Vec<u16> = literal.value().units();
+                self.load_string(&units, dst);
+            }
+            Expression::RegExpLiteral(literal) => {
+                let pattern = regexp_of(self.rt, &self.source, literal)?;
+                let constant = self
+                    .f()
+                    .b
+                    .constant(crate::bytecode::Constant::Value(pattern.into()));
+                self.emit(Op::NewRegExp, &[dst, constant]);
+            }
+            _ => unreachable!("a literal"),
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn identifier(&mut self, identifier: &IdentifierReference<'a>, dst: Reg) {
+        let resolved = self.reference(identifier);
+        self.position(identifier.span);
+        self.read(resolved, dst);
+    }
+
+    #[inline(never)]
+    fn member_get(&mut self, e: MemberExpression<'_, 'a>, span: Span, dst: Reg) -> Compiled {
+        let (object, key, optional) = member(e);
+        let place = self.place(object, key, optional, true)?;
+        self.position(span);
+        self.get(place, dst);
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn chain(&mut self, chain: &ChainExpression<'a>, dst: Reg) -> Compiled {
+        let (short, end) = (self.label(), self.label());
+        self.f().chains.push(short);
+        let compiled = match &chain.expression {
+            ChainElement::CallExpression(call) => self.call(call, dst),
+            element => {
+                let member_expression =
+                    element.as_member_expression().expect("a member expression");
+                self.member_get(member_expression, chain.span, dst)
+            }
+        };
+        self.f().chains.pop();
+        compiled?;
+        self.jump(Op::Jump, None, end);
+        self.bind(short);
+        self.emit(Op::LoadUndefined, &[dst]);
+        self.bind(end);
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn new_expression(&mut self, new: &NewExpression<'a>, dst: Reg) -> Compiled {
+        let callee = self.value(&new.callee)?;
+        match self.arguments(&new.arguments, false)? {
+            Arguments::Registers(first) => {
+                self.position(new.span);
+                let count = new.arguments.len() as u32;
+                self.emit(Op::Construct, &[dst, callee, first, count]);
+            }
+            Arguments::Array(array) => {
+                self.position(new.span);
+                self.emit(Op::ConstructArray, &[dst, callee, array]);
+            }
+        }
+        self.name_callee(&new.callee);
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn await_expression(&mut self, expression: &AwaitExpression<'a>, dst: Reg) -> Compiled {
+        let value = self.value(&expression.argument)?;
+        self.position(expression.span);
+        self.emit_await(value, dst);
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn import_call(&mut self, import: &ImportExpression<'a>, dst: Reg) -> Compiled {
+        let specifier = self.temp();
+        self.expr(&import.source, specifier)?;
+        let options = self.temp();
+        match &import.options {
+            Some(options_expression) => self.expr(options_expression, options)?,
+            None => self.emit(Op::LoadUndefined, &[options]),
+        }
+        self.position(import.span);
+        self.emit(Op::ImportCall, &[dst, specifier, options]);
         Ok(())
     }
 
@@ -382,10 +466,11 @@ impl<'a> Compiler<'a, '_> {
 
     /// Records what the call just emitted calls, when `callee` names it: a name or a
     /// member with a name.
+    #[inline(never)]
     pub(super) fn name_callee(&mut self, callee: &Expression<'a>) {
-        let name = match callee {
-            Expression::Identifier(identifier) => identifier.name.as_str(),
-            Expression::StaticMemberExpression(member) => member.property.name.as_str(),
+        let name = match callee.without_parentheses() {
+            Expression::Identifier(identifier) => identifier.name,
+            Expression::StaticMemberExpression(member) => member.property.name,
             _ => return,
         };
         let name = self.name_const(name);
@@ -405,49 +490,24 @@ impl<'a> Compiler<'a, '_> {
     /// Evaluates what a call calls and its `this`.
     pub(super) fn callee_parts(&mut self, call: &CallExpression<'a>) -> Compiled<(Reg, Reg)> {
         let (callee, this) = (self.temp(), self.temp());
-        match call.callee.as_member_expression().map(member) {
-            // A method call: the object is `this`.
-            Some((object, key, optional)) => {
-                let place = self.place(object, key, optional, false)?;
-                self.emit(Op::Move, &[this, place.this()]);
-                self.position(call.callee.span());
-                self.get(place, callee);
+        let callee_expression = call.callee.without_parentheses();
+        match callee_expression {
+            // A name a `with` object has: the object is `this`.
+            Expression::Identifier(identifier) => self.callee_binding(identifier, callee, this),
+            // `(a?.b)()`: the chain ends before the call, and `a` is still `this`.
+            Expression::ChainExpression(chain)
+                if let Some(member_expression) = chain.expression.as_member_expression() =>
+            {
+                self.callee_chain(member_expression, chain.span, callee, this)?;
             }
-            None => match &call.callee {
-                // `(a?.b)()`: the chain ends before the call, and `a` is still `this`.
-                Expression::ChainExpression(chain)
-                    if let Some((object, key, optional)) =
-                        chain.expression.as_member_expression().map(member) =>
-                {
-                    let (short, end) = (self.label(), self.label());
-                    self.emit(Op::LoadUndefined, &[this]);
-                    self.f().chains.push(short);
-                    let place = self.place(object, key, optional, false);
-                    self.f().chains.pop();
-                    let place = place?;
-                    self.emit(Op::Move, &[this, place.this()]);
-                    self.position(chain.span);
-                    self.get(place, callee);
-                    self.jump(Op::Jump, None, end);
-                    self.bind(short);
-                    self.emit(Op::LoadUndefined, &[callee]);
-                    self.bind(end);
-                }
-                // A name a `with` object has: the object is `this`.
-                Expression::Identifier(identifier) => {
-                    let resolved = self.reference(identifier);
-                    self.position(identifier.span);
-                    self.read(resolved, callee);
-                    match resolved.found {
-                        Some(found) => self.emit(Op::ScopeThis, &[this, found]),
-                        None => self.emit(Op::LoadUndefined, &[this]),
-                    }
-                }
-                _ => {
-                    self.expr(&call.callee, callee)?;
-                    self.emit(Op::LoadUndefined, &[this]);
-                }
-            },
+            // A method call: the object is `this`.
+            e if let Some(member_expression) = e.as_member_expression() => {
+                self.callee_member(member_expression, e.span(), callee, this)?;
+            }
+            _ => {
+                self.expr(callee_expression, callee)?;
+                self.emit(Op::LoadUndefined, &[this]);
+            }
         }
         self.f().b.top = this + 1;
         if call.optional {
@@ -500,6 +560,7 @@ impl<'a> Compiler<'a, '_> {
     }
 
     /// The elements of an array literal, appended to the array in `literal`.
+    #[inline(never)]
     fn array_literal(&mut self, elements: &[ArrayExpressionElement<'a>], literal: Reg) -> Compiled {
         self.emit(Op::NewArray, &[literal]);
         for element in elements {
@@ -522,6 +583,7 @@ impl<'a> Compiler<'a, '_> {
 
     /// `` tag`a${b}c` ``: the tag is called with the site's template object and the values
     /// of the substitutions; a member tag with its object as `this`.
+    #[inline(never)]
     fn tagged_template(&mut self, tagged: &TaggedTemplateExpression<'a>, dst: Reg) -> Compiled {
         let (callee, this, first, count) = self.tagged_parts(tagged)?;
         self.emit(Op::Call, &[dst, callee, this, first, count]);
@@ -536,7 +598,12 @@ impl<'a> Compiler<'a, '_> {
         tagged: &TaggedTemplateExpression<'a>,
     ) -> Compiled<(Reg, Reg, Reg, u32)> {
         let (callee, this) = (self.temp(), self.temp());
-        match tagged.tag.as_member_expression().map(member) {
+        match tagged
+            .tag
+            .without_parentheses()
+            .as_member_expression()
+            .map(member)
+        {
             Some((object, key, optional)) => {
                 let place = self.place(object, key, optional, false)?;
                 self.emit(Op::Move, &[this, place.this()]);
@@ -552,27 +619,14 @@ impl<'a> Compiler<'a, '_> {
         let first = self.temp();
         let quasis = &tagged.quasi.quasis;
         let cooked = quasis.iter().map(|quasi| {
-            let cooked = quasi.value.cooked.as_ref();
-            cooked.map(|cooked| {
-                let units: Vec<u16> = cooked.encode_utf16().collect();
-                crate::string::JsString::from_utf16(&mut self.rt.heap, &units)
+            quasi.cooked().map(|cooked| {
+                crate::string::JsString::from_utf16(&mut self.rt.heap, &cooked.units())
             })
         });
         let cooked: Box<[_]> = cooked.collect();
         let raw = quasis.iter().map(|quasi| {
-            let raw = self.source.units(quasi.span.start, quasi.span.end);
             // The raw text's line terminators are each a line feed.
-            let (cr, lf) = (u16::from(b'\r'), u16::from(b'\n'));
-            let mut units = raw.into_iter().peekable();
-            let raw: Vec<u16> = std::iter::from_fn(|| {
-                let unit = units.next()?;
-                if unit == cr {
-                    units.next_if_eq(&lf);
-                    return Some(lf);
-                }
-                Some(unit)
-            })
-            .collect();
+            let raw = quasi.raw_value().units();
             crate::string::JsString::from_utf16(&mut self.rt.heap, &raw)
         });
         let raw: Box<[_]> = raw.collect();
@@ -659,7 +713,7 @@ impl<'a> Compiler<'a, '_> {
     /// read before it is written, a computed key is converted to a property key first.
     pub(super) fn target_place(
         &mut self,
-        target: &MemberExpression<'a>,
+        target: MemberExpression<'_, 'a>,
         reads: bool,
     ) -> Compiled<Place> {
         let (object, key, _) = member(target);
@@ -679,13 +733,13 @@ impl<'a> Compiler<'a, '_> {
         Ok(place)
     }
 
+    #[inline(never)]
     fn template(&mut self, template: &TemplateLiteral<'a>, dst: Reg) -> Compiled {
         let mut quasis = template.quasis.iter().map(|quasi| {
-            let cooked = quasi
-                .value
-                .cooked
-                .expect("an untagged template has no invalid escape");
-            cooked.encode_utf16().collect::<Vec<u16>>()
+            let cooked = quasi.cooked();
+            cooked
+                .expect("an untagged template has no invalid escape")
+                .units()
         });
         let first = quasis.next().unwrap_or_default();
         self.load_string(&first, dst);
@@ -712,14 +766,16 @@ impl<'a> Compiler<'a, '_> {
     ) -> Compiled<Option<Vec<u16>>> {
         Ok(match key {
             _ if computed => None,
-            PropertyKey::StaticIdentifier(identifier) => Some(utf16(identifier.name.as_str())),
-            PropertyKey::StringLiteral(literal) => Some(literal.value.encode_utf16().collect()),
-            PropertyKey::NumericLiteral(literal) => {
+            PropertyKey::StaticIdentifier(identifier) => Some(utf16(identifier.name)),
+            PropertyKey::Expression(Expression::StringLiteral(literal)) => {
+                Some(literal.value().units())
+            }
+            PropertyKey::Expression(Expression::NumericLiteral(literal)) => {
                 let (text, work) = luna_js_num::number_text(number_of(literal), Form::Shortest);
                 charge(self.rt, work, literal.span.start)?;
                 Some(utf16(&text))
             }
-            PropertyKey::BigIntLiteral(literal) => {
+            PropertyKey::Expression(Expression::BigIntLiteral(literal)) => {
                 let limbs = bigint_of(self.rt, literal)?;
                 let cost = crate::bigint::to_string_cost(limbs.len());
                 charge(self.rt, cost, literal.span.start)?;
@@ -729,6 +785,7 @@ impl<'a> Compiler<'a, '_> {
         })
     }
 
+    #[inline(never)]
     fn object(&mut self, object: &ObjectExpression<'a>, dst: Reg) -> Compiled {
         let literal = self.temp();
         self.emit(Op::NewObject, &[literal]);
@@ -827,6 +884,7 @@ impl<'a> Compiler<'a, '_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn unary(&mut self, unary: &UnaryExpression<'a>, dst: Reg) -> Compiled {
         let op = match unary.operator {
             UnaryOperator::UnaryNegation => Op::Neg,
@@ -835,7 +893,7 @@ impl<'a> Compiler<'a, '_> {
             UnaryOperator::BitwiseNot => Op::BitNot,
             UnaryOperator::Typeof => {
                 // A name that resolves to nothing has the type "undefined".
-                if let Expression::Identifier(identifier) = &unary.argument {
+                if let Expression::Identifier(identifier) = unary.argument.without_parentheses() {
                     let resolved = self.reference(identifier);
                     let name = resolved.name;
                     self.position(identifier.span);
@@ -866,9 +924,14 @@ impl<'a> Compiler<'a, '_> {
     }
 
     fn delete(&mut self, argument: &Expression<'a>, dst: Reg) -> Compiled {
+        let argument = argument.without_parentheses();
         match argument {
             Expression::StaticMemberExpression(_) | Expression::ComputedMemberExpression(_) => {
-                let (object, key, _) = member(argument.to_member_expression());
+                let (object, key, _) = member(
+                    argument
+                        .as_member_expression()
+                        .expect("a member expression"),
+                );
                 self.position(argument.span());
                 match self.place(object, key, false, true)? {
                     Place::Super(..) => {
@@ -906,6 +969,7 @@ impl<'a> Compiler<'a, '_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn update(&mut self, update: &UpdateExpression<'a>, dst: Reg) -> Compiled {
         let op = match update.operator {
             UpdateOperator::Increment => Op::Inc,
@@ -917,6 +981,11 @@ impl<'a> Compiler<'a, '_> {
                 let binding = self.reference(identifier);
                 self.read(binding, current);
                 Ok(binding)
+            }
+            SimpleAssignmentTarget::CallExpression(call) => {
+                self.call_target(call)?;
+                self.emit(Op::LoadUndefined, &[dst]);
+                return Ok(());
             }
             target => match target.as_member_expression() {
                 Some(target) => {
@@ -944,6 +1013,7 @@ impl<'a> Compiler<'a, '_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn binary(&mut self, binary: &BinaryExpression<'a>, dst: Reg) -> Compiled {
         // `a + b + c` nests to the left as deep as it is long: its operators are compiled
         // in a loop, innermost first.
@@ -971,18 +1041,21 @@ impl<'a> Compiler<'a, '_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn assign(&mut self, assignment: &AssignmentExpression<'a>, dst: Reg) -> Compiled {
         let operator = assignment.operator;
         let target = match &assignment.left {
             AssignmentTarget::AssignmentTargetIdentifier(identifier) => {
                 Ok(self.reference(identifier))
             }
+            AssignmentTarget::CallExpression(call) => {
+                self.call_target(call)?;
+                self.emit(Op::LoadUndefined, &[dst]);
+                return Ok(());
+            }
             target => match target.as_member_expression() {
                 Some(target) => {
                     Err(self.target_place(target, operator != AssignmentOperator::Assign)?)
-                }
-                None if target.as_simple_assignment_target().is_some() => {
-                    return self.unsupported("this assignment target", assignment.span);
                 }
                 None => {
                     // A pattern: the value is the right side's.
@@ -999,7 +1072,7 @@ impl<'a> Compiler<'a, '_> {
             AssignmentTarget::AssignmentTargetIdentifier(identifier)
                 if identifier.span.start == assignment.span.start =>
             {
-                identifier.name.as_str()
+                identifier.name
             }
             _ => "",
         };
@@ -1061,6 +1134,20 @@ impl<'a> Compiler<'a, '_> {
         Ok(())
     }
 
+    /// A call as the target of an assignment, an update or a loop's head, which sloppy code
+    /// allows: the call runs, then a `ReferenceError` is thrown, before anything is read or
+    /// assigned.
+    pub(super) fn call_target(&mut self, call: &CallExpression<'a>) -> Compiled {
+        let mark = self.f().b.top;
+        let value = self.temp();
+        self.call(call, value)?;
+        self.position(call.span);
+        let message = self.name_const("invalid assignment left-hand side");
+        self.emit(Op::ThrowReferenceError, &[message]);
+        self.f().b.top = mark;
+        Ok(())
+    }
+
     fn store(&mut self, target: Result<super::Resolved, Place>, value: Reg) {
         match target {
             Ok(binding) => self.write(binding, value),
@@ -1070,6 +1157,7 @@ impl<'a> Compiler<'a, '_> {
 
     /// `yield` and `yield*`. Resumed with `return()`, the generator returns from where the
     /// `yield` is, through the `finally` blocks and iterator closes around it.
+    #[inline(never)]
     fn yield_expression(&mut self, expression: &YieldExpression<'a>, dst: Reg) -> Compiled {
         // The value sent in, and the register after it, how the generator was resumed.
         let sent = self.temp();
@@ -1220,11 +1308,8 @@ impl<'a> Compiler<'a, '_> {
 }
 
 /// The Number a numeric literal spells, read from its source text by `luna-js-num`.
-fn number_of(literal: &oxc_ast::ast::NumericLiteral) -> f64 {
-    match &literal.raw {
-        Some(raw) => luna_js_num::parse_literal(raw),
-        None => literal.value,
-    }
+fn number_of(literal: &crate::syntax::ast::NumericLiteral) -> f64 {
+    luna_js_num::parse_literal(literal.raw)
 }
 
 /// Charges the fuel `ops` limb operations of the compile's own cost; the compile stops at
@@ -1240,10 +1325,9 @@ fn charge(rt: &mut Runtime, ops: u64, offset: u32) -> Result<(), SyntaxError> {
 /// them is charged before it is done.
 fn bigint_of(
     rt: &mut Runtime,
-    literal: &oxc_ast::ast::BigIntLiteral,
+    literal: &crate::syntax::ast::BigIntLiteral,
 ) -> Result<crate::bigint::Limbs, SyntaxError> {
-    let raw = literal.raw.as_deref().unwrap_or(literal.value.as_str());
-    let units = raw.trim_end_matches('n').as_bytes();
+    let units = literal.raw.trim_end_matches('n').as_bytes();
     let too_large = || {
         SyntaxError::new(
             "the BigInt literal is larger than 2^20 bits",
@@ -1271,11 +1355,9 @@ fn regexp_of(
     source: &crate::bytecode::Source,
     literal: &RegExpLiteral,
 ) -> Result<crate::heap::Ref<crate::builtins::regexp::Pattern>, SyntaxError> {
-    let text = literal.regex.pattern.text.as_str();
-    let raw = literal.raw.as_deref().unwrap_or_default();
-    let flags = &raw[raw.rfind('/').map_or(raw.len(), |slash| slash + 1)..];
+    let flags = literal.flags;
     let start = literal.span.start + 1;
-    let body = source.units(start, start + text.len() as u32);
+    let body = source.units(start, start + literal.pattern.len() as u32);
     let pattern = crate::string::JsString::from_utf16(&mut rt.heap, &body);
     let flag_text = rt.string(flags);
     let compiled = rt
@@ -1287,7 +1369,7 @@ fn regexp_of(
     compiled.map_err(|invalid| {
         // The byte of the source where the code unit the error names starts.
         let from = match invalid.in_flags {
-            true => start + text.len() as u32 + 1,
+            true => start + literal.pattern.len() as u32 + 1,
             false => start,
         };
         let offset = source.byte_of_unit(from, invalid.error.position);

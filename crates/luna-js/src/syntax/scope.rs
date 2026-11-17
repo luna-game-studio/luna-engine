@@ -185,6 +185,9 @@ flags!(SymbolFlags: u32 {
     Global = 12,
     /// A function other than the one whose scope holds it refers to it.
     Captured = 13,
+    /// A `var` made for an Annex B block function, where no other declaration binds the
+    /// name.
+    AnnexBVar = 14,
 });
 
 impl SymbolFlags {
@@ -330,8 +333,8 @@ pub struct Analysis<'a> {
     pub(super) names: FxMap<(ScopeId, &'a str), SymbolId>,
     /// The `var` each Annex B block function is also, by the block's symbol.
     pub(super) annex_b: FxMap<SymbolId, SymbolId>,
-    /// The scope of each direct `eval`, in source order.
-    pub(super) eval_calls: Vec<'a, ScopeId>,
+    /// Where each direct `eval`'s call starts, and its scope, in source order.
+    pub(super) eval_calls: Vec<'a, (u32, ScopeId)>,
     /// For each `var` symbol, the innermost scope of its declarations: the one made last,
     /// since a scope is open while what it holds is read.
     var_reach: FxMap<SymbolId, ScopeId>,
@@ -433,8 +436,8 @@ impl<'a> Analysis<'a> {
         self.symbol_flags(symbol).contains(SymbolFlags::Captured)
     }
 
-    /// The scope of each direct `eval`, in source order.
-    pub fn eval_calls(&self) -> &[ScopeId] {
+    /// Where each direct `eval`'s call starts, and its scope, in source order.
+    pub fn eval_calls(&self) -> &[(u32, ScopeId)] {
         &self.eval_calls
     }
 
@@ -442,6 +445,24 @@ impl<'a> Analysis<'a> {
     /// block function that is no `var` (strict code, or a lexical binding between).
     pub fn annex_b_var(&self, symbol: SymbolId) -> Option<SymbolId> {
         self.annex_b.get(&symbol).copied()
+    }
+
+    /// Each Annex B block function that is also a `var`, by its block's symbol, with the
+    /// `var`'s.
+    pub fn annex_b_vars(&self) -> impl Iterator<Item = (SymbolId, SymbolId)> + '_ {
+        self.annex_b.iter().map(|(block, var)| (*block, *var))
+    }
+
+    /// The scope of the body of the function whose scope is `function`, when its parameters
+    /// are not plain: the body's `var`s are an environment apart from the parameters.
+    pub fn body_scope(&self, function: ScopeId) -> Option<ScopeId> {
+        // The parameters' own scopes come first, then the body's.
+        let after = (function.index() + 1..self.scopes.len()).map(ScopeId::new);
+        let mut inside = after.take_while(|scope| self.ancestors(*scope).any(|up| up == function));
+        inside.find(|scope| {
+            self.scope_parent_id(*scope) == Some(function)
+                && self.scope_flags(*scope).contains(ScopeFlags::FunctionBody)
+        })
     }
 
     /// The scope whose `var`s `scope`'s are: the nearest function, static block, field
@@ -758,15 +779,16 @@ impl<'a> Builder<'a> {
         Ok(symbol)
     }
 
-    /// Marks the current scope as one with a direct `eval`.
+    /// Marks the current scope as one with a direct `eval`, whose call starts at `start`.
     pub(super) fn direct_eval(
         &mut self,
         arena: &'a Arena,
         budget: &mut dyn Budget,
+        start: u32,
     ) -> Result<(), Exhausted> {
         let scope = self.current;
         self.set_flag(scope, ScopeFlags::ContainsEval);
-        arena.push(budget, &mut self.analysis.eval_calls, scope)
+        arena.push(budget, &mut self.analysis.eval_calls, (start, scope))
     }
 
     /// Records a reference to `name` from the current scope.
@@ -802,14 +824,27 @@ impl<'a> Builder<'a> {
     }
 
     /// Moves what was made in `from` since the counts `scopes` and `references` into `to`:
-    /// the scopes whose parent `from` was, and the references made in `from`.
+    /// the scopes whose parent `from` was, the references made in `from`, and its direct
+    /// evals from `start` on.
     pub(super) fn move_into(
         &mut self,
         from: ScopeId,
         to: ScopeId,
-        scopes: usize,
-        references: usize,
+        (scopes, references, start): (usize, usize, u32),
     ) {
+        let mut moved = false;
+        for call in self.analysis.eval_calls.iter_mut().rev() {
+            if call.0 < start {
+                break;
+            }
+            if call.1 == from {
+                call.1 = to;
+                moved = true;
+            }
+        }
+        if moved {
+            self.set_flag(to, ScopeFlags::ContainsEval);
+        }
         for (index, scope) in self.analysis.scopes.iter_mut().enumerate().skip(scopes) {
             if scope.parent == Some(from) && index != to.index() {
                 scope.parent = Some(to);
@@ -855,7 +890,12 @@ impl<'a> Builder<'a> {
                     }
                     break;
                 }
-                crossed_function |= analysis.scope_flags(here).is_var();
+                let flags = analysis.scope_flags(here);
+                // A function's `arguments` that it does not declare is its own object.
+                if reference.name == "arguments" && flags.is_function() && !flags.is_arrow() {
+                    break;
+                }
+                crossed_function |= flags.is_var();
                 scope = analysis.scope_parent_id(here);
             }
         }
@@ -917,7 +957,7 @@ impl<'a> Builder<'a> {
                 var
             }
             _ => {
-                let mut flags = SymbolFlags::FunctionScopedVariable;
+                let mut flags = SymbolFlags::FunctionScopedVariable | SymbolFlags::AnnexBVar;
                 let scope_flags = self.analysis.scope_flags(scope);
                 if scope_flags.is_top()
                     && !scope_flags.intersects(ScopeFlags::Module | ScopeFlags::Eval)

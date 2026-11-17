@@ -10,7 +10,7 @@ mod module;
 mod pattern;
 mod stmt;
 
-use super::arena::{Arena, Box, Budget, Vec};
+use super::arena::{Arena, Box, Budget, Exhausted, Vec};
 use super::ast::*;
 use super::lexer::{Kind, Lexer, Token, error, shorten};
 use super::scope::{Builder, Declare, FxMap, ReferenceFlags, ScopeFlags, ScopeId, SymbolId};
@@ -333,12 +333,13 @@ impl<'a, 'b> Parser<'a, 'b> {
         let at = std::hint::black_box(&here) as *const u8 as usize;
         self.stack_low = self.stack_low.min(at);
         self.depth += units;
-        match self.depth > MAX_DEPTH {
-            true => {
-                let token = self.token();
-                error("the source is nested too deeply", token.start, token.end)
-            }
-            false => Ok(()),
+        if self.depth > MAX_DEPTH {
+            let token = self.token();
+            return error("the source is nested too deeply", token.start, token.end);
+        }
+        match self.context.max_depth {
+            Some(max) if self.depth > max => Err(Exhausted::Stack.into()),
+            _ => Ok(()),
         }
     }
 

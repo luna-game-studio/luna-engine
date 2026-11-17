@@ -30,6 +30,8 @@ pub enum Exhausted {
     Fuel,
     /// The embedder stopped the work.
     Stopped,
+    /// The source nests deeper than the native stack the embedder has left holds.
+    Stack,
 }
 
 /// A budget without limits, for the tools.

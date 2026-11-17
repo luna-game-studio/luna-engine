@@ -430,7 +430,7 @@ fn text_given_to_eval_keeps_each_lone_surrogate_of_its_literals() {
 }
 
 #[test]
-fn compiling_text_with_lone_surrogates_costs_a_unit_a_code_unit() {
+fn compiling_text_with_lone_surrogates_costs_a_unit_a_byte_of_its_text() {
     const UNITS: u64 = 100_000;
     let setup = format!("var text = '\"' + '\\uD800'.repeat({UNITS}) + '\"', empty = '\"\"';");
     for (long, short) in [
@@ -438,31 +438,30 @@ fn compiling_text_with_lone_surrogates_costs_a_unit_a_code_unit() {
         ("Function(text);", "Function(empty);"),
     ] {
         let compiled = fuel_of(&setup, long) - fuel_of(&setup, short);
-        // Each escape the parser reads is six bytes, but one code unit of the text.
+        // A lone surrogate is three bytes of the text the parser reads.
         assert!(
-            (UNITS - 100..2 * UNITS).contains(&compiled),
+            (3 * UNITS - 100..3 * UNITS + 100).contains(&compiled),
             "{long}: {compiled}"
         );
     }
 }
 
 #[test]
-fn compiling_text_with_lone_surrogates_takes_room_for_each_byte_the_parser_reads() {
-    const UNITS: u64 = 10_000;
-    for work in ["eval(text);", "Function('return ' + text);"] {
-        // 320 bytes of room a byte the parser reads: a lone surrogate is six bytes of it.
-        for (unit, fits) in [("a", true), ("\\uD800", false)] {
+fn a_function_s_constructor_takes_room_for_its_text_only() {
+    const UNITS: u64 = 100_000;
+    // A body of letters, and of lone surrogates: a byte and three bytes of the text each.
+    for (unit, bytes) in [("a", 1), ("\\uD800", 3)] {
+        // Room for the text, which the code keeps, and a little more for the compile.
+        for (room, fits) in [(bytes * UNITS + (64 << 10), true), (bytes * UNITS, false)] {
             let mut host = Host::new();
-            let setup = format!("var text = '\"' + '{unit}'.repeat({UNITS}) + '\"';");
+            let setup = format!("var text = '//' + '{unit}'.repeat({UNITS});");
             host.run("setup.js", &setup).unwrap();
             host.rt.collect();
-            host.rt
-                .heap
-                .set_cap(Some(host.rt.heap.accounted() + 320 * 3 * UNITS));
-            match host.run("work.js", work) {
-                Ok(_) => assert!(fits, "{work} of {unit} compiled"),
+            host.rt.heap.set_cap(Some(host.rt.heap.accounted() + room));
+            match host.run("work.js", "Function(text);") {
+                Ok(_) => assert!(fits, "{unit} compiled in {room} bytes"),
                 Err(thrown) => {
-                    assert!(!fits, "{work} of {unit}: {}", host.describe(&thrown));
+                    assert!(!fits, "{unit} in {room} bytes: {}", host.describe(&thrown));
                     assert_eq!(thrown.terminated, Some(luna_js::limits::Terminated::Memory));
                 }
             }

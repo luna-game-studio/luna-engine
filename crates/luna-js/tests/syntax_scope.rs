@@ -122,6 +122,8 @@ fn a_block_function_in_sloppy_code_is_a_block_binding_and_a_var() {
         assert!(analysis.symbol_flags(block).contains(SymbolFlags::AnnexB));
         assert_ne!(analysis.symbol_scope_id(block), analysis.root_scope_id());
         assert_eq!(analysis.annex_b_var(block), Some(var));
+        assert_eq!(analysis.annex_b_vars().collect::<Vec<_>>(), [(block, var)]);
+        assert!(analysis.symbol_flags(var).contains(SymbolFlags::AnnexBVar));
         assert!(analysis.symbol_flags(var).is_var());
         assert_eq!(analysis.symbol_scope_id(var), analysis.root_scope_id());
         assert_eq!(resolved(analysis, "f"), [Some(var)]);
@@ -158,6 +160,17 @@ fn a_block_function_is_no_var_where_a_lexical_binding_is_between() {
             assert_eq!(analysis.annex_b_var(innermost), None, "{text}");
         });
     }
+}
+
+#[test]
+fn a_block_function_named_as_a_var_shares_the_var() {
+    analyze("var f; { function f() {} }", |analysis| {
+        let [var, block] = symbols(analysis, "f")[..] else {
+            panic!("two symbols named f");
+        };
+        assert_eq!(analysis.annex_b_var(block), Some(var));
+        assert!(!analysis.symbol_flags(var).contains(SymbolFlags::AnnexBVar));
+    });
 }
 
 #[test]
@@ -221,7 +234,8 @@ fn scopes_with_a_direct_eval_or_inside_with_are_marked() {
         };
         assert!(analysis.scope_flags(f).contains(ScopeFlags::ContainsEval));
         assert!(!analysis.scope_flags(g).contains(ScopeFlags::ContainsEval));
-        assert_eq!(analysis.eval_calls(), [f]);
+        let calls: Vec<ScopeId> = analysis.eval_calls().iter().map(|call| call.1).collect();
+        assert_eq!(calls, [f]);
         // Every scope inside the `with`'s body, the function expression's among them, and
         // nothing else.
         let scopes = || (0..analysis.scopes_len()).map(ScopeId::new);
@@ -236,6 +250,46 @@ fn scopes_with_a_direct_eval_or_inside_with_are_marked() {
             let flags = analysis.scope_flags(scope);
             flags.is_function() && flags.contains(ScopeFlags::InWith)
         }));
+    });
+}
+
+#[test]
+fn a_direct_eval_in_an_arrow_s_parameters_is_in_the_arrow_s_scope() {
+    let text = "eval('1'); var f = (a = eval('2'), b = (c = eval('3')) => c) => a;
+        var g = async (a = eval('4')) => a; var h = (eval('5'), 1);";
+    analyze(text, |analysis| {
+        let root = analysis.root_scope_id();
+        let arrows: Vec<ScopeId> = (0..analysis.scopes_len())
+            .map(ScopeId::new)
+            .filter(|scope| analysis.scope_flags(*scope).is_arrow())
+            .collect();
+        // The inner arrow's scope is made first, its parameters read before the outer's.
+        let [inner, f, g] = arrows[..] else {
+            panic!("three arrows: {arrows:?}");
+        };
+        assert_eq!(analysis.scope_parent_id(inner), Some(f));
+        let calls: Vec<ScopeId> = analysis.eval_calls().iter().map(|call| call.1).collect();
+        assert_eq!(calls, [root, f, inner, g, root]);
+        for arrow in [f, inner, g] {
+            assert!(
+                analysis
+                    .scope_flags(arrow)
+                    .contains(ScopeFlags::ContainsEval)
+            );
+        }
+    });
+}
+
+#[test]
+fn arguments_in_a_function_is_its_own_whatever_the_functions_around_declare() {
+    let text = "function f() { var arguments;
+            (function () { arguments; })(); (() => arguments)(); }";
+    analyze(text, |analysis| {
+        let [var] = symbols(analysis, "arguments")[..] else {
+            panic!("one var named arguments");
+        };
+        // The function expression's own; the arrow's is the var around it.
+        assert_eq!(resolved(analysis, "arguments"), [None, Some(var)]);
     });
 }
 

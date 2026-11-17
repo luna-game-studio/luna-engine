@@ -415,7 +415,7 @@ impl<'a, 'b> Parser<'a, 'b> {
         }
         let scope_id = self.enter_scope(flags, start)?;
         self.scopes
-            .move_into(outer_scope, scope_id, scopes, references);
+            .move_into(outer_scope, scope_id, (scopes, references, start));
         let saved = self.save();
         // An arrow's parameters are checked as its own: `await` is reserved in an async
         // arrow's, `yield` as in the code around.

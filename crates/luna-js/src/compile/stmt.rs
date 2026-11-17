@@ -1,8 +1,8 @@
 //! Statements.
 
-use oxc_ast::ast::*;
-use oxc_span::GetSpan;
-use oxc_syntax::symbol::SymbolId;
+use crate::syntax::ast::GetSpan;
+use crate::syntax::ast::*;
+use crate::syntax::scope::SymbolId;
 
 use super::{Compiled, Compiler, Control, Loc, Var, utf16};
 use crate::bytecode::{Builder, CodeKind, Label, Op, Reg};
@@ -29,11 +29,7 @@ impl<'a> Compiler<'a, '_> {
     /// Evaluates the declaration of a function declared in a block of sloppy code: its
     /// `var` twin, if it has one, takes the value the block's binding has.
     fn twin(&mut self, function: &Function<'a>) {
-        let scope = function
-            .scope_id
-            .get()
-            .expect("the analysis numbers each scope");
-        let Some(&symbol) = self.blocks.inner.get(&scope) else {
+        let Some(symbol) = function.id.as_ref().and_then(|id| id.symbol_id.get()) else {
             return;
         };
         let Some(&twin) = self.blocks.twins.get(&symbol) else {
@@ -75,12 +71,10 @@ impl<'a> Compiler<'a, '_> {
     }
 
     pub(super) fn stmt(&mut self, statement: &Statement<'a>) -> Compiled {
-        self.enter(statement.span())?;
         let mark = self.f().b.top;
         self.position(statement.span());
         let compiled = self.stmt_inner(statement);
         self.f().b.top = mark;
-        self.leave();
         compiled
     }
 
@@ -172,11 +166,11 @@ impl<'a> Compiler<'a, '_> {
                 self.for_of(for_of)?
             }
             Statement::BreakStatement(statement) => {
-                let label = statement.label.as_ref().map(|label| label.name.as_str());
+                let label = statement.label.as_ref().map(|label| label.name);
                 self.leave_to(label, false);
             }
             Statement::ContinueStatement(statement) => {
-                let label = statement.label.as_ref().map(|label| label.name.as_str());
+                let label = statement.label.as_ref().map(|label| label.name);
                 self.leave_to(label, true);
             }
             Statement::LabeledStatement(labeled) => {
@@ -185,7 +179,7 @@ impl<'a> Compiler<'a, '_> {
                     self.twin(function);
                     return Ok(());
                 }
-                self.labels.push(labeled.label.name.as_str());
+                self.labels.push(labeled.label.name);
                 let is_loop = matches!(
                     labeled.body,
                     Statement::ForStatement(_)
@@ -231,7 +225,6 @@ impl<'a> Compiler<'a, '_> {
                 self.position(throw.span);
                 self.emit(Op::Throw, &[value]);
             }
-            other => return self.unsupported(statement_name(other), other.span()),
         }
         Ok(())
     }
@@ -254,12 +247,12 @@ impl<'a> Compiler<'a, '_> {
             let mark = self.f().b.top;
             match (&declarator.init, binding.var) {
                 (Some(init), super::Var::Reg(register)) if binding.found.is_none() => {
-                    self.expr_into_binding(init, identifier.name.as_str(), register)?;
+                    self.expr_into_binding(init, identifier.name, register)?;
                     self.initialize(symbol, binding, register);
                 }
                 (Some(init), _) => {
                     let value = self.temp();
-                    self.named(init, &utf16(identifier.name.as_str()), value)?;
+                    self.named(init, &utf16(identifier.name), value)?;
                     self.initialize(symbol, binding, value);
                 }
                 // `var x;` assigns nothing; `let x;` makes it undefined.
@@ -347,8 +340,7 @@ impl<'a> Compiler<'a, '_> {
         let mut symbols: Vec<SymbolId> = self
             .scoping()
             .get_bindings(scope)
-            .values()
-            .copied()
+            .map(|(_, symbol)| symbol)
             .collect();
         symbols.sort_unstable();
         let per_iteration: Vec<u32> = symbols
@@ -434,7 +426,7 @@ impl<'a> Compiler<'a, '_> {
     fn loop_head(
         &mut self,
         left: &ForStatementLeft<'a>,
-        scope: oxc_semantic::ScopeId,
+        scope: crate::syntax::scope::ScopeId,
         value: Reg,
     ) -> Compiled {
         match left {
@@ -445,8 +437,7 @@ impl<'a> Compiler<'a, '_> {
                 let mut symbols: Vec<SymbolId> = self
                     .scoping()
                     .get_bindings(scope)
-                    .values()
-                    .copied()
+                    .map(|(_, symbol)| symbol)
                     .collect();
                 symbols.sort_unstable();
                 for symbol in symbols {
@@ -580,13 +571,5 @@ impl<'a> Compiler<'a, '_> {
         self.bind(done);
         self.exit_scope(scope, mark);
         Ok(())
-    }
-}
-
-/// What a statement the compiler does not take yet is called.
-fn statement_name(statement: &Statement) -> &'static str {
-    match statement {
-        Statement::WithStatement(_) => "with",
-        _ => "a module's syntax",
     }
 }

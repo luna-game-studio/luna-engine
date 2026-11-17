@@ -1,12 +1,13 @@
 //! Classes: their constructors, methods, fields, private names and static blocks, and
 //! `super`.
 
-use oxc_ast::ast::*;
-use oxc_span::GetSpan;
+use crate::syntax::ast::GetSpan;
+use crate::syntax::ast::*;
 
 use super::func::{Body, Definition};
 use super::{Compiled, Compiler, utf16};
 use crate::bytecode::{CodeKind, Op, Reg};
+use crate::syntax::scope::SymbolId;
 
 /// What a class is called.
 #[derive(Clone, Copy)]
@@ -41,9 +42,6 @@ impl<'a> Compiler<'a, '_> {
     /// name inside it, when it has one, is initialised before its static fields and blocks
     /// run; a declaration's binding outside it, once they have run.
     pub(super) fn class(&mut self, class: &Class<'a>, name: ClassName<'_>, dst: Reg) -> Compiled {
-        if let Some(decorator) = class.decorators.first() {
-            return self.unsupported("a decorator", decorator.span);
-        }
         let scope = class
             .scope_id
             .get()
@@ -51,28 +49,17 @@ impl<'a> Compiler<'a, '_> {
         // All of a class is strict code.
         let strict = std::mem::replace(&mut self.f().strict, true);
         let mark = self.enter_scope(scope);
-        let symbol = class.id.as_ref().and_then(|id| id.symbol_id.get());
-        // Inside a class declaration its name is a binding of its own, apart from the one
-        // the declaration makes outside, which is initialised once the class is defined.
-        let inner = symbol.filter(|_| class.is_declaration()).map(|symbol| {
-            let cell = self.temp();
-            self.emit(Op::NewRefUninit, &[cell]);
-            (scope, symbol, self.hide(cell))
-        });
-        self.class_inner.extend(inner);
-        let constant_name = symbol.filter(|_| inner.is_none());
-        self.class_names.extend(constant_name);
-        let compiled = self.class_body(class, name, inner.map(|(_, _, hidden)| hidden), dst);
-        if inner.is_some() {
-            self.class_inner.pop();
-        }
-        if constant_name.is_some() {
-            self.class_names.pop();
-        }
+        // Inside a class its name is a constant binding of its own, apart from the one a
+        // declaration makes outside, which is initialised once the class is defined.
+        let inner = class
+            .id
+            .as_ref()
+            .and_then(|id| self.scoping().get_binding(scope, id.name));
+        let compiled = self.class_body(class, name, inner, dst);
         self.classes.pop();
         self.f().strict = strict;
         compiled?;
-        if let (Some(_), Some(id)) = (inner, &class.id) {
+        if let Some(id) = class.id.as_ref().filter(|_| class.is_declaration()) {
             let (symbol, binding) = self.binding(id);
             self.initialize(symbol, binding, dst);
         }
@@ -80,13 +67,13 @@ impl<'a> Compiler<'a, '_> {
         Ok(())
     }
 
-    /// Compiles what [`Compiler::class`] does inside the class's scope; `inner` is the
-    /// hidden value of the variable reference of a declaration's own binding of its name.
+    /// Compiles what [`Compiler::class`] does inside the class's scope; `inner` is its own
+    /// binding of its name.
     fn class_body(
         &mut self,
         class: &Class<'a>,
         name: ClassName<'_>,
-        inner: Option<u32>,
+        inner: Option<SymbolId>,
         dst: Reg,
     ) -> Compiled {
         // Each private name is made before anything of the class runs.
@@ -96,25 +83,15 @@ impl<'a> Compiler<'a, '_> {
                 ClassElement::MethodDefinition(method) => &method.key,
                 ClassElement::PropertyDefinition(field) => &field.key,
                 ClassElement::StaticBlock(_) => continue,
-                ClassElement::AccessorProperty(accessor) => {
-                    self.classes.push(privates);
-                    return self.unsupported("an auto-accessor", accessor.span);
-                }
-                ClassElement::TSIndexSignature(signature) => {
-                    self.classes.push(privates);
-                    return self.unsupported("TypeScript", signature.span);
-                }
             };
             if let PropertyKey::PrivateIdentifier(private) = key
-                && !privates
-                    .iter()
-                    .any(|(name, _)| *name == private.name.as_str())
+                && !privates.iter().any(|(name, _)| *name == private.name)
             {
                 let register = self.temp();
                 let description = self.name_const(&format!("#{}", private.name));
                 self.emit(Op::NewPrivateName, &[register, description]);
                 let id = self.hide(register);
-                privates.push((private.name.as_str(), id));
+                privates.push((private.name, id));
             }
         }
         self.class_privates
@@ -140,7 +117,7 @@ impl<'a> Compiler<'a, '_> {
             true => CodeKind::DerivedConstructor,
             false => CodeKind::BaseConstructor,
         };
-        let own = class.id.as_ref().map(|id| utf16(id.name.as_str()));
+        let own = class.id.as_ref().map(|id| utf16(id.name));
         let called = match (&own, name) {
             (Some(own), _) => own.as_slice(),
             (None, ClassName::Units(units)) => units,
@@ -157,9 +134,7 @@ impl<'a> Compiler<'a, '_> {
         let function = self.temp();
         match constructor {
             Some(method) => {
-                let Some(body) = &method.value.body else {
-                    return self.unsupported("TypeScript", method.span);
-                };
+                let body = method.value.body.as_ref().expect("a method has a body");
                 let definition = Definition {
                     kind,
                     scope: method
@@ -205,7 +180,7 @@ impl<'a> Compiler<'a, '_> {
                     let mut span = method.span;
                     if method.r#static {
                         // A method's source does not have the `static` before it.
-                        span.start = after_static(self.semantic.source_text(), span.start);
+                        span.start = after_static(&self.source.text, span.start);
                     }
                     if let PropertyKey::PrivateIdentifier(private) = &method.key {
                         // The function stays in its register for the initializers.
@@ -219,7 +194,7 @@ impl<'a> Compiler<'a, '_> {
                             value,
                         )?;
                         self.emit(Op::SetHome, &[value, target]);
-                        let name = self.private_name(private.name.as_str());
+                        let name = self.private_name(private.name);
                         match method.r#static {
                             true => static_methods.push((name, value, kind)),
                             false => {
@@ -252,7 +227,7 @@ impl<'a> Compiler<'a, '_> {
                 ClassElement::PropertyDefinition(field) => {
                     let key = match &field.key {
                         PropertyKey::PrivateIdentifier(private) => {
-                            let name = private.name.as_str();
+                            let name = private.name;
                             FieldKey::Private(name, self.private_name(name))
                         }
                         key => match self.literal_key(key, field.computed)? {
@@ -289,16 +264,9 @@ impl<'a> Compiler<'a, '_> {
             let name = self.hidden(name);
             self.emit(Op::AddPrivateMethod, &[function, name, method, kind]);
         }
-        match (&class.id, inner) {
-            (Some(_), Some(hidden)) => {
-                let cell = self.hidden(hidden);
-                self.emit(Op::StoreRef, &[cell, function]);
-            }
-            (Some(id), None) => {
-                let (symbol, binding) = self.binding(id);
-                self.initialize(symbol, binding, function);
-            }
-            (None, _) => {}
+        if let Some(inner) = inner {
+            let (symbol, binding) = self.binding_of(inner);
+            self.initialize(symbol, binding, function);
         }
         if !statics.is_empty() {
             let initializer = self.temp();
@@ -438,7 +406,7 @@ impl<'a> Compiler<'a, '_> {
     /// Compiles `e` into `dst` as the value of a property whose computed key is in `key`:
     /// an anonymous function or class is named after the key.
     pub(super) fn keyed(&mut self, e: &Expression<'a>, key: Reg, dst: Reg) -> Compiled {
-        match e {
+        match e.without_parentheses() {
             Expression::ClassExpression(class) if class.id.is_none() => {
                 self.class(class, ClassName::Key(key), dst)
             }
@@ -454,6 +422,7 @@ impl<'a> Compiler<'a, '_> {
 
     /// `super(...)`: constructs `this` with the constructor the class extends, and gives it
     /// the class's fields.
+    #[inline(never)]
     pub(super) fn super_call(&mut self, call: &CallExpression<'a>, dst: Reg) -> Compiled {
         let function = self.super_function();
         let parent = self.temp();
@@ -474,8 +443,9 @@ impl<'a> Compiler<'a, '_> {
     }
 
     /// `#name in object`.
+    #[inline(never)]
     pub(super) fn private_in(&mut self, e: &PrivateInExpression<'a>, dst: Reg) -> Compiled {
-        let id = self.private_name(e.left.name.as_str());
+        let id = self.private_name(e.left.name);
         let name = self.hidden(id);
         let object = self.value(&e.right)?;
         self.position(e.span);
@@ -490,7 +460,7 @@ impl<'a> Compiler<'a, '_> {
     }
 }
 
-fn scope_of(class: &Class) -> oxc_semantic::ScopeId {
+fn scope_of(class: &Class) -> crate::syntax::scope::ScopeId {
     class
         .scope_id
         .get()
@@ -499,18 +469,33 @@ fn scope_of(class: &Class) -> oxc_semantic::ScopeId {
 
 /// Where the source of a static class element starts without its `static`: after the
 /// keyword and the white space and comments that follow it.
-fn after_static(text: &str, start: u32) -> u32 {
-    let mut rest = &text[start as usize + "static".len()..];
-    loop {
-        rest = rest.trim_start();
-        if let Some(comment) = rest.strip_prefix("/*") {
-            rest = comment.split_once("*/").map_or("", |(_, after)| after);
-        } else if let Some(comment) = rest.strip_prefix("//") {
-            let end = comment.find(['\n', '\r', '\u{2028}', '\u{2029}']);
-            rest = &comment[end.unwrap_or(comment.len())..];
+fn after_static(text: &[u8], start: u32) -> u32 {
+    let mut at = start as usize + "static".len();
+    while at < text.len() {
+        let rest = &text[at..];
+        if rest.starts_with(b"/*") {
+            let end = rest.windows(2).position(|pair| pair == b"*/");
+            at += end.map_or(rest.len(), |end| end + 2);
+        } else if rest.starts_with(b"//") {
+            let terminator = |at: usize| {
+                matches!(rest[at], b'\n' | b'\r')
+                    || rest[at..].starts_with(&[0xE2, 0x80, 0xA8])
+                    || rest[at..].starts_with(&[0xE2, 0x80, 0xA9])
+            };
+            at += (0..rest.len())
+                .find(|at| terminator(*at))
+                .unwrap_or(rest.len());
         } else {
-            break;
+            // White space and line terminators, at most four bytes each.
+            let char = std::str::from_utf8(&rest[..rest.len().min(4)])
+                .or_else(|error| std::str::from_utf8(&rest[..error.valid_up_to()]))
+                .ok()
+                .and_then(|text| text.chars().next());
+            match char {
+                Some(char) if char.is_whitespace() || char == '\u{FEFF}' => at += char.len_utf8(),
+                _ => break,
+            }
         }
     }
-    (text.len() - rest.len()) as u32
+    at as u32
 }

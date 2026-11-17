@@ -6,7 +6,7 @@
 
 use luna_js::limits::{MAX_REENTRIES, NATIVE_STACK};
 use luna_js::syntax::{
-    Arena, Context, Error, FUNCTION_UNITS, Goal, MAX_DEPTH, Source, Unbounded, parse,
+    Arena, Context, Error, Exhausted, FUNCTION_UNITS, Goal, MAX_DEPTH, Source, Unbounded, parse,
 };
 
 /// A nest: what comes before it, what opens and closes each level, what is inside, what
@@ -224,6 +224,8 @@ depth_tests! {
     withs: SCRIPT, shape("", "with (a) ", "1;", "", 1, 0);
     tries: SCRIPT, shape("", "try {", "1;", "} finally {}", 1, 0);
     switches: SCRIPT, shape("", "switch (a) { case 1: ", "", "}", 1, 0);
+    regular_expression_groups: SCRIPT, with_tail(shape("/", "(", "a", ")", 1, 1), "/");
+    regular_expression_classes: SCRIPT, with_tail(shape("/", "[", "a", "]", 2, 1), "/v");
 }
 
 #[test]
@@ -263,4 +265,27 @@ fn the_deepest_parse_fits_the_native_stack() {
         },
     );
     assert!(deepest.0 < stack, "{} bytes of {stack}", deepest.0);
+}
+
+#[test]
+fn a_parse_past_a_lower_bound_its_context_sets_ends_out_of_stack() {
+    let context = |max_depth| Context {
+        max_depth: Some(max_depth),
+        ..Context::default()
+    };
+    let parse_with = |text: &str, context: &Context| {
+        let source = Source::new(text).unwrap();
+        let arena = Arena::new();
+        parse(&arena, &source, Goal::Script, context, &mut Unbounded).map(|_| ())
+    };
+    let nested = |depth: usize| format!("{}1{}", "(".repeat(depth), ")".repeat(depth));
+    // Parentheses take a unit each.
+    assert_eq!(parse_with(&nested(100), &context(100)), Ok(()));
+    assert_eq!(
+        parse_with(&nested(101), &context(100)),
+        Err(Error::Exhausted(Exhausted::Stack))
+    );
+    // Past the tree's own bound, the source is nested too deeply, whatever the context.
+    let too_deep = parse_with(&nested(1100), &context(2000));
+    assert!(matches!(too_deep, Err(Error::Syntax(_))), "{too_deep:?}");
 }

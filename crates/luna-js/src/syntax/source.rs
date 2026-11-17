@@ -56,14 +56,8 @@ impl<'t> Source<'t> {
     /// A string of UTF-16 code units, converted: at most three bytes a unit.
     pub fn from_utf16(units: &[u16]) -> Result<Source<'static>, SourceError> {
         checked_len(units.len().saturating_mul(3))?;
-        let mut text = Vec::with_capacity(units.len() * 3);
-        for decoded in char::decode_utf16(units.iter().copied()) {
-            let code = match decoded {
-                Ok(char) => char as u32,
-                Err(lone) => u32::from(lone.unpaired_surrogate()),
-            };
-            push_code_point(&mut text, code);
-        }
+        let mut text = Vec::with_capacity(wtf8_len(units.iter().copied()));
+        push_utf16(&mut text, units.iter().copied());
         Ok(Source {
             text: Cow::Owned(text),
         })
@@ -189,6 +183,25 @@ fn check_wtf8(bytes: &[u8], from: usize) -> Result<(), SourceError> {
 }
 
 /// Appends `code`, a code point or a lone surrogate, in WTF-8.
+/// Appends `units`, UTF-16 code units, to `text` as WTF-8: a lone surrogate as the three
+/// bytes of its code point.
+pub fn push_utf16(text: &mut Vec<u8>, units: impl IntoIterator<Item = u16>) {
+    for decoded in char::decode_utf16(units) {
+        let code = match decoded {
+            Ok(char) => char as u32,
+            Err(lone) => u32::from(lone.unpaired_surrogate()),
+        };
+        push_code_point(text, code);
+    }
+}
+
+/// How many bytes of WTF-8 `units`, UTF-16 code units, are.
+pub fn wtf8_len(units: impl IntoIterator<Item = u16>) -> usize {
+    char::decode_utf16(units)
+        .map(|decoded| decoded.map_or(3, char::len_utf8))
+        .sum()
+}
+
 pub(super) fn push_code_point(text: &mut Vec<u8>, code: u32) {
     match code {
         0..=0x7F => text.push(code as u8),

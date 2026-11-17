@@ -996,17 +996,18 @@ fn a_pattern_nested_beyond_the_parsers_depth_is_a_syntax_error_not_a_stack_overf
         format!("{}a{}", open.repeat(depth), close.repeat(depth))
     };
     let run = move || {
-        for (open, close, flags) in [
-            ("(", ")", ""),
-            ("(?:", ")", "u"),
-            ("(?=", ")", ""),
-            ("(?<!", ")", ""),
-            ("[", "]", "v"),
+        // Groups take a unit each, classes two, of 1,024 with the pattern's own disjunction.
+        for (open, close, flags, most) in [
+            ("(", ")", "", 1023),
+            ("(?:", ")", "u", 1023),
+            ("(?=", ")", "", 1023),
+            ("(?<!", ")", "", 1023),
+            ("[", "]", "v", 511),
         ] {
             // As deep as the parser goes, the pattern compiles and its tree is released.
-            let deepest = compile(&nested(open, 255, close), flags);
+            let deepest = compile(&nested(open, most, close), flags);
             assert!(deepest.is_ok(), "{open}: {:?}", deepest.err());
-            for depth in [256, 1000, 100_000] {
+            for depth in [most + 1, 4000, 100_000] {
                 let error = compile(&nested(open, depth, close), flags).unwrap_err();
                 assert_eq!(
                     error.message, "regular expression nested too deeply",
@@ -1017,9 +1018,9 @@ fn a_pattern_nested_beyond_the_parsers_depth_is_a_syntax_error_not_a_stack_overf
         // Width is not depth.
         assert!(compile(&"(a)|[b]|".repeat(5000), "").is_ok());
     };
-    // A quarter of the stack a thread gets by default.
+    // The stack the deepest compile of a source takes, which a pattern nests in.
     std::thread::Builder::new()
-        .stack_size(512 * 1024)
+        .stack_size(luna_js::front::DEEPEST_COMPILE_STACK)
         .spawn(run)
         .unwrap()
         .join()
@@ -1157,11 +1158,12 @@ fn a_literal_with_an_invalid_pattern_is_an_early_syntax_error_at_its_position() 
 
 #[test]
 fn a_literal_with_an_unknown_or_repeated_flag_is_an_early_syntax_error() {
+    // The parser of the source reads the flags: a letter that is no flag or is repeated is
+    // an error at the flags; flags that cannot go together, at the one that cannot follow.
     for (source, column) in [
-        ("var r = /a/gg;", 13),
+        ("var r = /a/gg;", 12),
         ("var r = /a/x;", 12),
-        // The parser of the source reads the flags, and puts this error at the literal.
-        ("var r = /a/uv;", 9),
+        ("var r = /a/uv;", 13),
         ("var r = /a/gimsuyd;", 0),
         ("var r = /a/dgimsvy;", 0),
     ] {

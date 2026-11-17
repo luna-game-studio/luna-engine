@@ -1,8 +1,10 @@
 //! How fast the parser reads: parse and analysis, in MB of text a second over a corpus of
 //! test262's harness and its `language` files in scope that parse, the oracle's corpus and
-//! the example modules, beside oxc's parse and semantic on the same corpus. A measurement,
-//! run on its own in release: `cargo test --release -p luna-js --test syntax_speed --
-//! --ignored --nocapture`. Needs the cache `tools/fetch-js-sources.sh` fills.
+//! the example modules, beside oxc's parse and semantic on the same corpus; how long
+//! `luna-js`'s compile of the corpus takes beside official QuickJS's; and how much of
+//! `luna-js`'s native library the parser is. Measurements and gates, run on their own in
+//! release: `cargo test --release -p luna-js --test syntax_speed -- --ignored
+//! --nocapture`. Needs the cache `tools/fetch-js-sources.sh` fills.
 
 use std::fs;
 use std::path::Path;
@@ -152,4 +154,111 @@ fn the_parser_reads_at_least_half_its_measured_throughput() {
         rate >= LEAST_MB_A_SECOND,
         "{rate:.1} MB/s, below {LEAST_MB_A_SECOND} MB/s"
     );
+}
+
+/// Compiles each file of `corpus` without running it in one runtime: how many compiled.
+fn compile_all(corpus: &[(String, bool)]) -> usize {
+    use luna_js::front::Goal;
+    let mut host = luna_js::testing::Host::new();
+    let mut compiled = 0;
+    for (index, (text, module)) in corpus.iter().enumerate() {
+        let goal = if *module { Goal::Module } else { Goal::Script };
+        compiled += usize::from(host.rt.compile("corpus.js", text, goal).is_ok());
+        // What the compiles made is garbage, which the runtime's cap would collect.
+        if index % 1000 == 999 {
+            host.rt.collect();
+        }
+    }
+    compiled
+}
+
+#[test]
+#[ignore = "a gate: run on its own, in release"]
+fn compiling_the_corpus_takes_at_most_1_5_times_official_quickjs_s_compile() {
+    let corpus = corpus();
+    let ended: Vec<Vec<u8>> = corpus
+        .iter()
+        .map(|(text, _)| [text.as_bytes(), &[0]].concat())
+        .collect();
+    let theirs: Vec<(&[u8], bool)> = ended
+        .iter()
+        .zip(&corpus)
+        .map(|(text, (_, module))| (&text[..], *module))
+        .collect();
+    let quickjs = || luna_js_oracle::compile_all(&theirs).expect("official QuickJS");
+    let luna = || compile_all(&corpus);
+    // Warm both, then alternate so the machine's state weighs on each alike.
+    let (ours_compiled, theirs_compiled) = (luna(), quickjs());
+    let (mut ours, mut theirs) = (Vec::new(), Vec::new());
+    for _ in 0..5 {
+        ours.extend(seconds(1, luna));
+        theirs.extend(seconds(1, quickjs));
+    }
+    let (ours, theirs) = (median(ours), median(theirs));
+    println!(
+        "{} files: luna-js compiled {ours_compiled} in {ours:.3} s, official QuickJS \
+         {theirs_compiled} in {theirs:.3} s: {:.2} times as long",
+        corpus.len(),
+        ours / theirs
+    );
+    assert!(ours <= 1.5 * theirs, "{ours:.3} s against {theirs:.3} s");
+}
+
+#[test]
+#[ignore = "a gate: builds the native library in release"]
+fn luna_js_syntax_s_share_of_the_stripped_library_is_at_most_0_5_mb() {
+    use std::process::Command;
+    let target_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("syntax-size");
+    let built = Command::new(env!("CARGO"))
+        .args([
+            "build",
+            "--release",
+            "-p",
+            "luna-js",
+            "--example",
+            "limits_probe",
+        ])
+        .arg("--target-dir")
+        .arg(&target_dir)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .status()
+        .expect("cargo runs");
+    assert!(built.success());
+    let library = target_dir.join("release/examples/liblimits_probe.so");
+    // The bytes of each symbol, code and data: what stripping keeps of them.
+    let listed = Command::new("nm")
+        .args(["--print-size", "--size-sort", "--demangle"])
+        .arg(&library)
+        .output()
+        .expect("nm runs");
+    let listed = String::from_utf8(listed.stdout).unwrap();
+    let (mut syntax, mut all) = (0u64, 0u64);
+    for line in listed.lines() {
+        let mut fields = line.splitn(4, ' ');
+        let (Some(_), Some(size), Some(_), Some(name)) =
+            (fields.next(), fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        let size = u64::from_str_radix(size, 16).unwrap();
+        all += size;
+        if name.contains("luna_js::syntax::") {
+            syntax += size;
+        }
+    }
+    let stripped = {
+        let copy = target_dir.join("stripped.so");
+        let status = Command::new("strip")
+            .arg("-o")
+            .arg(&copy)
+            .arg(&library)
+            .status()
+            .expect("strip runs");
+        assert!(status.success());
+        fs::metadata(copy).unwrap().len()
+    };
+    println!(
+        "luna_js::syntax: {syntax} bytes of the symbols' {all}; the stripped library {stripped} bytes"
+    );
+    assert!(syntax <= 500_000, "{syntax} bytes");
 }

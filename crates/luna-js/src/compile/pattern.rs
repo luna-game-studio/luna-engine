@@ -1,8 +1,8 @@
 //! Destructuring: binding patterns (in declarations, parameters, `catch` and loop heads) and
 //! assignment patterns, over objects and over iterables.
 
-use oxc_ast::ast::*;
-use oxc_span::{GetSpan, Span};
+use crate::syntax::ast::*;
+use crate::syntax::ast::{GetSpan, Span};
 
 use super::expr::Place;
 use super::{Compiled, Compiler, Control, Resolved, utf16};
@@ -25,6 +25,8 @@ enum Prepared {
     Nothing,
     Reference(Resolved),
     Place(Place),
+    /// A call, which throws a `ReferenceError` once it ran: nothing is assigned.
+    Thrown,
 }
 
 /// A property of an object pattern: its key (whether it is computed, or the name of a
@@ -60,13 +62,11 @@ impl<'a, 'b> Elem<'a, 'b> {
     /// a name.
     fn name(self) -> Option<&'a str> {
         match self {
-            Elem::Bind(BindingPattern::BindingIdentifier(identifier)) => {
-                Some(identifier.name.as_str())
-            }
+            Elem::Bind(BindingPattern::BindingIdentifier(identifier)) => Some(identifier.name),
             Elem::Assign(AssignmentTarget::AssignmentTargetIdentifier(identifier)) => {
-                Some(identifier.name.as_str())
+                Some(identifier.name)
             }
-            Elem::Name(identifier) => Some(identifier.name.as_str()),
+            Elem::Name(identifier) => Some(identifier.name),
             _ => None,
         }
     }
@@ -84,23 +84,19 @@ impl<'a> Compiler<'a, '_> {
     /// Initialises the bindings of `pattern` from the value in `value`: a declaration's, a
     /// parameter's, a `catch` parameter's or a loop head's.
     pub(super) fn bind_pattern(&mut self, pattern: &BindingPattern<'a>, value: Reg) -> Compiled {
-        self.enter(pattern.span())?;
         let mark = self.f().b.top;
         let compiled = self.finish(Elem::Bind(pattern), Prepared::Nothing, None, value);
         self.f().b.top = mark;
-        self.leave();
         compiled
     }
 
     /// Assigns the value in `value` to `target`: a name, a member or a pattern.
     pub(super) fn assign_pattern(&mut self, target: &AssignmentTarget<'a>, value: Reg) -> Compiled {
-        self.enter(target.span())?;
         let mark = self.f().b.top;
         let elem = Elem::Assign(target);
         let prepared = self.prepare(elem)?;
         let compiled = self.finish(elem, prepared, None, value);
         self.f().b.top = mark;
-        self.leave();
         compiled
     }
 
@@ -122,11 +118,12 @@ impl<'a> Compiler<'a, '_> {
             Elem::Assign(AssignmentTarget::AssignmentTargetIdentifier(identifier)) => {
                 Prepared::Reference(self.reference(identifier))
             }
+            Elem::Assign(AssignmentTarget::CallExpression(call)) => {
+                self.call_target(call)?;
+                Prepared::Thrown
+            }
             Elem::Assign(target) => match target.as_member_expression() {
                 Some(member) => Prepared::Place(self.target_place(member, false)?),
-                None if target.as_simple_assignment_target().is_some() => {
-                    return self.unsupported("this assignment target", target.span());
-                }
                 None => Prepared::Nothing,
             },
         })
@@ -152,6 +149,7 @@ impl<'a> Compiler<'a, '_> {
         match (elem, prepared) {
             (_, Prepared::Reference(binding)) => self.write(binding, value),
             (_, Prepared::Place(place)) => self.set(place, value),
+            (_, Prepared::Thrown) => {}
             (Elem::Bind(BindingPattern::BindingIdentifier(identifier)), _) => {
                 let (symbol, binding) = self.binding(identifier);
                 self.initialize(symbol, binding, value);
@@ -186,7 +184,7 @@ impl<'a> Compiler<'a, '_> {
                 let properties = pattern.properties.iter().map(|property| match property {
                     AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(shorthand) => {
                         Property {
-                            key: Err(shorthand.binding.name.as_str()),
+                            key: Err(shorthand.binding.name),
                             elem: Elem::Name(&shorthand.binding),
                             default: shorthand.init.as_ref(),
                         }

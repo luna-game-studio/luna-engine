@@ -163,6 +163,101 @@ fn a_terminator_stops_a_loop_from_another_thread() {
     assert_eq!(runner.join().unwrap(), "next\n");
 }
 
+/// The room the parse of `text` takes in all, and the most it takes at once.
+fn room_of_parse(text: &str) -> (u64, u64) {
+    use luna_js::syntax::{Arena, Budget, Context, Exhausted, Goal, Source, parse};
+    #[derive(Default)]
+    struct Counted(u64, u64);
+    impl Budget for Counted {
+        fn take(&mut self, bytes: usize) -> Result<(), Exhausted> {
+            self.0 += bytes as u64;
+            self.1 = self.1.max(bytes as u64);
+            Ok(())
+        }
+        fn charge(&mut self, _: u64) -> Result<(), Exhausted> {
+            Ok(())
+        }
+    }
+    let source = Source::new(text).unwrap();
+    let arena = Arena::new();
+    let mut counted = Counted::default();
+    parse(
+        &arena,
+        &source,
+        Goal::Script,
+        &Context::default(),
+        &mut counted,
+    )
+    .unwrap();
+    (counted.0, counted.1)
+}
+
+#[test]
+fn a_compile_holds_only_the_room_its_arena_took() {
+    let text = format!("var a = [{}];", "x => x + 1, ".repeat(50_000));
+    let (taken, chunk) = room_of_parse(&text);
+    // What the compile keeps: the code made, and the text it was made from.
+    let mut host = Host::new();
+    host.rt.collect();
+    let before = host.rt.heap.accounted();
+    let code = host
+        .rt
+        .compile("test.js", &text, luna_js::front::Goal::Script)
+        .unwrap();
+    let kept = host.rt.heap.accounted() - before;
+    drop(code);
+    for (room, fits) in [(kept + taken + chunk, true), (kept + taken / 2, false)] {
+        let mut host = Host::new();
+        host.rt.collect();
+        host.rt.heap.set_cap(Some(host.rt.heap.accounted() + room));
+        match host
+            .rt
+            .compile("test.js", &text, luna_js::front::Goal::Script)
+        {
+            Ok(_) => assert!(fits, "compiled in {room} bytes of room, {taken} taken"),
+            Err(thrown) => {
+                assert!(
+                    !fits,
+                    "refused in {room} bytes, {taken} taken: {}",
+                    host.describe(&thrown)
+                );
+                assert_eq!(thrown.terminated, Some(Terminated::Memory));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_parse_out_of_fuel_ends_where_it_got_to() {
+    // The text is charged as it is read: the fuel runs out in the middle, before the
+    // syntax error at the end is reached, and all of it is spent.
+    let text = format!("{} @", "x; ".repeat(10_000));
+    for budget in [1_000, 20_000] {
+        let mut host = with_fuel(budget);
+        let compiled = host
+            .rt
+            .compile("test.js", &text, luna_js::front::Goal::Script);
+        let Err(thrown) = compiled else {
+            panic!("compiled with {budget} units")
+        };
+        assert_eq!(thrown.terminated, Some(Terminated::Fuel), "{budget}");
+        assert_eq!(host.rt.fuel_used(), budget);
+    }
+    // A syntax error before the fuel runs out is the error.
+    let mut host = with_fuel(1_000);
+    let thrown = host.rt.compile(
+        "test.js",
+        &format!("@ {text}"),
+        luna_js::front::Goal::Script,
+    );
+    let Err(thrown) = thrown else {
+        panic!("compiled")
+    };
+    assert_eq!(thrown.terminated, None);
+    assert!(host.describe(&thrown).starts_with("SyntaxError"));
+    assert!(host.rt.fuel_used() < 10);
+}
+
 /// What a new runtime and realm account for before any script runs.
 fn baseline() -> u64 {
     let mut host = Host::new();
@@ -233,11 +328,14 @@ fn names_and_symbols_that_nothing_keeps_never_run_out_of_memory() {
 fn a_cap_passed_and_left_again_between_calls_leaves_the_next_call_to_run() {
     let mut host = Host::new();
     host.rt.collect();
-    let cap = host.rt.heap.accounted() + 2048;
+    // Room for the compile of the next call: its arena's first step.
+    let cap = host.rt.heap.accounted() + (16 << 10);
     host.rt.heap.set_cap(Some(cap));
     // The embedder makes objects past the cap, and lets go of them.
-    let made: Vec<_> = (0..100).map(|_| host.rt.new_object()).collect();
-    assert!(host.rt.heap.over_cap());
+    let mut made = Vec::new();
+    while !host.rt.heap.over_cap() {
+        made.push(host.rt.new_object());
+    }
     drop(made);
     host.run("next.js", "1;").unwrap();
 }
@@ -290,9 +388,12 @@ fn near_the_cap_a_unit_of_fuel_takes_about_as_long_as_far_from_it() {
          for (var i = 0; i < 100000; i++) { var s = 'k' + i; keep.push(s); o[s]; }",
     ];
     for setup in kept {
-        // About 20 objects of room: each cycle pass frees what a few times round the loop
-        // made.
-        let (near, far) = (time_per_unit(setup, Some(2048)), time_per_unit(setup, None));
+        // Room for the compile of the work, its arena's first step, then about 150 objects
+        // of room: each cycle pass frees what a few dozen times round the loop made.
+        let (near, far) = (
+            time_per_unit(setup, Some(16 << 10)),
+            time_per_unit(setup, None),
+        );
         // Measured on an Intel Core i5-14490F: 1.2, 0.5 and 0.6 times as long; 190 times
         // for the array of strings before passes paid for the references they trace.
         let shown = setup.lines().last().unwrap_or_default().trim();

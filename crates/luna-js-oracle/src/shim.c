@@ -359,3 +359,33 @@ int luna_oracle_compile(const char *source, size_t len, int module)
     JS_FreeRuntime(rt);
     return ended;
 }
+
+/* Compiles each of the `count` sources, each of `lens` bytes that a zero byte follows, as a
+   script or as a module without running it, one after another in one realm: how many
+   compiled. */
+size_t luna_oracle_compile_all(const char *const *sources, const size_t *lens,
+                               const int *modules, size_t count)
+{
+    JSRuntime *rt = JS_NewRuntime();
+    JSContext *ctx = rt ? JS_NewContextRaw(rt) : NULL;
+    size_t compiled = 0, i;
+
+    if (!ctx || JS_AddIntrinsicBaseObjects(ctx) || JS_AddIntrinsicEval(ctx))
+        abort();
+    JS_AddIntrinsicRegExpCompiler(ctx);
+    JS_SetMemoryLimit(rt, (size_t)1 << 30);
+    JS_SetModuleLoaderFunc(rt, NULL, load_empty, NULL);
+    for (i = 0; i < count; i++) {
+        JSValue value = JS_Eval(ctx, sources[i], lens[i], modules[i] ? "module.js" : "script.js",
+                                (modules[i] ? JS_EVAL_TYPE_MODULE : JS_EVAL_TYPE_GLOBAL) |
+                                JS_EVAL_FLAG_COMPILE_ONLY);
+        if (JS_IsException(value))
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        else
+            compiled++;
+        JS_FreeValue(ctx, value);
+    }
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+    return compiled;
+}

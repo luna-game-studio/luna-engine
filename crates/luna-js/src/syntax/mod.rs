@@ -22,7 +22,7 @@ pub use ast::Span;
 pub use lexer::{Cooked, cook_string, cook_template};
 pub use parser::{FUNCTION_UNITS, MAX_DEPTH};
 pub use scope::Analysis;
-pub use source::{LineColumn, Source, SourceError};
+pub use source::{LineColumn, Source, SourceError, push_utf16, wtf8_len};
 
 /// What a text is parsed as.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -76,6 +76,9 @@ pub struct Context<'c> {
     pub in_parameters: bool,
     /// Whether a class around the call declares the private name, given without its `#`.
     pub private: Option<&'c dyn Fn(&str) -> bool>,
+    /// How many units deep the source may nest, where the native stack the embedder has
+    /// left holds less than [`MAX_DEPTH`]: deeper, the parse ends out of stack.
+    pub max_depth: Option<u32>,
 }
 
 impl std::fmt::Debug for Context<'_> {
@@ -87,6 +90,7 @@ impl std::fmt::Debug for Context<'_> {
             .field("in_field_initializer", &self.in_field_initializer)
             .field("in_parameters", &self.in_parameters)
             .field("private", &self.private.is_some())
+            .field("max_depth", &self.max_depth)
             .finish()
     }
 }

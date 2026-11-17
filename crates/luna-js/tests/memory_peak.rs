@@ -155,8 +155,8 @@ fn a_compile_the_cap_lets_through_stays_a_tenth_under_the_cap() {
     let _alone = alone();
     const ROOM: u64 = 32 << 20;
     // The text that takes the most memory a byte to compile of those measured: arrow
-    // functions in an array. Each length either fits the room a compile takes under the
-    // cap, and compiles, or does not, and ends out of memory before it parses.
+    // functions in an array. Each length either fits the room its arena and its code take
+    // under the cap, and compiles, or does not, and ends out of memory where it got to.
     let mut compiled = Vec::new();
     let mut over = Vec::new();
     for parts in [600, 400, 330, 260, 200, 150] {
@@ -188,9 +188,10 @@ fn a_compile_the_cap_lets_through_stays_a_tenth_under_the_cap() {
             }
         }
     }
-    // Measured (Intel Core i5-14490F, debug and release): 219 to 268 bytes a byte; the cap
-    // let a text of a 260th of it through at 256 bytes of room a byte. The shortest texts
-    // compile; none that compiles takes the process within a tenth of the cap.
+    // Measured (Intel Core i5-14490F, debug): 296 to 344 bytes a byte for a text that
+    // compiled, where the arena held 231 bytes of room a byte and the code 77; the cap let a
+    // text of a 400th of it through. The shortest texts compile; none that compiles takes
+    // the process within a tenth of the cap.
     let shortest = ROOM / 600;
     assert!(
         compiled.contains(&format!("eval(text); of {shortest} bytes")),
@@ -218,20 +219,31 @@ fn grown_out_of_memory(setup: &str, work: &str, room: u64) -> u64 {
 }
 
 #[test]
-fn a_functions_constructor_makes_text_of_lone_surrogates_only_with_room_for_all_it_takes() {
+fn a_functions_constructor_makes_text_of_lone_surrogates_only_with_room_for_it() {
     let _alone = alone();
-    // Each lone surrogate is six bytes of text and four of where its escape is.
+    // Each lone surrogate is three bytes of the text.
     const UNITS: u64 = 4 << 20;
     let setup = format!("var text = '\\uD800'.repeat({UNITS});");
     // No room for the text: it is not made.
-    let grown = grown_out_of_memory(&setup, "Function(text);", 32 << 20);
+    let grown = grown_out_of_memory(&setup, "Function(text);", 3 * UNITS - (1 << 20));
     println!(
         "without room for the text the peak grew {} MiB",
         grown >> 20
     );
     assert!(grown < 4 << 20, "{} MiB", grown >> 20);
-    // Room for the text but not for its compile: the text takes what its room is for.
-    let grown = grown_out_of_memory(&setup, "Function(text);", 13 * UNITS);
+    // Room for the text: it is made, and its first character is a syntax error.
+    let mut host = Host::new();
+    host.run("setup.js", &setup).unwrap();
+    host.rt.collect();
+    host.rt
+        .heap
+        .set_cap(Some(host.rt.heap.accounted() + 3 * UNITS + (1 << 20)));
+    reset_peak();
+    let before = status("VmHWM:").max(status("VmRSS:"));
+    let thrown = host.run("work.js", "Function(text);").unwrap_err();
+    let grown = status("VmHWM:").saturating_sub(before) << 10;
     println!("with room for the text the peak grew {} MiB", grown >> 20);
-    assert!(grown < 10 * UNITS + (4 << 20), "{} MiB", grown >> 20);
+    assert_eq!(thrown.terminated, None);
+    assert!(host.describe(&thrown).starts_with("SyntaxError"));
+    assert!(grown < 3 * UNITS + (4 << 20), "{} MiB", grown >> 20);
 }

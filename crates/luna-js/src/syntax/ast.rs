@@ -583,10 +583,14 @@ impl<'a> Expression<'a> {
         self.as_member_expression().is_some()
     }
 
+    pub fn is_super(&self) -> bool {
+        matches!(self, Expression::Super(_))
+    }
+
     /// Whether this is a function or a class without a name, or an arrow, which an
     /// assignment names.
     pub fn is_anonymous_function_definition(&self) -> bool {
-        match self {
+        match self.without_parentheses() {
             Expression::ArrowFunctionExpression(_) => true,
             Expression::FunctionExpression(function) => function.id.is_none(),
             Expression::ClassExpression(class) => class.id.is_none(),
@@ -1450,6 +1454,43 @@ pub enum BindingPattern<'a> {
     AssignmentPattern(Box<'a, AssignmentPattern<'a>>),
 }
 
+impl<'a> BindingPattern<'a> {
+    /// The name the pattern is, when it is one.
+    pub fn get_identifier_name(&self) -> Option<&'a str> {
+        match self {
+            BindingPattern::BindingIdentifier(identifier) => Some(identifier.name),
+            _ => None,
+        }
+    }
+
+    /// Every name the pattern binds, in source order.
+    pub fn get_binding_identifiers(&self) -> std::vec::Vec<&BindingIdentifier<'a>> {
+        let mut found = std::vec::Vec::new();
+        let mut open = vec![self];
+        while let Some(pattern) = open.pop() {
+            match pattern {
+                BindingPattern::BindingIdentifier(identifier) => found.push(&**identifier),
+                BindingPattern::AssignmentPattern(with) => open.push(&with.left),
+                BindingPattern::ObjectPattern(object) => {
+                    open.extend(object.rest.iter().map(|rest| &rest.argument));
+                    open.extend(
+                        object
+                            .properties
+                            .iter()
+                            .rev()
+                            .map(|property| &property.value),
+                    );
+                }
+                BindingPattern::ArrayPattern(array) => {
+                    open.extend(array.rest.iter().map(|rest| &rest.argument));
+                    open.extend(array.elements.iter().rev().flatten());
+                }
+            }
+        }
+        found
+    }
+}
+
 enum_span!(BindingPattern {
     BindingIdentifier,
     ObjectPattern,
@@ -1551,6 +1592,12 @@ impl Function<'_> {
 pub enum FunctionType {
     FunctionDeclaration,
     FunctionExpression,
+}
+
+impl Function<'_> {
+    pub fn is_expression(&self) -> bool {
+        self.r#type == FunctionType::FunctionExpression
+    }
 }
 
 #[derive(Debug)]
@@ -1675,6 +1722,12 @@ pub struct ClassHeritage<'a> {
 pub enum ClassType {
     ClassDeclaration,
     ClassExpression,
+}
+
+impl Class<'_> {
+    pub fn is_declaration(&self) -> bool {
+        self.r#type == ClassType::ClassDeclaration
+    }
 }
 
 #[derive(Debug)]

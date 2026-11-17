@@ -858,7 +858,7 @@ impl<'a, 'b> Parser<'a, 'b> {
             && let Expression::Identifier(identifier) = callee.without_parentheses()
             && identifier.name == "eval"
         {
-            self.scopes.direct_eval(self.arena, self.budget)?;
+            self.scopes.direct_eval(self.arena, self.budget, start)?;
         }
         let call = CallExpression {
             span,
@@ -1095,6 +1095,18 @@ impl<'a, 'b> Parser<'a, 'b> {
                 let close = text.iter().rposition(|byte| *byte == b'/').unwrap_or(0);
                 let pattern = &text[1..close];
                 let flags = std::str::from_utf8(&text[close + 1..]).unwrap_or_default();
+                // The engine's compile of the pattern recurses as deep as it nests.
+                let room = MAX_DEPTH - self.depth;
+                match pattern_depth(pattern, flags.contains('v'), room) {
+                    Ok(units) => {
+                        self.enter(units)?;
+                        self.leave(units);
+                    }
+                    Err(at) => {
+                        let at = token.start + 1 + at as u32;
+                        return error("the source is nested too deeply", at, at + 1);
+                    }
+                }
                 self.next()?;
                 Ok(Expression::RegExpLiteral(self.alloc(RegExpLiteral {
                     span: token.span(),
@@ -1724,4 +1736,38 @@ pub(super) struct ArrowCover<'a> {
     pub scopes: usize,
     pub references: usize,
     pub is_async: bool,
+}
+
+/// The units of a class of a pattern, as the engine's compile of patterns counts them.
+const CLASS_UNITS: u32 = 2;
+
+/// How deep a regular expression's pattern nests where its compile recurses, in units: its
+/// own disjunction and each group in a group one, each class, and with `v` each class in a
+/// class, two. Past `room`, where the bracket that went too deep is.
+fn pattern_depth(pattern: &[u8], sets: bool, room: u32) -> std::result::Result<u32, usize> {
+    let (mut depth, mut deepest, mut classes) = (1u32, 1u32, 0u32);
+    let mut bytes = pattern.iter().enumerate();
+    while let Some((at, &byte)) = bytes.next() {
+        match byte {
+            b'\\' => {
+                bytes.next();
+            }
+            b'[' if classes == 0 || sets => {
+                classes += 1;
+                depth += CLASS_UNITS;
+            }
+            b']' if classes > 0 => {
+                classes -= 1;
+                depth -= CLASS_UNITS;
+            }
+            b'(' if classes == 0 => depth += 1,
+            b')' if classes == 0 => depth = depth.saturating_sub(1).max(1),
+            _ => {}
+        }
+        if depth > room {
+            return Err(at);
+        }
+        deepest = deepest.max(depth);
+    }
+    Ok(deepest)
 }

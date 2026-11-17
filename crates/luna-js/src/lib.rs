@@ -4,7 +4,7 @@
 //! accounted size that is the same on every target ([`heap`]), atoms ([`atom`]) and strings
 //! ([`string`]). Its object model: shapes ([`shape`]), objects with the ordinary internal
 //! methods, arrays and native functions ([`object`]), and realms ([`realm`]), all of one
-//! [`Runtime`]. And what runs a script: oxc's parser and checks ([`front`]), a compiler to
+//! [`Runtime`]. And what runs a script: luna's parser ([`syntax`], read through [`front`]), a compiler to
 //! register bytecode ([`bytecode`]) and its interpreter ([`interp`]). And the built-in objects a
 //! realm starts with.
 //!

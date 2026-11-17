@@ -55,7 +55,7 @@ fn a_syntax_error_names_its_line_and_column() {
 }
 
 #[test]
-fn an_early_error_oxc_reports_fails_before_any_code_runs() {
+fn an_early_error_fails_before_any_code_runs() {
     let early = [
         "print('ran');\nlet a; let a;",
         "print('ran');\nlet b; var b;",
@@ -119,7 +119,7 @@ const CHAINS: [(&str, &str, &str, &str, &str); 43] = [
     ("spreads", "", "print(...[", "1", "])"),
     ("array patterns", "var ", "[", "a", "]"),
     ("object patterns", "var ", "{a:", "b", "}"),
-    ("regular expression groups", "var r = /", "(", "a", ")/;"),
+    ("regular expression groups", "var r = /", "(", "a", ")"),
     (
         "a division after an object literal",
         "var x = {} / ",
@@ -174,6 +174,7 @@ fn chain((_, head, open, inner, close): (&str, &str, &str, &str, &str), depth: u
     let tail = match (head, close) {
         ("var ", "]") => " = []",
         ("var ", "}") => " = {}",
+        ("var r = /", _) => "/;",
         _ => "",
     };
     format!("{head}{}{inner}{}{tail}", repeated(open), repeated(close))
@@ -221,6 +222,32 @@ fn a_source_nested_past_the_bound_fails_with_a_syntax_error_instead_of_overflowi
             }
         }
         assert!(fits >= 100, "{name} is refused at {refused} deep");
+    }
+}
+
+#[test]
+fn the_longest_chains_and_the_deepest_pattern_compile_on_the_stack_the_deepest_compile_takes() {
+    // A call chain's links, a `&&` chain's terms and a pattern's groups, each as many as
+    // the bound lets through with a statement around them.
+    let sources = [
+        format!("f{}", "()".repeat(1020)),
+        format!("a{}", "&&a".repeat(1020)),
+        format!("/{}a{}/", "(".repeat(1020), ")".repeat(1020)),
+    ];
+    for source in sources {
+        let compiled = std::thread::Builder::new()
+            .stack_size(luna_js::front::DEEPEST_COMPILE_STACK)
+            .spawn(move || {
+                let mut host = Host::new();
+                let compiled = host.rt.compile("test.js", &source, Goal::Script);
+                compiled
+                    .map(|_| ())
+                    .map_err(|thrown| host.describe(&thrown))
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(compiled, Ok(()));
     }
 }
 
@@ -408,27 +435,80 @@ fn what_is_long_without_being_deep_compiles() {
 }
 
 #[test]
-fn a_slash_after_yield_await_or_of_is_refused_only_when_its_two_readings_differ() {
+fn a_slash_after_yield_parses_where_the_scan_refused_it() {
     let mut host = Host::new();
     for source in [
         "var yield = 4, a = 2, g = 1; print(yield / a / g);",
         "var await = 4, a = 2, g = 1; print(await /a/g);",
-        // Brackets that pair up are the same brackets either way.
         "var await = 4; print(await / (2) / 1);",
         "var yield = 8; print(yield / [2][0] / 2);",
+        "var await = 4; print(await / ')'.length / 1);",
     ] {
         if let Err(thrown) = host.run("test.js", source) {
             panic!("{source}: {}", host.describe(&thrown));
         }
     }
-    assert_eq!(host.take_output(), "2\n2\n2\n2\n");
-    let thrown = host
-        .run("test.js", "var await = 4; print(await / ')' / 1);")
-        .unwrap_err();
-    assert!(
-        host.describe(&thrown)
-            .starts_with("SyntaxError: a '/' after yield")
-    );
+    assert_eq!(host.take_output(), "2\n2\n2\n2\n4\n");
+}
+
+/// What `source` prints, or the error it ends with.
+fn ran(source: &str) -> String {
+    let mut host = Host::new();
+    match host.run("test.js", source) {
+        Ok(_) => host.take_output(),
+        Err(thrown) => format!("{}{}", host.take_output(), host.describe(&thrown)),
+    }
+}
+
+#[test]
+fn an_assignment_to_a_call_runs_the_call_and_throws_a_reference_error_in_sloppy_code() {
+    let source = "var calls = 0, right = 0;
+        function f() { calls++; return {}; }
+        try { f() = right++; } catch (e) { print(e instanceof ReferenceError, calls, right); }";
+    assert_eq!(ran(source), "true 1 0\n");
+}
+
+#[test]
+fn an_assignment_to_a_call_compound_and_update_and_for_in_too() {
+    for (text, calls) in [
+        ("f() += right++;", 1),
+        ("f()++;", 1),
+        ("--f();", 1),
+        ("for (f() in { a: 1 });", 1),
+        ("for (f() of [1]);", 1),
+        ("for (f() in {});", 0),
+    ] {
+        let source = format!(
+            "var calls = 0, right = 0;
+            function f() {{ calls++; return {{}}; }}
+            try {{ {text} print('no error'); }}
+            catch (e) {{ print(e instanceof ReferenceError, calls, right); }}"
+        );
+        let printed = ran(&source);
+        let thrown = format!("true {calls} 0\n");
+        let expected = if text.contains("in {}") {
+            "no error\n"
+        } else {
+            &thrown
+        };
+        assert_eq!(printed, expected, "{text}");
+    }
+}
+
+#[test]
+fn an_assignment_to_a_call_is_a_syntax_error_in_strict_code() {
+    for text in [
+        "f() = 1;",
+        "f() += 1;",
+        "f()++;",
+        "for (f() in o);",
+        "f() &&= 1;",
+    ] {
+        let printed = ran(&format!("'use strict'; print('ran'); {text}"));
+        assert!(printed.starts_with("SyntaxError: "), "{text}: {printed}");
+    }
+    let printed = ran("print('ran'); f() ??= 1;");
+    assert!(printed.starts_with("SyntaxError: "), "{printed}");
 }
 
 /// Each instruction of `code` and of the functions nested in it.

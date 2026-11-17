@@ -179,28 +179,42 @@ pub(crate) fn snap(throws: &[Throw], line: usize, col: usize) -> (usize, usize) 
 
 /// Refuses `text`, file `path`, where parsing it could overflow the thread's stack: nested
 /// past what the engine compiles, or deeper than the stack left holds where the platform
-/// says how much is left. TypeScript the scan of JavaScript's nesting cannot read is held to
-/// the deepest compile.
+/// says how much is left. TypeScript, which the engine's parser cannot read to its end, is
+/// held to the deepest compile.
 pub(crate) fn fits_the_stack(path: &str, text: &str) -> Result<(), String> {
-    let need = match luna_js::front::compile_stack(text, luna_js::front::Goal::Module) {
-        Ok(need) => need,
-        Err(_) if path.ends_with(".ts") => luna_js::front::DEEPEST_COMPILE_STACK,
-        Err(e) => {
-            let (line, col) = line_col(text, e.offset);
-            return Err(format!(
+    use luna_js::syntax::{Arena, Context, Error, Exhausted, Goal, Source, Unbounded, parse};
+    let left = luna_script_rt::stack_left();
+    let overflow = |left: usize| {
+        Err(format!(
+            "RangeError: Maximum call stack size exceeded: parsing {path} nests deeper than \
+             the {} KiB left of the thread's stack hold",
+            left >> 10
+        ))
+    };
+    let Ok(source) = Source::new(text) else {
+        return Ok(());
+    };
+    let context = Context {
+        max_depth: left.and_then(luna_js::front::depth_for_stack),
+        ..Context::default()
+    };
+    let arena = Arena::new();
+    match parse(&arena, &source, Goal::Module, &context, &mut Unbounded) {
+        Ok(_) => Ok(()),
+        Err(Error::Exhausted(Exhausted::Stack)) => overflow(left.unwrap_or(0)),
+        Err(Error::Syntax(e)) if e.message == "the source is nested too deeply" => {
+            let (line, col) = line_col(text, e.span.start);
+            Err(format!(
                 "SyntaxError: {}\n    at {path}:{line}:{col}",
                 e.message
-            ));
+            ))
         }
-    };
-    match luna_script_rt::stack_left() {
-        Some(left) if left < need => Err(format!(
-            "RangeError: Maximum call stack size exceeded: parsing {path} takes up to {} KiB \
-             of the thread's stack, which has {} KiB left",
-            need >> 10,
-            left >> 10
-        )),
-        _ => Ok(()),
+        Err(_) => match left {
+            Some(left) if path.ends_with(".ts") && left < luna_js::front::DEEPEST_COMPILE_STACK => {
+                overflow(left)
+            }
+            _ => Ok(()),
+        },
     }
 }
 

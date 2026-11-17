@@ -69,6 +69,14 @@ pub fn compile(source: &[u8], module: bool) -> Result<Compiled, String> {
     quickjs::compile(source, module)
 }
 
+/// Compiles each of `sources`, WTF-8 text that a zero byte ends, as a script or as a
+/// module without running it, one after another in one new realm of official QuickJS: how
+/// many compiled. Fails when this crate was built without QuickJS's sources.
+pub fn compile_all(sources: &[(&[u8], bool)]) -> Result<usize, String> {
+    assert!(sources.iter().all(|(text, _)| text.last() == Some(&0)));
+    quickjs::compile_all(sources)
+}
+
 #[cfg(not(quickjs))]
 mod quickjs {
     use std::path::PathBuf;
@@ -77,6 +85,10 @@ mod quickjs {
 
     pub fn compile(_: &[u8], _: bool) -> Result<Compiled, String> {
         run("").map(|_| Compiled::Compiled)
+    }
+
+    pub fn compile_all(_: &[(&[u8], bool)]) -> Result<usize, String> {
+        run("").map(|_| 0)
     }
 
     pub fn run(_: &str) -> Result<Outcome, String> {
@@ -128,6 +140,12 @@ mod quickjs {
 
     unsafe extern "C" {
         fn luna_oracle_compile(source: *const c_char, len: usize, module: c_int) -> c_int;
+        fn luna_oracle_compile_all(
+            sources: *const *const c_char,
+            lens: *const usize,
+            modules: *const c_int,
+            count: usize,
+        ) -> usize;
         fn luna_oracle_run(source: *const c_char, len: usize, outcome: *mut Raw);
         fn luna_oracle_free(outcome: *mut Raw);
         fn tzset();
@@ -149,6 +167,28 @@ mod quickjs {
                 tzset();
             }
         });
+    }
+
+    pub fn compile_all(sources: &[(&[u8], bool)]) -> Result<usize, String> {
+        let texts: Vec<*const c_char> = sources
+            .iter()
+            .map(|(text, _)| text.as_ptr().cast())
+            .collect();
+        let lens: Vec<usize> = sources.iter().map(|(text, _)| text.len() - 1).collect();
+        let modules: Vec<c_int> = sources
+            .iter()
+            .map(|(_, module)| c_int::from(*module))
+            .collect();
+        // SAFETY: each text is followed by the zero byte QuickJS reads after it, and the
+        // three lists are as long as `sources`.
+        Ok(unsafe {
+            luna_oracle_compile_all(
+                texts.as_ptr(),
+                lens.as_ptr(),
+                modules.as_ptr(),
+                sources.len(),
+            )
+        })
     }
 
     pub fn compile(source: &[u8], module: bool) -> Result<Compiled, String> {
