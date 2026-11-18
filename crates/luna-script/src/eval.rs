@@ -298,14 +298,19 @@ pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
     let boundary = app.boundary(&grants);
 
     let entry = "eval.js".to_string();
-    let room = (limits.memory_mb as usize) << 20;
-    let wrapped = wrap(&entry, code, room).map_err(invalid)?;
+    let room = crate::source::room(limits.memory_mb);
+    // Code that takes more memory to read than the eval has is a limit it hit.
+    let refused = |why: String| match why.contains(crate::transform::PAST_CAP) {
+        true => CapError::Limit(why),
+        false => invalid(why),
+    };
+    let wrapped = wrap(&entry, code, room).map_err(refused)?;
     let files = BTreeMap::from([(entry.clone(), wrapped.code)]);
     let source = Source::Files(Arc::new(files));
     let build = Program::build(&source, &entry, false, false, Some(room), |name| {
         contract(app, name)
     });
-    let mut program = build.map_err(invalid)?;
+    let mut program = build.map_err(refused)?;
     program.wrapped(&entry, wrapped.map);
     // The sandbox, whatever backend trusted modules run on; evals are on, so strings compile.
     let backend = crate::backend::choose(true).map_err(|e| CapError::Failed(e.to_string()))?;

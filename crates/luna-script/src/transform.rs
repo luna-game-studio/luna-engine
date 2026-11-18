@@ -65,6 +65,9 @@ impl Budget for Room {
     }
 }
 
+/// How each refusal for want of memory ends: what the module's memory cap leaves is less.
+pub(crate) const PAST_CAP: &str = "than the module's memory cap leaves";
+
 /// Parses `source`, the text of file `path`, as `goal`, with the parse's memory taken from
 /// `budget` and no deeper than the thread's stack left holds. An error is the JS engine's
 /// wording with the position in the file.
@@ -92,7 +95,7 @@ pub(crate) fn parse<'a>(
             left.unwrap_or(0) >> 10
         ),
         Error::Exhausted(Exhausted::Memory) => {
-            format!("{path} takes more memory to read than the module's memory cap leaves")
+            format!("{path} takes more memory to read {PAST_CAP}")
         }
         Error::Exhausted(why) => format!("parsing {path} stopped: {why:?}"),
     })

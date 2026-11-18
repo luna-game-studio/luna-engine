@@ -78,7 +78,7 @@ impl ScriptModule {
         // made from its library once that is linked.
         let rust = luna_tsc::rust::specifier(name);
         // A sandboxed module's files are read within its memory cap.
-        let room = (self.sandboxed).then_some((self.manifest.limits.memory_mb as usize) << 20);
+        let room = (self.sandboxed).then_some(crate::source::room(self.manifest.limits.memory_mb));
         let program = Program::build(
             &self.source,
             &self.entry,

@@ -481,3 +481,12 @@ fn eval_code_starting_with_a_hashbang_is_refused_saying_so() {
         "{why}"
     );
 }
+
+#[test]
+fn an_eval_whose_code_takes_more_memory_to_read_than_it_has_hits_a_limit() {
+    let mut app = eval_app();
+    let code = "(() => 0);".repeat(150_000);
+    let why = eval_with(&mut app, &code, json!({ "memory_mb": 1 })).unwrap_err();
+    assert!(matches!(why, CapError::Limit(_)), "{why:?}");
+    assert!(why.to_string().contains("memory"), "{why}");
+}

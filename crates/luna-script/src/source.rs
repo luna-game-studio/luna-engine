@@ -10,7 +10,7 @@ use luna_js::syntax::{Budget, Unbounded};
 
 use crate::edit::EditMap;
 use crate::transform::{
-    Rewrite, Room, Throw, ToolMap, author, is_typescript, line_col, remap, tool_map,
+    PAST_CAP, Rewrite, Room, Throw, ToolMap, author, is_typescript, line_col, remap, tool_map,
     transform_with, typescript,
 };
 
@@ -48,7 +48,7 @@ impl Source {
             Source::Files(files) => files.get(path).map(|t| t.len() as u64),
         };
         let size = usize::try_from(size.unwrap_or(0)).unwrap_or(usize::MAX);
-        (budget.take(size)).map_err(|_| format!("`{path}` is larger than the module's memory"))
+        (budget.take(size)).map_err(|_| format!("`{path}` is larger {PAST_CAP}"))
     }
 
     fn has(&self, path: &str) -> bool {
@@ -126,6 +126,12 @@ pub(crate) struct Program {
     room: Option<usize>,
     /// Per file, by path: the map from its text back to the code it wraps.
     wrapped: HashMap<String, EditMap>,
+}
+
+/// The bytes of a memory cap of `memory_mb` MiB, at most what a 32-bit target addresses, so a
+/// cap reads the same natively and on the web.
+pub(crate) fn room(memory_mb: u32) -> usize {
+    (u64::from(memory_mb) << 20).min(u32::MAX.into()) as usize
 }
 
 /// A failing import's text: the file, the specifier and why.
@@ -307,5 +313,19 @@ impl Program {
             Some((file, line, col)) => (file, line as usize, col as usize),
             None => (path.to_string(), line, col),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::room;
+
+    #[test]
+    fn a_memory_cap_is_the_same_number_of_bytes_on_every_target() {
+        assert_eq!(room(1), 1 << 20);
+        assert_eq!(room(4095), 4095 << 20);
+        // No more than a 32-bit target addresses, there and natively alike.
+        assert_eq!(room(4096), u32::MAX as usize);
+        assert_eq!(room(u32::MAX), u32::MAX as usize);
     }
 }
