@@ -38,15 +38,17 @@ impl Source {
         }
     }
 
-    /// The size in bytes of the file at `path`, when it is one of the module's.
-    fn size(&self, path: &str) -> Option<u64> {
-        match self {
-            Source::Dir(dir) => {
-                let p = dir.join(luna_app::module_path(path)?);
-                std::fs::metadata(p).ok().map(|m| m.len())
-            }
+    /// Charges the text of the file at `path`, by its size, to `budget`: an error when it is
+    /// past what is left. A file that is not there is charged nothing; its read says why.
+    fn charge(&self, path: &str, budget: &mut dyn Budget) -> Result<(), String> {
+        let size = match self {
+            Source::Dir(dir) => luna_app::module_path(path)
+                .and_then(|p| std::fs::metadata(dir.join(p)).ok())
+                .map(|m| m.len()),
             Source::Files(files) => files.get(path).map(|t| t.len() as u64),
-        }
+        };
+        let size = usize::try_from(size.unwrap_or(0)).unwrap_or(usize::MAX);
+        (budget.take(size)).map_err(|_| format!("`{path}` is larger than the module's memory"))
     }
 
     fn has(&self, path: &str) -> bool {
@@ -167,25 +169,22 @@ impl Program {
             if program.code.contains_key(&path) {
                 continue;
             }
+            // A file and its source map share the module's memory: each text is charged
+            // before it is read.
+            let mut budget = program.budget();
+            source.charge(&path, &mut *budget)?;
             let text = source.read(&path)?;
             let t = transform_with(&path, &text, &[], program.compiled, &mut *program.budget())?;
             if let Some(why) = &t.from_string {
                 return Err(why.clone());
             }
             if let (true, Some(url)) = (path.ends_with(".js"), &t.map_url) {
-                let mut budget = program.budget();
                 let maps = &mut program.maps_read;
-                let room = program.room;
-                let beside = |url: &str| {
+                let beside = |url: &str, budget: &mut dyn Budget| {
                     let file = source.relative(&path, url);
                     let outside = format!("`{url}` is not a file in the module's directory");
                     let file = file.map_err(|_| outside)?;
-                    // Not read at all when its text alone is past the module's memory.
-                    if room.is_some_and(|r| source.size(&file).is_some_and(|n| n > r as u64)) {
-                        return Err(format!(
-                            "`{file}` is larger than the module's memory may hold"
-                        ));
-                    }
+                    source.charge(&file, budget)?;
                     let text = source.read(&file)?;
                     maps.push(file.clone());
                     Ok((text, file))

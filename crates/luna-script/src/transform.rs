@@ -842,11 +842,12 @@ pub(crate) fn author(tool: &ToolMap, line: u32, col: u32) -> Option<(String, u32
 
 /// The source map a tool left for a `.js` file whose source map comment gives `url`, with
 /// the file the map is in when it is one: `Err` when the map cannot be had. `read` reads the
-/// file a URL names, a path from the `.js` file, and gives its text and its path from the
-/// module's directory.
+/// file a URL names, a path from the `.js` file, charging its text to the budget it is given
+/// before reading it, and gives its text and its path from the module's directory. An inline
+/// map's text is charged to `budget` before it is decoded.
 pub(crate) fn tool_map(
     url: &str,
-    read: impl FnOnce(&str) -> Result<(String, String), String>,
+    read: impl FnOnce(&str, &mut dyn Budget) -> Result<(String, String), String>,
     budget: &mut dyn Budget,
 ) -> Result<(SourceMap, Option<String>), String> {
     let (json, file, named) = match url.strip_prefix("data:") {
@@ -854,6 +855,11 @@ pub(crate) fn tool_map(
             let payload = data
                 .strip_prefix("application/json;")
                 .and_then(|d| d.split_once("base64,"));
+            if let Some((_, b)) = payload {
+                let decoded = b.len() / 4 * 3;
+                let charged = budget.take(decoded);
+                charged.map_err(|_| "its inline source map is larger than the module's memory")?;
+            }
             let bytes = payload.and_then(|(_, b)| base64(b));
             let json = bytes.and_then(|b| String::from_utf8(b).ok());
             let why = "its inline source map is not base64 JSON in a `data:` URL";
@@ -861,7 +867,8 @@ pub(crate) fn tool_map(
         }
         None => {
             let path = percent_decoded(url);
-            let (json, file) = read(&path).map_err(|why| format!("its source map: {why}"))?;
+            let (json, file) =
+                read(&path, budget).map_err(|why| format!("its source map: {why}"))?;
             (json, Some(file), format!("source map `{path}`"))
         }
     };

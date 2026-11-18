@@ -3394,6 +3394,7 @@ dependencies = [
  "luna-test-counter-library",
  "luna-tsc",
  "rayon",
+ "serde",
  "serde_json",
  "wasm-bindgen",
 ]

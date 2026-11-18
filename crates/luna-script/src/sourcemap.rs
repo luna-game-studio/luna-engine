@@ -1,8 +1,10 @@
 //! Version 3 source maps, as the tools that write a module's JavaScript leave them: read, and
 //! looked up from a position of the JavaScript to the author's file and position.
 
+use std::fmt;
+
 use luna_js::syntax::Budget;
-use serde_json::Value;
+use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 /// A segment of the generated file: its `(line, column)` and the `(source, line, column)` it
 /// comes from, all from 0; a segment that maps to nothing has none.
@@ -56,26 +58,104 @@ fn vlq(segment: &[u8]) -> Option<Vec<i64>> {
 /// Why a map is not read: what reading it takes is past what the module may take.
 const TOO_LARGE: &str = "it takes more memory than the module may have";
 
+/// The fields of a map luna reads; the others (`names`, `sourcesContent`, …) are skipped
+/// without being kept.
+#[derive(Default)]
+struct Fields {
+    version: Option<u64>,
+    sources: Vec<String>,
+    root: Option<String>,
+    mappings: Option<String>,
+    sections: bool,
+}
+
+/// Reads a map's top-level object, its `sources` within `0`.
+struct Top<'b>(&'b mut dyn Budget);
+
+impl<'de> Visitor<'de> for Top<'_> {
+    type Value = Fields;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a source map's object")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Fields, A::Error> {
+        let mut out = Fields::default();
+        while let Some(key) = map.next_key::<String>()? {
+            match key.as_str() {
+                "version" => out.version = map.next_value()?,
+                "sources" => out.sources = map.next_value_seed(Sources(&mut *self.0))?,
+                "sourceRoot" => out.root = map.next_value()?,
+                "mappings" => out.mappings = map.next_value()?,
+                "sections" => {
+                    map.next_value::<IgnoredAny>()?;
+                    out.sections = true;
+                }
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Reads `sources`, each string charged to `0` as it is read, and the list as it grows.
+struct Sources<'b>(&'b mut dyn Budget);
+
+impl<'de> DeserializeSeed<'de> for Sources<'_> {
+    type Value = Vec<String>;
+
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Vec<String>, D::Error> {
+        d.deserialize_seq(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Sources<'_> {
+    type Value = Vec<String>;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a list of sources")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<String>, A::Error> {
+        let mut out: Vec<String> = Vec::new();
+        while let Some(s) = seq.next_element::<Option<String>>()? {
+            let s = s.unwrap_or_default();
+            let grow = match out.len() == out.capacity() {
+                true => out.capacity().max(8),
+                false => 0,
+            };
+            let bytes = s
+                .len()
+                .saturating_add(grow.saturating_mul(size_of::<String>()));
+            let taken = self.0.take(bytes);
+            taken.map_err(|_| de::Error::custom(TOO_LARGE))?;
+            out.reserve_exact(grow);
+            out.push(s);
+        }
+        Ok(out)
+    }
+}
+
 impl SourceMap {
-    /// Reads a map from its JSON, with what that takes from `budget`: the JSON's values, about
-    /// its text's size, and the segments, as their list's capacity grows. An index map
-    /// (`sections`) is refused.
+    /// Reads a map from its JSON, whose text the caller has charged, with what reading it
+    /// takes from `budget`: its sources as they are read, and its segments, as their list's
+    /// capacity grows. An index map (`sections`) is refused.
     pub(crate) fn from_json(json: &str, budget: &mut dyn Budget) -> Result<SourceMap, String> {
-        budget.take(json.len()).map_err(|_| TOO_LARGE)?;
-        let map: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
-        if map.get("sections").is_some() {
+        let mut de = serde_json::Deserializer::from_str(json);
+        let map = de.deserialize_map(Top(&mut *budget));
+        let map = map
+            .and_then(|m| de.end().map(|()| m))
+            .map_err(|e| e.to_string())?;
+        if map.sections {
             return Err("an index map (`sections`) is not read".into());
         }
-        if map["version"] != 3 {
+        if map.version != Some(3) {
             return Err("it is not a version 3 source map".into());
         }
-        let strings = |key: &str| -> Vec<String> {
-            let list = map[key].as_array().into_iter().flatten();
-            list.map(|s| s.as_str().unwrap_or_default().to_string())
-                .collect()
-        };
-        let sources = strings("sources");
-        let mappings = map["mappings"].as_str().ok_or("it has no `mappings`")?;
+        let sources = map.sources;
+        let mappings = map.mappings.as_deref().ok_or("it has no `mappings`")?;
         let mut tokens = Vec::new();
         let (mut source, mut src_line, mut src_col) = (0i64, 0i64, 0i64);
         for (line, text) in mappings.split(';').enumerate() {
@@ -109,7 +189,7 @@ impl SourceMap {
         tokens.sort_by_key(|t| (t.0, t.1));
         Ok(SourceMap {
             sources,
-            root: map["sourceRoot"].as_str().map(str::to_string),
+            root: map.root,
             tokens,
         })
     }
