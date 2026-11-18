@@ -1,6 +1,6 @@
 # luna's JavaScript engine: `luna-js`, its typed tier, and the web
 
-Resolves the design ticket #461 of map #396. The decisions it turns into a design are the user's and the lead's of 2026-11-14 on #396 ("Decisions (user and lead)"), and the user's of 2026-11-15 that anchors the engine to ECMAScript 2025 where it was ECMAScript 2026 (ADR 0054); the evidence is the research of #459 ([a JavaScript engine of luna's own](../research/js-engine.md), "engine §n") and #460 ([a JIT for luna's JavaScript engine](../research/js-jit.md), "jit §n"), and the earlier [backends](../research/script-language-backends.md) ("backends §n") and [scripting](../research/scripting.md) ("RES §n") research. Written against [`scripting.md`](scripting.md) as built (S1–S13), [`compiled-scripts.md`](compiled-scripts.md) as built (T1–T3) and [`localization.md`](localization.md) (the ICU4X crates `luna-i18n` uses). Decision records: [ADR 0050](../adr/0050-luna-runs-javascript-on-its-own-engine-modeled-on-official-quickjs.md) (the engine), [ADR 0054](../adr/0054-luna-js-is-anchored-to-ecmascript-2025.md) (its edition), [ADR 0051](../adr/0051-luna-s-jit-is-a-typed-tier-that-compiles-what-the-compiler-types.md) (the typed tier), [ADR 0052](../adr/0052-on-the-web-trusted-scripts-run-on-the-browser-s-engine-and-sandboxed-ones-on-luna-js.md) (the web), [ADR 0053](../adr/0053-the-compiler-reads-javascript-as-tools-emit-it.md) (the compiler's input), [ADR 0055](../adr/0055-luna-reads-only-javascript-with-a-parser-of-its-own.md) (a parser of luna's own, JavaScript only; its design is [`js-syntax.md`](js-syntax.md)). Slices: [`js-engine-slices/`](js-engine-slices/) (§19).
+Resolves the design ticket #461 of map #396. The decisions it turns into a design are the user's and the lead's of 2026-11-14 on #396 ("Decisions (user and lead)"), and the user's of 2026-11-15 that anchors the engine to ECMAScript 2025 where it was ECMAScript 2026 (ADR 0054); the evidence is the research of #459 ([a JavaScript engine of luna's own](../research/js-engine.md), "engine §n") and #460 ([a JIT for luna's JavaScript engine](../research/js-jit.md), "jit §n"), and the earlier [backends](../research/script-language-backends.md) ("backends §n") and [scripting](../research/scripting.md) ("RES §n") research. Written against [`scripting.md`](scripting.md) as built (S1–S13), [`compiled-scripts.md`](compiled-scripts.md) as built (T1–T3) and [`localization.md`](localization.md) (the ICU4X crates `luna-i18n` uses). Decision records: [ADR 0050](../adr/0050-luna-runs-javascript-on-its-own-engine-modeled-on-official-quickjs.md) (the engine), [ADR 0054](../adr/0054-luna-js-is-anchored-to-ecmascript-2025.md) (its edition), [ADR 0051](../adr/0051-luna-s-jit-is-a-typed-tier-that-compiles-what-the-compiler-types.md) (the typed tier), [ADR 0052](../adr/0052-on-the-web-trusted-scripts-run-on-the-browser-s-engine-and-sandboxed-ones-on-luna-js.md) (the web), [ADR 0053](../adr/0053-the-compiler-reads-javascript-as-tools-emit-it.md) (the compiler's input), [ADR 0055](../adr/0055-luna-reads-only-javascript-with-a-parser-of-its-own.md) (a parser of luna's own, JavaScript only; its design is [`js-syntax.md`](js-syntax.md)), [ADR 0056](../adr/0056-luna-js-s-interpreter-core-holds-bounded-audited-unsafe.md) (the interpreter core's `unsafe`, §5.15). Slices: [`js-engine-slices/`](js-engine-slices/) (§19).
 
 Today luna interprets scripts on QuickJS-NG through rquickjs, natively and in the engine's wasm module, on V8 natively behind the off-by-default feature `v8`, and on the browser's engine for trusted modules on the web; `luna-tsc` compiles what it can type to Rust (T1–T3). This document replaces QuickJS-NG and V8 with `luna-js`, an engine of luna's own in Rust modeled on the official QuickJS, conforming to ECMAScript 2025 and ECMA-402 12th edition; gives luna a JIT that compiles what the compiler types; and says what changes for the compiler.
 
@@ -11,7 +11,7 @@ Today luna interprets scripts on QuickJS-NG through rquickjs, natively and in th
 1. **`luna-js` follows official QuickJS** (Bellard, master at a pinned commit): its object model, atoms, 8- and 16-bit strings, NaN-boxed values with an int32 fast path, reference counting with cycle removal, and its regular-expression, Unicode and number libraries ported (MIT). ECMA-262 and ECMA-402 decide correctness; QuickJS decides what they leave open (§1).
 2. **Departures, each for a reason**: a front end of its own that builds a tree, `luna_js::syntax`, shared with `luna-tsc` and `luna-script` (§4; oxc until X3, ADR 0055); register bytecode with feedback slots and inline caches (§5); luna's limits, counted the same on every target (§12); `Math`'s transcendentals are `libm`, the functions compiled code calls (§7).
 3. **Scope: all of ECMAScript 2025** (Annex B, `with`, direct `eval`, realms, `SharedArrayBuffer`, `Atomics`, proper tail calls) **plus ECMA-402 12th edition** over the ICU4X crates `luna-i18n` uses (§9–§11). ES2026's seven additions wait until the baseline moves (§1.1, ADR 0054), and Temporal for ES2027. luna's pruning of script globals stays above the engine.
-4. **Memory is QuickJS's**: reference counts free a value when it dies; a cycle pass, triggered by an accounted size equal on every target, removes cycles; weak collections are ephemerons. `unsafe` lives in one audited module (§6).
+4. **Memory is QuickJS's**: reference counts free a value when it dies; a cycle pass, triggered by an accounted size equal on every target, removes cycles; weak collections are ephemerons. `unsafe` lives in three audited modules: `heap`, and the interpreter core's register stack and dispatch loop (§6.6, ADR 0056).
 5. **One implementation of JavaScript's numbers**: the leaf crate `luna-js-num` holds ToInt32 and its kin, Number-to-string and string-to-number (QuickJS's `dtoa` ported) and the `libm` calls; `luna-js` and compiled code both call it (§7).
 6. **Checked twice**: test262 at `2e58f87d83` (2026-11-11) filtered to ES2025's features and ECMA-402 12th edition's, with known failures that may only shrink; official QuickJS built for tests as a differential oracle (§14).
 7. **Limits**: fuel charged at back-edges, calls and by every long built-in; memory as accounted size; stack as slots of the value stack and native re-entries. Out of fuel or memory ends the call uncatchably with `LIMIT`; the counts are the same natively and in wasm32 (§12).
@@ -19,7 +19,7 @@ Today luna interprets scripts on QuickJS-NG through rquickjs, natively and in th
 9. **The web** (ADR 0052): trusted modules on the browser's engine, sandboxed modules and `script.eval` on `luna-js` in the wasm module (§15).
 10. **The typed tier** (ADR 0051): Cranelift natively and WebAssembly on the web lower the compiler's typed IR at load into an in-memory module library linked by fingerprint; on in development and editor builds, a project setting for shipping; none on iOS and consoles; sandboxed code interpreted only; untyped code gets inline caches, and a baseline JIT only past 2 ms a frame of untyped script time (§16).
 11. **The compiler reads JavaScript** (ADR 0053), its reference becomes `luna-js`, and T4–T6 go on, unblocked: the boundary still copies by type (§17).
-12. **Order**: V8 leaves in the first slice (E0); `luna-js` grows phase by phase to the switch, where QuickJS-NG leaves (Q2); Intl, speed, the typed tier and the compiler follow or run beside it. 55 new slices, about 143k lines (§19); ADR 0055 adds six (X1–X3, Y1–Y3), about 26k lines, which replace oxc.
+12. **Order**: V8 leaves in the first slice (E0); `luna-js` grows phase by phase to the switch, where QuickJS-NG leaves (Q2); Intl, speed, the typed tier and the compiler follow or run beside it. 55 new slices, about 143k lines (§19); ADR 0055 adds six (X1–X3, Y1–Y3), about 26k lines, which replace oxc; ADR 0056 adds four (V1–V4), about 10.5k lines, which rebuild the interpreter's core to official QuickJS's speed (§5.15).
 
 ## 1. Anchors
 
@@ -87,6 +87,8 @@ The research measured the directory-level core scope of ES2026, not ES2025, at 4
 | Fuel | the work budget; one unit per back-edge and call, and charges by long built-ins | §12.1 |
 | Accounted size | the bytes a runtime counts for memory caps and collection triggers, from fixed per-kind sizes equal on every target | §6.5 |
 | Oracle | official QuickJS at the pin, built for tests only | §14.2 |
+| Interpreter core | the dispatch loop and the register stack, which hold `unsafe` with `heap` (ADR 0056), and the verifier they rely on | §5.15 |
+| Meter | the one counter the core charges fuel from on its hot path; debts trip it | §5.15.6 |
 | Known failure | a test262 test in scope that fails, with its reason | §1.3 |
 | Typed tier | the JIT: the compiler's typed IR lowered at load to machine code or WebAssembly | §16 |
 
@@ -103,6 +105,8 @@ The research measured the directory-level core scope of ES2026, not ES2025, at 4
 | `luna-script-rt` | re-exports `luna-js-num` for compiled code (K2) | in module libraries |
 
 *Amended by ADR 0055:* the parser is `luna-js`'s module `syntax` (`js-syntax.md` §3), and the crates are merged last (#520): `luna-js-rt` (`luna-js-num` and `luna-script-rt`), `luna-js2rs` (`luna-tsc` and `luna-jit`, the typed tier behind the feature `jit`), `luna-js` and `luna-script` as they are, the oracle in `tools/js-oracle/`; dependencies run `luna-js-rt` ← `luna-js` ← `luna-js2rs` ← `luna-script` (`js-syntax.md` §3.1).
+
+*Amended by ADR 0056:* `heap` holds `unsafe` with `interp::core::stack` and `interp::core::run` (the register stack and the dispatch loop, §5.15), not alone.
 
 `luna-js`'s modules, with the code each holds (estimates for slicing, §19):
 
@@ -349,6 +353,176 @@ Measured on the Intel Core i5-14490F (Arc B580), release, each number the median
 
 What is left is the interpreter's cost per instruction, spread over the loop (the empty loop's four instructions take 19 ns, QuickJS's six 9.3 ns; the kernel's 33 instructions a row about 7 ns each): the integrate system's profile has no function above a few percent outside `fast` itself (register reads and writes with their reference counts, the NaN-box tests, the bounds checks, the instruction copy), and combat's and agents' are calls (`call_op`, the frame set-up), object allocation and `define_own_property`, `Map` lookups and reference counting. Closing the gates needs a different value and frame model (unboxed numbers in registers, frames without reference-counted registers, threaded dispatch), which the typed tier and the compiler already give the code they type; the next step is decided with `interpreted_ms` (ADR 0051).
 
+*Decided 2026-11-17 (ADR 0056):* the user chose that next step: the interpreter core of §5.15, with bounded, audited `unsafe`, to official QuickJS's speed first; a baseline JIT stays where ADR 0051 put it.
+
+### 5.15 The interpreter core (package 16, ADR 0056)
+
+Package 11 left `luna-js` 1.8–3.8× slower than official QuickJS per operation and 2.4–3.9× on the shapes (§5.14), with the cost spread over every instruction. The user decided on 2026-11-17 to allow bounded, audited `unsafe` in the interpreter's core (ADR 0056) and to reach official QuickJS's speed before anything else; a baseline JIT stays where ADR 0051 put it. This section is the design of that core, built by package 16 (slices V1–V4, §19.4). It was written against official QuickJS at the pin (`quickjs.c`: `JS_CallInternal` :18239, its computed goto :18254–18277, `OP_get_loc` :19028, `OP_goto` :19319, `GET_FIELD_INLINE` :19722, `OP_add` :20311; `quickjs.h` :55–70 and :155–175 for the value), `luna-js` as package 11 left it (`interp/mod.rs` `run` :384, `fast` :662, `call_quick` :880; `runtime.rs` `charge_quick` :303 and `owes` :437; `heap/mod.rs` `Header` :251, `retain` :374, `release` :661, `Heap::payload` :903; `bytecode.rs` `Insn` :777), and V8's interpreter and object model where its ideas fit an interpreter (§5.15.9, sources in §5.15.13).
+
+#### 5.15.1 Where the time goes
+
+The empty loop is four instructions a turn on `luna-js` at 19.2 ns and six on official QuickJS at 9.3 ns: about 4.8 ns an instruction against 1.5. Read from the code, each of `luna-js`'s instructions pays for:
+
+| What | `luna-js` after package 11 | Official QuickJS |
+|---|---|---|
+| Fetch | the 28-byte decoded `Insn` copied out of `Code::insns`, its index bounds-checked; `ic.fast` tested | the opcode byte at `pc`, operands read in place at fixed offsets |
+| Dispatch | a `match` on `Fused`, then a `match` on `Op`; anything not fast leaves `fast` with `None` and is matched again by `step` | `goto *dispatch_table[*pc++]`, one indirect jump at the end of every handler (`DIRECT_DISPATCH`; a `switch` on Emscripten) |
+| A register | `self.stack[base + a[i]]`: a bounds check on a `Vec` reached through `&mut self` | `var_buf[idx]`, `sp[-1]`: a pointer kept in a machine register |
+| A value written | the old value dropped: tag test, then a count given back with a test for shared cells | `set_value`: the same tag test and `JS_FreeValue` |
+| A value copied | a count taken, with a test for shared cells and for overflow | `JS_DupValue`: a tag test and an increment |
+| A payload | the vtable's address compared (its `TypeId` after), then the cell's heap compared with this heap (`Heap::owns`, in release builds since package 11) | `JS_VALUE_GET_OBJ`: the pointer |
+| A back edge or call | `charge_quick`: `charging`, the fuel, six sources of debt (`owed`, `out_of_room`, the atoms', the shapes', the heap's walked cells and over-cap mark, the heap's dead cells), the stop flag (an atomic), then `fuel` and `used` both written | `js_poll_interrupts`: one counter decremented, a call every 10,000 |
+| An inline cache hit | the hit counted in `ic.stats` (a `Cell` read and written, in release builds) | no cache (`find_own_property` hashes the atom into the shape) |
+| A call | a `Frame` of 80 bytes pushed with five counted fields (the code, the function, `this`, `new.target`, the caller's realm) and the generator; the stack resized; every argument cloned into the callee's registers and dropped later; the realm swapped | an `alloca`'d frame on the C stack; `arg_buf` points at the caller's values unless too few were passed; `cur_func` not counted |
+
+Official QuickJS counts references as `luna-js` does, also on every local read (`OP_get_loc` duplicates the value); the difference is everything around the count. The core removes the rows above, each slice measured against the gates of §5.15.12.
+
+#### 5.15.2 Values and registers
+
+- **The value stays as it is** (§6.7): 64 bits, NaN-boxed, int32 its own tag, a cell's pointer keeping its provenance, the same layout on every target. The typed tier and compiled code read it (§16), and its int32 tag is what V8's Smi gives V8 (§5.15.9), so no change of tagging pays for itself.
+- **Registers own their values; reads borrow.** An operator, a comparison, a branch, a property read's object and key, an element read's array and index read their registers in place (a `&Value` from the frame's pointer), taking no count. A register written gives back its old value's count; the test is the tag, and the release's slow part (the free) stays out of line, as now.
+- **Moves that end an owner take no count.** A call's arguments are already where the callee reads them (§5.15.3); a returned value moves from the callee's register into the caller's; a register whose value the compiler knows is dead after the instruction (a call's window, a temporary consumed by `Return`, `Throw`, `SetField`'s value operand when it is a temporary) is moved out and left `undefined`. A `Move` between two live registers still takes a count, as `OP_get_loc`'s duplicate does.
+- **No ownership check on the hot path.** A value of another heap can only come in through the embedding API (§13.1), which now checks every value it takes (`Runtime::adopt`, one comparison, as `Heap::owns` is today); inside the engine the check is a debug assertion. A cell a cycle pass emptied gets the vtable of an emptied cell, whose address no payload type has, so `cell_of::<T>()` refuses it with the comparison it already makes, and the general path then panics as `Heap::get` does today (§6.7, "A cell without its payload").
+- **A count's two tests become one**: `retain` tests for a shared cell and for overflow; both are counts at the top of the range (a shared cell's is `u32::MAX`), so one comparison (`count >= u32::MAX - 1`) sends both out of line. The overflow stays a panic in release builds: a runtime without a cap could hold 2^32 − 1 references to one cell.
+
+#### 5.15.3 Frames and calls
+
+- **The register stack is chunks that never move** (`interp::core::stack`): slots in chunks of `STACK_CHUNK` = 16 Ki slots (128 KiB), allocated when a frame first needs one and kept, one spare, after it empties. A frame is a window of one chunk; a frame that does not fit what is left of the current chunk starts the next one, and its window is copied there (bits, no count). A frame larger than a chunk gets a chunk of its own size. The stack limit stays a count of slots in use (`stack_slots`, 256 Ki by default), summed over frames, not chunk capacity, so a recursion fails at the same depth on every target (§12.3); the slots a frame leaves at a chunk's end are not counted. Because no chunk moves, the frame's pointer is valid from the frame's push to its pop, and a native function borrows its arguments in place (below).
+- **A call's window is its frame.** The compiler places a call's operands in consecutive registers at the top of the caller's live registers, `function, new.target, this, arg0 … argN−1`; its register allocator is a stack (`Builder::register` and `top`), so everything above the window is a dead temporary at the call (the verifier checks the window is the top of the registers the instruction may read, §5.15.4). The callee's frame starts at the window: its frame pointer `fp` is the slot of `this`, so `this` is register 0 and the parameters are registers 1 to n, `fp[-1]` is `new.target` (`undefined` for a call, one store) and `fp[-2]` the function. No argument is copied, no count is taken, and `LoadThis` goes: the compiler reads `this` as register 0 in a function that is not an arrow. An arrow's frame gets the `this` and `new.target` its closure kept, written at entry. A script's frame keeps its `Code` in `fp[-2]`.
+- **Too few or too many arguments** (V8 removed its arguments adaptor frame for the same reason, §5.15.9): missing parameters are set to `undefined` when the frame's registers are initialised, as today; arguments past the parameters are given back when the registers above the parameters are initialised, unless the code keeps them all (`arguments`, a rest parameter), in which case they move past the registers first, as `Code::all_args` has them today.
+- **A frame record is plain**: the code (a pointer the function at `fp[-2]` keeps alive), the frame's base, the `pc` to go back to, the register the result goes to, the argument count and a few flags (constructed, a generator's or an async function's); 32 bytes, `Copy`, no `Drop`, on a stack of records beside the register stack. The realm is the function's, read through `fp[-2]` when it is needed; the realm current before a run started (a call from native code) is kept by that run, on the Rust stack. A generator or async function keeps its generator object in a register the compiler reserves. A return moves the result to the caller's register, gives back the callee's registers' counts (the window's included) and pops the record.
+- **Proper tail calls** move the callee's window down over the caller's frame (bits; the caller's registers are given back first), as `TailCall` does with its `Vec` today.
+- **Native functions borrow.** A native function is called with its arguments as a slice of the caller's window, in place: nothing writes the window while the native function runs (re-entries push above it, and the chunk does not move), which the stack module asserts in debug builds. `Call` gives the realm, the host data and `new.target` by reference to the callee in the window (`call.realm()`, `call.data()`), so a native call takes no count. A call site whose feedback saw one native function calls it directly, after comparing the callee with the one it saw (`Math.abs`, `Map.prototype.get`: 98.1 and 121.1 ns against 28.6 and 35.1).
+- **Re-entries are unchanged** in what they count (`MAX_REENTRIES`, `REENTRY_SLOTS`, §12.4): a call from native code pushes its window on the stack's top and runs the loop again on the Rust stack.
+
+#### 5.15.4 Bytecode, run in place, and its verifier
+
+- **One form**: the interpreter runs `Code::bytes`, the compact form §5.6 defined (an opcode byte, operands of one byte, two after `Wide`, four after `ExtraWide`; V8's prefixes are the same idea, §5.15.9), read in place: `pc` is a pointer into the bytes and each handler reads its operands at fixed offsets. The decoded `Insn` array, its `starts` and the fused marks go; `Code`'s accounted size goes back down by 32 bytes an instruction. Each handler exists at three operand scales, generated from one definition, as V8's are.
+- **Jumps are relative byte offsets**, as the bytes have them; positions and handler tables stay byte offsets, now the same offsets the interpreter runs.
+- **Superinstructions are opcodes.** The assembler's peephole pass (moved from package 11's decoder) emits the fused forms as opcodes of their own (`LtJumpIfFalse r, r, off`, `GetGlobalElem`, `MoveMove`, …), where no part but the first is a jump's target; each still charges and records feedback as its parts would, and a part that cannot run fast leaves to the general path at its own offset, as now.
+- **Fewer moves** (after V8's register optimizer, §5.15.9): the compiler forwards a `Move` into the instruction that consumes it when the source is not written in between (`Move t, x; GetField d, t, k` becomes `GetField d, x, k`; package 11's pair counts put `Move→GetField`, `Move→Move` and `Move→Call` among the most frequent, §5.14), and a call's window is filled by the instructions that compute its values rather than by moves.
+- **The verifier** (`bytecode::verify`, safe code, audited with the core): run once when a `Code` is made, it checks every opcode byte, that every instruction's operands are inside the bytes, every register operand below `Code::registers` (the window slots `fp[-1]`, `fp[-2]` named by their own operand kind), every constant index below the pool's length, every feedback slot below the feedback's length, every jump target and handler target the start of an instruction inside the code, that a call's window is the top of the registers the instruction reads, and that the last instruction cannot fall off the end. `Code` is made only by the compiler and only through `verify`, which gives the token the run loop requires. A source the verifier refuses is a compiler bug, reported as an internal error before anything runs.
+- **What the verifier and the frame push prove** is what the core relies on: a register operand is below `registers`, and the frame's window holds `registers` (plus the arguments it keeps) slots inside its chunk, so `fp.add(r)` is in bounds without a check; an operand read is inside the bytes; a jump lands on an instruction.
+
+#### 5.15.5 Dispatch
+
+Stable Rust has no computed goto, and its explicit tail calls (`become`) are not stable on the toolchain used here: rustc 1.99.1 refuses them ("`become` expression is experimental", E0658). The forms were measured on 2026-11-17 in a throwaway crate: the loops `for (let i = 0; i < n; i++) {}` and the same with `s = s + i`, each form running the same six instructions with int32 arithmetic, overflow checks and a release of the overwritten value; A models package 11's loop (a 28-byte instruction copied, a `Vec` of counted values with bounds checks, a `match`, a charge reading five debts and a stop flag), B to E run compact bytes in place with raw registers and one fuel counter. Release, LTO, one codegen unit, pinned to core 4; ns per turn, best of seven runs of 10^8 turns, two runs each (Intel Core i5-14490F; stable rows idle, load 2.8–3.0; nightly rows with another agent's build starting, load about 3):
+
+| Form | empty loop, stable | `s = s + i`, stable | empty loop, nightly | `s = s + i`, nightly |
+|---|---:|---:|---:|---:|
+| A: package 11's form, `match` | 4.32–4.33 | 6.93–7.23 | 4.36 | 6.56–6.62 |
+| B: bytes in place, raw registers, one `match` in a loop | **2.66** | **3.83–3.86** | **2.77** | **3.86–3.87** |
+| C: a table of handler functions, a trampoline loop | 4.78–4.81 | 7.32–7.33 | 5.71–5.72 | 8.52 |
+| D: handlers that tail-call the next (`become`, nightly only) | — | — | 2.89–2.90 | 4.65–4.66 |
+| E: an accumulator (Ignition's model), one `match` | 4.55–4.57 | 12.54–12.57 | 4.62 | 12.66–13.09 |
+
+A in this crate is a model of package 11's loop, not the engine: the engine's empty loop is 19.2 ns (§5.14), where the rest is what §5.15.1 lists beyond the fetch, the registers and the charge (the `fast` path's fallback, the cache statistics, the frame read). What the crate does show: the same work in form B takes 0.61× and 0.55× of A's time, a table of handler functions is slower than a `match` (each handler is a call and a return, and the frame's pointer cannot stay in a register across them), threaded tail calls did not beat the `match` here even where they compile, and the accumulator loses by 2.5–3.3× on arithmetic, which needs three dispatches where the register form needs one.
+
+- **Chosen**: form B, one `match` over the opcode byte in a loop, with the frame pointer, `pc` and the code's base in locals the compiler keeps in registers, handlers inlined into the loop, the general path out of line. It is the fastest form measured, it is stable Rust, and on wasm32 it is a `br_table`. V1 measures it again on the full handler set over the shapes (a toy of six opcodes predicts branches better than 200), against D on nightly as a reference; if `become` is stabilised and wins there by more than 10%, the handlers' one definition takes it. A computed goto is not to be had in Rust; LLVM's tail duplication of the dispatch into the arms is left to the compiler and not relied on.
+- **One definition of the handlers** (a macro the dispatch form expands), so the form can differ per target where measurement says so: wasm32 has no indirect jump but `br_table` and, with the tail-call proposal, `return_call_indirect`. The web build is measured in the browser smoke's engine before its form is fixed (V4).
+- **An accumulator** (Ignition's, §5.15.9) is rejected: it measured 4.55 against 2.66 ns on the empty loop and 12.54 against 3.83 ns on `s = s + i` above, since it trades operand decodes for dispatches, and a dispatch costs more than a decode in a Rust interpreter; Ignition's handlers keep the accumulator in a machine register across the tail calls TurboFan generates, which stable Rust cannot pin. The register bytecode of ADR 0050 stays three-address.
+- **No per-instruction tests outside the handler**: `ic.fast` goes (the general path is run by `testing::without_fast_paths` through a separate entry, not a test in the loop), and the hit counters of `ic.stats` are counted only with the feature `testing`.
+
+#### 5.15.6 Fuel in one counter
+
+- **The hot check is one counter.** `Meter::left` holds the units the fast path may take before anything else is looked at; a back edge or a call is `if left >= n { left -= n } else { slow }`. `used` is derived (what was moved into `left`, less what is left), so a charge writes one word.
+- **Debts trip the counter.** Everything `owes` reads today (owed work, a list without room, the atoms' and shapes' probes past the fourth, cells a cycle pass walked, the cap passed, cells that died with weak holders) sets `left` to zero when it is recorded, moving what it held back to `fuel`: the heap's own debts through its state, which every cell's header reaches (so a free in the fast path trips it), the atoms' and shapes' through `Heap::trip`. The instruction after one that ran on the general path tests `left == 0` and charges `0` then, so what an instruction owes is still paid before the next one runs (§12.4); a fast instruction allocates nothing and owes nothing, as now.
+- **The slow path** is today's `charge`: it pays the debts, reads the stop flag and the cap, draws from the pool in its batches (`BATCH` = 10,000), and moves at most `SLICE` = 4,096 units into `left`. A charge that does not fit uses up what was left, as now, so fuel used is exact.
+- **A stop from another thread** (`Terminator`) is read at each refill, so it lands within 4,096 units of fuel, where it was read at every charge (**departure**: a stop is a matter of time, never of determinism; official QuickJS polls every 10,000 calls and back edges). Nothing a script can count changes: fuel used, the depth reached and the accounted size are the same as on the general path and the same natively and in wasm32.
+- **Making a realm's intrinsics** (`charging` off) sets the meter aside rather than testing a flag at every charge.
+- **A cycle pass is charged to the run it happens in, or to no run.** A pass the engine runs inside a run (an allocation past the threshold, a check near the cap, `$262.gc` called by a script) is that run's work: its walk trips the meter and is paid before the next instruction, as today. A pass with no run (`Runtime::collect` called by the host between runs, and the collect the outermost call runs after a call ended out of memory, once every frame has unwound) is the host's: it charges no fuel and leaves no debt; its walk is bounded by the accounted size the cap bounds, and the host pays it in its own time. Package 11's re-review found the debt such a pass left (about 1.25 units a live cell) charged at the next run's first charge, which charged a run for work done before it began and skewed a timing test; the meter clears what a pass with no run walked when the pass ends. Both are counts, so they are the same natively and in wasm32.
+
+#### 5.15.7 Objects, property access and allocation
+
+- **Slots in the object** (V8's in-object properties and slack tracking, adapted): an object's first slots live in its cell, after the header (`JsObject` with an inline capacity), the rest in an out-of-line vector as today. The inline capacity is decided where the object is made: an object literal's site knows its final shape and takes exactly its count; a `new C` or `Object.create` site starts at the count its last eight objects ended with (V8 tracks seven constructions), kept in its feedback slot; other objects take four. A read of an inline slot is the cell's address plus the slot's offset. The accounted size counts the inline capacity at 8 bytes a slot, as slots are counted today, from the 64-bit layout (§6.5), so the cap is met at the same point on every target.
+- **A literal's final shape** (V8's allocation-site boilerplate, adapted): an object literal of known keys allocates once with the shape it will end with, and its properties are stored into their slots without a transition each; a literal whose keys and values are all constants copies its template's slots (counts taken). It charges and accounts what building it key by key charges (`tests/fast_paths.rs` compares them).
+- **Cells from size classes** (QuickJS's small-block allocator, 2026, adapted): `heap` allocates cells of up to 256 bytes from per-heap free lists by size class in blocks of 64 KiB, freed cells reused in last-in-first-out order; larger cells go to the global allocator. The allocator changes real memory, not the accounted size, and frees stay where and when they are (§6.4).
+- **Stores go megamorphic too**: a write site past its four shapes uses the runtime-wide table by shape and atom that reads use (V8's stub cache keeps both, §5.15.9), where it takes the general path today.
+- **What stays**: shapes with their transitions (V8's hidden classes and transition trees are the same structure), the prototype epoch, fast arrays without holes as the one element kind besides ordinary properties, and feedback allocated with the code that pays for it (§5.14).
+
+#### 5.15.8 Strings, `Map` and `Set`
+
+- **Interned strings compare by address**: string constants and every string used as a property key are the atom table's cells, marked interned. `===`, `switch` and a key's lookup of two interned strings compare their addresses (two different interned strings are unequal: interning makes equal text one cell). The charge row "per 64 code units two strings compare that are not one string" says so for both paths: no units for two interned strings.
+- **Ropes for concatenation** (QuickJS's `JSStringRope`, V8's cons strings): a concatenation past QuickJS's threshold (`JS_STRING_ROPE_SHORT_LEN`, 512 code units) makes a rope cell of its two halves (depth at most 60, QuickJS's `JS_STRING_ROPE_MAX_DEPTH`), flattened by the first operation that reads its units. The concatenation charges a unit and accounts the rope cell; the flattening charges a unit per 64 code units it copies and takes room for the flat string before it allocates, when it happens.
+- **`Map` and `Set` as one ordered hash table** (V8's `OrderedHashTable`, after Close's deterministic hash table; QuickJS's linked records): entries in insertion order in one vector, buckets as indices into it, chains through the entries; a string hashed by its cached hash (§6.7), a number by its bits mixed, an object or a symbol by an id a per-runtime counter gives it the first time it is hashed, kept in its cell, never by an address (an address would make the probes, and so the fuel, differ between runs). Probes past the fourth are charged, as the atom table's are, since a script can make strings collide; the accounted size counts the table's real capacity. Today's `std` table with a random key (`builtins/map.rs`) hashes every string key through SipHash on every lookup.
+
+#### 5.15.9 QuickJS, V8 and luna, idea by idea
+
+| Idea | Official QuickJS | V8 (Ignition and its object model) | `luna-js`'s choice |
+|---|---|---|---|
+| Machine | stack bytecode | registers and an implicit accumulator ([V8-1], `bytecodes.h`'s `ImplicitRegisterUse`) | three-address registers (ADR 0050); the accumulator **rejected**: measured slower here (§5.15.5) |
+| Dispatch | computed goto (`DIRECT_DISPATCH`) | each handler tail-calls the next through the dispatch table (`InterpreterAssembler::Dispatch`, `TailCallBytecodeDispatch`) | **adapted**: one `match` over the opcode byte, measured fastest on stable Rust (§5.15.5); tail calls rejected while `become` is unstable, and not faster than the `match` where it compiles |
+| Operand width | fixed per opcode, short opcodes for common cases | one-byte operands with `Wide` and `ExtraWide` prefixes ([V8-2]) | **adopted**, as the bytes already are; handlers at three scales |
+| Register moves | — | a register optimizer removes transfers ([V8-3]) | **adapted**: `Move` forwarded into its consumer; call windows filled in place |
+| Small integers | int32 tag in the NaN box | Smi tagging; doubles boxed as heap numbers | **kept**: the int32 tag is the Smi; doubles need no box in a NaN box |
+| Overflow | 64-bit add, then a range check | Smi add with an overflow check | **kept**: `checked_add`, the double on overflow |
+| Frame | `alloca`'d per call on the C stack; arguments read where the caller left them | registers in one stack, receiver and arguments at fixed offsets from the frame pointer, no arguments adaptor since 2021 ([V8-4]) | **adapted**: chunks that never move, the call's window as the callee's frame, no copy and no count |
+| Too few or many arguments | copied when too few | no adaptor: `undefined` pushed, extras left on the stack ([V8-4]) | **adopted**: missing ones `undefined`, extras given back or moved past the registers when kept |
+| Calling builtins | the generic C call | short builtin calls: builtins copied near the code so calls are direct ([V8-5]) | the layout trick **rejected** (it is about machine code's distance to builtins); its aim **adapted**: a site that saw one native function calls it directly, arguments borrowed |
+| Interrupts and fuel | a counter, polled every 10,000 | the stack check at function entry and `JumpLoop`, which an interrupt trips by setting the limit (`StackGuard::RequestInterrupt`, `kInterruptLimit`, [V8-13]) | **adapted**: one counter that debts trip; a stop read per slice of 4,096 units |
+| Hidden classes | shapes, hashed per object | maps in a transition tree ([V8-6]) | **kept**: shapes with transitions (§5.14) |
+| In-object properties | a separate property array | in-object fields, sized by slack tracking over seven constructions ([V8-6], [V8-7]) | **adapted**: inline slots sized by the allocation site |
+| Constant fields, field representation | — | const and representation tracking for the optimizing tiers | **rejected**: only optimizing compilers use them, and a NaN box needs no representation |
+| Elements kinds | fast arrays | packed and holey Smi, double and object kinds, transitions toward general ([V8-8]) | **rejected** beyond fast-or-ordinary: a NaN box stores doubles unboxed in any array, and fast arrays have no holes |
+| Literals | built property by property | allocation sites with a boilerplate copied ([V8-9]) | **adapted**: the final shape at once; constant literals copy their template |
+| Feedback vectors | none | allocated lazily, after a budget ([V8-10]) | **rejected**: allocated with the code, counted at the compile that pays (§5.14); no gate measures the memory |
+| Megamorphic access | none | the stub cache by map and name, 4,096 + 1,024 entries ([V8-11]) | **kept** for reads (1,024 entries), **adopted** for writes (V8 keeps a load and a store stub cache, `Isolate::load_stub_cache`, `store_stub_cache`) |
+| String equality | pointer first, then contents | internalized strings compare by pointer | **adopted** for interned strings, the charge row rewritten for both paths |
+| Concatenation | ropes (`JS_TAG_STRING_ROPE`) | cons and sliced strings | **adopted**: ropes, flattened when read; slices **rejected** (no gate measures substrings) |
+| `Map`, `Set` | hash chains over linked records | `OrderedHashTable` after Close's deterministic hash table ([V8-12]) | **adopted**: one ordered table, string hashes cached, probes past the fourth charged |
+| Small allocations | a small-block allocator (2026) | bump allocation in a moving young generation | **adapted**: size classes in `heap`; no moving collector (ADR 0050) |
+
+#### 5.15.10 What stays: the sandbox's rules
+
+- **Work is charged when it happens**: the core charges a back edge and a call before it runs them, and pays debts after the instruction that made them, before the next (§5.15.6); a cycle pass with no run is the host's and is never carried into the next run. Flattening a rope, a probe past the fourth and a cycle pass are charged where they happen.
+- **Room before allocating, by real capacity**: inline slots, ropes' flat strings, the ordered tables and the register stack's chunks are sized by what they allocate. The chunks are bounded by `stack_slots`, not counted in the accounted size, as the value stack is not today (§12.4).
+- **The same counts natively and in wasm32**: the web build runs the same core; `tests/cross_target.rs`'s programs give the same fuel, depths, accounted sizes and cycle passes, now also through calls that start a chunk, ropes, inline slots and the ordered tables.
+- **Terminations are never swallowed**: the core's unwind is today's (§12.4): a termination leaves every frame without looking at a handler, through re-entries.
+- **Fast and slow paths charge the same**: `testing::without_fast_paths` runs every instruction through the general path, which is safe code; fuel, depth and accounted size are equal both ways over the shapes, the oracle's corpus and V8-v7.
+
+#### 5.15.11 The unsafe code and its guards
+
+- **Where**: `heap` (as today, and the size-class allocator and inline slots), `interp::core::stack` (chunks, windows, the frame pointer, register reads and writes) and `interp::core::run` (the dispatch loop: operands read in place, registers through `fp`, the handlers' tail calls if that form is chosen). `bytecode::verify` and the frame push are the safe code they rely on. Every other module forbids `unsafe`; `tests/unsafe_scope.rs` lists the files that hold `unsafe` and the count of blocks in each, and fails when either changes without the list.
+- **Each block** has its `// SAFETY:` comment naming the check that makes it sound; `clippy::undocumented_unsafe_blocks` and `clippy::multiple_unsafe_ops_per_block` are denied in the three modules.
+- **Miri** (Tree Borrows, and Stacked Borrows where it passes): `tests/core.rs` (calls, tail calls, closures, exceptions through frames, generators suspended and resumed, frames that start a chunk, re-entries, native functions reading their borrowed arguments), `tests/calls.rs` without its 10,000-frame tests, and the fixtures `closures`, `arguments`, `this`, `functions`, natively and on `i686-unknown-linux-gnu`.
+- **Debug builds** assert every unchecked register read against `registers`, the slot count at every push and pop, that nothing writes a native call's window, and counts at every free; the generator's bounded run is in `cargo test` in the dev profile, its long run once in each profile.
+- **The program fuzzer against the oracle**: no difference in the bounded run, and in a long run of at least 600 s on 8 threads before the merge.
+- **Mutation tests on charge points**: the back edge's and the call's charge, the trip check after a general-path instruction, the refill, each debt source's trip and the rope's flattening charge are each mutated (removed, doubled, moved after the work); a test fails for each, and the list and the tests that catch them are recorded here when V4 is done.
+- **AddressSanitizer** (nightly, natively) runs the oracle's corpus and the core's tests once, in V4.
+
+#### 5.15.12 Gates
+
+Measured on the Intel Core i5-14490F (Arc B580), release, pinned to cores 0–11, no other test running, official QuickJS through `luna-js-oracle` in the same process run; the machine and its load are named beside every number recorded. Relative gates hold on any machine.
+
+| Gate | How it is measured | Owner |
+|---|---|---|
+| kernel ≤ 1.0×, combat ≤ 0.75×, agents ≤ 1.0× official QuickJS | `tests/shapes.rs` (P1's): median of 50 frames after 10 warm-up, best of five runs, engines in turn | V1 (kernel), V2 (agents), V3 (combat) |
+| V8-v7 ≥ official QuickJS's score | `tests/v8_v7.rs` (P3's): the suite's own scoring, both in one process | V4 |
+| the eleven operations of §5.14: geometric mean ≤ 1.0× official QuickJS, none above 1.5× | `tests/ops.rs` (new): each in `for (let i = 0; i < 200000; i++)` inside a function, best of five runs of the median of ten frames, both engines in one process | V4 (recorded by every slice) |
+| the 100k-row system ≤ 10 ms a frame | `luna-script`'s `tests/gate.rs` (P2's) | V2 |
+| an API call from a chunk ≤ 0.74 µs | `luna-script`'s gate (H3's) | V2 |
+| measuring interpreted time adds ≤ 1% | `luna-script`'s `tests/timing.rs` (P3's) | V4 |
+| fuel, depth and accounted size equal on both paths and on both targets | `tests/fast_paths.rs`, `tests/cross_target.rs` | every slice |
+| test262 in scope, the oracle's corpus, the generator's bounded run | as in every slice | every slice |
+| `unsafe` only where ADR 0056 allows, every block commented | `tests/unsafe_scope.rs`, clippy | V1 |
+
+#### 5.15.13 Sources
+
+- **[V8-1]** R. McIlroy, "Firing up the Ignition interpreter", V8 blog, 2016-08-23, https://v8.dev/blog/ignition-interpreter ("A special accumulator register is an implicit input and output register for many bytecodes").
+- **[V8-2]** v8/v8 `main`, `src/interpreter/bytecodes.h` (`Wide`, `ExtraWide`, `OperandScale`, `ImplicitRegisterUse`); `src/interpreter/interpreter-assembler.cc` (`InterpreterAssembler::Dispatch`, `DispatchToBytecodeHandlerEntry`, `TailCallBytecodeDispatch`), read 2026-11-17.
+- **[V8-3]** v8/v8 `main`, `src/interpreter/bytecode-register-optimizer.h`: "An optimization stage for eliminating unnecessary transfers between registers".
+- **[V8-4]** V. Gomes, "Faster JavaScript calls", V8 blog, 2021-02-15, https://v8.dev/blog/adaptor-frame (the arguments adaptor frame removed; 11.2% on a call microbenchmark without the JIT).
+- **[V8-5]** T. Verwaest, "Short builtin calls", V8 blog, 2021-05-06, https://v8.dev/blog/short-builtin-calls.
+- **[V8-6]** C. Bruni, "Fast properties in V8", V8 blog, 2017-08-30, https://v8.dev/blog/fast-properties.
+- **[V8-7]** M. Stanton, "Slack tracking in V8", V8 blog, 2020-09-24, https://v8.dev/blog/slack-tracking (a construction counter starting at seven).
+- **[V8-8]** M. Bynens, "Elements kinds in V8", V8 blog, 2017-09-12, https://v8.dev/blog/elements-kinds.
+- **[V8-9]** v8/v8 `main`, `src/objects/allocation-site.h` (`transition_info_or_boilerplate_`).
+- **[V8-10]** "V8 release v7.7", V8 blog, 2019-08-13, https://v8.dev/blog/v8-release-77 (lazy feedback allocation: 2–8% of the heap in the lab).
+- **[V8-11]** v8/v8 `main`, `src/ic/stub-cache.h` ("maps (map, name, type) to property access handlers"; primary 2^12, secondary 2^10 entries).
+- **[V8-12]** v8/v8 `main`, `src/objects/ordered-hash-table.h` (after the deterministic hash table described by J. Orendorff, "originally attributed to Tyler Close").
+- **[V8-13]** v8/v8 `main`, `src/execution/stack-guard.h` (`RequestInterrupt`, `kInterruptLimit`); `src/execution/isolate.h` (`load_stub_cache`, `store_stub_cache`).
+- Official QuickJS at `e585640` (§1.2), and the throwaway dispatch measurement of §5.15.5 (scratch crate, deleted after the runs).
+
 ## 6. Values, objects and memory
 
 ### 6.1 Values
@@ -381,7 +555,9 @@ Memory caps and collection triggers count an **accounted size**, not the allocat
 
 ### 6.6 `unsafe`
 
-`heap` holds all of the crate's `unsafe`: the value representation, cells and their counts, the cycle pass, raw buffers and atomics. Every other module is safe Rust (`#![forbid(unsafe_code)]` outside `heap`). `heap`'s tests run under Miri (Tree Borrows, as luna-ecs's do); the program generator (§14.3) runs with debug assertions that check counts at every free.
+*Amended by ADR 0056 (2026-11-17):* three modules hold the crate's `unsafe`. `heap` holds the value representation, cells and their counts, the cycle pass, raw buffers and atomics, and from package 16 the cell allocator by size class and cells with inline slots. `interp::core::stack` holds the register stack: chunks that never move, frame windows, the frame pointer, register reads and writes. `interp::core::run` holds the dispatch loop: operands read from the bytes in place, registers read through the frame pointer without a bounds check, the handlers' dispatch. What makes their unchecked reads sound is safe code audited with them: `bytecode::verify`, run once on every `Code`, and the frame push (§5.15.4). Every other module is safe Rust (`#![forbid(unsafe_code)]`); `lib.rs` denies `unsafe` and allows it on those three alone, and `tests/unsafe_scope.rs` fails when a file or a count of blocks changes without its list. The guards (§5.15.11): a `// SAFETY:` comment on every block (`clippy::undocumented_unsafe_blocks` denied there); Miri with Tree Borrows over `heap`'s tests (as luna-ecs's) and the core's, natively and on a 32-bit layout; debug-build assertions on counts at every free, on every unchecked register read and on the slot count at every push and pop; the program generator (§14.3) against official QuickJS, bounded on every change and long before a merge; mutation tests on the core's charge points; AddressSanitizer over the corpus once per package that changes the core.
+
+Before ADR 0056 `heap` held all of it, and every other module forbade `unsafe`.
 
 ### 6.7 As built (A1)
 
@@ -1228,12 +1404,12 @@ Gates are calibrated on the test machine, an Intel Core i5-14490F with an Intel 
 
 | What | Known now | Gate, owned by |
 |---|---|---|
-| the 100k-row two-column script system (`tests/gate.rs`) | QuickJS-NG 22.2 ms per frame on the i5-14490F, its gate ≤ 25 ms (17.1 ms on the Ryzen 9 9950X, scripting §6.9); as built on `luna-js` 107.9 ms against QuickJS-NG's 22.0 ms in the same run: **fails** (scripting §6.11); 108.2 ms after Q2 (§13.8); 24.7 ms after P3, 23.49 ms after its second pass (§5.14) | ≤ 25 ms on `luna-js` — H3; ≤ 10 ms — P2: **fails** |
+| the 100k-row two-column script system (`tests/gate.rs`) | QuickJS-NG 22.2 ms per frame on the i5-14490F, its gate ≤ 25 ms (17.1 ms on the Ryzen 9 9950X, scripting §6.9); as built on `luna-js` 107.9 ms against QuickJS-NG's 22.0 ms in the same run: **fails** (scripting §6.11); 108.2 ms after Q2 (§13.8); 24.7 ms after P3, 23.49 ms after its second pass (§5.14) | ≤ 25 ms on `luna-js` — H3; ≤ 10 ms — P2: **fails**; owned from package 16 by V2 (§5.15.12) |
 | `script.eval` of `return 1`, end to end | QuickJS-NG 0.73–0.86 ms (scripting §8.4, §6.10); as built on `luna-js` 0.45 ms, QuickJS-NG 2.04 ms in the same run; 0.45 ms after Q2 | ≤ 0.79 ms — H3; recorded with the template — H2 |
-| an API call from a chunk | QuickJS-NG 0.74 µs (scripting §6.9); as built on `luna-js` 6.21 µs against QuickJS-NG's 1.06 µs in the same run: **fails**; 6.16 µs after Q2; 3.98 µs after P3; 2.85 µs after its second pass | ≤ 0.74 µs — H3: **fails** |
+| an API call from a chunk | QuickJS-NG 0.74 µs (scripting §6.9); as built on `luna-js` 6.21 µs against QuickJS-NG's 1.06 µs in the same run: **fails**; 6.16 µs after Q2; 3.98 µs after P3; 2.85 µs after its second pass | ≤ 0.74 µs — H3: **fails**; owned from package 16 by V2 |
 | a context from the template | QuickJS-NG's context about 0.7 ms (Ryzen 9 9950X, RES §8.3); as built 0.21 ms, a fresh context with the same prelude 3.9 ms (§13.7) | ≤ 0.3 ms — H2 |
-| jit §3's kernel, combat and agents shapes, interpreted (checked in by Q1 under `crates/luna-js/tests/shapes/`) | official QuickJS 8.04, 9.82, 3.32 ms per frame (jit §3.2); as built `luna-js` 118.6, 58.4, 21.6 ms against official QuickJS's 9.38, 7.62, 2.06 ms in the same run, 12.6×, 7.7×, 10.5× (load 6): **fails** (§13.8); after P3 22.97, 35.50, 21.34 ms against 9.39, 7.65, 4.10 ms, 2.45×, 4.64×, 5.20×; after P3's second pass 22.34, 29.27, 7.60 ms against 9.35, 7.57, 2.03 ms, 2.39×, 3.86×, 3.74× (§5.14) | each ≤ 1.25× official QuickJS in the same run — Q1; kernel ≤ 1.0×, combat ≤ 0.75×, agents ≤ 1.0× — P1 |
-| V8-v7 score | official QuickJS 1,696 in a public run (engine §2.4); as built `luna-js` 439 against official QuickJS's 2,119 in the same run, 537 against 2,118 after P3's second pass: **fails** (§5.14) | ≥ official QuickJS's in the same run — P3 |
+| jit §3's kernel, combat and agents shapes, interpreted (checked in by Q1 under `crates/luna-js/tests/shapes/`) | official QuickJS 8.04, 9.82, 3.32 ms per frame (jit §3.2); as built `luna-js` 118.6, 58.4, 21.6 ms against official QuickJS's 9.38, 7.62, 2.06 ms in the same run, 12.6×, 7.7×, 10.5× (load 6): **fails** (§13.8); after P3 22.97, 35.50, 21.34 ms against 9.39, 7.65, 4.10 ms, 2.45×, 4.64×, 5.20×; after P3's second pass 22.34, 29.27, 7.60 ms against 9.35, 7.57, 2.03 ms, 2.39×, 3.86×, 3.74× (§5.14) | each ≤ 1.25× official QuickJS in the same run — Q1; kernel ≤ 1.0×, combat ≤ 0.75×, agents ≤ 1.0× — P1: **fails**; owned from package 16 by V1 (kernel), V2 (agents), V3 (combat) |
+| V8-v7 score | official QuickJS 1,696 in a public run (engine §2.4); as built `luna-js` 439 against official QuickJS's 2,119 in the same run, 537 against 2,118 after P3's second pass: **fails** (§5.14) | ≥ official QuickJS's in the same run — P3: **fails**; owned from package 16 by V4 |
 | `luna-js` without Intl, stripped native binary growth | QuickJS-NG +1.19 MB; as built +4.14 MB (`examples/hello.rs`): **fails**; Q2's removal of QuickJS-NG takes 1.36 MB off the stripped native demo (§13.8) | ≤ 2.0 MB — H3 |
 | `luna-js` without Intl, web module growth | QuickJS-NG +1.11 MB, 406 KB gzipped; as built +2.45 MB, 828 KB gzipped (scripting §6.12): **fails**; Q2's removal of QuickJS-NG takes 1.14 MB, 487 KB gzipped, off the web module (§13.8) | ≤ 1.6 MB, ≤ 600 KB gzipped — H4 |
 | Intl's code and data, every locale compiled in | as built (§10.1, AMD Ryzen 9 9950X): the stripped native library +19.4 MB (data 17.1 MB, code 1.1 MB), 7.3 MB gzipped; the wasm32 module +17.8 MB (data 16.5 MB, code 1.1 MB), 7.0 MB gzipped; the IANA database `jiff` bundles 207,040 bytes of it | recorded — I1–I5 |
@@ -1248,6 +1424,7 @@ Gates are calibrated on the test machine, an Intel Core i5-14490F with an Intel 
 | the typed tier on the web: the heap fixture's system in Chrome (objects, an array, a map, captures, a module cell, `try`) | as built 0.92–0.94 ms against 0.81–1.06 ms linked, median 1.08× (0.88–1.14×, headless; §16.9) | within 1.5× the compiled form linked into the module — J5 |
 | a checked entry, scalar arguments, on `luna-js` | QuickJS-NG 0.59 µs (compiled-scripts §14) | ≤ 0.2 µs — K2 |
 | compiling a corpus (test262's `harness/` and `language/` files in scope, the oracle's corpus, the example modules) | oxc's parse and semantic recorded by X1–X2; as built (X3) 18,937 files in 2.376 s against official QuickJS's 3.122 s in one realm, 0.76× (`js-syntax.md` §20) | ≤ 1.5× official QuickJS's compile without running, same run — X3 (`compiling_the_corpus_takes_at_most_1_5_times_official_quickjs_s_compile`) |
+| the eleven operations of §5.14 (`tests/ops.rs`: each in a loop of 200,000 in a function, best of five runs of the median of ten frames, both engines in one process) | after package 11's second pass 1.8–3.8× official QuickJS (§5.14) | geometric mean ≤ 1.0× official QuickJS, none above 1.5× — V4 (recorded by V1–V3) |
 | `luna-js`'s front end, stripped native size | oxc about 0.93 MB of `luna-js`'s +4.14 MB (package 9's review); as built (X3) the `syntax` module's symbols 315,936 bytes of `examples/limits_probe`'s library | the `syntax` module ≤ 0.5 MB — X3 (`luna_js_syntax_s_share_of_the_stripped_library_is_at_most_0_5_mb`) |
 
 Equality is a count and holds on every machine: snapshot hashes, events and faults equal in every form, fuel and stack counts equal natively and in wasm32.
@@ -1280,7 +1457,8 @@ Equality is a count and holds on every machine: snapshot hashes, events and faul
 | K. The compiler | K1–K2 (and T4–T6 revised) | 5.5k | T3's subset in every form; grows with T4 |
 | X. The syntax (ADR 0055) | X1–X3 | 19.5k (−1.5k) | the ES2025 scope 100%; test262's parse phase whole |
 | Y. JavaScript only (ADR 0055) | Y1–Y3 | 6.5k, and 6k converted | no regression |
-| **Total** | **61 new slices** | **about 169k** | |
+| V. The interpreter core (ADR 0056) | V1–V4 | 10.5k | no regression; §5.15.12's gates |
+| **Total** | **65 new slices** | **about 180k** | |
 
 A phase's target is checked by the slice that ends what the phase moves in test262: A5, B5, whichever of C's slices lands last, R4, M4, Q1, I7; A6 and the H slices move no test262 directory.
 
@@ -1295,9 +1473,11 @@ Recommended: E0 first; J1 and T4 early on the second track, since without V8 typ
 
 *Added by ADR 0055:* package 14 (X1–X3) builds the parser (`luna_js::syntax`) beside package 9 and switches `luna-js` to it once package 9 has merged, before package 11 (#507) rewrites the compiler's and interpreter's hot paths; package 15 (Y1–Y3) follows package 9 and X3, before K2 (#515), and the crates' rename (#520) stays last (`js-syntax.md` §19).
 
+*Added by ADR 0056:* package 16 (V1–V4) rebuilds the interpreter's core after package 11 (#507) has merged; it changes `luna-js`'s interpreter, bytecode, compiler and heap, so it runs alone on them, and before K2 (#515), whose compiled form calls into the engine. The rename (#520) stays last.
+
 ### 19.4 Slices
 
-A slice is a section of this design's work: its file under `js-engine-slices/` says what it contains, its tests and when it is done. Slices are built in fifteen **packages** (thirteen, and two added by ADR 0055). A package is one issue, one branch, one review and one merge into the map's integration branch; it is done when every slice in it is, and its slices are built in the order of the table below. (Decided 2026-11-15: an issue, a review and a merge for each of 53 slices cost more in hand-offs than they bought.)
+A slice is a section of this design's work: its file under `js-engine-slices/` says what it contains, its tests and when it is done. Slices are built in sixteen **packages** (thirteen, two added by ADR 0055 and one by ADR 0056). A package is one issue, one branch, one review and one merge into the map's integration branch; it is done when every slice in it is, and its slices are built in the order of the table below. (Decided 2026-11-15: an issue, a review and a merge for each of 53 slices cost more in hand-offs than they bought.)
 
 | Package | Slices | Issue | Lines | Starts after |
 |---|---|---|---:|---|
@@ -1316,6 +1496,7 @@ A slice is a section of this design's work: its file under `js-engine-slices/` s
 | 13. The compiler reads JavaScript | K1, K2 | #515 | 5.5k | T3; K2 after package 9, T4 and package 15 |
 | 14. The syntax (ADR 0055) | X1, X2, X3 | to be opened | 19.5k | X1 and X2 at once; X3 after package 9; before package 11 |
 | 15. JavaScript only (ADR 0055) | Y1, Y2, Y3 | to be opened | 6.5k, 6k converted | package 14 and package 9; before K2 |
+| 16. The interpreter core (ADR 0056) | V1, V2, V3, V4 | to be opened | 10.5k | package 11; before K2 |
 
 Packages 2 to 7 widen once the core runs: 3 and 4 beside each other after 2, then 5 and 6; package 7's ports of `libunicode` and `libregexp` need only the core's strings and start beside package 2. Packages 12 and 13 start at once, beside the core. A slice's "Depends on" in the table below still says what it needs inside and across packages.
 
@@ -1382,6 +1563,10 @@ Packages 2 to 7 widen once the core runs: 3 and 4 beside each other after 2, the
 | [Y1](js-engine-slices/Y1.md) | `luna-script` reads JavaScript | X3, Q2 | 3k |
 | [Y2](js-engine-slices/Y2.md) | The compiler reads JavaScript through `luna-js`'s parser | X3 | 2.5k |
 | [Y3](js-engine-slices/Y3.md) | The repository goes JavaScript-first, and oxc leaves the workspace | Y1, Y2 | 1k, 6k converted |
+| [V1](js-engine-slices/V1.md) | The core's loop, registers and fuel | P3 | 3.5k |
+| [V2](js-engine-slices/V2.md) | Calls without copies | V1 | 2.5k |
+| [V3](js-engine-slices/V3.md) | Objects, strings and collections | V2 | 3.5k |
+| [V4](js-engine-slices/V4.md) | V8-v7, the operations, the web's dispatch and the audit | V3 | 1k |
 
 ### 19.5 The size, honestly
 
@@ -1404,7 +1589,7 @@ The questions this design raised, decided by the lead on 2026-11-14 (the user de
 
 ## 21. What this design does not do
 
-- No baseline or speculative JIT for untyped code (§16.6).
+- No baseline or speculative JIT for untyped code (§16.6); the interpreter core comes first (§5.15, ADR 0056).
 - None of ES2026's seven additions until the baseline moves (§1.1), and no Temporal, explicit resource management or any other ES2027 feature.
 - No debugger (§13.6).
 - No bytecode or heap images loaded from outside the process.
