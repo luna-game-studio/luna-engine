@@ -1,5 +1,5 @@
 //! Where `luna_module!`'s entry points send a system's chunk: the module's own `run_chunk`, or
-//! the compiled table of a library compiled from a script module's TypeScript.
+//! the compiled table of a library compiled from a script module's JavaScript.
 
 use luna_abi::{COMPILED_IDS, Chunk, Compiled, Host, HotModule, status};
 

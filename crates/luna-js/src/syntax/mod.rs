@@ -29,8 +29,9 @@ pub use source::{LineColumn, Source, SourceError, push_utf16, wtf8_len};
 pub enum Goal {
     /// A script.
     Script,
-    /// A script whose top level may `return`, as the body of a function would.
-    ScriptWithReturn,
+    /// A module whose top level may also `return`, as the body of an async function would:
+    /// the code `script.eval` runs, whose imports the host moves out of the body.
+    ModuleWithReturn,
     /// A module: strict, with `import`, `export` and `await` at its top level.
     Module,
     /// The code given to `eval`, strict when the call is in strict code or the eval is

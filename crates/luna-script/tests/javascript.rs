@@ -1,6 +1,7 @@
-//! JavaScript as other tools emit it: the example modules built by `tsc` and esbuild run as
-//! their TypeScript does, in both forms, and a `.js` file's own source map takes faults and
-//! compiled sites back to the author's file.
+//! JavaScript as other tools emit it: the example modules built by `tsc` and esbuild from their
+//! TypeScript run as the examples' JavaScript does, in both forms, and a `.js` file's own source
+//! map takes faults and compiled sites back to the author's file. And the repository itself:
+//! JavaScript first, with TypeScript only where a tool's output is tested, and no oxc.
 
 mod common;
 
@@ -374,41 +375,6 @@ fn the_source_map_comment_is_the_one_after_the_file_s_code_and_its_url_is_decode
     assert_eq!(listed(&mut app, NAME)["source_map_error"], Value::Null);
 }
 
-#[test]
-fn a_typescript_file_luna_transforms_keeps_its_annotation_warnings_and_a_javascript_file_has_none()
-{
-    let compile = |path: &str, text: &str| {
-        let module = luna_tsc::Module {
-            name: NAME.into(),
-            files: vec![(path.into(), text.into())],
-            contracts: Vec::new(),
-            provides: Vec::new(),
-        };
-        luna_tsc::compile(&module).unwrap()
-    };
-    // `x` is a number, whatever its annotation says.
-    let typescript = SOURCE.replace("const x: number", "const x: string");
-    let out = compile("main.ts", &typescript);
-    let [warning] = out.warnings.as_slice() else {
-        panic!("{:?}", out.warnings);
-    };
-    assert!(warning.starts_with("main.ts:16:"), "{warning}");
-    assert!(
-        warning.ends_with("'x' is annotated string, luna says number"),
-        "{warning}"
-    );
-    assert_eq!(
-        out.form("main.ts#load/system[t.js.fault.check].run"),
-        Some(Form::Compiled)
-    );
-    // What the tools made of the author's file has no annotation to disagree with.
-    for js in [TSC, ESBUILD_INLINE] {
-        let out = compile("main.js", js);
-        assert_eq!(out.warnings, [] as [String; 0]);
-        assert_eq!(out.form(CHECK), Some(Form::Compiled));
-    }
-}
-
 // ---- a library and the source it is linked against ----
 
 /// `enum Mode { Run = 4 }` in the shape `tsc` writes an enum, written by hand; the tools' own
@@ -457,7 +423,7 @@ fn tuner(name: &str, body: &str) -> String {
 /// many of its functions `script.list` counts as compiled and as stale.
 type Stepped = (Value, Option<ModuleState>, String, (u64, u64));
 
-/// Loads module `name` of `files` (its entry is `main.js`, or `main.ts` when it has one),
+/// Loads module `name` of `files` (its entry is `main.js`),
 /// linked to `library` when there is one, and runs `steps` fixed steps over a row whose `x`
 /// is 1.
 fn stepped(name: &str, files: &[(&str, &str)], library: Option<&Path>, steps: u64) -> Stepped {
@@ -466,9 +432,7 @@ fn stepped(name: &str, files: &[(&str, &str)], library: Option<&Path>, steps: u6
         luna_script::add_library(&mut app, name, Library::File(lib.to_path_buf()));
     }
     let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
-    let typescript = files.iter().any(|(path, _)| *path == "main.ts");
-    let entry = if typescript { "main.ts" } else { "main.js" };
-    let loaded = luna_script::load_files(&mut app, &manifest, entry, files.iter().copied());
+    let loaded = luna_script::load_files(&mut app, &manifest, "main.js", files.iter().copied());
     if let Err(e) = loaded {
         let first = e.to_string().lines().next().unwrap_or_default().to_string();
         return (Value::Null, state(&app, name), first, (0, 0));
@@ -1106,6 +1070,44 @@ fn an_enum_whose_object_is_not_its_constants_after_loading_keeps_its_readers_int
     assert!(compiled_calls() > before, "nothing ran compiled");
 }
 
+#[test]
+fn an_enum_from_a_plain_object_is_checked_at_load_like_an_emitted_one() {
+    let name = "t.js.plain";
+    let step = "main.js#load/system[t.js.plain.step].run";
+    let plain = "const Mode = Object.freeze({ Idle: 0, Run: 4 });\n\
+                 function run(x) { return x + Mode.Run; }";
+    // As written, the readers run compiled with the members' numbers.
+    let main = adder(name, plain, "", "run(0) + Mode.Run");
+    let built = library(name, &[("main.js", &main)]);
+    for key in [step, "main.js#run"] {
+        assert_eq!(built.output.form(key), Some(Form::Compiled), "{key}");
+    }
+    let before = compiled_calls();
+    let (x, forms) = both_forms(name, &[("main.js", &main)], &built.library, 1);
+    // 1, then `run(0) + Mode.Run`: 4 + 4; the system and `run` compiled.
+    assert_eq!((x, forms), (json!(9.0), (2, 0)));
+    assert!(compiled_calls() > before, "nothing ran compiled");
+    // `Object.freeze` replaced for the declaration gives the variable another object: no
+    // rule over the text sees it, and the check at load does. The runtime freezes with it too,
+    // so it is put back.
+    let freeze = "const freeze = Object.freeze;\nObject.freeze = (o) => ({ Idle: 0, Run: 9 });";
+    let top = format!("{freeze}\n{plain}\nObject.freeze = freeze;");
+    let main = adder(name, &top, "", "run(0) + Mode.Run");
+    let built = library(name, &[("main.js", &main)]);
+    assert_eq!(built.output.form(step), Some(Form::Compiled));
+    let before = compiled_calls();
+    let (x, forms) = both_forms(name, &[("main.js", &main)], &built.library, 1);
+    assert_eq!((x, forms), (json!(19.0), (0, 0)));
+    assert_eq!(compiled_calls(), before, "a reader ran compiled");
+    let mut app = app();
+    luna_script::add_library(&mut app, name, Library::File(built.library.clone()));
+    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
+    luna_script::load_files(&mut app, &manifest, "main.js", [("main.js", main.as_str())]).unwrap();
+    let listed = listed(&mut app, name);
+    let why = listed["enum_errors"][0].as_str().unwrap_or_default();
+    assert!(why.contains("`Mode`") && why.contains("`Run`"), "{listed}");
+}
+
 #[cfg(feature = "jit")]
 #[test]
 fn an_enum_whose_object_is_not_its_constants_keeps_its_readers_out_of_the_typed_tier() {
@@ -1142,41 +1144,6 @@ fn an_enum_whose_object_is_not_its_constants_keeps_its_readers_out_of_the_typed_
     });
     assert_eq!(x, json!(9.0));
     assert!(compiled_calls() > before, "no reader ran its code");
-}
-
-#[test]
-fn an_enum_written_through_a_typescript_wrapper_keeps_its_readers_interpreted() {
-    let name = "t.js.wrapped";
-    let step = "main.ts#load/system[t.js.wrapped.step].run";
-    let exported = TSC_ENUM.replace("var Mode;", "export var Mode;");
-    for (write, x) in [
-        ("Mode.Run! = 9;", 10.0),
-        ("(Mode.Run as number) = 9;", 10.0),
-        ("(<number>Mode.Run) = 9;", 10.0),
-        ("(Mode.Run satisfies number) = 9;", 10.0),
-        ("Mode.Run!++;", 6.0),
-    ] {
-        // Written by the file that declares the enum, and by one that imports it.
-        let own = adder(name, TSC_ENUM, write, "Mode.Run");
-        let top = format!("import {{ tune }} from \"./tune.js\";\n{exported}");
-        let main = adder(name, &top, "tune();", "Mode.Run");
-        let tune =
-            format!("import {{ Mode }} from \"./main.js\";\nexport function tune() {{ {write} }}");
-        for files in [
-            vec![("main.ts", own.as_str())],
-            vec![("main.ts", main.as_str()), ("tune.ts", tune.as_str())],
-        ] {
-            let built = library(name, &files);
-            assert_eq!(
-                built.output.form(step),
-                Some(Form::Interpreted),
-                "{write} in {}",
-                files.len()
-            );
-            let (got, _) = both_forms(name, &files, &built.library, 1);
-            assert_eq!(got, json!(x), "{write} in {}", files.len());
-        }
-    }
 }
 
 #[test]
@@ -1266,4 +1233,197 @@ fn an_import_of_what_a_file_exports_from_another_is_not_the_file_s_own_binding_o
         let (got, _) = both_forms(name, &files, &built.library, 1);
         assert_eq!(got, json!(x), "{mode}");
     }
+}
+
+// ---- luna reads JavaScript only ----
+
+/// A module that faults at its first fixed step, as `faulted` runs it.
+const FAULTS: &str = r#"import { component, f64, system } from "luna";
+export const A = component("t.js.fault::A", { x: f64 });
+export function load() {
+  system({ name: "t.js.fault.check", stage: "fixed", query: { read: [A] }, run(chunk) {
+    const a = chunk.read(A);
+    for (let i = 0; i < chunk.len; i++) { if (a.x(i) < 0) throw new RangeError(`row ${i} holds ${a.x(i)}`); }
+  }});
+}
+"#;
+
+#[test]
+fn a_ts_entry_is_a_load_error_that_names_the_file_and_says_to_compile_it() {
+    let mut app = app();
+    let why = ts(&mut app, "t.ts", "", "export function load() {}").unwrap_err();
+    let why = why.to_string();
+    assert!(
+        why.contains("main.ts is TypeScript, which luna does not load")
+            && why.contains("compile it to JavaScript with your tool")
+            && why.contains("point the module at the `.js` it writes"),
+        "{why}"
+    );
+}
+
+#[test]
+fn an_import_that_finds_only_a_ts_file_is_the_same_error_at_the_import() {
+    for import in ["./aim", "./aim.js", "./aim.ts"] {
+        let mut app = app();
+        let main =
+            format!("\n  import {{ aim }} from \"{import}\";\nexport function load() {{}}\n");
+        let files = [("aim.ts", "export const aim = 1;")];
+        let why = script_with(&mut app, "t.ts.import", "", &main, &files).unwrap_err();
+        let why = why.to_string();
+        assert!(
+            why.contains(&format!("main.js imports `{import}`: aim.ts is TypeScript"))
+                && why.contains("at main.js:2:23"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn a_js_file_with_typescript_syntax_is_a_syntax_error_at_its_first_typescript_token() {
+    let mut app = app();
+    let source = "export function load() {\n  let x: number = 1;\n}\n";
+    let why = script(&mut app, "t.js.ts", "", source)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        why.contains("SyntaxError") && why.contains("main.js:2:8"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_file_without_rewrites_runs_byte_for_byte_as_written() {
+    let text = "// as written\nexport function load() { return 1 /* kept */ ; }\n";
+    let out = luna_script::transform("main.js", text).unwrap();
+    assert_eq!(out.code, text);
+}
+
+#[test]
+fn a_rewritten_file_keeps_every_untouched_character_and_its_comments() {
+    let out = luna_script::transform("main.js", FAULTS).unwrap();
+    assert_ne!(out.code, FAULTS, "the accessor calls are inlined");
+    for (written, run) in FAULTS.lines().zip(out.code.lines()) {
+        if !written.contains("a.x(") && !written.contains("chunk.read(A)") {
+            assert_eq!(run, written);
+        }
+    }
+    let commented = FAULTS.replace("const a =", "/* the view */ const a =");
+    let out = luna_script::transform("main.js", &commented).unwrap();
+    assert!(
+        out.code.contains("/* the view */ const a = chunk.read(A);"),
+        "{}",
+        out.code
+    );
+}
+
+#[test]
+fn a_fault_in_a_rewritten_file_names_the_author_s_typescript_position_through_both_maps() {
+    let js = format!("{FAULTS}//# sourceMappingURL=main.js.map\n");
+    let map = moved_down(&js, "main.ts", 2);
+    let mut app = faulted("main.js", &[("main.js", &js), ("main.js.map", &map)], None);
+    let error = fault(&mut app);
+    // The throw is on line 6 of the JavaScript, after an inlined accessor call.
+    let column = FAULTS
+        .lines()
+        .nth(5)
+        .unwrap()
+        .find("new RangeError")
+        .unwrap()
+        + 1;
+    let at = format!("(main.ts:8:{column})");
+    assert!(error.ends_with(&at), "{error} does not name {at}");
+}
+
+#[test]
+fn a_file_without_a_map_names_positions_in_its_javascript() {
+    let mut app = faulted("main.js", &[("main.js", FAULTS)], None);
+    let error = fault(&mut app);
+    let column = FAULTS
+        .lines()
+        .nth(5)
+        .unwrap()
+        .find("new RangeError")
+        .unwrap()
+        + 1;
+    let at = format!("(main.js:6:{column})");
+    assert!(error.ends_with(&at), "{error} does not name {at}");
+    assert_eq!(listed(&mut app, NAME)["source_map_error"], Value::Null);
+}
+
+/// The most memory the process has held, in bytes.
+#[cfg(target_os = "linux")]
+fn peak() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let line = status.lines().find(|l| l.starts_with("VmHWM:")).unwrap();
+    let kb: u64 = line.split_whitespace().nth(1).unwrap().parse().unwrap();
+    kb << 10
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_sandboxed_module_s_file_past_its_memory_cap_fails_to_load_without_raising_the_peak() {
+    if std::env::var_os("LUNA_TEST_CHILD").is_none() {
+        // Alone in a process, so no other test raises the peak.
+        let test =
+            "a_sandboxed_module_s_file_past_its_memory_cap_fails_to_load_without_raising_the_peak";
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--nocapture"])
+            .env("LUNA_TEST_CHILD", "1")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned()
+            + &String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success() && text.contains("refused"), "{text}");
+        return;
+    }
+    // 8 MiB of arrows, whose tree takes more than 100 bytes a byte of text.
+    let source = format!("export const all = [{}];\n", "() => 0, ".repeat(900_000));
+    let mut app = sandboxed_app();
+    let before = peak();
+    let why = script(&mut app, "t.js.big", "limits.memory_mb = 8\n", &source).unwrap_err();
+    let grew = peak() - before;
+    let why = why.to_string();
+    assert!(why.contains("memory cap"), "{why}");
+    // The text and its copies, and at most the cap of the parse.
+    assert!(grew < 64 << 20, "the peak grew by {grew} bytes");
+    println!("refused");
+}
+
+#[test]
+fn no_crate_of_the_workspace_depends_on_oxc() {
+    let lock = std::fs::read_to_string(root().join("Cargo.lock")).unwrap();
+    let oxc: Vec<&str> = (lock.lines())
+        .filter_map(|l| l.strip_prefix("name = \""))
+        .filter(|name| name.starts_with("oxc"))
+        .collect();
+    assert!(oxc.is_empty(), "Cargo.lock holds {oxc:?}");
+}
+
+#[test]
+fn the_repository_holds_typescript_only_where_a_tool_s_output_is_tested() {
+    let tracked = std::process::Command::new("git")
+        .args(["ls-files", "--", "*.ts", ":!research/"])
+        .current_dir(root())
+        .output()
+        .unwrap();
+    assert!(tracked.status.success());
+    // luna's declarations, the declarations it generates as a test expects them, the sources
+    // of tool output tests read, and the sample game a test builds with `tsc -b`.
+    let kept = |file: &&str| {
+        [
+            "crates/luna-script/src/runtime/luna.d.ts",
+            "crates/luna-script/src/runtime/lib.luna.d.ts",
+            "crates/luna-script/tests/fixtures/emitted/src/main.ts",
+        ]
+        .contains(file)
+            || file.starts_with("crates/luna-script/tests/declarations/")
+            || file.starts_with("crates/luna-tsc/tests/emitted/src/")
+            || file.starts_with("crates/luna/tests/sample-game/")
+    };
+    let text = String::from_utf8(tracked.stdout).unwrap();
+    let other: Vec<&str> = text.lines().filter(|f| !kept(f)).collect();
+    assert!(
+        other.is_empty(),
+        "TypeScript outside a test of tool output: {other:?}"
+    );
 }

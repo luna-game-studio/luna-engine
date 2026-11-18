@@ -429,15 +429,15 @@ const EXAMPLES: [Example; 3] = [
     (
         "example.counter_js",
         include_str!("../assets/modules/counter/counter.luna"),
-        "counter.ts",
+        "counter.js",
         [
             (
-                "counter.ts",
-                include_str!("../assets/modules/counter/counter.ts"),
+                "counter.js",
+                include_str!("../assets/modules/counter/counter.js"),
             ),
             (
-                "counter.test.ts",
-                include_str!("../assets/modules/counter/counter.test.ts"),
+                "counter.test.js",
+                include_str!("../assets/modules/counter/counter.test.js"),
             ),
         ],
         false,
@@ -445,15 +445,15 @@ const EXAMPLES: [Example; 3] = [
     (
         "example.orbit",
         include_str!("../../../crates/luna-script/examples/orbit/orbit.luna"),
-        "orbit.ts",
+        "orbit.js",
         [
             (
-                "orbit.ts",
-                include_str!("../../../crates/luna-script/examples/orbit/orbit.ts"),
+                "orbit.js",
+                include_str!("../../../crates/luna-script/examples/orbit/orbit.js"),
             ),
             (
-                "orbit.test.ts",
-                include_str!("../../../crates/luna-script/examples/orbit/orbit.test.ts"),
+                "orbit.test.js",
+                include_str!("../../../crates/luna-script/examples/orbit/orbit.test.js"),
             ),
         ],
         false,
@@ -461,40 +461,40 @@ const EXAMPLES: [Example; 3] = [
     (
         "game.combat",
         include_str!("../../gameplay/scripts/combat/combat.luna"),
-        "combat.ts",
+        "combat.js",
         [
             (
-                "combat.ts",
-                include_str!("../../gameplay/scripts/combat/combat.ts"),
+                "combat.js",
+                include_str!("../../gameplay/scripts/combat/combat.js"),
             ),
             (
-                "combat.test.ts",
-                include_str!("../../gameplay/scripts/combat/combat.test.ts"),
+                "combat.test.js",
+                include_str!("../../gameplay/scripts/combat/combat.test.js"),
             ),
         ],
         true,
     ),
 ];
 
-/// The mixed module `game.armor`'s manifest and TypeScript files; its Rust part is linked in.
+/// The mixed module `game.armor`'s manifest and JavaScript files; its Rust part is linked in.
 const ARMOR_MANIFEST: &str = include_str!("../../mixed/armor/armor.luna");
 const ARMOR: [(&str, &str); 2] = [
-    ("armor.ts", include_str!("../../mixed/armor/armor.ts")),
+    ("armor.js", include_str!("../../mixed/armor/armor.js")),
     (
-        "armor.test.ts",
-        include_str!("../../mixed/armor/armor.test.ts"),
+        "armor.test.js",
+        include_str!("../../mixed/armor/armor.test.js"),
     ),
 ];
 
 /// An App of its own with the mixed module `game.armor`: its Rust part from the library linked
-/// in, its TypeScript compiled in the same library or interpreted, as `form` says.
+/// in, its JavaScript compiled in the same library or interpreted, as `form` says.
 fn armor_app(form: luna::luna_script::Form) -> luna::App {
     use luna::luna_script::{Library, add_library, load_files, set_form};
     let mut app = script_app(luna::luna_script::JIT_OFF);
     let library = Library::Linked(luna_example_armor::linked());
     add_library(&mut app, "game.armor", library);
     set_form(&mut app, "game.armor", form).expect("the armor's library is named");
-    load_files(&mut app, ARMOR_MANIFEST, "armor.ts", ARMOR).expect("the armor module");
+    load_files(&mut app, ARMOR_MANIFEST, "armor.js", ARMOR).expect("the armor module");
     app
 }
 
@@ -509,7 +509,7 @@ fn armor_checks(form: luna::luna_script::Form) -> (Result<usize, Vec<String>>, s
         .as_array()
         .cloned()
         .unwrap_or_default();
-    let key = "armor.ts#load/capability[armor.damage.get]";
+    let key = "armor.js#load/capability[armor.damage.get]";
     let handler = all.into_iter().find(|f| f["key"] == key);
     let args = serde_json::json!({ "reduction": 0.5, "amount": 10 });
     let taken = app.invoke("armor.damage.get", args).ok();
@@ -593,7 +593,7 @@ return luna.registry.get(e, Transform).translation;";
     serde_json::Value::from(out.collect::<Vec<_>>()).to_string()
 }
 
-/// Runs the example script modules' tests (the counter, the orbit, the TypeScript gameplay
+/// Runs the example script modules' tests (the counter, the orbit, the gameplay
 /// module `game.combat`, and the mixed module `game.armor` compiled and interpreted) on the
 /// browser backend and on `luna-js` in the engine module, the tests' driver, and steps the
 /// `platform` orbit example 200 fixed steps with 300 bodies on each, hashing the snapshot of

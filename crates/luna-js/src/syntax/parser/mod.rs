@@ -159,7 +159,7 @@ pub(super) fn parse<'a>(
     context: &Context<'_>,
     budget: &mut dyn Budget,
 ) -> Result<Parsed<'a>> {
-    let module = goal == Goal::Module;
+    let module = matches!(goal, Goal::Module | Goal::ModuleWithReturn);
     let here = 0u8;
     let stack_top = std::hint::black_box(&here) as *const u8 as usize;
     let mut parser = Parser {
@@ -395,8 +395,9 @@ impl<'a, 'b> Parser<'a, 'b> {
     fn program(&mut self) -> Result<Program<'a>> {
         let goal = self.goal;
         let mut flags = ScopeFlags::Top;
-        let mut strict = matches!(goal, Goal::Module | Goal::Eval { strict: true });
-        if goal == Goal::Module {
+        let module = matches!(goal, Goal::Module | Goal::ModuleWithReturn);
+        let mut strict = module || goal == Goal::Eval { strict: true };
+        if module {
             flags.insert(ScopeFlags::Module);
         }
         if matches!(goal, Goal::Eval { .. }) {
@@ -421,8 +422,8 @@ impl<'a, 'b> Parser<'a, 'b> {
             self.scopes.set_flag(scope_id, ScopeFlags::StrictMode);
         }
         self.scope = Scope {
-            r#await: goal == Goal::Module,
-            r#return: goal == Goal::ScriptWithReturn,
+            r#await: module,
+            r#return: goal == Goal::ModuleWithReturn,
             ..Scope::default()
         };
         if matches!(goal, Goal::Eval { .. }) {
@@ -434,7 +435,7 @@ impl<'a, 'b> Parser<'a, 'b> {
             self.scope.in_function = context.new_target;
         }
         let hashbang = match goal {
-            Goal::Script | Goal::ScriptWithReturn | Goal::Module | Goal::Eval { .. } => {
+            Goal::Script | Goal::ModuleWithReturn | Goal::Module | Goal::Eval { .. } => {
                 self.lex.skip_hashbang();
                 let end = self.lex.position();
                 (end > 0).then(|| Hashbang {

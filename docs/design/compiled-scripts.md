@@ -491,9 +491,9 @@ pub fn mitigate(armor: Armor, amount: f32) -> f32 {
 }
 ```
 
-  TypeScript imports them, and the Rust part's components, from `"<module>/rust"`:
+  The script imports them, and the Rust part's components, from `"<module>/rust"`:
 
-```ts
+```js
 import { Armor, mitigate } from "game.armor/rust";
 ```
 
@@ -980,3 +980,5 @@ The user's decisions of 2026-11-16 (ADR 0055, design [`js-syntax.md`](js-syntax.
 - **Enums from plain JavaScript** (§18.8's rule otherwise unchanged): a `const` declared at a file's top level whose value is an object literal of number literals, or `Object.freeze` of one, is an enum like the emitted shapes, held to the same allow-list of uses and checked by `__luna_enum` when the top-level code has finished.
 - **The corpus** keeps its tool output; the five examples' TypeScript it was built from moves to `crates/luna-tsc/tests/emitted/src/<example>/`, and the examples themselves become JavaScript, so `the_example_modules_built_by_tsc_and_esbuild_compile_as_the_example_s_javascript_does` compares the tools' output with the JavaScript an author writes (Y3).
 - **The differential fuzzer** writes JavaScript, and a mixed module's exports with their Rust declarations.
+
+**As built (Y2).** `luna-tsc` parses with `luna_js::syntax` (luna-js without `intl`) and reads scopes from its `Analysis` through a small adapter (`sema.rs`); the compiler's fingerprint hashes `luna-js`'s `src/syntax` with its own sources, and its lock part `syn` alone. A declaration of `script_exports!` takes `f64`, `bool`, `Entity` or `()` and may carry doc comments; `rust.d.ts` lists the declared exports in a comment. A function a module exports without a declaration still compiles, or runs interpreted with its reason, as any function; it gets no Rust symbol and no warning. Plain enums are found by a pass over the top-level `const`s; a spread, a method, an accessor, a computed or shorthand key, `__proto__` or a value that is not a finite number literal makes the object an ordinary one, whose readers capture it with the usual reason. Not built: the fuzzer does not write mixed modules; their exports are covered by `crates/luna-tsc/tests/mixed.rs` and the `armor` example's edges.

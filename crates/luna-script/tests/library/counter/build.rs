@@ -2,7 +2,7 @@
 //! hand-written description holds as `luna-tsc` would write it.
 
 fn main() {
-    let files = ["counter.ts", "lib/memory.ts"].map(|f| {
+    let files = ["counter.js", "lib/memory.js"].map(|f| {
         println!("cargo::rerun-if-changed={f}");
         (f, std::fs::read_to_string(f).unwrap())
     });

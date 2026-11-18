@@ -6,7 +6,7 @@ bridge's stdio like an agent: `luna_search` for the body-dropping guide, then `s
 everything that reads or writes the Registry (a box and a ball dropped into the scene, a body whose
 fall a second eval reads, the camera, debug drawing, the UI panel), `render.stats`,
 `physics.stats`, `render.screenshot` and a second screenshot with physics debug drawing on, then
-builds the advanced physics scene with one eval (`advanced_scene.ts`: a jointed chain, a walking
+builds the advanced physics scene with one eval (`advanced_scene.js`: a jointed chain, a walking
 character, a cloth, a car, a ragdoll and GPU hair), checks each object moves and screenshots it
 and the hair, round-trips the system clipboard
 (text and a picture) and primary selection, sets cursors, a shape's picture and the IME with surrounding text, sees
@@ -185,11 +185,11 @@ def sphere_roundness(bridge, shot, screenshot=None):
     return {"image": [w, h], "ball": [width, height], "roundness": round(width / height, 3), "screenshot": str(shot)}
 
 
-SCENE = Path(__file__).resolve().parent / "advanced_scene.ts"
+SCENE = Path(__file__).resolve().parent / "advanced_scene.js"
 
 
 def build_advanced_scene(bridge):
-    """Builds the scene of advanced_scene.ts with one `script.eval`; returns the named entities.
+    """Builds the scene of advanced_scene.js with one `script.eval`; returns the named entities.
     Its preset builders change the engine, so the eval asks for the physics area by name."""
     return run_eval(bridge, SCENE.read_text(), {"registry_write": ["*"], "invoke": ["physics"]})
 

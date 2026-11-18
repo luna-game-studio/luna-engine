@@ -1,10 +1,9 @@
 // The example counter script module (`examples/demo/assets/modules/counter`) with what the
 // module-library tests exercise beside it: helpers its systems and capabilities call, a clock
 // system in each stage, a parallel system, and functions that run interpreted (one in
-// `lib/memory.ts`). `src/lib.rs` is its module library, written by hand as `luna-tsc` emits.
+// `lib/memory.js`). `src/lib.rs` is its module library, written by hand as `luna-tsc` emits.
 
 import { capability, channel, component, entity, f64, singleton, system, u32, Status } from "luna";
-import type { CapabilityContext, Chunk, Entity } from "luna";
 
 export const Counter = component("example.counter_js::Counter", { value: u32 });
 export const Scaled = component("example.counter_js::Scaled", { value: u32 });
@@ -16,8 +15,8 @@ export const Stepped = channel("example.counter_js::Stepped", { counter: entity,
 // The gains set since the module loaded, in a file of a subdirectory: a cache `load` empties.
 import { gains, remember } from "./lib/memory";
 
-export function load(): void {
-  const input: Entity = singleton("example.counter_js");
+export function load() {
+  const input = singleton("example.counter_js");
   gains.length = 0;
 
   system({
@@ -25,7 +24,7 @@ export function load(): void {
     query: { write: [Counter] },
     sends: [Stepped],
     parallel: true,
-    run(chunk: Chunk) {
+    run(chunk) {
       const c = chunk.write(Counter);
       for (let i = 0; i < chunk.len; i++) {
         const v = c.value(i) + 1;
@@ -40,7 +39,7 @@ export function load(): void {
     stage: "fixed",
     query: { read: [Counter], writeMarked: [Scaled] },
     reads: [Gain],
-    run(chunk: Chunk) {
+    run(chunk) {
       const gain = chunk.get(input, Gain)?.value ?? 1;
       const c = chunk.read(Counter), s = chunk.write(Scaled);
       for (let i = 0; i < chunk.len; i++) {
@@ -53,7 +52,7 @@ export function load(): void {
   system({
     name: "example.counter_js.clock",
     query: { write: [Clock] },
-    run(chunk: Chunk) {
+    run(chunk) {
       const k = chunk.write(Clock);
       for (let i = 0; i < chunk.len; i++) {
         k.setDt(i, chunk.dt);
@@ -66,7 +65,7 @@ export function load(): void {
     name: "example.counter_js.fixed_clock",
     stage: "fixed",
     query: { write: [Clock] },
-    run(chunk: Chunk) {
+    run(chunk) {
       const k = chunk.write(Clock);
       for (let i = 0; i < chunk.len; i++) {
         k.setFixedDt(i, chunk.dt);
@@ -81,7 +80,7 @@ export function load(): void {
   system({
     name: "example.counter_js.edges",
     query: { write: [Edges] },
-    run(chunk: Chunk) {
+    run(chunk) {
       const d = chunk.write(Edges), rows = super.hasOwnProperty ? chunk.len : 0;
       for (let i = 0; i < rows; i++) {
         d.setZero(i, zero);
@@ -95,9 +94,9 @@ export function load(): void {
     id: "counter_js.spawn", effects: "mutating",
     summary: "Spawns `count` counters starting at 0; returns their entities.",
     args: { count: "integer" },
-  }, (cx: CapabilityContext, { count }: { count: number }) => {
+  }, (cx, { count }) => {
     if (!(count >= 1 && count <= 10000)) throw new Status("INVALID", "`count` must be 1 to 10000");
-    const entities: Entity[] = [];
+    const entities = [];
     for (let i = 0; i < count; i++) entities.push(spawnCounter(cx));
     return { entities };
   });
@@ -106,7 +105,7 @@ export function load(): void {
     id: "counter_js.gain.set", effects: "mutating",
     summary: "Sets the gain on the `example.counter_js` singleton that the scale system multiplies by.",
     args: { gain: "integer" },
-  }, (cx: CapabilityContext, { gain }: { gain: number }) => {
+  }, (cx, { gain }) => {
     if (!(gain >= 0 && gain <= 0xffffffff)) throw new Status("INVALID", `gain ${gain} is not a u32`);
     remember(gain);
     cx.commands.insert(input, Gain, { value: gain });
@@ -116,7 +115,7 @@ export function load(): void {
   capability({
     id: "counter_js.gain.get", effects: "read_only",
     summary: "Reads the gain on the `example.counter_js` singleton (1 until it is set).",
-  }, (cx: CapabilityContext) => ({ gain: cx.registry.get(input, Gain)?.value ?? 1 }));
+  }, (cx) => ({ gain: cx.registry.get(input, Gain)?.value ?? 1 }));
 
   capability({
     id: "counter_js.gains", effects: "read_only",
@@ -127,14 +126,14 @@ export function load(): void {
     id: "counter_js.scaled", effects: "read_only",
     summary: "Counter `e`'s value times `gain`, as the scale system computes it.",
     input_schema: { type: "object" },
-  }, (cx: CapabilityContext, { e, value, gain }: { e: Entity; value: number; gain: number }) =>
+  }, (cx, { e, value, gain }) =>
     ({ v: scaled(e, value, gain) }));
 
   capability({
     id: "counter_js.scaled_sum", effects: "read_only",
     summary: "The sum of `scaled(i, 1, 2)` for `i` from 0 to `n - 1`: `n` calls of `scaled`.",
     args: { n: "integer" },
-  }, (cx: CapabilityContext, { n }: { n: number }) => {
+  }, (cx, { n }) => {
     let s = 0;
     for (let i = 0; i < n; i++) s += scaled(i, 1, 2);
     return { s };
@@ -144,14 +143,14 @@ export function load(): void {
     id: "counter_js.relayed", effects: "read_only",
     summary: "`relayed(a, b)`: a helper that calls back into the interpreter before it reads `b`.",
     input_schema: { type: "object" },
-  }, (cx: CapabilityContext, { a, b }: { a: number; b: number }) => ({ v: relayed(a, b) }));
+  }, (cx, { a, b }) => ({ v: relayed(a, b) }));
 
   capability({
     id: "counter_js.times", effects: "read_only",
     summary: "`times(2)`, where each call makes a `times` that multiplies by its `k`.",
     input_schema: { type: "object" },
-  }, (cx: CapabilityContext, { k }: { k: number }) => {
-    function times(x: number): number {
+  }, (cx, { k }) => {
+    function times(x) {
       return x * k;
     }
     return { v: times(2) };
@@ -159,24 +158,24 @@ export function load(): void {
 }
 
 /** Counter `e`'s value times `gain`; past u32 it faults the module. */
-export function scaled(e: Entity, value: number, gain: number): number {
+export function scaled(e, value, gain) {
   const v = value * gain;
   if (v > 0xffffffff) throw new RangeError(`counter ${e} times ${gain} overflows u32`);
   return v;
 }
 
 /** Spawns a counter at 0; returns its entity. */
-function spawnCounter(cx: CapabilityContext): Entity {
+function spawnCounter(cx) {
   return cx.commands.spawn([[Counter, { value: 0 }], [Scaled, { value: 0 }]]);
 }
 
 /** `a + b`, read after `relay(a)` has entered `scaled` with arguments of its own. */
-export function relayed(a: number, b: number): number {
+export function relayed(a, b) {
   relay(a);
   return a + b;
 }
 
 /** Enters `scaled`. The library calls it back through the trampoline. */
-function relay(a: number): void {
+function relay(a) {
   scaled(a, 100, 1);
 }

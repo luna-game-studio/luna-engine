@@ -35,11 +35,11 @@ fn the_deepest_function_the_typer_takes_lowers_compiles_and_runs_on_a_1_mib_stac
         format!(
             "import {{ component, f64, system }} from \"luna\";\n\
              const A = component(\"t.deep::A\", {{ x: f64, y: f64 }});\n\
-             export function load(): void {{\n  system({{ name: \"t.deep.s\", query: {{ write: [A] }}, run(chunk) {{\n    \
+             export function load() {{\n  system({{ name: \"t.deep.s\", query: {{ write: [A] }}, run(chunk) {{\n    \
              const a = chunk.write(A);\n    for (let i = 0; i < chunk.len; i++) a.setY(i, {sum});\n  }} }});\n}}\n"
         )
     };
-    let key = "main.ts#load/system[t.deep.s].run";
+    let key = "main.js#load/system[t.deep.s].run";
     let small = |f: Box<dyn FnOnce() -> Option<Vec<u8>> + Send>| {
         let thread = std::thread::Builder::new().stack_size(1 << 20).spawn(f);
         thread.unwrap().join().unwrap()
@@ -50,7 +50,7 @@ fn the_deepest_function_the_typer_takes_lowers_compiles_and_runs_on_a_1_mib_stac
         small(Box::new(move || {
             let module = luna_tsc::Module {
                 name: "t.deep".into(),
-                files: vec![("main.ts".into(), source(terms))],
+                files: vec![("main.js".into(), source(terms))],
                 contracts: Vec::new(),
                 provides: Vec::new(),
             };

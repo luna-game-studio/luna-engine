@@ -63,9 +63,9 @@ const A = component("t.ops::A", { x: f64, y: f64 });
 const F = component("t.ops::F", { x: f32, y: f32 });
 const G = component("t.ops::G", { v: f64 });
 const R = component("t.ops::R", { v: f64, e: entity, f: f32, g: u32, h: i32, c: u16, d: i16, a: u8, b: i8, k: bool });
-function minus(p: number, q: number): number { return p - q; }
-function less(p: number, q: number): boolean { return p < q; }
-export function load(): void {
+function minus(p, q) { return p - q; }
+function less(p, q) { return p < q; }
+export function load() {
   const here = singleton("t.ops.here"), gone = singleton("t.ops.gone");
 "#,
     );
@@ -154,7 +154,7 @@ pub fn every_operation(only: &dyn Fn(&str) -> bool) -> Vec<(String, Vec<u8>, Vec
         if !only(op) {
             continue;
         }
-        let key = format!("main.ts#load/system[t.ops.{name}].run");
+        let key = format!("main.js#load/system[t.ops.{name}].run");
         // A thrown message ends the run: each row alone.
         let step = if op == "message" { 1 } else { rows };
         for start in (0..rows).step_by(step) {
@@ -200,7 +200,7 @@ pub fn every_operation(only: &dyn Fn(&str) -> bool) -> Vec<(String, Vec<u8>, Vec
 /// chunk's clock, commands, capabilities with arguments and record results, throws and an API
 /// entry.
 const ALL: &str = r#"import { api, array, bool, capability, channel, component, entity, f32, f64, i16, system, u8, u32, Status } from "luna";
-import type { ApiContext, CapabilityContext, Chunk, Entity } from "luna";
+
 
 const Body = component("t.all::Body", {
   pos: array(f32, 3), speed: f64, hits: u32, small: u8, tilt: i16, live: bool, owner: entity,
@@ -208,36 +208,36 @@ const Body = component("t.all::Body", {
 const Hit = channel("t.all::Hit", { who: entity, at: f64 });
 const LIMIT = 100;
 
-function clampSpeed(v: number, max: number): number {
+function clampSpeed(v, max) {
   if (v > max) return max;
   return v < -max ? -max : v;
 }
 
-function clamp(x: number, lo: number, hi: number): number {
+function clamp(x, lo, hi) {
   return x < lo ? lo : x > hi ? hi : x;
 }
 
-function checked(v: number): number {
+function checked(v) {
   if (v > 5000) throw new RangeError(`speed ${v} is past ${LIMIT * 50}`);
   return v;
 }
 
-function pair(a: number, b: boolean) {
+function pair(a, b) {
   return { sum: a + 1, flag: !b };
 }
 
-function total(p: { sum: number; flag: boolean }, k: number): number {
+function total(p, k) {
   return p.flag ? p.sum + k : p.sum - k;
 }
 
-function note(x: number, on: boolean): void {
+function note(x, on) {
   console.log(x, on);
 }
 
-export function load(): void {
+export function load() {
   system({
     name: "t.all.move", query: { writeMarked: [Body] }, sends: [Hit],
-    run(chunk: Chunk) {
+    run(chunk) {
       const b = chunk.write(Body);
       outer: for (let i = 0; i < chunk.len; i++) {
         const s = clampSpeed(checked(b.speed(i)), LIMIT);
@@ -274,7 +274,7 @@ export function load(): void {
   });
 
   capability({ id: "t.all.boost", summary: "Boost.", args: { e: "entity", by: "number", hard: "boolean" } },
-    (cx: CapabilityContext, { e, by, hard }: { e: Entity; by: number; hard: boolean }) => {
+    (cx, { e, by, hard }) => {
       const body = cx.registry.get(e, Body);
       if (!body) throw new Status("NOT_FOUND", `no body on ${e}`);
       if (by < 0) throw new RangeError(`boost ${by} below 0 (${hard})`);
@@ -283,7 +283,7 @@ export function load(): void {
     });
 
   capability({ id: "t.all.adopt", summary: "Adopt.", args: { parent: "entity" } },
-    (cx: CapabilityContext, { parent }: { parent: Entity }) => {
+    (cx, { parent }) => {
       const e = cx.commands.spawn([[Body, { speed: 2, pos: [1, 2, 3] }], [Body, { hits: parent }]]);
       cx.commands.attach(e, parent);
       cx.commands.detach(parent);
@@ -293,14 +293,14 @@ export function load(): void {
     });
 
   capability({ id: "t.all.body", summary: "A body.", args: { e: "entity" } },
-    (cx: CapabilityContext, { e }: { e: Entity }) => {
+    (cx, { e }) => {
       const body = cx.registry.get(e, Body);
       if (!body) throw new Status("NOT_FOUND", `no body on ${e}`);
       return { speed: body.speed, hits: body.hits, live: body.live, owner: body.owner };
     });
 
   api.provide("t.all.v1", {
-    speed(cx: ApiContext, { e }: { e: Entity }) {
+    speed(cx, { e }) {
       return { v: cx.registry.get(e, Body)?.speed ?? -1 };
     },
   });
@@ -378,7 +378,7 @@ fn args(numbers: &[f64], flags: &[bool]) -> Vec<u8> {
     a
 }
 
-const MOVE: &str = "main.ts#load/system[t.all.move].run";
+const MOVE: &str = "main.js#load/system[t.all.move].run";
 
 /// Runs `move` over `rows` in both forms: the rows after, with the status and the host.
 fn moved(forms: &Forms, rows: &[Vec<u8>]) -> (Vec<u8>, i32, World) {
@@ -431,7 +431,7 @@ pub fn every_construct() {
         .count();
     assert_eq!((sends, scripts), (3, 2), "{:#?}", world.log);
 
-    let boost = "main.ts#load/capability[t.all.boost]";
+    let boost = "main.js#load/capability[t.all.boost]";
     let owner = OWNER as f64;
     let call = |key: &'static str, a: Vec<u8>| {
         both(|form| {
@@ -445,17 +445,17 @@ pub fn every_construct() {
     expected.push(1);
     assert_eq!(r, Ok(expected));
     assert_eq!(world.log.len(), 1, "{:?}", world.log);
-    let (r, world) = call("main.ts#load/capability[t.all.adopt]", args(&[owner], &[]));
+    let (r, world) = call("main.js#load/capability[t.all.adopt]", args(&[owner], &[]));
     assert_eq!(r.map(|b| b.len()), Ok(8));
     assert_eq!(world.log.len(), 5, "{:?}", world.log);
-    let (r, _) = call("main.ts#load/capability[t.all.body]", args(&[owner], &[]));
+    let (r, _) = call("main.js#load/capability[t.all.body]", args(&[owner], &[]));
     let mut expected = 41.5f64.to_le_bytes().to_vec();
     expected.extend(7f64.to_le_bytes());
     expected.push(1);
     expected.extend(owner.to_le_bytes());
     assert_eq!(r, Ok(expected));
     // An entry takes its input's bytes and gives its output's.
-    let speed = "main.ts#load/api[t.all.v1].speed";
+    let speed = "main.js#load/api[t.all.v1].speed";
     let mut input = 0u32.to_le_bytes().to_vec();
     input.extend(OWNER.to_le_bytes());
     let (r, _) = call(speed, input.clone());
@@ -493,11 +493,11 @@ pub fn fault_sites() {
         world.failed.as_ref().map(|f| (f.0, &f.2)),
         Some((panic, &message))
     );
-    assert_eq!(site(&world), "main.ts#checked");
+    assert_eq!(site(&world), "main.js#checked");
     assert_ne!(after[..48], rows[0][..]);
     assert_eq!(after[48..], rows[1..].concat()[..]);
 
-    let boost = "main.ts#load/capability[t.all.boost]";
+    let boost = "main.js#load/capability[t.all.boost]";
     let call = |a: Vec<u8>| {
         both(|form| {
             let mut world = all_world(&forms, boost);
@@ -551,7 +551,7 @@ pub fn fault_sites() {
 /// field, a helper that takes an array, results that hold arrays, and a system that reads a
 /// channel's events from a module cell and inserts what a map gathered.
 const HEAP: &str = r#"import { array, bool, capability, channel, component, entity, f32, symbol, system, u32 } from "luna";
-import type { CapabilityContext, Chunk, Entity } from "luna";
+
 
 export const Health = component("t.heap::Health", { current: f32, max: f32 });
 export const Gun = component("t.heap::Gun", {
@@ -561,24 +561,24 @@ export const Zone = component("t.heap::Zone", { count: u32, entities: array(enti
 export const Hit = channel("t.heap::Hit", { target: entity, amount: f32, parts: array(u32, 2) });
 
 /** The elements of `a` in order, as one number: NaN counts as 77 and -0 as 0.5. */
-function sum(a: number[]): number {
+function sum(a) {
   let s = 0;
   for (const v of a) s = s * 31 + (v === v ? (v === 0 && 1 / v < 0 ? 0.5 : v) : 77);
   return s;
 }
 
 /** Adds `x` to `a`: its new length. */
-function grow(a: number[], x: number): number {
+function grow(a, x) {
   a.push(x);
   return a.length;
 }
 
-export function load(): void {
+export function load() {
   const tag = symbol("t.heap.tag");
   let seen = 0;
   capability({ id: "t.heap.edges", effects: "read_only", summary: "Array methods at edge `i` and `j`.",
     args: { i: "integer", j: "integer" } },
-    (cx: CapabilityContext, { i: ki, j: kj }: { i: number; j: number }) => {
+    (cx, { i: ki, j: kj }) => {
     const edges = [0, -0, 1, 2, 3, -1, -2, 2.5, -7.5, 99, -99, NaN, Infinity, -Infinity];
     const i = edges[ki] ?? 0, j = edges[kj] ?? 0;
     const a = [1, NaN, -0, 2, 2];
@@ -592,7 +592,7 @@ export function load(): void {
     b.fill(5, i, j);
     const c = [1, 2, 3];
     const cut = c.splice(i);
-    const empty: number[] = [];
+    const empty = [];
     const none = empty.pop() ?? -5;
     empty.push(i);
     let n = 0;
@@ -604,8 +604,8 @@ export function load(): void {
     };
   });
   capability({ id: "t.heap.past", effects: "read_only", summary: "Writes past the end.",
-    args: { i: "integer" } }, (cx: CapabilityContext, { i }: { i: number }) => {
-    const known = new Map<number, number>();
+    args: { i: "integer" } }, (cx, { i }) => {
+    const known = new Map();
     known.set(1, 5);
     const a = [known.get(1), known.get(2)];
     a[i] = 3;
@@ -622,13 +622,13 @@ export function load(): void {
       has: a.includes(3) ? 1 : 0, popped: a.pop() ?? -1 };
   });
   capability({ id: "t.heap.length", effects: "read_only", summary: "An array of `n` zeros.",
-    args: { n: "number" } }, (cx: CapabilityContext, { n }: { n: number }) => {
+    args: { n: "number" } }, (cx, { n }) => {
     return { length: new Array(n).fill(0).length };
   });
   capability({ id: "t.heap.walk", effects: "read_only", summary: "Walks a map that changes.",
     args: { gone: "integer", added: "integer" } },
-    (cx: CapabilityContext, { gone, added }: { gone: number; added: number }) => {
-    const m = new Map<number, number>();
+    (cx, { gone, added }) => {
+    const m = new Map();
     for (let k = 0; k < 5; k++) m.set(k, k * k);
     m.set(NaN, 50);
     m.set(-0, 60);
@@ -642,7 +642,7 @@ export function load(): void {
       steps++;
       if (steps > 20) break;
     }
-    const flags = new Map<boolean, number>();
+    const flags = new Map();
     flags.set(true, 1);
     flags.set(false, 2);
     flags.set(true, 3);
@@ -654,8 +654,8 @@ export function load(): void {
   });
   capability({ id: "t.heap.hit", effects: "mutating", summary: "Hits `a`, `b` and `a` again.",
     args: { a: "entity", b: "entity", amount: "number" } },
-    (cx: CapabilityContext, { a, b, amount }: { a: Entity; b: Entity; amount: number }) => {
-    const hurt = new Map<Entity, { current: number; max: number }>();
+    (cx, { a, b, amount }) => {
+    const hurt = new Map();
     let hits = 0;
     for (const target of [a, b, a]) {
       const h = hurt.get(target) ?? cx.registry.get(target, Health);
@@ -669,7 +669,7 @@ export function load(): void {
   });
   capability({ id: "t.heap.spread", effects: "mutating", summary: "Sets the cooldown of `e`.",
     args: { e: "entity", cooldown: "number" } },
-    (cx: CapabilityContext, { e, cooldown }: { e: Entity; cooldown: number }) => {
+    (cx, { e, cooldown }) => {
     const t = cx.registry.get(e, Gun);
     if (!t) return { shots: -1, range: 0, at: 0, ids: 0 };
     cx.commands.insert(e, Gun, { ...t, cooldown });
@@ -677,18 +677,18 @@ export function load(): void {
     return { shots: copy.shots, range: copy.range, at: t.ids[1] ?? -1, ids: t.ids.length };
   });
   capability({ id: "t.heap.list", effects: "read_only", summary: "Results that hold arrays.",
-    args: { n: "integer" } }, (cx: CapabilityContext, { n }: { n: number }) => {
-    const xs: number[] = [];
+    args: { n: "integer" } }, (cx, { n }) => {
+    const xs = [];
     for (let k = 0; k < n; k++) xs.push(k * 1.5);
     const flags = [n > 2, n > 4];
     return { n, xs, flags, tag };
   });
   system({ name: "t.heap.track", query: { read: [Health] }, reads: [Zone], writes: [Zone],
     readsEvents: [Hit],
-    run(chunk: Chunk) {
+    run(chunk) {
       const ev = chunk.events(Hit, seen);
       seen = ev.next;
-      const changed = new Map<Entity, { count: number; entities: Entity[] }>();
+      const changed = new Map();
       for (let i = 0; i < ev.len; i++) {
         if (ev.step(i) !== chunk.step) continue;
         const zone = ev.target(i), other = ev.parts(i, 0) + ev.amount(i) + ev.seq(i);
@@ -738,7 +738,7 @@ fn heap_world(forms: &Forms, key: &str) -> World {
 pub fn heap_operations() {
     let forms = forms("t.heap", HEAP);
     let call = |id: &str, numbers: &[f64], world: &World| {
-        let key = format!("main.ts#load/capability[t.heap.{id}]");
+        let key = format!("main.js#load/capability[t.heap.{id}]");
         both(|form| {
             let mut w = world.clone();
             w.captures = heap_world(&forms, &key).captures;
@@ -804,7 +804,7 @@ pub fn heap_operations() {
 
     // The system: two zones, events of this step and an earlier one, one resimulating, and
     // the cell where the last run stopped reading.
-    let track = "main.ts#load/system[t.heap.track].run";
+    let track = "main.js#load/system[t.heap.track].run";
     let (z1, z2) = (1u64 << 32 | 11, 1u64 << 32 | 12);
     let event = |zone: u64, amount: f32, first: u32| {
         let mut r = zone.to_le_bytes().to_vec();
@@ -857,11 +857,11 @@ pub fn heap_operations() {
 
 /// `try` with `catch` and `finally` around throws of every kind, a `return` and a rethrow.
 const TRY: &str = r#"import { capability, Status } from "luna";
-import type { CapabilityContext } from "luna";
+
 
 let finals = 0;
 
-function risky(mode: number): number {
+function risky(mode) {
   if (mode === 1) throw new RangeError(`mode ${mode}`);
   if (mode === 2) throw new Status("NOT_FOUND", "nothing there");
   if (mode === 4) throw new Error("boom");
@@ -869,7 +869,7 @@ function risky(mode: number): number {
   return mode * 2;
 }
 
-function quiet(mode: number): number {
+function quiet(mode) {
   try {
     throw new Error("swallowed");
   } catch {
@@ -877,7 +877,7 @@ function quiet(mode: number): number {
   }
 }
 
-function last(k: number): number {
+function last(k) {
   let n = 0;
   for (let i = 0; i < 3; i++) {
     try {
@@ -891,10 +891,10 @@ function last(k: number): number {
   return n;
 }
 
-export function load(): void {
+export function load() {
   capability({ id: "t.try.run", effects: "read_only", summary: "Runs a mode.",
     args: { mode: "integer" } },
-    (cx: CapabilityContext, { mode }: { mode: number }) => {
+    (cx, { mode }) => {
     let log = 0, value = -1;
     try {
       value = risky(mode);
@@ -934,7 +934,7 @@ export function load(): void {
     return { log, value, inner, last: last(mode) };
   });
   capability({ id: "t.try.finals", effects: "read_only", summary: "How many finally blocks ran." },
-    (cx: CapabilityContext) => ({ finals }));
+    (cx) => ({ finals }));
 }
 "#;
 
@@ -943,17 +943,17 @@ export function load(): void {
 /// `return`, `break` and `continue` inside a `try` in a map's walk, with a `finally` that
 /// overrides them: the walks around go on.
 const WALKS: &str = r#"import { capability } from "luna";
-import type { CapabilityContext } from "luna";
 
-function three(): Map<number, number> {
-  const m = new Map<number, number>();
+
+function three() {
+  const m = new Map();
   m.set(1, 1);
   m.set(2, 2);
   m.set(3, 4);
   return m;
 }
 
-function cont(stop: number): number {
+function cont(stop) {
   const m = three();
   let n = 0;
   for (const [k, v] of m) {
@@ -967,7 +967,7 @@ function cont(stop: number): number {
   return n;
 }
 
-function caught(stop: number): number {
+function caught(stop) {
   const m = three();
   let n = 0;
   for (let j = 0; j < 2; j++) {
@@ -985,7 +985,7 @@ function caught(stop: number): number {
   return n;
 }
 
-function broken(stop: number): number {
+function broken(stop) {
   const m = three();
   let n = 0;
   for (const [k, v] of m) {
@@ -1002,7 +1002,7 @@ function broken(stop: number): number {
   return n;
 }
 
-function inner(stop: number): number {
+function inner(stop) {
   const m = three();
   let n = 0;
   for (const [k, v] of m) {
@@ -1019,15 +1019,15 @@ function inner(stop: number): number {
   return n;
 }
 
-export function load(): void {
+export function load() {
   capability({ id: "t.walk.cont", effects: "read_only", summary: "Test.", args: { n: "integer" } },
-    (cx: CapabilityContext, { n }: { n: number }) => ({ v: cont(n) }));
+    (cx, { n }) => ({ v: cont(n) }));
   capability({ id: "t.walk.caught", effects: "read_only", summary: "Test.", args: { n: "integer" } },
-    (cx: CapabilityContext, { n }: { n: number }) => ({ v: caught(n) }));
+    (cx, { n }) => ({ v: caught(n) }));
   capability({ id: "t.walk.broken", effects: "read_only", summary: "Test.", args: { n: "integer" } },
-    (cx: CapabilityContext, { n }: { n: number }) => ({ v: broken(n) }));
+    (cx, { n }) => ({ v: broken(n) }));
   capability({ id: "t.walk.inner", effects: "read_only", summary: "Test.", args: { n: "integer" } },
-    (cx: CapabilityContext, { n }: { n: number }) => ({ v: inner(n) }));
+    (cx, { n }) => ({ v: inner(n) }));
 }
 "#;
 
@@ -1036,7 +1036,7 @@ fn walked(stops: &[f64]) -> Vec<(String, f64, f64)> {
     let forms = forms("t.walk", WALKS);
     let mut out = Vec::new();
     for id in ["cont", "caught", "broken", "inner"] {
-        let key = format!("main.ts#load/capability[t.walk.{id}]");
+        let key = format!("main.js#load/capability[t.walk.{id}]");
         for &stop in stops {
             let (r, _) = both(|form| {
                 let mut world = World::default();
@@ -1052,7 +1052,7 @@ fn walked(stops: &[f64]) -> Vec<(String, f64, f64)> {
 
 pub fn try_paths() {
     let forms = forms("t.try", TRY);
-    let run = "main.ts#load/capability[t.try.run]";
+    let run = "main.js#load/capability[t.try.run]";
     let mut finals = vec![0.0];
     let mut out = Vec::new();
     for mode in [0.0, 1.0, 3.0, 2.0, 4.0, 5.0] {
@@ -1084,7 +1084,7 @@ pub fn try_paths() {
     assert_eq!(out[4].1.as_ref().map(|f| f.2.as_str()), Some("Error: boom"));
     let description: serde_json::Value = serde_json::from_str(&forms.typed.description).unwrap();
     let site = out[4].1.as_ref().unwrap().1 as usize;
-    assert_eq!(description["sites"][site][0], "main.ts#risky");
+    assert_eq!(description["sites"][site][0], "main.js#risky");
     // A `return` overridden by its `finally` leaves the walks around going on; a throw caught
     // around a walk ends that walk only.
     let row = |id: &str, stop: f64, v: f64| (id.to_string(), stop, v);
@@ -1115,19 +1115,19 @@ pub fn try_paths() {
 /// Callbacks that capture `load`'s locals of every kind, and a helper they call with captures
 /// of its own.
 const CAPTURES: &str = r#"import { capability, component, f64, singleton, symbol, system } from "luna";
-import type { CapabilityContext, Chunk } from "luna";
+
 
 export const Spot = component("t.cap::Spot", { x: f64 });
 
-function far(x: number): number {
+function far(x) {
   return x * 2;
 }
 
-export function load(): void {
+export function load() {
   const tag = symbol("t.cap.tag"), scale = 2.5, on = true, here = singleton("t.cap.here");
   const neg = -0;
   system({ name: "t.cap.move", query: { write: [Spot] },
-    run(chunk: Chunk) {
+    run(chunk) {
       const s = chunk.write(Spot);
       for (let i = 0; i < chunk.len; i++) {
         s.setX(i, far(s.x(i)) * scale + (on ? tag : 0) + 1 / neg + (chunk.get(here, Spot)?.x ?? 0.5));
@@ -1136,7 +1136,7 @@ export function load(): void {
   });
   capability({ id: "t.cap.read", effects: "read_only", summary: "The captures.",
     args: { k: "number" } },
-    (cx: CapabilityContext, { k }: { k: number }) => ({
+    (cx, { k }) => ({
       v: far(k) * scale, tag, on, here, neg: 1 / neg,
       spot: cx.registry.get(here, Spot)?.x ?? -1,
     }));
@@ -1163,7 +1163,7 @@ pub fn closure_captures() {
         w.components.insert((here, 8), 4.5f64.to_le_bytes().to_vec());
         w
     };
-    let read = "main.ts#load/capability[t.cap.read]";
+    let read = "main.js#load/capability[t.cap.read]";
     let (r, _) = both(|form| {
         let mut w = world(read);
         (forms.call(form, read, &mut w, &args(&[3.0], &[])), w)
@@ -1175,7 +1175,7 @@ pub fn closure_captures() {
     expected.extend(f64::NEG_INFINITY.to_le_bytes());
     expected.extend(4.5f64.to_le_bytes());
     assert_eq!(r, Ok(expected));
-    let key = "main.ts#load/system[t.cap.move].run";
+    let key = "main.js#load/system[t.cap.move].run";
     let run = |form: Form| {
         let mut w = world(key);
         let mut columns = [[1.0f64, -2.0].iter().flat_map(|x| x.to_le_bytes()).collect()];
@@ -1190,15 +1190,15 @@ pub fn closure_captures() {
 
 /// Captured `let`s that compiled code writes: module cells, the file's and `load`'s.
 const CELLS: &str = r#"import { capability, component, f64, system } from "luna";
-import type { CapabilityContext, Chunk } from "luna";
+
 
 export const Seen = component("t.cell::Seen", { runs: f64, total: f64 });
 let total = -0.5;
 
-export function load(): void {
+export function load() {
   let runs = 10;
   system({ name: "t.cell.count", query: { write: [Seen] },
-    run(chunk: Chunk) {
+    run(chunk) {
       const s = chunk.write(Seen);
       runs++;
       total += runs;
@@ -1210,7 +1210,7 @@ export function load(): void {
   });
   capability({ id: "t.cell.bump", effects: "mutating", summary: "Adds to the runs.",
     args: { by: "number" } },
-    (cx: CapabilityContext, { by }: { by: number }) => {
+    (cx, { by }) => {
     runs += by;
     return { runs, total };
   });
@@ -1231,7 +1231,7 @@ pub fn module_cells() {
     );
     let mut cells = vec![0.0; names.len()];
     (cells[runs], cells[total]) = (10.0, -0.5);
-    let count = "main.ts#load/system[t.cell.count].run";
+    let count = "main.js#load/system[t.cell.count].run";
     let ran = |cells: &[f64]| {
         let run = |form: Form| {
             let mut w = World {
@@ -1250,7 +1250,7 @@ pub fn module_cells() {
     assert_eq!(status, 0);
     assert_eq!((after[runs], after[total]), (11.0, 10.5));
     assert_eq!(columns[0][16..24], 11f64.to_le_bytes());
-    let bump = "main.ts#load/capability[t.cell.bump]";
+    let bump = "main.js#load/capability[t.cell.bump]";
     let (r, w) = both(|form| {
         let mut w = World {
             cells: after.clone(),

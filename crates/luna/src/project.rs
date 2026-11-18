@@ -495,11 +495,18 @@ impl Project {
         }
     }
 
-    /// The script beside the manifest at `path` (`<stem>.ts` or `.js`), if there is one.
+    /// The script of the manifest at `path`, if it has one: its `script`, else `<stem>.js`
+    /// beside it, or a `<stem>.ts` without it, which `luna.script` refuses with what to do
+    /// instead.
     fn script_entry(&self, path: &str) -> Option<String> {
         let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
         let stem = file.strip_suffix(".luna").unwrap_or(file);
-        let entries = [".ts", ".js"].map(|ext| format!("{stem}{ext}"));
+        let tags = luna_app::builtin_tags();
+        let manifest = ModuleManifest::from_text(&self.read(path)?, &tags).ok();
+        let entries = match manifest.and_then(|m| m.script) {
+            Some(script) => vec![script],
+            None => [".js", ".ts"].map(|ext| format!("{stem}{ext}")).to_vec(),
+        };
         let at = |entry: &String| match dir {
             "" => entry.clone(),
             dir => format!("{dir}/{entry}"),
@@ -569,7 +576,7 @@ impl Project {
     }
 
     /// Loads the manifests of the `[module]` sections and those below `module_dirs` of
-    /// modules no section lists: a script module (`<stem>.ts` or `.js` beside it) through
+    /// modules no section lists: a script module (`<stem>.js` beside it) through
     /// `luna.script`, a native one from its library beside it. Manifests are tried again while
     /// some load, so one may need another found after it.
     fn load_modules(&self, app: &mut App) -> Result<(), String> {
@@ -622,9 +629,28 @@ impl Project {
             let mut failed = Vec::new();
             let before = pending.len();
             for (path, text, listed) in pending {
-                if let Err(e) = self.load_module(app, &path, &text, listed) {
+                let Err(e) = self.load_module(app, &path, &text, listed) else {
+                    continue;
+                };
+                // One that failed once it was added stays registered with its error: tried
+                // again, it would say only that it is registered.
+                let name = header(&text).and_then(|(_, n)| n);
+                if !name.is_some_and(|n| app.module(&n).is_some()) {
                     failed.push((path, text, listed, e));
+                } else if self.keep_going {
+                    eprintln!("loading the module `{path}`: {e}");
+                } else {
+                    return Err(format!("loading the module `{path}`: {e}"));
                 }
+            }
+            if failed.len() == before
+                && let Some(cycle) = cycle(&failed, &app.tags())
+            {
+                return Err(format!(
+                    "the modules {} require each other in a cycle: {}",
+                    cycle[..cycle.len() - 1].join(", "),
+                    cycle.join(" → ")
+                ));
             }
             if failed.len() == before && self.keep_going {
                 for (path, _, _, e) in &failed {
@@ -693,7 +719,7 @@ impl Project {
         match library {
             Some(library) => app.load_hot_module(library),
             None => Err(ModuleError::Failed(format!(
-                "no library `{prefix}{stem}.{ext}` and no script `{stem}.ts` beside it; \
+                "no library `{prefix}{stem}.{ext}` and no script `{stem}.js` beside it; \
                  its manifest names module `{}`",
                 ModuleManifest::from_text(text, &app.tags()).map_or("?".into(), |m| m.name)
             ))),
@@ -806,4 +832,54 @@ fn agent_link() -> luna_agent_link::AgentLink {
 /// modules `linked`.
 pub fn run_project(path: impl AsRef<Path>, linked: &Linked) -> Result<(), String> {
     Project::open(path)?.run(linked, &[])
+}
+
+/// A cycle of `[requires]` among the manifests of `pending` (path, text, …), read for `tags`:
+/// its module names, the first again at the end. A depth-first walk that visits each module
+/// once: one on the walk's path met again closes a cycle.
+fn cycle<T, U>(pending: &[(String, String, T, U)], tags: &[String]) -> Option<Vec<String>> {
+    let manifests: Vec<ModuleManifest> = (pending.iter())
+        .filter_map(|(_, text, ..)| ModuleManifest::from_text(text, tags).ok())
+        .collect();
+    let index = |name: &str| manifests.iter().position(|m| m.name == name);
+    let requires: Vec<Vec<usize>> = (manifests.iter())
+        .map(|m| m.requires.iter().filter_map(|r| index(&r.name)).collect())
+        .collect();
+    // 0 unvisited, 1 on the path, 2 done.
+    let mut state = vec![0u8; manifests.len()];
+    for start in 0..manifests.len() {
+        if state[start] != 0 {
+            continue;
+        }
+        let mut path = vec![start];
+        let mut next = vec![0usize];
+        state[start] = 1;
+        while let (Some(&at), Some(k)) = (path.last(), next.last_mut()) {
+            let Some(&to) = requires[at].get(*k) else {
+                state[at] = 2;
+                path.pop();
+                next.pop();
+                continue;
+            };
+            *k += 1;
+            match state[to] {
+                0 => {
+                    state[to] = 1;
+                    path.push(to);
+                    next.push(0);
+                }
+                1 => {
+                    let from = path.iter().position(|&p| p == to).unwrap();
+                    let mut names: Vec<String> = path[from..]
+                        .iter()
+                        .map(|&p| manifests[p].name.clone())
+                        .collect();
+                    names.push(manifests[to].name.clone());
+                    return Some(names);
+                }
+                _ => {}
+            }
+        }
+    }
+    None
 }

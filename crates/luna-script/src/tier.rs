@@ -256,11 +256,11 @@ mod tests {
 
     #[test]
     fn a_module_the_tier_cannot_lower_is_a_failure_the_checks_of_a_module_collect() {
-        let file = |text: &str| ("main.ts".to_string(), text.to_string());
+        let file = |text: &str| ("main.js".to_string(), text.to_string());
         let files = BTreeMap::from([file("export function load() {}")]);
         let source = Source::Files(Arc::new(files));
         let no_import = |_: &str| Err(String::new());
-        let program = Program::build(&source, "main.ts", false, true, no_import).unwrap();
+        let program = Program::build(&source, "main.js", false, true, None, no_import).unwrap();
         // The tier is handed text the typer refuses, as a lowering that fails is refused.
         let typed = luna_tsc::Module {
             name: "t.refused".into(),

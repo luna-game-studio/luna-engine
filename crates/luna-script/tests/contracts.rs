@@ -1,71 +1,12 @@
-//! TypeScript script modules: transformation, source positions, contract modules and the
+//! Contract modules: what a script module imports of the modules it requires, and their
 //! generated declarations.
 
 mod common;
 
 use common::*;
 use luna_app::reflect::{parse_channel, parse_descriptor};
-use luna_app::{CapError, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState};
+use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest, ModuleState};
 use serde_json::json;
-
-#[test]
-fn an_enum_and_a_parameter_property_transform_and_run() {
-    let mut app = app();
-    ts(
-        &mut app,
-        "t.enum",
-        "",
-        r#"
-import { capability } from "luna";
-enum Mode { Idle = 1, Firing = 4 }
-class Gun {
-  constructor(public readonly shots: number, private mode: Mode = Mode.Firing) {}
-  power(): number { return this.shots * this.mode; }
-}
-export function load(): void {
-  capability({ id: "enum.power.get", effects: "read_only", summary: "Fires." },
-    () => ({ power: new Gun(3).power(), idle: Mode.Idle, name: Mode[Mode.Firing] }));
-}
-"#,
-    )
-    .unwrap();
-    let r = app.invoke("enum.power.get", json!({})).unwrap();
-    assert_eq!(r, json!({ "power": 12, "idle": 1, "name": "Firing" }));
-}
-
-/// Throws on line 10; the type declarations above it vanish from the JavaScript.
-const THROWS_ON_10: &str = r#"import { capability } from "luna";
-interface A {
-  x: number;
-  y: string;
-}
-type B = A | null;
-export function load(): void {
-  capability({ id: "pos.fail.get", effects: "read_only", summary: "Fails." },
-    (): B => {
-      throw new Error("on line 10");
-    });
-}
-"#;
-
-#[test]
-fn typescript_errors_report_source_positions() {
-    let mut app = app();
-    ts(&mut app, "t.pos", "", THROWS_ON_10).unwrap();
-    let r = app.invoke("pos.fail.get", json!({}));
-    let Err(CapError::Panic(why)) = r else {
-        panic!("{r:?}")
-    };
-    assert!(why.contains("main.ts:10:"), "{why}");
-    assert!(error(&mut app, "t.pos").contains("main.ts:10:"));
-
-    let bad = "import { system } from \"luna\";\n\nexport function load(): void {\n  const x: number = ;\n}\n";
-    let why = ts(&mut app, "t.syntax", "", bad).unwrap_err().to_string();
-    assert!(
-        why.contains("SyntaxError") && why.contains("main.ts:4:"),
-        "{why}"
-    );
-}
 
 /// The API table `t.prov` provides.
 const STATS: &str = r#"{
@@ -120,7 +61,7 @@ impl Module for Provider {
 const USER: &str = r#"
 import { capability } from "luna";
 import { Health, Hurt, stats } from "t.prov";
-export function load(): void {
+export function load() {
   capability({ id: "user.contract.get", effects: "read_only", summary: "Lists its imports." },
     () => ({
       health: Health.name, id: Health.id, fields: Health.fields.map((f) => f.name),
@@ -134,7 +75,7 @@ fn a_script_imports_the_contract_of_a_module_it_requires() {
     let mut app = app();
     app.add_module(Provider).unwrap();
     let requires = "\n[requires t.prov version=\"*\"]\n";
-    ts(&mut app, "t.user", requires, USER).unwrap();
+    script(&mut app, "t.user", requires, USER).unwrap();
 
     let got = app.invoke("user.contract.get", json!({})).unwrap();
     let health = id(&app, "t-prov::Health").0;
@@ -149,16 +90,18 @@ fn a_script_imports_the_contract_of_a_module_it_requires() {
     // Using one of its API tables makes it a dependency too.
     let uses = "uses.apis = [{name = \"t.prov.stats.v1\", minor = 0}]\n";
     let user = USER.replace("user.contract.get", "user2.contract.get");
-    ts(&mut app, "t.user2", uses, &user).unwrap();
+    script(&mut app, "t.user2", uses, &user).unwrap();
 }
 
 #[test]
 fn importing_the_contract_of_an_unrequired_module_fails_naming_it() {
     let mut app = app();
     app.add_module(Provider).unwrap();
-    let why = ts(&mut app, "t.user", "", USER).unwrap_err().to_string();
+    let why = script(&mut app, "t.user", "", USER)
+        .unwrap_err()
+        .to_string();
     assert!(
-        why.contains("main.ts imports `t.prov`") && why.contains("[requires t.prov]"),
+        why.contains("main.js imports `t.prov`") && why.contains("[requires t.prov]"),
         "{why}"
     );
     assert_eq!(state(&app, "t.user"), Some(ModuleState::Disabled));
@@ -169,7 +112,7 @@ fn contract_views_read_another_modules_components() {
     let mut app = app();
     app.add_module(luna_scene::SceneModule).unwrap();
     let requires = "\n[requires luna.scene version=\"*\"]\n";
-    ts(
+    script(
         &mut app,
         "t.seen",
         requires,
@@ -177,7 +120,7 @@ fn contract_views_read_another_modules_components() {
 import { component, f32, system } from "luna";
 import { Transform } from "luna.scene";
 export const Seen = component("t.seen::Seen", { x: f32 });
-export function load(): void {
+export function load() {
   system({ name: "t.seen.read", query: { read: [Transform], write: [Seen] }, run(chunk) {
     const t = chunk.read(Transform), s = chunk.write(Seen);
     for (let i = 0; i < chunk.len; i++) s.setX(i, t.translation(i, 0) + t.scale(i, 1));
@@ -202,35 +145,6 @@ export function load(): void {
 }
 
 #[test]
-fn ts_and_js_files_import_each_other() {
-    let mut app = app();
-    let files = [
-        (
-            "main.ts",
-            r#"import { capability } from "luna";
-import { twice } from "./lib/math.js";
-import { label } from "./lib/label";
-export function load(): void {
-  capability({ id: "files.both.get", effects: "read_only", summary: "Both." },
-    () => ({ four: twice(2), label }));
-}"#,
-        ),
-        (
-            "lib/math.ts",
-            "export const twice = (x: number): number => 2 * x;",
-        ),
-        (
-            "lib/label.js",
-            "import { twice } from \"./math\"; export const label = `x${twice(3)}`;",
-        ),
-    ];
-    let manifest = "[module t.both]\nversion = \"0.1.0\"\n";
-    luna_script::load_files(&mut app, manifest, "main.ts", files).unwrap();
-    let got = app.invoke("files.both.get", json!({})).unwrap();
-    assert_eq!(got, json!({ "four": 4, "label": "x6" }));
-}
-
-#[test]
 fn declarations_of_a_contract_module_list_its_components_channels_and_apis() {
     let mut app = app();
     app.add_module(Provider).unwrap();
@@ -247,7 +161,6 @@ fn declarations_of_a_contract_module_list_its_components_channels_and_apis() {
     ] {
         assert!(dts.contains(line), "missing\n{line}\nin\n{dts}");
     }
-    luna_script::transform("t.prov.d.ts", &dts).expect("the declarations parse");
     let all = luna_script::declarations(&mut app);
     let files: Vec<&str> = all.iter().map(|(f, _)| f.as_str()).collect();
     assert!(
@@ -259,7 +172,7 @@ fn declarations_of_a_contract_module_list_its_components_channels_and_apis() {
 #[test]
 fn json_descriptors_carry_hints_both_ways() {
     let mut app = app();
-    ts(
+    script(
         &mut app,
         "t.hinted",
         "",

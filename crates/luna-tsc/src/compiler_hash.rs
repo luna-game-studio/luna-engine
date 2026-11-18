@@ -1,12 +1,19 @@
 // What sets the code luna-tsc emits, hashed: its own sources, those of the crates that code
 // calls and whose layouts the host writes (`luna-script-rt`, `luna-abi`), of `luna-format`,
-// which reads its inputs, and the locked versions of the parser it is built with (`oxc_*`,
-// `syn`). Shared by the build script, which bakes it in, and the tests.
+// which reads its inputs, of the parser it reads scripts with (`luna-js`'s `syntax`), and the
+// locked version of `syn`, which reads a module crate's Rust part. Shared by the build script,
+// which bakes it in, and the tests.
 
-/// The crates whose sources the hash takes, below the engine's `crates/`.
-pub const HASHED: [&str; 4] = ["luna-tsc", "luna-script-rt", "luna-abi", "luna-format"];
+/// The source directories the hash takes, below the engine's `crates/`.
+pub const HASHED: [&str; 5] = [
+    "luna-tsc/src",
+    "luna-script-rt/src",
+    "luna-abi/src",
+    "luna-format/src",
+    "luna-js/src/syntax",
+];
 
-/// The hash of [`HASHED`]'s `src/` below `crates` and of the parser's versions `lock` (a
+/// The hash of [`HASHED`] below `crates` and of the version of `syn` that `lock` (a
 /// `Cargo.lock`) names, 16 hex digits.
 pub fn compiler_hash(crates: &std::path::Path, lock: &str) -> String {
     fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -24,9 +31,9 @@ pub fn compiler_hash(crates: &std::path::Path, lock: &str) -> String {
             h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
         }
     };
-    for krate in HASHED {
+    for dir in HASHED {
         let mut files = Vec::new();
-        walk(&crates.join(krate).join("src"), &mut files);
+        walk(&crates.join(dir), &mut files);
         files.sort();
         for path in files {
             let name = path.strip_prefix(crates).unwrap_or(&path);
@@ -36,10 +43,7 @@ pub fn compiler_hash(crates: &std::path::Path, lock: &str) -> String {
     }
     let mut lines = lock.lines();
     while let Some(line) = lines.next() {
-        let Some(name) = line.strip_prefix("name = \"") else {
-            continue;
-        };
-        if name.starts_with("oxc") || name == "syn\"" {
+        if line == "name = \"syn\"" {
             part(line.as_bytes());
             part(lines.next().unwrap_or_default().as_bytes());
         }

@@ -1,11 +1,15 @@
-//! Sources nested far deeper than the engine compiles, after something the engine refuses
-//! or cannot read: each is refused before any parser recurses that deep. Each case runs in
-//! a child process, so a stack overflow fails the test instead of ending the run.
+//! Hostile sources nested far deeper than the engine compiles, written to defeat a scan of
+//! brackets, or after something the engine refuses: each is refused or compiles, and no
+//! parser recurses past the stack. Each case runs in a child process, so a stack overflow
+//! fails the test instead of ending the run.
 
 mod common;
 
 use common::*;
 use serde_json::json;
+
+/// How deep each probe nests.
+const N: usize = 100_000;
 
 /// What comes first, refused by `luna-js`'s parser for a reason of its own.
 const BEFORE: [&str; 4] = [
@@ -17,7 +21,27 @@ const BEFORE: [&str; 4] = [
 
 /// An expression 100,000 parentheses deep.
 fn deep() -> String {
-    format!("{}1{}", "(".repeat(100_000), ")".repeat(100_000))
+    format!("{}1{}", "(".repeat(N), ")".repeat(N))
+}
+
+/// Code that nests 100,000 deep in ways a scan of brackets misses: TypeScript's generics,
+/// type assertions, `keyof` and return types, a reserved word as a property name before a
+/// `/`, and `return` and a line break before a regular expression of closing brackets.
+fn probes() -> Vec<String> {
+    vec![
+        format!("let x: {}B{} = 1;", "A<".repeat(N), ">".repeat(N)),
+        format!("let x = {}1;", "<A>".repeat(N)),
+        format!("let x: {}A;", "keyof ".repeat(N)),
+        format!("let a = {{}}; a.if / {} / 1;", deep()),
+        format!(
+            "function f() {{ return\n/[)))]/; }} {}",
+            "[".repeat(N) + &"]".repeat(N)
+        ),
+        format!("let f = {}0;", "(): void => ".repeat(N)),
+    ]
+    .into_iter()
+    .chain(BEFORE.iter().map(|b| format!("{b}let x = {};", deep())))
+    .collect()
 }
 
 /// Runs `test` of this file in a child process; whether it passed, and what it printed.
@@ -42,66 +66,30 @@ fn on_a_main_thread(work: impl FnOnce() + Send + 'static) {
 }
 
 #[test]
-fn deep_javascript_modules_in_a_child() {
+fn hostile_sources_in_a_child() {
     on_a_main_thread(|| {
-        for before in BEFORE {
-            let mut app = app();
-            let source = format!("{before}export function load() {{ {}; }}\n", deep());
-            let loaded = script(&mut app, "t.deep", "", &source);
-            println!("module: {:?}", loaded.map_err(|e| e.to_string()));
+        for probe in probes() {
+            let mut app = sandboxed_app();
+            enable_eval(&mut app);
+            let module = format!("{probe}\nexport function load() {{}}\n");
+            let js = script(&mut app, "t.deep", "", &module);
+            println!("module: {:?}", js.map_err(|e| e.to_string()));
+            let mut app = sandboxed_app();
+            let ts = ts(&mut app, "t.deep", "", &module);
+            println!("module: {:?}", ts.map_err(|e| e.to_string()));
+            let mut app = sandboxed_app();
+            enable_eval(&mut app);
+            let r = app.invoke("script.eval", json!({ "code": probe }));
+            println!("eval: {:?}", r.map_err(|e| e.to_string()));
         }
     });
 }
 
 #[test]
-fn a_deep_javascript_module_after_an_error_is_refused() {
-    let (passed, text) = in_child("deep_javascript_modules_in_a_child");
+fn hostile_sources_are_refused_and_never_overflow() {
+    let (passed, text) = in_child("hostile_sources_in_a_child");
     assert!(passed, "{text}");
-    assert_eq!(text.matches("module: Err").count(), BEFORE.len(), "{text}");
-}
-
-#[test]
-fn deep_typescript_modules_in_a_child() {
-    on_a_main_thread(|| {
-        let mut app = app();
-        let source = format!(
-            "let a: number = 1;\nexport function load() {{ {}; }}\n",
-            deep()
-        );
-        let loaded = ts(&mut app, "t.deep", "", &source);
-        println!("module: {:?}", loaded.map_err(|e| e.to_string()));
-    });
-}
-
-#[test]
-fn a_deep_typescript_module_is_refused() {
-    let (passed, text) = in_child("deep_typescript_modules_in_a_child");
-    assert!(passed, "{text}");
-    assert!(text.contains("module: Err"), "{text}");
-}
-
-#[test]
-fn deep_evals_in_a_child() {
-    on_a_main_thread(|| {
-        let mut app = sandboxed_app();
-        enable_eval(&mut app);
-        for lang in ["ts", "js"] {
-            for before in BEFORE.iter().chain(&["let a: number = 1;\n"]) {
-                let code = format!("{before}return {};", deep());
-                let r = app.invoke("script.eval", json!({ "code": code, "lang": lang }));
-                println!("eval: {:?}", r.map_err(|e| e.to_string()));
-            }
-        }
-    });
-}
-
-#[test]
-fn a_deep_eval_is_refused() {
-    let (passed, text) = in_child("deep_evals_in_a_child");
-    assert!(passed, "{text}");
-    assert_eq!(
-        text.matches("eval: Err").count(),
-        2 * (BEFORE.len() + 1),
-        "{text}"
-    );
+    let n = probes().len();
+    assert_eq!(text.matches("module: Err").count(), 2 * n, "{text}");
+    assert_eq!(text.matches("eval: Err").count(), n, "{text}");
 }

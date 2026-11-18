@@ -46,3 +46,5 @@ luna-scene = { path = "../luna-scene", features = ["intl-export"] }
 # Linked into the tests as a web build links its modules: a native module and a module library.
 luna-example-hot-counter = { path = "../../examples/hot-counter", features = ["linked"] }
 luna-test-counter-library = { path = "../luna-script/tests/library/counter", features = ["linked"] }
+# The pinned TypeScript compiler the game-layout tests run.
+luna-js = { path = "../luna-js", default-features = false }

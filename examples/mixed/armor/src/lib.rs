@@ -1,18 +1,18 @@
-//! `game.armor`, an example module of Rust and TypeScript in one crate: armor that takes a share
+//! `game.armor`, an example module of Rust and JavaScript in one crate: armor that takes a share
 //! of each hit off.
 //!
 //! - The Rust part declares the components [`Armor`] and [`Regen`], runs the system
 //!   `game.armor.regen`, a hot loop over every regenerating entity's health, and declares in
-//!   [`script`] the function the TypeScript part calls for each hit, [`script::mitigate`].
-//! - The TypeScript part (`armor.ts`) declares `Health` and `Hit` (in Rust [`ts::Health`] and
+//!   [`script`] the function the script part calls for each hit, [`script::mitigate`].
+//! - The script part (`armor.js`) declares `Health` and `Hit` (in Rust [`ts::Health`] and
 //!   [`ts::Hit`]), runs the system `game.armor.damage` and the capability `armor.damage.get`, and
 //!   exports `absorbed`, which the Rust part calls as [`ts::absorbed`].
 //!
-//! The build script compiles the TypeScript part into this crate; `luna.script` runs both parts
+//! The build script compiles the script part into this crate; `luna.script` runs both parts
 //! as one module.
 
 luna_abi::layout! {
-    /// An entity's armor: it takes `reduction` of each hit off, at most what the TypeScript
+    /// An entity's armor: it takes `reduction` of each hit off, at most what the script
     /// part's `absorbed` allows.
     pub struct Armor = "game.armor::Armor" { reduction: f32 }
 }
@@ -34,7 +34,7 @@ impl luna_abi::HotModule for ArmorRust {
     fn load(host: luna_abi::Host) -> Result<(), i32> {
         host.register_component(&Armor::descriptor())?;
         host.register_component(&Regen::descriptor())?;
-        // The TypeScript part's `Health`, which the system writes, registered as it registers it.
+        // The script part's `Health`, which the system writes, registered as it registers it.
         host.register_component(&ts::Health::descriptor())?;
         let regen = luna_abi::System {
             name: "game.armor.regen",
@@ -71,4 +71,4 @@ impl luna_abi::HotModule for ArmorRust {
     }
 }
 
-luna_abi::luna_module!(ArmorRust, manifest = "armor.luna", script = "armor.ts");
+luna_abi::luna_module!(ArmorRust, manifest = "armor.luna", script = "armor.js");

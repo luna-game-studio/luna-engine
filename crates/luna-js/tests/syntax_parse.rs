@@ -555,9 +555,17 @@ fn return_at_top_level_parses_only_when_the_goal_allows_it() {
     assert!(!parses("return 1;", Goal::Script));
     assert!(!parses("return 1;", Goal::Module));
     assert!(!parses("return 1;", Goal::Eval { strict: false }));
-    assert!(parses("return 1;", Goal::ScriptWithReturn));
+    assert!(parses("return 1;", Goal::ModuleWithReturn));
     assert!(parses("var a = await 1;", Goal::Module));
     assert!(!parses("var a = await 1;", Goal::Script));
+}
+
+#[test]
+fn a_module_with_return_imports_awaits_and_returns_at_top_level_in_strict_code() {
+    let body = "import { a } from \"m\";\nconst b = await a;\nreturn b;";
+    assert!(parses(body, Goal::ModuleWithReturn));
+    assert!(!parses("with (a) {}", Goal::ModuleWithReturn));
+    assert!(!parses("return 1;", Goal::Module));
 }
 
 #[test]

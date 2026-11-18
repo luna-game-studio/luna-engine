@@ -123,11 +123,6 @@ zerovec = { version = "0.11.9", default-features = false, optional = true }
 paste = { version = "1.0.15", optional = true }
 
 [dev-dependencies]
-# What the parser's throughput is measured beside, until oxc leaves the workspace.
-oxc_allocator = "0.158"
-oxc_parser = "0.158"
-oxc_semantic = "0.158"
-oxc_span = "0.158"
 # What a game's messages write a number with, which Intl.NumberFormat is compared with.
 luna-i18n = { path = "../luna-i18n", default-features = false }
 # Official QuickJS: what the corpus and the generated programs are compared with.

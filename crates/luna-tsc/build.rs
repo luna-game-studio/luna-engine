@@ -5,8 +5,8 @@ include!("src/compiler_hash.rs");
 
 fn main() {
     let crates = std::path::Path::new("..");
-    for krate in HASHED {
-        println!("cargo::rerun-if-changed=../{krate}/src");
+    for dir in HASHED {
+        println!("cargo::rerun-if-changed=../{dir}");
     }
     println!("cargo::rerun-if-changed=../../Cargo.lock");
     let lock = std::fs::read_to_string("../../Cargo.lock").unwrap_or_default();

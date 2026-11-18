@@ -210,7 +210,7 @@ pub fn tiers(name: &str, source: &str) -> Forms {
 fn lowered(name: &str, source: &str, provides: Vec<Value>) -> (luna_tsc::Module, Forms) {
     let module = luna_tsc::Module {
         name: name.into(),
-        files: vec![("main.ts".into(), source.into())],
+        files: vec![("main.js".into(), source.into())],
         contracts: Vec::new(),
         provides,
     };

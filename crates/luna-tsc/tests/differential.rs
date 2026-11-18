@@ -42,7 +42,7 @@ fn run(batch: &Batch, form: Run, only: &dyn Fn(usize) -> bool) -> Left {
     app.run_fixed(2);
     let mut results = Vec::new();
     for (k, f) in batch.functions.iter().enumerate() {
-        let Some(id) = f.key.strip_prefix("main.ts#load/capability[") else {
+        let Some(id) = f.key.strip_prefix("main.js#load/capability[") else {
             continue;
         };
         let id = id.trim_end_matches(']');
@@ -76,7 +76,7 @@ fn run(batch: &Batch, form: Run, only: &dyn Fn(usize) -> bool) -> Left {
 
 /// The function a fault names by its line in `main.ts`.
 fn faulted(batch: &Batch, error: &str) -> Option<usize> {
-    let at = error.find("main.ts:")? + "main.ts:".len();
+    let at = error.find("main.js:")? + "main.js:".len();
     let line: usize = error[at..].split(':').next()?.parse().ok()?;
     batch.at_line(line)
 }
@@ -342,7 +342,7 @@ fn the_generator_writes_arrays_maps_shared_records_cells_and_try() {
         (".includes(", 50),
         (".pop()", 50),
         (".push(", 50),
-        ("_m = new Map<number, number>();", 200),
+        ("_m = new Map();", 200),
         ("] of ", 200),
         (" = { ...", 200),
         ("try {", 200),
@@ -379,7 +379,7 @@ fn the_generator_writes_arrays_maps_shared_records_cells_and_try() {
         .collect();
     for (first, then) in [
         ("var ", "_a = ["),
-        ("var ", "_m = new Map<number, number>()"),
+        ("var ", "_m = new Map()"),
         ("var ", "_o = {"),
         ("(_b = ", "_a.pop()) !== null && _b !== void 0 ? _b : "),
         ("(_b = ", "_a.pop()) != null ? _b : "),

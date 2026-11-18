@@ -1,0 +1,146 @@
+//! A module crate of Rust and JavaScript as its build script builds it: the functions of the
+//! entry file the Rust part calls are the ones `src/script.rs` declares with
+//! `luna_abi::script_exports!`.
+
+use std::path::PathBuf;
+
+/// A crate in a directory of its own named `test`: manifest `m.luna`, entry `m.js` of
+/// `script`, and `src/script.rs` of `rust`. Builds it and gives the generated Rust, or why the
+/// build failed.
+fn build(test: &str, script: &str, rust: &str) -> Result<String, String> {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("mixed")
+        .join(test);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    let write = |p: &str, t: &str| std::fs::write(dir.join(p), t).unwrap();
+    write("m.luna", "[module t.mixed]\nversion = \"0.1.0\"\n");
+    write("m.js", script);
+    write("src/script.rs", rust);
+    write("src/lib.rs", "pub mod script;\n");
+    luna_tsc::build_at(&dir.join("m.luna"), Some(&dir.join("src")), &dir, None)?;
+    Ok(std::fs::read_to_string(dir.join("luna_compiled.rs")).unwrap())
+}
+
+const SCRIPT: &str = "export function twice(x) { return x * 2; }
+export function negative(x) { return x < 0; }
+export function load() {}
+";
+
+#[test]
+fn an_export_the_rust_part_declares_gets_a_rust_symbol() {
+    let rust = build(
+        "declared",
+        SCRIPT,
+        "luna_abi::script_exports! {\n    /// Twice `x`.\n    fn twice(x: f64) -> f64;\n    \
+         fn negative(x: f64) -> bool;\n}\n",
+    )
+    .unwrap();
+    assert!(
+        rust.contains("pub fn twice(__host: luna_abi::Host, x: f64) -> Result<f64, i32>"),
+        "{rust}"
+    );
+    assert!(
+        rust.contains("pub fn negative(__host: luna_abi::Host, x: f64) -> Result<bool, i32>"),
+        "{rust}"
+    );
+}
+
+#[test]
+fn a_declared_export_the_entry_does_not_export_is_a_build_error_naming_it() {
+    let why = build(
+        "missing",
+        SCRIPT,
+        "luna_abi::script_exports! {\n    fn thrice(x: f64) -> f64;\n}\n",
+    )
+    .unwrap_err();
+    assert!(why.contains("`thrice`"), "{why}");
+    assert!(why.contains("m.js"), "{why}");
+    assert!(why.contains("script_exports!"), "{why}");
+}
+
+#[test]
+fn a_declared_export_with_another_number_of_parameters_is_a_build_error() {
+    let why = build(
+        "arity",
+        SCRIPT,
+        "luna_abi::script_exports! {\n    fn twice(x: f64, y: f64) -> f64;\n}\n",
+    )
+    .unwrap_err();
+    assert!(why.contains("`twice`"), "{why}");
+    assert!(
+        why.contains("2 parameters") && why.contains("takes 1"),
+        "{why}"
+    );
+}
+
+#[test]
+fn an_export_without_a_declaration_has_no_rust_symbol_and_no_warning() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mixed/undeclared");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    let write = |p: &str, t: &str| std::fs::write(dir.join(p), t).unwrap();
+    write("m.luna", "[module t.mixed]\nversion = \"0.1.0\"\n");
+    write("m.js", SCRIPT);
+    write("src/script.rs", "pub fn half(x: f64) -> f64 { x / 2.0 }\n");
+    write("src/lib.rs", "pub mod script;\n");
+    let lines =
+        luna_tsc::build_at(&dir.join("m.luna"), Some(&dir.join("src")), &dir, None).unwrap();
+    // A function without callers runs interpreted, and is said to; nothing says it lacks a
+    // Rust symbol.
+    let warned: Vec<&String> = (lines.iter())
+        .filter(|l| l.starts_with("cargo:warning=") && l.contains("Rust"))
+        .collect();
+    assert!(warned.is_empty(), "{warned:?}");
+    let rust = std::fs::read_to_string(dir.join("luna_compiled.rs")).unwrap();
+    assert!(!rust.contains("pub fn twice("), "{rust}");
+    assert!(!rust.contains("pub fn negative("), "{rust}");
+}
+
+#[test]
+fn a_declared_type_crosses_by_its_whole_path_not_its_last_name() {
+    for ty in ["other::Entity", "luna_abi::f64", "my::bool"] {
+        let why = build(
+            "path",
+            SCRIPT,
+            &format!("luna_abi::script_exports! {{\n    fn twice(x: {ty}) -> f64;\n}}\n"),
+        )
+        .unwrap_err();
+        assert!(why.contains("does not cross"), "{ty}: {why}");
+    }
+    for ty in [
+        "Entity",
+        "luna_script_rt::Entity",
+        "::luna_script_rt::Entity",
+    ] {
+        let rust = build(
+            "path",
+            SCRIPT,
+            &format!("luna_abi::script_exports! {{\n    fn twice(x: {ty}) -> f64;\n}}\n"),
+        )
+        .unwrap();
+        assert!(rust.contains("pub fn twice("), "{ty}: {rust}");
+    }
+}
+
+#[test]
+fn a_script_entry_outside_the_module_s_directory_is_refused_as_the_load_refuses_it() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mixed/outside");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("m")).unwrap();
+    std::fs::write(root.join("outside.js"), "export function load() {}\n").unwrap();
+    let outside = root.join("outside.js");
+    for script in [
+        "../outside.js",
+        "lib/../../outside.js",
+        outside.to_str().unwrap(),
+    ] {
+        let manifest = root.join("m/m.luna");
+        let text = format!("[module t.out]\nversion = \"0.1.0\"\nscript = {script:?}\n");
+        std::fs::write(&manifest, text).unwrap();
+        let why = luna_tsc::entry(&manifest).unwrap_err();
+        assert!(why.contains("module's directory"), "{script}: {why}");
+        let why = luna_tsc::sources(&manifest).err().unwrap();
+        assert!(why.contains("module's directory"), "{script}: {why}");
+    }
+}

@@ -408,7 +408,9 @@ pub(crate) struct Scan {
     pub repairs: Vec<String>,
 }
 
-/// Lists every file below `root` except under `.luna-cache/`, `target/` and dot-directories,
+/// Lists every file below `root` except under `.luna-cache/`, `target/`, `node_modules/`,
+/// dot-directories and the `build/` beside a `.luna` manifest (in the project root or a
+/// module's directory): the output and packages of tools, not the project's files,
 /// reading and hashing only those whose size or modification time differ from `old`; then
 /// repairs moved descriptions and duplicate ids ([`repair`]). A missing root lists nothing.
 pub(crate) fn scan(root: &Path, old: &Index) -> Scan {
@@ -427,7 +429,9 @@ pub(crate) fn scan(root: &Path, old: &Index) -> Scan {
             };
             let Ok(t) = item.file_type() else { continue };
             if t.is_dir() {
-                if !name.starts_with('.') && name != "target" {
+                let tools = ["target", "node_modules"].contains(&&*name)
+                    || name == "build" && holds_manifest(&root.join(&dir));
+                if !name.starts_with('.') && !tools {
                     dirs.push(path);
                 }
                 continue;
@@ -461,6 +465,14 @@ pub(crate) fn scan(root: &Path, old: &Index) -> Scan {
         out.index.set(&path, e);
     }
     out
+}
+
+/// Whether `dir` holds a `.luna` manifest: it is the project root or a module's directory.
+fn holds_manifest(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|read| {
+        read.flatten()
+            .any(|e| e.file_name().to_string_lossy().ends_with(".luna"))
+    })
 }
 
 /// Repairs the files of `index` (not yet keyed by id) and returns what it did:

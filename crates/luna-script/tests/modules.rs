@@ -63,17 +63,17 @@ export function load() {
 }
 "#;
 
-const TESTED_TESTS: &str = r#"import type { Test } from "luna";
+const TESTED_TESTS: &str = r#"
 import { N } from "t.tested";
 
-export function test_counts_fixed_steps(t: Test): void {
+export function test_counts_fixed_steps(t) {
   const e = t.registry.spawn([[N, { n: 0 }]]);
   t.fixed(3);
   t.equal(t.registry.get(e, N)?.n, 3);
 }
 
-export function test_fails(t: Test): void {
-  const two: number = 1 + 1;
+export function test_fails(t) {
+  const two = 1 + 1;
   t.equal(two, 3, "arithmetic");
 }
 "#;
@@ -82,15 +82,15 @@ export function test_fails(t: Test): void {
 fn a_script_test_failure_reports_its_typescript_position() {
     let make_app = || {
         let mut app = app();
-        ts(&mut app, "t.tested", "", TESTED).unwrap();
+        script(&mut app, "t.tested", "", TESTED).unwrap();
         app
     };
-    let files = [("main.ts", TESTED), ("main.test.ts", TESTED_TESTS)];
+    let files = [("main.js", TESTED), ("main.test.js", TESTED_TESTS)];
     let problems = run_script_tests(make_app, "t.tested", files).unwrap_err();
     let line = TESTED_TESTS
         .lines()
         .position(|l| l.contains("\"arithmetic\""));
-    let at = format!("main.test.ts:{}:", line.unwrap() + 1);
+    let at = format!("main.test.js:{}:", line.unwrap() + 1);
     assert_eq!(problems.len(), backends().len(), "{problems:#?}");
     for p in &problems {
         assert!(p.contains("test_fails") && p.contains(&at), "{p}");
@@ -126,7 +126,7 @@ fn the_example_counter_counts_scales_and_sends() {
     assert_eq!(app.registry.read_events(&mut cursor).unwrap().count(), 8);
     assert_eq!(
         listed(&mut app, "example.counter_js")["entry"],
-        "counter.ts"
+        "counter.js"
     );
 }
 
@@ -144,7 +144,7 @@ fn the_example_counter_faults_at_its_typescript_line_when_a_scaled_value_overflo
         state(&app, "example.counter_js"),
         Some(ModuleState::Faulted)
     );
-    let ts = include_str!("../../../examples/demo/assets/modules/counter/counter.ts");
+    let ts = include_str!("../../../examples/demo/assets/modules/counter/counter.js");
     let line = ts
         .lines()
         .position(|l| l.contains("throw new RangeError"))
@@ -152,7 +152,7 @@ fn the_example_counter_faults_at_its_typescript_line_when_a_scaled_value_overflo
         + 1;
     let error = listed(&mut app, "example.counter_js")["error"].to_string();
     assert!(error.contains("overflows u32"), "{error}");
-    assert!(error.contains(&format!("counter.ts:{line}:")), "{error}");
+    assert!(error.contains(&format!("counter.js:{line}:")), "{error}");
 }
 
 #[test]
@@ -301,4 +301,50 @@ fn every_script_example_module_passes_check_docs() {
     check(orbit, "example.orbit");
     check(spin, "game.spin");
     check(counter_app, "example.counter_js");
+}
+
+/// A module laid out as `tsc` builds one: `m.luna` names `js/m.js`, and `tests` (path, text)
+/// beside it. The module's directory.
+fn compiled_layout(test: &str, tests: &[(&str, &str)]) -> std::path::PathBuf {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("compiled-layout")
+        .join(test);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("js")).unwrap();
+    let manifest = "[module t.layout]\nversion = \"0.1.0\"\nscript = \"js/m.js\"\n";
+    std::fs::write(dir.join("m.luna"), manifest).unwrap();
+    std::fs::write(dir.join("js/m.js"), "export function load() {}\n").unwrap();
+    for (path, text) in tests {
+        std::fs::write(dir.join(path), text).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn check_script_module_runs_the_tests_beside_the_entry() {
+    let failing = "export function test_it_fails(t) { t.assert(false, \"failed here\"); }\n";
+    let dir = compiled_layout("beside", &[("js/m.test.js", failing)]);
+    let manifest = dir.join("m.luna");
+    let make = move || {
+        let mut app = app();
+        luna_script::load(&mut app, &manifest).unwrap();
+        app
+    };
+    let problems = check_script_module(make, dir.to_str().unwrap()).unwrap_err();
+    let problems = problems.join("\n");
+    assert!(problems.contains("test_it_fails"), "{problems}");
+}
+
+#[test]
+fn check_script_module_without_tests_fails_saying_so() {
+    let dir = compiled_layout("none", &[]);
+    let manifest = dir.join("m.luna");
+    let make = move || {
+        let mut app = app();
+        luna_script::load(&mut app, &manifest).unwrap();
+        app
+    };
+    let problems = check_script_module(make, dir.to_str().unwrap()).unwrap_err();
+    let problems = problems.join("\n");
+    assert!(problems.contains("no tests"), "{problems}");
 }

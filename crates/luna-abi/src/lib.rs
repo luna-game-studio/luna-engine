@@ -27,13 +27,13 @@ pub mod export {
     pub const INVOKE: &str = "luna_module_invoke";
     /// Optional: serves the entries of the API tables the module provides.
     pub const API_CALL: &str = "luna_module_api_call";
-    /// Optional: the description of the functions compiled from the module's TypeScript.
+    /// Optional: the description of the functions compiled from the module's JavaScript.
     pub const COMPILED: &str = "luna_module_compiled";
-    /// Optional: runs a function compiled from the module's TypeScript.
+    /// Optional: runs a function compiled from the module's JavaScript.
     pub const CALL: &str = "luna_module_call";
 }
 
-/// Systems a library compiled from a script module's TypeScript registers through
+/// Systems a library compiled from a script module's JavaScript registers through
 /// `luna.script`, and the functions of its description, have ids from this one up; the
 /// `luna_module!` dispatch of a crate with a compiled table sends them to it and the rest to
 /// the [`HotModule`], which gets every id in a crate without one.
@@ -41,11 +41,11 @@ pub const COMPILED_IDS: u32 = 0x8000_0000;
 
 /// The site `fail` takes for a status that a function of a module crate's Rust part returned:
 /// the reason is the host's when a host call of the same call failed (a trampoline into the
-/// module's TypeScript, say), else the message.
+/// module's JavaScript, say), else the message.
 pub const RUST_SITE: u32 = u32::MAX;
 
 /// The function `call_script` takes to answer whether the call's App runs the module's
-/// TypeScript compiled: 1 when it does ([`Host::script_compiled`]).
+/// JavaScript compiled: 1 when it does ([`Host::script_compiled`]).
 pub const SCRIPT_COMPILED: u32 = u32::MAX;
 
 /// The status table shared by host functions, the C API, capability errors and the agent link:
@@ -269,7 +269,7 @@ pub struct ModuleEntries {
     pub run_chunk: RunChunkFn,
     pub invoke: InvokeFn,
     pub api_call: Option<ApiCallFn>,
-    /// Absent unless the module's TypeScript was compiled into it.
+    /// Absent unless the module's JavaScript was compiled into it.
     pub compiled: Option<CompiledFn>,
     pub call: Option<CallFn>,
 }
@@ -279,7 +279,7 @@ pub struct ModuleEntries {
 pub type CompiledCall =
     fn(function: u32, host: Host, args: &[u8], out: &mut [u8]) -> Result<usize, i32>;
 
-/// The functions compiled from a script module's TypeScript, as `luna_module!(…, compiled = …)`
+/// The functions compiled from a script module's JavaScript, as `luna_module!(…, compiled = …)`
 /// takes them: what `luna.script` links and calls.
 pub struct Compiled {
     /// The library's description (JSON): the module, its fingerprint, the build and each
@@ -745,7 +745,7 @@ impl Host {
         Ok(n as usize)
     }
 
-    /// Whether the App this call runs in runs the module's TypeScript compiled: the library's
+    /// Whether the App this call runs in runs the module's JavaScript compiled: the library's
     /// compiled functions are those of the module's source as loaded, so Rust may call them
     /// directly. False in a host that runs no script part.
     pub fn script_compiled(self) -> bool {
@@ -1067,11 +1067,11 @@ pub mod rt {
 /// A crate whose build script lists its Markdown doc files and tables
 /// ([`docs::embed_files`]) passes them too, `doc_files = luna_abi::embedded_docs!()`.
 ///
-/// A library compiled from a script module's TypeScript also passes its [`Compiled`] table,
+/// A library compiled from a script module's JavaScript also passes its [`Compiled`] table,
 /// `compiled = TABLE`: the macro then exports `luna_module_compiled` and `luna_module_call`,
 /// and sends systems from [`COMPILED_IDS`] up to the table.
 ///
-/// A module crate of Rust and TypeScript, whose build script compiles the script part with
+/// A module crate of Rust and JavaScript, whose build script compiles the script part with
 /// `luna_tsc::build`, names its entry file instead, `script = "<entry>.ts"`: the macro includes
 /// `OUT_DIR/luna_compiled.rs` (the compiled functions, and the module `ts` of the script
 /// part's components and exported functions in Rust) and passes its table as `compiled`.
@@ -1256,11 +1256,31 @@ pub unsafe trait Layout: Copy {}
 /// it from bytes.
 pub const fn is_layout<T: Layout>() {}
 
+/// Declares the functions of a module crate's script part that its Rust part calls: each one's
+/// name, parameters and result, as the entry file exports it by `export function`. The macro
+/// expands to nothing; `luna-tsc` reads it from `src/script.rs` when the crate builds and gives
+/// each as `crate::ts::<name>(host, …) -> Result<T, i32>`. Parameters and results are `f64`
+/// (a number), `bool` and `luna_script_rt::Entity`, and a result may be `()`. A declared
+/// function the entry file does not export, or exports with another number of parameters, is a
+/// build error naming both; the script's `return`s are checked against the declared result. An
+/// exported function without a declaration has no Rust symbol.
+///
+/// ```
+/// luna_abi::script_exports! {
+///     /// The share of a hit armor of `reduction` takes off.
+///     fn absorbed(reduction: f64) -> f64;
+/// }
+/// ```
+#[macro_export]
+macro_rules! script_exports {
+    ($($declarations:tt)*) => {};
+}
+
 /// A component's layout in Rust: a `#[repr(C)]` struct of scalars ([`Scalar`]), with its
 /// component name as `NAME` and the descriptor a module registers it by as `descriptor()`.
 /// The fields are laid out in order without padding (order them by size, largest first), so
 /// every byte of the struct is a field's. In a module crate with a script part, `luna-tsc`
-/// reads each `layout!` and gives the TypeScript a handle and declaration of it.
+/// reads each `layout!` and gives the script a handle and declaration of it.
 ///
 /// ```
 /// luna_abi::layout! {

@@ -119,6 +119,10 @@ A Module whose build is static: compiled into the engine binary, disabled and re
 A Module whose build is native: a shared library loaded from a file at runtime through the Host API, and loaded, unloaded and reloaded while running. There are no wasm Hot Modules; scripts are the flexible, cross-platform extension.
 _Avoid_: DLL plugin, mod
 
+**Tooling Module**:
+A Module only tools use (an editor's, a build's), marked `tooling = true` in its Manifest: it loads like any other while developing, but a pack leaves it out of the game and refuses a packed Module that requires it.
+_Avoid_: Dev dependency, editor-only plugin
+
 **Host API**:
 The versioned, append-only function table through which a Hot Module reaches the Core; the C API is generated from the same description. The Script Host calls the Core directly for interpreted code and serves a Module Library's calls through the same table, with the same checks.
 _Avoid_: Engine API (for the host table)

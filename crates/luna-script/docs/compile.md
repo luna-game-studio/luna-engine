@@ -1,6 +1,6 @@
 +++
 id = "op.script.compile"
-summary = "Compile a script module, written in TypeScript or built to JavaScript by another tool, and see which of its functions run compiled."
+summary = "Compile a script module, written in JavaScript or built to JavaScript by your own tool, and see which of its functions run compiled."
 keywords = ["compile", "javascript", "typescript", "tsc", "esbuild", "bundler", "source map", "library"]
 refs = ["script.load", "script.list", "script.describe"]
 +++
@@ -8,10 +8,11 @@ refs = ["script.load", "script.list", "script.describe"]
 A script module's functions run as native code where luna can type them completely; the rest of the
 module keeps running interpreted, and the module means the same in both forms.
 
-1. Write the module in TypeScript, or build it to JavaScript with your own tool. A `.js` entry (the
-   manifest's stem with `.js`, where no `.ts` is beside it) compiles as the TypeScript it came from
-   does: `var`, `void 0`, optional chaining and nullish coalescing written out for older targets,
-   enums as `tsc` and esbuild write them, and a bundle's renamed bindings and export list.
+1. Write the module in JavaScript, or in TypeScript that your own tool (`tsc`, esbuild, swc, …)
+   builds to JavaScript: luna loads `.js` files only, and a `.ts` file is a load error. The entry is
+   the manifest's stem with `.js`. What a tool writes compiles as the code it came from does: `var`,
+   `void 0`, optional chaining and nullish coalescing written out for older targets, enums as `tsc`
+   and esbuild write them, and a bundle's renamed bindings and export list.
 2. Keep ES modules and a source map when a tool builds the JavaScript: `tsc --module es2020
    --target es2020 --sourceMap` (or a later module and target), or `esbuild --format=esm
    --target=es2020 --sourcemap`. Put each `.js.map` beside its `.js` inside the module's directory,
@@ -31,13 +32,13 @@ module keeps running interpreted, and the module means the same in both forms.
    `linked-modules/`, whose `linked()` the web entry passes to `Project::run`. A compiled module
    whose library is missing, stale or built for a CPU this one is not runs in the typed tier
    where the build has it, else interpreted, and `library_error` says why; a module crate of Rust
-   and TypeScript, whose Rust part runs only from its library, fails to load instead. Outside a
+   and JavaScript, whose Rust part runs only from its library, fails to load instead. Outside a
    project, name the library with `luna_script::add_library` before `script.load`.
 5. Call `script.list`: the module's `form` is `compiled`, with how many functions are `compiled`,
    `interpreted` and `stale`. `script.describe` with `module` lists every function with its form
    and reason. `source_map_error` says why a `.js` file's source map was ignored.
 6. Read faults at the author's positions: an error in a `.js` file a tool built names the file,
-   line and column of the TypeScript its source map gives, in both forms.
+   line and column of the author's file (the TypeScript) its source map gives, in both forms.
 
 ## Example
 

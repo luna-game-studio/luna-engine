@@ -1,14 +1,14 @@
-//! The module library of `counter.ts`, written by hand in the shape `luna-tsc` emits: one Rust
-//! function per compiled TypeScript function, its TypeScript above each statement, the
-//! dispatch the description's ids name, and the description itself. `lib/memory.ts#remember`
+//! The module library of `counter.js`, written by hand in the shape `luna-tsc` emits: one Rust
+//! function per compiled JavaScript function, its JavaScript above each statement, the
+//! dispatch the description's ids name, and the description itself. `lib/memory.js#remember`
 //! writes module state and `counter_js.spawn` and `counter_js.gains` build arrays, so they run
 //! interpreted; `remember` is reached through the trampoline.
 //!
-//! One deliberate difference from the TypeScript: `increment` adds in `u32` and panics past
-//! it, where the TypeScript wraps to 0, so a test can fault the module with a panic in the
+//! One deliberate difference from the JavaScript: `increment` adds in `u32` and panics past
+//! it, where the JavaScript wraps to 0, so a test can fault the module with a panic in the
 //! library.
 
-// Statement by statement as the emitter writes TypeScript's index loops and comparisons.
+// Statement by statement as the emitter writes JavaScript's index loops and comparisons.
 #![allow(clippy::needless_range_loop, clippy::manual_range_contains)]
 
 use luna_abi::{COMPILED_IDS, Compiled, Host, HotModule, status};
@@ -63,59 +63,59 @@ const DESCRIPTION: &str = concat!(
     r#"",
   "contracts": [],
   "functions": [
-    {"key": "counter.ts#load/system[example.counter_js.increment].run",
+    {"key": "counter.js#load/system[example.counter_js.increment].run",
      "kind": "system", "id": 2147483648, "captures": [["Stepped", "handle"]]},
-    {"key": "counter.ts#load/system[example.counter_js.scale].run",
+    {"key": "counter.js#load/system[example.counter_js.scale].run",
      "kind": "system", "id": 2147483649, "captures": [["input", "entity"], ["Gain", "handle"]]},
-    {"key": "counter.ts#load/system[example.counter_js.clock].run",
+    {"key": "counter.js#load/system[example.counter_js.clock].run",
      "kind": "system", "id": 2147483650, "captures": []},
-    {"key": "counter.ts#load/system[example.counter_js.fixed_clock].run",
+    {"key": "counter.js#load/system[example.counter_js.fixed_clock].run",
      "kind": "system", "id": 2147483651, "captures": []},
-    {"key": "counter.ts#load/capability[counter_js.gain.set]",
+    {"key": "counter.js#load/capability[counter_js.gain.set]",
      "kind": "handler", "id": 2147483652, "captures": [["input", "entity"], ["Gain", "handle"]],
      "params": ["cx", {"record": [["gain", "num"]]}], "result": {"record": [["gain", "num"]]}},
-    {"key": "counter.ts#load/capability[counter_js.gain.get]",
+    {"key": "counter.js#load/capability[counter_js.gain.get]",
      "kind": "handler", "id": 2147483653, "captures": [["input", "entity"], ["Gain", "handle"]],
      "params": ["cx"], "result": {"record": [["gain", "num"]]}},
-    {"key": "counter.ts#scaled",
+    {"key": "counter.js#scaled",
      "kind": "helper", "id": 2147483654, "captures": [],
      "params": ["entity", "num", "num"], "result": "num"},
-    {"key": "counter.ts#spawnCounter",
+    {"key": "counter.js#spawnCounter",
      "kind": "helper", "id": 2147483655, "captures": [["Counter", "handle"], ["Scaled", "handle"]],
      "params": ["cx"], "result": "entity"},
-    {"key": "lib/memory.ts#remember", "kind": "script", "id": 2147483656,
+    {"key": "lib/memory.js#remember", "kind": "script", "id": 2147483656,
      "params": ["num"], "result": "void"},
-    {"key": "counter.ts#relayed",
+    {"key": "counter.js#relayed",
      "kind": "helper", "id": 2147483657, "captures": [],
      "params": ["num", "num"], "result": "num"},
-    {"key": "counter.ts#relay", "kind": "script", "id": 2147483658,
+    {"key": "counter.js#relay", "kind": "script", "id": 2147483658,
      "params": ["num"], "result": "void"},
-    {"key": "counter.ts#load/system[example.counter_js.edges].run",
+    {"key": "counter.js#load/system[example.counter_js.edges].run",
      "kind": "system", "id": 2147483659, "captures": [["zero", "num"], ["inf", "num"], ["nan", "num"]]},
-    {"key": "counter.ts#load/capability[counter_js.times]/times",
+    {"key": "counter.js#load/capability[counter_js.times]/times",
      "kind": "helper", "id": 2147483660, "captures": [["k", "num"]],
      "params": ["num"], "result": "num"}
   ],
   "sites": [
-    ["counter.ts#load/system[example.counter_js.increment].run", 0],
-    ["counter.ts#load/system[example.counter_js.increment].run", 167],
-    ["counter.ts#load/system[example.counter_js.scale].run", 0],
-    ["counter.ts#load/system[example.counter_js.scale].run", 36],
-    ["counter.ts#load/system[example.counter_js.scale].run", 269],
-    ["counter.ts#load/system[example.counter_js.clock].run", 116],
-    ["counter.ts#load/system[example.counter_js.fixed_clock].run", 121],
-    ["counter.ts#load/capability[counter_js.gain.set]", 0],
-    ["counter.ts#load/capability[counter_js.gain.set]", 101],
-    ["counter.ts#load/capability[counter_js.gain.set]", 163],
-    ["counter.ts#load/capability[counter_js.gain.set]", 183],
-    ["counter.ts#load/capability[counter_js.gain.get]", 0],
-    ["counter.ts#load/capability[counter_js.gain.get]", 36],
-    ["counter.ts#scaled", 120],
-    ["counter.ts#spawnCounter", 0],
-    ["counter.ts#spawnCounter", 64],
-    ["counter.ts#relayed", 51],
-    ["counter.ts#load/system[example.counter_js.edges].run", 0],
-    ["counter.ts#load/capability[counter_js.times]/times", 0]
+    ["counter.js#load/system[example.counter_js.increment].run", 0],
+    ["counter.js#load/system[example.counter_js.increment].run", 163],
+    ["counter.js#load/system[example.counter_js.scale].run", 0],
+    ["counter.js#load/system[example.counter_js.scale].run", 32],
+    ["counter.js#load/system[example.counter_js.scale].run", 265],
+    ["counter.js#load/system[example.counter_js.clock].run", 112],
+    ["counter.js#load/system[example.counter_js.fixed_clock].run", 117],
+    ["counter.js#load/capability[counter_js.gain.set]", 0],
+    ["counter.js#load/capability[counter_js.gain.set]", 64],
+    ["counter.js#load/capability[counter_js.gain.set]", 126],
+    ["counter.js#load/capability[counter_js.gain.set]", 146],
+    ["counter.js#load/capability[counter_js.gain.get]", 0],
+    ["counter.js#load/capability[counter_js.gain.get]", 17],
+    ["counter.js#scaled", 88],
+    ["counter.js#spawnCounter", 0],
+    ["counter.js#spawnCounter", 37],
+    ["counter.js#relayed", 27],
+    ["counter.js#load/system[example.counter_js.edges].run", 0],
+    ["counter.js#load/capability[counter_js.times]/times", 0]
   ],
   "cells": [],
   "layouts": {
@@ -264,7 +264,7 @@ fn call(function: u32, host: Host, args: &[u8], out: &mut [u8]) -> Result<usize,
     Ok(out.len())
 }
 
-/// counter.ts `load/system[example.counter_js.increment].run`
+/// counter.js `load/system[example.counter_js.increment].run`
 fn increment(cx: &mut Call, chunk: &rt::Chunk, stepped: u32) -> Result<(), Fault> {
     // const c = chunk.write(Counter);
     // SAFETY: term 0 is `example.counter_js::Counter`, a u32.
@@ -273,7 +273,7 @@ fn increment(cx: &mut Call, chunk: &rt::Chunk, stepped: u32) -> Result<(), Fault
         // const v = c.value(i) + 1;
         let v = c[i]
             .checked_add(1)
-            .expect("a counter past u32 (the TypeScript wraps to 0)");
+            .expect("a counter past u32 (the JavaScript wraps to 0)");
         // c.setValue(i, v);
         c[i] = v;
         // chunk.send(Stepped, { counter: chunk.entity(i), value: v });
@@ -287,7 +287,7 @@ fn increment(cx: &mut Call, chunk: &rt::Chunk, stepped: u32) -> Result<(), Fault
     Ok(())
 }
 
-/// counter.ts `load/system[example.counter_js.scale].run`
+/// counter.js `load/system[example.counter_js.scale].run`
 fn scale(cx: &mut Call, chunk: &rt::Chunk, cap: &Captures) -> Result<(), Fault> {
     // const gain = chunk.get(input, Gain)?.value ?? 1;
     let gain = match cx.read::<u32>(site::SCALE_GET, cap.input, cap.gain)? {
@@ -309,7 +309,7 @@ fn scale(cx: &mut Call, chunk: &rt::Chunk, cap: &Captures) -> Result<(), Fault> 
     Ok(())
 }
 
-/// counter.ts `load/system[example.counter_js.clock].run`
+/// counter.js `load/system[example.counter_js.clock].run`
 fn clock(chunk: &rt::Chunk) -> Result<(), Fault> {
     // const k = chunk.write(Clock);
     // SAFETY: term 0 is `Clock`, four f64s.
@@ -323,7 +323,7 @@ fn clock(chunk: &rt::Chunk) -> Result<(), Fault> {
     Ok(())
 }
 
-/// counter.ts `load/system[example.counter_js.fixed_clock].run`
+/// counter.js `load/system[example.counter_js.fixed_clock].run`
 fn fixed_clock(chunk: &rt::Chunk) -> Result<(), Fault> {
     // const k = chunk.write(Clock);
     // SAFETY: as in `clock`.
@@ -337,7 +337,7 @@ fn fixed_clock(chunk: &rt::Chunk) -> Result<(), Fault> {
     Ok(())
 }
 
-/// counter.ts `load/system[example.counter_js.edges].run`, with `[zero, inf, nan]`.
+/// counter.js `load/system[example.counter_js.edges].run`, with `[zero, inf, nan]`.
 fn edges(chunk: &rt::Chunk, captured: [f64; 3]) -> Result<(), Fault> {
     // const d = chunk.write(Edges);
     // SAFETY: term 0 is `Edges`, three f64s.
@@ -349,7 +349,7 @@ fn edges(chunk: &rt::Chunk, captured: [f64; 3]) -> Result<(), Fault> {
     Ok(())
 }
 
-/// counter.ts `load/capability[counter_js.gain.set]`; returns `{ gain }`.
+/// counter.js `load/capability[counter_js.gain.set]`; returns `{ gain }`.
 fn gain_set(cx: &mut Call, cap: &Captures, gain: f64) -> Result<f64, Fault> {
     // if (!(gain >= 0 && gain <= 0xffffffff)) throw new Status("INVALID", `gain ${gain} is not a u32`);
     if !(gain >= 0.0 && gain <= 4294967295.0) {
@@ -365,7 +365,7 @@ fn gain_set(cx: &mut Call, cap: &Captures, gain: f64) -> Result<f64, Fault> {
     Ok(gain)
 }
 
-/// counter.ts `load/capability[counter_js.gain.get]`; returns `{ gain }`.
+/// counter.js `load/capability[counter_js.gain.get]`; returns `{ gain }`.
 fn gain_get(cx: &mut Call, cap: &Captures) -> Result<f64, Fault> {
     // ({ gain: cx.registry.get(input, Gain)?.value ?? 1 })
     match cx.read::<u32>(site::GAIN_GET_READ, cap.input, cap.gain)? {
@@ -374,7 +374,7 @@ fn gain_get(cx: &mut Call, cap: &Captures) -> Result<f64, Fault> {
     }
 }
 
-/// counter.ts `scaled`
+/// counter.js `scaled`
 fn scaled(cx: &mut Call, e: f64, value: f64, gain: f64) -> Result<f64, Fault> {
     // const v = value * gain;
     let v = value * gain;
@@ -391,7 +391,7 @@ fn scaled(cx: &mut Call, e: f64, value: f64, gain: f64) -> Result<f64, Fault> {
     Ok(v)
 }
 
-/// counter.ts `relayed`, reading `b` from `args` where it uses it.
+/// counter.js `relayed`, reading `b` from `args` where it uses it.
 fn relayed(cx: &mut Call, a: f64, args: &mut Reader) -> Result<f64, Fault> {
     // relay(a);
     cx.call_script(site::RELAYED_RELAY, RELAY, &a.to_le_bytes())?;
@@ -402,7 +402,7 @@ fn relayed(cx: &mut Call, a: f64, args: &mut Reader) -> Result<f64, Fault> {
     Ok(a + b)
 }
 
-/// counter.ts `spawnCounter`
+/// counter.js `spawnCounter`
 fn spawn_counter(cx: &mut Call) -> Result<f64, Fault> {
     let mut r = cx.closure(site::SPAWN_COUNTER)?;
     let fail = |s| Fault::host(site::SPAWN_COUNTER, s);

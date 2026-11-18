@@ -1,8 +1,8 @@
 # Scripting guide
 
-How to write a module in TypeScript. A script module is a full module ([module-authoring.md](module-authoring.md)): a manifest, a data contract, systems over declared queries, API tables it provides and uses, capabilities, grants, faults and reload, with the same rules and checks as a Rust or hot module. The design is [design/scripting.md](../design/scripting.md); this guide is how to use it.
+How to write a module in JavaScript, or in TypeScript compiled by one's own tool (§17). A script module is a full module ([module-authoring.md](module-authoring.md)): a manifest, a data contract, systems over declared queries, API tables it provides and uses, capabilities, grants, faults and reload, with the same rules and checks as a Rust or hot module. The design is [design/scripting.md](../design/scripting.md); this guide is how to use it.
 
-Sections marked with a slice id (T1–T9) describe the compiled form of [design/compiled-scripts.md](../design/compiled-scripts.md), which those slices build; until then they are the plan, not the engine. Every code block below is an excerpt of a module that is built and tested: the guide's own module `game.spin` (`crates/luna-script/examples/guide/`), the examples `turret` and `orbit` beside it, the demo's `counter` (`examples/demo/assets/modules/counter/`), and the TypeScript gameplay module `game.combat` (`examples/gameplay/scripts/combat/`). `every_code_block_of_the_scripting_guide_is_an_excerpt_of_the_examples` (`crates/luna-script/tests/guide.rs`) fails when one no longer is.
+Sections marked with a slice id (T1–T9) describe the compiled form of [design/compiled-scripts.md](../design/compiled-scripts.md), which those slices build; until then they are the plan, not the engine. Every code block below is an excerpt of a module that is built and tested: the guide's own module `game.spin` (`crates/luna-script/examples/guide/`), the examples `turret` and `orbit` beside it, the demo's `counter` (`examples/demo/assets/modules/counter/`), and the gameplay module `game.combat` (`examples/gameplay/scripts/combat/`). `every_code_block_of_the_scripting_guide_is_an_excerpt_of_the_examples` (`crates/luna-script/tests/guide.rs`) fails when one no longer is.
 
 ## 1. Where scripts fit
 
@@ -14,7 +14,7 @@ A game adds its script modules at startup, natively from their directory, in the
     luna_script::load(&mut app, "examples/guide/spin.luna").unwrap();
 ```
 
-Agents and tools add one with the capability `script.load { path }` and list them with `script.list` (backend, trust, entry file and the last error with its TypeScript position).
+Agents and tools add one with the capability `script.load { path }` and list them with `script.list` (backend, trust, entry file and the last error with its source position).
 
 ## 2. Files and manifest
 
@@ -23,19 +23,19 @@ A module is one directory:
 ```text
 crates/luna-script/examples/guide/
   spin.luna               the manifest, read before any code runs
-  spin.ts                 the entry module: exports load (and optionally unload)
-  spin.test.ts            its tests (§13)
+  spin.js                 the entry module: exports load (and optionally unload)
+  spin.test.js            its tests (§13)
   docs/component/Spin.md  the Spin component's docs; its fields come from component()
   docs/<name>.md          operations, as for any module
   docs/api/<table>/<e>.md an API entry's docs; its fields and statuses come from the table
   api/<table>.luna        API tables it provides, with their .lock.luna (§7)
 ```
 
-The manifest is the module manifest in the text format (kind `module`), the same fields as a hot module's: a `[module <name>]` header, the fields as lines, and a `[requires <module> version=…]` section per requirement. The entry file is its stem with `.ts` (or `.js`, where no `.ts` is beside it). `limits` applies only when the module runs sandboxed (§10):
+The manifest is the module manifest in the text format (kind `module`), the same fields as a hot module's: a `[module <name>]` header, the fields as lines, and a `[requires <module> version=…]` section per requirement. The entry file is its stem with `.js`. `limits` applies only when the module runs sandboxed (§10):
 
 ```luna
 // The example spin script module's manifest, read before any of its code runs. Its entry file is
-// `spin.ts` beside it.
+// `spin.js` beside it.
 [module game.spin]
 version = "0.1.0"
 provides.labels = [game.spin.rotate]
@@ -50,20 +50,19 @@ docs = "docs"
 [requires luna.scene version="^0.1"]
 ```
 
-**The source** is TypeScript or JavaScript, as ES modules. A `.ts` file is transformed by luna when the module loads. A `.js` file runs as written: written by hand, or built from TypeScript (or another language) by `tsc`, esbuild, swc or a bundler, which is how a game with its own build usually brings its scripts. Such a tool must emit ES modules, and should leave a source map, so that errors name the file the author wrote (§9):
+**The source** is JavaScript, as ES modules, and runs as written: written by hand, or built from TypeScript (or another language) by `tsc`, esbuild, swc or a bundler (§17). luna reads no TypeScript: a `.ts` file in a module's directory fails its load, which says to compile it with one's tool and load the `.js` it writes. Such a tool must emit ES modules, and should leave a source map, so that errors name the file the author wrote (§9):
 
 ```text
 tsc --module es2020 --target es2020 --sourceMap --outDir <module directory> <files>
 esbuild <files> --format=esm --target=es2020 --sourcemap --outdir=<module directory>
 ```
 
-The map is the file that the `//# sourceMappingURL=` comment at the end of a `.js` file names, by a path from that file inside the module's directory, or an inline `data:` URL (`--inlineSourceMap`, `--sourcemap=inline`). The map names the author's files by paths from itself. A module built this way compiles as its TypeScript does (§16).
+The map is the file that the `//# sourceMappingURL=` comment at the end of a `.js` file names, by a path from that file inside the module's directory, or an inline `data:` URL (`--inlineSourceMap`, `--sourcemap=inline`). The map names the author's files by paths from itself. A module built this way compiles as the same JavaScript written by hand does (§16).
 
-Imports reach only three places, checked before any code runs: `luna` (the runtime), relative paths inside the module's directory (`.ts` and `.js` files import each other), and the **contract module** of a module it depends on (a `[requires]` section, or the provider of a table in `uses.apis`), named after that module. A contract module is generated when the importing module loads, from the running provider: a handle per component and channel of its data contract, named after the part after `::`, and a constant per API table it provides. Importing any other module fails the load and names the missing requirement, so dependencies stay declared:
+Imports reach only three places, checked before any code runs: `luna` (the runtime), relative paths to the `.js` files inside the module's directory, and the **contract module** of a module it depends on (a `[requires]` section, or the provider of a table in `uses.apis`), named after that module. A contract module is generated when the importing module loads, from the running provider: a handle per component and channel of its data contract, named after the part after `::`, and a constant per API table it provides. Importing any other module fails the load and names the missing requirement, so dependencies stay declared:
 
-```ts
+```js
 import { component, f32, system } from "luna";
-import type { Chunk } from "luna";
 import { Transform } from "luna.scene";
 ```
 
@@ -71,16 +70,16 @@ import { Transform } from "luna.scene";
 
 The entry module exports `load()`. Registration (`component`, `channel`, `system`, `api.provide`, `api.use`, `capability`, `singleton`, `symbol`) is valid at its top level and in `load`; called later it throws `luna.Status("WRONG_PHASE")`. The whole of `game.spin`:
 
-```ts
+```js
 /** Radians per second about the entity's Y axis. */
 export const Spin = component("game.spin::Spin", { speed: f32 });
 
-export function load(): void {
+export function load() {
   system({
     name: "game.spin.rotate", stage: "fixed", labels: ["game.spin.rotate"],
     query: { read: [Spin], writeMarked: [Transform] },
     parallel: true,
-    run(chunk: Chunk) {
+    run(chunk) {
       const s = chunk.read(Spin), t = chunk.write(Transform);
       for (let i = 0; i < chunk.len; i++) {
         const speed = s.speed(i);
@@ -104,7 +103,7 @@ It writes `luna-scene::Transform`, another module's input, so its manifest asks 
 
 `component(name, fields, opts)` registers a POD component: fields in declaration order, laid out with C alignment, of the descriptor kinds `u8 u16 u32 i8 i16 i32 f32 f64 bool entity u64 i64`, or `array(kind, n)`. Numbers are JS numbers; `u64` and `i64` are `BigInt`; a `bool` is a JS boolean; an `entity` is a number, exact because entity ids stay below 2^53. `opts` gives `default` values and `flags` (`output`, `transient`, `rollback`). `channel(name, fields, { capacity, payloadBytes })` registers an event channel whose record is that layout. Each returns a **handle**: the name, the id and the layout, which the module exports so tests, eval and other scripts import it through the contract module:
 
-```ts
+```js
 export const Counter = component("example.counter_js::Counter", { value: u32 });
 export const Scaled = component("example.counter_js::Scaled", { value: u32 });
 export const Gain = component("example.counter_js::Gain", { value: u32 }, { default: { value: 1 } });
@@ -125,12 +124,12 @@ Names follow `<module>::<Type>` and the manifest's `contract.*` lines list them;
 
 A system that sends one event per row:
 
-```ts
+```js
   system({
     name: "example.counter_js.increment",
     query: { write: [Counter] },
     sends: [Stepped],
-    run(chunk: Chunk) {
+    run(chunk) {
       const c = chunk.write(Counter);
       for (let i = 0; i < chunk.len; i++) {
         const v = c.value(i) + 1;
@@ -143,13 +142,13 @@ A system that sends one event per row:
 
 A system that runs once per fixed step, on the one row of the `luna-ecs::FixedTime` query (the `luna.core` singleton), and follows a channel: `chunk.events(ch, since)` returns the records from cursor `since` on, with the record's accessors, `seq(i)`, `step(i)` (the fixed step it was sent in) and `next`, the cursor to read from next. `chunk.get` returns a plain object of the fields (array fields as arrays) or `undefined`, and writes beyond the query are commands:
 
-```ts
+```js
   // Membership follows trigger edges, never a scan of all entities.
   system({
     name: "game.combat.track", stage: "fixed", after: ["luna.physics.events"],
     query: { read: [FixedTime] },
     reads: [Tags, DamageZone, Inside], writes: [Inside], readsEvents: [TriggerEvent],
-    run(chunk: Chunk) {
+    run(chunk) {
       const ev = chunk.events(TriggerEvent, triggers);
       triggers = ev.next;
 ```
@@ -173,7 +172,7 @@ uses.apis = [{name = luna.physics.query.v1, minor = 0}]
 
 **Use.** `api.use(table)` in `load` takes the contract module's constant (or the table's name) and returns a wrapper whose entries take the input record and return the output record (reused by the next call of the same entry); a negative status throws `luna.Status`. The host knows the call in progress, so the wrapper takes no chunk. An `exclusive` entry called from a chunk throws `WRONG_PHASE`; a chunk calls `chunk` entries:
 
-```ts
+```js
         const hit = physics.raycast({
           origin: [t.translation(i, 0), t.translation(i, 1), t.translation(i, 2)],
           direction: [0, 0, 1], max_distance: tu.range(i),
@@ -182,15 +181,15 @@ uses.apis = [{name = luna.physics.query.v1, minor = 0}]
 
 **Provide.** `api.provide(name, impl)` registers the table described by `api/<name>.luna`: `impl[entry](cx, input)` returns the output record or fills `cx.out`, and a thrown `luna.Status` is the caller's status, without a fault. A `chunk` entry's `cx.registry.get` reads only the module's own components (a parallel caller may be writing any other column); an `exclusive` entry also gets `cx.commands`, `cx.send` and `cx.api`, with its commands applied when it returns:
 
-```ts
+```js
   api.provide("game.turret.v1", {
-    state(cx: ApiContext, { turret: e }: { turret: Entity }) {
+    state(cx, { turret: e }) {
       const t = turret(cx, e);
       return { target: t.target, shots: t.shots, cooldown: t.cooldown };
     },
-    reload(cx: ApiContext, { turret: e, cooldown }: { turret: Entity; cooldown: number }) {
+    reload(cx, { turret: e, cooldown }) {
       const t = turret(cx, e);
-      cx.commands!.insert(e, Turret, { ...t, cooldown });
+      cx.commands.insert(e, Turret, { ...t, cooldown });
       return { shots: t.shots };
     },
   });
@@ -202,15 +201,15 @@ Rust modules call a script's table through `api_facade!` exactly as any other pr
 
 Plain data edits and API entries need no capability: agents reach every component through `luna.registry` and every entry through `luna.api(name)` in `script.eval`. Register one only for what eval cannot do from inside the invoke boundary (module-authoring §7). `capability(desc, handler)` takes the descriptor (`id`, `summary`, `effects`, `args` as a JSON schema or the short form `{ name: type }`, `examples`) and a handler of `cx` and the arguments; `cx.registry.get` reads, `cx.commands` and `cx.send` are checked against the module's grants, `cx.api(table)` returns a wrapper `load` made, and `cx.invoke(id, args)` runs another capability whose area the manifest's `grants.invoke` names. The returned value is the result; a thrown `luna.Status` is the error:
 
-```ts
+```js
   capability({
     id: "counter_js.spawn", effects: "mutating",
     summary: "Spawns `count` counters starting at 0; returns their entities.",
     args: { count: "integer" },
     examples: [{ args: { count: 2 }, note: "spawn two counters" }],
-  }, (cx: CapabilityContext, { count }: { count: number }) => {
+  }, (cx, { count }) => {
     if (!(count >= 1 && count <= 10000)) throw new Status("INVALID", "`count` must be 1 to 10000");
-    const entities: Entity[] = [];
+    const entities = [];
     for (let i = 0; i < count; i++) {
       entities.push(cx.commands.spawn([[Counter, { value: 0 }], [Scaled, { value: 0 }]]));
     }
@@ -222,15 +221,15 @@ Plain data edits and API entries need no capability: agents reach every componen
 
 | Event | Result |
 |---|---|
-| a syntax error, an import outside the rules | the load fails with the TypeScript file, line and column; the module stays registered and disabled |
-| an exception from `run`, an API entry or a capability | `PANIC`: the module faults, its dependents are suspended, `script.list` keeps the message and stack at TypeScript positions |
+| a syntax error, an import outside the rules | the load fails with the file, line and column; the module stays registered and disabled |
+| an exception from `run`, an API entry or a capability | `PANIC`: the module faults, its dependents are suspended, `script.list` keeps the message and stack at source positions |
 | `throw new Status("INVALID", "…")` from a capability or API entry | that status to the caller; no fault |
 | an access outside the declaration, a write the grants do not allow | `DENIED`; a system faults, a capability fails |
 | fuel, memory or stack exhausted (sandboxed) | `LIMIT`; the module faults while the frame finishes |
 
 A position in a `.js` file that a tool built is given in the file the tool built it from, through the file's source map: `../src/combat.ts:42:7` for a module whose directory is the tool's output directory beside `src`. A map that cannot be read or does not parse is ignored: positions are then the JavaScript's, and `script.list` gives the reason as the module's `source_map_error`.
 
-The engine never type-checks: a script with type errors that transforms cleanly runs. Type checking is the editor's (§14).
+The engine never type-checks: type checking is the editor's (§14) and, for TypeScript, the author's own `tsc` (§17).
 
 ## 10. Trust, sandboxing and backends
 
@@ -281,23 +280,22 @@ The runtime enforces what is cheap (registration outside `load` is `WRONG_PHASE`
 
 ## 13. Tests
 
-A module's tests are `*.test.ts` files in its directory. Each `test_*` export runs in a fresh App and gets `t`: `t.registry` (reads, and writes applied at once, as `luna.registry` in `script.eval`), `t.api(table)`, `t.invoke(id, args)`, `t.update(n)` (frames), `t.fixed(n)` (fixed steps), `t.assert(ok, message?)` and `t.equal(actual, expected, message?)`. A test imports the module through its contract module, by the module's name:
+A module's tests are `*.test.js` files in its directory. Each `test_*` export runs in a fresh App and gets `t`: `t.registry` (reads, and writes applied at once, as `luna.registry` in `script.eval`), `t.api(table)`, `t.invoke(id, args)`, `t.update(n)` (frames), `t.fixed(n)` (fixed steps), `t.assert(ok, message?)` and `t.equal(actual, expected, message?)`. A test imports the module through its contract module, by the module's name:
 
-```ts
-import type { Test } from "luna";
+```js
 import { Transform } from "luna.scene";
 import { Spin } from "game.spin";
 
-export function test_a_half_turn_per_second_turns_half_way_in_a_second(t: Test): void {
+export function test_a_half_turn_per_second_turns_half_way_in_a_second(t) {
   const e = t.registry.spawn([[Transform, {}], [Spin, { speed: Math.PI }]]);
   t.fixed(60);
-  const [x, y, z, w] = t.registry.get(e, Transform)!.rotation;
+  const [x, y, z, w] = t.registry.get(e, Transform).rotation;
   t.assert(Math.abs(x) + Math.abs(z) + Math.abs(w) < 1e-4 && Math.abs(Math.abs(y) - 1) < 1e-4,
     `rotation ${[x, y, z, w]}`);
 }
 ```
 
-The Rust side runs them with `luna_script::testing::check_script_module(make_app, dir)`: on every backend this build has (`luna-js`, and the browser's engine in the web build) it runs `check_module`, `check_docs`, `check_capabilities` when the module has capabilities, and every test; a failure names the backend, file and test, with the TypeScript position of the throw. `make_app` builds an App with what the module requires and adds it:
+The Rust side runs them with `luna_script::testing::check_script_module(make_app, dir)`: on every backend this build has (`luna-js`, and the browser's engine in the web build) it runs `check_module`, `check_docs`, `check_capabilities` when the module has capabilities, and every test; a failure names the backend, file and test, with the source position of the throw. `make_app` builds an App with what the module requires and adds it:
 
 ```rust
 fn spin_app() -> App {
@@ -317,7 +315,7 @@ Test files themselves run on `luna-js` with every grant; the module under test r
 
 ## 14. Editor setup
 
-The engine generates the TypeScript declarations editors need: `luna.d.ts` for the runtime and a `<module>.d.ts` per contract module (component interfaces and views, channel records, API entries with their summaries), from the running App, so they always match the providers. The example program writes them, with a `tsconfig.json` mapping each module name to its declarations, for the script modules under a directory:
+The engine generates the TypeScript declarations editors need: `luna.d.ts` for the runtime and a `<module>.d.ts` per contract module (component interfaces and views, channel records, API entries with their summaries), from the running App, so they always match the providers. The example program writes them to `types/`, with a `tsconfig.json` there mapping each module name to its declarations, and a `jsconfig.json` beside the script modules under a directory, for completion (`checkJs` off, `noEmit`):
 
 ```text
 cargo run -p luna-script --example luna-script-types -- crates/luna-script/examples
@@ -325,7 +323,7 @@ cargo run -p luna-script --example luna-script-types -- crates/luna-script/examp
 
 A game writes the same files from its own App with `luna_script::declarations(&mut app)`. Agents read one module's, table's or component's declarations with `script.describe`.
 
-## 15. Gameplay in TypeScript
+## 15. Gameplay in a script module
 
 The gameplay guide's damage zone is written as a script module too: `examples/gameplay/scripts/combat/` registers the Rust module's contract under the same names and runs the same two fixed-stage systems, and the gameplay behaviour test passes with it on every built backend, as it does with the Rust module, the hot module, the C program and an agent ([gameplay.md](gameplay.md) §6).
 
@@ -333,14 +331,14 @@ The gameplay guide's damage zone is written as a script module too: `examples/ga
 
 A script module runs in one of two forms, chosen per build by the project. **Interpreted** is everything above: the source on `luna-js` or the browser's engine. **Compiled** is the same source plus a module library: at build time `luna-tsc` compiles each function it can type completely to Rust, and the rest of the module keeps running on the interpreter. Nothing about the module changes: manifest, contract, tests and faults are the same, and its tests pass in both forms with equal snapshot hashes (design §11).
 
-**What compiles.** Systems, capability handlers, API entries and helpers, function by function: numbers, views, chunk and registry reads, commands, events, sends, API calls, `Math`, and thrown messages first (T2); then records, arrays, `Map`, closures and `try` (T4). `load` and top-level code always run interpreted: they register the module once per load. Types come from luna (layouts, channels, API descriptions, capability `args`), never from annotations alone, so `any`, `as` and `!` keep a function interpreted unless luna proves them. `eval` of a string and `new Function` fail the load in every form. Write what the module means; the compiler takes what it can type.
+**What compiles.** Systems, capability handlers, API entries and helpers, function by function: numbers, views, chunk and registry reads, commands, events, sends, API calls, `Math`, and thrown messages first (T2); then records, arrays, `Map`, closures and `try` (T4). `load` and top-level code always run interpreted: they register the module once per load. Types come from luna (layouts, channels, API descriptions, capability `args`) and from what the code does with them; JavaScript has no annotations to take them from. `eval` of a string and `new Function` fail the load in every form. Write what the module means; the compiler takes what it can type.
 
-**JavaScript from other tools** (K1). The compiler reads the JavaScript the runtime loads, so a module built by `tsc` or esbuild compiles as the TypeScript it came from: the same functions, the same reasons for the rest. It takes what those tools write for the constructs it admits: a `var` that is read only after its declaration and inside the block that declares it, `void 0`, `?.` and `??` written out with temporaries for targets below ES2020, a TypeScript `enum` declared at the top level of a file (its members' numbers, where every member is a number literal and every other use of the enum, in any file, reads a member by name), and a bundle's renamed bindings, directives and export list. A `.js` file has no annotations, so the warning for an annotation that disagrees with luna's type is for `.ts` files only.
+**JavaScript from other tools** (K1). The compiler reads the JavaScript the runtime loads, so a module built by `tsc` or esbuild compiles as the same module written in JavaScript by hand: the same functions, the same reasons for the rest. It takes what those tools write for the constructs it admits: a `var` that is read only after its declaration and inside the block that declares it, `void 0`, `?.` and `??` written out with temporaries for targets below ES2020, a TypeScript `enum` declared at the top level of a file (its members' numbers, where every member is a number literal and every other use of the enum, in any file, reads a member by name), and a bundle's renamed bindings, directives and export list.
 
 **What runs interpreted, and why.** Every fallback is reported with its reason and position: as a warning when the library builds, in `.luna-cache/modules/<module>/report.json` (`luna-module report <module>` prints it), and by `script.describe` (each function's `form` and `reason`) and `script.list` (counts per module):
 
 ```text
-shop.ts:90:1 'describe' runs interpreted: builds a string with + (strings compile later)
+shop.js:90:1 'describe' runs interpreted: builds a string with + (strings compile later)
 ```
 
 A function stays compiled where it compiled; the others run at interpreter speed. Two habits keep systems compiled: write `f32` arithmetic with `Math.fround` (it compiles to `f32` with the same bits), and keep per-row work on views and records rather than strings.
@@ -358,8 +356,26 @@ form = compiled
 form = interpreted
 ```
 
-`luna-module build --release` builds the libraries; a game with modules of its own runs the same tool from its binary (`luna::module_tool`, as `luna-demo module build`). It loads the project headless, so each module writes its contract file, and builds the module crates in the order they import each other, loading the project again after each (`.luna-cache/contracts/<module>.json`, now with its channels and API tables), and the scripts are typed from those files alone. Each compiled module becomes its own shared library: a TypeScript-only one from a crate generated in `.luna-cache/modules/<module>/`, a module crate of Rust and TypeScript from its own crate, rebuilt whenever its TypeScript or its Rust changes; a module crate all of Rust is built and loaded from its library the same way. The libraries land in `.luna-cache/libraries/<profile>/` under the module's name, where the project's App opens them; a compiled module whose library is missing or stale runs in the typed tier where the build has it, else interpreted, and `script.list` says why. A module that imports one that did not load is not built: the tool says which. The tool also writes the declarations editors read to `.luna-cache/types/`, with a `tsconfig.json` that sets `"noLib": true` and lists `lib.luna.d.ts`, ECMAScript's library without `Date`, `Math.random`, `eval` and the other globals scripts lack: a project's own `tsconfig.json` extends it (`"extends": "./.luna-cache/types/tsconfig.json"`) and includes its scripts. `cpu = "x86-64-v3"` in `[project]` (or in a `[when release]` after it) builds native libraries for x86-64-v3 CPUs (AVX2, FMA, BMI2), about 1.7 times as fast in float-heavy systems; the default is the x86-64 baseline. A CPU without them refuses such a library at load, before any of its code runs: a TypeScript-only module then runs without it, in the typed tier or interpreted, while a module crate, whose Rust part runs only from its library, fails to load and says why. For the web, the game's web crate links its compiled modules in: generate them in its `build.rs` as the demo does (`examples/demo/build.rs` compiles `example.counter_js` with `luna_tsc` into `OUT_DIR`, and `src/web.rs` includes it in a module with `luna_module!(…, compiled = COMPILED)` and passes its `linked()` to `Project::run`, which names each library to `luna.script` before any `[module]` section loads), so the workspace of a fresh clone loads. `luna-module build --web --release` writes the same list as a crate, `luna-project-modules`, to `linked-modules/` beside the project file, for a game that runs it before its web build; a manifest that depends on that crate does not load until it is written. `asset.pack` ships a native package's libraries in `modules/` beside the pack, and refuses a compiled module's library that is stale: run `luna-module build --release` again first.
+`luna-module build --release` builds the libraries; a game with modules of its own runs the same tool from its binary (`luna::module_tool`, as `luna-demo module build`). It loads the project headless, so each module writes its contract file, and builds the module crates in the order they import each other, loading the project again after each (`.luna-cache/contracts/<module>.json`, now with its channels and API tables), and the scripts are typed from those files alone. Each compiled module becomes its own shared library: a script-only one from a crate generated in `.luna-cache/modules/<module>/`, a module crate of Rust and JavaScript from its own crate, rebuilt whenever its JavaScript or its Rust changes; a module crate all of Rust is built and loaded from its library the same way. The libraries land in `.luna-cache/libraries/<profile>/` under the module's name, where the project's App opens them; a compiled module whose library is missing or stale runs in the typed tier where the build has it, else interpreted, and `script.list` says why. A module that imports one that did not load is not built: the tool says which. The tool also writes the declarations editors read to `.luna-cache/types/`, with a `tsconfig.json` that sets `"noLib": true` and lists `lib.luna.d.ts`, ECMAScript's library without `Date`, `Math.random`, `eval` and the other globals scripts lack: the game's `tsconfig.base.json` extends it, and through it every TypeScript module's project, as a JavaScript module's `jsconfig.json` does (§17). `cpu = "x86-64-v3"` in `[project]` (or in a `[when release]` after it) builds native libraries for x86-64-v3 CPUs (AVX2, FMA, BMI2), about 1.7 times as fast in float-heavy systems; the default is the x86-64 baseline. A CPU without them refuses such a library at load, before any of its code runs: a script-only module then runs without it, in the typed tier or interpreted, while a module crate, whose Rust part runs only from its library, fails to load and says why. For the web, the game's web crate links its compiled modules in: generate them in its `build.rs` as the demo does (`examples/demo/build.rs` compiles `example.counter_js` with `luna_tsc` into `OUT_DIR`, and `src/web.rs` includes it in a module with `luna_module!(…, compiled = COMPILED)` and passes its `linked()` to `Project::run`, which names each library to `luna.script` before any `[module]` section loads), so the workspace of a fresh clone loads. `luna-module build --web --release` writes the same list as a crate, `luna-project-modules`, to `linked-modules/` beside the project file, for a game that runs it before its web build; a manifest that depends on that crate does not load until it is written. `asset.pack` ships a native package's libraries in `modules/` beside the pack, and refuses a compiled module's library that is stale: run `luna-module build --release` again first.
 
-**Rust in the same module.** A module may hold Rust beside its TypeScript in one crate, and the parts call each other (`import { mitigate } from "game.armor/rust"`); see the module-authoring guide (T5).
+**Rust in the same module.** A module may hold Rust beside its JavaScript in one crate, and the parts call each other (`import { mitigate } from "game.armor/rust"`); see the module-authoring guide (T5).
 
 **The edit loop.** With `ScriptSettings.watch_ms` set (the example projects set 250 under `[when debug]`), a saved file runs at the next frame; in a build that carries the typed tier (development and editor builds by default), the module's typed functions are compiled again in the background and run as machine code once they land, with no rustc involved (J2). On the web the browser's engine runs the source, and the typed tier emits WebAssembly (J4).
+
+## 17. Writing a module in TypeScript
+
+luna reads JavaScript only; a module written in TypeScript is compiled by the author's own `tsc` (or esbuild, swc, a bundler) into the `.js` files luna loads, with source maps, so faults and reports name the TypeScript (§2, §9). luna never runs that tool and ships no TypeScript compiler. The declarations of §14 are what `tsc` checks the module against: `luna.d.ts`, a `<module>.d.ts` per contract module it imports, and `lib.luna.d.ts`, the ECMAScript library without the globals scripts lack. Enums, `?.` and `??` written out for older targets, and a bundle's renamed bindings compile as the JavaScript they stand for (§16). A module crate's Rust part declares the exported functions it calls with `luna_abi::script_exports!` (module-authoring guide §5.1), not with annotations.
+
+**A game of several modules.** Each module is one directory: the game's own in `modules/`, those from outside in `addons/` (only a directory: such a module is listed, loaded, packed and documented like any other). `luna-module new <js|ts> <name> [--addon]` writes one and lists it in the project; it writes no file that exists, and runs no tool. A TypeScript module is a TypeScript project of its own, `ts/` built into `js/`, and its manifest's `script` names the entry there; the game's root holds the solution that references each one and the settings they share:
+
+```text
+project.luna             lists every module, [module game.turret] path = "modules/turret/turret.luna"
+tsconfig.json            the solution: "files": [], a reference per TypeScript module
+tsconfig.base.json       extends .luna-cache/types/tsconfig.json; composite, ts/ into js/ through ${configDir}
+modules/combat/          a JavaScript module: combat.luna, combat.js, jsconfig.json (completion only, checkJs off)
+modules/turret/          a TypeScript module: turret.luna (script = "js/turret.js"), ts/, tsconfig.json, .gitignore (js/)
+modules/regen/           a module crate of Rust: Cargo.toml, regen.luna, src/
+addons/tween/            a module from outside, laid out the same way
+```
+
+A module's `tsconfig.json` maps in `paths` only the declarations of `luna` and the modules it requires, so `tsc` refuses an import that the load would refuse too; the module's own name maps to its own source, for its tests. `luna-module build` writes the declarations to `.luna-cache/types/` from the modules that load; then `tsc -b` (or `tsc -b --watch`) at the root builds every TypeScript module, and the game runs. `.luna-cache/` and each `js/` are not committed. The scan of the project skips `node_modules/`, and `build/` in the project root and in a module's directory; a pack carries a module's `.js` files, never its `.ts` or `.d.ts`. A module only tools use (an editor's, a build's) says `tooling = true` in its manifest: packs leave it out, and refuse a module they carry that requires it. `crates/luna/tests/sample-game/` is such a game, built with the pinned `tsc` by `crates/luna/tests/game_layout.rs`.

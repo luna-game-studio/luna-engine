@@ -1,4 +1,5 @@
-# What luna-js is checked against and generates its Unicode tables from. None is vendored: tools/fetch-js-sources.sh fetches
+# What luna-js is checked against and generates its Unicode tables from, and the TypeScript
+# compiler the tests that are about tsc's output run. None is vendored: tools/fetch-js-sources.sh fetches
 # each once, at its commit, into the directory LUNA_JS_SOURCES names or ~/.cache/luna,
 # under the name of its table. A pin moves by a change that says so.
 
@@ -26,3 +27,12 @@ emoji = "https://www.unicode.org/Public/17.0.0/emoji"
 [v8-v7]
 commit = "b4ef18e93b120b995e067ba72707b62a448eeed6"
 files = "https://raw.githubusercontent.com/v8/v8/b4ef18e93b120b995e067ba72707b62a448eeed6/benchmarks"
+
+# The TypeScript compiler, native, for the tests about what tsc makes of luna's files: test
+# only, nothing luna ships runs it. The npm package of the Linux x86-64 build, checked by the
+# SHA-256 of its tarball, unpacked into one directory named by the version: the executable `tsc`
+# beside its `lib.*.d.ts`.
+[tsc]
+version = "7.0.2"
+tarball = "https://registry.npmjs.org/@typescript/typescript-linux-x64/-/typescript-linux-x64-7.0.2.tgz"
+sha256 = "7ecad6f67377e831856367ab062ef394f21506a611405bf8ac0ff039348637d3"

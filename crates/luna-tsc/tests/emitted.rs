@@ -1,7 +1,7 @@
 //! JavaScript as other tools emit it: a module built by `tsc`, esbuild or a bundler types and
-//! compiles as the TypeScript it came from does through luna's own transform. The corpus under
-//! `tests/emitted/` is luna's example modules, and the forms they do not hold, as those tools
-//! built them; `emitted.toml` there records the tools and the modules.
+//! compiles as luna's example written in JavaScript does. The corpus under `tests/emitted/` is
+//! the examples' TypeScript, and the forms they do not hold, as those tools built them;
+//! `emitted.toml` there records the tools and the modules, and `build.sh` builds it again.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -96,6 +96,122 @@ fn the_corpus_holds_what_its_record_lists_and_nothing_else() {
     assert_eq!(built, tested);
 }
 
+#[test]
+fn the_corpus_sources_are_the_typescript_build_sh_names() {
+    let record = record();
+    let build = std::fs::read_to_string(corpus().join("build.sh")).unwrap();
+    for (module, (source, files)) in &record.modules {
+        assert_eq!(
+            *source,
+            format!("crates/luna-tsc/tests/emitted/src/{module}"),
+            "{module}"
+        );
+        for file in files {
+            assert!(root().join(source).join(file).is_file(), "{module}: {file}");
+            assert!(file.ends_with(".ts"), "{module}: {file}");
+            let named = format!("\"$OUT/src/{module}/{file}\"");
+            assert!(build.contains(&named), "build.sh does not name {named}");
+        }
+    }
+}
+
+/// `dir`'s files, by path under it.
+fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(at) = todo.pop() {
+        for entry in std::fs::read_dir(&at).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                todo.push(path);
+            } else {
+                let name = path
+                    .strip_prefix(dir)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                files.insert(name, std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    files
+}
+
+/// A source map with each name of its `sources` made the file it resolves to from `dir`.
+fn resolved(map: &[u8], dir: &Path) -> serde_json::Value {
+    let mut map: serde_json::Value = serde_json::from_slice(map).unwrap();
+    for source in map["sources"].as_array_mut().unwrap() {
+        let file = dir.join(source.as_str().unwrap()).canonicalize().unwrap();
+        *source = file.to_string_lossy().into_owned().into();
+    }
+    map
+}
+
+#[test]
+fn the_corpus_rebuilds_byte_for_byte() {
+    let tsc = luna_js::testing::tsc().unwrap_or_else(|e| panic!("{e}"));
+    let text = std::fs::read_to_string(corpus().join("emitted.toml")).unwrap();
+    let text: toml::Table = toml::from_str(&text).unwrap();
+    let record = record();
+    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("emitted");
+    let _ = std::fs::remove_dir_all(&out);
+    let mut rebuilt = 0;
+    // shortcut: tsc's output only, the tool the repository pins; esbuild's is checked against
+    // its record by the tests above, not rebuilt.
+    for (tool, modules) in &record.tools {
+        let t = &text["tool"][tool.as_str()];
+        if t["tool"].as_str() != Some("tsc") {
+            continue;
+        }
+        let version = t["version"].as_str().unwrap();
+        assert!(
+            tsc.ends_with(format!("{version}/tsc")),
+            "{tool} was built by tsc {version}, not the pinned {tsc:?}"
+        );
+        let command = t["command"].as_str().unwrap();
+        for module in modules {
+            let (source, files) = &record.modules[module];
+            let dir = out.join(tool).join(module);
+            let corpus_dir = corpus().join(tool).join(module);
+            let mut args = Vec::new();
+            for word in command.split_whitespace().skip(1) {
+                match word {
+                    "<files>" => args.extend(files.iter().map(|f| format!("{source}/{f}"))),
+                    w if w.ends_with("/<module>") => args.push(dir.to_string_lossy().into_owned()),
+                    w => args.push(w.to_string()),
+                }
+            }
+            let run = std::process::Command::new(&tsc)
+                .args(&args)
+                .current_dir(root())
+                .output()
+                .unwrap();
+            assert!(
+                run.status.success(),
+                "{tool}/{module}: {}",
+                String::from_utf8_lossy(&run.stdout)
+            );
+            let (built, kept) = (tree(&dir), tree(&corpus_dir));
+            assert_eq!(
+                built.keys().collect::<Vec<_>>(),
+                kept.keys().collect::<Vec<_>>(),
+                "{tool}/{module}"
+            );
+            for (file, bytes) in &built {
+                // A map names its sources from where it is; the rebuilt one is elsewhere.
+                if file.ends_with(".map") {
+                    let (b, k) = (resolved(bytes, &dir), resolved(&kept[file], &corpus_dir));
+                    assert_eq!(b, k, "{tool}/{module}/{file}");
+                } else {
+                    assert!(*bytes == kept[file], "{tool}/{module}/{file} differs");
+                }
+                rebuilt += 1;
+            }
+        }
+    }
+    assert!(rebuilt > 0);
+}
+
 /// An App with the script host, the modules `add` adds and the script module of `manifest`.
 fn app(manifest: &str, add: fn(&mut App)) -> App {
     let mut app = App::new();
@@ -175,17 +291,16 @@ fn forms(out: &Output) -> Vec<(String, Form, Option<Reason>, String)> {
 }
 
 #[test]
-fn the_example_modules_built_by_tsc_and_esbuild_compile_as_their_typescript_does() {
+fn the_example_modules_built_by_tsc_and_esbuild_compile_as_the_example_s_javascript_does() {
     let record = record();
     let mut compared = 0;
     for (name, manifest, add) in EXAMPLES {
         let dir = root().join(manifest).parent().unwrap().to_path_buf();
-        let typescript = luna_script::testing::module(|| app(manifest, add), &dir).unwrap();
-        let [(entry, _)] = typescript.files.as_slice() else {
+        let javascript = luna_script::testing::module(|| app(manifest, add), &dir).unwrap();
+        let [(entry, _)] = javascript.files.as_slice() else {
             panic!("{name} is more than one file");
         };
-        let entry = entry.replace(".ts", ".js");
-        let expected = luna_tsc::compile(&typescript).unwrap();
+        let expected = luna_tsc::compile(&javascript).unwrap();
         let compiled = |out: &Output| {
             let all = out.report.functions.iter();
             all.filter(|e| e.form == Form::Compiled).count()
@@ -203,10 +318,10 @@ fn the_example_modules_built_by_tsc_and_esbuild_compile_as_their_typescript_does
             let path = corpus().join(format!("{tool}/{name}/{entry}"));
             let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
             let emitted = luna_tsc::compile(&Module {
-                name: typescript.name.clone(),
+                name: javascript.name.clone(),
                 files: vec![(entry.clone(), text)],
-                contracts: typescript.contracts.clone(),
-                provides: typescript.provides.clone(),
+                contracts: javascript.contracts.clone(),
+                provides: javascript.provides.clone(),
             });
             let emitted = emitted.unwrap();
             assert_eq!(forms(&emitted), forms(&expected), "{name} built by {tool}");
@@ -430,9 +545,18 @@ const OPS_ESBUILD: &str = include_str!("emitted/esbuild-es2019/ops/main.js");
 #[test]
 fn downleveled_optional_chaining_and_nullish_coalescing_type_as_the_operators() {
     let step = |file: &str| format!("{file}#load/system[t.ops.step].run");
-    // The operators as the author wrote them, through luna's own transform.
-    let expected = compile_module(&[("main.ts", OPS)]);
-    let rust = compiled(&expected, &step("main.ts"));
+    // The operators as the author wrote them, the types gone.
+    let mut ops = OPS.to_string();
+    for (typed, plain) in [
+        ("import type { Chunk } from \"luna\";\n", ""),
+        ("load(): void", "load()"),
+        ("chunk: Chunk", "chunk"),
+    ] {
+        assert!(ops.contains(typed), "{typed}");
+        ops = ops.replace(typed, plain);
+    }
+    let expected = compile_module(&[("main.js", &ops)]);
+    let rust = compiled(&expected, &step("main.js"));
     assert!(rust.contains("None => 2.0_f64"), "{rust}");
     for (tool, text, written) in [
         (
@@ -453,7 +577,7 @@ fn downleveled_optional_chaining_and_nullish_coalescing_type_as_the_operators() 
             let ty = out.type_of(&step("main.js"), local);
             assert_eq!(
                 ty,
-                expected.type_of(&step("main.ts"), local),
+                expected.type_of(&step("main.js"), local),
                 "{tool}: {local}"
             );
         }

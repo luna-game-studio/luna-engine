@@ -27,7 +27,7 @@ use crate::runtime::Exception;
 use crate::string::JsString;
 
 /// The script that fetches test262 and official QuickJS at the pinned commits.
-const FETCH: &str = "tools/fetch-js-sources.sh";
+pub(crate) const FETCH: &str = "tools/fetch-js-sources.sh";
 /// The directories of `test/` that are in scope.
 const DIRECTORIES: [&str; 4] = ["annexB", "built-ins", "intl402", "language"];
 /// The fuel a test may use: one that loops for ever fails instead.
@@ -43,16 +43,21 @@ pub fn sources() -> Result<PathBuf, String> {
     sources_in(std::env::var_os("LUNA_JS_SOURCES").map(PathBuf::from))
 }
 
-/// [`sources`], with what `LUNA_JS_SOURCES` is set to.
-pub fn sources_in(named: Option<PathBuf>) -> Result<PathBuf, String> {
-    let root = match named {
-        Some(root) => root,
+/// The directory the fetch script fetches into: `named`, what `LUNA_JS_SOURCES` is set to,
+/// or `~/.cache/luna`.
+pub(crate) fn cache(named: Option<PathBuf>) -> Result<PathBuf, String> {
+    match named {
+        Some(root) => Ok(root),
         None => {
             let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
-            PathBuf::from(home).join(".cache/luna")
+            Ok(PathBuf::from(home).join(".cache/luna"))
         }
-    };
-    let test262 = root.join("test262");
+    }
+}
+
+/// [`sources`], with what `LUNA_JS_SOURCES` is set to.
+pub fn sources_in(named: Option<PathBuf>) -> Result<PathBuf, String> {
+    let test262 = cache(named)?.join("test262");
     match test262.join("test").is_dir() && test262.join("harness").is_dir() {
         true => Ok(test262),
         false => Err(format!(
@@ -108,7 +113,7 @@ type Ended = Option<Result<(), String>>;
 
 /// The tables of a file of `[section]` headers and `"key" = "value"` lines: what
 /// `features.toml` and `known_failures.toml` are written in.
-fn tables(toml: &str) -> Result<HashMap<String, BTreeMap<String, String>>, String> {
+pub(crate) fn tables(toml: &str) -> Result<HashMap<String, BTreeMap<String, String>>, String> {
     let mut tables: HashMap<String, BTreeMap<String, String>> = HashMap::new();
     let mut section = String::new();
     for (number, line) in toml.lines().enumerate() {

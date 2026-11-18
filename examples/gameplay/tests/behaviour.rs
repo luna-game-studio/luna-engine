@@ -37,7 +37,7 @@ fn creature(x: f32, tags: &[u32]) -> Value {
     })
 }
 
-/// Runs TypeScript through `script.eval` and returns its value.
+/// Runs JavaScript through `script.eval` and returns its value.
 fn eval(invoke: &mut dyn FnMut(&str, Value) -> Value, code: &str) -> Value {
     invoke("script.eval", json!({ "code": code }))["value"].take()
 }
@@ -429,7 +429,7 @@ fn every_code_block_of_the_gameplay_guide_is_an_excerpt_of_the_examples() {
         "examples/hot-gameplay/src/lib.rs",
         "examples/hot-gameplay/combat.luna",
         "examples/gameplay/scripts/combat/combat.luna",
-        "examples/gameplay/scripts/combat/combat.ts",
+        "examples/gameplay/scripts/combat/combat.js",
         "crates/luna-capi/tests/c/gameplay.c",
     ]
     .map(read);

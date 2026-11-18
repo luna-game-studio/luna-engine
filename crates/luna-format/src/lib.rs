@@ -161,3 +161,19 @@ impl serde::ser::Error for Error {
         Error::new(Span::default(), msg.to_string())
     }
 }
+
+/// A path a file writes, from the file's directory, with `.` and `..` resolved: none when it is
+/// absolute or leaves that directory. What a manifest names (a module's entry, the files a
+/// module reads) is read so, and never outside the manifest's directory.
+pub fn within(path: &str) -> Option<String> {
+    let absolute = path.starts_with(['/', '\\']) || path.contains(':');
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            ".." => drop(parts.pop()?),
+            part => parts.push(part),
+        }
+    }
+    (!absolute && !parts.is_empty()).then(|| parts.join("/"))
+}

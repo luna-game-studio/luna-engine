@@ -195,10 +195,10 @@ pub fn replicas(module: &str) -> usize {
 }
 
 /// Checks the script module in directory `dir` (its manifest is the one `<stem>.luna` beside a
-/// `<stem>.ts` or `<stem>.js`) on every backend of [`backends`], in the Apps `make_app` builds,
+/// `<stem>.js`) on every backend of [`backends`], in the Apps `make_app` builds,
 /// which add it: `check_module`,
 /// `check_docs`, `check_capabilities` if it registers capabilities, and its tests, the
-/// `test_*` exports of its `*.test.ts` and `*.test.js` files (see [`run_script_tests`]). Each
+/// `test_*` exports of its `*.test.js` files (see [`run_script_tests`]). Each
 /// problem names its backend.
 pub fn check_script_module(
     make_app: impl Fn() -> App,
@@ -225,6 +225,13 @@ fn check(
     mixed: Option<luna_abi::LinkedModule>,
 ) -> Result<(), Vec<String>> {
     let found = find(dir).map_err(|why| vec![format!("{}: {why}", dir.display())])?;
+    if found.tests.is_empty() {
+        return Err(vec![format!(
+            "{}: no tests: no `*.test.js` beside the manifest or the entry `{}`",
+            dir.display(),
+            found.entry
+        )]);
+    }
     let module = found.module.clone();
     let mut problems = Vec::new();
     let source = Source::Dir(dir.to_path_buf());
@@ -311,20 +318,22 @@ struct Found {
     tests: Vec<String>,
 }
 
-/// The script module in `dir`: its manifest is the one `<stem>.luna` beside a `<stem>.ts` or
-/// `<stem>.js`.
+/// The script module in `dir`: its manifest is the one `<stem>.luna` whose entry, its
+/// `script` or a `<stem>.js` beside it, is there; its tests are the `*.test.js` files beside
+/// the manifest and beside the entry.
 fn find(dir: &Path) -> Result<Found, String> {
     let mut manifests = Vec::new();
     let mut tests = Vec::new();
     let entries = std::fs::read_dir(dir).map_err(|e| e.to_string())?;
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let stem = name.strip_suffix(".luna").unwrap_or_default();
-        let entry = |e: &str| dir.join(format!("{stem}{e}")).is_file();
-        if !stem.is_empty() && (entry(".ts") || entry(".js")) {
-            let file = if entry(".ts") { ".ts" } else { ".js" };
-            manifests.push((name.clone(), format!("{stem}{file}")));
-        } else if name.ends_with(".test.ts") || name.ends_with(".test.js") {
+        let script = match name.ends_with(".luna") {
+            true => luna_tsc::entry(&dir.join(&name)).ok(),
+            false => None,
+        };
+        if let Some(script) = script.filter(|e| dir.join(e).is_file()) {
+            manifests.push((name.clone(), script));
+        } else if name.ends_with(".test.js") {
             tests.push(name);
         }
     }
@@ -336,6 +345,18 @@ fn find(dir: &Path) -> Result<Found, String> {
     };
     let text = std::fs::read_to_string(dir.join(manifest)).map_err(|e| e.to_string())?;
     let module = ModuleManifest::from_text(&text, &luna_app::builtin_tags())?.name;
+    // A tool's output directory holds the tests it built beside the entry.
+    if let Some((built, _)) = entry.rsplit_once('/') {
+        let entries = std::fs::read_dir(dir.join(built)).map_err(|e| e.to_string())?;
+        let names = entries
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned());
+        tests.extend(
+            names
+                .filter(|n| n.ends_with(".test.js"))
+                .map(|n| format!("{built}/{n}")),
+        );
+    }
     tests.sort();
     Ok(Found {
         manifest: text,
@@ -383,10 +404,11 @@ fn gather(
     let app = make_app();
     let mut imported = Vec::new();
     let source = Source::Dir(dir.to_path_buf());
-    let program = crate::source::Program::build(&source, &found.entry, false, false, |name| {
-        imported.push(name.to_string());
-        Ok(String::new())
-    })?;
+    let program =
+        crate::source::Program::build(&source, &found.entry, false, false, None, |name| {
+            imported.push(name.to_string());
+            Ok(String::new())
+        })?;
     let contracts = imported.iter().filter_map(|name| {
         let exports = app.exports(name)?;
         Some(crate::contract::ContractModule::new(&app.registry, &exports).typed(name))
@@ -479,7 +501,7 @@ fn hash(app: &mut App) -> u64 {
 }
 
 /// Runs the tests of script module `module` on every backend of [`backends`]: each `test_*`
-/// export of each `*.test.ts` and `*.test.js` file among `files` (the module's files by path),
+/// export of each `*.test.js` file among `files` (the module's files by path),
 /// in a fresh App from `make_app`, which adds the module. A test is a function of `t`: `t.registry`
 /// reads and writes the Registry at once (as `luna.registry` does in `script.eval`), `t.api` and
 /// `t.invoke` call any API table and capability, `t.update(n)` runs `n` frames and `t.fixed(n)`
@@ -487,8 +509,8 @@ fn hash(app: &mut App) -> u64 {
 /// throw when they fail. Test files import the module's contract module by its name (and may
 /// import its other files) and run on `luna-js`, with `luna.math` for `Math` when the
 /// module's manifest says `determinism = "platform"`; the module runs on each backend. Returns
-/// how many tests ran, or each failure with its backend, file, test and the TypeScript
-/// position of the throw.
+/// how many tests ran, or each failure with its backend, file, test and the position of the
+/// throw (the author's, through a tool's source map).
 pub fn run_script_tests<'a>(
     make_app: impl Fn() -> App,
     module: &str,
@@ -500,7 +522,7 @@ pub fn run_script_tests<'a>(
         .collect();
     let tests: Vec<String> = files
         .keys()
-        .filter(|p| p.ends_with(".test.ts") || p.ends_with(".test.js"))
+        .filter(|p| p.ends_with(".test.js"))
         .cloned()
         .collect();
     tests_on(&make_app, module, &Source::Files(Arc::new(files)), &tests)

@@ -1,4 +1,4 @@
-//! Module libraries: a script module's TypeScript compiled to Rust function by function, opened
+//! Module libraries: a script module's JavaScript compiled to Rust function by function, opened
 //! when the module loads and linked, every function of it by its key, when the module loaded
 //! has the fingerprint of the one the library was built from. Linked systems and
 //! capability handlers run from the library; interpreted code enters linked helpers through
@@ -26,7 +26,7 @@ use crate::transform::Rewrite;
 /// `jit`, whether its loads use the typed tier, for a module that has it set.
 pub const LIBRARIES: &str = "luna-script::libraries";
 
-/// Marks a position compiled code reported, already in the TypeScript: source maps leave it.
+/// Marks a position compiled code reported, already in the JavaScript: source maps leave it.
 pub(crate) const KEEP: &str = "\u{0}";
 
 /// The `luna-tsc` major whose libraries this host links.
@@ -55,8 +55,8 @@ const RUST_PART: u32 = 0;
 pub enum Form {
     /// Every function its library compiled runs compiled (the default).
     Compiled,
-    /// Its TypeScript runs interpreted, or through the typed tier: no function of its library
-    /// is linked. A module crate of Rust and TypeScript still opens its library for its Rust
+    /// Its JavaScript runs interpreted, or through the typed tier: no function of its library
+    /// is linked. A module crate of Rust and JavaScript still opens its library for its Rust
     /// part.
     Interpreted,
 }
@@ -485,11 +485,11 @@ pub(crate) struct Linked {
     /// Every context of the module looks at its own objects, and an enum one of them finds
     /// unlike is unlike for all.
     unlike: Mutex<Option<BTreeMap<u64, String>>>,
-    /// Whether the library's compiled TypeScript functions are linked.
+    /// Whether the library's compiled script functions are linked.
     pub(crate) ts: bool,
     /// Whether the Rust part's load succeeded, after which its `unload` runs.
     rust_loaded: AtomicBool,
-    /// For a module crate of Rust and TypeScript, its Rust part as the library's description
+    /// For a module crate of Rust and JavaScript, its Rust part as the library's description
     /// gives it: its `layout!` components and public functions.
     pub(crate) rust: Option<Value>,
 }
@@ -945,7 +945,7 @@ fn link_library(
         return rust_only(module, lib, &description, &source, report);
     }
     let mixed = !description["rust"].is_null();
-    // A TypeScript-only library's load calls nothing: its scope refuses every host call. A
+    // A script-only library's load calls nothing: its scope refuses every host call. A
     // module crate's Rust part loads with the module (`Linked::load_rust`).
     struct Refuse;
     impl HostScope for Refuse {}
@@ -1015,8 +1015,8 @@ fn link_library(
     (Some(code), plans, report)
 }
 
-/// A library whose TypeScript functions are not linked: for a module crate of Rust and
-/// TypeScript, its Rust part; else nothing, and the module runs interpreted.
+/// A library whose script functions are not linked: for a module crate of Rust and
+/// JavaScript, its Rust part; else nothing, and the module runs interpreted.
 fn rust_only(
     module: &str,
     lib: NativeLibrary,
@@ -1034,7 +1034,7 @@ fn rust_only(
         code: Box::new(lib),
         form: "compiled",
         sites: Vec::new(),
-        // No compiled TypeScript runs: nothing typed against the Registry's layouts.
+        // No compiled script runs: nothing typed against the Registry's layouts.
         layouts: Value::Null,
         differs: OnceLock::new(),
     });
@@ -1042,7 +1042,7 @@ fn rust_only(
     (Some(code), plans, report)
 }
 
-/// Failure `why` of an exported TypeScript function the Rust part of `module` called, as
+/// Failure `why` of an exported script function the Rust part of `module` called, as
 /// compiled code reports one: its first line and the innermost frame in the module's own
 /// files. The interpreted function runs nested in the call that reached the Rust part, so its
 /// stack also holds the runtime's frames and the frames of that call.
@@ -1134,8 +1134,8 @@ impl Linked {
         }
     }
 
-    /// Links what a module crate's library gives beside its TypeScript functions: the Rust
-    /// part's public functions, which the TypeScript's bindings call, and the trampolines of
+    /// Links what a module crate's library gives beside its script functions: the Rust
+    /// part's public functions, which the script's bindings call, and the trampolines of
     /// the functions the entry file exports, whose results are checked at their returns.
     fn mixed(
         &mut self,
@@ -1190,8 +1190,8 @@ impl Linked {
         self.rust = Some(rust.clone());
     }
 
-    /// For a module crate of Rust and TypeScript, the JavaScript of the module its
-    /// TypeScript imports as `"<module>/rust"`: a handle per `layout!` component, registered
+    /// For a module crate of Rust and JavaScript, the JavaScript of the module its
+    /// JavaScript imports as `"<module>/rust"`: a handle per `layout!` component, registered
     /// if the Rust part did not, and a binding per public function, which calls it in the
     /// library with its arguments encoded by its parameters' types.
     pub(crate) fn binding(&self) -> Option<String> {
@@ -1578,7 +1578,7 @@ impl Drop for Linked {
     }
 }
 
-/// The load of a module crate's Rust part: it registers into the module as its TypeScript does.
+/// The load of a module crate's Rust part: it registers into the module as its JavaScript does.
 struct RustLoad<'s, 'a, 'c> {
     scope: &'s mut Scope<'a, 'c>,
     /// Why the last registration failed.
@@ -1681,7 +1681,7 @@ pub(crate) struct Call<'h> {
     read: Vec<u8>,
     /// Why the last host call failed.
     error: String,
-    /// The status and reason of the last call of an exported TypeScript function that failed,
+    /// The status and reason of the last call of an exported script function that failed,
     /// until the Rust part goes on past it.
     trampoline: Option<(i32, String)>,
     /// The JSON a capability of the Rust part set as its result.
@@ -1736,7 +1736,7 @@ impl<'h> Call<'h> {
     }
 
     /// The failure a call of `function` that returned `code` ends with: a throw's message and
-    /// the TypeScript position of its site, a thrown status, or a host call's status and reason.
+    /// the script position of its site, a thrown status, or a host call's status and reason.
     fn failure(&mut self, linked: &Linked, function: u32, code: i32) -> Fail {
         match self.failed.take() {
             Some((s, site, msg)) => {
@@ -1909,7 +1909,7 @@ impl HostScope for Call<'_> {
 
     fn call_script(&mut self, function: u32, args: &[u8], out: &mut [u8]) -> i32 {
         if function == luna_abi::SCRIPT_COMPILED {
-            // The library's TypeScript functions are linked and run with the Registry's
+            // The library's script functions are linked and run with the Registry's
             // layouts: they are the module's as loaded.
             let library = self.host.library.get().filter(|l| l.ts);
             let compiled = library.is_some_and(|l| {
@@ -1952,7 +1952,7 @@ impl HostScope for Call<'_> {
     fn fail(&mut self, status: i32, site: u32, msg: &[u8]) -> i32 {
         // A status the Rust part returned keeps the reason of what failed under it with that
         // status, unless it went on past it: compiled code's fault, or a call of an exported
-        // TypeScript function.
+        // script function.
         if site == luna_abi::RUST_SITE {
             if self.failed.as_ref().is_some_and(|(s, ..)| *s == status) {
                 return status::OK;

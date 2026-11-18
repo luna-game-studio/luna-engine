@@ -645,3 +645,61 @@ fn a_compile_deeper_than_the_thread_s_stack_allows_fails_without_ending_the_proc
     assert!(passed, "{text}");
     assert!(text.contains("deep compile: Err"), "{text}");
 }
+
+/// A sandboxed App that loads module `t.out` from `<test>/m/m.luna`, whose `script` is
+/// `script`, beside `<test>/outside.js` (which would set `globalThis.escaped`) and
+/// `<test>/secret.txt`: the load's error, or none.
+fn load_with_script(test: &str, script: &str) -> (App, Option<String>) {
+    let root = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("entry-confined")
+        .join(test);
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("m")).unwrap();
+    std::fs::write(
+        root.join("outside.js"),
+        "globalThis.escaped = 1;\nexport function load() {}\n",
+    )
+    .unwrap();
+    // Read as JavaScript, a lone word would be named by the ReferenceError.
+    std::fs::write(root.join("secret.txt"), "plover\n").unwrap();
+    let script = script.replace("<root>", &root.display().to_string());
+    let manifest = format!("[module t.out]\nversion = \"0.1.0\"\nscript = \"{script}\"\n");
+    std::fs::write(root.join("m/m.luna"), manifest).unwrap();
+    let mut app = sandboxed_app();
+    let loaded = luna_script::load(&mut app, root.join("m/m.luna"));
+    let why = loaded.err().map(|e| e.to_string());
+    (app, why)
+}
+
+#[test]
+fn script_load_s_description_names_the_script_key_and_where_its_file_must_be() {
+    let (app, _) = load_with_script("described", "lib/main.js");
+    let desc = &app.capabilities().get("script.load").unwrap().description;
+    assert!(
+        desc.contains("`script`") && desc.contains("module's directory"),
+        "{desc}"
+    );
+}
+
+#[test]
+fn an_entry_outside_the_module_s_directory_is_refused() {
+    for (test, script) in [
+        ("up", "../outside.js"),
+        ("down-up", "lib/../../outside.js"),
+        ("absolute", "<root>/outside.js"),
+    ] {
+        let (mut app, why) = load_with_script(test, script);
+        let why = why.unwrap_or_else(|| error(&mut app, "t.out"));
+        assert!(why.contains("module's directory"), "{script}: {why}");
+        assert_ne!(state(&app, "t.out"), Some(ModuleState::Enabled), "{script}");
+    }
+}
+
+#[test]
+fn an_entry_outside_the_module_s_directory_shows_none_of_its_text() {
+    let (mut app, why) = load_with_script("secret", "../secret.txt");
+    let why = why.unwrap_or_else(|| error(&mut app, "t.out"));
+    assert!(!why.contains("plover"), "{why}");
+    let list = app.invoke("script.list", json!({})).unwrap();
+    assert!(!list.to_string().contains("plover"), "{list}");
+}

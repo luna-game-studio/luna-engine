@@ -1,18 +1,19 @@
 +++
 id = "op.script.agent"
-summary = "Script the engine as an agent: find what you need, read its TypeScript declarations, then run code with script.eval."
-keywords = ["agent", "script", "typescript", "automate", "eval"]
+summary = "Script the engine as an agent: find what you need, read its TypeScript declarations, then run JavaScript with script.eval."
+keywords = ["agent", "script", "javascript", "typescript", "automate", "eval"]
 refs = ["docs.search", "script.describe", "script.eval"]
 +++
 
-Read and change the running engine with a few lines of TypeScript instead of one capability call per
+Read and change the running engine with a few lines of JavaScript instead of one capability call per
 step.
 
 1. Find the module, component or API table you need with `docs.search` (the bridge's `luna_search`).
 2. Call `script.describe` with its `module`, `component`, `channel` or `api` to get its TypeScript
    declarations, doc summaries and eval examples; without arguments it gives the `luna` runtime
-   (`EvalLuna` is what your code gets as `luna`).
-3. Call `script.eval` with the code: import handles from the contract modules
+   (`EvalLuna` is what your code gets as `luna`). The declarations are the reference for names and
+   types; the code you run is JavaScript.
+3. Call `script.eval` with JavaScript code: import handles from the contract modules
    (`import { Transform } from "luna.scene"`), read and write through `luna.registry`, call tables
    with `luna.api(name)` and capabilities with `luna.invoke(id, args)`, and `return` what you want
    to see. Writes apply at once; frames run between evals.

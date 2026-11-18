@@ -1,7 +1,7 @@
-//! `t.edges`, a module of Rust and TypeScript the armor example's tests run at the edges of
+//! `t.edges`, a module of Rust and JavaScript the armor example's tests run at the edges of
 //! what crosses between the parts: calls that nest, fail, return what they should not, and
 //! names that the generated code uses too. Its Rust part registers a system, a capability and
-//! an API table of its own, and the TypeScript part's `Mark` first.
+//! an API table of its own, and the script part's `Mark` first.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -32,7 +32,7 @@ pub const REFUSE: &str = "t.edges.refuse";
 
 /// The Rust part's system: counts the probes' rows.
 const COUNT: u32 = 0;
-/// The Rust part's capability: the TypeScript part's `twice` of `x`.
+/// The Rust part's capability: the script part's `twice` of `x`.
 const TWICE: u32 = 0;
 /// The Rust part's API table.
 const API: u32 = 0;
@@ -40,7 +40,7 @@ const API: u32 = 0;
 /// The probe rows the Rust part's system saw.
 pub static ROWS: AtomicU32 = AtomicU32::new(0);
 
-/// The descriptor of the TypeScript part's `Mark` the Rust part registers.
+/// The descriptor of the script part's `Mark` the Rust part registers.
 #[cfg(not(feature = "old_mark"))]
 fn mark() -> String {
     ts::Mark::descriptor()
@@ -83,7 +83,7 @@ impl luna_abi::HotModule for EdgesRust {
         let twice = luna_abi::Capability {
             id: "edges.twice.get",
             title: "Twice",
-            summary: "The TypeScript part's `twice` of `x`, from the Rust part.",
+            summary: "The script part's `twice` of `x`, from the Rust part.",
             description: "",
             keywords: &["edges"],
             effects: "read_only",
@@ -136,7 +136,7 @@ impl luna_abi::HotModule for EdgesRust {
                 .try_into()
                 .map_err(|_| luna_abi::status::INVALID)?,
         );
-        // From 1000 on, the TypeScript part's `deep`, which calls the Rust part back.
+        // From 1000 on, the script part's `deep`, which calls the Rust part back.
         let y = match x >= 1000.0 {
             true => ts::deep(host, x - 1000.0)?,
             false => ts::twice(host, x)?,
@@ -146,4 +146,4 @@ impl luna_abi::HotModule for EdgesRust {
     }
 }
 
-luna_abi::luna_module!(EdgesRust, manifest = "edges.luna", script = "edges.ts");
+luna_abi::luna_module!(EdgesRust, manifest = "edges.luna", script = "edges.js");

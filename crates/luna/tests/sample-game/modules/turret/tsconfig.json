@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "paths": {
+      "luna": ["../../.luna-cache/types/luna.d.ts"],
+      "game.combat": ["../../.luna-cache/types/game.combat.d.ts"],
+      "game.regen": ["../../.luna-cache/types/game.regen.d.ts"]
+    }
+  }
+}

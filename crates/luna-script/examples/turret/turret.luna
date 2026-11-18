@@ -1,5 +1,5 @@
 // The example turret script module's manifest, read before any of its code runs. Its entry
-// file is `turret.ts` beside it; the table it provides is described in `api/`.
+// file is `turret.js` beside it; the table it provides is described in `api/`.
 [module game.turret]
 version = "0.1.0"
 provides.apis = [{name = game.turret.v1, minor = 0}]

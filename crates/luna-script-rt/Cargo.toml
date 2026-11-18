@@ -3,7 +3,7 @@ name = "luna-script-rt"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "What Rust compiled from a script module's TypeScript needs to mean what the TypeScript means: JavaScript's number conversions, faults at their TypeScript positions, and the calls, chunks and values that cross to the host"
+description = "What Rust compiled from a script module's JavaScript needs to mean what the JavaScript means: JavaScript's number conversions, faults at their script positions, and the calls, chunks and values that cross to the host"
 
 [dependencies]
 libm = "0.2"

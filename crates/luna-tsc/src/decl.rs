@@ -2,9 +2,11 @@
 //! the API tables a module provides or uses, from the module's literals and the descriptions the
 //! host gives.
 
-use oxc_ast::ast::{
+use luna_js::syntax::Cooked;
+use luna_js::syntax::ast::{
     AssignmentExpression, AssignmentOperator, AssignmentTarget, BindingPattern, CallExpression,
-    Expression, IdentifierReference, LogicalOperator, Statement, UnaryOperator,
+    Expression, IdentifierReference, LogicalOperator, ObjectPropertyKind, PropertyKey,
+    PropertyKind, Statement, UnaryOperator,
 };
 use serde_json::{Value, json};
 
@@ -23,12 +25,15 @@ fn called<'b, 'a>(c: &'b CallExpression<'a>) -> Option<(&'b str, &'b [Statement<
         Expression::FunctionExpression(f) if !f.r#async && !f.generator => {
             (&f.params, &**f.body.as_ref()?)
         }
-        Expression::ArrowFunctionExpression(f) if !f.r#async => (&f.params, f.get_function_body()?),
+        Expression::ArrowFunctionExpression(f) if !f.r#async => match &f.body {
+            luna_js::syntax::ast::ArrowFunctionBody::FunctionBody(body) => (&f.params, &**body),
+            _ => return None,
+        },
         _ => return None,
     };
     match (params.items.as_slice(), &params.rest) {
         ([p], None) => match &p.pattern {
-            BindingPattern::BindingIdentifier(id) => Some((id.name.as_str(), &body.statements)),
+            BindingPattern::BindingIdentifier(id) => Some((id.name, &body.statements)),
             _ => None,
         },
         _ => None,
@@ -95,7 +100,10 @@ pub(crate) fn enum_members(c: &CallExpression) -> Result<Members, &'static str> 
             if object(&m.object) && a.operator == AssignmentOperator::Assign =>
         {
             match &m.expression {
-                Expression::StringLiteral(name) => name.value.as_str().map(str::to_string),
+                Expression::StringLiteral(name) => match name.value() {
+                    Cooked::Utf8(text) => Some(text.into_owned()),
+                    Cooked::Units(_) => None,
+                },
                 _ => None,
             }
         }
@@ -123,7 +131,8 @@ pub(crate) fn enum_members(c: &CallExpression) -> Result<Members, &'static str> 
                 let Some(name) = named(valued) else {
                     return Err(NOT_AN_ENUM);
                 };
-                let reverse = matches!(&outer.right, Expression::StringLiteral(n) if n.value.as_str() == Some(name.as_str()));
+                let reverse = matches!(&outer.right, Expression::StringLiteral(n)
+                    if matches!(n.value(), Cooked::Utf8(text) if text == name.as_str()));
                 if !object(&slot.object) || outer.operator != AssignmentOperator::Assign || !reverse
                 {
                     return Err(NOT_AN_ENUM);
@@ -153,6 +162,63 @@ pub(crate) fn enum_members(c: &CallExpression) -> Result<Members, &'static str> 
         }
     }
     Ok(members)
+}
+
+/// The members of the enum `init` is when it is a plain object of number literals, `{ Idle: 0,
+/// Run: 1 }` or `Object.freeze` of one: every property a plain name or string key and a finite
+/// number literal (a minus sign included), none named `__proto__`. Anything else is an
+/// ordinary object.
+pub(crate) fn plain_enum(init: &Expression) -> Option<Members> {
+    let object = match bare(init) {
+        Expression::ObjectExpression(o) => o,
+        Expression::CallExpression(c) => {
+            let Expression::StaticMemberExpression(m) = bare(&c.callee) else {
+                return None;
+            };
+            let frozen = matches!(&m.object, Expression::Identifier(o) if o.name == "Object")
+                && m.property.name == "freeze";
+            match c.arguments.as_slice() {
+                [arg] if frozen => match bare(arg.as_expression()?) {
+                    Expression::ObjectExpression(o) => o,
+                    _ => return None,
+                },
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    let mut members = Vec::new();
+    for p in &object.properties {
+        let ObjectPropertyKind::ObjectProperty(p) = p else {
+            return None;
+        };
+        if p.computed || p.method || p.shorthand || p.kind != PropertyKind::Init {
+            return None;
+        }
+        let name = match &p.key {
+            PropertyKey::StaticIdentifier(id) => id.name.to_string(),
+            PropertyKey::Expression(Expression::StringLiteral(s)) => match s.value() {
+                Cooked::Utf8(text) => text.into_owned(),
+                Cooked::Units(_) => return None,
+            },
+            _ => return None,
+        };
+        let value = match &p.value {
+            Expression::NumericLiteral(n) => n.value,
+            Expression::UnaryExpression(u) if u.operator == UnaryOperator::UnaryNegation => {
+                match &u.argument {
+                    Expression::NumericLiteral(n) => -n.value,
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        if name == "__proto__" || !value.is_finite() || members.iter().any(|(n, _)| *n == name) {
+            return None;
+        }
+        members.push((name, value));
+    }
+    Some(members)
 }
 
 /// A field's scalar type.

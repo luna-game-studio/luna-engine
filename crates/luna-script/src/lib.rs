@@ -1,11 +1,12 @@
-//! `luna.script`: the script host. It adds TypeScript and JavaScript script modules as child
-//! modules that require it; each registers its components, channels, systems and capabilities
+//! `luna.script`: the script host. It adds JavaScript script modules as child modules that
+//! require it; each registers its components, channels, systems and capabilities
 //! through the `luna` runtime, trusted or sandboxed (fuel, memory and stack limits) as the App's
 //! policy in `ScriptSettings` says: sandboxed ones on `luna-js`, trusted ones on the browser's
 //! JS engine in the web build, else on `luna-js`.
-//! TypeScript is transformed by oxc;
-//! scripts import other modules' data and API tables through generated contract modules, and
-//! [`declarations`] gives editors the TypeScript declarations of both. Agents run code against
+//! It reads JavaScript only, with `luna-js`'s parser; an author's TypeScript is compiled by the
+//! author's tool, and its source map names the TypeScript's positions. Scripts import other
+//! modules' data and API tables through generated contract modules, and [`declarations`]
+//! gives editors the TypeScript declarations of both. Agents run code against
 //! the engine with `script.eval` and read the declarations with `script.describe`.
 //!
 //! The typed tier is the feature `jit`. `cargo test -p luna-script` tests the build without
@@ -19,6 +20,7 @@ mod backend;
 mod contract;
 mod describe;
 mod dts;
+mod edit;
 // Only the browser backend runs modules as functions.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod esm;
@@ -28,10 +30,10 @@ mod inline;
 mod library;
 mod luna;
 mod module;
-mod nesting;
 mod raw;
 mod replica;
 mod source;
+mod sourcemap;
 pub mod testing;
 #[cfg(feature = "jit")]
 mod tier;
@@ -182,7 +184,7 @@ impl Module for ScriptHost {
             CapabilityDesc {
                 title: "Load script module".into(),
                 summary: "Adds the script module whose manifest is `path` and enables it.".into(),
-                description: r#"`path` is the module's `.luna` manifest (kind `module`); the entry file is its stem with `.ts` (or `.js`) beside it. TypeScript is transformed to JavaScript when the module loads and never type-checked; errors name positions in the TypeScript. A `.js` file runs as written, and when a tool built it and left its source map (a `//# sourceMappingURL=` comment naming a file beside it, or an inline `data:` URL), errors name positions in the file the tool built it from. Imports are `luna`, relative paths inside the module's directory (`.ts` and `.js` files import each other), and the contract modules of the modules it requires (a `[requires]` section, or a provider of an API table in `uses.apis`), named after them: `import { Transform } from "luna.scene"` gives the handles of that module's components and channels and its API tables. The module requires `luna.script`, so disabling the host suspends it. A module that fails to load stays registered and disabled, and `script.list` shows the error with its file, line and column. It runs on luna-js, or trusted in the web build on the browser's JS engine, and is sandboxed when `ScriptSettings.trust` is 1. Errors: `NOT_FOUND`: `luna.script` is not enabled; `FAILED`: the files do not read or the module fails to load."#
+                description: r#"`path` is the module's `.luna` manifest (kind `module`); the entry file is the one its `script` key names, a path inside the module's directory (the manifest refuses one outside it), else its stem with `.js` beside it. luna loads JavaScript only: a `.ts` file is a load error that says to compile it with the author's tool (tsc, esbuild, swc, …). A `.js` file runs as written, and when a tool built it and left its source map (a `//# sourceMappingURL=` comment naming a file beside it, or an inline `data:` URL), errors name positions in the file the tool built it from. Imports are `luna`, relative paths inside the module's directory (the path as written, or with `.js` added), and the contract modules of the modules it requires (a `[requires]` section, or a provider of an API table in `uses.apis`), named after them: `import { Transform } from "luna.scene"` gives the handles of that module's components and channels and its API tables. The module requires `luna.script`, so disabling the host suspends it. A module that fails to load stays registered and disabled, and `script.list` shows the error with its file, line and column. It runs on luna-js, or trusted in the web build on the browser's JS engine, and is sandboxed when `ScriptSettings.trust` is 1. Errors: `NOT_FOUND`: `luna.script` is not enabled; `FAILED`: the files do not read or the module fails to load."#
                     .into(),
                 keywords: vec![
                     "script".into(),
@@ -242,10 +244,10 @@ impl Module for ScriptHost {
         ctx.capability(
             CapabilityDesc {
                 title: "Run script".into(),
-                summary: "Runs TypeScript against the engine now, sandboxed, and returns its \
+                summary: "Runs JavaScript against the engine now, sandboxed, and returns its \
                           value and console lines."
                     .into(),
-                description: r#"Refused (`DENIED`) until `eval` of `luna-script::ScriptSettings` on the `luna.script` singleton is 1. `code` is the body of an async function: `return` gives the value and `await` works within the call. It runs between frames on luna-js in a fresh context, natively and in the browser alike, with the globals of script modules (no `Date`, `Math.random` or `eval`).
+                description: r#"Refused (`DENIED`) until `eval` of `luna-script::ScriptSettings` on the `luna.script` singleton is 1. `code` is JavaScript, the body of an async function: `return` gives the value and `await` works within the call. It runs between frames on luna-js in a fresh context, natively and in the browser alike, with the globals of script modules (no `Date`, `Math.random` or `eval`).
 
 It may import `luna` and the contract module of any of the App's modules (enabled, disabled or faulted, so an agent can repair a module's data before enabling it again), named after the module (`import { Transform } from "luna.scene"`), and gets `luna`:
 
@@ -263,7 +265,6 @@ Errors: `DENIED`: eval is off, or the code writes, sends or invokes outside its 
                 keywords: vec![
                     "script".into(),
                     "eval".into(),
-                    "typescript".into(),
                     "javascript".into(),
                     "run".into(),
                     "run code".into(),
@@ -274,8 +275,6 @@ Errors: `DENIED`: eval is off, or the code writes, sends or invokes outside its 
                     "type": "object",
                     "properties": {
                         "code": { "type": "string", "description": "The body of an async function." },
-                        "lang": { "type": "string", "enum": ["ts", "js"], "default": "ts",
-                                  "description": "`ts` (default) or `js`." },
                         "fuel": { "type": "integer", "minimum": 1, "default": 50_000_000,
                                   "description": "Units of `luna-js`'s fuel it may spend." },
                         "memory_mb": { "type": "integer", "minimum": 1, "default": 64,
@@ -317,7 +316,7 @@ Errors: `DENIED`: eval is off, or the code writes, sends or invokes outside its 
                 summary: "Returns the TypeScript declarations of a module, API table, component \
                           or channel for script.eval, or of `luna` itself."
                     .into(),
-                description: r#"Give one of `module` (the contract module of an enabled module: its components, channels and API tables), `api` (one table by name), `component` or `channel` (by full name). The result's `declarations` is TypeScript, headed by how `script.eval` code imports the item; `docs` lists each declared item's doc entry id, summary and `eval` examples. With no argument it returns `luna.d.ts`, the declarations of the `luna` module, whose `EvalLuna` is what `script.eval` code gets as `luna`. For a script module loaded with a library or through the typed tier, `functions` lists each of its functions with `key`, `at` (file:line:column), `form` (`compiled`, `jit`, `interpreted` or `stale`), `reason` and `detail`. An interpreted function's `reason` is why the build left it so (`construct`, `unsound`, `polymorphic`, `untyped_result`, `capture` or `parallel_cell`) and its `detail` says what in it (`captures 'names', an array`); a function added since the library was built, and a stale one, have a null `reason` and a `detail` that says so. Errors: `NOT_FOUND`: no enabled module has the named module, table, component or channel; `INVALID`: more than one of `module`, `api`, `component` and `channel` is given."#
+                description: r#"Give one of `module` (the contract module of an enabled module: its components, channels and API tables), `api` (one table by name), `component` or `channel` (by full name). The result's `declarations` is TypeScript, the reference for names and types, headed by how `script.eval` code (JavaScript) imports the item; `docs` lists each declared item's doc entry id, summary and `eval` examples. With no argument it returns `luna.d.ts`, the declarations of the `luna` module, whose `EvalLuna` is what `script.eval` code gets as `luna`. For a script module loaded with a library or through the typed tier, `functions` lists each of its functions with `key`, `at` (file:line:column), `form` (`compiled`, `jit`, `interpreted` or `stale`), `reason` and `detail`. An interpreted function's `reason` is why the build left it so (`construct`, `unsound`, `polymorphic`, `untyped_result`, `capture` or `parallel_cell`) and its `detail` says what in it (`captures 'names', an array`); a function added since the library was built, and a stale one, have a null `reason` and a `detail` that says so. Errors: `NOT_FOUND`: no enabled module has the named module, table, component or channel; `INVALID`: more than one of `module`, `api`, `component` and `channel` is given."#
                     .into(),
                 keywords: vec![
                     "script".into(),
@@ -406,9 +405,9 @@ pub fn settings(registry: &Registry) -> ScriptSettings {
         .unwrap_or_default()
 }
 
-/// Adds the script module whose manifest is `path` (its entry file is the manifest's stem with
-/// `.ts`, or else `.js`, beside it) and enables it; returns its name. `luna.script` must be
-/// enabled.
+/// Adds the script module whose manifest is `path` (its entry file is the manifest's `script`,
+/// or the manifest's stem with `.js` beside it) and enables it; returns its name.
+/// `luna.script` must be enabled.
 pub fn load(app: &mut App, path: impl AsRef<Path>) -> Result<String, ModuleError> {
     let path = path.as_ref();
     let text = std::fs::read_to_string(path)
@@ -420,11 +419,13 @@ pub fn load(app: &mut App, path: impl AsRef<Path>) -> Result<String, ModuleError
         manifest.docs = Some(dir.join(docs).display().to_string());
     }
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let entry = manifest.script_entry(&stem).map_err(ModuleError::Failed)?;
+    // A TypeScript entry alone is named, so the load says to compile it.
     let ts = format!("{stem}.ts");
-    let entry = if dir.join(&ts).is_file() {
-        ts
-    } else {
-        format!("{stem}.js")
+    let lone_ts = manifest.script.is_none() && !dir.join(&entry).is_file();
+    let entry = match lone_ts && dir.join(&ts).is_file() {
+        true => ts,
+        false => entry,
     };
     add(app, manifest, Source::Dir(dir), entry)
 }

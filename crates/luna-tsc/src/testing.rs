@@ -112,7 +112,7 @@ pub fn build_for(module: &Module, manifest: &str, cpu: Option<&str>) -> Result<B
     write(
         &src.join("lib.rs"),
         &format!(
-            "//! The library of script module `{}`: its compiled TypeScript and no Rust part.\n\n\
+            "//! The library of script module `{}`: its compiled JavaScript and no Rust part.\n\n\
              include!(\"luna_compiled.rs\");\n\n\
              /// The module's Rust part: none.\n\
              pub struct Library;\n\n\

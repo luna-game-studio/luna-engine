@@ -1,9 +1,8 @@
-// The TypeScript part of `game.armor`: the gameplay. The Rust part (`src/`) gives it the
+// The script part of `game.armor`: the gameplay. The Rust part (`src/`) gives it the
 // `Armor` component and the function `mitigate`, imported from "game.armor/rust"; it calls
 // `absorbed` back.
 
 import { capability, component, f32, system } from "luna";
-import type { CapabilityContext, Chunk } from "luna";
 import { Armor, mitigate } from "game.armor/rust";
 
 /** An entity's health; never below zero. */
@@ -13,15 +12,15 @@ export const Hit = component("game.armor::Hit", { amount: f32 });
 
 /** The share of a hit armor of `reduction` takes off: at most 0.9. The Rust part's `mitigate`
  *  calls it, so the tuning stays with the gameplay. */
-export function absorbed(reduction: number): number {
+export function absorbed(reduction) {
   return Math.min(Math.max(reduction, 0), 0.9);
 }
 
-export function load(): void {
+export function load() {
   system({
     name: "game.armor.damage",
     query: { read: [Armor], write: [Health, Hit] },
-    run(chunk: Chunk) {
+    run(chunk) {
       const armor = chunk.read(Armor), health = chunk.write(Health), hit = chunk.write(Hit);
       for (let i = 0; i < chunk.len; i++) {
         const amount = hit.amount(i);
@@ -38,7 +37,7 @@ export function load(): void {
     summary: "The damage a hit of `amount` does through armor of `reduction`.",
     args: { reduction: "number", amount: "number" },
     examples: [{ args: { reduction: 0.5, amount: 10 }, note: "armor that takes half of a hit off" }],
-  }, (cx: CapabilityContext, { reduction, amount }: { reduction: number; amount: number }) => (
+  }, (cx, { reduction, amount }) => (
     { taken: mitigate({ reduction }, amount) }
   ));
 }

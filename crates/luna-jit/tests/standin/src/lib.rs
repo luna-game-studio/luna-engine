@@ -25,7 +25,7 @@ pub extern "C" fn standin_rt(k: u32) -> u32 {
 
 /// Types the module whose only file is the `len` bytes of text at `source`, lowers its typed
 /// functions and writes their WebAssembly, as a load does in the engine module: how many
-/// functions were typed.
+/// functions were typed, `u32::MAX` when the module is refused before typing.
 ///
 /// # Safety
 /// `source` holds `len` bytes.
@@ -36,13 +36,15 @@ pub unsafe extern "C" fn standin_lower(source: *const u8, len: u32) -> u32 {
     let module = luna_tsc::Module {
         name: "t.standin".into(),
         files: vec![(
-            "main.ts".into(),
+            "main.js".into(),
             String::from_utf8_lossy(source).into_owned(),
         )],
         contracts: Vec::new(),
         provides: Vec::new(),
     };
-    let typed = luna_tsc::typed(&module, 0).expect("a module that reads");
+    let Ok(typed) = luna_tsc::typed(&module, 0) else {
+        return u32::MAX;
+    };
     let lowered = luna_jit::lower::lower(&typed, 0, luna_jit::flat::T::I32).expect("lowered");
     assert!(!luna_jit::wasm::module(&lowered, false).is_empty());
     typed.functions.len() as u32

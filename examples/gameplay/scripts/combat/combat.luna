@@ -1,5 +1,5 @@
 // The combat module's manifest as a TypeScript script module, read before any of its code runs.
-// Its entry file is `combat.ts` beside it. It registers the Rust module's contract, so its docs
+// Its entry file is `combat.js` beside it. It registers the Rust module's contract, so its docs
 // are the Rust module's.
 [module game.combat]
 version = "0.1.0"

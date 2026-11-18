@@ -71,7 +71,7 @@ impl ContractModule {
             components: self.components.iter().map(pair).collect(),
             channels: self.channels.iter().map(pair).collect(),
             apis: self.apis.clone(),
-            functions: Vec::new(),
+            ..luna_tsc::Contract::default()
         }
     }
 

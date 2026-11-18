@@ -306,6 +306,7 @@ Today `transform` changes oxc's tree (`AstBuilder`, `VisitMut`) and prints it ag
 - `luna-script`'s `sourcemap.rs` replaces `oxc_sourcemap`: it reads a version 3 map (JSON, base64 VLQ mappings, `sources`, `sourceRoot`, `names`; `sourcesContent` is allowed and not read), writes the maps of §15.2, looks a position up, and composes two maps. Index maps (`sections`) do not parse, as today.
 - A position goes through luna's map of the edits, then to the thrown value's inside a `throw`, then through the tool's map, as K1 built it (compiled-scripts §18.8). The difference: luna's own map is now the edits', where it was oxc's printer's.
 - A file without a map (none written, or the comment missing) runs with positions in its JavaScript; that is no error. A map that cannot be read is ignored and `script.list` gives `source_map_error`, as today.
+- Open: a map's columns are in UTF-16 code units, as `tsc` and the source map format count them, while luna's columns count characters. On a line with a character outside the Basic Multilingual Plane (an emoji, say) before the position, the column luna looks up, and the TypeScript column it reports, are off by one for each such character. Left as it is until a line like that matters.
 
 ### 15.4 Hot reload
 

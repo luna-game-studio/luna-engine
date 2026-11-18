@@ -148,7 +148,7 @@ mod tier {
             }
             // The library is hand-written: `luna-tsc` does not type its `relayed`, which stays
             // as the stale library left it.
-            assert_eq!(function(&mut app, "counter.ts#relayed")["form"], "stale");
+            assert_eq!(function(&mut app, "counter.js#relayed")["form"], "stale");
             let l = listed(&mut app, MODULE);
             assert_eq!(
                 (&l["form"], &l["compiled"], &l["stale"]),
@@ -179,7 +179,7 @@ mod tier {
             let mut app = tiered("describe");
             let f = function(&mut app, SCALED);
             assert_eq!((&f["form"], &f["reason"]), (&json!("jit"), &Value::Null));
-            assert!(f["at"].as_str().unwrap().starts_with("counter.ts:"), "{f}");
+            assert!(f["at"].as_str().unwrap().starts_with("counter.js:"), "{f}");
             // A function that does not type runs interpreted, as with a library.
             let d = app
                 .invoke("script.describe", json!({ "module": MODULE }))
@@ -272,7 +272,7 @@ export function load() {
             play(&mut app);
 
             let mut app = eval_app();
-            let code = "function twice(x: number): number { return x * 2; }\n\
+            let code = "function twice(x) { return x * 2; }\n\
                         let s = 0;\n\
                         for (let i = 0; i < 100; i++) s += twice(i);\n\
                         return s;";
@@ -368,7 +368,7 @@ export function load() {
         has(9, "counter abc times 2 overflows u32");
         let fault = tier.last().unwrap();
         assert!(fault.starts_with("PANIC: RangeError: counter "), "{fault}");
-        assert!(fault.contains("counter.ts:"), "{fault}");
+        assert!(fault.contains("counter.js:"), "{fault}");
         // The library is written by hand and links functions `luna-tsc` does not type; the
         // typed tier runs the ones it types. The load encodes its callbacks' capture
         // records; the helper `scaled` is entered through its checked entry; each
@@ -447,7 +447,7 @@ export function load() {
         let e = app.registry.find_singleton(luna_script::MODULE).unwrap();
         let settings = app.registry.get_mut::<ScriptSettings>(e).unwrap();
         (settings.jit, settings.eval) = (luna_script::JIT_ON, 1);
-        let code = "function twice(x: number): number { return x * 2; }\nreturn twice(21);";
+        let code = "function twice(x) { return x * 2; }\nreturn twice(21);";
         let r = app.invoke("script.eval", json!({ "code": code })).unwrap();
         assert_eq!(r["value"], 42);
         app.update();
@@ -673,7 +673,7 @@ console.log(JSON.stringify(states));
         let outcome = |jit: Jit| {
             with_jit(jit, || {
                 let mut app = app();
-                ts(&mut app, name, "", code).unwrap();
+                script(&mut app, name, "", code).unwrap();
                 if jit == Jit::Wait {
                     let d = app.invoke("script.describe", json!({ "module": name }));
                     let d = d.unwrap();
@@ -709,15 +709,15 @@ console.log(JSON.stringify(states));
     fn a_record_written_after_it_is_stored_in_a_map_is_written_in_the_map_through_the_typed_tier() {
         let _serial = serial();
         let code = r#"import { capability, component, f32 } from "luna";
-import type { CapabilityContext, Entity } from "luna";
+
 
 export const Health = component("t.alias::Health", { current: f32, max: f32 });
 
-export function load(): void {
+export function load() {
   capability({ id: "t.alias.hit", effects: "mutating", summary: "Hits `a`, `b` and `a` again.",
     args: { a: "entity", b: "entity", amount: "number" } },
-    (cx: CapabilityContext, { a, b, amount }: { a: Entity; b: Entity; amount: number }) => {
-    const hurt = new Map<Entity, { current: number; max: number }>();
+    (cx, { a, b, amount }) => {
+    const hurt = new Map();
     let hits = 0;
     for (const target of [a, b, a]) {
       const h = hurt.get(target) ?? cx.registry.get(target, Health);
@@ -731,7 +731,7 @@ export function load(): void {
   });
 }
 "#;
-        let keys = ["main.ts#load/capability[t.alias.hit]"];
+        let keys = ["main.js#load/capability[t.alias.hit]"];
         let r = tier_and_interpreted("t.alias", code, &keys, |app| {
             let health = |c: f32, m: f32| [c.to_ne_bytes(), m.to_ne_bytes()].concat();
             let a = spawn(app, &[("t.alias::Health", &health(10.0, 10.0))]);
@@ -769,15 +769,15 @@ export function load(): void {
         // `total` is the file's, `runs` is `load`'s; the system and `bump` write them through
         // the tier, and `peek`, which builds a string, reads them interpreted.
         let code = r#"import { capability, component, f64, system } from "luna";
-import type { CapabilityContext, Chunk } from "luna";
+
 
 export const Seen = component("t.cell::Seen", { runs: f64, total: f64 });
 let total = -0.5;
 
-export function load(): void {
+export function load() {
   let runs = 10, spare = 1;
   system({ name: "t.cell.count", stage: "fixed", query: { write: [Seen] },
-    run(chunk: Chunk) {
+    run(chunk) {
       const s = chunk.write(Seen);
       runs++;
       total += runs;
@@ -789,18 +789,18 @@ export function load(): void {
   });
   capability({ id: "t.cell.bump", effects: "mutating", summary: "Adds to the runs.",
     args: { by: "number" } },
-    (cx: CapabilityContext, { by }: { by: number }) => {
+    (cx, { by }) => {
     runs += by;
     spare = runs / 0 - runs / 0;
     return { runs };
   });
   capability({ id: "t.cell.peek", effects: "read_only", summary: "The cells, as a script sees them." },
-    (cx: CapabilityContext) => ({ runs, total, spare: `${spare}` }));
+    (cx) => ({ runs, total, spare: `${spare}` }));
 }
 "#;
         let keys = [
-            "main.ts#load/system[t.cell.count].run",
-            "main.ts#load/capability[t.cell.bump]",
+            "main.js#load/system[t.cell.count].run",
+            "main.js#load/capability[t.cell.bump]",
         ];
         let r = tier_and_interpreted("t.cell", code, &keys, |app| {
             let e = spawn(app, &[("t.cell::Seen", &[0; 16])]);

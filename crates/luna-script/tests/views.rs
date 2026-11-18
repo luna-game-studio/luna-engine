@@ -200,17 +200,17 @@ fn typescript_views_are_inlined_too() {
         let code = r#"
             import { component, f32, system } from "luna";
             export const P = component("t.tsv::P", { x: f32, y: f32 });
-            export function load(): void {
+            export function load() {
               system({ name: "t.tsv.run", query: { write: [P] }, run(chunk) {
                 const p = chunk.write(P);
-                for (let i: number = 0; i < chunk.len; i++) {
-                  const x: number = p.x(i);
+                for (let i = 0; i < chunk.len; i++) {
+                  const x = p.x(i);
                   p.setY(i, x * 2);
                 }
               }});
             }
             "#;
-        with_backend(backend, || ts(&mut app, "t.tsv", "", code).unwrap());
+        with_backend(backend, || script(&mut app, "t.tsv", "", code).unwrap());
         let row: Vec<u8> = [1.5f32, 0.0].iter().flat_map(|v| v.to_ne_bytes()).collect();
         let e = spawn(&mut app, &[("t.tsv::P", &row)]);
 
