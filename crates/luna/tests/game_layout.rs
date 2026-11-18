@@ -372,6 +372,27 @@ fn the_scaffold_refuses_a_directory_another_module_has_and_writes_nothing() {
 }
 
 #[test]
+fn the_scaffold_refuses_a_directory_holding_any_module_s_manifest() {
+    let path = game("new-hand-written", "");
+    let root = path.parent().unwrap();
+    std::fs::create_dir_all(root.join("modules/player")).unwrap();
+    let hero = "[module game.hero]\nversion = \"0.1.0\"\n";
+    std::fs::write(root.join("modules/player/hero.luna"), hero).unwrap();
+    let project = read(root, "project.luna");
+    let (ok, out) = luna_module(&path, &["new", "js", "game.player"]);
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains("game.hero") && out.contains("modules/player"),
+        "{out}"
+    );
+    assert_eq!(read(root, "project.luna"), project);
+    let files: Vec<_> = std::fs::read_dir(root.join("modules/player"))
+        .unwrap()
+        .collect();
+    assert_eq!(files.len(), 1);
+}
+
+#[test]
 fn the_scaffold_refuses_a_name_that_makes_no_identifier() {
     let path = game("new-name", "");
     let root = path.parent().unwrap();
@@ -437,6 +458,45 @@ fn the_scaffold_adds_its_reference_to_the_solution_keeping_the_rest_of_its_text(
     assert_eq!(
         read(root, "tsconfig.json"),
         "{\n  \"files\": [],\n  \"references\": [{ \"path\": \"modules/shop\" }]\n}\n"
+    );
+}
+
+#[test]
+fn the_scaffold_refuses_a_solution_whose_references_key_it_cannot_find_in_the_text() {
+    let path = game("solution-escaped", "");
+    let root = path.parent().unwrap();
+    // `"references"` written with an escape: JSON reads the key, a search of the text would
+    // not, and adding another would lose the first.
+    let solution =
+        "{\n  \"files\": [],\n  \"\\u0072eferences\": [{ \"path\": \"modules/other\" }]\n}\n";
+    std::fs::write(root.join("tsconfig.json"), solution).unwrap();
+    let (ok, out) = luna_module(&path, &["new", "ts", "game.shop"]);
+    assert!(!ok, "{out}");
+    assert!(out.contains("by hand"), "{out}");
+    assert!(!root.join("modules").exists());
+    assert_eq!(read(root, "tsconfig.json"), solution);
+}
+
+#[test]
+fn the_scaffold_keeps_the_solution_s_crlf_line_endings() {
+    let path = game("solution-crlf", "");
+    let root = path.parent().unwrap();
+    let solution = "{\r\n  \"files\": [],\r\n  \"references\": [\r\n    { \"path\": \"modules/other\" }\r\n  ]\r\n}\r\n";
+    std::fs::write(root.join("tsconfig.json"), solution).unwrap();
+    let (ok, out) = luna_module(&path, &["new", "ts", "game.shop"]);
+    assert!(ok, "{out}");
+    assert_eq!(
+        read(root, "tsconfig.json"),
+        "{\r\n  \"files\": [],\r\n  \"references\": [\r\n    { \"path\": \"modules/other\" },\r\n    \
+         { \"path\": \"modules/shop\" }\r\n  ]\r\n}\r\n"
+    );
+    // A solution without references gains them on a line ended as its others are.
+    std::fs::write(root.join("tsconfig.json"), "{\r\n  \"files\": []\r\n}\r\n").unwrap();
+    let (ok, out) = luna_module(&path, &["new", "ts", "game.shop"]);
+    assert!(ok, "{out}");
+    assert_eq!(
+        read(root, "tsconfig.json"),
+        "{\r\n  \"files\": [],\r\n  \"references\": [{ \"path\": \"modules/shop\" }]\r\n}\r\n"
     );
 }
 

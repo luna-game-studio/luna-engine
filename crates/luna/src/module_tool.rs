@@ -778,22 +778,23 @@ fn scaffold(path: &Path, typescript: bool, name: &str, addon: bool) -> Result<()
     let doc = luna_format::parse(&project).map_err(|e| format!("{}: {e}", path.display()))?;
     let listed =
         (doc.sections.iter()).any(|s| s.kind == "module" && s.name.as_deref() == Some(name));
-    // The directory is one module's: another's, there or listed there, is refused.
-    let manifest = format!("{rel}/{area}.luna");
+    // The directory is one module's: another's, listed there or with a manifest there, is
+    // refused.
+    let in_dir = |p: &str| p.rsplit_once('/').is_some_and(|(d, _)| d == rel);
     let elsewhere = (doc.sections.iter()).find_map(|s| {
         let at = s.lines.iter().find(|l| l.key == "path")?;
-        let here =
-            matches!(&at.op, luna_format::Op::Set(luna_format::Value::Str(p)) if *p == manifest);
+        let here = matches!(&at.op, luna_format::Op::Set(luna_format::Value::Str(p)) if in_dir(p));
         (s.kind == "module" && here && s.name.as_deref() != Some(name)).then(|| s.name.clone())?
     });
     let other = elsewhere.or_else(|| {
-        let text = std::fs::read_to_string(root.join(&manifest)).ok()?;
-        let first = luna_format::parse(&text)
-            .ok()?
-            .sections
-            .into_iter()
-            .next()?;
-        first.name.filter(|n| n != name)
+        let files = std::fs::read_dir(root.join(&rel)).ok()?.flatten();
+        let manifests = files.filter(|f| f.file_name().to_string_lossy().ends_with(".luna"));
+        manifests.into_iter().find_map(|f| {
+            let text = std::fs::read_to_string(f.path()).ok()?;
+            let doc = luna_format::parse(&text).ok()?;
+            let first = doc.sections.into_iter().next()?;
+            first.name.filter(|n| n != name)
+        })
     });
     if let Some(other) = other {
         return Err(format!(
@@ -895,6 +896,8 @@ fn with_reference(text: &str, rel: &str) -> Result<Option<String>, String> {
         }
         i += 1;
     }
+    // Lines end as the file's do.
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
     // After the last thing before `end` (from `start`): `, <new>` on one line, else a line
     // of its own indented as that thing's line.
     let after = |start: usize, end: usize, new: &str| {
@@ -905,11 +908,15 @@ fn with_reference(text: &str, rel: &str) -> Result<Option<String>, String> {
             .take_while(|c| *c == ' ' || *c == '\t')
             .collect();
         let gap = match text[start..at].contains('\n') {
-            true => format!(",\n{indent}"),
+            true => format!(",{newline}{indent}"),
             false => ", ".to_string(),
         };
         format!("{}{gap}{new}{}", &text[..at], &text[at..])
     };
+    // A key JSON reads but the text does not spell plainly (an escape in it) is left alone.
+    if refs.is_some() && list.is_none() {
+        return Err("its `references` key is not written plainly".into());
+    }
     let open = open.ok_or("not an object")?;
     Ok(Some(match list {
         Some((o, c)) if text[o + 1..c].trim().is_empty() => {
