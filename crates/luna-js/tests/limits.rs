@@ -367,6 +367,8 @@ fn time_per_unit(setup: &str, room: Option<u64>) -> f64 {
             let mut host = with_fuel(1 << 40);
             host.run("setup.js", setup).unwrap();
             host.rt.collect();
+            // The pass's walk is owed until the next charge: paid here, not by the work.
+            host.run("settle.js", "0;").unwrap();
             let cap = room.map(|room| host.rt.heap.accounted() + room);
             host.rt.heap.set_cap(cap);
             let (before, start) = (host.rt.fuel_used(), std::time::Instant::now());
@@ -449,14 +451,13 @@ fn near_the_cap_a_unit_of_fuel_takes_about_as_long_as_far_from_it() {
             near = near.min(time_per_unit(setup, Some(16 << 10)));
             far = far.min(time_per_unit(setup, None));
         }
-        // Measured on an Intel Core i5-14490F: 4 to 5, 1.0 and 1.1 times as long in a debug
-        // build, 3.9, 1.0 and 1.1 in release, whether a unit pays for 1, 2 or 4 cells, so
-        // the rate is not what makes the objects' case slower; 190 times for the array of
-        // strings before passes paid for the references they trace.
+        // Measured on an Intel Core i5-14490F (load 3.3): 0.18 to 0.20, 0.40 to 0.43 and 0.42
+        // to 0.44 times as long, debug and release alike; 190 times for the array of strings
+        // before passes paid for the references they trace.
         let shown = setup.lines().last().unwrap_or_default().trim();
         println!("{shown}: {:.2} times as long near the cap", near / far);
         assert!(
-            near < 10.0 * far,
+            near < 2.0 * far,
             "{shown}: {near:e} s a unit near the cap, {far:e} s far from it"
         );
     }
