@@ -302,9 +302,17 @@ impl From<luna_ecs::EcsError> for CapError {
 /// A capability handler. It gets the whole App, so capabilities can also manage modules.
 pub type CapabilityFn = Arc<dyn Fn(&mut App, Value) -> Result<Value, CapError> + Send + Sync>;
 
+/// What a script may see of a capability's result: it takes out what only the host may.
+pub type ScriptView = fn(&mut Value);
+
+/// Gets the result of each queued invocation as the host sees it, by ticket, at the invoke
+/// boundary.
+pub type ResultSink = Arc<dyn Fn(u64, &Result<Value, CapError>) + Send + Sync>;
+
 struct Entry {
     desc: CapabilityDesc,
     handler: CapabilityFn,
+    script_view: Option<ScriptView>,
 }
 
 /// The capability catalog: capabilities of enabled modules, keyed by id, each owned by a module.
@@ -314,6 +322,8 @@ pub struct CapabilityRegistry {
     /// Alias to the id it stands for.
     aliases: BTreeMap<String, String>,
     version: u64,
+    /// Each sink of queued results, with the module that added it.
+    sinks: Vec<(String, ResultSink)>,
 }
 
 impl CapabilityRegistry {
@@ -369,13 +379,54 @@ impl CapabilityRegistry {
         for alias in &desc.aliases {
             self.aliases.insert(alias.clone(), desc.id.clone());
         }
-        self.entries
-            .insert(desc.id.clone(), Entry { desc, handler });
+        self.entries.insert(
+            desc.id.clone(),
+            Entry {
+                desc,
+                handler,
+                script_view: None,
+            },
+        );
         self.version += 1;
         Ok(())
     }
 
+    /// Gives the capability `id`, which `module` registered, `view`.
+    pub(crate) fn set_script_view(
+        &mut self,
+        module: &str,
+        id: &str,
+        view: ScriptView,
+    ) -> Result<(), ModuleError> {
+        match self.entries.get_mut(id) {
+            Some(e) if e.desc.module == module => {
+                e.script_view = Some(view);
+                Ok(())
+            }
+            _ => Err(ModuleError::Failed(format!(
+                "`{module}` registered no capability `{id}` to give a script view"
+            ))),
+        }
+    }
+
+    /// The result `result` of the capability `id` as a script may see it.
+    pub(crate) fn for_scripts(&self, id: &str, result: &mut Result<Value, CapError>) {
+        let view = self.entry(id).and_then(|e| e.script_view);
+        if let (Some(view), Ok(value)) = (view, result) {
+            view(value);
+        }
+    }
+
+    pub(crate) fn add_sink(&mut self, module: &str, sink: ResultSink) {
+        self.sinks.push((module.to_string(), sink));
+    }
+
+    pub(crate) fn sinks(&self) -> Vec<ResultSink> {
+        self.sinks.iter().map(|(_, sink)| sink.clone()).collect()
+    }
+
     pub(crate) fn remove_module(&mut self, module: &str) {
+        self.sinks.retain(|(owner, _)| owner != module);
         let before = self.entries.len();
         self.entries.retain(|_, e| e.desc.module != module);
         let entries = &self.entries;

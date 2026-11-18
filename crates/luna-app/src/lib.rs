@@ -20,7 +20,8 @@ pub use app::App;
 pub use boundary::{Boundary, READ, SystemAccess, WRITE};
 pub use cache::{ModuleCache, Slot, SlotMut, SlotOwner, SlotRef};
 pub use capability::{
-    CapError, CapabilityDesc, CapabilityFn, CapabilityRegistry, Effects, Example,
+    CapError, CapabilityDesc, CapabilityFn, CapabilityRegistry, Effects, Example, ResultSink,
+    ScriptView,
 };
 pub use core_module::CORE;
 #[cfg(not(target_arch = "wasm32"))]

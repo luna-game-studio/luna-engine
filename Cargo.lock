@@ -2979,6 +2979,7 @@ dependencies = [
  "luna-app",
  "luna-ecs",
  "luna-mcp",
+ "luna-script",
  "serde_json",
  "tokio",
  "tungstenite",

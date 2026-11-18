@@ -514,6 +514,23 @@ impl ModuleContext<'_> {
             .insert(&self.manifest.name, desc, Arc::new(handler))
     }
 
+    /// Gives the capability `id`, which this module registered, what a script may see of its
+    /// result: `view` takes out what only the host may see, from what a script's invocation
+    /// gets and from the copy of a queued result on the `InvokeResult` channel.
+    pub fn script_view(&mut self, id: &str, view: crate::ScriptView) -> Result<(), ModuleError> {
+        self.caps.set_script_view(&self.manifest.name, id, view)
+    }
+
+    /// Gives `sink` the result of each queued invocation as the host sees it, by ticket, at the
+    /// invoke boundary, before its copy on the `InvokeResult` channel, which any system reads,
+    /// is posted as scripts see it.
+    pub fn on_queued_result(
+        &mut self,
+        sink: impl Fn(u64, &Result<Value, CapError>) + Send + Sync + 'static,
+    ) {
+        self.caps.add_sink(&self.manifest.name, Arc::new(sink));
+    }
+
     /// Provides the API table described by `description` (JSON: `{api: {name, minor},
     /// functions: [{name, since, thread, input, output}]}`); `imp` serves every entry. Fails if
     /// the manifest's `provides` does not list the table at this minor or below (`Denied`), or

@@ -72,8 +72,6 @@ pub struct App {
     pub(crate) docs: DocStore,
     /// Where the invoke boundary stopped reading queued invocations.
     pub(crate) requests: EventCursor,
-    /// Whether the invocation running now answers a script, or a queue a script can read.
-    pub(crate) for_scripts: bool,
 }
 
 impl Default for App {
@@ -141,7 +139,6 @@ impl App {
                 channel: ChannelId(0),
                 next: 0,
             },
-            for_scripts: false,
         };
         app.apis.publish(&app.registry);
         app.add_module(CoreModule)
@@ -903,19 +900,12 @@ impl App {
         self.capabilities.to_json()
     }
 
-    /// [`App::invoke`] for a script, or for a result a script can read (the invoke queue's):
-    /// a capability leaves out of its result what only the host may see.
+    /// [`App::invoke`] for a script: the result without what only the host may see (see
+    /// [`ModuleContext::script_view`](crate::ModuleContext::script_view)).
     pub fn invoke_for_scripts(&mut self, id: &str, args: Value) -> Result<Value, CapError> {
-        let was = std::mem::replace(&mut self.for_scripts, true);
-        let result = self.invoke(id, args);
-        self.for_scripts = was;
+        let mut result = self.invoke(id, args);
+        self.capabilities.for_scripts(id, &mut result);
         result
-    }
-
-    /// Whether the invocation running now answers a script, or a queue a script can read:
-    /// see [`App::invoke_for_scripts`].
-    pub fn answers_scripts(&self) -> bool {
-        self.for_scripts
     }
 
     /// Runs the capability `id` with JSON arguments. A handler that panics faults its module

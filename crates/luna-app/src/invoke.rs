@@ -150,13 +150,20 @@ impl App {
             let result = if request["catalog"] == true {
                 Ok(self.catalog_json())
             } else if let Some(id) = request["id"].as_str() {
-                // Any system reads the results, a script module's among them.
-                self.invoke_for_scripts(id, request["args"].clone())
+                self.invoke(id, request["args"].clone())
             } else {
                 Err(CapError::InvalidArgs(
                     "an invocation needs a capability `id`".into(),
                 ))
             };
+            for sink in self.capabilities.sinks() {
+                sink(ticket, &result);
+            }
+            // Any system reads the channel, a script module's among them.
+            let mut result = result;
+            if let Some(id) = request["id"].as_str() {
+                self.capabilities.for_scripts(id, &mut result);
+            }
             post(&mut self.registry, ticket, &result);
         }
     }
