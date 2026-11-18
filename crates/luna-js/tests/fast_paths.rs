@@ -269,3 +269,16 @@ fn fuel_used_and_depth_reached_are_unchanged_by_the_fast_paths() {
     let printed = same(depth);
     assert!(printed.starts_with("RangeError "), "{printed}");
 }
+
+#[test]
+fn a_sloppy_method_called_on_a_primitive_sees_it_as_an_object() {
+    // Twice, so that the second calls are the call sites' second.
+    let printed = same(
+        "String.prototype.t = function () { return typeof this; };
+         Number.prototype.t = function () { return typeof this; };
+         Boolean.prototype.t = function () { return typeof this; };
+         String.prototype.s = function () { 'use strict'; return typeof this; };
+         for (var i = 0; i < 2; i++) print('a'.t(), (1).t(), (1.5).t(), true.t(), 'a'.s());",
+    );
+    assert_eq!(printed, "object object object object string\n".repeat(2));
+}
