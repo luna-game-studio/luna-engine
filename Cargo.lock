@@ -3384,6 +3384,7 @@ dependencies = [
  "luna-abi",
  "luna-app",
  "luna-ecs",
+ "luna-format",
  "luna-i18n",
  "luna-jit",
  "luna-js",

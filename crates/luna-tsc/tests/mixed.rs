@@ -122,3 +122,25 @@ fn a_declared_type_crosses_by_its_whole_path_not_its_last_name() {
         assert!(rust.contains("pub fn twice("), "{ty}: {rust}");
     }
 }
+
+#[test]
+fn a_script_entry_outside_the_module_s_directory_is_refused_as_the_load_refuses_it() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mixed/outside");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("m")).unwrap();
+    std::fs::write(root.join("outside.js"), "export function load() {}\n").unwrap();
+    let outside = root.join("outside.js");
+    for script in [
+        "../outside.js",
+        "lib/../../outside.js",
+        outside.to_str().unwrap(),
+    ] {
+        let manifest = root.join("m/m.luna");
+        let text = format!("[module t.out]\nversion = \"0.1.0\"\nscript = {script:?}\n");
+        std::fs::write(&manifest, text).unwrap();
+        let why = luna_tsc::entry(&manifest).unwrap_err();
+        assert!(why.contains("module's directory"), "{script}: {why}");
+        let why = luna_tsc::sources(&manifest).err().unwrap();
+        assert!(why.contains("module's directory"), "{script}: {why}");
+    }
+}

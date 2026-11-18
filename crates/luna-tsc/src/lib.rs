@@ -518,7 +518,8 @@ pub struct Sources {
 }
 
 /// The entry file of the script module whose manifest is at `path`, relative to the manifest:
-/// the manifest's `script`, or the `.js` file of the same stem beside it.
+/// the manifest's `script`, which may not leave the manifest's directory, or the `.js` file of
+/// the same stem beside it; as `luna.script` loads it.
 pub fn entry(path: &std::path::Path) -> Result<String, String> {
     use luna_format::{Op, Value};
     let manifest = path.display();
@@ -536,16 +537,19 @@ pub fn entry(path: &std::path::Path) -> Result<String, String> {
             Op::Set(Value::Str(s)) => Ok(s.clone()),
             _ => Err(format!("{manifest}: `script` takes a path in quotes")),
         });
-    match script {
-        Some(script) => script,
-        None => {
-            let stem = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or_default();
-            Ok(format!("{stem}.js"))
-        }
-    }
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let Some(script) = script.transpose()? else {
+        return Ok(format!("{stem}.js"));
+    };
+    luna_format::within(&script).ok_or_else(|| {
+        format!(
+            "{manifest}: `script = \"{script}\"` names a file outside the module's directory, \
+             where its entry must be"
+        )
+    })
 }
 
 /// The sources of the script module whose manifest is at `path`: its [`entry`] and every file

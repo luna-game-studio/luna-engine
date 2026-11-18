@@ -322,7 +322,7 @@ impl ModuleManifest {
         let Some(script) = &self.script else {
             return Ok(format!("{stem}.js"));
         };
-        module_path(script).ok_or_else(|| {
+        luna_format::within(script).ok_or_else(|| {
             format!(
                 "`script = \"{script}\"` names a file outside the module's directory, where \
                  its entry must be"
@@ -335,21 +335,6 @@ impl ModuleManifest {
         self.docs = Some(dir.into());
         self
     }
-}
-
-/// `path`, relative to a module's directory, with `.` and `..` resolved: none when it is
-/// absolute or leaves the directory.
-pub fn module_path(path: &str) -> Option<String> {
-    let absolute = path.starts_with(['/', '\\']) || path.contains(':');
-    let mut parts: Vec<&str> = Vec::new();
-    for part in path.split(['/', '\\']) {
-        match part {
-            "" | "." => {}
-            ".." => drop(parts.pop()?),
-            part => parts.push(part),
-        }
-    }
-    (!absolute && !parts.is_empty()).then(|| parts.join("/"))
 }
 
 /// The blob on the `luna.core` singleton listing an App's active feature tags, one per line,
