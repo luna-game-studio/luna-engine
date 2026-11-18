@@ -150,7 +150,8 @@ impl App {
             let result = if request["catalog"] == true {
                 Ok(self.catalog_json())
             } else if let Some(id) = request["id"].as_str() {
-                self.invoke(id, request["args"].clone())
+                // Any system reads the results, a script module's among them.
+                self.invoke_for_scripts(id, request["args"].clone())
             } else {
                 Err(CapError::InvalidArgs(
                     "an invocation needs a capability `id`".into(),

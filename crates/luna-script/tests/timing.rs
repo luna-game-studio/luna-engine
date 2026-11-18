@@ -4,7 +4,8 @@
 mod common;
 
 use common::*;
-use luna_app::App;
+use luna_app::{App, InvokeResult, invoke_async, invoke_result};
+use luna_ecs::Component;
 use serde_json::{Value, json};
 
 /// A module whose system goes round a loop `spins` times a frame over its one entity.
@@ -140,4 +141,32 @@ fn a_script_reading_script_list_gets_no_interpreted_time() {
     let code = r#"return luna.invoke("script.list", {}).scripts.map((s) => [s.name, "interpreted_ms" in s]);"#;
     let out = app.invoke("script.eval", json!({ "code": code })).unwrap();
     assert_eq!(out["value"], json!([["t.seen", false]]));
+}
+
+#[test]
+fn script_list_answered_through_the_invoke_queue_gives_no_interpreted_time() {
+    // Any system may read the invoke queue's results, a script module's among them.
+    let mut app = app();
+    load_spinner(&mut app, "t.queued", 1000);
+    for _ in 0..3 {
+        app.update();
+    }
+    assert!(interpreted_ms(&mut app, "t.queued").is_f64());
+    let results = app.registry.channel_id(InvokeResult::NAME).unwrap();
+    let mut cursor = app.registry.channel_cursor(results);
+    let ticket = invoke_async(&mut app.registry, "script.list", json!({})).unwrap();
+    app.update();
+    let answers: Vec<_> = app
+        .registry
+        .read_events(&mut cursor)
+        .unwrap()
+        .map(|event| invoke_result(&event))
+        .collect();
+    let [(answered, Ok(listed))] = &answers[..] else {
+        panic!("one answer: {answers:?}");
+    };
+    assert_eq!(*answered, ticket);
+    let module = &listed["scripts"][0];
+    assert_eq!(module["name"], "t.queued");
+    assert!(module.get("interpreted_ms").is_none(), "{module}");
 }
