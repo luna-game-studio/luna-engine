@@ -28,7 +28,7 @@ We chose this because the user decided on 2026-11-17 (map #396), after package 1
 - `luna-js`'s audited code grows from `heap` (about 1,800 lines) by the register stack and the dispatch loop (about 2,500 lines, estimated), and the verifier joins the audit as the safe code they rely on.
 - The bytecode the interpreter runs is the compact byte form, read in place; the decoded instructions of package 11 go. `Code` gets smaller in the accounted size.
 - A frame is a plain record with no counted field; the function, `this` and the arguments are registers of one window on the stack, so a call moves no value and takes no count.
-- Fuel is one counter on the hot path; the debts that today are read on every back edge and call trip that counter when they arise. What a script can observe and what it is charged do not change, except where a charge row is written anew for both paths alike (an interned string's comparison).
+- Fuel is one counter on the hot path; the debts that today are read on every back edge and call trip that counter when they arise. What a script can observe and what it is charged do not change, except where a charge row is written anew for both paths alike (an interned string's comparison). A cycle pass the host runs between runs, or after a run ended out of memory, is the host's work: it charges no run and leaves no debt to the next one, where today its walk is charged at the next run's first charge.
 - The web build runs the same core; its dispatch form may differ from the native one where measurement says so, behind one definition of the handlers.
 
 ## Status
