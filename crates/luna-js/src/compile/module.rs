@@ -336,6 +336,9 @@ impl<'a> Compiler<'a, '_> {
             source: self.source.clone(),
             span: (program.span.start, program.span.end),
             globals: Globals::default(),
+            ic: Default::default(),
+            insns: Default::default(),
+            starts: Default::default(),
         })
     }
 

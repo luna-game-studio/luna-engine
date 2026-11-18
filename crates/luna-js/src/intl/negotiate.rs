@@ -50,7 +50,8 @@ pub fn canonicalize_locale_list(
     let mut list: Vec<Locale> = Vec::new();
     let mut rooms: Vec<crate::heap::Ref<Room>> = Vec::new();
     for index in 0..length {
-        rt.charge(1)?;
+        // A tag read, canonicalized and hashed: two of a loop's units.
+        rt.charge(2)?;
         let key = rt.index_key(index);
         if !rt.has_property(&object, key.atom())? {
             continue;

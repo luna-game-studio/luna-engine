@@ -211,7 +211,7 @@ impl Runtime {
         }
     }
 
-    /// `x` written in `form`, charged a unit for each 128 limb operations of the big numbers
+    /// `x` written in `form`, charged a unit for each 32 limb operations of the big numbers
     /// that took: nothing for most Numbers.
     pub(crate) fn number_text(&mut self, x: f64, form: Form) -> Result<String, Exception> {
         let (text, work) = luna_js_num::number_text(x, form);

@@ -779,7 +779,8 @@ impl Scope<'_, '_> {
         if let Some(eval) = eval {
             crate::eval::check_invoke(app, eval, id)?;
         }
-        app.invoke(id, args).map(|v| v.to_string()).map_err(cap)
+        let result = app.invoke_for_scripts(id, args).map_err(cap)?;
+        Ok(result.to_string())
     }
 
     /// Runs `n` frames of a test's App, or with `fixed` `n` fixed steps.

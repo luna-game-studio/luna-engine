@@ -362,11 +362,13 @@ fn a_call_ends_out_of_memory_at_the_instruction_that_passes_the_cap() {
 fn time_per_unit(setup: &str, room: Option<u64>) -> f64 {
     let work = "var t = 'q';
         for (var i = 0; i < 2000; i++) { var a = {}; var b = { a: a }; a.b = b; o[t]; }";
-    (0..3)
+    (0..1)
         .map(|_| {
             let mut host = with_fuel(1 << 40);
             host.run("setup.js", setup).unwrap();
             host.rt.collect();
+            // The pass's walk is owed until the next charge: paid here, not by the work.
+            host.run("settle.js", "0;").unwrap();
             let cap = room.map(|room| host.rt.heap.accounted() + room);
             host.rt.heap.set_cap(cap);
             let (before, start) = (host.rt.fuel_used(), std::time::Instant::now());
@@ -375,6 +377,58 @@ fn time_per_unit(setup: &str, room: Option<u64>) -> f64 {
             start.elapsed().as_secs_f64() / units as f64
         })
         .fold(f64::INFINITY, f64::min)
+}
+
+/// The time a unit of fuel takes for `source`, the least of three runs.
+fn time_per_unit_of_program(source: &str) -> f64 {
+    (0..3)
+        .map(|_| {
+            let mut host = with_fuel(1 << 40);
+            let (before, start) = (host.rt.fuel_used(), std::time::Instant::now());
+            host.run("work.js", source).unwrap();
+            start.elapsed().as_secs_f64() / (host.rt.fuel_used() - before) as f64
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+#[test]
+fn adding_a_new_key_to_each_of_many_objects_of_one_shape_takes_a_bounded_time_a_unit() {
+    // Every object leaves the empty shape by a key of its own: the shapes made from one shape
+    // grow with the program, and finding one among them must not.
+    let work = |n: u32| {
+        format!(
+            "var keep = []; for (var i = 0; i < {n}; i++) {{ var o = {{}}; o['k' + i] = 1; keep.push(o); }}"
+        )
+    };
+    let (small, large) = (
+        time_per_unit_of_program(&work(2_000)),
+        time_per_unit_of_program(&work(16_000)),
+    );
+    println!(
+        "{:.2} times as long a unit with 8 times the shapes",
+        large / small
+    );
+    assert!(large < 2.0 * small, "{small:e} s a unit, then {large:e} s");
+}
+
+#[test]
+fn deleting_from_an_object_of_many_properties_is_charged_for_them() {
+    // Each deletion rebuilds the object's own list of keys: 100 deletions over 2,000 keys
+    // cost a unit for each 4 keys moved, which the same loop over 20 keys does not.
+    let fuel = |keys: u32| {
+        let mut host = with_fuel(1 << 40);
+        let setup = format!("var o = {{}}; for (var i = 0; i < {keys}; i++) o['k' + i] = i;");
+        host.run("setup.js", &setup).unwrap();
+        let before = host.rt.fuel_used();
+        host.run(
+            "work.js",
+            "for (var i = 0; i < 100; i++) { delete o.k0; o.k0 = 1; }",
+        )
+        .unwrap();
+        host.rt.fuel_used() - before
+    };
+    let (few, many) = (fuel(20), fuel(2_000));
+    assert!(many - few >= 100 * 1_980 / 4, "{few} units, then {many}");
 }
 
 #[test]
@@ -390,15 +444,20 @@ fn near_the_cap_a_unit_of_fuel_takes_about_as_long_as_far_from_it() {
     for setup in kept {
         // Room for the compile of the work, its arena's first step, then about 150 objects
         // of room: each cycle pass frees what a few dozen times round the loop made.
-        let (near, far) = (
-            time_per_unit(setup, Some(16 << 10)),
-            time_per_unit(setup, None),
-        );
-        // Measured on an Intel Core i5-14490F: 1.2, 0.5 and 0.6 times as long; 190 times
-        // for the array of strings before passes paid for the references they trace.
+        // Near and far in turn, the least of seven each: the other tests of this file run
+        // beside it, and a load changes them alike.
+        let (mut near, mut far) = (f64::INFINITY, f64::INFINITY);
+        for _ in 0..7 {
+            near = near.min(time_per_unit(setup, Some(16 << 10)));
+            far = far.min(time_per_unit(setup, None));
+        }
+        // Measured on an Intel Core i5-14490F (load 3.3): 0.18 to 0.20, 0.40 to 0.43 and 0.42
+        // to 0.44 times as long, debug and release alike; 190 times for the array of strings
+        // before passes paid for the references they trace.
         let shown = setup.lines().last().unwrap_or_default().trim();
+        println!("{shown}: {:.2} times as long near the cap", near / far);
         assert!(
-            near < 4.0 * far,
+            near < 2.0 * far,
             "{shown}: {near:e} s a unit near the cap, {far:e} s far from it"
         );
     }
@@ -1422,7 +1481,8 @@ fn a_long_property_list_finds_its_repeated_keys_in_time_linear_in_its_length() {
     let mut host = Host::new();
     let setup = "var list = []; for (var i = 0; i < 200000; i++) list.push('k' + i);";
     host.run("setup.js", setup).unwrap();
-    host.rt.refuel(1_000_000);
+    // The cycle passes the keys' strings bring on walk the list: a unit a cell.
+    host.rt.refuel(4_000_000);
     let started = std::time::Instant::now();
     host.run("work.js", "JSON.stringify({}, list);").unwrap();
     let took = started.elapsed();

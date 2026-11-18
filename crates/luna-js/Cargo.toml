@@ -55,6 +55,9 @@ intl-export = [
     "icu_datetime/datagen",
     "icu_decimal/datagen",
 ]
+# Counts each pair of instructions the interpreter runs one after the other
+# (`testing::pairs`): what picks the superinstructions.
+profile-pairs = []
 # A wasm32 build with every locale's compiled data, as natively, for tests that compare the
 # two targets.
 intl-compiled-data = [

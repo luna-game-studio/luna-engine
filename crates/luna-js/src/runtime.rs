@@ -131,6 +131,8 @@ pub struct Runtime {
     /// The data Intl's constructors read.
     #[cfg(feature = "intl")]
     pub(crate) intl_data: Arc<crate::intl::Data>,
+    /// The inline caches' runtime-wide state.
+    pub(crate) ic: crate::ic::Caches,
 }
 
 /// `message` with each word longer than 64 characters cut to its first 64, as a name in a
@@ -229,7 +231,9 @@ impl Runtime {
             overflow: None,
             #[cfg(feature = "intl")]
             intl_data: Arc::new(crate::intl::Data::compiled()),
+            ic: crate::ic::Caches::new(),
         };
+        rt.ic.room = Some(rt.heap.alloc(Room(crate::ic::TABLE_BYTES)));
         match limits.fuel {
             Fuel::Unlimited => rt.fuel = u64::MAX,
             Fuel::Units(units) => rt.fuel = units,
@@ -292,11 +296,27 @@ impl Runtime {
         self.stop.clone()
     }
 
+    /// Charges `units` of fuel when that is all a charge does now: nothing is owed, the fuel
+    /// held covers them and no stop was asked for. Whether it did; when not, [`Runtime::charge`]
+    /// is the charge to make.
+    #[inline]
+    pub(crate) fn charge_quick(&mut self, units: u64) -> bool {
+        if !self.charging {
+            return true;
+        }
+        if self.fuel < units || self.owes() || self.stop.0.load(Ordering::Relaxed) {
+            return false;
+        }
+        self.fuel -= units;
+        self.used += units;
+        true
+    }
+
     /// Charges `units` of fuel. Fails, ending the running call, when the fuel runs out, when
     /// the accounted size passed the cap, or when the runtime was asked to stop. An embedder
     /// charges with it the work its native functions do for a script.
     pub fn charge(&mut self, units: u64) -> Result<(), Exception> {
-        if !self.charging {
+        if self.charge_quick(units) {
             return Ok(());
         }
         if self.heap.has_died() {

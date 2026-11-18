@@ -14,18 +14,19 @@ mod literals;
 use luna_js_num::{to_int32, to_uint32};
 
 use crate::atom::{Atom, Key, Name};
-use crate::bytecode::{Code, CodeKind, Op};
+use crate::bytecode::{Code, CodeKind, Fused, Insn, Op};
 use crate::heap::{Accounted, Copier, Kind, Ref, References, Trace, Tracer, Value};
 use crate::limits::{
     BYTES_PER_UNIT, MAX_ARGUMENTS, MAX_REENTRIES, REENTRY_SLOTS, STACK_FRAMES, STACK_NAME_LENGTH,
 };
 use crate::object::{
-    Callee, Class, Completion, Descriptor, Flags, FunctionKind, JsObject, PrivateKind, length_value,
+    Callee, Class, Completion, Descriptor, Flags, Function, FunctionKind, JsObject, PrivateKind,
+    length_value,
 };
 use crate::realm::{Intrinsic, Realm};
 use crate::runtime::{Exception, Position, Room, Runtime};
 use crate::shape::Prop;
-use crate::string::STRING_SIZE;
+use crate::string::{JsString, STRING_SIZE};
 use generator::GeneratorState;
 
 pub(crate) use convert::shown;
@@ -77,6 +78,29 @@ pub(crate) struct Frame {
     /// The generator object whose frame this is, or `undefined`.
     pub(crate) generator: Value,
 }
+
+/// `a === b` when it costs no fuel: of two values neither of which is a number, unless
+/// both are BigInts, or both strings of a length a comparison charges for.
+#[inline(always)]
+fn strictly_equal_quick(a: &Value, b: &Value) -> Option<bool> {
+    if a.bits() == b.bits() {
+        // A number is not the same value as itself only when it is NaN.
+        return Some(a.as_double().is_none_or(|double| !double.is_nan()));
+    }
+    match (a.kind(), b.kind()) {
+        (Some(Kind::String), Some(Kind::String)) => {
+            let (a, b) = (JsString::from_value(a)?, JsString::from_value(b)?);
+            (a.comparison_units(&b, false) == 0).then(|| a == b)
+        }
+        (Some(Kind::BigInt), Some(Kind::BigInt)) => None,
+        // Numbers of different bits may be equal: an int32 and a double, 0 and -0.
+        _ if a.as_number().is_some() && b.as_number().is_some() => None,
+        _ => Some(false),
+    }
+}
+
+/// What a fast instruction gives for "the running frame changed".
+const SWITCHED: usize = usize::MAX;
 
 /// What an instruction leaves the loop to do.
 enum Step {
@@ -305,7 +329,7 @@ impl Runtime {
     /// Where in its source the running frame's instruction at `pc` comes from.
     fn position(&self, pc: usize) -> Position {
         let code = &self.frame().code;
-        let (line, column) = code.source.position(code.offset_at(pc as u32));
+        let (line, column) = code.source.position(code.offset_at(code.start_of(pc)));
         Position {
             source: code.source.name.clone(),
             line,
@@ -328,7 +352,7 @@ impl Runtime {
             } else {
                 frame.pc
             };
-            let offset = code.offset_at(after.saturating_sub(1) as u32);
+            let offset = code.offset_at(code.start_of(after.saturating_sub(1)));
             let (line, column) = code.source.position(offset);
             let name = match code.kind {
                 CodeKind::Script => "<script>".to_string(),
@@ -366,10 +390,31 @@ impl Runtime {
         let (mut code, mut base, mut pc) = running(self);
         loop {
             let at = pc;
-            let (op, operands, next) = code.decode(at);
-            pc = next;
-            self.pc = next;
-            let mut step = self.step(op, &operands, &code, base, at, next);
+            let insn = code.insns[at];
+            #[cfg(feature = "profile-pairs")]
+            crate::testing::note_pair(insn.op);
+            let fast = match self.ic.fast {
+                true => self.fast(&insn, &code, base, at, entry),
+                false => None,
+            };
+            let mut step = match fast {
+                // A fast instruction allocates nothing and charges only what it can pay at
+                // once, so it leaves nothing owed but a weak reference's death, which the
+                // next charge sees.
+                Some(SWITCHED) => {
+                    (code, base, pc) = running(self);
+                    continue;
+                }
+                Some(next) => {
+                    pc = next;
+                    continue;
+                }
+                None => {
+                    pc = at + 1;
+                    self.pc = pc;
+                    self.step(insn.op, &insn.a, &code, base, pc)
+                }
+            };
             if let Ok(Step::Goto(target)) = step
                 && target <= at
             {
@@ -444,9 +489,9 @@ impl Runtime {
     ) -> Result<Option<(Value, usize)>, Exception> {
         loop {
             let frame = self.frames.last_mut().expect("a frame is running");
-            let handler = frame.code.handler_at(thrower as u32);
+            let handler = frame.code.handler_at(frame.code.start_of(thrower));
             if let Some(handler) = handler.filter(|_| exception.terminated.is_none()) {
-                frame.pc = handler.target as usize;
+                frame.pc = frame.code.index_of(handler.target);
                 let register = frame.base + handler.register as usize;
                 self.caught = exception.at.map(|at| (exception.value.bits(), at));
                 self.stack[register] = exception.value;
@@ -608,6 +653,350 @@ impl Runtime {
         Ok(())
     }
 
+    /// Runs the instruction at `at` of the frame whose registers start at `base` when it is
+    /// one of the most common and its operands are the common ones: numbers for an operator,
+    /// a boolean for a branch, a cached global or property, a typed array's or a dense
+    /// array's element. Gives where to go on, or `None` before it changes anything, and
+    /// [`Runtime::step`] runs it. It throws nothing and calls nothing.
+    #[inline(always)]
+    fn fast(
+        &mut self,
+        insn: &Insn,
+        code: &Code,
+        base: usize,
+        at: usize,
+        entry: usize,
+    ) -> Option<usize> {
+        let a = &insn.a;
+        let r = |operand: usize| base + a[operand] as usize;
+        let next = at + 1;
+        // A superinstruction's later parts run while each can; where one cannot, the
+        // loop goes on at it.
+        match insn.fused {
+            Fused::None => {}
+            Fused::CompareBranch => {
+                let holds = self.compare(insn, code, base)?;
+                return Some(self.branch(&code.insns[next], holds, next).unwrap_or(next));
+            }
+            Fused::IntCompareBranch => {
+                self.stack[r(0)] = Value::int32(a[1].cast_signed());
+                let Some(holds) = self.compare(&code.insns[next], code, base) else {
+                    return Some(next);
+                };
+                let jump = next + 1;
+                return Some(self.branch(&code.insns[jump], holds, jump).unwrap_or(jump));
+            }
+            Fused::GlobalElement => {
+                let value = self.global_quick(code, a[2])?;
+                self.stack[r(0)] = value;
+                return Some(match self.read_element(&code.insns[next], base) {
+                    Some(()) => next + 1,
+                    None => next,
+                });
+            }
+            Fused::ThisField => {
+                let this = self.frame().this.clone();
+                self.stack[r(0)] = this;
+                let field = &code.insns[next];
+                let object = base + field.a[1] as usize;
+                return Some(match self.get_quick(code, field.a[3], field.a[2], object) {
+                    Some(value) => {
+                        self.stack[base + field.a[0] as usize] = value;
+                        next + 1
+                    }
+                    None => next,
+                });
+            }
+            Fused::MoveMove => {
+                let value = self.stack[r(1)].clone();
+                self.stack[r(0)] = value;
+                let second = &code.insns[next].a;
+                let value = self.stack[base + second[1] as usize].clone();
+                self.stack[base + second[0] as usize] = value;
+                return Some(next + 1);
+            }
+        }
+        match insn.op {
+            Op::Move => {
+                let value = self.stack[r(1)].clone();
+                self.stack[r(0)] = value;
+            }
+            Op::LoadInt => self.stack[r(0)] = Value::int32(a[1].cast_signed()),
+            Op::LoadConst => self.stack[r(0)] = code.value(a[1]).clone(),
+            Op::LoadUndefined => self.stack[r(0)] = Value::UNDEFINED,
+            Op::LoadTrue => self.stack[r(0)] = Value::boolean(true),
+            Op::LoadFalse => self.stack[r(0)] = Value::boolean(false),
+            Op::LoadNull => self.stack[r(0)] = Value::NULL,
+            Op::Jump => return self.go(a[0] as usize, at),
+            Op::JumpIfTrue | Op::JumpIfFalse => {
+                let on = self.stack[r(0)].as_boolean()?;
+                return match on == (insn.op == Op::JumpIfTrue) {
+                    true => self.go(a[1] as usize, at),
+                    false => Some(next),
+                };
+            }
+            Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Mod => {
+                let (x, y) = (&self.stack[r(1)], &self.stack[r(2)]);
+                let value = arithmetic(insn.op, x, y)?;
+                self.note_operands(code, a[3], x, y);
+                self.stack[r(0)] = value;
+            }
+            Op::Lt | Op::Le | Op::Gt | Op::Ge | Op::StrictEq | Op::StrictNe => {
+                self.compare(insn, code, base)?;
+            }
+            Op::Inc | Op::Dec | Op::ToNumeric | Op::Neg => {
+                let value = &self.stack[r(1)];
+                let result = match (value.as_int32(), insn.op) {
+                    (Some(int), Op::Inc) => int
+                        .checked_add(1)
+                        .map_or_else(|| Value::number(f64::from(int) + 1.0), Value::int32),
+                    (Some(int), Op::Dec) => int
+                        .checked_sub(1)
+                        .map_or_else(|| Value::number(f64::from(int) - 1.0), Value::int32),
+                    (Some(int), Op::Neg) if int != 0 && int != i32::MIN => Value::int32(-int),
+                    (Some(_), Op::ToNumeric) => value.clone(),
+                    _ => {
+                        let number = value.as_double()?;
+                        Value::number(match insn.op {
+                            Op::Inc => number + 1.0,
+                            Op::Dec => number - 1.0,
+                            Op::Neg => -number,
+                            _ => number,
+                        })
+                    }
+                };
+                self.stack[r(0)] = result;
+            }
+            Op::LoadThis => self.stack[r(0)] = self.frame().this.clone(),
+            Op::LoadCallee => self.stack[r(0)] = self.frame().function.clone(),
+            Op::LoadNewTarget => self.stack[r(0)] = self.frame().new_target.clone(),
+            Op::Call => return self.call_quick(a, code, base, next),
+            Op::Return => return self.return_quick(base + a[0] as usize, entry),
+            Op::GetGlobal | Op::GetGlobalOrUndefined => {
+                let value = self.global_quick(code, a[2])?;
+                self.stack[r(0)] = value;
+            }
+            Op::GetField => {
+                let value = self.get_quick(code, a[3], a[2], r(1))?;
+                self.stack[r(0)] = value;
+            }
+            Op::SetField => {
+                if !self.set_quick(code, a[3], r(0), r(2)) {
+                    return None;
+                }
+            }
+            Op::SetGlobal => {
+                if !self.set_global_quick(code, a[2], r(1)) {
+                    return None;
+                }
+            }
+            Op::BitAnd | Op::BitOr | Op::BitXor | Op::Shl | Op::Shr => {
+                let (x, y) = (&self.stack[r(1)], &self.stack[r(2)]);
+                let (int_x, int_y) = (x.as_int32()?, y.as_int32()?);
+                self.note_operands(code, a[3], x, y);
+                self.stack[r(0)] = Value::int32(match insn.op {
+                    Op::BitAnd => int_x & int_y,
+                    Op::BitOr => int_x | int_y,
+                    Op::BitXor => int_x ^ int_y,
+                    Op::Shl => int_x.wrapping_shl(int_y.cast_unsigned()),
+                    _ => int_x.wrapping_shr(int_y.cast_unsigned()),
+                });
+            }
+            Op::GetElem => self.read_element(insn, base)?,
+            Op::SetElem => {
+                let (object, key) = (&self.stack[r(0)], &self.stack[r(1)]);
+                let index = key.as_int32()?;
+                let (object, value) = (object.clone(), self.stack[r(2)].clone());
+                if !self.set_fast_element(&object, index, &value)
+                    && !self.set_typed_element(&object, index, &value)
+                {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        Some(next)
+    }
+
+    /// The comparison `insn` of two Numbers, its result written: whether it holds.
+    #[inline(always)]
+    fn compare(&mut self, insn: &Insn, code: &Code, base: usize) -> Option<bool> {
+        let a = &insn.a;
+        let (x, y) = (
+            &self.stack[base + a[1] as usize],
+            &self.stack[base + a[2] as usize],
+        );
+        let holds = match (x.as_number(), y.as_number()) {
+            (Some(x), Some(y)) => match insn.op {
+                Op::Lt => x < y,
+                Op::Le => x <= y,
+                Op::Gt => x > y,
+                Op::Ge => x >= y,
+                Op::StrictEq => x == y,
+                _ => x != y,
+            },
+            _ if matches!(insn.op, Op::StrictEq | Op::StrictNe) => {
+                strictly_equal_quick(x, y)? == (insn.op == Op::StrictEq)
+            }
+            _ => return None,
+        };
+        self.note_operands(code, a[3], x, y);
+        self.stack[base + a[0] as usize] = Value::boolean(holds);
+        Some(holds)
+    }
+
+    /// Where the branch `insn`, at `at`, goes on the boolean `holds`; `None` when a jump back
+    /// cannot charge its unit here.
+    #[inline(always)]
+    fn branch(&mut self, insn: &Insn, holds: bool, at: usize) -> Option<usize> {
+        match holds == (insn.op == Op::JumpIfTrue) {
+            true => self.go(insn.a[1] as usize, at),
+            false => Some(at + 1),
+        }
+    }
+
+    /// The element read `insn` of a dense array or a typed array at an int32 index.
+    #[inline(always)]
+    fn read_element(&mut self, insn: &Insn, base: usize) -> Option<()> {
+        let a = &insn.a;
+        let (object, key) = (
+            &self.stack[base + a[1] as usize],
+            &self.stack[base + a[2] as usize],
+        );
+        let index = key.as_int32()?;
+        let value = match self.fast_element(object, key) {
+            Some(value) => value,
+            None => self.typed_element(object, index)?,
+        };
+        self.stack[base + a[0] as usize] = value;
+        Some(())
+    }
+
+    /// `Call` of a closure that is neither a class's constructor nor sloppy code with a
+    /// primitive `this`, whose frame fits and whose unit of fuel is all the charge does: the
+    /// callee's frame becomes the running one, and [`SWITCHED`] says so. `None` sends the call
+    /// to [`Runtime::call_op`].
+    #[inline(always)]
+    fn call_quick(&mut self, a: &[u32; 6], code: &Code, base: usize, next: usize) -> Option<usize> {
+        let r = |operand: usize| base + a[operand] as usize;
+        let function = self.heap.payload::<JsObject>(&self.stack[r(1)])?;
+        let Class::Function(function) = function.class() else {
+            return None;
+        };
+        let Function {
+            realm,
+            kind:
+                FunctionKind::Closure {
+                    code: callee,
+                    this: kept_this,
+                    new_target: kept_target,
+                    ..
+                },
+        } = &**function
+        else {
+            return None;
+        };
+        let kind = callee.kind;
+        if kind.is_class_constructor() {
+            return None;
+        }
+        let (this, new_target) = match &self.stack[r(2)] {
+            _ if kind.is_arrow() => (kept_this.clone(), kept_target.clone()),
+            this if callee.strict || this.is::<JsObject>() => (this.clone(), Value::UNDEFINED),
+            // Sloppy code never sees a `this` that is not an object.
+            this if this.is_undefined() || this.is_null() => {
+                (self.heap.get(realm).global_this(), Value::UNDEFINED)
+            }
+            _ => return None,
+        };
+        let (registers, params) = (callee.registers as usize, callee.params as usize);
+        let count = a[4] as usize;
+        let kept = if callee.all_args { count } else { 0 };
+        let callee_base = self.stack.len();
+        let top = callee_base + registers + kept;
+        if top > self.stack_limit() {
+            return None;
+        }
+        let (callee, realm) = (callee.clone(), realm.clone());
+        if !self.charge_quick(1) {
+            return None;
+        }
+        self.note_call(code, a[5], &self.stack[r(1)]);
+        let function = self.stack[r(1)].clone();
+        self.stack.resize(top, Value::UNDEFINED);
+        let first = r(3);
+        for index in 0..count.min(params) {
+            self.stack[callee_base + index] = self.stack[first + index].clone();
+        }
+        for index in 0..kept {
+            self.stack[callee_base + registers + index] = self.stack[first + index].clone();
+        }
+        let caller_realm = self.realm.replace(realm);
+        self.frames.last_mut().expect("a frame is running").pc = next;
+        self.frames.push(Frame {
+            code: callee,
+            function,
+            this,
+            new_target,
+            base: callee_base,
+            pc: 0,
+            result: r(0),
+            argc: count as u32,
+            construct: false,
+            caller_realm,
+            generator: Value::UNDEFINED,
+        });
+        Some(SWITCHED)
+    }
+
+    /// `Return` of the value at `value` from a frame of a plain call that a frame of this
+    /// run made: the caller's frame becomes the running one again, and [`SWITCHED`] says so.
+    #[inline(always)]
+    fn return_quick(&mut self, value: usize, entry: usize) -> Option<usize> {
+        let frame = self.frame();
+        let plain = !frame.construct
+            && frame.generator.is_undefined()
+            && !frame.code.kind.is_async()
+            && frame.code.kind != CodeKind::AsyncGenerator;
+        if !plain || self.frames.len() <= entry {
+            return None;
+        }
+        let value = self.stack[value].clone();
+        let frame = self.pop_frame();
+        self.stack[frame.result] = value;
+        Some(SWITCHED)
+    }
+
+    /// Goes to `target` from the instruction at `at`: a jump back charges its unit, when
+    /// that is all the charge does.
+    #[inline(always)]
+    fn go(&mut self, target: usize, at: usize) -> Option<usize> {
+        (target > at || self.charge_quick(1)).then_some(target)
+    }
+
+    /// Writes `value` to the element `index` of `object` when it is an array that keeps its
+    /// elements dense and has that one. Whether it did.
+    fn set_fast_element(&mut self, object: &Value, index: i32, value: &Value) -> bool {
+        let Ok(index) = usize::try_from(index) else {
+            return false;
+        };
+        let elements = match self
+            .heap
+            .payload_mut::<JsObject>(object)
+            .map(JsObject::class_mut)
+        {
+            Some(Class::Array(Some(elements))) => elements,
+            _ => return false,
+        };
+        match elements.get_mut(index) {
+            Some(slot) => {
+                *slot = value.clone();
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Runs one instruction of the frame whose registers start at `base`.
     fn step(
         &mut self,
@@ -615,7 +1004,6 @@ impl Runtime {
         a: &[u32; 6],
         code: &Ref<Code>,
         base: usize,
-        at: usize,
         next: usize,
     ) -> Result<Step, Exception> {
         macro_rules! get {
@@ -629,8 +1017,7 @@ impl Runtime {
                 self.stack[base + a[$operand] as usize] = value;
             }};
         }
-        let jump =
-            |operand: u32| Step::Goto(at.wrapping_add_signed(operand.cast_signed() as isize));
+        let jump = |target: u32| Step::Goto(target as usize);
         match op {
             Op::Wide | Op::ExtraWide | Op::Nop => {
                 unreachable!("a prefix or an instruction that is never encoded")
@@ -674,7 +1061,9 @@ impl Runtime {
             | Op::Le
             | Op::Gt
             | Op::Ge => {
-                set!(0, self.binary(op, &get!(1), &get!(2))?)
+                let (x, y) = (get!(1), get!(2));
+                self.note_operands(code, a[3], &x, &y);
+                set!(0, self.binary(op, &x, &y)?)
             }
             Op::In => {
                 let (key, object) = (get!(1), get!(2));
@@ -682,7 +1071,10 @@ impl Runtime {
                     return Err(self.type_error("the right-hand side of 'in' is not an object"));
                 };
                 let key = self.to_property_key(&key)?;
-                set!(0, Value::boolean(self.has_property(&object, key.atom())?))
+                set!(
+                    0,
+                    Value::boolean(self.has_cached(code, a[3], &object, key.atom())?)
+                )
             }
             Op::InstanceOf => set!(0, Value::boolean(self.instance_of(&get!(1), &get!(2))?)),
             Op::Neg | Op::Plus | Op::BitNot | Op::Inc | Op::Dec | Op::ToNumeric => {
@@ -700,8 +1092,11 @@ impl Runtime {
                 set!(0, self.key_value(&key))
             }
 
-            Op::GetField => set!(0, self.get_v(&get!(1), code.name(a[2]).atom())?),
-            Op::SetField => self.set_v(&get!(0), code.name(a[1]), get!(2), code.strict)?,
+            Op::GetField => set!(
+                0,
+                self.get_cached(code, a[3], &get!(1), code.name(a[2]).atom())?
+            ),
+            Op::SetField => self.set_cached(code, a[3], &get!(0), code.name(a[1]), get!(2))?,
             Op::GetElem => {
                 let (object, key) = (get!(1), get!(2));
                 let value = match self.fast_element(&object, &key) {
@@ -709,7 +1104,7 @@ impl Runtime {
                     None => {
                         self.nullish_base(&object, &key, "read")?;
                         let key = self.to_property_key(&key)?;
-                        self.get_v(&object, key.atom())?
+                        self.get_cached(code, a[3], &object, key.atom())?
                     }
                 };
                 set!(0, value)
@@ -718,7 +1113,7 @@ impl Runtime {
                 let (object, key) = (get!(0), get!(1));
                 self.nullish_base(&object, &key, "set")?;
                 let key = self.to_property_key(&key)?;
-                self.set_v(&object, &key, get!(2), code.strict)?
+                self.set_cached(code, a[3], &object, &key, get!(2))?
             }
             Op::DeleteField | Op::DeleteElem => {
                 let object = get!(1);
@@ -757,12 +1152,13 @@ impl Runtime {
                 let key = key.expect("an array literal has fewer than 2^31 elements");
                 self.define_own_property(&array, &key, &descriptor)?;
             }
-            Op::DefineField | Op::DefineElem => {
+            Op::DefineField => {
                 let object = get!(0).to_ref().expect("an object literal");
-                let key = match op {
-                    Op::DefineField => code.name(a[1]).clone(),
-                    _ => self.to_property_key(&get!(1))?,
-                };
+                self.define_cached(code, a[3], &object, code.name(a[1]), get!(2))?;
+            }
+            Op::DefineElem => {
+                let object = get!(0).to_ref().expect("an object literal");
+                let key = self.to_property_key(&get!(1))?;
                 self.define_own_property(&object, &key, &Descriptor::data(get!(2), Flags::ALL))?;
             }
 
@@ -789,14 +1185,14 @@ impl Runtime {
 
             Op::GetGlobal | Op::GetGlobalOrUndefined => {
                 let name = code.name(a[1]);
-                let value = match self.get_global(name)? {
+                let value = match self.get_global_cached(code, a[2], name)? {
                     Some(value) => value,
                     None if op == Op::GetGlobal => return Err(self.not_defined(name)),
                     None => Value::UNDEFINED,
                 };
                 set!(0, value)
             }
-            Op::SetGlobal => self.set_global(code.name(a[0]), get!(1), code.strict)?,
+            Op::SetGlobal => self.set_global_cached(code, a[2], code.name(a[0]), get!(1))?,
             Op::InitGlobal => self.init_global(code.name(a[0]), get!(1)),
             Op::HasGlobal => set!(0, Value::boolean(self.has_global(code.name(a[1]))?)),
             Op::DeleteGlobal => set!(0, Value::boolean(self.delete_global(code.name(a[1]))?)),
@@ -1284,14 +1680,33 @@ impl Runtime {
             Op::ConstructArray => (a[0], a[1], None, List::Array(a[2]), a[3]),
             _ => (0, a[0], Some(a[1]), List::Regs(a[2], a[3]), a[4]),
         };
-        let constructs = matches!(op, Op::Construct | Op::ConstructArray);
         let register = |register: u32| base + register as usize;
+        const SHORT: usize = 8;
+        // A native function's few arguments, copied from the registers to the Rust stack
+        // rather than a list on the heap.
+        if op == Op::Call
+            && a[4] as usize <= SHORT
+            && let Some((Callee::Native(call, data), realm)) =
+                self.callee(&self.stack[register(callee)])
+        {
+            self.note_call(code, slot, &self.stack[register(callee)]);
+            let (first, count) = (register(a[3]), a[4] as usize);
+            let this = self.stack[register(a[2])].clone();
+            let mut short: [Value; SHORT] = std::array::from_fn(|_| Value::UNDEFINED);
+            short[..count].clone_from_slice(&self.stack[first..first + count]);
+            let none = Value::UNDEFINED;
+            let value = self.run_native(realm, call, data, none, this, &short[..count])?;
+            self.stack[register(dst)] = value;
+            return Ok(Step::Next);
+        }
+        let constructs = matches!(op, Op::Construct | Op::ConstructArray);
         let function = self.stack[register(callee)].clone();
+        self.note_call(code, slot, &function);
         let callable = match constructs {
             true => self.is_constructor(&function),
             false => self.is_callable(&function),
         };
-        if let (false, Some(name)) = (callable, code.callee(slot)) {
+        if !callable && let Some(name) = code.callee(slot) {
             let kind = match constructs {
                 true => "constructor",
                 false => "function",
@@ -1328,7 +1743,8 @@ impl Runtime {
                 .take()
                 .unwrap_or_else(|| rt.stack[first..first + count].to_vec())
         };
-        let is_closure = matches!(self.callee(&function), Some((Callee::Closure, _)));
+        let callee = self.callee(&function);
+        let is_closure = matches!(callee, Some((Callee::Closure, _)));
         let tail = op == Op::TailCall;
         match (constructs, this) {
             (false, Some(this)) if is_closure && !tail => {
@@ -1474,6 +1890,35 @@ impl Runtime {
         }
         self.numeric(op, a, b)
     }
+}
+
+/// `x op y` for the operators `+`, `-`, `*`, `/` and `%` on two Numbers, as the general
+/// path computes it; `None` when an operand is not a Number.
+#[inline(always)]
+fn arithmetic(op: Op, x: &Value, y: &Value) -> Option<Value> {
+    if let (Some(i), Some(j)) = (x.as_int32(), y.as_int32()) {
+        let int = match op {
+            Op::Add => i.checked_add(j),
+            Op::Sub => i.checked_sub(j),
+            // A zero product is -0 when a factor is negative.
+            Op::Mul => i
+                .checked_mul(j)
+                .filter(|product| *product != 0 || (i >= 0 && j >= 0)),
+            Op::Mod if i >= 0 && j > 0 => Some(i % j),
+            _ => None,
+        };
+        if let Some(int) = int {
+            return Some(Value::int32(int));
+        }
+    }
+    let (x, y) = (x.as_number()?, y.as_number()?);
+    Some(Value::number(match op {
+        Op::Add => x + y,
+        Op::Sub => x - y,
+        Op::Mul => x * y,
+        Op::Div => x / y,
+        _ => x % y,
+    }))
 }
 
 /// The arithmetic or bitwise operator `op` on two Numbers.

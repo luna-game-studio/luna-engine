@@ -52,7 +52,7 @@ pub enum SlotKind {
 macro_rules! ops {
     ($($(#[$doc:meta])* $name:ident($($operand:ident),*) $(: $slot:ident)?;)*) => {
         /// The instructions.
-        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
         #[repr(u8)]
         pub enum Op {
             $($(#[$doc])* $name),*
@@ -169,7 +169,7 @@ ops! {
     /// Appends a hole to an array literal.
     ArrayHole(Reg);
     /// A property of an object literal: the object, the name, the value.
-    DefineField(Reg, Const, Reg);
+    DefineField(Reg, Const, Reg, Slot): Property;
     /// A property of an object literal by a computed key.
     DefineElem(Reg, Reg, Reg);
     /// A getter of an object literal: the object, the key, the function.
@@ -762,7 +762,45 @@ pub struct Code {
     pub span: (u32, u32),
     /// What a script declares at the top level.
     pub globals: Globals,
+    /// What each feedback slot remembers.
+    pub(crate) ic: Box<crate::ic::Feedback>,
+    /// The instructions decoded, which the interpreter runs: a jump's operand is the index
+    /// of the instruction it goes to.
+    pub(crate) insns: Box<[Insn]>,
+    /// Where each decoded instruction starts in `bytes`.
+    pub(crate) starts: Box<[u32]>,
 }
+
+/// An instruction decoded: its opcode and operands, a jump's the index of its target, and
+/// the superinstruction it starts, if any.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Insn {
+    pub(crate) op: Op,
+    pub(crate) fused: Fused,
+    pub(crate) a: [u32; 6],
+}
+
+/// A superinstruction: an instruction and the ones after it that the interpreter runs as one
+/// when their operands allow, each part with the charges and feedback it has alone. No
+/// instruction but the first is a jump's target, so nothing enters it in the middle; the
+/// instructions keep their own forms, which run when a part cannot.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Fused {
+    None,
+    /// A comparison, and a branch on its result.
+    CompareBranch,
+    /// An integer loaded, a comparison with it, and a branch on the result.
+    IntCompareBranch,
+    /// A global loaded, and its element read.
+    GlobalElement,
+    /// `this` loaded, and its property read.
+    ThisField,
+    /// Two moves.
+    MoveMove,
+}
+
+/// The bytes the decoded form of an instruction is counted as.
+const INSN_SIZE: u64 = (size_of::<Insn>() + 4) as u64;
 
 /// The global declarations of a script.
 #[derive(Default)]
@@ -782,7 +820,7 @@ pub struct Globals {
 }
 
 impl Accounted for Code {
-    const SIZE: u64 = 272;
+    const SIZE: u64 = 312;
 
     fn extra(&self) -> u64 {
         let tables = 16 * self.constants.len() + 16 * self.handlers.len();
@@ -797,6 +835,8 @@ impl Accounted for Code {
             .sum();
         (self.bytes.len() + tables + calls + self.positions.len() + self.feedback.len()) as u64
             + scopes
+            + self.ic.size()
+            + INSN_SIZE * self.insns.len() as u64
     }
 }
 
@@ -841,6 +881,9 @@ impl Trace for Code {
             source: copier.cell(&self.source),
             span: self.span,
             globals,
+            ic: Box::new(crate::ic::Feedback::new(&self.feedback)),
+            insns: self.insns.clone(),
+            starts: self.starts.clone(),
         }
     }
 }
@@ -963,6 +1006,126 @@ impl Code {
     pub fn callee(&self, slot: u32) -> Option<&Name> {
         let found = self.callees.binary_search_by_key(&slot, |(slot, _)| *slot);
         found.ok().map(|index| self.name(self.callees[index].1))
+    }
+
+    /// Decodes every instruction for the interpreter, with the feedback's sites: what a
+    /// compiled code gets before it runs.
+    pub(crate) fn prepare(&mut self) {
+        *self.ic = crate::ic::Feedback::new(&self.feedback);
+        let mut starts = Vec::new();
+        let mut pc = 0;
+        while pc < self.bytes.len() {
+            starts.push(pc as u32);
+            pc = self.decode(pc).2;
+        }
+        let index = |byte: usize| {
+            starts
+                .binary_search(&(byte as u32))
+                .expect("an instruction's start")
+        };
+        let insns = starts
+            .iter()
+            .map(|&at| {
+                let (op, mut a, _) = self.decode(at as usize);
+                for (operand, kind) in a.iter_mut().zip(op.operands()) {
+                    if *kind == Operand::Jump {
+                        let target =
+                            (at as usize).wrapping_add_signed(operand.cast_signed() as isize);
+                        *operand = index(target) as u32;
+                    }
+                }
+                Insn {
+                    op,
+                    fused: Fused::None,
+                    a,
+                }
+            })
+            .collect();
+        self.insns = insns;
+        self.starts = starts.into();
+        self.fuse();
+    }
+
+    /// Marks the superinstructions: the pairs of instructions run most often together in
+    /// luna's shapes and example modules, where the second is no jump's target.
+    fn fuse(&mut self) {
+        let count = self.insns.len();
+        let mut target = vec![false; count + 1];
+        for (index, insn) in self.insns.iter().enumerate() {
+            for (operand, kind) in insn.a.iter().zip(insn.op.operands()) {
+                if *kind == Operand::Jump {
+                    target[*operand as usize] = true;
+                }
+            }
+            // A `finally` block returns to the instruction after the one that entered it.
+            if insn.op == Op::Gosub {
+                target[index + 1] = true;
+            }
+        }
+        for handler in &self.handlers {
+            target[self.starts.binary_search(&handler.target).expect("a start")] = true;
+        }
+        let compare = |op: Op| {
+            matches!(
+                op,
+                Op::Lt | Op::Le | Op::Gt | Op::Ge | Op::StrictEq | Op::StrictNe
+            )
+        };
+        let branch = |op: Op| matches!(op, Op::JumpIfTrue | Op::JumpIfFalse);
+        for index in 0..count {
+            let free = |n: usize| (1..=n).all(|k| index + k < count && !target[index + k]);
+            let at = |k: usize| self.insns.get(index + k).copied();
+            let (first, second, third) = (self.insns[index], at(1), at(2));
+            let fused = match (first.op, second, third) {
+                (op, Some(next), _)
+                    if compare(op) && branch(next.op) && next.a[0] == first.a[0] =>
+                {
+                    (free(1)).then_some(Fused::CompareBranch)
+                }
+                (Op::LoadInt, Some(cmp), Some(next))
+                    if compare(cmp.op)
+                        && branch(next.op)
+                        && cmp.a[2] == first.a[0]
+                        && cmp.a[1] != first.a[0]
+                        && next.a[0] == cmp.a[0] =>
+                {
+                    free(2).then_some(Fused::IntCompareBranch)
+                }
+                (Op::GetGlobal, Some(next), _)
+                    if next.op == Op::GetElem
+                        && next.a[1] == first.a[0]
+                        && next.a[2] != first.a[0] =>
+                {
+                    free(1).then_some(Fused::GlobalElement)
+                }
+                (Op::LoadThis, Some(next), _)
+                    if next.op == Op::GetField && next.a[1] == first.a[0] =>
+                {
+                    free(1).then_some(Fused::ThisField)
+                }
+                (Op::Move, Some(next), _) if next.op == Op::Move => {
+                    free(1).then_some(Fused::MoveMove)
+                }
+                _ => None,
+            };
+            self.insns[index].fused = fused.unwrap_or(Fused::None);
+        }
+    }
+
+    /// The index of the decoded instruction that starts at the byte `at`.
+    pub(crate) fn index_of(&self, at: u32) -> usize {
+        self.starts
+            .binary_search(&at)
+            .expect("an instruction's start")
+    }
+
+    /// Where in `bytes` the decoded instruction `index` starts; the end of the bytes past
+    /// the last.
+    pub(crate) fn start_of(&self, index: usize) -> u32 {
+        self.starts
+            .get(index)
+            .copied()
+            .unwrap_or(self.bytes.len() as u32)
     }
 
     /// The handler of an exception thrown by the instruction at `pc`.

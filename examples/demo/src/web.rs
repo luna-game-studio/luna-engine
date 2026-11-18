@@ -284,20 +284,23 @@ fn gate_app(jit: u32, library: Option<LinkedModule>) -> (luna::App, luna::Entity
     (app, first)
 }
 
-/// The median over 20 batches of 10 frames of `app`, in milliseconds per frame, after three
-/// warm-up frames; the module's entry in `script.list`; and the `x` of `first`'s `component`
-/// (whose first field is an f32 `x`) after them.
+/// The median over 20 batches of `app`'s frames, in milliseconds per frame, after three
+/// warm-up frames: a batch runs at least 10 frames and at least 20 ms, so that a tick of the
+/// page's clock (100 µs in Chrome) is at most half a percent of it. With the module's entry in
+/// `script.list`, and the `x` of `first`'s `component` (whose first field is an f32 `x`) after
+/// them.
 fn gate_ms(app: &mut luna::App, first: luna::Entity, component: &str) -> serde_json::Value {
     for _ in 0..3 {
         app.update();
     }
     let mut batches: Vec<f64> = (0..20)
         .map(|_| {
-            let t = now();
-            for _ in 0..10 {
+            let (t, mut frames) = (now(), 0);
+            while frames < 10 || now() - t < 20.0 {
                 app.update();
+                frames += 1;
             }
-            (now() - t) / 10.0
+            (now() - t) / f64::from(frames)
         })
         .collect();
     batches.sort_by(f64::total_cmp);
@@ -337,10 +340,9 @@ fn heap_app(jit: u32, library: Option<LinkedModule>) -> (luna::App, Vec<luna::En
 
 /// Runs `frames` frames of the heap fixture, then times it as [`gate_ms`] does: the median
 /// milliseconds per frame, the module's entry in `script.list`, and the FNV-1a hash of its rows
-/// after.
+/// before the timed frames, whose count depends on the time they take.
 fn heap_ms(app: &mut luna::App, rows: &[luna::Entity], frames: u32) -> serde_json::Value {
     (0..frames).for_each(|_| app.update());
-    let mut gate = gate_ms(app, rows[0], "heap::Body");
     let body = app.registry.component_id_by_name("heap::Body");
     let body = body.expect("registered");
     let fnv = |h: u64, b: &u8| (h ^ u64::from(*b)).wrapping_mul(0x100000001b3);
@@ -350,6 +352,7 @@ fn heap_ms(app: &mut luna::App, rows: &[luna::Entity], frames: u32) -> serde_jso
         let row = unsafe { std::slice::from_raw_parts(p, 12) };
         row.iter().fold(h, fnv)
     });
+    let mut gate = gate_ms(app, rows[0], "heap::Body");
     gate["hash"] = serde_json::json!(format!("{hash:016x}"));
     gate
 }
@@ -361,8 +364,8 @@ fn listed(app: &mut luna::App) -> serde_json::Value {
 }
 
 /// Times a 100k-row two-column script system on the browser backend, in an App of its own with
-/// only the script host. Returns the JSON of `ms`, the median over 20 batches of 10 frames in
-/// milliseconds per frame after three warm-up frames, the module's `backend`, and `x`, the
+/// only the script host. Returns the JSON of `ms`, the median over 20 batches of frames in
+/// milliseconds per frame after three warm-up frames ([`gate_ms`]), the module's `backend`, and `x`, the
 /// first row's position after them; and `luna`, the same system sandboxed on `luna-js`, its
 /// median over 5 frames after one. The browser smoke calls it from the page.
 #[wasm_bindgen]

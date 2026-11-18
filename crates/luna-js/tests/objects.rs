@@ -105,24 +105,30 @@ fn an_object_deleting_and_redefining_many_properties_gets_a_shape_of_its_own() {
     }
     assert!(rt.heap.get(&rt.shape(&churned)).is_shared());
 
-    // A few changes keep the shapes shared: the same changes lead to the same shape.
-    let (a, b) = (rt.name("a"), rt.name("b"));
+    // A few changes of attributes keep the shapes shared: the same changes lead to the same
+    // shape.
+    let b = rt.name("b");
+    let enumerable = |on| Descriptor {
+        enumerable: Some(on),
+        ..Descriptor::default()
+    };
     for object in [&churned, &calm] {
-        assert!(rt.delete(object, a.atom()).unwrap());
-        let hidden = Descriptor {
-            enumerable: Some(false),
-            ..Descriptor::default()
-        };
-        assert!(rt.define_own_property(object, &b, &hidden).unwrap());
+        assert!(
+            rt.define_own_property(object, &b, &enumerable(false))
+                .unwrap()
+        );
     }
     assert!(Ref::ptr_eq(&rt.shape(&churned), &rt.shape(&calm)));
-    assert_eq!(keys(&mut rt, &churned), ["b", "c", "d"]);
+    assert_eq!(keys(&mut rt, &churned), ["a", "b", "c", "d"]);
     assert_eq!(read(&mut rt, &churned, "d"), Some(3));
 
     // Many of them give the object a shape no other object has.
     for round in 0..8 {
-        put(&mut rt, &churned, "a", round);
-        assert!(rt.delete(&churned, a.atom()).unwrap());
+        let on = round % 2 == 0;
+        assert!(
+            rt.define_own_property(&churned, &b, &enumerable(on))
+                .unwrap()
+        );
     }
     let own = rt.shape(&churned);
     assert!(!rt.heap.get(&own).is_shared());
@@ -131,10 +137,17 @@ fn an_object_deleting_and_redefining_many_properties_gets_a_shape_of_its_own() {
     // It then changes in place, and still answers like any object.
     put(&mut rt, &churned, "e", 9);
     assert!(Ref::ptr_eq(&rt.shape(&churned), &own));
-    assert_eq!(keys(&mut rt, &churned), ["b", "c", "d", "e"]);
+    assert_eq!(keys(&mut rt, &churned), ["a", "b", "c", "d", "e"]);
     assert_eq!(read(&mut rt, &churned, "c"), Some(2));
     assert_eq!(read(&mut rt, &churned, "e"), Some(9));
-    assert_eq!(read(&mut rt, &churned, "a"), None);
+    assert_eq!(read(&mut rt, &churned, "x"), None);
+
+    // A deletion gives an object a shape of its own at once, as in QuickJS.
+    let a = rt.name("a");
+    assert!(rt.delete(&calm, a.atom()).unwrap());
+    assert!(!rt.heap.get(&rt.shape(&calm)).is_shared());
+    assert_eq!(keys(&mut rt, &calm), ["b", "c", "d"]);
+    assert_eq!(read(&mut rt, &calm, "a"), None);
 
     // An object with very many properties has one too: finding a shared shape for the next
     // key would compare all of them.

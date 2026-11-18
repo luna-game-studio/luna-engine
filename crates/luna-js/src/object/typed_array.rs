@@ -6,7 +6,7 @@
 
 use super::{Class, Descriptor, Flags, JsObject, Object};
 use crate::atom::{Atom, Key};
-use crate::builtins::array_buffer::View;
+use crate::builtins::array_buffer::{Data, Element, View};
 use crate::heap::Value;
 use crate::runtime::{Exception, Runtime};
 use crate::string::JsString;
@@ -44,6 +44,78 @@ impl Runtime {
         }
         let length = self.typed_length(view)?;
         (index < length as f64).then_some(index as usize)
+    }
+
+    /// The element `index` of `object` when it is a typed array of Numbers over a buffer of
+    /// its own or the host's that has the element: what `[[Get]]` gives, without a key.
+    #[inline]
+    pub(crate) fn typed_element(&self, object: &Value, index: i32) -> Option<Value> {
+        let Class::TypedArray(view) = self.heap.payload::<JsObject>(object)?.class() else {
+            return None;
+        };
+        let bytes = match &self.buffer(&view.buffer).data {
+            Data::Owned(bytes) => &bytes[..],
+            Data::External(external) => external.bytes(),
+            _ => return None,
+        };
+        let at = element_at(view, bytes.len(), index)?;
+        let read = |n: usize| &bytes[at..at + n];
+        let int = |int: i32| Some(Value::int32(int));
+        match view.element {
+            Element::Float32 => {
+                let x = f32::from_le_bytes(read(4).try_into().ok()?);
+                Some(crate::builtins::number(f64::from(x)))
+            }
+            Element::Float64 => {
+                let x = f64::from_le_bytes(read(8).try_into().ok()?);
+                Some(crate::builtins::number(x))
+            }
+            Element::Int32 => int(i32::from_le_bytes(read(4).try_into().ok()?)),
+            Element::Uint8 | Element::Uint8Clamped => int(i32::from(bytes[at])),
+            Element::Int8 => int(i32::from(bytes[at].cast_signed())),
+            Element::Int16 => int(i32::from(i16::from_le_bytes(read(2).try_into().ok()?))),
+            Element::Uint16 => int(i32::from(u16::from_le_bytes(read(2).try_into().ok()?))),
+            element => {
+                let mut raw = [0; 8];
+                raw[..element.size()].copy_from_slice(read(element.size()));
+                Some(crate::builtins::number(element.decode(raw)))
+            }
+        }
+    }
+
+    /// Writes the Number `value` to the element `index` of `object`, when it is a typed
+    /// array of Numbers over a writable buffer of its own or the host's that has the element:
+    /// what `[[Set]]` does, without a key. Whether it did.
+    pub(crate) fn set_typed_element(&mut self, object: &Value, index: i32, value: &Value) -> bool {
+        let Some(x) = value.as_number() else {
+            return false;
+        };
+        let Some(Class::TypedArray(view)) =
+            self.heap.payload::<JsObject>(object).map(JsObject::class)
+        else {
+            return false;
+        };
+        let Some((at, size)) = self.element_place(view, index) else {
+            return false;
+        };
+        let (buffer, element) = (view.buffer.clone(), view.element);
+        let raw = element.encode(x);
+        match &mut self.buffer_mut(&buffer).data {
+            Data::Owned(bytes) => bytes[at..at + size].copy_from_slice(&raw[..size]),
+            Data::External(external) => match external.bytes_mut() {
+                Some(bytes) => bytes[at..at + size].copy_from_slice(&raw[..size]),
+                None => return false,
+            },
+            _ => return false,
+        }
+        true
+    }
+
+    /// Where the element `index` of `view` starts in its buffer and its size, when the view
+    /// has the element and its elements are Numbers.
+    fn element_place(&self, view: &View, index: i32) -> Option<(usize, usize)> {
+        let len = self.buffer(&view.buffer).len();
+        Some((element_at(view, len, index)?, view.element.size()))
     }
 
     /// ECMA-262's TypedArrayGetElement: `undefined` for an index the view does not have.
@@ -166,4 +238,21 @@ fn canonical_numeric(string: &JsString) -> Option<f64> {
             .enumerate()
             .all(|(at, byte)| string.unit(at) == Some(u16::from(byte)));
     same.then_some(number)
+}
+
+/// Where the element `index` of `view` starts in a buffer of `len` bytes, when the view has
+/// it and its elements are Numbers: ECMA-262's IsValidIntegerIndex over the view's length.
+#[inline]
+fn element_at(view: &View, len: usize, index: i32) -> Option<usize> {
+    let index = usize::try_from(index).ok()?;
+    if view.element.is_bigint() || view.offset > len {
+        return None;
+    }
+    let size = view.element.size();
+    let count = match view.length {
+        None => (len - view.offset) / size,
+        Some(length) if view.offset + length * size <= len => length,
+        Some(_) => return None,
+    };
+    (index < count).then_some(view.offset + index * size)
 }

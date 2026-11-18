@@ -1435,7 +1435,7 @@ impl Linked {
     /// Function `id` run by `run`, which gets its code and the handle of `call`.
     fn enter(&self, call: &mut Call, id: u32, run: impl FnOnce(&dyn Code, u64) -> i32) -> i32 {
         match self.part(id) {
-            Some(p) => with_handle(call, |h| run(&*p.code, h)),
+            Some(p) => crate::timing::compiled(|| with_handle(call, |h| run(&*p.code, h))),
             None => status::NOT_FOUND,
         }
     }
@@ -1926,7 +1926,7 @@ impl HostScope for Call<'_> {
             let scope = unsafe { &mut *self.scope };
             host.enter(Some(scope), |e| e.call_script(function, args))
         } else {
-            host.engine.call_script(function, args)
+            crate::timing::trampoline(|| host.engine.call_script(function, args))
         };
         match r {
             Ok(bytes) => {

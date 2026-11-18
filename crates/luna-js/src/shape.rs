@@ -15,6 +15,7 @@ use crate::limits::CELLS_PER_UNIT;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::atom::{Atom, Name};
 use crate::heap::{Accounted, Copier, Heap, Kind, Ref, References, Trace, Tracer, Value};
@@ -100,10 +101,25 @@ impl Hasher for IdHasher {
 /// Above this many properties a shape finds a key through a map.
 const LINEAR: usize = 8;
 
+/// The identity the next shape, or the next change of a shape of an object's own, takes.
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+fn next_id() -> u64 {
+    NEXT_ID.fetch_add(1, Ordering::Relaxed)
+}
+
 /// A prototype and a list of property keys with their attributes.
 pub struct Shape {
+    /// What inline caches tell shapes apart by: never another shape's, and a new one at each
+    /// change of a shape of an object's own.
+    id: u64,
     proto: Value,
     props: Vec<Prop>,
+    /// The shared shapes made from this one by adding a property: each has this one's
+    /// properties and one more. Weak, as the runtime's list of shapes is. Boxed, so that a
+    /// shape without any takes one word for them.
+    #[allow(clippy::box_collection)]
+    transitions: Option<Box<Vec<Ref<Shape>>>>,
     /// The slot of each key, once there are more than a scan finds quickly.
     index: Option<AtomMap<u32>>,
     /// A hash of the prototype and the list, by which a shared shape is found.
@@ -111,12 +127,17 @@ pub struct Shape {
     shared: bool,
 }
 
+/// The most shapes made from a shape by adding a property that it keeps a list of.
+const TRANSITIONS: usize = 8;
+
 impl Accounted for Shape {
-    const SIZE: u64 = 104;
+    const SIZE: u64 = 120;
 
     fn extra(&self) -> u64 {
         let per_prop = if self.index.is_some() { 40 } else { 24 };
-        per_prop * self.props.len() as u64
+        let transitions = self.transitions.as_ref();
+        let transitions = transitions.map_or(0, |list| 24 + 8 * list.capacity() as u64);
+        per_prop * self.props.len() as u64 + transitions
     }
 }
 
@@ -127,6 +148,10 @@ impl Trace for Shape {
     fn trace(&self, tracer: &mut Tracer<'_>) {
         // The keys refer to strings and symbols, which hold no reference a cycle needs.
         tracer.value(&self.proto);
+        self.transitions
+            .iter()
+            .flat_map(|list| list.iter())
+            .for_each(|shape| tracer.weak(shape));
     }
 
     const COPIES: bool = true;
@@ -160,8 +185,10 @@ impl Shape {
             mix_prop(hash, prop.key.atom(), prop.flags)
         });
         let mut shape = Shape {
+            id: next_id(),
             proto,
             props,
+            transitions: None,
             index: None,
             hash,
             shared,
@@ -175,6 +202,12 @@ impl Shape {
         let slots = self.props.iter().zip(0..);
         self.index = (self.props.len() > LINEAR)
             .then(|| slots.map(|(prop, slot)| (prop.key.atom(), slot)).collect());
+    }
+
+    /// The shape's identity: equal for two shapes only when they are one, and new each time
+    /// a shape of an object's own changes.
+    pub fn id(&self) -> u64 {
+        self.id
     }
 
     /// The prototype: an object or `null`.
@@ -229,6 +262,7 @@ impl Shape {
 
     fn own(&mut self) {
         assert!(!self.shared, "a shared shape never changes");
+        self.id = next_id();
     }
 
     pub(crate) fn push(&mut self, key: Name, flags: Flags) {
@@ -414,20 +448,49 @@ impl Shapes {
     ) -> Ref<Shape> {
         self.sweep(heap);
         let from = heap.get(shape);
+        // A transition made before: its shape's last property is the one added. One a cycle
+        // pass freed is let go.
+        let made = |next: &Ref<Shape>| {
+            next.has_payload()
+                && heap
+                    .get(next)
+                    .props
+                    .last()
+                    .is_some_and(|prop| prop.key.atom() == key.atom() && prop.flags == flags)
+        };
+        if let Some(next) = from
+            .transitions
+            .iter()
+            .flat_map(|list| list.iter())
+            .find(|next| made(next))
+        {
+            return next.clone();
+        }
         let hash = mix_prop(from.hash, key.atom(), flags);
         let last = Some((key.atom(), flags));
-        if let Some(found) = self.find(heap, hash, |other| other.is(&from.proto, &from.props, last))
-        {
-            return found;
-        }
-        let mut props = from.props.clone();
-        props.push(Prop {
-            key: key.clone(),
-            flags,
+        let found = self.find(heap, hash, |other| other.is(&from.proto, &from.props, last));
+        let next = found.unwrap_or_else(|| {
+            let from = heap.get(shape);
+            let mut props = from.props.clone();
+            props.push(Prop {
+                key: key.clone(),
+                flags,
+            });
+            let next = Shape::new(from.proto.clone(), props, true);
+            debug_assert_eq!(next.hash, hash);
+            self.insert(heap, next)
         });
-        let shape = Shape::new(from.proto.clone(), props, true);
-        debug_assert_eq!(shape.hash, hash);
-        self.insert(heap, shape)
+        // The first few shapes made from this one are kept; past them a shape is found by its
+        // hash, whose probes past the fourth are charged.
+        let transitions = heap.get_mut(shape).transitions.get_or_insert_default();
+        if transitions.len() == TRANSITIONS {
+            transitions.retain(Ref::has_payload);
+        }
+        if transitions.len() < TRANSITIONS {
+            transitions.push(next.clone());
+            heap.reaccount(shape);
+        }
+        next
     }
 
     /// A copy of `shape` that one object owns and changes in place.

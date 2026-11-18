@@ -263,6 +263,9 @@ impl<'a> Compiler<'a, '_> {
             source: self.source.clone(),
             span: (span.start, span.end),
             globals: Globals::default(),
+            ic: Default::default(),
+            insns: Default::default(),
+            starts: Default::default(),
         })?;
         let captures = captures.into_iter().map(|(outer, _)| outer).collect();
         Ok((code, captures))
@@ -498,6 +501,9 @@ impl<'a> Compiler<'a, '_> {
             source: self.source.clone(),
             span: (span.start, span.end),
             globals: Globals::default(),
+            ic: Default::default(),
+            insns: Default::default(),
+            starts: Default::default(),
         })?;
         let captures = captures.into_iter().map(|(outer, _)| outer).collect();
         Ok((code, captures))

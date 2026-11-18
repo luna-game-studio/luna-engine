@@ -95,6 +95,14 @@ static JSValue gc(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst 
     return JS_UNDEFINED;
 }
 
+/* __now(): a monotonic clock in milliseconds, finer than Date.now(), for timed runs. */
+static JSValue now(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return JS_NewFloat64(ctx, (double)ts.tv_sec * 1e3 + (double)ts.tv_nsec / 1e6);
+}
+
 /* print(...values): a line of the values as strings, a space between them. */
 static JSValue print(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
@@ -211,8 +219,9 @@ static void constructor_of(JSContext *ctx, JSValueConst thrown, Text *name)
 }
 
 /* Runs the `len` bytes of `source`, which a zero byte follows, as a script of a new
-   realm, then the jobs it queued. The caller frees `outcome` with luna_oracle_free. */
-void luna_oracle_run(const char *source, size_t len, Outcome *outcome)
+   realm, then the jobs it queued; a timed run's realm also has `__now`. The caller frees
+   `outcome` with luna_oracle_free. */
+void luna_oracle_run(const char *source, size_t len, int timed, Outcome *outcome)
 {
     Asked asking = {0, time(NULL), 0};
     JSRuntime *rt = JS_NewRuntime();
@@ -225,12 +234,16 @@ void luna_oracle_run(const char *source, size_t len, Outcome *outcome)
     if (!ctx || JS_AddIntrinsicIntl(ctx))
         abort();
     JS_SetMemoryLimit(rt, (size_t)1 << 30);
-    JS_SetInterruptHandler(rt, asked, &asking);
+    /* A timed run is a benchmark that ends: nothing stops it. */
+    if (!timed)
+        JS_SetInterruptHandler(rt, asked, &asking);
     JS_SetModuleLoaderFunc(rt, NULL, load_section, &modules);
     JS_SetContextOpaque(ctx, outcome);
     global = JS_GetGlobalObject(ctx);
     JS_SetPropertyStr(ctx, global, "print", JS_NewCFunction(ctx, print, "print", 0));
     JS_SetPropertyStr(ctx, global, "gc", JS_NewCFunction(ctx, gc, "gc", 0));
+    if (timed)
+        JS_SetPropertyStr(ctx, global, "__now", JS_NewCFunction(ctx, now, "__now", 0));
     JS_FreeValue(ctx, global);
 
     {

@@ -55,7 +55,8 @@ pub(super) fn install(rt: &mut Runtime) {
         Intrinsic::ArrayIteratorPrototype,
         array_iterator.clone().into(),
     );
-    rt.method(&array_iterator, "next", 0, array_iterator_next);
+    let next = rt.method(&array_iterator, "next", 0, array_iterator_next);
+    rt.set_intrinsic(Intrinsic::ArrayIteratorNext, next.into());
     to_string_tag(rt, &array_iterator, "Array Iterator");
 
     let string_iterator = rt.object_with_proto(&iterator_prototype.into());
@@ -152,12 +153,24 @@ fn iteration<T>(
 /// `%ArrayIteratorPrototype%.next()`.
 fn array_iterator_next(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
     let rt = &mut *call.rt;
-    let (target, index, kind) = iteration(rt, &this, "Array Iterator", |class| match class {
+    Ok(match array_iteration_step(rt, &this)? {
+        Some(value) => rt.iterator_result(value, false),
+        None => rt.iterator_result(Value::UNDEFINED, true),
+    })
+}
+
+/// What `%ArrayIteratorPrototype%.next()` gives for the iterator `this`: the next value, or
+/// `None` once it is done, without the result object.
+pub(crate) fn array_iteration_step(
+    rt: &mut Runtime,
+    this: &Value,
+) -> Result<Option<Value>, Exception> {
+    let (target, index, kind) = iteration(rt, this, "Array Iterator", |class| match class {
         Class::ArrayIterator(state) => Some((state.target.clone(), state.index, state.kind)),
         _ => None,
     })?;
     let Some(object) = target.to_ref::<JsObject>() else {
-        return Ok(rt.iterator_result(Value::UNDEFINED, true));
+        return Ok(None);
     };
     // A typed array's length is read from its view, out of bounds a `TypeError`.
     let length = match rt.typed_view(&object) {
@@ -170,12 +183,12 @@ fn array_iterator_next(call: &mut Call<'_>, this: Value, _: &[Value]) -> Complet
         None => rt.length_of(&object)?,
     };
     if index >= length {
-        if let Some(state) = array_state(rt, &this) {
+        if let Some(state) = array_state(rt, this) {
             state.target = Value::UNDEFINED;
         }
-        return Ok(rt.iterator_result(Value::UNDEFINED, true));
+        return Ok(None);
     }
-    if let Some(state) = array_state(rt, &this) {
+    if let Some(state) = array_state(rt, this) {
         state.index = index + 1;
     }
     let key = match u32::try_from(index) {
@@ -190,7 +203,7 @@ fn array_iterator_next(call: &mut Call<'_>, this: Value, _: &[Value]) -> Complet
             rt.new_array(vec![key, element]).into()
         }
     };
-    Ok(rt.iterator_result(value, false))
+    Ok(Some(value))
 }
 
 fn array_state<'a>(rt: &'a mut Runtime, this: &'a Value) -> Option<&'a mut ArrayIteration> {

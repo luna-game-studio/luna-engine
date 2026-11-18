@@ -46,6 +46,8 @@ pub(crate) struct Host {
     replicas: Mutex<Vec<Arc<Host>>>,
     /// Set on a replica: counts it while it lives.
     _live: Option<Live>,
+    /// The interpreted time of the calls into the module and its replicas.
+    pub(crate) timing: Arc<crate::timing::Timing>,
 }
 
 impl Host {
@@ -65,7 +67,8 @@ impl Host {
         let shared = Arc::new(shared);
         let engine =
             crate::backend::engine(backend, program.clone(), shared.clone(), sandbox, strings)?;
-        Ok(Host::with(name, engine, program, shared, None))
+        let timing = Arc::default();
+        Ok(Host::with(name, engine, program, shared, None, timing))
     }
 
     fn with(
@@ -74,6 +77,7 @@ impl Host {
         program: Arc<Program>,
         shared: Arc<Shared>,
         live: Option<Live>,
+        timing: Arc<crate::timing::Timing>,
     ) -> Host {
         Host {
             name: name.to_string(),
@@ -89,6 +93,7 @@ impl Host {
             entry: OnceLock::new(),
             replicas: Mutex::new(Vec::new()),
             _live: live,
+            timing,
         }
     }
 
@@ -108,7 +113,8 @@ impl Host {
             };
             let engine = engine.map_err(|why| (status::FAILED, why))?;
             let live = Some(Live::new(&self.name));
-            let replica = Host::with(&self.name, engine, self.program.clone(), shared, live);
+            let (program, timing) = (self.program.clone(), self.timing.clone());
+            let replica = Host::with(&self.name, engine, program, shared, live, timing);
             let replica = Arc::new(replica);
             Host::adopt(&replica, self.library.get().cloned());
             let mut scope = Scope::Replay {
@@ -197,10 +203,10 @@ impl Host {
         let _call = self.call.lock().unwrap_or_else(|e| e.into_inner());
         *self.running.lock().unwrap() = Some(me);
         let engine = &*self.engine;
-        let r = match scope {
+        let r = self.timing.call(|| match scope {
             Some(scope) => self.shared.enter(scope, || f(engine)),
             None => f(engine),
-        };
+        });
         *self.running.lock().unwrap() = None;
         r.map_err(|(code, why)| (code, self.program.remap(why)))
     }

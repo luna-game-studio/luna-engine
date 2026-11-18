@@ -156,6 +156,14 @@ impl App {
                     "an invocation needs a capability `id`".into(),
                 ))
             };
+            for sink in self.capabilities.sinks() {
+                sink(ticket, &result);
+            }
+            // Any system reads the channel, a script module's among them.
+            let mut result = result;
+            if let Some(id) = request["id"].as_str() {
+                self.capabilities.for_scripts(id, &mut result);
+            }
             post(&mut self.registry, ticket, &result);
         }
     }

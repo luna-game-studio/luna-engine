@@ -900,6 +900,14 @@ impl App {
         self.capabilities.to_json()
     }
 
+    /// [`App::invoke`] for a script: the result without what only the host may see (see
+    /// [`ModuleContext::script_view`](crate::ModuleContext::script_view)).
+    pub fn invoke_for_scripts(&mut self, id: &str, args: Value) -> Result<Value, CapError> {
+        let mut result = self.invoke(id, args);
+        self.capabilities.for_scripts(id, &mut result);
+        result
+    }
+
     /// Runs the capability `id` with JSON arguments. A handler that panics faults its module
     /// and returns [`CapError::Panic`]; an error it returns does not.
     pub fn invoke(&mut self, id: &str, args: Value) -> Result<Value, CapError> {

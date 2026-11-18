@@ -2,7 +2,11 @@ use std::time::{Duration, Instant};
 
 use luna_agent_link::AgentLink;
 use luna_app::testing::{check_capabilities, check_module};
-use luna_app::{App, CapabilityDesc, Effects, Module, ModuleContext, ModuleError, ModuleManifest};
+use luna_app::{
+    App, CapabilityDesc, Effects, InvokeResult, Module, ModuleContext, ModuleError, ModuleManifest,
+    invoke_result,
+};
+use luna_ecs::Component;
 use luna_mcp::link::{EngineLink, LinkConfig};
 use serde_json::{Value, json};
 use tokio::runtime::Runtime;
@@ -189,4 +193,45 @@ fn the_bridge_s_search_and_docs_come_from_the_engine_s_doc_store() {
         described.structured_content.unwrap()["module"],
         "luna.agent_link"
     );
+}
+
+#[test]
+fn an_agent_s_script_list_has_interpreted_time_and_the_channel_s_copy_does_not() {
+    // The timing is for agents and the developer; any system reads the channel, a script
+    // module's among them.
+    let rt = Runtime::new().unwrap();
+    let link = bind(&rt, 0);
+    let mut app = app_linked_to(link.local_addr().port());
+    app.add_module(luna_script::ScriptHost).unwrap();
+    let manifest = "[module t.timed]\nversion = \"0.1.0\"\n";
+    luna_script::load_files(&mut app, manifest, "main.js", [("main.js", "")]).unwrap();
+    run_until(&mut app, "the catalog", |_| {
+        has_capability(&link, "script.list")
+    });
+    let channel = app.registry.channel_id(InvokeResult::NAME).unwrap();
+    let mut cursor = app.registry.channel_cursor(channel);
+    let bridge = link.clone();
+    let call = rt.spawn(async move {
+        bridge
+            .invoke("script.list", json!({}))
+            .await
+            .map_err(|e| e.to_string())
+    });
+    run_until(&mut app, "the invoke", |_| call.is_finished());
+    let replied = rt.block_on(call).unwrap().unwrap();
+    assert!(
+        replied["scripts"][0]["interpreted_ms"].is_number(),
+        "{replied}"
+    );
+    let posted: Vec<_> = app
+        .registry
+        .read_events(&mut cursor)
+        .unwrap()
+        .map(|event| invoke_result(&event))
+        .collect();
+    let [(_, Ok(copy))] = &posted[..] else {
+        panic!("one result on the channel: {posted:?}");
+    };
+    assert_eq!(copy["scripts"][0]["name"], "t.timed");
+    assert!(copy["scripts"][0].get("interpreted_ms").is_none(), "{copy}");
 }

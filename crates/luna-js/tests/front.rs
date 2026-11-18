@@ -714,7 +714,14 @@ fn every_property_call_and_operator_site_has_a_feedback_slot() {
             "Dec",
             "ToNumeric",
         ];
-        let property = ["GetField", "SetField", "GetElem", "SetElem", "In"];
+        let property = [
+            "GetField",
+            "SetField",
+            "GetElem",
+            "SetElem",
+            "In",
+            "DefineField",
+        ];
         let global = ["GetGlobal", "GetGlobalOrUndefined", "SetGlobal"];
         let call = ["Call", "Construct", "TailCall"];
         if operator.contains(&name) {

@@ -227,14 +227,14 @@ fn find_breaks(units: &[u16], granularity: Granularity) -> (Vec<u32>, Vec<bool>)
 }
 
 /// `Intl.Segmenter.prototype.segment(string)`: a Segments object. Finding its segments is
-/// charged a unit per [`super::TEXT_UNITS`] code units, and the list counts against the
-/// memory cap.
+/// charged a unit per half of [`super::TEXT_UNITS`] code units (a dictionary walk over CJK
+/// text takes twice a comparison's time), and the list counts against the memory cap.
 fn segment(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     let granularity = segmenter_of(call.rt, &this, "segment")?.granularity;
     let rt = &mut *call.rt;
     let string = rt.to_string(&arg(args, 0))?;
     let length = string.len() as u64;
-    rt.charge(super::DATA_UNITS + length / super::TEXT_UNITS)?;
+    rt.charge(super::DATA_UNITS + 2 * length / super::TEXT_UNITS)?;
     let room = rt.room(length * 7 + 8)?;
     let units: Vec<u16> = string.units().collect();
     let (breaks, word_like) = find_breaks(&units, granularity);

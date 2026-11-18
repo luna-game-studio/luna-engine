@@ -291,7 +291,7 @@ const HELD_PER_UNIT: u64 = 40;
 
 /// The non-starters a unit of fuel pays for beside the code units: ICU4X reorders a run of
 /// them and looks for contractions across it.
-const NON_STARTERS_PER_UNIT: u64 = 4;
+const NON_STARTERS_PER_UNIT: u64 = 1;
 
 /// The most non-starters in a row a compared text keeps, as UAX #15's stream-safe text format
 /// has it: ICU4X's collator reorders and matches contractions across a run whole, in time

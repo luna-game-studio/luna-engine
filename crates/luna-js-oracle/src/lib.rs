@@ -49,7 +49,54 @@ pub struct Outcome {
 /// without QuickJS's sources, naming the script that fetches them, and when the program
 /// did not end.
 pub fn run(source: &str) -> Result<Outcome, String> {
-    quickjs::run(source)
+    quickjs::run(source, false)
+}
+
+/// [`run`] without a bound on the program's time, with `__now` in its realm: for a benchmark
+/// that ends by itself.
+pub fn run_unstopped(source: &str) -> Result<Outcome, String> {
+    quickjs::run(source, true)
+}
+
+/// What a timed run measured: each frame's milliseconds, and the outcome.
+#[derive(Debug, Clone)]
+pub struct Timed {
+    pub frames: Vec<f64>,
+    pub outcome: Outcome,
+}
+
+/// The program a timed run runs: `source`, which defines `frame()`, then 10 frames to warm
+/// up and `frames` frames each timed with the realm's `__now()`, a monotonic clock in
+/// milliseconds; the times are printed on the last line. The same text times a program on
+/// another engine whose realm has `__now`.
+pub fn timed_program(source: &str, frames: usize) -> String {
+    format!(
+        "{source}\n;(function () {{\n\
+         for (let k = 0; k < 10; k++) frame();\n\
+         const times = [];\n\
+         for (let k = 0; k < {frames}; k++) {{ const t = __now(); frame(); times.push(__now() - t); }}\n\
+         print(times.join(' '));\n}})();\n"
+    )
+}
+
+/// Runs [`timed_program`] of `source` on official QuickJS, whose realm has `print`, `gc` and
+/// `__now`: the frames' times, and what else it printed before them.
+pub fn run_timed(source: &str, frames: usize) -> Result<Timed, String> {
+    let mut outcome = quickjs::run(&timed_program(source, frames), true)?;
+    if outcome.ended != Ended::Normal {
+        return Err(format!(
+            "the timed run ended {:?}: {}",
+            outcome.ended, outcome.printed
+        ));
+    }
+    let printed = outcome.printed.trim_end().to_string();
+    let (before, last) = printed.rsplit_once('\n').unwrap_or(("", &printed));
+    let frames = last
+        .split(' ')
+        .map(|time| time.parse().map_err(|_| format!("not a time: {time}")))
+        .collect::<Result<_, _>>()?;
+    outcome.printed = before.to_string();
+    Ok(Timed { frames, outcome })
 }
 
 /// What official QuickJS made of a source it compiled without running it.
@@ -84,14 +131,14 @@ mod quickjs {
     use super::*;
 
     pub fn compile(_: &[u8], _: bool) -> Result<Compiled, String> {
-        run("").map(|_| Compiled::Compiled)
+        run("", false).map(|_| Compiled::Compiled)
     }
 
     pub fn compile_all(_: &[(&[u8], bool)]) -> Result<usize, String> {
-        run("").map(|_| 0)
+        run("", false).map(|_| 0)
     }
 
-    pub fn run(_: &str) -> Result<Outcome, String> {
+    pub fn run(_: &str, _: bool) -> Result<Outcome, String> {
         let named = std::env::var_os("LUNA_JS_SOURCES").map(PathBuf::from);
         Err(match sources_in(named) {
             Err(missing) => missing,
@@ -146,7 +193,7 @@ mod quickjs {
             modules: *const c_int,
             count: usize,
         ) -> usize;
-        fn luna_oracle_run(source: *const c_char, len: usize, outcome: *mut Raw);
+        fn luna_oracle_run(source: *const c_char, len: usize, timed: c_int, outcome: *mut Raw);
         fn luna_oracle_free(outcome: *mut Raw);
         fn tzset();
     }
@@ -205,14 +252,19 @@ mod quickjs {
         })
     }
 
-    pub fn run(source: &str) -> Result<Outcome, String> {
+    pub fn run(source: &str, timed: bool) -> Result<Outcome, String> {
         utc();
         let text = CString::new(source).map_err(|_| "the program has a zero byte")?;
         let mut raw = std::mem::MaybeUninit::<Raw>::uninit();
         // SAFETY: `text` is `source` with the zero byte QuickJS reads after it, and
         // `luna_oracle_run` writes every field of `raw` before it returns.
         let raw = unsafe {
-            luna_oracle_run(text.as_ptr(), source.len(), raw.as_mut_ptr());
+            luna_oracle_run(
+                text.as_ptr(),
+                source.len(),
+                c_int::from(timed),
+                raw.as_mut_ptr(),
+            );
             raw.assume_init_mut()
         };
         let printed = raw.printed.text();

@@ -103,6 +103,9 @@ pub struct JsObject {
     reshapes: u8,
     /// Whether the prototype can never change: `%Object.prototype%`'s.
     fixed_proto: bool,
+    /// Whether an inline cache reads through the object as a prototype: a change of its
+    /// shape starts a new prototype epoch.
+    pub(crate) watched: bool,
 }
 
 impl JsObject {
@@ -122,6 +125,20 @@ impl JsObject {
 
     pub(crate) fn set_extensible(&mut self, extensible: bool) {
         self.extensible = extensible;
+    }
+
+    /// The value of each data property and the accessor of each accessor, by slot.
+    pub(crate) fn slots(&self) -> &[Value] {
+        &self.slots
+    }
+
+    pub(crate) fn slots_mut(&mut self) -> &mut [Value] {
+        &mut self.slots
+    }
+
+    /// Whether properties can be added.
+    pub(crate) fn extensible(&self) -> bool {
+        self.extensible
     }
 
     /// The elements, when the object is an array that keeps them out of its shape.
@@ -219,6 +236,7 @@ impl Trace for JsObject {
             extensible: self.extensible,
             reshapes: self.reshapes,
             fixed_proto: self.fixed_proto,
+            watched: false,
         }
     }
 }
@@ -507,6 +525,7 @@ impl Runtime {
             extensible: true,
             reshapes: 0,
             fixed_proto: false,
+            watched: false,
         })
     }
 
@@ -674,6 +693,7 @@ impl Runtime {
 
     /// Adds a property the object does not have, with what its slot holds.
     pub(crate) fn add_property(&mut self, object: &Object, key: &Name, flags: Flags, slot: Value) {
+        self.reshaped(object);
         let shape = self.shape(object);
         let (shared, count) = {
             let shape = self.heap.get(&shape);
@@ -691,21 +711,14 @@ impl Runtime {
         self.heap.reaccount(object);
     }
 
+    /// Deletes the property in `slot`: the object gets a shape of its own, as in QuickJS.
     fn remove_property(&mut self, object: &Object, slot: u32) {
-        match self.shape_to_change(object) {
-            Some(own) => {
-                self.heap.get_mut(&own).remove(slot);
-                self.heap.reaccount(&own);
-            }
-            None => {
-                let shape = self.shape(object);
-                let shape = self.heap.get(&shape);
-                let mut props = shape.props().to_vec();
-                props.remove(slot as usize);
-                let proto = shape.proto().clone();
-                self.share_shape(object, &proto, props);
-            }
-        }
+        self.reshaped(object);
+        let own = self.own_shape(object);
+        // The keys after it move down and the index is built again: a unit for each 4.
+        self.owed += self.heap.get(&own).len() as u64 / 4;
+        self.heap.get_mut(&own).remove(slot);
+        self.heap.reaccount(&own);
         self.heap.get_mut(object).slots.remove(slot as usize);
         self.heap.reaccount(object);
     }
@@ -727,7 +740,9 @@ impl Runtime {
             count += 1;
         }
         if gone.contains(&true) {
+            self.reshaped(object);
             let shape = self.own_shape(object);
+            self.owed += self.heap.get(&shape).len() as u64 / 4;
             self.heap.get_mut(&shape).remove_all(&gone);
             self.heap.reaccount(&shape);
             let mut slots = gone.iter();
@@ -741,6 +756,7 @@ impl Runtime {
     }
 
     fn reflag_property(&mut self, object: &Object, slot: u32, flags: Flags) {
+        self.reshaped(object);
         match self.shape_to_change(object) {
             Some(own) => self.heap.get_mut(&own).reflag(slot, flags),
             None => {
@@ -792,6 +808,7 @@ impl Runtime {
             self.charge(1)?;
             above = self.proto(&ancestor).to_ref();
         }
+        self.reshaped(object);
         match self.shape_to_change(object) {
             Some(own) => self.heap.get_mut(&own).set_proto(proto.clone()),
             None => {

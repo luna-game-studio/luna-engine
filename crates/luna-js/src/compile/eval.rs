@@ -645,6 +645,9 @@ impl<'a> Compiler<'a, '_> {
             source: self.source.clone(),
             span: (program.span.start, program.span.end),
             globals,
+            ic: Default::default(),
+            insns: Default::default(),
+            starts: Default::default(),
         })?;
         let regs = std::mem::take(&mut self.outside.as_mut().expect("an eval's scope").regs);
         Ok((code, regs))

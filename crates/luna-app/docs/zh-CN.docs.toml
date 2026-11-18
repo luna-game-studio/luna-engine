@@ -87,10 +87,10 @@ source = "025532da7157c34f"
 summary = "带 `ticket` 的那次调用的结果：`status` 取自状态码表。"
 keywords = ["调用结果", "状态码"]
 details = '''
-带 `ticket` 的那次调用的结果：`status` 取自状态码表。`status` 为 0 时负载是 JSON 输出，否则是 `{"message"}`（未知能力时为 `{"unknown", "suggestions"}`）。
+带 `ticket` 的那次调用的结果：`status` 取自状态码表。`status` 为 0 时负载是 JSON 输出，否则是 `{"message"}`（未知能力时为 `{"unknown", "suggestions"}`）。任何系统都能读这个通道，脚本模块的系统也不例外，所以输出是脚本可以看到的部分：不含能力只留给宿主的内容（`script.list` 的 `interpreted_ms`）。宿主自己的读取方（例如 agent link）在 invoke 边界得到完整结果。
 '''
 examples.1.title = "从游标读取通道的事件；保留 `next` 供下次读取"
-source = "ef24fd092e84ffd1"
+source = "601db0bd339a5980"
 
 ["luna.core"]
 summary = "`luna.core` 的单例。"

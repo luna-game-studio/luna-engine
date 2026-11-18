@@ -83,7 +83,7 @@ impl<'a> Compiler<'a, '_> {
             Statement::ExpressionStatement(statement) => match self.f().completion {
                 // The value of the script or eval that the statement is last in.
                 Some(completion) => self.expr(&statement.expression, completion)?,
-                None => _ = self.value(&statement.expression)?,
+                None => self.effect(&statement.expression)?,
             },
             Statement::VariableDeclaration(declaration) => self.declaration(declaration)?,
             Statement::BlockStatement(block) => self.block(block)?,
@@ -378,7 +378,7 @@ impl<'a> Compiler<'a, '_> {
         self.bind(next);
         copy(self);
         if let Some(update) = &for_loop.update {
-            self.value(update)?;
+            self.effect(update)?;
         }
         self.jump(Op::Jump, None, top);
         self.end_loop(done);
