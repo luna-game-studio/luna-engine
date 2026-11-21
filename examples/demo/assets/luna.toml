@@ -44,8 +44,7 @@ ImageImport = { max_size = 4096 }
 ImageImport = { max_size = 2048 }
 
 # The demo's own script module, compiled in a release build: natively its library from
-# `luna-demo module build --release`, on the web linked in. A debug build runs it through the
-# typed tier.
+# `luna-demo module build --release`, on the web linked in.
 [module."example.counter_js"]
 path = "modules/counter"
 form = "compiled"

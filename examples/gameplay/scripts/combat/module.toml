@@ -1,9 +1,9 @@
-# The combat module's manifest as a TypeScript script module, read before any of its code runs.
+# The combat module's manifest, read before any of its JavaScript runs.
 # It registers the Rust module's components, so its docs are the Rust module's.
 [module]
 name = "game.combat"
 version = "0.1.0"
-script = "combat.ts"
+script = "combat.js"
 docs = "../../docs"
 
 [requires]

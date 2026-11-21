@@ -71,4 +71,4 @@ impl luna_abi::HotModule for ArmorRust {
     }
 }
 
-luna_abi::luna_module!(ArmorRust, manifest = "armor.luna", script = "armor.js");
+luna_abi::luna_module!(ArmorRust, manifest = "module.toml", script = "armor.js");

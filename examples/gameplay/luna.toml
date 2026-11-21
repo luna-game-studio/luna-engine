@@ -1,6 +1,5 @@
 # The gameplay example as a project: the engine modules its damage zone needs and its own
-# script module, `game.combat`, compiled in a release build (`luna-module build --release`
-# builds its library) and run through the typed tier in a debug build.
+# script module, `game.combat`. `luna-module build --release` builds its shared library.
 [project]
 name = "Gameplay"
 version = "0.1.0"

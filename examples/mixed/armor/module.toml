@@ -1,8 +1,8 @@
 # The armor module's manifest, read before any of its code runs: one module of Rust (`src/`)
-# and TypeScript (its entry file `armor.ts` beside it) in the crate `luna-example-armor`. The
-# Rust part declares `Armor` and `Regen`, the TypeScript part `Health` and `Hit`.
+# and JavaScript (its entry file `armor.js` beside it) in the crate `luna-example-armor`. The
+# Rust part declares `Armor` and `Regen`, the script part `Health` and `Hit`.
 [module]
 name = "game.armor"
 version = "0.1.0"
-script = "armor.ts"
+script = "armor.js"
 docs = "docs"

@@ -259,7 +259,7 @@ The script host does the same on behalf of a script module (§6): it adds the sc
 
 ## 6. As a script module
 
-Same data contract, same systems, as a script module that `luna.script` loads at runtime on every target, the web included ([scripting.md](scripting.md)). Its manifest, `scripts/combat/module.toml`, is the hot module's with `script = "combat.ts"` in place of `library` and without `abi` (scripts do not speak the C ABI), and with two more differences: the docs are the Rust module's (`docs = "../../docs"`), since the contract is, and `luna.core` is a requirement, because the systems import `FixedTime` from its contract module:
+The JavaScript module exposes the same data and systems. Its `scripts/combat/module.toml` names `combat.js` as its script. The module shares the Rust module's docs and requires `luna.core` for the imported `FixedTime` component. [Script modules](scripting.md)
 
 ```toml
 [requires]

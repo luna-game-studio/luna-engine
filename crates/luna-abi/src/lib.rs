@@ -1078,7 +1078,7 @@ pub mod rt {
 /// and sends systems from [`COMPILED_IDS`] up to the table.
 ///
 /// A module crate of Rust and JavaScript, whose build script compiles the script part with
-/// `luna_js2rs::build`, names its entry file instead, `script = "<entry>.ts"`: the macro includes
+/// `luna_js2rs::build`, names its entry file, `script = "<entry>.js"`: the macro includes
 /// `OUT_DIR/luna_compiled.rs` (the compiled functions, and the module `ts` of the script
 /// part's components and exported functions in Rust) and passes its table as `compiled`.
 ///

@@ -24,6 +24,18 @@ luna_abi::layout! {
 
 pub mod script;
 
+luna_abi::record! {
+    /// The input and output of `t.edges.v1` `twice`.
+    pub struct TwiceX = "t.edges.v1::X" { x: f64 }
+}
+
+luna_abi::api! {
+    /// The Rust part's table: `twice` calls the script part's `twice` of `x`.
+    pub mod t_edges_v1 = "t.edges.v1", minor 0 {
+        0 => #[since(0)] #[thread(chunk)] #[status(OK)] fn twice(TwiceX) -> TwiceX;
+    }
+}
+
 /// How many times the Rust part's `unload` ran in this process.
 pub static UNLOADS: AtomicU32 = AtomicU32::new(0);
 
@@ -93,7 +105,7 @@ impl luna_abi::HotModule for EdgesRust {
             examples: &[],
         };
         host.register_capability(&twice.to_json(), TWICE)?;
-        host.provide_api(include_str!("../api/t.edges.v1.luna"), API)?;
+        host.provide_api(&t_edges_v1::table(), API)?;
         Ok(())
     }
 
@@ -146,4 +158,4 @@ impl luna_abi::HotModule for EdgesRust {
     }
 }
 
-luna_abi::luna_module!(EdgesRust, manifest = "edges.luna", script = "edges.js");
+luna_abi::luna_module!(EdgesRust, manifest = "module.toml", script = "edges.js");

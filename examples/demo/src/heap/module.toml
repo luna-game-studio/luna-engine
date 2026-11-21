@@ -1,4 +1,4 @@
-# The typed tier's page check of objects, arrays, maps, captures, module cells and `try`,
+# The browser's compiled script check of objects, arrays, maps, captures, module cells and `try`,
 # which the web build runs in Apps of its own.
 [module]
 name = "heap"
