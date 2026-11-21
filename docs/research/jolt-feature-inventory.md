@@ -761,9 +761,9 @@ TestGetSubmergedVolume`, `UT/ConvexHullShapeTests.cpp:156`; SA:337-338 (Water Sh
   (`SaveWithChildren`), `BodyCreationSettings`, `RagdollSettings`, `Skeleton`, `SkeletalAnimation`,
   `PhysicsScene` all have binary save/restore. Oracles: `UT/ShapeTests.cpp:786`,
   `UT/ConvexHullShapeTests.cpp:278`, `UT/SoftBodyTests.cpp:731`; SA:150 (Load/Save Binary), SA:307.
-- **ObjectStream** (`Jolt/ObjectStream/`, optional `JPH_OBJECT_STREAM`): reflection-based text and
-  binary object serialization of all `*Settings` classes via `JPH_DECLARE_SERIALIZABLE_*`.
-  Oracle `UnitTests/ObjectStream/ObjectStreamTest.cpp:213,238`; SA:148, SA:306.
+- **ObjectStream** (`Jolt/ObjectStream/`): optional reflection-based text and binary object
+  serialization of all `*Settings` classes via `JPH_DECLARE_SERIALIZABLE_*`.
+  Oracle `UnitTests/ObjectStream/ObjectStreamTest.cpp:213,238`; SA:148, SA:306. R9.0 excludes this format.
 - **PhysicsScene** (`J/PhysicsScene.h`): bag of body creation settings, soft body settings and
   connected constraints; `AddBody`, `AddSoftBody`, `AddConstraint`, `FromPhysicsSystem`,
   `CreateBodies(system)`, `FixInvalidScales`, `SaveBinaryState`/`sRestoreFromBinaryState`.
@@ -930,5 +930,4 @@ Notes for planning:
   abstraction with a single-threaded executor; P9 then only adds a threaded executor.
 - R9.2 (ECS POD components) and R9.4 (MCP / C API) are luna-specific and not covered by Jolt tests;
   they fit naturally after P9 (bodies + queries + stepping are stable).
-- ObjectStream text serialization (§10.3) is optional in Jolt (`JPH_OBJECT_STREAM`); binary state
-  (P13) covers the R9.0 "serialization" requirement and rollback.
+- Binary state (§10.3, P13) covers R9.0's serialization and rollback requirements.

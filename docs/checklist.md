@@ -124,7 +124,7 @@
 - [x] 跨运行确定性测试（PhysicsDeterminismTests，1 与 16 线程逐步一致）— #42
 - [x] 回滚（存档、前进、恢复、重跑逐位一致）— #42
 
-- [x] Jolt ObjectStream（文本 `.tof`、二进制 `.bof`）读写全部可序列化设置类型，能加载 Jolt 样例资产 — #52
+- [-] R9.0 排除 Jolt ObjectStream 文件格式，布娃娃样例使用二进制状态 — #537
 
 ### C8 浮力（P14，inventory §10.1）
 - [x] 逐形状浸没体积、ApplyBuoyancyImpulse（两种变体）— #42
@@ -514,8 +514,7 @@ ADR 0057 记录了 #526 的最终执行方式。较早的包记录自研解释�
 - 软体的查询视图（SoftBodyShape）在每次更新后刷新，`vertices_mut()` 直接改的位置要到下次更新才能被查询看到。
 - 头发：模拟子集用固定种子 xorshift 选取（Jolt 用 mt19937）；头皮最近三角形用暴力搜索；网格耦合场景 1 秒后与 Jolt 相差 2.8e-3（定点舍入放大）。
 - Gear、RackAndPinion 读取搭档铰链/滑块刚体的位姿取自步进开始时，而不是实时值；搭档固定时与 Jolt 一致。
-- 布娃娃样例的验收里，运动学、软关键帧、骨架映射和堆叠测试经 ObjectStream 加载 Jolt 的 `Human.tof` 及动画资产；约束类型、二进制存档和动力驱动测试仍用代码生成的人体（Jolt 的 `RagdollLoader::sCreate`）和程序生成的走路动画；`RagdollSettings` 的二进制保存总是包含形状和碰撞组过滤器。
-- ObjectStream：没有保留形状设置的刚体由已构建的形状反推设置（凸包丢失输入点顺序和容差，复合形状子形状位置可能差最后一位）；无法反推的网格、高度场和用户形状写为空形状，读回时报错，与 Jolt 一致。
+- 布娃娃样例的验收里，运动学、软关键帧、骨架映射和堆叠测试加载从 Jolt 样例转换的二进制布娃娃、骨架和动画；约束类型、二进制存档和动力驱动测试仍用代码生成的人体（Jolt 的 `RagdollLoader::sCreate`）和程序生成的走路动画；`RagdollSettings` 的二进制保存总是包含形状和碰撞组过滤器。
 - Mesh、HeightField、Plane 的浸没体积为 0：Jolt 也不支持（断言 "Not supported"）。
 - `from_physics_world` 跳过路径约束和载具：Jolt 的路径约束不给出设置，场景也只收两体约束。
 - 通过校验但取值极端的数据（例如离刚体很远的约束点）仍可能让模拟发散成 NaN，debug 构建里会触发断言；Jolt 在 debug 构建里同样断言。release 下长时间模糊测试全部通过。

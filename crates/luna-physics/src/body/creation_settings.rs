@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::layers::{CollisionGroup, ObjectLayer};
 use crate::math::{PI, Quat, RVec3, Vec3A};
-use crate::shape::{MassProperties, ShapeRef, ShapeSettings};
+use crate::shape::{MassProperties, ShapeRef};
 
 /// How a body moves. Ordered static < kinematic < dynamic.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -127,11 +127,6 @@ pub struct BodyCreationSettings {
     pub inertia_multiplier: f32,
     pub mass_properties_override: MassProperties,
     pub shape: ShapeRef,
-    /// The settings `shape` was created from, when known. Object streams write these instead of
-    /// turning the built shape back into settings, so they keep what the built shape does not
-    /// (hull input points and tolerance, mesh and height field input). Reading a stream fills
-    /// it; keep it in step with `shape` when changing either.
-    pub shape_settings: Option<Arc<dyn ShapeSettings>>,
 }
 
 impl BodyCreationSettings {
@@ -173,7 +168,6 @@ impl BodyCreationSettings {
             inertia_multiplier: 1.0,
             mass_properties_override: MassProperties::default(),
             shape,
-            shape_settings: None,
         }
     }
 
@@ -201,8 +195,7 @@ impl BodyCreationSettings {
     }
 }
 
-/// Field-wise equality; the shape and the group filter compare by identity, the shape settings
-/// (which describe the shape) are not compared.
+/// Field-wise equality. The shape and the group filter compare by identity.
 impl PartialEq for BodyCreationSettings {
     fn eq(&self, o: &Self) -> bool {
         self.position == o.position
