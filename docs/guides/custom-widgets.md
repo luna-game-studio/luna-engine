@@ -52,6 +52,10 @@ The counter composition stores `ClickCount` on its root. Its basic button is a c
 
 A scene can author the same root and part. The `"&root"` entity reference follows the root when the prefab is instantiated. The instance responds to the same script system and emits `prefab.clicked`. [Counter prefab](../../crates/luna-capi/tests/fixtures/custom-widgets/counter.scene).
 
+## Use the optional widget kit
+
+Load `luna.ui_kit` to use its complete widgets. Rust can call the kit's spawn helpers directly. The `luna.ui_kit.widgets.v1` API exposes the same constructors, tab and page operations and dialog opening in exclusive calls from scripts and C. After creating a widget, set its root component or find a named `UiPart` to configure a basic control inside it. [Widget API](../../crates/luna-ui-kit/api/luna.ui_kit.widgets.v1.lock.json) · [Widget examples](../../crates/luna-ui-kit/tests/compositions.rs).
+
 ## Use the shared UI operations
 
 | Operation | Static Rust | Script and C |
