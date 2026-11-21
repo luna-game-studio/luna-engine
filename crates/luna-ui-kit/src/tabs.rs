@@ -183,9 +183,8 @@ fn layout_stack(
             .filter(|child| page_node(registry, child.entity))
         {
             let kid = &mut boxes[panel];
-            let min = child.kid.bound_min();
-            for axis in 0..2 {
-                kid.measure.min[axis] = kid.measure.min[axis].max(min[axis] + insets.min[axis]);
+            for (axis, minimum) in child.kid.bound_min().into_iter().enumerate() {
+                kid.measure.min[axis] = kid.measure.min[axis].max(minimum + insets.min[axis]);
                 kid.measure.desired[axis] = kid.measure.desired[axis]
                     .max(child.kid.measure.desired[axis] + insets.min[axis]);
             }
