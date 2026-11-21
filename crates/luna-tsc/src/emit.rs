@@ -1520,16 +1520,26 @@ impl Em<'_, '_> {
                     && crossing(&f.result, x.result)
             });
             if let Some((k, (_, f))) = direct {
-                let args: Vec<String> = (f.params.iter().zip(&x.params))
-                    .map(|(p, (n, c))| {
-                        let v = crate::check::ident(n);
-                        match (p, c) {
-                            (Param::Value(_, t), 'e') => cv(format!("({v} as f64)"), &Ty::NUM, t),
-                            (Param::Value(_, t), 'n') => cv(v, &Ty::NUM, t),
-                            _ => v,
-                        }
-                    })
-                    .collect();
+                let mut args = String::new();
+                if f.recursive {
+                    let _ = write!(args, ", {}", f.entry_site);
+                }
+                args.extend(
+                    f.params
+                        .iter()
+                        .zip(&x.params)
+                        .map(|(p, (n, c))| {
+                            let v = crate::check::ident(n);
+                            match (p, c) {
+                                (Param::Value(_, t), 'e') => {
+                                    cv(format!("({v} as f64)"), &Ty::NUM, t)
+                                }
+                                (Param::Value(_, t), 'n') => cv(v, &Ty::NUM, t),
+                                _ => v,
+                            }
+                        })
+                        .map(|a| format!(", {a}")),
+                );
                 let back = match x.result {
                     'e' | 'n' => cv("v".into(), &f.result, &Ty::NUM),
                     _ => "v".into(),
@@ -1543,7 +1553,6 @@ impl Em<'_, '_> {
                      rt::finish(&cx, r).map(|v| {back})\n}}\n",
                     site = f.entry_site,
                     name = self.names[k],
-                    args = args.iter().map(|a| format!(", {a}")).collect::<String>(),
                 );
             }
             let puts: String = (x.params.iter())

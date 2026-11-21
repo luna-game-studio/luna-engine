@@ -773,12 +773,13 @@ def check_script_compiled(browser):
     compiled, interpreted = (result["heap"][form] for form in ("compiled", "interpreted"))
     if (compiled["form"], interpreted["form"]) != ("compiled", "interpreted") or compiled["hash"] != interpreted["hash"]:
         raise RuntimeError(f"the heap fixture by form: {result['heap']}")
-    if compiled["compiled"] != 3:
-        raise RuntimeError(f"the heap system, capability and recursive helper must compile: {compiled}")
+    if compiled["compiled"] != 3 or not compiled["checked_entry"] or interpreted["checked_entry"]:
+        raise RuntimeError(f"the heap system and recursive peers must compile: {compiled}")
     for form in (compiled, interpreted):
         if form["shallow"] != {"depth": 10} or not form["overflow"]:
             raise RuntimeError(f"the heap recursion result: {form}")
-        if "RangeError: Maximum call stack size exceeded" not in form["error"] or "heap.js:6:" not in form["error"]:
+        sites = ("heap.js:6:", "heap.js:10:")
+        if "RangeError: Maximum call stack size exceeded" not in form["error"] or not any(site in form["error"] for site in sites):
             raise RuntimeError(f"the heap recursion fault: {form['error']}")
     return result
 

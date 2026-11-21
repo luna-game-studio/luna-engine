@@ -300,14 +300,17 @@ fn heap_result(app: &mut luna::App, rows: &[luna::Entity]) -> serde_json::Value 
         row.iter().fold(h, fnv)
     });
     let info = listed(app);
+    let before = luna::luna_script::testing::compiled_calls();
     let shallow = app
         .invoke("heap.depth", serde_json::json!({ "n": 10 }))
         .unwrap();
+    let entered = luna::luna_script::testing::compiled_calls() > before;
     let overflow = app.invoke("heap.depth", serde_json::json!({ "n": 1_000_000 }));
     serde_json::json!({
         "hash": format!("{hash:016x}"),
         "form": info["form"],
         "compiled": info["compiled"],
+        "checked_entry": entered,
         "shallow": shallow,
         "overflow": overflow.is_err(),
         "error": listed(app)["error"],

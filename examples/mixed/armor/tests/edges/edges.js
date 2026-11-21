@@ -59,6 +59,7 @@ export function refuses(x) {
 
 /** Twice `host`, a parameter named as the Rust part's handle of the call is not. */
 export function twice(host) {
+  if (host === 2) return twice(1) + 2;
   return host * 2;
 }
 

@@ -268,6 +268,48 @@ function odd(n) {{ if (n > 0) return even(n - 1); return false; }}
 }
 
 #[test]
+fn a_recursive_result_can_update_a_numeric_module_cell() {
+    let module = system(
+        "{ write: [P] }",
+        "      const p = chunk.write(P);
+      counter += depth(3);
+      for (let i = 0; i < chunk.len; i++) {
+        p.setX(i, counter);
+      }",
+    );
+    let out = compile(&format!(
+        "{module}
+let counter = 0;
+function depth(n) {{ return n <= 0 ? 0 : 1 + depth(n - 1); }}
+"
+    ));
+    compiled(&out, "main.js#depth");
+    compiled(&out, STEP);
+}
+
+#[test]
+fn a_recursive_helper_can_bind_a_child_result_to_a_local() {
+    let module = system(
+        "{ write: [P] }",
+        "      const p = chunk.write(P);
+      for (let i = 0; i < chunk.len; i++) {
+        p.setX(i, depth(p.y(i)));
+      }",
+    );
+    let out = compile(&format!(
+        "{module}
+function depth(n) {{
+  if (n <= 0) return 0;
+  const child = depth(n - 1);
+  return 1 + child;
+}}
+"
+    ));
+    compiled(&out, "main.js#depth");
+    compiled(&out, STEP);
+}
+
+#[test]
 fn operands_are_evaluated_in_source_order() {
     // `a[l_i] += f()` of an array compiles with arrays; here the same order on a column and a
     // local: the left operand is read before `f` runs, and arguments run left to right.

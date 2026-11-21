@@ -643,24 +643,25 @@ impl<'a> Ctx<'a> {
         let mut numbers = HashSet::new();
         loop {
             let (results, round) = self.settle();
+            let cyclic = on_cycles(round.calls.iter().map(|&(f, g, ..)| (f, g)));
             // A cell holds numbers only: a binding that something assigns another value is no
             // cell, and the module is typed again without it. Assignments typed once stay
             // typed, so a function that stops compiling takes no other cell with it.
             numbers.extend(round.cell_writes.iter().copied());
+            if !cyclic.is_subset(&self.recursive) {
+                // An unresolved recursive result can hide a numeric assignment farther on.
+                self.recursive.extend(cyclic);
+                continue;
+            }
             let before = self.cells.len();
             let keep: Vec<bool> = (0..before)
                 .map(|k| self.numbers_only(k, &numbers))
                 .collect();
             let mut keep = keep.into_iter();
             self.cells.retain(|_| keep.next().unwrap_or(true));
-            if self.cells.len() < before {
-                continue;
-            }
-            let cyclic = on_cycles(round.calls.iter().map(|&(f, g, ..)| (f, g)));
-            if cyclic.is_subset(&self.recursive) {
+            if self.cells.len() == before {
                 return self.typed(results, round);
             }
-            self.recursive.extend(cyclic);
         }
     }
 
@@ -766,14 +767,20 @@ impl<'a> Ctx<'a> {
             return construct("is async");
         }
         let mut fx = Fx::new(self, state, round, f);
-        let mut r = fx.run();
-        if let Some(why) = fx.deferred_return.take()
-            && r.is_ok()
+        let r = fx
+            .run()
+            .and_then(|function| match fx.deferred_return.take() {
+                Some(why) => Err(why),
+                None => Ok(function),
+            });
+        if fx.round.infer_returns
+            && self.recursive.contains(&f)
+            && r.as_ref()
+                .is_err_and(|why| why.reason == Reason::UntypedResult)
+            && let Some(result) = &fx.result
+            && !result.unknown()
         {
-            if let Some(result) = fx.result.take() {
-                fx.round.returns.insert(f, result.real());
-            }
-            r = Err(why);
+            fx.round.returns.insert(f, result.real());
         }
         let new_shapes = std::mem::take(&mut fx.new_shapes);
         let caps = fx.caps.clone();
@@ -3020,9 +3027,8 @@ impl<'c, 'a> Fx<'c, 'a> {
         if let Some(start) = f.bound.get(&sym)
             && let Some(&g) = self.cx.by_start.get(&(file, *start))
         {
-            if f.scoping()
-                .get_resolved_references(sym)
-                .any(|r| r.is_write())
+            let scoping = f.scoping();
+            if scoping.redeclared(sym) || scoping.get_resolved_references(sym).any(|r| r.is_write())
             {
                 return construct(format!(
                     "uses `{name}`, whose function binding is reassigned"

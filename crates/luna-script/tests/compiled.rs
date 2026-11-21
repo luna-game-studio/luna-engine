@@ -656,24 +656,92 @@ export function load() {
 }
 
 #[test]
-fn recursive_calls_observe_a_reassigned_function_binding() {
-    let code = r#"import { capability } from "luna";
+fn recursive_calls_observe_reassigned_function_bindings() {
+    let source = r#"import { capability } from "luna";
+export function load() {
+  function depth(n) {
+    return n <= 0 ? 0 : 1 + depth(n - 1);
+  }
+  function replacement(n) {
+    return 100;
+  }
+  capability({ id: "t.rebound.depth", effects: "read_only", summary: "Calls the bound function.",
+    args: { n: "integer" } }, (cx, { n }) => ({ depth: depth(n) }));
+  REASSIGN
+}
+"#;
+    for assignment in ["depth = replacement;", "var depth = replacement;"] {
+        let code = source.replace("REASSIGN", assignment);
+        let built = build_ts("t.rebound", &code);
+        let run = |app: &mut App| app.invoke("t.rebound.depth", json!({ "n": 10 })).unwrap();
+        let compiled = outcome("t.rebound", &code, Some(&built.library), &run);
+        assert_eq!(compiled.0, json!({ "depth": 100 }), "{assignment}");
+    }
+}
+
+#[test]
+fn a_parallel_system_handles_recursion_and_reports_stack_exhaustion() {
+    let code = r#"import { component, system, u32 } from "luna";
+const R = component("t.worker::Row", { n: u32, depth: u32 });
 function depth(n) {
   return n <= 0 ? 0 : 1 + depth(n - 1);
 }
-function replacement(n) {
-  return 100;
-}
 export function load() {
-  capability({ id: "t.rebound.depth", effects: "read_only", summary: "Calls the bound function.",
-    args: { n: "integer" } }, (cx, { n }) => ({ depth: depth(n) }));
-  depth = replacement;
+  system({ name: "t.worker.recurse", stage: "fixed", parallel: true,
+    query: { write: [R] }, run(chunk) {
+      const row = chunk.write(R);
+      for (let i = 0; i < chunk.len; i++) row.setDepth(i, depth(row.n(i)));
+    },
+  });
 }
 "#;
-    let built = build_ts("t.rebound", code);
-    let run = |app: &mut App| app.invoke("t.rebound.depth", json!({ "n": 10 })).unwrap();
-    let compiled = outcome("t.rebound", code, Some(&built.library), &run);
-    assert_eq!(compiled.0, json!({ "depth": 100 }));
+    let built = build_ts("t.worker", code);
+    for key in ["main.js#depth", "main.js#load/system[t.worker.recurse].run"] {
+        assert_eq!(built.output.entry(key).unwrap().form, Form::Compiled);
+    }
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .stack_size(1 << 20)
+        .build()
+        .unwrap();
+    let run = |app: &mut App| {
+        let component = id(app, "t.worker::Row");
+        let bytes = |n: u32| [n.to_ne_bytes(), [0; 4]].concat();
+        let row = bytes(10);
+        let first = app.registry.spawn_raw(&[(component, &row)]).unwrap();
+        for _ in 1..40_000 {
+            app.registry.spawn_raw(&[(component, &row)]).unwrap();
+        }
+        let caller = rayon::current_thread_index().unwrap();
+        let before = rayon::broadcast(|_| compiled_calls());
+        app.run_fixed(1);
+        assert_eq!(state(app, "t.worker"), Some(ModuleState::Enabled));
+        let after = rayon::broadcast(|_| compiled_calls());
+        assert!(
+            before
+                .iter()
+                .zip(after)
+                .enumerate()
+                .any(|(i, (&a, b))| i != caller && b > a),
+            "the compiled system must run on other pool threads"
+        );
+        assert_eq!(
+            read(app, first, "t.worker::Row").unwrap(),
+            [10u32.to_ne_bytes(); 2].concat()
+        );
+        app.registry
+            .insert_raw(first, &[(component, &bytes(1_000_000))])
+            .unwrap();
+        app.run_fixed(1);
+        serde_json::Value::Null
+    };
+    let (_, state, error) = pool.install(|| outcome("t.worker", code, Some(&built.library), &run));
+    assert_eq!(state, Some(ModuleState::Faulted));
+    assert!(
+        error.starts_with("PANIC: RangeError: Maximum call stack size exceeded"),
+        "{error}"
+    );
+    assert!(error.contains("main.js:4:"), "{error}");
 }
 
 #[test]
