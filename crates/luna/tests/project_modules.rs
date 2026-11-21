@@ -784,8 +784,16 @@ fn a_web_build_loads_the_web_release_modules_and_native_contract_providers() {
         .replace("version = \"0.1.0\"", "version = \"0.0.1\"")
         + "\n[when web release]\nversion = \"0.1.0\"\n";
     std::fs::write(manifest, text).unwrap();
+    let native = luna::luna_scene::library_dir(root, "release");
+    std::fs::create_dir_all(&native).unwrap();
+    let library = native.join(luna::luna_scene::library_file("counter"));
+    std::fs::write(&library, "native release library").unwrap();
     let (ok, out) = luna_module(&path, &["build", "--web", "--release"], &[]);
     assert!(ok, "{out}");
+    assert!(
+        std::fs::read(&library).unwrap() == b"native release library",
+        "the web contract build overwrote the native release library"
+    );
     let contract =
         std::fs::read_to_string(root.join(".luna-cache/contracts/counter.json")).unwrap();
     assert!(contract.contains("counter::Counter"), "{contract}");

@@ -213,8 +213,12 @@ fn build(
         (false, Some("x86-64-v3")) => Some("-C target-cpu=x86-64-v3"),
         _ => None,
     };
+    let libraries = project
+        .library_dir()
+        .expect("the module tool runs natively");
     let cargo = Cargo {
         root: &root,
+        libraries: &libraries,
         release,
         rustflags,
     };
@@ -282,6 +286,7 @@ fn loaded(app: &crate::App, t: &Target, imports: &[String]) -> Result<(), String
 /// `rustflags` for the libraries' own crates.
 struct Cargo<'a> {
     root: &'a Path,
+    libraries: &'a Path,
     release: bool,
     rustflags: Option<&'a str>,
 }
@@ -294,9 +299,8 @@ fn install(
     built: Vec<(PathBuf, Option<PathBuf>)>,
 ) -> Result<(), String> {
     let root = cargo.root;
-    let profile = if cargo.release { "release" } else { "debug" };
-    let dir = luna_scene::library_dir(root, profile);
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dir = cargo.libraries;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     for (t, (library, report)) in targets.iter().zip(built) {
         let name = &t.section.name;
         // A running App watches the file: it is written only when it changed, whole under a

@@ -529,10 +529,9 @@ impl Project {
         Ok(())
     }
 
-    /// Where the libraries of the `[module]` sections are: natively below the root's
-    /// [`luna_scene::library_dir`] for this build's profile, or a packaged build's `modules/`
-    /// beside its pack; none on the web or for a pack read from memory.
-    fn library_dir(&self) -> Option<PathBuf> {
+    /// Where the libraries of the `[module]` sections are: the project's library cache, a
+    /// Web build's host libraries for writing contracts, or `modules/` beside a pack.
+    pub(crate) fn library_dir(&self) -> Option<PathBuf> {
         if cfg!(target_arch = "wasm32") {
             return None;
         }
@@ -541,8 +540,12 @@ impl Project {
         } else {
             "release"
         };
-        let profile = self.module_build.as_ref().map_or(default, |b| b.profile);
+        let build = self.module_build.as_ref();
+        let profile = build.map_or(default, |b| b.profile);
         match (&self.pack_dir, self.packs.is_empty()) {
+            (_, true) if build.is_some_and(|b| b.tags.contains(&"web")) => {
+                Some(self.root.join(".luna-cache/web/libraries").join(profile))
+            }
             (_, true) => Some(luna_scene::library_dir(&self.root, profile)),
             (Some(pack), false) => Some(pack.join("modules")),
             (None, false) => None,
