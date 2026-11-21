@@ -160,6 +160,45 @@ fn a_sandboxed_module_out_of_stack_faults() {
 }
 
 #[test]
+fn a_sandboxed_module_has_a_bounded_v8_stack() {
+    let mut app = runaway(
+        sandboxed_app(),
+        "limits.timeout_ms = 5000",
+        "const depth = (n) => n === 0 ? 0 : 1 + depth(n - 1); depth(6000);",
+    );
+    app.update();
+    assert_eq!(state(&app, "t.run"), Some(ModuleState::Faulted));
+    let error = error(&mut app, "t.run");
+    assert!(
+        error.contains("Maximum call stack size exceeded"),
+        "{error}"
+    );
+}
+
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+#[test]
+fn a_loaded_script_checks_the_stack_of_each_calling_thread() {
+    let mut app = runaway(sandboxed_app(), "", "void chunk.len;");
+    let run_on = |mut app: App, kib: usize| {
+        std::thread::Builder::new()
+            .stack_size(kib << 10)
+            .spawn(move || {
+                app.update();
+                app
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    };
+    app = run_on(app, 512);
+    assert_eq!(state(&app, "t.run"), Some(ModuleState::Enabled));
+    app = run_on(app, 384);
+    assert_eq!(state(&app, "t.run"), Some(ModuleState::Faulted));
+    let error = error(&mut app, "t.run");
+    assert!(error.starts_with("LIMIT: V8 requires"), "{error}");
+}
+
+#[test]
 fn code_from_the_function_constructor_uses_the_modules_deadline() {
     // A sandboxed module compiles code from strings only with evals on.
     let mut app = sandboxed_app();

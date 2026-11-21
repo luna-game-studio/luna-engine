@@ -31,6 +31,11 @@ use crate::source::{CONTRACT_RUNTIME, Program};
 
 /// The heap of a trusted script module's isolate.
 const HEAP_MB: u32 = 512;
+/// V8 measures its stack budget from the top of each thread's stack. This leaves room
+/// for Rust frames and V8's fault handling on 512 KiB threads.
+const STACK_KIB: usize = 448;
+const HOST_STACK: usize = 64 << 10;
+const THREAD_STACK: usize = (STACK_KIB << 10) + HOST_STACK;
 const PENDING: &str = "a promise was still pending when the call returned";
 
 // The prelude has already saved Function for the runtime's layout and math code.
@@ -51,10 +56,30 @@ const NO_STRINGS: &str = r#"
 pub(crate) fn platform() {
     static START: Once = Once::new();
     START.call_once(|| {
+        v8::V8::set_flags_from_string(&format!("--stack-size={STACK_KIB}"));
         let platform = v8::new_unprotected_default_platform(0, false).make_shared();
         v8::V8::initialize_platform(platform);
         v8::V8::initialize();
     });
+}
+
+fn check_stack() -> Result<(), Fail> {
+    if luna_js_rt::stack_size().is_some_and(|size| size < THREAD_STACK) {
+        return Err((
+            status::LIMIT,
+            format!("V8 requires a thread stack of {} KiB", THREAD_STACK >> 10),
+        ));
+    }
+    if luna_js_rt::stack_left().is_some_and(|left| left < HOST_STACK) {
+        return Err((
+            status::LIMIT,
+            format!(
+                "V8 requires {} KiB left on the thread's stack",
+                HOST_STACK >> 10
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// What the raw functions and module resolution reach through the isolate.
@@ -866,6 +891,7 @@ impl V8 {
         shared: Arc<Shared>,
         sandbox: Option<&Limits>,
     ) -> Result<V8, String> {
+        check_stack().map_err(|(_, why)| why)?;
         platform();
         let memory_mb = sandbox.map_or(HEAP_MB, |limits| limits.memory_mb.max(1));
         let params = v8::CreateParams::default()
@@ -1001,6 +1027,7 @@ impl V8 {
 
     /// Runs `f` in the module's context, including during a raw callback on this thread.
     fn with<R>(&self, f: impl FnOnce(&mut v8::PinScope) -> Result<R, Fail>) -> Result<R, Fail> {
+        check_stack()?;
         if let Some(suspended) = suspended_scope(self.shared) {
             if let Some(failure) = self.heap.failure() {
                 return Err(failure);
