@@ -67,10 +67,10 @@ impl ScriptModule {
         let platform = self.manifest.determinism == Determinism::Platform;
         let compiled = crate::library::ships(ctx.registry(), name);
         // What the library was typed against.
-        let mut typed: Vec<luna_tsc::Contract> = Vec::new();
+        let mut typed: Vec<luna_js2rs::Contract> = Vec::new();
         // The Rust part of a module crate of Rust and TypeScript, whose binding module is
         // made from its library once that is linked.
-        let rust = luna_tsc::rust::specifier(name);
+        let rust = luna_js2rs::rust::specifier(name);
         // A sandboxed module's files are read within its memory cap.
         let room = (self.sandboxed).then_some(crate::source::room(self.manifest.limits.memory_mb));
         let program = Program::build(

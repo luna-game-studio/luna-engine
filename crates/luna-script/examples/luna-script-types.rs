@@ -27,7 +27,7 @@ fn manifests(dir: &Path, out: &mut Vec<PathBuf>) {
         if p.is_dir() {
             manifests(&p, out);
         } else if p.extension().is_some_and(|e| e == "luna")
-            && luna_tsc::entry(&p).is_ok_and(|e| p.with_file_name(e).is_file())
+            && luna_js2rs::entry(&p).is_ok_and(|e| p.with_file_name(e).is_file())
         {
             out.push(p);
         }

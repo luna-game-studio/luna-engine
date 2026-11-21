@@ -32,12 +32,12 @@ luna-example-hot-jump = { path = "../hot-jump" }
 luna-example-armor = { path = "../mixed/armor" }
 # What the script modules compiled by the build script and linked into the web build use.
 luna-abi = { path = "../../crates/luna-abi" }
-luna-script-rt = { path = "../../crates/luna-script-rt" }
+luna-js-rt = { path = "../../crates/luna-js-rt" }
 
 [build-dependencies]
 luna-abi = { path = "../../crates/luna-abi" }
 # Compiles the script modules the web build links in their compiled form.
-luna-tsc = { path = "../../crates/luna-tsc" }
+luna-js2rs = { path = "../../crates/luna-js2rs" }
 luna-vgeo = { path = "../../crates/luna-vgeo", features = ["builder"] }
 
 [dev-dependencies]

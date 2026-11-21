@@ -1,13 +1,15 @@
-# luna reads JavaScript: `luna_js::syntax`, and JavaScript only
+# JavaScript input and the shared parser
+
+> **Engine crate layout.** `luna-js-syntax` provides the parser for `luna-js2rs` and `luna-script`. `luna-script-num` provides numeric operations for the parser and the generated code's runtime, `luna-js-rt`. The standalone interpreter and its QuickJS oracle live in the `luna-js` repository. [Current crates](#31-the-crates-around-it) · [ADR 0057](../adr/0057-extract-luna-js-and-restore-native-v8.md)
 
 Turns the user's decisions of 2026-11-16 on map #396 into a design (ADR 0055): oxc leaves luna; one parser of luna's own reads JavaScript for the engine, the compiler and the script host; luna reads no TypeScript, and its TypeScript support is the declarations it generates. Written against [`js-engine.md`](js-engine.md) as built through package 8 and #521, [`compiled-scripts.md`](compiled-scripts.md) as built through K1 and T4–T6, and [`scripting.md`](scripting.md). Decision record: [ADR 0055](../adr/0055-luna-reads-only-javascript-with-a-parser-of-its-own.md), which supersedes the oxc parts of [ADR 0050](../adr/0050-luna-runs-javascript-on-its-own-engine-modeled-on-official-quickjs.md) and [ADR 0053](../adr/0053-the-compiler-reads-javascript-as-tools-emit-it.md). Slices: [`js-engine-slices/`](js-engine-slices/) X1–X3 and Y1–Y3 (§19).
 
-Crates are named here as they are today (`luna-js`, `luna-js-num`, `luna-js-oracle`, `luna-tsc`, `luna-jit`, `luna-script-rt`). They are merged and renamed last (§3.1, §19.3): `luna-js` keeps its name and holds the parser as its module `syntax` from the start; `luna-tsc` and `luna-jit` become `luna-js2rs`; `luna-js-num` and `luna-script-rt` become `luna-js-rt`; the oracle moves to `tools/js-oracle/`.
+The original parser design below describes its integration in the standalone interpreter before the repository split.
 
 ## 0. The design in twelve points
 
 1. **JavaScript first.** Every luna feature works from plain JavaScript; TypeScript is the author's choice, compiled by the author's tool, and nothing in luna depends on its syntax or annotations. luna's TypeScript support is the declarations it generates (§16, §17).
-2. **One parser reads JavaScript**: `luna_js::syntax`, a module of the engine: a lexer, a parser, a syntax tree, scope analysis, early errors and module records, for ECMAScript 2025 with Annex B. `luna-js`, `luna-tsc` and `luna-script` all read through it; the compiler depends on `luna-js` for it (§3).
+2. **One parser reads JavaScript**: `luna_js::syntax`, a module of the engine: a lexer, a parser, a syntax tree, scope analysis, early errors and module records, for ECMAScript 2025 with Annex B. `luna-js`, `luna-js2rs` and `luna-script` all read through it; the compiler depends on `luna-js` for it (§3).
 3. **The parser follows official QuickJS's** (its lexer, its recursive descent, its scopes made while parsing and resolved after), but builds a tree, as the compiler and the script host's rewrites need one (§5, §6).
 4. **The tree keeps oxc's node names** for JavaScript's nodes, so the code that walks it today moves by its imports; what JavaScript lacks (TypeScript, JSX) is not in it, and parentheses are (§6.2).
 5. **Input is WTF-8.** Any JavaScript string is source, lone surrogates included, without the escape scheme `luna-js` has today; positions are UTF-16 columns (§4).
@@ -26,14 +28,14 @@ Crates are named here as they are today (`luna-js`, `luna-js-num`, `luna-js-orac
 | `luna-js` `front/` (`mod.rs`, `annex_b.rs`, `depth.rs`, `nesting.rs`) | `oxc_parser` (no regular expressions, no parentheses kept), `oxc_semantic` with its syntax checks, `Visit`; the scan before the parse, the walk after it, the rewrite of block functions, oxc's messages matched to allow what an eval's context permits | `luna_js::syntax`'s parse and analysis with the eval's context as input (§6.4, §9); all four files shrink to the glue of §14 |
 | `luna-js` `compile/` (about 7,500 lines) | oxc's tree and `Scoping` (`scope_flags`, `symbol_flags`, `get_bindings`, `scope_parent_id`, `symbol_name`, `root_scope_id`, the ids in the nodes) | the same names in `luna_js::syntax` (§6.2, §9.3) |
 | `luna-js` `eval.rs`, `Source`, `front::Text` | UTF-8 only: lone surrogates escaped as `\uXXXX`, mapped back by `Source::units` | WTF-8 (§4) |
-| `luna-tsc` `front.rs`, `check.rs`, `decl.rs`, `rust.rs`, `lib.rs` | oxc's tree with TypeScript's nodes, `Semantic` with its node table (`AstKind`, `parent_kind`, `ancestor_kinds`), the module record | the tree and the node table of §9.4; TypeScript's nodes go (§16) |
-| `luna-tsc` `tests/test262.rs` | oxc to turn `var` into `let` in T3's subset | `luna_js::syntax`, with edits (§15.2) |
+| `luna-js2rs` `front.rs`, `check.rs`, `decl.rs`, `rust.rs`, `lib.rs` | oxc's tree with TypeScript's nodes, `Semantic` with its node table (`AstKind`, `parent_kind`, `ancestor_kinds`), the module record | the tree and the node table of §9.4; TypeScript's nodes go (§16) |
+| `luna-js2rs` `tests/test262.rs` | oxc to turn `var` into `let` in T3's subset | `luna_js::syntax`, with edits (§15.2) |
 | `luna-script` `transform.rs` | `oxc_transformer` (TypeScript to ES2022), `oxc_codegen` with a source map, `AstBuilder` and `VisitMut` for the `Math.pow` and library rewrites, `oxc_semantic` for imports and scopes | the parse of §6, edits of the text and luna's own maps (§15) |
 | `luna-script` `inline.rs` | `AstBuilder`, `VisitMut`, `Scoping` | the parse of §6 and edits (§15.2) |
 | `luna-script` `esm.rs` | `oxc_parser`, the node table (`parent_kind` for shorthand properties) | the parse and the node table; it already writes edits |
 | `luna-script` `source.rs`, `eval.rs` | the source map type, a parse of `script.eval`'s code with `return` at top level | luna's own maps; the parse with the `return` context (§18) |
 | `luna-script` `oxc_sourcemap` 9 | reading, writing and looking up source maps | `luna-script`'s `sourcemap.rs` (§15.3) |
-| test files (`crates/luna-tsc/tests/front.rs`, `crates/luna-script/tests/declarations.rs`, `crates/luna-js/tests/front.rs`) | oxc directly | `luna_js::syntax`; the generated declarations' check of §17.3 |
+| test files (`crates/luna-js2rs/tests/front.rs`, `crates/luna-script/tests/declarations.rs`, `crates/luna-js/tests/front.rs`) | oxc directly | `luna_js::syntax`; the generated declarations' check of §17.3 |
 
 The research crates under `research/` keep oxc: they are not workspace members.
 
@@ -73,22 +75,20 @@ About 19,500 lines with tests; the code alone about 15,000 (estimates for slicin
 
 ### 3.1 The crates around it
 
-The user asked for fewer JavaScript crates (2026-11-16). The layout after the rename of #520, which is done last:
+| Engine crate | Role |
+|---|---|
+| `luna-js-syntax` | JavaScript parsing, scope analysis, module records and source positions |
+| `luna-script-num` | JavaScript numeric literals, conversions, formatting and math operations |
+| `luna-js-rt` | Numeric semantics, host calls, faults and values for generated Rust |
+| `luna-js2rs` | JavaScript-to-Rust compiler with the front end, checker, typed IR and emitter |
+| `luna-script` | Module registration, host calls and JavaScript execution through native V8 or the browser |
 
-| Crate | Holds | From today's | Depends on |
-|---|---|---|---|
-| `luna-js-rt` | the number semantics (ToInt32 and its kin, `dtoa`, `libm`) and the host calls compiled module libraries make; small, since every compiled library links it | `luna-js-num`, `luna-script-rt` | `luna-abi` |
-| `luna-js` | the engine, and the parser as its module `syntax` | `luna-js` | `luna-js-rt` |
-| `luna-js2rs` | front, checker, typer, IR, emitter; the typed tier's Cranelift and WebAssembly lowerings behind the feature `jit` | `luna-tsc`, `luna-jit` | `luna-js`, `luna-js-rt`, `luna-abi`, `luna-format`; Cranelift only with `jit` |
-| `luna-script` | the host `luna.script` | `luna-script` | `luna-js`, `luna-js2rs` (with `jit` where the build carries the typed tier), `luna-js-rt` |
-| `luna-js-oracle`, in `tools/js-oracle/` | official QuickJS built for tests, run in-process as today | `crates/luna-js-oracle` | nothing of luna's; a dev-dependency of `luna-js`'s tests only, never shipped |
-
-Dependencies point one way, `luna-js-rt` ← `luna-js` ← `luna-js2rs` ← `luna-script`, with `luna-js-rt` also reached directly by the two outer ones, so no cycle arises. The engine never depends on Cranelift. The compiler's tests keep `luna-script` as a dev-dependency, as `luna-tsc`'s do today, which Cargo allows. A compiled module library links `luna-js-rt` alone, as it links `luna-script-rt` today.
+The compiler and host share `luna-js-syntax`. Generated module libraries depend on `luna-js-rt` and `luna-abi`. The compiler uses `luna-script` as a dev-dependency to compare generated Rust with JavaScript execution.
 
 ## 4. Input: WTF-8
 
 - **The text is WTF-8**: UTF-8 in which a lone surrogate is the three bytes UTF-8 would give its code point. A file is UTF-8 and so WTF-8 as it is. A JavaScript string given to `eval` or to a function's constructor is converted once: an 8-bit (Latin-1) string to at most twice its length, a 16-bit string to at most three bytes a code unit. Official QuickJS takes the same route: it parses UTF-8 text, and the string it evaluates is converted to that text with a lone surrogate written as the three bytes of its code point (X1 confirms this against the pinned source).
-- **Why not UTF-16**: script modules are files of mostly ASCII, read on every load; a UTF-16 copy of each would double their memory and cost a conversion on the common path to save one on `eval`'s. The tools (`luna-tsc`, `luna-script`) want `&str` for names, and identifiers are always UTF-8: an escape in an identifier that names a lone surrogate is an early error.
+- **Why not UTF-16**: script modules are files of mostly ASCII, read on every load; a UTF-16 copy of each would double their memory and cost a conversion on the common path to save one on `eval`'s. The tools (`luna-js2rs`, `luna-script`) want `&str` for names, and identifiers are always UTF-8: an escape in an identifier that names a lone surrogate is an early error.
 - **What goes**: `front::Text` and its escapes, `Source::units` and its record of where escapes start, the four bytes of room an escape's place took, and the rule that a position counts a lone surrogate once its whole escape is before it.
 - **Spans** are byte offsets into the text, `u32`; a text longer than 4 GiB is refused before it parses. A `line:column` counts UTF-16 code units, as `luna-js`'s exceptions and every engine's do: a four-byte sequence is two units, a three-byte surrogate one. The line table is made as the lexer passes each line terminator (LF, CR, CRLF, LS, PS), so it costs nothing extra.
 - **Cooked values**: a string literal, a template's cooked strings and an identifier with escapes are cooked when asked, into UTF-8 (`Cow<str>`) when the result has no lone surrogate and into code units otherwise; `luna-js` interns the code units as an atom.
@@ -101,7 +101,7 @@ Modeled on QuickJS's `next_token` and its helpers:
 - **The parser drives it.** A `/` or `/=` where the parser expects an operand is read again as a regular expression (QuickJS's `js_parse_regexp`), and the text after a template's `}` is read again as the template's next part (`js_parse_template_part`); nothing guesses from the previous token.
 - **Line breaks** set a flag on the next token (QuickJS's `got_lf`), which automatic semicolon insertion and the restricted productions (`return`, `throw`, postfix `++`, `async`, arrows, `yield`) read.
 - **Numbers** keep their raw text and their kind (decimal, hex, octal, binary, legacy octal, BigInt); their value is `luna-js-num`'s parse of the text, so `luna-js` and the compiler agree with `Number("…")` bit for bit.
-- **Regular expressions** are a body and flags, checked only for the flags' letters and duplicates. Their body's syntax is the engine's: `luna-js` compiles each with the ported `libregexp` when it compiles the code around it, as it does today (js-engine §8.2), so a bad pattern is still a `SyntaxError` before the code runs. `luna-tsc` and `luna-script` never compile a pattern: a file they read is also compiled by `luna-js` when it loads.
+- **Regular expressions** are a body and flags, checked only for the flags' letters and duplicates. Their body's syntax is the engine's: `luna-js` compiles each with the ported `libregexp` when it compiles the code around it, as it does today (js-engine §8.2), so a bad pattern is still a `SyntaxError` before the code runs. `luna-js2rs` and `luna-script` never compile a pattern: a file they read is also compiled by `luna-js` when it loads.
 - **Annex B in scripts**: HTML-like comments (`<!--`, `-->` at a line's start) outside modules, legacy octal literals and escapes outside strict code, `\8` and `\9`.
 - A hashbang comment at the start of a script or module.
 
@@ -123,7 +123,7 @@ Departures from QuickJS's parser, each for a reason:
 
 ### 6.2 The tree
 
-The tree keeps oxc's ESTree-like shape and its names for every node JavaScript has, so `compile/` (about 7,500 lines) and `luna-tsc`'s `check.rs` (about 5,000) change by their imports and the few places listed below, and a reviewer reads familiar code. A leaner shape of luna's own was weighed: it would save memory per node, but it would rewrite every match in both compilers in the same change as the parser, which is the riskier half of the work. The tree's memory per byte of source is measured and gated instead (§20).
+The tree keeps oxc's ESTree-like shape and its names for every node JavaScript has, so `compile/` (about 7,500 lines) and `luna-js2rs`'s `check.rs` (about 5,000) change by their imports and the few places listed below, and a reviewer reads familiar code. A leaner shape of luna's own was weighed: it would save memory per node, but it would rewrite every match in both compilers in the same change as the parser, which is the riskier half of the work. The tree's memory per byte of source is measured and gated instead (§20).
 
 - **Kept**: `Program`, `Statement`, `Declaration`, `Expression`, `BindingPattern`, `AssignmentTarget`, `SimpleAssignmentTarget`, `Function`, `ArrowFunctionExpression`, `Class`, `ClassElement`, `ObjectProperty`, `TemplateLiteral`, the module declarations, `Span`, the operators of `oxc_syntax::operator` under the same names, and in nodes that declare or refer the ids the analysis fills (`scope_id`, `symbol_id`, `reference_id`), set while parsing (§9.1).
 - **Dropped**: TypeScript's nodes (`TS*`), JSX's, decorators, and the fields that only they use (`type_annotation`, `return_type`, `type_parameters`, `declare`, `definite`, `accessibility`).
@@ -168,7 +168,7 @@ pub trait Budget {
 - **The arena** takes room for each chunk at its real capacity before it allocates it (4 KiB first, doubling to 1 MiB, then 1 MiB at a time). Everything a parse and its analysis hold lives there or in tables that take room before they grow (the scopes' maps, the references, the line table); nothing else is allocated. A parse that finds no room ends with `Exhausted::Memory`, which `luna-js` turns into `Terminated::Memory`, and frees what it took.
 - **`luna-js`'s budget** is its `Room` and its fuel. Today a compile takes room for 320 bytes a byte of text before it parses, an estimate from measurements (js-engine §11.1); that estimate goes, and the room a compile holds is what its arena and tables hold. The bytecode the compiler then emits takes room as it does today.
 - **Work**: the lexer charges a unit a byte of text as it passes each token, so a parse out of fuel stops where it got to rather than before it starts; the analysis charges a unit a scope a reference's resolution walks and a unit a binding declared. The total for a text that parses is about today's unit a byte, with the analysis on top.
-- **The tools** (`luna-tsc`, `luna-script`) pass `Unbounded`; `luna-script`'s loader passes a budget sized from the module's memory cap when the module is sandboxed, so a hostile file cannot make the host allocate past it before `luna-js` sees the file (§17.4).
+- **The tools** (`luna-js2rs`, `luna-script`) pass `Unbounded`; `luna-script`'s loader passes a budget sized from the module's memory cap when the module is sandboxed, so a hostile file cannot make the host allocate past it before `luna-js` sees the file (§17.4).
 - **Tests** (`luna-js`): a compile under a cap ends out of memory exactly when its arena's next chunk does not fit, and raises the process's peak by at most the room it held and one chunk (`a_compile_holds_only_the_room_its_arena_took`); the tests of §11.1 that held compiles to a tenth of the cap keep their names and gate on the real room; a parse out of fuel ends inside the text (`a_parse_out_of_fuel_ends_where_it_got_to`).
 
 ### 8.1 As built (X1)
@@ -220,7 +220,7 @@ The API keeps `oxc_semantic`'s names where `compile/` uses them, so that code do
 
 ### 9.4 The node table
 
-`luna-tsc` and `luna-script` walk upwards (`parent_kind`, `ancestor_kinds`, a reference's node). `Nodes::build(&program, &analysis)` gives each node an id, its parent and its kind (an enum of references to the nodes, as oxc's `AstKind` is), and each reference its node, in one walk. `luna-js` never builds it.
+`luna-js2rs` and `luna-script` walk upwards (`parent_kind`, `ancestor_kinds`, a reference's node). `Nodes::build(&program, &analysis)` gives each node an id, its parent and its kind (an enum of references to the nodes, as oxc's `AstKind` is), and each reference its node, in one walk. `luna-js` never builds it.
 
 ## 10. Early errors
 
@@ -257,7 +257,7 @@ What X2 built differs from §9–§12 in these points, each checked against offi
 
 ## 13. Positions and errors
 
-A `SyntaxError` is a message and a span. `luna-js` turns the span into the source's `line:column` for the exception's `at`; `luna-script` and `luna-tsc` into the file's `file:line:column`, through the tool's source map where there is one (§15.3). Every node has a span; `luna-js`'s position tables keep span offsets as today.
+A `SyntaxError` is a message and a span. `luna-js` turns the span into the source's `line:column` for the exception's `at`; `luna-script` and `luna-js2rs` into the file's `file:line:column`, through the tool's source map where there is one (§15.3). Every node has a span; `luna-js`'s position tables keep span offsets as today.
 
 ## 14. What `luna-js` takes (X3)
 
@@ -298,7 +298,7 @@ What X3 built differs from §14 and §7–§11 in these points.
 Today `transform` changes oxc's tree (`AstBuilder`, `VisitMut`) and prints it again with `oxc_codegen`. Without TypeScript there is nothing to print: every rewrite luna makes replaces or inserts text at a span, which `esm.rs` already does with its own list of edits.
 
 - `luna_script::edit::Edits` holds replacements and insertions by span, applies them in one pass, and gives the new text and a source map from the new text to the old: each unchanged run maps to itself, each replacement to the start of what it replaced.
-- The rewrites as edits: the inlined accessors (`inline.rs`: a call `p.x(i)` replaced by its indexing, the column declarations inserted after the view's declaration); a module library's `Rewrite::Tag`, `Entry`, `Script`, `Cell`, `Returns` and `Enum`, and the glue import; `**` as `Math.pow` in a module that ships compiled; the browser backend's function form (`esm.rs`); `script.eval`'s wrapper (§18); T3's test262 subset's `var` to `let` in `luna-tsc`'s tests.
+- The rewrites as edits: the inlined accessors (`inline.rs`: a call `p.x(i)` replaced by its indexing, the column declarations inserted after the view's declaration); a module library's `Rewrite::Tag`, `Entry`, `Script`, `Cell`, `Returns` and `Enum`, and the glue import; `**` as `Math.pow` in a module that ships compiled; the browser backend's function form (`esm.rs`); `script.eval`'s wrapper (§18); T3's test262 subset's `var` to `let` in `luna-js2rs`'s tests.
 - Byte-exact output means a file without rewrites runs as written, as a `.js` file does today, and one with rewrites keeps every untouched character, comments included.
 
 ### 15.3 Source maps
@@ -314,7 +314,7 @@ The watcher reloads a module when one of its `.js` files or their maps changes, 
 
 ## 16. What the compiler takes (Y2)
 
-`luna-tsc` reads JavaScript only, through `luna_js::syntax`, with the node table of §9.4. Its typing never came from annotations (ADR 0042), so what goes is what read them:
+`luna-js2rs` reads JavaScript only, through `luna_js::syntax`, with the node table of §9.4. Its typing never came from annotations (ADR 0042), so what goes is what read them:
 
 | Today | Here |
 |---|---|
@@ -335,7 +335,7 @@ The watcher reloads a module when one of its `.js` files or their maps changes, 
   }
   ```
 
-  Parameter and result types are `f64` (a number), `bool` and `luna_script_rt::Entity`, and the result may be `()`. The macro expands to nothing; the build script reads it with `syn`, as it reads `script.rs`'s public functions today, and generates `crate::ts::absorbed(host, reduction) -> Result<f64, i32>` as today. A declared function the entry file does not export by a function declaration, or exports with another number of parameters, is a build error naming both. The run-time check of each `return` (`Rewrite::Returns`, `__luna_returns`) takes its type from the declaration. `<module>/rust.d.ts` lists the declared exports in a comment block, so a TypeScript author sees what the Rust part expects.
+  Parameter and result types are `f64` (a number), `bool` and `luna_js_rt::Entity`, and the result may be `()`. The macro expands to nothing; the build script reads it with `syn`, as it reads `script.rs`'s public functions today, and generates `crate::ts::absorbed(host, reduction) -> Result<f64, i32>` as today. A declared function the entry file does not export by a function declaration, or exports with another number of parameters, is a build error naming both. The run-time check of each `return` (`Rewrite::Returns`, `__luna_returns`) takes its type from the declaration. `<module>/rust.d.ts` lists the declared exports in a comment block, so a TypeScript author sees what the Rust part expects.
 - **Enums from plain JavaScript.** Besides the shapes `tsc` and esbuild emit (compiled-scripts §18.8), an enum is a `const` the file declares at its top level, exported or not, whose value is an object literal or `Object.freeze` of one, with every property a plain name or string key and a finite number literal: `const Mode = Object.freeze({ Idle: 0, Run: 1 });`. Every other use of it is held to the same allow-list as the emitted shapes, and `__luna_enum` checks the object when the top-level code has finished, as it does for them. A property that is not a number literal, a computed key, a method, a spread, a getter or `__proto__` makes it an ordinary object, and its readers interpreted with the reasons §18.8 gives.
 - **The fingerprint** is unchanged: over the files as luna loads them, which are now always the author's JavaScript.
 
@@ -350,15 +350,15 @@ The watcher reloads a module when one of its `.js` files or their maps changes, 
 
 ### 17.2 The repository goes JavaScript-first (Y3)
 
-The repository has 27 tracked `.ts` files outside `research/` (two of them luna's declarations), and about 150 names of `.ts` files in some 30 Rust files, most of them TypeScript sources written inline in tests (`crates/luna/tests/project_modules.rs`, `examples/demo/src/web.rs`, `crates/luna-scene/tests/contract.rs`, `luna-tsc`'s and `luna-script`'s tests, the `armor` example's).
+The repository has 27 tracked `.ts` files outside `research/` (two of them luna's declarations), and about 150 names of `.ts` files in some 30 Rust files, most of them TypeScript sources written inline in tests (`crates/luna/tests/project_modules.rs`, `examples/demo/src/web.rs`, `crates/luna-scene/tests/contract.rs`, `luna-js2rs`'s and `luna-script`'s tests, the `armor` example's).
 
 | Files | Become |
 |---|---|
 | the examples: `examples/demo/assets/modules/counter`, `examples/demo/scripts/advanced_scene.ts`, `examples/gameplay/scripts/combat`, `examples/mixed/armor` (and `tests/edges`), `crates/luna-script/examples/{guide,orbit,turret}` | JavaScript, each with its `.test.js`; the types they had go, with JSDoc only where a doc comment said something |
 | fixtures: `crates/luna-script/tests/fixtures/mathbits`, `crates/luna-script/tests/library/counter` | JavaScript |
 | inline sources in Rust tests | JavaScript; a test about TypeScript becomes a test of §15.1's error |
-| `crates/luna-tsc/tests/emitted/src/{ops,enums,computed,bundle}` | stay TypeScript: they are the sources of tool output the tests read |
-| the five examples' TypeScript as the corpus was built from it | moved to `crates/luna-tsc/tests/emitted/src/<example>/`, so `build.sh` still rebuilds the corpus byte for byte; the test `the_example_modules_built_by_tsc_and_esbuild_compile_as_their_typescript_does` becomes `…_compile_as_the_example_s_javascript_does` |
+| `crates/luna-js2rs/tests/emitted/src/{ops,enums,computed,bundle}` | stay TypeScript: they are the sources of tool output the tests read |
+| the five examples' TypeScript as the corpus was built from it | moved to `crates/luna-js2rs/tests/emitted/src/<example>/`, so `build.sh` still rebuilds the corpus byte for byte; the test `the_example_modules_built_by_tsc_and_esbuild_compile_as_their_typescript_does` becomes `…_compile_as_the_example_s_javascript_does` |
 | `crates/luna-script/tests/fixtures/emitted/src/main.ts` | stays: the source its map names |
 | `luna.d.ts`, `lib.luna.d.ts` | stay: they are luna's declarations |
 | `research/**` | untouched |
@@ -372,7 +372,7 @@ The guides (`docs/guides/scripting.md`, `gameplay.md` §6, `module-authoring.md`
 `tools/fetch-js-sources.sh` fetches TypeScript's native compiler at the version of the compiler's corpus, 7.0.2. `tools/js-test-sources.toml` records the test pins and `~/.cache/luna/tsc/<version>/` holds the compiler. The tests use the shared cache locator from `luna-js` and report the fetch command when the tool is missing.
 
 - `the_generated_declarations_compile_with_tsc` (`luna-script`): the declarations of an App with every engine module and the examples, under the generated `tsconfig.json`, with no error; and a script that uses a pruned global (`Math.random`, `Date`) reported, as compiled-scripts §7.7 checked by hand.
-- `the_corpus_rebuilds_byte_for_byte` (`luna-tsc`): `build.sh` with the pinned `tsc` reproduces `tests/emitted/tsc-*` (esbuild's part stays by hand: no esbuild is fetched).
+- `the_corpus_rebuilds_byte_for_byte` (`luna-js2rs`): `build.sh` with the pinned `tsc` reproduces `tests/emitted/tsc-*` (esbuild's part stays by hand: no esbuild is fetched).
 
 ### 17.4 Sandboxed modules
 
@@ -411,8 +411,8 @@ The user prefers few, large packages. These two cannot be one: package 14 must l
 1. **Package 9** (#495, being fixed) merges. X1 and X2 build meanwhile: a new module of `luna-js` that nothing uses yet, so no conflict.
 2. **X3**, then **package 11** (#507) on the new front end.
 3. **Package 15** after package 9 and X3. It may run beside package 11 (different crates) and beside **I6** (#500), whose `luna.script` change is small: whichever merges second merges the other in.
-4. **K2** (#515, package 13) after package 15: both change `luna-tsc`'s checker and `luna-script`'s `library.rs` and `transform.rs`, and K2's are the smaller.
-5. **The rename and merge**, last (#520, whose scope ADR 0055 replaces): `luna-tsc` and `luna-jit` into `luna-js2rs` with the feature `jit` (where #520 proposed renaming `luna-tsc` alone to `luna-script-compiler`), `luna-js-num` and `luna-script-rt` into `luna-js-rt`, `luna-js-oracle` moved to `tools/js-oracle/`; `luna-js` and `luna-script` keep their names (§3.1).
+4. **K2** (#515, package 13) after package 15: both change `luna-js2rs`'s checker and `luna-script`'s `library.rs` and `transform.rs`, and K2's are the smaller.
+5. **Crate names**, last (#520), after the interpreter split (#526) and K2 (#515). The engine uses `luna-js2rs` for its compiler and `luna-js-rt` for the generated Rust runtime (§3.1).
 
 ## 20. Gates
 

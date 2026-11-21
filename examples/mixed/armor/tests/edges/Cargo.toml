@@ -20,7 +20,7 @@ old_mark = []
 
 [dependencies]
 luna-abi = { path = "../../../../../crates/luna-abi" }
-luna-script-rt = { path = "../../../../../crates/luna-script-rt" }
+luna-js-rt = { path = "../../../../../crates/luna-js-rt" }
 
 [build-dependencies]
-luna-tsc = { path = "../../../../../crates/luna-tsc" }
+luna-js2rs = { path = "../../../../../crates/luna-js2rs" }

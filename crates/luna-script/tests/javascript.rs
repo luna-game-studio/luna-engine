@@ -9,9 +9,9 @@ use std::path::{Path, PathBuf};
 
 use common::*;
 use luna_app::{App, ModuleState};
+use luna_js2rs::Form;
 use luna_script::Library;
 use luna_script::testing::{check_script_module, compiled_calls};
-use luna_tsc::Form;
 use serde_json::{Value, json};
 
 /// The corpus's directories that hold example modules, one per tool and target. Below ES2020,
@@ -24,9 +24,9 @@ const TOOLS: [&str; 5] = [
     "esbuild-es2019",
 ];
 
-/// The corpus of `luna-tsc`: script modules as other tools wrote them.
+/// The corpus of `luna-js2rs`: script modules as other tools wrote them.
 fn corpus() -> PathBuf {
-    root().join("crates/luna-tsc/tests/emitted")
+    root().join("crates/luna-js2rs/tests/emitted")
 }
 
 fn root() -> PathBuf {
@@ -261,14 +261,14 @@ fn a_compiled_site_in_tool_emitted_javascript_names_the_author_s_position_in_bot
         ("esbuild", vec![("main.js", ESBUILD_INLINE)]),
     ];
     for (tool, files) in built {
-        let module = luna_tsc::Module {
+        let module = luna_js2rs::Module {
             name: NAME.into(),
             files: vec![("main.js".into(), files[0].1.into())],
             contracts: Vec::new(),
             provides: Vec::new(),
         };
         let manifest = format!("[module {NAME}]\nversion = \"0.1.0\"\n");
-        let built = luna_tsc::testing::build(&module, &manifest).unwrap();
+        let built = luna_js2rs::testing::build(&module, &manifest).unwrap();
         assert_eq!(built.output.form(CHECK), Some(Form::Compiled), "{tool}");
         let interpreted = fault(&mut faulted("main.js", &files, None));
         let before = compiled_calls();
@@ -460,8 +460,8 @@ fn stepped(name: &str, files: &[(&str, &str)], library: Option<&Path>, steps: u6
 }
 
 /// Builds the library of module `name` from `built` (its entry first).
-fn library(name: &str, built: &[(&str, &str)]) -> luna_tsc::testing::Built {
-    let module = luna_tsc::Module {
+fn library(name: &str, built: &[(&str, &str)]) -> luna_js2rs::testing::Built {
+    let module = luna_js2rs::Module {
         name: name.into(),
         files: built
             .iter()
@@ -471,7 +471,7 @@ fn library(name: &str, built: &[(&str, &str)]) -> luna_tsc::testing::Built {
         provides: Vec::new(),
     };
     let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
-    luna_tsc::testing::build(&module, &manifest).unwrap_or_else(|e| panic!("{e}"))
+    luna_js2rs::testing::build(&module, &manifest).unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// Runs module `name` of `files` interpreted and linked to `library`: the two must leave the
@@ -1382,7 +1382,7 @@ fn the_repository_holds_typescript_only_where_a_tool_s_output_is_tested() {
         ]
         .contains(file)
             || file.starts_with("crates/luna-script/tests/declarations/")
-            || file.starts_with("crates/luna-tsc/tests/emitted/src/")
+            || file.starts_with("crates/luna-js2rs/tests/emitted/src/")
             || file.starts_with("crates/luna/tests/sample-game/")
     };
     let text = String::from_utf8(tracked.stdout).unwrap();

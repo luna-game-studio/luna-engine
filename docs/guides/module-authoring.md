@@ -264,8 +264,8 @@ A module may hold hand-written Rust beside its JavaScript: one manifest, one cra
 
 ```text
 examples/mixed/armor/
-  Cargo.toml     crate-type cdylib + rlib, feature linked; luna-abi, luna-script-rt; build-dependency luna-tsc
-  build.rs       luna_tsc::build("armor.luna")
+  Cargo.toml     crate-type cdylib + rlib, feature linked; luna-abi, luna-js-rt; build-dependency luna-js2rs
+  build.rs       luna_js2rs::build("armor.luna")
   armor.luna     the manifest: contract.components lists both parts' components
   armor.js       the script part, its entry file; armor.test.js its tests
   src/lib.rs     the Rust part: layout! components, its load, luna_module!
@@ -275,7 +275,7 @@ examples/mixed/armor/
 ```rust
 // build.rs
 fn main() {
-    if let Err(why) = luna_tsc::build("armor.luna") {
+    if let Err(why) = luna_js2rs::build("armor.luna") {
         panic!("{why}");
     }
 }
@@ -406,7 +406,7 @@ Its system reads the Rust component through the handle and calls the Rust functi
 - **The Rust part's load** registers what any hot module registers: components, channels, systems, capabilities and API tables, all the module's. Its systems are where Rust earns its place, hot loops like `game.armor.regen` above; they run from the library in both forms. A Rust system that writes a script component registers it first by `ts::<Name>::descriptor()`, the layout the library was built with; an edit of that component's layout in the script then conflicts at load until the crate is built again.
 - **`layout!`** declares a component in Rust: a `#[repr(C)]` struct of scalars (no padding) with its `NAME` and the `descriptor()` its `load` registers it by. The script imports it from `"<module>/rust"` as a handle (`chunk.read(Armor)`, `registry.get(e, Armor)`) and passes it to Rust as a record (`{ reduction: … }`).
 - **Rust functions the script calls** are the `pub fn`s of `src/script.rs`. Their parameters and results are `f64`, `f32`, `i32`, `u32`, `bool` and `layout!` structs; an optional first `luna_abi::Host` is the current call; `Result<T, i32>` returns a status, which throws in the script and, uncaught, faults the module with `mitigate` named. Compiled code calls them directly; interpreted code through a binding luna-script generates from the library.
-- **Script functions Rust calls** are the ones `src/script.rs` declares with `luna_abi::script_exports!`, which expands to nothing: the build reads it and gives each as `crate::ts::<name>(host, …)`, with numbers as `f64`, entities as `u64` and a `Result` of the call's status. A declared function is one the entry file exports by `export function`, with as many parameters, or the build fails naming both; parameters and results are `f64`, `bool` and `luna_script_rt::Entity`, and a result may be `()`. Compiled, the call goes straight to the compiled body; interpreted, through a trampoline into the script. The declarations are the contract: an interpreted body that returns another type faults at its `return`, and one that ends without returning at its closing brace. An exported function without a declaration has no Rust symbol. Script components are Rust structs in `crate::ts` too (`ts::Health`, with its `NAME` and `descriptor()`).
+- **Script functions Rust calls** are the ones `src/script.rs` declares with `luna_abi::script_exports!`, which expands to nothing: the build reads it and gives each as `crate::ts::<name>(host, …)`, with numbers as `f64`, entities as `u64` and a `Result` of the call's status. A declared function is one the entry file exports by `export function`, with as many parameters, or the build fails naming both; parameters and results are `f64`, `bool` and `luna_js_rt::Entity`, and a result may be `()`. Compiled, the call goes straight to the compiled body; interpreted, through a trampoline into the script. The declarations are the contract: an interpreted body that returns another type faults at its `return`, and one that ends without returning at its closing brace. An exported function without a declaration has no Rust symbol. Script components are Rust structs in `crate::ts` too (`ts::Health`, with its `NAME` and `descriptor()`).
 - **One contract.** A component declared by both parts with different layouts is `CONFLICT`, at build time and at load; with the same layout it is one component. The Rust part's `load` runs first, so the script can use what it registered; `module.list` shows both parts' registrations under the one module.
 - **One fault scope, one reload.** A fault in either part faults the module and suspends its dependents; `module.reload` reloads both, the library's newest build and the script read again, and layouts migrate by field name. A watched module whose library is a file reloads when the file is rebuilt, as when a script file is saved. Calls inside the module may nest (script to Rust to script), at most 64 deep on a thread and while 640 KiB of the thread's stack is left; past either the module faults with `LIMIT`. A call back from another module, into either part, is `WRONG_PHASE`, as everywhere. A reload that fails on a conflict leaves the rows as they were: layouts migrate only once both parts declared theirs.
 - **Conditions.** `#[cfg]` and `#[cfg_attr]` on a `layout!` or a function of `src/script.rs` are read as the build script sees the build (features and the target's `CARGO_CFG_*`), so `#[cfg(target_arch = "wasm32")]` gives the script a function only on the web. A condition the build script cannot read, such as `test`, and one on a field inside `layout!`, are build errors.

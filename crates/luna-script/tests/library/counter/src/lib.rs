@@ -1,4 +1,4 @@
-//! The module library of `counter.js`, written by hand in the shape `luna-tsc` emits: one Rust
+//! The module library of `counter.js`, written by hand in the shape `luna-js2rs` emits: one Rust
 //! function per compiled JavaScript function, its JavaScript above each statement, the
 //! dispatch the description's ids name, and the description itself. `lib/memory.js#remember`
 //! writes module state and `counter_js.spawn` and `counter_js.gains` build arrays, so they run
@@ -12,7 +12,7 @@
 #![allow(clippy::needless_range_loop, clippy::manual_range_contains)]
 
 use luna_abi::{COMPILED_IDS, Compiled, Host, HotModule, status};
-use luna_script_rt::{self as rt, Call, Fault, Reader, Throw, Writer};
+use luna_js_rt::{self as rt, Call, Fault, Reader, Throw, Writer};
 
 /// The module's Rust part: none.
 pub struct Counter;
@@ -55,7 +55,7 @@ const TIMES: u32 = COMPILED_IDS + 12;
 
 const DESCRIPTION: &str = concat!(
     r#"{
-  "luna_tsc": 0,
+  "luna_js2rs": 0,
   "build": "5c1a2b3c4d5e6f70",
   "module": "example.counter_js",
   "fingerprint": ""#,

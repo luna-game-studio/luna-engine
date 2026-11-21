@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 
 use common::*;
 use luna_app::{App, ModuleState};
+use luna_js2rs::{Form, Reason};
 use luna_script::Library;
 use luna_script::testing::{build_library, check_script_module, compiled_calls};
-use luna_tsc::{Form, Reason};
 use serde_json::{Value, json};
 
 /// The counter's library, built once per test binary.
@@ -234,15 +234,15 @@ export function load() {
 }
 
 /// Builds the one-file TypeScript module `name` of `code`.
-fn build_ts(name: &str, code: &str) -> luna_tsc::testing::Built {
-    let module = luna_tsc::Module {
+fn build_ts(name: &str, code: &str) -> luna_js2rs::testing::Built {
+    let module = luna_js2rs::Module {
         name: name.into(),
         files: vec![("main.js".into(), code.into())],
         contracts: vec![],
         provides: vec![],
     };
     let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
-    luna_tsc::testing::build(&module, &manifest).unwrap_or_else(|e| panic!("{e}"))
+    luna_js2rs::testing::build(&module, &manifest).unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// The error message with its first source position. V8's inferred method names differ from
@@ -2398,7 +2398,7 @@ fn script_list_counts_compiled_interpreted_and_stale() {
 fn a_library_built_for_a_cpu_level_this_cpu_lacks_runs_interpreted_and_says_so() {
     let module = luna_script::testing::module(counter_app, COUNTER).unwrap();
     let manifest = std::fs::read_to_string(format!("{COUNTER}/counter.luna")).unwrap();
-    let built = luna_tsc::testing::build_for(&module, &manifest, Some("x86-64-v3")).unwrap();
+    let built = luna_js2rs::testing::build_for(&module, &manifest, Some("x86-64-v3")).unwrap();
     let load = || {
         let mut app = app();
         let library = Library::File(built.library.clone());

@@ -28,9 +28,6 @@ pub const LIBRARIES: &str = "luna-script::libraries";
 /// Marks a position compiled code reported, already in the JavaScript: source maps leave it.
 pub(crate) const KEEP: &str = "\u{0}";
 
-/// The `luna-tsc` major whose libraries this host links.
-const LUNA_TSC: u64 = 0;
-
 /// Where a script module's library comes from.
 pub enum Library {
     /// A shared library, opened from a fresh shadow copy at every load of the module.
@@ -239,7 +236,7 @@ impl Type {
             Type::Num | Type::Entity => {
                 let x = f64::from_le_bytes(take(bytes, 8)?.try_into().ok()?);
                 if x.is_finite() {
-                    out.push_str(&luna_script_rt::num_to_string(x));
+                    out.push_str(&luna_js_rt::num_to_string(x));
                 } else {
                     out.push_str("null");
                 }
@@ -506,7 +503,7 @@ pub(crate) fn cell_rewrites(
     description: &Value,
     used: impl IntoIterator<Item = usize>,
     program: &Program,
-    source: &[luna_tsc::front::Function],
+    source: &[luna_js2rs::front::Function],
     plans: &mut HashMap<String, Vec<Rewrite>>,
 ) -> Result<usize, String> {
     let cell_list = description["cells"].as_array().cloned().unwrap_or_default();
@@ -514,11 +511,11 @@ pub(crate) fn cell_rewrites(
         let found = cell_list.get(k).and_then(|c| {
             let file = c["file"].as_str()?;
             let (file, text) = program.sources.iter().find(|(p, _)| p == file)?;
-            let same = |x: &luna_tsc::front::Cell| {
+            let same = |x: &luna_js2rs::front::Cell| {
                 Some(x.name.as_str()) == c["name"].as_str()
                     && x.function.as_deref() == c["function"].as_str()
             };
-            let cell = luna_tsc::front::cells(file, text, source)
+            let cell = luna_js2rs::front::cells(file, text, source)
                 .into_iter()
                 .find(same)?;
             Some((file, cell))
@@ -535,12 +532,12 @@ pub(crate) fn cell_rewrites(
     Ok(cell_list.len())
 }
 
-/// The module's functions as its source names them, in the order `luna-tsc` numbers them.
-pub(crate) fn source(program: &Program) -> Result<Vec<luna_tsc::front::Function>, String> {
+/// The module's functions as its source names them, in the order `luna-js2rs` numbers them.
+pub(crate) fn source(program: &Program) -> Result<Vec<luna_js2rs::front::Function>, String> {
     let files: Vec<(&str, &str)> = (program.sources.iter())
         .map(|(p, t)| (p.as_str(), t.as_str()))
         .collect();
-    luna_tsc::front::functions(&files).map_err(|why| format!("reading the source: {why}"))
+    luna_js2rs::front::functions(&files).map_err(|why| format!("reading the source: {why}"))
 }
 
 /// The text of the program's file `file`.
@@ -550,7 +547,7 @@ fn text<'p>(program: &'p Program, file: &str) -> Option<&'p String> {
 }
 
 /// `script.describe`'s entry of source function `f`, which runs in `form`.
-pub(crate) fn listing(program: &Program, f: &luna_tsc::front::Function, form: &str) -> Value {
+pub(crate) fn listing(program: &Program, f: &luna_js2rs::front::Function, form: &str) -> Value {
     let at = text(program, &f.file).map(|t| crate::transform::line_col(t, f.start));
     let at = at.map_or(String::new(), |(l, c)| format!("{}:{l}:{c}", f.file));
     json!({ "key": f.key, "at": at, "form": form, "reason": null })
@@ -558,7 +555,7 @@ pub(crate) fn listing(program: &Program, f: &luna_tsc::front::Function, form: &s
 
 /// What linking `d`, the compiled body of source function `f` or the description of an
 /// interpreted one compiled code calls, changes in the function's file.
-pub(crate) fn rewrite(f: &luna_tsc::front::Function, d: &Function) -> Option<Rewrite> {
+pub(crate) fn rewrite(f: &luna_js2rs::front::Function, d: &Function) -> Option<Rewrite> {
     let names = || d.captures.iter().map(|(n, _)| n.clone()).collect();
     // Declared inside another function: its key's path past the file is not a bare name.
     let nested = f.key[f.file.len() + 1..].contains('/');
@@ -589,7 +586,7 @@ pub(crate) fn rewrite(f: &luna_tsc::front::Function, d: &Function) -> Option<Rew
 /// The frame of each fault site `description` lists, by the functions of `source`.
 pub(crate) fn sites(
     description: &Value,
-    source: &[luna_tsc::front::Function],
+    source: &[luna_js2rs::front::Function],
     program: &Program,
 ) -> Vec<Option<String>> {
     let starts: HashMap<&str, (&str, u32)> = source
@@ -647,7 +644,7 @@ pub(crate) fn link(
     module: &str,
     sandboxed: bool,
     program: &Program,
-    contract: &dyn Fn(&str) -> Option<luna_tsc::Contract>,
+    contract: &dyn Fn(&str) -> Option<luna_js2rs::Contract>,
 ) -> (Option<Linked>, HashMap<String, Vec<Rewrite>>, Value) {
     let Some(entry) = named(registry, module) else {
         let mut report = json!({ "form": "interpreted", "library": null });
@@ -685,6 +682,7 @@ pub(crate) fn link(
         .ok_or("the library has no compiled functions".to_string());
     let described = described.and_then(|d| {
         let d: Value = serde_json::from_slice(d).map_err(|e| format!("its description: {e}"))?;
+        luna_js2rs::check_description_version(&d)?;
         let functions = self::described(&d)?;
         Ok((d, functions))
     });
@@ -693,14 +691,7 @@ pub(crate) fn link(
         Err(why) => return unlinked(library, why),
     };
     let build = description["build"].clone();
-    let (major, built_for) = (description["luna_tsc"].as_u64(), &description["module"]);
-    if major != Some(LUNA_TSC) {
-        let why = format!(
-            "the library was built by luna-tsc {}, and this host links luna-tsc {LUNA_TSC}",
-            major.map_or("?".into(), |m| m.to_string())
-        );
-        return unlinked(library, why);
-    }
+    let built_for = &description["module"];
     if built_for != module {
         let why = format!("the library was built for module {built_for}, not `{module}`");
         return unlinked(library, why);
@@ -757,9 +748,9 @@ pub(crate) fn link(
         .as_array()
         .cloned()
         .unwrap_or_default();
-    let typed: Option<Vec<luna_tsc::Contract>> =
+    let typed: Option<Vec<luna_js2rs::Contract>> =
         typed.iter().map(|m| contract(m.as_str()?)).collect();
-    let ours = typed.map(|typed| luna_tsc::fingerprint(module, &files, &typed));
+    let ours = typed.map(|typed| luna_js2rs::fingerprint(module, &files, &typed));
     let theirs = description["fingerprint"].as_str();
     let theirs = theirs.and_then(|f| u64::from_str_radix(f, 16).ok());
     if theirs.is_none() || ours != theirs {
@@ -880,7 +871,7 @@ fn rust_only(
     module: &str,
     lib: NativeLibrary,
     description: &Value,
-    source: &[luna_tsc::front::Function],
+    source: &[luna_js2rs::front::Function],
     report: Value,
 ) -> (Option<Linked>, HashMap<String, Vec<Rewrite>>, Value) {
     let mut plans = HashMap::new();
@@ -904,7 +895,7 @@ fn rust_only(
 /// files. The interpreted function runs nested in the call that reached the Rust part, so its
 /// stack also holds the runtime's frames and the frames of that call.
 fn innermost(why: &str, module: &str) -> String {
-    let binding = luna_tsc::rust::specifier(module);
+    let binding = luna_js2rs::rust::specifier(module);
     let mut lines = why.lines();
     let head = lines.next().unwrap_or_default();
     let own = |frame: &&str| {
@@ -986,7 +977,7 @@ impl Linked {
     fn mixed(
         &mut self,
         description: &Value,
-        source: &[luna_tsc::front::Function],
+        source: &[luna_js2rs::front::Function],
         plans: &mut HashMap<String, Vec<Rewrite>>,
     ) {
         let rust = &description["rust"];
@@ -1367,7 +1358,7 @@ impl Linked {
                 return Ok(n);
             }
             out.resize(n, 0);
-            let pending = luna_script_rt::Writer::PENDING;
+            let pending = luna_js_rt::Writer::PENDING;
             let mut call = Call::new(scope, host, captures);
             let s = self.enter(&mut call, |c, h| c.call(pending, h, &[], &mut out));
             if s < 0 {

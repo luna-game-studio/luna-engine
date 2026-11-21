@@ -1072,7 +1072,7 @@ pub mod rt {
 /// and sends systems from [`COMPILED_IDS`] up to the table.
 ///
 /// A module crate of Rust and JavaScript, whose build script compiles the script part with
-/// `luna_tsc::build`, names its entry file instead, `script = "<entry>.ts"`: the macro includes
+/// `luna_js2rs::build`, names its entry file instead, `script = "<entry>.ts"`: the macro includes
 /// `OUT_DIR/luna_compiled.rs` (the compiled functions, and the module `ts` of the script
 /// part's components and exported functions in Rust) and passes its table as `compiled`.
 ///
@@ -1258,9 +1258,9 @@ pub const fn is_layout<T: Layout>() {}
 
 /// Declares the functions of a module crate's script part that its Rust part calls: each one's
 /// name, parameters and result, as the entry file exports it by `export function`. The macro
-/// expands to nothing; `luna-tsc` reads it from `src/script.rs` when the crate builds and gives
+/// expands to nothing; `luna-js2rs` reads it from `src/script.rs` when the crate builds and gives
 /// each as `crate::ts::<name>(host, …) -> Result<T, i32>`. Parameters and results are `f64`
-/// (a number), `bool` and `luna_script_rt::Entity`, and a result may be `()`. A declared
+/// (a number), `bool` and `luna_js_rt::Entity`, and a result may be `()`. A declared
 /// function the entry file does not export, or exports with another number of parameters, is a
 /// build error naming both; the script's `return`s are checked against the declared result. An
 /// exported function without a declaration has no Rust symbol.
@@ -1279,7 +1279,7 @@ macro_rules! script_exports {
 /// A component's layout in Rust: a `#[repr(C)]` struct of scalars ([`Scalar`]), with its
 /// component name as `NAME` and the descriptor a module registers it by as `descriptor()`.
 /// The fields are laid out in order without padding (order them by size, largest first), so
-/// every byte of the struct is a field's. In a module crate with a script part, `luna-tsc`
+/// every byte of the struct is a field's. In a module crate with a script part, `luna-js2rs`
 /// reads each `layout!` and gives the script a handle and declaration of it.
 ///
 /// ```
