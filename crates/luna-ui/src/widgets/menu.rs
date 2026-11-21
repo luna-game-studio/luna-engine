@@ -82,8 +82,8 @@ impl Default for UiMenu {
 }
 
 component! {
-    /// Enables item shortcuts when the menu's window owner is visible but the menu is closed.
-    /// Set `disabled` to block these shortcuts.
+    /// Routes item and submenu shortcuts through a popup menu with a visible window owner.
+    /// This works when the popup is closed. Set `disabled` to block routing through the owner.
     #[derive(Default)]
     pub struct UiMenuAccelerators { pub disabled: bool }
 }
@@ -1733,7 +1733,7 @@ pub(crate) fn shortcut(registry: &mut Registry, r: &InputEvent, ev: &Device, app
         return false;
     }
     for (menu, config) in all::<UiMenuAccelerators>(registry) {
-        if config.disabled || !is_menu(registry, menu) || shown(registry, menu) {
+        if config.disabled || !is_menu(registry, menu) {
             continue;
         }
         let Some(owner) = registry.get::<UiWindow>(menu).and_then(|w| w.owner) else {
@@ -1754,7 +1754,7 @@ pub(crate) fn shortcut(registry: &mut Registry, r: &InputEvent, ev: &Device, app
     false
 }
 
-/// Tries item shortcuts in row order. Closed menus also search their submenus.
+/// Tries item shortcuts in row order and follows submenus when routing through the owner.
 fn activate_shortcut(
     registry: &mut Registry,
     m: Entity,

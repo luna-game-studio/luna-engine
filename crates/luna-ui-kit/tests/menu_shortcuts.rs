@@ -1,6 +1,8 @@
 use luna_ui::testing::UiTestApp;
 use luna_ui::widgets::{button, menu};
-use luna_ui_kit::{MENU_ITEM_PRESSED, UiKitModule, button_popup, part, spawn_menu_button};
+use luna_ui_kit::{
+    MENU_ITEM_PRESSED, UiKitModule, button_popup, part, show_button_popup, spawn_menu_button,
+};
 
 #[test]
 fn an_accelerator_activates_a_closed_menu_only_while_its_button_is_usable() {
@@ -42,7 +44,7 @@ fn an_accelerator_activates_a_closed_menu_only_while_its_button_is_usable() {
 }
 
 #[test]
-fn a_closed_menu_routes_accelerators_to_its_submenu() {
+fn a_closed_submenu_routes_accelerators_with_its_parent_open_or_closed() {
     let mut ui = UiTestApp::new();
     ui.app.add_module(UiKitModule).unwrap();
     let root = ui.root;
@@ -56,11 +58,24 @@ fn a_closed_menu_routes_accelerators_to_its_submenu() {
     ui.step();
 
     let kind = ui.registry().intern("id_pressed").0;
-    ui.events();
-    ui.key("ctrl+e", true);
-    assert!(ui.events().iter().any(|(event, _)| {
-        event.kind == kind && event.source == Some(submenu) && event.item == Some(item)
-    }));
-    assert!(!luna_ui::is_shown(ui.registry(), popup));
-    assert!(!luna_ui::is_shown(ui.registry(), submenu));
+    for open in [false, true] {
+        if open {
+            show_button_popup(ui.registry(), owner, luna_ui::events::CAUSE_API).unwrap();
+            ui.step();
+        }
+        assert_eq!(luna_ui::is_shown(ui.registry(), popup), open);
+        assert!(!luna_ui::is_shown(ui.registry(), submenu));
+        ui.events();
+        ui.key("ctrl+e", true);
+        let activations = ui
+            .events()
+            .iter()
+            .filter(|(event, _)| {
+                event.kind == kind && event.source == Some(submenu) && event.item == Some(item)
+            })
+            .count();
+        assert_eq!(activations, 1, "parent popup was open: {open}");
+        assert!(!luna_ui::is_shown(ui.registry(), popup));
+        ui.key("ctrl+e", false);
+    }
 }

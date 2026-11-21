@@ -1024,6 +1024,6 @@ source = "15849c6bfe8d04bf"
 ["luna-ui::UiMenuAccelerators"]
 summary = "在弹出菜单关闭时处理快捷键。"
 details = '''
-把这个组件加到弹出菜单，并把 `UiWindow.owner` 指向拥有该菜单的可见控件。菜单关闭时，已启用的菜单项及其子菜单也能处理键盘和手柄快捷键。设置 `disabled` 可关闭菜单关闭时的快捷键。`luna.ui_kit` 的菜单按钮和选项按钮会将此组件加到它们的 `popup` 部件。
+把这个组件加到弹出菜单，并把 `UiWindow.owner` 指向拥有该菜单的可见控件。即使菜单关闭，已启用的菜单项及其子菜单也能处理键盘和手柄快捷键。设置 `disabled` 后，快捷键不再通过拥有菜单的控件路由。`luna.ui_kit` 的菜单按钮和选项按钮会将此组件加到它们的 `popup` 部件。
 '''
-source = "1e259f150ba0d103"
+source = "e92095106aa4c13c"
