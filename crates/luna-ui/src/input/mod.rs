@@ -151,6 +151,26 @@ pub(crate) struct Router {
     source: u64,
 }
 
+/// Tests a routed keyboard or gamepad record against an enabled action's bindings.
+/// With `exact`, a keyboard binding must match the record's modifiers exactly.
+pub fn input_matches(
+    registry: &mut Registry,
+    record: &InputEvent,
+    name: &str,
+    exact: bool,
+) -> bool {
+    let Some(device) = keys::device_event(registry, record) else {
+        return false;
+    };
+    keys::action_matches(
+        registry,
+        name,
+        &device,
+        exact,
+        luna_platform::command_is_meta(),
+    )
+}
+
 fn cause_of(r: &InputEvent) -> u32 {
     if r.cause == INPUT_CAUSE_AGENT {
         CAUSE_AGENT
