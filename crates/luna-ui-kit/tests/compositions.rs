@@ -121,3 +121,35 @@ fn a_menu_button_tracks_its_popup_and_the_popup_despawns_with_it() {
     assert!(ui.registry().despawn(owner));
     assert!(!ui.registry().contains(popup));
 }
+
+#[test]
+fn tabs_skip_disabled_choices_and_a_container_shows_only_the_selected_page() {
+    use luna_ui_kit::{
+        TAB_CONTAINER_CHANGED, UiTab, add_tab_page, current_tab, spawn_tab_container,
+    };
+
+    let mut ui = app();
+    let root = ui.root;
+    let container = spawn_tab_container(ui.registry(), Some(root)).unwrap();
+    luna_ui::set_size(ui.registry(), container, [300.0, 120.0], false).unwrap();
+    let first = luna_ui::spawn(ui.registry(), "label", None).unwrap();
+    let middle = luna_ui::spawn(ui.registry(), "label", None).unwrap();
+    let last = luna_ui::spawn(ui.registry(), "label", None).unwrap();
+    let general = add_tab_page(ui.registry(), container, first, "General").unwrap();
+    let disabled = add_tab_page(ui.registry(), container, middle, "Audio").unwrap();
+    add_tab_page(ui.registry(), container, last, "Video").unwrap();
+    ui.get_mut::<UiTab>(disabled).disabled = true;
+    ui.step();
+
+    assert!(ui.get::<UiCanvas>(first).visible);
+    assert!(!ui.get::<UiCanvas>(last).visible);
+    ui.click(center(&ui, general));
+    ui.action("ui_right");
+    assert_eq!(current_tab(ui.registry(), container), 2);
+    assert!(!ui.get::<UiCanvas>(first).visible);
+    assert!(ui.get::<UiCanvas>(last).visible);
+    let kind = ui.registry().intern(TAB_CONTAINER_CHANGED).0;
+    assert!(ui.events().iter().any(|(event, _)| {
+        event.kind == kind && event.source == Some(container) && event.item == Some(last)
+    }));
+}

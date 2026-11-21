@@ -3,10 +3,12 @@
 mod foldable;
 mod menu_buttons;
 mod spin;
+mod tabs;
 
 pub use foldable::*;
 pub use menu_buttons::*;
 pub use spin::*;
+pub use tabs::*;
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{Component, Entity, Registry, Stage};
@@ -27,6 +29,7 @@ impl Module for UiKitModule {
         foldable::register(registry);
         menu_buttons::register(registry);
         spin::register(registry);
+        tabs::register(registry);
         let mut spin_inputs = spin::SpinInputs::default();
         let mut cursor = events::cursor(registry);
         ctx.add_system(Stage::Update, "luna.ui_kit.update", move |registry| {
@@ -41,11 +44,13 @@ impl Module for UiKitModule {
                     foldable::input(registry, source, owner, name, event);
                     menu_buttons::input(registry, source, owner, name, event);
                     spin_inputs.input(registry, source, owner, name, event, &payload);
+                    tabs::input(registry, source, owner, name, event, &payload);
                 }
             }
             foldable::sync(registry);
             menu_buttons::sync(registry);
             spin_inputs.sync(registry);
+            tabs::sync(registry);
         });
         Ok(())
     }
@@ -159,4 +164,9 @@ fn now(registry: &Registry) -> f64 {
         .find_singleton(luna_ecs::CORE)
         .and_then(|core| registry.get::<luna_ecs::Time>(core))
         .map_or(0.0, |time| time.elapsed)
+}
+
+fn role(registry: &mut Registry, node: Entity, name: &str) {
+    let role = registry.intern(name).0;
+    registry.insert(node, (luna_ui::UiA11y { role, live: 0 },));
 }
