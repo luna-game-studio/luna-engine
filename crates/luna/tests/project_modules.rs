@@ -494,8 +494,9 @@ fn a_compiled_script_module_whose_sources_no_longer_read_ships_no_library() {
     let path = gameplay("outside-import");
     let root = path.parent().unwrap();
     let (profile, _) = profile();
+    let platform = std::env::consts::OS;
     let package = format!(
-        "[package]\nplatform = \"linux\"\nprofile = \"{profile}\"\noutput = \"out/game.lpk\"\n"
+        "[package]\nplatform = \"{platform}\"\nprofile = \"{profile}\"\noutput = \"out/game.lpk\"\n"
     );
     std::fs::create_dir_all(root.join("packages")).unwrap();
     std::fs::write(root.join("packages/linux.package.toml"), package).unwrap();
@@ -756,6 +757,10 @@ form = "interpreted"
 [module.when.ship."game.armor"]
 path = "modules/armor"
 form = "compiled"
+
+[module.when.ship."game.wearer"]
+path = "scripts/wearer"
+form = "compiled"
 "#;
     let (profile, _) = profile();
     let os = std::env::consts::OS;
@@ -763,18 +768,16 @@ form = "compiled"
         "[package]\nplatform = \"{os}\"\nprofile = \"{profile}\"\ntags = [\"ship\"]\n\
          linked_modules = true\noutput = \"out/game.lpk\"\n"
     );
-    let path = armor_project(
-        "tagged-linked",
-        config,
-        &[
-            ("packages/game.package.toml", &package),
-            (
-                "scripts/dev/module.toml",
-                "[module]\nname = \"game.combat\"\nversion = \"0.1.0\"\nscript = \"dev.js\"\n",
-            ),
-            ("scripts/dev/dev.js", "export function load() {}\n"),
-        ],
-    );
+    let mut files = vec![
+        ("packages/game.package.toml", package.as_str()),
+        (
+            "scripts/dev/module.toml",
+            "[module]\nname = \"game.combat\"\nversion = \"0.1.0\"\nscript = \"dev.js\"\n",
+        ),
+        ("scripts/dev/dev.js", "export function load() {}\n"),
+    ];
+    files.extend(WEARER);
+    let path = armor_project("tagged-linked", config, &files);
     let root = path.parent().unwrap();
     let combat = root.join("scripts/ship");
     copy_dir("examples/gameplay/scripts/combat", &combat);
@@ -804,6 +807,30 @@ form = "compiled"
     );
     assert!(ok && out.contains("game.combat: 2 compiled"), "{out}");
 
+    let config = std::fs::read_to_string(root.join("linked-modules/cargo-config.toml")).unwrap();
+    let config = luna_data::toml::parse(&config).unwrap();
+    let config: serde_json::Value = serde_json::from_str(&luna_data::json::write(&config)).unwrap();
+    let contracts = root.join(config["env"]["LUNA_CONTRACTS"]["value"].as_str().unwrap());
+    assert!(
+        contracts.starts_with(root.join(".luna-cache/packages")),
+        "{contracts:?}"
+    );
+    assert!(contracts.join("game.armor.json").is_file());
+    assert!(!root.join(".luna-cache/contracts/game.armor.json").exists());
+    let file = luna::luna_scene::library_file("game.armor");
+    assert!(
+        contracts
+            .with_file_name("libraries")
+            .join(profile)
+            .join(&file)
+            .is_file()
+    );
+    assert!(
+        !luna::luna_scene::library_dir(root, profile)
+            .join(file)
+            .exists()
+    );
+
     run_linked_game(
         root,
         r#"use luna::Project;
@@ -821,11 +848,11 @@ fn main() {
     let mut game = project.app_with(&[], &luna_project_modules::linked()).unwrap();
     assert_eq!(project.tags, ["ship"]);
     let list = game.invoke("script.list", json!({})).unwrap();
-    for (name, compiled) in [("game.combat", 2), ("game.armor", 3)] {
+    for (name, compiled, version) in [("game.combat", 2, "0.2.0"), ("game.armor", 3, "0.2.0"), ("game.wearer", 1, "0.1.0")] {
         let m = list["scripts"].as_array().unwrap().iter().find(|m| m["name"] == name).unwrap();
         assert_eq!(m["form"], "compiled", "{m}");
         assert_eq!(m["compiled"], compiled, "{m}");
-        assert_eq!(game.module(name).unwrap().manifest.version, "0.2.0");
+        assert_eq!(game.module(name).unwrap().manifest.version, version);
     }
 }
 "#,
@@ -909,11 +936,12 @@ fn the_cpu_setting_of_the_build_reaches_the_library_alone() {
 
 /// A project with the module crate `game.armor` (the mixed example, its crate on its own
 /// outside the repository's workspace) at `modules/armor/`, and `project`, its file, which
-/// names it; a package `linux` of this test's profile writes `out/game.lpk`.
+/// names it; a package `linux` of this test's platform and profile writes `out/game.lpk`.
 fn armor_project(test: &str, project: &str, files: &[(&str, &str)]) -> PathBuf {
     let (profile, _) = profile();
+    let platform = std::env::consts::OS;
     let package = format!(
-        "[package]\nplatform = \"linux\"\nprofile = \"{profile}\"\noutput = \"out/game.lpk\"\n"
+        "[package]\nplatform = \"{platform}\"\nprofile = \"{profile}\"\noutput = \"out/game.lpk\"\n"
     );
     let mut all = vec![
         ("luna.toml", project),
@@ -1057,6 +1085,84 @@ fn one_build_of_a_clean_project_compiles_a_module_that_imports_a_module_crate() 
         shipped.len() == 1 && shipped[0].as_str().unwrap().ends_with(&armor),
         "{out}"
     );
+}
+
+#[test]
+fn a_native_package_uses_its_own_module_contracts_and_libraries() {
+    let config = "[project]\nname = \"Wearer\"\ntags = [\"development\"]\nmodules = [\"luna.script\"]\n\n\
+                  [module.\"game.armor\"]\npath = \"scripts/armor\"\n\n\
+                  [module.\"game.wearer\"]\npath = \"scripts/wearer\"\nform = \"compiled\"\n\n\
+                  [module.\"game.wearer\".when.debug]\nform = \"compiled\"\n";
+    let platform = std::env::consts::OS;
+    let (profile, _) = profile();
+    let package = format!(
+        "[package]\nplatform = \"{platform}\"\nprofile = \"{profile}\"\ntags = [\"ship\"]\n\
+         output = \"out/ship.lpk\"\n"
+    );
+    let provider = "import { component, f32 } from \"luna\";\n\
+                    export const Health = component(\"game.armor::Health\", { current: f32 });\n\
+                    export function load() {}\n";
+    let ship = provider.replace("{ current: f32 }", "{ shield: f32, current: f32 }");
+    let mut files = vec![
+        ("luna.toml", config),
+        ("packages/ship.package.toml", &package),
+        (
+            "scripts/armor/module.toml",
+            "[module]\nname = \"game.armor\"\nversion = \"0.1.0\"\nscript = \"armor.js\"\n\n\
+             [module.when.ship]\nscript = \"ship.js\"\n",
+        ),
+        ("scripts/armor/armor.js", provider),
+        ("scripts/armor/ship.js", &ship),
+    ];
+    files.extend(WEARER);
+    let path = project("tagged-shared", &files);
+    let root = path.parent().unwrap();
+    let package = root.join("packages/ship.package.toml");
+
+    let (ok, out) = build(&path);
+    assert!(ok, "{out}");
+    let pack =
+        |app: &mut luna::App| app.invoke("asset.pack", serde_json::json!({ "package": "ship" }));
+    let mut dev = Project::open(&path).unwrap().app(&[]).unwrap();
+    let err = pack(&mut dev).unwrap_err().to_string();
+    assert!(
+        err.contains("luna-module build --package") && err.contains("ship.package.toml"),
+        "{err}"
+    );
+
+    let (ok, out) = luna_module(
+        &path,
+        &["build", "--package", package.to_str().unwrap()],
+        &[],
+    );
+    assert!(ok && out.contains("game.wearer: 1 compiled"), "{out}");
+
+    let health_size = |app: &luna::App| {
+        let id = app
+            .registry
+            .component_id_by_name("game.armor::Health")
+            .unwrap();
+        app.registry.component_desc(id).unwrap().size
+    };
+    let cook = || {
+        let mut dev = Project::open(&path).unwrap().app(&[]).unwrap();
+        assert_eq!(health_size(&dev), 4);
+        let out = pack(&mut dev).unwrap();
+        assert_eq!(out["libraries"].as_array().unwrap().len(), 1, "{out}");
+
+        let mut shipped = Project::open(root.join("out/ship.lpk"))
+            .unwrap()
+            .app(&[])
+            .unwrap();
+        assert_eq!(health_size(&shipped), 8);
+        let entry = listed(&mut shipped, "game.wearer");
+        assert_eq!(entry["form"], "compiled", "{entry}");
+    };
+    cook();
+
+    let (ok, out) = build(&path);
+    assert!(ok, "{out}");
+    cook();
 }
 
 #[test]

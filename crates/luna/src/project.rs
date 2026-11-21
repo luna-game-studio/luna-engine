@@ -175,6 +175,7 @@ pub struct Project {
 struct ModuleBuild {
     tags: Vec<&'static str>,
     profile: &'static str,
+    package_cache: Option<PathBuf>,
 }
 
 /// The tables a project file has.
@@ -351,7 +352,7 @@ impl Project {
         path: &Path,
         profile: &'static str,
         web: bool,
-        package_tags: Option<&[String]>,
+        package: Option<&luna_scene::Package>,
     ) -> Result<Project, String> {
         let mut tags = if web {
             vec!["web"]
@@ -361,8 +362,13 @@ impl Project {
             tags
         };
         tags.push(profile);
+        let package_tags = package.map(|p| p.tags.as_slice());
         let mut project = Self::read_source(path, &tags, package_tags)?;
-        project.module_build = Some(ModuleBuild { tags, profile });
+        project.module_build = Some(ModuleBuild {
+            tags,
+            profile,
+            package_cache: package.and_then(luna_scene::Package::native_module_cache),
+        });
         Ok(project)
     }
 
@@ -406,17 +412,16 @@ impl Project {
         tags
     }
 
-    /// The module tool builds Web contract providers in a separate cache.
+    /// The module tool keeps Web and native package builds apart from development builds.
     pub(crate) fn cache_dir(&self) -> PathBuf {
         let cache = self.root.join(".luna-cache");
-        if self
-            .module_build
-            .as_ref()
-            .is_some_and(|b| b.tags.contains(&"web"))
-        {
-            cache.join("web")
-        } else {
-            cache
+        match &self.module_build {
+            Some(ModuleBuild {
+                package_cache: Some(package),
+                ..
+            }) => self.root.join(package),
+            Some(build) if build.tags.contains(&"web") => cache.join("web"),
+            _ => cache,
         }
     }
 
