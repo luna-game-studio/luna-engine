@@ -220,8 +220,7 @@ fn build(
         None => (web, static_link, release),
     };
     let profile = if release { "release" } else { "debug" };
-    let package_tags = package.as_ref().map(|p| p.tags.as_slice());
-    let mut project = Project::open_for_module_build(path, profile, web, package_tags)?;
+    let mut project = Project::open_for_module_build(path, profile, web, package.as_ref())?;
     project.root = std::path::absolute(&project.root).map_err(|e| e.to_string())?;
     project.keep_going = true;
     let root = &project.root;
@@ -682,22 +681,18 @@ fn linked_crate(root: &Path, cache: &Path, targets: &[&Target]) -> Result<(), St
 
 fn report(path: &Path, module: &str) -> Result<(), String> {
     let project = Project::open(path)?;
-    let file = |cache: &str| {
-        project
-            .root
-            .join(cache)
-            .join("modules")
-            .join(module)
-            .join("report.json")
-    };
-    let native = file(".luna-cache");
-    let web = file(".luna-cache/web");
+    let cache = project.cache_dir();
+    let packages = std::fs::read_dir(cache.join("packages"))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path());
     let modified = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
-    let file = if modified(&web) > modified(&native) {
-        web
-    } else {
-        native
-    };
+    let file = packages
+        .chain([cache.join("web"), cache])
+        .map(|cache| cache.join("modules").join(module).join("report.json"))
+        .max_by_key(|path| modified(path))
+        .expect("the development cache has a report path");
     print_report(module, &file, false)
 }
 

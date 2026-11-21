@@ -16,7 +16,7 @@
 //! `full = true`. Sources, import descriptions, presets, packages and settings never ship.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use luna_data::{Diagnostic, Item, Pos, Reference, Table};
 use luna_ecs::Registry;
@@ -179,6 +179,21 @@ impl Package {
         tags.push(self.profile.clone());
         tags.extend(self.tags.iter().cloned());
         tags
+    }
+
+    /// The build cache for native shared modules, relative to the project root. Contract
+    /// layouts, generated code and libraries can all differ with the active tags.
+    pub fn native_module_cache(&self) -> Option<PathBuf> {
+        if self.platform == "web" || self.linked_modules {
+            return None;
+        }
+        let mut tags = self.feature_tags();
+        tags.sort_unstable();
+        tags.dedup();
+        let key = serde_json::to_vec(&(&self.platform, &self.profile, tags))
+            .expect("platform, profile and tags serialize to JSON");
+        let key = crate::index::fnv1a_128(&key);
+        Some(Path::new(".luna-cache/packages").join(format!("{key:032x}")))
     }
 }
 
@@ -644,27 +659,56 @@ fn cook_in(
         }
     }
     // The native shared libraries beside a pack also supply the Rust parts of mixed modules.
+    let root_path = Path::new(&root);
+    let target_cache = package
+        .native_module_cache()
+        .map(|cache| root_path.join(cache));
+    let dev_header = project
+        .as_ref()
+        .and_then(|p| p.as_table()?.get("project")?.as_table());
+    let development_tags = strings(dev_header, "tags");
+    let legacy = package.platform == std::env::consts::OS
+        && package.tags.iter().all(|t| development_tags.contains(t))
+        && development_tags.iter().all(|t| package.tags.contains(t))
+        && target_cache.as_ref().is_some_and(|p| !p.is_dir());
+    let dev_cache = root_path.join(".luna-cache");
     let mut libraries = Vec::new();
     for (s, manifest) in sections.iter().zip(&manifests) {
-        if package.platform == "web" || package.linked_modules || in_tooling(manifest) {
+        let Some(cache) = &target_cache else { break };
+        if in_tooling(manifest) {
             continue;
         }
         // Cooking is native: the web build never checks a library against its files.
         #[cfg(not(target_arch = "wasm32"))]
-        let manifest = Path::new(&root).join(manifest);
-        let in_crate = Path::new(&root).join(&s.path).join("Cargo.toml").is_file();
+        let manifest = root_path.join(manifest);
+        let in_crate = root_path.join(&s.path).join("Cargo.toml").is_file();
         if s.form != crate::Form::Compiled && !in_crate {
             continue;
         }
         let file = crate::library_file(&s.name);
-        let from = crate::library_dir(Path::new(&root), &package.profile).join(&file);
-        let build = match package.profile.as_str() {
-            "release" => "luna-module build --release",
-            _ => "luna-module build",
+        let cache = if legacy { &dev_cache } else { cache };
+        let from = cache.join("libraries").join(&package.profile).join(&file);
+        let build = if package.file.ends_with(".package.toml") {
+            format!(
+                "`luna-module build --package {:?}`",
+                root_path.join(&package.file)
+            )
+        } else {
+            "`luna-module build --package <file.package.toml>`".into()
+        };
+        let build = if legacy {
+            let option = if package.profile == "release" {
+                " --release"
+            } else {
+                ""
+            };
+            format!("`luna-module build{option}` or {build}")
+        } else {
+            build
         };
         if !from.is_file() {
             return Err(format!(
-                "`{}` ships compiled, and its library {} is not built: run `{build}`",
+                "`{}` ships compiled, and its library {} is not built: run {build}",
                 s.name,
                 from.display(),
             ));
@@ -672,12 +716,11 @@ fn cook_in(
         // Mixed modules need a compatible library for their Rust part in every form.
         #[cfg(not(target_arch = "wasm32"))]
         if names_script(&manifest, &tags)? {
-            let contracts = (s.form == crate::Form::Compiled)
-                .then(|| Path::new(&root).join(".luna-cache/contracts"));
+            let contracts = (s.form == crate::Form::Compiled).then(|| cache.join("contracts"));
             library_fits(&s.name, &manifest, &from, contracts.as_deref(), &tags).map_err(
                 |why| {
                     format!(
-                        "`{}` ships compiled, and its library {} {why}: run `{build}`",
+                        "`{}` ships compiled, and its library {} {why}: run {build}",
                         s.name,
                         from.display()
                     )

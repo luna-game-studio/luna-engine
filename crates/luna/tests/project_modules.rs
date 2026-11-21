@@ -1060,6 +1060,84 @@ fn one_build_of_a_clean_project_compiles_a_module_that_imports_a_module_crate() 
 }
 
 #[test]
+fn a_native_package_uses_its_own_module_contracts_and_libraries() {
+    let config = "[project]\nname = \"Wearer\"\ntags = [\"development\"]\nmodules = [\"luna.script\"]\n\n\
+                  [module.\"game.armor\"]\npath = \"scripts/armor\"\n\n\
+                  [module.\"game.wearer\"]\npath = \"scripts/wearer\"\nform = \"compiled\"\n\n\
+                  [module.\"game.wearer\".when.debug]\nform = \"compiled\"\n";
+    let platform = std::env::consts::OS;
+    let (profile, _) = profile();
+    let package = format!(
+        "[package]\nplatform = \"{platform}\"\nprofile = \"{profile}\"\ntags = [\"ship\"]\n\
+         output = \"out/ship.lpk\"\n"
+    );
+    let provider = "import { component, f32 } from \"luna\";\n\
+                    export const Health = component(\"game.armor::Health\", { current: f32 });\n\
+                    export function load() {}\n";
+    let ship = provider.replace("{ current: f32 }", "{ shield: f32, current: f32 }");
+    let mut files = vec![
+        ("luna.toml", config),
+        ("packages/ship.package.toml", &package),
+        (
+            "scripts/armor/module.toml",
+            "[module]\nname = \"game.armor\"\nversion = \"0.1.0\"\nscript = \"armor.js\"\n\n\
+             [module.when.ship]\nscript = \"ship.js\"\n",
+        ),
+        ("scripts/armor/armor.js", provider),
+        ("scripts/armor/ship.js", &ship),
+    ];
+    files.extend(WEARER);
+    let path = project("tagged-shared", &files);
+    let root = path.parent().unwrap();
+    let package = root.join("packages/ship.package.toml");
+
+    let (ok, out) = build(&path);
+    assert!(ok, "{out}");
+    let pack =
+        |app: &mut luna::App| app.invoke("asset.pack", serde_json::json!({ "package": "ship" }));
+    let mut dev = Project::open(&path).unwrap().app(&[]).unwrap();
+    let err = pack(&mut dev).unwrap_err().to_string();
+    assert!(
+        err.contains("luna-module build --package") && err.contains("ship.package.toml"),
+        "{err}"
+    );
+
+    let (ok, out) = luna_module(
+        &path,
+        &["build", "--package", package.to_str().unwrap()],
+        &[],
+    );
+    assert!(ok && out.contains("game.wearer: 1 compiled"), "{out}");
+
+    let health_size = |app: &luna::App| {
+        let id = app
+            .registry
+            .component_id_by_name("game.armor::Health")
+            .unwrap();
+        app.registry.component_desc(id).unwrap().size
+    };
+    let cook = || {
+        let mut dev = Project::open(&path).unwrap().app(&[]).unwrap();
+        assert_eq!(health_size(&dev), 4);
+        let out = pack(&mut dev).unwrap();
+        assert_eq!(out["libraries"].as_array().unwrap().len(), 1, "{out}");
+
+        let mut shipped = Project::open(root.join("out/ship.lpk"))
+            .unwrap()
+            .app(&[])
+            .unwrap();
+        assert_eq!(health_size(&shipped), 8);
+        let entry = listed(&mut shipped, "game.wearer");
+        assert_eq!(entry["form"], "compiled", "{entry}");
+    };
+    cook();
+
+    let (ok, out) = build(&path);
+    assert!(ok, "{out}");
+    cook();
+}
+
+#[test]
 fn luna_module_build_refuses_to_type_a_module_against_one_that_did_not_load() {
     let broken = "[module]\nname = \"t.broken\"\nversion = \"0.1.0\"\nscript = \"broken.js\"\n";
     let user = "[module]\nname = \"t.user\"\nversion = \"0.1.0\"\nscript = \"user.js\"\n\n\
