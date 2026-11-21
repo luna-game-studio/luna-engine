@@ -9,9 +9,9 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 - [Development paradigm](design/paradigm.md): the rules every line of engine, gameplay and extension code follows (a minimal core, everything else a module), how each subsystem maps onto them, and the refactor tickets.
 - [Architecture](design/architecture.md): the core, the modules, the libraries and their crates.
 - [Glossary](../GLOSSARY.md): the project's vocabulary.
-- [Module authoring guide](guides/module-authoring.md): how to write a module (the extension unit) as static Rust, a hot native module, from C or as a TypeScript script module, with its API tables and capabilities.
-- [Scripting guide](guides/scripting.md): how to write a script module in TypeScript: files and manifest, the `luna` API, views and systems, API tables, capabilities, state, determinism, reload, tests, editor setup, trust and performance per backend, and the compiled form (TypeScript compiled to Rust per function).
-- [Gameplay guide](guides/gameplay.md): one gameplay feature written as a Rust module, a hot module, from C, as a TypeScript script module and by an agent.
+- How to write static Rust, hot native, C and JavaScript modules with API tables and capabilities. [Module authoring guide](guides/module-authoring.md)
+- How to write, test and compile JavaScript modules. [Scripting guide](guides/scripting.md)
+- A gameplay feature implemented in Rust, as a hot module, in C and in JavaScript, then exercised by an agent. [Gameplay guide](guides/gameplay.md)
 
 ## Design (one document per subsystem)
 
@@ -30,9 +30,9 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 | C API and scripting readiness | [design/c-api.md](design/c-api.md) | `luna-capi` |
 | Physics (Jolt-modeled rigid bodies, ECS module) | [design/physics.md](design/physics.md) | `luna-physics`, `luna-physics-hair`, `luna-physics-module` |
 | Self-rendered UI (Godot 4.7 feature set), text | [design/ui.md](design/ui.md) | `luna-ui`, `luna-text` |
-| Scripting: `luna.script`, TypeScript script modules, `script.eval` | [design/scripting.md](design/scripting.md) | `luna-script` |
-| Compiled scripts: script modules (JavaScript, TypeScript stripped) compiled to Rust per function, mixed Rust and TypeScript modules, a project's module list | [design/compiled-scripts.md](design/compiled-scripts.md) | `luna-tsc`, `luna-script-rt`, `luna-script`, `luna-abi`, `luna` |
-| JavaScript engine: `luna-js`, luna's own engine modeled on official QuickJS for ECMAScript 2025 and ECMA-402 (Intl over ICU4X), its limits and embedding, test262 and the QuickJS oracle, the web split, the typed-tier JIT (Cranelift natively, WebAssembly on the web), V8 and QuickJS-NG removed | [design/js-engine.md](design/js-engine.md) | `luna-js`, `luna-js-num`, `luna-jit`, `luna-script`, `luna-tsc` |
+| JavaScript modules and debug eval on native V8 and the browser | [Scripting guide](guides/scripting.md) | `luna-script` |
+| JavaScript functions compiled to Rust, mixed modules, and static and shared-library linking | [design/compiled-scripts.md](design/compiled-scripts.md) | `luna-js2rs`, `luna-js-rt`, `luna-script`, `luna-abi`, `luna` |
+| Standalone Rust interpreter design and migration | [design/js-engine.md](design/js-engine.md) | [luna-js](https://github.com/luna-game-studio/luna-js) |
 | Assets: asset ids, references, composition, import pipeline, packaging (its text format superseded by luna's files) | [design/assets.md](design/assets.md) | `luna-scene` |
 | luna's files: TOML on disk, JSON on the wire and in packs, Markdown operations and reference docs with their structure from declarations, API tables declared in code, schemas and diagnostics (replaces the assets design's syntax) | [design/luna-files.md](design/luna-files.md) | `luna-data`, `luna-scene`, `luna-app`, `luna` |
 | Resources: references, the VRAM cache every consumer shares, LRU and idle eviction | [design/resources.md](design/resources.md) | `luna-resource`, `luna-renderer`, `luna-ui` |
@@ -92,6 +92,7 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 - [0052](adr/0052-on-the-web-trusted-scripts-run-on-the-browser-s-engine-and-sandboxed-ones-on-luna-js.md) On the web, trusted scripts run on the browser's engine and sandboxed ones on `luna-js` in the engine's wasm module.
 - [0053](adr/0053-the-compiler-reads-javascript-as-tools-emit-it.md) The compiler reads JavaScript, as tools emit it, of which TypeScript is one source (amends 0042).
 - [0054](adr/0054-luna-js-is-anchored-to-ecmascript-2025.md) `luna-js` is anchored to ECMAScript 2025 (ECMA-262 16th edition and ECMA-402 12th edition), because test262 does not fully cover ES2026 yet: ES2026's seven additions are out until the baseline moves, kept out of the test262 filter and of the oracle's comparisons (supersedes 0050's edition).
+- Native V8, browser JavaScript and the standalone interpreter repository. [0057](adr/0057-extract-luna-js-and-restore-native-v8.md)
 
 ## Research notes
 

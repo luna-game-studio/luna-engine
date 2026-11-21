@@ -1,4 +1,6 @@
-# Compiled scripts: TypeScript modules compiled to Rust per function, and modules of Rust and TypeScript
+# Compiled JavaScript modules
+
+> The engine compiles JavaScript with `luna-js2rs` and links the generated Rust with `luna-js-rt`. Native scripts run on V8 and Web scripts run in the browser. Native games can link compiled functions into the executable or load shared module libraries. Web builds link modules into Wasm. Project and module manifests use `luna.toml` and `module.toml`, and packs carry JSON manifests. The sections below record the design history. [Scripting guide](../guides/scripting.md) · [ADR 0057](../adr/0057-extract-luna-js-and-restore-native-v8.md)
 
 Resolves the design ticket #401 of map #396 (requirement R12, with R1.2, R3, R6 and R8.3). The nine decisions it turns into a design are those of #400; the evidence is the research of #397 ([engine contract](../research/script-language-engine-contract.md), "contract §n"), #398 ([prior art](../research/script-language-prior-art.md), "prior art §n") and #399 ([backends](../research/script-language-backends.md), "backends §n"), and the earlier [AOT research](../research/scripting-aot.md) ("AOT §n") whose prototype B (`research/scripting-aot/ts2rs`) the compiler grows from. Written against [`scripting.md`](scripting.md) as built (S1–S13), [`modules.md`](modules.md) (ABI 2.5), [`paradigm.md`](paradigm.md) §2, §3.4, §9, §12 and ADRs 0022, 0023, 0024 and 0028. Decision records: ADR 0042, ADR 0043, ADR 0044. Slices: [`compiled-scripts-slices/`](compiled-scripts-slices/) (T1–T9, §17).
 
