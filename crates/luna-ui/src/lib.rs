@@ -269,24 +269,35 @@ impl Module for UiModule {
         ctx.system(labelled(LAYOUT), move |w, _: &mut QueryState<()>| {
             c.lock().unwrap().frame(w)
         })?;
+        let overlay = "luna.ui.overlay";
+        let flush_events = "luna.ui.flush_events";
+        let accessibility = "luna.ui.a11y";
         let c = cache.clone();
-        ctx.add_system(Stage::PostUpdate, "luna.ui.overlay", move |w| {
-            if overlay::after_layout(w) {
-                c.lock().unwrap().frame(w)
-            }
-        });
-        ctx.add_system(Stage::PostUpdate, "luna.ui.flush_events", move |w| {
-            widgets::text_edit::flush(w);
-            events::flush(w)
-        });
+        ctx.system(
+            labelled_after(overlay, LAYOUT),
+            move |w, _: &mut QueryState<()>| {
+                if overlay::after_layout(w) {
+                    c.lock().unwrap().frame(w)
+                }
+            },
+        )?;
+        ctx.system(
+            labelled_after(flush_events, overlay),
+            move |w, _: &mut QueryState<()>| {
+                widgets::text_edit::flush(w);
+                events::flush(w)
+            },
+        )?;
         let mut a11y = a11y::A11y::new(ctx.registry());
-        let accessibility = luna_ecs::SystemDesc {
-            after: vec![LAYOUT.into()],
-            ..labelled("luna.ui.a11y")
-        };
-        ctx.system(accessibility, move |w, _: &mut QueryState<()>| a11y.run(w))?;
+        ctx.system(
+            labelled_after(accessibility, flush_events),
+            move |w, _: &mut QueryState<()>| a11y.run(w),
+        )?;
         let mut draw = draw::Draw::new(ctx.registry());
-        ctx.system(labelled(DRAW), move |w, _: &mut QueryState<()>| draw.run(w))?;
+        ctx.system(
+            labelled_after(DRAW, accessibility),
+            move |w, _: &mut QueryState<()>| draw.run(w),
+        )?;
         api::provide(ctx)?;
         layout::provide_layout_api(ctx)?;
         input::provide_focus_api(ctx)?;
@@ -311,6 +322,13 @@ fn labelled(name: &str) -> luna_ecs::SystemDesc {
         exclusive: true,
         labels: vec![name.into()],
         ..luna_ecs::SystemDesc::new(name, Stage::PostUpdate)
+    }
+}
+
+fn labelled_after(name: &str, after: &str) -> luna_ecs::SystemDesc {
+    luna_ecs::SystemDesc {
+        after: vec![after.into()],
+        ..labelled(name)
     }
 }
 

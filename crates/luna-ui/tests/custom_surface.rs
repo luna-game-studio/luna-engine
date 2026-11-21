@@ -1,13 +1,54 @@
 use luna_abi::status;
-use luna_ecs::Entity;
+use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
+use luna_ecs::{Entity, Stage, SystemDesc};
 use luna_renderer::{Backend, RendererConfig, RendererModule, Target, UiDrawData};
 use luna_ui::api::{DrawSet, EventEmit, EventQueue, ThemeResolve, ui_api};
 use luna_ui::draw::{DRAW_BLOB, DrawList};
 use luna_ui::events::{self, CAUSE_AGENT, CAUSE_API, CAUSE_KEY};
 use luna_ui::style::{self, DATA_COLOR, DATA_FONT, DATA_FONT_SIZE, ThemeValue};
 use luna_ui::testing::UiTestApp;
-use luna_ui::{UiDrawRequest, spawn};
+use luna_ui::{UiDrawRequest, UiPlace, spawn};
 use serde_json::json;
+
+struct PrepareLayout(Entity);
+
+impl Module for PrepareLayout {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("test.prepare_layout", "1.0.0").requires(luna_ui::UI, "*")
+    }
+
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let prepare = SystemDesc {
+            exclusive: true,
+            before: vec![luna_ui::LAYOUT.into()],
+            ..SystemDesc::new("test.prepare_layout", Stage::PostUpdate)
+        };
+        let node = self.0;
+        ctx.system::<()>(prepare, move |w, _| {
+            w.get_mut::<UiPlace>(node).unwrap().min_size = [30.0, 20.0];
+        })?;
+        Ok(())
+    }
+}
+
+#[test]
+fn a_module_feeding_layout_gets_a_size_event_in_the_same_frame() {
+    let mut harness = UiTestApp::new();
+    let node = spawn(&mut harness.app.registry, "control", Some(harness.root)).unwrap();
+    let kind = harness.registry().intern("minimum_size_changed").0;
+    let mut cursor = events::cursor(harness.registry());
+    harness.app.add_module(PrepareLayout(node)).unwrap();
+
+    harness.step();
+
+    assert_eq!(harness.size(node), [30.0, 20.0]);
+    assert!(
+        events::read(&harness.app.registry, &mut cursor)
+            .unwrap()
+            .iter()
+            .any(|(event, _)| event.source == Some(node) && event.kind == kind)
+    );
+}
 
 #[test]
 fn the_draw_encoder_publishes_the_same_primitives_as_a_rust_draw_list() {
