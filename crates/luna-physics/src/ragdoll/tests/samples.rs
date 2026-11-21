@@ -9,15 +9,13 @@ use super::human::{self, ConstraintType};
 use crate::body::{Activation, BodyCreationSettings, BodyId, MotionType};
 use crate::layers::tests::layers;
 use crate::math::{Affine3A, PI, Quat, RVec3, Vec3A, to_rvec3, to_vec3a};
-use crate::object_stream::read_object;
-use crate::object_stream::tests::jolt_asset;
 use crate::ragdoll::{Ragdoll, RagdollSettings};
 use crate::shape::BoxShape;
-use crate::skeleton::{SkeletalAnimation, Skeleton, SkeletonMapper, SkeletonPose};
+use crate::skeleton::{Skeleton, SkeletonMapper, SkeletonPose};
 use crate::state::{StateRecorder, StateRecorderState};
 use crate::step::tests::{Ctx, assert_quat_approx};
 use crate::stream::StreamReader;
-use crate::test_util::TestRandom;
+use crate::test_util::{TestRandom, jolt_animation, jolt_asset, jolt_ragdoll};
 
 fn human(motion_type: MotionType) -> Arc<RagdollSettings> {
     Arc::new(human::settings(motion_type, ConstraintType::SwingTwist))
@@ -27,7 +25,7 @@ fn human(motion_type: MotionType) -> Arc<RagdollSettings> {
 /// every part gets `motion_type` and the moving layer, the constraints are stabilized and
 /// prioritized.
 fn human_asset(motion_type: MotionType) -> RagdollSettings {
-    let mut s: RagdollSettings = read_object(&jolt_asset("Human.tof")).unwrap();
+    let mut s = jolt_ragdoll();
     for p in &mut s.parts {
         p.body.motion_type = motion_type;
         p.body.object_layer = layers::MOVING;
@@ -37,10 +35,6 @@ fn human_asset(motion_type: MotionType) -> RagdollSettings {
     s.calculate_body_index_to_constraint_index();
     s.calculate_constraint_index_to_body_idx_pair();
     s
-}
-
-fn animation_asset(name: &str) -> SkeletalAnimation {
-    read_object(&jolt_asset(&format!("Human/{name}.tof"))).unwrap()
 }
 
 fn add_ragdoll(c: &mut Ctx, settings: &Arc<RagdollSettings>, group_id: u32) -> Ragdoll {
@@ -369,7 +363,7 @@ fn a_kinematic_rig_follows_its_animation_through_obstacles() {
     let _ = wall_and_bar(&mut c, RVec3::new(0.0, 1.5, -2.0));
     let settings = Arc::new(human_asset(MotionType::Kinematic));
     let ragdoll = add_ragdoll(&mut c, &settings, 0);
-    let animation = animation_asset("walk");
+    let animation = jolt_animation("walk");
     let mut pose = SkeletonPose::new(settings.skeleton.clone());
     animation.sample(0.0, &mut pose);
     pose.calculate_joint_matrices();
@@ -403,7 +397,7 @@ fn a_dynamic_rig_driven_by_kinematics_is_held_back_by_the_bar_and_catches_up() {
     }
     let settings = Arc::new(s);
     let ragdoll = add_ragdoll(&mut c, &settings, 0);
-    let animation = animation_asset("walk");
+    let animation = jolt_animation("walk");
     let mut pose = SkeletonPose::new(settings.skeleton.clone());
     animation.sample(0.0, &mut pose);
     pose.calculate_joint_matrices();
@@ -551,14 +545,14 @@ fn a_powered_rig_follows_its_animation_with_position_and_velocity_motors() {
 fn skeleton_mapper_drives_the_human_with_a_detailed_jog_and_maps_it_back() {
     let pose_of = |skeleton: &Arc<Skeleton>, name: &str| {
         let mut pose = SkeletonPose::new(skeleton.clone());
-        animation_asset(name).sample(0.0, &mut pose);
+        jolt_animation(name).sample(0.0, &mut pose);
         pose.calculate_joint_matrices();
         pose
     };
-    let mut detailed: Skeleton = read_object(&jolt_asset("Human/skeleton_hd.tof")).unwrap();
-    detailed.calculate_parent_joint_indices();
-    let detailed = Arc::new(detailed);
-    let jog = animation_asset("jog_hd");
+    let skeleton = jolt_asset("Human/skeleton_hd.bin");
+    let detailed =
+        Arc::new(Skeleton::restore_binary_state(&mut StreamReader::new(&skeleton)).unwrap());
+    let jog = jolt_animation("jog_hd");
     for lock_translations in [false, true] {
         let mut c = Ctx::default();
         c.create_floor();
@@ -652,7 +646,7 @@ fn rig_pile(
     let poses: Vec<SkeletonPose> = (1..=4)
         .map(|v| {
             let mut pose = SkeletonPose::new(settings.skeleton.clone());
-            animation_asset(&format!("dead_pose{v}")).sample(0.0, &mut pose);
+            jolt_animation(&format!("dead_pose{v}")).sample(0.0, &mut pose);
             pose
         })
         .collect();

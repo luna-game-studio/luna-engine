@@ -1,4 +1,4 @@
-//! Corrupted hair settings, binary and object stream: reading fails, or the settings upload,
+//! Corrupted binary hair settings fail to restore, or the settings upload,
 //! make a hair and update it (on the null device, which runs no shaders) without panicking.
 
 mod common;
@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 use common::*;
 use glam::{Mat4, Quat, Vec3};
-use luna_physics::object_stream::read_object;
 use luna_physics_hair::*;
 use luna_rhi::Device;
 
@@ -166,38 +165,13 @@ fn fuzz_binary_state(cases: usize) {
     fuzz(&valid, 1, cases, HairSettings::restore_binary_state);
 }
 
-/// Settings read from a stream are initialized by the caller, as with Jolt.
-fn read_and_init(data: &[u8]) -> Option<HairSettings> {
-    let mut settings: HairSettings = read_object(data).ok()?;
-    settings.init();
-    Some(settings)
-}
-
-fn fuzz_object_streams(cases: usize) {
-    register_object_stream_types();
-    for (i, name) in ["hair_settings.tof", "hair_settings.bof"]
-        .iter()
-        .enumerate()
-    {
-        let file = format!("{}/tests/assets/jolt/{name}", env!("CARGO_MANIFEST_DIR"));
-        let valid = std::fs::read(file).unwrap();
-        fuzz(&valid, 10 + i as u64, cases, read_and_init);
-    }
-}
-
 #[test]
 fn corrupted_binary_states_fail_or_restore_settings_that_simulate() {
     fuzz_binary_state(CASES);
 }
 
 #[test]
-fn corrupted_object_streams_fail_or_read_settings_that_simulate() {
-    fuzz_object_streams(CASES);
-}
-
-#[test]
 #[ignore = "long run"]
 fn corrupted_hair_settings_fail_or_simulate_long_run() {
     fuzz_binary_state(CASES * 30);
-    fuzz_object_streams(CASES * 30);
 }

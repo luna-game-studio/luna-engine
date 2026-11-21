@@ -1,13 +1,12 @@
-The files in this directory come from Jolt Physics (https://github.com/jrouwe/JoltPhysics).
-Human.tof and Human/*.tof are Jolt's sample assets; the files in reference/ were written by a
-build of Jolt Physics.
+The binary state fixtures in this directory were converted from Jolt Physics sample assets
+(https://github.com/jrouwe/JoltPhysics).
 
-Jolt's notice for its sample assets:
+Jolt's notice for its sample assets (file names updated):
 
   The following assets were taken from Horizon Zero Dawn:
 
-  Human.tof and Human/*.tof contain the Aloy ragdoll setup and a couple of sample animations
-  mapped onto the ragdoll
+  The Human ragdoll and Human/ fixtures contain the Aloy ragdoll setup and a couple of
+  sample animations mapped onto the ragdoll
 
   Permission was granted by Guerrilla Games to release this under the same MIT license as the
   rest of the project.
