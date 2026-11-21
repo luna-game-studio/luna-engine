@@ -20,8 +20,10 @@ luna-scene = { path = "../luna-scene", default-features = false, features = ["co
 luna-ui = { path = "../luna-ui", default-features = false, features = ["contract"] }
 
 [dev-dependencies]
+luna-i18n = { path = "../luna-i18n" }
 luna-platform = { path = "../luna-platform" }
 luna-ui = { path = "../luna-ui", features = ["testing"] }
 
 [build-dependencies]
 luna-abi = { path = "../luna-abi" }
+luna-data = { path = "../luna-data" }

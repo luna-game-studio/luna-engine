@@ -337,6 +337,7 @@ fn labelled_after(name: &str, after: &str) -> luna_ecs::SystemDesc {
 fn own_caches(registry: &Registry) -> Vec<Arc<dyn Any + Send + Sync>> {
     vec![
         text::TEXT.own(registry, None),
+        text::ENGLISH_FALLBACK.own(registry, Some(Default::default())),
         events::PENDING.own(registry, Some(events::Pending::default())),
         layout::LAYOUT_STATS.own(registry, None),
         {

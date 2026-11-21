@@ -349,7 +349,7 @@ fn sync_dividers(
             ),
         );
         role(registry, divider, "splitter");
-        luna_ui::a11y::set_name(registry, divider, "Adjust split");
+        luna_ui::a11y::set_name(registry, divider, luna_i18n::msg("ui_kit.split.adjust"));
         dividers.push(divider);
     }
     for (index, &divider) in dividers.iter().enumerate() {
