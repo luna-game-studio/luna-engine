@@ -1,5 +1,6 @@
 //! The asset tool, `luna-asset`: check, import and pack over a project, headless.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -83,9 +84,7 @@ fn luna_asset_check_runs_i18n_check_when_the_project_enables_luna_i18n() {
     let err = text(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{err}");
     assert!(
-        err.contains(
-            "strings/zh-CN.strings:5:1: English has no menu.strat; nearest: menu.start"
-        ),
+        err.contains("strings/zh-CN.strings:5:1: English has no menu.strat; nearest: menu.start"),
         "{err}"
     );
 
@@ -475,37 +474,32 @@ fn violations(root: &Value, schema: &Value, value: &Value, at: &str, out: &mut V
     }
 }
 
-/// The repository's TOML files of luna's kinds, by path from the repository root, with the
-/// kind each one's name gives: `luna.project`, `luna.module` and `<stem>.<kind>`, but the
-/// docs' translation tables and the string tables, which have no schema.
-fn luna_files(repo: &Path) -> Vec<(String, String)> {
-    fn walk(dir: &Path, repo: &Path, out: &mut Vec<(String, String)>) {
+/// The repository's Luna files with schemas, by path from the repository root.
+fn luna_files(repo: &Path, kinds: &BTreeSet<&str>) -> Vec<(String, String)> {
+    fn walk(dir: &Path, repo: &Path, kinds: &BTreeSet<&str>, out: &mut Vec<(String, String)>) {
         for e in std::fs::read_dir(dir).unwrap() {
             let path = e.unwrap().path();
             let name = path.file_name().unwrap().to_str().unwrap().to_string();
             if path.is_dir() {
                 if !name.starts_with('.') && name != "target" && name != "node_modules" {
-                    walk(&path, repo, out);
+                    walk(&path, repo, kinds, out);
                 }
                 continue;
             }
             let kind = match name.as_str() {
                 "luna.project" => "project",
                 "luna.module" => "module",
-                _ => match name.strip_suffix(".toml").and_then(|s| s.rsplit_once('.')) {
+                _ => match name.rsplit_once('.') {
                     Some((stem, kind))
                         if !stem.is_empty()
-                            && !kind.is_empty()
-                            && kind.chars().all(|c| c.is_ascii_lowercase()) =>
+                            && !matches!(kind, "project" | "module")
+                            && kinds.contains(kind) =>
                     {
                         kind
                     }
                     _ => continue,
                 },
             };
-            if kind == "docs" || kind == "strings" {
-                continue;
-            }
             let rel = path
                 .strip_prefix(repo)
                 .unwrap()
@@ -517,7 +511,7 @@ fn luna_files(repo: &Path) -> Vec<(String, String)> {
     }
     let mut out = Vec::new();
     for top in ["crates", "examples", "docs"] {
-        walk(&repo.join(top), repo, &mut out);
+        walk(&repo.join(top), repo, kinds, &mut out);
     }
     out.sort();
     out
@@ -534,6 +528,25 @@ fn luna_asset_schemas_writes_schemas_and_a_taplo_config_when_missing() {
     }
     let taplo = std::fs::read_to_string(root.join(".taplo.toml")).expect(".taplo.toml");
     let config = luna_data::toml::parse(&taplo).unwrap().to_json();
+    let includes = config["include"].as_array().expect("top-level include");
+    for path in [
+        "Cargo.toml",
+        "luna.project",
+        "modules/paint/luna.module",
+        "scenes/demo.scene",
+        "packages/web.package",
+        "textures/checker.png.import",
+        "presets/props.preset",
+        "strings/en.strings",
+        "modules/paint/docs/zh-CN.docs",
+    ] {
+        assert!(
+            includes
+                .iter()
+                .any(|g| glob_matches(g.as_str().unwrap(), path)),
+            "{path} is outside Taplo's top-level include: {taplo}"
+        );
+    }
     let rules = config["rule"].as_array().expect("[[rule]] tables");
     assert_eq!(rules.len(), kinds.len(), "one rule per kind: {taplo}");
     let rule = |kind: &str| {
@@ -717,17 +730,17 @@ fn schemas_use_only_keywords_common_to_drafts_4_to_2020_12() {
 }
 
 #[test]
-fn every_toml_file_of_the_repository_validates_against_its_kind_s_schema() {
+fn the_repository_s_luna_files_match_their_schemas() {
     let root = engine_schemas("schema-repository");
     let schemas = written_schemas(&root);
     let taplo = std::fs::read_to_string(root.join(".taplo.toml")).unwrap();
-    let config = luna_data::toml::parse(&taplo).unwrap().to_json();
-    let generated = config["rule"].as_array().unwrap().clone();
+    let generated = luna_data::toml::parse(&taplo).unwrap().to_json();
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
         .unwrap();
-    let files = luna_files(&repo);
+    let kinds = schemas.iter().map(|(kind, _)| kind.as_str()).collect();
+    let files = luna_files(&repo, &kinds);
     assert!(files.len() > 40, "{files:?}");
     let mut wrong = Vec::new();
     for (path, kind) in &files {
@@ -745,14 +758,20 @@ fn every_toml_file_of_the_repository_validates_against_its_kind_s_schema() {
         let committed = dir
             .map(|d| repo.join(d).join(".taplo.toml"))
             .filter(|t| t.is_file());
-        let rules = match committed {
+        let config = match committed {
             Some(t) => {
                 let text = std::fs::read_to_string(t).unwrap();
-                let config = luna_data::toml::parse(&text).unwrap().to_json();
-                config["rule"].as_array().unwrap().clone()
+                luna_data::toml::parse(&text).unwrap().to_json()
             }
             None => generated.clone(),
         };
+        let included = config["include"]
+            .as_array()
+            .is_some_and(|globs| globs.iter().any(|g| glob_matches(g.as_str().unwrap(), rel)));
+        if !included {
+            wrong.push(format!("{path}: the top-level Taplo include misses {rel}"));
+        }
+        let rules = config["rule"].as_array().unwrap();
         let matched: Vec<&Value> = (rules.iter())
             .filter(|r| {
                 (r["include"].as_array().unwrap().iter())
