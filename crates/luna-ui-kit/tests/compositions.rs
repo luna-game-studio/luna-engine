@@ -153,3 +153,29 @@ fn tabs_skip_disabled_choices_and_a_container_shows_only_the_selected_page() {
         event.kind == kind && event.source == Some(container) && event.item == Some(last)
     }));
 }
+
+#[test]
+fn confirmation_dialogs_focus_ok_and_report_confirming_and_cancelling() {
+    use luna_ui_kit::{DIALOG_CANCELED, DIALOG_CONFIRMED, show_dialog, spawn_confirmation_dialog};
+
+    let mut ui = app();
+    let dialog = spawn_confirmation_dialog(ui.registry(), None, "Apply changes?").unwrap();
+    let ok = part(ui.registry(), dialog, "ok").unwrap();
+    assert!(part(ui.registry(), dialog, "cancel").is_some());
+    assert!(!luna_ui::is_shown(ui.registry(), dialog));
+
+    show_dialog(ui.registry(), dialog, [200.0, 80.0]).unwrap();
+    ui.step();
+    assert_eq!(luna_ui::focus_owner(ui.registry(), dialog), Some(ok));
+    ui.action("ui_accept");
+    let events = ui.take(&[DIALOG_CONFIRMED, DIALOG_CANCELED]);
+    assert_eq!(events, [(DIALOG_CONFIRMED.into(), dialog)]);
+    assert!(!luna_ui::is_shown(ui.registry(), dialog));
+
+    show_dialog(ui.registry(), dialog, [200.0, 80.0]).unwrap();
+    ui.step();
+    ui.action("ui_cancel");
+    let events = ui.take(&[DIALOG_CONFIRMED, DIALOG_CANCELED]);
+    assert_eq!(events, [(DIALOG_CANCELED.into(), dialog)]);
+    assert!(!luna_ui::is_shown(ui.registry(), dialog));
+}

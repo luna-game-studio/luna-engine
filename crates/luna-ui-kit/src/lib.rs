@@ -1,10 +1,12 @@
 //! The `luna.ui_kit` module, built from the same basic UI nodes and events games can use.
 
+mod dialog;
 mod foldable;
 mod menu_buttons;
 mod spin;
 mod tabs;
 
+pub use dialog::*;
 pub use foldable::*;
 pub use menu_buttons::*;
 pub use spin::*;
@@ -26,6 +28,7 @@ impl Module for UiKitModule {
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let registry = ctx.registry();
+        dialog::register(registry);
         foldable::register(registry);
         menu_buttons::register(registry);
         spin::register(registry);
@@ -36,17 +39,20 @@ impl Module for UiKitModule {
             let received = events::read(registry, &mut cursor).unwrap_or_default();
             for (event, payload) in received {
                 let Some(source) = event.source else { continue };
+                dialog::window(registry, source, event);
                 if let Some(UiPart {
                     owner: Some(owner),
                     part: name,
                 }) = registry.get::<UiPart>(source).copied()
                 {
+                    dialog::input(registry, source, owner, name, event, &payload);
                     foldable::input(registry, source, owner, name, event);
                     menu_buttons::input(registry, source, owner, name, event);
                     spin_inputs.input(registry, source, owner, name, event, &payload);
                     tabs::input(registry, source, owner, name, event, &payload);
                 }
             }
+            dialog::sync(registry);
             foldable::sync(registry);
             menu_buttons::sync(registry);
             spin_inputs.sync(registry);
