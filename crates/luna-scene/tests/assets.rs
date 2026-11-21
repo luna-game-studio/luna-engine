@@ -1273,6 +1273,69 @@ fn a_tooling_module_stays_out_of_the_packed_project_and_its_assets() {
 }
 
 #[test]
+fn a_shipping_module_needs_a_compatible_api_provider_in_the_package() {
+    let package = format!("{WEB}exclude_paths = [\"modules/excluded/**\"]\n");
+    let root = cooking_project("cook-api-provider", &package);
+    let old = "[module]\nname = \"game.api\"\nversion = \"0.1.0\"\nscript = \"api.js\"\n\
+               provides.apis = { \"game.api.v1\" = 1 }\n";
+    write(
+        &root,
+        &[
+            (
+                "modules/m/module.toml",
+                "[module]\nname = \"m\"\nversion = \"0.1.0\"\nscript = \"m.js\"\n\
+                 uses.apis = { \"game.api.v1\" = 2, \"luna.assets.v1\" = 2 }\n",
+            ),
+            (
+                "modules/tool/module.toml",
+                "[module]\nname = \"game.tool\"\nversion = \"0.1.0\"\nscript = \"tool.js\"\n\
+                 tooling = true\nprovides.apis = { \"game.api.v1\" = 2, \"luna.assets.v1\" = 2 }\n",
+            ),
+            (
+                "modules/excluded/module.toml",
+                "[module]\nname = \"game.excluded\"\nversion = \"0.1.0\"\nscript = \"api.js\"\n\
+                 provides.apis = { \"game.api.v1\" = 2 }\n",
+            ),
+            ("modules/api/module.toml", old),
+            ("modules/api/api.js", "export function load() {}\n"),
+        ],
+    );
+    let mut app = app_with_project(&root, COOKING, &[]);
+    let error = app
+        .invoke("asset.pack", json!({ "package": "web" }))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("`m`") && error.contains("`game.api.v1`") && error.contains("`game.tool`"),
+        "{error}"
+    );
+
+    let matching = format!("{old}\n[module.when.web]\nprovides.apis = {{ \"game.api.v1\" = 3 }}\n");
+    write(&root, &[("modules/api/module.toml", &matching)]);
+    let mut app = app_with_project(&root, COOKING, &[]);
+    let (pack, _) = cook(&mut app, &root);
+    assert!(pack.get_path("modules/api/module.json").is_some());
+    assert!(pack.get_path("modules/tool/module.json").is_none());
+    assert!(pack.get_path("modules/excluded/module.json").is_none());
+}
+
+#[test]
+fn an_excluded_draft_manifest_does_not_block_cooking() {
+    let package = format!("{WEB}exclude_paths = [\"modules/draft/**\"]\n");
+    let root = cooking_project("cook-excluded-draft", &package);
+    write(
+        &root,
+        &[("modules/draft/module.toml", "[module]\nscript =\n")],
+    );
+    let mut app = app_with_project(&root, COOKING, &["development"]);
+    let tags = app.tags();
+    let (pack, _) = cook(&mut app, &root);
+    assert_eq!(app.tags(), tags);
+    assert!(pack.get_path("modules/m/module.json").is_some());
+    assert!(pack.get_path("modules/draft/module.json").is_none());
+}
+
+#[test]
 fn cooking_collects_the_main_scene_and_everything_it_references() {
     let root = cooking_project("cook-closure", WEB);
     let mut app = app_with_project(&root, COOKING, &[]);

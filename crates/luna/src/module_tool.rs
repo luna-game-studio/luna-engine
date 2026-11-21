@@ -8,7 +8,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-use luna_scene::{Form, ModuleSection};
+use luna_scene::{Form, ModuleSection, Package};
 use serde_json::Value;
 
 use crate::{Linked, Project};
@@ -16,6 +16,7 @@ use crate::{Linked, Project};
 const USAGE: &str = "usage: luna-module [--project <luna.toml>] <command>
 commands:
   build [--web|--linked] [--release] [<module>...]   build the project's compiled modules
+  build --package <file> [<module>...]              build the compiled modules for a package
   report <module>                                  print a module's last build report
   new <js|ts> <name> [--addon]                       scaffold a module";
 
@@ -37,13 +38,24 @@ pub fn module_tool(args: &[String], project: &Path, linked: &Linked) -> ExitCode
     }
     let ran = match args.first().map(String::as_str) {
         Some("build") => {
+            let mut package = None;
+            if let Some(i) = args.iter().position(|a| a == "--package") {
+                let Some(p) = args.get(i + 1).filter(|a| !a.starts_with("--")) else {
+                    eprintln!("{USAGE}");
+                    return ExitCode::from(2);
+                };
+                package = Some(PathBuf::from(p));
+                args.drain(i..i + 2);
+            }
             let flag = |f: &str| args.iter().any(|a| a == f);
             let modules = args[1..].iter().map(String::as_str);
             let modules = modules.filter(|a| !a.starts_with("--")).collect();
             let unknown = args[1..].iter().find(|a| {
                 a.starts_with("--") && !["--web", "--linked", "--release"].contains(&a.as_str())
             });
-            if unknown.is_some() {
+            if unknown.is_some()
+                || (package.is_some() && ["--web", "--linked", "--release"].into_iter().any(flag))
+            {
                 eprintln!("{USAGE}");
                 return ExitCode::from(2);
             }
@@ -54,6 +66,7 @@ pub fn module_tool(args: &[String], project: &Path, linked: &Linked) -> ExitCode
                 web,
                 web || flag("--linked"),
                 flag("--release"),
+                package.as_deref(),
                 modules,
             )
         }
@@ -179,13 +192,36 @@ fn build(
     web: bool,
     static_link: bool,
     release: bool,
+    package: Option<&Path>,
     only: Vec<&str>,
 ) -> Result<(), String> {
     if path.extension().is_some_and(|ext| ext == "lpk") {
         return Err("a packaged build's project has no modules to build".into());
     }
+    let package = package
+        .map(|p| {
+            let text = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
+            Package::from_text(&text).map_err(|e| format!("{}:{e}", p.display()))
+        })
+        .transpose()?;
+    let (web, static_link, release) = match &package {
+        Some(p) => {
+            let web = p.platform == "web";
+            if !web && p.platform != std::env::consts::OS {
+                return Err(format!(
+                    "build the `{}` package's modules on {}; this machine runs {}",
+                    p.platform,
+                    p.platform,
+                    std::env::consts::OS
+                ));
+            }
+            (web, web || p.linked_modules, p.profile == "release")
+        }
+        None => (web, static_link, release),
+    };
     let profile = if release { "release" } else { "debug" };
-    let mut project = Project::open_for_module_build(path, profile, web)?;
+    let package_tags = package.as_ref().map(|p| p.tags.as_slice());
+    let mut project = Project::open_for_module_build(path, profile, web, package_tags)?;
     project.root = std::path::absolute(&project.root).map_err(|e| e.to_string())?;
     project.keep_going = true;
     let root = &project.root;
@@ -197,22 +233,24 @@ fn build(
     {
         return Err(format!("the project has no `[module.\"{m}\"]` table"));
     }
-    let targets: Vec<_> = sections
-        .iter()
-        .filter_map(|section| {
+    let mut targets = Vec::new();
+    for section in sections {
+        let (manifest, description) = match project.manifest_of(section, &tags) {
+            Ok(manifest) => manifest,
+            Err(e) if only.contains(&section.name.as_str()) => return Err(e),
             // Headless loading reports a bad manifest and continues with the other modules.
-            let (manifest, description) = project.manifest_of(section, &tags).ok()?;
-            let dir = root.join(&section.path);
-            Some(Target {
-                section: section.clone(),
-                manifest: root.join(manifest),
-                krate: dir.join("Cargo.toml").is_file(),
-                dir,
-                script: description.script.is_some(),
-                requires: description.requires.into_keys().collect(),
-            })
-        })
-        .collect();
+            Err(_) => continue,
+        };
+        let dir = root.join(&section.path);
+        targets.push(Target {
+            section: section.clone(),
+            manifest: root.join(manifest),
+            krate: dir.join("Cargo.toml").is_file(),
+            dir,
+            script: description.script.is_some(),
+            requires: description.requires.into_keys().collect(),
+        });
+    }
     let builds: Vec<_> = targets
         .iter()
         .filter(|t| t.krate || t.section.form == Form::Compiled)
@@ -292,7 +330,11 @@ fn build(
     }
     drop(app);
     if static_link {
-        return linked_crate(root, &cache, &builds);
+        linked_crate(root, &cache, &builds)?;
+        if package.is_some() {
+            write_linked_config(root, &cargo)?;
+        }
+        return Ok(());
     }
     if !compiled.is_empty() {
         let built = native(&cargo, &compiled)?;
@@ -324,6 +366,28 @@ struct Cargo<'a> {
     tags: &'a [&'a str],
     release: bool,
     rustflags: Option<&'a str>,
+}
+
+/// Cargo runs a linked dependency's build script in the game's build invocation.
+fn write_linked_config(root: &Path, cargo: &Cargo) -> Result<(), String> {
+    use luna_data::{Item, Table, Value, toml};
+    let setting = |value, relative| {
+        let mut entry = Table::new();
+        entry.insert("value", Item::new(Value::String(value)));
+        entry.insert("relative", Item::new(Value::Bool(relative)));
+        entry.insert("force", Item::new(Value::Bool(true)));
+        Item::new(Value::Table(entry))
+    };
+    let mut env = Table::new();
+    env.insert("LUNA_FEATURE_TAGS", setting(cargo.tags.join("\n"), false));
+    let contracts = slashes(&relative(root, cargo.contracts));
+    env.insert("LUNA_CONTRACTS", setting(contracts, true));
+    let mut config = Table::new();
+    config.insert("env", Item::new(Value::Table(env)));
+    let path = root.join("linked-modules/cargo-config.toml");
+    write_if_changed(&path, &toml::write(&config, toml::Width::F64))?;
+    println!("Cargo config for this package: {}", path.display());
+    Ok(())
 }
 
 /// Copies each of `targets`' library, `built`, where the App looks for it, with its build

@@ -204,6 +204,14 @@ impl Project {
     /// `tags`. Its root is the current directory until set. Errors start with their `line:col`,
     /// or with a JSON Pointer for a model without positions.
     pub fn from_item(file: &Item, tags: &[&str]) -> Result<Project, String> {
+        Self::from_item_for(file, tags, None)
+    }
+
+    fn from_item_for(
+        file: &Item,
+        tags: &[&str],
+        package_tags: Option<&[String]>,
+    ) -> Result<Project, String> {
         let top = file.as_table().ok_or("a project file is a table")?;
         if let Some((key, _)) = top.iter().find(|(k, _)| !TABLES.contains(&k.name.as_str())) {
             let m = format!(
@@ -220,10 +228,11 @@ impl Project {
             };
             luna_data::from_item(head).map_err(|e| lines(&e))
         };
-        // The project's own tags as written, which its `when` tables apply for too.
+        // A package supplies the custom part of the active set for its build.
         let own = head(&luna_data::when::resolve(file, &[] as &[&str]).map_err(|e| lines(&e))?)?;
+        let custom = package_tags.unwrap_or(&own.tags);
         let all: Vec<&str> = (tags.iter().copied())
-            .chain(own.tags.iter().map(String::as_str))
+            .chain(custom.iter().map(String::as_str))
             .collect();
         let module_sections = luna_scene::module_sections(file, &all)?;
         let resolved = luna_data::when::resolve(file, &all).map_err(|e| lines(&e))?;
@@ -250,7 +259,7 @@ impl Project {
             }
         }
         project.module_sections = module_sections;
-        project.tags = own.tags;
+        project.tags = custom.to_vec();
         project.model = Some(file.clone());
         if !project.languages.is_empty() {
             let pos = key_at("languages").map_or(Pos::NONE, |k| k.0);
@@ -326,7 +335,7 @@ impl Project {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            Self::read_source(path, &luna_app::builtin_tags())
+            Self::read_source(path, &luna_app::builtin_tags(), None)
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -335,13 +344,14 @@ impl Project {
         }
     }
 
-    /// Opens the project for the build's platform and profile so native contract providers
-    /// load with the same tags as the modules the tool builds.
+    /// Opens the project for the build's platform, profile and custom tags so native contract
+    /// providers load with the same tags as the modules the tool builds.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn open_for_module_build(
         path: &Path,
         profile: &'static str,
         web: bool,
+        package_tags: Option<&[String]>,
     ) -> Result<Project, String> {
         let mut tags = if web {
             vec!["web"]
@@ -351,7 +361,7 @@ impl Project {
             tags
         };
         tags.push(profile);
-        let mut project = Self::read_source(path, &tags)?;
+        let mut project = Self::read_source(path, &tags, package_tags)?;
         project.module_build = Some(ModuleBuild { tags, profile });
         Ok(project)
     }
@@ -368,12 +378,18 @@ impl Project {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn read_source(path: &Path, tags: &[&str]) -> Result<Project, String> {
+    fn read_source(
+        path: &Path,
+        tags: &[&str],
+        package_tags: Option<&[String]>,
+    ) -> Result<Project, String> {
         Self::read_source_path(path)?;
         let text = std::fs::read_to_string(path)
             .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        let mut project =
-            Project::from_text(&text, tags).map_err(|e| format!("{}:{e}", path.display()))?;
+        let file = luna_data::toml::parse(&text)
+            .map_err(|e| format!("{}:{}", path.display(), lines(&e)))?;
+        let mut project = Project::from_item_for(&file, tags, package_tags)
+            .map_err(|e| format!("{}:{e}", path.display()))?;
         // `luna.toml` alone names the current directory's.
         let root = path.parent().filter(|p| !p.as_os_str().is_empty());
         project.root = root.unwrap_or(Path::new(".")).to_path_buf();
@@ -405,7 +421,8 @@ impl Project {
     }
 
     /// A packaged build's project: the pack's `luna.json`, read for the build's built-in
-    /// feature tags, with the pack mounted and no root to read files from.
+    /// feature tags and the package's custom tags, with the pack mounted and no root to read
+    /// files from.
     pub fn from_pack(bytes: impl AsRef<[u8]> + Send + Sync + 'static) -> Result<Project, String> {
         Project::packaged(luna_scene::Pack::read(bytes)?)
     }

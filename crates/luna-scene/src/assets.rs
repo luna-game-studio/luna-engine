@@ -377,8 +377,17 @@ impl Module for AssetsModule {
         ctx.on_module_enabled(move |registry, exports| {
             let name = &exports.manifest.name;
             write_singleton(registry, name);
+            let mut d = lock(&d);
+            let manifest = &exports.manifest;
+            if manifest.build == luna_app::Build::Static
+                && !manifest.tooling
+                && !manifest.provides.apis.is_empty()
+            {
+                d.static_apis
+                    .insert(name.clone(), manifest.provides.apis.clone());
+            }
             // A cook counts the characters of the tables compiled into the binary.
-            let tables = &mut lock(&d).strings;
+            let tables = &mut d.strings;
             tables.retain(|(module, _, _)| module != name);
             for table in &exports.strings {
                 if let luna_app::StringsFile::Embedded(path, json) = table {

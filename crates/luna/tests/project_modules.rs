@@ -460,11 +460,11 @@ fn luna_module_build_refreshes_contracts_generates_crates_and_builds_each_compil
 }
 
 #[test]
-fn luna_module_build_reports_a_manifest_that_does_not_read_and_builds_the_other_modules() {
+fn luna_module_build_rejects_a_bad_manifest_when_its_module_is_requested() {
     let path = gameplay("bad-sibling");
     let root = path.parent().unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
-    let text = text.replace("modules = [", "module_dirs = [\"mods\"]\nmodules = [");
+    let text = text + "\n[module.\"t.bad\"]\npath = \"mods/bad\"\nform = \"compiled\"\n";
     std::fs::write(&path, text).unwrap();
     let bad = "[module]\nname = \"t.bad\"\nversion = \"0.1.0\"\nscript = \"bad.js\"\n\
                grants.registry_wirte = [\"luna.physics\"]\n";
@@ -478,6 +478,15 @@ fn luna_module_build_reports_a_manifest_that_does_not_read_and_builds_the_other_
         "{out}"
     );
     assert!(out.contains("game.combat: 2 compiled"), "{out}");
+
+    let mut args = vec!["build", "t.bad"];
+    args.extend(profile().1);
+    let (ok, out) = luna_module(&path, &args, &[]);
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains("mods/bad/module.toml:5:8:") && out.contains("registry_write"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -527,7 +536,17 @@ fn luna_module_build_web_generates_the_linked_list() {
     .unwrap();
     std::fs::write(mixed.join("mixed.js"), "export function load() {}\n").unwrap();
 
-    let (ok, out) = luna_module(&path, &["build", "--web", "--release"], &[]);
+    let package = root.join("web.package.toml");
+    std::fs::write(
+        &package,
+        "[package]\nplatform = \"web\"\nprofile = \"release\"\noutput = \"out/game.lpk\"\n",
+    )
+    .unwrap();
+    let (ok, out) = luna_module(
+        &path,
+        &["build", "--package", package.to_str().unwrap()],
+        &[],
+    );
     assert!(ok, "{out}");
     // Source the web build compiles: beside the project, in no cache.
     let linked = root.join("linked-modules");
@@ -555,6 +574,31 @@ fn luna_module_build_web_generates_the_linked_list() {
     // No native library is built for the web.
     let native = luna::luna_scene::library_dir(root, "release");
     assert!(!native.exists());
+}
+
+#[test]
+fn a_native_package_build_requires_the_package_s_platform() {
+    let host = std::env::consts::OS;
+    let other = if host == "linux" { "windows" } else { "linux" };
+    let package =
+        format!("[package]\nplatform = \"{other}\"\nprofile = \"debug\"\noutput = \"game.lpk\"\n");
+    let path = project(
+        "other-platform",
+        &[
+            ("luna.toml", "[project]\nname = \"Game\"\n"),
+            ("game.package.toml", &package),
+        ],
+    );
+    let package = path.with_file_name("game.package.toml");
+    let (ok, out) = luna_module(
+        &path,
+        &["build", "--package", package.to_str().unwrap()],
+        &[],
+    );
+    assert!(
+        !ok && out.contains(&format!("on {other}; this machine runs {host}")),
+        "{out}"
+    );
 }
 
 #[test]
@@ -662,20 +706,8 @@ fn a_native_game_runs_its_linked_module_from_a_pack() {
     )
     .unwrap();
 
-    let game = root.join("game");
-    std::fs::create_dir_all(game.join("src")).unwrap();
-    let engine = workspace().join("crates/luna");
-    std::fs::write(
-        game.join("Cargo.toml"),
-        format!(
-            "[package]\nname = \"linked-script-game\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
-             [dependencies]\nluna = {{ path = {engine:?} }}\nserde_json = \"1\"\n\
-             luna-project-modules = {{ path = \"../linked-modules\" }}\n[workspace]\n"
-        ),
-    )
-    .unwrap();
-    std::fs::write(
-        game.join("src/main.rs"),
+    run_linked_game(
+        root,
         r#"use luna::Project;
 use serde_json::json;
 
@@ -699,15 +731,130 @@ fn main() {
     assert!(luna::luna_script::testing::compiled_calls() > calls);
 }
 "#,
+        &[],
+    );
+}
+
+#[test]
+fn a_native_game_runs_the_package_s_tagged_linked_modules() {
+    let config = r#"
+[project]
+name = "Tagged"
+tags = ["development"]
+modules = ["luna.scene", "luna.physics", "luna.logic", "luna.script"]
+
+[module."game.combat"]
+path = "scripts/dev"
+
+[module."game.combat".when.ship]
+path = "scripts/ship"
+form = "compiled"
+
+[module."game.combat".when."development+ship"]
+form = "interpreted"
+
+[module.when.ship."game.armor"]
+path = "modules/armor"
+form = "compiled"
+"#;
+    let (profile, _) = profile();
+    let os = std::env::consts::OS;
+    let package = format!(
+        "[package]\nplatform = \"{os}\"\nprofile = \"{profile}\"\ntags = [\"ship\"]\n\
+         linked_modules = true\noutput = \"out/game.lpk\"\n"
+    );
+    let path = armor_project(
+        "tagged-linked",
+        config,
+        &[
+            ("packages/game.package.toml", &package),
+            (
+                "scripts/dev/module.toml",
+                "[module]\nname = \"game.combat\"\nversion = \"0.1.0\"\nscript = \"dev.js\"\n",
+            ),
+            ("scripts/dev/dev.js", "export function load() {}\n"),
+        ],
+    );
+    let root = path.parent().unwrap();
+    let combat = root.join("scripts/ship");
+    copy_dir("examples/gameplay/scripts/combat", &combat);
+    copy_dir("examples/gameplay/docs", &root.join("docs"));
+    for (dir, entry, default) in [
+        (combat, "combat.js", "fallback.js"),
+        (root.join("modules/armor"), "armor.js", "fallback.js"),
+    ] {
+        let file = dir.join("module.toml");
+        let manifest = std::fs::read_to_string(&file).unwrap().replace(
+            &format!("script = {entry:?}"),
+            &format!("script = {default:?}"),
+        );
+        std::fs::write(
+            file,
+            manifest + &format!("\n[module.when.ship]\nscript = {entry:?}\nversion = \"0.2.0\"\n"),
+        )
+        .unwrap();
+        std::fs::write(dir.join(default), "export function load() {}\n").unwrap();
+    }
+
+    let package = root.join("packages/game.package.toml");
+    let (ok, out) = luna_module(
+        &path,
+        &["build", "--package", package.to_str().unwrap()],
+        &[],
+    );
+    assert!(ok && out.contains("game.combat: 2 compiled"), "{out}");
+
+    run_linked_game(
+        root,
+        r#"use luna::Project;
+use serde_json::json;
+
+fn main() {
+    let mut app = Project::open("luna.toml").unwrap().app(&[]).unwrap();
+    let tags = app.tags();
+    assert!(tags.iter().any(|tag| tag == "development"), "{tags:?}");
+    let pack = app.invoke("asset.pack", json!({ "package": "game" })).unwrap();
+    assert_eq!(pack["libraries"], json!([]));
+    assert_eq!(app.tags(), tags);
+
+    let project = Project::from_pack(std::fs::read("out/game.lpk").unwrap()).unwrap();
+    let mut game = project.app_with(&[], &luna_project_modules::linked()).unwrap();
+    assert_eq!(project.tags, ["ship"]);
+    let list = game.invoke("script.list", json!({})).unwrap();
+    for (name, compiled) in [("game.combat", 2), ("game.armor", 3)] {
+        let m = list["scripts"].as_array().unwrap().iter().find(|m| m["name"] == name).unwrap();
+        assert_eq!(m["form"], "compiled", "{m}");
+        assert_eq!(m["compiled"], compiled, "{m}");
+        assert_eq!(game.module(name).unwrap().manifest.version, "0.2.0");
+    }
+}
+"#,
+        &["--config", "linked-modules/cargo-config.toml"],
+    );
+}
+
+fn run_linked_game(root: &Path, source: &str, cargo_args: &[&str]) {
+    let game = root.join("game");
+    std::fs::create_dir_all(game.join("src")).unwrap();
+    let engine = workspace().join("crates/luna");
+    std::fs::write(
+        game.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"linked-script-game\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
+             [dependencies]\nluna = {{ path = {engine:?} }}\nserde_json = \"1\"\n\
+             luna-project-modules = {{ path = \"../linked-modules\" }}\n[workspace]\n"
+        ),
     )
     .unwrap();
+    std::fs::write(game.join("src/main.rs"), source).unwrap();
     let out = std::process::Command::new(std::env::var_os("CARGO").unwrap_or("cargo".into()))
         .current_dir(root)
+        .args(cargo_args)
         .args(["run", "--quiet", "--manifest-path"])
         .arg(game.join("Cargo.toml"))
         .arg("--target-dir")
         .arg(workspace().join("target"))
-        .args(flags)
+        .args(profile().1)
         .output()
         .unwrap();
     assert!(
