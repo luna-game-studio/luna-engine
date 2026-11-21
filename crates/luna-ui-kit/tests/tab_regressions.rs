@@ -3,12 +3,13 @@ use luna_app::provided_api;
 use luna_ecs::Entity;
 use luna_platform::MouseButton;
 use luna_ui::events::CAUSE_API;
+use luna_ui::style::{ThemeValue, UiStyleBoxEmpty, set_override};
 use luna_ui::testing::UiTestApp;
-use luna_ui::{UiGlobal, UiRect};
+use luna_ui::{UiGlobal, UiMeasure, UiRect};
 use luna_ui_kit::{
-    TAB_CHANGED, TAB_CONTAINER_CHANGED, TAB_CONTAINER_SELECTED, TAB_SELECTED, TabInsert,
-    UiKitModule, UiTabBar, add_tab, add_tab_page, current_tab, kit_api, part, set_current_tab,
-    spawn_tab_bar, spawn_tab_container, tab_entities,
+    TAB_CHANGED, TAB_CONTAINER_CHANGED, TAB_CONTAINER_CLICKED, TAB_CONTAINER_SELECTED,
+    TAB_SELECTED, TabInsert, UiKitModule, UiTabBar, UiTabContainer, add_tab, add_tab_page,
+    current_tab, kit_api, part, set_current_tab, spawn_tab_bar, spawn_tab_container, tab_entities,
 };
 
 fn app() -> UiTestApp {
@@ -203,4 +204,95 @@ fn moving_the_current_tab_to_another_strip_selects_its_successor_in_the_source()
     assert_eq!(tab_entities(ui.registry(), left), [a, c]);
     assert_eq!(ui.get::<UiTabBar>(left).selected, Some(c));
     assert_eq!(ui.get::<UiTabBar>(right).selected, Some(b));
+}
+
+#[test]
+fn clipping_leaves_room_for_the_widest_tab_and_its_navigation() {
+    let mut ui = app();
+    let root = ui.root;
+    let bar = spawn_tab_bar(ui.registry(), Some(root)).unwrap();
+    let first = add_tab(ui.registry(), bar, "The first wide tab").unwrap();
+    assert!(ui.get::<UiTabBar>(bar).clip_tabs);
+    ui.step();
+    let scroll = part(ui.registry(), bar, "scroll").unwrap();
+    assert!(ui.size(first)[0] > 0.0);
+    assert!(ui.size(scroll)[0] >= ui.size(first)[0]);
+
+    let second = add_tab(ui.registry(), bar, "The widest tab in the strip").unwrap();
+    let third = add_tab(ui.registry(), bar, "A third wide tab").unwrap();
+    ui.step();
+    let previous = part(ui.registry(), bar, "previous").unwrap();
+    let next = part(ui.registry(), bar, "next").unwrap();
+    let min_width = |node| ui.get::<UiMeasure>(node).min[0];
+    let arrows = min_width(previous) + min_width(next);
+    assert!(arrows > 0.0);
+    assert!(min_width(bar) >= min_width(second) + arrows);
+    assert!(min_width(bar) < min_width(first) + min_width(second) + min_width(third));
+}
+
+#[test]
+fn clicking_a_tab_reports_its_page_from_the_container() {
+    let mut ui = app();
+    let root = ui.root;
+    let selected = ui.registry().intern(TAB_CONTAINER_SELECTED).0;
+    let changed = ui.registry().intern(TAB_CONTAINER_CHANGED).0;
+    let clicked = ui.registry().intern(TAB_CONTAINER_CLICKED).0;
+    let container = spawn_tab_container(ui.registry(), Some(root)).unwrap();
+    luna_ui::set_size(ui.registry(), container, [320.0, 160.0], false).unwrap();
+    let first = ui.spawn("label", root);
+    let second = ui.spawn("label", root);
+    add_tab_page(ui.registry(), container, first, "First").unwrap();
+    let tab = add_tab_page(ui.registry(), container, second, "Second").unwrap();
+    ui.step();
+    ui.events();
+    ui.mouse_button(center(&ui, tab), MouseButton::Left, true);
+
+    let seen = ui
+        .events()
+        .into_iter()
+        .filter(|(ev, _)| {
+            ev.source == Some(container) && [selected, changed, clicked].contains(&ev.kind)
+        })
+        .map(|(ev, _)| (ev.kind, ev.item, ev.i[0]))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        seen,
+        [
+            (selected, Some(second), 1),
+            (changed, Some(second), 1),
+            (clicked, Some(second), 1)
+        ]
+    );
+}
+
+#[test]
+fn a_hidden_page_contributes_its_minimum_plus_all_panel_margins() {
+    let mut ui = app();
+    let root = ui.root;
+    let container = spawn_tab_container(ui.registry(), Some(root)).unwrap();
+    ui.get_mut::<UiTabContainer>(container).tabs_visible = false;
+    let page_panel = part(ui.registry(), container, "pages").unwrap();
+    let style = ui.registry().spawn((UiStyleBoxEmpty {
+        content_margins: [5.0, 7.0, 11.0, 13.0],
+    },));
+    set_override(
+        ui.registry(),
+        page_panel,
+        "panel",
+        ThemeValue::StyleBox(Some(style)),
+    )
+    .unwrap();
+    let first = ui.spawn("control", root);
+    let second = ui.spawn("control", root);
+    ui.place(first).min_size = [20.0, 10.0];
+    ui.place(second).min_size = [220.0, 110.0];
+    add_tab_page(ui.registry(), container, first, "First").unwrap();
+    add_tab_page(ui.registry(), container, second, "Second").unwrap();
+    ui.step();
+    assert_eq!(ui.get::<UiMeasure>(container).min, [36.0, 30.0]);
+
+    ui.get_mut::<UiTabContainer>(container)
+        .use_hidden_tabs_for_min_size = true;
+    ui.step();
+    assert_eq!(ui.get::<UiMeasure>(container).min, [236.0, 130.0]);
 }

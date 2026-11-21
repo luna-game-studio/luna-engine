@@ -56,8 +56,8 @@ source = "98317eb6b4c29d25"
 
 ["luna-ui-kit::UiTabContainer"]
 summary = "标签栏和显示所选页面的面板。"
-details = "将 UI 页面挂接为容器的子节点即可调整顺序。新页面以本地名称生成标签，移动页面时保留当前选中的页面。预制体也可以把页面放在 `pages` 部件内，并为对应的标签设置自定义标题。标签栏可以隐藏或放在页面下方。启用 `use_hidden_tabs_for_min_size` 后，隐藏页面也计入容器的最小尺寸。"
-source = "4337c93879fb3c71"
+details = "将 UI 页面挂接为容器的子节点即可调整顺序。新页面以本地名称生成标签，移动页面时保留当前选中的页面。预制体也可以把页面放在 `pages` 部件内，并为对应的标签设置自定义标题。标签栏可以隐藏或放在页面下方。启用 `use_hidden_tabs_for_min_size` 后，隐藏页面也计入容器的最小尺寸。\n\n点击标签时，容器发出 `luna.ui_kit.tab_container.clicked`，事件的 `item` 指向该标签的页面。"
+source = "451cd9f0fe7e095f"
 
 ["luna.ui_kit.widgets.v1.add_tab"]
 summary = "为标签栏添加标签，或为标签页容器挂接页面。"
