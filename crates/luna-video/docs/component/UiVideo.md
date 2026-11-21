@@ -1,5 +1,5 @@
 +++
-id = "luna-video::UiVideo"
+id = "luna-ui::UiVideo"
 summary = "A video player (Godot's `VideoStreamPlayer`): plays `stream` and shows its frame `texture` at playback `position` (seconds)."
 +++
 

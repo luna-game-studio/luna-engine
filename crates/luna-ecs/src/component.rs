@@ -315,19 +315,21 @@ pub mod __private {
 /// struct: `component! { pub struct Pose { .. } flags: OUTPUT | TRANSIENT }`. A field may carry
 /// one hint: `#[unit(kg)]`, `#[values(static = 0, dynamic = 2)]`, `#[flags(contacts = 1)]`,
 /// `#[color(linear)]`, `#[color(srgb)]` or `#[symbol]`.
+/// Add `name: "crate::Type"` to keep the stored name when a component moves crates.
 #[macro_export]
 macro_rules! component {
     ($(#[$m:meta])* $vis:vis struct $name:ident {
         $($(#[$hint:ident $(($($arg:tt)*))?])? $fvis:vis $field:ident : $ty:ty),* $(,)?
      }
-     $(flags: $($flag:ident)|+)?) => {
+     $(flags: $($flag:ident)|+)?
+     $(name: $stored_name:literal)?) => {
         $(#[$m])*
         #[repr(C)]
         #[derive(Clone, Copy, Debug, PartialEq)]
         $vis struct $name { $($fvis $field: $ty),* }
 
         unsafe impl $crate::Component for $name {
-            const NAME: &'static str = concat!(env!("CARGO_PKG_NAME"), "::", stringify!($name));
+            const NAME: &'static str = $crate::component!(@name $name $(, $stored_name)?);
             fn descriptor() -> $crate::ComponentDesc {
                 #[allow(unused_imports)]
                 use $crate::__private::{NoDefault, ViaDefault};
@@ -353,6 +355,8 @@ macro_rules! component {
             }
         }
     };
+    (@name $name:ident, $stored_name:literal) => { $stored_name };
+    (@name $name:ident) => { concat!(env!("CARGO_PKG_NAME"), "::", stringify!($name)) };
 }
 
 /// The [`FieldHint`] of a `component!` field attribute; not part of the public API.

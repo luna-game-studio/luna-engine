@@ -3,7 +3,7 @@
 use luna_ecs::Entity;
 use luna_i18n::I18nModule;
 use luna_ui::{a11y, testing::UiTestApp, text};
-use luna_video::VideoModule;
+use luna_video::{UiVideo, VideoModule};
 
 /// The UI harness with `luna.i18n` over a project whose English table names a stopped video
 /// player's state `word`, read again every millisecond; a video player and a label under the
@@ -105,4 +105,23 @@ fn a_reader_is_sent_nothing_without_a_table_change_or_a_switch() {
         "an unchanged frame sends nothing"
     );
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn the_reader_speaks_video_states_in_the_players_language() {
+    let mut ui = UiTestApp::new();
+    ui.app.add_module(I18nModule::default()).unwrap();
+    ui.app.add_module(VideoModule).unwrap();
+    luna_i18n::set_language(ui.registry(), "zh-CN").unwrap();
+    let player = ui.spawn("video_player", ui.root);
+    for (playing, paused, value) in [
+        (false, false, "已停止"),
+        (true, false, "正在播放"),
+        (true, true, "已暂停"),
+    ] {
+        let video = ui.get_mut::<UiVideo>(player);
+        (video.playing, video.paused) = (playing, paused);
+        ui.step();
+        assert_eq!(ui.a11y_tree().node(player).value(), Some(value));
+    }
 }

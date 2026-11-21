@@ -29,6 +29,7 @@ component! {
     /// sequence of `fps` frames a second, whose `length` `luna.video` writes.
     #[derive(Default)]
     pub struct UiVideoStream { pub length: f64, pub fps: f32 }
+    name: "luna-ui::UiVideoStream"
 }
 
 component! {
@@ -56,6 +57,7 @@ component! {
         pub in_tree: bool,
         pub ran: bool,
     }
+    name: "luna-ui::UiVideo"
 }
 
 pub(super) fn register(registry: &mut Registry) {

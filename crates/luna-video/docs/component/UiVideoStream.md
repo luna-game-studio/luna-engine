@@ -1,5 +1,5 @@
 +++
-id = "luna-video::UiVideoStream"
+id = "luna-ui::UiVideoStream"
 summary = "A video stream `length` seconds long; with the blob `luna-ui::frames` an image sequence of `fps` frames a second."
 +++
 

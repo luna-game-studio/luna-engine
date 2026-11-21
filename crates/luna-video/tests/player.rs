@@ -60,6 +60,28 @@ fn the_player_kind_is_added_by_the_video_module() {
 }
 
 #[test]
+fn a_saved_scene_keeps_its_video_player_settings() {
+    let mut ui = app();
+    ui.app.add_module(luna_scene::SceneModule).unwrap();
+    let result = ui
+        .app
+        .invoke(
+            "scene.load",
+            serde_json::json!({
+                "scene": {
+                    "scene": {
+                        "id": "q5p7tre7gk",
+                        "luna-ui::UiVideo": { "speed_scale": 1.5 }
+                    }
+                }
+            }),
+        )
+        .unwrap();
+    let player = Entity::from_bits(result["root"].as_u64().unwrap()).unwrap();
+    assert_eq!(ui.get::<UiVideo>(player).speed_scale, 1.5);
+}
+
+#[test]
 fn a_video_player_tells_whether_it_plays() {
     use luna_ui::a11y::accesskit::Role;
     let mut ui = app();

@@ -177,7 +177,7 @@ fn shortcut_key_names_come_from_the_tables() {
 
 const OURS: &[&str] = &["Store game", "abc", "hello", "all of it"];
 
-/// The context menus, shortcut labels, progress percentage and video states.
+/// The context menus, shortcut labels and progress percentage.
 fn every_widget(language: &str) -> UiTestApp {
     use luna_platform::MouseButton::Right;
     let mut ui = ui_in(language);
@@ -267,7 +267,7 @@ fn no_built_in_english_shows_or_is_announced_in_chinese() {
         english_said.is_empty(),
         "shown or announced in English: {english_said:?}"
     );
-    for chinese in ["全选", "Ctrl+Shift+Alt+Meta+S", "已停止", "50%"] {
+    for chinese in ["全选", "Ctrl+Shift+Alt+Meta+S", "50%"] {
         assert!(
             said.iter().any(|s| s == chinese),
             "{chinese} is said: {said:?}"
