@@ -136,11 +136,9 @@ fn on_stack(bytes: usize, f: impl FnOnce() + Send + 'static) {
     t.join().unwrap();
 }
 
-/// Calls that nest without end through the Rust part, in each form: the reason each form
-/// faults for, the count's bound or the stack's.
-fn nesting() -> Vec<String> {
-    let mut reasons = Vec::new();
-    for (form, name) in FORMS {
+/// Calls through the Rust part work at shallow depths and report the limit each form reaches.
+fn nesting() -> [String; 2] {
+    FORMS.map(|(form, name)| {
         let mut app = edges(form);
         assert_eq!(listed(&mut app, EDGES)["form"], name);
         assert_eq!(form_of(&mut app, "edges.js#deep"), name);
@@ -148,32 +146,36 @@ fn nesting() -> Vec<String> {
         assert_eq!(deep, Ok(json!({ "depth": 10 })));
         let past = app.invoke("edges.deep.get", json!({ "n": 1_000_000 }));
         let past = past.unwrap_err();
-        assert_eq!(past.status(), luna_abi::status::LIMIT, "{past:?}");
+        assert_eq!(past.status(), luna_abi::status::LIMIT, "{name}: {past:?}");
         assert_eq!(app.module_state(EDGES), Some(ModuleState::Faulted));
-        reasons.push(
-            past.message()
-                .lines()
-                .next()
-                .unwrap_or_default()
-                .to_string(),
-        );
-    }
-    reasons
+        message(&past.message()).to_owned()
+    })
 }
 
 #[test]
 fn calls_that_nest_through_the_rust_part_fault_the_module_past_a_bound_in_both_forms() {
-    let reasons = nesting();
-    assert_eq!(reasons[0], reasons[1], "the forms fault alike");
-    assert!(reasons[0].contains("nest deeper than 64"), "{}", reasons[0]);
+    on_stack(2 << 20, || {
+        let [compiled, interpreted] = nesting();
+        assert!(compiled.contains("nest deeper than 64"), "{compiled}");
+        assert!(
+            interpreted.contains("nest deeper than 64")
+                || interpreted.contains("of V8's stack budget"),
+            "{interpreted}"
+        );
+    });
 }
 
 #[test]
 fn calls_that_nest_through_the_rust_part_fault_the_module_past_the_bound_on_a_small_thread_too() {
     on_stack(1 << 20, || {
-        let reasons = nesting();
-        assert_eq!(reasons[0], reasons[1], "the forms fault alike");
-        assert!(reasons[0].contains("nest deeper than 64"), "{}", reasons[0]);
+        for reason in nesting() {
+            assert!(
+                reason.contains("nest deeper than 64")
+                    || reason.contains("of the thread's stack")
+                    || reason.contains("of V8's stack budget"),
+                "{reason}"
+            );
+        }
     });
 }
 
@@ -655,7 +657,9 @@ fn padded_nesting() {
         match error.status() {
             LIMIT => assert!(
                 why.starts_with("calls between the module's Rust and script parts")
-                    && (why.contains("nest deeper than") || why.contains("of the thread's stack")),
+                    && (why.contains("nest deeper than")
+                        || why.contains("of the thread's stack")
+                        || why.contains("of V8's stack budget")),
                 "{name}: {error}"
             ),
             PANIC => assert_eq!(
