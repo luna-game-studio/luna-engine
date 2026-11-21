@@ -29,6 +29,9 @@ fn the_compiled_runtime_uses_the_shared_number_functions() {
     same_function(rt::max, num::max);
     same_function(rt::pow, num::pow);
     same_function(rt::hypot, num::hypot);
+    same_function(rt::store_f64, num::store_f64);
+    same_function(rt::store_f32, num::store_f32);
+    same_function(rt::num_to_string, num::number_to_string);
 }
 
 const P31: f64 = 2147483648.0;
@@ -95,6 +98,11 @@ fn edges() -> Vec<f64> {
         1e300,
         -7.0,
     ];
+    for boundary in [128.0, 256.0, 32768.0, 65536.0] {
+        for v0 in [boundary - 1.0, boundary - 0.5, boundary, boundary + 1.0] {
+            v.extend([v0, -v0]);
+        }
+    }
     v.extend((0..40).map(|k| 1.7f64.powi(k) - 13.0));
     v
 }
@@ -146,6 +154,43 @@ fn same(a: f64, b: f64) -> bool {
 }
 
 #[test]
+fn runtime_conversions_match_v8_over_number_edges() {
+    use luna_script_rt as rt;
+
+    let xs = edges();
+    let args: Vec<_> = xs.iter().map(|&x| num(x)).collect();
+    type Conversion = fn(f64) -> f64;
+    let conversions: [(&str, Conversion); 10] = [
+        ("x => x | 0", |x| f64::from(rt::to_int32(x))),
+        ("x => x >>> 0", |x| f64::from(rt::to_uint32(x))),
+        ("x => new Int8Array([x])[0]", |x| f64::from(rt::to_int8(x))),
+        ("x => new Uint8Array([x])[0]", |x| {
+            f64::from(rt::to_uint8(x))
+        }),
+        ("x => new Int16Array([x])[0]", |x| {
+            f64::from(rt::to_int16(x))
+        }),
+        ("x => new Uint16Array([x])[0]", |x| {
+            f64::from(rt::to_uint16(x))
+        }),
+        ("x => Number(Boolean(x))", |x| {
+            f64::from(u8::from(rt::truthy(x)))
+        }),
+        ("x => Number(Number.isInteger(x))", |x| {
+            f64::from(u8::from(rt::is_integer(x)))
+        }),
+        ("Math.sign", rt::sign),
+        ("Math.round", rt::js_round),
+    ];
+    for (js, rust) in conversions {
+        for (&x, line) in xs.iter().zip(javascript(js, &args)) {
+            let expected = number(&line);
+            assert!(same(rust(x), expected), "{js} for {x:?}: {expected:?}");
+        }
+    }
+}
+
+#[test]
 fn num_to_string_matches_string_of_the_number() {
     let xs = edges();
     for (x, s) in xs.iter().zip(strings(&xs)) {
@@ -174,7 +219,7 @@ fn num_to_string_of_a_tie_between_shortest_digits_takes_the_even_one() {
 }
 
 #[test]
-fn num_to_string_of_a_power_of_two_has_the_fewest_digits_that_read_back() {
+fn num_to_string_of_a_power_of_two_has_the_fewest_digits_ecma_262_allows() {
     // 2^149 reads back from 7.1362384635298e+44, though 7.136238463529799e+44, the 16 digits
     // nearest it, does not: the Number below a power of two is half as far as the one above.
     assert_eq!(num_to_string(2f64.powi(149)), "7.1362384635298e+44");

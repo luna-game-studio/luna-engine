@@ -240,7 +240,7 @@ pub struct Generated {
     pub key: String,
     /// Its first and last line in `main.js`.
     pub lines: (usize, usize),
-    /// Whether it must compile; a function that calls itself runs interpreted by rule.
+    /// Whether it must compile.
     pub compiles: bool,
     /// A system's rows: per entity, each component's name and bytes.
     pub rows: Vec<Vec<(String, Vec<u8>)>>,
@@ -437,7 +437,7 @@ struct Body<'g> {
     get: Option<usize>,
     channel: Option<usize>,
     helpers: Vec<Helper>,
-    /// The interpreted function it calls as a statement, if any.
+    /// A recursive helper this function may call.
     script: Option<String>,
     /// Statements left to write.
     budget: usize,
@@ -1086,14 +1086,16 @@ impl Body<'_> {
             17 if self.get.is_some() => self.narrow(),
             18 if self.get.is_some() && self.kind != Role::Helper => self.command(),
             19 if self.script.is_some() => {
-                let s = self.script.clone().expect("an interpreted function");
+                let s = self.script.clone().expect("a recursive helper");
                 // A large number makes it throw.
                 let x = if self.rng.chance(70) {
                     self.rng.below(6).to_string()
                 } else {
                     self.operand("argument", 2)
                 };
-                self.line(&format!("{s}({x});"));
+                let acc = self.acc.as_deref().expect("an accumulator");
+                self.line(&format!("{acc} += {s}({x});"));
+                self.used_helpers.insert(s);
             }
             20 => {
                 let boolean = self.rng.chance(30);
@@ -1775,7 +1777,7 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
         if let Some(c) = channel {
             channels.insert(c);
         }
-        // Helpers this function may call, and an interpreted one that calls itself.
+        // Helpers this function may call, including one that calls itself.
         let mut mine: Vec<Helper> = Vec::new();
         for j in 0..rng.below(3) {
             let h = Helper {
@@ -1852,9 +1854,10 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
         let script = rng.chance(15).then(|| {
             let name = format!("r{k}");
             let text = format!(
-                "function {name}(n) {{\n  if (n > 64) throw new RangeError(`{name} ${{n}}`);\n  if (n > 0) {name}(n - 1);\n}}\n"
+                "function {name}(n) {{\n  if (n > 64) throw new RangeError(`{name} ${{n}}`);\n  return n > 0 ? 1 + {name}(n - 1) : 0;\n}}\n"
             );
-            module_functions.push((text, Generated::new(format!("main.js#{name}"), false)));
+            module_functions.push((text, Generated::new(format!("main.js#{name}"), true)));
+            mine.push(Helper { name: name.clone(), params: 1, boolean: false });
             name
         });
         // The function's body.

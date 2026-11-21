@@ -878,6 +878,16 @@ function enter(id, len, caps, fresh) {
   return r;
 }
 
+if (raw.call_scalar) {
+  const apply = Reflect.apply;
+  enter.scalar = function (...args) {
+    if (!evaluated) return null;
+    const r = apply(raw.call_scalar, raw, args);
+    if (r !== null && typeof r === "object") throw failure(r[0], r[1]);
+    return r;
+  };
+}
+
 /** The module's cells: the captured numbers its compiled callbacks write, which the host
  *  keeps for this load. A file its library links reads and writes cell `k` as `cells[k]`. */
 const cells = new Proxy({}, {

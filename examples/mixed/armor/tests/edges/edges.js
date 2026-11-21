@@ -39,6 +39,8 @@ export function owner(x) {
 
 /** `k` script calls deep, then the Rust part's `bounce_pad`, which calls `padded` back. */
 function pad(k, n, k0) {
+  // These calls add depth to the JavaScript stack during Rust re-entry.
+  void k;
   if (k <= 0) return bounce_pad(n, k0);
   return pad(k - 1, n, k0) + 0;
 }
@@ -57,6 +59,7 @@ export function refuses(x) {
 
 /** Twice `host`, a parameter named as the Rust part's handle of the call is not. */
 export function twice(host) {
+  if (host === 2) return twice(1) + 2;
   return host * 2;
 }
 

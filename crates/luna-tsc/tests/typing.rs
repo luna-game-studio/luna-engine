@@ -247,6 +247,102 @@ fn using_the_result_of_an_interpreted_function_keeps_the_caller_interpreted() {
 }
 
 #[test]
+fn recursive_helpers_compile_with_typed_results() {
+    let module = system(
+        "{ write: [P] }",
+        "      const p = chunk.write(P);
+      for (let i = 0; i < chunk.len; i++) {
+        p.setX(i, even(p.y(i)) ? depth(p.y(i)) : 0);
+      }",
+    );
+    let out = compile(&format!(
+        "{module}
+function depth(n) {{ return n <= 0 ? 0 : 1 + depth(n - 1); }}
+function even(n) {{ return n <= 0 ? true : odd(n - 1); }}
+function odd(n) {{ if (n > 0) return even(n - 1); return false; }}
+"
+    ));
+    for key in [STEP, "main.js#depth", "main.js#even", "main.js#odd"] {
+        compiled(&out, key);
+    }
+}
+
+#[test]
+fn a_recursive_result_can_update_a_numeric_module_cell() {
+    let module = system(
+        "{ write: [P] }",
+        "      const p = chunk.write(P);
+      counter += depth(3);
+      for (let i = 0; i < chunk.len; i++) {
+        p.setX(i, counter);
+      }",
+    );
+    let out = compile(&format!(
+        "{module}
+let counter = 0;
+function depth(n) {{ return n <= 0 ? 0 : 1 + depth(n - 1); }}
+"
+    ));
+    compiled(&out, "main.js#depth");
+    compiled(&out, STEP);
+}
+
+#[test]
+fn a_recursive_helper_can_bind_a_child_result_to_a_local() {
+    let module = system(
+        "{ write: [P] }",
+        "      const p = chunk.write(P);
+      for (let i = 0; i < chunk.len; i++) {
+        p.setX(i, depth(p.y(i)));
+      }",
+    );
+    let out = compile(&format!(
+        "{module}
+function depth(n) {{
+  if (n <= 0) return 0;
+  const child = depth(n - 1);
+  return 1 + child;
+}}
+"
+    ));
+    compiled(&out, "main.js#depth");
+    compiled(&out, STEP);
+}
+
+#[test]
+fn an_independent_recursive_helper_compiles_beside_an_unsettled_cycle() {
+    let module = system(
+        "{ write: [P] }",
+        "      left(3);
+      right(3);
+      const p = chunk.write(P);
+      for (let i = 0; i < chunk.len; i++) {
+        p.setX(i, depth(p.y(i)));
+      }",
+    );
+    let out = compile(&format!(
+        "{module}
+const leftValue = 1;
+const rightValue = 1;
+function left(leftValue) {{
+  if (leftValue > 0) right(leftValue - 1);
+  if (rightValue < 0) throw new Error('right');
+}}
+function right(rightValue) {{
+  if (rightValue > 0) left(rightValue - 1);
+  if (leftValue < 0) throw new Error('left');
+}}
+function depth(n) {{ return n <= 0 ? 0 : 1 + depth(n - 1); }}
+"
+    ));
+    compiled(&out, "main.js#depth");
+    compiled(&out, STEP);
+    for key in ["main.js#left", "main.js#right"] {
+        interpreted(&out, key);
+    }
+}
+
+#[test]
 fn operands_are_evaluated_in_source_order() {
     // `a[l_i] += f()` of an array compiles with arrays; here the same order on a column and a
     // local: the left operand is read before `f` runs, and arguments run left to right.

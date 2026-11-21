@@ -458,6 +458,8 @@ struct State {
     sigs: HashMap<usize, Sig>,
     /// The functions that compiled: their result, captures and enums.
     done: HashMap<usize, (Ty, Vec<Cap>, Vec<crate::ir::Enum>)>,
+    /// Result types inferred from base cases while other returns still need typing.
+    returns: HashMap<usize, Ty>,
 }
 
 /// A function typed, with its captures, or why it runs interpreted.
@@ -472,6 +474,8 @@ struct Round {
     scripts: Vec<(usize, Vec<PTy>)>,
     /// Helper calls: caller, callee, the parameters it passes, where.
     calls: Vec<(usize, usize, Vec<PTy>, String)>,
+    infer_returns: bool,
+    returns: HashMap<usize, Ty>,
     warnings: Vec<String>,
     /// The assignments to module cells typed as numbers: file and where the name starts.
     cell_writes: HashSet<(usize, u32)>,
@@ -487,8 +491,9 @@ pub(crate) struct Ctx<'a> {
     tables: Vec<Table>,
     /// Record shapes: only ever added to, so an index means the same in every round.
     pub(crate) shapes: Vec<Shape>,
-    /// Helpers that call themselves through other functions, which run interpreted.
+    /// Helpers on a cycle of module function calls.
     recursive: HashSet<usize>,
+    unstable_recursion: HashSet<usize>,
     /// The module's cells: each one's file, binding, name and the key of the `load` that
     /// declares it.
     pub(crate) cells: Vec<(usize, SymbolId, String, Option<String>)>,
@@ -575,6 +580,7 @@ impl<'a> Ctx<'a> {
             tables,
             shapes: Vec::new(),
             recursive: HashSet::new(),
+            unstable_recursion: HashSet::new(),
         }
     }
 
@@ -637,52 +643,78 @@ impl<'a> Ctx<'a> {
         let mut numbers = HashSet::new();
         loop {
             let (results, round) = self.settle();
+            let cyclic = on_cycles(round.calls.iter().map(|&(f, g, ..)| (f, g)));
             // A cell holds numbers only: a binding that something assigns another value is no
             // cell, and the module is typed again without it. Assignments typed once stay
             // typed, so a function that stops compiling takes no other cell with it.
             numbers.extend(round.cell_writes.iter().copied());
+            if !cyclic.is_subset(&self.recursive) {
+                // An unresolved recursive result can hide a numeric assignment farther on.
+                self.recursive.extend(cyclic);
+                continue;
+            }
             let before = self.cells.len();
             let keep: Vec<bool> = (0..before)
                 .map(|k| self.numbers_only(k, &numbers))
                 .collect();
             let mut keep = keep.into_iter();
             self.cells.retain(|_| keep.next().unwrap_or(true));
-            if self.cells.len() < before {
-                continue;
-            }
-            // Recursion in compiled code would use the native stack, which no check bounds: a
-            // deep one would abort the process where the interpreter faults the module. Every
-            // helper on a cycle of calls runs interpreted, and the module is typed again without
-            // them.
-            let cyclic = on_cycles(round.calls.iter().map(|&(f, g, ..)| (f, g)));
-            if cyclic.is_subset(&self.recursive) {
+            if self.cells.len() == before {
                 return self.typed(results, round);
             }
-            self.recursive.extend(cyclic);
         }
     }
 
     /// Types every function, round after round until nothing changes: each one's result and
     /// the last round.
     fn settle(&mut self) -> (Vec<Typing>, Round) {
-        let mut state = State {
+        let initial = State {
             sigs: self.seeds.clone(),
             ..State::default()
         };
-        let mut last = None;
-        for _ in 0..self.funs.len() + 4 {
-            let mut round = Round::default();
+        if self.recursive.is_empty() {
+            return self.rounds(initial, false).0;
+        }
+        loop {
+            let (_, mut state, _) = self.rounds(initial.clone(), true);
+            // Check every body again using only complete signatures, captures and enums.
+            state.returns.clear();
+            let (last, _, mut changing) = self.rounds(state, false);
+            if changing.is_empty() {
+                return last;
+            }
+            if changing.iter().any(|f| self.recursive.contains(f)) {
+                changing.retain(|f| self.recursive.contains(f));
+            }
+            self.unstable_recursion.extend(changing);
+        }
+    }
+
+    fn rounds(
+        &mut self,
+        mut state: State,
+        infer_returns: bool,
+    ) -> ((Vec<Typing>, Round), State, Vec<usize>) {
+        let limit = self.funs.len() + 4;
+        for pass in 1..=limit {
+            let mut round = Round {
+                infer_returns,
+                ..Round::default()
+            };
             let results: Vec<Typing> = (0..self.funs.len())
                 .map(|f| self.function(&state, &mut round, f))
                 .collect();
             let mut next = State {
                 sigs: state.sigs.clone(),
                 done: HashMap::new(),
+                returns: std::mem::take(&mut round.returns),
             };
             // Every call luna typed types its helper: a caller that runs interpreted still
             // passes the arguments luna gave types.
             for (_, g, params, at) in &round.calls {
-                merge(&mut next.sigs, *g, params, at);
+                if !self.unstable_recursion.contains(g) {
+                    merge(&mut next.sigs, *g, params, at);
+                }
             }
             for (f, r) in results.iter().enumerate() {
                 if let Ok((func, caps)) = r {
@@ -690,14 +722,22 @@ impl<'a> Ctx<'a> {
                     next.done.insert(f, done);
                 }
             }
-            let settled = next == state;
-            state = next;
-            last = Some((results, round));
-            if settled {
-                break;
+            if next == state {
+                return ((results, round), next, Vec::new());
             }
+            if pass == limit {
+                let changing = (0..self.funs.len())
+                    .filter(|f| {
+                        state.sigs.get(f) != next.sigs.get(f)
+                            || state.done.get(f) != next.done.get(f)
+                            || state.returns.get(f) != next.returns.get(f)
+                    })
+                    .collect();
+                return ((results, round), next, changing);
+            }
+            state = next;
         }
-        last.expect("one round")
+        unreachable!("at least one typing round")
     }
 
     fn typed(&self, results: Vec<Typing>, round: Round) -> Typed {
@@ -726,8 +766,8 @@ impl<'a> Ctx<'a> {
         if fun.kind == FunKind::Load {
             return construct("registers the module, which runs interpreted");
         }
-        if self.recursive.contains(&f) {
-            return calls_itself();
+        if self.unstable_recursion.contains(&f) {
+            return construct("its recursive call signatures did not settle");
         }
         let node = fun.node;
         let generator = matches!(node, Node::Fn(x) if x.generator);
@@ -742,7 +782,21 @@ impl<'a> Ctx<'a> {
             return construct("is async");
         }
         let mut fx = Fx::new(self, state, round, f);
-        let r = fx.run();
+        let r = fx
+            .run()
+            .and_then(|function| match fx.deferred_return.take() {
+                Some(why) => Err(why),
+                None => Ok(function),
+            });
+        if fx.round.infer_returns
+            && self.recursive.contains(&f)
+            && r.as_ref()
+                .is_err_and(|why| why.reason == Reason::UntypedResult)
+            && let Some(result) = &fx.result
+            && !result.unknown()
+        {
+            fx.round.returns.insert(f, result.real());
+        }
         let new_shapes = std::mem::take(&mut fx.new_shapes);
         let caps = fx.caps.clone();
         let out = r.map(|func| (func, caps));
@@ -810,6 +864,7 @@ impl<'c, 'a> Fx<'c, 'a> {
             labels: 0,
             local_types: BTreeMap::new(),
             result: None,
+            deferred_return: None,
             last_line: 0,
             api_calls: HashMap::new(),
             calls_functions: false,
@@ -995,6 +1050,7 @@ struct Fx<'c, 'a> {
     local_types: BTreeMap<String, Ty>,
     /// The type its returns give so far.
     result: Option<Ty>,
+    deferred_return: Option<Why>,
     last_line: usize,
     /// API entries called, by table and entry.
     api_calls: HashMap<(usize, u32), usize>,
@@ -1149,7 +1205,7 @@ impl<'c, 'a> Fx<'c, 'a> {
             Node::Arrow(a) => match a.get_expression() {
                 Some(e) => {
                     self.line(e.span());
-                    let s = self.ret(Some(e), e.span())?;
+                    let s = self.ret(Some(e))?;
                     body.push(self.lines_then(s));
                     true
                 }
@@ -1241,6 +1297,13 @@ impl<'c, 'a> Fx<'c, 'a> {
                 );
             }
         }
+        let recursive = self.cx.recursive.contains(&self.me);
+        if recursive {
+            // Peers can discover each other's captures in different orders across rounds.
+            self.caps.sort_by(|a, b| a.name.cmp(&b.name));
+            self.enums
+                .sort_by(|a, b| (&a.file, &a.name).cmp(&(&b.file, &b.name)));
+        }
         let captures = self.caps.iter().map(|c| (c.name.clone(), c.ty)).collect();
         let columns = self
             .columns
@@ -1258,6 +1321,7 @@ impl<'c, 'a> Fx<'c, 'a> {
             columns,
             time: self.time,
             entry_site,
+            recursive,
             locals: (self.local_types.iter())
                 .map(|(n, t)| (n.clone(), self.type_name(t)))
                 .collect(),
@@ -1727,7 +1791,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                     _ => construct("labels a statement that is not a loop"),
                 }
             }
-            Statement::ReturnStatement(r) => self.ret(r.argument.as_ref(), r.span),
+            Statement::ReturnStatement(r) => self.ret(r.argument.as_ref()),
             Statement::ThrowStatement(t) => self.throw(&t.argument),
             Statement::BreakStatement(b) => {
                 let l = self.target(b.label.as_ref().map(|l| l.name))?;
@@ -2379,7 +2443,25 @@ impl<'c, 'a> Fx<'c, 'a> {
         }])
     }
 
-    fn ret(&mut self, arg: Option<&'a Expression<'a>>, span: Span) -> R<Vec<S>> {
+    fn ret(&mut self, arg: Option<&'a Expression<'a>>) -> R<Vec<S>> {
+        let result = self.return_value(arg);
+        if let Err(why) = &result
+            && why.reason == Reason::UntypedResult
+            && self.round.infer_returns
+            && self.cx.recursive.contains(&self.me)
+        {
+            self.deferred_return.get_or_insert_with(|| why.clone());
+            // The other arm can give the result's type even when this one needs it.
+            if let Some(Expression::ConditionalExpression(c)) = arg.map(strip) {
+                self.nest(|fx| fx.ret(Some(&c.consequent)))?;
+                self.nest(|fx| fx.ret(Some(&c.alternate)))?;
+            }
+            return Ok(vec![S::Return(None)]);
+        }
+        result
+    }
+
+    fn return_value(&mut self, arg: Option<&'a Expression<'a>>) -> R<Vec<S>> {
         let kind = self.fun().kind;
         let Some(arg) = arg else {
             return match &self.result {
@@ -2390,7 +2472,6 @@ impl<'c, 'a> Fx<'c, 'a> {
                 _ => construct("returns nothing on one path and a value on another"),
             };
         };
-        let _ = span;
         let value = match kind {
             FunKind::Api => {
                 let Some(Ty::Rec(out)) = self.result.clone() else {
@@ -2961,6 +3042,13 @@ impl<'c, 'a> Fx<'c, 'a> {
         if let Some(start) = f.bound.get(&sym)
             && let Some(&g) = self.cx.by_start.get(&(file, *start))
         {
+            let scoping = f.scoping();
+            if scoping.redeclared(sym) || scoping.get_resolved_references(sym).any(|r| r.is_write())
+            {
+                return construct(format!(
+                    "uses `{name}`, whose function binding is reassigned"
+                ));
+            }
             return Ok(V::Obj(Obj::Fn(g)));
         }
         let decl = f.semantic.symbol_declaration(sym);
@@ -3452,7 +3540,7 @@ impl<'c, 'a> Fx<'c, 'a> {
             let fun = self.fun();
             let declared = self.file.scoping().symbol_span(sym).start;
             if self.file.bound.get(&sym) == Some(&fun.start) {
-                return calls_itself();
+                return self.free_ident(id);
             }
             if fun.start <= declared && declared < fun.end {
                 let flags = self.file.scoping().symbol_flags(sym);
@@ -4342,7 +4430,10 @@ impl<'c, 'a> Fx<'c, 'a> {
             .next()
             .unwrap_or(&callee.key)
             .to_string();
-        if let Some((result, caps, enums)) = self.state.done.get(&g)
+        let done = self.state.done.get(&g);
+        if let Some(result) = done
+            .map(|(result, _, _)| result)
+            .or_else(|| self.state.returns.get(&g))
             && callee.kind == FunKind::Helper
             && self.state.sigs.get(&g).is_some_and(|s| s.poly.is_none())
         {
@@ -4365,18 +4456,26 @@ impl<'c, 'a> Fx<'c, 'a> {
                 }
             }
             let mut names = Vec::new();
-            for c in caps.clone() {
-                names.push(self.capture(c));
+            if let Some((_, caps, enums)) = done {
+                for c in caps.clone() {
+                    names.push(self.capture(c));
+                }
+                for e in enums.clone() {
+                    self.reads_enum(e);
+                }
             }
-            for e in enums.clone() {
-                self.reads_enum(e);
-            }
+            let site = self
+                .cx
+                .recursive
+                .contains(&g)
+                .then(|| self.site(span.start));
             return Ok(Expr::new(
                 result.clone(),
                 E::Call {
                     f: g,
                     args: out,
                     caps: names,
+                    site,
                 },
             ));
         }
@@ -4464,13 +4563,6 @@ const STATUSES: &[&str] = &[
 
 fn unset<T>(name: &str) -> R<T> {
     construct(format!("uses `{name}`, which is declared without a value"))
-}
-
-fn calls_itself<T>() -> R<T> {
-    construct(
-        "calls itself, directly or through other functions (recursion compiles later: native \
-         code would overflow the stack where the interpreter faults)",
-    )
 }
 
 /// The functions on a cycle of the calls `edges` (caller, callee).

@@ -21,9 +21,11 @@ use std::time::{Duration, Instant};
 
 use luna_abi::status;
 use luna_app::Limits;
+use luna_script_rt::Writer;
 use v8::Local;
 
 use crate::backend::{CONTRACT, ChunkCall, Engine, Feed, RUNTIME, thrown};
+use crate::library::Type;
 use crate::raw::{Arg, Buf, Fail, Kind, RAW, Raw, RawFn, Ret, Shared};
 use crate::source::{CONTRACT_RUNTIME, Program};
 
@@ -194,6 +196,21 @@ impl Drop for Resume<'_, '_> {
         // SAFETY: the callback's scope is live and its isolate was exited by this call.
         unsafe { (*self.0).enter() };
     }
+}
+
+/// Gives a host call room to enter another isolate or re-enter this one through a trampoline.
+fn suspend<R>(scope: &mut v8::PinScope, shared: &Shared, f: impl FnOnce() -> R) -> R {
+    // SAFETY: this callback's isolate is current. Resume enters it again on return.
+    unsafe { scope.exit() };
+    let suspended = std::ptr::from_mut(&mut *scope);
+    SUSPENDED.with_borrow_mut(|stack| {
+        stack.push(Suspended {
+            shared: std::ptr::from_ref(shared).addr(),
+            scope: suspended.cast(),
+        });
+    });
+    let _resume = Resume(suspended);
+    f()
 }
 
 struct Leave<'a, 's, 'i>(&'a mut v8::PinScope<'s, 'i>);
@@ -520,18 +537,7 @@ fn raw_call(
     let shared = unsafe { &*shared };
     let a = &mut a[..f.args.len()];
     let r = if f.calls_out {
-        // The host may enter another isolate or call back into this one through compiled code.
-        // SAFETY: this callback's isolate is current. Resume enters it again on return.
-        unsafe { scope.exit() };
-        let suspended = std::ptr::from_mut(&mut *scope);
-        SUSPENDED.with_borrow_mut(|stack| {
-            stack.push(Suspended {
-                shared: std::ptr::from_ref(shared).addr(),
-                scope: suspended.cast(),
-            });
-        });
-        let _resume = Resume(suspended);
-        shared.raw(f.raw, a)
+        suspend(scope, shared, || shared.raw(f.raw, a))
     } else {
         shared.raw(f.raw, a)
     };
@@ -555,6 +561,82 @@ fn raw_call(
             rv.set(v8::Array::new_with_elements(scope, &items).into());
         }
     }
+}
+
+/// Packs the primitive parameters following the function id, without coercion.
+fn scalar_args(
+    args: &v8::FunctionCallbackArguments,
+    params: &[Type],
+    buf: &mut [u8],
+) -> Option<()> {
+    let mut out = Writer::new(buf);
+    for (k, ty) in params.iter().enumerate() {
+        let v = args.get(k as i32 + 1);
+        match ty {
+            Type::Num | Type::Entity => out.number(Local::<v8::Number>::try_from(v).ok()?.value()),
+            Type::Bool if v.is_boolean() => out.boolean(v.is_true()),
+            _ => return None,
+        }
+        .ok()?;
+    }
+    Some(())
+}
+
+/// A checked entry's scalar result, `null` for a miss, or `[status, message]` for a fault.
+fn call_scalar(
+    scope: &mut v8::PinScope,
+    args: v8::FunctionCallbackArguments,
+    mut rv: v8::ReturnValue,
+) {
+    let Ok(id) = Local::<v8::Uint32>::try_from(args.get(0)) else {
+        return rv.set_null();
+    };
+    let id = id.value();
+    let shared = scope
+        .get_slot::<Slot>()
+        .expect("the script module's slot")
+        .shared
+        .clone();
+    let Some((_, lib)) = shared.library() else {
+        return rv.set_null();
+    };
+    let Some((params, result)) = lib.functions.get(&id).and_then(|f| f.scalar_entry()) else {
+        return rv.set_null();
+    };
+    let len = params.iter().map(Type::size).sum();
+    let mut small = [0; 64];
+    let mut large;
+    let input = match small.get_mut(..len) {
+        Some(bytes) => bytes,
+        None => {
+            large = vec![0; len];
+            &mut large
+        }
+    };
+    if scalar_args(&args, params, input).is_none() {
+        return rv.set_null();
+    }
+
+    // Buffers belong to this call so a trampoline can enter another helper with its own.
+    let mut out = [0; 8];
+    let r = suspend(scope, &shared, || shared.call_compiled(id, input, &mut out));
+    let (code, why) = match r {
+        Ok(None) => return rv.set_null(),
+        Ok(Some(n)) if n == result.size() => match result {
+            Type::Num | Type::Entity => return rv.set_double(f64::from_le_bytes(out)),
+            Type::Bool => return rv.set_bool(out[0] != 0),
+            Type::Void => return rv.set_undefined(),
+            _ => unreachable!("a scalar entry only returns a primitive"),
+        },
+        Ok(Some(_)) => (
+            status::INVALID,
+            "the compiled result does not match its signature".into(),
+        ),
+        Err(failure) => failure,
+    };
+    let code = v8::Integer::new(scope, code).into();
+    let why = v8::String::new(scope, &why).unwrap_or_else(|| v8::String::empty(scope));
+    rv.set(v8::Array::new_with_elements(scope, &[code, why.into()]).into());
 }
 
 /// `read_component` (a chunk's `get`, once per row) as a V8 fast API call: optimized code
@@ -895,6 +977,13 @@ impl V8 {
             let func = func.ok_or_else(|| (status::FAILED, format!("cannot bind `{}`", f.name)))?;
             set(scope, raw, f.name, func.into());
         }
+        let scalar = v8::Function::new(scope, call_scalar).ok_or_else(|| {
+            (
+                status::FAILED,
+                "cannot bind the scalar checked entry".into(),
+            )
+        })?;
+        set(scope, raw, "call_scalar", scalar.into());
         let global = context.global(scope);
         set(scope, global, "__luna_raw", raw.into());
         run_module(scope, heap, "luna")?;

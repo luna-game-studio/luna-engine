@@ -577,6 +577,9 @@ impl Em<'_, '_> {
             params.push("chunk: &rt::Chunk".into());
         }
         params.push(format!("cap: &Cap{k}"));
+        if f.recursive {
+            params.push("call_site: u32".into());
+        }
         for p in &f.params {
             if let Param::Value(n, t) = p {
                 params.push(format!("{n}: {}", self.ty(t)));
@@ -589,6 +592,9 @@ impl Em<'_, '_> {
             params.join(", "),
             self.ty(&f.result)
         );
+        if f.recursive {
+            out.push_str("    let _frame = rt::Frame::enter(call_site)?;\n");
+        }
         if let Some(site) = f.time {
             let _ = writeln!(out, "    let (__dt, __step) = chunk.time({site})?;");
         }
@@ -1029,7 +1035,12 @@ impl Em<'_, '_> {
             E::EntityAt(row) => format!("chunk.entity({})", self.expr(row)),
             E::Math(name, xs) => self.math(name, xs),
             E::Fround(a) => format!("({} as f32)", self.num(a)),
-            E::Call { f, args, caps } => {
+            E::Call {
+                f,
+                args,
+                caps,
+                site,
+            } => {
                 let k = self.by_index[f];
                 let callee = &self.m.functions[k].1;
                 let params: Vec<Ty> = callee
@@ -1046,6 +1057,9 @@ impl Em<'_, '_> {
                     self.names[k],
                     fields.join(", ")
                 );
+                if let Some(site) = site {
+                    let _ = write!(call, ", {site}");
+                }
                 let mut values: Vec<(bool, String)> = (args.iter().zip(&params))
                     .map(|(a, t)| (uses_cx(a), self.conv(a, t)))
                     .collect();
@@ -1292,7 +1306,11 @@ impl Em<'_, '_> {
                     }
                 }
             }
-            let call_args: String = args.iter().map(|a| format!(", {a}")).collect();
+            let mut call_args = String::new();
+            if f.recursive {
+                let _ = write!(call_args, ", {site}");
+            }
+            call_args.extend(args.iter().map(|a| format!(", {a}")));
             let encode = self.encode(&f.result, f.kind);
             let _ = write!(
                 calls,
@@ -1502,16 +1520,26 @@ impl Em<'_, '_> {
                     && crossing(&f.result, x.result)
             });
             if let Some((k, (_, f))) = direct {
-                let args: Vec<String> = (f.params.iter().zip(&x.params))
-                    .map(|(p, (n, c))| {
-                        let v = crate::check::ident(n);
-                        match (p, c) {
-                            (Param::Value(_, t), 'e') => cv(format!("({v} as f64)"), &Ty::NUM, t),
-                            (Param::Value(_, t), 'n') => cv(v, &Ty::NUM, t),
-                            _ => v,
-                        }
-                    })
-                    .collect();
+                let mut args = String::new();
+                if f.recursive {
+                    let _ = write!(args, ", {}", f.entry_site);
+                }
+                args.extend(
+                    f.params
+                        .iter()
+                        .zip(&x.params)
+                        .map(|(p, (n, c))| {
+                            let v = crate::check::ident(n);
+                            match (p, c) {
+                                (Param::Value(_, t), 'e') => {
+                                    cv(format!("({v} as f64)"), &Ty::NUM, t)
+                                }
+                                (Param::Value(_, t), 'n') => cv(v, &Ty::NUM, t),
+                                _ => v,
+                            }
+                        })
+                        .map(|a| format!(", {a}")),
+                );
                 let back = match x.result {
                     'e' | 'n' => cv("v".into(), &f.result, &Ty::NUM),
                     _ => "v".into(),
@@ -1525,7 +1553,6 @@ impl Em<'_, '_> {
                      rt::finish(&cx, r).map(|v| {back})\n}}\n",
                     site = f.entry_site,
                     name = self.names[k],
-                    args = args.iter().map(|a| format!(", {a}")).collect::<String>(),
                 );
             }
             let puts: String = (x.params.iter())

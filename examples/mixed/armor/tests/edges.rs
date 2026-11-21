@@ -670,6 +670,20 @@ fn padded_nesting() {
 }
 
 #[test]
+fn the_rust_part_calls_an_export_that_recurses_in_both_forms() {
+    use luna_script::testing::trampolines;
+
+    for (form, name) in FORMS {
+        let mut app = edges(form);
+        assert_eq!(form_of(&mut app, "edges.js#twice"), name);
+        let before = trampolines();
+        let result = app.invoke("edges.twice.get", json!({ "x": 2 })).unwrap();
+        assert_eq!(result, json!({ "y": 4 }));
+        assert_eq!(trampolines() - before, u64::from(form == Form::Interpreted));
+    }
+}
+
+#[test]
 fn mixed_recursion_can_run_and_reach_a_stack_limit_on_an_8_mib_thread() {
     on_stack(8 << 20, padded_nesting);
 }

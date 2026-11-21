@@ -299,7 +299,22 @@ fn heap_result(app: &mut luna::App, rows: &[luna::Entity]) -> serde_json::Value 
         let row = unsafe { std::slice::from_raw_parts(p, 12) };
         row.iter().fold(h, fnv)
     });
-    serde_json::json!({ "hash": format!("{hash:016x}"), "form": listed(app)["form"] })
+    let info = listed(app);
+    let before = luna::luna_script::testing::compiled_calls();
+    let shallow = app
+        .invoke("heap.depth", serde_json::json!({ "n": 10 }))
+        .unwrap();
+    let entered = luna::luna_script::testing::compiled_calls() > before;
+    let overflow = app.invoke("heap.depth", serde_json::json!({ "n": 1_000_000 }));
+    serde_json::json!({
+        "hash": format!("{hash:016x}"),
+        "form": info["form"],
+        "compiled": info["compiled"],
+        "checked_entry": entered,
+        "shallow": shallow,
+        "overflow": overflow.is_err(),
+        "error": listed(app)["error"],
+    })
 }
 
 /// The first script module of `app` as `script.list` shows it.
