@@ -27,3 +27,20 @@ pub use reference::Reference;
 pub mod toml;
 #[cfg(not(target_arch = "wasm32"))]
 mod write;
+
+/// Resolves a path relative to a file's directory. Returns none if it is empty,
+/// absolute, or leaves that directory.
+pub fn within(path: &str) -> Option<String> {
+    if path.starts_with(['/', '\\']) || path.contains(':') {
+        return None;
+    }
+    let mut parts = Vec::new();
+    for part in path.split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            ".." => drop(parts.pop()?),
+            part => parts.push(part),
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
