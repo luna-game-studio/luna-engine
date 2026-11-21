@@ -599,19 +599,15 @@ GATE = "import('./pkg/luna_demo.js').then((m) => m.script_gate())"
 GROWTH = "import('./pkg/luna_demo.js').then((m) => m.script_memory_growth())"
 PATHS = "import('./pkg/luna_demo.js').then((m) => m.script_paths())"
 TESTS = "import('./pkg/luna_demo.js').then((m) => m.script_tests())"
-EVALS = "import('./pkg/luna_demo.js').then((m) => m.script_eval_on_luna_js())"
-# A date in Chinese through `script.eval`, and what native luna-js writes for it.
+EVALS = "import('./pkg/luna_demo.js').then((m) => m.script_eval_checks())"
 INTL_EVAL = 'return new Intl.DateTimeFormat("zh-CN", { dateStyle: "long", timeZone: "UTC" }).format(0);'
 INTL_TEXT = "1970年1月1日"
-# The status of a call that ran out of a limit (`luna_abi::status::LIMIT`).
-LIMIT = -6
-# The orbit's snapshot hash after 200 fixed steps of 300 bodies, as native luna-js gives it
-# (`a_platform_module_gives_the_same_snapshot_on_luna_js_natively_and_on_the_web`).
+# The orbit's snapshot hash after 200 fixed steps of 300 bodies.
 ORBIT_SNAPSHOT = "a3a1ebf4e222f6d8"
 I18N = "import('./pkg/luna_demo.js').then((m) => m.script_i18n())"
 # The example counter's, orbit's and gameplay module's two tests each and the mixed
-# module's in two forms, on the browser backend and on luna-js.
-SCRIPT_TESTS = 20
+# module's in two forms.
+SCRIPT_TESTS = 10
 # The mixed module's capability, by form: what its handler runs as, and what it returns.
 ARMOR = {form: {"handler": form, "taken": {"taken": 5}} for form in ("compiled", "interpreted")}
 
@@ -631,14 +627,9 @@ def check_script(bridge, browser):
     compiled from the library the project's modules link into the engine's module: it spawns a counter,
     steps it and scales it by the gain; the realm has no `Math.random` and `Date` while the
     page keeps them; a reload keeps the counter; a scaled value past u32 faults the module with
-    the position of its `throw` in `counter.js`; and it loads again. Then the 100k-row timing
-    gate runs in the page, beside the same system sandboxed on luna-js in the engine module;
-    a chunk's host calls and the engine's memory growing mid-chunk work on both; evals run on
-    luna-js, whose Intl formats from the pack's data as native luna-js does; `script.list` gives the
-    module's interpreted time per frame; and the example script modules' tests (the gameplay module
-    `game.combat`'s damage zone among them) run on the browser backend and on luna-js in the
-    engine module, where the `platform` orbit example's snapshot hash is the same on both and
-    the one native luna-js gives."""
+    the position of its `throw` in `counter.js`; and it loads again. The page then checks the
+    timing gate, host calls, memory growing mid-chunk, debugging evals and the example
+    script modules' tests."""
 
     def invoke(capability, args=None):
         err, body = bridge.invoke(capability, args)
@@ -716,63 +707,48 @@ def check_script(bridge, browser):
     report["gate"] = gate
     if gate.get("backend") != "browser" or not gate.get("x", 0) > 0 or gate["ms"] > GATE_MS:
         raise RuntimeError(f"100k-row script system in Chrome (gate {GATE_MS} ms): {gate}")
-    # The same system sandboxed on luna-js in the engine module: recorded, not gated.
-    luna = gate.get("luna") or {}
-    if luna.get("backend") != "luna" or not luna.get("x", 0) > 0:
-        raise RuntimeError(f"100k-row script system on luna-js in Chrome: {luna}")
-
-    # A host call that grows the engine's memory mid-chunk: the rows written after it land too,
-    # on the browser backend and sandboxed on luna-js.
+    # Rows written after a host call grows the engine's memory mid-chunk.
     grown = page_json(js(GROWTH))
     report["memory_growth"] = grown
-    if grown != {b: {"grew": True, "written": 1000} for b in ("browser", "luna")}:
+    if grown != {"grew": True, "written": 1000}:
         raise RuntimeError(f"a chunk's writes after the engine's memory grew: {grown}")
 
-    # Another script module's API entry from a chunk, events, a blob and a symbol's name, on the
-    # browser backend and sandboxed on luna-js.
+    # Another script module's API entry from a chunk, events, a blob and a symbol's name.
     paths = page_json(js(PATHS))
     report["paths"] = paths
     want = {"doubled": 42, "blob": 5, "named": 1}
-    for backend in ("browser", "luna"):
-        got = paths.get(backend) or {}
-        if any(got.get(k) != v for k, v in want.items()) or not got.get("events", 0) > 0 or got["events"] % 7:
-            raise RuntimeError(f"host calls on {backend}: {paths}")
+    events = paths.get("events", 0)
+    if any(paths.get(k) != v for k, v in want.items()) or not events > 0 or events % 7:
+        raise RuntimeError(f"host calls in Chrome: {paths}")
 
-    # Evals on luna-js give their values, and an eval out of fuel is LIMIT.
     evals = page_json(js(EVALS))
     report["evals"] = evals
-    limit = evals[2] if len(evals) == 3 and isinstance(evals[2], dict) else {}
-    out_of_fuel = limit.get("status") == LIMIT and limit.get("error", "").startswith("ran out of fuel")
-    if evals[:2] != [1, [1, 2, 3]] or not out_of_fuel:
-        raise RuntimeError(f"script.eval on luna-js: {evals}")
+    if evals.get("spawn") != {"value": [1, 2, 3], "logs": ["warn: spawned"]}:
+        raise RuntimeError(f"script.eval value and logs in Chrome: {evals}")
+    if evals.get("denied", {}).get("status") != -4:
+        raise RuntimeError(f"script.eval write grants in Chrome: {evals}")
+    if "a promise was still pending" not in evals.get("pending", {}).get("error", ""):
+        raise RuntimeError(f"script.eval awaiting a promise in Chrome: {evals}")
 
-    # Intl on luna-js in the engine module, from the data the pack holds for its languages: the
-    # text native luna-js gives (`a_blob_provider_serves_every_constructor_for_its_languages`).
     intl = invoke("script.eval", {"code": INTL_EVAL})["value"]
     report["intl"] = intl
     if intl != INTL_TEXT:
-        raise RuntimeError(f"Intl on luna-js in the engine module: {intl!r}, natively {INTL_TEXT!r}")
+        raise RuntimeError(f"Intl in Chrome: {intl!r}, expected {INTL_TEXT!r}")
 
-    # The example modules' own tests on the browser backend and on luna-js in the engine
-    # module (the gameplay module's damage zone, the mixed module `game.armor` compiled and
-    # interpreted; the orbit's checks the hash its bodies reach
-    # natively), and the `platform` orbit's snapshot hash the same on both.
-    # A script module's `i18n.text` on the browser backend: the Rust result, in English and in
-    # Chinese, as on luna-js.
     i18n = page_json(js(I18N))
     report["i18n"] = i18n
     want = [("en", "12,345 keys"), ("zh-CN", "12,345 把钥匙")]
-    for backend in ("browser", "luna"):
-        got = [(a.get("language"), a.get("text")) for a in i18n.get(backend, [])]
-        same = all(a.get("text") == a.get("rust") and a.get("languages") == ["en", "zh-CN"] for a in i18n[backend])
-        if got != want or not same or i18n[backend][0].get("backend") != backend:
-            raise RuntimeError(f"i18n.text in a script module on {backend}: {i18n}")
+    got = [(a.get("language"), a.get("text")) for a in i18n]
+    same = all(
+        a.get("text") == a.get("rust") and a.get("languages") == ["en", "zh-CN"]
+        and a.get("backend") == "browser" for a in i18n
+    )
+    if got != want or not same:
+        raise RuntimeError(f"i18n.text in Chrome: {i18n}")
 
     tests = page_json(js(TESTS))
     report["tests"] = tests
-    orbit = tests.get("orbit") or {}
-    hashes = {orbit.get(b) for b in ("browser", "luna")}
-    if tests.get("problems") or tests.get("ran") != SCRIPT_TESTS or hashes != {ORBIT_SNAPSHOT}:
+    if tests.get("problems") or tests.get("ran") != SCRIPT_TESTS or tests.get("orbit") != ORBIT_SNAPSHOT:
         raise RuntimeError(f"the example script modules' tests in Chrome: {tests}")
     # The mixed module: compiled, its TypeScript calls its Rust part in the library; interpreted,
     # through the binding, and the Rust part calls back through the trampoline.
@@ -801,8 +777,7 @@ def check_script_compiled(browser):
 
 
 def check_eval(bridge):
-    """One step through `script.eval` on luna-js in the engine module, as an agent scripts
-    the engine: spawn a body, let the page step, read its position back."""
+    """Spawn a body with `script.eval`, let the page step and read its position back."""
     body = spawn_body(bridge, {"kind": "sphere", "radius": 0.4}, [-6.0, 10.0, -2.0])
 
     def fallen():

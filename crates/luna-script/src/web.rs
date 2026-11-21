@@ -1,6 +1,6 @@
 //! The browser backend (the web build), for trusted script modules: the page's own JS engine,
-//! in a script realm per script module load (`runtime/realm.js`: a hidden same-origin iframe
-//! with its globals pruned).
+//! in a script realm per module load or debugging eval (`runtime/realm.js`: a hidden
+//! same-origin iframe with its globals pruned).
 //!
 //! The module's files run as functions (`esm.rs`): a browser loads ES modules only
 //! asynchronously, and a load runs inside `App::add_module`. Chunk columns are views on the
@@ -40,6 +40,7 @@ extern "C" {
     ) -> Result<u32, JsValue>;
     fn luna_realm_define(realm: u32, name: &str, code: &str);
     fn luna_realm_call(realm: u32, what: &str, index: u32, text: &str) -> i32;
+    fn luna_realm_eval(realm: u32, entry: &str, test: Option<&str>) -> i32;
     fn luna_realm_take(realm: u32) -> String;
     fn luna_realm_run(
         realm: u32,
@@ -227,6 +228,14 @@ impl Engine for Browser {
     fn invoke(&self, index: u32, args: &str) -> Result<String, Fail> {
         self.call("invoke", index, args)?;
         Ok(luna_realm_take(self.realm))
+    }
+
+    fn script_eval(&self, entry: &str, test: Option<&str>) -> Result<Option<String>, Fail> {
+        self.define(entry)?;
+        match luna_realm_eval(self.realm, entry, test) {
+            0 => Ok(Some(luna_realm_take(self.realm))),
+            _ => Err(self.error()),
+        }
     }
 
     fn call_script(&self, function: u32, args: &[u8]) -> Result<Vec<u8>, Fail> {
