@@ -1,20 +1,19 @@
 // What sets the code luna-tsc emits, hashed: its own sources, those of the crates that code
-// calls and whose layouts the host writes (`luna-script-rt`, `luna-abi`), of `luna-format`,
-// which reads its inputs, of the parser it reads scripts with (`luna-js`'s `syntax`), and the
-// locked version of `syn`, which reads a module crate's Rust part. Shared by the build script,
-// which bakes it in, and the tests.
+// calls and whose layouts the host writes (`luna-script-rt`, `luna-script-num`, `luna-abi`),
+// and the sources that read its inputs (`luna-format`, `luna-js-syntax`). The Rust syntax
+// reader and the math library use versions from the lockfile.
 
 /// The source directories the hash takes, below the engine's `crates/`.
-pub const HASHED: [&str; 5] = [
+pub const HASHED: [&str; 6] = [
     "luna-tsc/src",
     "luna-script-rt/src",
     "luna-abi/src",
     "luna-format/src",
-    "luna-js/src/syntax",
+    "luna-js-syntax/src",
+    "luna-script-num/src",
 ];
 
-/// The hash of [`HASHED`] below `crates` and of the version of `syn` that `lock` (a
-/// `Cargo.lock`) names, 16 hex digits.
+/// Hashes [`HASHED`] below `crates` and the locked sources of the external compiler inputs.
 pub fn compiler_hash(crates: &std::path::Path, lock: &str) -> String {
     fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         for item in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -41,11 +40,20 @@ pub fn compiler_hash(crates: &std::path::Path, lock: &str) -> String {
             part(&std::fs::read(&path).unwrap_or_default());
         }
     }
-    let mut lines = lock.lines();
-    while let Some(line) = lines.next() {
-        if line == "name = \"syn\"" {
-            part(line.as_bytes());
-            part(lines.next().unwrap_or_default().as_bytes());
+    let mut hashed_package = false;
+    for line in lock.lines() {
+        match line {
+            "[[package]]" => hashed_package = false,
+            "name = \"libm\"" | "name = \"syn\"" => {
+                hashed_package = true;
+                part(line.as_bytes());
+            }
+            _ if hashed_package
+                && (line.starts_with("version = ") || line.starts_with("source = ")) =>
+            {
+                part(line.as_bytes());
+            }
+            _ => {}
         }
     }
     format!("{h:016x}")

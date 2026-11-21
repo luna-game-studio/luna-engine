@@ -1,16 +1,16 @@
-//! A file read through `luna_js::syntax`: its tree, its analysis and its node table, with the
+//! A file read through `luna_js_syntax`: its tree, its analysis and its node table, with the
 //! lookups the typer makes by symbol and by node that the analysis does not keep itself.
 
 use std::collections::HashMap;
 
-use luna_js::syntax::ast::{
+use luna_js_syntax::ast::{
     ArrowFunctionBody, ArrowFunctionExpression, BindingIdentifier, BindingPattern, Expression,
     Function, FunctionBody, GetSpan, Program, Span,
 };
-use luna_js::syntax::nodes::{NodeId, Nodes};
-use luna_js::syntax::scope::{ReferenceId, ScopeFlags, ScopeId, SymbolFlags, SymbolId};
-use luna_js::syntax::visit::AstKind;
-use luna_js::syntax::{Analysis, Arena, Context, Error, Goal, Parsed, Source, Unbounded};
+use luna_js_syntax::nodes::{NodeId, Nodes};
+use luna_js_syntax::scope::{ReferenceId, ScopeFlags, ScopeId, SymbolFlags, SymbolId};
+use luna_js_syntax::visit::AstKind;
+use luna_js_syntax::{Analysis, Arena, Context, Error, Goal, Parsed, Source, Unbounded};
 
 /// A node of the table: its id and kind.
 #[derive(Clone, Copy)]
@@ -88,7 +88,7 @@ pub(crate) fn parse<'a>(
     source: &'a Source<'a>,
     path: &str,
 ) -> Result<Parsed<'a>, String> {
-    let parsed = luna_js::syntax::parse(
+    let parsed = luna_js_syntax::parse(
         arena,
         source,
         Goal::Module,
@@ -239,10 +239,7 @@ impl<'s, 'a> AstNodes<'s, 'a> {
 pub(crate) struct Scoping<'s, 'a>(&'s Semantic<'a>);
 
 impl<'s, 'a> Scoping<'s, 'a> {
-    pub(crate) fn get_reference(
-        &self,
-        r: ReferenceId,
-    ) -> &'a luna_js::syntax::scope::Reference<'a> {
+    pub(crate) fn get_reference(&self, r: ReferenceId) -> &'a luna_js_syntax::scope::Reference<'a> {
         self.0.analysis.get_reference(r)
     }
 
@@ -328,11 +325,11 @@ pub(crate) trait StrValue<'a> {
     fn value_str(&self) -> Option<std::borrow::Cow<'a, str>>;
 }
 
-impl<'a> StrValue<'a> for luna_js::syntax::ast::StringLiteral<'a> {
+impl<'a> StrValue<'a> for luna_js_syntax::ast::StringLiteral<'a> {
     fn value_str(&self) -> Option<std::borrow::Cow<'a, str>> {
         match self.value() {
-            luna_js::syntax::Cooked::Utf8(text) => Some(text),
-            luna_js::syntax::Cooked::Units(_) => None,
+            luna_js_syntax::Cooked::Utf8(text) => Some(text),
+            luna_js_syntax::Cooked::Units(_) => None,
         }
     }
 }

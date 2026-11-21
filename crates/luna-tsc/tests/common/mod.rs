@@ -35,7 +35,7 @@ pub fn reference_backend() -> String {
 /// The form a module runs in.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Run<'a> {
-    /// On luna-js.
+    /// On the native JavaScript backend.
     Interpreted,
     /// With this library linked.
     Library(&'a Path),

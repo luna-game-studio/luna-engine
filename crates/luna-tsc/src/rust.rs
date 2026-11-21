@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use syn::ext::IdentExt;
 
-use luna_js::syntax::ast::{BindingPattern, Declaration, Program, Statement};
+use luna_js_syntax::ast::{BindingPattern, Declaration, Program, Statement};
 use serde_json::{Value, json};
 use syn::parse::{Parse, ParseStream};
 

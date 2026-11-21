@@ -9,9 +9,9 @@
 
 use std::collections::HashMap;
 
-use luna_js::syntax::ast::*;
-use luna_js::syntax::visit::{AstKind, Visit, walk};
-use luna_js::syntax::{Analysis, Arena};
+use luna_js_syntax::ast::*;
+use luna_js_syntax::visit::{AstKind, Visit, walk};
+use luna_js_syntax::{Analysis, Arena};
 
 use crate::check::File;
 use crate::sema::{self, AstNodes};
@@ -268,8 +268,8 @@ struct Walk {
 pub(crate) fn literal<'a>(e: &Expression<'a>) -> Option<std::borrow::Cow<'a, str>> {
     match e {
         Expression::StringLiteral(s) => match s.value() {
-            luna_js::syntax::Cooked::Utf8(text) => Some(text),
-            luna_js::syntax::Cooked::Units(_) => None,
+            luna_js_syntax::Cooked::Utf8(text) => Some(text),
+            luna_js_syntax::Cooked::Units(_) => None,
         },
         _ => None,
     }
@@ -377,7 +377,7 @@ impl<'a> Visit<'a> for Walk {
         walk::walk_variable_declarator(self, it);
     }
 
-    fn visit_function(&mut self, it: &'a luna_js::syntax::ast::Function<'a>) {
+    fn visit_function(&mut self, it: &'a luna_js_syntax::ast::Function<'a>) {
         let name = match &it.id {
             Some(id) if !it.is_expression() => Some(id.name.to_string()),
             _ => self.names.remove(&it.span.start),

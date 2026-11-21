@@ -1,0 +1,10 @@
+[package]
+name = "luna-js-syntax"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "JavaScript syntax, source positions and scope analysis for the script host and compiler"
+
+[dependencies]
+bumpalo = { version = "3.20.3", features = ["boxed", "collections"] }
+luna-script-num = { path = "../luna-script-num" }

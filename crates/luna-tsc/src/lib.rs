@@ -16,10 +16,10 @@ pub mod rust;
 mod sema;
 pub mod testing;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
-use luna_js::syntax::Arena;
-use luna_js::syntax::module::ModuleRecord;
+use luna_js_syntax::Arena;
+use luna_js_syntax::module::ModuleRecord;
 use serde_json::Value;
 
 pub use check::NESTING;
@@ -344,7 +344,7 @@ fn entries(cx: &check::Ctx, typed: &check::Typed) -> (Vec<Entry>, Vec<String>) {
 fn refuse_eval<'a>(
     path: &str,
     text: &str,
-    parsed: &'a luna_js::syntax::Parsed<'a>,
+    parsed: &'a luna_js_syntax::Parsed<'a>,
 ) -> Result<(), String> {
     match front::code_from_string(&parsed.program, &parsed.analysis) {
         Some((at, what)) => {
@@ -576,7 +576,7 @@ fn requests(path: &str, text: &str) -> Result<Vec<String>, String> {
     let arena = Arena::new();
     let source = sema::source(path, text)?;
     let parsed = sema::parse(&arena, &source, path)?;
-    let record = ModuleRecord::new(&arena, &mut luna_js::syntax::Unbounded, &parsed.program)
+    let record = ModuleRecord::new(&arena, &mut luna_js_syntax::Unbounded, &parsed.program)
         .map_err(|_| format!("{path}: nests too deep to read"))?;
     let specs = record.requests.iter();
     Ok(specs
