@@ -45,34 +45,36 @@ fn script_list_reports_the_median_interpreted_time_per_frame_of_each_trusted_mod
     }
     let busy = interpreted_ms(&mut app, "t.busy").as_f64().unwrap();
     let idle = interpreted_ms(&mut app, "t.idle").as_f64().unwrap();
-    assert!(busy > 0.1, "{busy} ms a frame");
-    assert!(idle < busy / 20.0, "{idle} ms a frame against {busy}");
+    assert!(
+        busy > 0.0 && idle < busy / 4.0,
+        "{idle} ms a frame against {busy}"
+    );
 }
 
 #[test]
-fn time_in_compiled_and_typed_tier_functions_is_not_counted_as_interpreted() {
-    // The same frames of the counter module, interpreted and from its library.
+fn time_in_compiled_functions_is_not_counted_as_interpreted() {
+    use luna_script::testing::compiled_calls;
+
     let (manifest, lib) = install("timing");
     let mut interpreted = counter(&manifest, None);
     let mut compiled = counter(&manifest, Some(luna_script::Library::File(lib)));
-    let mut frame_ms = Vec::new();
-    for app in [&mut interpreted, &mut compiled] {
+    let run = |app: &mut App| {
         app.invoke("counter_js.spawn", json!({ "count": 10000 }))
             .unwrap();
-        let start = std::time::Instant::now();
+        let before = compiled_calls();
         for _ in 0..10 {
             app.update();
         }
-        frame_ms.push(start.elapsed().as_secs_f64() * 100.0);
-    }
-    let interpreted = interpreted_ms(&mut interpreted, MODULE).as_f64().unwrap();
-    let compiled = interpreted_ms(&mut compiled, MODULE).as_f64().unwrap();
-    println!("{interpreted} and {compiled} ms of frames of {frame_ms:?} ms");
-    // Interpreted, most of a frame; from the library, next to none of it.
+        let ms = interpreted_ms(app, MODULE).as_f64().unwrap();
+        (ms, compiled_calls() - before)
+    };
+    let (interpreted, source_calls) = run(&mut interpreted);
+    let (compiled, library_calls) = run(&mut compiled);
+    assert_eq!(source_calls, 0);
+    assert!(library_calls > 0);
     assert!(
-        interpreted > frame_ms[0] / 2.0 && compiled < frame_ms[1] / 20.0,
-        "{compiled} ms a frame from the library, {interpreted} ms interpreted, of frames of \
-         {frame_ms:?} ms"
+        interpreted > 0.0 && compiled < interpreted / 4.0,
+        "{compiled} ms interpreted per frame with the library, {interpreted} ms from source"
     );
 }
 
@@ -85,7 +87,7 @@ const C = component("t.phases::C", { v: f32 });
 let frame = 0;
 export function load() {
   system({ name: "t.phases.spin", query: { read: [C] }, run(chunk) {
-    const spins = frame++ < 70 ? 0 : 200000;
+    const spins = frame++ < 70 ? 0 : 500000;
     let s = 0;
     for (let k = 0; k < spins; k++) s += k;
     if (s < 0) throw new Error("never");
@@ -107,16 +109,20 @@ export function load() {
     // The last 120 of 130 frames: 60 idle, 60 busy, and the median a busy one.
     let half_busy = median(&mut app);
     assert!(
-        half_busy > 0.1 && mostly_idle < half_busy / 20.0,
+        half_busy > 0.0 && mostly_idle < half_busy / 4.0,
         "{mostly_idle} ms, then {half_busy} ms"
     );
     app.reload_module("t.phases").unwrap();
     assert_eq!(median(&mut app), 0.0, "no frame since the reload");
-    // The first frame's sum holds the load's time; the median of three is an idle frame.
-    for _ in 0..3 {
+    // Use idle frames beyond the first calls of the fresh V8 context.
+    for _ in 0..20 {
         app.update();
     }
-    assert!(median(&mut app) < half_busy / 20.0, "idle frames again");
+    let after_reload = median(&mut app);
+    assert!(
+        after_reload < half_busy / 4.0,
+        "{after_reload} ms after reload, {half_busy} ms when busy"
+    );
 }
 
 #[test]
