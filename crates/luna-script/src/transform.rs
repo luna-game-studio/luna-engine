@@ -322,6 +322,7 @@ pub(crate) enum Rewrite {
         sig: String,
         captures: Vec<String>,
         nested: bool,
+        native: bool,
     },
     /// `__luna_script(id, sig, name)` after the file's code: the library calls `name` by `id`.
     Script { id: u32, sig: String, name: String },
@@ -573,6 +574,7 @@ impl<'a> Visit<'a> for Link<'_> {
             sig,
             captures,
             nested,
+            native,
             ..
         }) = self.at(it.span.start)
         else {
@@ -588,7 +590,7 @@ impl<'a> Visit<'a> for Link<'_> {
         let (Some(names), None) = (names, &it.params.rest) else {
             return;
         };
-        let Some(text) = entry(*id, sig, captures, *nested, &names) else {
+        let Some(text) = entry(*id, sig, captures, *nested, *native, &names) else {
             return;
         };
         // After the body's directives, so that they stay its directives.
@@ -622,11 +624,24 @@ fn entry(
     sig: &str,
     captures: &[String],
     nested: bool,
+    native: bool,
     names: &[String],
 ) -> Option<String> {
     let (params, result) = sig.split_once(':')?;
     if params.len() != names.len() {
         return None;
+    }
+    if native {
+        let mut local = "__luna_result".to_string();
+        while names.contains(&local) {
+            local.push('_');
+        }
+        let mut args = vec![id.to_string()];
+        args.extend_from_slice(names);
+        let args = args.join(", ");
+        return Some(format!(
+            "{{ const {local} = __luna_enter.scalar({args}); if ({local} !== null) return {local}; }}"
+        ));
     }
     let (mut checks, mut puts, mut at) = (Vec::new(), String::new(), 0);
     for (code, n) in params.chars().zip(names) {

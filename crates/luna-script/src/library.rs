@@ -125,7 +125,7 @@ fn update_entry(app: &mut App, module: &str, f: impl FnOnce(&mut Value)) {
 
 /// A luna type as the boundary encodes it, little-endian.
 #[derive(Clone, Debug, PartialEq)]
-enum Type {
+pub(crate) enum Type {
     /// A number, an entity or a symbol: `f64`.
     Num,
     Entity,
@@ -186,7 +186,7 @@ impl Type {
         })
     }
 
-    fn size(&self) -> usize {
+    pub(crate) fn size(&self) -> usize {
         match self {
             Type::Num | Type::Entity => 8,
             Type::Bool => 1,
@@ -335,6 +335,16 @@ impl Function {
     pub(crate) fn sig(&self) -> Option<String> {
         let params: Option<String> = self.params.iter().map(Type::code).collect();
         Some(format!("{}:{}", params?, self.result.code()?))
+    }
+
+    /// A helper whose checked entry can pack its arguments without reading JavaScript state.
+    pub(crate) fn scalar_entry(&self) -> Option<(&[Type], &Type)> {
+        let scalar = |t: &Type| matches!(t, Type::Num | Type::Entity | Type::Bool);
+        (self.kind == "helper"
+            && self.captures.is_empty()
+            && self.params.iter().all(scalar)
+            && (self.result == Type::Void || scalar(&self.result)))
+        .then_some((&self.params, &self.result))
     }
 
     /// Its capture record from the values of its captures (JSON: numbers as their bits in 16
@@ -564,6 +574,7 @@ pub(crate) fn rewrite(f: &luna_tsc::front::Function, d: &Function) -> Option<Rew
             sig,
             captures: names(),
             nested,
+            native: cfg!(not(target_arch = "wasm32")) && d.scalar_entry().is_some(),
         }),
         // Only a top-level function is in scope where the registration goes.
         ("script", Some(sig)) if !nested => Some(Rewrite::Script {

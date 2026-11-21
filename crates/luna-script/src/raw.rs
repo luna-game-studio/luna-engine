@@ -264,7 +264,7 @@ impl Shared {
     }
 
     /// The module's host and its library, while both are there.
-    fn library(&self) -> Option<(Arc<Host>, Arc<Linked>)> {
+    pub(crate) fn library(&self) -> Option<(Arc<Host>, Arc<Linked>)> {
         let host = self.host.get()?.upgrade()?;
         let library = host.library.get()?.clone();
         Some((host, library))
@@ -1569,14 +1569,18 @@ impl Shared {
                 // which write the same buffers.
                 let args = args.get()[..(len.num() as usize).min(args.len())].to_vec();
                 let mut result = vec![0; out.len()];
-                let r = self.call_compiled(id.u32(), &args, &mut result);
-                if let Ret::Num(n) = r
-                    && n > 0.0
-                {
-                    let n = (n as usize).min(result.len());
-                    out.get_mut()[..n].copy_from_slice(&result[..n]);
+                match self.call_compiled(id.u32(), &args, &mut result) {
+                    Ok(Some(n)) => {
+                        let len = n.min(result.len());
+                        out.get_mut()[..len].copy_from_slice(&result[..len]);
+                        Ret::Num(n as f64)
+                    }
+                    Ok(None) => Ret::Undefined,
+                    Err((s, why)) => {
+                        *self.error.lock().unwrap() = why;
+                        Ret::Num(f64::from(s))
+                    }
                 }
-                r
             }
             Raw::Capture => self.capture(a[0].u32(), a[1].text()),
             Raw::CellGet => match self.cells().and_then(|c| c.get(a[0].u32() as usize)) {
@@ -1609,26 +1613,24 @@ impl Shared {
     }
 
     /// A checked entry's call of compiled function `id` in the call in progress: its result's
-    /// length in `out`, a negative status, or undefined when it is not linked and the
-    /// interpreted body runs.
-    fn call_compiled(&self, id: u32, args: &[u8], out: &mut [u8]) -> Ret {
+    /// length in `out`, or `None` when it is not linked and the interpreted body runs.
+    pub(crate) fn call_compiled(
+        &self,
+        id: u32,
+        args: &[u8],
+        out: &mut [u8],
+    ) -> Result<Option<usize>, Fail> {
         let p = self.current();
         // SAFETY: as in `call`.
         let (Some((host, library)), Some(scope)) = (self.library(), unsafe { p.as_mut() }) else {
-            return Ret::Undefined;
+            return Ok(None);
         };
         if library.function(id, scope.reader()).is_none() {
-            return Ret::Undefined;
+            return Ok(None);
         }
         let captures = self.captures.lock().unwrap().get(&id).cloned();
         let captures = captures.unwrap_or_default();
-        match library.call(&host, p, id, &captures, args, out) {
-            Ok(n) => Ret::Num(n as f64),
-            Err((s, why)) => {
-                *self.error.lock().unwrap() = why;
-                Ret::Num(f64::from(s))
-            }
-        }
+        library.call(&host, p, id, &captures, args, out).map(Some)
     }
 
     /// Keeps compiled helper `id`'s capture record, from the values `json` lists; undefined
