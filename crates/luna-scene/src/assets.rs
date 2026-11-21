@@ -1117,7 +1117,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 .index
                 .files()
                 .iter()
-                .filter(|(path, e)| d.index.holds_asset(path, e))
+                .filter(|(path, e)| index::Index::holds_asset(path, e, &d.data_kinds))
                 .map(|(p, e)| (index::asset_path(p, e).to_string(), e.kind.clone(), e.id))
                 .collect();
             let mut known: BTreeSet<u64> = BTreeSet::new();
@@ -1543,6 +1543,16 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             }
             if let Some((_, t)) = pairs.iter().find(|(_, t)| root.join(t).exists()) {
                 return Err(CapError::Conflict(format!("`{t}` exists")));
+            }
+            let keep_kind = match d.file_kind(&to) {
+                Some("project" | "module" | "package") => false,
+                Some(kind) => d.file_kind(&from) == Some(kind),
+                None => d.is_source(&from) && d.is_source(&to),
+            };
+            if !keep_kind {
+                return Err(CapError::InvalidArgs(format!(
+                    "cannot move `{from}` to `{to}`: the destination must keep the file kind"
+                )));
             }
             let id = d.id_of(&from);
             for (f, t) in &pairs {

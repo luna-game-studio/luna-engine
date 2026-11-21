@@ -88,6 +88,11 @@ pub(crate) fn kind_for<'p>(path: &'p str, data_kinds: &BTreeSet<String>) -> Opti
     })
 }
 
+/// Whether `path` can name an import source, even before the file exists.
+pub(crate) fn is_source(path: &str, data_kinds: &BTreeSet<String>) -> bool {
+    !ignored(path) && !is_table(path) && kind_for(path, data_kinds).is_none()
+}
+
 /// Checks that entity file `file` starts with the kind table its name gives, `[<kind>]`; the
 /// error is at its first line.
 pub(crate) fn check_kind(kind: &str, file: &Item) -> Result<(), Diagnostic> {
@@ -259,39 +264,27 @@ impl Index {
     }
 
     /// The id of the asset at `path`: an entity file, or a source through its description.
-    pub(crate) fn id(&self, path: &str) -> Option<u64> {
+    pub(crate) fn id(&self, path: &str, data_kinds: &BTreeSet<String>) -> Option<u64> {
         if let Some(entry) = self.files.get(path).filter(|e| !e.kind.is_empty()) {
             return (entry.kind != "import" && entry.id != 0).then_some(entry.id);
         }
         let description = description_path(path);
         let entry = self.files.get(&description)?;
-        (entry.kind == "import" && self.holds_asset(&description, entry)).then_some(entry.id)
+        (entry.kind == "import" && Self::holds_asset(&description, entry, data_kinds))
+            .then_some(entry.id)
     }
 
-    /// Whether this entry names an asset. A typed file takes precedence over an import
-    /// description beside it.
-    pub(crate) fn holds_asset(&self, path: &str, entry: &Entry) -> bool {
+    /// Whether this entry names an asset. An import description requires a source name.
+    pub(crate) fn holds_asset(path: &str, entry: &Entry, data_kinds: &BTreeSet<String>) -> bool {
         entry.id != 0
             && !entry.kind.is_empty()
-            && (entry.kind != "import" || {
-                let source = asset_path(path, entry);
-                !is_table(source)
-                    && !ignored(source)
-                    && self.files.get(source).is_none_or(|e| e.kind.is_empty())
-            })
+            && (entry.kind != "import" || is_source(asset_path(path, entry), data_kinds))
     }
 
     /// Adds or replaces the entry of `path`.
-    pub(crate) fn set(&mut self, path: &str, e: Entry) {
+    pub(crate) fn set(&mut self, path: &str, e: Entry, data_kinds: &BTreeSet<String>) {
         self.remove(path);
-        if !e.kind.is_empty()
-            && e.kind != "import"
-            && let Some(description) = self.files.get(&description_path(path))
-            && self.by_id.get(&description.id).map(String::as_str) == Some(path)
-        {
-            self.by_id.remove(&description.id);
-        }
-        if self.holds_asset(path, &e) {
+        if Self::holds_asset(path, &e, data_kinds) {
             self.by_id.insert(e.id, asset_path(path, &e).to_string());
         }
         self.files.insert(path.to_string(), e);
@@ -305,11 +298,11 @@ impl Index {
         }
     }
 
-    fn rebuild_ids(&mut self) {
+    fn rebuild_ids(&mut self, data_kinds: &BTreeSet<String>) {
         self.by_id = self
             .files
             .iter()
-            .filter(|(path, e)| self.holds_asset(path, e))
+            .filter(|(path, e)| Self::holds_asset(path, e, data_kinds))
             .map(|(path, e)| (e.id, asset_path(path, e).to_string()))
             .collect();
     }
@@ -338,7 +331,7 @@ impl Index {
     }
 
     /// Reads an index file; entries it cannot read are left out (the next scan rebuilds them).
-    pub(crate) fn parse(text: &str) -> Index {
+    pub(crate) fn parse(text: &str, data_kinds: &BTreeSet<String>) -> Index {
         let mut index = Index::default();
         let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
             return index;
@@ -366,7 +359,7 @@ impl Index {
                 size,
                 mtime,
             };
-            index.set(path, e);
+            index.set(path, e, data_kinds);
         }
         index
     }
@@ -512,8 +505,8 @@ pub(crate) fn scan(root: &Path, old: &Index, data_kinds: &BTreeSet<String>) -> S
             out.index.files.insert(path, e);
         }
     }
-    out.repairs = repair(root, old, &mut out.index);
-    out.index.rebuild_ids();
+    out.repairs = repair(root, old, &mut out.index, data_kinds);
+    out.index.rebuild_ids(data_kinds);
     out
 }
 
@@ -521,6 +514,7 @@ pub(crate) fn scan(root: &Path, old: &Index, data_kinds: &BTreeSet<String>) -> S
 pub(crate) fn reclassify(
     root: &Path,
     index: &mut Index,
+    previous_kinds: &BTreeSet<String>,
     data_kinds: &BTreeSet<String>,
 ) -> Option<Vec<String>> {
     let paths: Vec<String> = index
@@ -529,16 +523,21 @@ pub(crate) fn reclassify(
         .filter(|(path, e)| e.kind != kind_for(path, data_kinds).unwrap_or_default())
         .map(|(path, _)| path.clone())
         .collect();
-    if paths.is_empty() {
+    // A registration also changes whether the description of a missing file is an asset.
+    let descriptions_changed = index.files.iter().any(|(path, e)| {
+        e.kind == "import"
+            && Index::holds_asset(path, e, previous_kinds)
+                != Index::holds_asset(path, e, data_kinds)
+    });
+    if paths.is_empty() && !descriptions_changed {
         return None;
     }
     for path in paths {
-        let kind = kind_for(&path, data_kinds).unwrap_or_default();
-        refresh(root, &path, kind, index);
+        refresh(root, &path, index, data_kinds);
     }
     let mut repairs = Vec::new();
-    repair_ids(root, index, &mut repairs);
-    index.rebuild_ids();
+    repair_ids(root, index, &mut repairs, data_kinds);
+    index.rebuild_ids(data_kinds);
     Some(repairs)
 }
 
@@ -547,12 +546,22 @@ pub(crate) fn reclassify(
 ///   bytes hash as that source did in `old`;
 /// - when files share an id, the one whose path sorts first by bytes keeps it, each other gets
 ///   a new id, and references naming that other file by its path hint are rewritten.
-fn repair(root: &Path, old: &Index, index: &mut Index) -> Vec<String> {
+fn repair(
+    root: &Path,
+    old: &Index,
+    index: &mut Index,
+    data_kinds: &BTreeSet<String>,
+) -> Vec<String> {
     let mut repairs = Vec::new();
     let files = &index.files;
     let orphans: Vec<String> = files
         .iter()
-        .filter(|(p, e)| e.kind == "import" && !files.contains_key(asset_path(p, e)))
+        .filter(|(p, e)| {
+            e.kind == "import" && {
+                let source = asset_path(p, e);
+                is_source(source, data_kinds) && !files.contains_key(source)
+            }
+        })
         .map(|(p, _)| p.clone())
         .collect();
     for d in orphans {
@@ -580,14 +589,19 @@ fn repair(root: &Path, old: &Index, index: &mut Index) -> Vec<String> {
         }
     }
 
-    repair_ids(root, index, &mut repairs);
+    repair_ids(root, index, &mut repairs, data_kinds);
     repairs
 }
 
-fn repair_ids(root: &Path, index: &mut Index, repairs: &mut Vec<String>) {
+fn repair_ids(
+    root: &Path,
+    index: &mut Index,
+    repairs: &mut Vec<String>,
+    data_kinds: &BTreeSet<String>,
+) {
     let mut by_id: BTreeMap<u64, Vec<String>> = BTreeMap::new();
     for (p, e) in &index.files {
-        if index.holds_asset(p, e) {
+        if Index::holds_asset(p, e, data_kinds) {
             by_id.entry(e.id).or_default().push(p.clone());
         }
     }
@@ -606,18 +620,18 @@ fn repair_ids(root: &Path, index: &mut Index, repairs: &mut Vec<String>) {
             if std::fs::write(&file, &text).is_err() {
                 continue;
             }
-            refresh(root, other, &kind, index);
+            refresh(root, other, index, data_kinds);
             repairs.push(format!(
                 "`{other}` had the id {old_id} of `{keeper}`; it now has {new}"
             ));
             let hint = asset_path(other, &index.files[other]).to_string();
-            let paths: Vec<(String, String)> = index
+            let paths: Vec<String> = index
                 .files
                 .iter()
                 .filter(|(p, e)| !e.kind.is_empty() || is_table(p))
-                .map(|(p, e)| (p.clone(), e.kind.clone()))
+                .map(|(p, _)| p.clone())
                 .collect();
-            for (p, kind) in paths {
+            for p in paths {
                 let changed = edit_file(root, &p, |path, rid| {
                     if *rid == old_id && *path == hint {
                         *rid = new.to_string();
@@ -627,7 +641,7 @@ fn repair_ids(root: &Path, index: &mut Index, repairs: &mut Vec<String>) {
                     }
                 });
                 if changed {
-                    refresh(root, &p, &kind, index);
+                    refresh(root, &p, index, data_kinds);
                     repairs.push(format!(
                         "`{p}`: references to `{hint}` now use its new id {new}"
                     ));
@@ -638,7 +652,7 @@ fn repair_ids(root: &Path, index: &mut Index, repairs: &mut Vec<String>) {
 }
 
 /// Reads `path` again into `index` after a tool wrote it.
-pub(crate) fn refresh(root: &Path, path: &str, kind: &str, index: &mut Index) {
+pub(crate) fn refresh(root: &Path, path: &str, index: &mut Index, data_kinds: &BTreeSet<String>) {
     if ignored(path) {
         index.remove(path);
         return;
@@ -646,7 +660,8 @@ pub(crate) fn refresh(root: &Path, path: &str, kind: &str, index: &mut Index) {
     let file = root.join(path);
     match (std::fs::read(&file), stat(&file)) {
         (Ok(bytes), Some((size, mtime))) => {
-            index.set(path, entry(kind, &bytes, size, mtime));
+            let kind = kind_for(path, data_kinds).unwrap_or_default();
+            index.set(path, entry(kind, &bytes, size, mtime), data_kinds);
         }
         _ => index.remove(path),
     }
@@ -696,10 +711,11 @@ mod tests {
             size: 3,
             mtime: 1_700_000_000_000_000_000,
         };
-        index.set("my dir/a.png.import", e.clone());
-        let back = super::Index::parse(&index.text());
+        let kinds = std::collections::BTreeSet::new();
+        index.set("my dir/a.png.import", e.clone(), &kinds);
+        let back = super::Index::parse(&index.text(), &kinds);
         assert_eq!(back.get("my dir/a.png.import"), Some(&e));
         assert_eq!(back.path(42), Some("my dir/a.png"));
-        assert_eq!(back.id("my dir/a.png"), Some(42));
+        assert_eq!(back.id("my dir/a.png", &kinds), Some(42));
     }
 }

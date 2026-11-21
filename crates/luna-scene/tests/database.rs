@@ -168,7 +168,10 @@ fn the_scan_distinguishes_type_extensions_from_sources_and_toml_files() {
                 "# The level.\n[scene]\nid = \"q5p7tre7gk\"\n",
             ),
             ("paint/red.paint", RED_FILE),
-            ("paint/red.paint.import", NOTES),
+            (
+                "paint/red.paint.import",
+                "[import]\nid = \"34ymbsdj8c\"\nimporter = \"game.text\"\n",
+            ),
             ("notes.txt", "[txt]\nid = \"6x7v05xdyj\"\n"),
             ("notes.txt.import", NOTES),
             ("luna.project", "[project]\n"),
@@ -210,6 +213,19 @@ fn the_scan_distinguishes_type_extensions_from_sources_and_toml_files() {
         .invoke("asset.import", json!({ "path": "paint/red.paint" }))
         .unwrap_err();
     assert_eq!(err.status(), status::INVALID);
+
+    app.invoke("asset.remove", json!({ "path": "paint/red.paint" }))
+        .unwrap();
+    assert!(root.join("paint/red.paint.import").is_file());
+    assert!(luna_scene::named_asset(&app.registry, "@paint/red.paint").is_err());
+    std::fs::remove_file(root.join("notes.txt")).unwrap();
+    app.invoke("asset.check", json!({})).unwrap();
+    assert!(luna_scene::asset_path(&app.registry, bits("34ymbsdj8c")).is_none());
+    let orphan = luna_scene::named_asset(&app.registry, "@notes.txt").unwrap();
+    assert_eq!(
+        (orphan.kind.as_str(), orphan.id),
+        ("import", bits("w84e430t70"))
+    );
 }
 
 #[test]
@@ -866,6 +882,21 @@ fn a_moved_file_s_referrers_get_their_path_hints_refreshed_and_nothing_else_chan
         ],
     );
     let mut app = app(&root);
+    for (from, to) in [
+        ("user.scene", "bad/user.paint"),
+        ("user.scene", "bad/user.scene.toml"),
+        ("notes.txt", "bad/notes.scene"),
+        ("notes.txt", "bad/notes.docs"),
+    ] {
+        let err = app
+            .invoke("asset.move", json!({ "from": from, "to": to }))
+            .unwrap_err();
+        assert_eq!(err.status(), status::INVALID, "{from} to {to}: {err}");
+    }
+    assert!(!root.join("bad").exists());
+    assert_eq!(read(&root, "user.scene"), user);
+    assert_eq!(read(&root, "notes.txt"), "hello");
+    assert_eq!(read(&root, "notes.txt.import"), NOTES);
     let out = app
         .invoke(
             "asset.move",

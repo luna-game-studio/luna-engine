@@ -816,7 +816,11 @@ fn cook_in(
             }
             continue;
         }
-        match lock(db).index.id(path) {
+        let id = {
+            let d = lock(db);
+            d.index.id(path, &d.data_kinds)
+        };
+        match id {
             Some(id) => roots.push((id, path.clone())),
             None => entries.push(PackEntry {
                 id: 0,

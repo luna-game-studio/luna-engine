@@ -184,7 +184,7 @@ impl Database {
             return (e.id != 0).then_some(e.id);
         }
         let imported = || self.imported.iter().find(|i| i.1 == path).map(|i| *i.0);
-        self.index.id(path).or_else(imported)
+        self.index.id(path, &self.data_kinds).or_else(imported)
     }
 
     /// Whether the payload asset `id` holds can be read back after it is unloaded, its remap's
@@ -222,7 +222,7 @@ impl Database {
         if self.index.files().is_empty()
             && let Ok(text) = std::fs::read_to_string(root.join(INDEX_FILE))
         {
-            self.index = Index::parse(&text);
+            self.index = Index::parse(&text, &self.data_kinds);
         }
         let scan = index::scan(root, &self.index, &self.data_kinds);
         self.revision += 1;
@@ -266,7 +266,7 @@ impl Database {
     }
 
     pub(crate) fn is_source(&self, path: &str) -> bool {
-        !index::ignored(path) && !index::is_table(path) && self.file_kind(path).is_none()
+        index::is_source(path, &self.data_kinds)
     }
 
     /// Reclassifies existing files when modules or contracts change their declared kinds.
@@ -274,10 +274,13 @@ impl Database {
         if self.data_kinds == kinds {
             return;
         }
-        self.data_kinds = kinds;
-        if let Some(repairs) =
-            index::reclassify(Path::new(&self.root), &mut self.index, &self.data_kinds)
-        {
+        let previous = std::mem::replace(&mut self.data_kinds, kinds);
+        if let Some(repairs) = index::reclassify(
+            Path::new(&self.root),
+            &mut self.index,
+            &previous,
+            &self.data_kinds,
+        ) {
             for repair in repairs {
                 log::warn!("luna.assets: {repair}");
             }
@@ -288,8 +291,12 @@ impl Database {
 
     /// Reads `path` again into the index after a tool wrote, moved or removed it.
     pub(crate) fn refresh(&mut self, path: &str) {
-        let kind = self.file_kind(path).unwrap_or_default();
-        index::refresh(Path::new(&self.root), path, kind, &mut self.index);
+        index::refresh(
+            Path::new(&self.root),
+            path,
+            &mut self.index,
+            &self.data_kinds,
+        );
         self.revision += 1;
     }
 }

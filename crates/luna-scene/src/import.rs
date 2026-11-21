@@ -846,11 +846,11 @@ fn plan(
             let text = index::write_toml(None, &new).map_err(CapError::Failed)?;
             database::write(&root, &file, text.as_bytes())?;
         }
-        if has_files && d.index.id(path) != Some(id) {
+        if has_files && d.index.id(path, &d.data_kinds) != Some(id) {
             d.refresh(&file);
             d.save_index();
         }
-        if d.index.id(path) != Some(id) {
+        if d.index.id(path, &d.data_kinds) != Some(id) {
             d.imported.insert(id, path.to_string());
             d.revision += 1;
         }
