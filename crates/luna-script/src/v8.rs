@@ -44,9 +44,10 @@ struct Slot {
     /// Keeps what the raw functions' `Bound`s point at.
     shared: Arc<Shared>,
     program: Arc<Program>,
-    /// Compiled modules by name, and their names by identity hash.
+    /// Compiled modules by name.
     modules: HashMap<String, v8::Global<v8::Module>>,
-    names: HashMap<i32, String>,
+    /// Their names grouped by V8's identity hash.
+    names: HashMap<i32, Vec<String>>,
 }
 
 /// The heap limit's state: set when the isolate reached it.
@@ -310,7 +311,9 @@ fn compile<'s>(scope: &mut v8::PinScope<'s, '_>, name: &str) -> Option<Local<'s,
     let global = v8::Global::new(scope, m);
     let slot = scope.get_slot_mut::<Slot>()?;
     slot.names
-        .insert(m.get_identity_hash().get(), name.to_string());
+        .entry(m.get_identity_hash().get())
+        .or_default()
+        .push(name.to_string());
     slot.modules.insert(name.to_string(), global);
     let requests = m.get_module_requests();
     for i in 0..requests.length() {
@@ -332,7 +335,12 @@ fn resolve<'s>(
     v8::callback_scope!(unsafe scope, context);
     let spec = specifier.to_rust_string_lossy(scope);
     let slot = scope.get_slot::<Slot>()?;
-    let base = slot.names.get(&referrer.get_identity_hash().get())?;
+    let candidates = slot.names.get(&referrer.get_identity_hash().get())?;
+    let base = candidates.iter().find(|name| {
+        slot.modules
+            .get(name.as_str())
+            .is_some_and(|module| referrer.eq(module))
+    })?;
     let target = slot.program.link(base, &spec)?;
     Some(Local::new(scope, slot.modules.get(target)?))
 }
