@@ -291,7 +291,6 @@ pub(crate) struct Cache {
     /// Whether the active language was written right to left at the last pass.
     language_rtl: bool,
     styles: style::Styles,
-    pub events: events::Pending,
     measures: Measures,
 }
 
@@ -384,7 +383,6 @@ impl Cache {
             kinds: ChangeFeed::default(),
             language_rtl: false,
             styles: style::Styles::new(registry),
-            events: events::Pending::default(),
             measures,
         }
     }
@@ -401,7 +399,7 @@ impl Cache {
         widgets::subviewport::sync(registry);
         widgets::video::sync(registry);
         widgets::text_edit::sync(registry);
-        style::sync(registry, &mut self.styles, &mut self.events);
+        style::sync(registry, &mut self.styles);
         text::sync(registry);
         widgets::rich_text::sync(registry);
         self.run(registry);
@@ -691,8 +689,7 @@ impl Cache {
                         continue;
                     }
                     if m.min != old.min {
-                        self.events
-                            .queue(registry, "minimum_size_changed", events::CAUSE_API, e);
+                        events::queue(registry, "minimum_size_changed", events::CAUSE_API, e);
                     }
                     write(registry, e, m);
                     self.mark(tu, i, PLACE);

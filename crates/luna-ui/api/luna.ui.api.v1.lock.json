@@ -1,6 +1,6 @@
 {
   "api": {
-    "minor": 0,
+    "minor": 2,
     "name": "luna.ui.api.v1"
   },
   "functions": [
@@ -65,6 +65,347 @@
         "OK"
       ],
       "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "node",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "f64",
+            "name": "value",
+            "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "bool",
+            "name": "silent",
+            "offset": 16
+          }
+        ],
+        "name": "luna-ui::RangeSet",
+        "size": 24
+      },
+      "name": "range_set",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::Empty",
+        "size": 0
+      },
+      "since": 1,
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "node",
+            "offset": 0
+          }
+        ],
+        "name": "luna-ui::ButtonPress",
+        "size": 8
+      },
+      "name": "button_press",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::Empty",
+        "size": 0
+      },
+      "since": 1,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "FAILED"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "node",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "pressed",
+            "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "silent",
+            "offset": 12
+          }
+        ],
+        "name": "luna-ui::ButtonSetPressed",
+        "size": 16
+      },
+      "name": "button_set_pressed",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::Empty",
+        "size": 0
+      },
+      "since": 1,
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "node",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "source",
+            "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "blob",
+            "offset": 16
+          }
+        ],
+        "name": "luna-ui::DrawSet",
+        "size": 24
+      },
+      "name": "draw_set",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::Empty",
+        "size": 0
+      },
+      "since": 2,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "source",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "item",
+            "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "other",
+            "offset": 16
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "kind",
+            "offset": 24
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "cause",
+            "offset": 28
+          },
+          {
+            "count": 2,
+            "kind": "i64",
+            "name": "i",
+            "offset": 32
+          },
+          {
+            "count": 4,
+            "kind": "f64",
+            "name": "f",
+            "offset": 48
+          },
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "payload_node",
+            "offset": 80
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "payload_blob",
+            "offset": 88
+          }
+        ],
+        "name": "luna-ui::EventEmit",
+        "size": 96
+      },
+      "name": "event_emit",
+      "output": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "u64",
+            "name": "seq",
+            "offset": 0
+          }
+        ],
+        "name": "luna-ui::EventSeq",
+        "size": 8
+      },
+      "since": 2,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "source",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "kind",
+            "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "cause",
+            "offset": 12
+          }
+        ],
+        "name": "luna-ui::EventQueue",
+        "size": 16
+      },
+      "name": "event_queue",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::Empty",
+        "size": 0
+      },
+      "since": 2,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "node",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "item",
+            "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "theme_type",
+            "offset": 12
+          },
+          {
+            "count": 1,
+            "kind": "u8",
+            "name": "data_type",
+            "offset": 16
+          }
+        ],
+        "name": "luna-ui::ThemeResolve",
+        "size": 24
+      },
+      "name": "theme_resolve",
+      "output": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 4,
+            "kind": "f32",
+            "name": "color",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "i32",
+            "name": "value",
+            "offset": 16
+          },
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "entity",
+            "offset": 24
+          }
+        ],
+        "name": "luna-ui::ThemeResolved",
+        "size": 32
+      },
+      "since": 2,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "thread": "chunk"
     }
   ]
 }

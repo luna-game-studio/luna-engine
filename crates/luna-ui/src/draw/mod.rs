@@ -10,6 +10,8 @@
 
 mod atlas;
 mod cmd;
+mod encode;
+pub(crate) use encode::MAX_REQUEST_BYTES;
 mod glyphs;
 pub(crate) mod paint;
 mod patch;
@@ -99,6 +101,10 @@ pub struct UiDrawStats {
 pub fn set_draw(registry: &mut Registry, e: Entity, list: &DrawList) -> bool {
     let id = registry.register_blob(DRAW_BLOB);
     registry.set_blob(e, id, list.to_bytes())
+}
+
+pub(crate) fn encode_draw(registry: &Registry, bytes: &[u8]) -> Result<DrawList, i32> {
+    encode::encode(registry, bytes)
 }
 
 /// Sets material `e`'s custom fragment function (see [`WGSL_BLOB`]); returns false when `e`
