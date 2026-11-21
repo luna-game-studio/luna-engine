@@ -663,6 +663,12 @@ impl HotModule for CounterModule {
                 let gain = int_arg(args, "gain").ok_or(status::INVALID)? as u32;
                 let input = host.singleton(INPUT)?;
                 host.insert(input, host.component_id(GAIN)?, &gain.to_ne_bytes())?;
+                #[cfg(feature = "invoke_request")]
+                {
+                    let requests = host.channel_id("luna-app::InvokeRequest")?;
+                    let disable = br#"{"id":"module.disable","args":{"name":"counter.input"}}"#;
+                    host.send_event(requests, &0u64.to_ne_bytes(), disable)?;
+                }
                 host.set_result("{}")
             }
             _ => Err(status::NOT_FOUND),

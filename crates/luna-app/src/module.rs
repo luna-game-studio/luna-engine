@@ -352,6 +352,10 @@ pub fn set_state_blob(
 /// which records them as owned by the module so disabling removes them again.
 pub trait Module: Send + 'static {
     fn manifest(&self) -> ModuleManifest;
+    /// Whether the host applies the manifest's grants to the module's code.
+    fn sandboxed(&self) -> bool {
+        false
+    }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError>;
     /// The module's embedded doc files; the host loads them with the module and drops them on
     /// unload. Hot modules' docs are read from the directory their manifest names instead.
@@ -381,6 +385,8 @@ pub trait Module: Send + 'static {
 pub(crate) struct Foreign {
     pub(crate) components: Vec<(ComponentId, String)>,
     pub(crate) channels: Vec<(ChannelId, String)>,
+    pub(crate) known_components: usize,
+    pub(crate) known_channels: usize,
 }
 
 /// What a module sees while loading.
@@ -394,7 +400,7 @@ pub struct ModuleContext<'a> {
     pub(crate) systems: Vec<(SystemId, String)>,
     pub(crate) apis: &'a mut ApiBroker,
     /// What the module may not write or send to, as of this load.
-    pub(crate) foreign: Foreign,
+    pub(crate) foreign: Option<Foreign>,
     /// Its dependencies' names: its `requires` and the providers of the APIs it uses.
     pub(crate) deps: &'a [String],
     /// The modules before it in load order, its dependencies among them.

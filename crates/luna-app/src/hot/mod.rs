@@ -20,7 +20,7 @@ use luna_ecs::{
 };
 use serde_json::Value;
 
-use crate::boundary::{Boundary, READ, SystemAccess, WRITE, grant};
+use crate::boundary::{Boundary, READ, SystemAccess, WRITE};
 use crate::{
     Api, ApiCall, ApiDesc, ApiRegistry, App, CapError, CapabilityDesc, Module, ModuleContext,
     ModuleError, ModuleManifest,
@@ -1104,8 +1104,11 @@ impl HostScope for Scope<'_, '_> {
                 c.1 &= !WRITE;
             }
         }
-        for (ch, _) in &code.loaded().boundary.foreign.channels {
-            grant(&mut layouts.channels, [ch.0], |c| c.2 &= !WRITE);
+        if let Some(channel) = registry
+            .blocked_event_channel()
+            .and_then(|id| layouts.channels.get_mut(id.0 as usize))
+        {
+            channel.2 &= !WRITE;
         }
         let Ok(mut q) = registry.query_dynamic(desc) else {
             return status::INVALID;

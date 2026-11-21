@@ -5,6 +5,7 @@ mod common;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use common::*;
+use luna_abi::status;
 use luna_app::{App, CapError, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState};
 use luna_ecs::Stage;
 use serde_json::json;
@@ -428,8 +429,39 @@ export function load() {
 "#;
 
 #[test]
-fn an_ungranted_write_to_another_modules_component_is_denied() {
+fn a_trusted_script_writes_another_modules_input_and_invokes_a_mutating_capability() {
     let mut app = app();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    script(&mut app, "t.own", "", OWNER).unwrap();
+    script(
+        &mut app,
+        "t.trusted",
+        "",
+        r#"
+        import { capability, component, system, u32 } from "luna";
+        const X = component("t.own::X", { value: u32 });
+        export function load() {
+          system({ name: "t.trusted.run", query: { write: [X] }, run(chunk) {
+            const x = chunk.write(X);
+            for (let i = 0; i < chunk.len; i++) x.setValue(i, 7);
+          }});
+          capability({ id: "trusted.scene.disable", effects: "mutating", summary: "Disables the scene." },
+            (cx) => cx.invoke("module.disable", { name: "luna.scene" }));
+        }
+        "#,
+    )
+    .unwrap();
+    let e = spawn(&mut app, &[("t.own::X", &1u32.to_ne_bytes())]);
+
+    app.update();
+    assert_eq!(u32_of(&app, e, "t.own::X"), Some(7));
+    app.invoke("trusted.scene.disable", json!({})).unwrap();
+    assert_eq!(state(&app, "luna.scene"), Some(ModuleState::Disabled));
+}
+
+#[test]
+fn an_ungranted_write_to_another_modules_component_is_denied() {
+    let mut app = sandboxed_app();
     script(&mut app, "t.own", "", OWNER).unwrap();
 
     let why = script(&mut app, "t.writer", "", WRITER).unwrap_err();
@@ -449,6 +481,85 @@ fn an_ungranted_write_to_another_modules_component_is_denied() {
         &WRITER.replace("t.writer", "t.granted"),
     )
     .unwrap();
+}
+
+#[test]
+fn a_sandboxed_module_cannot_write_an_input_registered_after_its_load() {
+    let mut app = sandboxed_app();
+    script(
+        &mut app,
+        "t.sandbox",
+        "",
+        r#"
+        import { capability, i18n } from "luna";
+        export function load() {
+          capability({ id: "sandbox.language.set", effects: "mutating", summary: "Switches the language." },
+            () => i18n.setLanguage("ar"));
+        }
+        "#,
+    )
+    .unwrap();
+    app.add_module(luna_i18n::I18nModule::default()).unwrap();
+
+    let denied = app.invoke("sandbox.language.set", json!({})).unwrap_err();
+    assert_eq!(denied.status(), status::DENIED, "{denied}");
+    assert!(denied.message().contains("I18nSettings"), "{denied}");
+}
+
+const INVOKE_CHANNEL_GRANT: &str =
+    "grants.send = [\"luna-app::InvokeRequest\"]\n[requires]\n\"luna.core\" = \"*\"\n";
+
+#[test]
+fn a_sandboxed_capability_cannot_send_invoke_requests() {
+    let mut app = sandboxed_app();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    script(
+        &mut app,
+        "t.queue",
+        INVOKE_CHANNEL_GRANT,
+        r#"
+        import { capability, utf8 } from "luna";
+        import { InvokeRequest } from "luna.core";
+        export function load() {
+          capability({ id: "queue.disable", effects: "mutating", summary: "Queues a module disable." },
+            (cx) => cx.send(InvokeRequest, { ticket: 0n },
+              utf8('{"id":"module.disable","args":{"name":"luna.scene"}}')));
+        }
+        "#,
+    )
+    .unwrap();
+
+    let denied = app.invoke("queue.disable", json!({})).unwrap_err();
+    assert_eq!(denied.status(), status::DENIED, "{denied}");
+    assert!(
+        denied.message().contains("luna-app::InvokeRequest"),
+        "{denied}"
+    );
+    app.update();
+    assert_eq!(state(&app, "luna.scene"), Some(ModuleState::Enabled));
+}
+
+#[test]
+fn a_sandboxed_system_cannot_declare_sending_invoke_requests() {
+    let mut app = sandboxed_app();
+    let denied = script(
+        &mut app,
+        "t.queue",
+        INVOKE_CHANNEL_GRANT,
+        r#"
+        import { system } from "luna";
+        import { InvokeRequest } from "luna.core";
+        export function load() {
+          system({ name: "t.queue.run", sends: [InvokeRequest], run() {} });
+        }
+        "#,
+    )
+    .unwrap_err();
+
+    assert!(
+        denied.to_string().contains("luna-app::InvokeRequest"),
+        "{denied}"
+    );
 }
 
 /// The value of a function made from a string, or the name of the exception.

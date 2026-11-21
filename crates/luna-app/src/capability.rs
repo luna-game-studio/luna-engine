@@ -290,7 +290,7 @@ impl From<luna_ecs::EcsError> for CapError {
         match e {
             UnknownComponent(_) | UnknownChannel(_) | DeadEntity(_) => CapError::NotFound(m),
             LayoutMismatch(_) | AccessConflict(_) | OrderCycle(_) => CapError::Conflict(m),
-            ManagedWrite(_) => CapError::Denied(m),
+            ManagedWrite(_) | ChannelSendDenied(_) => CapError::Denied(m),
             PayloadTooLarge { .. } => CapError::Limit(m),
             InvalidDescriptor(_) | SizeMismatch { .. } | InvalidLink(_) | InvalidSnapshot(_) => {
                 CapError::InvalidArgs(m)
@@ -447,8 +447,8 @@ impl CapabilityRegistry {
         ids.into_iter().take(n).map(|(_, k)| k.clone()).collect()
     }
 
-    pub(crate) fn handler(&self, id: &str) -> Option<CapabilityFn> {
-        self.entry(id).map(|e| e.handler.clone())
+    pub(crate) fn handler(&self, id: &str) -> Option<(&CapabilityDesc, CapabilityFn)> {
+        self.entry(id).map(|e| (&e.desc, e.handler.clone()))
     }
 }
 

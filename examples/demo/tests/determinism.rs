@@ -31,9 +31,7 @@ fn build_advanced_scene(app: &mut App) {
         .get_mut::<luna::luna_script::ScriptSettings>(host);
     settings.unwrap().eval = 1;
     let code = include_str!("../scripts/advanced_scene.js");
-    let grants = json!({ "registry_write": ["*"], "invoke": ["physics"] });
-    app.invoke("script.eval", json!({ "code": code, "grants": grants }))
-        .unwrap();
+    app.invoke("script.eval", json!({ "code": code })).unwrap();
 }
 /// The Registry's snapshot after `STEPS` fixed steps on a pool of `threads`.
 fn snapshot_after_steps(threads: usize) -> Vec<u8> {

@@ -482,8 +482,7 @@ fn orbit_hash(app: &mut luna::App) -> String {
     format!("{hash:016x}")
 }
 
-/// Checks `script.eval` in the browser with a Registry write and read, denied grants and
-/// a Promise result. Returns each call's result or error.
+/// Checks Registry access, recursive eval and a Promise result in the browser.
 #[wasm_bindgen]
 pub fn script_eval_checks() -> String {
     const SPAWN: &str = r#"import { Transform } from "luna.scene";
@@ -508,7 +507,7 @@ return luna.registry.get(e, Transform).translation;"#;
     };
     json!({
         "spawn": eval(json!({ "code": SPAWN })),
-        "denied": eval(json!({ "code": SPAWN, "grants": { "registry_write": [] } })),
+        "recursive": eval(json!({ "code": r#"return luna.invoke("script.eval", { code: "return 1" });"# })),
         "pending": eval(json!({ "code": "return Promise.resolve(1);" })),
     })
     .to_string()

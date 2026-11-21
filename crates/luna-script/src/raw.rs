@@ -13,8 +13,8 @@ use luna_app::{
     SystemAccess, WRITE,
 };
 use luna_ecs::{
-    BlobId, ChannelId, Commands, ComponentId, EcsError, Entity, EventCursor, FixedTime, Registry,
-    Symbol, Time,
+    BlobId, ChannelId, Commands, ComponentFlags, ComponentId, EcsError, Entity, EventCursor,
+    FixedTime, Registry, Symbol, Time,
 };
 use serde_json::{Value as Json, json};
 
@@ -100,7 +100,7 @@ pub(crate) enum Scope<'a, 'c> {
     Invoke {
         registry: *mut Registry,
         app: *mut App,
-        boundary: &'a Boundary,
+        boundary: Option<&'a Boundary>,
         cmds: &'a mut Commands,
         /// Set for `script.eval`'s code.
         eval: Option<Eval>,
@@ -128,17 +128,10 @@ fn compiled(
     Ok(Some((f.id, captures)))
 }
 
-/// What sets `script.eval`'s code apart from a capability: its commands apply at once, since
-/// nothing else runs at the invoke boundary; it takes any table the App has; what it may
-/// invoke is checked against its own grants; and it never changes the script host's
-/// singleton, which holds the policy.
+/// An eval applies its commands at once and may take any table the App has.
 pub(crate) struct Eval {
     /// The tables `luna.api` took, by handle.
     pub(crate) apis: Vec<Api>,
-    pub(crate) host: Option<Entity>,
-    /// The capability areas its grants name, not through `*`: only these open mutating and
-    /// destructive capabilities.
-    pub(crate) named: Vec<String>,
     /// A script module's test, run from Rust outside any frame: it may step the App.
     pub(crate) test: bool,
 }
@@ -150,8 +143,8 @@ pub(crate) struct Shared {
     scope: AtomicPtr<()>,
     error: Mutex<String>,
     pub(crate) module: String,
-    /// The capability areas its manifest's `grants.invoke` lists.
-    invoke: Vec<String>,
+    /// The capability areas granted to a sandboxed module.
+    invoke: Option<Vec<String>>,
     /// The tables `api.use` took, by handle; set when its load succeeded.
     pub(crate) apis: OnceLock<Vec<Api>>,
     /// The registrations its load made, in order, which its replicas replay.
@@ -176,7 +169,12 @@ pub(crate) struct Shared {
 
 impl Shared {
     /// The state of module `module`, which `sandboxed` limits to [`NAME_BYTES`] of names.
-    pub(crate) fn new(module: &str, invoke: Vec<String>, sandboxed: bool, strings: bool) -> Shared {
+    pub(crate) fn new(
+        module: &str,
+        invoke: Option<Vec<String>>,
+        sandboxed: bool,
+        strings: bool,
+    ) -> Shared {
         Shared {
             module: module.to_string(),
             invoke,
@@ -367,10 +365,14 @@ impl Scope<'_, '_> {
                 let d = registry
                     .component_desc(ComponentId(id))
                     .ok_or_else(|| (status::NOT_FOUND, name(registry)))?;
-                match boundary.write_denied(registry, ComponentId(id)) {
-                    Some(why) => Err((status::DENIED, format!("writes {why}"))),
-                    None => Ok(d.size as usize),
+                if let Some(boundary) = boundary {
+                    if let Some(why) = boundary.write_denied(registry, ComponentId(id)) {
+                        return Err((status::DENIED, format!("writes {why}")));
+                    }
+                } else if d.flags.contains(ComponentFlags::MANAGED) {
+                    return Err(ecs(EcsError::ManagedWrite(d.name.clone())));
                 }
+                Ok(d.size as usize)
             }
             Scope::Load { .. } | Scope::Read { .. } | Scope::Replay { .. } => {
                 Err(phase("a command"))
@@ -391,23 +393,6 @@ impl Scope<'_, '_> {
             // SAFETY: the invoke owns the Registry while the script runs.
             let registry = unsafe { &mut **registry };
             std::mem::replace(&mut **cmds, registry.commands()).apply(registry);
-        }
-    }
-
-    /// The entity a command changes; an eval's change to the script host's singleton is refused.
-    pub(crate) fn target(&self, bits: f64) -> Result<Entity, Fail> {
-        let e = entity(bits)?;
-        match self {
-            Scope::Invoke {
-                eval: Some(Eval { host, .. }),
-                ..
-            } if *host == Some(e) => Err((
-                status::DENIED,
-                "script.eval does not change the `luna.script` singleton, which holds the eval \
-                 policy"
-                    .into(),
-            )),
-            _ => Ok(e),
         }
     }
 
@@ -736,29 +721,20 @@ impl Scope<'_, '_> {
         Err((s, why))
     }
 
-    /// Runs capability `id` with `args` now, if the manifest's `grants.invoke` lists its area
-    /// (and, for an eval, its own grants allow the call); returns its JSON result.
-    fn invoke(&mut self, areas: &[String], id: &str, args: &str) -> Result<String, Fail> {
-        let Scope::Invoke { app, eval, .. } = self else {
+    /// Runs capability `id` with `args` now and returns its JSON result.
+    fn invoke(&mut self, areas: Option<&[String]>, id: &str, args: &str) -> Result<String, Fail> {
+        let Scope::Invoke { app, .. } = self else {
             return Err(phase("cx.invoke()"));
         };
         // SAFETY: a capability's App, which the script's call holds exclusively; the Registry
         // pointer of this scope stays valid through the nested invocation.
         let app = unsafe { app.as_mut() }.ok_or_else(|| phase("cx.invoke() in an API entry"))?;
-        let area = id.split('.').next().unwrap_or(id);
-        if !areas.iter().any(|a| a == area) {
-            return Err((
-                status::DENIED,
-                format!(
-                    "invokes `{id}`, whose area `{area}` its manifest's grants.invoke does not list"
-                ),
-            ));
-        }
         let args = parse(args)?;
-        if let Some(eval) = eval {
-            crate::eval::check_invoke(app, eval, id)?;
+        let result = match areas {
+            Some(areas) => app.invoke_for_sandboxed_script(id, args, areas),
+            None => app.invoke_for_scripts(id, args),
         }
-        let result = app.invoke_for_scripts(id, args).map_err(cap)?;
+        .map_err(cap)?;
         Ok(result.to_string())
     }
 
@@ -952,7 +928,7 @@ impl Scope<'_, '_> {
     }
 
     pub(crate) fn insert(&mut self, e: f64, id: u32, bytes: &[u8]) -> Result<f64, Fail> {
-        let e = self.target(e)?;
+        let e = entity(e)?;
         let size = self.writable(id);
         if self.checked(size)? != bytes.len() {
             return Err(invalid("insert: the bytes are not the component's size"));
@@ -963,7 +939,7 @@ impl Scope<'_, '_> {
     }
 
     pub(crate) fn remove(&mut self, e: f64, id: u32) -> Result<f64, Fail> {
-        let e = self.target(e)?;
+        let e = entity(e)?;
         let size = self.writable(id);
         self.checked(size)?;
         self.cmds("remove")?.remove_raw(e, ComponentId(id));
@@ -971,7 +947,7 @@ impl Scope<'_, '_> {
     }
 
     pub(crate) fn set_blob(&mut self, e: f64, blob: u32, bytes: &[u8]) -> Result<f64, Fail> {
-        let e = self.target(e)?;
+        let e = entity(e)?;
         let known = match self {
             Scope::Chunk { access, .. } => access.blob(blob, WRITE).map_err(|s| {
                 (
@@ -1011,7 +987,7 @@ impl Scope<'_, '_> {
                 let d = registry
                     .channel_desc(ch)
                     .ok_or_else(|| (status::NOT_FOUND, format!("no channel {channel}")))?;
-                match boundary.send_denied(registry, ch) {
+                match boundary.and_then(|b| b.send_denied(registry, ch)) {
                     Some(why) => Err((status::DENIED, format!("sends to {why}"))),
                     None => Ok((d.record.size, d.payload_bytes)),
                 }
@@ -1491,7 +1467,8 @@ impl Shared {
                 Ret::Num(self.num(|sc| sc.api_call(apis, api, entry, i, o)))
             }
             Raw::InvokeCapability => {
-                let r = |sc: &mut Scope| sc.invoke(&self.invoke, a[0].text(), a[1].text());
+                let r =
+                    |sc: &mut Scope| sc.invoke(self.invoke.as_deref(), a[0].text(), a[1].text());
                 self.ret(r, Ret::Text)
             }
             Raw::Step => num(&|sc| sc.step(a[0].u32() == 1, a[1].u32())),
@@ -1528,19 +1505,19 @@ impl Shared {
                 self.ret(|sc| sc.query(ids), bytes)
             }
             Raw::Despawn => num(&|sc| {
-                let e = sc.target(a[0].num())?;
+                let e = entity(a[0].num())?;
                 sc.cmds("despawn")?.despawn(e);
                 Ok(0.0)
             }),
             Raw::Attach => num(&|sc| {
-                let (c, p) = (sc.target(a[0].num())?, entity(a[1].num())?);
+                let (c, p) = (entity(a[0].num())?, entity(a[1].num())?);
                 let b = a[2].num();
                 let before = if b == 0.0 { None } else { Some(entity(b)?) };
                 sc.cmds("attach")?.attach(c, p, before);
                 Ok(0.0)
             }),
             Raw::Detach => num(&|sc| {
-                let e = sc.target(a[0].num())?;
+                let e = entity(a[0].num())?;
                 sc.cmds("detach")?.detach(e);
                 Ok(0.0)
             }),

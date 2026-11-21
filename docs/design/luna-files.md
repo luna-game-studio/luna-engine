@@ -708,7 +708,7 @@ Decision 11: a manifest keeps what is read before any of the module's code runs 
 | `uses.apis` | resolution (`app.rs:406-418`), `use_api` (`module.rs:560-578`) | yes | no | stays |
 | `contract.components`, `channels`, `blobs` | after `load`, refusing what the load registered beyond them (`app.rs:528-543`); `check_module` both ways (`testing.rs:96-121`) | no | yes (what the load registers, which the host records anyway, `app.rs:521-524`) | go, with `ModuleError::Undeclared` and the check |
 | `contract.gpu` | other modules' grants (`app.rs:440-450`): components the `gpu` grant opens | when another module loads | no | stays as `open_to_gpu` |
-| `grants` | grant checks at the hot host (paradigm §10.4) | yes | no | stays |
+| `grants` | grant checks for sandboxed script modules (paradigm §10.4) | yes | no | stays |
 | `limits` | sandboxed script modules (`luna-script/src/module.rs:68`) | yes | no | stays |
 | `docs` | enable (`app.rs:545-554`), `check_docs` (`luna-app/src/testing/docs.rs:78-103`) | yes | no | stays |
 
