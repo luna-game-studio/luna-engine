@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use luna_abi::status;
 use luna_app::{ApiCall, App, Module, ModuleContext, ModuleError, ModuleManifest, StringsFile};
-use luna_ecs::{Entity, Registry, component};
+use luna_ecs::{Component, Entity, Registry, component};
 use luna_i18n::I18nModule;
 use luna_resource::{ResourceModule, advance_clock};
 use luna_scene::{
@@ -192,7 +192,8 @@ fn stats(app: &mut App) -> Value {
 
 #[test]
 fn a_remapped_texture_loads_with_the_language_s_payload_and_keeps_its_entity() {
-    let mut app = app(&title_project("loads"));
+    let root = title_project("loads");
+    let mut app = app(&root);
     switch(&mut app, "zh-CN");
     let title = load(&mut app, "textures/title.png");
     assert_eq!(pixels(&app, title).as_deref(), Some("标题"));
@@ -216,6 +217,17 @@ fn a_remapped_texture_loads_with_the_language_s_payload_and_keeps_its_entity() {
         luna_scene::find_path(&app.registry, "textures/title.png"),
         Some(title)
     );
+
+    let mut fresh = self::app(&root);
+    switch(&mut fresh, "zh-CN");
+    std::fs::write(
+        root.join("textures/title.zh-CN.png"),
+        format!("[png]\nid = \"{TITLE_ZH}\"\nPointer = {{}}\n"),
+    )
+    .unwrap();
+    luna_scene::register_kind(&mut fresh.registry, "png", Pointer::NAME).unwrap();
+    let err = luna_scene::load_asset(&mut fresh.registry, bits(TITLE), "").unwrap_err();
+    assert!(err.contains("not an import source"), "{err}");
 }
 
 /// Six MiB of pixels.

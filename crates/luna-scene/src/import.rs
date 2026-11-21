@@ -18,8 +18,8 @@ use crate::assets::{
     SOURCE_BLOB,
 };
 use crate::database::{
-    self, Importer, Shared, Watched, find, held, load_asset, load_file, load_path, lock, normalize,
-    read, stat_of,
+    self, Database, Importer, Shared, Watched, find, held, load_asset, load_file, load_path, lock,
+    normalize, read, stat_of,
 };
 use crate::index::{self, fnv1a_128};
 use crate::scene::{AssetId, Name, load_into, resolve_refs, root_of, save, spawn_tree};
@@ -585,6 +585,16 @@ fn is_current(held: Option<&Asset>, planned: &Asset, force: bool, wanted: Wanted
     wanted == Wanted::Asset && !force && held == Some(planned)
 }
 
+fn source_root(db: &Database, path: &str) -> Result<String, CapError> {
+    if db.is_source(path) {
+        Ok(db.root.clone())
+    } else {
+        Err(CapError::InvalidArgs(format!(
+            "`{path}` is not an import source"
+        )))
+    }
+}
+
 /// Imports source `path` (relative to the project root) through its description: `bytes`, else
 /// the file, are imported by the importer the description names, with its resolved settings and
 /// the dependencies its scan names, unless the asset or the import cache already holds that
@@ -599,11 +609,6 @@ pub(crate) fn import(
     id: Option<u64>,
     force: bool,
 ) -> Result<(Entity, bool), CapError> {
-    if !lock(db).is_source(path) {
-        return Err(CapError::InvalidArgs(format!(
-            "`{path}` is not an import source"
-        )));
-    }
     let planned = plan(registry, db, path, bytes, id, force, Wanted::Asset, None)?;
     let Planned {
         id,
@@ -656,12 +661,10 @@ pub(crate) fn reload(
 ) -> Result<(), CapError> {
     let (root, unchanged) = {
         let d = lock(db);
+        let root = source_root(&d, path)?;
         let w = d.watched.get(&id);
         let same = w.is_some_and(|w| w.files.iter().all(|(f, s)| stat_of(&d.root, f) == *s));
-        (
-            d.root.clone(),
-            w.and_then(|w| w.cached.clone()).filter(|_| same),
-        )
+        (root, w.and_then(|w| w.cached.clone()).filter(|_| same))
     };
     let cached =
         unchanged.and_then(|(key, parts)| Some((key, cache::read(&root, id, key, false)?, parts)));
@@ -743,10 +746,19 @@ fn scene(
     Ok((scene, asset, !from_cache, watched))
 }
 
-/// The name of the importer of source `path`: its description's, else its extension's.
+/// The importer named by a source's description or extension. Packs use the extension.
 pub(crate) fn importer_name(registry: &Registry, db: &Shared, path: &str) -> Option<String> {
+    let root = {
+        let d = lock(db);
+        if let Some(entry) = d.mounts.iter().rev().find_map(|p| p.get_path(path)) {
+            return match entry.kind {
+                "import" => Some(d.importer_of(&extension(path))?.name().to_string()),
+                _ => None,
+            };
+        }
+        source_root(&d, path).ok()?
+    };
     let file = description_path(path);
-    let root = lock(db).root.clone();
     let named = read(&root, &file).ok().and_then(|bytes| {
         let ids = |p: &str| database::id_by_path(registry, p);
         let text = String::from_utf8_lossy(&bytes);
@@ -774,7 +786,7 @@ fn plan(
     let file = description_path(path);
     let (root, has_files) = {
         let d = lock(db);
-        (d.root.clone(), d.has_files())
+        (source_root(&d, path)?, d.has_files())
     };
     let desc = match read(&root, &file) {
         Ok(b) => {

@@ -290,6 +290,8 @@ fn a_description_names_the_asset_id_and_importer() {
             ("hello.txt", "hello"),
             ("hello.txt.import", &description("w84e430t70", "")),
             ("bye.txt", "bye"),
+            ("prepared.line", "[line]\nLine = {}\n"),
+            ("prepared.line.import", &description("7n6g68cgg2", "")),
         ],
     );
     let mut app = app(&root);
@@ -328,6 +330,18 @@ fn a_description_names_the_asset_id_and_importer() {
     let err = import(&mut app, "hello.txt").unwrap_err();
     assert_eq!(err.status(), status::NOT_FOUND, "{err}");
     assert!(err.to_string().contains("game.none"), "{err}");
+
+    let err = app
+        .invoke(
+            "asset.import",
+            json!({ "path": "prepared.line", "bytes": [97], "force": true }),
+        )
+        .unwrap_err();
+    assert_eq!(err.status(), status::INVALID, "{err}");
+    assert_eq!(
+        luna_scene::importer_name(&app.registry, "prepared.line"),
+        None
+    );
 }
 
 #[test]
@@ -1334,6 +1348,10 @@ fn an_excluded_draft_manifest_does_not_block_cooking() {
 #[test]
 fn cooking_collects_the_main_scene_and_everything_it_references() {
     let root = cooking_project("cook-closure", WEB);
+    write(
+        &root,
+        &[("lines/one.line.import", &description("w84e430t70", ""))],
+    );
     let mut app = app_with_project(&root, COOKING, &[]);
     let (pack, imported) = cook(&mut app, &root);
     let kinds: Vec<(&str, &str)> = pack.entries().map(|e| (e.path, e.kind)).collect();
