@@ -5,7 +5,6 @@ name = "gpu_counter"
 version = "0.1.0"
 abi = "2.4"
 library = "gpu_counter"
-grants.gpu = true
 
 [requires]
 "luna.renderer" = "*"

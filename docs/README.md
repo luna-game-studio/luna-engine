@@ -67,7 +67,7 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 - [0024](adr/0024-wasm-hot-modules-are-removed.md) wasm hot modules are removed; hot modules are native shared libraries.
 - [0025](adr/0025-one-sectioned-text-format-short-random-ids-and-imports-as-regenerable-caches.md) One sectioned text format for every pre-packaging file, 10-character random asset ids, and imports as regenerable caches (the text format is superseded by 0045, the hand-written docs and API descriptions by 0046).
 - [0027](adr/0027-runtime-resources-live-in-bounded-caches-outside-the-world.md) Runtime resources live in bounded caches outside the World, referenced by handles.
-- [0028](adr/0028-grant-checks-sit-at-host-boundaries-not-on-static-modules.md) Grant checks sit where a host boundary exists, not on static modules.
+- [0028](adr/0028-grant-checks-sit-at-host-boundaries-not-on-static-modules.md) Grant checks at host boundaries. Superseded by ADR 0058.
 - [0029](adr/0029-post-fx-settings-are-registry-data-folded-per-view.md) Post-process settings are Registry data, folded per view from volumes.
 - [0030](adr/0030-directional-shadows-draw-the-visible-triangle-list.md) Directional shadows draw the frame's own visible triangle list (the single map is superseded by 0033, the casters by 0037).
 - [0031](adr/0031-indirect-light-is-one-irradiance-term-in-the-lighting-pass.md) Indirect light is an irradiance term in the lighting pass, and ambient occlusion multiplies it.
@@ -93,6 +93,7 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 - [0053](adr/0053-the-compiler-reads-javascript-as-tools-emit-it.md) The compiler reads JavaScript, as tools emit it, of which TypeScript is one source (amends 0042).
 - [0054](adr/0054-luna-js-is-anchored-to-ecmascript-2025.md) `luna-js` is anchored to ECMAScript 2025 (ECMA-262 16th edition and ECMA-402 12th edition), because test262 does not fully cover ES2026 yet: ES2026's seven additions are out until the baseline moves, kept out of the test262 filter and of the oracle's comparisons (supersedes 0050's edition).
 - Native V8, browser JavaScript and the standalone interpreter repository. [0057](adr/0057-extract-luna-js-and-restore-native-v8.md)
+- Grants apply only to sandboxed modules. [0058](adr/0058-grants-apply-only-to-sandboxed-modules.md)
 
 ## Research notes
 

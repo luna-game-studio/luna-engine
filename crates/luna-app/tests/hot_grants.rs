@@ -1,8 +1,7 @@
-//! A hot module's manifest (`luna.module` in its library's directory) is resolved before its
-//! code loads, and its grants are checked at the host and API boundaries.
+//! Hot module manifests, ownership checks, and the host access granted to trusted code.
 
 mod common;
-use common::{install, manifest};
+use common::install;
 
 use luna_abi::status;
 use luna_app::{
@@ -129,23 +128,13 @@ impl Module for Owner {
 }
 
 #[test]
-fn a_hot_system_writing_another_modules_component_needs_a_registry_write_grant() {
+fn a_native_hot_system_writes_another_modules_input() {
     let owner = || Owner {
         name: "counter.data",
         component: "counter::Counter",
         flags: ComponentFlags::NONE,
     };
-    let path = install("grant_system_write", "");
-    let mut app = App::new();
-    app.add_module(owner()).unwrap();
-    let err = app.load_hot_module(&path).unwrap_err().to_string();
-    assert!(
-        err.contains("counter.increment") && err.contains("counter.data"),
-        "{err}"
-    );
-    assert_eq!(app.module_state("counter"), None);
-
-    manifest(&path, "\ngrants.registry_write = [\"counter.data\"]\n");
+    let path = install("hot_system_write", "");
     let mut app = App::new();
     app.add_module(owner()).unwrap();
     app.load_hot_module(&path).unwrap();
@@ -175,108 +164,74 @@ fn a_hot_system_writing_another_modules_component_needs_a_registry_write_grant()
 }
 
 #[test]
-fn a_linked_module_with_an_ungranted_write_is_denied() {
-    let owner = || Owner {
+fn a_linked_hot_system_writes_another_modules_input() {
+    let _serial = common::serial();
+    let mut app = App::new();
+    app.add_module(Owner {
         name: "counter.data",
         component: "counter::Counter",
         flags: ComponentFlags::NONE,
-    };
-    let _serial = common::serial();
-    let mut app = App::new();
-    app.add_module(owner()).unwrap();
-    let err = app
-        .add_linked_module(luna_example_hot_counter::linked())
-        .unwrap_err()
-        .to_string();
-    assert!(
-        err.contains("counter.increment") && err.contains("counter.data"),
-        "{err}"
-    );
-    assert_eq!(app.module_state("counter"), None);
-
-    let granted = common::manifest_text("\ngrants.registry_write = [\"counter.data\"]\n");
-    let linked = luna_app::LinkedModule {
-        manifest: common::json(&granted).leak(),
-        ..luna_example_hot_counter::linked()
-    };
-    let mut app = App::new();
-    app.add_module(owner()).unwrap();
-    app.add_linked_module(linked).unwrap();
+    })
+    .unwrap();
+    app.add_linked_module(luna_example_hot_counter::linked())
+        .unwrap();
     assert_eq!(app.module("counter").unwrap().manifest.build, Build::Linked);
+    let id = app
+        .registry
+        .component_id_by_name("counter::Counter")
+        .unwrap();
+    app.registry
+        .spawn_raw(&[(id, &1u32.to_ne_bytes())])
+        .unwrap();
+    app.update();
+    let result = app.invoke("counter.total.get", json!({})).unwrap();
+    assert_eq!(result["total"], 2);
 }
 
 #[test]
-fn an_invoke_writing_another_modules_component_needs_a_grant_and_never_writes_an_output() {
-    let gain = |flags| Owner {
+fn a_hot_capability_writes_another_modules_input_and_queues_a_mutating_capability() {
+    let path = install("hot_capability_write_and_invoke", "invoke_request");
+    let mut app = App::new();
+    app.add_module(Owner {
         name: "counter.input",
         component: "counter::Gain",
-        flags,
-    };
-    let path = install("grant_invoke_write", "");
-    let mut app = App::new();
-    app.add_module(gain(ComponentFlags::NONE)).unwrap();
+        flags: ComponentFlags::NONE,
+    })
+    .unwrap();
     app.load_hot_module(&path).unwrap();
-    let r = app.invoke("counter.gain.set", json!({ "gain": 3 }));
-    assert!(matches!(r, Err(CapError::Denied(_))), "{r:?}");
-    assert_eq!(app.module_state("counter"), Some(ModuleState::Enabled));
-    let input = app.registry.singleton("counter.input");
-    let id = app.registry.component_id_by_name("counter::Gain").unwrap();
-    assert!(app.registry.get_raw(input, id).is_none());
 
-    manifest(&path, "\ngrants.registry_write = [\"counter.input\"]\n");
-    let mut app = App::new();
-    app.add_module(gain(ComponentFlags::NONE)).unwrap();
-    app.load_hot_module(&path).unwrap();
     app.invoke("counter.gain.set", json!({ "gain": 3 }))
         .unwrap();
     let input: Entity = app.registry.singleton("counter.input");
     let id = app.registry.component_id_by_name("counter::Gain").unwrap();
     // SAFETY: the gain is a single u32.
-    let v = unsafe { (app.registry.get_raw(input, id).unwrap() as *const u32).read_unaligned() };
-    assert_eq!(v, 3);
+    let value =
+        unsafe { (app.registry.get_raw(input, id).unwrap() as *const u32).read_unaligned() };
+    assert_eq!(value, 3);
+    assert_eq!(
+        app.module_state("counter.input"),
+        Some(ModuleState::Enabled)
+    );
 
-    let mut app = App::new();
-    app.add_module(gain(ComponentFlags::OUTPUT)).unwrap();
-    app.load_hot_module(&path).unwrap();
-    let r = app.invoke("counter.gain.set", json!({ "gain": 3 }));
-    assert!(matches!(r, Err(CapError::Denied(_))), "{r:?}");
-}
-
-/// Owns `counter::Gain` and opens it to modules granted `gpu`, as the renderer does its GPU data.
-struct GpuOwner;
-
-impl Module for GpuOwner {
-    fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new("counter.input", "1.0.0").open_to_gpu(&["counter::Gain"])
-    }
-    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        let mut owner = Owner {
-            name: "counter.input",
-            component: "counter::Gain",
-            flags: ComponentFlags::NONE,
-        };
-        owner.load(ctx)
-    }
+    app.update();
+    assert_eq!(
+        app.module_state("counter.input"),
+        Some(ModuleState::Disabled)
+    );
 }
 
 #[test]
-fn open_to_gpu_opens_the_listed_components_to_the_gpu_grant() {
-    let path = install("grant_gpu", "");
+fn a_hot_capability_cannot_write_another_modules_output() {
+    let path = install("hot_capability_ownership", "");
     let mut app = App::new();
-    app.add_module(GpuOwner).unwrap();
+    app.add_module(Owner {
+        name: "counter.input",
+        component: "counter::Gain",
+        flags: ComponentFlags::OUTPUT,
+    })
+    .unwrap();
     app.load_hot_module(&path).unwrap();
     let r = app.invoke("counter.gain.set", json!({ "gain": 3 }));
     assert!(matches!(r, Err(CapError::Denied(_))), "{r:?}");
-
-    manifest(&path, "\ngrants.gpu = true\n");
-    let mut app = App::new();
-    app.add_module(GpuOwner).unwrap();
-    app.load_hot_module(&path).unwrap();
-    app.invoke("counter.gain.set", json!({ "gain": 3 }))
-        .unwrap();
-    let input = app.registry.singleton("counter.input");
-    let id = app.registry.component_id_by_name("counter::Gain").unwrap();
-    // SAFETY: the gain is a single u32.
-    let v = unsafe { (app.registry.get_raw(input, id).unwrap() as *const u32).read_unaligned() };
-    assert_eq!(v, 3);
+    assert_eq!(app.module_state("counter"), Some(ModuleState::Enabled));
 }

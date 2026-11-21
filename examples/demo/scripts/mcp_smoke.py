@@ -93,12 +93,9 @@ class Bridge:
         self.proc.wait()
 
 
-def run_eval(bridge, code, grants=None):
-    """Runs TypeScript through `script.eval`; returns its value."""
-    args = {"code": code}
-    if grants:
-        args["grants"] = grants
-    err, out = bridge.invoke("script.eval", args)
+def run_eval(bridge, code):
+    """Runs JavaScript through `script.eval` and returns its value."""
+    err, out = bridge.invoke("script.eval", {"code": code})
     if err:
         raise RuntimeError(f"script.eval: {out}\n{code}")
     return out["value"]
@@ -191,7 +188,7 @@ SCENE = Path(__file__).resolve().parent / "advanced_scene.js"
 def build_advanced_scene(bridge):
     """Builds the scene of advanced_scene.js with one `script.eval`; returns the named entities.
     Its preset builders change the engine, so the eval asks for the physics area by name."""
-    return run_eval(bridge, SCENE.read_text(), {"registry_write": ["*"], "invoke": ["physics"]})
+    return run_eval(bridge, SCENE.read_text())
 
 
 # Reads every object of the advanced scene; `%s` is the JSON of the named entities.

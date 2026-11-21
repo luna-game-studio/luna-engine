@@ -37,13 +37,6 @@ pub fn eval_app() -> App {
     app
 }
 
-/// Sets the policy's eval grants, the most any `script.eval` gets.
-pub fn set_eval_grants(app: &mut App, grants: Value) {
-    let e = app.registry.find_singleton(luna_script::MODULE).unwrap();
-    let b = app.registry.blob_id(luna_script::EVAL_GRANTS).unwrap();
-    app.registry.set_blob(e, b, grants.to_string().into_bytes());
-}
-
 /// Adds script module `name` with `main.js` as its entry and `extra` appended to its manifest.
 pub fn script(app: &mut App, name: &str, extra: &str, js: &str) -> Result<String, ModuleError> {
     script_with(app, name, extra, js, &[])

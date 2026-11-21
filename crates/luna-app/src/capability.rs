@@ -447,8 +447,8 @@ impl CapabilityRegistry {
         ids.into_iter().take(n).map(|(_, k)| k.clone()).collect()
     }
 
-    pub(crate) fn handler(&self, id: &str) -> Option<CapabilityFn> {
-        self.entry(id).map(|e| e.handler.clone())
+    pub(crate) fn handler(&self, id: &str) -> Option<(&CapabilityDesc, CapabilityFn)> {
+        self.entry(id).map(|e| (&e.desc, e.handler.clone()))
     }
 }
 

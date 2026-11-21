@@ -1622,7 +1622,7 @@ impl HostScope for Call<'_> {
 
     fn despawn(&mut self, entity: u64) -> i32 {
         self.done(|sc| {
-            let e = sc.target(entity as f64)?;
+            let e = crate::raw::entity(entity as f64)?;
             sc.cmds("despawn")?.despawn(e);
             Ok(())
         })
@@ -1714,7 +1714,10 @@ impl HostScope for Call<'_> {
 
     fn attach(&mut self, child: u64, parent: u64, before: u64) -> i32 {
         self.done(|sc| {
-            let (c, p) = (sc.target(child as f64)?, crate::raw::entity(parent as f64)?);
+            let (c, p) = (
+                crate::raw::entity(child as f64)?,
+                crate::raw::entity(parent as f64)?,
+            );
             let before = match before {
                 0 => None,
                 b => Some(crate::raw::entity(b as f64)?),
@@ -1726,7 +1729,7 @@ impl HostScope for Call<'_> {
 
     fn detach(&mut self, entity: u64) -> i32 {
         self.done(|sc| {
-            let e = sc.target(entity as f64)?;
+            let e = crate::raw::entity(entity as f64)?;
             sc.cmds("detach")?.detach(e);
             Ok(())
         })

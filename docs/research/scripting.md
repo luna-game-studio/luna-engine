@@ -304,7 +304,8 @@ TypeScript is the script language; luna strips types (a Rust TS transformer, so 
 |---|---|---|
 | web, game script modules | the browser's JS engine, in the page realm, reading columns in place | trusted (like a native module): no fuel, no memory cap |
 | native desktop, game script modules | V8 (`v8` crate) | trusted; heap limits and a watchdog available |
-| everywhere, `script.eval` and untrusted modules | QuickJS-NG (rquickjs), natively and compiled into the web engine module | sandboxed: grants, deterministic interrupt-based fuel, memory cap |
+| native sandboxed modules | V8 | host grants, per-call deadline and heap limit |
+| debug eval | V8 natively and the browser’s engine on the web | full host access when enabled |
 | targets without a JIT (iOS, consoles), small builds | QuickJS-NG | sandboxed |
 
 The same module source runs on all three engines; module tests run on QuickJS-NG and V8 natively. Deterministic simulation in scripts uses luna's math API (the host's or the wasm module's), and `Math.random`, `WeakRef` and `FinalizationRegistry` are removed from script globals.
@@ -391,7 +392,7 @@ export function load() {
 | host → script | a numeric `#[wasm_bindgen]` import (6 ns), never `js_sys::Function` per call | `Function::call` | `JS_Call` |
 | `parallel` | serial | chunks spread over isolates, buffers merged in chunk order (§9.5) | as V8 natively |
 | fuel / memory | none (trusted) | heap limit; watchdog `terminate_execution` | interrupt handler counting checkpoints against `fuel_per_frame`; `JS_SetMemoryLimit`; `JS_SetMaxStackSize`; running out is `LIMIT` and faults the module |
-| grants | the host checks every call against the module's grants (§10.4), on every engine; an untrusted script module's grants are intersected with `luna.script`'s | | |
+| grants | the host enforces grants for sandboxed script modules (§10.4) | | |
 | hot reload | the source changed: unload the child module (systems, APIs, capabilities removed, contexts dropped), strip, evaluate in fresh contexts, run `load`; layouts migrate | | |
 | faults | an exception or a negative status from `run`, `load`, an API entry or a capability faults the child module, as for a hot module | | |
 
@@ -399,7 +400,7 @@ On wasm32 nothing needs a thread: the web path runs chunks serially and QuickJS-
 
 ### 9.4 `script.eval` for agents (R12.4)
 
-- **Capability** `script.eval { code, lang: "ts" | "js", fuel?, memory_mb?, grants? } -> { value, logs }`, `destructive`, off unless the App's policy grants it. It runs at the invoke boundary in a fresh QuickJS-NG context (on every target, including the web, so the sandbox is the same everywhere), with exclusive World access through the same generated bindings scripts use, the requested grants intersected with the policy's, and fuel and memory limits; the result is `JSON.stringify` of the returned value.
+- **Capability** `script.eval { code, timeout_ms?, memory_mb? } -> { value, logs }` runs debug JavaScript at the invoke boundary. `ScriptSettings.eval = 1` enables full host access. Native V8 has execution time and heap limits. The browser runs eval synchronously.
 - **Discovery by progressive disclosure over API tables**: `docs.search` already indexes API entries, components, channels and operations; `script.describe { api | component }` returns the generated TypeScript declarations for one table or component, and every doc entry gains an eval example. An agent searches, describes, then writes a short script.
 - **Catalog migration**: (1) eval lands with bindings for `ecs.*` data and every API table; (2) each per-feature capability gets an API entry plus an eval example in its doc entry; (3) those capabilities are marked `deprecated` with the eval snippet as replacement; (4) after one minor version they are removed. What stays: `script.eval`, `docs.search` / `docs.get` (and the bridge's `luna_search` / `luna_describe` / `luna_read_doc`), `module.list` / `module.load` / `module.reload` (they act at the boundary on the module set itself), and the few entries an eval cannot do from inside a frame boundary: screenshots, simulated platform input, and the agent link's own state.
 

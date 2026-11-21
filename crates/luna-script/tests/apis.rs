@@ -411,7 +411,7 @@ fn jsdoc_on_api_entries_is_not_read_into_the_description() {
 
 #[test]
 fn a_capability_invokes_capabilities_its_grants_open() {
-    let mut app = app();
+    let mut app = sandboxed_app();
     script(
         &mut app,
         "t.inv",
@@ -440,6 +440,29 @@ fn a_capability_invokes_capabilities_its_grants_open() {
     let again = app.invoke("inv.again.get", json!({})).unwrap_err();
     assert_eq!(again.status(), status::WRONG_PHASE, "{again:?}");
     assert_eq!(state(&app, "t.inv"), Some(ModuleState::Enabled));
+}
+
+#[test]
+fn a_sandboxed_module_cannot_invoke_debug_eval() {
+    let mut app = sandboxed_app();
+    enable_eval(&mut app);
+    script(
+        &mut app,
+        "t.sandbox",
+        "grants.invoke = [\"script\"]\n",
+        r#"
+        import { capability } from "luna";
+        export function load() {
+          capability({ id: "sandbox.evaluate", effects: "mutating", summary: "Invokes debug eval." },
+            (cx) => cx.invoke("script.eval", { code: "return 1" }));
+        }
+        "#,
+    )
+    .unwrap();
+
+    let denied = app.invoke("sandbox.evaluate", json!({})).unwrap_err();
+    assert_eq!(denied.status(), status::DENIED, "{denied}");
+    assert!(denied.message().contains("script.eval"), "{denied}");
 }
 
 #[test]
