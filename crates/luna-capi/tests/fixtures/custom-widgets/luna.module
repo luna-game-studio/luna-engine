@@ -1,0 +1,11 @@
+[module]
+name = "game.js_widget"
+version = "0.1.0"
+script = "main.js"
+uses.apis = { "luna.ui.api.v1" = 2 }
+grants.registry_write = ["luna.ui"]
+grants.send = ["luna-ui::UiDrawRequest", "luna-ui::UiEmitRequest", "luna-ui::EventQueue"]
+
+[requires]
+"luna.core" = "^0.1"
+"luna.ui" = "^0.1"

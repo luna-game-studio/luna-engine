@@ -63,7 +63,7 @@ component! {
 
 component! {
     /// An internal part of `owner` (a scroll bar of a scroll container), named `part`.
-    pub struct UiPart { pub owner: Option<Entity>, pub part: u32 }
+    pub struct UiPart { pub owner: Option<Entity>, #[symbol] pub part: u32 }
 }
 
 component! {
@@ -184,7 +184,7 @@ component! {
 
 component! {
     /// The widget kind (an interned name).
-    pub struct UiKind { pub kind: u32 }
+    pub struct UiKind { #[symbol] pub kind: u32 }
 }
 
 component! {

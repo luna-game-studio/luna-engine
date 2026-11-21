@@ -137,6 +137,54 @@ summary = "把子节点排成 `columns` 列（至少 1）的网格，逐行填�
 keywords = ["网格容器", "网格布局"]
 source = "c9aea6157feac861"
 
+["luna-ui::EventQueue"]
+summary = "要求 UI 按来源和种类合并事件。"
+details = '''
+系统在 Update 阶段发送这条记录。UI 在布局前读取请求，在 PostUpdate 阶段结束时按树顺序为每个来源和种类发出一条事件。原因取自第一条请求。请求不带负载。
+'''
+source = "c1861afa8703c6ad"
+
+["luna-ui::UiDrawRequest"]
+summary = "要求 UI 用 JSON 绘制列表替换节点的自定义绘制。"
+details = '''
+系统在 Update 阶段发送这条记录，负载为 UTF-8 JSON 数组。UI 在 PostUpdate 阶段布局前编码列表。空数组清除节点的绘制。无效列表保留原有绘制。通道保留 8192 条请求和 1 MiB 负载字节。
+
+数组中每个对象都有 `op` 及绘制参数字段。点和尺寸使用 UI 逻辑单位，颜色为 RGBA，矩形为 [x, y, width, height]。角度使用弧度。资源实体可写成十进制字符串或无符号整数。JavaScript 序列化前先将实体转为字符串。
+
+| `op` | 字段 |
+|---|---|
+| `set_transform` | `matrix`，依次为 x 轴、y 轴和原点，共六个数字 |
+| `set_transform_parts` | `offset`、`rotation`、`scale` |
+| `rect` | `rect`、`color`、`filled`、`width`、`aa` |
+| `line` | `from`、`to`、`color`、`width`、`aa` |
+| `dashed_line` | `from`、`to`、`color`、`width`、`dash`、`aligned`、`aa` |
+| `polyline` 和 `multiline` | `points`、`colors`、`width`、`aa` |
+| `polygon` 和 `primitive` | `points`、`colors`，可选 `uvs`、`texture` |
+| `circle` | `center`、`radius`、`color`、`filled`、`width`、`aa` |
+| `arc` | `center`、`radius`、`start`、`end`、`point_count`、`color`、`width`、`aa` |
+| `texture` | `texture`、`position`、`modulate` |
+| `texture_rect` | `texture`、`rect`、`tile`、`modulate`、`transpose` |
+| `texture_rect_region` | `texture`、`rect`、`src`、`modulate`、`transpose`、`clip_uv` |
+| `msdf_texture_rect_region` | `texture`、`rect`、`src`、`modulate`、`outline`、`pixel_range`、`scale` |
+| `lcd_texture_rect_region` | `texture`、`rect`、`src`、`modulate` |
+| `rounded_box` | `rect`、`radii`、`borders`、`fill`、`border`、`draw_center`、`aa` |
+| `shadow` | `rect`、`radii`、`color`、`size` |
+| `nine_patch` | `texture`、`rect`、`src`、`margins`、`modulate`、水平及垂直方向的 `axis` 模式、`draw_center` |
+| `gradient` | `shape`、`rect`、`params`、`from`、`to` |
+| `glyph` | `texture`、`rect`、`src`、`color` |
+| `style_box` | `style_box`、`rect` |
+
+轴向模式为 `stretch`、`tile` 和 `tile_fit`。渐变形状为 `linear`、`radial` 和 `conic`，参数依次为起点和终点、中心和半径、中心和起始角度。颜色列表可为空（白色），可为整个形状指定一种颜色，也可逐点指定颜色，`multiline` 可逐段指定颜色。提供纹理坐标时，每个点对应一对坐标。
+'''
+source = "946077e6d2f8d34b"
+
+["luna-ui::UiEmitRequest"]
+summary = "要求 UI 追加一条可带负载字节的事件。"
+details = '''
+系统在 Update 阶段发送这条记录。UI 在 PostUpdate 阶段布局前读取记录，填入 `seq` 和 `frame`，然后追加带请求负载的 `luna-ui::UiEvent`。来源实体必须存在，种类必须是有名称的符号。通道保留 8192 条请求和 1 MiB 负载字节。
+'''
+source = "428433e6f8bb962d"
+
 ["luna-ui::UiHandledInput"]
 summary = "`luna-ui::UiHandledInput` 通道的一条记录：游戏在 UI 路由 `luna-platform-module::InputEvent` 记录 `seq` 之前已经处理了它。"
 keywords = ["已处理输入", "输入拦截"]
@@ -620,6 +668,36 @@ details = '''
 不经按下，从 UI 节点 `source` 开始一次拖动：它的 blob `luna-ui::drag_data` 是负载，类型为符号 `kind`；`preview` 不为 0 时在指针下方显示它作为预览；下一次左键按下把它放到被按下的节点上。`source` 不是 UI 节点时返回 `NOT_FOUND`，另一个拖动正在进行时返回 `CONFLICT`，`preview` 无法显示（它包含 `source`）时返回 `INVALID`。
 '''
 source = "9b7207c0f3b0c305"
+
+["luna.ui.api.v1.draw_set"]
+summary = "编码来源实体 blob 中的 JSON 绘制列表并替换节点的自定义绘制。"
+details = '''
+在 `blob` 中传入 blob id，在 `source` 中传入其实体。blob 包含与 `luna-ui::UiDrawRequest` 通道相同的 UTF-8 JSON 绘制对象数组。空数组清除绘制。格式不正确的列表返回 `INVALID` 并保留原有绘制。节点、blob 或被引用的实体不存在时返回 `NOT_FOUND`。
+'''
+source = "1bce17d68f27b6b1"
+
+["luna.ui.api.v1.event_emit"]
+summary = "向 UI 事件通道追加一条事件并返回序号。"
+details = '''
+传入事件种类的符号、原因和来源。条目、另一实体、数字参数和负载均可省略。要复制负载字节，请在 `payload_blob` 中传入 blob id，在 `payload_node` 中传入其实体。UI 在追加事件时填入 `seq` 和 `frame`。负载最多 1 MiB。来源或负载 blob 不存在时返回 `NOT_FOUND`。种类符号未知或负载超限时返回 `INVALID`。
+'''
+source = "ad1ec162350b5643"
+
+["luna.ui.api.v1.event_queue"]
+summary = "将不带负载的事件入队，在 PostUpdate 阶段结束时发出。"
+details = '''
+每个来源和种类的原因取自首次调用。UI 按树顺序为每一对发出一条事件，来源在刷新前已被销毁时跳过。来源不存在时返回 `NOT_FOUND`。种类符号未知时返回 `INVALID`。
+'''
+source = "937b7d95f4ce146f"
+
+["luna.ui.api.v1.theme_resolve"]
+summary = "依据节点覆盖项、主题类型和继承的主题解析主题条目。"
+details = '''
+传入 `item` 符号，`theme_type` 为 0 时使用节点自己的类型。根据 `data_type` 读取输出。0（颜色）读取 `color`，1（常量）和 3（字号）读取 `value`，2（字体）、4（图标）和 5（样式框）读取 `entity`。未找到条目时使用主题的后备值。
+
+从块系统调用时，系统声明读取 `UiNode`、`UiStyle`、`UiWindow`、`UiSettings`、`UiTheme`、`UiThemeFallbacks` 和 `Hierarchy`，并读取 blob `luna-ui::theme_items`、`luna-ui::theme_overrides` 和 `luna-ui::theme_variations`。
+'''
+source = "8d9677e94ab34c51"
 
 ["luna.ui.api.v1.range_set"]
 summary = "设置数值控件 `node`（任何带 `luna-ui::UiRange` 的 UI 节点）及与它共享范围的控件的值，按范围的规则吸附、取整和限制。"
