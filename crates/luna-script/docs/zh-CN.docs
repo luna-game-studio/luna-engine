@@ -23,7 +23,7 @@ source = "dc61c5fba6679fd3"
 summary = "以 agent 的身份用脚本驱动引擎：找到所需的内容，阅读它的 TypeScript 声明，再用 script.eval 运行 JavaScript。"
 keywords = ["脚本", "自动化", "脚本驱动", "智能体"]
 goal = '''
-用几行 JavaScript 读取和修改运行中的引擎。App 将 `ScriptSettings.eval` 设为 1 后，调试器可用。
+用几行 JavaScript 读取和修改运行中的引擎。App 设置 `ScriptSettings.eval = 1` 后，调试器可用。
 '''
 steps = [
     "用 `docs.search`（桥接器的 `luna_search`）找到需要的模块、组件或 API 表。",
