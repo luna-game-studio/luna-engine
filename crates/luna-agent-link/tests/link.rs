@@ -203,8 +203,7 @@ fn an_agent_s_script_list_has_interpreted_time_and_the_channel_s_copy_does_not()
     let link = bind(&rt, 0);
     let mut app = app_linked_to(link.local_addr().port());
     app.add_module(luna_script::ScriptHost).unwrap();
-    let manifest =
-        r#"{"module": {"name": "t.timed", "version": "0.1.0", "script": "main.js"}}"#;
+    let manifest = r#"{"module": {"name": "t.timed", "version": "0.1.0", "script": "main.js"}}"#;
     luna_script::load_files(&mut app, manifest, [("main.js", "")]).unwrap();
     run_until(&mut app, "the catalog", |_| {
         has_capability(&link, "script.list")
