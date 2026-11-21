@@ -1896,9 +1896,8 @@ fn parse_files(m: &ModuleDocs, root: Option<&Path>, markdown: bool) -> Parsed {
 /// entries read from its directory.
 #[cfg(not(target_arch = "wasm32"))]
 fn markdown_and_tables(files: Vec<(String, String)>, declared: &Declared, docs: &mut Parsed) {
-    let (tables, markdown): (Vec<_>, Vec<_>) = files
-        .iter()
-        .partition(|(name, _)| name.ends_with(".docs"));
+    let (tables, markdown): (Vec<_>, Vec<_>) =
+        files.iter().partition(|(name, _)| name.ends_with(".docs"));
     // Each file parses on its own, so a large directory parses on rayon's pool too.
     let parsed = par_map(&markdown, |(name, text)| match reference_kind(name) {
         None => Err(Box::new(parse_operation(text))),

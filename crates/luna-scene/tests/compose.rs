@@ -254,8 +254,7 @@ Transform = { scale = [2, 2, 2] }
 fn a_part_path_that_matches_nothing_is_an_error() {
     let mut app = app();
     prefab(&mut app, CRATE, "prefabs/crate.scene");
-    let instance =
-        "[[entity]]\nname = \"crate_1\"\nfrom = \"@prefabs/crate.scene#q5p7tre7gk\"\n";
+    let instance = "[[entity]]\nname = \"crate_1\"\nfrom = \"@prefabs/crate.scene#q5p7tre7gk\"\n";
     let err = error(
         &mut app,
         &format!("[scene]\n\n{instance}\n[[entity]]\nname = \"crate_1/knob\"\nTint = {{}}\n"),

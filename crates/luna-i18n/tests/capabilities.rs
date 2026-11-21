@@ -50,10 +50,7 @@ source = "{START}"
 fn menu(test: &str) -> luna_app::App {
     let mut app = app_with(
         test,
-        &[
-            ("strings/en.strings", EN),
-            ("strings/zh-CN.strings", &zh()),
-        ],
+        &[("strings/en.strings", EN), ("strings/zh-CN.strings", &zh())],
     );
     app.add_module(luna_test_i18n_module::TablesModule).unwrap();
     app

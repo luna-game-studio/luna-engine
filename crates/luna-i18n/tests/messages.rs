@@ -21,10 +21,7 @@ source = "fccfa08c64f60f96"
 fn keys(test: &str) -> luna_app::App {
     app_with(
         test,
-        &[
-            ("strings/en.strings", EN),
-            ("strings/zh-CN.strings", ZH),
-        ],
+        &[("strings/en.strings", EN), ("strings/zh-CN.strings", ZH)],
     )
 }
 
@@ -177,10 +174,7 @@ source = "17daee23de349f3a"
 text = "物理"
 source = "e753b5a329756301"
 "#;
-    let files = [
-        ("strings/en.strings", en),
-        ("strings/zh-CN.strings", zh),
-    ];
+    let files = [("strings/en.strings", en), ("strings/zh-CN.strings", zh)];
     let mut app = app_with("message-arg", &files);
     let settings = |app: &luna_app::App, title: &str| {
         luna_i18n::resolve(
@@ -200,10 +194,7 @@ source = "e753b5a329756301"
 fn right_to_left_text_in_a_left_to_right_message_is_isolated_and_chinese_is_not() {
     let en = "[joined]\ntext = \"{name} joined with {n} keys\"\n";
     let ar = "[joined]\ntext = \"انضم {name} مع {n} مفاتيح\"\nsource = \"0\"\n";
-    let files = [
-        ("strings/en.strings", en),
-        ("strings/ar.strings", ar),
-    ];
+    let files = [("strings/en.strings", en), ("strings/ar.strings", ar)];
     let mut app = app_with("isolate", &files);
     let joined =
         |app: &luna_app::App, name: &str| text(&app.registry, "joined", args! { name: name, n: 3 });

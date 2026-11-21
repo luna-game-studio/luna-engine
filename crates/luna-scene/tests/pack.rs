@@ -173,10 +173,7 @@ mod mounts {
             luna_scene::load_asset(&mut app.registry, id, "").unwrap(),
             asset
         );
-        assert_eq!(
-            luna_scene::find_path(&app.registry, "a.scene"),
-            Some(asset)
-        );
+        assert_eq!(luna_scene::find_path(&app.registry, "a.scene"), Some(asset));
         let t = app.registry.get::<Transform>(asset).unwrap();
         assert_eq!(t.translation, [2.0, 0.0, 0.0], "the later mount wins");
         assert!(

@@ -110,10 +110,7 @@ fn text_to_binary_to_text_gives_the_same_text() {
     let root = root(&mut app);
     let args = json!({ "root": root.to_bits(), "path": "demo.scene" });
     let out = app.invoke("scene.save", args).unwrap();
-    assert_eq!(
-        out,
-        json!({ "path": "demo.scene", "id": "4nqfxpn5nv" })
-    );
+    assert_eq!(out, json!({ "path": "demo.scene", "id": "4nqfxpn5nv" }));
     let saved = std::fs::read_to_string(dir.join("demo.scene")).unwrap();
     assert_eq!(
         saved, SCENE,

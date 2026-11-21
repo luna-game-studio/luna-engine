@@ -23,10 +23,7 @@ source = "87e8621085cbb69a"
 fn menu(test: &str) -> luna_app::App {
     app_with(
         test,
-        &[
-            ("strings/en.strings", EN),
-            ("strings/zh-CN.strings", ZH),
-        ],
+        &[("strings/en.strings", EN), ("strings/zh-CN.strings", ZH)],
     )
 }
 
@@ -83,10 +80,7 @@ fn zh_zh_hans_zh_sg_and_zh_hans_cn_reach_zh_cn() {
 fn a_posix_tag_is_refused_naming_its_bcp47_form() {
     let root = project(
         "posix",
-        &[
-            ("strings/en.strings", EN),
-            ("strings/zh_CN.strings", ZH),
-        ],
+        &[("strings/en.strings", EN), ("strings/zh_CN.strings", ZH)],
     );
     start_log();
     let mut app = app(&root);
@@ -247,10 +241,7 @@ source = "923910ae231f594f"
 text = "{value}%"
 source = "37a2bc9172b6fd67"
 "#;
-    let files = [
-        ("strings/en.strings", en),
-        ("strings/zh-CN.strings", zh),
-    ];
+    let files = [("strings/en.strings", en), ("strings/zh-CN.strings", zh)];
     let mut app = app_with("stale", &files);
     switch(&mut app, "zh-CN");
     assert_eq!(text(&app.registry, "menu.start"), "开始");

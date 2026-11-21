@@ -995,10 +995,7 @@ fn a_cache_entry_cooked_for_another_platform_is_not_taken_by_the_fast_path() {
 #[test]
 fn entity_files_and_failed_imports_are_never_unloaded() {
     let files = [
-        (
-            "red.paint",
-            "[paint]\nid = \"e4k62kd2pa\"\nPaint = {}\n",
-        ),
+        ("red.paint", "[paint]\nid = \"e4k62kd2pa\"\nPaint = {}\n"),
         ("empty.txt", ""),
     ];
     let root = project("kept", &files);
@@ -1077,10 +1074,7 @@ fn asset_stats_reports_bytes_per_payload_blob_states_and_counters() {
         ("a.txt", "hello"),
         ("b.txt", "hi there"),
         ("c.txt", "c"),
-        (
-            "red.paint",
-            "[paint]\nid = \"e4k62kd2pa\"\nPaint = {}\n",
-        ),
+        ("red.paint", "[paint]\nid = \"e4k62kd2pa\"\nPaint = {}\n"),
     ];
     let root = project("stats", &files);
     let mut app = app(&root);
@@ -1134,10 +1128,7 @@ fn asset_list_reports_ready_warm_unloaded_failed_and_not_loaded() {
             "never.txt.import",
             "[import]\nid = \"w84e430t70\"\nimporter = \"game.text\"\n",
         ),
-        (
-            "red.paint",
-            "[paint]\nid = \"e4k62kd2pa\"\nPaint = {}\n",
-        ),
+        ("red.paint", "[paint]\nid = \"e4k62kd2pa\"\nPaint = {}\n"),
     ];
     let root = project("list", &files);
     let mut app = app(&root);

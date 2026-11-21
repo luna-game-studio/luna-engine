@@ -89,10 +89,7 @@ fn the_demo_runs_from_its_web_pack_alone() {
             "{path} ({kind}) in {paths:?}"
         );
     }
-    assert!(
-        !paths.iter().any(|p| p.0.ends_with(".import")),
-        "{paths:?}"
-    );
+    assert!(!paths.iter().any(|p| p.0.ends_with(".import")), "{paths:?}");
 
     // The browser's App: the project and everything else from the pack, the demo's modules
     // without the sources the native binary imports.

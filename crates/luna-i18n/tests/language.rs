@@ -12,10 +12,7 @@ use luna_i18n::{I18N, I18nModule, I18nSettings, LanguageChanged, language, langu
 use luna_scene::{AssetsModule, SceneModule};
 
 const FILES: [(&str, &str); 2] = [
-    (
-        "strings/en.strings",
-        "[menu.start]\ntext = \"Start\"\n",
-    ),
+    ("strings/en.strings", "[menu.start]\ntext = \"Start\"\n"),
     (
         "strings/zh-CN.strings",
         "[menu.start]\ntext = \"开始\"\nsource = \"87e8621085cbb69a\"\n",

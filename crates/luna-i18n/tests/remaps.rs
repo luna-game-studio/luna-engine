@@ -208,10 +208,7 @@ fn a_remap_to_an_asset_that_is_itself_remapped_fails_the_check_and_is_left_out()
 #[test]
 fn a_target_added_to_the_project_is_shown_once_the_index_has_it() {
     let zh = "[assets]\n\"@textures/title.png\" = \"@textures/title.fr.png\"\n";
-    let tables = [
-        ("strings/en.strings", EN),
-        ("strings/zh-CN.strings", zh),
-    ];
+    let tables = [("strings/en.strings", EN), ("strings/zh-CN.strings", zh)];
     let root = remap_project("added", &tables);
     let mut app = app(&root);
     switch(&mut app, "zh-CN");
