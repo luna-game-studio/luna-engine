@@ -241,7 +241,6 @@ pub fn grab_window_focus(registry: &mut Registry, w: Option<Entity>, cause: u32)
 /// with `root` among its parent windows starts closing (Godot's `Popup::_parent_focused`).
 fn focus_entered(registry: &mut Registry, root: Entity, cause: u32) {
     signal(registry, "window_focus_entered", root, cause);
-    crate::widgets::dialog::parent_focused(registry, root, cause);
     for p in stack(registry) {
         let s = window_state(registry, p);
         if !s.popped_up
@@ -305,9 +304,6 @@ pub fn sync_windows(registry: &mut Registry, cause: u32) {
 }
 
 fn show(registry: &mut Registry, w: Entity, cause: u32) {
-    if crate::widgets::file_dialog::popup_native(registry, w) {
-        return;
-    }
     let popup = registry.get::<UiPopup>(w).is_some();
     let s = UiWindowState {
         safe_rect: [0.0; 4],
@@ -331,7 +327,6 @@ fn show(registry: &mut Registry, w: Entity, cause: u32) {
     } else {
         grab_window_focus(registry, Some(w), cause);
     }
-    crate::widgets::dialog::shown(registry, w);
     signal(registry, "visibility_changed", w, cause);
 }
 
@@ -400,6 +395,5 @@ pub fn request_close(registry: &mut Registry, w: Entity, cause: u32) {
     if registry.get::<UiPopup>(w).is_some() {
         close_popup(registry, w, HIDE_REASON_UNFOCUSED);
     }
-    crate::widgets::dialog::close_requested(registry, w, cause);
     signal(registry, "close_requested", w, cause);
 }

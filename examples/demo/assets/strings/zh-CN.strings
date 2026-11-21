@@ -22,44 +22,6 @@ source = "8749e34f06eb9522"
 
 # 侧面板的选项卡。
 
-[demo.tab.controls]
-text = "控件"
-source = "7c1d7242b0508ca9"
-
-[demo.tab.static]
-text = "静态"
-source = "16ce34c183342da7"
-
-[demo.tab.layout]
-text = "布局"
-source = "c20b98b24532bffb"
-
-[demo.tab.lists]
-text = "列表"
-source = "38498a7043dc1d37"
-
-[demo.tab.texts]
-text = "文本"
-source = "5eecce590bab4764"
-
-[demo.tab.graph]
-text = "节点图"
-source = "30e59ad5da6e6d5a"
-
-[demo.tab.views]
-text = "视图"
-source = "808ea9ad97a1f408"
-
-[demo.tab.colour]
-text = "颜色"
-source = "93bd8706f8b45679"
-
-[demo.dialog.drop_spheres]
-other = "再往场景里投放 {count} 个球体？"
-source = "90c472418f4eb77c"
-
-# “控件”选项卡。
-
 [demo.controls.buttons]
 text = "按钮"
 source = "a306cbe20a314545"
@@ -104,86 +66,6 @@ source = "b4740cb3b883f498"
 text = "在此输入"
 source = "603dccc670c7da3c"
 
-[demo.controls.menus]
-text = "菜单"
-source = "71b2c2e8a70e5b22"
-
-[demo.controls.small]
-text = "小"
-source = "a50617c31403b451"
-
-[demo.controls.medium]
-text = "中等"
-source = "f9d1c70766c0fefa"
-
-[demo.controls.large]
-text = "大"
-source = "150b31b1bf483c0d"
-
-[demo.controls.menu_button]
-text = "菜单按钮"
-source = "eff8bc76fd1f8f0d"
-
-[demo.controls.drop_box]
-text = "投放一个箱子"
-source = "e397e566aa4c7602"
-
-[demo.controls.show_grid]
-text = "显示网格"
-source = "a0a58b4113453395"
-
-[demo.controls.quality]
-text = "质量"
-source = "64ca14a411bb4bf1"
-
-[demo.controls.fast]
-text = "快速"
-source = "c1deabbf60b2dc0d"
-
-[demo.controls.fine]
-text = "精细"
-source = "7cee3ebf39c04833"
-
-[demo.controls.recent]
-text = "最近打开"
-source = "6e46274243acdf9a"
-
-# “控件”选项卡中菜单栏的菜单。
-
-[demo.menu.scene]
-text = "场景"
-source = "5c5b7e50e46733f2"
-
-[demo.menu.new]
-text = "新建"
-source = "185158eb1cff3942"
-
-[demo.menu.open]
-text = "打开"
-source = "b529c4fa0fbac0af"
-
-[demo.menu.save]
-text = "保存"
-source = "09de1f1d94a754fe"
-
-[demo.menu.view]
-text = "视图"
-source = "d1463147110e2206"
-
-[demo.menu.wireframe]
-text = "线框"
-source = "791851880a1b4af0"
-
-[demo.menu.lights]
-text = "灯光"
-source = "667cad4fe8127668"
-
-[demo.menu.physics]
-text = "物理"
-source = "e753b5a329756301"
-
-# “静态”选项卡。
-
 [demo.static.widgets]
 text = "静态控件"
 source = "dbe44f5b8ec957ea"
@@ -222,122 +104,6 @@ source = "584ec5cd90b98831"
 text = "可滚动长列表的第 {index} 行"
 source = "25648794f4217125"
 
-[demo.layout.split]
-text = "分割容器"
-source = "b1626fa936ddee1f"
-
-[demo.layout.left]
-text = "左窗格"
-source = "17ff01661dc1ed27"
-
-[demo.layout.right]
-text = "右窗格"
-source = "6cad06768d218249"
-
-[demo.layout.foldables]
-text = "可折叠容器"
-source = "103493e36a7f1df9"
-
-[demo.layout.settings]
-text = "{title}设置"
-source = "17daee23de349f3a"
-
-[demo.layout.physics]
-text = "物理"
-source = "e753b5a329756301"
-
-[demo.layout.rendering]
-text = "渲染"
-source = "aa663c8a06468d3e"
-
-[demo.layout.audio]
-text = "音频"
-source = "1dd4a494f1e87a0c"
-
-[demo.layout.tab_bar]
-text = "选项卡栏"
-source = "1790b30545f21492"
-
-[demo.layout.tab.scene]
-text = "场景"
-source = "5c5b7e50e46733f2"
-
-[demo.layout.tab.physics]
-text = "物理"
-source = "e753b5a329756301"
-
-[demo.layout.tab.lights]
-text = "灯光"
-source = "667cad4fe8127668"
-
-# “列表”选项卡。
-
-[demo.lists.item_list]
-text = "条目列表"
-source = "7072b9b374f01d5f"
-
-[demo.lists.sphere]
-text = "球体"
-source = "26382ad0a665c154"
-
-[demo.lists.box]
-text = "箱子"
-source = "f78dc3eb0af8d7ad"
-
-[demo.lists.capsule]
-text = "胶囊体"
-source = "48453ac640fad8af"
-
-[demo.lists.cloth]
-text = "布料"
-source = "94c04cfbee3bf6ba"
-
-[demo.lists.hair]
-text = "毛发"
-source = "d6d429f3da3f01cb"
-
-[demo.lists.tree]
-text = "树"
-source = "12b53e58e0fe87bf"
-
-[demo.lists.node]
-text = "节点"
-source = "526a4905ca6bccb3"
-
-[demo.lists.visible]
-text = "可见"
-source = "d4468c9fabe41b82"
-
-[demo.lists.scene]
-text = "场景"
-source = "5c5b7e50e46733f2"
-
-[demo.lists.bodies]
-text = "刚体"
-source = "1df1bab34d9ded2d"
-
-[demo.lists.ground]
-text = "地面"
-source = "a211beb5a7287bf2"
-
-[demo.lists.pyramid]
-text = "金字塔"
-source = "cc0d4f0690fd6d9c"
-
-[demo.lists.lights]
-text = "灯光"
-source = "667cad4fe8127668"
-
-[demo.lists.sun]
-text = "太阳"
-source = "87d664eb5bdb326a"
-
-[demo.lists.lamps]
-text = "灯"
-source = "ed5124b239b3fced"
-
-# “文本”选项卡。
-
 [demo.texts.rich]
 text = "富文本"
 source = "a3d53f6067302473"
@@ -354,34 +120,6 @@ source = "09c75ff9b1b61383"
 text = "多行文本框"
 source = "9fc005a86b3c509b"
 
-[demo.texts.code_edit]
-text = "代码编辑框"
-source = "199e6b089c23572d"
-
-# “节点图”选项卡。
-
-[demo.graph.input]
-text = "输入"
-source = "3adabbb6020c6f06"
-
-[demo.graph.mix]
-text = "混合"
-source = "106d3ceb18bf23ba"
-
-[demo.graph.output]
-text = "输出"
-source = "f293605db1010e48"
-
-[demo.graph.port]
-text = "{title}端口"
-source = "fef2391ede392dcc"
-
-[demo.graph.sources]
-text = "来源"
-source = "9f7f002f6183bd82"
-
-# “视图”选项卡。
-
 [demo.views.sub_viewport]
 text = "子视口：第二台相机"
 source = "8bcd6475db4784b5"
@@ -389,7 +127,3 @@ source = "8bcd6475db4784b5"
 [demo.views.video]
 text = "视频播放器"
 source = "e234f243dbf5629b"
-
-[demo.views.joystick]
-text = "虚拟摇杆"
-source = "49bb6349ab4ed798"

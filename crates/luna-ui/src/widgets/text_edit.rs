@@ -24,17 +24,12 @@ use crate::text::TEXT_BLOB;
 use crate::*;
 
 pub(crate) mod draw;
-pub mod gutters;
 pub(crate) mod keys;
 pub(crate) mod mouse;
 pub mod view;
 
-pub use gutters::*;
 pub use keys::{text_edit_copy, text_edit_cut, text_edit_paste};
-pub use mouse::{
-    text_edit_hovered_gutter, text_edit_is_dragging_cursor, text_edit_menu_option,
-    text_edit_paste_primary,
-};
+pub use mouse::{text_edit_is_dragging_cursor, text_edit_menu_option, text_edit_paste_primary};
 pub use view::*;
 
 /// Blob of a text edit's carets: per caret five little-endian `u32`s (line, column, selection
@@ -45,12 +40,6 @@ pub const WORD_SEPARATORS_BLOB: &str = "luna-ui::word_separators";
 /// Blob of the text a text edit highlights as search results (UTF-8), matched as
 /// `UiTextArea::search_flags` say.
 pub const SEARCH_TEXT_BLOB: &str = "luna-ui::search_text";
-/// Blob of a text edit's highlighter colours (Godot's syntax highlighter output): records of
-/// line and column (little-endian `u32`s) and an RGBA colour (four `f32`s), sorted by line and
-/// column; each colours its line from its column to the next record. A highlighter system
-/// writes it again when `lines_edited_from` reports changed lines.
-pub const HIGHLIGHTS_BLOB: &str = "luna-ui::highlights";
-
 /// [`TextEditAction`] actions.
 pub const ACTION_UNDO: u32 = 0;
 pub const ACTION_REDO: u32 = 1;
@@ -90,7 +79,7 @@ component! {
     /// says, wrapped rows indented like their line (`indent_wrapped_lines`), scrolling past the
     /// last line (`scroll_past_end_of_file`), smoothly at `v_scroll_speed` rows a second
     /// (`scroll_smooth`), the minimum size growing with the text (`fit_content_width`,
-    /// `fit_content_height`), the minimap (`minimap_draw`, `minimap_width`), highlights of the
+    /// `fit_content_height`), highlights of the
     /// caret's line and of the selected word's occurrences, tab, space and control char marks,
     /// and the caret's look (`caret_type`, `CARET_TYPE_*`; blinking every
     /// `caret_blink_interval` seconds while `caret_blink`; drawn while not editable with
@@ -100,10 +89,7 @@ component! {
     /// replaces chars while `overtype` (Insert toggles it), a right click moves the caret first
     /// (`caret_move_on_right_click`), copying or cutting with nothing selected takes whole lines
     /// (`empty_selection_clipboard`); the `luna-ui::search_text` blob is highlighted as
-    /// `search_flags` (`luna_text::SEARCH_*`) say, the text coloured as the
-    /// `luna-ui::highlights` blob says. Gutters are the `luna-ui::gutters` blob, what lines show
-    /// in them the `luna-ui::line_gutters` blob, line colours the `luna-ui::line_backgrounds`
-    /// blob.
+    /// `search_flags` (`luna_text::SEARCH_*`) say.
     ///
     /// `luna.ui` writes the rest: the `version` of the last edit, the version tagged as saved,
     /// whether there is something to undo or redo, and the `selection_mode`
@@ -113,7 +99,6 @@ component! {
         pub saved_version: u32,
         pub tab_size: u32,
         pub search_flags: u32,
-        pub minimap_width: i32,
         pub v_scroll_speed: f32,
         pub caret_blink_interval: f32,
         pub wrap_mode: u8,
@@ -132,7 +117,6 @@ component! {
         pub scroll_smooth: bool,
         pub fit_content_width: bool,
         pub fit_content_height: bool,
-        pub minimap_draw: bool,
         pub highlight_current_line: bool,
         pub highlight_all_occurrences: bool,
         pub draw_tabs: bool,
@@ -152,7 +136,6 @@ impl Default for UiTextArea {
             saved_version: 0,
             tab_size: 4,
             search_flags: 0,
-            minimap_width: 80,
             v_scroll_speed: 80.0,
             caret_blink_interval: 0.65,
             wrap_mode: WRAP_NONE,
@@ -171,7 +154,6 @@ impl Default for UiTextArea {
             scroll_smooth: false,
             fit_content_width: false,
             fit_content_height: false,
-            minimap_draw: false,
             highlight_current_line: false,
             highlight_all_occurrences: false,
             draw_tabs: false,
@@ -186,7 +168,7 @@ impl Default for UiTextArea {
 }
 
 component! {
-    /// Input of `luna.ui.text_edit.v1` `select`.
+    /// Input of `luna.ui.text_edit.v2` `select`.
     #[derive(Default)]
     pub struct TextEditSelect {
         pub node: Option<Entity>,
@@ -199,20 +181,20 @@ component! {
 }
 
 component! {
-    /// Input of `luna.ui.text_edit.v1` `add_caret`.
+    /// Input of `luna.ui.text_edit.v2` `add_caret`.
     #[derive(Default)]
     pub struct TextEditAddCaret { pub node: Option<Entity>, pub line: i32, pub column: i32 }
 }
 
 component! {
-    /// Output of `luna.ui.text_edit.v1` `add_caret`: the new caret's index, -1 when none was
+    /// Output of `luna.ui.text_edit.v2` `add_caret`: the new caret's index, -1 when none was
     /// added.
     #[derive(Default)]
     pub struct TextEditCaretIndex { pub index: i32 }
 }
 
 component! {
-    /// Input of `luna.ui.text_edit.v1` `remove_text`.
+    /// Input of `luna.ui.text_edit.v2` `remove_text`.
     #[derive(Default)]
     pub struct TextEditRange {
         pub node: Option<Entity>,
@@ -224,37 +206,13 @@ component! {
 }
 
 component! {
-    /// Input of `luna.ui.text_edit.v1` `action`.
+    /// Input of `luna.ui.text_edit.v2` `action`.
     #[derive(Default)]
     pub struct TextEditAction { pub node: Option<Entity>, pub action: u32 }
 }
 
 component! {
-    /// Input of `luna.ui.text_edit.v1` `add_gutter`.
-    #[derive(Default)]
-    pub struct TextEditGutterAt { pub node: Option<Entity>, pub at: i32 }
-}
-
-component! {
-    /// Output of `luna.ui.text_edit.v1` `add_gutter`: the new gutter's index.
-    #[derive(Default)]
-    pub struct TextEditGutterIndex { pub index: i32 }
-}
-
-component! {
-    /// Input of `luna.ui.text_edit.v1` `remove_gutter`.
-    #[derive(Default)]
-    pub struct TextEditGutter { pub node: Option<Entity>, pub gutter: i32 }
-}
-
-component! {
-    /// Input of `luna.ui.text_edit.v1` `merge_gutters`.
-    #[derive(Default)]
-    pub struct TextEditLines { pub node: Option<Entity>, pub from_line: i32, pub to_line: i32 }
-}
-
-component! {
-    /// Input of `luna.ui.text_edit.v1` `clipboard`: `op` is a `CLIPBOARD_*` operation.
+    /// Input of `luna.ui.text_edit.v2` `clipboard`: `op` is a `CLIPBOARD_*` operation.
     #[derive(Default)]
     pub struct TextEditClipboard { pub node: Option<Entity>, pub op: u32 }
 }
@@ -266,15 +224,15 @@ pub const CLIPBOARD_PASTE: u32 = 2;
 pub const CLIPBOARD_PASTE_PRIMARY: u32 = 3;
 
 component! {
-    /// Output of the `luna.ui.text_edit.v1` entries that return nothing.
+    /// Output of the `luna.ui.text_edit.v2` entries that return nothing.
     #[derive(Default)]
     pub struct TextEditDone {}
 }
 
 luna_app::api! {
-    /// Typed calls into `luna.ui.text_edit.v1`: selections, carets, removing text and the
+    /// Typed calls into `luna.ui.text_edit.v2`: selections, carets, removing text and the
     /// editing actions from any module.
-    pub mod text_edit_api = "luna.ui.text_edit.v1", minor 1 {
+    pub mod text_edit_api = "luna.ui.text_edit.v2", minor 0 {
         0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
             fn select(TextEditSelect) -> TextEditDone;
         1 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
@@ -283,18 +241,12 @@ luna_app::api! {
             fn remove_text(TextEditRange) -> TextEditDone;
         3 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
             fn action(TextEditAction) -> TextEditDone;
-        4 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
-            fn add_gutter(TextEditGutterAt) -> TextEditGutterIndex;
-        5 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
-            fn remove_gutter(TextEditGutter) -> TextEditDone;
-        6 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
-            fn merge_gutters(TextEditLines) -> TextEditDone;
-        7 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+        4 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
             fn clipboard(TextEditClipboard) -> TextEditDone;
     }
 }
 
-/// Provides `luna.ui.text_edit.v1`.
+/// Provides `luna.ui.text_edit.v2`.
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
     ctx.provide(text_edit_api::table(), entry)
 }
@@ -353,24 +305,6 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
             }
         }
         4 => {
-            let (i, w, e) = input!(TextEditGutterAt);
-            let index = gutters::text_edit_add_gutter(w, e, i.at as i64).map_or(-1, |g| g as i32);
-            return call.output(&TextEditGutterIndex { index });
-        }
-        5 => {
-            let (i, w, e) = input!(TextEditGutter);
-            if i.gutter < 0 || !gutters::text_edit_remove_gutter(w, e, i.gutter as usize) {
-                return INVALID;
-            }
-        }
-        6 => {
-            let (i, w, e) = input!(TextEditLines);
-            if i.from_line < 0 || i.to_line < 0 {
-                return INVALID;
-            }
-            gutters::text_edit_merge_gutters(w, e, i.from_line as usize, i.to_line as usize);
-        }
-        7 => {
             let (i, w, e) = input!(TextEditClipboard);
             match i.op {
                 CLIPBOARD_CUT => keys::cut(w, e, CAUSE_API),
@@ -425,9 +359,6 @@ pub(crate) struct Area {
     text: Vec<u8>,
     carets: Vec<u8>,
     deselect_on_focus_loss: bool,
-    /// The `luna-ui::line_gutters` and `luna-ui::line_backgrounds` bytes last seen.
-    line_gutters: Vec<u8>,
-    line_backgrounds: Vec<u8>,
     pub(crate) state: AreaState,
 }
 
@@ -437,12 +368,8 @@ pub(crate) struct AreaState {
     pub(crate) view: view::ViewState,
     pub(crate) keys: keys::KeyState,
     pub(crate) mouse: mouse::MouseState,
-    pub(crate) gutters: gutters::GutterState,
     /// When the caret blink last restarted (seconds).
     pub(crate) blink_reset: f64,
-    /// The first line the minimap shows, kept after layout for drawing.
-    pub(crate) minimap_first: usize,
-    pub(crate) code: super::code_edit::CodeState,
 }
 
 /// The text edits' buffers and undo histories (module memory kept in the Registry, rebuilt from
@@ -460,13 +387,8 @@ pub(crate) fn register(registry: &mut Registry) {
     registry.register::<UiTextArea>();
     registry.register_blob(CARETS_BLOB);
     registry.register_blob(WORD_SEPARATORS_BLOB);
-    registry.register_blob(gutters::GUTTERS_BLOB);
-    registry.register_blob(gutters::LINE_GUTTERS_BLOB);
-    registry.register_blob(gutters::LINE_BACKGROUNDS_BLOB);
     registry.register_blob(SEARCH_TEXT_BLOB);
-    registry.register_blob(HIGHLIGHTS_BLOB);
     registry.register::<draw::UiTextEditPaint>();
-    super::code_edit::register(registry);
 }
 
 /// Defines the kind `text_edit` when it is missing.
@@ -486,7 +408,6 @@ pub(crate) fn define_kinds(registry: &mut Registry) {
             (UiTextEdit::default(), UiTextArea::default(), mouse, focus),
         );
     }
-    super::code_edit::define_kinds(registry);
 }
 
 fn carets_bytes(carets: &[Caret]) -> Vec<u8> {
@@ -568,7 +489,6 @@ pub(crate) fn with_area<R>(
     let mut area = load(registry, e)?;
     let r = measured(registry, e, &mut area, f);
     let happened = area.buffer.take_events();
-    gutters::follow_lines(&mut area.state.gutters, &happened);
     store(registry, e, area);
     report(registry, e, happened, CAUSE_API);
     Some(r)
@@ -582,26 +502,6 @@ pub(crate) fn state<R>(
 ) -> Option<R> {
     let areas = AREAS.read(registry)?;
     areas.areas.get(&e).map(|a| f(&a.state))
-}
-
-/// Reads text edit `e`'s buffer and state as last stored; `None` if it has none yet.
-pub(crate) fn peek<R>(
-    registry: &Registry,
-    e: Entity,
-    f: impl FnOnce(&MultilineBuffer, &AreaState) -> R,
-) -> Option<R> {
-    let areas = AREAS.read(registry)?;
-    areas.areas.get(&e).map(|a| f(&a.buffer, &a.state))
-}
-
-/// Text edit `e`'s model as last stored, without syncing it; `None` if it has none yet.
-pub(crate) fn area_mut<R>(
-    registry: &mut Registry,
-    e: Entity,
-    f: impl FnOnce(&mut Area) -> R,
-) -> Option<R> {
-    let mut areas = AREAS.write(registry)?;
-    areas.areas.get_mut(&e).map(f)
 }
 
 /// Text edit `e`'s model, in step with its components and blobs (applied silently).
@@ -618,16 +518,6 @@ fn load(registry: &mut Registry, e: Entity) -> Option<Area> {
     AREAS.put(registry, areas);
     let (text, carets) = (blob(registry, e, TEXT_BLOB), blob(registry, e, CARETS_BLOB));
     let separators = blob(registry, e, WORD_SEPARATORS_BLOB);
-    let cells = blob(registry, e, gutters::LINE_GUTTERS_BLOB);
-    if cells != area.line_gutters {
-        area.state.gutters.cells = gutters::cells_from(&cells);
-        area.line_gutters = cells;
-    }
-    let backgrounds = blob(registry, e, gutters::LINE_BACKGROUNDS_BLOB);
-    if backgrounds != area.line_backgrounds {
-        area.state.gutters.backgrounds = gutters::backgrounds_from(&backgrounds);
-        area.line_backgrounds = backgrounds;
-    }
     let b = &mut area.buffer;
     b.editable = te.editable;
     b.mid_grapheme = te.caret_mid_grapheme;
@@ -639,7 +529,7 @@ fn load(registry: &mut Registry, e: Entity) -> Option<Area> {
         SELECTION_MODE_LINE => SelectionMode::Line,
         _ => SelectionMode::None,
     };
-    let tab = super::code_edit::tab_size(registry, e).unwrap_or(ta.tab_size);
+    let tab = ta.tab_size;
     let _ = b.set_tab_size(if tab == 0 { 4 } else { tab as usize });
     let custom = String::from_utf8_lossy(&separators);
     let custom = ta.use_custom_word_separators.then_some(custom.as_ref());
@@ -686,10 +576,8 @@ fn load(registry: &mut Registry, e: Entity) -> Option<Area> {
             t.merge_overlapping_carets();
         });
     }
-    super::code_edit::load(registry, e, &mut area);
     // Raw writes emit nothing.
-    let raw = area.buffer.take_events();
-    gutters::follow_lines(&mut area.state.gutters, &raw);
+    area.buffer.take_events();
     Some(area)
 }
 
@@ -698,14 +586,7 @@ fn store(registry: &mut Registry, e: Entity, mut area: Area) {
     let b = &area.buffer;
     area.text = b.text().into_bytes();
     area.carets = carets_bytes(b.carets());
-    area.line_gutters = gutters::cells_bytes(&area.state.gutters.cells);
-    area.line_backgrounds = gutters::backgrounds_bytes(&area.state.gutters.backgrounds);
-    for (name, bytes) in [
-        (TEXT_BLOB, &area.text),
-        (CARETS_BLOB, &area.carets),
-        (gutters::LINE_GUTTERS_BLOB, &area.line_gutters),
-        (gutters::LINE_BACKGROUNDS_BLOB, &area.line_backgrounds),
-    ] {
+    for (name, bytes) in [(TEXT_BLOB, &area.text), (CARETS_BLOB, &area.carets)] {
         let id = registry.register_blob(name);
         if registry.blob(e, id).unwrap_or_default() != bytes.as_slice() {
             registry.set_blob(e, id, bytes.clone());
@@ -724,7 +605,6 @@ fn store(registry: &mut Registry, e: Entity, mut area: Area) {
             registry.insert(e, (new,));
         }
     }
-    super::code_edit::store(registry, e, &mut area);
     let mut areas = AREAS.take(registry).unwrap_or_default();
     areas.areas.insert(e, area);
     AREAS.put(registry, areas);
@@ -761,7 +641,6 @@ pub(crate) fn edit_caused<R>(
         // Input shows the caret again (Godot's `_reset_caret_blink_timer`).
         area.state.blink_reset = now(registry);
     }
-    gutters::follow_lines(&mut area.state.gutters, &happened);
     store(registry, e, area);
     report(registry, e, happened, cause);
     Some(r)
@@ -784,7 +663,6 @@ pub fn text_edit_buffer(registry: &mut Registry, e: Entity) -> Option<MultilineB
 }
 
 fn report(registry: &mut Registry, e: Entity, happened: Vec<TextEvent>, cause: u32) {
-    super::code_edit::follow(registry, e, &happened, cause);
     for ev in happened {
         match ev {
             TextEvent::LinesEdited(from, to) => {
@@ -808,7 +686,6 @@ fn report(registry: &mut Registry, e: Entity, happened: Vec<TextEvent>, cause: u
                 }
                 AREAS.put(registry, areas);
             }
-            TextEvent::LineMovedDown(_) | TextEvent::LinesCleared => {}
         }
     }
 }
@@ -837,8 +714,6 @@ pub(crate) fn sync(registry: &mut Registry) {
             keys::tick(registry, e);
             view::tick(registry, e);
             mouse::tick(registry, e);
-            super::code_edit::tick(registry, e);
-            super::highlighter::tick(registry, e);
         }
         if let Some(area) = load(registry, e) {
             store(registry, e, area);

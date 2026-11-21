@@ -107,8 +107,6 @@ pub(crate) fn has_point(registry: &Registry, e: Entity, p: [f32; 2]) -> bool {
     let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
     local(registry, e, p).is_some_and(|[x, y]| {
         widgets::button::mask_hit(registry, e, [x, y])
-            .or_else(|| widgets::foldable::has_point(registry, e, [x, y]))
-            .or_else(|| widgets::graph_frame::has_point(registry, e, [x, y]))
             .unwrap_or(x >= 0.0 && y >= 0.0 && x < size[0] && y < size[1])
     })
 }

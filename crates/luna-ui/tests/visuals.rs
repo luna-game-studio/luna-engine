@@ -63,27 +63,6 @@ fn a_new_texture_emits_texture_changed_and_the_same_one_does_not() {
 }
 
 #[test]
-fn a_reference_rect_is_a_red_one_pixel_editor_only_outline_with_no_minimum() {
-    let mut ui = UiTestApp::new();
-    let root = ui.root;
-    let r = ui.spawn("reference_rect", root);
-    ui.step();
-    let rr = ui.get::<UiReferenceRect>(r);
-    assert_eq!(rr.border_color, [1.0, 0.0, 0.0, 1.0]);
-    assert_eq!(rr.border_width, 1.0);
-    assert!(rr.editor_only);
-    assert_eq!(ui.get::<UiMouse>(r).filter, MOUSE_STOP);
-    assert_eq!(ui.get::<UiMeasure>(r).min, [0.0, 0.0]);
-    *ui.get_mut::<UiReferenceRect>(r) = UiReferenceRect {
-        border_color: [0.0, 1.0, 0.0, 1.0],
-        border_width: 4.0,
-        editor_only: false,
-    };
-    ui.step();
-    assert_eq!(ui.get::<UiMeasure>(r).min, [0.0, 0.0]);
-}
-
-#[test]
 fn a_texture_rect_starts_keeping_the_texture_size_scaled_and_passing_the_mouse() {
     let mut ui = UiTestApp::new();
     let root = ui.root;
@@ -218,31 +197,6 @@ fn a_colour_rect_fills_the_node_white_by_default() {
     assert_eq!(p.len(), 1);
     assert_eq!(p[0].rect, [0.0, 0.0, 40.0, 30.0]);
     assert_eq!(unpack_color(p[0].c0), [1.0; 4]);
-}
-
-#[test]
-fn a_reference_rect_outlines_the_node_only_when_not_editor_only() {
-    let (mut app, _) = drawn("reference_rect", [40.0, 30.0], |_, _| {});
-    assert!(prims(&mut app).is_empty());
-    let (mut app, _) = drawn("reference_rect", [40.0, 30.0], |w, e| {
-        w.get_mut::<UiReferenceRect>(e).unwrap().editor_only = false;
-    });
-    let p = prims(&mut app);
-    assert_eq!(p.len(), 1);
-    // A 1-wide border straddling the node's edge.
-    assert_eq!(p[0].rect, [-0.5, -0.5, 41.0, 31.0]);
-    assert_eq!(p[0].p1, [1.0; 4]);
-    assert_eq!(unpack_color(p[0].c1), [1.0, 0.0, 0.0, 1.0]);
-}
-
-#[test]
-fn a_negative_reference_rect_border_draws_as_none() {
-    let (mut app, _) = drawn("reference_rect", [40.0, 30.0], |w, e| {
-        let r = w.get_mut::<UiReferenceRect>(e).unwrap();
-        (r.editor_only, r.border_width) = (false, -2.0);
-    });
-    let p = prims(&mut app);
-    assert!(p.iter().all(|p| p.p1 == [0.0; 4]), "{p:?}");
 }
 
 #[test]

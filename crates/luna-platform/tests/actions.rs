@@ -254,12 +254,11 @@ fn overriding_an_action_replaces_its_bindings_and_removing_it_forgets_it() {
     assert!(actions.get("ui_accept").is_none());
 }
 
-/// Every built-in Godot 4.7 `ui_*` action, independent of how the table is written.
-const GODOT_UI_ACTIONS: &[&str] = &[
+/// The default UI action names for basic controls.
+const BASIC_UI_ACTIONS: &[&str] = &[
     "ui_accept",
     "ui_select",
     "ui_cancel",
-    "ui_close_dialog",
     "ui_focus_next",
     "ui_focus_prev",
     "ui_left",
@@ -277,14 +276,10 @@ const GODOT_UI_ACTIONS: &[&str] = &[
     "ui_paste",
     "ui_undo",
     "ui_redo",
-    "ui_text_completion_query",
-    "ui_text_completion_accept",
-    "ui_text_completion_replace",
     "ui_text_newline",
     "ui_text_newline_blank",
     "ui_text_newline_above",
     "ui_text_indent",
-    "ui_text_dedent",
     "ui_text_backspace",
     "ui_text_backspace_word",
     "ui_text_backspace_all_to_left",
@@ -316,18 +311,7 @@ const GODOT_UI_ACTIONS: &[&str] = &[
     "ui_menu",
     "ui_text_submit",
     "ui_unicode_start",
-    "ui_graph_duplicate",
-    "ui_graph_delete",
-    "ui_graph_follow_left",
-    "ui_graph_follow_right",
-    "ui_filedialog_delete",
-    "ui_filedialog_up_one_level",
-    "ui_filedialog_refresh",
-    "ui_filedialog_show_hidden",
-    "ui_filedialog_find",
-    "ui_filedialog_focus_path",
     "ui_swap_input_direction",
-    "ui_colorpicker_delete_preset",
 ];
 
 fn bindings(actions: &Actions, name: &str) -> Vec<String> {
@@ -341,11 +325,11 @@ fn bindings(actions: &Actions, name: &str) -> Vec<String> {
 }
 
 #[test]
-fn the_ui_set_has_every_godot_ui_action_with_a_half_deadzone() {
+fn the_ui_set_has_the_basic_actions_with_a_half_deadzone() {
     for apple in [false, true] {
         let actions = Actions::ui_for(apple);
         let mut names: Vec<&str> = actions.iter().map(|(n, _)| n).collect();
-        let mut expected = GODOT_UI_ACTIONS.to_vec();
+        let mut expected = BASIC_UI_ACTIONS.to_vec();
         names.sort();
         expected.sort();
         assert_eq!(names, expected);
@@ -376,16 +360,11 @@ fn the_ui_set_binds_godots_default_keys_and_apple_overrides() {
         bindings(&mac, "ui_text_caret_line_start"),
         ["ctrl+a", "cmd+ArrowLeft", "Home"]
     );
-    assert_eq!(bindings(&mac, "ui_close_dialog"), ["meta+w", "Escape"]);
     assert_eq!(
         bindings(&mac, "ui_text_select_word_under_caret"),
         ["ctrl+meta+g"]
     );
     assert_eq!(bindings(&pc, "ui_swap_input_direction"), ["cmd+`"]);
-    assert_eq!(
-        bindings(&pc, "ui_colorpicker_delete_preset"),
-        ["pad:west", "Delete"]
-    );
     assert_eq!(bindings(&pc, "ui_menu"), ["ContextMenu"]);
     assert_eq!(
         luna_platform::parse_key("ContextMenu"),

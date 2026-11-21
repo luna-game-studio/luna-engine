@@ -326,10 +326,10 @@ fn group_pressed(registry: &mut Registry, e: Entity, cause: u32) {
 }
 
 /// The button acts: a toggle button flips (its group first) and emits `toggled`, then any
-/// button emits `pressed`. Returns whether a dialog took the press.
-fn act(registry: &mut Registry, e: Entity, cause: u32) -> bool {
+/// button emits `pressed`.
+fn act(registry: &mut Registry, e: Entity, cause: u32) {
     let Some(p) = pressable(registry, e) else {
-        return false;
+        return;
     };
     if p.toggle_mode {
         edit(registry, e, |p| p.pressed = !p.pressed);
@@ -341,14 +341,10 @@ fn act(registry: &mut Registry, e: Entity, cause: u32) -> bool {
     pressed(registry, e, cause)
 }
 
-/// `e` emits `pressed`; a link button opens its URI first, a dialog's button then acts for its
-/// dialog. Returns whether the dialog confirmed or canceled.
-fn pressed(registry: &mut Registry, e: Entity, cause: u32) -> bool {
+/// Emits a press after opening the URI of a link button.
+fn pressed(registry: &mut Registry, e: Entity, cause: u32) {
     super::button_look::open_link(registry, e);
-    super::menu_button::pressed(registry, e, cause);
     signal(registry, "pressed", cause, e);
-    super::graph::pressed(registry, e, cause);
-    super::dialog::pressed(registry, e, cause)
 }
 
 /// What drives a press.
@@ -360,17 +356,10 @@ enum Source {
     Accept,
 }
 
-/// A press or release of `source` on button `e` (Godot's `on_action_event`). Returns whether a
-/// dialog took the press.
-fn on_action(
-    registry: &mut Registry,
-    e: Entity,
-    pressed: bool,
-    source: Source,
-    cause: u32,
-) -> bool {
+/// A press or release on a button (Godot's `on_action_event`).
+fn on_action(registry: &mut Registry, e: Entity, pressed: bool, source: Source, cause: u32) {
     let Some(p) = pressable(registry, e) else {
-        return false;
+        return;
     };
     let touch_inside = source == Source::Touch && pressed && p.pressing_inside;
     if pressed && (source == Source::Accept || hovered(registry, e) || touch_inside) {
@@ -390,7 +379,6 @@ fn on_action(
     } else {
         ACTION_MODE_BUTTON_RELEASE
     };
-    let mut taken = false;
     if p.press_attempt && p.pressing_inside && p.action_mode == mode {
         if p.toggle_mode && mode == ACTION_MODE_BUTTON_PRESS {
             edit(registry, e, |p| {
@@ -399,7 +387,7 @@ fn on_action(
                 p.touch = 0;
             });
         }
-        taken = act(registry, e, cause);
+        act(registry, e, cause);
     }
     if !pressed {
         let mut up = false;
@@ -412,7 +400,6 @@ fn on_action(
             signal(registry, "button_up", cause, e);
         }
     }
-    taken
 }
 
 /// Pointer input delivered to node `e` (Godot's `BaseButton::gui_input`): a button of its
@@ -461,16 +448,14 @@ pub(crate) fn pointer(registry: &mut Registry, e: Entity, r: &InputEvent, at: [f
 }
 
 /// A key or gamepad record delivered to focus owner `e`: `ui_accept` (matched exactly, repeats
-/// ignored) presses and releases it like the mouse. Consumes nothing, as Godot's button, unless
-/// the press confirmed or canceled a dialog.
-pub(crate) fn key(registry: &mut Registry, e: Entity, r: &InputEvent, accept: bool) -> bool {
+/// ignored) presses and releases it like the mouse.
+pub(crate) fn key(registry: &mut Registry, e: Entity, r: &InputEvent, accept: bool) {
     let active = pressable(registry, e).is_some_and(|p| !p.disabled);
     if active && accept && r.flags & INPUT_REPEAT == 0 {
         let cause = input::key_cause(r);
         let pressed = r.flags & INPUT_PRESSED != 0;
-        return on_action(registry, e, pressed, Source::Accept, cause);
+        on_action(registry, e, pressed, Source::Accept, cause);
     }
-    false
 }
 
 /// Whether node `e` may take a shortcut: anything but a disabled button.

@@ -649,7 +649,7 @@ The top of one UI tree drawn to one target: the screen, an embedded Window, an o
 _Avoid_: Canvas, viewport (except when quoting Godot)
 
 **Widget**:
-A UI Node with the Components of a Widget Kind, such as a button or a tree view.
+A UI Node with the Components of a Widget Kind, such as a button or a label.
 _Avoid_: Control, gadget
 
 **Widget Kind**:
@@ -665,7 +665,7 @@ How a UI Node positions itself in its parent: anchors, offsets, grow direction, 
 _Avoid_: Layout params, constraints
 
 **Arranger**:
-The Component that makes a UI Node lay out its children by one fixed algorithm (box, grid, flow, split, …).
+An algorithm that lays out a UI Node's children using their measures and placement.
 _Avoid_: Container (except when quoting Godot), layout manager
 
 **Window**:

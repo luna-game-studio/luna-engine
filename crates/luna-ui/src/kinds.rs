@@ -91,27 +91,15 @@ fn builtin(registry: &mut Registry) {
         registry.insert(e, (text::UiLabel::default(), mouse, place));
     }
     widgets::visuals::define_kinds(registry);
-    widgets::split::define_kinds(registry);
-    widgets::joystick::define_kinds(registry);
     widgets::subviewport::define_kinds(registry);
     widgets::video::define_kinds(registry);
     widgets::range::define_kinds(registry);
     widgets::button::define_kinds(registry);
-    widgets::foldable::define_kinds(registry);
-    widgets::dialog::define_kinds(registry);
-    widgets::file_dialog::define_kinds(registry);
     widgets::line_edit::define_kinds(registry);
-    widgets::spin_box::define_kinds(registry);
-    widgets::tabs::define_kinds(registry);
     widgets::menu::define_kinds(registry);
-    widgets::menu_button::define_kinds(registry);
     widgets::scroll::define_kinds(registry);
-    widgets::item_list::define_kinds(registry);
     widgets::rich_text::define_kinds(registry);
-    widgets::tree::define_kinds(registry);
     widgets::text_edit::define_kinds(registry);
-    widgets::graph::define_kinds(registry);
-    widgets::color_picker::define_kinds(registry);
     overlay::define_kinds(registry);
 }
 
@@ -195,13 +183,7 @@ pub(crate) fn theme_items(registry: &Registry, e: Entity) -> &'static [(u8, &'st
     use crate::style::*;
     if let Some(items) = widgets::menu::theme_items(registry, e) {
         items
-    } else if let Some(items) = widgets::item_list::theme_items(registry, e) {
-        items
     } else if let Some(items) = widgets::rich_text::theme_items(registry, e) {
-        items
-    } else if let Some(items) = widgets::tree::theme_items(registry, e) {
-        items
-    } else if let Some(items) = widgets::graph::theme_items(registry, e) {
         items
     } else if let Some(items) = widgets::button::theme_items(registry, e) {
         items
@@ -226,21 +208,9 @@ pub(crate) fn theme_items(registry: &Registry, e: Entity) -> &'static [(u8, &'st
         &[(DATA_STYLEBOX, "panel")]
     } else if let Some(items) = widgets::visuals::theme_items(registry, e) {
         items
-    } else if let Some(items) = widgets::split::theme_items(registry, e) {
-        items
-    } else if let Some(items) = widgets::joystick::theme_items(registry, e) {
-        items
     } else if let Some(items) = widgets::range::theme_items(registry, e) {
         items
-    } else if let Some(items) = widgets::foldable::theme_items(registry, e) {
-        items
-    } else if let Some(items) = widgets::dialog::theme_items(registry, e) {
-        items
     } else if let Some(items) = widgets::line_edit::theme_items(registry, e) {
-        items
-    } else if let Some(items) = widgets::spin_box::theme_items(registry, e) {
-        items
-    } else if let Some(items) = widgets::tabs::theme_items(registry, e) {
         items
     } else if let Some(items) = widgets::scroll::theme_items(registry, e) {
         items
@@ -269,40 +239,26 @@ const CLASS_PARENTS: &[(&str, &str)] = &[
     ("BoxContainer", "Container"),
     ("HBoxContainer", "BoxContainer"),
     ("VBoxContainer", "BoxContainer"),
-    ("ColorPicker", "VBoxContainer"),
     ("CenterContainer", "Container"),
     ("MarginContainer", "Container"),
     ("PanelContainer", "Container"),
     ("ScrollContainer", "Container"),
-    ("SplitContainer", "Container"),
-    ("HSplitContainer", "SplitContainer"),
-    ("VSplitContainer", "SplitContainer"),
     ("FlowContainer", "Container"),
     ("HFlowContainer", "FlowContainer"),
     ("VFlowContainer", "FlowContainer"),
     ("GridContainer", "Container"),
     ("AspectRatioContainer", "Container"),
-    ("TabContainer", "Container"),
     ("SubViewportContainer", "Container"),
-    ("FoldableContainer", "Container"),
-    ("GraphElement", "Container"),
-    ("GraphNode", "GraphElement"),
-    ("GraphFrame", "GraphElement"),
     ("BaseButton", "Control"),
     ("Button", "BaseButton"),
     ("CheckBox", "Button"),
     ("CheckButton", "Button"),
-    ("MenuButton", "Button"),
-    ("OptionButton", "Button"),
-    ("ColorPickerButton", "Button"),
     ("LinkButton", "BaseButton"),
     ("TextureButton", "BaseButton"),
-    ("ColorPresetButton", "BaseButton"),
     ("Label", "Control"),
     ("RichTextLabel", "Control"),
     ("LineEdit", "Control"),
     ("TextEdit", "Control"),
-    ("CodeEdit", "TextEdit"),
     ("Range", "Control"),
     ("ScrollBar", "Range"),
     ("HScrollBar", "ScrollBar"),
@@ -312,7 +268,6 @@ const CLASS_PARENTS: &[(&str, &str)] = &[
     ("VSlider", "Slider"),
     ("ProgressBar", "Range"),
     ("TextureProgressBar", "Range"),
-    ("SpinBox", "Range"),
     ("Separator", "Control"),
     ("HSeparator", "Separator"),
     ("VSeparator", "Separator"),
@@ -320,19 +275,8 @@ const CLASS_PARENTS: &[(&str, &str)] = &[
     ("ColorRect", "Control"),
     ("TextureRect", "Control"),
     ("NinePatchRect", "Control"),
-    ("ReferenceRect", "Control"),
-    ("ItemList", "Control"),
-    ("Tree", "Control"),
-    ("TabBar", "Control"),
-    ("MenuBar", "Control"),
-    ("GraphEdit", "Control"),
-    ("GraphEditMinimap", "Control"),
     ("VideoStreamPlayer", "Control"),
-    ("VirtualJoystick", "Control"),
     ("Window", ""),
-    ("AcceptDialog", "Window"),
-    ("ConfirmationDialog", "AcceptDialog"),
-    ("FileDialog", "ConfirmationDialog"),
     ("Popup", "Window"),
     ("PopupMenu", "Popup"),
     ("PopupPanel", "Popup"),

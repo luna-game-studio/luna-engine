@@ -22,45 +22,6 @@ description = "Simplified Chinese in its own words, in the language menu. Every 
 
 # The side panel's tabs.
 
-[demo.tab.controls]
-text = "Controls"
-description = "A tab of the side panel: buttons, ranges, text fields and menus."
-
-[demo.tab.static]
-text = "Static"
-description = "A tab of the side panel: widgets that only show something, labels and containers."
-
-[demo.tab.layout]
-text = "Layout"
-description = "A tab of the side panel: scroll, split and foldable containers and a tab bar."
-
-[demo.tab.lists]
-text = "Lists"
-description = "A tab of the side panel: an item list and a tree."
-
-[demo.tab.texts]
-text = "Text"
-description = "A tab of the side panel: rich text, a text edit and a code edit."
-
-[demo.tab.graph]
-text = "Graph"
-description = "A tab of the side panel: a node graph."
-
-[demo.tab.views]
-text = "Views"
-description = "A tab of the side panel: a second camera's picture, a video player and a virtual joystick."
-
-[demo.tab.colour]
-text = "Colour"
-description = "A tab of the side panel: a colour picker."
-
-[demo.dialog.drop_spheres]
-one = "Drop {count} more sphere into the scene?"
-other = "Drop {count} more spheres into the scene?"
-description = "The confirmation dialog's question; count is how many spheres its OK button drops."
-
-# The Controls tab.
-
 [demo.controls.buttons]
 text = "Buttons"
 description = "A section's title in the Controls tab."
@@ -105,86 +66,6 @@ description = "A section's title in the Controls tab: a number field and a text 
 text = "Type here"
 description = "The placeholder of an empty text field."
 
-[demo.controls.menus]
-text = "Menus"
-description = "A section's title in the Controls tab."
-
-[demo.controls.small]
-text = "Small"
-description = "A size to choose from an option button."
-
-[demo.controls.medium]
-text = "Medium"
-description = "A size to choose from an option button."
-
-[demo.controls.large]
-text = "Large"
-description = "A size to choose from an option button."
-
-[demo.controls.menu_button]
-text = "Menu button"
-description = "A button that opens a menu, named for what it is."
-
-[demo.controls.drop_box]
-text = "Drop a box"
-description = "A menu item that would drop a box into the scene."
-
-[demo.controls.show_grid]
-text = "Show grid"
-description = "A menu item with a check mark."
-
-[demo.controls.quality]
-text = "Quality"
-description = "A titled separator in the menu, above Fast and Fine."
-
-[demo.controls.fast]
-text = "Fast"
-description = "A rendering quality to choose in the menu."
-
-[demo.controls.fine]
-text = "Fine"
-description = "A rendering quality to choose in the menu."
-
-[demo.controls.recent]
-text = "Recent"
-description = "A submenu of recently opened files."
-
-# The menu bar's menus in the Controls tab.
-
-[demo.menu.scene]
-text = "Scene"
-description = "A menu of the menu bar, as an editor's Scene menu."
-
-[demo.menu.new]
-text = "New"
-description = "An item of the Scene menu: a new scene."
-
-[demo.menu.open]
-text = "Open"
-description = "An item of the Scene menu: open a scene."
-
-[demo.menu.save]
-text = "Save"
-description = "An item of the Scene menu: save the scene."
-
-[demo.menu.view]
-text = "View"
-description = "A menu of the menu bar, as an editor's View menu."
-
-[demo.menu.wireframe]
-text = "Wireframe"
-description = "An item of the View menu: draw the scene as wireframe."
-
-[demo.menu.lights]
-text = "Lights"
-description = "An item of the View menu: show the lights."
-
-[demo.menu.physics]
-text = "Physics"
-description = "An item of the View menu: show the physics shapes."
-
-# The Static tab.
-
 [demo.static.widgets]
 text = "Static widgets"
 description = "A section's title in the Static tab: coloured and textured rectangles and separators."
@@ -223,122 +104,6 @@ description = "A section's title in the Layout tab."
 text = "Row {index} of a long list that scrolls"
 description = "One of the twelve rows of the scroll container; index counts from 0."
 
-[demo.layout.split]
-text = "Split container"
-description = "A section's title in the Layout tab."
-
-[demo.layout.left]
-text = "Left pane"
-description = "The left side of the split container."
-
-[demo.layout.right]
-text = "Right pane"
-description = "The right side of the split container."
-
-[demo.layout.foldables]
-text = "Foldable containers"
-description = "A section's title in the Layout tab: sections that fold open and shut."
-
-[demo.layout.settings]
-text = "{title} settings"
-description = "The body of a foldable section; title is the section's name, demo.layout.physics and the others."
-
-[demo.layout.physics]
-text = "Physics"
-description = "A foldable section's title in the Layout tab, and the title of demo.layout.settings."
-
-[demo.layout.rendering]
-text = "Rendering"
-description = "A foldable section's title in the Layout tab, and the title of demo.layout.settings."
-
-[demo.layout.audio]
-text = "Audio"
-description = "A foldable section's title in the Layout tab, and the title of demo.layout.settings."
-
-[demo.layout.tab_bar]
-text = "Tab bar"
-description = "A section's title in the Layout tab."
-
-[demo.layout.tab.scene]
-text = "Scene"
-description = "A tab of the tab bar in the Layout tab, as an editor's."
-
-[demo.layout.tab.physics]
-text = "Physics"
-description = "A tab of the tab bar in the Layout tab, as an editor's."
-
-[demo.layout.tab.lights]
-text = "Lights"
-description = "A tab of the tab bar in the Layout tab, as an editor's."
-
-# The Lists tab.
-
-[demo.lists.item_list]
-text = "Item list"
-description = "A section's title in the Lists tab."
-
-[demo.lists.sphere]
-text = "Sphere"
-description = "An item of the item list: a kind of physics body."
-
-[demo.lists.box]
-text = "Box"
-description = "An item of the item list: a kind of physics body."
-
-[demo.lists.capsule]
-text = "Capsule"
-description = "An item of the item list: a kind of physics body."
-
-[demo.lists.cloth]
-text = "Cloth"
-description = "An item of the item list: a kind of physics body."
-
-[demo.lists.hair]
-text = "Hair"
-description = "An item of the item list: a kind of physics body."
-
-[demo.lists.tree]
-text = "Tree"
-description = "A section's title in the Lists tab: a tree view."
-
-[demo.lists.node]
-text = "Node"
-description = "The title of the tree's first column, the names of a scene's nodes."
-
-[demo.lists.visible]
-text = "Visible"
-description = "The title of the tree's second column, a check box per node."
-
-[demo.lists.scene]
-text = "Scene"
-description = "The root node of the tree, as an editor's scene tree."
-
-[demo.lists.bodies]
-text = "Bodies"
-description = "A group node of the tree holding the ground and the pyramid."
-
-[demo.lists.ground]
-text = "Ground"
-description = "A node of the tree: the ground slab."
-
-[demo.lists.pyramid]
-text = "Pyramid"
-description = "A node of the tree: the pyramid of boxes."
-
-[demo.lists.lights]
-text = "Lights"
-description = "A group node of the tree holding the sun and the lamps."
-
-[demo.lists.sun]
-text = "Sun"
-description = "A node of the tree: the sun light."
-
-[demo.lists.lamps]
-text = "Lamps"
-description = "A node of the tree: the point lights."
-
-# The Text tab.
-
 [demo.texts.rich]
 text = "Rich text"
 description = "A section's title in the Text tab."
@@ -355,34 +120,6 @@ description = "A rich text label's BBCode: a table of two bodies and their masse
 text = "Text edit"
 description = "A section's title in the Text tab: a multi-line text field."
 
-[demo.texts.code_edit]
-text = "Code edit"
-description = "A section's title in the Text tab: a code editor."
-
-# The Graph tab.
-
-[demo.graph.input]
-text = "Input"
-description = "A node of the graph, where data comes in."
-
-[demo.graph.mix]
-text = "Mix"
-description = "A node of the graph that mixes its input."
-
-[demo.graph.output]
-text = "Output"
-description = "A node of the graph, where data goes out."
-
-[demo.graph.port]
-text = "{title} port"
-description = "The slot of a graph node; title is the node's title, demo.graph.input and the others."
-
-[demo.graph.sources]
-text = "Sources"
-description = "A frame around the graph's input node."
-
-# The Views tab.
-
 [demo.views.sub_viewport]
 text = "Sub-viewport: a second camera"
 description = "A section's title in the Views tab: the scene seen by a second camera."
@@ -390,7 +127,3 @@ description = "A section's title in the Views tab: the scene seen by a second ca
 [demo.views.video]
 text = "Video player"
 description = "A section's title in the Views tab."
-
-[demo.views.joystick]
-text = "Virtual joystick"
-description = "A section's title in the Views tab: an on-screen joystick."

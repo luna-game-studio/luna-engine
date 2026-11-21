@@ -545,8 +545,6 @@ fn view_options_keep_what_they_are_set_to() {
     ta.draw_control_chars = true;
     ta.draw_tabs = true;
     ta.draw_spaces = true;
-    ta.minimap_draw = true;
-    ta.minimap_width = -1;
     ui.step();
     let ta = ui.get::<UiTextArea>(e);
     let toggles = [
@@ -555,13 +553,8 @@ fn view_options_keep_what_they_are_set_to() {
         ta.draw_control_chars,
         ta.draw_tabs,
         ta.draw_spaces,
-        ta.minimap_draw,
     ];
-    assert_eq!(toggles, [true; 6]);
-    assert_eq!(ta.minimap_width, -1);
-    ui.get_mut::<UiTextArea>(e).minimap_width = 1000;
-    ui.step();
-    assert_eq!(ui.get::<UiTextArea>(e).minimap_width, 1000);
+    assert_eq!(toggles, [true; 5]);
 }
 
 #[test]
@@ -614,47 +607,4 @@ fn positions_map_to_words_lines_and_columns() {
     assert_eq!(at(w, -100.0, 100.0, true), Some((0, 140)));
     assert_eq!(at(w, 0.0, -100.0, true), Some((0, 103)));
     assert_eq!(at(w, -100.0, -100.0, true), Some((0, 88)));
-}
-
-#[test]
-fn the_minimap_maps_heights_to_lines() {
-    let mut ui = UiTestApp::new();
-    let (e, _) = lorem(&mut ui);
-    ui.get_mut::<UiTextArea>(e).minimap_draw = true;
-    ui.step();
-    let w = ui.registry();
-    // 600 less the margins and the sideways bar, 3 units a row.
-    let rows = text_edit_minimap_visible_lines(w, e);
-    assert!((180..=200).contains(&rows), "{rows}");
-    // All 51 lines fit: a line every 3 units from the top margin.
-    let top = text_edit_rect_at(w, e, 0, 0)[1];
-    assert_eq!(text_edit_minimap_line_at(w, e, [790.0, top + 1.0]), 0);
-    assert_eq!(
-        text_edit_minimap_line_at(w, e, [790.0, top + 3.0 * 10.0 + 1.0]),
-        10
-    );
-    assert_eq!(
-        text_edit_minimap_line_at(w, e, [790.0, top + 3.0 * 50.0 + 1.0]),
-        50
-    );
-    assert_eq!(text_edit_minimap_line_at(w, e, [790.0, 590.0]), 50);
-}
-
-#[test]
-fn a_minimap_click_scrolls_to_centre_the_line() {
-    let mut ui = UiTestApp::new();
-    let (e, vis) = lorem(&mut ui);
-    ui.get_mut::<UiTextArea>(e).minimap_draw = true;
-    ui.step();
-    let top = text_edit_rect_at(ui.registry(), e, 0, 0)[1];
-    ui.click([790.0, top + 3.0 * 25.0 + 1.0]);
-    // Line 25 in the middle: half a page above it.
-    assert_eq!(first(&mut ui, e), 25 - vis / 2 + 1);
-    // A press on the lines that show drags the view.
-    let y = top + 3.0 * 30.0 + 1.0;
-    ui.mouse_button([790.0, y], luna_platform::MouseButton::Left, true);
-    let before = v(&mut ui, e);
-    ui.mouse_motion([790.0, y + 30.0]);
-    assert!(v(&mut ui, e) > before);
-    ui.mouse_button([790.0, y + 30.0], luna_platform::MouseButton::Left, false);
 }

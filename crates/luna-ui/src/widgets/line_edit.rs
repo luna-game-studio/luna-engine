@@ -16,7 +16,7 @@
 //! - **Context menu**: a `popup_menu` owned by the field (Cut, Copy, Paste, Select All, Clear,
 //!   Undo, Redo; item ids are the `MENU_*` options).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use luna_ecs::{ChangeCursor, Entity, EventCursor, Registry, Symbol, component};
 use luna_platform::{
@@ -173,51 +173,43 @@ component! {
 }
 
 component! {
-    /// Input of `luna.ui.line_edit.v1` `select`.
+    /// Input of `luna.ui.line_edit.v2` `select`.
     #[derive(Default)]
     pub struct LineEditSelect { pub node: Option<Entity>, pub from: i32, pub to: i32 }
 }
 
 component! {
-    /// Input of `luna.ui.line_edit.v1` `edit`.
+    /// Input of `luna.ui.line_edit.v2` `edit`.
     #[derive(Default)]
     pub struct LineEditEdit { pub node: Option<Entity>, pub edit: u32 }
 }
 
 component! {
-    /// Input of `luna.ui.line_edit.v1` `menu_option`.
+    /// Input of `luna.ui.line_edit.v2` `menu_option`.
     #[derive(Default)]
     pub struct LineEditMenu { pub node: Option<Entity>, pub option: u32 }
 }
 
 component! {
-    /// Input of `luna.ui.line_edit.v1` `spin_box_apply`.
-    #[derive(Default)]
-    pub struct SpinBoxApply { pub node: Option<Entity> }
-}
-
-component! {
-    /// Output of the `luna.ui.line_edit.v1` entries.
+    /// Output of the `luna.ui.line_edit.v2` entries.
     #[derive(Default)]
     pub struct LineEditDone {}
 }
 
 luna_app::api! {
-    /// Typed calls into `luna.ui.line_edit.v1`: selection, edit mode, the context menu's
-    /// actions and spin box commits from any module.
-    pub mod line_edit_api = "luna.ui.line_edit.v1", minor 0 {
+    /// Typed calls into `luna.ui.line_edit.v2`: selection, edit mode, the context menu's
+    /// actions from any module.
+    pub mod line_edit_api = "luna.ui.line_edit.v2", minor 0 {
         0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
             fn select(LineEditSelect) -> LineEditDone;
         1 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
             fn edit(LineEditEdit) -> LineEditDone;
         2 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
             fn menu_option(LineEditMenu) -> LineEditDone;
-        3 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
-            fn spin_box_apply(SpinBoxApply) -> LineEditDone;
     }
 }
 
-/// Provides `luna.ui.line_edit.v1`.
+/// Provides `luna.ui.line_edit.v2`.
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
     ctx.provide(line_edit_api::table(), entry)
 }
@@ -278,19 +270,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
                 None => NOT_FOUND,
             }
         }
-        _ => {
-            let Ok(i) = call.input::<SpinBoxApply>() else {
-                return INVALID;
-            };
-            let Some(w) = call.registry.write() else {
-                return WRONG_PHASE;
-            };
-            let spin = i.node.filter(|&e| w.contains(e));
-            match spin.map(|e| super::spin_box::apply(w, e)) {
-                Some(Ok(())) => OK,
-                _ => NOT_FOUND,
-            }
-        }
+        _ => return INVALID,
     };
     if done != OK {
         return done;
@@ -298,16 +278,13 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
     call.output(&LineEditDone {})
 }
 
-/// The text fields' buffers (undo history and composition) and what the spin boxes last
-/// showed: module memory kept in the Registry, rebuilt from the text blobs when missing.
+/// Text field buffers hold undo history and composition in the module's memory.
 pub(crate) static FIELDS: luna_app::Slot<UiTextFields> = luna_app::Slot::new();
 
 #[derive(Default)]
 pub struct UiTextFields {
     buffers: luna_ecs::EntityMap<TextBuffer>,
     events: Option<EventCursor>,
-    /// Per spin box: the number, prefix and suffix last shown.
-    pub(crate) spin: HashMap<Entity, [String; 3]>,
     /// Per field: the size its scroll was fitted to.
     sizes: luna_ecs::EntityMap<[f32; 2]>,
     follow: Option<Follow>,
@@ -589,18 +566,16 @@ fn emit_text(registry: &mut Registry, e: Entity, kind: &str, cause: u32, text: &
     emit(registry, ev, text.as_bytes());
 }
 
-fn toggled(registry: &mut Registry, e: Entity, on: bool, cause: u32, cancel: bool) {
+fn toggled(registry: &mut Registry, e: Entity, on: bool, cause: u32) {
     let mut ev = event(registry, "editing_toggled", cause, e);
     ev.i[0] = on as i64;
     emit(registry, ev, &[]);
-    super::spin_box::editing_toggled(registry, e, on, cancel);
 }
 
 /// The text changed: an undo step, then `text_changed` (the text as payload).
 fn changed(registry: &mut Registry, e: Entity, b: &mut TextBuffer, cause: u32) {
     b.commit();
     emit_text(registry, e, "text_changed", cause, b.text());
-    super::spin_box::text_changed(registry, e, b.text());
 }
 
 /// Inserts `s` at the caret; what did not fit is reported with `text_change_rejected`.
@@ -682,7 +657,7 @@ fn edit_reported(registry: &mut Registry, e: Entity, cause: u32) {
         return;
     }
     if start_editing(registry, e) {
-        toggled(registry, e, true, cause, false);
+        toggled(registry, e, true, cause);
     }
 }
 
@@ -733,7 +708,7 @@ pub(crate) fn focus_entered(registry: &mut Registry, e: Entity, cause: u32) {
             .is_some_and(|a| a.pressed != 0)
     });
     if !by_arrow && start_editing(registry, e) {
-        toggled(registry, e, true, cause, false);
+        toggled(registry, e, true, cause);
     }
 }
 
@@ -745,7 +720,7 @@ pub(crate) fn focus_exited(registry: &mut Registry, e: Entity, cause: u32) {
     };
     if te.editing {
         unedit(registry, e);
-        toggled(registry, e, false, cause, false);
+        toggled(registry, e, false, cause);
     } else if te.deselect_on_focus_loss && !le.drag_attempt {
         deselect(registry, e);
     }
@@ -975,7 +950,7 @@ fn line(registry: &Registry, e: Entity) -> Option<ShapedText> {
 }
 
 fn icon_size(registry: &Registry, icon: Option<Entity>) -> [f32; 2] {
-    let s = crate::layout::arrangers::split::texture_size(registry, icon);
+    let s = crate::draw::texture_size(registry, icon);
     [s[0] as f32, s[1] as f32]
 }
 
@@ -1423,7 +1398,7 @@ pub(crate) fn sync(registry: &mut Registry) {
         let te = *registry.get::<UiTextEdit>(e).unwrap();
         if te.editing && !te.editable {
             unedit(registry, e);
-            toggled(registry, e, false, CAUSE_API, false);
+            toggled(registry, e, false, CAUSE_API);
         }
         let Some(b) = load(registry, e) else { continue };
         let empty = b.is_empty() && b.ime().0.is_empty();
@@ -2048,13 +2023,6 @@ fn motion(registry: &mut Registry, e: Entity, p: [f32; 2], left: bool) {
     });
 }
 
-/// Ends the press bookkeeping of line edit `e` (Godot's `clear_pending_select_all_on_focus`).
-pub(crate) fn clear_pending_select_all(registry: &mut Registry, e: Entity) {
-    edit_le(registry, e, |l| l.pending_select_all = false);
-}
-
-// Keys, text and the IME.
-
 /// `ev` without Shift, for matching caret moves (Shift selects).
 fn without_shift(ev: &Device) -> Device {
     match ev {
@@ -2180,16 +2148,15 @@ pub(crate) fn key(
     if !repeat && is(registry, "ui_text_submit") {
         let text = text_of(registry, e);
         emit_text(registry, e, "text_submitted", cause, &text);
-        super::spin_box::submitted(registry, e);
         if !le.keep_editing_on_submit && registry.get::<UiTextEdit>(e).is_some_and(|t| t.editing) {
             unedit(registry, e);
-            toggled(registry, e, false, cause, false);
+            toggled(registry, e, false, cause);
         }
         return true;
     }
     if is(registry, "ui_cancel") {
         unedit(registry, e);
-        toggled(registry, e, false, cause, true);
+        toggled(registry, e, false, cause);
         return true;
     }
     if te.shortcut_keys {

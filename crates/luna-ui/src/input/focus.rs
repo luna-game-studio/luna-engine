@@ -183,7 +183,6 @@ fn release(registry: &mut Registry, root: Entity, owner: Entity, cause: u32) {
     registry.insert(root, (UiWindowFocus::default(),));
     if registry.contains(owner) {
         set_state(registry, owner, STATE_FOCUSED | STATE_FOCUS_VISIBLE, false);
-        widgets::panner::focus_exited(registry, owner);
         let exited = event(registry, "focus_exited", cause, owner);
         emit(registry, exited, &[]);
         widgets::line_edit::focus_exited(registry, owner, cause);

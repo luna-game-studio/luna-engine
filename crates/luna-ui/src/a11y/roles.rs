@@ -4,27 +4,16 @@
 
 use luna_ecs::{Entity, Registry, Symbol};
 use luna_platform::accesskit::{
-    Action, CustomAction, HasPopup, Node, Orientation, Role, TextPosition, TextSelection, Toggled,
+    Action, HasPopup, Node, Orientation, Role, TextPosition, TextSelection, Toggled,
 };
 
 use super::node_id;
 use crate::text::{TEXT_BLOB, UiLabel};
 use crate::widgets::button::{CHECK_SWITCH, URI_BLOB, UiCheck, UiLink, UiPressable};
-use crate::widgets::color_picker::{
-    UiColorPicker, UiColorPickerButton, UiColorPickerParts, UiColorPickerState, UiColorSwatch,
-};
-use crate::widgets::graph_connect::{self, CONNECTIONS_BLOB, TYPE_NAMES_BLOB};
-use crate::widgets::graph_node::{self, SLOTS_BLOB};
 use crate::widgets::menu::{CHECKABLE_NONE, CHECKABLE_RADIO, UiMenu, UiMenuItem};
-use crate::widgets::menu_button::{UiMenuBar, UiMenuButton, UiOptionButton};
 use crate::widgets::range::{UiProgress, UiRange, UiScrollBar, UiSlider, UiTextureProgress};
-use crate::widgets::tab_container::UiTabContainer;
-use crate::widgets::tabs::{UiTab, UiTabBar};
 use crate::widgets::visuals::{UiColorRect, UiNinePatch, UiPanel, UiTextureRect};
-use crate::widgets::{
-    code_edit, code_edit_assist, color, dialog, file_dialog, item_list, line_edit, rich_text,
-    spin_box, split, subviewport, text_edit, tree_a11y, video,
-};
+use crate::widgets::{line_edit, rich_text, subviewport, text_edit, video};
 use crate::*;
 
 /// Role names (the symbols `UiA11y::role` holds; Godot's `AccessibilityRole` in snake case) and
@@ -101,59 +90,17 @@ type Describe = fn(&Registry, Entity, &mut Node) -> bool;
 pub(crate) const WIDGETS: &[(&[&str], Describe)] = &[
     (&[UiPart::NAME, line_edit::UiTextEdit::NAME], text_run),
     (
-        &[code_edit::UiCodeEdit::NAME, text_edit::UiTextArea::NAME],
-        |w, e, n| {
-            has::<code_edit::UiCodeEdit>(w, e)
-                && text_area(w, e, n)
-                && code_edit_assist::describe_editor(w, e, n)
-        },
-    ),
-    (
-        &[UiPart::NAME, code_edit_assist::UiCompletionOption::NAME],
-        code_edit_assist::describe_popup,
-    ),
-    (
-        &[code_edit_assist::UiCompletionOption::NAME],
-        code_edit_assist::describe_option,
-    ),
-    (
         &[text_edit::UiTextArea::NAME, line_edit::UiTextEdit::NAME],
         text_area,
     ),
     (&[line_edit::UiTextEdit::NAME], text_field),
-    (&[spin_box::UiSpinBox::NAME, UiRange::NAME], spin),
-    (&[split::UiSplitDragger::NAME, UiSplit::NAME], dragger),
     (&[UiRange::NAME, UiSlider::NAME, UiScrollBar::NAME], range),
-    (&[UiColorSwatch::NAME, UiPressable::NAME], swatch),
-    (
-        &[UiColorPickerButton::NAME, UiPressable::NAME],
-        color_button,
-    ),
     (&[UiPressable::NAME, UiCheck::NAME, UiLink::NAME], button),
-    (&[UiFoldable::NAME], foldable),
-    (&[UiTab::NAME, UiTabBar::NAME], tab),
-    (&[UiTabBar::NAME], tab_bar),
-    (&[UiTabContainer::NAME], tab_page),
-    (
-        &[file_dialog::UiFileEntry::NAME, item_list::UiListItem::NAME],
-        file_entry,
-    ),
-    (&[item_list::UiListItem::NAME], list_item),
-    (&[item_list::UiItemList::NAME], list),
     (&[UiMenuItem::NAME], menu_item),
-    (&[UiTree::NAME], tree_a11y::describe_tree),
-    (&[UiTreeItem::NAME], tree_a11y::describe_item),
     (&[UiMenu::NAME], |w, e, n| {
         has::<UiMenu>(w, e) && set_role(n, Role::Menu)
     }),
-    (&[UiMenuBar::NAME], |w, e, n| {
-        has::<UiMenuBar>(w, e) && set_role(n, Role::MenuBar)
-    }),
     (&[UiScroll::NAME], scroll),
-    (&[file_dialog::UiFileDialog::NAME], file_dialog),
-    (&[dialog::UiDialog::NAME], |w, e, n| {
-        has::<dialog::UiDialog>(w, e) && window(w, e, n, Role::Dialog)
-    }),
     (&[UiWindow::NAME], |w, e, n| window(w, e, n, Role::Window)),
     (&[UiLabel::NAME], label),
     (
@@ -172,13 +119,6 @@ pub(crate) const WIDGETS: &[(&[&str], Describe)] = &[
     }),
     (&[video::UiVideo::NAME], player),
     (&[subviewport::UiSubViewportHost::NAME], host),
-    (&[UiColorPicker::NAME, UiColorPickerState::NAME], picker),
-    (&[UiGraphNode::NAME, UiGraphElement::NAME], graph_node),
-    (&[UiGraphFrame::NAME, UiGraphElement::NAME], graph_frame),
-    (&[UiGraphEdit::NAME], |w, e, n| {
-        has::<UiGraphEdit>(w, e) && set_role(n, Role::Group)
-    }),
-    (&[UiColorPickerState::NAME], color_shape),
 ];
 
 /// Blobs the descriptions read.
@@ -186,69 +126,17 @@ pub(crate) const BLOBS: &[&str] = &[
     TEXT_BLOB,
     URI_BLOB,
     line_edit::PLACEHOLDER_BLOB,
-    SLOTS_BLOB,
-    CONNECTIONS_BLOB,
-    TYPE_NAMES_BLOB,
-    CELLS_BLOB,
-    CELL_TEXT_BLOB,
     text_edit::CARETS_BLOB,
-    code_edit_assist::CODE_HINT_BLOB,
 ];
 
-/// The nodes whose description reads `e`'s state beyond its parent and children: a colour
-/// picker's shape controls, and a graph edit's slots (their port type names).
-pub(crate) fn dependents(registry: &Registry, e: Entity) -> Vec<Entity> {
-    if let Some(x) = registry.get::<UiColorPickerParts>(e) {
-        return [x.main, x.bar].into_iter().flatten().collect();
-    }
-    if registry.get::<UiGraphEdit>(e).is_some() {
-        let nodes = tree::children(registry, e).into_iter();
-        let nodes = nodes.filter(|&n| registry.get::<UiGraphNode>(n).is_some());
-        return nodes
-            .flat_map(|n| graph_node::slot_children(registry, n))
-            .collect();
-    }
-    Vec::new()
-}
-
-/// What node `e` is within its parent, as the parent tells it (Godot's container name): a
-/// graph node's child is one of its slots.
-pub(crate) fn in_container(registry: &Registry, e: Entity, n: &mut Node) {
-    let Some(p) = tree::parent(registry, e) else {
-        return;
-    };
-    if registry.get::<UiGraphNode>(p).is_none() {
-        return;
-    }
-    let slots = graph_node::slot_children(registry, p);
-    if let Some(i) = slots.iter().position(|&c| c == e) {
-        n.set_description(slot_text(registry, p, i, false));
-    }
-}
-
-/// Whether `e` is among its parent's children for a reader: shown nodes but menu separators,
-/// and the tabs that are not hidden (a tab bar hides tabs scrolled out of view).
+/// Whether the node is shown and belongs in the reader's tree.
 pub(crate) fn listed(registry: &Registry, e: Entity) -> bool {
-    if let Some(t) = registry.get::<UiTab>(e) {
-        return !t.hidden;
-    }
     registry.get::<UiCanvas>(e).is_none_or(|c| c.visible)
         && registry.get::<UiMenuItem>(e).is_none_or(|i| !i.separator)
 }
 
-/// The item a reader's focus goes to while `e` holds the keyboard focus: a list's current
-/// item, a tab bar's current tab, a menu's highlighted item.
+/// The highlighted popup item takes the reader's focus.
 pub(crate) fn focused_item(registry: &Registry, e: Entity) -> Option<Entity> {
-    if registry.get::<item_list::UiItemList>(e).is_some() {
-        return registry.get::<item_list::UiItemListState>(e)?.current;
-    }
-    if let Some(b) = registry.get::<UiTabBar>(e) {
-        let tabs = widgets::tabs::tab_list(registry, e);
-        return tabs.get(usize::try_from(b.current).ok()?).copied();
-    }
-    if let Some(row) = tree_a11y::focused_row(registry, e) {
-        return Some(row);
-    }
     if registry.get::<UiMenu>(e).is_some() {
         let items = widgets::menu::menu_items(registry, e);
         return items
@@ -460,45 +348,6 @@ fn numbers(n: &mut Node, r: &UiRange) {
     n.set_numeric_value_step(if r.step > 0.0 { r.step } else { 1.0 });
 }
 
-fn spin(registry: &Registry, e: Entity, n: &mut Node) -> bool {
-    let (Some(_), Some(r)) = (
-        registry.get::<spin_box::UiSpinBox>(e),
-        registry.get::<UiRange>(e),
-    ) else {
-        return false;
-    };
-    n.set_role(Role::SpinButton);
-    numbers(n, r);
-    if r.page > 0.0 {
-        n.set_numeric_value_jump(r.page);
-    }
-    actions(n, &[Action::Increment, Action::Decrement]);
-    true
-}
-
-fn dragger(registry: &Registry, e: Entity, n: &mut Node) -> bool {
-    let Some(d) = registry.get::<split::UiSplitDragger>(e) else {
-        return false;
-    };
-    n.set_role(Role::Splitter);
-    if let Some(p) = tree::parent(registry, e) {
-        let offsets = split::split_offsets(registry, p);
-        if let Some(&o) = offsets.get(d.index as usize) {
-            n.set_numeric_value(o as f64);
-        }
-        if let Some(s) = registry.get::<UiSplit>(p) {
-            // The bar between side-by-side panes stands upright.
-            n.set_orientation(if s.vertical {
-                Orientation::Horizontal
-            } else {
-                Orientation::Vertical
-            });
-        }
-    }
-    actions(n, &[Action::Increment, Action::Decrement, Action::SetValue]);
-    true
-}
-
 fn range(registry: &Registry, e: Entity, n: &mut Node) -> bool {
     let Some(r) = registry.get::<UiRange>(e) else {
         return false;
@@ -554,17 +403,10 @@ fn button(registry: &Registry, e: Entity, n: &mut Node) -> bool {
             (false, true) => Role::RadioButton,
             (false, false) => Role::CheckBox,
         }
-    } else if dialog::dialog_ok_button(registry, root_of(registry, e)) == Some(e) {
-        Role::DefaultButton
     } else {
         Role::Button
     };
     n.set_role(role);
-    if registry.get::<UiMenuButton>(e).is_some() {
-        n.set_has_popup(HasPopup::Menu);
-    } else if registry.get::<UiOptionButton>(e).is_some() {
-        n.set_has_popup(HasPopup::Listbox);
-    }
     label_from_text(registry, e, n);
     if n.label().is_none()
         && let Some(t) = n.tooltip().map(str::to_owned)
@@ -582,107 +424,6 @@ fn button(registry: &Registry, e: Entity, n: &mut Node) -> bool {
         n.set_disabled();
     }
     n.add_action(Action::Click);
-    leaf(n);
-    true
-}
-
-fn foldable(registry: &Registry, e: Entity, n: &mut Node) -> bool {
-    let Some(f) = registry.get::<UiFoldable>(e) else {
-        return false;
-    };
-    n.set_role(Role::Button);
-    label_from_text(registry, e, n);
-    n.set_expanded(!f.folded);
-    actions(n, &[Action::Click, Action::Expand, Action::Collapse]);
-    true
-}
-
-fn tab(registry: &Registry, e: Entity, n: &mut Node) -> bool {
-    let Some(t) = registry.get::<UiTab>(e) else {
-        return false;
-    };
-    n.set_role(Role::Tab);
-    label_from_text(registry, e, n);
-    let Some(bar) = tree::parent(registry, e) else {
-        return true;
-    };
-    let tabs = widgets::tabs::tab_list(registry, bar);
-    let current = registry.get::<UiTabBar>(bar).map_or(-1, |b| b.current);
-    n.set_selected(tabs.iter().position(|&x| x == e).map(|i| i as i32) == Some(current));
-    place_in_set(registry, e, n, |c| registry.get::<UiTab>(c).is_some());
-    if let Some(page) = t.page {
-        n.push_controlled(node_id(page));
-    }
-    if t.disabled {
-        n.set_disabled();
-    }
-    actions(n, &[Action::Click, Action::Focus, Action::ScrollIntoView]);
-    leaf(n);
-    true
-}
-
-fn tab_bar(registry: &Registry, e: Entity, n: &mut Node) -> bool {
-    registry.get::<UiTabBar>(e).is_some() && set_role(n, Role::TabList)
-}
-
-/// A page of a tab container.
-fn tab_page(registry: &Registry, e: Entity, n: &mut Node) -> bool {
-    let Some(c) = tree::parent(registry, e) else {
-        return false;
-    };
-    if registry.get::<UiTabContainer>(c).is_none()
-        || !widgets::tab_container::pages(registry, c).contains(&e)
-    {
-        return false;
-    }
-    n.set_role(Role::TabPanel);
-    true
-}
-
-fn list(registry: &Registry, e: Entity, n: &mut Node) -> bool {
-    let Some(l) = registry.get::<item_list::UiItemList>(e) else {
-        return false;
-    };
-    n.set_role(Role::ListBox);
-    if l.select_mode != item_list::LIST_SELECT_SINGLE {
-        n.set_multiselectable();
-    }
-    actions(
-        n,
-        &[
-            Action::ScrollUp,
-            Action::ScrollDown,
-            Action::ScrollLeft,
-            Action::ScrollRight,
-            Action::SetScrollOffset,
-        ],
-    );
-    true
-}
-
-fn list_item(registry: &Registry, e: Entity, n: &mut Node) -> bool {
-    let Some(it) = registry.get::<item_list::UiListItem>(e) else {
-        return false;
-    };
-    n.set_role(Role::ListBoxOption);
-    label_from_text(registry, e, n);
-    n.set_selected(it.selected);
-    if it.disabled {
-        n.set_disabled();
-    }
-    place_in_set(registry, e, n, |c| {
-        registry.get::<item_list::UiListItem>(c).is_some()
-            && registry.get::<UiCanvas>(c).is_none_or(|v| v.visible)
-    });
-    actions(
-        n,
-        &[
-            Action::Click,
-            Action::Focus,
-            Action::Blur,
-            Action::ScrollIntoView,
-        ],
-    );
     leaf(n);
     true
 }
@@ -813,176 +554,8 @@ fn rgba8(c: [f32; 4]) -> luna_platform::accesskit::Color {
     }
 }
 
-/// What a reader calls colour `c`: its code.
-fn color_name(registry: &Registry, c: [f32; 4]) -> String {
-    let code = color::to_html(c, c[3] < 1.0);
-    let args = luna_i18n::args! { code: code };
-    crate::text::message(registry, "ui.color_picker.color", args)
-}
-
-fn swatch(registry: &Registry, e: Entity, n: &mut Node) -> bool {
-    let Some(s) = registry.get::<UiColorSwatch>(e) else {
-        return false;
-    };
-    button(registry, e, n);
-    n.set_label(color_name(registry, s.color));
-    n.set_color_value(rgba8(s.color));
-    true
-}
-
-fn color_button(registry: &Registry, e: Entity, n: &mut Node) -> bool {
-    let Some(b) = registry.get::<UiColorPickerButton>(e) else {
-        return false;
-    };
-    button(registry, e, n);
-    if n.label().is_none() {
-        n.set_label(color_name(registry, b.color));
-    }
-    n.set_has_popup(HasPopup::Dialog);
-    n.set_color_value(rgba8(b.color));
-    true
-}
-
-fn picker(registry: &Registry, e: Entity, n: &mut Node) -> bool {
-    let Some(p) = registry.get::<UiColorPicker>(e) else {
-        return false;
-    };
-    n.set_role(Role::ColorWell);
-    n.set_color_value(rgba8(p.color));
-    true
-}
-
-/// Per picker shape: the message naming the main control and the components it sets, and the
-/// bar's message and component (0..3 HSV, 3..6 OKHSL; `usize::MAX` none).
-type Shape = (&'static str, &'static [usize], &'static str, usize);
-const SHAPES: [Shape; 7] = [
-    (
-        "ui.color_picker.plane.sv",
-        &[1, 2],
-        "ui.color_picker.channel.hue",
-        0,
-    ),
-    ("ui.color_picker.plane.hsv", &[0, 1, 2], "", usize::MAX),
-    (
-        "ui.color_picker.plane.hs",
-        &[0, 1],
-        "ui.color_picker.channel.value",
-        2,
-    ),
-    (
-        "ui.color_picker.plane.hs",
-        &[3, 4],
-        "ui.color_picker.channel.lightness",
-        5,
-    ),
-    ("", &[], "", usize::MAX),
-    (
-        "ui.color_picker.plane.hs",
-        &[3, 4],
-        "ui.color_picker.channel.lightness",
-        5,
-    ),
-    (
-        "ui.color_picker.plane.hl",
-        &[3, 5],
-        "ui.color_picker.channel.saturation",
-        4,
-    ),
-];
-/// The messages telling each component's value, by component.
-const COMPONENTS: [&str; 6] = [
-    "ui.color_picker.component.hue",
-    "ui.color_picker.component.saturation",
-    "ui.color_picker.component.value",
-    "ui.color_picker.component.hue",
-    "ui.color_picker.component.saturation",
-    "ui.color_picker.component.lightness",
-];
-
-/// Component `i` in its unit (hue in degrees, the others in percent) and its maximum.
-fn component(st: &UiColorPickerState, i: usize) -> (f64, f64) {
-    let v = if i < 3 { st.hsv[i] } else { st.okhsl[i - 3] } as f64;
-    let max = if i.is_multiple_of(3) { 360.0 } else { 100.0 };
-    ((v * max).round(), max)
-}
-
-/// A colour picker's shape controls: the main one a two-dimensional slider (a group telling
-/// its values), the bar a slider.
-fn color_shape(registry: &Registry, e: Entity, n: &mut Node) -> bool {
-    // The shape box sits three levels below its picker.
-    let up = std::iter::successors(tree::parent(registry, e), |&a| tree::parent(registry, a));
-    let Some(p) = up.take(4).find(|&a| has::<UiColorPicker>(registry, a)) else {
-        return false;
-    };
-    let (Some(x), Some(cp), Some(st)) = (
-        registry.get::<UiColorPickerParts>(p),
-        registry.get::<UiColorPicker>(p),
-        registry.get::<UiColorPickerState>(p),
-    ) else {
-        return false;
-    };
-    let Some(&(main_name, main, bar_name, bar)) = SHAPES.get(cp.shape as usize) else {
-        return false;
-    };
-    if x.main == Some(e) {
-        n.set_role(Role::Group);
-        n.set_label(say(registry, main_name));
-        let parts: Vec<String> = main
-            .iter()
-            .map(|&i| {
-                let value = component(st, i).0 as i64;
-                let args = luna_i18n::args! { value: value };
-                crate::text::message(registry, COMPONENTS[i], args)
-            })
-            .collect();
-        n.set_value(parts.join(", "));
-        return true;
-    }
-    if x.bar == Some(e) && bar != usize::MAX {
-        let (v, max) = component(st, bar);
-        n.set_role(Role::Slider);
-        n.set_label(say(registry, bar_name));
-        n.set_orientation(Orientation::Vertical);
-        n.set_numeric_value(v);
-        n.set_min_numeric_value(0.0);
-        n.set_max_numeric_value(max);
-        return true;
-    }
-    false
-}
-
-/// luna-ui's message `key` in the active language, without arguments.
 fn say(registry: &Registry, key: &str) -> String {
     crate::text::message(registry, key, luna_i18n::Args::default())
-}
-
-fn file_dialog(registry: &Registry, e: Entity, n: &mut Node) -> bool {
-    let Some(d) = registry.get::<file_dialog::UiFileDialog>(e) else {
-        return false;
-    };
-    window(registry, e, n, Role::Dialog);
-    if n.label().is_none()
-        && let Some(title) = file_dialog::TITLES.get(d.file_mode as usize)
-    {
-        n.set_label(say(registry, title));
-    }
-    true
-}
-
-fn file_entry(registry: &Registry, e: Entity, n: &mut Node) -> bool {
-    let Some(f) = registry.get::<file_dialog::UiFileEntry>(e) else {
-        return false;
-    };
-    list_item(registry, e, n);
-    n.set_description(say(
-        registry,
-        if f.dir {
-            "ui.a11y.folder"
-        } else {
-            "ui.a11y.file"
-        },
-    ));
-    true
 }
 
 fn player(registry: &Registry, e: Entity, n: &mut Node) -> bool {
@@ -999,108 +572,4 @@ fn player(registry: &Registry, e: Entity, n: &mut Node) -> bool {
         },
     ));
     true
-}
-
-/// Graph element `e` as a group: its title and whether it is selected.
-fn element(registry: &Registry, e: Entity, n: &mut Node) {
-    n.set_role(Role::Group);
-    label_from_text(registry, e, n);
-    if let Some(el) = registry.get::<UiGraphElement>(e) {
-        n.set_selected(el.selected);
-    }
-}
-
-/// The messages naming the graph node actions a reader runs on the selected slot, by id:
-/// connect its input or output port (start or end a keyboard connection there), follow its
-/// input or output.
-pub(crate) const SLOT_ACTIONS: [&str; 4] = [
-    "ui.a11y.graph.edit_input",
-    "ui.a11y.graph.edit_output",
-    "ui.a11y.graph.follow_input",
-    "ui.a11y.graph.follow_output",
-];
-
-fn graph_node(registry: &Registry, e: Entity, n: &mut Node) -> bool {
-    let Some(node) = registry.get::<UiGraphNode>(e) else {
-        return false;
-    };
-    element(registry, e, n);
-    if let Some(g) = tree::parent(registry, e) {
-        let mut fed: Vec<Entity> = graph_connect::graph_connections(registry, g)
-            .into_iter()
-            .filter(|c| c.from == e)
-            .map(|c| c.to)
-            .collect();
-        fed.dedup();
-        for t in fed {
-            n.push_flow_to(node_id(t));
-        }
-    }
-    if let Ok(i) = usize::try_from(node.selected_slot) {
-        n.set_description(slot_text(registry, e, i, true));
-    }
-    for (id, name) in SLOT_ACTIONS.iter().enumerate() {
-        n.push_custom_action(CustomAction {
-            id: id as i32,
-            description: say(registry, name),
-        });
-    }
-    n.add_action(Action::CustomAction);
-    true
-}
-
-fn graph_frame(registry: &Registry, e: Entity, n: &mut Node) -> bool {
-    if !has::<UiGraphFrame>(registry, e) {
-        return false;
-    }
-    element(registry, e, n);
-    true
-}
-
-/// Slot `i` of graph node `node`: its place, its ports' types and, with `links`, the nodes
-/// its ports are connected to.
-fn slot_text(registry: &Registry, node: Entity, i: usize, links: bool) -> String {
-    let count = graph_node::slot_children(registry, node).len();
-    let slot = luna_i18n::args! { index: i + 1, count: count };
-    let mut out = crate::text::message(registry, "ui.a11y.graph.slot", slot);
-    let Some(slot) = graph_node::graph_slot(registry, node, i as i32) else {
-        return out;
-    };
-    let g = tree::parent(registry, node);
-    let connections = g.map_or(vec![], |g| graph_connect::graph_connections(registry, g));
-    for (output, on, kind) in [
-        (false, slot.enable_left, slot.type_left),
-        (true, slot.enable_right, slot.type_right),
-    ] {
-        if !on {
-            continue;
-        }
-        let side = if output {
-            "ui.a11y.graph.output"
-        } else {
-            "ui.a11y.graph.input"
-        };
-        let name = g.and_then(|g| graph_connect::graph_type_name(registry, g, kind));
-        let port = luna_i18n::args! { type: name.unwrap_or_else(|| kind.to_string()) };
-        out += ", ";
-        out += &crate::text::message(registry, side, port);
-        let ports = graph_node::graph_ports(registry, node, output);
-        let Some(port) = ports.iter().position(|p| p.slot == i as i32) else {
-            continue;
-        };
-        let others: Vec<String> = connections
-            .iter()
-            .filter_map(|c| match output {
-                true => (c.from == node && c.from_port == port as i32).then_some(c.to),
-                false => (c.to == node && c.to_port == port as i32).then_some(c.from),
-            })
-            .map(|o| text_of(registry, o))
-            .collect();
-        if links && !others.is_empty() {
-            let nodes = luna_i18n::args! { nodes: others.join(", ") };
-            out += " ";
-            out += &crate::text::message(registry, "ui.a11y.graph.connected", nodes);
-        }
-    }
-    out
 }

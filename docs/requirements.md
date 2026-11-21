@@ -68,11 +68,11 @@
 ## R10 UI
 
 - R10.0 引擎有自渲染的 UI 系统：界面由引擎自己通过 RHI / RenderGraph 绘制（Vulkan 和 WebGPU 都支持），不使用操作系统控件，也不嵌入第三方 UI 库。
-- R10.1 功能覆盖 Godot 4.7 的全部 UI 组件（`scene/gui` 下的所有 Control、Window 与弹出窗口、主题与 StyleBox、字体与文本排版）：Godot 每个组件能做的事、可配置的外观和交互行为，本引擎都要有对应的能力。Godot 只是功能清单和行为参照，不是架构模板。
+- R10.1 引擎提供基本 UI 控件。控件包括 `control`，box / hbox / vbox、center、margin、panel_container、aspect、grid、flow / hflow / vflow 和 scroll_container 容器，label 和 rich_text_label，button、check_box、check_button、link_button、texture_button（用按钮组实现单选），panel、color_rect、texture_rect、nine_patch_rect 和分隔线，横向与纵向滑块和滚动条、progress_bar 和 texture_progress_bar，line_edit、用于多行文本输入的 text_edit、popup_menu、sub_viewport_container，以及窗口和弹出窗口。每个基本控件都支持用主题、样式框、节点级覆盖和自定义绘制调整外观。复杂控件由基本控件组合而成。用户代码（Rust 模块、脚本、C、实体文件）与引擎自带的组合控件使用同一套公开接口定义和组装控件。Godot 4.7 仅作为基本控件的行为参照。
 - R10.1a UI 系统为本引擎的架构设计，而不是照搬 Godot：数据模型、布局、绘制、事件和 API 都从 ECS（archetype、POD 组件、按实体 ID 并行）、模块热插拔、GPU 驱动的 RenderGraph、C ABI、MCP 渐进式暴露和多线程出发选择最合适的方案，名称和接口按本引擎的习惯命名。Godot 信号所表达的事件都要能被游戏代码、脚本、C 接口和 MCP 观察到，但通知机制由本引擎决定。
 - R10.2 文本：字体加载、复杂文本排版（shaping、双向文本、换行、字体回退）、富文本、输入法（IME）、剪贴板，原生和浏览器都可用。
 - R10.3 UI 以模块形式接入 ECS，遵循模块开发范式（POD 组件、可禁用启用、可热插拔的外围模块）。
-- R10.4 UI 提供 MCP 能力（查询界面树、读取和修改控件、模拟输入、截图）和 C 接口，满足 R6、R7。
+- R10.4 MCP 通过通用节点能力读取和修改任意控件。只有基本控件族和 `luna.ui_kit` 提供各自的操作。UI 提供查询界面树、模拟输入、截图等 MCP 能力和 C 接口，满足 R6、R7。
 
 ## R11 开发范式与架构改造
 

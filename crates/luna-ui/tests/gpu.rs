@@ -1671,7 +1671,7 @@ fn visual(app: &mut App, kind: &str, rect: [f32; 4]) -> Entity {
 }
 
 #[test]
-fn static_visuals_fill_outline_separate_nine_patch_and_place_textures() {
+fn static_visuals_fill_separate_nine_patch_and_place_textures() {
     use luna_ui::widgets::visuals::*;
     for (b, image) in scene("visuals", |app| {
         let root = screen_root(&mut app.registry).unwrap();
@@ -1683,12 +1683,6 @@ fn static_visuals_fill_outline_separate_nine_patch_and_place_textures() {
         let c = visual(app, "color_rect", [0.0, 0.0, 16.0, 16.0]);
         app.registry.get_mut::<UiColorRect>(c).unwrap().color = GREEN;
         visual(app, "panel", [16.0, 0.0, 16.0, 16.0]);
-        let r = visual(app, "reference_rect", [33.0, 1.0, 14.0, 14.0]);
-        *app.registry.get_mut::<UiReferenceRect>(r).unwrap() = UiReferenceRect {
-            border_color: BLUE,
-            border_width: 2.0,
-            editor_only: false,
-        };
         visual(app, "hseparator", [48.0, 0.0, 16.0, 8.0]);
         visual(app, "vseparator", [48.0, 8.0, 16.0, 8.0]);
         let n = visual(app, "nine_patch_rect", [0.0, 16.0, 24.0, 24.0]);
@@ -1723,8 +1717,6 @@ fn static_visuals_fill_outline_separate_nine_patch_and_place_textures() {
         let p = image.pixel(60, 60);
         let clear = [p[0], p[1], p[2]];
         at(8, 8, [0, 255, 0], "colour rect");
-        at(33, 8, [0, 0, 255], "reference rect border");
-        at(40, 8, clear, "inside the reference rect");
         at(56, 4, [128, 128, 128], "horizontal separator line");
         at(56, 1, clear, "beside the horizontal separator");
         at(56, 12, [128, 128, 128], "vertical separator line");

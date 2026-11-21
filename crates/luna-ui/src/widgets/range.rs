@@ -293,9 +293,6 @@ fn notify(registry: &mut Registry, e: Entity, kind: &str, cause: u32) {
             ev.f[0] = registry.get::<UiRange>(x).map_or(0.0, |r| r.value);
         }
         events::emit(registry, ev, &[]);
-        if kind == "value_changed" {
-            super::graph::value_changed(registry, x, cause);
-        }
     }
 }
 

@@ -28,32 +28,10 @@ fn arranger_json(w: &Registry, a: &Arranger) -> Value {
         Arranger::Aspect(a) => json!({"aspect": reflected(w, a)}),
         Arranger::Flow(f) => json!({"flow": reflected(w, &f.flow), "separation": f.sep}),
         Arranger::Grid(g) => json!({"grid": {"columns": g.columns, "separation": g.sep}}),
-        Arranger::Split(s) => {
-            json!({"split": reflected(w, &s.split), "separation": s.sep, "offsets": s.offsets})
-        }
-        Arranger::Foldable(f) => {
-            json!({"foldable": {"folded": f.folded, "title": f.title, "panel": f.panel}})
-        }
-        Arranger::Dialog(d) => {
-            json!({"dialog": {"panel": d.panel, "separation": d.sep, "row": d.row}})
-        }
-        Arranger::TabBar(b) => json!({"tab_bar": {"tabs": b.tabs.len(), "current": b.bar.current}}),
-        Arranger::TabContainer(t) => {
-            json!({"tab_container": {"tabs": t.tabs, "header": t.header()}})
-        }
         Arranger::Menu(m) => json!({"menu": {"panel": m.panel, "min": m.min}}),
         Arranger::Scroll(s) => {
             json!({"scroll": {"modes": s.modes, "margins": s.margins, "scroll": s.scroll}})
         }
-        Arranger::ItemList(l) => {
-            json!({"item_list": {"margins": l.margins, "scroll": l.scroll, "wrap": l.wrap}})
-        }
-        Arranger::GraphEdit(g) => json!({"graph_edit": {"zoom": g.zoom, "scroll": g.scroll}}),
-        Arranger::GraphElement => json!({"graph_element": {}}),
-        Arranger::GraphNode(n) => {
-            json!({"graph_node": {"panel": n.panel, "title": n.title, "separation": n.sep}})
-        }
-        Arranger::GraphFrame(f) => json!({"graph_frame": {"panel": f.panel, "title": f.title}}),
     }
 }
 

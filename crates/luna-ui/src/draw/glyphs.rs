@@ -390,12 +390,8 @@ pub(crate) fn text(registry: &Registry, e: Entity) -> Option<Text> {
         })
     } else if crate::widgets::text_edit::draw::is_text(registry, e) {
         crate::widgets::text_edit::draw::text_draws(registry, e, size)
-    } else if crate::widgets::code_edit_assist::is_popup(registry, e) {
-        crate::widgets::code_edit_assist::text_draws(registry, e, size)
     } else if crate::widgets::rich_text::draws(registry, e) {
         crate::widgets::rich_text::text_draws(registry, e, size)
-    } else if crate::widgets::item_list::is_item(registry, e) {
-        crate::widgets::item_list::text_draws(registry, e, size)
     } else {
         label::draws(registry, e, size).map(|(style, draws, kept)| {
             recipe = kept.map(Recipe::Label);

@@ -476,16 +476,6 @@ impl Router {
         if blocked(registry, focused.unwrap_or(root)) {
             return Some(true);
         }
-        let close = r.flags & INPUT_PRESSED != 0
-            && r.flags & INPUT_REPEAT == 0
-            && device_event(registry, r).is_some_and(|ev| {
-                action_matches(registry, "ui_close_dialog", &ev, true, self.keys.apple)
-            });
-        if let Some(f) = focused.filter(|_| close)
-            && crate::widgets::dialog::escape(registry, f, super::key_cause(r))
-        {
-            return Some(true);
-        }
         let cancel = r.flags & INPUT_PRESSED != 0
             && device_event(registry, r).is_some_and(|ev| {
                 action_matches(registry, "ui_cancel", &ev, true, self.keys.apple)

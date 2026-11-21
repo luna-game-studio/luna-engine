@@ -176,7 +176,6 @@ pub(crate) fn describe(registry: &Registry, e: Entity) -> Node {
             break;
         }
     }
-    roles::in_container(registry, e, &mut n);
     let a = registry.get::<UiA11y>(e).copied().unwrap_or_default();
     let role = registry.symbol_name(luna_ecs::Symbol(a.role));
     if let Some(role) = role.and_then(roles::role_named).filter(|_| a.role != 0) {
@@ -626,8 +625,7 @@ impl Reader {
             }
             let near = std::iter::once(e)
                 .chain(registry.parent(e))
-                .chain(registry.children(e))
-                .chain(roles::dependents(registry, e));
+                .chain(registry.children(e));
             for x in near.collect::<Vec<_>>() {
                 if seen.insert(x) && self.sent.contains_key(&node_id(x)) {
                     check.push(x);
