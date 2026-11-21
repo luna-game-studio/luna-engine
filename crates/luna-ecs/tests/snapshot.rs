@@ -390,3 +390,27 @@ fn saving_the_tree_of_a_dead_entity_fails() {
     w.despawn(e);
     assert_eq!(w.snapshot_tree(e), Err(EcsError::DeadEntity(e)));
 }
+
+#[test]
+fn a_new_symbol_hint_keeps_values_from_older_tree_snapshots() {
+    let mut old = Registry::new();
+    let mut previous = Tags::descriptor();
+    previous.fields[0].hint = Default::default();
+    let tags_id = old.register_dynamic(previous).unwrap();
+    let name = 77u32;
+    let retained = old.intern("kit.part").0;
+    let values = [name, retained, retained].map(u32::to_ne_bytes).concat();
+    let entity = old.spawn_raw(&[(tags_id, &values)]).unwrap();
+    let saved = old.snapshot_tree(entity).unwrap();
+
+    let mut current = Registry::new();
+    current.register::<Tags>();
+    current.intern("some.other.name");
+    let pairs = current.load_remapped(&saved).unwrap();
+    let tags = current.get::<Tags>(pairs[0].1).unwrap();
+    assert_eq!(tags.name, name);
+    assert_eq!(
+        current.symbol_name(luna_ecs::Symbol(tags.more[0])),
+        Some("kit.part")
+    );
+}
