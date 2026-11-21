@@ -19,7 +19,7 @@ use luna_text::{
 };
 
 use super::line_edit::{CURSOR_IBEAM, UiTextEdit};
-use crate::events::{CAUSE_API, Pending, emit, event};
+use crate::events::{CAUSE_API, emit, event, queue};
 use crate::text::TEXT_BLOB;
 use crate::*;
 
@@ -733,14 +733,14 @@ pub(crate) fn sync(registry: &mut Registry) {
 }
 
 /// At the end of the frame: queues the text edits' coalesced events.
-pub(crate) fn flush(registry: &mut Registry, pending: &mut Pending) {
+pub(crate) fn flush(registry: &mut Registry) {
     let Some(mut areas) = AREAS.write(registry) else {
         return;
     };
     let queued = std::mem::take(&mut areas.pending);
     drop(areas);
     for (e, kind) in queued {
-        pending.queue(registry, kind, CAUSE_API, e);
+        queue(registry, kind, CAUSE_API, e);
     }
 }
 

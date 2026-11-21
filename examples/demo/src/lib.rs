@@ -27,7 +27,7 @@ use luna::luna_platform;
 use luna::luna_renderer::{RendererConfig, RendererModule};
 #[cfg(not(target_arch = "wasm32"))]
 use luna::luna_scene::SOURCE_BLOB;
-use luna::luna_ui::UiVideo;
+use luna::luna_video::UiVideo;
 use luna::{AddLinked, App, ModuleError, Plugin, Project};
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::json;

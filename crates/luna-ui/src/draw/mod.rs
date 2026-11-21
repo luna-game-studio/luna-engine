@@ -10,6 +10,8 @@
 
 mod atlas;
 mod cmd;
+mod encode;
+pub(crate) use encode::MAX_REQUEST_BYTES;
 mod glyphs;
 pub(crate) mod paint;
 mod patch;
@@ -99,6 +101,10 @@ pub struct UiDrawStats {
 pub fn set_draw(registry: &mut Registry, e: Entity, list: &DrawList) -> bool {
     let id = registry.register_blob(DRAW_BLOB);
     registry.set_blob(e, id, list.to_bytes())
+}
+
+pub(crate) fn encode_draw(registry: &Registry, bytes: &[u8]) -> Result<DrawList, i32> {
+    encode::encode(registry, bytes)
 }
 
 /// Sets material `e`'s custom fragment function (see [`WGSL_BLOB`]); returns false when `e`
@@ -492,7 +498,6 @@ impl Draw {
                 changed::<widgets::menu::UiMenuItem>(registry),
                 changed::<widgets::menu::UiMenuRow>(registry),
                 changed::<widgets::subviewport::UiSubViewportHost>(registry),
-                changed::<widgets::video::UiVideo>(registry),
                 changed::<UiState>(registry),
             ],
             text_logs: {
@@ -609,7 +614,6 @@ impl Draw {
                     || widgets::menu::draws(registry, e)
                     || widgets::scroll::draws(registry, e)
                     || widgets::subviewport::draws(registry, e)
-                    || widgets::video::draws(registry, e)
                     || widgets::text_edit::draw::draws(registry, e)
                     || widgets::rich_text::draws(registry, e)
             };
@@ -656,7 +660,6 @@ impl Draw {
                     || widgets::menu::draws(registry, e)
                     || widgets::scroll::draws(registry, e)
                     || widgets::subviewport::draws(registry, e)
-                    || widgets::video::draws(registry, e)
                     || widgets::text_edit::draw::draws(registry, e)
                     || widgets::rich_text::draws(registry, e)
             }));
@@ -1369,7 +1372,6 @@ fn drawing(registry: &Registry, e: Entity, draw: BlobId) -> Drawing {
         widgets::menu::drawing(registry, e),
         widgets::scroll::drawing(registry, e),
         widgets::subviewport::drawing(registry, e),
-        widgets::video::drawing(registry, e),
         widgets::text_edit::draw::drawing(registry, e),
         widgets::rich_text::drawing(registry, e),
     ]

@@ -511,20 +511,6 @@ fn the_keyboard_drag_key_is_used_up() {
 // Later widgets.
 
 #[test]
-fn a_video_player_tells_whether_it_plays() {
-    let mut ui = UiTestApp::new();
-    let p = spawn(&mut ui, "video_player", "");
-    let n = node(&mut ui, p);
-    assert_eq!((n.role(), n.value()), (Role::Video, Some("stopped")));
-    ui.get_mut::<UiVideo>(p).playing = true;
-    ui.step();
-    assert_eq!(node(&mut ui, p).value(), Some("playing"));
-    ui.get_mut::<UiVideo>(p).paused = true;
-    ui.step();
-    assert_eq!(node(&mut ui, p).value(), Some("paused"));
-}
-
-#[test]
 fn a_sub_viewport_host_holds_the_root_it_shows() {
     let mut ui = UiTestApp::new();
     let h = spawn(&mut ui, "sub_viewport_container", "");

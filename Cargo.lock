@@ -3111,6 +3111,7 @@ dependencies = [
  "png",
  "rayon",
  "resvg",
+ "serde",
  "serde_json",
  "web-time",
 ]
@@ -3144,7 +3145,10 @@ dependencies = [
  "log",
  "luna-abi",
  "luna-app",
+ "luna-data",
  "luna-ecs",
+ "luna-i18n",
+ "luna-platform-module",
  "luna-resource",
  "luna-scene",
  "luna-ui",

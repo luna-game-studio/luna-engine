@@ -1,0 +1,11 @@
+[video.a11y.playing]
+text = "正在播放"
+source = "b5e667c47032aa1e"
+
+[video.a11y.paused]
+text = "已暂停"
+source = "942ecce04c9c39af"
+
+[video.a11y.stopped]
+text = "已停止"
+source = "3dbfa6efaba29699"

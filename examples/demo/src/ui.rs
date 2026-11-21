@@ -14,9 +14,10 @@ use luna::luna_ui::widgets::range::{FILL_CLOCKWISE, UiProgress, UiRange, UiTextu
 use luna::luna_ui::widgets::visuals;
 use luna::luna_ui::{
     self, SIZE_EXPAND, SIZE_FILL, UiAspect, UiColorRect, UiFlow, UiGlobal, UiGrid, UiNinePatch,
-    UiPlace, UiRect, UiRichText, UiScroll, UiSubViewportHost, UiTextEdit, UiTextureRect, UiVideo,
-    UiWindow, draw, screen_root, set_scroll, set_size_flags, style, text_edit,
+    UiPlace, UiRect, UiRichText, UiScroll, UiSubViewportHost, UiTextEdit, UiTextureRect, UiWindow,
+    draw, screen_root, set_scroll, set_size_flags, style, text_edit,
 };
+use luna::luna_video::UiVideo;
 use luna::{
     Component, Entity, Module, ModuleContext, ModuleError, ModuleManifest, Registry, Stage,
     component,

@@ -211,7 +211,10 @@ fn the_rich_text_keeps_its_imported_font_across_the_idle_time() {
 fn the_video_player_plays_the_imported_clip() {
     let mut app = demo();
     let video = widget(&mut app, "video");
-    let player = *app.registry.get::<luna_ui::UiVideo>(video).unwrap();
+    let player = *app
+        .registry
+        .get::<luna::luna_video::UiVideo>(video)
+        .unwrap();
     let clip = luna::luna_scene::find_path(&app.registry, luna_demo::CLIP);
     assert_eq!(player.stream, clip, "the clip's asset");
     let info = app

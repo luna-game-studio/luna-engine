@@ -163,7 +163,6 @@ fn builtin_measure(registry: &Registry, e: Entity) -> Option<MeasureFn> {
         .or_else(|| widgets::line_edit::measure_fn(registry, e))
         .or_else(|| widgets::text_edit::view::measure_fn(registry, e))
         .or_else(|| widgets::subviewport::measure_fn(registry, e))
-        .or_else(|| widgets::video::measure_fn(registry, e))
 }
 
 /// Layout counters of the last frame (`rounds_overflow` counts every frame so far), a Registry
@@ -301,7 +300,6 @@ pub(crate) struct Cache {
     language_rtl: bool,
     styles: style::Styles,
     providers: providers::Providers,
-    pub events: events::Pending,
 }
 
 fn track<T: Component>(registry: &mut Registry, src: Source) -> (ChangeCursor, Source) {
@@ -359,7 +357,6 @@ impl Cache {
             track::<widgets::visuals::UiTextureRect>(registry, Source::Kind),
             track::<widgets::range::UiSlider>(registry, Source::Kind),
             track::<widgets::subviewport::UiSubViewportHost>(registry, Source::Kind),
-            track::<widgets::video::UiVideo>(registry, Source::Kind),
             track::<widgets::rich_text::UiRichText>(registry, Source::Kind),
             track::<widgets::range::UiScrollBar>(registry, Source::Kind),
             track::<widgets::range::UiProgress>(registry, Source::Kind),
@@ -396,7 +393,6 @@ impl Cache {
             language_rtl: false,
             styles: style::Styles::new(registry),
             providers: providers::Providers::default(),
-            events: events::Pending::default(),
         }
     }
 
@@ -410,9 +406,8 @@ impl Cache {
         widgets::menu::sync(registry);
         widgets::scroll::sync(registry);
         widgets::subviewport::sync(registry);
-        widgets::video::sync(registry);
         widgets::text_edit::sync(registry);
-        style::sync(registry, &mut self.styles, &mut self.events);
+        style::sync(registry, &mut self.styles);
         text::sync(registry);
         widgets::rich_text::sync(registry);
         self.run(registry);
@@ -712,8 +707,7 @@ impl Cache {
                         continue;
                     }
                     if m.min != old.min {
-                        self.events
-                            .queue(registry, "minimum_size_changed", events::CAUSE_API, e);
+                        events::queue(registry, "minimum_size_changed", events::CAUSE_API, e);
                     }
                     write(registry, e, m);
                     self.mark(tu, i, PLACE);

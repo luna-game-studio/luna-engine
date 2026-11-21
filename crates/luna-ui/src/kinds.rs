@@ -92,7 +92,6 @@ fn builtin(registry: &mut Registry) {
     }
     widgets::visuals::define_kinds(registry);
     widgets::subviewport::define_kinds(registry);
-    widgets::video::define_kinds(registry);
     widgets::range::define_kinds(registry);
     widgets::button::define_kinds(registry);
     widgets::line_edit::define_kinds(registry);
@@ -104,7 +103,7 @@ fn builtin(registry: &mut Registry) {
 }
 
 /// Spawns the definition of kind `name` with theme type `class`, unless the kind is defined.
-pub(crate) fn define(registry: &mut Registry, name: &str, class: &str) -> Option<Entity> {
+pub fn define(registry: &mut Registry, name: &str, class: &str) -> Option<Entity> {
     let name = registry.intern(name).0;
     if find(registry, name).is_some() {
         return None;
@@ -275,7 +274,6 @@ const CLASS_PARENTS: &[(&str, &str)] = &[
     ("ColorRect", "Control"),
     ("TextureRect", "Control"),
     ("NinePatchRect", "Control"),
-    ("VideoStreamPlayer", "Control"),
     ("Window", ""),
     ("Popup", "Window"),
     ("PopupMenu", "Popup"),
