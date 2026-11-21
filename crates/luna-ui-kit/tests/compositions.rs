@@ -373,3 +373,26 @@ fn dropping_a_tab_on_another_bar_moves_its_toggle_group_with_it() {
         Some(moved_button)
     );
 }
+
+#[test]
+fn explicitly_showing_a_page_selects_it_and_hiding_it_hands_selection_over() {
+    use luna_ui_kit::{add_tab_page, current_tab, spawn_tab_container};
+
+    let mut ui = app();
+    let root = ui.root;
+    let container = spawn_tab_container(ui.registry(), Some(root)).unwrap();
+    let first = luna_ui::spawn(ui.registry(), "label", None).unwrap();
+    let second = luna_ui::spawn(ui.registry(), "label", None).unwrap();
+    add_tab_page(ui.registry(), container, first, "First").unwrap();
+    add_tab_page(ui.registry(), container, second, "Second").unwrap();
+    ui.step();
+    ui.get_mut::<UiCanvas>(second).visible = true;
+    ui.step();
+    assert_eq!(current_tab(ui.registry(), container), 1);
+    assert!(!ui.get::<UiCanvas>(first).visible);
+
+    ui.get_mut::<UiCanvas>(second).visible = false;
+    ui.step();
+    assert_eq!(current_tab(ui.registry(), container), 0);
+    assert!(ui.get::<UiCanvas>(first).visible);
+}
