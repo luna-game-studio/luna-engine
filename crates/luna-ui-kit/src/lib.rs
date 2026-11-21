@@ -1,5 +1,8 @@
 //! The `luna.ui_kit` module, built from the same basic UI nodes and events games can use.
 
+#![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
+
+mod api;
 mod dialog;
 mod foldable;
 mod menu_buttons;
@@ -7,6 +10,7 @@ mod spin;
 mod split;
 mod tabs;
 
+pub use api::*;
 pub use dialog::*;
 pub use foldable::*;
 pub use menu_buttons::*;
@@ -23,10 +27,12 @@ pub const UI_KIT: &str = "luna.ui_kit";
 /// The optional UI widget kit.
 pub struct UiKitModule;
 
+#[cfg(feature = "module")]
 impl Module for UiKitModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(UI_KIT, env!("CARGO_PKG_VERSION"))
             .requires(luna_ui::UI, "*")
+            .provides_api(kit_api::NAME, 0)
             .docs_dir("crates/luna-ui-kit/docs")
     }
 
@@ -35,6 +41,7 @@ impl Module for UiKitModule {
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        api::provide(ctx)?;
         let registry = ctx.registry();
         dialog::register(registry);
         foldable::register(registry);

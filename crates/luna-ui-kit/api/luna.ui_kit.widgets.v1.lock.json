@@ -1,0 +1,211 @@
+{
+  "api": {
+    "minor": 0,
+    "name": "luna.ui_kit.widgets.v1"
+  },
+  "functions": [
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "kind",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "parent",
+            "offset": 8
+          }
+        ],
+        "name": "luna-ui-kit::SpawnWidget",
+        "size": 16
+      },
+      "name": "spawn",
+      "output": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "node",
+            "offset": 0
+          }
+        ],
+        "name": "luna-ui-kit::KitNode",
+        "size": 8
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID",
+        "FAILED"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "node",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "page",
+            "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "title",
+            "offset": 16
+          }
+        ],
+        "name": "luna-ui-kit::TabInsert",
+        "size": 24
+      },
+      "name": "add_tab",
+      "output": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "node",
+            "offset": 0
+          }
+        ],
+        "name": "luna-ui-kit::KitNode",
+        "size": 8
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "node",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "i32",
+            "name": "index",
+            "offset": 8
+          }
+        ],
+        "name": "luna-ui-kit::TabSelect",
+        "size": 16
+      },
+      "name": "select_tab",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui-kit::KitDone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "node",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "from",
+            "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "to",
+            "offset": 12
+          }
+        ],
+        "name": "luna-ui-kit::TabMove",
+        "size": 16
+      },
+      "name": "move_tab",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui-kit::KitDone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "dialog",
+            "offset": 0
+          },
+          {
+            "count": 2,
+            "kind": "f32",
+            "name": "size",
+            "offset": 8
+          }
+        ],
+        "name": "luna-ui-kit::ShowDialog",
+        "size": 16
+      },
+      "name": "show_dialog",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui-kit::KitDone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID",
+        "FAILED"
+      ],
+      "thread": "exclusive"
+    }
+  ]
+}
