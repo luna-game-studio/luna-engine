@@ -228,7 +228,7 @@ impl App {
     }
 
     /// Loads a hot module from a native shared library (`.so`, `.dll`, `.dylib`) and enables it;
-    /// returns its name. Its manifest is the `module.toml` in the library's directory, resolved
+    /// returns its name. Its manifest is the `luna.module` in the library's directory, resolved
     /// before any of its code loads. Without one the module is named after the library's stem
     /// (`libfoo.so` is `foo`), at version `0.0.0`, with no requirements, APIs or grants. A
     /// module that fails to load is not registered. The web build refuses every file: it links
@@ -239,7 +239,7 @@ impl App {
             return Err(web_refuses(path));
         }
         let dir = path.parent().unwrap_or(Path::new(""));
-        let file = dir.join("module.toml");
+        let file = dir.join("luna.module");
         let manifest = match std::fs::read_to_string(&file) {
             Ok(text) => ModuleManifest::from_text(&text, &self.tags())
                 .map_err(|e| ModuleError::Failed(format!("{}:{e}", file.display())))?,
@@ -256,7 +256,7 @@ impl App {
     }
 
     /// [`App::load_hot_module`] of the library at `path` with `manifest` instead of the
-    /// `module.toml` beside it, its relative paths (`docs`) from directory `dir`: a module crate
+    /// `luna.module` beside it, its relative paths (`docs`) from directory `dir`: a module crate
     /// a project builds elsewhere than its manifest.
     pub fn load_hot_module_with(
         &mut self,

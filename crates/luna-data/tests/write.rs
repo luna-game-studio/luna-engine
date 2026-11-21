@@ -16,7 +16,7 @@ fn write(item: &Item) -> String {
 fn new_text_follows_the_canonical_order_and_forms() {
     let project = model(
         r#"{"project": {"name": "Luna demo", "version": "0.1.0",
-              "main_scene": "@demo.scene.toml#4nqfxpn5nv", "modules": ["luna.platform", "luna.scene"],
+              "main_scene": "@demo.scene#4nqfxpn5nv", "modules": ["luna.platform", "luna.scene"],
               "module_dirs": ["modules"]},
             "singleton": {"luna.script": {"ScriptSettings": {"eval": 1}}},
             "importer": {"luna.render_import.image": {"ImageImport": {"max_size": 4096},
@@ -28,7 +28,7 @@ fn new_text_follows_the_canonical_order_and_forms() {
         r#"[project]
 name = "Luna demo"
 version = "0.1.0"
-main_scene = "@demo.scene.toml#4nqfxpn5nv"
+main_scene = "@demo.scene#4nqfxpn5nv"
 modules = ["luna.platform", "luna.scene"]
 module_dirs = ["modules"]
 

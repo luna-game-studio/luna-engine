@@ -26,9 +26,9 @@ fn references_parse_and_print_in_every_form() {
             },
         ),
         (
-            "@prefabs/crate.scene.toml",
+            "@prefabs/crate.scene",
             Reference::Asset {
-                path: "prefabs/crate.scene.toml".into(),
+                path: "prefabs/crate.scene".into(),
                 id: None,
                 part: None,
             },

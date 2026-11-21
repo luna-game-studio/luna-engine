@@ -188,7 +188,7 @@ fn a_scene_schema_lists_each_component_s_fields_with_types_lengths_and_names() {
         "&box",
         "&crate/lid",
         "@cube.lvgm#14xjzccnr6",
-        "@a.scene.toml",
+        "@a.scene",
         "",
     ] {
         assert!(matches(&shape["pattern"], reference), "{reference}");

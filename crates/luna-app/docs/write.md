@@ -8,7 +8,7 @@ refs = ["module.list", "schedule.list", "docs.get"]
 A new feature that loads, unloads, reloads and is described to agents like every engine module.
 
 1. Write the manifest: `<owner>.<area>` name, semver version, `requires`, `provides`, `uses` and
-   `grants` (hot and script modules: `module.toml` in the module's directory, its `[module]`
+   `grants` (hot and script modules: `luna.module` in the module's directory, its `[module]`
    table naming the `library` or the `script` entry file, and a `[requires]` table from module
    name to version range).
 2. In `load`, register the module's components, channels and blobs, the systems with their
@@ -21,7 +21,7 @@ A new feature that loads, unloads, reloads and is described to agents like every
    matter, details, optional `## Fields`, `## Params`, `## Returns` and `## Errors` lists; types,
    statuses and versions come from the declarations). A capability's entry comes from its
    descriptor and a singleton's from what it holds; translations are entries of
-   `docs/<lang>.docs.toml`. A static module's `build.rs` lists the files with
+   `docs/<lang>.docs`. A static module's `build.rs` lists the files with
    `luna_abi::docs::embed_files` and its `docs()` embeds them with `luna_app::doc_files!`.
 4. Test with `luna_app::testing::check_module`, `check_capabilities` and `check_docs` on a headless
    App.

@@ -15,6 +15,6 @@ impl Module for TablesModule {
     }
 
     fn strings(&self) -> Vec<StringsFile> {
-        luna_i18n::strings!("crates/luna-i18n/tests/module": "strings/en.strings.toml", "strings/zh-CN.strings.toml")
+        luna_i18n::strings!("crates/luna-i18n/tests/module": "strings/en.strings", "strings/zh-CN.strings")
     }
 }

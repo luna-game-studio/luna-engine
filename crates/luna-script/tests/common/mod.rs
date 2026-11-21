@@ -86,7 +86,7 @@ pub fn load_toml<'a>(
     luna_script::load_files(app, &manifest_json(toml, entry), files)
 }
 
-/// Writes manifest `toml`, with `entry` as its `script`, as `module.toml` in `dir`; returns
+/// Writes manifest `toml`, with `entry` as its `script`, as `luna.module` in `dir`; returns
 /// its path.
 pub fn write_manifest(dir: &std::path::Path, toml: &str, entry: &str) -> std::path::PathBuf {
     let toml = toml.replacen(
@@ -94,7 +94,7 @@ pub fn write_manifest(dir: &std::path::Path, toml: &str, entry: &str) -> std::pa
         &format!("[module]\nscript = \"{entry}\"\n"),
         1,
     );
-    let path = dir.join("module.toml");
+    let path = dir.join("luna.module");
     std::fs::write(&path, toml).unwrap();
     path
 }
@@ -126,7 +126,7 @@ pub fn counter_library(test: &str) -> std::path::PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     let lib = dir.join(format!("counter.{}", std::env::consts::DLL_EXTENSION));
     std::fs::copy(built, &lib).unwrap();
-    std::fs::copy(crate_dir.join("module.toml"), dir.join("module.toml")).unwrap();
+    std::fs::copy(crate_dir.join("luna.module"), dir.join("luna.module")).unwrap();
     luna_app::testing::install_docs(&crate_dir.join("docs"), &dir.join("docs"));
     lib
 }
@@ -191,20 +191,20 @@ pub type MakeApp = fn() -> App;
 
 pub fn counter_app() -> App {
     let mut app = app();
-    luna_script::load(&mut app, format!("{COUNTER}/module.toml")).unwrap();
+    luna_script::load(&mut app, format!("{COUNTER}/luna.module")).unwrap();
     app
 }
 
 pub fn orbit_app() -> App {
     let mut app = app();
-    luna_script::load(&mut app, "examples/orbit/module.toml").unwrap();
+    luna_script::load(&mut app, "examples/orbit/luna.module").unwrap();
     app
 }
 
 pub fn spin_app() -> App {
     let mut app = eval_app();
     app.add_module(luna_scene::SceneModule).unwrap();
-    luna_script::load(&mut app, "examples/guide/module.toml").unwrap();
+    luna_script::load(&mut app, "examples/guide/luna.module").unwrap();
     app
 }
 
@@ -213,7 +213,7 @@ pub fn turret_app() -> App {
     app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(luna_physics_module::PhysicsModule::default())
         .unwrap();
-    luna_script::load(&mut app, "examples/turret/module.toml").unwrap();
+    luna_script::load(&mut app, "examples/turret/luna.module").unwrap();
     app
 }
 

@@ -36,8 +36,8 @@ fn build_and_install() -> PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     let dst = dir.join(format!("gpu_counter.{}", std::env::consts::DLL_EXTENSION));
     std::fs::copy(built, &dst).unwrap();
-    let manifest = workspace.join("examples/hot-gpu/module.toml");
-    std::fs::copy(manifest, dir.join("module.toml")).unwrap();
+    let manifest = workspace.join("examples/hot-gpu/luna.module");
+    std::fs::copy(manifest, dir.join("luna.module")).unwrap();
     dst
 }
 

@@ -236,7 +236,7 @@ impl AssetsModule {
         self
     }
 
-    /// The project's model (`luna.toml`, or a pack's `luna.json`), `when` tables kept: its
+    /// The project's model (`luna.project`, or a pack's `luna.json`), `when` tables kept: its
     /// `[importer."<importer>"]` tables are the default settings of imports, and the components
     /// of its `[singleton."<module>"]` tables are written to the module's singleton each time
     /// the module loads, `when` tables applied for the App's feature tags.
@@ -290,18 +290,18 @@ fn write_singleton(registry: &mut Registry, module: &str) {
         Ok(None) => return,
         Err(errors) => {
             for e in errors {
-                log::error!("luna.toml:{e}");
+                log::error!("luna.project:{e}");
             }
             return;
         }
     };
     let Some(e) = registry.find_singleton(module) else {
-        log::error!("luna.toml: [singleton.\"{module}\"]: `{module}` has no singleton");
+        log::error!("luna.project: [singleton.\"{module}\"]: `{module}` has no singleton");
         return;
     };
     if let Err(errors) = crate::text::write_fields(registry, e, &components) {
         for e in errors {
-            log::error!("luna.toml:{e}");
+            log::error!("luna.project:{e}");
         }
     }
 }
@@ -603,7 +603,7 @@ fn loadable(
 }
 
 /// The modules whose manifests the project gives, for `tags`: those its `[module."…"]` tables
-/// name, and those of the `module.toml` files below its `module_dirs`. None without a project.
+/// name, and those of the `luna.module` files below its `module_dirs`. None without a project.
 fn manifested(db: &Shared, tags: &[String]) -> Option<Vec<String>> {
     let d = lock(db);
     let project = d.project.as_ref()?;
@@ -962,7 +962,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             title: "Import asset".into(),
             summary: "Imports a source file into an asset entity, unless it is up to date.".into(),
             description: "Imports the source file at `path` (relative to the project root) \
-                          through its description `<path>.import.toml`: the importer it names, \
+                          through its description `<path>.import`: the importer it names, \
                           its settings (the importer's settings component: its default, then \
                           the project's `[importer.\"<importer>\"]` defaults, then the description's `preset`, \
                           then the description's own, each with the `when` tables of the active \
@@ -1204,7 +1204,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           id, kind, data, text, references, referenced_by}`: `data` is the file \
                           as the data model (JSON, the form `scene.load` and `asset.save` take), \
                           `text` the file as written, comments included (for a source, its \
-                          description `<path>.import.toml`); `references` the assets it \
+                          description `<path>.import`); `references` the assets it \
                           names as `{id, path}` (the path hint as written); `referenced_by` the \
                           project's files that name it. NOT_FOUND for an unknown id or a path \
                           without a file."
@@ -1218,7 +1218,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             }),
             idempotent: true,
             examples: vec![Example::new(
-                json!({ "path": "materials/red.material.toml" }),
+                json!({ "path": "materials/red.material" }),
                 "read the red material",
             )],
             ..CapabilityDesc::new("asset.get", Effects::ReadOnly)
@@ -1269,8 +1269,8 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
         CapabilityDesc {
             title: "Save asset".into(),
             summary: "Checks an entity file, as the data model or TOML text, and writes it to a project file.".into(),
-            description: "Writes `path`, a `<name>.scene.toml` or a data kind's \
-                          `<name>.<kind>.toml`, from `data` or `text`, after checking it against \
+            description: "Writes `path`, a `<name>.scene` or a data kind's \
+                          `<name>.<kind>`, from `data` or `text`, after checking it against \
                           the Registry's component descriptors. `data` is the file as the data \
                           model (a JSON object, as `asset.get` returns it): an existing file is \
                           edited into it, keeping its comments and the layout of what did not \
@@ -1278,8 +1278,8 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           references pointed at where the project has their assets now. `text` \
                           is TOML, written as given. The file keeps the id of the file it \
                           replaces, else takes the one written unless another file has it, \
-                          else gets a new one. An import description (`<source>.import.toml`) \
-                          or a preset (`<name>.preset.toml`) takes TOML `text`. Returns \
+                          else gets a new one. An import description (`<source>.import`) \
+                          or a preset (`<name>.preset`) takes TOML `text`. Returns \
                           `{path, id}`. INVALID when \
                           the file has errors, listed one per line as `path:line:col: message` \
                           (text) or `pointer: message` (data); FAILED in the browser, which has \
@@ -1298,7 +1298,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 "required": ["path"],
             }),
             examples: vec![Example::new(
-                json!({ "path": "scenes/empty.scene.toml",
+                json!({ "path": "scenes/empty.scene",
                         "data": { "scene": { "Transform": { "translation": [0, 1, 0] } } } }),
                 "write a scene of one entity; it gets an id",
             )],
@@ -1399,7 +1399,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             }),
             idempotent: true,
             examples: vec![Example::new(
-                json!({ "path": "scenes/a.scene.toml", "text": "[scene]\nTransform = { scale = [2, 2, 2] }\n" }),
+                json!({ "path": "scenes/a.scene", "text": "[scene]\nTransform = { scale = [2, 2, 2] }\n" }),
                 "check scene text before saving it",
             )],
             ..CapabilityDesc::new("asset.check", Effects::Mutating)
@@ -1477,7 +1477,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 "Moves or renames a project file with its description and rewrites path hints."
                     .into(),
             description: "Moves the file at `from` to `to` (paths relative to the project root), \
-                          and a source's description (`<from>.import.toml`) with it, keeping their ids; \
+                          and a source's description (`<from>.import`) with it, keeping their ids; \
                           then rewrites the path hints of every project file that references the \
                           asset. Returns `{moved, rewritten}`: the `[from, to]` pairs and the \
                           files whose hints changed. CONFLICT when `to` exists, NOT_FOUND when \
@@ -1492,7 +1492,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 "required": ["from", "to"],
             }),
             examples: vec![Example::new(
-                json!({ "from": "materials/red.material.toml", "to": "materials/paint/red.material.toml" }),
+                json!({ "from": "materials/red.material", "to": "materials/paint/red.material" }),
                 "move a material into a subdirectory",
             )],
             ..CapabilityDesc::new("asset.move", Effects::Mutating)
@@ -1544,7 +1544,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 "Deletes a project file with its description and reports references left dangling."
                     .into(),
             description: "Deletes the file at `path` and a source's description \
-                          (`<path>.import.toml`). Returns `{removed, dangling}`: the deleted files and \
+                          (`<path>.import`). Returns `{removed, dangling}`: the deleted files and \
                           the project files that still reference the asset, which fail to load \
                           until they are fixed. The asset's entity, if loaded, stays in the \
                           Registry. NOT_FOUND when no file is at `path`; FAILED in the browser."
@@ -1558,7 +1558,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 "required": ["path"],
             }),
             examples: vec![Example::new(
-                json!({ "path": "presets/props.preset.toml" }),
+                json!({ "path": "presets/props.preset" }),
                 "delete a preset",
             )],
             ..CapabilityDesc::new("asset.remove", Effects::Destructive)
@@ -1597,8 +1597,8 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
         CapabilityDesc {
             title: "Pack package".into(),
             summary: "Cooks a package of the project into its pack file.".into(),
-            description: "Cooks the package named `package` (the file `<name>.package.toml` \
-                          anywhere in the project, conventionally `packages/<name>.package.toml`) \
+            description: "Cooks the package named `package` (the file `<name>.package` \
+                          anywhere in the project, conventionally `packages/<name>.package`) \
                           into one pack (`.lpk`) and writes it to the \
                           package's `output`, relative to the project root. While cooking, the \
                           package's feature tags are active (its platform's, its profile and its \
@@ -1683,8 +1683,8 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                     .collect();
                 (d.root.clone(), packages)
             };
-            // A package is named by its file: `web` is `**/web.package.toml`.
-            let file_name = format!("{name}.package.toml");
+            // A package is named by its file: `web` is `**/web.package`.
+            let file_name = format!("{name}.package");
             let named = |p: &&String| p.rsplit('/').next() == Some(file_name.as_str());
             let file = match packages.iter().filter(named).collect::<Vec<_>>()[..] {
                 [file] => file.clone(),
@@ -1764,8 +1764,8 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             title: "Create asset".into(),
             summary: "Extracts an entity and its subtree into a new data-asset file and points references at it.".into(),
             description: "Writes the tree of `entity` as a new entity file at `path` with a new \
-                          id (`<name>.<kind>.toml`, the data kind whose component the entity \
-                          holds, else `<name>.scene.toml`), loads that file as a shared asset (a scene as a prefab), \
+                          id (`<name>.<kind>`, the data kind whose component the entity \
+                          holds, else `<name>.scene`), loads that file as a shared asset (a scene as a prefab), \
                           points every entity field of the tree `entity` belongs to that named \
                           `entity` or an entity below it at the asset or its part, and despawns \
                           the extracted entities. A save of that tree then writes `@path#id`. \
@@ -1790,7 +1790,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 "required": ["entity", "path"],
             }),
             examples: vec![Example::new(
-                json!({ "entity": EXAMPLE_ENTITY, "path": "prefabs/lid.scene.toml" }),
+                json!({ "entity": EXAMPLE_ENTITY, "path": "prefabs/lid.scene" }),
                 "extract the lid of the example scene into a prefab",
             )],
             ..CapabilityDesc::new("asset.create", Effects::Mutating)

@@ -37,17 +37,17 @@ source = "fedcba9876543210"
 const FR: &str = "[menu.start]\ntext = \"Départ\"\nsource = \"0123456789abcdef\"\n";
 
 const TABLES: [(&str, &[u8]); 3] = [
-    ("strings/en.strings.toml", EN.as_bytes()),
-    ("strings/zh-CN.strings.toml", ZH.as_bytes()),
-    ("strings/fr.strings.toml", FR.as_bytes()),
+    ("strings/en.strings", EN.as_bytes()),
+    ("strings/zh-CN.strings", ZH.as_bytes()),
+    ("strings/fr.strings", FR.as_bytes()),
 ];
 
 /// A fresh project root named after `test` holding `files` and `package` as
-/// `packages/web.package.toml`.
+/// `packages/web.package`.
 fn root(test: &str, package: &str, files: &[(&str, &[u8])]) -> PathBuf {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("cook-languages-{test}"));
     let _ = std::fs::remove_dir_all(&root);
-    let package = [("packages/web.package.toml", package.as_bytes())];
+    let package = [("packages/web.package", package.as_bytes())];
     for (path, bytes) in files.iter().chain(&package) {
         let file = root.join(path);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -107,11 +107,11 @@ fn a_package_packs_the_tables_of_its_languages_as_sorted_json_without_descriptio
     let mut files = TABLES.to_vec();
     files.extend([
         (
-            "modules/hud/module.toml",
+            "modules/hud/luna.module",
             &b"[module]\nname = \"game.hud\"\nversion = \"0.1.0\"\n"[..],
         ),
-        ("modules/hud/strings/en.strings.toml", hud.as_bytes()),
-        ("modules/hud/strings/fr.strings.toml", hud.as_bytes()),
+        ("modules/hud/strings/en.strings", hud.as_bytes()),
+        ("modules/hud/strings/fr.strings", hud.as_bytes()),
     ]);
     let package = format!("{WEB}languages = [\"en\", \"zh-CN\"]\n");
     let root = root("tables", &package, &files);
@@ -154,11 +154,11 @@ fn a_package_packs_the_tables_of_its_languages_as_sorted_json_without_descriptio
     );
 
     // A table that does not parse fails the cook at its line.
-    std::fs::write(root.join("strings/zh-CN.strings.toml"), "[menu.start\n").unwrap();
+    std::fs::write(root.join("strings/zh-CN.strings"), "[menu.start\n").unwrap();
     let refused = app.invoke("asset.pack", json!({ "package": "web" }));
     let message = refused.unwrap_err().message();
     assert!(
-        message.starts_with("strings/zh-CN.strings.toml:1:"),
+        message.starts_with("strings/zh-CN.strings:1:"),
         "{message}"
     );
 }
@@ -256,9 +256,9 @@ fn project(fonts: &str) -> String {
 /// The files of a project with the three fonts, English, French, and `zh` as its Chinese.
 fn files(zh: &'static str) -> Vec<(&'static str, &'static [u8])> {
     vec![
-        ("strings/en.strings.toml", EN.as_bytes()),
-        ("strings/fr.strings.toml", FR.as_bytes()),
-        ("strings/zh-CN.strings.toml", zh.as_bytes()),
+        ("strings/en.strings", EN.as_bytes()),
+        ("strings/fr.strings", FR.as_bytes()),
+        ("strings/zh-CN.strings", zh.as_bytes()),
         ("fonts/cjk.ttf", CJK),
         ("fonts/inter.woff2", INTER),
         ("fonts/cff.otf", CFF),
@@ -302,11 +302,11 @@ impl Module for Ui {
         let table = |path, json| StringsFile::Embedded(path, json);
         vec![
             table(
-                "strings/zh-CN.strings.toml",
+                "strings/zh-CN.strings",
                 r#"{"game":{"ui":{"ok":{"text":"界"}}}}"#,
             ),
             table(
-                "strings/fr.strings.toml",
+                "strings/fr.strings",
                 r#"{"game":{"ui":{"ok":{"text":"世"}}}}"#,
             ),
         ]
@@ -319,11 +319,11 @@ fn a_language_font_is_packed_cut_to_every_packed_table_s_characters_and_the_base
     let mut files = files(HELLO);
     files.extend([
         (
-            "modules/hud/module.toml",
+            "modules/hud/luna.module",
             &b"[module]\nname = \"game.hud\"\nversion = \"0.1.0\"\n"[..],
         ),
         (
-            "modules/hud/strings/en.strings.toml",
+            "modules/hud/strings/en.strings",
             "[game.hud.title]\ntext = \"Naïve\"\n".as_bytes(),
         ),
     ]);
@@ -399,7 +399,7 @@ fn a_cut_is_cached_per_character_set() {
     assert_eq!(out["imported"], json!([]), "the same characters: no cut");
 
     let more = "[menu.start]\ntext = \"你好世\"\n";
-    std::fs::write(root.join("strings/zh-CN.strings.toml"), more).unwrap();
+    std::fs::write(root.join("strings/zh-CN.strings"), more).unwrap();
     let (pack, out) = cook(&mut app, &root);
     assert_eq!(out["imported"], json!(["fonts/cjk.ttf"]), "one more");
     assert_eq!(
@@ -474,7 +474,7 @@ fn a_package_fonts_entry_replaces_the_project_s_for_its_key() {
 
     // A language the package leaves out takes its fonts with it.
     let package = format!("{WEB}languages = [\"en\", \"fr\"]\n");
-    std::fs::write(root.join("packages/web.package.toml"), package).unwrap();
+    std::fs::write(root.join("packages/web.package"), package).unwrap();
     let (pack, _) = cook(&mut app(&root, &text), &root);
     assert!(pack.get_path("fonts/cjk.ttf").is_none());
     assert_eq!(
@@ -485,7 +485,7 @@ fn a_package_fonts_entry_replaces_the_project_s_for_its_key() {
     // A package names fonts for its own languages only.
     let package =
         format!("{WEB}languages = [\"en\", \"fr\"]\n\n[fonts]\nzh-CN = [\"@fonts/sc.ttf\"]\n");
-    std::fs::write(root.join("packages/web.package.toml"), package).unwrap();
+    std::fs::write(root.join("packages/web.package"), package).unwrap();
     let refused = app(&root, &text).invoke("asset.pack", json!({ "package": "web" }));
     assert_eq!(
         refused.unwrap_err().message(),
@@ -525,7 +525,7 @@ fn characters_no_language_font_has_are_reported_per_language_and_message() {
     // a space are not text a font lacks, and a doubled brace is one brace.
     let zh = "[menu.start]\ntext = \"你好 OK\"\n\n[menu.count]\n\
               other = \"[b]世界[/b] {count} [color=red]{{你}}[/color]\"\n";
-    std::fs::write(root.join("strings/zh-CN.strings.toml"), zh).unwrap();
+    std::fs::write(root.join("strings/zh-CN.strings"), zh).unwrap();
     let text = project("zh-CN = [\"@fonts/cjk.ttf\"]\n");
     let (_, out) = cook(&mut app(&root, &text), &root);
     let lacking: Vec<&Value> = (out["lacking"].as_array().unwrap().iter())
@@ -546,9 +546,9 @@ fn a_cut_font_keeps_what_is_drawn_beside_the_tables_text() {
     // letters, what a language's numbers are written with, and the pseudo-locale's letters.
     let scene = "[scene]\nid = \"4nqfxpn5nv\"\nTransform = {}\n\n[[entity]]\nname = \"世\"\n\
                  Transform = {}\n";
-    let package = format!("{WEB}include = [\"@scenes/ui.scene.toml#4nqfxpn5nv\"]\n");
+    let package = format!("{WEB}include = [\"@scenes/ui.scene#4nqfxpn5nv\"]\n");
     let mut files = files(HELLO);
-    files.push(("scenes/ui.scene.toml", scene.as_bytes()));
+    files.push(("scenes/ui.scene", scene.as_bytes()));
     let root = root("beside", &package, &files);
     let text = project("Hani = [\"@fonts/cjk.ttf\"]\nLatn = [\"@fonts/inter.woff2\"]\n").replace(
         r#"["en", "zh-CN", "fr"]"#,
@@ -587,21 +587,21 @@ fn fonts_a_packed_game_could_not_load_fail_the_cook() {
             WEB,
             "zh-CN = { fonts = [\"@fonts/cjk.ttf\"], ful = true }\n"
         ),
-        "luna.toml:6:39: `zh-CN` takes `fonts` and `full`, not `ful`"
+        "luna.project:6:39: `zh-CN` takes `fonts` and `full`, not `ful`"
     );
     assert_eq!(
         refused(
             WEB,
             "zh-CN = { fonts = [\"@fonts/cjk.ttf\"], full = \"yes\" }\n"
         ),
-        "luna.toml:6:1: `zh-CN` takes an array of font references ([\"@fonts/…\"]) or a table \
+        "luna.project:6:1: `zh-CN` takes an array of font references ([\"@fonts/…\"]) or a table \
          of `fonts` and `full`"
     );
     let package =
         format!("{WEB}\n[fonts]\nzh-CN = {{ fonts = [\"@fonts/cjk.ttf\"], cut = false }}\n");
     assert_eq!(
         refused(&package, "Latn = [\"@fonts/inter.woff2\"]\n"),
-        "packages/web.package.toml:7:39: `zh-CN` takes `fonts` and `full`, not `cut`"
+        "packages/web.package:7:39: `zh-CN` takes `fonts` and `full`, not `cut`"
     );
     // A font the package leaves out.
     let package = format!("{WEB}exclude_paths = [\"fonts/c*\"]\n");

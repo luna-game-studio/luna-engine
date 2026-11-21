@@ -334,7 +334,7 @@ impl Module for UiModule {
     }
 
     fn strings(&self) -> Vec<luna_app::StringsFile> {
-        luna_i18n::strings!("crates/luna-ui": "strings/en.strings.toml", "strings/zh-CN.strings.toml")
+        luna_i18n::strings!("crates/luna-ui": "strings/en.strings", "strings/zh-CN.strings")
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

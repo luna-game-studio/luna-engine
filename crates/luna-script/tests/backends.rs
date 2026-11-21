@@ -108,15 +108,15 @@ fn check_script_module_runs_every_example_in_every_form_of_the_build() {
     type Setup = fn(&mut App);
     let examples: [(&str, Setup); 4] = [
         (
-            "../../examples/demo/assets/modules/counter/module.toml",
+            "../../examples/demo/assets/modules/counter/luna.module",
             |_| {},
         ),
-        ("examples/orbit/module.toml", |_| {}),
-        ("examples/guide/module.toml", |app| {
+        ("examples/orbit/luna.module", |_| {}),
+        ("examples/guide/luna.module", |app| {
             enable_eval(app);
             app.add_module(luna_scene::SceneModule).unwrap();
         }),
-        ("examples/turret/module.toml", |app| {
+        ("examples/turret/luna.module", |app| {
             app.add_module(luna_scene::SceneModule).unwrap();
             let physics = luna_physics_module::PhysicsModule::default();
             app.add_module(physics).unwrap();

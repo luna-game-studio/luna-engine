@@ -1,6 +1,6 @@
 //! `game.combat` as a hot module: the data contract and systems of the static module
 //! `luna-example-gameplay`, built against `luna-abi` only. Its manifest is
-//! `module.toml`.
+//! `luna.module`.
 //!
 //! Both systems run once per fixed step on the one row of the `luna-ecs::FixedTime` query (the
 //! `luna.core` singleton), read the step's records from their channels, look entities up with
@@ -330,6 +330,6 @@ impl HotModule for CombatModule {
 
 luna_abi::luna_module!(
     CombatModule,
-    manifest = "module.toml",
+    manifest = "luna.module",
     doc_files = luna_abi::embedded_docs!()
 );

@@ -113,7 +113,7 @@ pub fn replicas(module: &str) -> usize {
     crate::replica::live(module)
 }
 
-/// Checks the script module in directory `dir` with its `module.toml` on every backend of
+/// Checks the script module in directory `dir` with its `luna.module` on every backend of
 /// [`backends`], in the Apps `make_app` builds,
 /// which add it: `check_module`,
 /// `check_docs`, `check_capabilities` if it registers capabilities, and its tests, the
@@ -232,7 +232,7 @@ struct Found {
 
 /// The script module in `dir` and its `*.test.js` files beside the manifest or the entry.
 fn find(dir: &Path) -> Result<Found, String> {
-    let path = dir.join("module.toml");
+    let path = dir.join("luna.module");
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let manifest = ModuleManifest::from_text(&text, &luna_app::builtin_tags())
         .map_err(|e| format!("{}:{e}", path.display()))?;

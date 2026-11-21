@@ -374,7 +374,7 @@
 
 ### C25 JavaScript 编译为 Rust（R12，地图 #396）
 
-`luna.toml` 为各模块选择执行形式，`module.toml` 指定 JavaScript 入口。原生脚本由 V8 执行，Web 脚本由浏览器执行。选择编译形式时，`luna-js2rs` 将可以证明类型的函数编译为 Rust，并报告回退到脚本执行的原因和位置。生成的 Rust 可随原生共享库发布，也可链接进游戏二进制或 Wasm。加载时按指纹匹配，手写 Rust 与 JavaScript 可以在同一模块内互相调用。设计见 `docs/design/compiled-scripts.md` 和 ADR 0057。以下条目记录切片完成时的设计与验证。
+`luna.project` 为各模块选择执行形式，`luna.module` 指定 JavaScript 入口。原生脚本由 V8 执行，Web 脚本由浏览器执行。选择编译形式时，`luna-js2rs` 将可以证明类型的函数编译为 Rust，并报告回退到脚本执行的原因和位置。生成的 Rust 可随原生共享库发布，也可链接进游戏二进制或 Wasm。加载时按指纹匹配，手写 Rust 与 JavaScript 可以在同一模块内互相调用。设计见 `docs/design/compiled-scripts.md` 和 ADR 0057。以下条目记录切片完成时的设计与验证。
 
 - [x] 设计：编译的脚本模块、混合模块、工程模块列表、ADR 0042–0044、切片 T1–T9 — #401
 - [x] T1 宿主一侧：ABI 2.6 与 `HostScope`（一张宿主表同时服务热模块和脚本模块的库），`luna-js-rt` 的数值语义与故障，`luna-js2rs::front`（函数键与指纹），`luna.script` 打开并按指纹链接模块库（测试里用手写的库）：编译的系统、检查入口、跳板、捕获、故障位置、并行分块、网页按模块名链接 — #411
@@ -392,7 +392,7 @@
 
 ### C26 luna 的文件：磁盘上 TOML，接口上 JSON（地图 #406）
 
-`.luna` 自定义格式退役。人和 agent 手写的数据（项目 `luna.toml`、模块清单 `module.toml`、`<name>.scene.toml` 等实体文件、`<source>.import.toml` 导入描述、预设、打包配置）用 TOML；操作文档用 Markdown，元数据是 `+++` 之间的 TOML；工具生成的文件（API 锁、契约、索引、构建报告、schema）、MCP 和包里的数据用 JSON。TOML 和 JSON 是同一个数据模型，键的顺序没有意义，顺序只在数组里；浏览器里不带 TOML 解析器。工具写已有文件时只改变动的部分，注释和排版原样保留。API 表从代码声明生成；组件、通道、API 条目、宿主函数和 C 函数的参考文档写在模块文档目录里的 Markdown 文件中（一个条目一个文件，字段和参数在有用处写说明），字段类型、单位等结构从声明和 `abi.json` 读取，不再手写第二遍；只有能力和单例的条目从代码生成；译文全部放在单独的翻译表里，每个文档目录每种语言一张 `<lang>.docs.toml`，按条目 id 作键（ADR 0045、0046、0048、0049）。设计见 `docs/design/luna-files.md`，切片见 `docs/design/luna-files-slices/`。
+`.luna` 自定义格式退役。人和 agent 手写的数据（项目 `luna.project`、模块清单 `luna.module`、`<name>.scene` 等实体文件、`<source>.import` 导入描述、预设、打包配置）用 TOML；操作文档用 Markdown，元数据是 `+++` 之间的 TOML；工具生成的文件（API 锁、契约、索引、构建报告、schema）、MCP 和包里的数据用 JSON。TOML 和 JSON 是同一个数据模型，键的顺序没有意义，顺序只在数组里；浏览器里不带 TOML 解析器。工具写已有文件时只改变动的部分，注释和排版原样保留。API 表从代码声明生成；组件、通道、API 条目、宿主函数和 C 函数的参考文档写在模块文档目录里的 Markdown 文件中（一个条目一个文件，字段和参数在有用处写说明），字段类型、单位等结构从声明和 `abi.json` 读取，不再手写第二遍；只有能力和单例的条目从代码生成；译文全部放在单独的翻译表里，每个文档目录每种语言一张 `<lang>.docs`，按条目 id 作键（ADR 0045、0046、0048、0049）。设计见 `docs/design/luna-files.md`，切片见 `docs/design/luna-files-slices/`。
 
 - [x] 调研：每种 `.luna` 文件表达什么、谁读谁写、哪里难看 — #407
 - [x] 调研：知名格式在 luna 自己的文件上的对比与测量 — #408
@@ -401,14 +401,14 @@
 - [x] 调研：文档的两种语言版本如何存放、判断过期、按语言提供与搜索 — #438
 - [x] 设计：引擎文档英文为准、提供中文翻译（F6–F9 搭机制，F14 翻译，F15 网页与 MCP） — #439
 - [x] 设计修订：参考文档写在单独的文档文件里，不写进代码，结构仍从声明读取，译文一律是文件（ADR 0048；F7–F9、F12–F15 随之修订） — #406
-- [x] 设计修订：文档译文全部放进单独的翻译表，每个文档目录每种语言一张 `docs/<lang>.docs.toml`，操作和各类参考条目都在里面，不再有译文文件（ADR 0049；从 F7 拆出 F7a，F7、F8、F13、F14 随之修订） — #406
+- [x] 设计修订：文档译文全部放进单独的翻译表，每个文档目录每种语言一张 `docs/<lang>.docs`，操作和各类参考条目都在里面，不再有译文文件（ADR 0049；从 F7 拆出 F7a，F7、F8、F13、F14 随之修订） — #406
 - [x] F1 新 crate `luna-data`：数据模型、带位置的 TOML 读取、JSON、保留注释的编辑、规范写出、`when`、哈希、引用、诊断 — #420
 - [x] F2 实体文件（场景、预制体、数据资产）改 TOML，扫描与 `index.json`，契约文件改 JSON，`scene.load` 与 `asset.*` 收数据模型 — #421
 - [x] F3 导入描述与预设改 TOML，`Asset.key` 由数据模型算 — #422
-- [x] F4 项目 `luna.toml` 与 `*.package.toml`，包内条目改 JSON（在 #396 T6 之后） — #423
-- [x] F5 模块清单 `module.toml`，只留代码运行前要读、代码里又没说的字段；链接模块在 `build.rs` 里转 JSON — #424
+- [x] F4 项目 `luna.project` 与 `*.package`，包内条目改 JSON（在 #396 T6 之后） — #423
+- [x] F5 模块清单 `luna.module`，只留代码运行前要读、代码里又没说的字段；链接模块在 `build.rs` 里转 JSON — #424
 - [x] F6 操作文档改 Markdown 加 TOML 元数据，翻译机制（`lang`、`stale`、按语言建索引、检查与报告）与操作的中文译文 — #425
-- [x] F7a 翻译表：每个文档目录每种语言一张 `<lang>.docs.toml`，读取、检查与报告，F6 的 22 个译文文件搬进表后删除；文本表文件名用 `lang::spelling` 检查，扫描把两种表都列为 luna 的文件而非资产（在 F15 之后） — #456
+- [x] F7a 翻译表：每个文档目录每种语言一张 `<lang>.docs`，读取、检查与报告，F6 的 22 个译文文件搬进表后删除；文本表文件名用 `lang::spelling` 检查，扫描把两种表都列为 luna 的文件而非资产（在 F15 之后） — #456
 - [x] F7 组件与通道的文档改为 Markdown 文件（结构从描述符读取，内容原样搬过去），四个 UI 组件的译文进 luna-ui 的翻译表（在 F7a 之后） — #426
 - [x] F8 API 条目、宿主函数与 C 函数的文档改为 Markdown 文件（结构从 API 描述与 `abi.json` 读取），能力与单例的文档从声明生成，四处中文关键词进各自模块的翻译表，删掉剩下的 `docs/*.luna` 与 `tools/docs_draft.py` — #427
 - [x] F9 未启用和未加载模块的文档：已禁用模块的条目保留（`enabled: false`），未加载模块从契约文件指向的文档目录读取（`loaded: false`），契约文件加 `docs`、`build`、`capabilities`，MCP 与文档网页标出两种状态；已删模块的契约仍提供文档的问题随 F5 处理 — #428
@@ -429,7 +429,7 @@
 
 ### C27 游戏本地化（地图 #433）
 
-游戏里玩家看到的文字来自按语言分的文本表 `strings/<lang>.strings.toml`（按 id 作键，英文为原文，译文记英文原句的哈希以判断过期），打包时转 JSON；`{name}` 占位符、按 CLDR 规则的复数、按语言格式化数字；语言用 BCP 47 标签，按 CLDR 回退到英文；UI 用 `UiText` 绑定消息，切换语言时重新解析并重排版；中文字体打包时裁到表里用到的字；按语言替换带文字的资产；Rust 和 TypeScript 用同一个接口取文字，MCP 能查缺失和过期的翻译、切换语言。默认英文，luna-ui 和 demo 提供中文（ADR 0047）。设计见 `docs/design/localization.md`，切片见 `docs/design/localization-slices/`。
+游戏里玩家看到的文字来自按语言分的文本表 `strings/<lang>.strings`（按 id 作键，英文为原文，译文记英文原句的哈希以判断过期），打包时转 JSON；`{name}` 占位符、按 CLDR 规则的复数、按语言格式化数字；语言用 BCP 47 标签，按 CLDR 回退到英文；UI 用 `UiText` 绑定消息，切换语言时重新解析并重排版；中文字体打包时裁到表里用到的字；按语言替换带文字的资产；Rust 和 TypeScript 用同一个接口取文字，MCP 能查缺失和过期的翻译、切换语言。默认英文，luna-ui 和 demo 提供中文（ADR 0047）。设计见 `docs/design/localization.md`，切片见 `docs/design/localization-slices/`。
 
 - [x] 调研：各引擎与常见格式的本地化 — #434
 - [x] 调研：luna 里玩家可见的文字在哪、切换语言要重做什么 — #435

@@ -39,7 +39,7 @@ pub fn build(features: &str) -> PathBuf {
 }
 
 /// Copies a build of the module to `<dir>/counter.<ext>`, the file the App loads, its manifest
-/// to `<dir>/module.toml` and its docs to `<dir>/docs`.
+/// to `<dir>/luna.module` and its docs to `<dir>/docs`.
 pub fn install(test: &str, features: &str) -> PathBuf {
     let dir = workspace().join("target/hot-modules/tests").join(test);
     std::fs::create_dir_all(&dir).unwrap();
@@ -53,7 +53,7 @@ pub fn install(test: &str, features: &str) -> PathBuf {
 
 /// The counter module's manifest with the tables in `extra` appended.
 pub fn manifest_text(extra: &str) -> String {
-    let base = workspace().join("examples/hot-counter/module.toml");
+    let base = workspace().join("examples/hot-counter/luna.module");
     std::fs::read_to_string(base).unwrap() + extra
 }
 
@@ -62,9 +62,9 @@ pub fn manifest(module: &Path, extra: &str) {
     write_manifest(module, &manifest_text(extra));
 }
 
-/// Writes `text` as the manifest beside `module`, its directory's `module.toml`.
+/// Writes `text` as the manifest beside `module`, its directory's `luna.module`.
 pub fn write_manifest(module: &Path, text: &str) {
-    std::fs::write(module.with_file_name("module.toml"), text).unwrap();
+    std::fs::write(module.with_file_name("luna.module"), text).unwrap();
 }
 
 /// The JSON form of manifest `text`, as a linked module's build script writes it.

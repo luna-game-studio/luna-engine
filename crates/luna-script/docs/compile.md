@@ -9,7 +9,7 @@ A script module's functions run as native code where luna can type them complete
 module keeps running interpreted, and the module means the same in both forms.
 
 1. Write the module in JavaScript, or in TypeScript that your own tool (`tsc`, esbuild, swc, …)
-   builds to JavaScript. Set `script` in `module.toml` to the entry file relative to that manifest.
+   builds to JavaScript. Set `script` in `luna.module` to the entry file relative to that manifest.
    A `.ts` entry fails to load. The compiler handles emitted JavaScript including `var`,
    `void 0`, optional chaining and nullish coalescing written out for older targets, enums as `tsc`
    and esbuild write them, and a bundle's renamed bindings and export list.
@@ -17,7 +17,7 @@ module keeps running interpreted, and the module means the same in both forms.
    --target es2020 --sourceMap` (or a later module and target), or `esbuild --format=esm
    --target=es2020 --sourcemap`. Put each `.js.map` beside its `.js` inside the module's directory,
    or have the tool write the map into the file (`--inlineSourceMap`, `--sourcemap=inline`).
-3. Give the module a `[module."<name>"]` table in `luna.toml`. The `path` is the module's directory
+3. Give the module a `[module."<name>"]` table in `luna.project`. The `path` is the module's directory
    relative to the project root. Set `form` for release builds. Choose `compiled` for its built
    library or `interpreted` for the script backend. Debug builds default to `interpreted`
    unless a matching `when` table sets the form. Existing `form = "jit"` is read as

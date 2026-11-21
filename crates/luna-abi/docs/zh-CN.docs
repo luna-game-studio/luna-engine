@@ -814,7 +814,7 @@ source = "e17769bf69c039cf"
 summary = "打开清单 JSON 描述的 C 模块；它不存在时创建并启用它。"
 keywords = ["模块清单", "C 模块", "模块依赖"]
 details = '''
-打开清单 JSON 描述的 C 模块；它不存在时创建并启用它：清单是热模块 `module.toml` 的 JSON 形式，即 `{"module": {"name", "version", "provides": {"apis": {<table>: <minor>}}, "uses", "grants", ...}, "requires": {<module>: <version range>}}`（未知键无效），它像其他任何模块的清单一样解析，所以缺少必需的模块会失败。之前创建的模块会被重新打开，并保留它最初的清单。其余与 `luna_module_begin` 相同。
+打开清单 JSON 描述的 C 模块；它不存在时创建并启用它：清单是热模块 `luna.module` 的 JSON 形式，即 `{"module": {"name", "version", "provides": {"apis": {<table>: <minor>}}, "uses", "grants", ...}, "requires": {<module>: <version range>}}`（未知键无效），它像其他任何模块的清单一样解析，所以缺少必需的模块会失败。之前创建的模块会被重新打开，并保留它最初的清单。其余与 `luna_module_begin` 相同。
 '''
 params.app = "目标 App。"
 params.manifest = "JSON 形式的清单。"

@@ -34,7 +34,7 @@ fn engine() -> App {
 
 fn script_app() -> App {
     let mut app = engine();
-    luna_script::load(&mut app, "scripts/combat/module.toml").unwrap();
+    luna_script::load(&mut app, "scripts/combat/luna.module").unwrap();
     app
 }
 
@@ -154,7 +154,7 @@ fn combat_app(combat: bool, library: Option<&Path>) -> (App, Entity) {
         luna_script::add_library(&mut app, "game.combat", library);
     }
     if combat {
-        luna_script::load(&mut app, "scripts/combat/module.toml").unwrap();
+        luna_script::load(&mut app, "scripts/combat/luna.module").unwrap();
     } else {
         app.add_module(Parts).unwrap();
     }

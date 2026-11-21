@@ -1,7 +1,7 @@
 //! JavaScript as other tools emit it: a module built by `tsc`, esbuild or a bundler types and
 //! compiles as luna's example written in JavaScript does. The corpus under `tests/emitted/` is
 //! the examples' TypeScript, and the forms they do not hold, as those tools built them;
-//! `emitted.toml` there records the tools and the modules, and `build.sh` builds it again.
+//! `emitted.corpus` there records the tools and the modules, and `build.sh` builds it again.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -27,7 +27,7 @@ struct Record {
 }
 
 fn record() -> Record {
-    let text = std::fs::read_to_string(corpus().join("emitted.toml")).unwrap();
+    let text = std::fs::read_to_string(corpus().join("emitted.corpus")).unwrap();
     let record: toml::Table = toml::from_str(&text).unwrap();
     let strings = |v: &toml::Value| {
         let all = v.as_array().expect("an array").iter();
@@ -60,7 +60,7 @@ fn names(dir: &Path) -> BTreeSet<String> {
 fn the_corpus_holds_what_its_record_lists_and_nothing_else() {
     let record = record();
     let set = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
-    let mut top = set(&["emitted.toml", "build.sh", "src"]);
+    let mut top = set(&["emitted.corpus", "build.sh", "src"]);
     top.extend(record.tools.keys().cloned());
     assert_eq!(names(&corpus()), top);
     let mut built = BTreeSet::new();
@@ -150,7 +150,7 @@ fn resolved(map: &[u8], dir: &Path) -> serde_json::Value {
 #[test]
 fn the_corpus_rebuilds_byte_for_byte() {
     let tsc = luna_js2rs::testing::tsc().unwrap_or_else(|e| panic!("{e}"));
-    let text = std::fs::read_to_string(corpus().join("emitted.toml")).unwrap();
+    let text = std::fs::read_to_string(corpus().join("emitted.corpus")).unwrap();
     let text: toml::Table = toml::from_str(&text).unwrap();
     let record = record();
     let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("emitted");
@@ -242,27 +242,27 @@ type Example = (&'static str, &'static str, fn(&mut App));
 const EXAMPLES: [Example; 5] = [
     (
         "counter",
-        "examples/demo/assets/modules/counter/module.toml",
+        "examples/demo/assets/modules/counter/luna.module",
         |_| {},
     ),
     (
         "orbit",
-        "crates/luna-script/examples/orbit/module.toml",
+        "crates/luna-script/examples/orbit/luna.module",
         |_| {},
     ),
     (
         "spin",
-        "crates/luna-script/examples/guide/module.toml",
+        "crates/luna-script/examples/guide/luna.module",
         scene,
     ),
     (
         "turret",
-        "crates/luna-script/examples/turret/module.toml",
+        "crates/luna-script/examples/turret/luna.module",
         physics,
     ),
     (
         "game.combat",
-        "examples/gameplay/scripts/combat/module.toml",
+        "examples/gameplay/scripts/combat/luna.module",
         logic,
     ),
 ];

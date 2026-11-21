@@ -133,7 +133,7 @@ fn check(app: &mut App, args: Value) -> Result<Value, CapError> {
         {
             problems.push(json!({
                 "at": "project",
-                "message": format!("the game lists {l}, which no table has; write strings/{l}.strings.toml"),
+                "message": format!("the game lists {l}, which no table has; write strings/{l}.strings"),
             }));
         }
     }
@@ -168,8 +168,8 @@ fn missing(app: &mut App, args: Value) -> Result<Value, CapError> {
             continue;
         };
         let write_to = match en.path.rsplit_once('/') {
-            Some((dir, _)) => format!("{dir}/{language}.strings.toml"),
-            None => format!("{language}.strings.toml"),
+            Some((dir, _)) => format!("{dir}/{language}.strings"),
+            None => format!("{language}.strings"),
         };
         let translated = messages(&s.files, &language);
         for e in messages(&s.files, "en") {

@@ -1,3 +1,3 @@
 fn main() {
-    luna_data::build::json("module.toml");
+    luna_data::build::json("luna.module");
 }

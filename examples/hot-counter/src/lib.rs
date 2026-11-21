@@ -11,7 +11,7 @@
 //!
 //! It provides the API table `counter.v1`, declared with `luna_abi::api!`: `value` reads an entity's
 //! counter from any chunk, `add` adds to it in exclusive code. `counter.gain.set` sets the
-//! `counter::Gain` of the `counter.input` singleton. Its manifest is `module.toml`.
+//! `counter::Gain` of the `counter.input` singleton. Its manifest is `luna.module`.
 //!
 //! Its statics are caches: ids looked up again at every load, and the sum one `counter.total.get`
 //! gathers from its chunks. Counters, events and labels live in the Registry.
@@ -673,7 +673,7 @@ impl HotModule for CounterModule {
 #[cfg(not(feature = "old_abi"))]
 luna_abi::luna_module!(
     CounterModule,
-    manifest = "module.toml",
+    manifest = "luna.module",
     doc_files = luna_abi::embedded_docs!()
 );
 

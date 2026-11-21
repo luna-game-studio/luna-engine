@@ -1,4 +1,4 @@
-//! The import pipeline of `luna.assets`. A source and its description `<source>.import.toml`
+//! The import pipeline of `luna.assets`. A source and its description `<source>.import`
 //! (its kind table `[import]` with `id`, `importer`, `preset` and the importer's settings
 //! component, `when` tables for builds, then `[[entity]]` entries over the importer's output)
 //! become an asset entity: the settings resolve in a fixed order, the importer's `scan` names the
@@ -25,8 +25,8 @@ use crate::index::{self, fnv1a_128, is_source};
 use crate::scene::{AssetId, Name, load_into, resolve_refs, root_of, save, spawn_tree};
 use crate::{Empty, cache};
 
-/// The end of an import description's name: `<source>.import.toml`.
-pub(crate) const DESCRIPTION: &str = ".import.toml";
+/// The end of an import description's name: `<source>.import`.
+pub(crate) const DESCRIPTION: &str = ".import";
 
 /// The description of source `path`.
 pub(crate) fn description_path(path: &str) -> String {
@@ -233,7 +233,7 @@ fn preset_settings(
     let root = lock(db).root.clone();
     if index::kind_of_name(&path) != Some("preset") {
         return Err(CapError::InvalidArgs(format!(
-            "{file}: `preset` names `{path}`, which is no preset (`<name>.preset.toml`)"
+            "{file}: `preset` names `{path}`, which is no preset (`<name>.preset`)"
         )));
     }
     let bytes = read(&root, &path)?;
@@ -331,7 +331,7 @@ fn importer_defaults(
     };
     let (file, from) = match package {
         Some((from, file)) => (Some(file), from),
-        None => (project, "luna.toml".to_string()),
+        None => (project, "luna.project".to_string()),
     };
     let tags = luna_app::tags(registry);
     let table = file.map(|f| crate::assets::table_of(&f, "importer", name, &tags));

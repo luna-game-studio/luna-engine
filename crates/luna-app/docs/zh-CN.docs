@@ -134,7 +134,7 @@ title = "加载热模块"
 summary = "从原生共享库加载一个热模块并启用它。"
 keywords = ["热模块", "加载模块", "动态库", "共享库"]
 details = '''
-它的清单是库所在目录中的 `module.toml`；没有清单时，模块以去掉扩展名和 `lib` 前缀的文件名命名。它的系统和能力立即出现；它的组件按名称加入 Registry。热模块是原生共享库；web 构建以静态方式链接源码模块，并通过脚本进一步扩展。
+它的清单是库所在目录中的 `luna.module`；没有清单时，模块以去掉扩展名和 `lib` 前缀的文件名命名。它的系统和能力立即出现；它的组件按名称加入 Registry。热模块是原生共享库；web 构建以静态方式链接源码模块，并通过脚本进一步扩展。
 '''
 params.path = ".so/.dll/.dylib 文件的路径"
 examples.1.title = "加载 counter 模块"
@@ -215,7 +215,7 @@ goal = '''
 新的模块代码无需重启引擎即可运行，Registry 保留它的数据。
 '''
 steps = [
-    "把模块的清单 `module.toml`（以及它的 `docs/` 目录）放在构建出的文件所在的目录中。",
+    "把模块的清单 `luna.module`（以及它的 `docs/` 目录）放在构建出的文件所在的目录中。",
     "用文件路径调用 `module.load`；结果中给出模块名。",
     "重新构建文件，然后用模块名调用 `module.reload`。它的组件保留各自的行；它自己的组件布局有变化时，按字段名迁移。",
     "用 `module.list` 检查模块的状态：`faulted` 表示它的代码出错并已被卸载。",
@@ -229,9 +229,9 @@ goal = '''
 一个新功能，像每个引擎模块一样加载、卸载、重载，并向 agent 描述自己。
 '''
 steps = [
-    "编写清单：`<owner>.<area>` 形式的名称、semver 版本、`requires`、`provides`、`uses` 和 `grants`（热模块和脚本模块：模块目录中的 `module.toml`，其 `[module]` 表指定 `library` 或入口文件 `script`，`[requires]` 表把模块名映射到版本范围）。",
+    "编写清单：`<owner>.<area>` 形式的名称、semver 版本、`requires`、`provides`、`uses` 和 `grants`（热模块和脚本模块：模块目录中的 `luna.module`，其 `[module]` 表指定 `library` 或入口文件 `script`，`[requires]` 表把模块名映射到版本范围）。",
     "在 `load` 中注册契约中的组件、通道和 blob，带有声明访问的系统，能力和 API 表。状态保存在 Registry 中；缓存在 `load` 中重建。",
-    "在清单的 `docs` 指定的目录中编写文档：每个任务一个操作，写成 `docs/<name>.md`（`+++` 行之间的 TOML front matter、目标、写成有序列表的步骤、`## Example: <title>` 节）；每个组件、通道和 API 条目一个文件，分别是 `docs/component/<Name>.md`、`docs/channel/<Name>.md` 和 `docs/api/<table>/<entry>.md`（front matter、详细说明，以及可选的 `## Fields`、`## Params`、`## Returns` 和 `## Errors` 列表；类型、状态码和版本来自声明）。能力的条目来自它的描述符，单例的条目来自它持有的内容；译文是 `docs/<lang>.docs.toml` 中的条目。静态模块的 `build.rs` 用 `luna_abi::docs::embed_files` 列出这些文件，它的 `docs()` 用 `luna_app::doc_files!` 嵌入它们。",
+    "在清单的 `docs` 指定的目录中编写文档：每个任务一个操作，写成 `docs/<name>.md`（`+++` 行之间的 TOML front matter、目标、写成有序列表的步骤、`## Example: <title>` 节）；每个组件、通道和 API 条目一个文件，分别是 `docs/component/<Name>.md`、`docs/channel/<Name>.md` 和 `docs/api/<table>/<entry>.md`（front matter、详细说明，以及可选的 `## Fields`、`## Params`、`## Returns` 和 `## Errors` 列表；类型、状态码和版本来自声明）。能力的条目来自它的描述符，单例的条目来自它持有的内容；译文是 `docs/<lang>.docs` 中的条目。静态模块的 `build.rs` 用 `luna_abi::docs::embed_files` 列出这些文件，它的 `docs()` 用 `luna_app::doc_files!` 嵌入它们。",
     "在无头 App 上用 `luna_app::testing::check_module`、`check_capabilities` 和 `check_docs` 测试。",
 ]
 source = "da2a01f160a0a14b"

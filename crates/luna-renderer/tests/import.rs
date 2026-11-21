@@ -134,10 +134,10 @@ fn image_settings_flip_and_shrink_the_texture() {
     let (mut app, root) = app("png-settings");
     std::fs::write(root.join("flip.png"), red_over_blue()).unwrap();
     let flip = description("2jcsb9g1a3", "image", "ImageImport = { flip_y = true }");
-    std::fs::write(root.join("flip.png.import.toml"), flip).unwrap();
+    std::fs::write(root.join("flip.png.import"), flip).unwrap();
     std::fs::write(root.join("small.png"), red_over_blue()).unwrap();
     let small = description("7n6g68cgg2", "image", "ImageImport = { max_size = 1 }");
-    std::fs::write(root.join("small.png.import.toml"), small).unwrap();
+    std::fs::write(root.join("small.png.import"), small).unwrap();
     let blob = app.registry.blob_id(PIXELS_BLOB).unwrap();
 
     let flipped = entity(&import(&mut app, "flip.png")["asset"]);
@@ -179,10 +179,10 @@ fn max_size_scales_the_image_to_fit_the_limit() {
     let rgb = [[255, 0, 0], [0, 255, 0], [0, 0, 255]];
     std::fs::write(root.join("rgb.png"), png_of(3, 1, |x, _| rgb[x as usize])).unwrap();
     let two = description("2jcsb9g1a3", "image", "ImageImport = { max_size = 2 }");
-    std::fs::write(root.join("rgb.png.import.toml"), two).unwrap();
+    std::fs::write(root.join("rgb.png.import"), two).unwrap();
     std::fs::write(root.join("wide.png"), png_of(300, 150, |_, _| [9, 9, 9])).unwrap();
     let wide = description("7n6g68cgg2", "image", "ImageImport = { max_size = 256 }");
-    std::fs::write(root.join("wide.png.import.toml"), wide).unwrap();
+    std::fs::write(root.join("wide.png.import"), wide).unwrap();
     let blob = app.registry.blob_id(PIXELS_BLOB).unwrap();
 
     let fit = entity(&import(&mut app, "rgb.png")["asset"]);
@@ -221,7 +221,7 @@ fn a_jpeg_imports_as_a_texture() {
     std::fs::write(root.join("halves.jpg"), asset("halves.jpg")).unwrap();
     std::fs::write(root.join("small.JPEG"), asset("halves.jpg")).unwrap();
     let small = description("7n6g68cgg2", "image", "ImageImport = { max_size = 4 }");
-    std::fs::write(root.join("small.JPEG.import.toml"), small).unwrap();
+    std::fs::write(root.join("small.JPEG.import"), small).unwrap();
     let blob = app.registry.blob_id(PIXELS_BLOB).unwrap();
 
     let texture = entity(&import(&mut app, "halves.jpg")["asset"]);
@@ -242,10 +242,10 @@ fn an_svg_rasterizes_at_the_set_size() {
     std::fs::write(root.join("halves.svg"), asset("halves.svg")).unwrap();
     std::fs::write(root.join("wide.svg"), asset("halves.svg")).unwrap();
     let wide = description("7n6g68cgg2", "svg", "SvgImport = { width = 40 }");
-    std::fs::write(root.join("wide.svg.import.toml"), wide).unwrap();
+    std::fs::write(root.join("wide.svg.import"), wide).unwrap();
     std::fs::write(root.join("square.svg"), asset("halves.svg")).unwrap();
     let square = description("2jcsb9g1a3", "svg", "SvgImport = { width = 8, height = 8 }");
-    std::fs::write(root.join("square.svg.import.toml"), square).unwrap();
+    std::fs::write(root.join("square.svg.import"), square).unwrap();
     let blob = app.registry.blob_id(PIXELS_BLOB).unwrap();
     let size = |width, height| Some(Texture { width, height });
 
@@ -271,7 +271,7 @@ fn mesh_settings_scale_the_mesh() {
     let (mut app, root) = app("obj-settings");
     std::fs::write(root.join("big.obj"), QUAD).unwrap();
     let scaled = description("14xjzccnr6", "mesh", "MeshImport = { scale = 2 }");
-    std::fs::write(root.join("big.obj.import.toml"), scaled).unwrap();
+    std::fs::write(root.join("big.obj.import"), scaled).unwrap();
     let mesh = entity(&import(&mut app, "big.obj")["asset"]);
     let blob = app.registry.blob_id(MESH_BLOB).unwrap();
     let built = VgMesh::from_bytes(app.registry.blob(mesh, blob).unwrap()).unwrap();

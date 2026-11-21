@@ -42,13 +42,13 @@ pub(crate) struct Database {
     /// The mounted packs, oldest first: a later one wins for the same id or path, and every
     /// one over the project's files.
     pub mounts: Vec<Pack>,
-    /// The project's model (`luna.toml`, or a pack's `luna.json`), `when` tables kept.
+    /// The project's model (`luna.project`, or a pack's `luna.json`), `when` tables kept.
     pub project: Option<Item>,
     /// The file name and model of the package being cooked: its `[importer."…"]` tables
     /// replace the project's.
     pub package: Option<(String, Item)>,
     /// The string tables compiled into the enabled static modules: module, path
-    /// (`strings/zh-CN.strings.toml`) and JSON.
+    /// (`strings/zh-CN.strings`) and JSON.
     pub strings: Vec<(String, &'static str, &'static str)>,
     /// API tables declared by static modules, which have no manifest files to scan.
     pub static_apis: BTreeMap<String, luna_app::Apis>,
@@ -948,7 +948,7 @@ fn id_of_file(file: &Item) -> Option<u64> {
 }
 
 /// Writes entity file `file` (the model of a scene or data asset) as `path`, a
-/// `<name>.<kind>.toml` of the project whose kind its kind table must have, and returns the path
+/// `<name>.<kind>` of the project whose kind its kind table must have, and returns the path
 /// and the id it has: the id of the file it replaces, else the model's unless another file has
 /// it, else a new one. References get the paths where the project has their assets now. An
 /// existing file is edited: what did not change stays byte for byte, comments included; a new
@@ -1002,7 +1002,7 @@ pub(crate) fn save_entity(
     Ok((path, id))
 }
 
-/// The kind of entity file `path` from its name, `<name>.<kind>.toml`; INVALID for another
+/// The kind of entity file `path` from its name, `<name>.<kind>`; INVALID for another
 /// name.
 pub(crate) fn entity_kind(path: &str) -> Result<String, CapError> {
     match index::kind_of_name(path) {
@@ -1010,7 +1010,7 @@ pub(crate) fn entity_kind(path: &str) -> Result<String, CapError> {
             Ok(kind.to_string())
         }
         _ => Err(CapError::InvalidArgs(format!(
-            "`{path}` is no entity file's name: a scene is `<name>.scene.toml`, a data asset `<name>.<kind>.toml`"
+            "`{path}` is no entity file's name: a scene is `<name>.scene`, a data asset `<name>.<kind>`"
         ))),
     }
 }

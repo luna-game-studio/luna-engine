@@ -30,7 +30,7 @@ fn counter(compiled: bool) -> App {
             Library::File(counter_library()),
         );
     }
-    luna_script::load(&mut app, format!("{COUNTER}/module.toml")).unwrap();
+    luna_script::load(&mut app, format!("{COUNTER}/luna.module")).unwrap();
     app
 }
 
@@ -2396,13 +2396,13 @@ fn script_list_counts_compiled_interpreted_and_stale() {
 #[test]
 fn a_library_built_for_a_cpu_level_this_cpu_lacks_runs_interpreted_and_says_so() {
     let module = luna_script::testing::module(counter_app, COUNTER).unwrap();
-    let manifest = std::fs::read_to_string(format!("{COUNTER}/module.toml")).unwrap();
+    let manifest = std::fs::read_to_string(format!("{COUNTER}/luna.module")).unwrap();
     let built = luna_js2rs::testing::build_for(&module, &manifest, Some("x86-64-v3")).unwrap();
     let load = || {
         let mut app = app();
         let library = Library::File(built.library.clone());
         luna_script::add_library(&mut app, "example.counter_js", library);
-        luna_script::load(&mut app, format!("{COUNTER}/module.toml")).unwrap();
+        luna_script::load(&mut app, format!("{COUNTER}/luna.module")).unwrap();
         listed(&mut app, "example.counter_js")
     };
     use std::arch::is_x86_feature_detected as has;

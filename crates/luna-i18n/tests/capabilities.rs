@@ -51,8 +51,8 @@ fn menu(test: &str) -> luna_app::App {
     let mut app = app_with(
         test,
         &[
-            ("strings/en.strings.toml", EN),
-            ("strings/zh-CN.strings.toml", &zh()),
+            ("strings/en.strings", EN),
+            ("strings/zh-CN.strings", &zh()),
         ],
     );
     app.add_module(luna_test_i18n_module::TablesModule).unwrap();
@@ -70,20 +70,20 @@ fn i18n_check_reports_counts_per_module_and_language_and_problems_with_positions
         out["tables"],
         json!([
             { "module": "project", "language": "en", "messages": 3, "missing": 0, "stale": 0,
-              "path": "strings/en.strings.toml" },
+              "path": "strings/en.strings" },
             { "module": "project", "language": "zh-CN", "messages": 3, "missing": 1, "stale": 1,
-              "path": "strings/zh-CN.strings.toml" },
+              "path": "strings/zh-CN.strings" },
             { "module": "test.i18n", "language": "en", "messages": 1, "missing": 0, "stale": 0,
-              "path": "crates/luna-i18n/tests/module/strings/en.strings.toml" },
+              "path": "crates/luna-i18n/tests/module/strings/en.strings" },
             { "module": "test.i18n", "language": "zh-CN", "messages": 1, "missing": 0, "stale": 0,
-              "path": "crates/luna-i18n/tests/module/strings/zh-CN.strings.toml" },
+              "path": "crates/luna-i18n/tests/module/strings/zh-CN.strings" },
         ]),
         "{out:#}"
     );
     assert_eq!(
         out["problems"],
         json!([{
-            "at": "strings/zh-CN.strings.toml:9:1",
+            "at": "strings/zh-CN.strings:9:1",
             "message": "English has no menu.colums; nearest: menu.quit",
         }]),
         "{out:#}"
@@ -110,7 +110,7 @@ fn i18n_check_reports_counts_per_module_and_language_and_problems_with_positions
         out["problems"],
         json!([{
             "at": "project",
-            "message": "the game lists fr, which no table has; write strings/fr.strings.toml",
+            "message": "the game lists fr, which no table has; write strings/fr.strings",
         }]),
         "{out:#}"
     );
@@ -128,7 +128,7 @@ fn i18n_check_fails_on_a_bound_key_english_lacks() {
             None => Vec::new(),
         }
     }
-    let mut app = app_with("bound", &[("strings/en.strings.toml", EN)]);
+    let mut app = app_with("bound", &[("strings/en.strings", EN)]);
     let _held = luna_i18n::check_bound_keys(&app.registry, "test.bound", bound);
     assert_eq!(app.invoke("i18n.check", json!({})).unwrap()["ok"], true);
     app.registry.singleton("test.bound");
@@ -155,10 +155,10 @@ fn i18n_missing_list_gives_english_description_source_and_the_file_to_write() {
         json!({
             "entries": [
                 { "id": "menu.quit", "state": "missing", "module": "project",
-                  "write_to": "strings/zh-CN.strings.toml", "english": { "text": "Quit" },
+                  "write_to": "strings/zh-CN.strings", "english": { "text": "Quit" },
                   "description": "The main menu's last button.", "source": QUIT },
                 { "id": "menu.saves", "state": "stale", "module": "project",
-                  "write_to": "strings/zh-CN.strings.toml",
+                  "write_to": "strings/zh-CN.strings",
                   "english": { "one": "{count} save", "other": "{count} saves" },
                   "description": "How many saved games there are.", "source": SAVES,
                   "translation": { "other": "{count} 个存档" } },
@@ -184,7 +184,7 @@ fn i18n_missing_list_gives_english_description_source_and_the_file_to_write() {
         )
         .unwrap();
     assert_eq!(
-        out["entries"][0]["write_to"], "crates/luna-i18n/tests/module/strings/fr.strings.toml",
+        out["entries"][0]["write_to"], "crates/luna-i18n/tests/module/strings/fr.strings",
         "{out:#}"
     );
 }

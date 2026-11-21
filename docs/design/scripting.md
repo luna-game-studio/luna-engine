@@ -43,7 +43,7 @@ Every script-facing concept is an existing paradigm concept seen from TypeScript
 
 | In a script | Paradigm concept | Host ABI function with the same semantics |
 |---|---|---|
-| the script module (`turret.ts` + `module.toml`) | Module (§2.3) with a manifest (§10.1) | — (a `Module` the script host adds) |
+| the script module (`turret.ts` + `luna.module`) | Module (§2.3) with a manifest (§10.1) | — (a `Module` the script host adds) |
 | `component(name, fields, opts)` | Component with a descriptor, defaults and flags (§3.1, §10.7) | `register_component` |
 | `channel(name, fields, opts)` | Event channel (§8) | `register_channel` |
 | `blob(name)` | Blob name (ADR 0006) | `blob_id` |
@@ -79,7 +79,7 @@ Native extension modules are `cdylib` hot modules speaking the C ABI (`modules.m
 
 A browser cannot load a native library, and wasm hot modules are gone, so on the web every module whose source is available is compiled into the engine's wasm32 build and registered at startup (S12):
 
-- **The same crate, an rlib.** A module crate written for the shared-library path (a `HotModule` with `luna_module!`, its manifest `module.toml`) builds as an rlib too. On wasm32 (and wherever its `linked` feature is on) `luna_module!` does not emit `#[no_mangle]` exports, which would collide between modules, but a `pub fn linked() -> luna_abi::LinkedModule`: the manifest text (`include_str!` of the sidecar), the module's docs, and a table of the same `luna_module_*` entry points as plain function pointers.
+- **The same crate, an rlib.** A module crate written for the shared-library path (a `HotModule` with `luna_module!`, its manifest `luna.module`) builds as an rlib too. On wasm32 (and wherever its `linked` feature is on) `luna_module!` does not emit `#[no_mangle]` exports, which would collide between modules, but a `pub fn linked() -> luna_abi::LinkedModule`: the manifest text (`include_str!` of the sidecar), the module's docs, and a table of the same `luna_module_*` entry points as plain function pointers.
 - **Registered in-process.** `App::add_linked_module(linked)` parses the manifest and registers the module through the hot host's code path for native libraries, with the host table passed as a pointer as it is natively: the same resolution, grants, declared-access and ownership checks, faults and docs, and no `dlopen`. The manifest's `build` is `linked`: the code is in the binary, so, as for `static`, new code needs a rebuild; disabling and enabling work live.
 - **Declared by the app.** An app lists the source modules of its web build in one place, its wasm entry: `luna::run_web(app, &[luna_example_hot_counter::linked(), …])`; the demo's list is in `examples/demo/src/web.rs`. Natively the same list may be linked too (tests do, to run a module both ways).
 - **Who owns what.** #176 removes wasm hot modules, keeps the in-process path of the native host intact and gives the hot examples the rlib form; S12 adds `add_linked_module`.
@@ -103,7 +103,7 @@ Crate `luna-script`, module `luna.script`, static, with QuickJS-NG always built 
 | Registration | What |
 |---|---|
 | `luna-script::ScriptSettings { trust: u32, eval: u32 }` on the `luna.script` singleton | `trust`: `TRUST_OWN` (0, default: script modules are trusted, as a game's own scripts are) or `TRUST_NONE` (1: every script module is sandboxed, for Apps that load third-party script modules); `eval`: 0 off (default), 1 on (§8) |
-| capability `script.load { path } -> { name }` | adds the script module whose manifest is `path` (a `module.toml` beside the entry file) at the invoke boundary |
+| capability `script.load { path } -> { name }` | adds the script module whose manifest is `path` (a `luna.module` beside the entry file) at the invoke boundary |
 | capability `script.eval` | §8.1 (`destructive`) |
 | capability `script.describe` | §8.2 (`read-only`) |
 | capability `script.list` | script modules with their backend, trust, entry file and the last error with its TypeScript position; with a module library, its form, build and how many functions run compiled, interpreted or stale (`compiled-scripts.md` §5.4) |
@@ -122,7 +122,7 @@ Rust: `luna_script::load(app, path) -> Result<String, ModuleError>` does what `s
 
 ```
 mods/turret/
-  module.toml        # the manifest, read before any code runs
+  luna.module        # the manifest, read before any code runs
   turret.ts          # the entry module: exports load (and optionally unload)
   aim.ts             # other files of the module, imported relatively
   api/game.turret.v1.lock.json   # the lock of the API table it declares, checked append-only

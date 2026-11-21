@@ -98,11 +98,11 @@ fn module_dir(test: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("script-i18n-{test}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("strings")).unwrap();
-    std::fs::write(dir.join("module.toml"), MANIFEST).unwrap();
+    std::fs::write(dir.join("luna.module"), MANIFEST).unwrap();
     std::fs::write(dir.join("hud.js"), SCRIPT).unwrap();
-    std::fs::write(dir.join("strings/en.strings.toml"), EN).unwrap();
-    std::fs::write(dir.join("strings/zh-CN.strings.toml"), ZH).unwrap();
-    std::fs::write(dir.join("strings/ar.strings.toml"), AR).unwrap();
+    std::fs::write(dir.join("strings/en.strings"), EN).unwrap();
+    std::fs::write(dir.join("strings/zh-CN.strings"), ZH).unwrap();
+    std::fs::write(dir.join("strings/ar.strings"), AR).unwrap();
     dir
 }
 
@@ -112,7 +112,7 @@ fn app(test: &str) -> App {
     let mut app = App::new();
     app.add_module(I18nModule::default()).unwrap();
     app.add_module(ScriptHost).unwrap();
-    luna_script::load(&mut app, module_dir(test).join("module.toml")).unwrap();
+    luna_script::load(&mut app, module_dir(test).join("luna.module")).unwrap();
     app
 }
 
@@ -272,7 +272,7 @@ fn a_script_module_s_strings_directory_loads_with_the_module() {
     // Reloading the module reads its tables again.
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("script-i18n-strings-dir");
     let zh = ZH.replace("text = \"物理\"", "text = \"物理学\"");
-    std::fs::write(dir.join("strings/zh-CN.strings.toml"), zh).unwrap();
+    std::fs::write(dir.join("strings/zh-CN.strings"), zh).unwrap();
     app.reload_module("game.hud").unwrap();
     app.update();
     assert_eq!(text(&app), "物理学");
@@ -358,7 +358,7 @@ fn set_language_needs_the_grant_that_opens_luna_i18n_s_settings() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let manifest = "[module]\nname = \"game.bare\"\nversion = \"0.1.0\"\nscript = \"bare.js\"\n\n[requires]\n\"luna.i18n\" = \"*\"\n";
-    std::fs::write(dir.join("module.toml"), manifest).unwrap();
+    std::fs::write(dir.join("luna.module"), manifest).unwrap();
     let js = r#"import { capability, i18n } from "luna";
 export function load() {
   capability({ id: "bare.language.set", effects: "mutating", summary: "Asks for a language." },
@@ -366,7 +366,7 @@ export function load() {
 }
 "#;
     std::fs::write(dir.join("bare.js"), js).unwrap();
-    luna_script::load(&mut app, dir.join("module.toml")).unwrap();
+    luna_script::load(&mut app, dir.join("luna.module")).unwrap();
 
     let err = app
         .invoke("bare.language.set", json!({ "tag": "ar" }))
@@ -438,7 +438,7 @@ fn set_language_in_a_system_is_deferred_to_the_end_of_its_stage() {
 #[test]
 fn a_table_added_to_or_removed_from_a_script_module_s_strings_is_read_while_the_game_runs() {
     let dir = module_dir("watch");
-    std::fs::remove_file(dir.join("strings/ar.strings.toml")).unwrap();
+    std::fs::remove_file(dir.join("strings/ar.strings")).unwrap();
     luna_i18n::testing::set_system_languages(&["en-US"]);
     let mut app = App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
@@ -451,7 +451,7 @@ fn a_table_added_to_or_removed_from_a_script_module_s_strings_is_read_while_the_
     settings.unwrap().watch_ms = 1;
     app.add_module(I18nModule::default()).unwrap();
     app.add_module(ScriptHost).unwrap();
-    luna_script::load(&mut app, dir.join("module.toml")).unwrap();
+    luna_script::load(&mut app, dir.join("luna.module")).unwrap();
     app.update();
     assert_eq!(luna_i18n::languages(&app.registry), ["en", "zh-CN"]);
 
@@ -460,14 +460,14 @@ fn a_table_added_to_or_removed_from_a_script_module_s_strings_is_read_while_the_
         app.update();
         app.update();
     };
-    std::fs::write(dir.join("strings/ar.strings.toml"), AR).unwrap();
+    std::fs::write(dir.join("strings/ar.strings"), AR).unwrap();
     saved(&mut app);
     assert_eq!(luna_i18n::languages(&app.registry), ["en", "ar", "zh-CN"]);
     switch(&mut app, "ar");
     let (script, _) = both(&mut app, "game.hud.score", json!({ "points": 5 }));
     assert_eq!(script, "النتيجة: 5");
 
-    std::fs::remove_file(dir.join("strings/zh-CN.strings.toml")).unwrap();
+    std::fs::remove_file(dir.join("strings/zh-CN.strings")).unwrap();
     saved(&mut app);
     assert_eq!(luna_i18n::languages(&app.registry), ["en", "ar"]);
 }

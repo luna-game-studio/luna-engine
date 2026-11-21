@@ -11,7 +11,7 @@ luna has three ways to add a module (ADR 0023): a Rust crate built as a native s
 A game can load a module from its directory with `luna_script::load`. For modules loaded from memory, such as on the web, call `luna_script::load_files` with the JSON manifest and the module's files keyed by their relative paths. A pack supplies reference docs separately.
 
 ```rust
-    luna_script::load(&mut app, "examples/guide/module.toml").unwrap();
+    luna_script::load(&mut app, "examples/guide/luna.module").unwrap();
 ```
 
 Agents and tools add a module with `script.load { path }`. `script.list` reports its execution engine, trust, entry file and the last error with its source position.
@@ -22,7 +22,7 @@ A module is one directory:
 
 ```text
 crates/luna-script/examples/guide/
-  module.toml             the manifest, read before any code runs
+  luna.module             the manifest, read before any code runs
   spin.js                 the entry module: exports load (and optionally unload)
   spin.test.js            its tests (§13)
   docs/component/Spin.md  the Spin component's docs; its fields come from component()
@@ -31,7 +31,7 @@ crates/luna-script/examples/guide/
   api/<table>.lock.json   the lock of each API table it provides (§7)
 ```
 
-The manifest is `module.toml`, with the same fields as a hot module's: a `[module]` table and a `[requires]` table from module name to semver range. It holds only what is read before any code runs and is not said by code: what the module registers is what its `load` registers, which the host records as the module's `owned` data (`module.list`). `script` names the entry file, relative to the manifest. `limits` applies only when the module runs sandboxed (§10):
+The manifest is `luna.module`, with the same fields as a hot module's: a `[module]` table and a `[requires]` table from module name to semver range. It holds only what is read before any code runs and is not said by code: what the module registers is what its `load` registers, which the host records as the module's `owned` data (`module.list`). `script` names the entry file, relative to the manifest. `limits` applies only when the module runs sandboxed (§10):
 
 ```toml
 # The example spin script module's manifest, read before any of its code runs.
@@ -319,7 +319,7 @@ and its dependencies.
 fn spin_app() -> App {
     let mut app = eval_app();
     app.add_module(luna_scene::SceneModule).unwrap();
-    luna_script::load(&mut app, "examples/guide/module.toml").unwrap();
+    luna_script::load(&mut app, "examples/guide/luna.module").unwrap();
     app
 }
 
@@ -379,8 +379,8 @@ A function stays compiled where it compiled; the others run at interpreter speed
 
 **Math.** A module that ships compiled gets `luna.math`'s transcendental functions in every interpreted run, as a `platform` module does, so its two forms agree; its `**` is `Math.pow`, and a NaN it stores is the NaN literal in both forms.
 
-In `luna.toml`, give each module a `[module."<name>"]` table. Its `path` names the directory
-that holds `module.toml`. Choose `compiled` or `interpreted` for `form`. Debug builds default
+In `luna.project`, give each module a `[module."<name>"]` table. Its `path` names the directory
+that holds `luna.module`. Choose `compiled` or `interpreted` for `form`. Debug builds default
 to `interpreted` unless a matching `when` table sets the form. Existing `form = "jit"` entries
 load as `interpreted`. A project can also discover modules through `module_dirs`.
 
@@ -406,12 +406,12 @@ part.
 
 Link modules into a native game binary with `luna-module build --linked --release` or into its
 WebAssembly binary with `luna-module build --web --release`. Both write the generated
-`luna-project-modules` crate in `linked-modules/` beside `luna.toml`. Add it to the game's Cargo
+`luna-project-modules` crate in `linked-modules/` beside `luna.project`. Add it to the game's Cargo
 dependencies and pass `luna_project_modules::linked()` to `Project::run` or `Project::app_with`.
 Set `linked_modules = true` in a native package file to ship the linked form. For shared libraries,
 `asset.pack` verifies library fingerprints and ships the libraries in `modules/` beside the pack.
 
-Build for a package with `luna-module build --package packages/game.package.toml`. The package
+Build for a package with `luna-module build --package packages/game.package`. The package
 selects the platform, profile, custom feature tags and whether to link the modules. Native
 packages build on their target OS. The package's custom tags replace the project's development
 tags during the build, the cook and the packaged game's startup. Native package builds keep their
@@ -423,7 +423,7 @@ For example, a native release package uses `cargo --config linked-modules/cargo-
 --release`. A web package also passes the game's WebAssembly target to Cargo.
 
 The demo also shows how to generate a linked library in `build.rs` with `luna_js2rs` and convert
-`module.toml` to JSON with `luna_data::build::json`. The web entry includes the generated code and
+`luna.module` to JSON with `luna_data::build::json`. The web entry includes the generated code and
 manifest in `luna_module!(…, manifest_json = …, compiled = COMPILED)`.
 
 A mixed module can share a crate between Rust and JavaScript. Its parts call each other through a
@@ -435,19 +435,19 @@ library built from the current source is available.
 
 ## 17. Writing a module in TypeScript
 
-Use your TypeScript build to emit JavaScript and source maps. Set `script` in `module.toml`
+Use your TypeScript build to emit JavaScript and source maps. Set `script` in `luna.module`
 to the emitted entry, such as `js/turret.js`. The module compiler and script runtime both
 read the emitted JavaScript. A mixed module declares the functions its Rust part calls with
 `luna_abi::script_exports!`.
 
 Run `luna-module new <js|ts> <name>` to create a module in `modules/`, or pass `--addon` for
-`addons/`. The tool writes an entry, test, docs and `module.toml` and registers the module
-in `luna.toml`. TypeScript modules each have their own `tsconfig.json`, with `ts/` as the
+`addons/`. The tool writes an entry, test, docs and `luna.module` and registers the module
+in `luna.project`. TypeScript modules each have their own `tsconfig.json`, with `ts/` as the
 source and `js/` as the output. The root `tsconfig.json` references them and they share
 settings from `tsconfig.base.json`. JavaScript modules have a `jsconfig.json` for completion.
 
 `luna-module build` writes editor and compiler declarations to `.luna-cache/types/`, including
 `lib.luna.d.ts` for the globals available to scripts. Run `tsc -b` or `tsc -b --watch` from the
 project root to build its TypeScript modules. Packs carry the JavaScript and its source maps.
-A module needed only by tools can set `tooling = true` in `module.toml`. The pack excludes it
+A module needed only by tools can set `tooling = true` in `luna.module`. The pack excludes it
 and refuses a shipped module that requires it.

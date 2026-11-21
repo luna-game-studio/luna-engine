@@ -96,7 +96,7 @@ pub mod status {
 /// function and C function is one in the directory named for its kind (`component/<Name>.md`,
 /// `api/<table>/<entry>.md`), its structure read from its declaration. Capabilities' and
 /// singletons' entries are generated from their declarations, and translations are entries of
-/// `<lang>.docs.toml` tables. `docs.schema.json` beside `abi.json` gives every field of an entry
+/// `<lang>.docs` tables. `docs.schema.json` beside `abi.json` gives every field of an entry
 /// as it is served.
 pub mod docs {
     use std::path::Path;
@@ -156,7 +156,7 @@ pub mod docs {
     /// The doc files of a crate's docs directories `dirs` (each relative to `crate_dir`, another
     /// crate's as `../<crate>/docs`), one list per directory: the directory's path under the
     /// docs root, then the paths under that root of its `*.md` files, of its reference files
-    /// ([`kind_files`]) and of its translation tables (`<lang>.docs.toml`), sorted. Files are
+    /// ([`kind_files`]) and of its translation tables (`<lang>.docs`), sorted. Files are
     /// picked by name and never opened, and another directory below it (another module's docs
     /// directory) is not entered.
     // shortcut: the docs root is two directories above the crate, where every module crate of
@@ -182,7 +182,7 @@ pub mod docs {
             let listed = std::fs::read_dir(&at).into_iter().flatten().flatten();
             let own = listed.map(|e| e.file_name().to_string_lossy().into_owned());
             let mut paths: Vec<String> = own
-                .filter(|n| n.ends_with(".md") || n.ends_with(".docs.toml"))
+                .filter(|n| n.ends_with(".md") || n.ends_with(".docs"))
                 .collect();
             paths.extend(kind_files(&at));
             paths.sort();
@@ -314,7 +314,7 @@ macro_rules! embedded_docs {
 #[derive(Clone, Copy, Debug)]
 pub struct LinkedModule {
     /// The module's manifest in its JSON form, which the crate's build script wrote from its
-    /// `module.toml`.
+    /// `luna.module`.
     pub manifest: &'static str,
     /// The Markdown files and translation tables its build script lists, by docs directory,
     /// natively; none on wasm32, where docs come from the pack.
@@ -1062,11 +1062,11 @@ pub mod rt {
 /// `pub fn linked() -> LinkedModule` with them and the manifest:
 ///
 /// ```ignore
-/// luna_abi::luna_module!(CounterModule, manifest = "module.toml");
+/// luna_abi::luna_module!(CounterModule, manifest = "luna.module");
 /// ```
 ///
 /// `manifest =` takes a path inside the crate's directory, and the crate's build script writes
-/// its JSON form to `OUT_DIR/<path>.json` (`luna_data::build::json("module.toml")`), which the
+/// its JSON form to `OUT_DIR/<path>.json` (`luna_data::build::json("luna.module")`), which the
 /// macro includes, so no TOML is read where the module is linked. A manifest anywhere else, or
 /// JSON generated code has at hand, is passed as `manifest_json = include_str!(...)`.
 ///

@@ -56,7 +56,7 @@ fn emitted(tool: &str, name: &str, example: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     copy(&example, &dir);
     copy(&corpus().join(tool).join(name), &dir);
-    let manifest = dir.join("module.toml");
+    let manifest = dir.join("luna.module");
     let text = std::fs::read_to_string(&manifest).unwrap();
     let docs = text.lines().find_map(|l| l.strip_prefix("docs = \""));
     if let Some(docs) = docs.and_then(|d| d.strip_suffix('"')) {

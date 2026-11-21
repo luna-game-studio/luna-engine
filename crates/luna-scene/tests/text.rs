@@ -56,7 +56,7 @@ component! {
 
 const ROCK: &str = "7n6g68cgg2";
 
-/// A project holding `rock.scene.toml`, the asset `ROCK` with its part `lid`, and `field.scene.toml`.
+/// A project holding `rock.scene`, the asset `ROCK` with its part `lid`, and `field.scene`.
 fn project() -> String {
     static WRITTEN: std::sync::Once = std::sync::Once::new();
     let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("text-project");
@@ -64,8 +64,8 @@ fn project() -> String {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let rock = format!("[scene]\nid = \"{ROCK}\"\n\n[[entity]]\nname = \"lid\"\n");
-        std::fs::write(root.join("rock.scene.toml"), rock).unwrap();
-        std::fs::write(root.join("field.scene.toml"), FIELD).unwrap();
+        std::fs::write(root.join("rock.scene"), rock).unwrap();
+        std::fs::write(root.join("field.scene"), FIELD).unwrap();
     });
     root.to_str().unwrap().to_string()
 }
@@ -187,7 +187,7 @@ Paint = { tint = [0.3, 0.2, 0.1, 0.5] }
     assert_eq!(save(&mut app, root), text);
 }
 
-/// The demo-like scene of the project, `field.scene.toml`.
+/// The demo-like scene of the project, `field.scene`.
 const FIELD: &str = r#"# Two balls on a slab.
 [scene]
 id = "4nqfxpn5nv"
@@ -212,7 +212,7 @@ fn a_scene_file_reads_into_the_same_tree_as_its_json_form() {
     let mut app = app();
     project();
     let from_file = app
-        .invoke("scene.load", json!({ "path": "field.scene.toml" }))
+        .invoke("scene.load", json!({ "path": "field.scene" }))
         .unwrap();
     let from_file = Entity::from_bits(from_file["root"].as_u64().unwrap()).unwrap();
     let sent = json!({
@@ -454,7 +454,7 @@ fn a_parent_written_after_its_child_is_an_error_saying_to_write_it_first() {
     );
 }
 
-/// The asset `ROCK`, loaded from `rock.scene.toml`, with its part `lid`.
+/// The asset `ROCK`, loaded from `rock.scene`, with its part `lid`.
 fn rock(app: &mut App) -> (Entity, Entity) {
     let id = luna_data::AssetId::parse(ROCK).unwrap().bits();
     let rock = luna_scene::load_asset(&mut app.registry, id, "").unwrap();
@@ -469,8 +469,8 @@ fn local_references_and_asset_references_resolve() {
     let (rock, lid) = rock(&mut app);
     let text = format!(
         r#"[scene]
-Draw.mesh = "@rock.scene.toml#{ROCK}"
-Draw.parts = ["&part", "@rock.scene.toml#{ROCK}:lid"]
+Draw.mesh = "@rock.scene#{ROCK}"
+Draw.parts = ["&part", "@rock.scene#{ROCK}:lid"]
 
 [[entity]]
 name = "part"

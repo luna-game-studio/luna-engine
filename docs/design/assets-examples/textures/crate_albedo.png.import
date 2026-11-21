@@ -3,5 +3,5 @@
 [import]
 id = "2jcsb9g1a3"
 importer = "luna.render_import.image"
-preset = "@presets/props.preset.toml#6x7v05xdyj"
+preset = "@presets/props.preset#6x7v05xdyj"
 ImageImport = { flip_y = true }

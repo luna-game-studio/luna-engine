@@ -1,4 +1,4 @@
-//! The project file, `luna.toml`: the modules a game runs, its module directories, its first
+//! The project file, `luna.project`: the modules a game runs, its module directories, its first
 //! scene and the settings its modules start with.
 
 use std::path::{Path, PathBuf};
@@ -7,7 +7,7 @@ use luna::luna_ecs::Symbol;
 use luna::luna_scene::{KINDS_BLOB, Name};
 use luna::{App, ModuleError, Project};
 
-/// A fresh project directory named after `test` holding `files`; returns its `luna.toml`.
+/// A fresh project directory named after `test` holding `files`; returns its `luna.project`.
 fn project(test: &str, files: &[(&str, &str)]) -> PathBuf {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("project-{test}"));
     let _ = std::fs::remove_dir_all(&root);
@@ -16,7 +16,7 @@ fn project(test: &str, files: &[(&str, &str)]) -> PathBuf {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, text).unwrap();
     }
-    root.join("luna.toml")
+    root.join("luna.project")
 }
 
 /// Builds the example counter hot module and returns the library.
@@ -63,14 +63,14 @@ fn a_project_adds_its_modules_and_loads_its_main_scene() {
         "main",
         &[
             (
-                "luna.toml",
+                "luna.project",
                 "[project]\nname = \"Main\"\nversion = \"0.1.0\"\n\
-                 main_scene = \"@scenes/main.scene.toml#4nqfxpn5nv\"\n\
+                 main_scene = \"@scenes/main.scene#4nqfxpn5nv\"\n\
                  # listed before the modules it needs, which load first all the same\n\
                  modules = [\"luna.platform\", \"luna.logic\", \"luna.scene\", \"luna.assets\"]\n",
             ),
             (
-                "scenes/main.scene.toml",
+                "scenes/main.scene",
                 "[scene]\nid = \"4nqfxpn5nv\"\n\n[[entity]]\nname = \"marker\"\nTransform = {}\n",
             ),
         ],
@@ -125,14 +125,14 @@ fn module_dirs_load_native_and_script_module_manifests() {
         "module-dirs",
         &[
             (
-                "luna.toml",
+                "luna.project",
                 "[project]\nname = \"Dirs\"\ntags = [\"tested\"]\nmodules = [\"luna.script\"]\n\n\
                  [project.when.tested]\nmodule_dirs = [\"modules\"]\n",
             ),
-            ("modules/script/module.toml", script_manifest),
+            ("modules/script/luna.module", script_manifest),
             ("modules/script/main.js", "export function load() {}\n"),
             (
-                "modules/native/module.toml",
+                "modules/native/luna.module",
                 &format!("{COUNTER}library = \"counter\"\n"),
             ),
         ],
@@ -155,10 +155,10 @@ fn a_module_toml_with_library_loads_the_native_library_beside_it() {
         "module-library",
         &[
             (
-                "luna.toml",
+                "luna.project",
                 "[project]\nname = \"Library\"\nmodule_dirs = [\"mods\"]\n",
             ),
-            ("mods/counting/module.toml", &manifest),
+            ("mods/counting/luna.module", &manifest),
         ],
     );
     let (prefix, ext) = (
@@ -190,18 +190,18 @@ fn a_manifest_with_neither_script_nor_library_is_an_error_naming_both_keys() {
         "module-neither",
         &[
             (
-                "luna.toml",
+                "luna.project",
                 "[project]\nname = \"Neither\"\nmodule_dirs = [\"mods\"]\n",
             ),
             (
-                "mods/x/module.toml",
+                "mods/x/luna.module",
                 "[module]\nname = \"t.x\"\nversion = \"0.1.0\"\n",
             ),
         ],
     );
     let err = Project::open(&path).unwrap().app(&[]).err().unwrap();
     assert!(
-        err.contains("mods/x/module.toml") && err.contains("`script`") && err.contains("`library`"),
+        err.contains("mods/x/luna.module") && err.contains("`script`") && err.contains("`library`"),
         "{err}"
     );
 }
@@ -212,11 +212,11 @@ fn a_manifest_with_both_script_and_library_is_an_error_naming_both_keys() {
         "module-both",
         &[
             (
-                "luna.toml",
+                "luna.project",
                 "[project]\nname = \"Both\"\nmodules = [\"luna.script\"]\nmodule_dirs = [\"mods\"]\n",
             ),
             (
-                "mods/x/module.toml",
+                "mods/x/luna.module",
                 "[module]\nname = \"t.x\"\nversion = \"0.1.0\"\nscript = \"x.js\"\nlibrary = \"x\"\n",
             ),
             ("mods/x/x.js", "export function load() {}\n"),
@@ -224,7 +224,7 @@ fn a_manifest_with_both_script_and_library_is_an_error_naming_both_keys() {
     );
     let err = Project::open(&path).unwrap().app(&[]).err().unwrap();
     assert!(
-        err.contains("mods/x/module.toml")
+        err.contains("mods/x/luna.module")
             && err.contains("both `script`")
             && err.contains("`library`"),
         "{err}"
@@ -239,7 +239,7 @@ fn chinese_project(test: &str, tail: &str) -> PathBuf {
     let text = format!(
         "[project]\nname = \"Chinese\"\nmodules = [\"luna.ui\", \"luna.ui_import\"]\n{tail}"
     );
-    let path = project(test, &[("luna.toml", &text)]);
+    let path = project(test, &[("luna.project", &text)]);
     let fonts = path.parent().unwrap().join("fonts");
     std::fs::create_dir_all(&fonts).unwrap();
     std::fs::write(fonts.join("cjk.ttf"), CJK).unwrap();
@@ -376,17 +376,18 @@ fn a_fonts_key_no_text_would_use_fails_at_its_line() {
 }
 
 #[test]
-fn luna_toml_is_the_project_and_its_directory_the_root() {
+fn luna_project_is_the_project_and_its_directory_the_root() {
     let path = project(
         "root",
         &[
             (
-                "luna.toml",
+                "luna.project",
                 "[project]\nname = \"Rooted\"\nmodules = [\"luna.scene\", \"luna.assets\"]\n",
             ),
-            ("scenes/a.scene.toml", "[scene]\nid = \"4nqfxpn5nv\"\n"),
+            ("scenes/a.scene", "[scene]\nid = \"4nqfxpn5nv\"\n"),
         ],
-    );
+    )
+    .with_file_name("luna.project");
     let project = Project::open(&path).unwrap();
     assert_eq!(project.name, "Rooted");
     assert_eq!(project.root, path.parent().unwrap());
@@ -394,14 +395,14 @@ fn luna_toml_is_the_project_and_its_directory_the_root() {
     let id = luna_data::AssetId::parse("4nqfxpn5nv").unwrap().bits();
     assert_eq!(
         luna::luna_scene::asset_path(&app.registry, id).as_deref(),
-        Some("scenes/a.scene.toml"),
+        Some("scenes/a.scene"),
         "the files below its directory are the project's"
     );
     // A project file has its kind in its name.
-    let other = path.with_file_name("game.toml");
+    let other = path.with_file_name("luna.toml");
     std::fs::copy(&path, &other).unwrap();
     let err = Project::open(&other).unwrap_err();
-    assert!(err.contains("luna.toml"), "{err}");
+    assert!(err.contains("luna.project"), "{err}");
 }
 
 #[test]
@@ -426,12 +427,12 @@ fn main_scene_takes_a_path_only_reference() {
         "path-only",
         &[
             (
-                "luna.toml",
-                "[project]\nname = \"Main\"\nmain_scene = \"@scenes/main.scene.toml\"\n\
+                "luna.project",
+                "[project]\nname = \"Main\"\nmain_scene = \"@scenes/main.scene\"\n\
                  modules = [\"luna.scene\", \"luna.assets\"]\n",
             ),
             (
-                "scenes/main.scene.toml",
+                "scenes/main.scene",
                 "[scene]\nid = \"4nqfxpn5nv\"\n\n[[entity]]\nname = \"marker\"\nTransform = {}\n",
             ),
         ],
@@ -439,7 +440,7 @@ fn main_scene_takes_a_path_only_reference() {
     let mut app = Project::open(&path).unwrap().app(&[]).unwrap();
     assert_eq!(named(&mut app, "marker"), 1, "the main scene is loaded");
 
-    let text = "[project]\nname = \"Bad\"\nmain_scene = \"scenes/main.scene.toml\"\n";
+    let text = "[project]\nname = \"Bad\"\nmain_scene = \"scenes/main.scene\"\n";
     let err = Project::from_text(text, &[]).unwrap_err();
     assert!(
         err.starts_with("3:14:") && err.contains("`main_scene`"),

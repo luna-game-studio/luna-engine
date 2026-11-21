@@ -182,7 +182,7 @@ fn a_platform_module_sees_luna_math_for_math_sin() {
 
 fn orbit_app() -> App {
     let mut app = app();
-    luna_script::load(&mut app, "examples/orbit/module.toml").unwrap();
+    luna_script::load(&mut app, "examples/orbit/luna.module").unwrap();
     app
 }
 
@@ -198,7 +198,7 @@ fn orbit_hash(library: Option<std::path::PathBuf>) -> u32 {
     if let Some(library) = library {
         luna_script::add_library(&mut app, "example.orbit", Library::File(library));
     }
-    luna_script::load(&mut app, "examples/orbit/module.toml").unwrap();
+    luna_script::load(&mut app, "examples/orbit/luna.module").unwrap();
     let spawned = app.invoke("orbit.spawn", json!({ "count": 64 })).unwrap();
     app.run_fixed(240);
     let mut h = 0x811c9dc5u32;

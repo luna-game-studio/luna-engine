@@ -1,4 +1,4 @@
-//! Module manifests: `module.toml`, a `[module]` table with the manifest's fields and a
+//! Module manifests: `luna.module`, a `[module]` table with the manifest's fields and a
 //! `[requires]` table from module name to version range, read from TOML natively and from its
 //! JSON form everywhere.
 

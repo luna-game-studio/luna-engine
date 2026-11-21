@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::{Linked, Project};
 
-const USAGE: &str = "usage: luna-module [--project <luna.toml>] <command>
+const USAGE: &str = "usage: luna-module [--project <luna.project>] <command>
 commands:
   build [--web|--linked] [--release] [<module>...]   build the project's compiled modules
   build --package <file> [<module>...]              build the compiled modules for a package
@@ -896,7 +896,7 @@ fn scaffold(path: &Path, typescript: bool, name: &str, addon: bool) -> Result<()
     };
     let pretty = |v: &serde_json::Value| serde_json::to_string_pretty(v).expect("JSON") + "\n";
     let mut files = vec![
-        ("module.toml".into(), manifest),
+        ("luna.module".into(), manifest),
         (entry, entry_text),
         (test, test_text),
         (format!("docs/component/{handle}.md"), doc),
@@ -936,7 +936,7 @@ fn scaffold(path: &Path, typescript: bool, name: &str, addon: bool) -> Result<()
             }
         }
     }
-    let file = dir.join("module.toml");
+    let file = dir.join("luna.module");
     if let Some(text) = read(&file)? {
         let m = luna_app::ModuleManifest::from_text(&text, &luna_app::builtin_tags())
             .map_err(|e| format!("{}:{e}", file.display()))?;

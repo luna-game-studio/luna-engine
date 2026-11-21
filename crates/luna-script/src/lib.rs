@@ -146,7 +146,7 @@ impl Module for ScriptHost {
             CapabilityDesc {
                 title: "Load script module".into(),
                 summary: "Adds the script module whose manifest is `path` and enables it.".into(),
-                description: r#"`path` is the module's `module.toml` manifest. Its `script` key names the JavaScript entry file inside the module's directory. Compile TypeScript with your own tool before loading the module. JavaScript runs as written. If a tool left a source map in a `//# sourceMappingURL=` comment, either as a file beside the script or as an inline `data:` URL, errors report positions in the author's source. Modules may import `luna`, relative paths inside their directory, and the contract modules of their dependencies. Relative imports use the path as written or with `.js` added. A dependency is a module named in `[requires]` or a provider of an API table in `uses.apis`. For example, `import { Transform } from "luna.scene"` imports the component handle. Disabling `luna.script` suspends its modules. A module whose code fails to load stays registered and disabled, and `script.list` shows its error. Native modules run on V8, with limits when `ScriptSettings.trust` is 1. The web build runs trusted modules on the browser's JavaScript engine. `NOT_FOUND` means `luna.script` is disabled. `FAILED` means the files could not be read or the module could not load."#
+                description: r#"`path` is the module's `luna.module` manifest. Its `script` key names the JavaScript entry file inside the module's directory. Compile TypeScript with your own tool before loading the module. JavaScript runs as written. If a tool left a source map in a `//# sourceMappingURL=` comment, either as a file beside the script or as an inline `data:` URL, errors report positions in the author's source. Modules may import `luna`, relative paths inside their directory, and the contract modules of their dependencies. Relative imports use the path as written or with `.js` added. A dependency is a module named in `[requires]` or a provider of an API table in `uses.apis`. For example, `import { Transform } from "luna.scene"` imports the component handle. Disabling `luna.script` suspends its modules. A module whose code fails to load stays registered and disabled, and `script.list` shows its error. Native modules run on V8, with limits when `ScriptSettings.trust` is 1. The web build runs trusted modules on the browser's JavaScript engine. `NOT_FOUND` means `luna.script` is disabled. `FAILED` means the files could not be read or the module could not load."#
                     .into(),
                 keywords: vec![
                     "script".into(),
@@ -160,7 +160,7 @@ impl Module for ScriptHost {
                     "required": ["path"],
                 }),
                 examples: vec![Example::new(
-                    json!({ "path": "examples/orbit/module.toml" }),
+                    json!({ "path": "examples/orbit/luna.module" }),
                     "load the example orbit script",
                 )],
                 docs: vec!["script.list".into(), "module.reload".into()],
@@ -323,7 +323,7 @@ pub fn settings(registry: &Registry) -> ScriptSettings {
         .unwrap_or_default()
 }
 
-/// Adds the script module whose manifest (`module.toml`) is at `path` and enables it.
+/// Adds the script module whose manifest (`luna.module`) is at `path` and enables it.
 /// Returns its name. Its entry file is the one the manifest's `script` names, relative to it.
 /// `luna.script` must be enabled.
 pub fn load(app: &mut App, path: impl AsRef<Path>) -> Result<String, ModuleError> {

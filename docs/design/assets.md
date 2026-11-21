@@ -10,17 +10,17 @@ Before packaging, every file of a luna game is written in one text format: scene
 
 | File | Shows |
 |---|---|
-| `luna.toml` | the demo's project: modules, main scene, a singleton setting, importer defaults with `when.web` |
-| `demo.scene.toml` | the demo scene (once `examples/demo/assets/scene.json`, 48 KB, then 15 KB in the retired text format) as TOML: defaults left out, enums, colours, local and asset references, blobs through the physics codec |
-| `sphere.lvgm.import.toml`, `cube.lvgm.import.toml`, `checker.png.import.toml` | import descriptions with nothing but an id and an importer |
-| `textures/crate_albedo.png.import.toml`, `presets/props.preset.toml` | a PNG description with a preset and a setting; a preset with a `when.web` override |
-| `models/ship.gltf.import.toml`, `models/ship_hull_paint.material.toml` | a glTF import with settings, an extracted material, a part replaced by a shared material, a body added to a node, a removed node |
-| `materials/red.material.toml`, `materials/red_glossy.material.toml` | a material asset and its variant |
-| `prefabs/crate.scene.toml`, `prefabs/crate_heavy.scene.toml` | a prefab and a variant that overrides a part |
-| `scenes/warehouse.scene.toml` | prefab instances with overrides, removed parts and components, an added entity, an instance of an import's part |
-| `modules/combat/module.toml`, `modules/combat/docs/` | the gameplay example's module manifest and docs: an operation (`damage_zone.md`), its components and channel (`component/`, `channel/`) and their Chinese (`zh-CN.docs.toml`) |
-| `modules/combat/damage_zone.scene.toml` | the gameplay example's damage zone, translated from JSON, then from the retired text format |
-| `packages/web.package.toml` | the demo's web build |
+| `luna.project` | the demo's project: modules, main scene, a singleton setting, importer defaults with `when.web` |
+| `demo.scene` | the demo scene (once `examples/demo/assets/scene.json`, 48 KB, then 15 KB in the retired text format) as TOML: defaults left out, enums, colours, local and asset references, blobs through the physics codec |
+| `sphere.lvgm.import`, `cube.lvgm.import`, `checker.png.import` | import descriptions with nothing but an id and an importer |
+| `textures/crate_albedo.png.import`, `presets/props.preset` | a PNG description with a preset and a setting; a preset with a `when.web` override |
+| `models/ship.gltf.import`, `models/ship_hull_paint.material` | a glTF import with settings, an extracted material, a part replaced by a shared material, a body added to a node, a removed node |
+| `materials/red.material`, `materials/red_glossy.material` | a material asset and its variant |
+| `prefabs/crate.scene`, `prefabs/crate_heavy.scene` | a prefab and a variant that overrides a part |
+| `scenes/warehouse.scene` | prefab instances with overrides, removed parts and components, an added entity, an instance of an import's part |
+| `modules/combat/luna.module`, `modules/combat/docs/` | the gameplay example's module manifest and docs: an operation (`damage_zone.md`), its components and channel (`component/`, `channel/`) and their Chinese (`zh-CN.docs`) |
+| `modules/combat/damage_zone.scene` | the gameplay example's damage zone, translated from JSON, then from the retired text format |
+| `packages/web.package` | the demo's web build |
 
 ## 0. The design in twelve points
 
@@ -134,8 +134,8 @@ code = """
 |---|---|---|---|---|---|
 | `scene` | any `*.luna` | yes | `id`, `from` | entity sections (§4.1) | descriptors |
 | data kinds: `material`, `input`, `theme`, and kinds modules register | any `*.luna` | yes | `id`, `from` | entity sections; the root holds the kind's component | descriptors |
-| `import` | `<source file name>.import.toml` beside the source (F3) | yes | `id`, `importer`, `preset` | settings, entries (§4.2) | settings descriptor |
-| `preset` | `<name>.preset.toml` (F3) | yes | `id`, `importer` | settings (§4.3) | settings descriptor |
+| `import` | `<source file name>.import` beside the source (F3) | yes | `id`, `importer`, `preset` | settings, entries (§4.2) | settings descriptor |
+| `preset` | `<name>.preset` (F3) | yes | `id`, `importer` | settings (§4.3) | settings descriptor |
 | `project` | `project.luna` at the project root | no | | fields, `[singleton]`, `[importer]` (§4.4) | engine |
 | `package` | any `*.luna`, conventionally `packages/<name>.luna` | no | name | fields, `[importer]`, `[singleton]` (§4.8) | engine |
 | `module` | `<stem>.luna` beside a native library or a script's entry file | no | module name | manifest fields, `[requires]` (§4.5) | engine (`ModuleManifest`) |
@@ -252,7 +252,7 @@ Settings kinds (`import`, `preset`, `[importer]`, `[singleton]`) are Registry da
 
 ### 4.1 Entity files: scenes and data assets
 
-*Superseded by ADR 0045:* entity files are `<name>.scene.toml` and `<name>.<kind>.toml`, a kind table and `[[entity]]` tables ([`luna-files.md`](luna-files.md) §4). As built (F2), `prefabs/crate.scene.toml`:
+*Superseded by ADR 0045:* entity files are `<name>.scene` and `<name>.<kind>`, a kind table and `[[entity]]` tables ([`luna-files.md`](luna-files.md) §4). As built (F2), `prefabs/crate.scene`:
 
 ```toml
 [scene]
@@ -283,7 +283,7 @@ A scene may hold its materials as entities of its own tree, as the demo does (th
 
 ### 4.2 Import descriptions
 
-*Superseded by ADR 0045:* `<source>.import.toml` ([`luna-files.md`](luna-files.md) §5). As built (F3), `models/ship.gltf.import.toml`, its comments left out:
+*Superseded by ADR 0045:* `<source>.import` ([`luna-files.md`](luna-files.md) §5). As built (F3), `models/ship.gltf.import`, its comments left out:
 
 ```toml
 [import]
@@ -297,7 +297,7 @@ GltfImport = { max_texture_size = 1024 }
 
 [[entity]]
 name = "root/materials/hull_paint"
-use = "@models/ship_hull_paint.material.toml#shjzn0f7en"
+use = "@models/ship_hull_paint.material#shjzn0f7en"
 
 [[entity]]
 name = "root/scene/hull"
@@ -313,7 +313,7 @@ name = "root/scene/rigging_helpers"
 removed = true
 ```
 
-- An import description sits beside its source as `<source file name>.import.toml` (`checker.png.import.toml`). Its kind table `[import]` holds `id`, the asset's id (§5.1), `importer`, which names the importer (§7.1) and is always written, so registering another importer for the extension never silently changes an asset, and `preset = "@….preset.toml#id"`, a preset (§4.3).
+- An import description sits beside its source as `<source file name>.import` (`checker.png.import`). Its kind table `[import]` holds `id`, the asset's id (§5.1), `importer`, which names the importer (§7.1) and is always written, so registering another importer for the extension never silently changes an asset, and `preset = "@….preset#id"`, a preset (§4.3).
 - **The settings** are the kind table's other key: the importer's settings component, by its full or short name, as one inline table or dotted lines (§7.2). Any other key is an error naming the settings component.
 - **`when` tables** of the kind table (`[import.when.web]`, `[import.when."web+debug"]`) override its settings for builds with those tags, the one naming more tags winning; an entry takes none, since entries are Registry data.
 - **Entries** treat the import's output as a variant whose root is `root` (§7.3), with the composition keys of §6. An entry named `root/<part>` overrides component fields of a part after every import, `use = "@…"` on it replaces the part with an asset (§6.4), `removed = true` drops it, and an entry with a plain name and `parent = "root/<part>"` adds an entity.
@@ -323,7 +323,7 @@ A source file without a description gets one when it is first imported natively,
 
 ### 4.3 Presets
 
-*Superseded by ADR 0045:* `<name>.preset.toml` ([`luna-files.md`](luna-files.md) §5). As built (F3), `presets/props.preset.toml`:
+*Superseded by ADR 0045:* `<name>.preset` ([`luna-files.md`](luna-files.md) §5). As built (F3), `presets/props.preset`:
 
 ```toml
 # Import settings shared by prop textures: at most 1024 texels a side, 512 in the web build.
@@ -336,11 +336,11 @@ ImageImport = { max_size = 1024 }
 ImageImport = { max_size = 512 }
 ```
 
-A preset holds the settings of one importer and their `when` tables, and nothing else. Descriptions name it with `preset = "@presets/props.preset.toml#6x7v05xdyj"`. It is an asset with an id, so it can be moved and renamed like any file.
+A preset holds the settings of one importer and their `when` tables, and nothing else. Descriptions name it with `preset = "@presets/props.preset#6x7v05xdyj"`. It is an asset with an id, so it can be moved and renamed like any file.
 
 ### 4.4 The project
 
-*Superseded by ADR 0045:* `luna.toml` ([`luna-files.md`](luna-files.md) §6).
+*Superseded by ADR 0045:* `luna.project` ([`luna-files.md`](luna-files.md) §6).
 
 `project.luna` marks the **project root**, the directory every asset path is relative to. It replaces the Rust code that assembles an App today (`luna-demo/src/lib.rs` `app`).
 
@@ -375,7 +375,7 @@ A preset holds the settings of one importer and their `when` tables, and nothing
 
 ### 4.5 Module manifests
 
-*Superseded by ADR 0045 and ADR 0046:* `module.toml`, keeping only what is read before code runs ([`luna-files.md`](luna-files.md) §7).
+*Superseded by ADR 0045 and ADR 0046:* `luna.module`, keeping only what is read before code runs ([`luna-files.md`](luna-files.md) §7).
 
 ```
 [module game.combat]
@@ -442,7 +442,7 @@ The append-only check (`crates/luna-abi/tests/abi_append_only.rs`) compares the 
 
 ### 4.8 Packages
 
-*Superseded by ADR 0045:* `<name>.package.toml`, named by its file ([`luna-files.md`](luna-files.md) §6).
+*Superseded by ADR 0045:* `<name>.package`, named by its file ([`luna-files.md`](luna-files.md) §6).
 
 A package describes one build, Godot's export preset (INV G38):
 
@@ -573,12 +573,12 @@ All composition is expanded when a file loads. The Registry holds plain rows and
 ```toml
 [[entity]]
 name = "crate_2"
-from = "@prefabs/crate.scene.toml#q5p7tre7gk"
+from = "@prefabs/crate.scene#q5p7tre7gk"
 Transform = { translation = [0, 0.5, 0] }
 
 [[entity]]
 name = "crate_2/lid"
-MeshInstance = { material = "@materials/red_glossy.material.toml#34ymbsdj8c" }
+MeshInstance = { material = "@materials/red_glossy.material#34ymbsdj8c" }
 ```
 
 - `from` on an entry makes the entity an instance: the referenced file is loaded as a prefab (§4.1) and copied with `instantiate`. The copy's root takes the entry's name, and its other entities keep their prefab names.
@@ -602,7 +602,7 @@ MeshInstance = { material = "@materials/red_glossy.material.toml#34ymbsdj8c" }
 ```toml
 [scene]
 id = "8fmkxebgn4"
-from = "@prefabs/crate.scene.toml#q5p7tre7gk"
+from = "@prefabs/crate.scene#q5p7tre7gk"
 RigidBody = { mass = 80 }
 
 [[entity]]
@@ -610,7 +610,7 @@ name = "root/lid"
 MeshInstance = { material = "&iron" }
 ```
 
-The root is an instance of the base, named `root`. Its parts are addressed as `root/<part>`, and the file's own entities are added as usual. A data asset's variant works the same way (`[material]` with `from = "@materials/red.material.toml#e4k62kd2pa"`). A variant is flattened when it loads. Its asset entity is an ordinary tree, and a change to the base reaches the variant at its next load. Edits do not propagate into instances already in a running Registry (ADR 0021).
+The root is an instance of the base, named `root`. Its parts are addressed as `root/<part>`, and the file's own entities are added as usual. A data asset's variant works the same way (`[material]` with `from = "@materials/red.material#e4k62kd2pa"`). A variant is flattened when it loads. Its asset entity is an ordinary tree, and a change to the base reaches the variant at its next load. Edits do not propagate into instances already in a running Registry (ADR 0021).
 
 ### 6.4 Embedded, external and extracted
 
@@ -675,7 +675,7 @@ After every import, and when the import comes from the cache, `luna.assets` appl
 
 ```
 <project root>/
-  luna.toml
+  luna.project
   .luna-cache/                    never committed; any checkout rebuilds it
     index.json                    path → id, kind, content hash, mtime, size
     imports/<id>.scene            the import's binary scene, its key in the header
@@ -715,7 +715,7 @@ Dependencies' hashes or keys enter the import's key. An asset dependency is impo
 
 ### 7.8 Batch import and the `luna-asset` tool
 
-`luna-asset` (a binary of the `luna` crate) builds a headless App from `luna.toml` (the null renderer backend, no window) and runs:
+`luna-asset` (a binary of the `luna` crate) builds a headless App from `luna.project` (the null renderer backend, no window) and runs:
 
 | Command | What it does |
 |---|---|

@@ -20,7 +20,7 @@ Material = { base_color = [0.5, 0.5, 0.48, 1], roughness = 0.95 }
 
 [[entity]]
 name = "crate_1"
-from = "@prefabs/crate.scene.toml#q5p7tre7gk"
+from = "@prefabs/crate.scene#q5p7tre7gk"
 Transform = { translation = [-2, 0.5, 0] }
 
 # A label added under the first crate's lid.
@@ -28,23 +28,23 @@ Transform = { translation = [-2, 0.5, 0] }
 name = "label"
 parent = "crate_1/lid"
 MeshInstance.mesh = "@cube.lvgm#14xjzccnr6"
-MeshInstance.material = "@materials/red.material.toml#e4k62kd2pa"
+MeshInstance.material = "@materials/red.material#e4k62kd2pa"
 Transform = { translation = [0, 0.6, 0], scale = [0.3, 0.05, 0.3] }
 
 # Only the lid of this one is painted.
 [[entity]]
 name = "crate_2"
-from = "@prefabs/crate.scene.toml#q5p7tre7gk"
+from = "@prefabs/crate.scene#q5p7tre7gk"
 Transform = { translation = [0, 0.5, 0] }
 
 [[entity]]
 name = "crate_2/lid"
-MeshInstance = { material = "@materials/red_glossy.material.toml#34ymbsdj8c" }
+MeshInstance = { material = "@materials/red_glossy.material#34ymbsdj8c" }
 
 # A prop: no body, and no lid.
 [[entity]]
 name = "crate_3"
-from = "@prefabs/crate.scene.toml#q5p7tre7gk"
+from = "@prefabs/crate.scene#q5p7tre7gk"
 without = ["RigidBody"]
 Transform = { translation = [2, 0.5, 0] }
 
@@ -54,7 +54,7 @@ removed = true
 
 [[entity]]
 name = "heavy"
-from = "@prefabs/crate_heavy.scene.toml#8fmkxebgn4"
+from = "@prefabs/crate_heavy.scene#8fmkxebgn4"
 Transform = { translation = [0, 0.5, 3] }
 
 [[entity]]

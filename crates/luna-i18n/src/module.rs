@@ -449,7 +449,7 @@ fn dirs_of(paths: &[PathBuf]) -> Vec<PathBuf> {
     dirs
 }
 
-/// The tables in `dirs`: `*.strings.toml` and `*.strings.json`, sorted.
+/// The tables in `dirs`: `*.strings` and `*.strings.json`, sorted.
 #[cfg(not(target_arch = "wasm32"))]
 fn tables_in(dirs: &[PathBuf]) -> Vec<PathBuf> {
     let listed = dirs
@@ -460,7 +460,7 @@ fn tables_in(dirs: &[PathBuf]) -> Vec<PathBuf> {
         .filter_map(|e| Some(e.ok()?.path()))
         .filter(|p| {
             let p = p.to_string_lossy();
-            p.ends_with(".strings.toml") || p.ends_with(".strings.json")
+            p.ends_with(".strings") || p.ends_with(".strings.json")
         })
         .collect();
     paths.sort();

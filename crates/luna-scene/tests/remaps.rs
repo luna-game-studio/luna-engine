@@ -91,7 +91,7 @@ fn picture(path: &str, id: &str, pixels: &str) -> [(String, String); 2] {
     [
         (path.to_string(), pixels.to_string()),
         (
-            format!("{path}.import.toml"),
+            format!("{path}.import"),
             format!("[import]\nid = \"{id}\"\nimporter = \"game.image\"\n"),
         ),
     ]
@@ -130,9 +130,9 @@ fn title_project(test: &str) -> PathBuf {
     .into_iter()
     .flatten()
     .collect();
-    files.push(("strings/en.strings.toml".into(), EN.into()));
+    files.push(("strings/en.strings".into(), EN.into()));
     files.push((
-        "strings/zh-CN.strings.toml".into(),
+        "strings/zh-CN.strings".into(),
         chinese(&[("title", TITLE, TITLE_ZH)]),
     ));
     project(test, &files)
@@ -244,8 +244,8 @@ fn three_of(test: &str, zh: usize, used: bool) -> (App, [Entity; 3]) {
             &pixels,
         ));
     }
-    files.push(("strings/en.strings.toml".into(), EN.into()));
-    files.push(("strings/zh-CN.strings.toml".into(), chinese(&names)));
+    files.push(("strings/en.strings".into(), EN.into()));
+    files.push(("strings/zh-CN.strings".into(), chinese(&names)));
     let mut app = app(&project(test, &files));
     let mut assets = names.map(|(name, _, _)| load(&mut app, &format!("textures/{name}.png")));
     for a in assets.iter().filter(|_| used) {
@@ -447,14 +447,14 @@ fn the_cook_packs_each_listed_language_s_remap_targets() {
         "[assets]\n\"@textures/title.png#{TITLE}\" = \"@textures/title.fr.png#{TITLE_FR}\"\n"
     );
     files.extend([
-        ("strings/en.strings.toml".into(), EN.into()),
+        ("strings/en.strings".into(), EN.into()),
         (
-            "strings/zh-CN.strings.toml".into(),
+            "strings/zh-CN.strings".into(),
             chinese(&[("title", TITLE, TITLE_ZH)]),
         ),
-        ("strings/fr.strings.toml".into(), fr),
+        ("strings/fr.strings".into(), fr),
         (
-            "packages/web.package.toml".into(),
+            "packages/web.package".into(),
             format!(
                 "[package]\nplatform = \"web\"\nprofile = \"release\"\noutput = \"out/web.lpk\"\n\
                  languages = [\"en\", \"zh-CN\"]\ninclude = [\"@textures/title.png#{TITLE}\"]\n"
@@ -624,7 +624,7 @@ impl Module for Remapping {
     }
     fn strings(&self) -> Vec<StringsFile> {
         vec![StringsFile::Embedded(
-            "strings/zh-CN.strings.toml",
+            "strings/zh-CN.strings",
             r#"{"assets":{"@textures/title.png#7n6g68cgg2":"@textures/title.zh-CN.png#4kq1v0d2xe"}}"#,
         )]
     }
@@ -641,10 +641,10 @@ fn cook_project(test: &str, zh: &str) -> PathBuf {
     .flatten()
     .collect();
     files.extend([
-        ("strings/en.strings.toml".into(), EN.into()),
-        ("strings/zh-CN.strings.toml".into(), zh.into()),
+        ("strings/en.strings".into(), EN.into()),
+        ("strings/zh-CN.strings".into(), zh.into()),
         (
-            "packages/web.package.toml".into(),
+            "packages/web.package".into(),
             format!(
                 "[package]\nplatform = \"web\"\nprofile = \"release\"\noutput = \"out/web.lpk\"\n\
                  languages = [\"en\", \"zh-CN\"]\ninclude = [\"@textures/title.png#{TITLE}\"]\n"
@@ -679,7 +679,7 @@ fn the_cook_packs_the_remap_targets_of_a_static_module_s_tables() {
 #[test]
 fn the_cook_fails_on_a_remap_target_that_is_no_asset_with_its_position() {
     let pair = |to: &str| format!("[assets]\n\"@textures/title.png#{TITLE}\" = {to}\n");
-    let at = "strings/zh-CN.strings.toml:2:36";
+    let at = "strings/zh-CN.strings:2:36";
     for (to, why) in [
         (
             "3".to_string(),

@@ -334,7 +334,7 @@ fn an_external_image_of_a_gltf_is_a_shared_asset() {
     let red = [255, 0, 0, 255].repeat(4);
     assert_eq!(texels(&app, flag_png), red);
     assert!(
-        root.join("models/flag.png.import.toml").exists(),
+        root.join("models/flag.png.import").exists(),
         "a description"
     );
     let textures = part(&app, ship, "textures");
@@ -394,12 +394,12 @@ fn extracting_a_gltf_material_keeps_it_across_reimports() {
     let (mut app, root) = app("extract");
     let ship = entity(&import(&mut app, "models/ship.gltf")["asset"]);
     let flag = part(&app, ship, "materials/flag");
-    let args = json!({ "entity": flag.to_bits(), "path": "models/ship_flag.material.toml" });
+    let args = json!({ "entity": flag.to_bits(), "path": "models/ship_flag.material" });
     let made = app.invoke("asset.create", args).unwrap();
     let (extracted, id) = (entity(&made["asset"]), made["id"].as_str().unwrap());
-    let description = std::fs::read_to_string(root.join("models/ship.gltf.import.toml")).unwrap();
+    let description = std::fs::read_to_string(root.join("models/ship.gltf.import")).unwrap();
     let entry = format!(
-        "\n[[entity]]\nname = \"root/materials/flag\"\nuse = \"@models/ship_flag.material.toml#{id}\"\n"
+        "\n[[entity]]\nname = \"root/materials/flag\"\nuse = \"@models/ship_flag.material#{id}\"\n"
     );
     assert!(description.ends_with(&entry), "{description}");
     let hull = part(&app, ship, "meshes/hull");
@@ -407,7 +407,7 @@ fn extracting_a_gltf_material_keeps_it_across_reimports() {
     assert_eq!(slot(&app), Some(extracted));
 
     // Tuned by hand, then imported again here and in a new session.
-    let file = root.join("models/ship_flag.material.toml");
+    let file = root.join("models/ship_flag.material");
     let text = std::fs::read_to_string(&file).unwrap();
     std::fs::write(&file, text.replace("roughness = 0.8", "roughness = 0.2")).unwrap();
     let tuned = std::fs::read_to_string(&file).unwrap();
@@ -441,12 +441,12 @@ fn a_gltf_part_named_with_a_space_is_imported_as_a_word_and_extracts() {
         ["Left_Door"]
     );
     let door = part(&app, asset, "materials/Left_Door");
-    let args = json!({ "entity": door.to_bits(), "path": "models/door.material.toml" });
+    let args = json!({ "entity": door.to_bits(), "path": "models/door.material" });
     let made = app.invoke("asset.create", args).unwrap();
     let id = made["id"].as_str().unwrap();
-    let description = std::fs::read_to_string(root.join("models/door.gltf.import.toml")).unwrap();
+    let description = std::fs::read_to_string(root.join("models/door.gltf.import")).unwrap();
     let entry = format!(
-        "\n[[entity]]\nname = \"root/materials/Left_Door\"\nuse = \"@models/door.material.toml#{id}\"\n"
+        "\n[[entity]]\nname = \"root/materials/Left_Door\"\nuse = \"@models/door.material#{id}\"\n"
     );
     assert!(description.ends_with(&entry), "{description}");
     // The description still reads: a new session imports the file again.
@@ -462,10 +462,10 @@ fn extracting_a_part_whose_name_is_no_name_is_refused_before_anything_is_written
     // file holds no `/`, `:` or `#`.
     let name = app.registry.intern("Left:Door").0;
     app.registry.insert(flag, (Name { name },));
-    let description = root.join("models/ship.gltf.import.toml");
+    let description = root.join("models/ship.gltf.import");
     let before = std::fs::read(&description).unwrap();
 
-    let args = json!({ "entity": flag.to_bits(), "path": "models/door.material.toml" });
+    let args = json!({ "entity": flag.to_bits(), "path": "models/door.material" });
     let err = app.invoke("asset.create", args).unwrap_err();
     assert!(matches!(err, luna_app::CapError::InvalidArgs(_)), "{err}");
     assert!(err.to_string().contains("Left:Door"), "{err}");
@@ -475,7 +475,7 @@ fn extracting_a_part_whose_name_is_no_name_is_refused_before_anything_is_written
         "the description"
     );
     assert!(
-        !root.join("models/door.material.toml").exists(),
+        !root.join("models/door.material").exists(),
         "no file is made"
     );
     assert!(app.registry.contains(flag), "the part stays");
@@ -488,7 +488,7 @@ fn scale_and_max_texture_size_settings_change_the_output() {
     let (mut app, root) = app("settings");
     let settings = "[import]\nid = \"w84e430t70\"\nimporter = \"luna.render_import.gltf\"\n\
                     GltfImport = { scale = 2, max_texture_size = 2, cameras = false, lights = false }\n";
-    std::fs::write(root.join("models/ship.gltf.import.toml"), settings).unwrap();
+    std::fs::write(root.join("models/ship.gltf.import"), settings).unwrap();
     let ship = entity(&import(&mut app, "models/ship.gltf")["asset"]);
     let hull = mesh(&app, part(&app, ship, "meshes/hull"));
     assert_eq!(hull.quantization.position_extent, [4.0, 2.0, 0.0]);

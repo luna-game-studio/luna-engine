@@ -7,7 +7,7 @@
 //! `cargo run -p luna-script --example luna-script-types -- <dir>`
 //!
 //! The App here is the script host, `luna.scene`, `luna.physics` and every script module in
-//! `<dir>` (a `module.toml` whose `[module]` table names a `script`); a
+//! `<dir>` (a `luna.module` whose `[module]` table names a `script`); a
 //! game writes the same files from its own App with `luna_script::declarations`.
 
 use std::fs;
@@ -26,7 +26,7 @@ fn manifests(dir: &Path, out: &mut Vec<PathBuf>) {
     for p in paths {
         if p.is_dir() {
             manifests(&p, out);
-        } else if p.file_name().is_some_and(|n| n == "module.toml") {
+        } else if p.file_name().is_some_and(|n| n == "luna.module") {
             // Let the load report a manifest that does not read.
             let text = fs::read_to_string(&p).unwrap_or_default();
             if !matches!(ModuleManifest::from_text(&text, &builtin_tags()), Ok(m) if m.script.is_none())

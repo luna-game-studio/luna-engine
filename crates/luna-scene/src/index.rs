@@ -1,7 +1,7 @@
 //! The project index: every file below the project root with its size, modification time and
 //! content hash, and for luna's files their kind and id. A `.toml` file is luna's by its name
-//! (`luna.toml`, `module.toml`, `<name>.<kind>.toml`), which gives its kind; its id is its kind
-//! table's, and an import description's (`<source>.import.toml`) is its source's. A scan builds
+//! (`luna.project`, `luna.module`, `<name>.<kind>`), which gives its kind; its id is its kind
+//! table's, and an import description's (`<source>.import`) is its source's. A scan builds
 //! the index, written to `.luna-cache/index.json`, and repairs what moves outside the tools
 //! broke.
 
@@ -43,15 +43,15 @@ pub(crate) fn is_source(path: &str) -> bool {
     !path.ends_with(".toml")
 }
 
-/// Whether `path` is a string table (`<lang>.strings.toml`) or a docs translation table
-/// (`<lang>.docs.toml`): luna's files, but no assets, with no kind table to read. The scan
+/// Whether `path` is a string table (`<lang>.strings`) or a docs translation table
+/// (`<lang>.docs`): luna's files, but no assets, with no kind table to read. The scan
 /// lists them without opening them.
 pub(crate) fn is_table(path: &str) -> bool {
-    path.ends_with(".strings.toml") || path.ends_with(".docs.toml")
+    path.ends_with(".strings") || path.ends_with(".docs")
 }
 
-/// The kind a `.toml` file's name gives: `luna.toml` a project, `module.toml` a module, and
-/// `<name>.<kind>.toml`, `<kind>` a lower-case word, that kind; none for a table
+/// The kind a `.toml` file's name gives: `luna.project` a project, `luna.module` a module, and
+/// `<name>.<kind>`, `<kind>` a lower-case word, that kind; none for a table
 /// ([`is_table`]) or any other name.
 pub(crate) fn kind_of_name(path: &str) -> Option<&str> {
     if is_table(path) {
@@ -399,10 +399,10 @@ fn retired(path: &str, text: &str) -> String {
         .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
         .collect();
     let now = match kind.as_str() {
-        "project" => "luna.toml".to_string(),
-        "module" => "module.toml".to_string(),
-        "" => format!("{stem}.<kind>.toml"),
-        kind => format!("{stem}.{kind}.toml"),
+        "project" => "luna.project".to_string(),
+        "module" => "luna.module".to_string(),
+        "" => format!("{stem}.<kind>"),
+        kind => format!("{stem}.{kind}"),
     };
     let now = match dir {
         "" => now,
@@ -414,7 +414,7 @@ fn retired(path: &str, text: &str) -> String {
 }
 
 /// Lists every file below `root` except under `.luna-cache/`, `target/`, `node_modules/`,
-/// dot-directories and the `build/` beside `luna.toml` or `module.toml`,
+/// dot-directories and the `build/` beside `luna.project` or `luna.module`,
 /// reading and hashing only those whose size or modification time differ from `old`; then
 /// repairs moved descriptions and duplicate ids ([`repair`]). A missing root lists nothing.
 pub(crate) fn scan(root: &Path, old: &Index) -> Scan {
@@ -436,8 +436,8 @@ pub(crate) fn scan(root: &Path, old: &Index) -> Scan {
                 let parent = root.join(&dir);
                 let tools = matches!(name.as_str(), "target" | "node_modules")
                     || name == "build"
-                        && (dir.is_empty() && parent.join("luna.toml").is_file()
-                            || parent.join("module.toml").is_file());
+                        && (dir.is_empty() && parent.join("luna.project").is_file()
+                            || parent.join("luna.module").is_file());
                 if !name.starts_with('.') && !tools {
                     dirs.push(path);
                 }
@@ -600,11 +600,11 @@ mod tests {
     #[test]
     fn toml_files_are_luna_s_by_their_names() {
         use super::kind_of_name;
-        assert_eq!(kind_of_name("a/crate.scene.toml"), Some("scene"));
-        assert_eq!(kind_of_name("red.material.toml"), Some("material"));
-        assert_eq!(kind_of_name("luna.toml"), Some("project"));
-        assert_eq!(kind_of_name("mods/x/module.toml"), Some("module"));
-        for other in ["Cargo.toml", "rustfmt.toml", ".taplo.toml", "a.Scene.toml"] {
+        assert_eq!(kind_of_name("a/crate.scene"), Some("scene"));
+        assert_eq!(kind_of_name("red.material"), Some("material"));
+        assert_eq!(kind_of_name("luna.project"), Some("project"));
+        assert_eq!(kind_of_name("mods/x/luna.module"), Some("module"));
+        for other in ["Cargo.toml", "rustfmt.toml", ".taplo.toml", "a.Scene"] {
             assert_eq!(kind_of_name(other), None, "{other}");
         }
     }
@@ -619,9 +619,9 @@ mod tests {
             size: 3,
             mtime: 1_700_000_000_000_000_000,
         };
-        index.set("my dir/a.png.import.toml", e.clone());
+        index.set("my dir/a.png.import", e.clone());
         let back = super::Index::parse(&index.text());
-        assert_eq!(back.get("my dir/a.png.import.toml"), Some(&e));
+        assert_eq!(back.get("my dir/a.png.import"), Some(&e));
         assert_eq!(back.path(42), Some("my dir/a.png"));
         assert_eq!(back.id("my dir/a.png"), Some(42));
     }

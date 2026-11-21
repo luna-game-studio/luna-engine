@@ -16,11 +16,11 @@ const EXAMPLES: &str = "../../docs/design/assets-examples";
 
 /// The examples, each naming only files before it.
 const FILES: [&str; 5] = [
-    "materials/red.material.toml",
-    "materials/red_glossy.material.toml",
-    "prefabs/crate.scene.toml",
-    "prefabs/crate_heavy.scene.toml",
-    "scenes/warehouse.scene.toml",
+    "materials/red.material",
+    "materials/red_glossy.material",
+    "prefabs/crate.scene",
+    "prefabs/crate_heavy.scene",
+    "scenes/warehouse.scene",
 ];
 
 fn examples() -> std::path::PathBuf {

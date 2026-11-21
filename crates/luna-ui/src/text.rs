@@ -331,7 +331,7 @@ pub fn set_text(registry: &mut Registry, e: Entity, text: impl Into<Text>) -> bo
 }
 
 /// luna-ui's table in English, as its build script wrote it.
-const ENGLISH: &str = include_str!(concat!(env!("OUT_DIR"), "/strings/en.strings.toml.json"));
+const ENGLISH: &str = include_str!(concat!(env!("OUT_DIR"), "/strings/en.strings.json"));
 
 /// Message `key` with `args` in the active language. luna-ui's own messages read in English
 /// where `luna.i18n` is not loaded (it then gives the key back), so a UI without it never shows

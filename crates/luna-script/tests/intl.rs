@@ -41,7 +41,7 @@ fn module_dir(test: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("script-intl-{test}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("module.toml"), MANIFEST).unwrap();
+    std::fs::write(dir.join("luna.module"), MANIFEST).unwrap();
     std::fs::write(dir.join("clock.js"), SCRIPT).unwrap();
     dir
 }
@@ -63,7 +63,7 @@ fn app(test: &str, i18n: bool) -> App {
         .unwrap();
     settings.trust = luna_script::TRUST_NONE;
     settings.eval = 1;
-    luna_script::load(&mut app, module_dir(test).join("module.toml")).unwrap();
+    luna_script::load(&mut app, module_dir(test).join("luna.module")).unwrap();
     app.update();
     app
 }

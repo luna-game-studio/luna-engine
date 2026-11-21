@@ -13,11 +13,11 @@ use luna_scene::{AssetsModule, SceneModule};
 
 const FILES: [(&str, &str); 2] = [
     (
-        "strings/en.strings.toml",
+        "strings/en.strings",
         "[menu.start]\ntext = \"Start\"\n",
     ),
     (
-        "strings/zh-CN.strings.toml",
+        "strings/zh-CN.strings",
         "[menu.start]\ntext = \"开始\"\nsource = \"87e8621085cbb69a\"\n",
     ),
 ];
@@ -94,8 +94,8 @@ fn without_a_project_list_the_languages_are_english_and_every_table_language() {
     let mut app = app_for("list", &["ja-JP"]);
     let root = project("list-module", &[]);
     let ja = "[game.hud.title]\ntext = \"HUD\"\nsource = \"0\"\n";
-    write(&root, &[("strings/ja.strings.toml", ja)]);
-    let files = vec![root.join("strings/ja.strings.toml")];
+    write(&root, &[("strings/ja.strings", ja)]);
+    let files = vec![root.join("strings/ja.strings")];
     app.add_module(Tables {
         name: "game.hud",
         files,
@@ -159,7 +159,7 @@ fn a_saved_table_in_the_active_chain_reloads_and_sends_language_changed_from_and
     switch(&mut app, "zh-CN");
     let mut events = cursor(&app.registry);
     let saved = "[menu.start]\ntext = \"开始游戏\"\nsource = \"87e8621085cbb69a\"\n";
-    write(&root, &[("strings/zh-CN.strings.toml", saved)]);
+    write(&root, &[("strings/zh-CN.strings", saved)]);
     std::thread::sleep(std::time::Duration::from_millis(5));
     app.update();
     app.update();
@@ -169,7 +169,7 @@ fn a_saved_table_in_the_active_chain_reloads_and_sends_language_changed_from_and
 
     // A table outside the chain is read without an event.
     let ja = "[menu.start]\ntext = \"スタート\"\nsource = \"87e8621085cbb69a\"\n";
-    write(&root, &[("strings/ja.strings.toml", ja)]);
+    write(&root, &[("strings/ja.strings", ja)]);
     std::thread::sleep(std::time::Duration::from_millis(5));
     app.update();
     app.update();

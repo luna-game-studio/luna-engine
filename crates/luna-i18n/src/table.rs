@@ -63,11 +63,11 @@ pub(crate) struct File {
     pub assets: Vec<crate::remap::Remap>,
 }
 
-/// The language of a table file named `<lang>.strings.toml` or `<lang>.strings.json`; `None`
+/// The language of a table file named `<lang>.strings` or `<lang>.strings.json`; `None`
 /// for any other file.
 pub(crate) fn language_of(path: &str) -> Option<&str> {
     let name = path.rsplit('/').next()?;
-    name.strip_suffix(".strings.toml")
+    name.strip_suffix(".strings")
         .or_else(|| name.strip_suffix(".strings.json"))
 }
 

@@ -9,5 +9,5 @@ fn main() {
     let files = files.each_ref().map(|(f, t)| (*f, t.as_str()));
     let fingerprint = luna_js2rs::fingerprint("example.counter_js", &files, &[]);
     println!("cargo::rustc-env=COUNTER_FINGERPRINT={fingerprint:016x}");
-    luna_data::build::json("module.toml");
+    luna_data::build::json("luna.module");
 }

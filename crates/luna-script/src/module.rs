@@ -17,7 +17,7 @@ use crate::source::{Program, Source};
 /// import, evaluates them in a fresh context on its backend and calls the entry module's `load()`;
 /// `unload` drops the context.
 pub struct ScriptModule {
-    /// From `module.toml` or its JSON form, with a requirement on `luna.script`.
+    /// From `luna.module` or its JSON form, with a requirement on `luna.script`.
     manifest: ModuleManifest,
     source: Source,
     /// The entry file, relative to the module's directory.
@@ -243,7 +243,7 @@ impl Module for ScriptModule {
         r
     }
 
-    /// The `*.strings.toml` files in `strings/` beside the manifest. A module read from a pack
+    /// The `*.strings` files in `strings/` beside the manifest. A module read from a pack
     /// has none here: `luna.i18n` reads its tables from the pack's `strings/<module>/`.
     fn strings(&self) -> Vec<luna_app::StringsFile> {
         let Source::Dir(dir) = &self.source else {
@@ -254,7 +254,7 @@ impl Module for ScriptModule {
         };
         let mut files: Vec<std::path::PathBuf> = read
             .filter_map(|e| Some(e.ok()?.path()))
-            .filter(|p| p.to_string_lossy().ends_with(".strings.toml"))
+            .filter(|p| p.to_string_lossy().ends_with(".strings"))
             .collect();
         files.sort();
         files.into_iter().map(luna_app::StringsFile::File).collect()

@@ -63,12 +63,12 @@ pub fn install(test: &str) -> (PathBuf, PathBuf) {
     std::fs::create_dir_all(&dir).unwrap();
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/library/counter");
     std::fs::create_dir_all(dir.join("lib")).unwrap();
-    for f in ["module.toml", "counter.js", "lib/memory.js"] {
+    for f in ["luna.module", "counter.js", "lib/memory.js"] {
         std::fs::copy(fixture.join(f), dir.join(f)).unwrap();
     }
     let lib = dir.join(format!("counter.{}", std::env::consts::DLL_EXTENSION));
     std::fs::copy(built(), &lib).unwrap();
-    (dir.join("module.toml"), lib)
+    (dir.join("luna.module"), lib)
 }
 
 /// An App with the counter module loaded from `manifest`, with `library` when given.

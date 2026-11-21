@@ -720,7 +720,7 @@ fn speed_up_zh(source: &str, body: bool) -> String {
 }
 
 /// The spin module's Chinese table.
-const TABLE: &str = "zh-CN.docs.toml";
+const TABLE: &str = "zh-CN.docs";
 
 fn get_in(app: &mut App, id: &str, lang: &str) -> Result<Value, CapError> {
     app.invoke("docs.get", json!({ "id": id, "lang": lang }))
@@ -1132,7 +1132,7 @@ fn an_operation_below_a_dotted_directory_of_a_windows_path_is_english() {
               source = \"0000000000000000\"\n";
     let mut app = spinning_with(&[
         ("john.smith\\slow_down.md", SLOW_DOWN),
-        ("john.smith\\zh-CN.docs.toml", zh),
+        ("john.smith\\zh-CN.docs", zh),
     ]);
     let got = get_in(&mut app, "game.spin.slow_down", "zh-CN").unwrap();
     assert_eq!(
@@ -1154,7 +1154,7 @@ impl Module for Rival {
     fn docs(&self) -> Vec<DocFile> {
         vec![
             ("crates/game-rival/docs/speed_up.md", SPEED_UP),
-            ("crates/game-rival/docs/zh-CN.docs.toml", self.0),
+            ("crates/game-rival/docs/zh-CN.docs", self.0),
         ]
     }
     fn load(&mut self, _: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -1587,7 +1587,7 @@ fn doc_files_embeds_every_markdown_file_and_table_of_the_docs_directory_and_its_
     for dir in ["", "component/", "channel/"] {
         let listed = std::fs::read_dir(root.join("crates/luna-app/docs").join(dir)).unwrap();
         for name in listed.map(|e| e.unwrap().file_name().into_string().unwrap()) {
-            if name.ends_with(".md") || (dir.is_empty() && name.ends_with(".docs.toml")) {
+            if name.ends_with(".md") || (dir.is_empty() && name.ends_with(".docs")) {
                 on_disk.push(format!("crates/luna-app/docs/{dir}{name}"));
             }
         }
@@ -1598,7 +1598,7 @@ fn doc_files_embeds_every_markdown_file_and_table_of_the_docs_directory_and_its_
     assert_eq!(embedded, on_disk);
     for path in [
         "crates/luna-app/docs/find.md",
-        "crates/luna-app/docs/zh-CN.docs.toml",
+        "crates/luna-app/docs/zh-CN.docs",
         "crates/luna-app/docs/component/Catalog.md",
         "crates/luna-app/docs/channel/InvokeResult.md",
     ] {
@@ -1617,13 +1617,13 @@ fn a_crate_with_two_modules_embeds_each_docs_directory_apart() {
     let dir = root.join("crates/game-two");
     for file in [
         "docs/a.md",
-        "docs/zh-CN.docs.toml",
+        "docs/zh-CN.docs",
         "docs/component/A.md",
-        "docs/component/zh-CN.docs.toml",
+        "docs/component/zh-CN.docs",
         "docs/notes/skipped.md",
         "docs/singleton/skipped.md",
         "docs/assets/b.md",
-        "docs/assets/fr.docs.toml",
+        "docs/assets/fr.docs",
         "docs/assets/channel/B.md",
         "docs/api/game.two.v1/get.md",
         "docs/api/stray.md",
@@ -1645,7 +1645,7 @@ fn a_crate_with_two_modules_embeds_each_docs_directory_apart() {
                     s("c_function/luna_app_create.md"),
                     s("component/A.md"),
                     s("host_function/log.md"),
-                    s("zh-CN.docs.toml")
+                    s("zh-CN.docs")
                 ]
             ),
             (
@@ -1653,7 +1653,7 @@ fn a_crate_with_two_modules_embeds_each_docs_directory_apart() {
                 vec![
                     s("assets/b.md"),
                     s("assets/channel/B.md"),
-                    s("assets/fr.docs.toml")
+                    s("assets/fr.docs")
                 ]
             ),
         ]
@@ -1889,7 +1889,7 @@ fn core_with(name: &str, files: &[(&str, &str)]) -> App {
     app
 }
 
-const ABI_TABLE: &str = "crates/luna-abi/docs/zh-CN.docs.toml";
+const ABI_TABLE: &str = "crates/luna-abi/docs/zh-CN.docs";
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
@@ -2041,8 +2041,8 @@ fn linked_counter_with_table() -> App {
         "0".repeat(16)
     );
     let mut files = files.to_vec();
-    files.retain(|f| !f.0.ends_with(".docs.toml"));
-    files.push((format!("{dir}/zh-CN.docs.toml").leak(), table.leak()));
+    files.retain(|f| !f.0.ends_with(".docs"));
+    files.push((format!("{dir}/zh-CN.docs").leak(), table.leak()));
     let doc_files: &'static [_] = vec![(dir, &*files.leak())].leak();
     let mut app = App::new();
     app.add_linked_module(luna_app::LinkedModule {

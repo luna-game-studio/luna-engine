@@ -31,7 +31,7 @@ fn edges_with(form: Form, library: Library, before: impl FnOnce(&mut App)) -> Re
     before(&mut app);
     luna_script::add_library(&mut app, EDGES, library);
     luna_script::set_form(&mut app, EDGES, form).unwrap();
-    luna_script::load(&mut app, edges_dir().join("module.toml")).map_err(|e| e.to_string())?;
+    luna_script::load(&mut app, edges_dir().join("luna.module")).map_err(|e| e.to_string())?;
     Ok(app)
 }
 

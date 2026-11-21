@@ -64,7 +64,7 @@ fn id(text: &str) -> u64 {
 #[test]
 fn a_packaged_project_runs_from_a_mapped_pack() {
     let texels: Vec<u8> = (0..8u32 << 20).map(|i| i as u8).collect();
-    let project = r#"{"project":{"name":"Packed","main_scene":"@demo.scene.toml#4nqfxpn5nv","modules":["luna.scene","luna.assets"]}}"#;
+    let project = r#"{"project":{"name":"Packed","main_scene":"@demo.scene#4nqfxpn5nv","modules":["luna.scene","luna.assets"]}}"#;
     let entry = |id, kind: &str, path: &str, data| PackEntry {
         id,
         kind: kind.into(),
@@ -76,7 +76,7 @@ fn a_packaged_project_runs_from_a_mapped_pack() {
         entry(
             id("4nqfxpn5nv"),
             "scene",
-            "demo.scene.toml",
+            "demo.scene",
             scene("marker", None),
         ),
         entry(
@@ -212,11 +212,11 @@ fn docs_get_in_a_packed_project_serves_translations_from_the_pack() {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("packages")).unwrap();
     let project = "[project]\nname = \"Packed\"\nmodules = [\"luna.scene\", \"luna.assets\"]\n";
-    std::fs::write(root.join("luna.toml"), project).unwrap();
+    std::fs::write(root.join("luna.project"), project).unwrap();
     let package = "[package]\nplatform = \"web\"\nprofile = \"release\"\noutput = \"web.lpk\"\n\
                    docs = [\"en\", \"zh-CN\"]\n";
-    std::fs::write(root.join("packages/web.package.toml"), package).unwrap();
-    let mut native = Project::open(root.join("luna.toml"))
+    std::fs::write(root.join("packages/web.package"), package).unwrap();
+    let mut native = Project::open(root.join("luna.project"))
         .unwrap()
         .app(&[])
         .unwrap();
@@ -384,7 +384,7 @@ impl luna::luna_app::Module for Ops {
     fn docs(&self) -> Vec<luna::luna_app::DocFile> {
         vec![
             ("crates/game-ops/docs/wave.md", WAVE),
-            ("crates/game-ops/docs/zh-CN.docs.toml", WAVE_ZH),
+            ("crates/game-ops/docs/zh-CN.docs", WAVE_ZH),
         ]
     }
     fn load(
@@ -402,13 +402,13 @@ fn a_translation_with_a_body_comes_back_from_a_pack_as_it_was_served() {
     std::fs::create_dir_all(root.join("packages")).unwrap();
     let project =
         "[project]\nname = \"Packed\"\nmodules = [\"luna.scene\", \"luna.assets\", \"game.ops\"]\n";
-    std::fs::write(root.join("luna.toml"), project).unwrap();
+    std::fs::write(root.join("luna.project"), project).unwrap();
     let package = "[package]\nplatform = \"web\"\nprofile = \"release\"\noutput = \"web.lpk\"\n\
                    docs = [\"en\", \"zh-CN\"]\n";
-    std::fs::write(root.join("packages/web.package.toml"), package).unwrap();
+    std::fs::write(root.join("packages/web.package"), package).unwrap();
     let add = |app: &mut luna::App| app.add_module(Ops);
     let linked: [(&str, luna::AddLinked); 1] = [("game.ops", &add)];
-    let mut native = Project::open(root.join("luna.toml"))
+    let mut native = Project::open(root.join("luna.project"))
         .unwrap()
         .app(&linked)
         .unwrap();
@@ -477,7 +477,7 @@ fn project_from_pack_reads_luna_json() {
     );
 
     let text = "[project]\nname = \"Packed\"\n";
-    let pack = write_pack(vec![entry("luna.toml", text.into())]);
+    let pack = write_pack(vec![entry("luna.project", text.into())]);
     let err = Project::from_pack(pack).unwrap_err();
     assert!(err.contains("luna.json"), "a pack holds no TOML: {err}");
 }

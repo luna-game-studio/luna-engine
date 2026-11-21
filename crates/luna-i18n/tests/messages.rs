@@ -22,8 +22,8 @@ fn keys(test: &str) -> luna_app::App {
     app_with(
         test,
         &[
-            ("strings/en.strings.toml", EN),
-            ("strings/zh-CN.strings.toml", ZH),
+            ("strings/en.strings", EN),
+            ("strings/zh-CN.strings", ZH),
         ],
     )
 }
@@ -81,13 +81,13 @@ fn a_missing_or_non_numeric_count_uses_other_and_logs_once() {
 }
 
 const NUMBERS: [(&str, &str); 3] = [
-    ("strings/en.strings.toml", "[n]\ntext = \"{n}\"\n"),
+    ("strings/en.strings", "[n]\ntext = \"{n}\"\n"),
     (
-        "strings/de.strings.toml",
+        "strings/de.strings",
         "[n]\ntext = \"{n}\"\nsource = \"0\"\n",
     ),
     (
-        "strings/zh-CN.strings.toml",
+        "strings/zh-CN.strings",
         "[n]\ntext = \"{n}\"\nsource = \"0\"\n",
     ),
 ];
@@ -131,7 +131,7 @@ fn non_finite_numbers_are_written_as_javascript_writes_them() {
 #[test]
 fn double_braces_are_literal_braces() {
     let en = "[braces]\ntext = \"{{name}} is {name}, }} closes\"\n";
-    let app = app_with("braces", &[("strings/en.strings.toml", en)]);
+    let app = app_with("braces", &[("strings/en.strings", en)]);
     assert_eq!(
         text(&app.registry, "braces", args! { name: "Ada" }),
         "{name} is Ada, } closes"
@@ -141,7 +141,7 @@ fn double_braces_are_literal_braces() {
 #[test]
 fn a_missing_argument_leaves_its_placeholder_and_logs_once() {
     let en = "[greet]\ntext = \"Hello {name}, {title}\"\n";
-    let app = app_with("missing-arg", &[("strings/en.strings.toml", en)]);
+    let app = app_with("missing-arg", &[("strings/en.strings", en)]);
     start_log();
     for _ in 0..2 {
         assert_eq!(
@@ -178,8 +178,8 @@ text = "物理"
 source = "e753b5a329756301"
 "#;
     let files = [
-        ("strings/en.strings.toml", en),
-        ("strings/zh-CN.strings.toml", zh),
+        ("strings/en.strings", en),
+        ("strings/zh-CN.strings", zh),
     ];
     let mut app = app_with("message-arg", &files);
     let settings = |app: &luna_app::App, title: &str| {
@@ -201,8 +201,8 @@ fn right_to_left_text_in_a_left_to_right_message_is_isolated_and_chinese_is_not(
     let en = "[joined]\ntext = \"{name} joined with {n} keys\"\n";
     let ar = "[joined]\ntext = \"انضم {name} مع {n} مفاتيح\"\nsource = \"0\"\n";
     let files = [
-        ("strings/en.strings.toml", en),
-        ("strings/ar.strings.toml", ar),
+        ("strings/en.strings", en),
+        ("strings/ar.strings", ar),
     ];
     let mut app = app_with("isolate", &files);
     let joined =
@@ -223,11 +223,11 @@ fn right_to_left_text_in_a_left_to_right_message_is_isolated_and_chinese_is_not(
 fn a_placeholder_inside_a_bbcode_tag_is_refused_with_its_position() {
     let en = "[tinted]\ntext = \"[color={c}]hi[/color]\"\n\n[bold]\ntext = \"[b]{name}[/b]\"\n";
     start_log();
-    let app = app_with("tag", &[("strings/en.strings.toml", en)]);
+    let app = app_with("tag", &[("strings/en.strings", en)]);
     assert_eq!(
         logged(),
         [
-            "luna.i18n: strings/en.strings.toml:2:16: {c} is inside the tag [color={c}]; an \
+            "luna.i18n: strings/en.strings:2:16: {c} is inside the tag [color={c}]; an \
           argument is text, never markup"
         ]
     );
@@ -260,7 +260,7 @@ other = "Drop {count} more spheres into the scene?"
 [rich]
 text = "[b]luna[/b] draws its own [color=#7fd4ff]rich text[/color]"
 "#;
-    let mut app = app_with("en-xa", &[("strings/en.strings.toml", en)]);
+    let mut app = app_with("en-xa", &[("strings/en.strings", en)]);
     switch(&mut app, "en-XA");
     assert_eq!(luna_i18n::language(&app.registry), "en-XA");
     let w = &app.registry;

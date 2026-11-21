@@ -1,4 +1,4 @@
 fn main() {
-    luna_data::build::json("strings/en.strings.toml");
-    luna_data::build::json("strings/zh-CN.strings.toml");
+    luna_data::build::json("strings/en.strings");
+    luna_data::build::json("strings/zh-CN.strings");
 }

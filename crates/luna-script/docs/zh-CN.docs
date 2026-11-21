@@ -40,9 +40,9 @@ goal = '''
 luna 能完整推断类型的脚本模块函数以原生代码运行；模块的其余部分继续以解释方式运行，模块在两种形式下含义相同。
 '''
 steps = [
-    "用 JavaScript 编写模块，也可以用 TypeScript 编写，再通过自己的工具（`tsc`、esbuild、swc 等）构建为 JavaScript。在 `module.toml` 的 `script` 中填写相对于清单的入口文件路径。`.ts` 入口会加载失败。编译器支持工具生成的 JavaScript，包括为旧目标写出的 `var`、`void 0`、可选链和空值合并，`tsc` 和 esbuild 写出的枚举，以及打包产物中重命名的绑定和导出列表。",
+    "用 JavaScript 编写模块，也可以用 TypeScript 编写，再通过自己的工具（`tsc`、esbuild、swc 等）构建为 JavaScript。在 `luna.module` 的 `script` 中填写相对于清单的入口文件路径。`.ts` 入口会加载失败。编译器支持工具生成的 JavaScript，包括为旧目标写出的 `var`、`void 0`、可选链和空值合并，`tsc` 和 esbuild 写出的枚举，以及打包产物中重命名的绑定和导出列表。",
     "用工具构建 JavaScript 时，保留 ES 模块和源映射：`tsc --module es2020 --target es2020 --sourceMap`（或更新的 module 和 target），或 `esbuild --format=esm --target=es2020 --sourcemap`。把每个 `.js.map` 放在模块目录内它的 `.js` 旁边，或让工具把源映射写进文件（`--inlineSourceMap`、`--sourcemap=inline`）。",
-    '在 `luna.toml` 的 `[module."<name>"]` 表中列出模块。`path` 是模块目录相对于项目根目录的路径。`form` 指定发布构建的形式。`compiled` 使用构建后的库，`interpreted` 使用脚本后端。调试构建默认使用 `interpreted`，匹配的 `when` 表可以指定形式。旧项目里的 `form = "jit"` 按 `interpreted` 读取。',
+    '在 `luna.project` 的 `[module."<name>"]` 表中列出模块。`path` 是模块目录相对于项目根目录的路径。`form` 指定发布构建的形式。`compiled` 使用构建后的库，`interpreted` 使用脚本后端。调试构建默认使用 `interpreted`，匹配的 `when` 表可以指定形式。旧项目里的 `form = "jit"` 按 `interpreted` 读取。',
     "运行 `luna-module build --release`（自带模块的游戏从自己的二进制文件运行 `luna::module_tool`）。它以无头方式加载项目，让每个模块写出契约文件，脚本的类型来自这些文件。每个模块 crate（其构建脚本调用 `luna_js2rs::build`）在它导入的模块加载之后构建，随后再次加载项目。工具构建每个编译模块的库，拒绝构建导入了未加载模块的模块，列出保持解释的函数及原因，并把 TypeScript 声明和一个 `tsconfig.json` 写到 `.luna-cache/types/`。`luna-module report <module>` 可再次列出函数。项目的 App 按模块名打开库。用 `luna-module build --linked --release` 为原生二进制文件静态链接，或用 `luna-module build --web --release` 为 Web 构建链接。两种方式都把 crate `luna-project-modules` 写到 `linked-modules/`。将该 crate 加入游戏的 Cargo 依赖，并将 `luna_project_modules::linked()` 传给 `Project::run` 或 `Project::app_with`。原生包设置 `linked_modules = true` 后会把模块打包进二进制文件。发布包之前，先用生成的 crate 构建游戏二进制文件。游戏加载时校验链接模块的指纹。在游戏的 Cargo 构建中为链接模块配置目标 CPU。库缺失、过期或需要本机 CPU 不支持的指令时，纯脚本模块以解释方式运行，`library_error` 说明原因。Rust 与 JavaScript 合一的模块 crate 的 Rust 部分只能从它的库运行，因此这时它加载失败。在项目之外，先用 `luna_script::add_library` 指定库，再调用 `script.load`。",
     "调用 `script.list`：模块的 `form` 为 `compiled`，并给出 `compiled`、`interpreted` 和 `stale` 的函数各有多少。带 `module` 调用 `script.describe` 会列出每个函数及其形式和原因。`source_map_error` 说明 `.js` 文件的源映射为什么被忽略。",
     "在作者的位置读取故障：工具构建的 `.js` 文件中的错误，在两种形式下都给出源映射对应的作者文件（TypeScript）的文件、行和列。",
@@ -150,7 +150,7 @@ title = "加载脚本模块"
 summary = "添加清单为 `path` 的脚本模块并启用它。"
 keywords = ["加载脚本", "脚本模块"]
 details = '''
-`path` 是模块的 `module.toml` 清单，`script` 键指向模块目录内的 JavaScript 入口文件。加载模块前，先用自己的工具编译 TypeScript。JavaScript 按原样运行。若工具在 `//# sourceMappingURL=` 注释中留下了源映射，不论是脚本旁的文件还是内联的 `data:` URL，错误都会指出作者的源文件中的位置。模块可以导入 `luna`、模块目录内的相对路径，以及所依赖模块的契约模块。相对导入使用给出的路径或加上 `.js` 的路径。依赖来自 `[requires]` 中列出的模块，或 `uses.apis` 中某个 API 表的提供方。例如，`import { Transform } from "luna.scene"` 导入组件句柄。禁用 `luna.script` 会挂起它的模块。代码加载失败的模块保持已注册、已禁用，`script.list` 会显示错误。原生模块使用 V8，`ScriptSettings.trust` 为 1 时应用执行限额。Web 构建在浏览器的 JavaScript 引擎上运行受信任的模块。`NOT_FOUND` 表示 `luna.script` 未启用。`FAILED` 表示文件无法读取或模块加载失败。
+`path` 是模块的 `luna.module` 清单，`script` 键指向模块目录内的 JavaScript 入口文件。加载模块前，先用自己的工具编译 TypeScript。JavaScript 按原样运行。若工具在 `//# sourceMappingURL=` 注释中留下了源映射，不论是脚本旁的文件还是内联的 `data:` URL，错误都会指出作者的源文件中的位置。模块可以导入 `luna`、模块目录内的相对路径，以及所依赖模块的契约模块。相对导入使用给出的路径或加上 `.js` 的路径。依赖来自 `[requires]` 中列出的模块，或 `uses.apis` 中某个 API 表的提供方。例如，`import { Transform } from "luna.scene"` 导入组件句柄。禁用 `luna.script` 会挂起它的模块。代码加载失败的模块保持已注册、已禁用，`script.list` 会显示错误。原生模块使用 V8，`ScriptSettings.trust` 为 1 时应用执行限额。Web 构建在浏览器的 JavaScript 引擎上运行受信任的模块。`NOT_FOUND` 表示 `luna.script` 未启用。`FAILED` 表示文件无法读取或模块加载失败。
 '''
 examples.1.title = "加载示例 orbit 脚本"
 source = "529df05a42c26230"

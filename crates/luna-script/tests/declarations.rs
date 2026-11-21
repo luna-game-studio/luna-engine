@@ -376,7 +376,7 @@ fn the_editor_files_luna_script_types_writes_are_read_by_tsc_which_writes_nothin
     let _ = std::fs::remove_dir_all(&dir);
     let guide = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/guide");
     std::fs::create_dir_all(dir.join("guide")).unwrap();
-    for file in ["module.toml", "spin.js", "spin.test.js"] {
+    for file in ["luna.module", "spin.js", "spin.test.js"] {
         std::fs::copy(guide.join(file), dir.join("guide").join(file)).unwrap();
     }
     // An author's TypeScript, which its own tool builds: no `.js` may appear beside it.

@@ -1,4 +1,4 @@
-//! The project file, `luna.toml`: the modules a game runs, the directories its native and
+//! The project file, `luna.project`: the modules a game runs, the directories its native and
 //! script modules are found in, its first scene, its languages and their fonts, and the settings
 //! `luna.assets` applies (module singletons, importer defaults). A pack holds it as `luna.json`.
 //! [`run_project`] builds the App from it and runs it.
@@ -106,7 +106,7 @@ pub struct Fonts {
     pub full: bool,
 }
 
-/// A project file (`luna.toml`): its `[project]` table, with what the other tables give. Its
+/// A project file (`luna.project`): its `[project]` table, with what the other tables give. Its
 /// directory is the project root, which every asset path is relative to.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
@@ -320,7 +320,7 @@ impl Project {
         Ok(Project::from_item(&self.model(), tags)?.cpu)
     }
 
-    /// Reads the project file at `path`, which is named `luna.toml`, for the build's built-in
+    /// Reads the project file at `path`, which is named `luna.project`, for the build's built-in
     /// feature tags; its directory is the root. A pack (`.lpk`) is a packaged build's project
     /// instead ([`Project::from_pack`]), mapped natively rather than read into memory.
     pub fn open(path: impl AsRef<Path>) -> Result<Project, String> {
@@ -374,11 +374,11 @@ impl Project {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn read_source_path(path: &Path) -> Result<(), String> {
-        if path.file_name().is_some_and(|n| n == "luna.toml") {
+        if path.file_name().is_some_and(|n| n == "luna.project") {
             return Ok(());
         }
         Err(format!(
-            "{} is no project file: a project is the file luna.toml in its root directory",
+            "{} is no project file: a project is the file luna.project in its root directory",
             path.display()
         ))
     }
@@ -396,7 +396,7 @@ impl Project {
             .map_err(|e| format!("{}:{}", path.display(), lines(&e)))?;
         let mut project = Project::from_item_for(&file, tags, package_tags)
             .map_err(|e| format!("{}:{e}", path.display()))?;
-        // `luna.toml` alone names the current directory's.
+        // `luna.project` alone names the current directory's.
         let root = path.parent().filter(|p| !p.as_os_str().is_empty());
         project.root = root.unwrap_or(Path::new(".")).to_path_buf();
         Ok(project)
@@ -656,7 +656,7 @@ impl Project {
     }
 
     /// The path and the manifest of the module of `section`, read for `tags`: `module.json`
-    /// of its directory in [`Project::packs`] when there are any, else its `module.toml` below
+    /// of its directory in [`Project::packs`] when there are any, else its `luna.module` below
     /// the root.
     pub(crate) fn manifest_of<T: AsRef<str>>(
         &self,
@@ -796,7 +796,7 @@ impl Project {
             }
         }
         let file = match self.packs.is_empty() {
-            true => "module.toml",
+            true => "luna.module",
             false => "module.json",
         };
         let mut found = Vec::new();

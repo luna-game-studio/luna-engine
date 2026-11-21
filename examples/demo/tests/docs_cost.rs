@@ -139,7 +139,7 @@ impl Module for Stand {
         match &self.tables {
             None => self.files.clone(),
             Some(tables) => (self.files.iter())
-                .filter(|f| !f.0.ends_with(".docs.toml"))
+                .filter(|f| !f.0.ends_with(".docs"))
                 .chain(tables)
                 .copied()
                 .collect(),
@@ -218,7 +218,7 @@ fn toml_keys(prefix: &str, english: &Value, out: &mut String) {
 }
 
 /// `all` with a fresh Chinese translation of every entry a table can translate in place of its
-/// tables, each text of the English's length, in a `zh-CN.docs.toml` table per docs directory;
+/// tables, each text of the English's length, in a `zh-CN.docs` table per docs directory;
 /// and how many there are.
 fn synthetic_tables(all: &AllDocs) -> (AllDocs, usize) {
     let mut app = app_with(all);
@@ -228,7 +228,7 @@ fn synthetic_tables(all: &AllDocs) -> (AllDocs, usize) {
         made += listed.len();
         let mut tables: BTreeMap<String, String> = BTreeMap::new();
         for (dir, id, english) in &listed {
-            let table = tables.entry(format!("{dir}/zh-CN.docs.toml")).or_default();
+            let table = tables.entry(format!("{dir}/zh-CN.docs")).or_default();
             table.push_str(&format!("[{}]\n", json!(id)));
             toml_keys("", english, table);
         }
@@ -247,7 +247,7 @@ fn synthetic_tables(all: &AllDocs) -> (AllDocs, usize) {
 /// How many entries the translation tables of `all` hold.
 fn table_entries(all: &AllDocs) -> usize {
     let files = all.iter().flat_map(|s| s.docs());
-    let tables = files.filter(|f| f.0.ends_with(".docs.toml"));
+    let tables = files.filter(|f| f.0.ends_with(".docs"));
     let parsed = tables.map(|(path, text)| {
         let table = luna_data::toml::parse(text).unwrap_or_else(|e| panic!("{path}: {e:?}"));
         table.as_table().map_or(0, |t| t.len())

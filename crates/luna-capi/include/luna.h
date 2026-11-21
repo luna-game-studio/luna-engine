@@ -846,7 +846,7 @@ LunaStatus luna_module_reload(struct LunaApp *app, const char *name, size_t name
 LunaStatus luna_module_begin(struct LunaApp *app, const char *name, size_t name_len);
 
 // Opens the C module the manifest JSON describes, creating and enabling it if it does not
-// exist: the manifest is a hot module's `module.toml` in its JSON form, `{"module": {"name",
+// exist: the manifest is a hot module's `luna.module` in its JSON form, `{"module": {"name",
 // "version", "provides": {"apis": {<table>: <minor>}}, "uses", "grants", ...}, "requires":
 // {<module>: <version range>}}` (unknown keys are invalid), and is resolved like any other
 // module's, so a missing required module fails. A module created earlier is reopened and keeps

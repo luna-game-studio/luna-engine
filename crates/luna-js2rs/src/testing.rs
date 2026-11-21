@@ -52,7 +52,7 @@ fn root() -> PathBuf {
 
 /// The pinned TypeScript compiler used to verify generated declarations and the input corpus.
 pub fn tsc() -> Result<PathBuf, String> {
-    const PINS: &str = include_str!("../../../tools/js-test-sources.toml");
+    const PINS: &str = include_str!("../../../tools/js.test-sources");
     let version = PINS
         .lines()
         .find_map(|line| line.strip_prefix("version = \"")?.strip_suffix('"'))
