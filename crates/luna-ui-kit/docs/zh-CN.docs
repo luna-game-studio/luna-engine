@@ -56,5 +56,30 @@ source = "98317eb6b4c29d25"
 
 ["luna-ui-kit::UiTabContainer"]
 summary = "标签栏和显示所选页面的面板。"
-details = "标签栏可以隐藏或放在页面下方。启用 `use_hidden_tabs_for_min_size` 后，隐藏页面也计入容器的最小尺寸。"
-source = "9c262a4be2be9952"
+details = "将 UI 页面挂接为容器的子节点即可调整顺序。新页面以本地名称生成标签，移动页面时保留当前选中的页面。预制体也可以把页面放在 `pages` 部件内，并为对应的标签设置自定义标题。标签栏可以隐藏或放在页面下方。启用 `use_hidden_tabs_for_min_size` 后，隐藏页面也计入容器的最小尺寸。"
+source = "4337c93879fb3c71"
+
+["luna.ui_kit.widgets.v1.add_tab"]
+summary = "为标签栏添加标签，或为标签页容器挂接页面。"
+details = "将标签栏设为 `node` 时，省略 `page`。将标签页容器设为 `node` 时，传入要挂接的 UI 页面。`title` 是保存显示文本的符号。符号 0 代表空标题。结果的 `node` 指向标签，其 `tab_button` 部件可以绑定翻译消息。再次传入同一页面时会更新标签标题。"
+source = "e9f8d5de581daa3e"
+
+["luna.ui_kit.widgets.v1.move_tab"]
+summary = "在同一控件内移动标签及其页面。"
+details = "`from` 是原来的索引，`to` 是移动后的索引，均从 0 开始计数。选中的标签移动后仍保持选中。"
+source = "dbdde9e3a8cf486a"
+
+["luna.ui_kit.widgets.v1.select_tab"]
+summary = "按从 0 开始的索引选中标签并发出控件的选择事件。"
+details = "将标签栏或标签页容器设为 `node`。标签栏允许取消选择或没有可用标签时，可以传入索引 −1。节点类型不符或节点不存在时返回 `NOT_FOUND`。索引超出范围或不允许取消选择时返回 `INVALID`。"
+source = "06a028e94e64c965"
+
+["luna.ui_kit.widgets.v1.show_dialog"]
+summary = "居中显示对话框，并将焦点移到确认按钮。"
+details = "传入对话框根节点以及以逻辑单位表示的目标宽度和高度。任一轴传入 0 时，该轴使用对话框自身的尺寸。窗口布局会按内容需要扩大对话框。"
+source = "a21a8f29714acb7c"
+
+["luna.ui_kit.widgets.v1.spawn"]
+summary = "创建组合控件及其部件。"
+details = "传入控件的类型符号和可选的 UI 父节点。对话框会将父节点作为窗口所有者。结果的 `node` 指向控件根节点。创建后可以通过反射设置属性，也可以编辑部件上的文本。父节点不存在或不属于 UI 树时返回 `NOT_FOUND`。类型不属于控件套件时返回 `INVALID`。"
+source = "900f7b3a43d23584"

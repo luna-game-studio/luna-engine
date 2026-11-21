@@ -5,7 +5,13 @@ edition.workspace = true
 license.workspace = true
 description = "The luna.ui_kit module: widgets composed from the public luna.ui surface"
 
+[features]
+default = ["module"]
+contract = []
+module = ["contract"]
+
 [dependencies]
+luna-abi = { path = "../luna-abi" }
 luna-app = { path = "../luna-app" }
 luna-ecs = { path = "../luna-ecs" }
 luna-i18n = { path = "../luna-i18n", default-features = false, features = ["contract"] }
