@@ -879,9 +879,10 @@ function enter(id, len, caps, fresh) {
 }
 
 if (raw.call_scalar) {
+  const apply = Reflect.apply;
   enter.scalar = function (...args) {
     if (!evaluated) return null;
-    const r = raw.call_scalar(...args);
+    const r = apply(raw.call_scalar, raw, args);
     if (r !== null && typeof r === "object") throw failure(r[0], r[1]);
     return r;
   };

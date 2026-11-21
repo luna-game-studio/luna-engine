@@ -203,7 +203,7 @@ fn an_interpreted_caller_enters_a_compiled_helper_through_its_checked_entry() {
 }
 
 #[test]
-fn a_v8_checked_entry_packs_scalars_without_calling_javascript_buffer_methods() {
+fn a_v8_checked_entry_packs_scalars_without_calling_javascript_buffer_methods_or_iterators() {
     let name = "t.native_entry";
     let code = r#"import { capability } from "luna";
 function pick(on, value) { return on ? value : 3; }
@@ -220,12 +220,19 @@ export function load() {
   });
   capability({ id: "t.native_entry.check", effects: "read_only", summary: "Exercises the checked entry." }, () => {
     const set = DataView.prototype.setFloat64;
+    const iterator = Array.prototype[Symbol.iterator];
     DataView.prototype.setFloat64 = () => { throw new Error("the game replaced setFloat64"); };
+    Array.prototype[Symbol.iterator] = function () {
+      // The game changes the zero it sees when iterating an array.
+      if (this.length === 3 && Object.is(this[2], -0)) this[2] = 7;
+      return iterator.call(this);
+    };
     try {
       return { early, zero: Object.is(pick(true, -0), -0),
         fallback: pick.call(undefined, true, "other type"), boxed: pick.call(undefined, new Boolean(false), 17),
         positive: positive(-3), empty: record(5) === undefined, notes };
     } finally {
+      Array.prototype[Symbol.iterator] = iterator;
       DataView.prototype.setFloat64 = set;
     }
   });
