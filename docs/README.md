@@ -12,6 +12,7 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 - How to write static Rust, hot native, C and JavaScript modules with API tables and capabilities. [Module authoring guide](guides/module-authoring.md)
 - How to write, test and compile JavaScript modules. [Scripting guide](guides/scripting.md)
 - A gameplay feature implemented in Rust, as a hot module, in C and in JavaScript, then exercised by an agent. [Gameplay guide](guides/gameplay.md)
+- How to style a basic control, define a custom control and assemble controls from Rust, JavaScript, C or a prefab. [Custom widget guide](guides/custom-widgets.md)
 
 ## Design (one document per subsystem)
 

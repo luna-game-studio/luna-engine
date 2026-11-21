@@ -293,9 +293,9 @@ As built (U2, R11-29): `luna.ui.layout` runs the module cache's `layout::Cache::
 
 ### 3.3 Arrangers
 
-Each arranger is a pure function `(container rect, theme constants, children's measures and placement) → children's rects`, ported literally from the cited algorithm, with its own rounding (X3; do not unify). Oracles compare exact integer rects.
+Each built-in arranger computes children's rects from the container rect, theme constants, measures and placement. Its rounding follows the reference algorithm. Oracles compare exact integer rects.
 
-ADR 0059 opens registration to user code. The symbol identifies the arranger, and its measure and arrange functions receive the node's children, placement and measures. #534 implements registration for arrangers and run-time measures.
+A node selects a registered arranger with `UiArranger.arranger`. The callbacks read its visible non-top-level children, including parts, in tree order. The measure callback returns minimum and desired sizes. The arrangement callback returns one slot per child. Layout fits each child inside its slot using the child's placement. A separate measure can be registered by widget kind. Linked Rust uses `layout::register_arranger` and `layout::register_measure`. A hot module or a script binds its enabled API table with `UiArrangerDef` or `UiMeasureDef`. [Custom widget guide](../guides/custom-widgets.md)
 
 | Component | Godot | Algorithm and rounding | Oracle |
 |---|---|---|---|
@@ -397,7 +397,7 @@ No game code runs during routing: readers react in their own systems. Built-in b
 - Rust: `UiEvents` reader helper (`reader.read(registry).filter_kind("pressed").from(button)`), cursor stored in a component or system state. Systems in `Update` see the frame's routing events; layout and coalesced events arrive at the next frame's `Update`.
 - C, scripts, hot modules, MCP: §4.1; `ui.event.read { since, kinds, source, limit }` returns records with kind and entity names resolved and a `next` cursor; agents poll between invocations, `missed` reports drops.
 - Rust game code may register closures (`luna_ui::on(registry, "pressed", button, |w, ev| …)`); a system of the registering crate drains the log and calls them, so closure and owner unload together.
-- As built (U2, R11-29): `events::emit` (immediate; fills `seq` and `frame`, the frame number of `luna-ecs::Time` on `luna.core`, 0 headless), `events::event(registry, kind, cause, source)` to build a record, `events::cursor` and `events::read` for Rust readers. Coalesced events are queued in the module cache by `luna.ui`'s own systems (layout's `minimum_size_changed`, style's `theme_changed`) and appended by `luna.ui.flush_events`; there is no queue for code outside the module. The `UiEvents` reader with filters and `luna_ui::on` come with the first widget ticket that needs them. Programmatic setters so far: `set_size_flags` and `set_stretch_ratio` emit `size_flags_changed` when the value changes; a raw `UiPlace` write relayouts silently.
+- Rust callers use `events::event` to build a record, `events::emit` to append it with its sequence and frame, and `events::queue` for coalescing. Exclusive script and C callers use the `event_emit` and `event_queue` table entries. Systems submit the same operations through `UiEmitRequest` or `EventQueue`. At the end of layout the UI appends one queued event per source and kind, in tree order. `events::cursor` and `events::read` read the shared channel.
 
 ### 4.7 Event kinds
 
