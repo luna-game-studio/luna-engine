@@ -542,12 +542,16 @@ pub fn sources_for(path: &Path, tags: &[impl AsRef<str>]) -> Result<Sources, Str
     // The modules the files import by name, whose contract modules type them.
     let mut imported: Vec<String> = Vec::new();
     let rust_part = rust::specifier(&name);
+    let inside = |path: &str| luna_data::within(path).map(|path| dir.join(path));
+    let exists = |path: &str| inside(path).is_some_and(|p| p.is_file());
     let mut queue = vec![entry];
     while let Some(file) = queue.pop() {
         if files.iter().any(|(p, _)| *p == file) {
             continue;
         }
-        let text = read_text(&dir.join(&file))?;
+        let path =
+            inside(&file).ok_or_else(|| format!("`{file}` leaves the module's directory"))?;
+        let text = read_text(&path)?;
         for spec in requests(&file, &text)? {
             let spec = spec.as_str();
             let relative = spec.starts_with("./") || spec.starts_with("../");
@@ -558,26 +562,19 @@ pub fn sources_for(path: &Path, tags: &[impl AsRef<str>]) -> Result<Sources, Str
                 }
                 continue;
             }
-            // The path from the module's directory, without `.` and `..`.
-            let mut parts: Vec<&str> = file.split('/').collect();
-            parts.pop();
-            for part in spec.split('/') {
-                match part {
-                    "." | "" => {}
-                    ".." => {
-                        let left = parts.pop();
-                        left.ok_or_else(|| {
-                            format!("{file}: `{spec}` leaves the module's directory")
-                        })?;
-                    }
-                    part => parts.push(part),
+            let path = relative_path(&file, spec)
+                .ok_or_else(|| format!("{file}: `{spec}` leaves the module's directory"))?;
+            let found = javascript_file(&path, exists).ok_or_else(|| {
+                let stem = path.strip_suffix(".js").unwrap_or(&path);
+                let ts = [path.clone(), format!("{stem}.ts")]
+                    .into_iter()
+                    .find(|p| is_typescript(p) && exists(p));
+                match ts {
+                    Some(ts) => format!("{file}: {}", typescript(&ts)),
+                    None => format!("{file}: `{spec}` names a missing file"),
                 }
-            }
-            let base = parts.join("/");
-            let found = [base.clone(), format!("{base}.js")]
-                .into_iter()
-                .find(|c| !c.ends_with(".ts") && dir.join(c).is_file());
-            queue.extend(found);
+            })?;
+            queue.push(found);
         }
         files.push((file, text));
     }
@@ -589,6 +586,36 @@ pub fn sources_for(path: &Path, tags: &[impl AsRef<str>]) -> Result<Sources, Str
         files,
         imports: imported,
     })
+}
+
+/// A relative import's path from the module's directory.
+fn relative_path(base: &str, specifier: &str) -> Option<String> {
+    let mut parts: Vec<&str> = base.split('/').collect();
+    parts.pop();
+    for part in specifier.split('/') {
+        match part {
+            "." | "" => {}
+            ".." => drop(parts.pop()?),
+            part => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+fn javascript_file(path: &str, has: impl Fn(&str) -> bool) -> Option<String> {
+    [path.to_string(), format!("{path}.js")]
+        .into_iter()
+        .find(|p| !is_typescript(p) && has(p))
+}
+
+fn is_typescript(path: &str) -> bool {
+    [".ts", ".mts", ".cts", ".tsx"]
+        .iter()
+        .any(|ext| path.ends_with(ext))
+}
+
+fn typescript(path: &str) -> String {
+    format!("`{path}` is TypeScript: compile it to JavaScript with tsc, esbuild or swc")
 }
 
 /// The specifiers the module file `text`, at `path`, imports from, in source order.
@@ -743,10 +770,8 @@ fn manifest_fields(
         let why = format!("`script = {script:?}` names a file outside the module's directory");
         located(Diagnostic::new(at, why).to_string())
     })?;
-    if entry.ends_with(".ts") {
-        let why =
-            format!("`{entry}` is TypeScript: compile it to JavaScript with tsc, esbuild or swc");
-        return Err(located(Diagnostic::new(at, why).to_string()));
+    if is_typescript(&entry) {
+        return Err(located(Diagnostic::new(at, typescript(&entry)).to_string()));
     }
     Ok((name.to_string(), entry))
 }

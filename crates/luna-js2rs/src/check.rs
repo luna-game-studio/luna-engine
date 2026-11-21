@@ -4939,29 +4939,8 @@ fn json_literal(e: &Expression) -> Option<Value> {
     })
 }
 
-/// The file a relative import of `name` from `base` names among `files`: the path itself, or
-/// with `.ts` or `.js` added, or a `.js` path's `.ts` file.
+/// The file a relative import of `name` from `base` names among `files`.
 pub(crate) fn resolve(files: &[&str], base: &str, name: &str) -> Option<String> {
-    let mut parts: Vec<&str> = base.split('/').collect();
-    parts.pop();
-    for p in name.split('/') {
-        match p {
-            "." | "" => {}
-            ".." => {
-                parts.pop()?;
-            }
-            p => parts.push(p),
-        }
-    }
-    let path = parts.join("/");
-    let ts = path.strip_suffix(".js").map(|p| format!("{p}.ts"));
-    [
-        Some(path.clone()),
-        Some(format!("{path}.ts")),
-        Some(format!("{path}.js")),
-        ts,
-    ]
-    .into_iter()
-    .flatten()
-    .find(|p| files.contains(&p.as_str()))
+    let path = crate::relative_path(base, name)?;
+    crate::javascript_file(&path, |p| files.contains(&p))
 }

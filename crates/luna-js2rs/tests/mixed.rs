@@ -32,6 +32,21 @@ fn module_toml_names_the_javascript_entry_and_its_imports() {
 }
 
 #[test]
+fn a_relative_import_with_only_typescript_reports_the_source_file() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mixed/typescript");
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |p: &str, t: &str| std::fs::write(dir.join(p), t).unwrap();
+    write("module.toml", MANIFEST);
+    write("m.js", "import './helper';\nexport function load() {}\n");
+    write("helper.ts", "export const answer: number = 42;\n");
+    let why = luna_js2rs::sources(&dir.join("module.toml")).err().unwrap();
+    assert!(
+        why.contains("helper.ts") && why.contains("JavaScript"),
+        "{why}"
+    );
+}
+
+#[test]
 fn the_library_records_the_layout_of_a_script_api_entry() {
     let rust = build(
         "api",
