@@ -1,4 +1,5 @@
-use luna_ecs::{Entity, Registry, Symbol, component};
+use luna_app::{Slot, SlotOwner};
+use luna_ecs::{Entity, EntityMap, Registry, Symbol, component};
 use luna_i18n::{Text, msg};
 use luna_platform_module::{INPUT_GAMEPAD_BUTTON, INPUT_KEY, INPUT_MOUSE_BUTTON, INPUT_PRESSED};
 use luna_scene::Name;
@@ -11,7 +12,7 @@ use luna_ui::widgets::button::{self, ACTION_MODE_BUTTON_PRESS, UiButtonGroup, Ui
 use luna_ui::{
     CONSUMES, GLOBAL_RTL, NODE_PART, NODE_TOP_LEVEL, SIZE_EXPAND, SIZE_FILL, UiArranger, UiBox,
     UiCanvas, UiDragSource, UiDropTarget, UiEvent, UiGlobal, UiInputLog, UiMeasure, UiNode, UiPart,
-    UiPlace, UiRect, UiScroll,
+    UiPlace, UiRect, UiRoot, UiScroll,
 };
 
 use crate::{
@@ -31,6 +32,10 @@ pub const TAB_CONTAINER_CHANGED: &str = "luna.ui_kit.tab_container.changed";
 pub const TAB_CLOSE_NEVER: u8 = 0;
 pub const TAB_CLOSE_ACTIVE: u8 = 1;
 pub const TAB_CLOSE_ALWAYS: u8 = 2;
+
+type TabPositions = EntityMap<(Entity, usize)>;
+
+pub(crate) static SELECTED_POSITIONS: Slot<TabPositions> = Slot::new();
 
 component! {
     /// A tab strip with an entity selection, stable across moves and removals.
@@ -183,10 +188,11 @@ fn layout_stack(
             .filter(|child| page_node(registry, child.entity))
         {
             let kid = &mut boxes[panel];
-            for (axis, minimum) in child.kid.bound_min().into_iter().enumerate() {
-                kid.measure.min[axis] = kid.measure.min[axis].max(minimum + insets.min[axis]);
-                kid.measure.desired[axis] = kid.measure.desired[axis]
-                    .max(child.kid.measure.desired[axis] + insets.min[axis]);
+            for (axis, min) in child.kid.bound_min().into_iter().enumerate() {
+                let inset = insets.min[axis];
+                kid.measure.min[axis] = kid.measure.min[axis].max(min + inset);
+                kid.measure.desired[axis] =
+                    kid.measure.desired[axis].max(child.kid.measure.desired[axis] + inset);
             }
         }
     }
@@ -298,11 +304,22 @@ fn tab_button(registry: &Registry, tab: Entity, name: &str) -> Option<Entity> {
 fn insert_tab(
     registry: &mut Registry,
     bar: Entity,
+    row: Entity,
     title: impl Into<Text>,
     page: Option<Entity>,
 ) -> Result<Entity, String> {
-    let row = part(registry, bar, "row").ok_or("the node has no tab strip")?;
     let tab = spawn_part(registry, bar, row, "tab", "hbox")?;
+    let buttons = spawn_part(registry, bar, tab, "tab_button", "button").and_then(|button| {
+        let close = spawn_part(registry, bar, tab, "tab_close", "button")?;
+        Ok((button, close))
+    });
+    let (button, close) = match buttons {
+        Ok(buttons) => buttons,
+        Err(error) => {
+            registry.despawn(tab);
+            return Err(error);
+        }
+    };
     registry.insert(
         tab,
         (UiTab {
@@ -310,7 +327,6 @@ fn insert_tab(
             ..UiTab::default()
         },),
     );
-    let button = spawn_part(registry, bar, tab, "tab_button", "button")?;
     text::set_text(registry, button, title);
     role(registry, button, "tab");
     let pressable = registry.get_mut::<UiPressable>(button).unwrap();
@@ -320,11 +336,29 @@ fn insert_tab(
     registry.insert(button, (UiInputLog {},));
     let consumes = registry.register_blob(CONSUMES);
     registry.set_blob(button, consumes, b"ui_left\nui_right".to_vec());
-    let close = spawn_part(registry, bar, tab, "tab_close", "button")?;
     text::set_text(registry, close, "×");
     luna_ui::a11y::set_name(registry, close, msg("ui_kit.tabs.close"));
     set_visible(registry, close, false);
     Ok(tab)
+}
+
+fn in_tree(registry: &Registry, bar: Entity) -> bool {
+    std::iter::successors(Some(bar), |&node| luna_ui::tree::parent(registry, node))
+        .last()
+        .is_some_and(|root| registry.get::<UiRoot>(root).is_some())
+}
+
+fn sync_new_tab(registry: &mut Registry, bar: Entity, tab: Entity) {
+    let state = registry.get::<UiTabBar>(bar).unwrap();
+    if state.selected.is_none()
+        && !state.deselect_enabled
+        && tab_entities(registry, bar) == [tab]
+        && in_tree(registry, bar)
+    {
+        select(registry, bar, Some(tab), CAUSE_API);
+    } else {
+        sync_bar(registry, bar);
+    }
 }
 
 pub fn add_tab(
@@ -332,8 +366,9 @@ pub fn add_tab(
     bar: Entity,
     title: impl Into<Text>,
 ) -> Result<Entity, String> {
-    let tab = insert_tab(registry, bar, title, None)?;
-    sync_bar(registry, bar);
+    let row = part(registry, bar, "row").ok_or("the node has no tab strip")?;
+    let tab = insert_tab(registry, bar, row, title, None)?;
+    sync_new_tab(registry, bar, tab);
     Ok(tab)
 }
 
@@ -346,7 +381,10 @@ pub fn add_tab_page(
 ) -> Result<Entity, String> {
     let panel = part(registry, container, "pages").ok_or("the node has no page panel")?;
     let bar = bar_of(registry, container).ok_or("the node has no tab strip")?;
-    luna_ui::tree::node(registry, page)?;
+    let row = part(registry, bar, "row").ok_or("the node has no tab strip")?;
+    if !page_node(registry, page) {
+        return Err("a tab page must be a UI node that is neither a part nor top-level".into());
+    }
     if let Some(tab) = tab_entities(registry, bar).into_iter().find(|&tab| {
         registry
             .get::<UiTab>(tab)
@@ -365,11 +403,12 @@ pub fn add_tab_page(
     } else {
         panel
     };
-    registry
-        .attach(page, parent, None)
-        .map_err(|err| err.to_string())?;
-    let tab = insert_tab(registry, bar, title, Some(page))?;
-    sync_bar(registry, bar);
+    let tab = insert_tab(registry, bar, row, title, Some(page))?;
+    if let Err(error) = registry.attach(page, parent, None) {
+        registry.despawn(tab);
+        return Err(error.to_string());
+    }
+    sync_new_tab(registry, bar, tab);
     Ok(tab)
 }
 
@@ -453,7 +492,8 @@ pub fn move_tab(
     from: usize,
     to: usize,
 ) -> Result<(), String> {
-    let tabs = tab_entities(registry, node);
+    let bar = bar_of(registry, node).ok_or("the node has no tab strip")?;
+    let tabs = tab_entities(registry, bar);
     let tab = *tabs
         .get(from)
         .ok_or("the source tab index is out of range")?;
@@ -465,7 +505,9 @@ pub fn move_tab(
     }
     let row = registry.parent(tab).ok_or("the source tab has no row")?;
     let before = tabs.get(to + usize::from(from < to)).copied();
-    place_tab(registry, row, tab, before)
+    place_tab(registry, row, tab, before)?;
+    sync_bar(registry, bar);
+    Ok(())
 }
 
 fn tab_page(registry: &Registry, tab: Entity) -> Option<Entity> {
@@ -536,16 +578,24 @@ fn sync_drag(registry: &mut Registry, bar: Entity, state: UiTabBar, button: Enti
 fn sync_bar(registry: &mut Registry, bar: Entity) {
     let state = *registry.get::<UiTabBar>(bar).unwrap();
     let tabs = tab_entities(registry, bar);
-    let selected = state
+    let selected_index = state
         .selected
-        .filter(|node| tabs.contains(node))
+        .and_then(|chosen| tabs.iter().position(|&tab| tab == chosen))
         .or_else(|| {
             if state.deselect_enabled {
                 None
             } else {
-                tabs.iter().copied().find(|&tab| available(registry, tab))
+                tabs.iter().position(|&tab| available(registry, tab))
             }
         });
+    let selected = selected_index.map(|index| tabs[index]);
+    if let Some(mut positions) = SELECTED_POSITIONS.write(registry) {
+        if let Some(position) = selected.zip(selected_index) {
+            positions.insert(bar, position);
+        } else {
+            positions.remove(&bar);
+        }
+    }
     if selected != state.selected {
         registry.get_mut::<UiTabBar>(bar).unwrap().selected = selected;
     }
@@ -652,7 +702,7 @@ fn reconcile_pages(
                 .and_then(|name| registry.symbol_name(Symbol(name.name)))
                 .unwrap_or_default()
                 .to_owned();
-            if insert_tab(registry, bar, title, Some(page)).is_ok() {
+            if insert_tab(registry, bar, row, title, Some(page)).is_ok() {
                 set_visible(registry, page, false);
             }
         }
@@ -660,7 +710,10 @@ fn reconcile_pages(
     *tabs = tab_entities(registry, bar);
 }
 
-pub(crate) fn sync(registry: &mut Registry) {
+pub(crate) fn sync(registry: &mut Registry, tab_positions: &SlotOwner<TabPositions>) {
+    if let Some(positions) = tab_positions.write().as_mut() {
+        positions.retain(|&bar, _| registry.get::<UiTabBar>(bar).is_some());
+    }
     for (bar, state) in instances::<UiTabBar>(registry) {
         let container = registry
             .get::<UiPart>(bar)
@@ -675,6 +728,7 @@ pub(crate) fn sync(registry: &mut Registry) {
             if !had_tabs
                 && state.selected.is_none()
                 && !state.deselect_enabled
+                && in_tree(registry, bar)
                 && let Some(first) = tabs.iter().copied().find(|&tab| available(registry, tab))
             {
                 select(registry, bar, Some(first), CAUSE_API);
@@ -682,7 +736,11 @@ pub(crate) fn sync(registry: &mut Registry) {
             }
         }
         if state.selected.is_some_and(|tab| !tabs.contains(&tab)) {
-            let index = old_index.unwrap_or(0).min(tabs.len());
+            let remembered = SELECTED_POSITIONS.read(registry).and_then(|positions| {
+                let &(tab, index) = positions.get(&bar)?;
+                (Some(tab) == state.selected).then_some(index)
+            });
+            let index = old_index.or(remembered).unwrap_or(0).min(tabs.len());
             let next = tabs[index..]
                 .iter()
                 .chain(tabs[..index].iter().rev())
