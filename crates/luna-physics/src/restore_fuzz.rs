@@ -25,7 +25,6 @@ use crate::stream::StreamReader;
 use crate::test_util::TestRandom;
 use crate::world::PhysicsWorld;
 
-mod object_stream;
 mod settings;
 mod state;
 

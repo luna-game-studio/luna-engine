@@ -21,5 +21,3 @@ foreach(probe ${probes})
 	add_executable(${name} "${probe}")
 	target_link_libraries(${name} Jolt)
 endforeach()
-# Jolt is built without RTTI, so classes derived from its classes must be too
-target_compile_options(user_classes PRIVATE -fno-rtti)
