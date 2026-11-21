@@ -308,3 +308,68 @@ fn direct_writes_to_split_offsets_rearrange_both_panes() {
     assert_eq!(ui.size(first)[1], 128.0);
     assert_eq!(ui.size(second)[1], 104.0);
 }
+
+#[test]
+fn detaching_a_live_page_removes_its_tab_and_selects_a_page_still_in_the_container() {
+    use luna_ui_kit::{add_tab_page, current_tab, spawn_tab_container, tab_entities};
+
+    let mut ui = app();
+    let root = ui.root;
+    let container = spawn_tab_container(ui.registry(), Some(root)).unwrap();
+    let first = luna_ui::spawn(ui.registry(), "label", None).unwrap();
+    let second = luna_ui::spawn(ui.registry(), "label", None).unwrap();
+    add_tab_page(ui.registry(), container, first, "First").unwrap();
+    let remaining = add_tab_page(ui.registry(), container, second, "Second").unwrap();
+    ui.step();
+    ui.registry().detach(first).unwrap();
+    ui.step();
+
+    assert!(ui.registry().contains(first));
+    assert_eq!(tab_entities(ui.registry(), container), [remaining]);
+    assert_eq!(current_tab(ui.registry(), container), 0);
+    assert!(ui.get::<UiCanvas>(second).visible);
+}
+
+#[test]
+fn dropping_a_tab_on_another_bar_moves_its_toggle_group_with_it() {
+    use luna_ui::widgets::button::{UiPressable, group_pressed_button};
+    use luna_ui_kit::{UiTabBar, add_tab, spawn_tab_bar, tab_entities};
+
+    let mut ui = app();
+    let root = ui.root;
+    let left = spawn_tab_bar(ui.registry(), Some(root)).unwrap();
+    let right = spawn_tab_bar(ui.registry(), Some(root)).unwrap();
+    for (bar, y) in [(left, 10.0), (right, 100.0)] {
+        luna_ui::set_position(ui.registry(), bar, [10.0, y], false).unwrap();
+        luna_ui::set_size(ui.registry(), bar, [230.0, 38.0], false).unwrap();
+        let state = ui.get_mut::<UiTabBar>(bar);
+        state.drag_to_rearrange = true;
+        state.rearrange_group = 7;
+    }
+    let moved = add_tab(ui.registry(), left, "Move me").unwrap();
+    let left_over = add_tab(ui.registry(), left, "Stay here").unwrap();
+    let drop_on = add_tab(ui.registry(), right, "Drop here").unwrap();
+    ui.step();
+    let from = center(&ui, moved);
+    let at = center(&ui, drop_on);
+    ui.mouse_button(from, luna_platform::MouseButton::Left, true);
+    ui.mouse_motion(at);
+    assert!(luna_ui::dragging(ui.registry()));
+    ui.mouse_button(at, luna_platform::MouseButton::Left, false);
+
+    assert_eq!(tab_entities(ui.registry(), left), [left_over]);
+    assert!(tab_entities(ui.registry(), right).contains(&moved));
+    let registry = &ui.app.registry;
+    let moved_button = registry
+        .children(moved)
+        .find(|&node| {
+            registry
+                .get::<UiPressable>(node)
+                .is_some_and(|pressable| pressable.toggle_mode)
+        })
+        .unwrap();
+    assert_eq!(
+        group_pressed_button(ui.registry(), right),
+        Some(moved_button)
+    );
+}

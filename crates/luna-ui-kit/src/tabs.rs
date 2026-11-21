@@ -457,12 +457,14 @@ fn sync_bar(registry: &mut Registry, bar: Entity) {
 
 pub(crate) fn sync(registry: &mut Registry) {
     for (bar, _) in instances::<UiTabBar>(registry) {
+        let container = registry.get::<UiPart>(bar).and_then(|part| part.owner);
+        let panel = container.and_then(|container| part(registry, container, "pages"));
         let tabs = tab_entities(registry, bar);
         for tab in tabs {
             if registry
                 .get::<UiTab>(tab)
                 .and_then(|tab| tab.page)
-                .is_some_and(|page| !registry.contains(page))
+                .is_some_and(|page| !registry.contains(page) || registry.parent(page) != panel)
             {
                 registry.despawn(tab);
             }
@@ -562,6 +564,9 @@ fn drop_tab(registry: &mut Registry, bar: Entity, source: Entity, target: Entity
             }
             (None, None) => {}
             _ => return,
+        }
+        if let Some(button) = registry.get_mut::<UiPressable>(drag) {
+            button.group = Some(bar);
         }
         let parts = registry.children(drag_tab).collect::<Vec<_>>();
         for part in parts.into_iter().chain([drag_tab]) {

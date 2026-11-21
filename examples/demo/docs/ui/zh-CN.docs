@@ -12,3 +12,13 @@ details = '''
 在 `script.eval` 中用 `luna.registry.get(luna.registry.singleton("demo.ui"), DemoUi)` 读取这个组件。用 `ui.input.click` 点击控件，用 `platform.input.simulate` 输入文本，再用 `luna.registry.events(UiEvent, since)` 读取它的 `luna-ui::UiEvent` 记录。面板的标签取自项目的文本表。窗口标题使用 `demo.title`。重载模块会保留面板。
 '''
 source = "d085c81d7790d57d"
+
+["luna-demo::DemoOpenDialog"]
+summary = "将演示按钮与其打开的对话框关联。"
+details = "按下按钮时，演示程序会在屏幕中央打开 `dialog`。"
+source = "22cf9845f46ce579"
+
+["luna-demo::DemoLevel"]
+summary = "演示程序自定义数值控件的百分比。"
+details = "点击或拖动进度条可调整数值。也可以用方向键或无障碍操作调整。"
+source = "d23349a498cf5206"

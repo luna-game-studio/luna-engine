@@ -3121,6 +3121,7 @@ dependencies = [
 name = "luna-ui-kit"
 version = "0.1.0"
 dependencies = [
+ "luna-abi",
  "luna-app",
  "luna-ecs",
  "luna-i18n",
