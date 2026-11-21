@@ -18,6 +18,7 @@ pub mod arrangers;
 mod extensions;
 pub mod fit;
 pub mod place;
+mod providers;
 
 use std::collections::HashMap;
 
@@ -28,6 +29,12 @@ pub use extensions::{
 };
 pub(crate) use extensions::{EXTENSIONS, Extensions};
 use luna_ecs::{ChangeCursor, ChangeFeed, Component, Entity, Hierarchy, Registry};
+
+pub(crate) use providers::provide as provide_layout_api;
+pub use providers::{
+    ArrangeInput, ArrangeMeasure, LayoutChild, LayoutChildData, LayoutInvalidate, MeasureInput,
+    MeasureOutput, UiArrangerDef, UiMeasureDef, ui_layout_api,
+};
 
 use crate::*;
 
@@ -293,6 +300,7 @@ pub(crate) struct Cache {
     /// Whether the active language was written right to left at the last pass.
     language_rtl: bool,
     styles: style::Styles,
+    providers: providers::Providers,
     pub events: events::Pending,
 }
 
@@ -387,6 +395,7 @@ impl Cache {
             kinds: ChangeFeed::default(),
             language_rtl: false,
             styles: style::Styles::new(registry),
+            providers: providers::Providers::default(),
             events: events::Pending::default(),
         }
     }
@@ -422,6 +431,7 @@ impl Cache {
         // A language written the other way mirrors every node.
         self.full |=
             std::mem::replace(&mut self.language_rtl, env.language_rtl) != env.language_rtl;
+        self.providers.refresh(registry);
         let rebuilt = self.collect(registry);
         let mut stats = UiLayoutStats {
             nodes: self.index.len() as u32,
@@ -880,9 +890,13 @@ fn measure(registry: &Registry, e: Entity) -> ([f32; 2], UiMeasure, bool) {
     let mut desired = [0.0f32; 2];
     let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
     let kind = registry.get::<UiKind>(e).map_or(0, |k| k.kind);
-    let f = extensions::measure(registry, kind).or_else(|| builtin_measure(registry, e));
-    if let Some(f) = f {
+    let mut hfw = false;
+    if let Some((min, wraps)) = extensions::measure(registry, kind, e, size[0]) {
+        content = min;
+        hfw = wraps;
+    } else if let Some(f) = builtin_measure(registry, e) {
         content = (f.min)(registry, e, size[0]);
+        hfw = f.height_for_width;
     }
     if let Some(d) = widgets::label::desired(registry, e, size[0]) {
         desired = d;
@@ -899,7 +913,6 @@ fn measure(registry: &Registry, e: Entity) -> ([f32; 2], UiMeasure, bool) {
         let d = desired[i].max(min[i]);
         if max[i] >= 0.0 { d.min(max[i]) } else { d }
     });
-    let hfw = f.is_some_and(|f| f.height_for_width);
     (content, UiMeasure { min, desired, max }, hfw)
 }
 
@@ -1269,4 +1282,8 @@ fn local_xform(registry: &Registry, e: Entity, rect: &UiRect) -> [f32; 6] {
         }
         _ => m,
     }
+}
+
+fn valid_size(size: [f32; 2]) -> bool {
+    size.into_iter().all(|n| n.is_finite() && n >= 0.0)
 }

@@ -26,6 +26,7 @@ pub use panel::{Panel, UiPanelBox};
 use luna_ecs::{Entity, Registry};
 
 use super::extensions::{self, ArrangerChild};
+use super::valid_size;
 use crate::*;
 
 /// What an arranger knows of one child.
@@ -232,9 +233,9 @@ impl Arranger {
                     kid: kid(registry, entity),
                 })
                 .collect();
-            let (min, desired) = (f.measure)(registry, node, size, &kids);
-            return (valid_size(min) && valid_size(desired))
-                .then_some((min, desired))
+            return f
+                .measure(registry, node, size, kids)
+                .filter(|(min, desired)| valid_size(*min) && valid_size(*desired))
                 .unwrap_or_default();
         }
         let kids: Vec<_> = children.iter().map(|&e| kid(registry, e)).collect();
@@ -361,7 +362,9 @@ impl Arranger {
                     kid: child(entity),
                 })
                 .collect();
-            let slots = (f.slots)(registry, node, size, me, &kids);
+            let Some(slots) = f.slots(registry, node, size, me, kids) else {
+                return Vec::new();
+            };
             let valid = |r: &UiRect| r.position.iter().all(|p| p.is_finite()) && valid_size(r.size);
             if slots.len() != children.len() || !slots.iter().all(valid) {
                 return Vec::new();
@@ -381,10 +384,6 @@ pub struct Me {
     pub max: [f32; 2],
     pub propagate_max: bool,
     pub rtl: bool,
-}
-
-fn valid_size(size: [f32; 2]) -> bool {
-    size.into_iter().all(|n| n.is_finite() && n >= 0.0)
 }
 
 /// The children a built-in arranger lays out: visible ordinary children.

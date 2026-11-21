@@ -1,0 +1,149 @@
+{
+  "api": {
+    "minor": 0,
+    "name": "luna.ui.layout.v1"
+  },
+  "functions": [
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "node",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "index",
+            "offset": 8
+          }
+        ],
+        "name": "luna-ui::LayoutChild",
+        "size": 16
+      },
+      "name": "child",
+      "output": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "child",
+            "offset": 0
+          },
+          {
+            "count": 2,
+            "kind": "f32",
+            "name": "min",
+            "offset": 8
+          },
+          {
+            "count": 2,
+            "kind": "f32",
+            "name": "desired",
+            "offset": 16
+          },
+          {
+            "count": 2,
+            "kind": "f32",
+            "name": "max",
+            "offset": 24
+          },
+          {
+            "count": 4,
+            "kind": "f32",
+            "name": "anchors",
+            "offset": 32
+          },
+          {
+            "count": 4,
+            "kind": "f32",
+            "name": "offsets",
+            "offset": 48
+          },
+          {
+            "count": 2,
+            "kind": "f32",
+            "name": "custom_min",
+            "offset": 64
+          },
+          {
+            "count": 2,
+            "kind": "f32",
+            "name": "custom_max",
+            "offset": 72
+          },
+          {
+            "count": 1,
+            "kind": "f32",
+            "name": "stretch_ratio",
+            "offset": 80
+          },
+          {
+            "count": 2,
+            "kind": "u8",
+            "name": "grow",
+            "offset": 84
+          },
+          {
+            "count": 2,
+            "kind": "u8",
+            "name": "size_flags",
+            "offset": 86
+          },
+          {
+            "count": 1,
+            "kind": "bool",
+            "name": "propagate_max",
+            "offset": 88
+          },
+          {
+            "count": 1,
+            "kind": "u8",
+            "name": "layout_dir",
+            "offset": 89
+          }
+        ],
+        "name": "luna-ui::LayoutChildData",
+        "size": 96
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "thread": "chunk"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "node",
+            "offset": 0
+          }
+        ],
+        "name": "luna-ui::LayoutInvalidate",
+        "size": 8
+      },
+      "name": "invalidate",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::Empty",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "thread": "chunk"
+    }
+  ]
+}

@@ -34,6 +34,7 @@ pub(crate) fn route(registry: &mut Registry, r: &InputEvent, payload: &[u8]) -> 
     act(registry, e, &action, &value, [r.x, r.y], cause);
     let mut ev = event(registry, "action", cause, e);
     ev.i[0] = r.code as i64;
+    ev.f[..2].copy_from_slice(&[f64::from(r.x), f64::from(r.y)]);
     emit(registry, ev, payload);
     true
 }

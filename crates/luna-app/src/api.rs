@@ -330,10 +330,23 @@ impl Api {
 /// finds it from the App's Registry.
 #[derive(Default)]
 pub(crate) struct ApiBroker {
-    providers: Arc<std::sync::RwLock<Vec<Api>>>,
+    providers: Arc<std::sync::RwLock<Providers>>,
 }
 
-static PROVIDED: crate::ModuleCache<std::sync::RwLock<Vec<Api>>> = crate::ModuleCache::new();
+#[derive(Default)]
+struct Providers {
+    apis: Vec<Api>,
+    revision: u64,
+}
+
+static PROVIDED: crate::ModuleCache<std::sync::RwLock<Providers>> = crate::ModuleCache::new();
+
+/// A revision that changes when the Registry's App adds or removes an API provider.
+pub fn provided_api_revision(registry: &Registry) -> u64 {
+    PROVIDED
+        .get(registry)
+        .map_or(0, |p| p.read().unwrap_or_else(|e| e.into_inner()).revision)
+}
 
 /// The enabled provider of API table `name` in the App whose Registry is `registry`, for code that
 /// holds only the Registry (an API entry, a system) and needs a table it cannot name in advance:
@@ -343,7 +356,7 @@ static PROVIDED: crate::ModuleCache<std::sync::RwLock<Vec<Api>>> = crate::Module
 pub fn provided_api(registry: &Registry, name: &str) -> Option<Api> {
     let providers = PROVIDED.get(registry)?;
     let p = providers.read().unwrap_or_else(|e| e.into_inner());
-    p.iter().find(|p| p.name() == name).cloned()
+    p.apis.iter().find(|p| p.name() == name).cloned()
 }
 
 impl ApiBroker {
@@ -352,7 +365,7 @@ impl ApiBroker {
         PROVIDED.set(registry, &self.providers);
     }
 
-    fn list(&self) -> std::sync::RwLockReadGuard<'_, Vec<Api>> {
+    fn list(&self) -> std::sync::RwLockReadGuard<'_, Providers> {
         self.providers.read().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -363,31 +376,32 @@ impl ApiBroker {
         imp: Box<ApiFn>,
     ) -> Result<(), ModuleError> {
         let mut providers = self.providers.write().unwrap_or_else(|e| e.into_inner());
-        if let Some(p) = providers.iter().find(|p| p.name() == desc.name) {
+        if let Some(p) = providers.apis.iter().find(|p| p.name() == desc.name) {
             return Err(ModuleError::DuplicateApi {
                 api: desc.name,
                 owner: p.0.module.clone(),
             });
         }
-        providers.push(Api(Arc::new(Provider {
+        providers.apis.push(Api(Arc::new(Provider {
             module: module.to_string(),
             desc,
             imp,
             panicked: AtomicBool::new(false),
         })));
+        providers.revision = providers.revision.wrapping_add(1);
         Ok(())
     }
 
     /// The enabled provider of `name` at `minor` or later.
     pub(crate) fn get(&self, name: &str, minor: u32) -> Option<Api> {
-        let p = self.list().iter().find(|p| p.name() == name)?.clone();
+        let p = self.list().apis.iter().find(|p| p.name() == name)?.clone();
         (p.0.desc.minor >= minor).then_some(p)
     }
 
     /// The modules whose provided entries panicked.
     pub(crate) fn panicked(&self) -> Vec<String> {
         let list = self.list();
-        let panicked = list.iter().map(|p| &p.0);
+        let panicked = list.apis.iter().map(|p| &p.0);
         let panicked = panicked.filter(|p| p.panicked.load(Ordering::Acquire));
         panicked.map(|p| p.module.clone()).collect()
     }
@@ -395,19 +409,23 @@ impl ApiBroker {
     /// The descriptions of the tables `module` provides.
     pub(crate) fn descriptions(&self, module: &str) -> Vec<Value> {
         let list = self.list();
-        let tables = list.iter().filter(|p| p.0.module == module);
+        let tables = list.apis.iter().filter(|p| p.0.module == module);
         tables.map(|p| p.description().clone()).collect()
     }
 
     pub(crate) fn remove_module(&mut self, module: &str) {
         let mut providers = self.providers.write().unwrap_or_else(|e| e.into_inner());
-        providers.retain(|p| p.0.module != module);
+        let was = providers.apis.len();
+        providers.apis.retain(|p| p.0.module != module);
+        if providers.apis.len() != was {
+            providers.revision = providers.revision.wrapping_add(1);
+        }
     }
 
     /// `<table>.<entry>` for every entry of the tables `module` provides.
     pub(crate) fn entry_ids(&self, module: &str) -> Vec<String> {
         let list = self.list();
-        let tables = list.iter().map(|p| &p.0);
+        let tables = list.apis.iter().map(|p| &p.0);
         let tables = tables.filter(|p| p.module == module);
         let ids = tables.flat_map(|p| {
             let table = &p.desc.name;
