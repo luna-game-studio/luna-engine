@@ -2,13 +2,15 @@ use luna_ecs::{Entity, EntityMap, Registry, component};
 use luna_platform_module::{
     INPUT_MOUSE_BUTTON, INPUT_POINTER_MOVED, INPUT_PRESSED, PLATFORM, PointerState,
 };
+use luna_ui::draw::{DrawList, SVG_BLOB, UiTexture};
 use luna_ui::events;
 use luna_ui::layout::arrangers::{Kid, Me};
 use luna_ui::layout::{self, ArrangerChild, ArrangerFn};
+use luna_ui::style::{self, DATA_CONSTANT, DATA_ICON, DATA_STYLEBOX, ThemeValue, UiStyleBoxFlat};
 use luna_ui::{
     CONSUMES, FOCUS_ALL, FOCUS_NONE, GLOBAL_RTL, MOUSE_IGNORE, MOUSE_STOP, NODE_TOP_LEVEL,
-    SIZE_EXPAND, UiArranger, UiCanvas, UiColorRect, UiEvent, UiFocus, UiGlobal, UiInputLog,
-    UiMeasure, UiMouse, UiNode, UiPart, UiPlace, UiRect,
+    SIZE_EXPAND, STATE_HOVERED, UiArranger, UiCanvas, UiEvent, UiFocus, UiGlobal, UiInputLog,
+    UiMeasure, UiMouse, UiNode, UiPart, UiPlace, UiRect, UiState,
 };
 
 use crate::{define, input_record, instances, role, set_visible, signal, spawn_part};
@@ -18,6 +20,12 @@ pub const SPLIT_DRAG_STARTED: &str = "luna.ui_kit.split.drag_started";
 pub const SPLIT_DRAGGED: &str = "luna.ui_kit.split.dragged";
 pub const SPLIT_DRAG_ENDED: &str = "luna.ui_kit.split.drag_ended";
 
+pub const DRAGGER_VISIBLE: u8 = 0;
+pub const DRAGGER_HIDDEN: u8 = 1;
+pub const DRAGGER_HIDDEN_COLLAPSED: u8 = 2;
+
+const THEME_TYPE: &str = "SplitContainer";
+
 component! {
     /// A split: its visible children are panes. Each divider moves relative to its default slot.
     pub struct UiSplit {
@@ -25,6 +33,7 @@ component! {
         pub vertical: bool,
         pub collapsed: bool,
         pub dragging_enabled: bool,
+        pub dragger_visibility: u8,
     }
 }
 
@@ -35,6 +44,7 @@ impl Default for UiSplit {
             vertical: false,
             collapsed: false,
             dragging_enabled: true,
+            dragger_visibility: DRAGGER_VISIBLE,
         }
     }
 }
@@ -48,13 +58,25 @@ component! {
     }
 }
 
+component! {
+    /// Pane order and a hidden pane's saved size, kept while the kit module is disabled.
+    pub struct UiSplitPane {
+        pub split: Option<Entity>,
+        pub order: u32,
+        pub hidden_size: f32,
+        pub vertical: bool,
+    }
+    flags: OUTPUT | TRANSIENT
+}
+
+const HIDDEN_PANE: u32 = u32::MAX;
+
 #[derive(Default)]
 pub(crate) struct SplitInputs {
     holds: EntityMap<Hold>,
-    layout_settings: EntityMap<(u16, bool, bool)>,
+    layout_settings: EntityMap<(f32, f32, bool, bool)>,
     offsets: EntityMap<u32>,
     panes: EntityMap<Vec<Entity>>,
-    last_sizes: EntityMap<(Entity, bool, f32)>,
 }
 
 struct Hold {
@@ -66,16 +88,200 @@ struct Hold {
 
 pub(crate) fn register(registry: &mut Registry) -> bool {
     registry.register::<UiSplitDivider>();
+    registry.register::<UiSplitPane>();
     let arranger = registry.intern(SPLIT).0;
-    if let Some(definition) = define(registry, SPLIT, "Control") {
+    if let Some(definition) = define(registry, SPLIT, THEME_TYPE) {
         registry.insert(definition, (UiSplit::default(), UiArranger { arranger }));
     }
+    install_theme(registry);
     layout::register_arranger(registry, arranger, ArrangerFn { measure, slots })
 }
 
 pub(crate) fn unload(registry: &Registry) {
     if let Some(arranger) = registry.symbol(SPLIT) {
         layout::unregister_arranger(registry, arranger.0);
+    }
+}
+
+fn install_theme(registry: &mut Registry) {
+    let Some(theme) = style::default_theme(registry) else {
+        return;
+    };
+    if style::item(
+        registry,
+        theme,
+        DATA_STYLEBOX,
+        "split_bar_background",
+        THEME_TYPE,
+    )
+    .is_some()
+    {
+        return;
+    }
+    let background = registry.spawn((UiStyleBoxFlat {
+        bg_color: [0.39, 0.43, 0.51, 1.0],
+        ..UiStyleBoxFlat::default()
+    },));
+    registry.attach(background, theme, None).unwrap();
+    let scale = registry
+        .get::<style::UiTheme>(theme)
+        .unwrap()
+        .default_base_scale;
+    let svg = registry.register_blob(SVG_BLOB);
+    for (name, width, height, source) in [
+        (
+            "h_grabber",
+            8.0,
+            48.0,
+            include_bytes!("../assets/icons/hsplitter.svg").as_slice(),
+        ),
+        (
+            "v_grabber",
+            48.0,
+            8.0,
+            include_bytes!("../assets/icons/vsplitter.svg").as_slice(),
+        ),
+    ] {
+        let icon = registry.spawn((UiTexture {
+            width: (width * scale).round() as u32,
+            height: (height * scale).round() as u32,
+        },));
+        registry.set_blob(icon, svg, source.to_vec());
+        registry.attach(icon, theme, None).unwrap();
+        style::set_item(
+            registry,
+            theme,
+            name,
+            THEME_TYPE,
+            ThemeValue::Icon(Some(icon)),
+        )
+        .unwrap();
+    }
+    for (name, value) in [
+        (
+            "split_bar_background",
+            ThemeValue::StyleBox(Some(background)),
+        ),
+        (
+            "minimum_grab_thickness",
+            ThemeValue::Constant((6.0 * scale).round() as i32),
+        ),
+        ("autohide", ThemeValue::Constant(1)),
+    ] {
+        style::set_item(registry, theme, name, THEME_TYPE, value).unwrap();
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Separator {
+    gap: f32,
+    grab: f32,
+    icon: Option<Entity>,
+    icon_size: [f32; 2],
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct DividerDraw {
+    background: Option<Entity>,
+    rect: [f32; 4],
+    grabber: Option<(Entity, [f32; 2])>,
+}
+
+#[derive(Default)]
+pub(crate) struct SplitPaint(EntityMap<DividerDraw>);
+
+impl SplitPaint {
+    pub(crate) fn run(&mut self, registry: &mut Registry, input: &SplitInputs) {
+        self.0.retain(|&divider, _| registry.contains(divider));
+        for (split, config) in instances::<UiSplit>(registry) {
+            let axis = usize::from(config.vertical);
+            let style = separator(registry, split, config);
+            let autohide =
+                style::resolve(registry, split, DATA_CONSTANT, "autohide", "").int() != 0;
+            let background =
+                style::resolve(registry, split, DATA_STYLEBOX, "split_bar_background", "").entity();
+            for divider in split_dividers(registry, split) {
+                if registry
+                    .get::<UiCanvas>(divider)
+                    .is_some_and(|canvas| !canvas.visible)
+                {
+                    continue;
+                }
+                let size = registry
+                    .get::<UiRect>(divider)
+                    .map_or([0.0; 2], |rect| rect.size);
+                let mut rect = [0.0, 0.0, size[0], size[1]];
+                rect[axis] = (size[axis] - style.gap) * 0.5;
+                rect[axis + 2] = style.gap;
+                let hovered = registry
+                    .get::<UiState>(divider)
+                    .is_some_and(|state| state.flags & STATE_HOVERED != 0);
+                let dragging = input.holds.contains_key(&divider);
+                let grabber = style
+                    .icon
+                    .filter(|_| {
+                        config.dragger_visibility == DRAGGER_VISIBLE
+                            && (!autohide || hovered || dragging)
+                            && style.icon_size[1 - axis] <= size[1 - axis]
+                    })
+                    .map(|icon| {
+                        (
+                            icon,
+                            std::array::from_fn(|axis| (size[axis] - style.icon_size[axis]) * 0.5),
+                        )
+                    });
+                let paint = DividerDraw {
+                    background: background.filter(|_| style.gap > 0.0),
+                    rect,
+                    grabber,
+                };
+                if self.0.insert(divider, paint) == Some(paint) {
+                    continue;
+                }
+                let mut list = DrawList::new();
+                if let Some(background) = paint.background {
+                    list.style_box(background, paint.rect);
+                }
+                if let Some((icon, position)) = paint.grabber {
+                    list.texture(icon, position, [1.0; 4]);
+                }
+                luna_ui::draw::set_draw(registry, divider, &list);
+            }
+        }
+    }
+}
+
+fn separator(registry: &Registry, split: Entity, config: UiSplit) -> Separator {
+    let icon_name = if style::has(registry, split, DATA_ICON, "grabber", "") {
+        "grabber"
+    } else if config.vertical {
+        "v_grabber"
+    } else {
+        "h_grabber"
+    };
+    let icon = style::resolve(registry, split, DATA_ICON, icon_name, "").entity();
+    let icon_size = icon
+        .and_then(|icon| registry.get::<UiTexture>(icon))
+        .map_or([0.0; 2], |texture| {
+            [texture.width as f32, texture.height as f32]
+        });
+    let gap = if config.dragger_visibility == DRAGGER_HIDDEN_COLLAPSED {
+        0.0
+    } else {
+        let separation = if style::has(registry, split, DATA_CONSTANT, "separation", "") {
+            style::resolve(registry, split, DATA_CONSTANT, "separation", "").int() as f32
+        } else {
+            f32::from(config.separation)
+        };
+        separation.max(icon_size[usize::from(config.vertical)])
+    };
+    let grab =
+        style::resolve(registry, split, DATA_CONSTANT, "minimum_grab_thickness", "").int() as f32;
+    Separator {
+        gap,
+        grab: gap.max(grab),
+        icon,
+        icon_size,
     }
 }
 
@@ -129,7 +335,7 @@ fn sync_dividers(
     let count = pane_count.saturating_sub(1);
     let mut dividers = split_dividers(registry, split);
     for index in dividers.len()..count {
-        let Ok(divider) = spawn_part(registry, split, split, "divider", "color_rect") else {
+        let Ok(divider) = spawn_part(registry, split, split, "divider", "control") else {
             break;
         };
         registry.insert(
@@ -137,12 +343,11 @@ fn sync_dividers(
             (
                 UiSplitDivider {
                     index: index as u32,
-                    offset: 0.0,
+                    ..UiSplitDivider::default()
                 },
                 UiInputLog {},
             ),
         );
-        registry.get_mut::<UiColorRect>(divider).unwrap().color = [0.39, 0.43, 0.51, 1.0];
         role(registry, divider, "splitter");
         luna_ui::a11y::set_name(registry, divider, "Adjust split");
         dividers.push(divider);
@@ -218,6 +423,7 @@ fn measure(
     children: &[ArrangerChild],
 ) -> ([f32; 2], [f32; 2]) {
     let config = registry.get::<UiSplit>(split).copied().unwrap_or_default();
+    let gap = separator(registry, split, config).gap;
     let axis = usize::from(config.vertical);
     let panes: Vec<_> = children
         .iter()
@@ -225,7 +431,7 @@ fn measure(
         .collect();
     let total = |size: fn(&Kid) -> [f32; 2]| {
         let mut out = [0.0f32; 2];
-        out[axis] = f32::from(config.separation) * panes.len().saturating_sub(1) as f32;
+        out[axis] = gap * panes.len().saturating_sub(1) as f32;
         for child in &panes {
             let size = size(&child.kid);
             out[axis] += size[axis];
@@ -250,6 +456,7 @@ struct Plan {
 impl Plan {
     fn new(
         config: UiSplit,
+        gap: f32,
         size: [f32; 2],
         rtl: bool,
         panes: &[Kid],
@@ -258,7 +465,6 @@ impl Plan {
     ) -> Self {
         let axis = usize::from(config.vertical);
         let length = size[axis];
-        let gap = f32::from(config.separation);
         let rtl = rtl && !config.vertical;
         let minima: Vec<_> = panes.iter().map(|pane| pane.bound_min()[axis]).collect();
         let maxima = panes.iter().map(|pane| pane.measure.max[axis]).collect();
@@ -275,7 +481,7 @@ impl Plan {
         } else {
             let arranger = luna_ui::UiBox {
                 vertical: config.vertical,
-                separation: i32::from(config.separation),
+                separation: gap as i32,
                 ..luna_ui::UiBox::default()
             };
             let me = Me {
@@ -396,7 +602,9 @@ fn slots(
         }
     }
     dividers.sort_by_key(|divider| divider.index);
-    let plan = Plan::new(config, size, me.rtl, &panes, &dividers, None);
+    let separator = separator(registry, split, config);
+    let extra = (separator.grab - separator.gap) * 0.5;
+    let plan = Plan::new(config, separator.gap, size, me.rtl, &panes, &dividers, None);
     let mut start = 0.0;
     let mut index = 0;
     children
@@ -406,7 +614,7 @@ fn slots(
                 plan.positions
                     .get(divider.index as usize)
                     .map_or(UiRect::default(), |&position| {
-                        plan.rect(size, position, position + plan.gap)
+                        plan.rect(size, position - extra, position + plan.gap + extra)
                     })
             } else {
                 let end = plan.positions.get(index).copied().unwrap_or(plan.length);
@@ -514,7 +722,6 @@ fn keep_pane_sizes(
     previous: &[Entity],
     current: &[Entity],
     dividers: &[Entity],
-    last_sizes: &mut EntityMap<(Entity, bool, f32)>,
 ) {
     if previous.len() < 2 || current.len() < 2 || previous == current {
         return;
@@ -542,7 +749,8 @@ fn keep_pane_sizes(
         ..config
     };
     let old: Vec<_> = previous.iter().map(|&pane| kid(registry, pane)).collect();
-    let previous_plan = Plan::new(config, rect.size, false, &old, &entries, None);
+    let gap = separator(registry, split, config).gap;
+    let previous_plan = Plan::new(config, gap, rect.size, false, &old, &entries, None);
     let sizes: EntityMap<f32> = previous
         .iter()
         .copied()
@@ -550,11 +758,19 @@ fn keep_pane_sizes(
         .collect();
     for (&pane, &size) in &sizes {
         if !current.contains(&pane) && registry.parent(pane) == Some(split) {
-            last_sizes.insert(pane, (split, config.vertical, size));
+            registry.insert(
+                pane,
+                (UiSplitPane {
+                    split: Some(split),
+                    order: HIDDEN_PANE,
+                    hidden_size: size,
+                    vertical: config.vertical,
+                },),
+            );
         }
     }
     let new: Vec<_> = current.iter().map(|&pane| kid(registry, pane)).collect();
-    let plan = Plan::new(config, rect.size, false, &new, &[], None);
+    let plan = Plan::new(config, gap, rect.size, false, &new, &[], None);
     let mut wanted: Vec<_> = current
         .iter()
         .zip(&new)
@@ -570,12 +786,15 @@ fn keep_pane_sizes(
             };
             let size = prior
                 .or_else(|| {
-                    last_sizes
-                        .remove(&pane)
-                        .filter(|&(owner, vertical, _)| {
-                            (owner, vertical) == (split, config.vertical)
+                    registry
+                        .get::<UiSplitPane>(pane)
+                        .filter(|state| {
+                            state.order == HIDDEN_PANE
+                                && state.split == Some(split)
+                                && state.vertical == config.vertical
                         })
-                        .map(|(_, _, size)| size)
+                        .map(|state| state.hidden_size)
+                        .filter(|&size| size >= 0.0)
                 })
                 .unwrap_or_else(|| {
                     registry
@@ -630,7 +849,10 @@ fn current_plan(
         .into_iter()
         .map(|pane| kid(registry, pane))
         .collect();
-    Some(Plan::new(config, extent, rtl, &panes, &dividers, priority))
+    let gap = separator(registry, split, config).gap;
+    Some(Plan::new(
+        config, gap, extent, rtl, &panes, &dividers, priority,
+    ))
 }
 
 fn moved(
@@ -776,30 +998,56 @@ impl SplitInputs {
     }
 
     pub(crate) fn sync(&mut self, registry: &mut Registry) {
+        install_theme(registry);
         self.layout_settings
             .retain(|&split, _| registry.contains(split));
         self.offsets
             .retain(|&divider, _| registry.contains(divider));
         self.panes.retain(|&split, _| registry.contains(split));
-        self.last_sizes
-            .retain(|&pane, (split, _, _)| registry.parent(pane) == Some(*split));
         for (split, config) in instances::<UiSplit>(registry) {
             let panes = pane_nodes(registry, split);
             let dividers = sync_dividers(registry, split, config, panes.len());
-            if self.panes.get(&split) != Some(&panes)
-                && let Some(previous) = self.panes.insert(split, panes.clone())
-            {
-                keep_pane_sizes(
-                    registry,
-                    split,
-                    config,
-                    &previous,
-                    &panes,
-                    &dividers,
-                    &mut self.last_sizes,
-                );
+            if self.panes.get(&split) != Some(&panes) {
+                let previous = self.panes.insert(split, panes.clone()).unwrap_or_else(|| {
+                    let mut ordered: Vec<_> = registry
+                        .children(split)
+                        .filter_map(|pane| {
+                            let state = registry.get::<UiSplitPane>(pane)?;
+                            (state.split == Some(split) && state.order != HIDDEN_PANE)
+                                .then_some((state.order, pane))
+                        })
+                        .collect();
+                    ordered.sort_unstable();
+                    ordered.into_iter().map(|(_, pane)| pane).collect()
+                });
+                keep_pane_sizes(registry, split, config, &previous, &panes, &dividers);
+                for pane in previous.into_iter().filter(|pane| !panes.contains(pane)) {
+                    if registry.get::<UiSplitPane>(pane).is_some_and(|state| {
+                        state.split == Some(split) && state.order != HIDDEN_PANE
+                    }) {
+                        let state = registry.get_mut::<UiSplitPane>(pane).unwrap();
+                        state.order = HIDDEN_PANE;
+                    }
+                }
+                for (order, &pane) in panes.iter().enumerate() {
+                    let state = UiSplitPane {
+                        split: Some(split),
+                        order: order as u32,
+                        hidden_size: -1.0,
+                        vertical: config.vertical,
+                    };
+                    if registry.get::<UiSplitPane>(pane) != Some(&state) {
+                        registry.insert(pane, (state,));
+                    }
+                }
             }
-            let settings = (config.separation, config.vertical, config.collapsed);
+            let separator = separator(registry, split, config);
+            let settings = (
+                separator.gap,
+                separator.grab,
+                config.vertical,
+                config.collapsed,
+            );
             let mut changed = self.layout_settings.insert(split, settings) != Some(settings);
             for divider in dividers {
                 if let Some(divider_state) = registry.get::<UiSplitDivider>(divider) {

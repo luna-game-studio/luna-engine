@@ -357,6 +357,78 @@ fn a_hidden_active_tab_moves_selection_to_the_next_page() {
 }
 
 #[test]
+fn split_appearance_uses_themes_and_shows_the_grabber_on_hover() {
+    use luna_ui::draw::{DRAW_BLOB, DrawList, spawn_texture};
+    use luna_ui::style::{ThemeValue, UiStyleBoxFlat, set_override};
+    use luna_ui_kit::{spawn_split, split_dividers};
+
+    let mut ui = app();
+    let root = ui.root;
+    let split = spawn_split(ui.registry(), Some(root), false).unwrap();
+    luna_ui::set_size(ui.registry(), split, [280.0, 90.0], false).unwrap();
+    let left = ui.spawn("panel", split);
+    let right = ui.spawn("panel", split);
+    ui.place(left).min_size = [40.0, 10.0];
+    let registry = ui.registry();
+    let background = registry.spawn((UiStyleBoxFlat::default(),));
+    let grabber = spawn_texture(registry, 4, 10, vec![255; 160]);
+    for (name, value) in [
+        (
+            "split_bar_background",
+            ThemeValue::StyleBox(Some(background)),
+        ),
+        ("h_grabber", ThemeValue::Icon(Some(grabber))),
+        ("separation", ThemeValue::Constant(20)),
+        ("autohide", ThemeValue::Constant(1)),
+    ] {
+        set_override(registry, split, name, value).unwrap();
+    }
+    ui.step();
+    let divider = split_dividers(ui.registry(), split)[0];
+    let draw = ui.registry().blob_id(DRAW_BLOB).unwrap();
+    assert_eq!(ui.get::<UiRect>(right).position[0] - ui.size(left)[0], 20.0);
+    let mut expected = DrawList::new();
+    expected.style_box(background, [0.0, 0.0, 20.0, 90.0]);
+    assert_eq!(
+        ui.registry().blob(divider, draw),
+        Some(expected.to_bytes().as_slice())
+    );
+
+    ui.mouse_motion(center(&ui, divider));
+    expected.texture(grabber, [8.0, 40.0], [1.0; 4]);
+    assert_eq!(
+        ui.registry().blob(divider, draw),
+        Some(expected.to_bytes().as_slice())
+    );
+
+    let mut background_only = DrawList::new();
+    background_only.style_box(background, [0.0, 0.0, 20.0, 90.0]);
+    use luna_ui_kit::{DRAGGER_HIDDEN, DRAGGER_HIDDEN_COLLAPSED, DRAGGER_VISIBLE, UiSplit};
+    ui.get_mut::<UiSplit>(split).dragger_visibility = DRAGGER_HIDDEN;
+    ui.step();
+    assert_eq!(
+        ui.registry().blob(divider, draw),
+        Some(background_only.to_bytes().as_slice())
+    );
+    assert_eq!(ui.get::<UiRect>(right).position[0] - ui.size(left)[0], 20.0);
+
+    ui.get_mut::<UiSplit>(split).dragger_visibility = DRAGGER_HIDDEN_COLLAPSED;
+    ui.step();
+    assert_eq!(ui.get::<UiRect>(right).position[0], ui.size(left)[0]);
+    assert_eq!(ui.size(divider)[0], 6.0);
+    assert!(
+        ui.registry()
+            .blob(divider, draw)
+            .unwrap_or_default()
+            .is_empty()
+    );
+
+    ui.get_mut::<UiSplit>(split).dragger_visibility = DRAGGER_VISIBLE;
+    ui.step();
+    assert_eq!(ui.get::<UiRect>(right).position[0] - ui.size(left)[0], 20.0);
+}
+
+#[test]
 fn direct_writes_to_split_offsets_rearrange_both_panes() {
     use luna_ui_kit::{UiSplitDivider, spawn_split};
 
@@ -494,6 +566,9 @@ fn hiding_then_showing_one_of_three_panes_restores_the_others_sizes() {
     assert_eq!(ui.size(middle)[0], 67.0);
     assert_eq!(ui.size(last)[0], 225.0);
 
+    ui.app.disable_module(luna_ui_kit::UI_KIT).unwrap();
+    ui.step();
+    ui.app.enable_module(luna_ui_kit::UI_KIT).unwrap();
     ui.get_mut::<UiCanvas>(first).visible = true;
     ui.step();
     assert_eq!(
