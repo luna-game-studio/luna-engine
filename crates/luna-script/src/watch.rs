@@ -61,16 +61,18 @@ impl Watched {
     fn check(&self, name: &str) -> Result<(), String> {
         let source = Source::Dir(self.dir.clone());
         let (platform, compiled) = (self.platform, self.compiled);
-        let built = Program::build(
-            &source,
-            &self.entry,
-            platform,
-            compiled,
-            |import| match self.imports.iter().any(|m| m == import) {
-                true => Ok(String::new()),
-                false => Err(crate::module::not_required(name, import)),
-            },
-        );
+        let built =
+            Program::build(
+                &source,
+                &self.entry,
+                platform,
+                compiled,
+                None,
+                |import| match self.imports.iter().any(|m| m == import) {
+                    true => Ok(String::new()),
+                    false => Err(crate::module::not_required(name, import)),
+                },
+            );
         built.map(drop)
     }
 }

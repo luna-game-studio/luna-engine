@@ -95,6 +95,9 @@ pub(crate) struct Cache {
     pub(crate) listed_from: Option<Vec<u8>>,
     /// The `I18nSettings` language last applied.
     requested: Option<u32>,
+    /// The language `I18nState` shows, for readers that do not read the component (a system's
+    /// chunk, which declares what it reads).
+    shown: String,
     /// The active language, then its listed fallbacks, then English.
     chain: Vec<String>,
     /// Each id the active language shows, with the index in `chain` it was found at.
@@ -399,6 +402,7 @@ pub(crate) fn apply(registry: &mut Registry, c: &mut Cache) {
     c.show(&to);
     let files = c.sources.iter().flat_map(|s| &s.files);
     crate::remap::write(registry, files, &c.chain);
+    c.shown = to.clone();
     let e = registry.singleton(I18N);
     let to_symbol = registry.intern(&to).0;
     registry.insert(
@@ -580,6 +584,7 @@ impl Module for I18nModule {
             listed: Vec::new(),
             listed_from: None,
             requested: None,
+            shown: String::new(),
             chain: Vec::new(),
             view: HashMap::new(),
             formats: Vec::new(),
@@ -689,8 +694,15 @@ pub fn resolve(registry: &Registry, text: &Text) -> String {
     }
 }
 
-/// The active language; English while `luna.i18n` is not loaded.
+/// The active language; English while `luna.i18n` is not loaded. Read from the module's own
+/// state, not the `I18nState` component, so any code may read it.
 pub fn language(registry: &Registry) -> String {
+    if let Some(c) = CACHE.read(registry) {
+        return match c.shown.as_str() {
+            "" => "en".to_string(),
+            shown => shown.to_string(),
+        };
+    }
     let e = registry.find_singleton(I18N);
     let state = e.and_then(|e| registry.get::<I18nState>(e));
     state

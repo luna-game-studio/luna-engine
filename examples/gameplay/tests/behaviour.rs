@@ -37,7 +37,7 @@ fn creature(x: f32, tags: &[u32]) -> Value {
     })
 }
 
-/// Runs TypeScript through `script.eval` and returns its value.
+/// Runs JavaScript through `script.eval` and returns its value.
 fn eval(invoke: &mut dyn FnMut(&str, Value) -> Value, code: &str) -> Value {
     invoke("script.eval", json!({ "code": code }))["value"].take()
 }
@@ -147,7 +147,7 @@ fn text_to_binary_to_text_gives_the_same_text() {
 }
 
 /// The TypeScript script module's manifest.
-const SCRIPT: &str = "scripts/combat/module.toml";
+const SCRIPT: &str = "scripts/combat/combat.luna";
 
 fn script_app() -> App {
     let mut app = engine();
@@ -186,36 +186,6 @@ fn the_gameplay_behaviour_test_passes_with_game_combat_compiled() {
     assert!(luna_script::testing::compiled_calls() > before);
 }
 
-#[test]
-fn the_gameplay_behaviour_test_passes_with_game_combat_through_the_typed_tier() {
-    use luna_script::testing::{Jit, compiled_calls, with_jit};
-    // A build without the typed tier has nothing to run it with: the test is for builds with
-    // it (`--features luna-script/jit`, or the workspace's tests).
-    if !luna_script::testing::TIER {
-        return;
-    }
-    with_jit(Jit::Wait, || {
-        let mut app = script_app();
-        let d = app.invoke("script.describe", json!({ "module": "game.combat" }));
-        let d = d.unwrap();
-        // Registration (`load`) runs interpreted by rule; both systems run their code.
-        let forms: Vec<(String, String)> = (d["functions"].as_array().unwrap().iter())
-            .map(|f| {
-                (
-                    f["key"].as_str().unwrap().into(),
-                    f["form"].as_str().unwrap().into(),
-                )
-            })
-            .collect();
-        let jit = forms.iter().filter(|f| f.1 == "jit").count();
-        let load = forms.iter().filter(|f| f.0.ends_with("#load")).count();
-        assert_eq!((jit, load, forms.len()), (2, 1, 3), "{forms:#?}");
-        let before = compiled_calls();
-        through_app(app);
-        assert!(compiled_calls() > before);
-    });
-}
-
 fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -245,8 +215,8 @@ fn install_hot(dir: &str) -> PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     let module = dir.join(format!("combat.{}", std::env::consts::DLL_EXTENSION));
     std::fs::copy(built, &module).unwrap();
-    let manifest = workspace().join("examples/hot-gameplay/module.toml");
-    std::fs::copy(manifest, dir.join("module.toml")).unwrap();
+    let manifest = workspace().join("examples/hot-gameplay/combat.luna");
+    std::fs::copy(manifest, module.with_extension("luna")).unwrap();
     let docs = workspace().join("examples/hot-gameplay/docs");
     luna_app::testing::install_docs(&docs, &dir.join("docs"));
     module
@@ -427,9 +397,9 @@ fn every_code_block_of_the_gameplay_guide_is_an_excerpt_of_the_examples() {
         "examples/gameplay/tests/behaviour.rs",
         "examples/gameplay/damage_zone.scene.toml",
         "examples/hot-gameplay/src/lib.rs",
-        "examples/hot-gameplay/module.toml",
-        "examples/gameplay/scripts/combat/module.toml",
-        "examples/gameplay/scripts/combat/combat.ts",
+        "examples/hot-gameplay/combat.luna",
+        "examples/gameplay/scripts/combat/combat.luna",
+        "examples/gameplay/scripts/combat/combat.js",
         "crates/luna-capi/tests/c/gameplay.c",
     ]
     .map(read);

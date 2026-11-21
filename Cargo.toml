@@ -11,6 +11,7 @@ license = "MIT OR Apache-2.0"
 [workspace.dependencies]
 rayon = "1.11"
 memmap2 = "0.9.12"
+luna-js-syntax = { path = "crates/luna-js-syntax" }
 
 # Development and test builds are optimized, because the tests' time is spent running, not
 # compiling: the dependencies fully (translating shaders and driving the GPU are theirs), and the

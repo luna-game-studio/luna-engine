@@ -459,7 +459,7 @@ export interface EvalLuna {
   readonly Status: typeof Status;
 }
 
-/** What each `test_*` export of a script module's `*.test.ts` file gets: the test's App, which
+/** What each `test_*` export of a script module's `*.test.js` file gets: the test's App, which
  *  has the module. Writes to `registry` apply at once. */
 export interface Test {
   readonly registry: EvalRegistry;

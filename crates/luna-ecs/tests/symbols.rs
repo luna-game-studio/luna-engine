@@ -68,3 +68,32 @@ fn a_despawned_singleton_is_created_again_on_the_next_lookup() {
     assert_ne!(new, old);
     assert!(registry.contains(new));
 }
+
+#[test]
+fn interning_a_name_adds_the_size_it_was_said_to_add_parents_included() {
+    let mut registry = Registry::new();
+    registry.intern("status");
+    let before = registry.names_size();
+    let name = "status.burning.hot";
+    // `status.burning` and `status.burning.hot` are new; `status` is not.
+    let said = registry.intern_size(name);
+    assert_eq!(
+        said,
+        luna_ecs::name_size("status.burning") + luna_ecs::name_size(name)
+    );
+    registry.intern(name);
+    assert_eq!(registry.names_size() - before, said);
+    assert_eq!(registry.intern_size(name), 0);
+    assert!(luna_ecs::name_size(name) > 2 * name.len());
+}
+
+#[test]
+fn a_new_blob_name_adds_its_size() {
+    let mut registry = Registry::new();
+    let before = registry.names_size();
+    registry.register_blob("game::save");
+    assert_eq!(
+        registry.names_size() - before,
+        luna_ecs::name_size("game::save")
+    );
+}

@@ -1,5 +1,5 @@
-//! `script.eval`: an agent's TypeScript or JavaScript, run at the invoke boundary in a fresh
-//! sandboxed QuickJS-NG context as the body of an async function. It sees `luna.registry` (reads,
+//! `script.eval`: an agent's JavaScript, run at the invoke boundary in a fresh
+//! sandboxed script context as the body of a function. It sees `luna.registry` (reads,
 //! and writes applied at once), every API table through `luna.api`, capabilities through
 //! `luna.invoke` and the contract module of every enabled module, within the grants it asked
 //! for and the policy allows.
@@ -10,13 +10,10 @@ use std::sync::Arc;
 use luna_abi::status;
 use luna_app::{App, Boundary, CapError, Effects, Grants, Limits};
 use luna_ecs::{ChannelId, Registry};
-use oxc_allocator::Allocator;
-use oxc_ast::ast::Statement;
-use oxc_parser::{ParseOptions, Parser};
-use oxc_span::SourceType;
+use luna_js_syntax::ast::Statement;
+use luna_js_syntax::{Arena, Goal};
 use serde_json::Value;
 
-use crate::backend::Backend;
 use crate::contract::ContractModule;
 use crate::host::Host;
 use crate::raw::{Eval, Fail, Scope};
@@ -25,8 +22,7 @@ use crate::{EVAL_GRANTS, MODULE};
 
 /// The capability's id; an eval never invokes it.
 pub(crate) const ID: &str = "script.eval";
-/// Checkpoints an eval may spend when it does not say.
-const FUEL: u64 = 50_000_000;
+const TIMEOUT_MS: u64 = 60_000;
 const MEMORY_MB: u32 = 64;
 
 fn invalid(why: impl Into<String>) -> CapError {
@@ -133,37 +129,46 @@ fn concrete(app: &App, mut grants: Grants) -> Grants {
     grants
 }
 
-/// `code` as the body of the default export, an async function of `luna`. Its import
-/// declarations move after the function, where a module may have them; their text is blanked in
-/// place, so every other line keeps its number.
-fn wrap(path: &str, code: &str) -> String {
-    let source_type = if path.ends_with(".ts") {
-        SourceType::ts()
+/// `code` as the body of the default export, a function of `luna`, with the map of
+/// its positions back to `code`. Its import declarations move after the function, where a
+/// module may have them, and their text is blanked in place, to a `;`. Code that does not parse is an
+/// error with its position in `code`; so is code whose parse takes more than `room` bytes.
+fn wrap(path: &str, code: &str, room: usize) -> Result<crate::edit::Edited, String> {
+    let source = crate::transform::source(path, code)?;
+    let arena = Arena::new();
+    let goal = Goal::ModuleWithReturn;
+    let mut room = crate::transform::Room { left: room };
+    let parsed = crate::transform::parse(&arena, &source, path, goal, &mut room)?;
+    if parsed.program.hashbang.is_some() {
+        return Err(format!(
+            "SyntaxError: a hashbang (`#!`) is not allowed in eval code\n    at {path}:1:1"
+        ));
+    }
+    let mut edits = crate::edit::Edits::default();
+    let function = if cfg!(target_arch = "wasm32") {
+        "export default function (luna) {"
     } else {
-        SourceType::mjs()
+        "export default async function (luna) {"
     };
-    let allocator = Allocator::default();
-    let options = ParseOptions {
-        allow_return_outside_function: true,
-        ..ParseOptions::default()
-    };
-    let parsed = Parser::new(&allocator, code, source_type.with_module(true))
-        .with_options(options)
-        .parse();
-    let mut body = code.to_string();
+    edits.insert(0, function);
     let mut imports = String::new();
     for s in &parsed.program.body {
         if let Statement::ImportDeclaration(d) = s {
-            let range = d.span.start as usize..d.span.end as usize;
-            imports += &code[range.clone()];
+            let text = &code[d.span.start as usize..d.span.end as usize];
+            imports += text;
             imports.push('\n');
-            let blank = code[range.clone()]
-                .bytes()
-                .map(|b| if b == b'\n' { '\n' } else { ' ' });
-            body.replace_range(range, &blank.collect::<String>());
+            // Blanked to a `;`, so the statements around it end where they did.
+            let blank = text.chars().enumerate();
+            let blank = blank.map(|(i, c)| match (i, c) {
+                (0, _) => ';',
+                (_, '\n') => c,
+                _ => ' ',
+            });
+            edits.replace(d.span.start, d.span.end, blank.collect::<String>());
         }
     }
-    format!("export default async function (luna) {{{body}\n}}\n{imports}")
+    edits.insert(code.len() as u32, format!("\n}}\n{imports}"));
+    Ok(edits.apply(code))
 }
 
 /// The contract module of `name`, enabled or not: a disabled or faulted module's data stays in
@@ -208,7 +213,7 @@ fn call(
 }
 
 /// Runs test `test` of script module test file `file` of `source` against `app`, as eval code
-/// with every grant, on QuickJS-NG without limits, with `luna.math` for `Math` when `platform`
+/// with every grant, with `luna.math` for `Math` when `platform`
 /// or the module ships `compiled`.
 /// The test gets `t`: `luna.registry`, `api`, `invoke`, `update(n)`, `fixed(n)` and asserts. With
 /// `test` "" it returns the JSON list of the file's tests.
@@ -235,9 +240,13 @@ pub(crate) fn test(
     named.sort();
     named.dedup();
     let boundary = app.boundary(&grants);
-    let program = Program::build(source, file, platform, compiled, |name| contract(app, name))?;
+    let build = Program::build(source, file, platform, compiled, None, |name| {
+        contract(app, name)
+    });
+    let program = build?;
     let program = Arc::new(program);
-    let host = Host::new(ID, program, Backend::QuickJs, None, named.clone())?;
+    let backend = crate::backend::choose(false).map_err(|e| e.to_string())?;
+    let host = Host::new(ID, program, backend, None, named.clone(), true)?;
     let eval = Eval {
         apis: Vec::new(),
         host: None,
@@ -250,7 +259,7 @@ pub(crate) fn test(
     }
 }
 
-/// Runs `script.eval { code, lang?, fuel?, memory_mb?, grants? }`; returns `{ value, logs }`.
+/// Runs `script.eval { code, timeout_ms?, memory_mb?, grants? }`; returns `{ value, logs }`.
 pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
     if crate::settings(&app.registry).eval != 1 {
         return Err(CapError::Denied(
@@ -262,11 +271,9 @@ pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
     let code = args["code"]
         .as_str()
         .ok_or_else(|| invalid("`code` must be a string"))?;
-    let lang = match args.get("lang").map(Value::as_str) {
-        None | Some(Some("ts")) => "ts",
-        Some(Some("js")) => "js",
-        _ => return Err(invalid("`lang` is \"ts\" or \"js\"")),
-    };
+    if cfg!(target_arch = "wasm32") && args.get("timeout_ms").is_some() {
+        return Err(invalid("`timeout_ms` is available only for native eval"));
+    }
     let number = |key: &str, default: u64| match args.get(key) {
         None => Ok(default),
         Some(v) => v
@@ -275,8 +282,8 @@ pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
             .ok_or_else(|| invalid(format!("`{key}` must be a positive integer"))),
     };
     let limits = Limits {
-        fuel_per_frame: number("fuel", FUEL)?,
         memory_mb: number("memory_mb", MEMORY_MB.into())?.min(u32::MAX.into()) as u32,
+        timeout_ms: number("timeout_ms", TIMEOUT_MS)?,
     };
     let policy = policy(&app.registry)?;
     let grants = match args.get("grants") {
@@ -296,18 +303,29 @@ pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
     let grants = concrete(app, grants);
     let boundary = app.boundary(&grants);
 
-    let entry = format!("eval.{lang}");
-    let files = BTreeMap::from([(entry.clone(), wrap(&entry, code))]);
+    let entry = "eval.js".to_string();
+    let room = crate::source::room(limits.memory_mb);
+    // Code that takes more memory to read than the eval has is a limit it hit.
+    let refused = |why: String| match why.contains(crate::transform::PAST_CAP) {
+        true => CapError::Limit(why),
+        false => invalid(why),
+    };
+    let wrapped = wrap(&entry, code, room).map_err(refused)?;
+    let files = BTreeMap::from([(entry.clone(), wrapped.code)]);
     let source = Source::Files(Arc::new(files));
-    let program = Program::build(&source, &entry, false, false, |name| contract(app, name))
-        .map_err(invalid)?;
-    // The sandbox, whatever backend trusted modules run on.
+    let build = Program::build(&source, &entry, false, false, Some(room), |name| {
+        contract(app, name)
+    });
+    let mut program = build.map_err(refused)?;
+    program.wrapped(&entry, wrapped.map);
+    let backend = crate::backend::choose(false).map_err(|e| CapError::Failed(e.to_string()))?;
     let host = Host::new(
         ID,
         Arc::new(program),
-        Backend::QuickJs,
+        backend,
         Some(&limits),
         grants.invoke,
+        true,
     )
     .map_err(CapError::Failed)?;
 

@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "t.edges, a module of Rust and TypeScript the armor example's tests run at the edges of what crosses between the parts"
+description = "t.edges, a module of Rust and JavaScript the armor example's tests run at the edges of what crosses between the parts"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -14,13 +14,13 @@ crate-type = ["cdylib", "rlib"]
 linked = []
 # The Rust part's `Probe` with one more field, as a rebuilt Rust part has it.
 wide = []
-# The Rust part registers the TypeScript part's `Mark` with one field, as a library built
-# before the TypeScript gave it two has it.
+# The Rust part registers the script part's `Mark` with one field, as a library built
+# before the script gave it two has it.
 old_mark = []
 
 [dependencies]
 luna-abi = { path = "../../../../../crates/luna-abi" }
-luna-script-rt = { path = "../../../../../crates/luna-script-rt" }
+luna-js-rt = { path = "../../../../../crates/luna-js-rt" }
 
 [build-dependencies]
-luna-tsc = { path = "../../../../../crates/luna-tsc" }
+luna-js2rs = { path = "../../../../../crates/luna-js2rs" }

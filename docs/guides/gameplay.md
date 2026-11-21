@@ -1,6 +1,6 @@
 # Gameplay guide
 
-How a gameplay programmer writes a feature in luna. Gameplay is modules, like every other part of the engine ([module-authoring.md](module-authoring.md)); this guide shows the gameplay side of the contract with one feature written five ways: a Rust module, a native hot module, C, a TypeScript script module, and an agent through MCP. The rules behind it are in [design/paradigm.md](../design/paradigm.md) §8, §9, §12 and §13.
+How a gameplay programmer writes a feature in luna. Gameplay is modules, like every other part of the engine ([module-authoring.md](module-authoring.md)); this guide shows the gameplay side of the contract with one feature written five ways: a Rust module, a native hot module, C, a JavaScript script module, and an agent through MCP. The rules behind it are in [design/paradigm.md](../design/paradigm.md) §8, §9, §12 and §13.
 
 The feature is built and tested: the Rust module is `examples/gameplay`, the hot module `examples/hot-gameplay`, the C program `crates/luna-capi/tests/c/gameplay.c`, the script module `examples/gameplay/scripts/combat/`, and `examples/gameplay/tests/behaviour.rs` runs one behaviour test against all five (§11). Every code block below is an excerpt of those files, and a test fails when it no longer is.
 
@@ -257,7 +257,7 @@ static LunaStatus track(void *user, const LunaChunk *chunk, LunaCommands *cmds) 
 
 The script host does the same on behalf of a script module (§6): it adds the script as the child module `game.combat` through the same `App::add_module` path and runs its `run` functions as these callbacks (paradigm §14).
 
-## 6. As a TypeScript script module
+## 6. As a script module
 
 Same data contract, same systems, as a script module that `luna.script` loads at runtime on every target, the web included ([scripting.md](scripting.md)). Its manifest, `scripts/combat/module.toml`, is the hot module's with `script = "combat.ts"` in place of `library` and without `abi` (scripts do not speak the C ABI), and with two more differences: the docs are the Rust module's (`docs = "../../docs"`), since the contract is, and `luna.core` is a requirement, because the systems import `FixedTime` from its contract module:
 
@@ -268,9 +268,8 @@ Same data contract, same systems, as a script module that `luna.script` loads at
 
 The contract is declared with the runtime's field types under the Rust names, and the systems take the other modules' handles from their contract modules:
 
-```ts
+```js
 import { array, channel, component, entity, f32, symbol, system, u32 } from "luna";
-import type { Chunk, Entity } from "luna";
 import { FixedTime } from "luna.core";
 import { Tags, TimerFired } from "luna.logic";
 import { TriggerEvent } from "luna.physics";
@@ -292,18 +291,18 @@ export const HitEvent = channel("luna-example-gameplay::HitEvent", {
 
 As in the hot module, both systems run once per fixed step on the one row of the `FixedTime` query, read the step's records, look entities up with `chunk.get` and write through commands. The damage is computed in f32 (`Math.fround`), so the hits carry the Rust module's bits:
 
-```ts
+```js
   // Damage on the zone's timer; hits are intents, the applied damage is data.
   system({
     name: "game.combat.apply_damage", stage: "fixed",
     query: { read: [FixedTime] },
     reads: [DamageZone, Inside, Health], writes: [Health],
     readsEvents: [TimerFired], sends: [HitEvent],
-    run(chunk: Chunk) {
+    run(chunk) {
       const ev = chunk.events(TimerFired, fired);
       fired = ev.next;
       // Each target hit this step, as it will be written when the system ends.
-      const hurt = new Map<Entity, { current: number; max: number }>();
+      const hurt = new Map();
       for (let i = 0; i < ev.len; i++) {
         if (ev.step(i) !== chunk.step) continue;
         const source = ev.entity(i);
@@ -325,11 +324,11 @@ As in the hot module, both systems run once per fixed step on the one row of the
 ```
 
 - The channel cursors are variables `load` closes over: caches, like the hot module's statics. A reload starts them at 0, and the step check keeps old records from counting again.
-- The module has its own tests, `combat.test.ts` (the damage zone, health stopping at zero), which `check_script_module` runs on every built backend and the browser smoke runs in Chrome; the behaviour test of §11 runs the module on every built backend too.
+- The module has its own tests, `combat.test.js` (the damage zone, health stopping at zero), which `check_script_module` runs on every built backend and the browser smoke runs in Chrome; the behaviour test of §11 runs the module on every built backend too.
 
 ## 7. By an agent
 
-An agent sees four MCP tools and calls capabilities through `luna_invoke`. It installs the module, builds the scene from data, steps the simulation, and reads and writes the Registry with a few lines of TypeScript through `script.eval`; no combat-specific capability is needed:
+An agent sees four MCP tools and calls capabilities through `luna_invoke`. It installs the module, builds the scene from data, steps the simulation, and reads and writes the Registry with a few lines of JavaScript through `script.eval`; no combat-specific capability is needed:
 
 ```text
 luna_invoke {"id": "module.load", "args": {"path": "modules/libcombat.so"}}
@@ -388,7 +387,7 @@ The short list (full rules in paradigm §13.4):
 One behaviour test, written against capabilities only (`scene.load`, `physics.step` and `script.eval`), runs against every implementation:
 
 ```rust
-/// Runs TypeScript through `script.eval` and returns its value.
+/// Runs JavaScript through `script.eval` and returns its value.
 fn eval(invoke: &mut dyn FnMut(&str, Value) -> Value, code: &str) -> Value {
     invoke("script.eval", json!({ "code": code }))["value"].take()
 }
@@ -459,7 +458,7 @@ fn the_static_module_passes_the_damage_zone_behaviour() {
 }
 ```
 
-The script module runs the same behaviour once per backend this build has (QuickJS-NG natively):
+The script module runs the same behaviour once per backend this build has (`luna-js` natively):
 
 ```rust
 #[test]

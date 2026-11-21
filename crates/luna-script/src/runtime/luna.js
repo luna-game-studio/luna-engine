@@ -911,6 +911,16 @@ function enter(id, len, caps, fresh) {
   return r;
 }
 
+if (raw.call_scalar) {
+  const apply = Reflect.apply;
+  enter.scalar = function (...args) {
+    if (!evaluated) return null;
+    const r = apply(raw.call_scalar, raw, args);
+    if (r !== null && typeof r === "object") throw failure(r[0], r[1]);
+    return r;
+  };
+}
+
 /** The module's cells: the captured numbers its compiled callbacks write, which the host
  *  keeps for this load. A file its library links reads and writes cell `k` as `cells[k]`. */
 const cells = new Proxy({}, {
@@ -1098,15 +1108,22 @@ const evalRegistry = Object.freeze({
 
 const MAX_LOGS = 1000;
 
-/** Runs `fn`, the eval's code, with `luna`; resolves to the JSON of `{ value, logs }`. */
-raw.script_eval = async function (fn) {
+/** Gives the browser any pending result to report; native calls can await it. */
+function scriptResult(value, finish, sync) {
+  if (sync) return value && typeof value.then === "function" ? value : finish(value);
+  return (async () => finish(await value))();
+}
+
+/** Runs `fn`, the eval's code, with `luna`; returns the JSON of `{ value, logs }`. */
+raw.script_eval = function (fn, sync) {
   const logs = [];
   const log = (prefix) => (...a) => { if (logs.length < MAX_LOGS) logs.push(prefix + line(a)); };
   globalThis.console = Object.freeze({
     log: log(""), info: log(""), debug: log(""), warn: log("warn: "), error: log("error: "),
   });
-  const value = await fn(Object.freeze({ registry: evalRegistry, api: anyApi(), invoke, Status }));
-  return JSON.stringify({ value: value === undefined ? null : value, logs }, bigints);
+  const value = fn(Object.freeze({ registry: evalRegistry, api: anyApi(), invoke, Status }));
+  const finish = (value) => JSON.stringify({ value: value === undefined ? null : value, logs }, bigints);
+  return scriptResult(value, finish, sync);
 };
 
 /** `luna.api` of eval code and tests: a wrapper over any table, exclusive entries too. */
@@ -1124,8 +1141,8 @@ function anyApi() {
 const shown = (v) => JSON.stringify(v, bigints) ?? String(v);
 
 /** Runs export `name` of test file `tests` with `t`; for "", lists its `test_*` exports.
- *  Resolves to JSON. */
-raw.script_test = async function (tests, name) {
+ *  Returns JSON. */
+raw.script_test = function (tests, name, sync) {
   if (name === "") {
     const names = Object.keys(tests).filter((k) => k.startsWith("test_") && typeof tests[k] === "function");
     return JSON.stringify(names);
@@ -1147,6 +1164,5 @@ raw.script_test = async function (tests, name) {
       throw new Error(`${message ? message + ": " : ""}${shown(actual)}, expected ${shown(expected)}`);
     },
   });
-  await tests[name](t);
-  return "null";
+  return scriptResult(tests[name](t), () => "null", sync);
 };

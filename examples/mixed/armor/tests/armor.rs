@@ -1,6 +1,6 @@
-//! `game.armor`, one module of Rust and TypeScript in one crate: the parts call each other as
+//! `game.armor`, one module of Rust and JavaScript in one crate: the parts call each other as
 //! Rust functions, declare into one contract, fault and reload together, and the Rust part runs
-//! in both forms of the TypeScript part.
+//! in both forms of the script part.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -8,13 +8,13 @@ use std::sync::OnceLock;
 use luna_app::{App, ModuleState};
 use luna_example_armor::{Armor, Regen, ts};
 use luna_script::testing::{compiled_calls, libraries_opened, trampolines};
-use luna_script::{Form, Library, ScriptHost, ScriptSettings};
+use luna_script::{Form, Library, ScriptHost};
 use serde_json::{Value, json};
 
 const MODULE: &str = "game.armor";
-const DAMAGE: &str = "armor.ts#load/system[game.armor.damage].run";
-const MITIGATE: &str = "armor.ts#load/capability[armor.damage.get]";
-const ABSORBED: &str = "armor.ts#absorbed";
+const DAMAGE: &str = "armor.js#load/system[game.armor.damage].run";
+const MITIGATE: &str = "armor.js#load/capability[armor.damage.get]";
+const ABSORBED: &str = "armor.js#absorbed";
 
 /// The crate's directory: the module's manifest, files and docs.
 fn crate_dir() -> PathBuf {
@@ -27,9 +27,9 @@ fn copy(test: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("docs/component")).unwrap();
     let files = [
-        "module.toml",
-        "armor.ts",
-        "armor.test.ts",
+        "armor.luna",
+        "armor.js",
+        "armor.test.js",
         "docs/zh-CN.docs.toml",
     ];
     let components = ["Armor", "Health", "Hit", "Regen"].map(|c| format!("docs/component/{c}.md"));
@@ -56,14 +56,11 @@ fn edit(dir: &Path, file: &str, from: &str, to: &str) {
 fn armor_in(dir: &Path, form: Form, before: impl FnOnce(&mut App)) -> Result<App, String> {
     let mut app = App::new();
     app.add_module(ScriptHost).unwrap();
-    // The interpreted form is the script on its engine, not the typed tier a build may turn on.
-    let host = app.registry.find_singleton(luna_script::MODULE).unwrap();
-    app.registry.get_mut::<ScriptSettings>(host).unwrap().jit = luna_script::JIT_OFF;
     before(&mut app);
     let library = Library::Linked(luna_example_armor::linked());
     luna_script::add_library(&mut app, MODULE, library);
     luna_script::set_form(&mut app, MODULE, form).unwrap();
-    luna_script::load(&mut app, dir.join("module.toml")).map_err(|e| e.to_string())?;
+    luna_script::load(&mut app, dir.join("armor.luna")).map_err(|e| e.to_string())?;
     Ok(app)
 }
 
@@ -181,7 +178,7 @@ fn rust_calls_an_exported_typescript_function_compiled_or_through_a_trampoline()
 fn a_rust_layout_is_a_typescript_handle_and_a_typescript_component_a_rust_struct() {
     for form in [Form::Compiled, Form::Interpreted] {
         let mut app = armor(form);
-        // The Rust part's layout, a handle the TypeScript reads entities' armor through.
+        // The Rust part's layout, a handle the script reads entities' armor through.
         let desc = app.registry.component_desc(id(&app, Armor::NAME)).unwrap();
         let rust: Value = serde_json::from_str(&Armor::descriptor()).unwrap();
         assert_eq!(json!(desc.size), rust["size"]);
@@ -190,7 +187,7 @@ fn a_rust_layout_is_a_typescript_handle_and_a_typescript_component_a_rust_struct
             json!({ "reduction": 0.25, "amount": 8 }),
         );
         assert_eq!(taken, Ok(json!({ "taken": 6 })));
-        // The TypeScript part's components, Rust structs of their layouts.
+        // The script part's components, Rust structs of their layouts.
         for (name, size) in [
             (ts::Health::NAME, size_of::<ts::Health>()),
             (ts::Hit::NAME, size_of::<ts::Hit>()),
@@ -218,7 +215,7 @@ fn a_component_declared_by_both_parts_with_different_layouts_is_a_conflict() {
         "export const Plate = component(\"game.armor::Armor\", { reduction: f32, worn: f32 });\n";
     edit(
         &dir,
-        "armor.ts",
+        "armor.js",
         "/** An entity's health",
         &format!("{other}/** An entity's health"),
     );
@@ -226,7 +223,7 @@ fn a_component_declared_by_both_parts_with_different_layouts_is_a_conflict() {
     let out = dir.join("out");
     std::fs::create_dir_all(&out).unwrap();
     let src = crate_dir().join("src");
-    let built = luna_tsc::build_at(&dir.join("module.toml"), Some(&src), &out, None);
+    let built = luna_js2rs::build_at(&dir.join("armor.luna"), Some(&src), &out, None);
     let why = built.unwrap_err();
     assert!(
         why.starts_with("CONFLICT: component `game.armor::Armor`"),
@@ -243,7 +240,7 @@ fn a_component_declared_by_both_parts_with_different_layouts_is_a_conflict() {
     let one = "export const Plate = component(\"game.armor::Armor\", { reduction: f32 });\n";
     edit(
         &same,
-        "armor.ts",
+        "armor.js",
         "/** An entity's health",
         &format!("{one}/** An entity's health"),
     );
@@ -255,7 +252,7 @@ fn a_component_declared_by_both_parts_with_different_layouts_is_a_conflict() {
 
 #[test]
 fn typescript_to_rust_to_typescript_in_one_call_is_allowed() {
-    // TypeScript's handler calls Rust's `mitigate`, which calls TypeScript's `absorbed`, in one
+    // The script's handler calls Rust's `mitigate`, which calls the script's `absorbed`, in one
     // call into the module: interpreted, all three cross the boundary.
     for (form, how) in [
         (Form::Interpreted, "interpreted"),
@@ -305,7 +302,7 @@ fn both_parts_register_into_one_contract_that_module_list_shows() {
                 "game.armor::Regen"
             ]
         );
-        // The Rust part's system writes the TypeScript part's `Health`.
+        // The Rust part's system writes the script part's `Health`.
         let e = armored(&mut app, 0.5, 50.0, 0.0);
         let regen = Regen { per_second: 120.0 };
         app.registry
@@ -344,7 +341,7 @@ fn a_reload_reloads_both_parts_and_migrates_changed_layouts() {
     let mut app = App::new();
     app.add_module(ScriptHost).unwrap();
     luna_script::add_library(&mut app, MODULE, Library::File(shared_library()));
-    luna_script::load(&mut app, dir.join("module.toml")).unwrap();
+    luna_script::load(&mut app, dir.join("armor.luna")).unwrap();
     let e = armored(&mut app, 0.5, 100.0, 10.0);
     app.update();
     assert_eq!(health(&app, e), 95.0);
@@ -354,7 +351,7 @@ fn a_reload_reloads_both_parts_and_migrates_changed_layouts() {
     // not: the Rust part registers it with that layout first, and the edited one conflicts.)
     edit(
         &dir,
-        "armor.ts",
+        "armor.js",
         "{ amount: f32 }",
         "{ amount: f32, pierce: f32 }",
     );
@@ -367,7 +364,7 @@ fn a_reload_reloads_both_parts_and_migrates_changed_layouts() {
     assert_eq!(app.registry.component_desc(hit).unwrap().size, 8);
     assert_eq!(read::<[f32; 2]>(&app, e, ts::Hit::NAME), [0.0, 0.0]);
     assert_eq!(health(&app, e), 95.0);
-    // Both parts run: the edited TypeScript interpreted, through the Rust part.
+    // Both parts run: the edited script interpreted, through the Rust part.
     assert_eq!(function(&mut app, DAMAGE)["form"], "stale");
     app.registry
         .insert_raw(e, &[(hit, bytes(&[10.0f32, 0.0]))])
@@ -394,7 +391,7 @@ fn the_interpreted_form_still_runs_the_rust_part() {
     // Without the library there is no Rust part, and the module does not load.
     let mut app = App::new();
     app.add_module(ScriptHost).unwrap();
-    let why = luna_script::load(&mut app, crate_dir().join("module.toml")).unwrap_err();
+    let why = luna_script::load(&mut app, crate_dir().join("armor.luna")).unwrap_err();
     assert!(why.to_string().contains("game.armor/rust"), "{why}");
 }
 
@@ -404,7 +401,7 @@ fn the_module_passes_its_tests_in_both_forms_with_equal_hashes() {
     let make = || {
         let mut app = App::new();
         app.add_module(ScriptHost).unwrap();
-        luna_script::load(&mut app, crate_dir().join("module.toml")).unwrap();
+        luna_script::load(&mut app, crate_dir().join("armor.luna")).unwrap();
         app
     };
     let checked =

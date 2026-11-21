@@ -33,7 +33,7 @@ fn a_library_built_from_the_module_as_it_is_loaded_runs_every_function_it_compil
     let (manifest, lib) = install("runs");
     let mut compiled = counter(&manifest, Some(Library::File(lib)));
     // The test library is written by hand; its build script writes the fingerprint of
-    // `counter.ts` and `lib/memory.ts` into its description.
+    // `counter.js` and `lib/memory.js` into its description.
     let listed = listed(&mut compiled, MODULE);
     assert_eq!(listed["library_error"], Value::Null, "{listed}");
     for key in COMPILED {
@@ -54,15 +54,41 @@ fn a_library_built_from_the_module_as_it_is_loaded_runs_every_function_it_compil
 #[test]
 fn a_library_built_by_another_compiler_is_stale() {
     let (manifest, lib) = install("compiler");
-    let mut app = luna_tsc::testing::with_compiler("another compiler", || {
+    let mut app = luna_js2rs::testing::with_compiler("another compiler", || {
         counter(&manifest, Some(Library::File(lib)))
     });
     all_stale(&mut app);
 }
 
-/// `counter.ts` with function `scaled` (and its doc comment) moved to the end of the file.
+#[test]
+fn a_library_with_an_old_description_reports_that_it_needs_a_rebuild() {
+    unsafe extern "C" fn old_description(out_len: *mut u32) -> *const u8 {
+        static DESCRIPTION: OnceLock<Vec<u8>> = OnceLock::new();
+        let d = DESCRIPTION.get_or_init(|| {
+            let lib = luna_app::NativeLibrary::linked(&luna_test_counter_library::linked().entries);
+            let mut d: Value = serde_json::from_slice(lib.compiled().unwrap()).unwrap();
+            let fields = d.as_object_mut().unwrap();
+            let version = fields.remove("luna_js2rs").unwrap();
+            fields.insert("luna_tsc".into(), version);
+            serde_json::to_vec(&d).unwrap()
+        });
+        unsafe { *out_len = d.len() as u32 };
+        d.as_ptr()
+    }
+
+    let (manifest, _) = install("old-description");
+    let mut linked = luna_test_counter_library::linked();
+    linked.entries.compiled = Some(old_description);
+    let mut app = counter(&manifest, Some(Library::Linked(linked)));
+    let listed = listed(&mut app, MODULE);
+    assert_eq!(listed["form"], "interpreted", "{listed}");
+    let why = listed["library_error"].as_str().unwrap_or_default();
+    assert!(why.contains("Rebuild it with luna-js2rs"), "{listed}");
+}
+
+/// `counter.js` with function `scaled` (and its doc comment) moved to the end of the file.
 fn move_scaled_down(manifest: &Path) {
-    let path = manifest.with_file_name("counter.ts");
+    let path = manifest.with_extension("js");
     let text = std::fs::read_to_string(&path).unwrap();
     let start = text.find("/** Counter `e`'s value times").unwrap();
     let end = start + text[start..].find("\n}\n").unwrap() + 3;
@@ -118,12 +144,12 @@ fn a_comment_a_space_or_an_edit_of_another_file_makes_the_whole_library_stale() 
     let edits = [
         (
             "comment",
-            "counter.ts",
+            "counter.js",
             body,
             "const v = value * gain; // scaled",
         ),
-        ("space", "counter.ts", body, "const v = value  * gain;"),
-        ("other", "lib/memory.ts", "export", "/* kept */ export"),
+        ("space", "counter.js", body, "const v = value  * gain;"),
+        ("other", "lib/memory.js", "export", "/* kept */ export"),
     ];
     for (name, file, from, to) in edits {
         let (manifest, lib) = install(name);
@@ -203,15 +229,108 @@ fn an_interpreted_caller_enters_a_compiled_helper_through_its_checked_entry() {
 }
 
 #[test]
+fn a_v8_checked_entry_packs_scalars_without_calling_javascript_buffer_methods_or_iterators() {
+    let name = "t.native_entry";
+    let code = r#"import { capability } from "luna";
+function pick(on, value) { return on ? value : 3; }
+function positive(value) { return value > 0; }
+const notes = [];
+function note(value) { notes.push(value); }
+function record(value) { note(value); }
+const early = pick(true, 11);
+
+export function load() {
+  capability({ id: "t.native_entry.seed", effects: "read_only", summary: "Calls the typed helpers." }, () => {
+    record(1);
+    return { value: pick(true, 1), positive: positive(1) };
+  });
+  capability({ id: "t.native_entry.check", effects: "read_only", summary: "Exercises the checked entry." }, () => {
+    const set = DataView.prototype.setFloat64;
+    const iterator = Array.prototype[Symbol.iterator];
+    DataView.prototype.setFloat64 = () => { throw new Error("the game replaced setFloat64"); };
+    Array.prototype[Symbol.iterator] = function () {
+      // The game changes the zero it sees when iterating an array.
+      if (this.length === 3 && Object.is(this[2], -0)) this[2] = 7;
+      return iterator.call(this);
+    };
+    try {
+      return { early, zero: Object.is(pick(true, -0), -0),
+        fallback: pick.call(undefined, true, "other type"), boxed: pick.call(undefined, new Boolean(false), 17),
+        positive: positive(-3), empty: record(5) === undefined, notes };
+    } finally {
+      Array.prototype[Symbol.iterator] = iterator;
+      DataView.prototype.setFloat64 = set;
+    }
+  });
+}
+"#;
+    let module = luna_js2rs::Module {
+        name: name.into(),
+        files: vec![("main.js".into(), code.into())],
+        contracts: vec![],
+        provides: vec![],
+    };
+    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
+    let built = luna_js2rs::testing::build(&module, &manifest).unwrap();
+    for key in ["main.js#pick", "main.js#positive", "main.js#record"] {
+        assert_eq!(
+            built.output.form(key),
+            Some(luna_js2rs::Form::Compiled),
+            "{key}"
+        );
+    }
+    let mut app = app();
+    luna_script::add_library(&mut app, name, Library::File(built.library));
+    let before = compiled_calls();
+    script(&mut app, name, "", code).unwrap();
+    assert_eq!(listed(&mut app, name)["backend"], "v8");
+    assert_eq!(compiled_calls(), before);
+    let r = app.invoke("t.native_entry.check", json!({})).unwrap();
+    assert_eq!(
+        r,
+        json!({ "early": 11, "zero": true, "fallback": "other type", "boxed": 17,
+                "positive": false, "empty": true, "notes": [5] })
+    );
+    assert_eq!(compiled_calls(), before + 3);
+}
+
+#[test]
+fn a_v8_checked_entry_throws_the_same_range_error_as_its_interpreted_body() {
+    let (manifest, _) = install("entry-fault");
+    let linked = Library::Linked(luna_test_counter_library::linked());
+    let fail = |app: &mut App| {
+        let args = json!({ "e": 7, "value": 4294967295u32, "gain": 2 });
+        app.invoke("counter_js.scaled", args)
+            .unwrap_err()
+            .to_string()
+    };
+    let mut compiled = counter(&manifest, Some(linked));
+    let before = compiled_calls();
+    let failed = fail(&mut compiled);
+    assert_eq!(compiled_calls(), before + 1);
+    assert!(
+        failed.contains("RangeError: counter 7 times 2 overflows u32"),
+        "{failed}"
+    );
+    let interpreted = fail(&mut counter(&manifest, None));
+    assert_eq!(first_two_lines(&failed), first_two_lines(&interpreted));
+}
+
+#[test]
 fn an_argument_of_another_type_runs_the_interpreted_body() {
     let (manifest, lib) = install("mismatch");
-    let mut app = counter(&manifest, Some(Library::File(lib)));
-    let before = compiled_calls();
-    let args = json!({ "e": "abc", "value": 4294967295u32, "gain": 2 });
-    let r = app.invoke("counter_js.scaled", args);
-    let why = format!("{r:?}");
-    assert!(why.contains("counter abc times 2 overflows u32"), "{why}");
-    assert_eq!(compiled_calls(), before);
+    for l in [
+        Library::File(lib),
+        Library::Linked(luna_test_counter_library::linked()),
+    ] {
+        let mut app = counter(&manifest, Some(l));
+        let before = compiled_calls();
+        let args = json!({ "e": "abc", "value": 4294967295u32, "gain": 2 });
+        let r = app.invoke("counter_js.scaled", args);
+        let why = format!("{r:?}");
+        assert!(why.contains("counter abc times 2 overflows u32"), "{why}");
+        assert_eq!(compiled_calls(), before);
+    }
 }
 
 #[test]
@@ -231,14 +350,19 @@ fn a_compiled_function_calls_an_interpreted_one_in_a_subdirectory_through_the_tr
 #[test]
 fn a_trampoline_that_enters_another_checked_entry_keeps_the_outer_arguments() {
     let (manifest, lib) = install("relayed");
-    let mut app = counter(&manifest, Some(Library::File(lib)));
-    let (calls, jumps) = (compiled_calls(), trampolines());
-    let r = app
-        .invoke("counter_js.relayed", json!({ "a": 1, "b": 2 }))
-        .unwrap();
-    assert_eq!(r, json!({ "v": 3 }));
-    // `relayed`, and the `scaled` that `relay` enters from the trampoline.
-    assert_eq!((compiled_calls(), trampolines()), (calls + 2, jumps + 1));
+    for l in [
+        Library::File(lib),
+        Library::Linked(luna_test_counter_library::linked()),
+    ] {
+        let mut app = counter(&manifest, Some(l));
+        let (calls, jumps) = (compiled_calls(), trampolines());
+        let r = app
+            .invoke("counter_js.relayed", json!({ "a": 1, "b": 2 }))
+            .unwrap();
+        assert_eq!(r, json!({ "v": 3 }));
+        // `relayed`, and the `scaled` that `relay` enters from the trampoline.
+        assert_eq!((compiled_calls(), trampolines()), (calls + 2, jumps + 1));
+    }
 }
 
 #[test]
@@ -262,7 +386,7 @@ fn a_fault_in_compiled_code_names_the_typescript_file_line_and_column() {
         compiled.starts_with("PANIC: RangeError: counter "),
         "{compiled}"
     );
-    assert!(compiled.contains("at scaled (counter.ts:"), "{compiled}");
+    assert!(compiled.contains("at scaled (counter.js:"), "{compiled}");
     assert_eq!(first_two_lines(&compiled), first_two_lines(&interpreted));
 }
 
@@ -456,7 +580,8 @@ fn a_sandboxed_app_never_opens_the_library() {
 
 /// A description for another module.
 unsafe extern "C" fn other_module(out_len: *mut u32) -> *const u8 {
-    const D: &str = r#"{"luna_tsc": 0, "build": "1", "module": "example.other", "functions": []}"#;
+    const D: &str =
+        r#"{"luna_js2rs": 0, "build": "1", "module": "example.other", "functions": []}"#;
     unsafe { *out_len = D.len() as u32 };
     D.as_ptr()
 }
@@ -611,9 +736,7 @@ fn a_checked_entry_with_scalar_arguments_costs_at_most_1_us() {
     let before = compiled_calls();
     let entry = us_per_call(&mut compiled);
     let interpreted = us_per_call(&mut counter(&manifest, None));
-    println!(
-        "scaled from QuickJS-NG: {entry:.3} us through its checked entry, {interpreted:.3} us interpreted"
-    );
+    println!("{entry:.3} us through its checked entry, {interpreted:.3} us interpreted");
     assert!(compiled_calls() >= before + 5_000_000);
     assert!(entry <= 1.0, "a checked entry costs {entry:.3} us");
 }

@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::marker::PhantomData;
-use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use luna_abi::status;
@@ -165,21 +165,90 @@ pub(crate) struct Shared {
     cells: OnceLock<Box<[AtomicU64]>>,
     /// The components the module's Rust part registered in this load, by id.
     pub(crate) rust: Mutex<Vec<u32>>,
+    /// For a sandboxed module, the bytes the names it may still add to the Registry may take,
+    /// shared with its replicas.
+    names: Option<Arc<AtomicUsize>>,
+    /// Whether the module may compile strings with a function constructor.
+    pub(crate) strings: bool,
+    /// The `luna.i18n` language the module's load saw, which its replicas' loads see.
+    load_language: Mutex<Option<String>>,
 }
 
 impl Shared {
-    pub(crate) fn new(module: &str, invoke: Vec<String>) -> Shared {
+    /// The state of module `module`, which `sandboxed` limits to [`NAME_BYTES`] of names.
+    pub(crate) fn new(module: &str, invoke: Vec<String>, sandboxed: bool, strings: bool) -> Shared {
         Shared {
             module: module.to_string(),
             invoke,
+            strings,
+            names: sandboxed.then(|| Arc::new(AtomicUsize::new(NAME_BYTES))),
             ..Shared::default()
         }
+    }
+
+    /// The active language of `luna.i18n` in the Registry the call in progress reads; `en`
+    /// without the module, or outside a call. A replica's load sees the language the module's
+    /// own load saw, so the two make the same things.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn language(&self) -> String {
+        let p = self.scope.load(Ordering::Acquire) as *mut Scope;
+        let loaded = || self.load_language.lock().unwrap().clone();
+        // SAFETY: as in `call`.
+        match unsafe { p.as_mut() } {
+            Some(Scope::Replay { registry, .. }) => loaded().unwrap_or_else(|| {
+                // SAFETY: see `Scope::Chunk::registry`.
+                luna_i18n::language(unsafe { &**registry })
+            }),
+            Some(scope @ Scope::Load { .. }) => {
+                let language = luna_i18n::language(scope.reader());
+                *self.load_language.lock().unwrap() = Some(language.clone());
+                language
+            }
+            Some(scope) => luna_i18n::language(scope.reader()),
+            None => "en".into(),
+        }
+    }
+
+    /// The bytes the names the module added since the last call take, for its engine to
+    /// charge.
+    /// Lets `name` into the Registry that `sc` changes, where it adds `size` of that Registry:
+    /// refused past [`MAX_NAME`] bytes, and for a sandboxed module past what is left of its
+    /// [`NAME_BYTES`]. What it adds is kept for the engine to charge.
+    fn name(
+        &self,
+        sc: &mut Scope,
+        name: &str,
+        size: impl FnOnce(&Registry) -> usize,
+    ) -> Result<(), Fail> {
+        if name.len() > MAX_NAME {
+            let why = format!("a name is at most {MAX_NAME} bytes, and is {}", name.len());
+            return Err((status::INVALID, why));
+        }
+        if !matches!(sc, Scope::Load { .. } | Scope::Invoke { .. }) {
+            return Ok(());
+        }
+        let size = size(sc.reader());
+        if let Some(left) = &self.names {
+            let room = left.try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+                left.checked_sub(size)
+            });
+            if room.is_err() {
+                let why = format!(
+                    "the names the module added to the Registry would take more than {} KiB",
+                    NAME_BYTES / 1024
+                );
+                return Err((status::LIMIT, why));
+            }
+        }
+        Ok(())
     }
 
     /// The state of a replica of the same module: the same module name, grants and tables.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn sibling(&self) -> Shared {
-        let s = Shared::new(&self.module, self.invoke.clone());
+        let mut s = Shared::new(&self.module, self.invoke.clone(), false, self.strings);
+        s.names.clone_from(&self.names);
+        s.load_language = Mutex::new(self.load_language.lock().unwrap().clone());
         if let Some(apis) = self.apis.get() {
             let _ = s.apis.set(apis.clone());
         }
@@ -192,7 +261,7 @@ impl Shared {
     }
 
     /// The module's host and its library, while both are there.
-    fn library(&self) -> Option<(Arc<Host>, Arc<Linked>)> {
+    pub(crate) fn library(&self) -> Option<(Arc<Host>, Arc<Linked>)> {
         let host = self.host.get()?.upgrade()?;
         let library = host.library.get()?.clone();
         Some((host, library))
@@ -377,7 +446,7 @@ impl Scope<'_, '_> {
             let want = luna_app::reflect::describe(&d);
             if have.as_ref().map(crate::library::layout) != Some(crate::library::layout(&want)) {
                 let why = format!(
-                    "component `{}` is declared by the module's Rust part and by its TypeScript \
+                    "component `{}` is declared by the module's Rust part and by its script \
                      part with different layouts",
                     d.name
                 );
@@ -691,7 +760,8 @@ impl Scope<'_, '_> {
         if let Some(eval) = eval {
             crate::eval::check_invoke(app, eval, id)?;
         }
-        app.invoke(id, args).map(|v| v.to_string()).map_err(cap)
+        let result = app.invoke_for_scripts(id, args).map_err(cap)?;
+        Ok(result.to_string())
     }
 
     /// Runs `n` frames of a test's App, or with `fixed` `n` fixed steps.
@@ -1047,7 +1117,7 @@ impl Buf<'_> {
         self.len
     }
 
-    fn get(&self) -> &[u8] {
+    pub(crate) fn get(&self) -> &[u8] {
         if self.len == 0 {
             return &[];
         }
@@ -1238,10 +1308,28 @@ pub(crate) struct RawFn {
     pub(crate) name: &'static str,
     pub(crate) raw: Raw,
     pub(crate) args: &'static [Kind],
+    /// The host call can run script code while its caller waits.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub(crate) calls_out: bool,
 }
 
+/// The longest name `symbol()`, `singleton()` and `blob()` take, in bytes.
+const MAX_NAME: usize = 1024;
+
+/// What the names a sandboxed module adds to the Registry may take of it, by
+/// [`luna_ecs::name_size`]: the Registry keeps them for good.
+pub(crate) const NAME_BYTES: usize = 1 << 20;
+
 const fn f(name: &'static str, raw: Raw, args: &'static [Kind]) -> RawFn {
-    RawFn { name, raw, args }
+    RawFn {
+        name,
+        raw,
+        args,
+        calls_out: matches!(
+            raw,
+            Raw::ApiCall | Raw::InvokeCapability | Raw::Step | Raw::CallCompiled
+        ),
+    }
 }
 
 use Kind::{Bytes, Ids, Num, Text};
@@ -1373,9 +1461,20 @@ impl Shared {
             }
             Raw::RegisterComponent => num(&|sc| sc.register_component(a[0].text())),
             Raw::RegisterChannel => num(&|sc| sc.register_channel(a[0].text())),
-            Raw::BlobId => num(&|sc| sc.blob_id(a[0].text())),
-            Raw::Singleton => num(&|sc| sc.singleton(a[0].text())),
-            Raw::SymbolIntern => num(&|sc| sc.symbol_intern(a[0].text())),
+            Raw::BlobId => num(&|sc| {
+                let name = a[0].text();
+                let new = |r: &Registry| r.blob_id(name).map_or(luna_ecs::name_size(name), |_| 0);
+                self.name(sc, name, new)?;
+                sc.blob_id(name)
+            }),
+            Raw::Singleton => num(&|sc| {
+                self.name(sc, a[0].text(), |r| r.intern_size(a[0].text()))?;
+                sc.singleton(a[0].text())
+            }),
+            Raw::SymbolIntern => num(&|sc| {
+                self.name(sc, a[0].text(), |r| r.intern_size(a[0].text()))?;
+                sc.symbol_intern(a[0].text())
+            }),
             Raw::SymbolName => self.ret(|sc| sc.symbol_name(a[0].u32()), Ret::Text),
             Raw::RegisterSystem => num(&|sc| sc.register_system(a[0].text(), a[1].u32())),
             Raw::RegisterCapability => num(&|sc| sc.register_capability(a[0].text(), a[1].u32())),
@@ -1458,14 +1557,18 @@ impl Shared {
                 // which write the same buffers.
                 let args = args.get()[..(len.num() as usize).min(args.len())].to_vec();
                 let mut result = vec![0; out.len()];
-                let r = self.call_compiled(id.u32(), &args, &mut result);
-                if let Ret::Num(n) = r
-                    && n > 0.0
-                {
-                    let n = (n as usize).min(result.len());
-                    out.get_mut()[..n].copy_from_slice(&result[..n]);
+                match self.call_compiled(id.u32(), &args, &mut result) {
+                    Ok(Some(n)) => {
+                        let len = n.min(result.len());
+                        out.get_mut()[..len].copy_from_slice(&result[..len]);
+                        Ret::Num(n as f64)
+                    }
+                    Ok(None) => Ret::Undefined,
+                    Err((s, why)) => {
+                        *self.error.lock().unwrap() = why;
+                        Ret::Num(f64::from(s))
+                    }
                 }
-                r
             }
             Raw::Capture => self.capture(a[0].u32(), a[1].text()),
             Raw::CellGet => match self.cells().and_then(|c| c.get(a[0].u32() as usize)) {
@@ -1498,26 +1601,24 @@ impl Shared {
     }
 
     /// A checked entry's call of compiled function `id` in the call in progress: its result's
-    /// length in `out`, a negative status, or undefined when it is not linked and the
-    /// interpreted body runs.
-    fn call_compiled(&self, id: u32, args: &[u8], out: &mut [u8]) -> Ret {
+    /// length in `out`, or `None` when it is not linked and the interpreted body runs.
+    pub(crate) fn call_compiled(
+        &self,
+        id: u32,
+        args: &[u8],
+        out: &mut [u8],
+    ) -> Result<Option<usize>, Fail> {
         let p = self.current();
         // SAFETY: as in `call`.
         let (Some((host, library)), Some(scope)) = (self.library(), unsafe { p.as_mut() }) else {
-            return Ret::Undefined;
+            return Ok(None);
         };
         if library.function(id, scope.reader()).is_none() {
-            return Ret::Undefined;
+            return Ok(None);
         }
         let captures = self.captures.lock().unwrap().get(&id).cloned();
         let captures = captures.unwrap_or_default();
-        match library.call(&host, p, id, &captures, args, out) {
-            Ok(n) => Ret::Num(n as f64),
-            Err((s, why)) => {
-                *self.error.lock().unwrap() = why;
-                Ret::Num(f64::from(s))
-            }
-        }
+        library.call(&host, p, id, &captures, args, out).map(Some)
     }
 
     /// Keeps compiled helper `id`'s capture record, from the values `json` lists; undefined

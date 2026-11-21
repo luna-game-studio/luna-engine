@@ -20,7 +20,7 @@ fn demo() -> App {
     })
 }
 
-/// Builds `scripts/advanced_scene.ts` with one `script.eval`.
+/// Builds `scripts/advanced_scene.js` with one `script.eval`.
 fn build_advanced_scene(app: &mut App) {
     let host = app
         .registry
@@ -30,7 +30,7 @@ fn build_advanced_scene(app: &mut App) {
         .registry
         .get_mut::<luna::luna_script::ScriptSettings>(host);
     settings.unwrap().eval = 1;
-    let code = include_str!("../scripts/advanced_scene.ts");
+    let code = include_str!("../scripts/advanced_scene.js");
     let grants = json!({ "registry_write": ["*"], "invoke": ["physics"] });
     app.invoke("script.eval", json!({ "code": code, "grants": grants }))
         .unwrap();

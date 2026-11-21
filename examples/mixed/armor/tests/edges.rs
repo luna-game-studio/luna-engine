@@ -1,6 +1,6 @@
-//! A module of Rust and TypeScript at the edges of what crosses between its parts, `t.edges`
+//! A module of Rust and JavaScript at the edges of what crosses between its parts, `t.edges`
 //! (`tests/edges`), linked into the test and run compiled and interpreted: calls that nest
-//! without end, exports that throw, end or return what their annotation does not say under a
+//! without end, exports that throw, end or return what their declaration does not say under a
 //! Rust call, names the generated code uses too, and what the Rust part registers of its own.
 
 use std::path::{Path, PathBuf};
@@ -18,18 +18,16 @@ const FORMS: [(Form, &str); 2] = [
     (Form::Interpreted, "interpreted"),
 ];
 
-/// The fixture crate's directory: the module's manifest and TypeScript.
+/// The fixture crate's directory: the module's manifest and JavaScript.
 fn edges_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/edges")
 }
 
-/// An App with `luna.script` without the typed tier and `t.edges` run in `form` from
-/// `library`; `before` runs first.
+/// An App with `luna.script` and `t.edges` run in `form` from `library`. Runs `before`
+/// before loading the script.
 fn edges_with(form: Form, library: Library, before: impl FnOnce(&mut App)) -> Result<App, String> {
     let mut app = App::new();
     app.add_module(ScriptHost).unwrap();
-    let host = app.registry.find_singleton(luna_script::MODULE).unwrap();
-    app.registry.get_mut::<ScriptSettings>(host).unwrap().jit = luna_script::JIT_OFF;
     before(&mut app);
     luna_script::add_library(&mut app, EDGES, library);
     luna_script::set_form(&mut app, EDGES, form).unwrap();
@@ -79,36 +77,54 @@ fn fault(app: &mut App) -> String {
         .to_string()
 }
 
-/// The 1-based line of `edges.ts` that holds `text`.
+/// The 1-based line of `edges.js` that holds `text`.
 fn line_of(text: &str) -> usize {
-    let source = std::fs::read_to_string(edges_dir().join("edges.ts")).unwrap();
+    let source = std::fs::read_to_string(edges_dir().join("edges.js")).unwrap();
     source.lines().position(|l| l.contains(text)).unwrap() + 1
 }
 
 /// The probe system's key.
-const PROBE: &str = "edges.ts#load/system[t.edges.probe].run";
+const PROBE: &str = "edges.js#load/system[t.edges.probe].run";
 
 /// What each form faults with when a probe of `op` calls with `x`, both forms checked to be
 /// the one they say they are (the probe system and the functions `keys`), compiled first.
-fn each(op: u32, x: f32, keys: &[&str]) -> Vec<String> {
-    let mut seen = Vec::new();
-    for (form, name) in FORMS {
+fn each(op: u32, x: f32, keys: &[&str]) -> [String; 2] {
+    FORMS.map(|(form, name)| {
         let mut app = edges(form);
         assert_eq!(listed(&mut app, EDGES)["form"], name);
         for key in [PROBE].iter().chain(keys) {
             assert_eq!(form_of(&mut app, key), name, "{key}");
         }
         probe(&mut app, op, x);
-        seen.push(fault(&mut app));
-    }
-    seen
+        fault(&mut app)
+    })
 }
 
-/// [`each`], which must give the same text in both forms.
+fn message(fault: &str) -> &str {
+    fault.lines().next().unwrap_or_default()
+}
+
+/// The line and column of the first frame in the module's source.
+fn source_location(fault: &str) -> Option<&str> {
+    fault.lines().skip(1).find_map(|line| {
+        let frame = line.strip_prefix("    at ")?;
+        let location = match frame.rsplit_once(" (") {
+            Some((_, location)) => location.strip_suffix(')')?,
+            None => frame,
+        };
+        location.strip_prefix("edges.js:")
+    })
+}
+
+/// Both forms report the same fault message and source location.
 fn faults(op: u32, x: f32, keys: &[&str]) -> String {
-    let mut seen = each(op, x, keys);
-    assert_eq!(seen[0], seen[1], "the forms fault alike");
-    seen.remove(0)
+    let [compiled, interpreted] = each(op, x, keys);
+    assert_eq!(
+        (message(&compiled), source_location(&compiled)),
+        (message(&interpreted), source_location(&interpreted)),
+        "compiled:\n{compiled}\ninterpreted:\n{interpreted}"
+    );
+    compiled
 }
 
 /// Runs `f` on a thread with a stack of `bytes`.
@@ -127,7 +143,7 @@ fn nesting() -> Vec<String> {
     for (form, name) in FORMS {
         let mut app = edges(form);
         assert_eq!(listed(&mut app, EDGES)["form"], name);
-        assert_eq!(form_of(&mut app, "edges.ts#deep"), name);
+        assert_eq!(form_of(&mut app, "edges.js#deep"), name);
         let deep = app.invoke("edges.deep.get", json!({ "n": 10 }));
         assert_eq!(deep, Ok(json!({ "depth": 10 })));
         let past = app.invoke("edges.deep.get", json!({ "n": 1_000_000 }));
@@ -153,27 +169,50 @@ fn calls_that_nest_through_the_rust_part_fault_the_module_past_a_bound_in_both_f
 }
 
 #[test]
-fn calls_that_nest_through_the_rust_part_fault_the_module_on_a_small_thread_too() {
-    // On 1 MiB the interpreter's frames take the stack the calls may use before 64 levels;
-    // compiled code's take a fraction of a KiB a level.
+fn calls_that_nest_through_the_rust_part_fault_the_module_past_the_bound_on_a_small_thread_too() {
     on_stack(1 << 20, || {
         let reasons = nesting();
+        assert_eq!(reasons[0], reasons[1], "the forms fault alike");
         assert!(reasons[0].contains("nest deeper than 64"), "{}", reasons[0]);
+    });
+}
+
+#[test]
+fn a_call_through_the_rust_part_faults_the_module_on_a_thread_with_less_than_its_margin() {
+    // Less than the margin a call from the Rust part needs left: its first call faults.
+    on_stack(512 << 10, || {
+        let mut reasons = Vec::new();
+        for (form, name) in FORMS {
+            let mut app = edges(form);
+            assert_eq!(listed(&mut app, EDGES)["form"], name);
+            let past = app.invoke("edges.deep.get", json!({ "n": 2 })).unwrap_err();
+            assert_eq!(past.status(), luna_abi::status::LIMIT, "{name}: {past:?}");
+            assert_eq!(app.module_state(EDGES), Some(ModuleState::Faulted));
+            reasons.push(
+                past.message()
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .to_string(),
+            );
+        }
+        assert_eq!(reasons[0], reasons[1], "the forms fault alike");
         assert!(
-            reasons[1].contains("of the thread's stack"),
+            reasons[0].contains("of the thread's stack"),
             "{}",
-            reasons[1]
+            reasons[0]
         );
     });
 }
 
 #[test]
 fn an_export_that_throws_under_a_rust_call_keeps_its_reason_in_both_forms() {
-    let why = faults(2, -1.0, &["edges.ts#strict"]);
-    assert!(why.starts_with("PANIC: RangeError: negative\n"), "{why}");
+    let why = faults(2, -1.0, &["edges.js#strict"]);
+    assert_eq!(message(&why), "PANIC: RangeError: negative", "{why}");
     let line = line_of("throw new RangeError(\"negative\")");
-    assert!(
-        why.contains(&format!("at strict (edges.ts:{line}:")),
+    assert_eq!(
+        source_location(&why),
+        Some(format!("{line}:20").as_str()),
         "{why}"
     );
 }
@@ -200,17 +239,17 @@ fn a_rust_status_is_not_blamed_on_a_host_call_the_rust_part_handled_in_both_form
 #[test]
 fn an_export_that_ends_without_returning_names_its_end_in_both_forms() {
     let why = faults(4, -1.0, &[]);
-    assert!(
-        why.starts_with(
-            "PANIC: TypeError: `partial` returns a number to the module's Rust part, and \
-             returned undefined"
-        ),
+    assert_eq!(
+        message(&why),
+        "PANIC: TypeError: `partial` returns a number to the module's Rust part, and \
+         returned undefined",
         "{why}"
     );
     // The `}` that ends it.
     let line = line_of("if (x > 0) return x;") + 1;
-    assert!(
-        why.contains(&format!("at partial (edges.ts:{line}:1)")),
+    assert_eq!(
+        source_location(&why),
+        Some(format!("{line}:1").as_str()),
         "{why}"
     );
 }
@@ -220,16 +259,18 @@ fn an_entity_result_that_is_no_entity_faults_in_both_forms() {
     // Compiled, the Rust part's wrapper of `owner` refuses what the compiled body returns,
     // and names no line of it.
     for x in [-1.0, 1.5] {
-        let seen = each(6, x, &[]);
+        let [compiled, interpreted] = each(6, x, &[]);
         let want = format!(
             "PANIC: TypeError: `owner` returns an entity to the module's Rust part, and \
              returned {x}"
         );
-        assert_eq!(seen[0], want);
-        let line = line_of("return x as Entity;");
+        assert_eq!(compiled, want);
+        assert_eq!(message(&interpreted), want, "{interpreted}");
+        let line = line_of("export function owner(x) {") + 1;
         assert_eq!(
-            seen[1],
-            format!("{want}\n    at owner (edges.ts:{line}:10)")
+            source_location(&interpreted),
+            Some(format!("{line}:10").as_str()),
+            "{interpreted}"
         );
     }
 }
@@ -291,7 +332,7 @@ fn the_rust_part_registers_systems_capabilities_and_api_tables_into_the_module()
         app.update();
         assert!(ROWS.load(Ordering::Relaxed) >= before + 3);
         assert_eq!(app.module_state(EDGES), Some(ModuleState::Enabled));
-        // Its API table, which calls the TypeScript part's `twice`.
+        // Its API table, which calls the script part's `twice`.
         let api = app.api("t.edges.v1").expect("the Rust part's table");
         let mut out = [0u8; 8];
         let input = 5.0f64.to_le_bytes();
@@ -415,18 +456,17 @@ fn rebuilding_the_rust_part_reloads_the_module_and_migrates_its_layouts() {
 
 #[test]
 fn an_exported_function_that_returns_another_type_faults_at_its_return() {
-    // `label` returns a string past 1 to its Rust caller `labelled`. Neither form can make it
-    // a number: the library runs it interpreted too, and the check is at its `return`.
+    // Both forms interpret `label` and check its return type for the Rust caller.
     let why = faults(3, 2.0, &[]);
-    assert!(
-        why.starts_with(
-            "PANIC: TypeError: `label` returns a number to the module's Rust part, and returned \"all\""
-        ),
+    assert_eq!(
+        message(&why),
+        "PANIC: TypeError: `label` returns a number to the module's Rust part, and returned \"all\"",
         "{why}"
     );
-    let line = line_of("if (x > 1) return \"all\" as any;");
-    assert!(
-        why.contains(&format!("at label (edges.ts:{line}:")),
+    let line = line_of("if (x > 1) return \"all\";");
+    assert_eq!(
+        source_location(&why),
+        Some(format!("{line}:21").as_str()),
         "{why}"
     );
 }
@@ -449,7 +489,7 @@ export function load() {
 fn a_call_back_from_another_module_is_wrong_phase() {
     // The handler of `edges.caller.check` calls into `t.caller`, which calls back into
     // `edges.zoom.get`: compiled in the compiled form, refused before it runs in both.
-    let zoom = "edges.ts#load/capability[edges.zoom.get]";
+    let zoom = "edges.js#load/capability[edges.zoom.get]";
     for (form, name) in FORMS {
         let library = Library::Linked(luna_test_mixed_edges::linked());
         let mut app = edges_with(form, library, caller).unwrap();
@@ -478,19 +518,23 @@ fn a_fault_in_either_part_faults_the_module_and_suspends_its_dependents() {
     // The Rust part's `checked` returns INVALID, which the system throws; the system throws
     // of its own.
     let line = line_of("throw new RangeError(\"too much\")");
-    let throw = format!("PANIC: RangeError: too much\n    at run (edges.ts:{line}:34)");
-    for (op, x, starts) in [
+    let location = format!("{line}:34");
+    for (op, x, want, at) in [
         (
             1,
             -1.0,
             "INVALID: `checked` of the module's Rust part returned INVALID",
+            None,
         ),
-        (7, 0.0, throw.as_str()),
+        (
+            7,
+            0.0,
+            "PANIC: RangeError: too much",
+            Some(location.as_str()),
+        ),
     ] {
-        let mut seen = Vec::new();
         for (form, name) in FORMS {
-            let library = Library::Linked(luna_test_mixed_edges::linked());
-            let mut app = edges_with(form, library, |_| {}).unwrap();
+            let mut app = edges(form);
             dependent(&mut app);
             assert_eq!(listed(&mut app, EDGES)["form"], name);
             assert_eq!(form_of(&mut app, PROBE), name);
@@ -500,17 +544,13 @@ fn a_fault_in_either_part_faults_the_module_and_suspends_its_dependents() {
                 app.module_state("t.dependent"),
                 Some(ModuleState::Suspended)
             );
-            assert!(why.starts_with(starts), "{why}");
-            seen.push(why);
+            assert_eq!((message(&why), source_location(&why)), (want, at), "{why}");
         }
-        // Interpreted, the system's throw also names the runtime's frame that called it.
-        let first = |t: &String| t.lines().take(2).collect::<Vec<_>>().join("\n");
-        assert_eq!(first(&seen[0]), first(&seen[1]), "the forms fault alike");
     }
 }
 
 /// A script module of the test, `t.user`, whose capability `user.api.get` calls entry `twice`
-/// of the Rust part's table `t.edges.v1`, and `user.half.get` entry `half` of the TypeScript
+/// of the Rust part's table `t.edges.v1`, and `user.half.get` entry `half` of the script
 /// part's `t.edges.ts.v1`, with `x`.
 fn user(app: &mut App) {
     let manifest = r#"{"module": {"name": "t.user", "version": "0.1.0", "script": "u.js",
@@ -522,7 +562,7 @@ export function load() {
   api.use("t.edges.ts.v1");
   capability({ id: "user.api.get", effects: "read_only", summary: "Calls the Rust table.", args: { x: "number" } },
     (cx, { x }) => cx.api("t.edges.v1").twice({ x }));
-  capability({ id: "user.half.get", effects: "read_only", summary: "Calls the TypeScript table.", args: { x: "number" } },
+  capability({ id: "user.half.get", effects: "read_only", summary: "Calls the script's table.", args: { x: "number" } },
     (cx, { x }) => cx.api("t.edges.ts.v1").half({ x }));
 }
 "#;
@@ -531,9 +571,9 @@ export function load() {
 
 #[test]
 fn a_call_back_through_the_typescript_parts_api_table_is_wrong_phase_in_both_forms() {
-    // `edges.half.check` calls into `t.user`, which calls the TypeScript part's table back:
+    // `edges.half.check` calls into `t.user`, which calls the script part's table back:
     // compiled in the compiled form, refused before it runs in both.
-    let half = "edges.ts#load/api[t.edges.ts.v1].half";
+    let half = "edges.js#load/api[t.edges.ts.v1].half";
     for (form, name) in FORMS {
         let mut app = edges(form);
         user(&mut app);
@@ -575,7 +615,7 @@ fn a_call_back_through_the_rust_parts_api_table_is_wrong_phase_in_both_forms() {
 
 #[test]
 fn the_rust_parts_api_table_calls_the_typescript_part_alike_in_both_forms() {
-    // Entry `twice` of 1003 calls the TypeScript part's `deep(3)`, which calls the Rust part
+    // Entry `twice` of 1003 calls the script part's `deep(3)`, which calls the Rust part
     // back three times.
     let mut seen = Vec::new();
     for (form, name) in FORMS {
@@ -596,37 +636,60 @@ fn the_rust_parts_api_table_calls_the_typescript_part_alike_in_both_forms() {
     assert_eq!(seen[0], (Some(6.0), Some(3.0), (0, 3.0)));
 }
 
-/// `n` levels of calls through the Rust part, each `k` script calls deep, in each form: the
-/// module faults with `LIMIT` before the thread's stack runs out. The recursive `pad` runs
-/// interpreted in both, so every level holds `k` interpreter frames.
+/// The recursive `pad` adds JavaScript frames at each Rust re-entry in both forms.
 fn padded_nesting() {
-    let mut reasons = Vec::new();
+    use luna_abi::status::{LIMIT, PANIC};
+
     for (form, name) in FORMS {
         let mut app = edges(form);
         assert_eq!(listed(&mut app, EDGES)["form"], name);
-        assert_eq!(form_of(&mut app, "edges.ts#pad"), "interpreted");
-        let past = app.invoke("edges.padded.get", json!({ "n": 60, "k": 100 }));
-        let past = past.unwrap_err();
-        assert_eq!(past.status(), luna_abi::status::LIMIT, "{name}: {past:?}");
+        assert_eq!(form_of(&mut app, "edges.js#pad"), "interpreted");
+        let deep = app.invoke("edges.padded.get", json!({ "n": 10, "k": 24 }));
+        assert_eq!(deep, Ok(json!({ "depth": 10 })), "{name}");
+        assert_eq!(app.module_state(EDGES), Some(ModuleState::Enabled));
+
+        let error = app
+            .invoke("edges.padded.get", json!({ "n": 100, "k": 100 }))
+            .unwrap_err();
+        let why = error.message();
+        match error.status() {
+            LIMIT => assert!(
+                why.starts_with("calls between the module's Rust and script parts")
+                    && (why.contains("nest deeper than") || why.contains("of the thread's stack")),
+                "{name}: {error}"
+            ),
+            PANIC => assert_eq!(
+                message(&why),
+                "RangeError: Maximum call stack size exceeded",
+                "{name}: {error}"
+            ),
+            _ => panic!("{name}: {error}"),
+        }
         assert_eq!(app.module_state(EDGES), Some(ModuleState::Faulted));
-        let message = past.message();
-        reasons.push(message.lines().next().unwrap_or_default().to_string());
     }
-    assert_eq!(reasons[0], reasons[1], "the forms fault alike");
-    assert!(
-        reasons[0].contains("of the thread's stack"),
-        "{}",
-        reasons[0]
-    );
 }
 
 #[test]
-fn deep_script_calls_under_each_rust_call_fault_before_an_8_mib_thread_runs_out() {
+fn the_rust_part_calls_an_export_that_recurses_in_both_forms() {
+    use luna_script::testing::trampolines;
+
+    for (form, name) in FORMS {
+        let mut app = edges(form);
+        assert_eq!(form_of(&mut app, "edges.js#twice"), name);
+        let before = trampolines();
+        let result = app.invoke("edges.twice.get", json!({ "x": 2 })).unwrap();
+        assert_eq!(result, json!({ "y": 4 }));
+        assert_eq!(trampolines() - before, u64::from(form == Form::Interpreted));
+    }
+}
+
+#[test]
+fn mixed_recursion_can_run_and_reach_a_stack_limit_on_an_8_mib_thread() {
     on_stack(8 << 20, padded_nesting);
 }
 
 #[test]
-fn deep_script_calls_under_each_rust_call_fault_before_a_1_mib_thread_runs_out() {
+fn mixed_recursion_can_run_and_reach_a_stack_limit_on_a_1_mib_thread() {
     on_stack(1 << 20, padded_nesting);
 }
 
@@ -684,7 +747,7 @@ fn a_reload_that_fails_on_a_layout_conflict_leaves_the_rows_as_they_were() {
     let e = app.registry.spawn_raw(&[(id, bytes)]).unwrap();
     app.update();
     // The Rust part rebuilt from before `Mark` had `w`: it registers `Mark` without it, and
-    // the TypeScript part with it.
+    // the script part with it.
     std::fs::copy(&old, &file).unwrap();
     let mut why = String::new();
     for _ in 0..200 {

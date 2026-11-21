@@ -31,7 +31,8 @@ const PRUNE: &str = r#"(() => {
   });
   const time = "the luna-ecs::Time or luna-ecs::FixedTime clock (chunk.dt, chunk.step)";
   for (const [name, use] of [
-    ["Date", time], ["performance", time], ["setTimeout", "a system"], ["setInterval", "a system"],
+    ["Date", time], ["Temporal", time], ["performance", time],
+    ["setTimeout", "a system"], ["setInterval", "a system"],
     ["WeakRef", "Registry data"], ["FinalizationRegistry", "Registry data"],
     ["SharedArrayBuffer", "ArrayBuffer"], ["Atomics", null], ["eval", null], ["Function", null],
   ]) {
@@ -44,8 +45,7 @@ const PRUNE: &str = r#"(() => {
 
 /// `luna.math` (`runtime/math.js`): the body of a function that returns its functions. The
 /// runtime takes it from the raw function `math_source` and compiles it when a script first
-/// uses it (QuickJS-NG spends about a millisecond on it), or as it starts in a `platform`
-/// module, whose `Math` gets it.
+/// uses it, or as it starts in a `platform` module, whose `Math` gets it.
 pub(crate) const MATH: &str = include_str!("runtime/math.js");
 
 /// The global code every context runs before the runtime: the pruning, and in a module whose
@@ -72,10 +72,9 @@ export { handle, compiled, methods, enter, script, enumOf, cx, f64, view, out, o
 /// A JavaScript engine a script module runs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
-    /// QuickJS-NG: every build; the only one that sandboxes.
-    QuickJs,
-    /// The browser's JS engine, in a script realm of the page: the web build; trusted script
-    /// modules only.
+    /// V8 in native builds.
+    V8,
+    /// The browser's JS engine, in a script realm of the page.
     Browser,
 }
 
@@ -83,16 +82,21 @@ impl Backend {
     /// Its name in `script.list` and `LUNA_SCRIPT_BACKEND`.
     pub fn name(self) -> &'static str {
         match self {
-            Backend::QuickJs => "quickjs",
+            Backend::V8 => "v8",
             Backend::Browser => "browser",
         }
     }
 
     /// Whether this build has it.
     pub fn built(self) -> bool {
+        self.built_on(cfg!(target_arch = "wasm32"))
+    }
+
+    /// Whether the web build has it, when `web`, else a native build.
+    pub fn built_on(self, web: bool) -> bool {
         match self {
-            Backend::QuickJs => true,
-            Backend::Browser => cfg!(target_arch = "wasm32"),
+            Backend::V8 => !web,
+            Backend::Browser => web,
         }
     }
 }
@@ -102,36 +106,40 @@ thread_local! {
     pub(crate) static CHOSEN: Cell<Option<Backend>> = const { Cell::new(None) };
 }
 
-/// The backend a script module added now runs on. Sandboxed modules always run on QuickJS-NG;
-/// a trusted one runs on the backend `testing::with_backend` chose on this thread, else on
-/// `LUNA_SCRIPT_BACKEND` (`quickjs` or `browser`), else on the browser's engine in the web
-/// build, else on QuickJS-NG.
+/// The backend for this platform, as requested by `testing::with_backend` or
+/// `LUNA_SCRIPT_BACKEND` (`v8` or `browser`).
 pub(crate) fn choose(sandboxed: bool) -> Result<Backend, ModuleError> {
-    if sandboxed {
-        return Ok(Backend::QuickJs);
-    }
-    let backend = match CHOSEN.get() {
-        Some(b) => b,
+    let chosen = match CHOSEN.get() {
+        Some(b) => Some(b),
         None => match std::env::var("LUNA_SCRIPT_BACKEND").ok().as_deref() {
-            None | Some("") => [Backend::Browser, Backend::QuickJs]
-                .into_iter()
-                .find(|b| b.built())
-                .expect("QuickJS-NG is always built"),
-            Some("quickjs") => Backend::QuickJs,
-            Some("browser") => Backend::Browser,
+            None | Some("") => None,
+            Some("v8") => Some(Backend::V8),
+            Some("browser") => Some(Backend::Browser),
             Some(other) => {
                 return Err(ModuleError::Failed(format!(
-                    "LUNA_SCRIPT_BACKEND is `{other}`; it is `quickjs` or `browser`"
+                    "LUNA_SCRIPT_BACKEND is `{other}`; it is `v8` or `browser`"
                 )));
             }
         },
     };
-    if !backend.built() {
-        return Err(ModuleError::Failed(format!(
-            "the script backend `{}` is not built: it runs only in the web build (wasm32 in a \
-             browser)",
+    pick(cfg!(target_arch = "wasm32"), chosen, sandboxed).map_err(ModuleError::Failed)
+}
+
+/// The backend on the target. Sandboxed modules require native execution limits.
+pub(crate) fn pick(web: bool, chosen: Option<Backend>, sandboxed: bool) -> Result<Backend, String> {
+    if web && sandboxed {
+        return Err("sandboxed script modules require native V8 limits".into());
+    }
+    let backend = chosen.unwrap_or(if web { Backend::Browser } else { Backend::V8 });
+    if !backend.built_on(web) {
+        let why = match backend {
+            Backend::Browser => "it runs only in the web build (wasm32 in a browser)",
+            Backend::V8 => "it runs only in native builds",
+        };
+        return Err(format!(
+            "the script backend `{}` is not built: {why}",
             backend.name()
-        )));
+        ));
     }
     Ok(backend)
 }
@@ -202,11 +210,8 @@ pub(crate) trait Engine: Send + Sync {
     /// Runs `script.eval`'s code: evaluates module `entry` and hands its default export to the
     /// runtime's `script_eval`; returns the JSON of `{ value, logs }`. With `test`, `entry` is a
     /// script module's test file and the runtime's `script_test` runs its export `test` (or,
-    /// for "", lists its tests). Only QuickJS-NG runs them.
-    fn script_eval(&self, entry: &str, test: Option<&str>) -> Result<Option<String>, Fail> {
-        let _ = (entry, test);
-        Err((status::PANIC, "script.eval runs on QuickJS-NG only".into()))
-    }
+    /// for "", lists its tests).
+    fn script_eval(&self, entry: &str, test: Option<&str>) -> Result<Option<String>, Fail>;
     /// Calls interpreted function `function`, which the module's library calls by id, with
     /// `args` encoded by its parameters, nested in the call in progress; returns its encoded
     /// result.
@@ -215,11 +220,8 @@ pub(crate) trait Engine: Send + Sync {
         let why = "this script backend does not call interpreted functions from a module library";
         Err((status::WRONG_PHASE, why.into()))
     }
-    /// Refills a sandboxed module's fuel; engines without fuel ignore it.
-    fn refuel(&self) {}
     /// A fresh context of the same module on the same engine, with the same limits and the
-    /// same fuel, for a replica whose raw functions act on `shared`; `None` for an engine that
-    /// runs parallel systems serially.
+    /// replica's own raw state. Engines that run parallel systems serially return `None`.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     fn replica(&self, shared: Arc<Shared>) -> Option<Result<Box<dyn Engine>, String>> {
         let _ = shared;
@@ -234,10 +236,13 @@ pub(crate) fn engine(
     shared: Arc<Shared>,
     sandbox: Option<&Limits>,
 ) -> Result<Box<dyn Engine>, String> {
+    #[cfg(target_arch = "wasm32")]
+    let _ = sandbox;
     match backend {
-        Backend::QuickJs => Ok(Box::new(crate::quickjs::QuickJs::new(
-            program, shared, sandbox,
-        )?)),
+        #[cfg(not(target_arch = "wasm32"))]
+        Backend::V8 => Ok(Box::new(crate::v8::V8::new(program, shared, sandbox)?)),
+        #[cfg(target_arch = "wasm32")]
+        Backend::V8 => Err("V8 is not built".into()),
         #[cfg(target_arch = "wasm32")]
         Backend::Browser => Ok(Box::new(crate::web::Browser::new(program, shared)?)),
         #[cfg(not(target_arch = "wasm32"))]

@@ -20,7 +20,7 @@ pub(crate) struct ContractModule {
     pub(crate) apis: Vec<(String, Value)>,
 }
 
-pub(crate) use luna_tsc::{api_name, data_name};
+pub(crate) use luna_js2rs::{api_name, data_name};
 
 impl ContractModule {
     pub(crate) fn new(registry: &Registry, exports: &ModuleExports) -> ContractModule {
@@ -64,14 +64,14 @@ impl ContractModule {
 
     /// The contract as the compiler takes it, of module `module`: what a module that imports
     /// it is typed against.
-    pub(crate) fn typed(&self, module: &str) -> luna_tsc::Contract {
+    pub(crate) fn typed(&self, module: &str) -> luna_js2rs::Contract {
         let pair = |(n, _, d): &(String, u32, Value)| (n.clone(), d.clone());
-        luna_tsc::Contract {
+        luna_js2rs::Contract {
             module: module.to_string(),
             components: self.components.iter().map(pair).collect(),
             channels: self.channels.iter().map(pair).collect(),
             apis: self.apis.clone(),
-            functions: Vec::new(),
+            ..luna_js2rs::Contract::default()
         }
     }
 

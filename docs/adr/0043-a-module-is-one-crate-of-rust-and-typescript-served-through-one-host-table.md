@@ -29,3 +29,5 @@ We chose this because two modules per mixed feature, talking through API tables,
 ## Status
 
 Accepted 2026-11-14. Amends ADR 0022 (a script module may carry a library its host links) and ADR 0023 (on the web, a compiled module's library is linked into the engine's wasm build like a source module). Design: `docs/design/compiled-scripts.md`.
+
+Amended by ADR 0055 (2026-11-16): a module's script part is JavaScript (written so, or compiled from TypeScript by the author's tool), and a script-only module that is not compiled is a manifest and `.js` files. The functions of the entry file that the Rust part calls are declared in the Rust part with their parameter and result types; their annotations in a TypeScript source are no longer read.

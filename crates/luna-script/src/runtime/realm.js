@@ -1,5 +1,5 @@
-// The page side of the browser backend: one script realm per script module load, a hidden
-// same-origin iframe whose global object is pruned without touching the page's. The engine module
+// The page side of the browser backend: one script realm per module load or debugging eval, a
+// hidden same-origin iframe whose globals are pruned without touching the page's. The engine module
 // defines the module's files in it as functions (`esm.rs`), calls the runtime's entry points
 // through the functions exported here (numbers only on the per-frame paths), and the runtime's
 // raw functions call the engine module's exports with their arguments copied into its memory.
@@ -101,6 +101,25 @@ export function luna_realm_call(id, what, index, text) {
   }
 }
 
+/** Runs a debugging eval or a script module test; keeps its JSON result or exception. */
+export function luna_realm_eval(id, entry, test) {
+  const r = realms[id];
+  try {
+    const ns = require(r, entry);
+    const out = test === undefined
+      ? r.raw.script_eval(ns.default, true)
+      : r.raw.script_test(ns, test, true);
+    if (typeof out !== "string") {
+      if (out instanceof r.w.Promise) out.catch(() => {});
+      return pending(r);
+    }
+    r.out = out;
+    return 0;
+  } catch (e) {
+    return fail(r, e);
+  }
+}
+
 /** What the last call left: its result's JSON, or its exception's. */
 export function luna_realm_take(id) {
   const r = realms[id], out = r.out;
@@ -146,6 +165,7 @@ export function luna_realm_serve(id, table, entry, input, inputLen, output, outp
 export function luna_realm_drop(id) {
   const r = realms[id];
   if (!r) return;
+  r.exports = null;
   r.frame.remove();
   realms[id] = null;
 }
@@ -159,13 +179,20 @@ function pending(r) {
 
 function fail(r, e) {
   if (e !== null && (typeof e === "object" || typeof e === "function")) {
-    const lines = String(e.stack ?? "").split("\n");
+    // Diagnostic properties can run script while the bridge is reporting a failure.
+    const read = (get, fallback) => {
+      try { return get(); } catch { return fallback; }
+    };
+    const name = read(() => String(e.name ?? "Error"), "Error");
+    const message = read(() => String(e.message ?? ""), "could not read the exception's message");
+    const lines = read(() => String(e.stack ?? ""), "").split("\n");
     const host = lines.findIndex((l) => l.includes(HERE));
+    const status = read(() => e.status, null);
     r.out = JSON.stringify({
-      name: String(e.name ?? "Error"),
-      message: String(e.message ?? ""),
+      name,
+      message,
       stack: (host < 0 ? lines : lines.slice(0, host)).join("\n"),
-      status: typeof e.status === "number" ? e.status : null,
+      status: typeof status === "number" ? status : null,
     });
   } else {
     let text;
@@ -190,8 +217,10 @@ function views(r) {
  *  engine writes some, such as `read_component`'s record). A NaN result means a text, bytes or
  *  events result waits in the engine. */
 function shim(r, index, kinds) {
-  const ex = r.exports, w = r.w;
   return function (...args) {
+    const ex = r.exports;
+    // A callback that returned a promise may resume after the realm's host was dropped.
+    if (!ex) throw new r.w.Error("the script realm was closed");
     const a = [0, 0, 0, 0], n = [0, 0, 0, 0];
     for (let k = 0; k < kinds.length; k++) {
       const v = args[k];

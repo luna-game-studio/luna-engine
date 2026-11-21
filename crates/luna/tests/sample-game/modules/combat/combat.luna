@@ -1,0 +1,4 @@
+// The sample game's combat, in JavaScript: its entry file is `combat.js` beside it.
+[module game.combat]
+version = "0.1.0"
+contract.components = [game.combat::Health]

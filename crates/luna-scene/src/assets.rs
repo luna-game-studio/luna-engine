@@ -1602,7 +1602,9 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           presets and settings never ship. A native package's compiled modules \
                           (and module crates of Rust and TypeScript) ship their libraries, which \
                           `luna-module build` put below `.luna-cache/libraries/<profile>/`, in \
-                          `modules/` beside the pack; a web build links them in. Imports reuse \
+                          `modules/` beside the pack. Web packages and native packages with \
+                          `linked_modules = true` use the libraries linked into the game binary. \
+                          Imports reuse \
                           the import cache's entries whose key matches. Returns `{output, \
                           entries, imported, libraries, languages, fonts, lacking}`: the pack's \
                           path, its entry count, the sources whose importer ran, the libraries \
@@ -1616,7 +1618,9 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           NOT_FOUND for an unknown package; INVALID for errors in it or the files \
                           it ships, a library that is not built, or a compiled module's library \
                           that is not of the module as it is (stale: built from other files or \
-                          contracts); FAILED in the browser, which has no project files."
+                          contracts); \
+                          FAILED in the browser, which \
+                          has no project files."
                 .into(),
             keywords: ["asset", "pack", "package", "cook", "build", "export", "lpk"]
                 .map(String::from)

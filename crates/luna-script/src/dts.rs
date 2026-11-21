@@ -205,7 +205,7 @@ fn rust_declarations(app: &mut App, module: &str, rust: &Value) -> String {
             .map(|p| {
                 // A Rust name that JavaScript reserves names no TypeScript parameter.
                 let name = p[0].as_str().unwrap_or_default();
-                let reserved = luna_tsc::rust::RESERVED.contains(&name);
+                let reserved = luna_js2rs::rust::RESERVED.contains(&name);
                 let name = if reserved {
                     format!("{name}_")
                 } else {
@@ -223,15 +223,42 @@ fn rust_declarations(app: &mut App, module: &str, rust: &Value) -> String {
             rust_type(&f["result"])
         );
     }
+    let exports = rust["exports"].as_array().into_iter().flatten();
+    let exports: Vec<String> = exports
+        .map(|e| {
+            let letter = |v: &Value| match v.as_str() {
+                Some("b") => "boolean",
+                Some("e") => "Entity",
+                Some("v") => "void",
+                _ => "number",
+            };
+            let params = e["params"].as_array().into_iter().flatten();
+            let params: Vec<String> = params
+                .map(|p| format!("{}: {}", p[0].as_str().unwrap_or_default(), letter(&p[1])))
+                .collect();
+            let name = e["name"].as_str().unwrap_or_default();
+            format!(
+                "//   export function {name}({}): {};\n",
+                params.join(", "),
+                letter(&e["result"])
+            )
+        })
+        .collect();
+    if !exports.is_empty() {
+        s += "\n// The functions of the script part that the Rust part calls, as it declares them with\n\
+              // `luna_abi::script_exports!`: the entry file exports each.\n";
+        s += &exports.concat();
+    }
     s
 }
 
 /// `luna.d.ts` and `<module>.d.ts` for every enabled module of `app`, `<module>/rust.d.ts`
 /// for the Rust part of each module crate of Rust and TypeScript, natively `lib.luna.d.ts`
 /// ([`LIB_LUNA_D_TS`]), and a `tsconfig.json` beside them that sets `"noLib": true`, lists
-/// `lib.luna.d.ts` and maps each module name to its declarations, by file name. A project's
-/// own `tsconfig.json` extends it and names its scripts in `include`, so `tsc --noEmit`
-/// reports the use of what scripts do not have.
+/// `lib.luna.d.ts` and maps each module name to its declarations, by file name. It carries
+/// types only, nothing about emitting: a module's own TypeScript project extends it (through
+/// the game's `tsconfig.base.json`) and its `tsc` writes the module's JavaScript, and a
+/// JavaScript module's `jsconfig.json` extends it for an editor's completion.
 pub fn declarations(app: &mut App) -> Vec<(String, String)> {
     let mut files = vec![("luna.d.ts".to_string(), LUNA_D_TS.to_string())];
     let modules = app.modules().into_iter();
@@ -273,9 +300,7 @@ pub fn declarations(app: &mut App) -> Vec<(String, String)> {
             "target": "ES2022",
             "module": "ES2022",
             "moduleResolution": "bundler",
-            "allowImportingTsExtensions": true,
             "strict": true,
-            "noEmit": true,
             "noLib": true,
             "types": [],
             "paths": paths,

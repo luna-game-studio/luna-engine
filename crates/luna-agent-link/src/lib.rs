@@ -2,8 +2,9 @@
 //! capabilities.
 //!
 //! [`AgentLink`] is an ordinary module. Its `First` system reads the bridge's requests and queues
-//! them at the invoke boundary (`luna_app::invoke_async`); its `Last` system sends the results
-//! that arrived from the previous boundary and tells the bridge when the catalog changed. So
+//! them at the invoke boundary (`luna_app::invoke_async`), which hands it each result as the
+//! host sees it (`ModuleContext::on_queued_result`) to send; its `Last` system tells the bridge
+//! when the catalog changed. So
 //! capabilities never run concurrently with the schedule, and any host that calls
 //! `App::update` (the platform runner, `luna_app_update` from C) serves agents.
 
@@ -23,10 +24,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use luna_app::{
-    CapError, CapabilityDesc, Effects, Example, InvokeResult, Module, ModuleContext, ModuleError,
-    ModuleManifest, catalog_async, catalog_version, invoke_async, invoke_result,
+    CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError, ModuleManifest,
+    catalog_async, catalog_version, invoke_async,
 };
-use luna_ecs::{Component, EventCursor, Registry, Stage};
+use luna_ecs::{Registry, Stage};
 use serde_json::{Value, json};
 
 use protocol::Request;
@@ -72,7 +73,6 @@ struct Conn {
     /// Queued requests by ticket: the connection and JSON-RPC id to answer, and whether the
     /// catalog was asked for (an invocation's output is wrapped as `{value}`).
     pending: HashMap<u64, (u64, Value, bool)>,
-    results: EventCursor,
 }
 
 #[cfg(feature = "module")]
@@ -88,8 +88,6 @@ impl Module for AgentLink {
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let url = format!("ws://127.0.0.1:{}", self.port);
-        let registry = ctx.registry();
-        let results = registry.channel_id(InvokeResult::NAME).unwrap();
         let link = Arc::new(Link {
             transport: transport::Transport::open(url.clone()),
             url,
@@ -97,9 +95,10 @@ impl Module for AgentLink {
                 current: None,
                 sent_version: 0,
                 pending: HashMap::new(),
-                results: registry.channel_cursor(results),
             }),
         });
+        let l = link.clone();
+        ctx.on_queued_result(move |ticket, result| answer(&l, ticket, result));
         let l = link.clone();
         ctx.capability(
             CapabilityDesc {
@@ -181,30 +180,28 @@ fn receive(link: &Link, registry: &mut Registry) {
     }
 }
 
-/// Answers the requests whose results arrived and announces a changed catalog.
+/// Answers the request queued as `ticket`, when it is the link's, with its result as the host
+/// sees it.
+fn answer(link: &Link, ticket: u64, result: &Result<Value, CapError>) {
+    let mut conn = link.conn.lock().unwrap();
+    let Some((c, id, catalog)) = conn.pending.remove(&ticket) else {
+        return;
+    };
+    if conn.current != Some(c) {
+        return;
+    }
+    let result = match result {
+        Ok(v) if catalog => Ok(v.clone()),
+        Ok(v) => Ok(json!({ "value": v })),
+        Err(e) => Err(protocol::rpc_error(e)),
+    };
+    link.transport
+        .send(c, protocol::reply(&id, result).to_string());
+}
+
+/// Announces a changed catalog.
 fn reply(link: &Link, registry: &mut Registry) {
     let mut conn = link.conn.lock().unwrap();
-    let results: Vec<(u64, Result<Value, CapError>)> = loop {
-        match registry.read_events(&mut conn.results) {
-            Ok(events) => break events.map(|e| invoke_result(&e)).collect(),
-            Err(m) => eprintln!("the agent link missed {} invocation results", m.lost),
-        }
-    };
-    for (ticket, result) in results {
-        let Some((c, id, catalog)) = conn.pending.remove(&ticket) else {
-            continue;
-        };
-        if conn.current != Some(c) {
-            continue;
-        }
-        let result = match result {
-            Ok(v) if catalog => Ok(v),
-            Ok(v) => Ok(json!({ "value": v })),
-            Err(e) => Err(protocol::rpc_error(&e)),
-        };
-        link.transport
-            .send(c, protocol::reply(&id, result).to_string());
-    }
     let version = catalog_version(registry);
     if let Some(c) = conn.current
         && conn.sent_version != version

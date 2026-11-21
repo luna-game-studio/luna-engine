@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use luna_ecs::{ChannelId, EventCursor};
-use luna_script::testing::{Backend, backends, with_backend};
+use luna_script::testing::{backends, with_backend};
 
 #[test]
 fn a_chunk_callback_reads_and_writes_columns_in_place() {
@@ -364,20 +364,6 @@ fn a_nan_a_platform_module_does_not_store_keeps_its_sign_and_payload() {
             }
         });
     }
-}
-
-#[test]
-fn a_nan_stored_in_a_column_has_the_engine_s_bits_in_a_module_neither_platform_nor_compiled() {
-    with_backend(Backend::QuickJs, || {
-        for rows in [1, 300] {
-            let [dst, marked, sent] = stored_nans("", rows, &[0; 16]);
-            // QuickJS-NG copies a NaN with its sign and payload, and negates the sign.
-            assert_eq!(dst, ["efbeadde0000f8ff3412c0ff00000000"], "{rows} rows");
-            assert_eq!(marked, ["efbeadde0000f87f3412c07f00000000"], "{rows} rows");
-            // A record's setters store the literal in every module.
-            assert_eq!(sent, [NAN_NAN], "{rows} rows");
-        }
-    });
 }
 
 /// `store` writes `Src`'s NaN in one field of each row, a different one from row to row, and

@@ -159,3 +159,26 @@ fn modern_client_discovers_and_calls_without_a_handshake() {
     let text = call["result"]["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("no engine connected"), "{text}");
 }
+
+#[test]
+fn the_instructions_say_script_eval_takes_javascript() {
+    let mut bridge = Bridge::spawn();
+    let init = bridge.request(
+        1,
+        "initialize",
+        json!({
+            "protocolVersion": "2025-11-25",
+            "capabilities": {},
+            "clientInfo": {"name": "test", "version": "0"}
+        }),
+    );
+    let text = init["result"]["instructions"].as_str().unwrap();
+    assert!(
+        text.contains(
+            "luna_invoke `script.describe` for the TypeScript declarations of a module, \
+             component or API table, then `script.eval` with JavaScript code"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("TypeScript code"), "{text}");
+}

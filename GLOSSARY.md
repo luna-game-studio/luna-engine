@@ -119,6 +119,10 @@ A Module whose build is static: compiled into the engine binary, disabled and re
 A Module whose build is native: a shared library loaded from a file at runtime through the Host API, and loaded, unloaded and reloaded while running. There are no wasm Hot Modules; scripts are the flexible, cross-platform extension.
 _Avoid_: DLL plugin, mod
 
+**Tooling Module**:
+A Module only tools use (an editor's, a build's), marked `tooling = true` in its Manifest: it loads like any other while developing, but a pack leaves it out of the game and refuses a packed Module that requires it.
+_Avoid_: Dev dependency, editor-only plugin
+
 **Host API**:
 The versioned, append-only function table through which a Hot Module reaches the Core; the C API is generated from the same description. The Script Host calls the Core directly for interpreted code and serves a Module Library's calls through the same table, with the same checks.
 _Avoid_: Engine API (for the host table)
@@ -153,7 +157,7 @@ The point after the last stage of a frame where the host runs queued capability 
 ## Scripting
 
 **Script Module**:
-A Module written in JavaScript (TypeScript, or another language a tool compiles to JavaScript): an entry file exporting `load`, a sidecar Manifest and the files beside them, loaded at runtime by the Script Host and reloaded live; the cross-platform way to extend luna, and on the web the only way to add code at runtime.
+A Module written in JavaScript (by hand, or compiled by the author's own tool from TypeScript or another language; luna loads only the `.js` files and their source maps): an entry file exporting `load`, a sidecar Manifest and the files beside them, loaded at runtime by the Script Host and reloaded live; the cross-platform way to extend luna, and on the web the only way to add code at runtime.
 _Avoid_: Script (for a whole module), behaviour, mod
 
 **Script Host**:
@@ -161,28 +165,28 @@ The Module `luna.script`, which adds Script Modules as Modules that require it a
 _Avoid_: Script engine (for the Module), VM (for the Module)
 
 **JavaScript Engine**:
-What runs a Script Module's JavaScript inside the Script Host: luna-js, luna's own, modeled on official QuickJS, for every script natively and for Sandboxed Modules and `script.eval` on the web; the browser's own for trusted Script Modules on the web. QuickJS-NG serves until luna-js replaces it.
+What runs JavaScript inside the Script Host. Native Script Modules and debug eval use V8. Trusted web Script Modules and synchronous web debug eval use the browser's engine.
 _Avoid_: VM, Backend (an RHI term), luna's engine (that is luna)
 
 **Linked Module**:
-A Module written for the shared-library path whose code is compiled into the engine's binary and registered at startup with the same Manifest and checks; how such Modules run on the web.
+A Module whose library is compiled into the game's binary and registered at startup with its Manifest. Native games can request this form; web games use it for compiled modules.
 _Avoid_: Static module (that is a Rust Module), built-in plugin
 
 **Contract Module**:
 The generated JavaScript module, named after a Module, through which a Script Module imports that Module's Components, Event Channels and API Tables.
 _Avoid_: Bindings module, typings
 
+**Generated Declarations**:
+The TypeScript declarations (`.d.ts`) luna writes for its runtime and for each Module's Contract Module and Rust part, from what the code registers; luna's whole TypeScript support, read by authors' tools to check TypeScript against luna.
+_Avoid_: Typings, type stubs
+
 **Trusted Module**:
 A Module the App's policy runs without a sandbox (static, native and linked Modules, and Script Modules while the policy trusts them; only then is a Script Module's Module Library opened); its Grants are still checked at every boundary.
 _Avoid_: Privileged module, unsafe module
 
 **Sandboxed Module**:
-A Script Module the App's policy does not trust: it runs with Fuel, a memory cap and a stack limit, and with fewer Grants by default. `script.eval` always runs sandboxed.
+A native Script Module that runs in V8 with the App's restricted Grants, a per-call deadline, a heap limit and a Registry name budget.
 _Avoid_: Untrusted module (for the running state), guest
-
-**Fuel**:
-The per-frame work budget of a Sandboxed Module; running out is `LIMIT` and faults the Module. A safety net against runaway code, not a gameplay budget.
-_Avoid_: Gas, instruction budget
 
 **Script Realm**:
 The separate JavaScript global object a trusted Script Module runs in on the web, one per load, from which non-deterministic globals are removed.
@@ -193,7 +197,7 @@ A second JavaScript context of a Script Module on another worker thread, for the
 _Avoid_: Worker module, clone
 
 **Script Test**:
-A `test_*` export of a Script Module's `*.test.ts` file: it drives a fresh App holding the Module through the Registry and the Module's Contract Module, and runs against the Module on every JavaScript engine the build has.
+A `test_*` export of a Script Module's `*.test.js` file: it drives a fresh App holding the Module through the Registry and the Module's Contract Module, and runs against the Module on every JavaScript engine the build has.
 _Avoid_: Unit test (for these)
 
 **Compiled Form**:
@@ -201,11 +205,11 @@ A Script Module run with its Module Library: the functions the compiler could ty
 _Avoid_: AOT module, native script
 
 **Module Library**:
-The one Rust crate of a Script Module: the Rust `luna-tsc` generated from its TypeScript and, in a Mixed Module, hand-written Rust, under one `luna_module!`; a shared library natively, linked into the engine's wasm module on the web.
+The one Rust crate of a Script Module. It uses the Rust `luna-js2rs` generates, its runtime `luna-js-rt` and, in a Mixed Module, hand-written Rust under one `luna_module!`. A native build can use a shared library or link the crate into the game. A web build links it into the engine's wasm module.
 _Avoid_: Script DLL, plugin library
 
 **Mixed Module**:
-A Module whose code is both TypeScript and hand-written Rust in one crate, with one Manifest, one Data Contract, calls both ways and one reload.
+A Module whose code is both JavaScript and hand-written Rust in one crate, with one Manifest, one Data Contract, calls both ways and one reload.
 _Avoid_: Hybrid module, two-part module
 
 **Fallback**:
@@ -227,10 +231,6 @@ _Avoid_: Callback, bridge
 **Module Cell**:
 A captured binding that compiled code reads and other code writes after it is initialised: a typed slot in a block the Script Host owns per load, reset by reload.
 _Avoid_: Global, static (for these)
-
-**Typed Tier**:
-The Script Host's JIT: at load it compiles the functions the compiler can type into machine code natively or WebAssembly on the web, linked by Fingerprint as a Module Library is. It never speculates; untyped code stays interpreted, and Sandboxed Modules never use it.
-_Avoid_: Baseline JIT, compile on save
 
 ## Scenes and gameplay
 

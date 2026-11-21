@@ -3,7 +3,7 @@ name = "luna-example-armor"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "An example module of Rust and TypeScript in one crate, game.armor: armor that takes a share of each hit off"
+description = "An example module of Rust and JavaScript in one crate, game.armor: armor that takes a share of each hit off"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -14,18 +14,18 @@ linked = []
 
 [dependencies]
 luna-abi = { path = "../../../crates/luna-abi" }
-luna-script-rt = { path = "../../../crates/luna-script-rt" }
+luna-js-rt = { path = "../../../crates/luna-js-rt" }
 
 [build-dependencies]
-# Compiles the TypeScript part, typed against the Rust part.
-luna-tsc = { path = "../../../crates/luna-tsc" }
+# Compiles the script part, typed against the Rust part.
+luna-js2rs = { path = "../../../crates/luna-js2rs" }
 
 [dev-dependencies]
 luna-app = { path = "../../../crates/luna-app" }
 luna-ecs = { path = "../../../crates/luna-ecs" }
 luna-script = { path = "../../../crates/luna-script" }
-# A module of Rust and TypeScript at the edges of what crosses between the parts, linked in.
+# A module of Rust and JavaScript at the edges of what crosses between the parts, linked in.
 luna-test-mixed-edges = { path = "tests/edges", features = ["linked"] }
 # Its build-time check of the layouts both parts declare.
-luna-tsc = { path = "../../../crates/luna-tsc" }
+luna-js2rs = { path = "../../../crates/luna-js2rs" }
 serde_json = "1"

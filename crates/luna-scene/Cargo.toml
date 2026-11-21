@@ -30,7 +30,7 @@ serde_json = "1"
 # The schemas of the files whose shape a Rust type gives.
 schemars = "1.2.3"
 # Whether a compiled module's library is of the module as it is, before a pack ships it.
-luna-tsc = { path = "../luna-tsc" }
+luna-js2rs = { path = "../luna-js2rs" }
 # A packaged native build maps its pack.
 memmap2.workspace = true
 

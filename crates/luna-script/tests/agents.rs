@@ -1,4 +1,4 @@
-//! `script.eval`: an agent's TypeScript runs at the invoke boundary in a fresh sandboxed
+//! `script.eval`: an agent's JavaScript runs at the invoke boundary in a fresh sandboxed
 //! context, with the Registry, every API table and the capabilities its grants open.
 
 mod common;
@@ -111,7 +111,7 @@ fn eval_spawns_reads_back_and_returns_json() {
         &mut app,
         r#"
         import { Transform } from "luna.scene";
-        const e: number = luna.registry.spawn([[Transform, { translation: [1, 2, 3] }]]);
+        const e = luna.registry.spawn([[Transform, { translation: [1, 2, 3] }]]);
         luna.registry.set(e, Transform, { scale: [2, 2, 2] });
         console.log("spawned", e);
         console.warn({ big: 5n > 4n });
@@ -338,13 +338,15 @@ fn a_looping_eval_ends_with_limit_and_keeps_earlier_writes() {
         &format!(
             r#"import {{ N }} from "t.data";
                luna.registry.set({bits}, N, {{ value: 7 }});
+               await Promise.resolve();
                for (;;) {{}}"#
         ),
-        json!({ "fuel": 1_000_000 }),
+        json!({ "timeout_ms": 100 }),
     );
 
     let r = r.unwrap_err();
     assert_eq!(r.status(), status::LIMIT, "{r}");
+    assert!(r.message().contains("100 ms"), "{r}");
     assert_eq!(u32_of(&app, e, "t.data::N"), Some(7));
     assert_eq!(eval(&mut app, "return 3").unwrap()["value"], 3);
 }
@@ -357,9 +359,42 @@ fn an_eval_error_names_its_line() {
 
     assert_eq!(r.status(), status::PANIC, "{r}");
     assert!(r.message().contains("Error: no 1"), "{r}");
-    assert!(r.message().contains("eval.ts:2:"), "{r}");
+    assert!(r.message().contains("eval.js:2:7"), "{r}");
     let r = eval(&mut app, "return luna.registry.get(1, 2)").unwrap_err();
     assert_eq!(r.status(), status::INVALID, "{r}");
+}
+
+#[test]
+fn script_eval_runs_javascript() {
+    let mut app = eval_app();
+    let code = "const twice = (x) => 2 * x;\nreturn [twice(2), typeof luna.registry];";
+    let out = eval(&mut app, code).unwrap();
+    assert_eq!(out["value"], json!([4, "object"]));
+    // `lang` is no argument: it is not read.
+    let out = eval_with(&mut app, "return 1;", json!({ "lang": "ts" })).unwrap();
+    assert_eq!(out["value"], 1);
+}
+
+#[test]
+fn script_eval_with_typescript_syntax_is_a_syntax_error() {
+    let mut app = eval_app();
+    let r = eval(&mut app, "\nlet a: number = 1;\nreturn a;").unwrap_err();
+    assert_eq!(r.status(), status::INVALID, "{r}");
+    assert!(
+        r.message().contains("SyntaxError") && r.message().contains("eval.js:2:6"),
+        "{r}"
+    );
+}
+
+#[test]
+fn an_eval_s_positions_are_exact_on_its_first_line() {
+    let mut app = eval_app();
+    let r = eval(&mut app, "let a = 1; throw new Error(\"at \" + a);").unwrap_err();
+    assert!(r.message().contains("eval.js:1:18"), "{r}");
+    let r = eval(&mut app, "import { N } from \"t.none\"; return 1;").unwrap_err();
+    assert_eq!(r.status(), status::INVALID, "{r}");
+    let r = eval(&mut app, "let a = 1; let a = 2;").unwrap_err();
+    assert!(r.message().contains("eval.js:1:16"), "{r}");
 }
 
 #[test]
@@ -369,11 +404,99 @@ fn javascript_evals_keep_the_first_1000_log_lines() {
     let out = eval_with(
         &mut app,
         "for (let i = 0; i < 1500; i++) console.log(i); return 'done';",
-        json!({ "lang": "js" }),
+        json!({}),
     )
     .unwrap();
 
     let logs = out["logs"].as_array().unwrap();
     assert_eq!((logs.len(), &logs[999]), (1000, &json!("999")));
     assert_eq!(out["value"], "done");
+}
+
+#[test]
+fn script_eval_requires_positive_deadlines() {
+    let mut app = eval_app();
+    for timeout in [json!(0), json!(-1), json!(1.5), json!("1")] {
+        let r = eval_with(&mut app, "return 1", json!({ "timeout_ms": timeout })).unwrap_err();
+        assert_eq!(r.status(), status::INVALID, "{r}");
+        assert!(r.message().contains("`timeout_ms`"), "{r}");
+    }
+}
+
+#[test]
+fn script_eval_awaits_and_observes_its_grants() {
+    let mut app = eval_app();
+    data_module(&mut app, "t.a");
+    data_module(&mut app, "t.b");
+    set_eval_grants(&mut app, json!({ "registry_write": ["t.a"] }));
+    let e = spawn(&mut app, &[("t.a::N", &[0; 4]), ("t.b::N", &[0; 4])]);
+    let bits = e.to_bits();
+
+    let out = eval(
+        &mut app,
+        &format!(
+            r#"import {{ N }} from "t.a";
+               luna.registry.set({bits}, N, {{ value: 5 }});
+               console.log("set", 5);
+               await Promise.resolve();
+               return {{ read: luna.registry.get({bits}, N).value }};"#
+        ),
+    )
+    .unwrap();
+    assert_eq!(out, json!({ "value": { "read": 5 }, "logs": ["set 5"] }));
+
+    let write =
+        format!(r#"import {{ N }} from "t.b"; luna.registry.set({bits}, N, {{ value: 3 }});"#);
+    let r = eval(&mut app, &write).unwrap_err();
+    assert_eq!(r.status(), status::DENIED, "{r}");
+    assert_eq!(u32_of(&app, e, "t.a::N"), Some(5));
+    assert_eq!(u32_of(&app, e, "t.b::N"), Some(0));
+}
+
+#[test]
+fn an_eval_workload_that_exceeds_its_heap_returns_limit() {
+    let mut app = eval_app();
+    let code = "return Array.from({ length: 32 }, (_, page) => Array(128000).fill(page + 0.5));";
+    let r = eval_with(&mut app, code, json!({ "memory_mb": 8 })).unwrap_err();
+    assert_eq!(r.status(), status::LIMIT, "{r}");
+    assert!(r.message().contains("out of memory"), "{r}");
+    assert_eq!(eval(&mut app, "return 3").unwrap()["value"], 3);
+}
+
+#[test]
+fn an_eval_that_throws_an_object_whose_message_runs_away_is_limit() {
+    let mut app = eval_app();
+    let code = "throw { name: 'X', get message() { for (;;) {} } };";
+    let r = eval_with(&mut app, code, json!({ "timeout_ms": 100 })).unwrap_err();
+    assert_eq!(r.status(), status::LIMIT, "{r}");
+}
+
+#[test]
+fn an_import_between_statements_keeps_where_each_ends() {
+    let mut app = eval_app();
+    let code = "const v = \"abc\"\nimport { utf8 } from \"luna\"\n[0]\nreturn v";
+    assert_eq!(eval(&mut app, code).unwrap()["value"], "abc");
+    let code = "let a = 1\nimport \"luna\"\n-1\nreturn a";
+    assert_eq!(eval(&mut app, code).unwrap()["value"], 1);
+}
+
+#[test]
+fn eval_code_starting_with_a_hashbang_is_refused_saying_so() {
+    let mut app = eval_app();
+    let why = eval(&mut app, "#!/usr/bin/env luna\nreturn 1")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        why.contains("hashbang") && why.contains("eval code"),
+        "{why}"
+    );
+}
+
+#[test]
+fn an_eval_whose_code_takes_more_memory_to_read_than_it_has_hits_a_limit() {
+    let mut app = eval_app();
+    let code = "(() => 0);".repeat(150_000);
+    let why = eval_with(&mut app, &code, json!({ "memory_mb": 1 })).unwrap_err();
+    assert!(matches!(why, CapError::Limit(_)), "{why:?}");
+    assert!(why.to_string().contains("memory"), "{why}");
 }

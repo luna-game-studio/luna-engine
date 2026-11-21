@@ -1,18 +1,19 @@
-//! Writes what editors need to type-check the script modules in `<dir>`: `types/luna.d.ts`,
+//! Writes what editors need to complete the script modules in `<dir>`: `types/luna.d.ts`,
 //! `types/<module>.d.ts` for every module of the App, `types/lib.luna.d.ts` and
 //! `types/tsconfig.json`, which maps each module name to its declarations, and a
-//! `tsconfig.json` that extends it with the scripts.
+//! `jsconfig.json` that extends it with the JavaScript: completion only (`checkJs` off), and
+//! `noEmit`, so a `tsc -p` over it writes nothing beside a file of the author's.
 //!
 //! `cargo run -p luna-script --example luna-script-types -- <dir>`
 //!
 //! The App here is the script host, `luna.scene`, `luna.physics` and every script module in
-//! `<dir>` (a `module.toml` whose `[module]` table names a `script`); a game writes the same files
-//! from its own App with `luna_script::declarations`.
+//! `<dir>` (a `<stem>.luna` whose entry, its `script` or a `<stem>.js` beside it, is there); a
+//! game writes the same files from its own App with `luna_script::declarations`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use luna_app::{App, ModuleManifest, builtin_tags};
+use luna_app::App;
 use serde_json::json;
 
 /// The manifests of the script modules under `dir`.
@@ -25,20 +26,20 @@ fn manifests(dir: &Path, out: &mut Vec<PathBuf>) {
     for p in paths {
         if p.is_dir() {
             manifests(&p, out);
-        } else if p.file_name().is_some_and(|n| n == "module.toml") {
-            // A manifest that does not read is kept, so its load reports why.
-            let text = fs::read_to_string(&p).unwrap_or_default();
-            let manifest = ModuleManifest::from_text(&text, &builtin_tags());
-            if !matches!(manifest, Ok(m) if m.script.is_none()) {
-                out.push(p);
-            }
+        } else if p.extension().is_some_and(|e| e == "luna")
+            && luna_js2rs::entry(&p).is_ok_and(|e| p.with_file_name(e).is_file())
+        {
+            out.push(p);
         }
     }
 }
 
-/// The script host, `luna.scene`, `luna.physics` and every script module under `dir`; a module
-/// that fails to load is reported on stderr.
-pub fn app(dir: &Path) -> App {
+fn main() {
+    let Some(dir) = std::env::args().nth(1) else {
+        eprintln!("usage: luna-script-types <dir>");
+        std::process::exit(2);
+    };
+    let dir = Path::new(&dir);
     let mut app = App::new();
     app.add_module(luna_script::ScriptHost).unwrap();
     app.add_module(luna_scene::SceneModule).unwrap();
@@ -51,20 +52,6 @@ pub fn app(dir: &Path) -> App {
             eprintln!("{}: {e}", manifest.display());
         }
     }
-    app
-}
-
-#[allow(
-    dead_code,
-    reason = "the declarations test includes this file for `app`"
-)]
-fn main() {
-    let Some(dir) = std::env::args().nth(1) else {
-        eprintln!("usage: luna-script-types <dir>");
-        std::process::exit(2);
-    };
-    let dir = Path::new(&dir);
-    let mut app = app(dir);
 
     let types = dir.join("types");
     let mut modules = 0;
@@ -74,14 +61,15 @@ fn main() {
         fs::write(at, text).expect("write a declaration file");
         modules += usize::from(file.ends_with(".d.ts") && file != "lib.luna.d.ts");
     }
-    // The scripts below `dir`, typed by the declarations' own `tsconfig.json`.
-    let tsconfig = json!({
+    // The JavaScript below `dir`, completed from the declarations' own settings.
+    let jsconfig = json!({
         "extends": "./types/tsconfig.json",
-        "include": ["**/*.ts"],
+        "compilerOptions": { "checkJs": false, "noEmit": true },
+        "include": ["**/*.js"],
         "exclude": ["types"],
     });
-    let text = serde_json::to_string_pretty(&tsconfig).expect("JSON serializes") + "\n";
-    fs::write(dir.join("tsconfig.json"), text).expect("write tsconfig.json");
-    let at = dir.join("tsconfig.json");
+    let text = serde_json::to_string_pretty(&jsconfig).expect("JSON serializes") + "\n";
+    let at = dir.join("jsconfig.json");
+    fs::write(&at, text).expect("write jsconfig.json");
     println!("wrote {} and {modules} declaration files", at.display());
 }

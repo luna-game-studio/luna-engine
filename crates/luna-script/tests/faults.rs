@@ -97,9 +97,9 @@ impl Module for After {
     }
 }
 
-/// A sandboxed module whose system runs `body` over one row, with `limits` in its manifest.
-fn runaway(limits: &str, body: &str) -> App {
-    let mut app = sandboxed_app();
+/// A script module of `app` whose system runs `body` over one row, with `limits` in its
+/// manifest.
+fn runaway(mut app: App, limits: &str, body: &str) -> App {
     app.add_module(After).unwrap();
     let js = format!(
         r#"
@@ -116,7 +116,12 @@ fn runaway(limits: &str, body: &str) -> App {
 }
 
 fn faults_with_limit(limits: &str, body: &str) {
-    let mut app = runaway(limits, body);
+    faults_with_limit_in(sandboxed_app(), limits, body);
+}
+
+/// [`faults_with_limit`] in `app`.
+fn faults_with_limit_in(app: App, limits: &str, body: &str) {
+    let mut app = runaway(app, limits, body);
     let before = AFTER.load(Ordering::Relaxed);
     app.update();
     assert!(AFTER.load(Ordering::Relaxed) > before, "the frame finished");
@@ -127,7 +132,7 @@ fn faults_with_limit(limits: &str, body: &str) {
 
 #[test]
 fn a_looping_sandboxed_module_faults_with_limit_and_the_frame_finishes() {
-    faults_with_limit("limits.fuel_per_frame = 1_000_000", "for (;;) {}");
+    faults_with_limit("limits.timeout_ms = 250", "for (;;) {}");
 }
 
 #[test]
@@ -139,14 +144,68 @@ fn a_sandboxed_module_out_of_memory_faults_with_limit() {
 }
 
 #[test]
-fn a_sandboxed_module_out_of_stack_faults_with_limit() {
-    faults_with_limit("", "const deep = (n) => deep(n + 1) + 1; deep(0);");
+fn a_sandboxed_module_out_of_stack_faults() {
+    let mut app = runaway(
+        sandboxed_app(),
+        "",
+        "const deep = (n) => deep(n + 1) + 1; deep(0);",
+    );
+    app.update();
+    assert_eq!(state(&app, "t.run"), Some(ModuleState::Faulted));
+    let error = error(&mut app, "t.run");
+    assert!(
+        error.contains("Maximum call stack size exceeded"),
+        "{error}"
+    );
 }
 
 #[test]
-fn code_from_the_function_constructor_runs_out_of_fuel_like_the_module() {
-    faults_with_limit(
-        "limits.fuel_per_frame = 1_000_000",
+fn a_sandboxed_module_has_a_bounded_v8_stack() {
+    let mut app = runaway(
+        sandboxed_app(),
+        "limits.timeout_ms = 5000",
+        "const depth = (n) => n === 0 ? 0 : 1 + depth(n - 1); depth(6000);",
+    );
+    app.update();
+    assert_eq!(state(&app, "t.run"), Some(ModuleState::Faulted));
+    let error = error(&mut app, "t.run");
+    assert!(
+        error.contains("Maximum call stack size exceeded"),
+        "{error}"
+    );
+}
+
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+#[test]
+fn a_loaded_script_checks_the_stack_of_each_calling_thread() {
+    let mut app = runaway(sandboxed_app(), "", "void chunk.len;");
+    let run_on = |mut app: App, kib: usize| {
+        std::thread::Builder::new()
+            .stack_size(kib << 10)
+            .spawn(move || {
+                app.update();
+                app
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    };
+    app = run_on(app, 512);
+    assert_eq!(state(&app, "t.run"), Some(ModuleState::Enabled));
+    app = run_on(app, 384);
+    assert_eq!(state(&app, "t.run"), Some(ModuleState::Faulted));
+    let error = error(&mut app, "t.run");
+    assert!(error.starts_with("LIMIT: V8 requires"), "{error}");
+}
+
+#[test]
+fn code_from_the_function_constructor_uses_the_modules_deadline() {
+    // A sandboxed module compiles code from strings only with evals on.
+    let mut app = sandboxed_app();
+    enable_eval(&mut app);
+    faults_with_limit_in(
+        app,
+        "limits.timeout_ms = 250",
         "(() => {}).constructor('for (;;) {}')();",
     );
 }
@@ -154,6 +213,7 @@ fn code_from_the_function_constructor_runs_out_of_fuel_like_the_module() {
 #[test]
 fn code_from_the_function_constructor_sees_the_pruned_globals_and_no_raw_functions() {
     let mut app = sandboxed_app();
+    enable_eval(&mut app);
     script(
         &mut app,
         "t.made",
@@ -180,7 +240,7 @@ fn code_from_the_function_constructor_sees_the_pruned_globals_and_no_raw_functio
 }
 
 #[test]
-fn a_trusted_module_has_no_fuel_limit() {
+fn a_trusted_module_has_no_execution_deadline() {
     let mut app = app();
     let js = r#"
         import { component, system, u32 } from "luna";
@@ -188,18 +248,18 @@ fn a_trusted_module_has_no_fuel_limit() {
         export function load() {
           system({ name: "t.long.loop", query: { write: [A] }, run(chunk) {
             let n = 0;
-            for (let i = 0; i < 300000; i++) n += i & 1;
+            for (let i = 0; i < 3000000; i++) n += i & 1;
             chunk.write(A).setValue(0, n);
           }});
         }
         "#;
-    script(&mut app, "t.long", "limits.fuel_per_frame = 10_000\n", js).unwrap();
+    script(&mut app, "t.long", "limits.timeout_ms = 1\n", js).unwrap();
     let e = spawn(&mut app, &[("t.long::A", &[0; 4])]);
 
     app.update();
 
     assert_eq!(state(&app, "t.long"), Some(ModuleState::Enabled));
-    assert_eq!(u32_of(&app, e, "t.long::A"), Some(150_000));
+    assert_eq!(u32_of(&app, e, "t.long::A"), Some(1_500_000));
 }
 
 #[test]
@@ -389,4 +449,257 @@ fn an_ungranted_write_to_another_modules_component_is_denied() {
         &WRITER.replace("t.writer", "t.granted"),
     )
     .unwrap();
+}
+
+/// The value of a function made from a string, or the name of the exception.
+fn made_from_a_string(mut app: App) -> serde_json::Value {
+    let js = r#"
+        import { capability } from "luna";
+        export function load() {
+          capability({ id: "made.string.get", effects: "read_only", summary: "Compiles a string." }, () => {
+            try { return { made: (() => {}).constructor("return 1")() }; }
+            catch (e) { return { made: e.name }; }
+          });
+        }
+        "#;
+    script(&mut app, "t.strings", "", js).unwrap();
+    app.invoke("made.string.get", json!({})).unwrap()["made"].clone()
+}
+
+#[test]
+fn a_sandboxed_module_compiles_no_code_from_strings_unless_evals_are_on() {
+    assert_eq!(made_from_a_string(sandboxed_app()), "EvalError");
+    let mut evals = sandboxed_app();
+    enable_eval(&mut evals);
+    assert_eq!(made_from_a_string(evals), 1);
+    assert_eq!(made_from_a_string(app()), 1);
+}
+
+/// A sandboxed module whose capability `t.json.get` returns `value`, with `limits`; what its
+/// call gives, and the module's state after.
+fn returned(
+    limits: &str,
+    value: &str,
+) -> (Result<serde_json::Value, CapError>, Option<ModuleState>) {
+    let mut app = sandboxed_app();
+    let js = format!(
+        r#"
+        import {{ capability }} from "luna";
+        export function load() {{
+          capability({{ id: "t.json.get", effects: "read_only", summary: "Returns." }},
+            () => ({value}));
+        }}
+        "#
+    );
+    script(&mut app, "t.json", &format!("{limits}\n"), &js).unwrap();
+    let r = app.invoke("t.json.get", json!({}));
+    (r, state(&app, "t.json"))
+}
+
+/// What a capability returns becomes JSON within the module's limits: a `toJSON` or a getter
+/// that runs away is the module's fault.
+#[test]
+fn a_capability_s_result_turned_to_json_stays_within_the_sandbox_s_limits() {
+    let deadline = "limits.timeout_ms = 250";
+    for (limits, value) in [
+        (deadline, "{ toJSON() { for (;;) {} } }"),
+        (deadline, "{ get x() { for (;;) {} } }"),
+        (
+            "limits.memory_mb = 8",
+            "{ toJSON() { const keep = []; for (;;) keep.push(new Array(100000).fill(1.5)); } }",
+        ),
+    ] {
+        let (r, after) = returned(limits, value);
+        let e = r.expect_err(value);
+        assert_eq!(e.status(), luna_abi::status::LIMIT, "{value}: {e}");
+        assert_eq!(after, Some(ModuleState::Faulted), "{value}");
+    }
+}
+
+/// A thrown object's `name`, `message` and `stack` are read within the module's limits: a
+/// getter that runs away or allocates without end is the module's `LIMIT`, never its text.
+#[test]
+fn reading_what_a_sandboxed_module_threw_stays_within_its_limits() {
+    for (limits, thrown) in [
+        (
+            "limits.timeout_ms = 250",
+            "{ name: 'X', get message() { for (;;) {} } }",
+        ),
+        (
+            "limits.memory_mb = 8",
+            "{ name: 'X', get message() { const keep = []; for (;;) keep.push(new Array(100000).fill(1.5)); } }",
+        ),
+        (
+            "limits.timeout_ms = 250",
+            "{ name: 'Status', message: 'm', get status() { for (;;) {} } }",
+        ),
+    ] {
+        let mut app = sandboxed_app();
+        let js = format!("export function load() {{ throw {thrown}; }}\n");
+        let r = script(&mut app, "t.throws", &format!("{limits}\n"), &js);
+        let why = r.unwrap_err().to_string();
+        let limit = why.contains("exceeded its time limit") || why.contains("out of memory");
+        assert!(limit, "{thrown}: {why}");
+    }
+}
+
+#[test]
+fn a_sandboxed_module_that_throws_the_overflow_s_message_itself_panics_rather_than_limit() {
+    let mut app = runaway(
+        sandboxed_app(),
+        "",
+        "throw new RangeError('Maximum call stack size exceeded');",
+    );
+    app.update();
+    assert_eq!(state(&app, "t.run"), Some(ModuleState::Faulted));
+    let error = error(&mut app, "t.run");
+    assert!(error.starts_with("PANIC: RangeError"), "{error}");
+}
+
+/// A name `symbol()`, `singleton()` or `blob()` takes is at most 1 KiB.
+#[test]
+fn a_name_longer_than_1_kib_is_refused() {
+    for f in ["symbol", "singleton", "blob"] {
+        let mut app = app();
+        let js = format!(
+            r#"
+            import {{ capability, {f} }} from "luna";
+            export function load() {{
+              capability({{ id: "t.name.get", effects: "read_only", summary: "Names.",
+                args: {{ n: "number" }} }}, (cx, {{ n }}) => ({{ id: {f}("a.".repeat(n).slice(0, n)) }}));
+            }}
+            "#
+        );
+        script(&mut app, "t.name", "", &js).unwrap();
+        let r = app.invoke("t.name.get", json!({ "n": 1024 }));
+        assert!(r.is_ok(), "{f}: {r:?}");
+        let e = app.invoke("t.name.get", json!({ "n": 1025 })).unwrap_err();
+        assert!(e.to_string().contains("1024 bytes"), "{f}: {e}");
+    }
+}
+
+/// The names a sandboxed module adds to the Registry (symbols with their dotted parents,
+/// singletons' names, blobs' names) are at most 1 MiB of what the Registry keeps for them.
+#[test]
+fn the_names_a_sandboxed_module_adds_to_the_registry_stay_within_1_mib() {
+    let calls = [
+        ("symbol(i + \".a\".repeat(510))", 100),
+        ("singleton(i + \".a\".repeat(510))", 100),
+        ("blob(\"b\".repeat(1000) + i)", 1000),
+        ("blob(\"b\".repeat(1 << 16) + i)", 40),
+        ("singleton(\"s\".repeat(1 << 16) + i)", 40),
+    ];
+    for (call, n) in calls {
+        let mut app = sandboxed_app();
+        let before = app.registry.names_size();
+        let js = format!(
+            r#"
+            import {{ blob, singleton, symbol }} from "luna";
+            export function load() {{
+              for (let i = 0; i < {n}; i++) try {{ {call}; }} catch {{}}
+            }}
+            "#
+        );
+        let _ = script(&mut app, "t.names", "", &js);
+        let added = app.registry.names_size() - before;
+        assert!(added <= 1 << 20, "{call}: {added} bytes");
+    }
+}
+
+/// Runs `test` of this binary alone in a process of its own with `LUNA_TEST_CHILD` set: what
+/// it printed, and whether it passed (an abort fails it without taking this process along).
+fn in_child(test: &str) -> (bool, String) {
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--nocapture"])
+        .env("LUNA_TEST_CHILD", "1")
+        .output()
+        .unwrap();
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    (out.status.success(), text)
+}
+
+/// In the child: an eval of 1,000 nested brackets on a thread of 640 KiB, which has too
+/// little stack left for that compile.
+#[test]
+fn a_deep_compile_on_a_small_thread_in_a_child() {
+    if std::env::var_os("LUNA_TEST_CHILD").is_none() {
+        return;
+    }
+    let t = std::thread::Builder::new().stack_size(640 << 10).spawn(|| {
+        let mut app = sandboxed_app();
+        enable_eval(&mut app);
+        let deep = format!("return {}1{};", "[".repeat(1000), "]".repeat(1000));
+        let r = app.invoke("script.eval", json!({ "code": deep }));
+        println!(
+            "deep compile: {:?}",
+            r.map_err(|e| (e.status(), e.to_string()))
+        );
+    });
+    t.unwrap().join().unwrap();
+}
+
+#[test]
+fn a_compile_deeper_than_the_thread_s_stack_allows_fails_without_ending_the_process() {
+    let (passed, text) = in_child("a_deep_compile_on_a_small_thread_in_a_child");
+    assert!(passed, "{text}");
+    assert!(text.contains("deep compile: Err"), "{text}");
+}
+
+/// A sandboxed App that loads module `t.out` from `<test>/m/m.luna`, whose `script` is
+/// `script`, beside `<test>/outside.js` (which would set `globalThis.escaped`) and
+/// `<test>/secret.txt`: the load's error, or none.
+fn load_with_script(test: &str, script: &str) -> (App, Option<String>) {
+    let root = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("entry-confined")
+        .join(test);
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("m")).unwrap();
+    std::fs::write(
+        root.join("outside.js"),
+        "globalThis.escaped = 1;\nexport function load() {}\n",
+    )
+    .unwrap();
+    // Read as JavaScript, a lone word would be named by the ReferenceError.
+    std::fs::write(root.join("secret.txt"), "plover\n").unwrap();
+    let script = script.replace("<root>", &root.display().to_string());
+    let manifest = format!("[module t.out]\nversion = \"0.1.0\"\nscript = \"{script}\"\n");
+    std::fs::write(root.join("m/m.luna"), manifest).unwrap();
+    let mut app = sandboxed_app();
+    let loaded = luna_script::load(&mut app, root.join("m/m.luna"));
+    let why = loaded.err().map(|e| e.to_string());
+    (app, why)
+}
+
+#[test]
+fn script_load_s_description_names_the_script_key_and_where_its_file_must_be() {
+    let (app, _) = load_with_script("described", "lib/main.js");
+    let desc = &app.capabilities().get("script.load").unwrap().description;
+    assert!(
+        desc.contains("`script`") && desc.contains("module's directory"),
+        "{desc}"
+    );
+}
+
+#[test]
+fn an_entry_outside_the_module_s_directory_is_refused() {
+    for (test, script) in [
+        ("up", "../outside.js"),
+        ("down-up", "lib/../../outside.js"),
+        ("absolute", "<root>/outside.js"),
+    ] {
+        let (mut app, why) = load_with_script(test, script);
+        let why = why.unwrap_or_else(|| error(&mut app, "t.out"));
+        assert!(why.contains("module's directory"), "{script}: {why}");
+        assert_ne!(state(&app, "t.out"), Some(ModuleState::Enabled), "{script}");
+    }
+}
+
+#[test]
+fn an_entry_outside_the_module_s_directory_shows_none_of_its_text() {
+    let (mut app, why) = load_with_script("secret", "../secret.txt");
+    let why = why.unwrap_or_else(|| error(&mut app, "t.out"));
+    assert!(!why.contains("plover"), "{why}");
+    let list = app.invoke("script.list", json!({})).unwrap();
+    assert!(!list.to_string().contains("plover"), "{list}");
 }

@@ -1,0 +1,9 @@
+[package]
+name = "luna-script-num"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "JavaScript numeric literals and number operations used by the compiler and its generated Rust"
+
+[dependencies]
+libm = "0.2.16"

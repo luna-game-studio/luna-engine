@@ -9,13 +9,9 @@ use luna_ecs::{ComponentId, Entity};
 use luna_script::{ScriptHost, ScriptSettings, TRUST_NONE};
 use serde_json::{Value, json};
 
-/// An App with the script host. Its script modules run interpreted or from a library unless
-/// a test turns the typed tier on with `with_jit`, so what runs is the same in every build.
 pub fn app() -> App {
     let mut app = App::new();
     app.add_module(ScriptHost).unwrap();
-    let e = app.registry.find_singleton(luna_script::MODULE).unwrap();
-    app.registry.get_mut::<ScriptSettings>(e).unwrap().jit = luna_script::JIT_OFF;
     app
 }
 
@@ -27,7 +23,8 @@ pub fn sandboxed_app() -> App {
     app
 }
 
-/// Lets agents run `script.eval` on `app`.
+/// Lets agents run `script.eval` on `app`, and its sandboxed script modules compile code from
+/// strings.
 pub fn enable_eval(app: &mut App) {
     let e = app.registry.find_singleton(luna_script::MODULE).unwrap();
     app.registry.get_mut::<ScriptSettings>(e).unwrap().eval = 1;
@@ -118,7 +115,8 @@ pub fn counter_library(test: &str) -> std::path::PathBuf {
     lib
 }
 
-/// Adds script module `name` with the TypeScript `main.ts` as its entry.
+/// Adds script module `name` with the TypeScript file `main.ts` as its entry, which luna does
+/// not load.
 pub fn ts(app: &mut App, name: &str, extra: &str, code: &str) -> Result<String, ModuleError> {
     let manifest = format!("[module]\nname = \"{name}\"\nversion = \"0.1.0\"\n{extra}");
     load_toml(app, &manifest, "main.ts", [("main.ts", code)])
@@ -211,4 +209,47 @@ pub fn example_modules() -> [(MakeApp, &'static str); 4] {
         (spin_app, "examples/guide"),
         (turret_app, "examples/turret"),
     ]
+}
+
+/// `n` as base64 VLQ.
+pub fn vlq(n: i64) -> String {
+    const DIGITS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut v = if n < 0 { (-n << 1) | 1 } else { n << 1 };
+    let mut out = String::new();
+    loop {
+        let mut d = v & 31;
+        v >>= 5;
+        if v > 0 {
+            d |= 32;
+        }
+        out.push(DIGITS[d as usize] as char);
+        if v == 0 {
+            return out;
+        }
+    }
+}
+
+/// A source map of `js` to `source`, each character of line `l` from line `l + down` at the
+/// same column, as a tool that moved the code down would write.
+pub fn moved_down(js: &str, source: &str, down: i64) -> String {
+    let (mut lines, mut previous) = (Vec::new(), (0i64, 0i64));
+    for (l, line) in js.lines().enumerate() {
+        let mut segments = Vec::new();
+        let mut col = 0i64;
+        for c in 0..line.chars().count() as i64 {
+            let (to_line, to_col) = (l as i64 + down, c);
+            segments.push(format!(
+                "{}A{}{}",
+                vlq(c - col),
+                vlq(to_line - previous.0),
+                vlq(to_col - previous.1)
+            ));
+            (col, previous) = (c, (to_line, to_col));
+        }
+        lines.push(segments.join(","));
+    }
+    format!(
+        r#"{{"version":3,"sources":["{source}"],"names":[],"mappings":"{}"}}"#,
+        lines.join(";")
+    )
 }

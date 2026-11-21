@@ -17,8 +17,7 @@ use crate::source::{Program, Source};
 /// import, evaluates them in a fresh context on its backend and calls the entry module's `load()`;
 /// `unload` drops the context.
 pub struct ScriptModule {
-    /// From its `module.toml` or JSON form, with `build = "script"` and a requirement on
-    /// `luna.script`.
+    /// From the sidecar, with `build = "script"` and a requirement on `luna.script`.
     manifest: ModuleManifest,
     source: Source,
     /// The entry file, relative to the module's directory.
@@ -29,8 +28,6 @@ pub struct ScriptModule {
     /// layouts migrate on reload. Kept across reloads.
     owned: Vec<ComponentId>,
     host: Option<Arc<Host>>,
-    /// Where a status that changes at a frame's start waits for the frame's end.
-    later: Option<Arc<crate::Later>>,
     /// What its last load linked of its library: form, library, build, counts and functions.
     report: Value,
 }
@@ -39,8 +36,8 @@ pub struct ScriptModule {
 pub(crate) fn not_required(name: &str, import: &str) -> String {
     format!(
         "a script module imports only `luna`, its own files by relative paths and the contract \
-         modules of the modules it requires; `{name}` does not require `{import}` (add \
-         `\"{import}\"` to its `[requires]` table, or use one of its API tables in `uses.apis`)"
+         modules of the modules it requires; `{name}` does not require `{import}` (add a \
+         `[requires {import}]` section, or use one of its API tables in `uses.apis`)"
     )
 }
 
@@ -60,7 +57,6 @@ impl ScriptModule {
             backend,
             owned: Vec::new(),
             host: None,
-            later: None,
             report: Value::Null,
         }
     }
@@ -69,40 +65,34 @@ impl ScriptModule {
         let name = &self.manifest.name;
         let failed = |why: String| ModuleError::Failed(format!("script module `{name}`: {why}"));
         let platform = self.manifest.determinism == Determinism::Platform;
-        let tiered = crate::library::tiered(ctx.registry(), self.sandboxed, name);
-        // With the typed tier the module's interpreted runs compute as its code does.
-        let compiled = tiered || crate::library::ships(ctx.registry(), name);
-        // The contract modules the files import, as a library of the module and the typed
-        // tier type it against them.
-        let mut typed: Vec<luna_tsc::Contract> = Vec::new();
+        let compiled = crate::library::ships(ctx.registry(), name);
+        // What the library was typed against.
+        let mut typed: Vec<luna_js2rs::Contract> = Vec::new();
         // The Rust part of a module crate of Rust and TypeScript, whose binding module is
         // made from its library once that is linked.
-        let rust = luna_tsc::rust::specifier(name);
-        let program = Program::build(&self.source, &self.entry, platform, compiled, |import| {
-            if import == rust {
-                return Ok(String::new());
-            }
-            let exports = (ctx.dependency(import)).ok_or_else(|| not_required(name, import))?;
-            let contract = ContractModule::new(ctx.registry(), &exports);
-            typed.push(contract.typed(import));
-            Ok(contract.js())
-        });
-        let mut program = program.map_err(failed)?;
-        // What the typed tier types the module against: the declarations of the running App.
-        let tier = tiered.then(|| luna_tsc::Module {
-            name: name.clone(),
-            files: program.sources.clone(),
-            contracts: typed.clone(),
-        });
-        let contract = |import: &str| typed.iter().find(|c| c.module == import).cloned();
-        let (library, plans, report) = crate::library::link(
-            ctx.registry(),
-            name,
-            self.sandboxed,
-            &program,
-            &contract,
-            tier,
+        let rust = luna_js2rs::rust::specifier(name);
+        // A sandboxed module's files are read within its memory cap.
+        let room = (self.sandboxed).then_some(crate::source::room(self.manifest.limits.memory_mb));
+        let program = Program::build(
+            &self.source,
+            &self.entry,
+            platform,
+            compiled,
+            room,
+            |import| {
+                if import == rust {
+                    return Ok(String::new());
+                }
+                let exports = (ctx.dependency(import)).ok_or_else(|| not_required(name, import))?;
+                let contract = ContractModule::new(ctx.registry(), &exports);
+                typed.push(contract.typed(import));
+                Ok(contract.js())
+            },
         );
+        let mut program = program.map_err(failed)?;
+        let contract = |import: &str| typed.iter().find(|c| c.module == import).cloned();
+        let (library, plans, report) =
+            crate::library::link(ctx.registry(), name, self.sandboxed, &program, &contract);
         self.report = report;
         if program.code(&rust).is_some() {
             let binding = library.as_ref().and_then(Linked::binding).ok_or_else(|| {
@@ -114,7 +104,7 @@ impl ScriptModule {
                 };
                 failed(format!(
                     "it imports `{rust}`, the Rust part of a module crate of Rust and \
-                     TypeScript, and {why}"
+                     JavaScript, and {why}"
                 ))
             })?;
             program.set_code(&rust, binding);
@@ -127,21 +117,28 @@ impl ScriptModule {
         }
         program.relink(&plans).map_err(failed)?;
         #[cfg(not(target_arch = "wasm32"))]
-        let files: Vec<String> = program.sources.iter().map(|(p, _)| p.clone()).collect();
+        let files: Vec<String> = (program.sources.iter().map(|(p, _)| p.clone()))
+            .chain(program.maps_read.iter().cloned())
+            .collect();
         let program = Arc::new(program);
         let invoke = self.manifest.grants.invoke.clone();
         let sandbox = self.sandboxed.then_some(&self.manifest.limits);
-        let host = Host::new(name, program, self.backend, sandbox, invoke);
+        let strings = !self.sandboxed || crate::settings(ctx.registry()).eval == 1;
+        let host = Host::new(name, program, self.backend, sandbox, invoke, strings);
         let host = Arc::new(host.map_err(failed)?);
         let library = library.map(Arc::new);
         if let Some(l) = &library {
             crate::library::watch(ctx.registry().id(), l);
         }
         Host::adopt(&host, library);
+        if !self.sandboxed {
+            crate::timing::watch(ctx.registry(), name, &host.timing);
+        }
         let mut scope = Scope::Load {
             ctx,
             owned: &mut self.owned,
             host: host.clone(),
+            source: &self.source,
             apis: Vec::new(),
             pending: Some(Vec::new()),
         };
@@ -159,26 +156,36 @@ impl ScriptModule {
             unreachable!()
         };
         r.map_err(|(_, why)| failed(why))?;
-        let differ = host.library.get().map(|l| l.layout_errors(ctx.registry()));
-        for (form, why) in differ.unwrap_or_default() {
-            interpreted(&mut self.report, form, why);
+        if let Some(why) = host
+            .library
+            .get()
+            .and_then(|l| l.layout_error(ctx.registry()))
+        {
+            interpreted(&mut self.report, why);
         }
         if let Some((errors, readers)) = host.library.get().and_then(|l| l.enum_errors()) {
-            self.report["enum_errors"] = json!(errors);
-            let read = |key: &str| readers.contains(&key).then(|| errors[0].clone());
-            demote(&mut self.report, read);
-        }
-        if let Some(differs) = host.library.get().map(|l| l.api_errors()) {
-            demote(&mut self.report, |key| differs.get(key).cloned());
+            let r = &mut self.report;
+            r["enum_errors"] = json!(errors);
+            let functions = r["functions"].as_array_mut().into_iter().flatten();
+            let mut lost = 0;
+            for f in functions
+                .filter(|f| f["form"] == "compiled" && readers.iter().any(|key| f["key"] == *key))
+            {
+                lost += 1;
+                f["form"] = json!("interpreted");
+                f["reason"] = json!(errors[0]);
+            }
+            let compiled = r["compiled"].as_u64().unwrap_or(0) - lost;
+            r["compiled"] = json!(compiled);
+            r["interpreted"] = json!(r["interpreted"].as_u64().unwrap_or(0) + lost);
+            r["form"] = json!(if compiled > 0 {
+                "compiled"
+            } else {
+                "interpreted"
+            });
         }
         host.set_apis(apis);
         let _ = host.boundary.set(ctx.boundary(owned));
-        // A test that waits for the typed tier's code gets it linked by the end of the load.
-        if crate::testing::jit() == Some(crate::testing::Jit::Wait)
-            && let Some(why) = host.library.get().and_then(|l| l.land())
-        {
-            interpreted(&mut self.report, "jit", &why);
-        }
         #[cfg(not(target_arch = "wasm32"))]
         if let (false, Source::Dir(dir)) = (self.sandboxed, &self.source) {
             let entry = self.entry.clone();
@@ -209,47 +216,15 @@ impl ScriptModule {
     }
 }
 
-/// Lists each linked function of `report` that `why` gives a reason for (by its key) as
-/// interpreted, with that reason: its code does not run.
-fn demote(r: &mut Value, why: impl Fn(&str) -> Option<String>) {
-    let functions = r["functions"].as_array_mut().into_iter().flatten();
-    let mut lost = Vec::new();
-    for f in functions.filter(|f| f["form"] == "compiled" || f["form"] == "jit") {
-        let Some(reason) = why(f["key"].as_str().unwrap_or_default()) else {
-            continue;
-        };
-        lost.push(f["form"].as_str().unwrap_or_default().to_string());
-        f["form"] = json!("interpreted");
-        f["reason"] = json!(reason);
-    }
-    for form in &lost {
-        r[form.as_str()] = json!(r[form.as_str()].as_u64().unwrap_or(1) - 1);
-    }
-    r["interpreted"] = json!(r["interpreted"].as_u64().unwrap_or(0) + lost.len() as u64);
-    let left = ["compiled", "jit"]
-        .into_iter()
-        .find(|f| r[*f].as_u64() > Some(0));
-    r["form"] = json!(left.unwrap_or("interpreted"));
-}
-
-/// Lists the functions of `form` in `report` as interpreted because of `why`: the code of
-/// that form does not run.
-fn interpreted(r: &mut Value, form: &str, why: &str) {
-    let error = if form == "jit" {
-        "jit_error"
-    } else {
-        "library_error"
-    };
-    r[error] = json!(why);
-    let lost = r[form].as_u64().unwrap_or(0);
+/// The module's compiled functions fall back to their source when the layouts differ.
+fn interpreted(r: &mut Value, why: &str) {
+    r["library_error"] = json!(why);
+    let lost = r["compiled"].as_u64().unwrap_or(0);
     r["interpreted"] = json!(r["interpreted"].as_u64().unwrap_or(0) + lost);
-    r[form] = json!(0);
-    let left = ["compiled", "jit"]
-        .into_iter()
-        .find(|f| r[*f].as_u64() > Some(0));
-    r["form"] = json!(left.unwrap_or("interpreted"));
+    r["compiled"] = json!(0);
+    r["form"] = json!("interpreted");
     let functions = r["functions"].as_array_mut().into_iter().flatten();
-    for f in functions.filter(|f| f["form"] == form) {
+    for f in functions.filter(|f| f["form"] == "compiled") {
         f["form"] = json!("interpreted");
         f["reason"] = json!(why);
     }
@@ -261,7 +236,6 @@ impl Module for ScriptModule {
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        self.later = crate::later(ctx.registry());
         let r = self.start(ctx);
         let status = self.status(r.as_ref().err().map(|e| e.to_string()));
         crate::record(ctx.registry(), &self.manifest.name, status);
@@ -302,19 +276,5 @@ impl Module for ScriptModule {
 
     fn faulted(&self) -> bool {
         self.host.as_ref().is_some_and(|h| h.faulted())
-    }
-
-    fn begin_frame(&mut self) {
-        let Some(h) = &self.host else { return };
-        h.refuel();
-        // Code that arrives changes nothing the Registry holds: the frame it lands in is
-        // the machine's. Code that does not arrive is an error, which `script.list` shows.
-        if let Some(why) = h.library.get().and_then(|l| l.land()) {
-            interpreted(&mut self.report, "jit", &why);
-            let status = (self.manifest.name.clone(), self.status(None));
-            if let Some(later) = &self.later {
-                later.lock().unwrap().push(status);
-            }
-        }
     }
 }

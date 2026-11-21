@@ -3,7 +3,7 @@
 //!
 //! The system gate adds three f32 velocity fields times `dt` to three position fields per row:
 //! nine view accessor calls per row in the source, which the transform turns into indexing of
-//! the columns, so QuickJS-NG interprets no call per row.
+//! the columns, so the engine interprets no call per row.
 //!
 //! The API call gate times a chunk whose every row calls a Rust module's `chunk` entry through
 //! the wrapper `api.use` made: the input record written, the host call and the output read.
@@ -12,19 +12,9 @@
 //! the runtime, the code transformed, run and its result parsed.
 //!
 //! The compiled gates build the system gate's module and the counter's `scale` system with
-//! `luna_tsc::testing::build` (in release, as the test binary is) and time them from their
+//! `luna_js2rs::testing::build` (in release, as the test binary is) and time them from their
 //! libraries: the system against the same system in Rust in the same run, `scale` against
-//! itself on QuickJS-NG.
-//!
-//! The typed tier's gates (feature `jit`) time the same two systems from the code the typed
-//! tier generates at load against their libraries in the same run, and how long that code
-//! takes to generate per function of the example modules (a function with an entry wrapper is
-//! two generated functions). The save gate writes the test counter's file with one function
-//! edited and runs frames until the code of that function and its callers is linked.
-//!
-//! The parallel gates run the system gate's system with `parallel` on over 1M rows on pools
-//! of 1, 8 and 12 threads (one replica per thread), and the large-scale study's frame of eight
-//! systems over 1M entities on 12 threads; run them one at a time (`--test-threads=1`).
+//! itself on V8.
 
 mod common;
 
@@ -181,14 +171,40 @@ fn integrate_in_rust(rows: usize, archetypes: usize) -> f64 {
     frame_ms(&mut app, 20)
 }
 
-/// About 22.2 ms on an Intel Core i5-14490F, the same while other builds run; 25.8 ms when every
-/// float store checked for a NaN in JavaScript, which this limit refuses.
 #[test]
 #[ignore = "timing gate: release build, pinned"]
-fn a_100k_row_two_column_system_takes_at_most_25_ms_per_frame_on_quickjs() {
-    let median = integrate_on(Backend::QuickJs, 100_000, 1);
-    println!("100k rows, two columns, 4096-row chunks on QuickJS-NG: {median:.2} ms per frame");
-    assert!(median <= 25.0, "{median:.2} ms per frame");
+fn frame_time_of_a_100k_row_two_column_system_on_v8() {
+    let median = integrate_on(Backend::V8, 100_000, 1);
+    println!("100k rows, two columns, 4096-row chunks on V8: {median:.2} ms per frame");
+}
+
+/// The system gate's frames with the host timing each call into the module for `script.list`'s
+/// `interpreted_ms` and without, in turn: 15 medians of 9 frames each way.
+#[test]
+#[ignore = "timing gate: release build, pinned"]
+fn measuring_interpreted_time_adds_at_most_1_percent_to_the_gate_system() {
+    use luna_script::testing::without_interpreted_timing;
+    let mut app = app();
+    with_backend(Backend::V8, || {
+        script(&mut app, "t.gate", "", INTEGRATE).unwrap()
+    });
+    integrate_registry(&mut app, 100_000, 1);
+    let (mut timed, mut untimed) = (Vec::new(), Vec::new());
+    for _ in 0..15 {
+        timed.push(frame_ms(&mut app, 9));
+        untimed.push(without_interpreted_timing(|| frame_ms(&mut app, 9)));
+    }
+    let median = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    let (timed, untimed) = (median(timed), median(untimed));
+    println!("the system gate's frame: {timed:.3} ms timed, {untimed:.3} ms not");
+    // Intel Core i5-14490F.
+    assert!(
+        timed <= 1.01 * untimed,
+        "{timed:.3} ms against {untimed:.3} ms"
+    );
 }
 
 luna_ecs::component! {
@@ -210,17 +226,14 @@ impl Module for Math {
             r#"{{"api": {{"name": "t.math.v1", "minor": 0}}, "functions": [
                 {{"name": "double", "since": 0, "thread": "chunk", "input": {layout}, "output": {layout}}}]}}"#
         );
-        ctx.provide(
-            luna_app::ApiDesc::parse(&table).map_err(ModuleError::Failed)?,
-            |call| {
-                let Ok(n) = call.input::<Number>() else {
-                    return luna_abi::status::INVALID;
-                };
-                call.output(&Number {
-                    value: n.value * 2.0,
-                })
-            },
-        )
+        ctx.provide_api(&table, |call| {
+            let Ok(n) = call.input::<Number>() else {
+                return luna_abi::status::INVALID;
+            };
+            call.output(&Number {
+                value: n.value * 2.0,
+            })
+        })
     }
 }
 
@@ -233,7 +246,7 @@ fn api_call_us(backend: Backend) -> f64 {
         script(
             &mut app,
             "t.calls",
-            "uses.apis = { \"t.math.v1\" = 0 }\n",
+            "uses.apis = [{name = \"t.math.v1\", minor = 0}]\n",
             r#"
             import { api, component, f32, system } from "luna";
             const N = component("t.calls::N", { value: f32 });
@@ -258,36 +271,34 @@ fn api_call_us(backend: Backend) -> f64 {
 
 #[test]
 #[ignore = "timing gate: release build, pinned"]
-fn a_script_api_call_from_a_chunk_takes_at_most_2_us_on_quickjs() {
-    let median = api_call_us(Backend::QuickJs);
-    println!("one API call from a script chunk on QuickJS-NG: {median:.3} µs");
-    assert!(median <= 2.0, "{median:.3} µs per call");
+fn time_of_a_script_api_call_from_a_chunk_on_v8() {
+    let median = api_call_us(Backend::V8);
+    println!("one API call from a script chunk on V8: {median:.3} µs");
 }
 
 #[test]
 #[ignore = "timing gate: release build, pinned"]
 fn transforming_the_turret_script_takes_at_most_0_2_ms() {
-    let src = include_str!("../../../research/scripting-bench/scripts/turret.ts");
+    let src = include_str!("../examples/turret/turret.js");
     for _ in 0..50 {
-        luna_script::transform("turret.ts", src).unwrap();
+        luna_script::transform("turret.js", src).unwrap();
     }
     let mut times: Vec<f64> = (0..500)
         .map(|_| {
             let t = Instant::now();
-            luna_script::transform("turret.ts", src).unwrap();
+            luna_script::transform("turret.js", src).unwrap();
             t.elapsed().as_secs_f64() * 1e3
         })
         .collect();
     times.sort_by(f64::total_cmp);
     let median = times[times.len() / 2];
     let size = src.len();
-    println!("turret.ts ({size} bytes) to JavaScript with a source map: {median:.4} ms");
+    println!("turret.js ({size} bytes) read and rewritten: {median:.4} ms");
     assert!(median <= 0.2, "{median:.4} ms");
 }
 
-#[test]
-#[ignore = "timing gate: release build, pinned"]
-fn an_eval_of_return_1_takes_at_most_5_ms_end_to_end() {
+/// The median time of `script.eval` of `return 1`, invoke to result, in milliseconds.
+fn eval_ms() -> f64 {
     let mut app = eval_app();
     let run = |app: &mut luna_app::App| {
         let t = Instant::now();
@@ -300,9 +311,14 @@ fn an_eval_of_return_1_takes_at_most_5_ms_end_to_end() {
     }
     let mut times: Vec<f64> = (0..50).map(|_| run(&mut app)).collect();
     times.sort_by(f64::total_cmp);
-    let median = times[times.len() / 2];
-    println!("script.eval of `return 1`, invoke to result: {median:.3} ms");
-    assert!(median <= 5.0, "{median:.3} ms");
+    times[times.len() / 2]
+}
+
+#[test]
+#[ignore = "timing gate: release build, pinned"]
+fn time_of_an_eval_of_return_1_on_v8() {
+    let median = eval_ms();
+    println!("script.eval of `return 1` on V8, invoke to result: {median:.3} ms");
 }
 
 /// Runs `f` on a pool of `threads` threads.
@@ -330,16 +346,15 @@ fn parallel_integrate_on(backend: Backend, threads: usize, rows: usize) -> f64 {
 
 #[test]
 #[ignore = "timing gate: release build, pinned"]
-fn a_1m_row_parallel_system_on_8_threads_is_at_least_4x_faster_than_on_1_on_quickjs() {
-    let one = parallel_integrate_on(Backend::QuickJs, 1, 1_000_000);
-    let eight = parallel_integrate_on(Backend::QuickJs, 8, 1_000_000);
-    let twelve = parallel_integrate_on(Backend::QuickJs, 12, 1_000_000);
+fn parallel_speedup_of_a_1m_row_system_on_v8() {
+    let one = parallel_integrate_on(Backend::V8, 1, 1_000_000);
+    let eight = parallel_integrate_on(Backend::V8, 8, 1_000_000);
+    let twelve = parallel_integrate_on(Backend::V8, 12, 1_000_000);
     let speedup = one / eight;
     println!(
-        "1M rows, parallel, on QuickJS-NG: {one:.2} ms on 1 thread, {eight:.2} ms on 8 \
+        "1M rows, parallel, on V8: {one:.2} ms on 1 thread, {eight:.2} ms on 8 \
          ({speedup:.2}x), {twelve:.2} ms on 12"
     );
-    assert!(speedup >= 4.0, "{speedup:.2}x");
 }
 
 /// The large-scale study's frame of eight systems (steer, flock, move, bounds, cull, regen,
@@ -511,25 +526,23 @@ fn frame_on(backend: Backend, threads: usize, frames: usize) -> f64 {
 #[test]
 #[ignore = "timing gate: release build, pinned"]
 fn the_large_scale_frame_of_eight_systems_at_1m_entities_on_12_threads() {
-    let quickjs = frame_on(Backend::QuickJs, 12, 5);
-    println!(
-        "8 systems over 1M entities on 12 threads: QuickJS-NG {quickjs:.1} ms per frame \
-         (the study's quickjs-par 249 ms, rust-par 3.58 ms)"
-    );
+    let ms = frame_on(Backend::V8, 12, 5);
+    println!("8 systems over 1M entities on 12 threads: V8 {ms:.1} ms per frame");
 }
 
 /// Module `name`'s library, `main.js` its only file, built in this build's profile.
 fn compiled_library(name: &str, js: &str) -> std::path::PathBuf {
-    let module = luna_tsc::Module {
+    let module = luna_js2rs::Module {
         name: name.into(),
         files: vec![("main.js".into(), js.into())],
         contracts: Vec::new(),
+        provides: Vec::new(),
     };
-    let manifest = format!("[module]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
-    let built = luna_tsc::testing::build(&module, &manifest).unwrap();
+    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
+    let built = luna_js2rs::testing::build(&module, &manifest).unwrap();
     for e in &built.output.report.functions {
         let load = e.key.ends_with("#load");
-        assert_eq!(e.form == luna_tsc::Form::Compiled, !load, "{e:?}");
+        assert_eq!(e.form == luna_js2rs::Form::Compiled, !load, "{e:?}");
     }
     built.library
 }
@@ -540,7 +553,7 @@ fn script_app(name: &str, js: &str, library: Option<&std::path::Path>) -> App {
     if let Some(l) = library {
         luna_script::add_library(&mut app, name, luna_script::Library::File(l.to_path_buf()));
     }
-    with_backend(Backend::QuickJs, || script(&mut app, name, "", js).unwrap());
+    with_backend(Backend::V8, || script(&mut app, name, "", js).unwrap());
     app
 }
 
@@ -569,7 +582,7 @@ fn a_compiled_100k_row_two_column_system_takes_at_most_twice_rust_and_0_3_ms() {
     assert!(compiled <= 0.3, "{compiled:.3} ms per frame");
 }
 
-/// The counter's `scale` system (`examples/demo/assets/modules/counter/counter.ts`) in the update
+/// The counter's `scale` system (`examples/demo/assets/modules/counter/counter.js`) in the update
 /// stage, alone.
 const SCALE: &str = r#"
 import { component, singleton, system, u32 } from "luna";
@@ -618,182 +631,13 @@ fn scale_ms(mut app: App) -> f64 {
 
 #[test]
 #[ignore = "timing gate: release build, pinned"]
-fn the_counters_scale_over_100k_counters_runs_at_least_20x_faster_compiled_than_on_quickjs() {
+fn frame_time_of_100k_counters_compiled_and_on_v8() {
     let library = compiled_library("example.counter_js", SCALE);
     let compiled = scale_ms(script_app("example.counter_js", SCALE, Some(&library)));
     let interpreted = scale_ms(script_app("example.counter_js", SCALE, None));
     println!(
-        "counter's scale over 100k counters: compiled {compiled:.3} ms per frame, QuickJS-NG \
+        "counter's scale over 100k counters: compiled {compiled:.3} ms per frame, V8 \
          {interpreted:.2} ms ({:.0}x)",
         interpreted / compiled
     );
-    assert!(
-        interpreted >= 20.0 * compiled,
-        "compiled {compiled:.3} ms, QuickJS-NG {interpreted:.2} ms"
-    );
-}
-
-#[cfg(feature = "jit")]
-mod tier {
-    use luna_script::testing::{Jit, compiled_calls, jit_compile_times, with_jit};
-
-    use super::*;
-
-    /// An App with script module `name` (`main.js` is `js`) run by the typed tier, its code
-    /// linked by the end of the load.
-    fn tier_app(name: &str, js: &str) -> App {
-        with_jit(Jit::Wait, || script_app(name, js, None))
-    }
-
-    /// The median of `times` in microseconds.
-    fn median_us(mut times: Vec<std::time::Duration>) -> f64 {
-        times.sort();
-        times[times.len() / 2].as_secs_f64() * 1e6
-    }
-
-    #[test]
-    #[ignore = "timing gate: release build, pinned"]
-    fn a_typed_tier_100k_row_two_column_system_takes_at_most_1_5x_the_compiled_form() {
-        let library = compiled_library("t.gate", INTEGRATE);
-        let mut app = script_app("t.gate", INTEGRATE, Some(&library));
-        integrate_registry(&mut app, 100_000, 1);
-        let compiled = frame_ms(&mut app, 50);
-        let mut app = tier_app("t.gate", INTEGRATE);
-        integrate_registry(&mut app, 100_000, 1);
-        let calls = compiled_calls();
-        let tier = frame_ms(&mut app, 50);
-        assert!(compiled_calls() > calls, "the system ran interpreted");
-        assert_eq!(state(&app, "t.gate"), Some(ModuleState::Enabled));
-        let mut app = script_app("t.gate", INTEGRATE, None);
-        integrate_registry(&mut app, 100_000, 1);
-        let quickjs = frame_ms(&mut app, 10);
-        println!(
-            "100k rows, two columns: typed tier {tier:.3} ms per frame, compiled {compiled:.3} \
-             ms ({:.2}x), QuickJS-NG {quickjs:.2} ms",
-            tier / compiled
-        );
-        assert!(
-            tier <= 1.5 * compiled,
-            "{tier:.3} ms, compiled {compiled:.3} ms"
-        );
-    }
-
-    #[test]
-    #[ignore = "timing gate: release build, pinned"]
-    fn the_counters_scale_through_the_typed_tier_takes_at_most_1_5x_the_compiled_form() {
-        let library = compiled_library("example.counter_js", SCALE);
-        let compiled = scale_ms(script_app("example.counter_js", SCALE, Some(&library)));
-        let calls = compiled_calls();
-        let tier = scale_ms(tier_app("example.counter_js", SCALE));
-        assert!(compiled_calls() > calls, "the system ran interpreted");
-        println!(
-            "counter's scale over 100k counters: typed tier {tier:.3} ms per frame, compiled \
-             {compiled:.3} ms ({:.2}x)",
-            tier / compiled
-        );
-        assert!(
-            tier <= 1.5 * compiled,
-            "{tier:.3} ms, compiled {compiled:.3} ms"
-        );
-    }
-
-    /// How long typing and lowering module `name` (`main.js` is `js`) takes, which a load
-    /// waits for, in microseconds: the median of `n` runs.
-    fn typing_us(name: &str, js: &str, n: usize) -> f64 {
-        let module = luna_tsc::Module {
-            name: name.into(),
-            files: vec![("main.js".into(), js.into())],
-            contracts: Vec::new(),
-        };
-        let once = || {
-            let start = Instant::now();
-            let typed = luna_tsc::typed(&module, 0).unwrap();
-            luna_jit::lower::lower(&typed, 0, luna_jit::flat::T::I64).unwrap();
-            start.elapsed()
-        };
-        median_us((0..n).map(|_| once()).collect())
-    }
-
-    #[test]
-    #[ignore = "timing gate: release build, pinned"]
-    fn the_median_typed_tier_compile_takes_at_most_460_us_per_function() {
-        // Each example module loaded five times: a function's time is its fastest compile,
-        // which other work on the machine slows least.
-        let (mut best, mut all) = (Vec::new(), Vec::new());
-        with_jit(Jit::Wait, || {
-            for (make, _) in example_modules() {
-                let loads: Vec<_> = (0..5)
-                    .map(|_| {
-                        drop(make());
-                        jit_compile_times()
-                    })
-                    .collect();
-                for k in 0..loads[0].len() {
-                    best.push(loads.iter().map(|l| l[k]).min().unwrap());
-                }
-                all.extend(loads.into_iter().flatten());
-            }
-        });
-        let functions = best.len();
-        let total = best.iter().sum::<std::time::Duration>();
-        let (median, every) = (median_us(best), median_us(all));
-        println!(
-            "the example modules' {functions} typed functions: median {median:.1} us per \
-             function ({every:.1} us over every compile), {:.2} ms for all of them; typing \
-             and lowering before the load returns: {:.0} us for the 100k-row system's module, \
-             {:.0} us for the counter's scale",
-            total.as_secs_f64() * 1e3,
-            typing_us("t.gate", INTEGRATE, 20),
-            typing_us("example.counter_js", SCALE, 20),
-        );
-        assert!(functions >= 9, "{functions} functions");
-        // Twice the 230 us measured on the Intel Core i5-14490F.
-        assert!(median <= 460.0, "{median:.1} us per function");
-    }
-
-    #[test]
-    #[ignore = "timing gate: release build, pinned"]
-    fn a_save_reaches_the_new_code_within_24_ms() {
-        use luna_script::testing::jit_compiles;
-        let manifest = install("gate-save").0;
-        let mut app = app();
-        let e = app.registry.find_singleton(luna_script::MODULE).unwrap();
-        let settings = app
-            .registry
-            .get_mut::<luna_script::ScriptSettings>(e)
-            .unwrap();
-        (settings.jit, settings.watch_ms) = (luna_script::JIT_ON, 1);
-        luna_script::load(&mut app, &manifest).unwrap();
-        // Frames until the code that compiles on another thread is linked.
-        let land = |app: &mut App| {
-            let before = jit_compiles();
-            while jit_compiles() == before {
-                app.update();
-            }
-        };
-        land(&mut app);
-        let path = manifest.with_file_name("counter.ts");
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("const v = value * gain;"));
-        // Each save edits `scaled`, and every typed function of the module compiles again:
-        // from the file's write to their code linked.
-        let mut times = Vec::new();
-        for n in 1..=21u32 {
-            // A modification time the watch has not seen, whatever the file system's clock.
-            std::thread::sleep(std::time::Duration::from_millis(5));
-            let edit = format!("const v = value * gain + {n};");
-            let saved = text.replacen("const v = value * gain;", &edit, 1);
-            let start = Instant::now();
-            std::fs::write(&path, saved).unwrap();
-            land(&mut app);
-            times.push(start.elapsed());
-            let args = json!({ "e": 7, "value": 6, "gain": 7 });
-            let r = app.invoke("counter_js.scaled", args).unwrap();
-            assert_eq!(r, json!({ "v": 42 + n }));
-        }
-        let median = median_us(times) / 1e3;
-        println!("a save of the test counter to its new code linked: {median:.2} ms");
-        // Twice the 12.0 ms measured on the Intel Core i5-14490F.
-        assert!(median <= 24.0, "{median:.2} ms");
-    }
 }

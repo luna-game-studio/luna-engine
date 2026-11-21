@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 
 use common::*;
 use luna_app::{App, ModuleState};
+use luna_js2rs::{Form, Reason};
 use luna_script::Library;
 use luna_script::testing::{build_library, check_script_module, compiled_calls};
-use luna_tsc::{Form, Reason};
 use serde_json::{Value, json};
 
 /// The counter's library, built once per test binary.
@@ -30,7 +30,7 @@ fn counter(compiled: bool) -> App {
             Library::File(counter_library()),
         );
     }
-    luna_script::load(&mut app, format!("{COUNTER}/module.toml")).unwrap();
+    luna_script::load(&mut app, format!("{COUNTER}/counter.luna")).unwrap();
     app
 }
 
@@ -41,27 +41,6 @@ fn counter_orbit_spin_and_turret_pass_their_tests_in_every_form_with_equal_hashe
         check_script_module(make, dir).unwrap_or_else(|p| panic!("{dir}: {p:#?}"));
         assert!(compiled_calls() > before, "{dir}: nothing ran compiled");
     }
-}
-
-/// Debug builds check every function the typed tier generates before compiling it; a
-/// function that fails the check fails its module's compile. A release build compiles without
-/// the check, so there this test could not fail for a function the check refuses: it is
-/// built only with debug assertions.
-#[cfg(all(feature = "jit", debug_assertions))]
-#[test]
-fn the_verifier_accepts_every_function_of_the_example_modules() {
-    use luna_script::testing::{Jit, jit_compile_times, jit_failures, with_jit};
-    with_jit(Jit::Wait, || {
-        for (make, dir) in example_modules() {
-            let mut app = make();
-            app.update();
-            let functions = jit_compile_times().len();
-            let listed = app.invoke("script.list", json!({})).unwrap();
-            let jit = listed["scripts"][0]["jit"].as_u64().unwrap_or(0) as usize;
-            assert!(jit > 0 && functions >= jit, "{dir}: {listed}, {functions}");
-            assert_eq!(jit_failures(), Vec::<String>::new(), "{dir}");
-        }
-    });
 }
 
 #[test]
@@ -124,11 +103,11 @@ fn a_fault_has_the_same_status_message_and_position_in_both_forms() {
             Some(ModuleState::Faulted)
         );
         let e = error(&mut app, "example.counter_js");
-        e.lines().take(2).collect::<Vec<_>>().join("\n")
+        error_at(&e)
     };
     let interpreted = fault(false);
     assert!(
-        interpreted.contains("RangeError: counter") && interpreted.contains("counter.ts:"),
+        interpreted.contains("RangeError: counter") && interpreted.contains("counter.js:"),
         "{interpreted}"
     );
     assert_eq!(fault(true), interpreted);
@@ -170,8 +149,6 @@ fn a_module_that_ships_compiled_uses_luna_math_in_its_interpreted_runs() {
         (json!(true), json!(true)),
         "{r}"
     );
-    let r = math_module(false, false).unwrap();
-    assert_eq!(r["sin"], json!(false), "{r}");
     // Spin's interpreted run under its library gives the compiled run's Registry.
     check_script_module(spin_app, "examples/guide").unwrap();
 }
@@ -207,18 +184,18 @@ fn the_build_report_lists_every_function_with_its_form_and_reason() {
     assert_eq!(
         keys,
         [
-            "counter.ts#load",
-            "counter.ts#load/system[example.counter_js.increment].run",
-            "counter.ts#load/system[example.counter_js.scale].run",
-            "counter.ts#load/capability[counter_js.spawn]",
-            "counter.ts#load/capability[counter_js.gain.set]",
-            "counter.ts#load/capability[counter_js.gain.get]",
+            "counter.js#load",
+            "counter.js#load/system[example.counter_js.increment].run",
+            "counter.js#load/system[example.counter_js.scale].run",
+            "counter.js#load/capability[counter_js.spawn]",
+            "counter.js#load/capability[counter_js.gain.set]",
+            "counter.js#load/capability[counter_js.gain.get]",
         ]
     );
     for f in functions {
         let compiled = f["form"] == "compiled";
         assert_eq!(f.get("reason").is_none(), compiled, "{f}");
-        assert!(f["at"].as_str().unwrap().starts_with("counter.ts:"), "{f}");
+        assert!(f["at"].as_str().unwrap().starts_with("counter.js:"), "{f}");
     }
     assert_eq!(
         (report["compiled"].clone(), report["interpreted"].clone()),
@@ -230,45 +207,63 @@ fn the_build_report_lists_every_function_with_its_form_and_reason() {
 #[test]
 fn the_build_warns_once_per_fallback() {
     let code = r#"import { capability } from "luna";
-import type { CapabilityContext } from "luna";
 
-function label(n: number): number {
+
+function label(n) {
   return `${n}`.length;
 }
 
-export function load(): void {
+export function load() {
   capability({ id: "t.warns.size", effects: "read_only", summary: "The digits of 7." },
-    (cx: CapabilityContext) => ({ size: label(7) }));
+    (cx) => ({ size: label(7) }));
 }
 "#;
     let built = build_ts("t.warns", code);
     let warnings = &built.output.warnings;
     assert_eq!(warnings.len(), 2, "{warnings:#?}");
     assert!(
-        warnings[0].starts_with("main.ts:4:1 'label' runs interpreted: uses a string"),
+        warnings[0].starts_with("main.js:4:1 'label' runs interpreted: uses a string"),
         "{}",
         warnings[0]
     );
     assert!(
-        warnings[1].starts_with("main.ts:10:5 'load/capability[t.warns.size]' runs interpreted"),
+        warnings[1].starts_with("main.js:10:5 'load/capability[t.warns.size]' runs interpreted"),
         "{}",
         warnings[1]
     );
 }
 
 /// Builds the one-file TypeScript module `name` of `code`.
-fn build_ts(name: &str, code: &str) -> luna_tsc::testing::Built {
-    let module = luna_tsc::Module {
+fn build_ts(name: &str, code: &str) -> luna_js2rs::testing::Built {
+    let module = luna_js2rs::Module {
         name: name.into(),
-        files: vec![("main.ts".into(), code.into())],
+        files: vec![("main.js".into(), code.into())],
         contracts: vec![],
+        provides: vec![],
     };
-    let manifest = format!("[module]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
-    luna_tsc::testing::build(&module, &manifest).unwrap_or_else(|e| panic!("{e}"))
+    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
+    luna_js2rs::testing::build(&module, &manifest).unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// What `run` returns on module `name` of `code`, linked to `library` or interpreted when
-/// there is none, with the module's state and the first two lines of its error after.
+/// The error message with its first source position. V8's inferred method names differ from
+/// the names emitted in generated Rust.
+fn error_at(error: &str) -> String {
+    let mut lines = error.lines();
+    let message = lines.next().unwrap_or_default();
+    let Some(frame) = lines
+        .next()
+        .and_then(|line| line.trim().strip_prefix("at "))
+    else {
+        return message.to_string();
+    };
+    let at = frame
+        .rsplit_once(" (")
+        .and_then(|(_, at)| at.strip_suffix(')'))
+        .unwrap_or(frame);
+    format!("{message}\n    at {at}")
+}
+
+/// The module's result, state, and error with its first source position.
 type Outcome = (Value, Option<ModuleState>, String);
 
 fn outcome(
@@ -282,19 +277,14 @@ fn outcome(
     // interpreted, as while its build is not done.
     let library = library.unwrap_or(Path::new("no-library-for-the-interpreted-form"));
     luna_script::add_library(&mut app, name, Library::File(library.to_path_buf()));
-    ts(&mut app, name, "", code).unwrap();
+    script(&mut app, name, "", code).unwrap();
     let r = run(&mut app);
     let e = error(&mut app, name);
-    (
-        r,
-        state(&app, name),
-        e.lines().take(2).collect::<Vec<_>>().join("\n"),
-    )
+    (r, state(&app, name), error_at(&e))
 }
 
 /// Builds module `name` of `code`, checks that the functions `keys` compiled, and runs `run`
-/// on it interpreted, compiled and, in a build that carries it, through the typed tier; the
-/// outcomes must be equal. Returns the outcome.
+/// on it interpreted and compiled. Checks that the outcomes are equal and returns the outcome.
 fn same_in_both_forms(
     name: &str,
     code: &str,
@@ -312,38 +302,26 @@ fn same_in_both_forms(
     let compiled = outcome(name, code, Some(&built.library), &run);
     assert!(compiled_calls() > before, "nothing ran compiled");
     assert_eq!(compiled, interpreted);
-    // In a build that carries it, the typed tier compiles the functions without the library.
-    #[cfg(feature = "jit")]
-    {
-        use luna_script::testing::{Jit, with_jit};
-        let before = compiled_calls();
-        let tier = with_jit(Jit::Wait, || outcome(name, code, None, &run));
-        assert!(
-            compiled_calls() > before,
-            "nothing ran the typed tier's code"
-        );
-        assert_eq!(tier, interpreted, "the typed tier");
-    }
     interpreted
 }
 
 #[test]
 fn not_on_an_optional_zero_or_false_is_true_in_both_forms() {
     let code = r#"import { bool, capability, component, u32 } from "luna";
-import type { CapabilityContext, Entity } from "luna";
+
 
 export const Health = component("t.falsy::Health", { hp: u32 });
 export const Flag = component("t.falsy::Flag", { on: bool });
 
-export function load(): void {
+export function load() {
   capability({ id: "t.falsy.hp", effects: "read_only", summary: "The hit points of `e`, or -1.",
-    args: { e: "entity" } }, (cx: CapabilityContext, { e }: { e: Entity }) => {
+    args: { e: "entity" } }, (cx, { e }) => {
     const hp = cx.registry.get(e, Health)?.hp;
     if (!hp) return { hp: -1 };
     return { hp };
   });
   capability({ id: "t.falsy.on", effects: "read_only", summary: "Whether `e`'s flag is on.",
-    args: { e: "entity" } }, (cx: CapabilityContext, { e }: { e: Entity }) => {
+    args: { e: "entity" } }, (cx, { e }) => {
     const on = cx.registry.get(e, Flag)?.on;
     if (!on) return { on: 0 };
     return { on: 1 };
@@ -351,8 +329,8 @@ export function load(): void {
 }
 "#;
     let keys = [
-        "main.ts#load/capability[t.falsy.hp]",
-        "main.ts#load/capability[t.falsy.on]",
+        "main.js#load/capability[t.falsy.hp]",
+        "main.js#load/capability[t.falsy.on]",
     ];
     let (r, ..) = same_in_both_forms("t.falsy", code, &keys, |app| {
         let zero = spawn(
@@ -388,26 +366,26 @@ export function load(): void {
 #[test]
 fn a_handler_returning_a_component_gives_the_same_json_in_both_forms() {
     let code = r#"import { array, bool, capability, component, entity, f32, i16, Status } from "luna";
-import type { CapabilityContext, Entity } from "luna";
+
 
 export const Pose = component("t.rec::Pose", { x: f32, n: i16, on: bool, who: entity });
 export const Path = component("t.rec::Path", { at: array(f32, 2) });
 
-export function load(): void {
+export function load() {
   capability({ id: "t.rec.put", effects: "mutating", summary: "Gives `e` a pose and a path.",
-    args: { e: "entity" } }, (cx: CapabilityContext, { e }: { e: Entity }) => {
+    args: { e: "entity" } }, (cx, { e }) => {
     cx.commands.insert(e, Pose, { x: 0.1, n: -3, on: true, who: e });
     cx.commands.insert(e, Path, { at: [0.5, 2] });
     return { done: true };
   });
   capability({ id: "t.rec.pose", effects: "read_only", summary: "The pose of `e`.",
-    args: { e: "entity" } }, (cx: CapabilityContext, { e }: { e: Entity }) => {
+    args: { e: "entity" } }, (cx, { e }) => {
     const p = cx.registry.get(e, Pose);
     if (!p) throw new Status("NOT_FOUND", "no pose");
     return p;
   });
   capability({ id: "t.rec.path", effects: "read_only", summary: "The path of `e`.",
-    args: { e: "entity" } }, (cx: CapabilityContext, { e }: { e: Entity }) => {
+    args: { e: "entity" } }, (cx, { e }) => {
     const p = cx.registry.get(e, Path);
     if (!p) throw new Status("NOT_FOUND", "no path");
     return p;
@@ -417,7 +395,7 @@ export function load(): void {
     let built = build_ts("t.rec", code);
     let path = built
         .output
-        .entry("main.ts#load/capability[t.rec.path]")
+        .entry("main.js#load/capability[t.rec.path]")
         .unwrap();
     assert_eq!(
         (path.form, path.reason),
@@ -426,7 +404,7 @@ export function load(): void {
     let (r, ..) = same_in_both_forms(
         "t.rec",
         code,
-        &["main.ts#load/capability[t.rec.pose]"],
+        &["main.js#load/capability[t.rec.pose]"],
         |app| {
             let e = spawn(app, &[]);
             let bits = e.to_bits();
@@ -447,23 +425,23 @@ export function load(): void {
 #[test]
 fn a_number_that_is_not_an_entity_fails_the_same_in_both_forms() {
     let code = r#"import { capability, component, system, u32 } from "luna";
-import type { CapabilityContext, Chunk, Entity } from "luna";
+
 
 export const Health = component("t.ent::Health", { hp: u32 });
 
-export function load(): void {
+export function load() {
   capability({ id: "t.ent.despawn", effects: "mutating", summary: "Despawns `e` plus `by`.",
-    args: { e: "entity", by: "number" } }, (cx: CapabilityContext, { e, by }: { e: Entity; by: number }) => {
+    args: { e: "entity", by: "number" } }, (cx, { e, by }) => {
     cx.commands.despawn(e + by);
     return { done: true };
   });
   capability({ id: "t.ent.get", effects: "read_only", summary: "The hit points of `e` times `by` over `by`.",
-    args: { e: "entity", by: "number" } }, (cx: CapabilityContext, { e, by }: { e: Entity; by: number }) => {
+    args: { e: "entity", by: "number" } }, (cx, { e, by }) => {
     return { hp: cx.registry.get(e * by / by, Health)?.hp ?? -1 };
   });
   capability({ id: "t.ent.edit", effects: "mutating", summary: "Edits `e` plus `by`.",
     args: { e: "entity", by: "number", op: "integer" } },
-    (cx: CapabilityContext, { e, by, op }: { e: Entity; by: number; op: number }) => {
+    (cx, { e, by, op }) => {
     const x = e + by;
     if (op === 0) cx.commands.insert(x, Health, { hp: 1 });
     if (op === 1) cx.commands.remove(x, Health);
@@ -473,7 +451,7 @@ export function load(): void {
     return { done: true };
   });
   system({ name: "t.ent.look", query: { read: [Health] }, reads: [Health],
-    run(chunk: Chunk) {
+    run(chunk) {
       for (let i = 0; i < chunk.len; i++) {
         if (chunk.get(chunk.entity(i) - 0.5, Health)) return;
       }
@@ -482,10 +460,10 @@ export function load(): void {
 }
 "#;
     let keys = [
-        "main.ts#load/capability[t.ent.despawn]",
-        "main.ts#load/capability[t.ent.get]",
-        "main.ts#load/capability[t.ent.edit]",
-        "main.ts#load/system[t.ent.look].run",
+        "main.js#load/capability[t.ent.despawn]",
+        "main.js#load/capability[t.ent.get]",
+        "main.js#load/capability[t.ent.edit]",
+        "main.js#load/system[t.ent.look].run",
     ];
     let (r, ..) = same_in_both_forms("t.ent", code, &keys, |app| {
         let e = spawn(app, &[("t.ent::Health", &7u32.to_ne_bytes())]);
@@ -525,95 +503,261 @@ export function load(): void {
 }
 
 #[test]
-fn a_function_that_calls_itself_runs_interpreted_and_overflows_as_the_interpreter_does() {
+fn direct_and_mutual_recursion_return_results_and_fault_on_stack_exhaustion() {
     let code = r#"import { capability } from "luna";
-import type { CapabilityContext } from "luna";
 
-function depth(n: number): number {
+
+function depth(n) {
   return n <= 0 ? 0 : 1 + depth(n - 1);
 }
 
-function ping(n: number): void {
-  if (n > 0) pong(n - 1);
+function ping(n) {
+  return n <= 0 ? true : pong(n - 1);
 }
 
-function pong(n: number): void {
-  if (n > 0) ping(n - 1);
+function pong(n) {
+  if (n > 0) return ping(n - 1);
+  return false;
 }
 
-export function load(): void {
+export function load() {
   capability({ id: "t.rec.depth", effects: "read_only", summary: "How deep `n` recurses.",
-    args: { n: "integer" } }, (cx: CapabilityContext, { n }: { n: number }) => {
+    args: { n: "integer" } }, (cx, { n }) => {
     return { depth: depth(n) };
   });
   capability({ id: "t.rec.ping", effects: "read_only", summary: "Recurses `n` deep.",
-    args: { n: "integer" } }, (cx: CapabilityContext, { n }: { n: number }) => {
-    ping(n);
-    return { n };
+    args: { n: "integer" } }, (cx, { n }) => {
+    return { even: ping(n) };
   });
 }
 "#;
     let built = build_ts("t.recurse", code);
-    // An overflow faults the module, so each deep call runs in an App of its own. Its error
-    // is the same but for the frame it names first: QuickJS-NG's limit counts the native frames
-    // of the compiled caller too, so the recursion stops a call sooner or later.
-    let calls = |calls: &'static [(&'static str, u32)]| {
-        move |app: &mut App| {
-            let ask = |&(id, n): &(&str, u32)| {
-                let r = format!("{:?}", app.invoke(id, json!({ "n": n })));
-                r.split("\\n").next().unwrap_or_default().to_string()
-            };
-            json!(calls.iter().map(ask).collect::<Vec<_>>())
-        }
-    };
-    let first =
-        |(r, state, e): Outcome| (r, state, e.lines().next().unwrap_or_default().to_string());
-    let mut overflows = 0;
-    for run in [
-        calls(&[
-            ("t.rec.ping", 10),
-            ("t.rec.depth", 10),
-            ("t.rec.ping", 1_000_000),
-        ]),
-        calls(&[("t.rec.ping", 10), ("t.rec.depth", 1_000_000)]),
-    ] {
-        let interpreted = first(outcome("t.recurse", code, None, &run));
-        let before = compiled_calls();
-        let compiled = first(outcome("t.recurse", code, Some(&built.library), &run));
-        assert!(
-            compiled_calls() > before,
-            "nothing ran compiled: {compiled:?}"
-        );
-        assert_eq!(compiled, interpreted);
-        overflows += usize::from(interpreted.2.contains("Maximum call stack size exceeded"));
-    }
-    assert_eq!(overflows, 2);
     for f in ["depth", "ping", "pong"] {
-        let e = built.output.entry(&format!("main.ts#{f}")).unwrap();
+        let e = built.output.entry(&format!("main.js#{f}")).unwrap();
         assert_eq!(
             (e.form, e.reason),
-            (Form::Interpreted, Some(Reason::Construct)),
+            (Form::Compiled, None),
             "{f}: {}",
             e.detail
         );
-        assert!(e.detail.contains("calls itself"), "{f}: {}", e.detail);
     }
+    // Each deep call gets its own App because a stack overflow faults the module.
+    let calls = |deep| {
+        move |app: &mut App| {
+            let depth = app.invoke("t.rec.depth", json!({ "n": 10 })).unwrap();
+            let odd = app.invoke("t.rec.ping", json!({ "n": 9 })).unwrap();
+            let even = app.invoke("t.rec.ping", json!({ "n": 10 })).unwrap();
+            let r = app.invoke(deep, json!({ "n": 1_000_000 })).unwrap_err();
+            json!([
+                depth,
+                odd,
+                even,
+                format!("{r:?}").split("\\n").next().unwrap()
+            ])
+        }
+    };
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .stack_size(1 << 20)
+        .build()
+        .unwrap();
+    pool.install(|| {
+        for deep in ["t.rec.depth", "t.rec.ping"] {
+            let run = calls(deep);
+            let interpreted = outcome("t.recurse", code, None, &run);
+            let before = compiled_calls();
+            let compiled = outcome("t.recurse", code, Some(&built.library), &run);
+            assert!(
+                compiled_calls() > before,
+                "nothing ran compiled: {compiled:?}"
+            );
+            assert_eq!(compiled.0, interpreted.0);
+            assert_eq!(
+                &compiled.0.as_array().unwrap()[..3],
+                &[
+                    json!({"depth": 10}),
+                    json!({"even": false}),
+                    json!({"even": true})
+                ]
+            );
+            assert_eq!(compiled.1, Some(ModuleState::Faulted));
+            assert_eq!(compiled.1, interpreted.1);
+            assert_eq!(compiled.2.lines().next(), interpreted.2.lines().next());
+            assert!(
+                compiled
+                    .2
+                    .contains("RangeError: Maximum call stack size exceeded"),
+                "{compiled:?}"
+            );
+            let line = |s: &str| code.lines().position(|l| l.contains(s)).unwrap() + 1;
+            let calls: &[&str] = if deep == "t.rec.depth" {
+                &["1 + depth"]
+            } else {
+                &[": pong", "return ping"]
+            };
+            assert!(
+                calls
+                    .iter()
+                    .any(|call| compiled.2.contains(&format!("main.js:{}:", line(call)))),
+                "{compiled:?}"
+            );
+        }
+    });
+}
+
+#[test]
+fn recursion_through_a_trampoline_faults_at_its_source_site() {
+    let code = r#"import { capability } from "luna";
+function again(n) {
+  if (n > 0) relay(n - 1);
+}
+function relay(n) {
+  String(n);
+  again(n);
+}
+export function load() {
+  capability({ id: "t.recurse.mixed", effects: "read_only", summary: "Recurses via JavaScript.",
+    args: { n: "integer" } }, (cx, { n }) => {
+    again(n);
+    return { n };
+  });
+}
+"#;
+    let built = build_ts("t.mixed", code);
+    assert_eq!(
+        built.output.entry("main.js#again").unwrap().form,
+        Form::Compiled
+    );
+    assert_eq!(
+        built.output.entry("main.js#relay").unwrap().form,
+        Form::Interpreted
+    );
+    let run = |app: &mut App| {
+        let shallow = app.invoke("t.recurse.mixed", json!({ "n": 4 })).unwrap();
+        assert_eq!(shallow, json!({ "n": 4 }));
+        let fault = app.invoke("t.recurse.mixed", json!({ "n": 1_000_000 }));
+        fault.unwrap_err();
+        shallow
+    };
+    let interpreted = outcome("t.mixed", code, None, &run);
+    let before = luna_script::testing::trampolines();
+    let compiled = outcome("t.mixed", code, Some(&built.library), &run);
+    assert!(luna_script::testing::trampolines() > before + 4);
+    assert_eq!(compiled.1, Some(ModuleState::Faulted));
+    assert_eq!(compiled.1, interpreted.1);
+    assert_eq!(compiled.2.lines().next(), interpreted.2.lines().next());
+    assert!(
+        compiled
+            .2
+            .contains("RangeError: Maximum call stack size exceeded"),
+        "{compiled:?}"
+    );
+    assert!(compiled.2.contains("main.js:3:"), "{compiled:?}");
+}
+
+#[test]
+fn recursive_calls_observe_reassigned_function_bindings() {
+    let source = r#"import { capability } from "luna";
+export function load() {
+  function depth(n) {
+    return n <= 0 ? 0 : 1 + depth(n - 1);
+  }
+  function replacement(n) {
+    return 100;
+  }
+  capability({ id: "t.rebound.depth", effects: "read_only", summary: "Calls the bound function.",
+    args: { n: "integer" } }, (cx, { n }) => ({ depth: depth(n) }));
+  REASSIGN
+}
+"#;
+    for assignment in ["depth = replacement;", "var depth = replacement;"] {
+        let code = source.replace("REASSIGN", assignment);
+        let built = build_ts("t.rebound", &code);
+        let run = |app: &mut App| app.invoke("t.rebound.depth", json!({ "n": 10 })).unwrap();
+        let compiled = outcome("t.rebound", &code, Some(&built.library), &run);
+        assert_eq!(compiled.0, json!({ "depth": 100 }), "{assignment}");
+    }
+}
+
+#[test]
+fn a_parallel_system_handles_recursion_and_reports_stack_exhaustion() {
+    let code = r#"import { component, system, u32 } from "luna";
+const R = component("t.worker::Row", { n: u32, depth: u32 });
+function depth(n) {
+  return n <= 0 ? 0 : 1 + depth(n - 1);
+}
+export function load() {
+  system({ name: "t.worker.recurse", stage: "fixed", parallel: true,
+    query: { write: [R] }, run(chunk) {
+      const row = chunk.write(R);
+      for (let i = 0; i < chunk.len; i++) row.setDepth(i, depth(row.n(i)));
+    },
+  });
+}
+"#;
+    let built = build_ts("t.worker", code);
+    for key in ["main.js#depth", "main.js#load/system[t.worker.recurse].run"] {
+        assert_eq!(built.output.entry(key).unwrap().form, Form::Compiled);
+    }
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .stack_size(1 << 20)
+        .build()
+        .unwrap();
+    let run = |app: &mut App| {
+        let component = id(app, "t.worker::Row");
+        let bytes = |n: u32| [n.to_ne_bytes(), [0; 4]].concat();
+        let row = bytes(10);
+        let first = app.registry.spawn_raw(&[(component, &row)]).unwrap();
+        for _ in 1..40_000 {
+            app.registry.spawn_raw(&[(component, &row)]).unwrap();
+        }
+        let caller = rayon::current_thread_index().unwrap();
+        let before = rayon::broadcast(|_| compiled_calls());
+        app.run_fixed(1);
+        assert_eq!(state(app, "t.worker"), Some(ModuleState::Enabled));
+        let after = rayon::broadcast(|_| compiled_calls());
+        assert!(
+            before
+                .iter()
+                .zip(after)
+                .enumerate()
+                .any(|(i, (&a, b))| i != caller && b > a),
+            "the compiled system must run on other pool threads"
+        );
+        assert_eq!(
+            read(app, first, "t.worker::Row").unwrap(),
+            [10u32.to_ne_bytes(); 2].concat()
+        );
+        app.registry
+            .insert_raw(first, &[(component, &bytes(1_000_000))])
+            .unwrap();
+        app.run_fixed(1);
+        serde_json::Value::Null
+    };
+    let (_, state, error) = pool.install(|| outcome("t.worker", code, Some(&built.library), &run));
+    assert_eq!(state, Some(ModuleState::Faulted));
+    assert!(
+        error.starts_with("PANIC: RangeError: Maximum call stack size exceeded"),
+        "{error}"
+    );
+    assert!(error.contains("main.js:4:"), "{error}");
 }
 
 #[test]
 fn names_that_mangle_alike_or_like_emitted_ones_stay_apart_in_both_forms() {
     let code = r#"import { capability, component, f64, system } from "luna";
-import type { CapabilityContext, Chunk } from "luna";
+
 
 export const P = component("t.names::P", { x: f64, x$: f64, xS: f64 });
 
-function clamp(x: number, lo: number, hi: number): number {
+function clamp(x, lo, hi) {
   return x < lo ? lo : x > hi ? hi : x;
 }
 
-export function load(): void {
+export function load() {
   system({ name: "t.names.step", query: { write: [P] },
-    run(chunk: Chunk) {
+    run(chunk) {
       const p = chunk.write(P);
       for (let i = 0; i < chunk.len; i++) {
         const t0 = p.x(i) + 1;
@@ -623,7 +767,7 @@ export function load(): void {
     },
   });
   capability({ id: "t.names.mix", effects: "read_only", summary: "Names.",
-    args: { a: "number" } }, (cx: CapabilityContext, { a }: { a: number }) => {
+    args: { a: "number" } }, (cx, { a }) => {
     const v$ = a + 1;
     const vS = a + 2;
     const _v = a + 3;
@@ -637,8 +781,8 @@ export function load(): void {
 }
 "#;
     let keys = [
-        "main.ts#load/system[t.names.step].run",
-        "main.ts#load/capability[t.names.mix]",
+        "main.js#load/system[t.names.step].run",
+        "main.js#load/capability[t.names.mix]",
     ];
     let (r, ..) = same_in_both_forms("t.names", code, &keys, |app| {
         let bytes: Vec<u8> = [1.0f64, 2.0, 3.0]
@@ -667,15 +811,15 @@ fn a_compiled_system_gets_the_calls_of_run_the_interpreter_gets() {
     // Small chunks reach `run` batched into one call: what runs once per call (a `return`, a
     // send outside the row loop, `chunk.len`) runs as often in both forms.
     let code = r#"import { channel, component, f64, system, u32 } from "luna";
-import type { Chunk } from "luna";
+
 
 export const A = component("t.calls::A", { x: f64 });
 export const B = component("t.calls::B", { y: u32 });
 export const Calls = channel("t.calls::Calls", { rows: u32 });
 
-export function load(): void {
+export function load() {
   system({ name: "t.calls.each", stage: "fixed", query: { write: [A] }, sends: [Calls],
-    run(chunk: Chunk) {
+    run(chunk) {
       chunk.send(Calls, { rows: chunk.len });
       const a = chunk.write(A);
       for (let i = 0; i < chunk.len; i++) {
@@ -689,7 +833,7 @@ export function load(): void {
     let (r, ..) = same_in_both_forms(
         "t.calls",
         code,
-        &["main.ts#load/system[t.calls.each].run"],
+        &["main.js#load/system[t.calls.each].run"],
         |app| {
             let x = |v: f64| v.to_ne_bytes();
             let es = [
@@ -727,13 +871,13 @@ fn a_thrown_error_names_the_position_of_what_is_thrown_in_both_forms() {
         .collect();
     let code = format!(
         r#"import {{ component, f64, system }} from "luna";
-import type {{ Chunk }} from "luna";
+
 
 export const A = component("t.throw::A", {{ x: f64 }});
 
-export function load(): void {{
+export function load() {{
   system({{ name: "t.throw.each", stage: "fixed", query: {{ read: [A] }},
-    run(chunk: Chunk) {{
+    run(chunk) {{
       const a = chunk.read(A);
       for (let i = 0; i < chunk.len; i++) {{
         const x = a.x(i);
@@ -744,7 +888,7 @@ export function load(): void {{
 "#
     );
     let built = build_ts("t.throw", &code);
-    let key = "main.ts#load/system[t.throw.each].run";
+    let key = "main.js#load/system[t.throw.each].run";
     assert_eq!(built.output.form(key), Some(Form::Compiled));
     for (k, _) in messages.iter().enumerate() {
         let run = |app: &mut App| {
@@ -756,7 +900,7 @@ export function load(): void {{
         let compiled = outcome("t.throw", &code, Some(&built.library), &run);
         assert_eq!(compiled, interpreted, "{}", messages[k]);
         // The `new` of line 12 + k, after `if (x === k) throw `.
-        let at = format!("main.ts:{}:28", 12 + k);
+        let at = format!("main.js:{}:28", 12 + k);
         assert!(
             interpreted.2.contains(&at),
             "{}: {}",
@@ -773,11 +917,11 @@ fn a_handler_result_parses_to_the_same_json_in_both_forms() {
     // A number whose shortest digits a JSON reader may read a unit in the last place off
     // (3.4028234663852886e38) reads the same in both forms too.
     let code = r#"import { capability } from "luna";
-import type { CapabilityContext } from "luna";
 
-export function load(): void {
+
+export function load() {
   capability({ id: "t.json.numbers", effects: "read_only", summary: "Numbers.",
-    args: { x: "number" } }, (cx: CapabilityContext, { x }: { x: number }) => {
+    args: { x: "number" } }, (cx, { x }) => {
     return { a: 9007199254740992 * x, b: 1152921504606846976 * x, c: -0 * x, d: 1e21 * x,
       e: 0.1 * x, f: -9223372036854775808 * x, g: 18446744073709551616 * x, h: -9223372036854777856 * x,
       i: 3.4028234663852886e38 * x, j: 5e-324 * x, k: 1.7976931348623157e308 * x };
@@ -787,7 +931,7 @@ export function load(): void {
     let (r, ..) = same_in_both_forms(
         "t.json",
         code,
-        &["main.ts#load/capability[t.json.numbers]"],
+        &["main.js#load/capability[t.json.numbers]"],
         |app| app.invoke("t.json.numbers", json!({ "x": 1 })).unwrap(),
     );
     assert_eq!(r["a"], json!(9007199254740992u64));
@@ -800,16 +944,16 @@ fn a_stored_nan_is_the_nan_literal_in_both_forms() {
     // sign and a payload read from the row, and the negative NaN of a square root of a negative
     // number, stored through the view, in a record and in an event.
     let code = r#"import { channel, component, f32, f64, system } from "luna";
-import type { Chunk } from "luna";
+
 
 export const A = component("t.nan::A", { x: f64, y: f32, z: f64, w: f32 });
 export const B = component("t.nan::B", { x: f64, y: f32 });
 export const C = component("t.nan::C", { x: f64, y: f32 });
 export const Seen = channel("t.nan::Seen", { x: f64, y: f32 });
 
-export function load(): void {
+export function load() {
   system({ name: "t.nan.store", stage: "fixed", query: { write: [A] }, writes: [B, C], sends: [Seen],
-    run(chunk: Chunk) {
+    run(chunk) {
       const a = chunk.write(A);
       for (let i = 0; i < chunk.len; i++) {
         const x = a.x(i), y = a.y(i), z = a.z(i);
@@ -829,7 +973,7 @@ export function load(): void {
     let (r, ..) = same_in_both_forms(
         "t.nan",
         code,
-        &["main.ts#load/system[t.nan.store].run"],
+        &["main.js#load/system[t.nan.store].run"],
         |app| {
             let mut bytes = Vec::new();
             bytes.extend(0.0f64.to_ne_bytes());
@@ -871,15 +1015,15 @@ export function load(): void {
 fn a_nan_a_system_does_not_store_keeps_its_bits_in_both_forms() {
     // `set` and `s32` are stored from NaNs with a sign and a payload; `kept` and `k32` never.
     let code = r#"import { component, f32, f64, system, u32 } from "luna";
-import type { Chunk } from "luna";
+
 
 export const R = component("t.kept::R", { x: f64, y: f32 });
 export const A = component("t.kept::A", { set: f64, kept: f64, s32: f32, k32: f32 });
 export const Tag = component("t.kept::Tag", { n: u32 });
 
-export function load(): void {
+export function load() {
   system({ name: "t.kept.store", stage: "fixed", query: { read: [R], write: [A] },
-    run(chunk: Chunk) {
+    run(chunk) {
       const r = chunk.read(R), a = chunk.write(A);
       for (let i = 0; i < chunk.len; i++) {
         a.setSet(i, r.x(i));
@@ -892,7 +1036,7 @@ export function load(): void {
     let (r, ..) = same_in_both_forms(
         "t.kept",
         code,
-        &["main.ts#load/system[t.kept.store].run"],
+        &["main.js#load/system[t.kept.store].run"],
         |app| {
             let mut from = 0xfff8_0000_dead_beef_u64.to_ne_bytes().to_vec();
             from.extend(0xffc0_1234_u32.to_ne_bytes());
@@ -940,15 +1084,15 @@ fn f32s(app: &App, e: luna_ecs::Entity, name: &str) -> Vec<u32> {
 #[test]
 fn a_record_written_after_it_is_stored_in_a_map_is_written_in_the_map() {
     let code = r#"import { capability, component, f32 } from "luna";
-import type { CapabilityContext, Entity } from "luna";
+
 
 export const Health = component("t.alias::Health", { current: f32, max: f32 });
 
-export function load(): void {
+export function load() {
   capability({ id: "t.alias.hit", effects: "mutating", summary: "Hits `a`, `b` and `a` again.",
     args: { a: "entity", b: "entity", amount: "number" } },
-    (cx: CapabilityContext, { a, b, amount }: { a: Entity; b: Entity; amount: number }) => {
-    const hurt = new Map<Entity, { current: number; max: number }>();
+    (cx, { a, b, amount }) => {
+    const hurt = new Map();
     let hits = 0;
     for (const target of [a, b, a]) {
       const h = hurt.get(target) ?? cx.registry.get(target, Health);
@@ -962,7 +1106,7 @@ export function load(): void {
   });
 }
 "#;
-    let keys = ["main.ts#load/capability[t.alias.hit]"];
+    let keys = ["main.js#load/capability[t.alias.hit]"];
     let (r, ..) = same_in_both_forms("t.alias", code, &keys, |app| {
         let health = |c: f32, m: f32| [c.to_ne_bytes(), m.to_ne_bytes()].concat();
         let a = spawn(app, &[("t.alias::Health", &health(10.0, 10.0))]);
@@ -996,16 +1140,16 @@ export function load(): void {
 #[test]
 fn object_spread_of_a_known_shape_compiles() {
     let code = r#"import { array, bool, capability, component, entity, f32, u32 } from "luna";
-import type { CapabilityContext, Entity } from "luna";
+
 
 export const Gun = component("t.spread::Gun", {
   range: f32, cooldown: f32, target: entity, shots: u32, on: bool, ids: array(u32, 3),
 }, { default: { range: 20 } });
 
-export function load(): void {
+export function load() {
   capability({ id: "t.spread.reload", effects: "mutating", summary: "Sets the cooldown of `e`.",
     args: { e: "entity", cooldown: "number" } },
-    (cx: CapabilityContext, { e, cooldown }: { e: Entity; cooldown: number }) => {
+    (cx, { e, cooldown }) => {
     const t = cx.registry.get(e, Gun);
     if (!t) return { shots: -1, range: 0 };
     cx.commands.insert(e, Gun, { ...t, cooldown });
@@ -1014,7 +1158,7 @@ export function load(): void {
   });
 }
 "#;
-    let keys = ["main.ts#load/capability[t.spread.reload]"];
+    let keys = ["main.js#load/capability[t.spread.reload]"];
     let (r, ..) = same_in_both_forms("t.spread", code, &keys, |app| {
         let mut gun = Vec::new();
         gun.extend(7.5f32.to_ne_bytes());
@@ -1048,19 +1192,19 @@ export function load(): void {
 #[test]
 fn array_methods_match_the_interpreter_at_edge_indices() {
     let code = r#"import { capability } from "luna";
-import type { CapabilityContext } from "luna";
+
 
 /** The elements of `a` in order, as one number: NaN counts as 77 and -0 as 0.5. */
-function sum(a: number[]): number {
+function sum(a) {
   let s = 0;
   for (const v of a) s = s * 31 + (v === v ? (v === 0 && 1 / v < 0 ? 0.5 : v) : 77);
   return s;
 }
 
-export function load(): void {
+export function load() {
   capability({ id: "t.arrays.edges", effects: "read_only", summary: "Array methods at edge `i` and `j`.",
     args: { i: "integer", j: "integer" } },
-    (cx: CapabilityContext, { i: ki, j: kj }: { i: number; j: number }) => {
+    (cx, { i: ki, j: kj }) => {
     const edges = [0, -0, 1, 2, 3, -1, -2, 2.5, -7.5, 99, -99, NaN, Infinity, -Infinity];
     const i = edges[ki] ?? 0, j = edges[kj] ?? 0;
     const a = [1, NaN, -0, 2, 2];
@@ -1074,7 +1218,7 @@ export function load(): void {
     b.fill(5, i, j);
     const c = [1, 2, 3];
     const cut = c.splice(i);
-    const empty: number[] = [];
+    const empty = [];
     const none = empty.pop() ?? -5;
     empty.push(i);
     let n = 0;
@@ -1086,8 +1230,8 @@ export function load(): void {
     };
   });
   capability({ id: "t.arrays.past", effects: "read_only", summary: "Writes past the end.",
-    args: { i: "integer" } }, (cx: CapabilityContext, { i }: { i: number }) => {
-    const known = new Map<number, number>();
+    args: { i: "integer" } }, (cx, { i }) => {
+    const known = new Map();
     known.set(1, 5);
     const a = [known.get(1), known.get(2)];
     a[i] = 3;
@@ -1104,16 +1248,16 @@ export function load(): void {
       has: a.includes(3) ? 1 : 0, popped: a.pop() ?? -1 };
   });
   capability({ id: "t.arrays.length", effects: "read_only", summary: "An array of `n` zeros.",
-    args: { n: "number" } }, (cx: CapabilityContext, { n }: { n: number }) => {
+    args: { n: "number" } }, (cx, { n }) => {
     return { length: new Array(n).fill(0).length };
   });
 }
 "#;
     let keys = [
-        "main.ts#sum",
-        "main.ts#load/capability[t.arrays.edges]",
-        "main.ts#load/capability[t.arrays.past]",
-        "main.ts#load/capability[t.arrays.length]",
+        "main.js#sum",
+        "main.js#load/capability[t.arrays.edges]",
+        "main.js#load/capability[t.arrays.past]",
+        "main.js#load/capability[t.arrays.length]",
     ];
     let (r, ..) = same_in_both_forms("t.arrays", code, &keys, |app| {
         let mut out = Vec::new();
@@ -1136,12 +1280,9 @@ export function load(): void {
             json!(4294967296.0),
         ] {
             let r = app.invoke("t.arrays.length", json!({ "n": n }));
-            // A fault: its message, the frame of `Array` and the first position. The
-            // interpreter's stack goes on into the runtime.
             out.push(r.unwrap_or_else(|e| {
-                let text = format!("{e:?}").replace("\\n", "\n");
-                let lines = text.lines().take(3).map(|l| l.trim_end_matches("\")"));
-                json!(lines.collect::<Vec<_>>())
+                let message = format!("{}: {}", e.status(), e.message());
+                json!(error_at(&message).lines().collect::<Vec<_>>())
             }));
         }
         json!(out)
@@ -1163,13 +1304,13 @@ export function load(): void {
     assert!(
         fault[0]
             .as_str()
-            .is_some_and(|e| e.contains("invalid array length")),
+            .is_some_and(|e| e.contains("Invalid array length")),
         "{fault}"
     );
     assert!(
-        fault[2]
+        fault[1]
             .as_str()
-            .is_some_and(|e| e.contains("main.ts:59:22")),
+            .is_some_and(|e| e.contains("main.js:59:22")),
         "{fault}"
     );
 }
@@ -1177,13 +1318,13 @@ export function load(): void {
 #[test]
 fn map_iterates_in_insertion_order_and_skips_entries_deleted_during_iteration() {
     let code = r#"import { capability } from "luna";
-import type { CapabilityContext } from "luna";
 
-export function load(): void {
+
+export function load() {
   capability({ id: "t.maps.walk", effects: "read_only", summary: "Walks a map that changes.",
     args: { gone: "integer", added: "integer" } },
-    (cx: CapabilityContext, { gone, added }: { gone: number; added: number }) => {
-    const m = new Map<number, number>();
+    (cx, { gone, added }) => {
+    const m = new Map();
     for (let k = 0; k < 5; k++) m.set(k, k * k);
     m.set(NaN, 50);
     m.set(-0, 60);
@@ -1197,7 +1338,7 @@ export function load(): void {
       steps++;
       if (steps > 20) break;
     }
-    const flags = new Map<boolean, number>();
+    const flags = new Map();
     flags.set(true, 1);
     flags.set(false, 2);
     flags.set(true, 3);
@@ -1209,7 +1350,7 @@ export function load(): void {
   });
 }
 "#;
-    let keys = ["main.ts#load/capability[t.maps.walk]"];
+    let keys = ["main.js#load/capability[t.maps.walk]"];
     let (r, ..) = same_in_both_forms("t.maps", code, &keys, |app| {
         let mut out = Vec::new();
         for gone in 0..6 {
@@ -1240,16 +1381,16 @@ export function load(): void {
 /// A module whose second system reads the events its first sends, from the cursor each row
 /// holds.
 const EVENTS: &str = r#"import { array, channel, component, entity, f32, f64, system, u32 } from "luna";
-import type { Chunk } from "luna";
+
 
 export const Hit = channel("t.ev::Hit", { target: entity, amount: f32, parts: array(u32, 2) });
 export const Tally = component("t.ev::Tally", {
   cursor: f64, total: f64, seqs: f64, next: f64, count: u32, now: u32, resim: u32, mine: u32,
 });
 
-export function load(): void {
+export function load() {
   system({ name: "t.ev.send", stage: "fixed", query: { read: [Tally] }, sends: [Hit],
-    run(chunk: Chunk) {
+    run(chunk) {
       for (let i = 0; i < chunk.len; i++) {
         chunk.send(Hit, { target: chunk.entity(i), amount: 1.5, parts: [3, 4] });
         chunk.send(Hit, { target: 0, amount: 2.25, parts: [5, 6] });
@@ -1258,7 +1399,7 @@ export function load(): void {
   });
   system({ name: "t.ev.read", stage: "fixed", after: ["t.ev.send"], query: { write: [Tally] },
     readsEvents: [Hit],
-    run(chunk: Chunk) {
+    run(chunk) {
       const t = chunk.write(Tally);
       for (let r = 0; r < chunk.len; r++) {
         const ev = chunk.events(Hit, t.cursor(r));
@@ -1287,8 +1428,8 @@ export function load(): void {
 #[test]
 fn a_system_reads_a_channel_s_events_from_a_cursor_the_same_in_both_forms() {
     let keys = [
-        "main.ts#load/system[t.ev.send].run",
-        "main.ts#load/system[t.ev.read].run",
+        "main.js#load/system[t.ev.send].run",
+        "main.js#load/system[t.ev.read].run",
     ];
     let tally = |cursor: f64| {
         let mut bytes = cursor.to_ne_bytes().to_vec();
@@ -1359,15 +1500,15 @@ fn a_captured_let_written_by_a_compiled_system_is_a_module_cell_reset_by_reload(
     // `total` is the file's, `runs` is `load`'s; the system and `bump` write them compiled, and
     // `peek`, which builds a string, reads them interpreted.
     let code = r#"import { capability, component, f64, system } from "luna";
-import type { CapabilityContext, Chunk } from "luna";
+
 
 export const Seen = component("t.cell::Seen", { runs: f64, total: f64 });
 let total = -0.5;
 
-export function load(): void {
+export function load() {
   let runs = 10, spare = 1;
   system({ name: "t.cell.count", stage: "fixed", query: { write: [Seen] },
-    run(chunk: Chunk) {
+    run(chunk) {
       const s = chunk.write(Seen);
       runs++;
       total += runs;
@@ -1379,18 +1520,18 @@ export function load(): void {
   });
   capability({ id: "t.cell.bump", effects: "mutating", summary: "Adds to the runs.",
     args: { by: "number" } },
-    (cx: CapabilityContext, { by }: { by: number }) => {
+    (cx, { by }) => {
     runs += by;
     spare = runs / 0 - runs / 0;
     return { runs };
   });
   capability({ id: "t.cell.peek", effects: "read_only", summary: "The cells, as a script sees them." },
-    (cx: CapabilityContext) => ({ runs, total, spare: `${spare}` }));
+    (cx) => ({ runs, total, spare: `${spare}` }));
 }
 "#;
     let keys = [
-        "main.ts#load/system[t.cell.count].run",
-        "main.ts#load/capability[t.cell.bump]",
+        "main.js#load/system[t.cell.count].run",
+        "main.js#load/capability[t.cell.bump]",
     ];
     let (r, ..) = same_in_both_forms("t.cell", code, &keys, |app| {
         let e = spawn(app, &[("t.cell::Seen", &[0; 16])]);
@@ -1427,26 +1568,26 @@ export function load(): void {
 fn a_binding_an_interpreted_handler_assigns_a_boolean_is_no_cell_and_adds_as_one() {
     // `note` runs interpreted, since its argument is a string.
     let code = r#"import { capability } from "luna";
-import type { CapabilityContext } from "luna";
+
 
 let last = 0;
 
-export function load(): void {
+export function load() {
   capability({ id: "t.last.note", effects: "mutating", summary: "Notes whether a word is long.",
     args: { s: "string" } },
-    (cx: CapabilityContext, { s }: { s: string }) => {
-    last = (s.length > 5) as any;
+    (cx, { s }) => {
+    last = (s.length > 5);
     return { noted: 1 };
   });
   capability({ id: "t.last.bump", effects: "mutating", summary: "Adds one to the last." },
-    (cx: CapabilityContext) => {
+    (cx) => {
     last = last + 1;
     return { last };
   });
 }
 "#;
     let built = build_ts("t.last", code);
-    let bump = built.output.entry("main.ts#load/capability[t.last.bump]");
+    let bump = built.output.entry("main.js#load/capability[t.last.bump]");
     let bump = bump.map(|e| (e.form, e.reason, e.detail.clone()));
     let detail = "captures 'last', which is assigned after it is initialised and is no module cell";
     assert_eq!(
@@ -1470,11 +1611,11 @@ export function load(): void {
 #[test]
 fn a_let_that_load_returns_before_declaring_is_uninitialised_in_both_forms() {
     let code = r#"import { capability } from "luna";
-import type { CapabilityContext } from "luna";
 
-export function load(): void {
+
+export function load() {
   capability({ id: "t.early.bump", effects: "mutating", summary: "Adds one." },
-    (cx: CapabilityContext) => {
+    (cx) => {
     n += 1;
     return { n };
   });
@@ -1484,7 +1625,7 @@ export function load(): void {
 }
 "#;
     let built = build_ts("t.early", code);
-    let bump = built.output.entry("main.ts#load/capability[t.early.bump]");
+    let bump = built.output.entry("main.js#load/capability[t.early.bump]");
     assert_eq!(bump.map(|e| e.form), Some(Form::Interpreted));
     let run = |app: &mut App| json!(app.invoke("t.early.bump", json!({})).is_ok());
     let interpreted = outcome("t.early", code, None, &run);
@@ -1499,18 +1640,18 @@ export function load(): void {
 #[test]
 fn a_record_s_array_field_reads_at_every_key_as_the_interpreter_does() {
     let code = r#"import { array, capability, component, f32 } from "luna";
-import type { CapabilityContext, Entity } from "luna";
+
 
 export const Path = component("t.at::Path", { at: array(f32, 3) });
 
-export function load(): void {
+export function load() {
   capability({ id: "t.at.put", effects: "mutating", summary: "Gives `e` a path.",
-    args: { e: "entity" } }, (cx: CapabilityContext, { e }: { e: Entity }) => {
+    args: { e: "entity" } }, (cx, { e }) => {
     cx.commands.insert(e, Path, { at: [0.5, -0, 2.25] });
     return { done: true };
   });
   capability({ id: "t.at.read", effects: "read_only", summary: "The path at `i`.",
-    args: { e: "entity", i: "number" } }, (cx: CapabilityContext, { e, i }: { e: Entity; i: number }) => {
+    args: { e: "entity", i: "number" } }, (cx, { e, i }) => {
     const p = cx.registry.get(e, Path);
     if (!p) return { at: -1, inv: 0, n: 0 };
     const at = p.at[i];
@@ -1521,7 +1662,7 @@ export function load(): void {
     let (r, ..) = same_in_both_forms(
         "t.at",
         code,
-        &["main.ts#load/capability[t.at.read]"],
+        &["main.js#load/capability[t.at.read]"],
         |app| {
             let e = spawn(app, &[]).to_bits();
             app.invoke("t.at.put", json!({ "e": e })).unwrap();
@@ -1540,21 +1681,21 @@ export function load(): void {
 #[test]
 fn try_finally_runs_finally_on_both_paths_and_a_rethrow_faults_at_its_throw() {
     let code = r#"import { capability, Status } from "luna";
-import type { CapabilityContext } from "luna";
+
 
 let finals = 0;
 
-function risky(mode: number): number {
+function risky(mode) {
   if (mode === 1) throw new RangeError(`mode ${mode}`);
   if (mode === 2) throw new Status("NOT_FOUND", "nothing there");
   if (mode === 4) throw new Error("boom");
   return mode * 2;
 }
 
-export function load(): void {
+export function load() {
   capability({ id: "t.try.run", effects: "read_only", summary: "Runs a mode.",
     args: { mode: "integer" } },
-    (cx: CapabilityContext, { mode }: { mode: number }) => {
+    (cx, { mode }) => {
     let log = 0, value = -1;
     try {
       value = risky(mode);
@@ -1594,10 +1735,10 @@ export function load(): void {
     return { log, value, inner };
   });
   capability({ id: "t.try.finals", effects: "read_only", summary: "How many finally blocks ran." },
-    (cx: CapabilityContext) => ({ finals }));
+    (cx) => ({ finals }));
 }
 "#;
-    let keys = ["main.ts#risky", "main.ts#load/capability[t.try.run]"];
+    let keys = ["main.js#risky", "main.js#load/capability[t.try.run]"];
     let (r, state, error) = same_in_both_forms("t.try", code, &keys, |app| {
         let mut out = Vec::new();
         for mode in [0, 1, 3, 2, 4] {
@@ -1629,7 +1770,7 @@ export function load(): void {
     // An error thrown again faults the module where it was first thrown.
     assert_eq!(state, Some(ModuleState::Faulted));
     assert!(
-        error.contains("Error: boom") && error.contains("main.ts:9:25"),
+        error.contains("Error: boom") && error.contains("main.js:9:25"),
         "{error}"
     );
 }
@@ -1637,11 +1778,11 @@ export function load(): void {
 #[test]
 fn a_try_that_always_leaves_is_built_and_leaves_the_same_way_in_both_forms() {
     let code = r#"import { capability } from "luna";
-import type { CapabilityContext } from "luna";
+
 
 let finals = 0;
 
-function pick(k: number): number {
+function pick(k) {
   try {
     if (k > 0) throw new RangeError("x");
     return 1;
@@ -1650,7 +1791,7 @@ function pick(k: number): number {
   }
 }
 
-function last(k: number): number {
+function last(k) {
   let n = 0;
   for (let i = 0; i < 3; i++) {
     try {
@@ -1664,10 +1805,10 @@ function last(k: number): number {
   return n;
 }
 
-export function load(): void {
+export function load() {
   capability({ id: "t.leaves.pick", effects: "read_only", summary: "Leaves a try by both ways.",
     args: { k: "integer" } },
-    (cx: CapabilityContext, { k }: { k: number }) => {
+    (cx, { k }) => {
     try {
       if (k > 1) throw new RangeError("z");
       return { r: pick(k), n: last(k) };
@@ -1677,7 +1818,7 @@ export function load(): void {
   });
   capability({ id: "t.leaves.twice", effects: "read_only", summary: "Returns through finally.",
     args: { k: "integer" } },
-    (cx: CapabilityContext, { k }: { k: number }) => {
+    (cx, { k }) => {
     try {
       return { v: k * 2, finals };
     } finally {
@@ -1687,10 +1828,10 @@ export function load(): void {
 }
 "#;
     let keys = [
-        "main.ts#pick",
-        "main.ts#last",
-        "main.ts#load/capability[t.leaves.pick]",
-        "main.ts#load/capability[t.leaves.twice]",
+        "main.js#pick",
+        "main.js#last",
+        "main.js#load/capability[t.leaves.pick]",
+        "main.js#load/capability[t.leaves.twice]",
     ];
     let (r, state, _) = same_in_both_forms("t.leaves", code, &keys, |app| {
         let mut out = Vec::new();
@@ -1714,18 +1855,18 @@ fn a_function_that_mutates_a_record_it_received_has_no_checked_entry() {
     // `hit` writes through the record it is given: compiled code calls it with the one object,
     // and nothing crosses to it from interpreted code, which runs its interpreted body.
     let code = r#"import { capability, component, f32 } from "luna";
-import type { CapabilityContext, Entity } from "luna";
+
 
 export const Health = component("t.hit::Health", { current: f32, max: f32 });
 
-function hit(h: { current: number; max: number }, amount: number): void {
+function hit(h, amount) {
   h.current = Math.max(0, Math.fround(h.current - amount));
 }
 
-export function load(): void {
+export function load() {
   capability({ id: "t.hit.twice", effects: "mutating", summary: "Hits `e` twice.",
     args: { e: "entity", amount: "number" } },
-    (cx: CapabilityContext, { e, amount }: { e: Entity; amount: number }) => {
+    (cx, { e, amount }) => {
     const h = cx.registry.get(e, Health);
     if (!h) return { left: -1 };
     hit(h, amount);
@@ -1735,16 +1876,16 @@ export function load(): void {
   });
   capability({ id: "t.hit.told", effects: "read_only", summary: "A hit, told.",
     args: { amount: "number" } },
-    (cx: CapabilityContext, { amount }: { amount: number }) => {
+    (cx, { amount }) => {
     const h = { current: 10, max: 10 };
     hit(h, amount);
     return { told: `${h.current} left` };
   });
 }
 "#;
-    let keys = ["main.ts#hit", "main.ts#load/capability[t.hit.twice]"];
+    let keys = ["main.js#hit", "main.js#load/capability[t.hit.twice]"];
     let built = build_ts("t.hit", code);
-    let told = built.output.entry("main.ts#load/capability[t.hit.told]");
+    let told = built.output.entry("main.js#load/capability[t.hit.told]");
     assert_eq!(told.map(|e| e.form), Some(Form::Interpreted));
     let (r, ..) = same_in_both_forms("t.hit", code, &keys, |app| {
         let health = [10.0f32.to_ne_bytes(), 10.0f32.to_ne_bytes()].concat();
@@ -1766,47 +1907,47 @@ export function load(): void {
 #[test]
 fn a_handler_s_arguments_written_through_another_name_are_written_in_both_forms() {
     let code = r#"import { capability } from "luna";
-import type { CapabilityContext } from "luna";
 
-function clamp(a: { x: number; amount: number }): void {
+
+function clamp(a) {
   a.amount = Math.max(0, a.amount);
 }
 
-export function load(): void {
+export function load() {
   capability({ id: "t.args.named", effects: "read_only", summary: "Writes `x` by a second name.",
     args: { x: "number", amount: "number" } },
-    (cx: CapabilityContext, args: { x: number; amount: number }) => {
+    (cx, args) => {
     const b = args;
     b.x = 99;
     return { ax: args.x };
   });
   capability({ id: "t.args.listed", effects: "read_only", summary: "Writes `x` in an array.",
     args: { x: "number", amount: "number" } },
-    (cx: CapabilityContext, args: { x: number; amount: number }) => {
+    (cx, args) => {
     const list = [args];
     for (const each of list) each.x = 5;
     return { ax: args.x };
   });
   capability({ id: "t.args.clamped", effects: "read_only", summary: "Clamps `amount` in a helper.",
     args: { x: "number", amount: "number" } },
-    (cx: CapabilityContext, args: { x: number; amount: number }) => {
+    (cx, args) => {
     clamp(args);
     return { amount: args.amount };
   });
   capability({ id: "t.args.direct", effects: "read_only", summary: "Writes `x` by its own name.",
     args: { x: "number", amount: "number" } },
-    (cx: CapabilityContext, args: { x: number; amount: number }) => {
+    (cx, args) => {
     args.x += 1;
     return { ax: args.x };
   });
 }
 "#;
     let keys = [
-        "main.ts#clamp",
-        "main.ts#load/capability[t.args.named]",
-        "main.ts#load/capability[t.args.listed]",
-        "main.ts#load/capability[t.args.clamped]",
-        "main.ts#load/capability[t.args.direct]",
+        "main.js#clamp",
+        "main.js#load/capability[t.args.named]",
+        "main.js#load/capability[t.args.listed]",
+        "main.js#load/capability[t.args.clamped]",
+        "main.js#load/capability[t.args.direct]",
     ];
     let (r, ..) = same_in_both_forms("t.args", code, &keys, |app| {
         let args = json!({ "x": 1, "amount": -3 });
@@ -1823,27 +1964,27 @@ export function load(): void {
 #[test]
 fn a_helper_that_returns_the_record_it_received_returns_that_record() {
     let code = r#"import { capability, component, f64 } from "luna";
-import type { CapabilityContext, Entity } from "luna";
+
 
 export const P = component("t.same::P", { x: f64, y: f64 });
 
-function mk(v: number): { x: number } {
+function mk(v) {
   return { x: v };
 }
 
-function same<T>(r: T): T {
+function same(r) {
   return r;
 }
 
-function pick(r: { x: number; y: number }, other: { x: number; y: number }, first: boolean) {
+function pick(r, other, first) {
   if (first) return r;
   return other;
 }
 
-export function load(): void {
+export function load() {
   capability({ id: "t.same.made", effects: "read_only", summary: "Writes what a helper gave back.",
     args: { v: "number" } },
-    (cx: CapabilityContext, { v }: { v: number }) => {
+    (cx, { v }) => {
     const a = mk(v);
     const b = same(a);
     b.x = 99;
@@ -1851,7 +1992,7 @@ export function load(): void {
   });
   capability({ id: "t.same.read", effects: "read_only", summary: "The same of a component.",
     args: { e: "entity", first: "boolean" } },
-    (cx: CapabilityContext, { e, first }: { e: Entity; first: boolean }) => {
+    (cx, { e, first }) => {
     const p = cx.registry.get(e, P);
     const q = cx.registry.get(e, P);
     if (!p || !q) return { px: -1, qx: -1 };
@@ -1862,11 +2003,11 @@ export function load(): void {
 }
 "#;
     let keys = [
-        "main.ts#mk",
-        "main.ts#same",
-        "main.ts#pick",
-        "main.ts#load/capability[t.same.made]",
-        "main.ts#load/capability[t.same.read]",
+        "main.js#mk",
+        "main.js#same",
+        "main.js#pick",
+        "main.js#load/capability[t.same.made]",
+        "main.js#load/capability[t.same.read]",
     ];
     let (r, ..) = same_in_both_forms("t.same", code, &keys, |app| {
         let p = [1.5f64.to_ne_bytes(), 2.5f64.to_ne_bytes()].concat();
@@ -1886,14 +2027,14 @@ export function load(): void {
 #[test]
 fn a_spread_shares_the_arrays_of_the_record_it_copies() {
     let code = r#"import { array, capability, component, u32 } from "luna";
-import type { CapabilityContext, Entity } from "luna";
+
 
 export const Gun = component("t.shallow::Gun", { shots: u32, ids: array(u32, 3) });
 
-export function load(): void {
+export function load() {
   capability({ id: "t.shallow.push", effects: "mutating", summary: "Changes a copy's array.",
     args: { e: "entity", z: "integer" } },
-    (cx: CapabilityContext, { e, z }: { e: Entity; z: number }) => {
+    (cx, { e, z }) => {
     const t = cx.registry.get(e, Gun);
     if (!t) return { n: -1, first: -1, shots: -1 };
     const copy = { ...t };
@@ -1905,7 +2046,7 @@ export function load(): void {
   });
 }
 "#;
-    let keys = ["main.ts#load/capability[t.shallow.push]"];
+    let keys = ["main.js#load/capability[t.shallow.push]"];
     let (r, ..) = same_in_both_forms("t.shallow", code, &keys, |app| {
         let mut gun = Vec::new();
         for id in [41u32, 5, 6, 7] {
@@ -1929,17 +2070,17 @@ export function load(): void {
 #[test]
 fn new_array_checks_its_length_before_the_value_to_fill_with_is_evaluated() {
     let code = r#"import { capability } from "luna";
-import type { CapabilityContext } from "luna";
 
-function boom(n: number): number {
+
+function boom(n) {
   if (n < 5) throw new Error("boom");
   return n;
 }
 
-export function load(): void {
+export function load() {
   capability({ id: "t.fill.logged", effects: "read_only", summary: "Fills with what a push gives.",
     args: { n: "number" } },
-    (cx: CapabilityContext, { n }: { n: number }) => {
+    (cx, { n }) => {
     const log = [0];
     let made = -1;
     try {
@@ -1951,15 +2092,15 @@ export function load(): void {
   });
   capability({ id: "t.fill.thrown", effects: "read_only", summary: "Fills with what throws.",
     args: { n: "number" } },
-    (cx: CapabilityContext, { n }: { n: number }) => {
+    (cx, { n }) => {
     return { made: new Array(n).fill(boom(n)).length };
   });
 }
 "#;
     let keys = [
-        "main.ts#boom",
-        "main.ts#load/capability[t.fill.logged]",
-        "main.ts#load/capability[t.fill.thrown]",
+        "main.js#boom",
+        "main.js#load/capability[t.fill.logged]",
+        "main.js#load/capability[t.fill.thrown]",
     ];
     let (r, ..) = same_in_both_forms("t.fill", code, &keys, |app| {
         let logged = [-1.0, 1.5, 3.0].map(|n| {
@@ -1974,7 +2115,7 @@ export function load(): void {
     assert_eq!(r[2], json!({ "pushed": 2, "made": 3 }));
     // What is thrown is the length's error where there is no length, else the value's.
     for (n, thrown) in [
-        (-1.0, "RangeError: invalid array length"),
+        (-1.0, "RangeError: Invalid array length"),
         (2.0, "Error: boom"),
     ] {
         let (_, state, error) = same_in_both_forms("t.fill", code, &keys, |app| {
@@ -1997,7 +2138,7 @@ fn with_old_library(
     let library = build_ts(name, built).library;
     let mut app = app();
     luna_script::add_library(&mut app, name, Library::File(library));
-    ts(&mut app, name, "", edited).unwrap();
+    script(&mut app, name, "", edited).unwrap();
     let r = run(&mut app);
     let listed = listed(&mut app, name);
     let counts = ["form", "compiled", "stale"].map(|k| listed[k].clone());
@@ -2007,19 +2148,19 @@ fn with_old_library(
 #[test]
 fn a_captured_let_that_an_edit_gives_a_writer_is_read_as_the_edit_writes_it() {
     let code = r#"import { capability } from "luna";
-import type { CapabilityContext } from "luna";
 
-export function load(): void {
+
+export function load() {
   let speed = 2;
   capability({ id: "t.speed.get", effects: "read_only", summary: "The speed." },
-    (cx: CapabilityContext) => ({ speed }));
+    (cx) => ({ speed }));
 }
 "#;
     let edited = code.replace(
         "\n}\n",
         r#"
   capability({ id: "t.speed.set", effects: "mutating", summary: "Sets the speed.",
-    args: { v: "number" } }, (cx: CapabilityContext, { v }: { v: number }) => {
+    args: { v: "number" } }, (cx, { v }) => {
     speed = v;
     return { speed };
   });
@@ -2043,27 +2184,27 @@ export function load(): void {
 #[test]
 fn a_cell_whose_name_an_edit_declares_again_in_load_is_read_as_the_edit_declares_it() {
     let code = r#"import { capability } from "luna";
-import type { CapabilityContext } from "luna";
+
 
 let count = 0;
 
-function tick(): void {
+function tick() {
   count++;
 }
 
-export function load(): void {
+export function load() {
   capability({ id: "t.again.tick", effects: "mutating", summary: "Ticks." },
-    (cx: CapabilityContext) => {
+    (cx) => {
     tick();
     return { ticked: 1 };
   });
   capability({ id: "t.again.get", effects: "read_only", summary: "The count." },
-    (cx: CapabilityContext) => ({ count }));
+    (cx) => ({ count }));
 }
 "#;
     let edited = code.replace(
-        "export function load(): void {\n",
-        "export function load(): void {\n  let count = 0;\n",
+        "export function load() {\n",
+        "export function load() {\n  let count = 0;\n",
     );
     assert_ne!(edited, code);
     let run = |app: &mut App| {
@@ -2088,30 +2229,30 @@ export function load(): void {
 /// `step` compiles, `count` is edited, `label` builds a string, `words` captures one, `fresh` is
 /// new, and the parallel `tally` writes a cell.
 const FORMS: &str = r#"import { capability, component, f64, system } from "luna";
-import type { CapabilityContext, Chunk } from "luna";
+
 
 export const P = component("t.forms::P", { x: f64 });
 let seen = 0;
 
-export function load(): void {
+export function load() {
   const names = ["a", "b"];
   system({ name: "t.forms.step", stage: "fixed", query: { write: [P] },
-    run(chunk: Chunk) {
+    run(chunk) {
       const p = chunk.write(P);
       for (let i = 0; i < chunk.len; i++) p.setX(i, p.x(i) + 1);
     },
   });
   system({ name: "t.forms.tally", stage: "fixed", parallel: true, query: { read: [P] },
-    run(chunk: Chunk) {
+    run(chunk) {
       seen += chunk.len;
     },
   });
   capability({ id: "t.forms.count", effects: "read_only", summary: "A count." },
-    (cx: CapabilityContext) => ({ count: 1 }));
+    (cx) => ({ count: 1 }));
   capability({ id: "t.forms.label", effects: "read_only", summary: "A label." },
-    (cx: CapabilityContext) => ({ label: `${seen}` }));
+    (cx) => ({ label: `${seen}` }));
   capability({ id: "t.forms.words", effects: "read_only", summary: "How many names." },
-    (cx: CapabilityContext) => ({ words: names.length }));
+    (cx) => ({ words: names.length }));
 }
 "#;
 
@@ -2119,7 +2260,7 @@ export function load(): void {
 fn edited_forms() -> String {
     let edited = FORMS.replace("({ count: 1 })", "({ count: 2 })");
     assert_ne!(edited, FORMS);
-    edited + "\nexport function fresh(x: number): number {\n  return x + 1;\n}\n"
+    edited + "\nexport function fresh(x) {\n  return x + 1;\n}\n"
 }
 
 /// An App with the module `t.forms`, `edited` or not, and the library of the one not edited.
@@ -2128,7 +2269,7 @@ fn forms_app(edited: bool) -> App {
     let mut app = app();
     luna_script::add_library(&mut app, "t.forms", Library::File(built.library));
     let code = if edited { edited_forms() } else { FORMS.into() };
-    ts(&mut app, "t.forms", "", &code).unwrap();
+    script(&mut app, "t.forms", "", &code).unwrap();
     app
 }
 
@@ -2145,8 +2286,8 @@ fn described_forms(app: &mut App) -> Vec<Value> {
 fn script_describe_lists_every_function_with_its_form_and_reason() {
     let at = |key: &str, at: &str, form: &str, reason: Value, detail: Value| {
         json!([
-            format!("main.ts#{key}"),
-            format!("main.ts:{at}"),
+            format!("main.js#{key}"),
+            format!("main.js:{at}"),
             form,
             reason,
             detail
@@ -2256,13 +2397,13 @@ fn script_list_counts_compiled_interpreted_and_stale() {
 #[test]
 fn a_library_built_for_a_cpu_level_this_cpu_lacks_runs_interpreted_and_says_so() {
     let module = luna_script::testing::module(counter_app, COUNTER).unwrap();
-    let manifest = std::fs::read_to_string(format!("{COUNTER}/module.toml")).unwrap();
-    let built = luna_tsc::testing::build_for(&module, &manifest, Some("x86-64-v3")).unwrap();
+    let manifest = std::fs::read_to_string(format!("{COUNTER}/counter.luna")).unwrap();
+    let built = luna_js2rs::testing::build_for(&module, &manifest, Some("x86-64-v3")).unwrap();
     let load = || {
         let mut app = app();
         let library = Library::File(built.library.clone());
         luna_script::add_library(&mut app, "example.counter_js", library);
-        luna_script::load(&mut app, format!("{COUNTER}/module.toml")).unwrap();
+        luna_script::load(&mut app, format!("{COUNTER}/counter.luna")).unwrap();
         listed(&mut app, "example.counter_js")
     };
     use std::arch::is_x86_feature_detected as has;

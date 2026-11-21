@@ -14,7 +14,7 @@ luna-platform-module = { path = "../luna-platform-module" }
 luna-agent-link = { path = "../luna-agent-link" }
 luna-renderer = { path = "../luna-renderer" }
 luna-resource = { path = "../luna-resource" }
-luna-scene = { path = "../luna-scene" }
+luna-scene = { path = "../luna-scene", default-features = false, features = ["module"] }
 luna-script = { path = "../luna-script" }
 luna-ui = { path = "../luna-ui" }
 luna-i18n = { path = "../luna-i18n" }
@@ -29,14 +29,10 @@ serde_json = "1"
 schemars = "1.2.3"
 luna-docs-http = { path = "../luna-docs-http" }
 # `luna-module` compiles script modules from their contract files.
-luna-tsc = { path = "../luna-tsc" }
+luna-js2rs = { path = "../luna-js2rs" }
 
 [features]
-default = ["jit"]
 vulkan = ["luna-renderer/vulkan"]
-# Script modules' typed functions compiled at load (the typed tier); a build that never wants
-# it leaves the feature out.
-jit = ["luna-script/jit"]
 
 [dev-dependencies]
 # Schemas' `pattern`s and the editor config's globs, checked against the repository's files.

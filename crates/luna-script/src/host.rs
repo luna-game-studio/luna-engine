@@ -46,6 +46,8 @@ pub(crate) struct Host {
     replicas: Mutex<Vec<Arc<Host>>>,
     /// Set on a replica: counts it while it lives.
     _live: Option<Live>,
+    /// The interpreted time of the calls into the module and its replicas.
+    pub(crate) timing: Arc<crate::timing::Timing>,
 }
 
 impl Host {
@@ -57,10 +59,12 @@ impl Host {
         backend: Backend,
         sandbox: Option<&Limits>,
         invoke: Vec<String>,
+        strings: bool,
     ) -> Result<Host, String> {
-        let shared = Arc::new(Shared::new(name, invoke));
+        let shared = Arc::new(Shared::new(name, invoke, sandbox.is_some(), strings));
         let engine = crate::backend::engine(backend, program.clone(), shared.clone(), sandbox)?;
-        Ok(Host::with(name, engine, program, shared, None))
+        let timing = Arc::default();
+        Ok(Host::with(name, engine, program, shared, None, timing))
     }
 
     fn with(
@@ -69,6 +73,7 @@ impl Host {
         program: Arc<Program>,
         shared: Arc<Shared>,
         live: Option<Live>,
+        timing: Arc<crate::timing::Timing>,
     ) -> Host {
         Host {
             name: name.to_string(),
@@ -84,6 +89,7 @@ impl Host {
             entry: OnceLock::new(),
             replicas: Mutex::new(Vec::new()),
             _live: live,
+            timing,
         }
     }
 
@@ -103,7 +109,8 @@ impl Host {
             };
             let engine = engine.map_err(|why| (status::FAILED, why))?;
             let live = Some(Live::new(&self.name));
-            let replica = Host::with(&self.name, engine, self.program.clone(), shared, live);
+            let (program, timing) = (self.program.clone(), self.timing.clone());
+            let replica = Host::with(&self.name, engine, program, shared, live, timing);
             let replica = Arc::new(replica);
             Host::adopt(&replica, self.library.get().cloned());
             let mut scope = Scope::Replay {
@@ -167,10 +174,6 @@ impl Host {
         *self.fault.lock().unwrap() = Some(why);
     }
 
-    pub(crate) fn refuel(&self) {
-        self.engine.refuel();
-    }
-
     /// Runs `f` on the engine with `scope` as the call's scope, one call at a time; positions
     /// in the failure's text are mapped back to the TypeScript.
     pub(crate) fn enter<R>(
@@ -192,10 +195,10 @@ impl Host {
         let _call = self.call.lock().unwrap_or_else(|e| e.into_inner());
         *self.running.lock().unwrap() = Some(me);
         let engine = &*self.engine;
-        let r = match scope {
+        let r = self.timing.call(|| match scope {
             Some(scope) => self.shared.enter(scope, || f(engine)),
             None => f(engine),
-        };
+        });
         *self.running.lock().unwrap() = None;
         r.map_err(|(code, why)| (code, self.program.remap(why)))
     }
@@ -214,7 +217,6 @@ impl Host {
     /// Evaluates the entry module and calls its `load()`.
     pub(crate) fn load(&self, scope: &mut Scope, entry: &str) -> Result<(), Fail> {
         let _ = self.entry.set(entry.to_string());
-        self.refuel();
         self.enter(Some(scope), |e| e.evaluate(entry))?;
         scope.migrate_declared()?;
         self.enter(Some(scope), |e| e.load())
@@ -248,7 +250,6 @@ impl Host {
                 self.name
             )));
         }
-        self.refuel();
         let boundary = self.boundary.get().expect("capabilities run after load");
         let mut cmds = app.registry.commands();
         let app: *mut App = app;
@@ -427,7 +428,7 @@ impl Host {
         // Either form enters the module, so a call back into it from one of its own calls is
         // refused before the entry runs.
         let r = self.enter(Some(&mut scope), |e| match (compiled, self.library.get()) {
-            (Some((id, captures)), Some(library)) if library.ready(*id) => {
+            (Some((id, captures)), Some(library)) => {
                 // The context's slot, then the input record.
                 let args = [&0u32.to_le_bytes()[..], input].concat();
                 let scope = self.shared.current();
@@ -736,7 +737,7 @@ impl ScriptSystem {
             return;
         }
         if let Some(library) = host.library.get()
-            && let Some((id, captures)) = self.compiled.take_if(|(id, _)| library.ready(*id))
+            && let Some((id, captures)) = self.compiled.take()
         {
             self.run_compiled(library, id, &captures, registry, query);
             self.compiled = Some((id, captures));

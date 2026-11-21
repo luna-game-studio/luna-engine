@@ -170,7 +170,7 @@ async fn invoke_returns_the_capability_output() {
 #[tokio::test]
 async fn script_eval_over_the_link_returns_the_value_and_logs() {
     let (b, _engine) = bridge_with_engine().await;
-    let code = "const n: number = 6;\nconsole.log(\"computing\", n);\nreturn n * 7;";
+    let code = "const n = 6;\nconsole.log(\"computing\", n);\nreturn n * 7;";
     let r = call(
         &b,
         "luna_invoke",

@@ -16,7 +16,7 @@ luna-data = { path = "../luna-data" }
 luna-ecs = { path = "../luna-ecs" }
 luna-physics-module = { path = "../luna-physics-module" }
 luna-renderer = { path = "../luna-renderer" }
-luna-scene = { path = "../luna-scene" }
+luna-scene = { path = "../luna-scene", default-features = false, features = ["module"] }
 luna-ui = { path = "../luna-ui" }
 serde_json = "1"
 
