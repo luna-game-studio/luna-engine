@@ -53,6 +53,8 @@ pub(crate) struct SplitInputs {
     holds: EntityMap<Hold>,
     layout_settings: EntityMap<(u16, bool, bool)>,
     offsets: EntityMap<u32>,
+    panes: EntityMap<Vec<Entity>>,
+    last_sizes: EntityMap<(Entity, bool, f32)>,
 }
 
 struct Hold {
@@ -118,8 +120,13 @@ pub fn split_dividers(registry: &Registry, split: Entity) -> Vec<Entity> {
     dividers.into_iter().map(|(_, node)| node).collect()
 }
 
-fn sync_dividers(registry: &mut Registry, split: Entity, config: UiSplit) -> Vec<Entity> {
-    let count = pane_nodes(registry, split).len().saturating_sub(1);
+fn sync_dividers(
+    registry: &mut Registry,
+    split: Entity,
+    config: UiSplit,
+    pane_count: usize,
+) -> Vec<Entity> {
+    let count = pane_count.saturating_sub(1);
     let mut dividers = split_dividers(registry, split);
     for index in dividers.len()..count {
         let Ok(divider) = spawn_part(registry, split, split, "divider", "color_rect") else {
@@ -194,7 +201,8 @@ pub fn set_split_offset(
     let config = *registry
         .get::<UiSplit>(split)
         .ok_or("the node is no split")?;
-    let dividers = sync_dividers(registry, split, config);
+    let count = pane_nodes(registry, split).len();
+    let dividers = sync_dividers(registry, split, config, count);
     let divider = *dividers
         .get(index)
         .ok_or("the split has no divider at that index")?;
@@ -336,6 +344,14 @@ impl Plan {
         plan
     }
 
+    fn pane_sizes(&self) -> impl Iterator<Item = f32> + '_ {
+        let ends = self.positions.iter().copied().chain([self.length]);
+        let starts = [0.0]
+            .into_iter()
+            .chain(self.positions.iter().map(|offset| offset + self.gap));
+        ends.zip(starts).map(|(end, start)| (end - start).max(0.0))
+    }
+
     fn bounds(&self, index: usize) -> [f32; 2] {
         let before = self.gap * index as f32;
         let after = self.gap * (self.bases.len() - index) as f32;
@@ -403,6 +419,199 @@ fn slots(
         .collect()
 }
 
+fn kid(registry: &Registry, pane: Entity) -> Kid {
+    Kid {
+        measure: registry.get::<UiMeasure>(pane).copied().unwrap_or_default(),
+        place: registry.get::<UiPlace>(pane).copied().unwrap_or_default(),
+    }
+}
+
+struct PaneSize {
+    min: f32,
+    max: f32,
+    size: f32,
+    weight: f32,
+    added: bool,
+}
+
+// Move the free space between expanding panes. Under pressure, bring the largest remaining
+// panes toward the next largest before shrinking a pane that just joined.
+fn adjust_pane_sizes(panes: &mut [PaneSize], extent: f32) {
+    let mut free = extent - panes.iter().map(|pane| pane.size).sum::<f32>();
+    while free.abs() > 0.01 {
+        let growing = free > 0.0;
+        let room = |pane: &PaneSize| {
+            if growing {
+                pane.max - pane.size
+            } else {
+                pane.size - pane.min
+            }
+        };
+        let weight: f32 = panes
+            .iter()
+            .filter(|pane| room(pane) > 0.0)
+            .map(|pane| pane.weight)
+            .sum();
+        if weight <= 0.0 {
+            break;
+        }
+        let step = free.abs() / weight;
+        let before = free;
+        for pane in &mut *panes {
+            let amount = (step * pane.weight).min(room(pane));
+            if amount <= 0.0 {
+                continue;
+            }
+            let delta = if growing { amount } else { -amount };
+            pane.size += delta;
+            free -= delta;
+        }
+        if (before - free).abs() < 0.01 {
+            break;
+        }
+    }
+    for include_added in [false, true] {
+        while free < -0.01 {
+            let open = |pane: &PaneSize| pane.size > pane.min && (include_added || !pane.added);
+            let max = panes
+                .iter()
+                .filter(|pane| open(pane))
+                .map(|pane| pane.size)
+                .fold(0.0, f32::max);
+            if max <= 0.0 {
+                break;
+            }
+            let count = panes
+                .iter()
+                .filter(|pane| open(pane) && pane.size == max)
+                .count();
+            let second = panes
+                .iter()
+                .filter(|pane| open(pane) && pane.size < max)
+                .map(|pane| pane.size)
+                .fold(0.0, f32::max);
+            let target = second.max(max + free / count as f32);
+            let before = free;
+            for pane in panes
+                .iter_mut()
+                .filter(|pane| open(pane) && pane.size == max)
+            {
+                let next = target.max(pane.min);
+                free += pane.size - next;
+                pane.size = next;
+            }
+            if (before - free).abs() < 0.01 {
+                break;
+            }
+        }
+    }
+}
+
+fn keep_pane_sizes(
+    registry: &mut Registry,
+    split: Entity,
+    config: UiSplit,
+    previous: &[Entity],
+    current: &[Entity],
+    dividers: &[Entity],
+    last_sizes: &mut EntityMap<(Entity, bool, f32)>,
+) {
+    if previous.len() < 2 || current.len() < 2 || previous == current {
+        return;
+    }
+    let rect = registry.get::<UiRect>(split).copied().unwrap_or_default();
+    let axis = usize::from(config.vertical);
+    if rect.size[axis] <= 0.0 {
+        return;
+    }
+    let entries: Vec<_> = dividers
+        .iter()
+        .filter_map(|&divider| registry.get::<UiSplitDivider>(divider).copied())
+        .collect();
+    // The first construction uses the default stretch ratios. Preserve manual sizes after
+    // panes leave or move, and when expanding a split whose divider positions were adjusted.
+    let inserted = current.len() > previous.len();
+    if inserted
+        && previous.iter().all(|pane| current.contains(pane))
+        && entries.iter().all(|divider| divider.offset == 0.0)
+    {
+        return;
+    }
+    let config = UiSplit {
+        collapsed: false,
+        ..config
+    };
+    let old: Vec<_> = previous.iter().map(|&pane| kid(registry, pane)).collect();
+    let previous_plan = Plan::new(config, rect.size, false, &old, &entries, None);
+    let sizes: EntityMap<f32> = previous
+        .iter()
+        .copied()
+        .zip(previous_plan.pane_sizes())
+        .collect();
+    for (&pane, &size) in &sizes {
+        if !current.contains(&pane) && registry.parent(pane) == Some(split) {
+            last_sizes.insert(pane, (split, config.vertical, size));
+        }
+    }
+    let new: Vec<_> = current.iter().map(|&pane| kid(registry, pane)).collect();
+    let plan = Plan::new(config, rect.size, false, &new, &[], None);
+    let mut wanted: Vec<_> = current
+        .iter()
+        .zip(&new)
+        .enumerate()
+        .map(|(index, (&pane, kid))| {
+            let prior = sizes.get(&pane).copied();
+            let added = prior.is_none();
+            let min = plan.minima[index];
+            let max = if plan.maxima[index] < 0.0 {
+                f32::INFINITY
+            } else {
+                plan.maxima[index].max(min)
+            };
+            let size = prior
+                .or_else(|| {
+                    last_sizes
+                        .remove(&pane)
+                        .filter(|&(owner, vertical, _)| {
+                            (owner, vertical) == (split, config.vertical)
+                        })
+                        .map(|(_, _, size)| size)
+                })
+                .unwrap_or_else(|| {
+                    registry
+                        .get::<UiRect>(pane)
+                        .map_or(min, |rect| rect.size[axis])
+                });
+            let weight = if !added && kid.place.size_flags[axis] & SIZE_EXPAND != 0 {
+                kid.place.stretch_ratio.max(0.0)
+            } else {
+                0.0
+            };
+            PaneSize {
+                min,
+                max,
+                size: size.clamp(min, max),
+                weight,
+                added,
+            }
+        })
+        .collect();
+    let available = plan.length - plan.gap * plan.bases.len() as f32;
+    adjust_pane_sizes(&mut wanted, available);
+    let mut at = 0.0;
+    for ((pane, &base), &divider) in wanted.iter().zip(&plan.bases).zip(dividers) {
+        let end = at + pane.size.trunc();
+        let offset = end - base;
+        if registry
+            .get::<UiSplitDivider>(divider)
+            .is_some_and(|div| div.offset != offset)
+        {
+            registry.get_mut::<UiSplitDivider>(divider).unwrap().offset = offset;
+        }
+        at = end + plan.gap;
+    }
+}
+
 fn current_plan(
     registry: &Registry,
     split: Entity,
@@ -419,10 +628,7 @@ fn current_plan(
         .collect();
     let panes: Vec<_> = pane_nodes(registry, split)
         .into_iter()
-        .map(|pane| Kid {
-            measure: registry.get::<UiMeasure>(pane).copied().unwrap_or_default(),
-            place: registry.get::<UiPlace>(pane).copied().unwrap_or_default(),
-        })
+        .map(|pane| kid(registry, pane))
         .collect();
     Some(Plan::new(config, extent, rtl, &panes, &dividers, priority))
 }
@@ -574,8 +780,25 @@ impl SplitInputs {
             .retain(|&split, _| registry.contains(split));
         self.offsets
             .retain(|&divider, _| registry.contains(divider));
+        self.panes.retain(|&split, _| registry.contains(split));
+        self.last_sizes
+            .retain(|&pane, (split, _, _)| registry.parent(pane) == Some(*split));
         for (split, config) in instances::<UiSplit>(registry) {
-            let dividers = sync_dividers(registry, split, config);
+            let panes = pane_nodes(registry, split);
+            let dividers = sync_dividers(registry, split, config, panes.len());
+            if self.panes.get(&split) != Some(&panes)
+                && let Some(previous) = self.panes.insert(split, panes.clone())
+            {
+                keep_pane_sizes(
+                    registry,
+                    split,
+                    config,
+                    &previous,
+                    &panes,
+                    &dividers,
+                    &mut self.last_sizes,
+                );
+            }
             let settings = (config.separation, config.vertical, config.collapsed);
             let mut changed = self.layout_settings.insert(split, settings) != Some(settings);
             for divider in dividers {
