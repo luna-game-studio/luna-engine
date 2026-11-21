@@ -423,8 +423,7 @@ fn cook_ships_each_compiled_modules_library_and_files() {
     );
     let lpk = || luna_scene::Pack::read(std::fs::read(root.join("out/game.lpk")).unwrap()).unwrap();
 
-    // A module crate of Rust and JavaScript ships its library in every form, for its Rust part;
-    // a module whose manifest is at the root ships its own files and no others.
+    // A Rust module crate ships its library. A module at the root ships its own files.
     let project = "[project]\nname = \"Modules\"\n\n\
                    [module t.crate]\npath = \"modules/crate/crate.luna\"\nform = interpreted\n\n\
                    [module t.slow]\npath = \"scripts/slow/slow.luna\"\n\n\
@@ -435,7 +434,6 @@ fn cook_ships_each_compiled_modules_library_and_files() {
             "modules/crate/crate.luna",
             "[module t.crate]\nversion = \"0.1.0\"\n",
         ),
-        ("modules/crate/crate.js", "export function load() {}\n"),
         (
             "modules/crate/Cargo.toml",
             "[package]\nname = \"t-crate\"\n",
@@ -465,7 +463,6 @@ fn cook_ships_each_compiled_modules_library_and_files() {
     let lpk = lpk();
     for path in [
         "modules/crate/crate.luna",
-        "modules/crate/crate.js",
         "scripts/slow/slow.luna",
         "scripts/slow/slow.js",
         "root.luna",

@@ -942,18 +942,64 @@ fn one_build_of_a_clean_project_compiles_a_module_that_imports_a_module_crate() 
         "{err}"
     );
 
-    // Interpreted, a module crate still runs its Rust part from its library, which ships.
+    // Interpreted, a mixed module can ship its Rust part after a script edit.
     std::fs::write(&path, wearer_project("interpreted")).unwrap();
+    let js = root.join("modules/armor/armor.js");
+    let text = std::fs::read_to_string(&js).unwrap() + "// updated armor\n";
+    std::fs::write(&js, text).unwrap();
     let mut app = Project::open(&path).unwrap().app(&[]).unwrap();
     let entry = listed(&mut app, "game.armor");
     assert_eq!(entry["form"], "interpreted", "{entry}");
-    assert!(entry["library"].is_string(), "{entry}");
+    let why = entry["library_error"].as_str().unwrap_or_default();
+    assert!(why.contains("the library is stale"), "{entry}");
     let out = pack(&mut app).unwrap();
     let shipped = out["libraries"].as_array().unwrap();
     let armor = luna::luna_scene::library_file("game.armor");
     assert!(
         shipped.len() == 1 && shipped[0].as_str().unwrap().ends_with(&armor),
         "{out}"
+    );
+}
+
+#[test]
+fn a_pack_refuses_a_mixed_module_library_with_an_old_description() {
+    use luna::luna_scene::{AssetsModule, SceneModule};
+
+    let project = "[project]\nname = \"Armor\"\nmodules = [luna.script]\n\n\
+                   [module game.armor]\npath = \"modules/armor/armor.luna\"\nform = interpreted\n";
+    let path = armor_project("pack-old-description", project, &[]);
+    let root = path.parent().unwrap();
+    // Build a real mixed library with the previous compiler's description field.
+    std::fs::write(
+        root.join("modules/armor/build.rs"),
+        r#"
+fn main() {
+    luna_js2rs::build("armor.luna").unwrap();
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("luna_compiled.rs");
+    let rust = std::fs::read_to_string(&out).unwrap();
+    let legacy = rust.replace("\"luna_js2rs\"", "\"luna_tsc\"");
+    assert_ne!(legacy, rust);
+    std::fs::write(out, legacy).unwrap();
+}
+"#,
+    )
+    .unwrap();
+    let (ok, out) = build(&path);
+    assert!(ok, "{out}");
+
+    let mut app = luna::App::new();
+    app.add_module(SceneModule).unwrap();
+    let assets = AssetsModule::new(root.to_str().unwrap()).with_project(project.to_owned());
+    app.add_module(assets).unwrap();
+    let err = app
+        .invoke("asset.pack", serde_json::json!({ "package": "linux" }))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("`game.armor`")
+            && err.contains("luna-js2rs")
+            && err.contains("luna-module build"),
+        "{err}"
     );
 }
 

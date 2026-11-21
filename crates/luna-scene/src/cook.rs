@@ -582,20 +582,19 @@ fn cook_in(
         };
         if !from.is_file() {
             return Err(format!(
-                "`{}` ships compiled, and its library {} is not built: run `{build}`",
+                "`{}` needs a library at {}. Run `{build}`",
                 s.name,
                 from.display(),
             ));
         }
-        // A compiled script module's library must be of its files as they are.
+        // An interpreted mixed module still needs a library the host can read for its Rust part.
         #[cfg(not(target_arch = "wasm32"))]
-        if s.form == crate::Form::Compiled
-            && luna_js2rs::entry(&manifest).is_ok_and(|e| dir.join(e).is_file())
-        {
-            let contracts = Path::new(&root).join(".luna-cache/contracts");
-            library_fits(&s.name, &manifest, &from, &contracts).map_err(|why| {
+        if luna_js2rs::entry(&manifest).is_ok_and(|e| dir.join(e).is_file()) {
+            let contracts = (s.form == crate::Form::Compiled)
+                .then(|| Path::new(&root).join(".luna-cache/contracts"));
+            library_fits(&s.name, &manifest, &from, contracts.as_deref()).map_err(|why| {
                 format!(
-                    "`{}` ships compiled, and its library {} {why}: run `{build}`",
+                    "`{}` cannot ship its library {} ({why}). Run `{build}`",
                     s.name,
                     from.display()
                 )
@@ -957,27 +956,28 @@ fn cook_in(
     })
 }
 
-/// Whether the library at `file` holds script module `module` as its manifest at `manifest`
-/// and its files are now, typed against the contract files in `contracts`: why not.
+/// Checks that `file` has a compatible description for `module`. For a compiled module,
+/// checks its fingerprint against the current sources and `contracts` too.
 #[cfg(not(target_arch = "wasm32"))]
 fn library_fits(
     module: &str,
     manifest: &Path,
     file: &Path,
-    contracts: &Path,
+    contracts: Option<&Path>,
 ) -> Result<(), String> {
     let lib = luna_app::NativeLibrary::open(file).map_err(|e| format!("does not open: {e}"))?;
     let description = lib.compiled().ok_or("has no compiled functions")?;
     let description: serde_json::Value = serde_json::from_slice(description)
         .map_err(|e| format!("has a description that does not parse: {e}"))?;
+    luna_js2rs::check_description_version(&description)?;
     if description["module"] != module {
         return Err(format!("was built for module {}", description["module"]));
     }
-    let ours = luna_js2rs::fingerprint_at(manifest, Some(contracts))?;
-    if description["fingerprint"] != format!("{ours:016x}").as_str() {
-        return Err(
-            "is stale: it was built from other files or contracts than the module's".into(),
-        );
+    if let Some(contracts) = contracts {
+        let ours = luna_js2rs::fingerprint_at(manifest, Some(contracts))?;
+        if description["fingerprint"] != format!("{ours:016x}").as_str() {
+            return Err("is stale after a change to its source, contracts, or compiler".into());
+        }
     }
     Ok(())
 }

@@ -28,9 +28,6 @@ pub const LIBRARIES: &str = "luna-script::libraries";
 /// Marks a position compiled code reported, already in the JavaScript: source maps leave it.
 pub(crate) const KEEP: &str = "\u{0}";
 
-/// The `luna-js2rs` major whose libraries this host links.
-const LUNA_JS2RS: u64 = 0;
-
 /// Where a script module's library comes from.
 pub enum Library {
     /// A shared library, opened from a fresh shadow copy at every load of the module.
@@ -685,14 +682,7 @@ pub(crate) fn link(
         .ok_or("the library has no compiled functions".to_string());
     let described = described.and_then(|d| {
         let d: Value = serde_json::from_slice(d).map_err(|e| format!("its description: {e}"))?;
-        let Some(major) = d["luna_js2rs"].as_u64() else {
-            return Err("the library description has no luna-js2rs version. Rebuild it with luna-js2rs".into());
-        };
-        if major != LUNA_JS2RS {
-            return Err(format!(
-                "the host supports luna-js2rs {LUNA_JS2RS} and the library uses {major}. Rebuild it with luna-js2rs {LUNA_JS2RS}"
-            ));
-        }
+        luna_js2rs::check_description_version(&d)?;
         let functions = self::described(&d)?;
         Ok((d, functions))
     });

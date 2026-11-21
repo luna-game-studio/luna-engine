@@ -63,18 +63,14 @@ fn a_library_built_by_another_compiler_is_stale() {
 #[test]
 fn a_library_with_an_old_description_reports_that_it_needs_a_rebuild() {
     unsafe extern "C" fn old_description(out_len: *mut u32) -> *const u8 {
-        static DESCRIPTION: OnceLock<String> = OnceLock::new();
+        static DESCRIPTION: OnceLock<Vec<u8>> = OnceLock::new();
         let d = DESCRIPTION.get_or_init(|| {
-            let read = luna_test_counter_library::linked()
-                .entries
-                .compiled
-                .unwrap();
-            let mut len = 0;
-            // SAFETY: the linked description is `len` bytes of UTF-8 with static storage.
-            let bytes = unsafe { std::slice::from_raw_parts(read(&mut len), len as usize) };
-            std::str::from_utf8(bytes)
-                .unwrap()
-                .replace("\"luna_js2rs\"", "\"luna_tsc\"")
+            let lib = luna_app::NativeLibrary::linked(&luna_test_counter_library::linked().entries);
+            let mut d: Value = serde_json::from_slice(lib.compiled().unwrap()).unwrap();
+            let fields = d.as_object_mut().unwrap();
+            let version = fields.remove("luna_js2rs").unwrap();
+            fields.insert("luna_tsc".into(), version);
+            serde_json::to_vec(&d).unwrap()
         });
         unsafe { *out_len = d.len() as u32 };
         d.as_ptr()

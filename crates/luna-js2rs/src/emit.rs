@@ -1770,7 +1770,8 @@ pub(crate) fn description(m: &Module, ids: u32) -> String {
         .map(|e| json!({ "file": e.file, "name": e.name, "members": e.members }))
         .collect();
     let mut d = json!({
-        "luna_js2rs": 0, "build": "", "module": m.name,
+        (crate::DESCRIPTION_VERSION_FIELD): crate::DESCRIPTION_VERSION,
+        "build": "", "module": m.name,
         "fingerprint": format!("{:016x}", m.fingerprint), "contracts": m.contracts,
         "functions": functions, "interpreted": interpreted,
         "sites": sites, "cells": cells, "layouts": { "components": components, "channels": channels },
