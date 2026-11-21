@@ -72,6 +72,58 @@ fn the_built_in_kinds_are_kind_definition_entities() {
     }
 }
 
+#[test]
+fn the_default_module_defines_only_basic_kinds() {
+    let mut ui = UiTestApp::new();
+    let mut names = kind_names(ui.registry());
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "aspect",
+            "box",
+            "button",
+            "center",
+            "check_box",
+            "check_button",
+            "color_rect",
+            "control",
+            "flow",
+            "grid",
+            "hbox",
+            "hflow",
+            "hscroll_bar",
+            "hseparator",
+            "hslider",
+            "label",
+            "line_edit",
+            "link_button",
+            "margin",
+            "menu_item",
+            "nine_patch_rect",
+            "panel",
+            "panel_container",
+            "popup",
+            "popup_menu",
+            "popup_panel",
+            "progress_bar",
+            "rich_text_label",
+            "scroll_container",
+            "sub_viewport_container",
+            "text_edit",
+            "texture_button",
+            "texture_progress_bar",
+            "texture_rect",
+            "vbox",
+            "vflow",
+            "vscroll_bar",
+            "vseparator",
+            "vslider",
+            "window",
+        ]
+    );
+}
+
 /// A kind defined at run time: a node ignoring the mouse, styled as a label, at least 40 × 20.
 fn define_badge(registry: &mut Registry) -> u32 {
     let name = registry.intern("game.badge").0;

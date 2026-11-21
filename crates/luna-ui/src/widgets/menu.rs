@@ -22,8 +22,8 @@ use luna_platform_module::{
 };
 
 use crate::draw::DrawList;
+use crate::draw::texture_size;
 use crate::events::{CAUSE_API, emit, event};
-use crate::layout::arrangers::split::texture_size;
 use crate::overlay::*;
 use crate::style::{
     DATA_COLOR, DATA_CONSTANT, DATA_FONT, DATA_FONT_SIZE, DATA_ICON, DATA_STYLEBOX, StyleBox,
@@ -79,6 +79,13 @@ impl Default for UiMenu {
             shrink_height: true,
         }
     }
+}
+
+component! {
+    /// Routes item and submenu shortcuts through a popup menu with a visible window owner.
+    /// This works when the popup is closed. Set `disabled` to block routing through the owner.
+    #[derive(Default)]
+    pub struct UiMenuAccelerators { pub disabled: bool }
 }
 
 component! {
@@ -203,6 +210,7 @@ component! {
 pub(crate) fn register(registry: &mut Registry) {
     registry.register::<UiMenuRow>();
     registry.register::<UiMenu>();
+    registry.register::<UiMenuAccelerators>();
     registry.register::<UiMenuState>();
     registry.register::<UiMenuItem>();
     registry.register_blob(METADATA_BLOB);
@@ -276,12 +284,10 @@ const MENU_ITEMS: &[(u8, &str)] = &[
     (DATA_ICON, "submenu_mirrored"),
 ];
 
-/// The theme items a menu, a menu item or a menu bar reads.
+/// The theme items a popup menu and its items read.
 pub(crate) fn theme_items(registry: &Registry, e: Entity) -> Option<&'static [(u8, &'static str)]> {
-    if registry.get::<UiMenu>(e).is_some() || registry.get::<UiMenuItem>(e).is_some() {
-        return Some(MENU_ITEMS);
-    }
-    super::menu_button::theme_items(registry, e)
+    (registry.get::<UiMenu>(e).is_some() || registry.get::<UiMenuItem>(e).is_some())
+        .then_some(MENU_ITEMS)
 }
 
 fn now(registry: &Registry) -> f64 {
@@ -660,11 +666,6 @@ fn part_size(registry: &Registry, i: Entity, name: &str) -> [f32; 2] {
     registry.get::<UiMeasure>(p).map_or([0.0; 2], |m| m.min)
 }
 
-/// The measured size of item `i`'s text.
-pub(crate) fn text_size(registry: &Registry, i: Entity) -> [f32; 2] {
-    part_size(registry, i, ITEM_TEXT_PART)
-}
-
 /// The height of item `i`'s row without the separation (Godot's `_get_item_height`).
 fn item_height(registry: &Registry, m: Entity, i: Entity) -> f32 {
     let it = item_of(registry, i);
@@ -1030,7 +1031,6 @@ pub(crate) fn sync(registry: &mut Registry) {
             }
         }
     }
-    super::menu_button::sync(registry);
 }
 
 /// The submenu timer opens the submenu still under the pointer; the close-suspended timer
@@ -1072,8 +1072,8 @@ fn timers(registry: &mut Registry, m: Entity, t: f64) {
 }
 
 /// Follows menus opening and closing: an opened menu notes when and under which held buttons it
-/// opened; a closed one drops its highlight, closes its submenus, frees its parent's submenu
-/// state and turns its menu button off.
+/// opened. A closed menu drops its highlight, closes its submenus and clears its parent's
+/// active submenu state.
 pub(crate) fn track(registry: &mut Registry) {
     for (m, _) in all::<UiMenu>(registry) {
         if !registry.contains(m) {
@@ -1131,7 +1131,6 @@ pub(crate) fn track(registry: &mut Registry) {
                     ps.tested = false;
                 });
             }
-            super::menu_button::popup_hidden(registry, m);
         }
     }
 }
@@ -1288,8 +1287,7 @@ fn hides_on(u: &UiMenu, it: &UiMenuItem) -> bool {
 
 /// Activates item `x` of menu `m` (Godot's `activate_item`): hides the parent menus up to the
 /// first that keeps open for such items, then `m` unless it keeps open, then emits `id_pressed`
-/// (`item` the item, `i0` its id, `i1` its index). Check state is left alone. An option button
-/// owning `m` selects the item.
+/// (`item` the item, `i0` its id, `i1` its index).
 pub fn activate_item(
     registry: &mut Registry,
     m: Entity,
@@ -1324,59 +1322,8 @@ pub fn activate_item(
     ev.item = Some(i);
     ev.i = [id, x as i64];
     emit(registry, ev, &[]);
-    super::menu_button::item_pressed(registry, m, x, cause);
     Ok(())
 }
-
-/// Activates the first enabled item of `m` (or of its submenus) whose shortcut, or accelerator,
-/// matches `ev` (Godot's `activate_item_by_event`); shortcuts not global are skipped with
-/// `global_only`.
-pub(crate) fn activate_by_event(
-    registry: &mut Registry,
-    m: Entity,
-    r: &InputEvent,
-    ev: &Device,
-    global_only: bool,
-    apple: bool,
-) -> bool {
-    let repeat = r.flags & luna_platform_module::INPUT_REPEAT != 0;
-    for (x, i) in menu_items(registry, m).into_iter().enumerate() {
-        let it = item_of(registry, i);
-        if it.disabled || it.shortcut_disabled || (!it.allow_echo && repeat) {
-            continue;
-        }
-        if let Some(s) = it.shortcut.filter(|&s| registry.contains(s))
-            && input::matches_shortcut(registry, s, ev, apple)
-            && (it.shortcut_global || !global_only)
-        {
-            let _ = activate_item(registry, m, x, input::key_cause(r));
-            return true;
-        }
-        if it.accel != 0
-            && let Some(b) = registry
-                .symbol_name(Symbol(it.accel))
-                .and_then(|n| n.parse::<luna_platform::Binding>().ok())
-        {
-            let action = luna_platform::Action {
-                bindings: vec![b],
-                deadzone: luna_platform::DEFAULT_DEADZONE,
-            };
-            if it.shortcut.is_none() && action.matches(ev, true, apple) {
-                let _ = activate_item(registry, m, x, input::key_cause(r));
-                return true;
-            }
-        }
-        if let Some(sub) = it.submenu.filter(|&s| is_menu(registry, s))
-            && sub != m
-            && activate_by_event(registry, sub, r, ev, global_only, apple)
-        {
-            return true;
-        }
-    }
-    false
-}
-
-// --- Input -------------------------------------------------------------------------------------
 
 /// The item area of `m` in the screen's units: its rect less the panel's margins.
 fn clickable(registry: &Registry, m: Entity) -> [f32; 4] {
@@ -1410,7 +1357,6 @@ fn emit_focused(registry: &mut Registry, m: Entity, x: usize, cause: u32) {
     ev.item = Some(items[x]);
     ev.i[0] = id;
     emit(registry, ev, &[]);
-    super::menu_button::item_focused(registry, m, x, cause);
 }
 
 /// The pointer over `at` in menu `m` (Godot's `_mouse_over_update`): highlights the item under
@@ -1584,7 +1530,6 @@ pub(crate) fn route(registry: &mut Registry, r: &InputEvent, at: [f32; 2], apple
         if r.kind == INPUT_POINTER_MOVED {
             enter_exit(registry, at, cause);
             keep_safe(registry, at);
-            super::menu_button::switch_on_hover(registry, at);
         }
     }
     let Some(m) = focused_window(registry).filter(|&w| is_menu(registry, w)) else {
@@ -1744,7 +1689,7 @@ fn keys(registry: &mut Registry, m: Entity, r: &InputEvent, apple: bool) -> bool
                     track(registry);
                     return true;
                 }
-                return super::menu_button::bar_step(registry, m, -1);
+                return false;
             }
             Some(3) => {
                 let f = s.focused;
@@ -1758,7 +1703,7 @@ fn keys(registry: &mut Registry, m: Entity, r: &InputEvent, apple: bool) -> bool
                     activate_submenu(registry, m, f as usize, true);
                     return true;
                 }
-                return super::menu_button::bar_step(registry, m, 1);
+                return false;
             }
             Some(_) => {
                 let f = s.focused;
@@ -1779,7 +1724,87 @@ fn keys(registry: &mut Registry, m: Entity, r: &InputEvent, apple: bool) -> bool
             None => {}
         }
     }
-    search(registry, m, r)
+    activate_shortcut(registry, m, &items, r, &ev, apple, None) || search(registry, m, r)
+}
+
+/// Routes an accelerator when a composition has attached a popup menu to a visible owner.
+pub(crate) fn shortcut(registry: &mut Registry, r: &InputEvent, ev: &Device, apple: bool) -> bool {
+    if r.flags & INPUT_PRESSED == 0 {
+        return false;
+    }
+    for (menu, config) in all::<UiMenuAccelerators>(registry) {
+        if config.disabled || !is_menu(registry, menu) {
+            continue;
+        }
+        let Some(owner) = registry.get::<UiWindow>(menu).and_then(|w| w.owner) else {
+            continue;
+        };
+        if input::shown_in(registry, owner).is_none()
+            || registry
+                .get::<widgets::button::UiPressable>(owner)
+                .is_some_and(|button| button.disabled)
+        {
+            continue;
+        }
+        let items = menu_items(registry, menu);
+        if activate_shortcut(registry, menu, &items, r, ev, apple, Some(&mut vec![menu])) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Tries item shortcuts in row order and follows submenus when routing through the owner.
+fn activate_shortcut(
+    registry: &mut Registry,
+    m: Entity,
+    items: &[Entity],
+    r: &InputEvent,
+    ev: &Device,
+    apple: bool,
+    mut path: Option<&mut Vec<Entity>>,
+) -> bool {
+    if r.flags & INPUT_PRESSED == 0 {
+        return false;
+    }
+    let repeat = r.flags & luna_platform_module::INPUT_REPEAT != 0;
+    for (index, &item) in items.iter().enumerate() {
+        let it = item_of(registry, item);
+        if it.separator || it.disabled || it.shortcut_disabled || (repeat && !it.allow_echo) {
+            continue;
+        }
+        let matches = if let Some(shortcut) = it.shortcut.filter(|&s| registry.contains(s)) {
+            input::matches_shortcut(registry, shortcut, ev, apple)
+        } else {
+            registry
+                .symbol_name(Symbol(it.accel))
+                .and_then(|name| name.parse::<luna_platform::Binding>().ok())
+                .is_some_and(|binding| {
+                    luna_platform::Action {
+                        bindings: vec![binding],
+                        deadzone: luna_platform::DEFAULT_DEADZONE,
+                    }
+                    .matches(ev, true, apple)
+                })
+        };
+        if matches {
+            let _ = activate_item(registry, m, index, input::key_cause(r));
+            return true;
+        }
+        if let Some(path) = path.as_deref_mut()
+            && let Some(child) = it.submenu.filter(|&child| is_menu(registry, child))
+            && !path.contains(&child)
+        {
+            path.push(child);
+            let items = menu_items(registry, child);
+            let activated = activate_shortcut(registry, child, &items, r, ev, apple, Some(path));
+            path.pop();
+            if activated {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Type-to-search: a typed character extends the search text (typed again alone, it cycles)
@@ -1981,16 +2006,9 @@ component! {
 }
 
 component! {
-    /// Input of `luna.ui.menu.v1` `show_popup`: a menu button, an option button or a popup menu.
+    /// Input of `luna.ui.menu.v1` `show_popup`: the popup menu.
     #[derive(Default)]
     pub struct MenuNode { pub node: Option<Entity> }
-}
-
-component! {
-    /// Input of `luna.ui.menu.v1` `option_select`: an option button and an item index (-1
-    /// none).
-    #[derive(Default)]
-    pub struct OptionSelect { pub node: Option<Entity>, pub index: i32 }
 }
 
 component! {
@@ -1999,9 +2017,16 @@ component! {
     pub struct MenuDone {}
 }
 
+component! {
+    /// Retained ABI input of `luna.ui.menu.v1` `option_select`: an option button and an item index (-1
+    /// none).
+    #[derive(Default)]
+    pub struct OptionSelect { pub node: Option<Entity>, pub index: i32 }
+}
+
 luna_app::api! {
     /// Typed calls into `luna.ui.menu.v1`: activating and highlighting menu items, popping
-    /// menus up and selecting options from any module.
+    /// menus up from any module.
     pub mod menu_api = "luna.ui.menu.v1", minor 0 {
         0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
             fn activate_item(MenuIndex) -> MenuDone;
@@ -2010,6 +2035,7 @@ luna_app::api! {
         2 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
             fn show_popup(MenuNode) -> MenuDone;
         3 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            #[deprecated(note = "Use the option button in luna.ui_kit.")]
             fn option_select(OptionSelect) -> MenuDone;
     }
 }
@@ -2062,30 +2088,11 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
                         INVALID
                     }
                 }
-                Some(n) => match super::menu_button::show_popup(w, n, false) {
-                    Ok(()) => OK,
-                    Err(_) => NOT_FOUND,
-                },
-                None => NOT_FOUND,
+                _ => NOT_FOUND,
             }
         }
-        _ => {
-            let Ok(i) = call.input::<OptionSelect>() else {
-                return INVALID;
-            };
-            let Some(w) = call.registry.write() else {
-                return WRONG_PHASE;
-            };
-            let Some(n) = i.node.filter(|&n| {
-                w.contains(n) && w.get::<super::menu_button::UiOptionButton>(n).is_some()
-            }) else {
-                return NOT_FOUND;
-            };
-            match super::menu_button::option_select(w, n, i.index) {
-                Ok(()) => OK,
-                Err(_) => INVALID,
-            }
-        }
+        3 => return NOT_FOUND,
+        _ => return INVALID,
     };
     if done != OK {
         return done;

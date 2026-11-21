@@ -1,14 +1,12 @@
 //! Popup menus, menu buttons and menu bars: item rows, keyboard and pointer navigation,
 //! activation and hiding, submenus with their timer and safe rect, type-to-search,
-//! press-drag-release, accelerators and the `luna.ui.menu.v1` table.
+//! and the `luna.ui.menu.v1` table.
 
 use luna_app::App;
 use luna_ecs::Entity;
 use luna_renderer::{Backend, PrimKind, RendererConfig, RendererModule, Target, UiDrawData};
 use luna_ui::testing::UiTestApp;
-use luna_ui::widgets::button::UiPressable;
 use luna_ui::widgets::menu::*;
-use luna_ui::widgets::menu_button::*;
 use luna_ui::*;
 
 /// The (source, item, i0, i1) of each unread event of `kind`, oldest first; other events
@@ -261,144 +259,25 @@ fn keys_open_and_close_submenus_and_activation_closes_the_chain() {
 }
 
 #[test]
-fn a_menu_button_pops_its_menu_below_it_and_reads_pressed_while_it_shows() {
+fn the_focused_popup_menu_activates_its_item_shortcut() {
     let mut ui = UiTestApp::new();
-    let b = ui.spawn("menu_button", ui.root);
-    text::set_text(ui.registry(), b, "File");
-    set_position(ui.registry(), b, [40.0, 20.0], false).unwrap();
-    let p = button_popup(ui.registry(), b).unwrap();
-    add_item(ui.registry(), p, "New", -1).unwrap();
-    ui.step();
-    ui.events();
-    let size = ui.size(b);
-    ui.click(centre(&ui, b));
-    assert!(is_shown(ui.registry(), p));
-    assert_eq!(ui.get::<UiWindow>(p).position, [40.0, 20.0 + size[1]]);
-    assert!(ui.get::<UiPressable>(b).pressed);
-    assert_eq!(
-        ui.take(&["about_to_popup", "toggled", "pressed"]),
-        vec![
-            ("toggled".into(), b),
-            ("about_to_popup".into(), b),
-            ("about_to_popup".into(), p),
-            ("pressed".into(), b),
-        ]
-    );
-    // Clicking it again closes the menu.
-    ui.click(centre(&ui, b));
-    ui.step();
-    assert!(!is_shown(ui.registry(), p));
-    assert!(!ui.get::<UiPressable>(b).pressed);
-}
-
-#[test]
-fn press_drag_release_activates_once_the_grab_is_old_enough() {
-    let mut ui = UiTestApp::new();
-    let b = ui.spawn("menu_button", ui.root);
-    text::set_text(ui.registry(), b, "File");
-    set_position(ui.registry(), b, [40.0, 20.0], false).unwrap();
-    let p = button_popup(ui.registry(), b).unwrap();
-    let item = add_item(ui.registry(), p, "New", 7).unwrap();
-    ui.step();
-    let at = centre(&ui, b);
-    ui.mouse_button(at, luna_platform::MouseButton::Left, true);
-    ui.step();
-    let over = centre(&ui, item);
-    ui.mouse_motion(over);
-    ui.events();
-    // Released at once over an item: the opening click does not pick it.
-    ui.mouse_button(over, luna_platform::MouseButton::Left, false);
-    assert!(is_shown(ui.registry(), p));
-    assert!(got(&mut ui, "id_pressed").is_empty());
-
-    // Pressed again on the item and released: a plain click picks it.
-    ui.click(over);
-    assert!(!is_shown(ui.registry(), p));
-    assert_eq!(got(&mut ui, "id_pressed").len(), 1);
-
-    // Opened and dragged with the button held long enough, the release picks.
-    ui.mouse_button(at, luna_platform::MouseButton::Left, true);
-    ui.step();
-    ui.mouse_motion(over);
-    ui.advance(0.42);
-    ui.mouse_button(over, luna_platform::MouseButton::Left, false);
-    assert!(!is_shown(ui.registry(), p));
-    let pressed = got(&mut ui, "id_pressed");
-    assert_eq!(pressed.len(), 1);
-    assert_eq!(pressed[0].2, 7);
-}
-
-#[test]
-fn an_accelerator_shows_on_its_item_and_its_key_activates_the_closed_menu_item() {
-    let mut ui = UiTestApp::new();
-    let b = ui.spawn("menu_button", ui.root);
-    let p = button_popup(ui.registry(), b).unwrap();
-    let save = add_item(ui.registry(), p, "Save", 5).unwrap();
+    let (popup, items) = menu(&mut ui, &["Save"]);
     let accel = ui.registry().intern("ctrl+s").0;
-    ui.get_mut::<UiMenuItem>(save).accel = accel;
+    ui.get_mut::<UiMenuItem>(items[0]).accel = accel;
     ui.step();
-    let label = tree::children(&ui.app.registry, save)[1];
-    assert_eq!(text::text(ui.registry(), label), "Ctrl+S");
     ui.events();
     ui.key("ctrl+s", true);
-    let pressed = got(&mut ui, "id_pressed");
-    assert_eq!(pressed.len(), 1);
-    assert_eq!((pressed[0].0, pressed[0].2), (p, 5));
-
-    ui.get_mut::<UiMenuButton>(b).disable_shortcuts = true;
-    ui.key("ctrl+s", false);
-    ui.key("ctrl+s", true);
-    assert!(got(&mut ui, "id_pressed").is_empty());
-}
-
-#[test]
-fn a_menu_bar_lays_its_menus_in_a_row_switches_on_hover_and_steps_with_arrows() {
-    let mut ui = UiTestApp::new();
-    let bar = ui.spawn("menu_bar", ui.root);
-    let file = menu_bar_add_menu(ui.registry(), bar, "File").unwrap();
-    let edit = menu_bar_add_menu(ui.registry(), bar, "Edit").unwrap();
-    for b in [file, edit] {
-        let p = button_popup(ui.registry(), b).unwrap();
-        add_item(ui.registry(), p, "Item", -1).unwrap();
-    }
-    ui.step();
-    assert_eq!(menu_bar_menus(ui.registry(), bar), vec![file, edit]);
-    // h_separation 4 between the menus.
     assert_eq!(
-        ui.position(edit)[0],
-        ui.position(file)[0] + ui.size(file)[0] + 4.0
+        got(&mut ui, "id_pressed")
+            .into_iter()
+            .map(|(menu, item, _, _)| (menu, item))
+            .collect::<Vec<_>>(),
+        [(popup, Some(items[0]))]
     );
-    let (pf, pe) = (
-        button_popup(ui.registry(), file).unwrap(),
-        button_popup(ui.registry(), edit).unwrap(),
-    );
-    ui.click(centre(&ui, file));
-    assert!(is_shown(ui.registry(), pf));
-    assert!(ui.get::<UiWindow>(pf).size[0] >= ui.size(file)[0]);
-    ui.mouse_motion(centre(&ui, edit));
-    ui.step();
-    assert!(!is_shown(ui.registry(), pf));
-    assert!(is_shown(ui.registry(), pe));
-    ui.action("ui_right");
-    ui.step();
-    assert!(is_shown(ui.registry(), pf));
-    assert!(!is_shown(ui.registry(), pe));
-    assert_eq!(focused_item(ui.registry(), pf), Some(0));
 }
 
 #[test]
-fn a_menu_owned_by_a_despawned_button_goes_with_it() {
-    let mut ui = UiTestApp::new();
-    let b = ui.spawn("menu_button", ui.root);
-    let p = button_popup(ui.registry(), b).unwrap();
-    ui.step();
-    ui.registry().despawn(b);
-    ui.step();
-    assert!(!ui.app.registry.contains(p));
-}
-
-#[test]
-fn the_api_table_activates_highlights_pops_up_and_selects() {
+fn the_api_table_activates_highlights_and_pops_up() {
     use luna_abi::status::{INVALID, NOT_FOUND};
     let mut ui = UiTestApp::new();
     let (m, _) = menu(&mut ui, &["A", "B"]);
@@ -417,27 +296,12 @@ fn the_api_table_activates_highlights_pops_up_and_selects() {
     menu_api::activate_item(&api, &mut *w, &index(0)).unwrap();
     assert!(!is_shown(w, m));
 
-    let b = spawn(w, "option_button", Some(ui.root)).unwrap();
-    option_add_item(w, b, "One", None, -1).unwrap();
-    option_add_item(w, b, "Two", None, -1).unwrap();
-    let select = OptionSelect {
-        node: Some(b),
-        index: 1,
-    };
-    menu_api::option_select(&api, &mut *w, &select).unwrap();
-    assert_eq!(w.get::<UiOptionButton>(b).unwrap().selected, 1);
-    let not = OptionSelect {
-        node: Some(m),
-        index: 0,
-    };
+    menu_api::show_popup(&api, &mut *w, &MenuNode { node: Some(m) }).unwrap();
+    assert!(is_shown(w, m));
     assert_eq!(
-        menu_api::option_select(&api, &mut *w, &not).err(),
+        menu_api::show_popup(&api, &mut *w, &MenuNode { node: None }).err(),
         Some(NOT_FOUND)
     );
-    menu_api::show_popup(&api, &mut *w, &MenuNode { node: Some(b) }).unwrap();
-    let p = button_popup(w, b).unwrap();
-    assert!(is_shown(w, p));
-    assert_eq!(focused_item(w, p), Some(1));
     let pressed = ui.take(&["id_pressed"]);
     assert_eq!(pressed, vec![("id_pressed".to_string(), m)]);
 }

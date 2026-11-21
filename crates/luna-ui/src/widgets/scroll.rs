@@ -16,7 +16,7 @@ use luna_platform_module::{
 };
 
 use crate::draw::DrawList;
-use crate::layout::arrangers::split::texture_size;
+use crate::draw::texture_size;
 use crate::layout::arrangers::{Kid, Me, largest};
 use crate::style::{DATA_COLOR, DATA_CONSTANT, DATA_ICON, DATA_STYLEBOX, StyleBox, value};
 use crate::widgets::range::{self, UiRange, UiScrollBar};
@@ -848,7 +848,7 @@ fn cause_of(r: &InputEvent) -> u32 {
 }
 
 fn shift_held(registry: &Registry) -> bool {
-    // shortcut: the modifiers at the end of the frame's input, as the view panner reads them.
+    // shortcut: reads the last modifier state of the frame while it handles each scroll.
     registry
         .find_singleton(PLATFORM)
         .and_then(|p| registry.get::<KeyboardState>(p))

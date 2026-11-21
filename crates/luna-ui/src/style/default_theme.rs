@@ -1,7 +1,7 @@
 //! The default theme: Godot's `fill_default_theme`, value for value, built into the singleton
 //! theme entity `luna.ui.default_theme` at the theme scale (`UiSettings::theme_scale`, clamped
 //! to 0.5–8). Godot's scale quirks are kept: some values are not scaled, some truncated rather
-//! than rounded, the dialog panel's margins are scaled twice.
+//! than rounded.
 //!
 //! The style boxes, icons and fonts it makes are children of the theme entity: rebuilding the
 //! theme (a new scale or default font) despawns and remakes them. Icons are texture entities
@@ -14,7 +14,7 @@ use luna_ecs::{Component, Entity, Registry};
 use super::icons::ICONS;
 use super::stylebox::*;
 use super::theme::*;
-use crate::draw::{PIXELS_BLOB, SVG_BLOB, UiTexture};
+use crate::draw::{SVG_BLOB, UiTexture};
 use crate::text::UiFont;
 
 type Color = [f32; 4];
@@ -255,8 +255,6 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
 
     // Font colors
     let control_font_color = rgb(0.875, 0.875, 0.875);
-    let control_font_low_color = rgb(0.7, 0.7, 0.7);
-    let control_font_lower_color = rgb(0.65, 0.65, 0.65);
     let control_font_hover_color = rgb(0.95, 0.95, 0.95);
     let control_font_focus_color = rgb(0.95, 0.95, 0.95);
     let control_font_disabled_color = mul(control_font_color, [1.0, 1.0, 1.0, 0.5]);
@@ -267,14 +265,12 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     // StyleBox colors
     let style_normal_color = [0.1, 0.1, 0.1, 0.6];
     let style_hover_color = [0.225, 0.225, 0.225, 0.6];
-    let style_hover_selected_color = [1.0, 1.0, 1.0, 0.4];
     let style_pressed_color = [0.0, 0.0, 0.0, 0.6];
     let style_disabled_color = [0.1, 0.1, 0.1, 0.3];
     let style_focus_color = [1.0, 1.0, 1.0, 0.75];
     let style_popup_color = [0.25, 0.25, 0.25, 1.0];
     let style_popup_border_color = [0.175, 0.175, 0.175, 1.0];
     let style_popup_hover_color = [0.4, 0.4, 0.4, 1.0];
-    let style_selected_color = [1.0, 1.0, 1.0, 0.3];
     let style_progress_color = [1.0, 1.0, 1.0, 0.4];
     let style_separator_color = rgb(0.5, 0.5, 0.5);
 
@@ -338,34 +334,6 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
 
     b.constant("align_to_largest_stylebox", "Button", 0);
 
-    // MenuBar
-    b.style("normal", "MenuBar", button_normal);
-    b.style("hover", "MenuBar", button_hover);
-    b.style("pressed", "MenuBar", button_pressed);
-    b.style("disabled", "MenuBar", button_disabled);
-
-    b.font("font", "MenuBar", none);
-    b.font_size("font_size", "MenuBar", -1);
-    b.constant("outline_size", "MenuBar", 0);
-
-    b.color("font_color", "MenuBar", control_font_color);
-    b.color("font_pressed_color", "MenuBar", control_font_pressed_color);
-    b.color("font_hover_color", "MenuBar", control_font_hover_color);
-    b.color("font_focus_color", "MenuBar", control_font_focus_color);
-    b.color(
-        "font_hover_pressed_color",
-        "MenuBar",
-        control_font_pressed_color,
-    );
-    b.color(
-        "font_disabled_color",
-        "MenuBar",
-        control_font_disabled_color,
-    );
-    b.color("font_outline_color", "MenuBar", BLACK);
-
-    b.constant("h_separation", "MenuBar", b.r(4.0));
-
     // LinkButton
     b.style("focus", "LinkButton", focus);
 
@@ -384,82 +352,6 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
 
     b.constant("outline_size", "LinkButton", 0);
     b.constant("underline_spacing", "LinkButton", b.r(2.0));
-
-    // OptionButton
-    b.style("focus", "OptionButton", focus);
-
-    let opt = [
-        2.0 * DEFAULT_MARGIN,
-        DEFAULT_MARGIN,
-        2.0 * DEFAULT_MARGIN,
-        DEFAULT_MARGIN,
-    ];
-    for suffix in ["", "_mirrored"] {
-        for (state, c) in [
-            ("normal", style_normal_color),
-            ("hover", style_hover_color),
-            ("pressed", style_pressed_color),
-            ("disabled", style_disabled_color),
-        ] {
-            let v = b.flm(c, opt);
-            let e = b.spawn(v);
-            b.style(&format!("{state}{suffix}"), "OptionButton", e);
-        }
-    }
-
-    b.icon("arrow", "OptionButton", "option_button_arrow");
-
-    b.font("font", "OptionButton", none);
-    b.font_size("font_size", "OptionButton", -1);
-
-    b.color("font_color", "OptionButton", control_font_color);
-    b.color(
-        "font_pressed_color",
-        "OptionButton",
-        control_font_pressed_color,
-    );
-    b.color("font_hover_color", "OptionButton", control_font_hover_color);
-    b.color(
-        "font_hover_pressed_color",
-        "OptionButton",
-        control_font_pressed_color,
-    );
-    b.color("font_focus_color", "OptionButton", control_font_focus_color);
-    b.color(
-        "font_disabled_color",
-        "OptionButton",
-        control_font_disabled_color,
-    );
-    b.color("font_outline_color", "OptionButton", BLACK);
-
-    b.constant("h_separation", "OptionButton", b.r(4.0));
-    b.constant("arrow_margin", "OptionButton", b.r(4.0));
-    b.constant("outline_size", "OptionButton", 0);
-    b.constant("modulate_arrow", "OptionButton", 0);
-
-    // MenuButton
-    b.style("normal", "MenuButton", button_normal);
-    b.style("pressed", "MenuButton", button_pressed);
-    b.style("hover", "MenuButton", button_hover);
-    b.style("disabled", "MenuButton", button_disabled);
-    b.style("focus", "MenuButton", focus);
-
-    b.font("font", "MenuButton", none);
-    b.font_size("font_size", "MenuButton", -1);
-
-    b.color("font_color", "MenuButton", control_font_color);
-    b.color(
-        "font_pressed_color",
-        "MenuButton",
-        control_font_pressed_color,
-    );
-    b.color("font_hover_color", "MenuButton", control_font_hover_color);
-    b.color("font_focus_color", "MenuButton", control_font_focus_color);
-    b.color("font_disabled_color", "MenuButton", [1.0, 1.0, 1.0, 0.3]);
-    b.color("font_outline_color", "MenuButton", BLACK);
-
-    b.constant("h_separation", "MenuButton", b.r(4.0));
-    b.constant("outline_size", "MenuButton", 0);
 
     // CheckBox
     let cbx_empty = b.spawn(UiStyleBoxEmpty {
@@ -568,7 +460,6 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
 
     // Button variations
     b.variation("FlatButton", "Button");
-    b.variation("FlatMenuButton", "MenuButton");
 
     // Each side: the normal button's margin plus its border width.
     let flat_button_normal = b.spawn(UiStyleBoxEmpty {
@@ -581,13 +472,10 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
         ..button_pressed_v
     });
 
-    for ty in ["FlatButton", "FlatMenuButton"] {
-        b.style("normal", ty, flat_button_normal);
-        b.style("hover", ty, flat_button_normal);
-        b.style("pressed", ty, flat_button_pressed);
-        b.style("disabled", ty, flat_button_normal);
-    }
-
+    b.style("normal", "FlatButton", flat_button_normal);
+    b.style("hover", "FlatButton", flat_button_normal);
+    b.style("pressed", "FlatButton", flat_button_pressed);
+    b.style("disabled", "FlatButton", flat_button_normal);
     // Label
     let e = b.spawn(UiStyleBoxEmpty::default());
     b.style("normal", "Label", e);
@@ -720,104 +608,6 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     b.constant("caret_width", "TextEdit", 1);
     b.constant("wrap_offset", "TextEdit", 10);
 
-    // CodeEdit
-    b.style("normal", "CodeEdit", style_line_edit);
-    b.style("focus", "CodeEdit", focus);
-    b.style("read_only", "CodeEdit", style_line_edit_read_only);
-    let v = b.flm(style_normal_color, m0);
-    let e = b.spawn(v);
-    b.style("completion", "CodeEdit", e);
-
-    for (item, icon) in [
-        ("tab", "text_edit_tab"),
-        ("space", "text_edit_space"),
-        ("breakpoint", "breakpoint"),
-        ("bookmark", "bookmark"),
-        ("executing_line", "arrow_right"),
-        ("can_fold", "arrow_down"),
-        ("folded", "arrow_right"),
-        ("can_fold_code_region", "region_unfolded"),
-        ("folded_code_region", "region_folded"),
-        ("folded_eol_icon", "text_edit_ellipsis"),
-        ("completion_color_bg", "mini_checkerboard"),
-    ] {
-        b.icon(item, "CodeEdit", icon);
-    }
-
-    b.font("font", "CodeEdit", none);
-    b.font_size("font_size", "CodeEdit", -1);
-
-    b.color("background_color", "CodeEdit", [0.0; 4]);
-    b.color(
-        "completion_background_color",
-        "CodeEdit",
-        rgb(0.17, 0.16, 0.2),
-    );
-    b.color(
-        "completion_selected_color",
-        "CodeEdit",
-        rgb(0.26, 0.26, 0.27),
-    );
-    b.color(
-        "completion_existing_color",
-        "CodeEdit",
-        [0.87, 0.87, 0.87, 0.13],
-    );
-    let scroll = mul(control_font_pressed_color, [1.0, 1.0, 1.0, 0.29]);
-    b.color("completion_scroll_color", "CodeEdit", scroll);
-    let scroll_hovered = mul(control_font_pressed_color, [1.0, 1.0, 1.0, 0.4]);
-    b.color(
-        "completion_scroll_hovered_color",
-        "CodeEdit",
-        scroll_hovered,
-    );
-    b.color("font_color", "CodeEdit", control_font_color);
-    b.color("font_selected_color", "CodeEdit", [0.0; 4]);
-    b.color(
-        "font_readonly_color",
-        "CodeEdit",
-        [0.875, 0.875, 0.875, 0.5],
-    );
-    b.color(
-        "font_placeholder_color",
-        "CodeEdit",
-        control_font_placeholder_color,
-    );
-    b.color("font_outline_color", "CodeEdit", BLACK);
-    b.color("selection_color", "CodeEdit", control_selection_color);
-    b.color("bookmark_color", "CodeEdit", [0.5, 0.64, 1.0, 0.8]);
-    b.color("breakpoint_color", "CodeEdit", rgb(0.9, 0.29, 0.3));
-    b.color("executing_line_color", "CodeEdit", rgb(0.98, 0.89, 0.27));
-    b.color("current_line_color", "CodeEdit", [0.25, 0.25, 0.26, 0.8]);
-    b.color("code_folding_color", "CodeEdit", [0.8, 0.8, 0.8, 0.8]);
-    b.color(
-        "folded_code_region_color",
-        "CodeEdit",
-        [0.68, 0.46, 0.77, 0.2],
-    );
-    b.color("caret_color", "CodeEdit", control_font_color);
-    b.color("caret_background_color", "CodeEdit", BLACK);
-    b.color("brace_mismatch_color", "CodeEdit", rgb(1.0, 0.2, 0.2));
-    b.color("line_number_color", "CodeEdit", [0.67, 0.67, 0.67, 0.4]);
-    b.color("word_highlighted_color", "CodeEdit", [0.8, 0.9, 0.9, 0.15]);
-    b.color(
-        "line_length_guideline_color",
-        "CodeEdit",
-        [0.3, 0.5, 0.8, 0.1],
-    );
-    b.color("search_result_color", "CodeEdit", rgb(0.3, 0.3, 0.3));
-    b.color(
-        "search_result_border_color",
-        "CodeEdit",
-        [0.3, 0.3, 0.3, 0.4],
-    );
-
-    b.constant("completion_lines", "CodeEdit", 7);
-    b.constant("completion_max_width", "CodeEdit", 50);
-    b.constant("completion_scroll_width", "CodeEdit", 6);
-    b.constant("line_spacing", "CodeEdit", b.r(4.0));
-    b.constant("outline_size", "CodeEdit", 0);
-
     let empty_icon = b.spawn(UiTexture {
         width: 0,
         height: 0,
@@ -881,63 +671,6 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
         b.constant("tick_offset", ty, 0);
     }
 
-    // SpinBox
-    b.variation("SpinBoxInnerLineEdit", "LineEdit");
-    b.texture("updown", "SpinBox", empty_icon);
-    for (dir, icon) in [("up", "value_up"), ("down", "value_down")] {
-        for state in ["", "_hover", "_pressed", "_disabled"] {
-            b.icon(&format!("{dir}{state}"), "SpinBox", icon);
-        }
-    }
-
-    let unset = [-1.0; 4];
-    for dir in ["up", "down"] {
-        let v = b.empty(unset);
-        let e = b.spawn(v);
-        b.style(&format!("{dir}_background"), "SpinBox", e);
-        b.style(
-            &format!("{dir}_background_hovered"),
-            "SpinBox",
-            button_hover,
-        );
-        b.style(
-            &format!("{dir}_background_pressed"),
-            "SpinBox",
-            button_pressed,
-        );
-        let v = b.empty(unset);
-        let e = b.spawn(v);
-        b.style(&format!("{dir}_background_disabled"), "SpinBox", e);
-    }
-
-    for dir in ["up", "down"] {
-        b.color(
-            &format!("{dir}_icon_modulate"),
-            "SpinBox",
-            control_font_color,
-        );
-        let hover = control_font_hover_color;
-        b.color(&format!("{dir}_hover_icon_modulate"), "SpinBox", hover);
-        b.color(&format!("{dir}_pressed_icon_modulate"), "SpinBox", hover);
-        let disabled = control_font_disabled_color;
-        b.color(
-            &format!("{dir}_disabled_icon_modulate"),
-            "SpinBox",
-            disabled,
-        );
-    }
-
-    for item in ["field_and_buttons_separator", "up_down_buttons_separator"] {
-        let v = b.empty(unset);
-        let e = b.spawn(v);
-        b.style(item, "SpinBox", e);
-    }
-
-    b.constant("buttons_vertical_separation", "SpinBox", 0);
-    b.constant("field_and_buttons_separation", "SpinBox", 2);
-    b.constant("buttons_width", "SpinBox", 16);
-    b.constant("set_min_buttons_width_from_icons", "SpinBox", 1);
-
     // ScrollContainer
     let e = b.spawn(UiStyleBoxEmpty::default());
     b.style("panel", "ScrollContainer", e);
@@ -962,19 +695,6 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     );
     b.color("scroll_hint_vertical_color", "ScrollContainer", BLACK);
     b.color("scroll_hint_horizontal_color", "ScrollContainer", BLACK);
-
-    // Virtual Joystick
-    let mut v = b.flat(style_normal_color, m0, 10000, false, b.t(4.0));
-    v.corner_detail = b.t(24.0).clamp(1, 20);
-    let style_joystick = b.spawn(v);
-    let mut v = b.flat(style_normal_color, m0, 10000, true, 0);
-    v.corner_detail = b.t(24.0).clamp(1, 20);
-    let style_joystick_tip = b.spawn(v);
-
-    b.style("normal_joystick", "VirtualJoystick", style_joystick);
-    b.style("normal_tip", "VirtualJoystick", style_joystick_tip);
-    b.style("pressed_joystick", "VirtualJoystick", style_joystick);
-    b.style("pressed_tip", "VirtualJoystick", style_joystick_tip);
 
     // Window
     let window_m = [10.0, 28.0, 10.0, 8.0];
@@ -1001,62 +721,10 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     b.constant("close_h_offset", "Window", b.t(18.0));
     b.constant("close_v_offset", "Window", b.t(24.0));
 
-    // Dialogs: the margins are scaled twice.
-    let m8 = (8.0 * s).round();
-    let v = b.flat(style_popup_color, [m8; 4], 0, true, 0);
-    let e = b.spawn(v);
-    b.style("panel", "AcceptDialog", e);
-    b.constant("buttons_separation", "AcceptDialog", b.r(10.0));
-
-    // File Dialog
-    b.constant("thumbnail_size", "FileDialog", 64);
-    for (item, icon) in [
-        ("load", "load"),
-        ("save", "save"),
-        ("clear", "clear"),
-        ("parent_folder", "folder_up"),
-        ("back_folder", "arrow_left"),
-        ("forward_folder", "arrow_right"),
-        ("reload", "reload"),
-        ("favorite", "favorite"),
-        ("toggle_hidden", "visibility_visible"),
-        ("toggle_filename_filter", "toggle_filename_filter"),
-        ("folder", "folder"),
-        ("file", "file"),
-        ("thumbnail_mode", "file_mode_thumbnail"),
-        ("list_mode", "file_mode_list"),
-        ("create_folder", "folder_create"),
-        ("sort", "sort"),
-        ("favorite_up", "move_up"),
-        ("favorite_down", "move_down"),
-        ("file_thumbnail", "file_thumbnail"),
-        ("folder_thumbnail", "folder_thumbnail"),
-    ] {
-        b.icon(item, "FileDialog", icon);
-    }
-    for item in [
-        "menu_copy_path",
-        "menu_delete",
-        "menu_new_folder",
-        "menu_refresh",
-        "menu_show_in_file_manager",
-        "menu_open_bundle",
-    ] {
-        b.texture(item, "FileDialog", empty_icon);
-    }
-    b.color("folder_icon_color", "FileDialog", WHITE);
-    b.color("file_icon_color", "FileDialog", WHITE);
-    b.color("file_disabled_color", "FileDialog", [1.0, 1.0, 1.0, 0.25]);
-
     // Popup
     let v = b.fl(style_normal_color);
     let e = b.spawn(v);
     b.style("panel", "PopupPanel", e);
-
-    // PopupDialog
-    let v = b.fl(style_normal_color);
-    let e = b.spawn(v);
-    b.style("panel", "PopupDialog", e);
 
     // PopupMenu: the separators' margins and the panel's border are not scaled.
     let separator_horizontal_v = UiStyleBoxLine {
@@ -1125,331 +793,6 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     b.constant("icon_max_width", "PopupMenu", 0);
     b.constant("gutter_compact", "PopupMenu", 1);
 
-    // GraphNode
-    let mut graphnode_normal_v = b.flm(style_normal_color, [18.0, 12.0, 18.0, 12.0]);
-    graphnode_normal_v.border_color = [0.325, 0.325, 0.325, 0.6];
-    let graphnode_normal = b.spawn(graphnode_normal_v);
-    let graphnode_selected = b.spawn(UiStyleBoxFlat {
-        border_color: [0.625, 0.625, 0.625, 0.6],
-        ..graphnode_normal_v
-    });
-
-    // `lightened(0.3)`.
-    let lightened = std::array::from_fn(|i| {
-        let c: f32 = style_normal_color[i];
-        if i == 3 { c } else { c + (1.0 - c) * 0.3 }
-    });
-    let v = b.flm(lightened, m4);
-    let graphn_sb_titlebar = b.spawn(v);
-    let graphn_sb_titlebar_selected = b.spawn(UiStyleBoxFlat {
-        bg_color: [1.0, 0.625, 0.625, 0.6],
-        ..graphnode_normal_v
-    });
-    let v = b.empty(m0);
-    let graphnode_slot = b.spawn(v);
-
-    b.style("panel", "GraphNode", graphnode_normal);
-    b.style("panel_selected", "GraphNode", graphnode_selected);
-    b.style("panel_focus", "GraphNode", focus);
-    b.style("titlebar", "GraphNode", graphn_sb_titlebar);
-    b.style(
-        "titlebar_selected",
-        "GraphNode",
-        graphn_sb_titlebar_selected,
-    );
-    b.style("slot", "GraphNode", graphnode_slot);
-    b.style("slot_selected", "GraphNode", focus);
-    b.icon("port", "GraphNode", "graph_port");
-    b.icon("resizer", "GraphNode", "resizer_se");
-    b.color("resizer_color", "GraphNode", control_font_color);
-    b.constant("separation", "GraphNode", b.r(2.0));
-    b.constant("port_h_offset", "GraphNode", 0);
-
-    // GraphNodes's title Label.
-    b.variation("GraphNodeTitleLabel", "Label");
-
-    let v = b.empty(m0);
-    let e = b.spawn(v);
-    b.style("normal", "GraphNodeTitleLabel", e);
-    b.font("font", "GraphNodeTitleLabel", none);
-    b.font_size("font_size", "GraphNodeTitleLabel", -1);
-    b.color("font_color", "GraphNodeTitleLabel", control_font_color);
-    b.color("font_shadow_color", "GraphNodeTitleLabel", [0.0; 4]);
-    b.color("font_outline_color", "GraphNodeTitleLabel", BLACK);
-    b.constant("shadow_offset_x", "GraphNodeTitleLabel", b.r(1.0));
-    b.constant("shadow_offset_y", "GraphNodeTitleLabel", b.r(1.0));
-    b.constant("outline_size", "GraphNodeTitleLabel", 0);
-    b.constant("shadow_outline_size", "GraphNodeTitleLabel", b.r(1.0));
-    b.constant("line_spacing", "GraphNodeTitleLabel", b.r(3.0));
-
-    // GraphFrame: the top expand margin is not rounded.
-    let mut graphframe_v = b.flat(style_pressed_color, [18.0, 12.0, 18.0, 12.0], 3, true, 2);
-    graphframe_v.expand_margins[SIDE_TOP] = 38.0 * s;
-    graphframe_v.border_color = style_pressed_color;
-    let graphframe_sb = b.spawn(graphframe_v);
-    let graphframe_sb_selected = b.spawn(UiStyleBoxFlat {
-        border_color: style_hover_color,
-        ..graphframe_v
-    });
-
-    b.style("panel", "GraphFrame", graphframe_sb);
-    b.style("panel_selected", "GraphFrame", graphframe_sb_selected);
-    for item in ["titlebar", "titlebar_selected"] {
-        let v = b.empty(m4);
-        let e = b.spawn(v);
-        b.style(item, "GraphFrame", e);
-    }
-    b.icon("resizer", "GraphFrame", "resizer_se");
-    b.color("resizer_color", "GraphFrame", control_font_color);
-
-    // GraphFrame's title Label: offsets and spacing truncated.
-    b.variation("GraphFrameTitleLabel", "Label");
-
-    let e = b.spawn(UiStyleBoxEmpty::default());
-    b.style("normal", "GraphFrameTitleLabel", e);
-    b.font_size("font_size", "GraphFrameTitleLabel", 22);
-    b.color("font_color", "GraphFrameTitleLabel", WHITE);
-    b.color("font_shadow_color", "GraphFrameTitleLabel", [0.0; 4]);
-    b.color("font_outline_color", "GraphFrameTitleLabel", WHITE);
-    b.constant("shadow_offset_x", "GraphFrameTitleLabel", b.t(1.0));
-    b.constant("shadow_offset_y", "GraphFrameTitleLabel", b.t(1.0));
-    b.constant("outline_size", "GraphFrameTitleLabel", 0);
-    b.constant("shadow_outline_size", "GraphFrameTitleLabel", b.t(1.0));
-    b.constant("line_spacing", "GraphFrameTitleLabel", b.t(3.0));
-
-    // Tree
-    let v = b.flm(style_normal_color, [4.0, 4.0, 4.0, 5.0]);
-    let e = b.spawn(v);
-    b.style("panel", "Tree", e);
-    b.style("focus", "Tree", focus);
-    for (item, c) in [
-        ("hovered", [1.0, 1.0, 1.0, 0.07]),
-        ("hovered_dimmed", [1.0, 1.0, 1.0, 0.03]),
-        ("hovered_selected", style_hover_selected_color),
-        ("hovered_selected_focus", style_hover_selected_color),
-        ("selected", style_selected_color),
-        ("selected_focus", style_selected_color),
-    ] {
-        let v = b.fl(c);
-        let e = b.spawn(v);
-        b.style(item, "Tree", e);
-    }
-    b.style("cursor", "Tree", focus);
-    b.style("cursor_unfocused", "Tree", focus);
-    // Godot sets `button_hover` twice: this box is replaced below.
-    let v = b.fl([1.0, 1.0, 1.0, 0.07]);
-    let e = b.spawn(v);
-    b.style("button_hover", "Tree", e);
-    b.style("button_pressed", "Tree", button_pressed);
-    b.style("button_hover", "Tree", button_hover);
-    for (item, c) in [
-        ("title_button_normal", style_pressed_color),
-        ("title_button_pressed", style_hover_color),
-        ("title_button_hover", style_normal_color),
-    ] {
-        let v = b.flm(c, m4);
-        let e = b.spawn(v);
-        b.style(item, "Tree", e);
-    }
-    b.style("custom_button", "Tree", button_normal);
-    b.style("custom_button_pressed", "Tree", button_pressed);
-    b.style("custom_button_hover", "Tree", button_hover);
-
-    for (item, icon) in [
-        ("checked", "checked"),
-        ("checked_disabled", "checked_disabled"),
-        ("unchecked", "unchecked"),
-        ("unchecked_disabled", "unchecked_disabled"),
-        ("indeterminate", "indeterminate"),
-        ("indeterminate_disabled", "indeterminate_disabled"),
-        ("updown", "updown"),
-        ("select_arrow", "option_button_arrow"),
-        ("arrow", "arrow_down"),
-        ("arrow_collapsed", "arrow_right"),
-        ("arrow_collapsed_mirrored", "arrow_left"),
-        ("scroll_hint", "scroll_hint_vertical"),
-    ] {
-        b.icon(item, "Tree", icon);
-    }
-
-    b.font("title_button_font", "Tree", none);
-    b.font("font", "Tree", none);
-    b.font_size("font_size", "Tree", -1);
-    b.font_size("title_button_font_size", "Tree", -1);
-
-    b.color("title_button_color", "Tree", control_font_color);
-    b.color("font_color", "Tree", control_font_low_color);
-    b.color("font_hovered_color", "Tree", control_font_hover_color);
-    b.color("font_hovered_dimmed_color", "Tree", control_font_color);
-    b.color(
-        "font_hovered_selected_color",
-        "Tree",
-        control_font_pressed_color,
-    );
-    b.color("font_selected_color", "Tree", control_font_pressed_color);
-    b.color("font_disabled_color", "Tree", control_font_disabled_color);
-    b.color("font_outline_color", "Tree", BLACK);
-    b.color("guide_color", "Tree", [0.7, 0.7, 0.7, 0.25]);
-    b.color("drop_on_item_color", "Tree", WHITE);
-    b.color("drop_position_color", "Tree", WHITE);
-    b.color("relationship_line_color", "Tree", rgb(0.27, 0.27, 0.27));
-    b.color("parent_hl_line_color", "Tree", rgb(0.27, 0.27, 0.27));
-    b.color("children_hl_line_color", "Tree", rgb(0.27, 0.27, 0.27));
-    b.color(
-        "custom_button_font_highlight",
-        "Tree",
-        control_font_hover_color,
-    );
-    b.color("scroll_hint_color", "Tree", BLACK);
-
-    for (item, v) in [
-        ("h_separation", b.r(4.0)),
-        ("v_separation", b.r(4.0)),
-        ("item_margin", b.r(16.0)),
-        ("inner_item_margin_bottom", 0),
-        ("inner_item_margin_left", 0),
-        ("inner_item_margin_right", 0),
-        ("inner_item_margin_top", 0),
-        ("check_h_separation", b.r(4.0)),
-        ("icon_h_separation", b.r(4.0)),
-        ("button_margin", b.r(4.0)),
-        ("draw_relationship_lines", 0),
-        ("relationship_line_width", 1),
-        ("parent_hl_line_width", 1),
-        ("children_hl_line_width", 1),
-        ("parent_hl_line_margin", 0),
-        ("draw_guides", 1),
-        ("dragging_unfold_wait_msec", 500),
-        ("scroll_border", b.r(4.0)),
-        ("scroll_speed", 12),
-        ("outline_size", 0),
-        ("icon_max_width", 0),
-        ("scrollbar_margin_left", -1),
-        ("scrollbar_margin_top", -1),
-        ("scrollbar_margin_right", -1),
-        ("scrollbar_margin_bottom", -1),
-        ("scrollbar_h_separation", b.r(4.0)),
-        ("scrollbar_v_separation", b.r(4.0)),
-    ] {
-        b.constant(item, "Tree", v);
-    }
-
-    // ItemList
-    let v = b.fl(style_normal_color);
-    let e = b.spawn(v);
-    b.style("panel", "ItemList", e);
-    b.style("focus", "ItemList", focus);
-    b.constant("h_separation", "ItemList", b.r(4.0));
-    b.constant("v_separation", "ItemList", b.r(4.0));
-    b.constant("icon_margin", "ItemList", b.r(4.0));
-    b.constant("line_separation", "ItemList", b.r(2.0));
-
-    b.font("font", "ItemList", none);
-    b.font_size("font_size", "ItemList", -1);
-
-    b.color("font_color", "ItemList", control_font_lower_color);
-    b.color("font_hovered_color", "ItemList", control_font_hover_color);
-    b.color(
-        "font_hovered_selected_color",
-        "ItemList",
-        control_font_pressed_color,
-    );
-    b.color(
-        "font_selected_color",
-        "ItemList",
-        control_font_pressed_color,
-    );
-    b.color("font_outline_color", "ItemList", BLACK);
-    b.color("guide_color", "ItemList", [0.7, 0.7, 0.7, 0.25]);
-    b.color("scroll_hint_color", "ItemList", BLACK);
-    for (item, c) in [
-        ("hovered", [1.0, 1.0, 1.0, 0.07]),
-        ("hovered_selected", style_hover_selected_color),
-        ("hovered_selected_focus", style_hover_selected_color),
-        ("selected", style_selected_color),
-        ("selected_focus", style_selected_color),
-    ] {
-        let v = b.fl(c);
-        let e = b.spawn(v);
-        b.style(item, "ItemList", e);
-    }
-    b.style("cursor", "ItemList", focus);
-    b.style("cursor_unfocused", "ItemList", focus);
-    b.icon("scroll_hint", "ItemList", "scroll_hint_vertical");
-
-    b.constant("outline_size", "ItemList", 0);
-
-    // TabContainer
-    let tab_m = [10.0, 4.0, 10.0, 4.0];
-    let mut v = b.flat(style_normal_color, tab_m, 0, true, 0);
-    v.border_widths[SIDE_TOP] = b.r(2.0);
-    v.border_color = style_focus_color;
-    let style_tab_selected = b.spawn(v);
-    let mut unselected_v = b.flat(style_pressed_color, tab_m, 0, true, 0);
-    unselected_v.border_widths[SIDE_LEFT] = s.round() as i32;
-    unselected_v.border_widths[SIDE_RIGHT] = s.round() as i32;
-    unselected_v.border_color = style_popup_border_color;
-    let style_tab_unselected = b.spawn(unselected_v);
-    let style_tab_disabled = b.spawn(UiStyleBoxFlat {
-        bg_color: style_disabled_color,
-        ..unselected_v
-    });
-    let style_tab_hovered = b.spawn(UiStyleBoxFlat {
-        bg_color: [0.1, 0.1, 0.1, 0.3],
-        ..unselected_v
-    });
-    let style_tab_focus = b.spawn(focus_v);
-
-    for ty in ["TabContainer", "TabBar"] {
-        b.style("tab_selected", ty, style_tab_selected);
-        b.style("tab_hovered", ty, style_tab_hovered);
-        b.style("tab_unselected", ty, style_tab_unselected);
-        b.style("tab_disabled", ty, style_tab_disabled);
-        b.style("tab_focus", ty, style_tab_focus);
-    }
-    let v = b.flm(style_normal_color, m0);
-    let e = b.spawn(v);
-    b.style("panel", "TabContainer", e);
-    let v = b.empty(m0);
-    let e = b.spawn(v);
-    b.style("tabbar_background", "TabContainer", e);
-
-    b.icon("menu", "TabContainer", "tabs_menu");
-    b.icon("menu_highlight", "TabContainer", "tabs_menu_hl");
-    b.style("button_pressed", "TabBar", button_pressed);
-    b.style("button_highlight", "TabBar", button_normal);
-    b.icon("close", "TabBar", "close");
-
-    for ty in ["TabContainer", "TabBar"] {
-        b.icon("increment", ty, "scroll_button_right");
-        b.icon("increment_highlight", ty, "scroll_button_right_hl");
-        b.icon("decrement", ty, "scroll_button_left");
-        b.icon("decrement_highlight", ty, "scroll_button_left_hl");
-        b.icon("drop_mark", ty, "tabs_drop_mark");
-
-        b.font("font", ty, none);
-        b.font_size("font_size", ty, -1);
-
-        b.color("font_selected_color", ty, control_font_hover_color);
-        b.color("font_hovered_color", ty, control_font_hover_color);
-        b.color("font_unselected_color", ty, control_font_low_color);
-        b.color("font_disabled_color", ty, control_font_disabled_color);
-        b.color("font_outline_color", ty, BLACK);
-        b.color("drop_mark_color", ty, WHITE);
-
-        b.color("icon_selected_color", ty, WHITE);
-        b.color("icon_hovered_color", ty, WHITE);
-        b.color("icon_unselected_color", ty, WHITE);
-        b.color("icon_disabled_color", ty, WHITE);
-
-        b.constant("icon_max_width", ty, 0);
-        b.constant("outline_size", ty, 0);
-    }
-    b.constant("side_margin", "TabContainer", b.r(8.0));
-    b.constant("icon_separation", "TabContainer", b.r(4.0));
-    b.constant("h_separation", "TabBar", b.r(4.0));
-    b.constant("hover_switch_wait_msec", "TabBar", 500);
-
     // Separators
     b.style("separator", "HSeparator", separator_horizontal);
     b.style("separator", "VSeparator", separator_vertical);
@@ -1458,98 +801,6 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
 
     b.constant("separation", "HSeparator", b.r(4.0));
     b.constant("separation", "VSeparator", b.r(4.0));
-
-    // ColorPicker
-    let mut v = b.flat(style_focus_color, m4, DEFAULT_CORNER_RADIUS, false, 2);
-    v.corner_radii = [b.r(256.0); 4];
-    v.corner_detail = b.r(32.0).clamp(1, 20);
-    let focus_circle = b.spawn(v);
-
-    b.constant("margin", "ColorPicker", b.r(4.0));
-    b.constant("sv_width", "ColorPicker", b.r(256.0));
-    b.constant("sv_height", "ColorPicker", b.r(256.0));
-    b.constant("h_width", "ColorPicker", b.r(30.0));
-    b.constant("label_width", "ColorPicker", b.r(10.0));
-    b.constant("center_slider_grabbers", "ColorPicker", 1);
-
-    b.style("sample_focus", "ColorPicker", focus);
-    b.style("picker_focus_rectangle", "ColorPicker", focus);
-    b.style("picker_focus_circle", "ColorPicker", focus_circle);
-    b.color(
-        "focused_not_editing_cursor_color",
-        "ColorPicker",
-        [1.0, 1.0, 1.0, 0.275],
-    );
-
-    for (item, icon) in [
-        ("menu_option", "tabs_menu_hl"),
-        ("folded_arrow", "arrow_right"),
-        ("expanded_arrow", "arrow_down"),
-        ("screen_picker", "color_picker_pipette"),
-        ("shape_circle", "picker_shape_circle"),
-        ("shape_rect", "picker_shape_rectangle"),
-        ("shape_rect_wheel", "picker_shape_rectangle_wheel"),
-        ("add_preset", "add"),
-        ("sample_bg", "mini_checkerboard"),
-        ("sample_revert", "reload"),
-        ("overbright_indicator", "color_picker_overbright"),
-        ("bar_arrow", "color_picker_bar_arrow"),
-        ("picker_cursor", "color_picker_cursor"),
-        ("picker_cursor_bg", "color_picker_cursor_bg"),
-        ("color_script", "script"),
-        ("color_copy", "action_copy"),
-    ] {
-        b.icon(item, "ColorPicker", icon);
-    }
-
-    let hue = hue_texture(b.w);
-    b.w.attach(hue, b.theme, None).unwrap();
-    b.texture("color_hue", "ColorPicker", hue);
-
-    // ColorPickerButton
-    b.icon("bg", "ColorPickerButton", "mini_checkerboard");
-    b.style("normal", "ColorPickerButton", button_normal);
-    b.style("pressed", "ColorPickerButton", button_pressed);
-    b.style("hover", "ColorPickerButton", button_hover);
-    b.style("disabled", "ColorPickerButton", button_disabled);
-    b.style("focus", "ColorPickerButton", focus);
-
-    b.font("font", "ColorPickerButton", none);
-    b.font_size("font_size", "ColorPickerButton", -1);
-
-    b.color("font_color", "ColorPickerButton", WHITE);
-    b.color(
-        "font_pressed_color",
-        "ColorPickerButton",
-        rgb(0.8, 0.8, 0.8),
-    );
-    b.color("font_hover_color", "ColorPickerButton", WHITE);
-    b.color("font_focus_color", "ColorPickerButton", WHITE);
-    b.color(
-        "font_disabled_color",
-        "ColorPickerButton",
-        [0.9, 0.9, 0.9, 0.3],
-    );
-    b.color("font_outline_color", "ColorPickerButton", BLACK);
-
-    b.constant("h_separation", "ColorPickerButton", b.r(4.0));
-    b.constant("outline_size", "ColorPickerButton", 0);
-
-    // ColorPresetButton
-    let mut v = b.flm(WHITE, [2.0; 4]);
-    v.corner_radii = [b.r(2.0); 4];
-    v.corner_detail = b.r(2.0).clamp(1, 20);
-    v.anti_aliasing = false;
-    let preset_sb = b.spawn(v);
-
-    b.style("preset_fg", "ColorPresetButton", preset_sb);
-    b.style("preset_focus", "ColorPresetButton", focus);
-    b.icon("preset_bg", "ColorPresetButton", "mini_checkerboard");
-    b.icon(
-        "overbright_indicator",
-        "ColorPresetButton",
-        "color_picker_overbright",
-    );
 
     // TooltipPanel + TooltipLabel
     b.variation("TooltipPanel", "PopupPanel");
@@ -1629,27 +880,6 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     b.constant("strikethrough_alpha", "RichTextLabel", 50);
 
     // Containers
-    b.color(
-        "touch_dragger_color",
-        "SplitContainer",
-        [1.0, 1.0, 1.0, 0.3],
-    );
-    b.color("touch_dragger_pressed_color", "SplitContainer", WHITE);
-    b.color(
-        "touch_dragger_hover_color",
-        "SplitContainer",
-        [1.0, 1.0, 1.0, 0.6],
-    );
-
-    b.icon("h_touch_dragger", "SplitContainer", "h_dragger");
-    b.icon("v_touch_dragger", "SplitContainer", "v_dragger");
-    b.icon("touch_dragger", "VSplitContainer", "v_dragger");
-    b.icon("touch_dragger", "HSplitContainer", "h_dragger");
-    b.icon("h_grabber", "SplitContainer", "hsplitter");
-    b.icon("v_grabber", "SplitContainer", "vsplitter");
-    b.icon("grabber", "VSplitContainer", "vsplitter");
-    b.icon("grabber", "HSplitContainer", "hsplitter");
-
     for ty in ["BoxContainer", "HBoxContainer", "VBoxContainer"] {
         b.constant("separation", ty, b.r(4.0));
     }
@@ -1658,11 +888,6 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     }
     b.constant("h_separation", "GridContainer", b.r(4.0));
     b.constant("v_separation", "GridContainer", b.r(4.0));
-    for ty in ["SplitContainer", "HSplitContainer", "VSplitContainer"] {
-        b.constant("separation", ty, b.r(12.0));
-        b.constant("minimum_grab_thickness", ty, b.r(6.0));
-        b.constant("autohide", ty, 1);
-    }
     for ty in ["FlowContainer", "HFlowContainer", "VFlowContainer"] {
         b.constant("h_separation", ty, b.r(4.0));
         b.constant("v_separation", ty, b.r(4.0));
@@ -1671,149 +896,4 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
     let v = b.flm(style_normal_color, m0);
     let e = b.spawn(v);
     b.style("panel", "PanelContainer", e);
-    for ty in ["SplitContainer", "VSplitContainer", "HSplitContainer"] {
-        let v = b.empty(m0);
-        let e = b.spawn(v);
-        b.style("split_bar_background", ty, e);
-    }
-
-    for (item, icon) in [
-        ("zoom_out", "zoom_less"),
-        ("zoom_in", "zoom_more"),
-        ("zoom_reset", "zoom_reset"),
-        ("grid_toggle", "grid_toggle"),
-        ("minimap_toggle", "grid_minimap"),
-        ("snapping_toggle", "grid_snap"),
-        ("layout", "grid_layout"),
-    ] {
-        b.icon(item, "GraphEdit", icon);
-    }
-
-    let v = b.flm(style_normal_color, [4.0, 4.0, 4.0, 5.0]);
-    let e = b.spawn(v);
-    b.style("panel", "GraphEdit", e);
-    b.style("panel_focus", "GraphEdit", focus);
-
-    let v = b.flm([0.24, 0.24, 0.24, 0.6], [4.0, 2.0, 4.0, 2.0]);
-    let e = b.spawn(v);
-    b.style("menu_panel", "GraphEdit", e);
-
-    b.color("grid_minor", "GraphEdit", [1.0, 1.0, 1.0, 0.05]);
-    b.color("grid_major", "GraphEdit", [1.0, 1.0, 1.0, 0.2]);
-    b.color("selection_fill", "GraphEdit", [1.0, 1.0, 1.0, 0.3]);
-    b.color("selection_stroke", "GraphEdit", [1.0, 1.0, 1.0, 0.8]);
-    b.color("activity", "GraphEdit", WHITE);
-    b.color(
-        "connection_hover_tint_color",
-        "GraphEdit",
-        [0.0, 0.0, 0.0, 0.3],
-    );
-    b.constant("connection_hover_thickness", "GraphEdit", 0);
-    b.color(
-        "connection_valid_target_tint_color",
-        "GraphEdit",
-        [1.0, 1.0, 1.0, 0.4],
-    );
-    b.color("connection_rim_color", "GraphEdit", style_normal_color);
-
-    // Corners: top-left, top-right, bottom-right, bottom-left.
-    let mut v = b.fl(style_pressed_color);
-    v.corner_radii[2] = 0;
-    v.corner_radii[3] = 0;
-    let e = b.spawn(v);
-    b.style("title_panel", "FoldableContainer", e);
-    let mut v = b.fl(style_hover_color);
-    v.corner_radii[2] = 0;
-    v.corner_radii[3] = 0;
-    let e = b.spawn(v);
-    b.style("title_hover_panel", "FoldableContainer", e);
-    let v = b.fl(style_pressed_color);
-    let e = b.spawn(v);
-    b.style("title_collapsed_panel", "FoldableContainer", e);
-    let v = b.fl(style_hover_color);
-    let e = b.spawn(v);
-    b.style("title_collapsed_hover_panel", "FoldableContainer", e);
-    // Its content margins are not scaled.
-    let mut v = b.fl(style_normal_color);
-    v.content_margins = [DEFAULT_MARGIN; 4];
-    v.corner_radii[0] = 0;
-    v.corner_radii[1] = 0;
-    let e = b.spawn(v);
-    b.style("panel", "FoldableContainer", e);
-    let v = b.flat(style_focus_color, m4, DEFAULT_CORNER_RADIUS, false, 2);
-    let e = b.spawn(v);
-    b.style("focus", "FoldableContainer", e);
-
-    b.font("font", "FoldableContainer", none);
-    b.font_size("font_size", "FoldableContainer", DEFAULT_FONT_SIZE as i32);
-
-    b.color("font_color", "FoldableContainer", control_font_color);
-    b.color(
-        "hover_font_color",
-        "FoldableContainer",
-        control_font_hover_color,
-    );
-    b.color(
-        "collapsed_font_color",
-        "FoldableContainer",
-        control_font_pressed_color,
-    );
-    b.color("font_outline_color", "FoldableContainer", WHITE);
-
-    b.icon("expanded_arrow", "FoldableContainer", "arrow_down");
-    b.icon("expanded_arrow_mirrored", "FoldableContainer", "arrow_up");
-    b.icon("folded_arrow", "FoldableContainer", "arrow_right");
-    b.icon("folded_arrow_mirrored", "FoldableContainer", "arrow_left");
-
-    b.constant("outline_size", "FoldableContainer", 0);
-    b.constant("h_separation", "FoldableContainer", b.r(2.0));
-
-    // Visual Node Ports
-    b.constant("port_hotzone_inner_extent", "GraphEdit", b.t(22.0));
-    b.constant("port_hotzone_outer_extent", "GraphEdit", b.t(26.0));
-
-    let v = b.flm(rgb(0.24, 0.24, 0.24), m0);
-    let e = b.spawn(v);
-    b.style("panel", "GraphEditMinimap", e);
-    let mut v = b.flat([0.65, 0.65, 0.65, 0.2], m0, 0, true, 0);
-    v.border_color = [0.65, 0.65, 0.65, 0.45];
-    v.border_widths = [1; 4];
-    let e = b.spawn(v);
-    b.style("camera", "GraphEditMinimap", e);
-    let v = b.flat(WHITE, m0, 2, true, 0);
-    let e = b.spawn(v);
-    b.style("node", "GraphEditMinimap", e);
-
-    b.icon("resizer", "GraphEditMinimap", "resizer_nw");
-    b.color("resizer_color", "GraphEditMinimap", [1.0, 1.0, 1.0, 0.85]);
-}
-
-/// The colour picker's hue bar: 800 × 6 texels from red through the hues back to red.
-fn hue_texture(registry: &mut Registry) -> Entity {
-    let (w, h) = (800u32, 6u32);
-    let stops = [
-        rgb(1.0, 0.0, 0.0),
-        rgb(1.0, 1.0, 0.0),
-        rgb(0.0, 1.0, 0.0),
-        rgb(0.0, 1.0, 1.0),
-        rgb(0.0, 0.0, 1.0),
-        rgb(1.0, 0.0, 1.0),
-        rgb(1.0, 0.0, 0.0),
-    ];
-    let mut row = Vec::with_capacity(w as usize * 4);
-    for x in 0..w {
-        let at = x as f32 / (w - 1) as f32 * 6.0;
-        let i = (at.floor() as usize).min(5);
-        let t = at - i as f32;
-        let c: Color = std::array::from_fn(|k| stops[i][k] + (stops[i + 1][k] - stops[i][k]) * t);
-        row.extend(c.map(|v| (v * 255.0).round() as u8));
-    }
-    let pixels = row.repeat(h as usize);
-    let e = registry.spawn((UiTexture {
-        width: w,
-        height: h,
-    },));
-    let id = registry.register_blob(PIXELS_BLOB);
-    registry.set_blob(e, id, pixels);
-    e
 }

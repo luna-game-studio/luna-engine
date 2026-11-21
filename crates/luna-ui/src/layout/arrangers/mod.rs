@@ -1,6 +1,6 @@
 //! Arrangers: a node with an arranger component measures itself from its children and gives
-//! each child a slot. Each arranger is a pure function ported from its Godot container,
-//! rounding included.
+//! each child a slot. Built-in arrangers are ports of their Godot containers, including rounding.
+//! Registered arrangers use the same measure and slot passes.
 
 pub mod aspect;
 pub mod box_container;
@@ -9,7 +9,6 @@ pub mod flow;
 pub mod grid;
 pub mod margin;
 pub mod panel;
-pub mod split;
 
 pub use aspect::{
     STRETCH_COVER, STRETCH_FIT, STRETCH_HEIGHT_CONTROLS_WIDTH, STRETCH_WIDTH_CONTROLS_HEIGHT,
@@ -23,12 +22,11 @@ pub use flow::{
 pub use grid::{Grid, UiGrid};
 pub use margin::{Margin, UiMargin};
 pub use panel::{Panel, UiPanelBox};
-pub use split::{
-    DRAGGER_HIDDEN, DRAGGER_HIDDEN_COLLAPSED, DRAGGER_VISIBLE, SPLIT_OFFSETS_BLOB, Split, UiSplit,
-};
 
 use luna_ecs::{Entity, Registry};
 
+use super::extensions::{self, ArrangerChild};
+use super::valid_size;
 use crate::*;
 
 /// What an arranger knows of one child.
@@ -78,18 +76,9 @@ pub enum Arranger {
     Aspect(UiAspect),
     Grid(Grid),
     Flow(Flow),
-    Split(Split),
-    Foldable(crate::widgets::foldable::Foldable),
-    Dialog(crate::widgets::dialog::Dialog),
-    TabBar(crate::widgets::tabs::Bar),
-    TabContainer(crate::widgets::tab_container::Tc),
     Menu(crate::widgets::menu::Menu),
     Scroll(crate::widgets::scroll::Scroll),
-    ItemList(crate::widgets::item_list::ItemList),
-    GraphEdit(crate::widgets::graph::GraphEdit),
-    GraphElement,
-    GraphNode(crate::widgets::graph_node::GraphNode),
-    GraphFrame(crate::widgets::graph_frame::GraphFrame),
+    Registered(u32),
 }
 
 /// The components [`Arranger::of`] arranges by, sorted: a node with none of them has no
@@ -97,6 +86,7 @@ pub enum Arranger {
 pub(crate) fn components(registry: &mut Registry) -> Vec<luna_ecs::ComponentId> {
     use crate::widgets::*;
     let mut ids = vec![
+        registry.register::<UiArranger>(),
         registry.register::<menu::UiMenu>(),
         registry.register::<UiBox>(),
         registry.register::<UiPanelBox>(),
@@ -104,17 +94,7 @@ pub(crate) fn components(registry: &mut Registry) -> Vec<luna_ecs::ComponentId> 
         registry.register::<UiFlow>(),
         registry.register::<UiGrid>(),
         registry.register::<UiAspect>(),
-        registry.register::<UiSplit>(),
-        registry.register::<foldable::UiFoldable>(),
-        registry.register::<dialog::UiDialog>(),
-        registry.register::<tabs::UiTabBar>(),
-        registry.register::<tab_container::UiTabContainer>(),
         registry.register::<scroll::UiScroll>(),
-        registry.register::<item_list::UiItemList>(),
-        registry.register::<graph::UiGraphEdit>(),
-        registry.register::<graph_node::UiGraphNode>(),
-        registry.register::<graph_frame::UiGraphFrame>(),
-        registry.register::<graph::UiGraphElement>(),
         registry.register::<UiCenter>(),
     ];
     ids.sort_unstable();
@@ -123,6 +103,11 @@ pub(crate) fn components(registry: &mut Registry) -> Vec<luna_ecs::ComponentId> 
 
 impl Arranger {
     pub fn of(registry: &Registry, e: Entity) -> Option<Arranger> {
+        if let Some(a) = registry.get::<UiArranger>(e)
+            && extensions::arranger(registry, a.arranger).is_some()
+        {
+            return Some(Arranger::Registered(a.arranger));
+        }
         if registry.get::<crate::widgets::menu::UiMenu>(e).is_some() {
             return Some(Arranger::Menu(crate::widgets::menu::Menu::of(registry, e)));
         }
@@ -148,60 +133,10 @@ impl Arranger {
         if let Some(&a) = registry.get::<UiAspect>(e) {
             return Some(Arranger::Aspect(a));
         }
-        if let Some(s) = registry.get::<UiSplit>(e) {
-            return Some(Arranger::Split(Split::of(registry, e, s)));
-        }
-        if let Some(f) = registry.get::<crate::widgets::foldable::UiFoldable>(e) {
-            let f = crate::widgets::foldable::Foldable::of(registry, e, f);
-            return Some(Arranger::Foldable(f));
-        }
-        if registry
-            .get::<crate::widgets::dialog::UiDialog>(e)
-            .is_some()
-        {
-            return Some(Arranger::Dialog(crate::widgets::dialog::Dialog::of(
-                registry, e,
-            )));
-        }
-        if registry.get::<crate::widgets::tabs::UiTabBar>(e).is_some() {
-            return Some(Arranger::TabBar(crate::widgets::tabs::Bar::of(registry, e)));
-        }
-        if let Some(t) = registry.get::<crate::widgets::tab_container::UiTabContainer>(e) {
-            let t = crate::widgets::tab_container::Tc::of(registry, e, t);
-            return Some(Arranger::TabContainer(t));
-        }
         if let Some(s) = registry.get::<crate::widgets::scroll::UiScroll>(e) {
             return Some(Arranger::Scroll(crate::widgets::scroll::Scroll::of(
                 registry, e, s,
             )));
-        }
-        if let Some(l) = registry.get::<crate::widgets::item_list::UiItemList>(e) {
-            let l = crate::widgets::item_list::ItemList::of(registry, e, l);
-            return Some(Arranger::ItemList(l));
-        }
-        if let Some(g) = registry.get::<crate::widgets::graph::UiGraphEdit>(e) {
-            let g = crate::widgets::graph::GraphEdit::of(registry, e, g);
-            return Some(Arranger::GraphEdit(g));
-        }
-        if registry
-            .get::<crate::widgets::graph_node::UiGraphNode>(e)
-            .is_some()
-        {
-            let n = crate::widgets::graph_node::GraphNode::of(registry, e);
-            return Some(Arranger::GraphNode(n));
-        }
-        if registry
-            .get::<crate::widgets::graph_frame::UiGraphFrame>(e)
-            .is_some()
-        {
-            let f = crate::widgets::graph_frame::GraphFrame::of(registry, e);
-            return Some(Arranger::GraphFrame(f));
-        }
-        if registry
-            .get::<crate::widgets::graph::UiGraphElement>(e)
-            .is_some()
-        {
-            return Some(Arranger::GraphElement);
         }
         registry.get::<UiCenter>(e).map(|c| Arranger::Center(*c))
     }
@@ -215,18 +150,17 @@ impl Arranger {
             Arranger::Aspect(_) => "aspect",
             Arranger::Grid(_) => "grid",
             Arranger::Flow(_) => "flow",
-            Arranger::Split(_) => "split",
-            Arranger::Foldable(_) => "foldable",
-            Arranger::Dialog(_) => "dialog",
-            Arranger::TabBar(_) => "tab_bar",
-            Arranger::TabContainer(_) => "tab_container",
             Arranger::Menu(_) => "menu",
             Arranger::Scroll(_) => "scroll",
-            Arranger::ItemList(_) => "item_list",
-            Arranger::GraphEdit(_) => "graph_edit",
-            Arranger::GraphElement => "graph_element",
-            Arranger::GraphNode(_) => "graph_node",
-            Arranger::GraphFrame(_) => "graph_frame",
+            Arranger::Registered(_) => "registered",
+        }
+    }
+
+    /// The children this arranger places, in tree order.
+    pub fn children(&self, registry: &Registry, e: Entity) -> Vec<Entity> {
+        match self {
+            Arranger::Registered(_) => selected(registry, e, NODE_TOP_LEVEL),
+            _ => arranged(registry, e),
         }
     }
 
@@ -266,67 +200,49 @@ impl Arranger {
                  children share its free space by stretch ratio, truncated, with no remainder \
                  pass; the alignment offset is truncated; the child is then fitted into its slot"
             }
-            Arranger::Split(_) => {
-                "split: child minimums and the node's length are truncated to whole pixels; \
-                 expanding children share the free space by stretch ratio, truncated, with an \
-                 error accumulator adding a pixel once it reaches 1, to give each bar its default \
-                 position; the bar sits at default + offset clamped to whole-pixel ranges; the \
-                 child is then fitted between its bars"
-            }
-            Arranger::Foldable(_) => {
-                "foldable: every child gets the node's rect less the title bar and the panel \
-                 style box's content margins, unrounded; the child is then fitted into that slot"
-            }
-            Arranger::Dialog(_) => {
-                "dialog: every child gets the node's rect less the panel style box's margins, the \
-                 button row's minimum height and buttons_separation, unrounded; the child is then \
-                 fitted into that slot"
-            }
-            Arranger::TabBar(_) => {
-                "tab_bar: tab widths are whole pixels from the tab styles, icons, buttons and \
-                 title widths; each tab's label gets its title rect"
-            }
-            Arranger::TabContainer(_) => {
-                "tab_container: every page gets the node's rect less the header and the panel \
-                 style box's content margins, unrounded; the child is then fitted into that slot"
-            }
             Arranger::Menu(_) => {
                 "menu: each shown item gets a row as wide as the inside of the panel style box \
                  and as tall as its height plus the separation, unrounded; the minimum height \
                  is ceiled"
             }
+            Arranger::Registered(_) => "the registered arranger supplies each child slot",
             Arranger::Scroll(_) => {
                 "scroll: every child gets its minimum size (the view's along an expanding axis) at \
                  the margins less the scroll position, floored; the room of the vertical bar is \
                  truncated to whole pixels; the child is then fitted into that slot"
             }
-            Arranger::ItemList(_) => {
-                "item_list: items keep their minimum (row heights and the content width \
-                 truncated to whole pixels), placed at the panel offset less the scroll position \
-                 (whole pixels); in one column an item reaches the list's end"
-            }
-            Arranger::GraphEdit(_) => {
-                "graph_edit: each element gets its size (at least its minimum) at its offset times \
-                 the zoom less the scroll offset, unrounded; other children are placed by their \
-                 anchors"
-            }
-            Arranger::GraphElement => {
-                "graph_element: the minimum is the largest child minimum in whole pixels; every \
-                 child gets the element's whole rect"
-            }
-            Arranger::GraphNode(_) => {
-                "graph_node: child minimums are truncated to whole pixels; children stack below the \
-                 title bar with the separation, expanding ones sharing the free height by stretch \
-                 ratio, truncated, the last one reaching the panel's bottom"
-            }
-            Arranger::GraphFrame(_) => {
-                "graph_frame: child minimums are truncated to whole pixels; every child gets the \
-                 panel below the title bar, unrounded"
-            }
         }
     }
 
-    /// Content minimum and desired size from the children, in a node of `size`.
+    pub(crate) fn measure_node(
+        &self,
+        registry: &Registry,
+        node: Entity,
+        size: [f32; 2],
+        children: &[Entity],
+    ) -> ([f32; 2], [f32; 2]) {
+        if let Arranger::Registered(name) = self {
+            let Some(f) = extensions::arranger(registry, *name) else {
+                return Default::default();
+            };
+            let kids: Vec<_> = children
+                .iter()
+                .map(|&entity| ArrangerChild {
+                    entity,
+                    kid: kid(registry, entity),
+                })
+                .collect();
+            return f
+                .measure(registry, node, size, kids)
+                .filter(|(min, desired)| valid_size(*min) && valid_size(*desired))
+                .unwrap_or_default();
+        }
+        let kids: Vec<_> = children.iter().map(|&e| kid(registry, e)).collect();
+        self.measure(size, &kids)
+    }
+
+    /// A built-in arranger's content minimum and desired size. For a UI node,
+    /// including registered arrangers, use [`super::content_min`].
     pub fn measure(&self, size: [f32; 2], kids: &[Kid]) -> ([f32; 2], [f32; 2]) {
         match self {
             Arranger::Box(b) => b.measure(kids),
@@ -336,22 +252,13 @@ impl Arranger {
             Arranger::Aspect(a) => a.measure(kids),
             Arranger::Grid(g) => g.measure(kids),
             Arranger::Flow(f) => f.measure(size, kids),
-            Arranger::Split(s) => s.measure(kids),
-            Arranger::Foldable(f) => f.measure(kids),
-            Arranger::Dialog(d) => d.measure(kids),
-            Arranger::TabBar(b) => crate::widgets::tabs::measure(b, size),
-            Arranger::TabContainer(t) => t.measure(kids),
             Arranger::Menu(m) => m.measure(),
             Arranger::Scroll(s) => s.measure(size, kids),
-            Arranger::ItemList(l) => l.measure(size, kids),
-            Arranger::GraphEdit(g) => g.measure(),
-            Arranger::GraphElement => crate::widgets::graph::element_measure(kids),
-            Arranger::GraphNode(n) => n.measure(kids),
-            Arranger::GraphFrame(f) => f.measure(kids),
+            Arranger::Registered(_) => Default::default(),
         }
     }
 
-    /// The slot of each child in a node of `size`.
+    /// A built-in arranger's slot for each child in a node of `size`.
     pub fn slots(&self, size: [f32; 2], me: &Me, kids: &[Kid]) -> Vec<UiRect> {
         match self {
             Arranger::Box(b) => b.slots(size, me, kids),
@@ -361,24 +268,9 @@ impl Arranger {
             Arranger::Aspect(a) => a.slots(size, me, kids),
             Arranger::Grid(g) => g.slots(size, me, kids),
             Arranger::Flow(f) => f.slots(size, me, kids),
-            Arranger::Split(s) => s.slots(size, me, kids),
-            Arranger::Foldable(f) => f.slots(size, me, kids),
-            Arranger::Dialog(d) => d.slots(size, me, kids),
-            Arranger::TabBar(_) => vec![UiRect::default(); kids.len()],
-            Arranger::TabContainer(t) => t.slots(size, kids),
             Arranger::Menu(m) => m.slots(size, me, kids),
             Arranger::Scroll(s) => s.slots(size, me, kids),
-            Arranger::ItemList(l) => l.slots(size, me, kids),
-            Arranger::GraphEdit(g) => g.slots(size, me, kids),
-            Arranger::GraphElement => vec![
-                UiRect {
-                    position: [0.0; 2],
-                    size
-                };
-                kids.len()
-            ],
-            Arranger::GraphNode(n) => n.slots(size, me, kids),
-            Arranger::GraphFrame(f) => f.slots(size, kids),
+            Arranger::Registered(_) => Vec::new(),
         }
     }
 
@@ -386,7 +278,6 @@ impl Arranger {
     pub fn wraps_along(&self) -> Option<usize> {
         match self {
             Arranger::Flow(f) => Some(f.axis()),
-            Arranger::ItemList(_) => Some(0),
             _ => None,
         }
     }
@@ -401,8 +292,6 @@ impl Arranger {
         let less = match self {
             Arranger::Margin(m) => m.total(),
             Arranger::Panel(p) => p.min,
-            Arranger::Foldable(f) => f.inner_less(),
-            Arranger::TabContainer(t) => t.inner_less(),
             Arranger::Scroll(s) => s.inner_less(),
             // A grid passes its maximum in whole pixels.
             Arranger::Grid(_) => return me.max.map(|v| (v as i32) as f32),
@@ -447,24 +336,54 @@ impl Arranger {
         }
     }
 
-    /// Each child's slot and the maximum it gets. The slots are computed with each child's
-    /// maximum taken from the inner maximum (before per-child shrinking), as Godot's sort does.
+    /// Each built-in slot and the maximum it receives. The slot uses the inner maximum
+    /// before the arranger applies any rule that gives individual children a smaller one.
     pub fn sort(&self, size: [f32; 2], me: &Me, kids: &[Kid]) -> Vec<(UiRect, [f32; 2])> {
         let inner = self.inner_max(me);
-        let kids: Vec<Kid> = kids
-            .iter()
-            .map(|k| Kid {
-                measure: UiMeasure {
-                    max: min_max(k.place.max_size, inner),
-                    ..k.measure
-                },
-                place: k.place,
-            })
-            .collect();
+        let kids: Vec<_> = kids.iter().map(|&k| with_inner_max(k, inner)).collect();
         let slots = self.slots(size, me, &kids);
         let maxes = self.kid_maxes(me, &slots);
         slots.into_iter().zip(maxes).collect()
     }
+
+    pub(crate) fn sort_node(
+        &self,
+        registry: &Registry,
+        node: Entity,
+        size: [f32; 2],
+        me: &Me,
+        entities: &[Entity],
+        kids: &[Kid],
+    ) -> Vec<(UiRect, [f32; 2])> {
+        let Arranger::Registered(name) = self else {
+            return self.sort(size, me, kids);
+        };
+        let Some(f) = extensions::arranger(registry, *name) else {
+            return Vec::new();
+        };
+        let inner = self.inner_max(me);
+        let inputs = entities
+            .iter()
+            .zip(kids)
+            .map(|(&entity, &kid)| ArrangerChild {
+                entity,
+                kid: with_inner_max(kid, inner),
+            })
+            .collect();
+        let Some(slots) = f.slots(registry, node, size, me, inputs) else {
+            return Vec::new();
+        };
+        let valid = |r: &UiRect| r.position.iter().all(|p| p.is_finite()) && valid_size(r.size);
+        if slots.len() != kids.len() || !slots.iter().all(valid) {
+            return Vec::new();
+        }
+        slots.into_iter().map(|r| (r, inner)).collect()
+    }
+}
+
+fn with_inner_max(mut child: Kid, inner: [f32; 2]) -> Kid {
+    child.measure.max = min_max(child.place.max_size, inner);
+    child
 }
 
 /// The arranging node's own state an arranger reads.
@@ -475,13 +394,17 @@ pub struct Me {
     pub rtl: bool,
 }
 
-/// The children an arranger lays out: not top-level, not parts, visible.
+/// The children a built-in arranger lays out: visible ordinary children.
 pub fn arranged(registry: &Registry, e: Entity) -> Vec<Entity> {
+    selected(registry, e, NODE_TOP_LEVEL | NODE_PART)
+}
+
+fn selected(registry: &Registry, e: Entity, exclude: u32) -> Vec<Entity> {
     let mut kids = tree::children(registry, e);
     kids.retain(|&k| {
         let flags = registry.get::<UiNode>(k).map_or(0, |n| n.flags);
         let visible = registry.get::<UiCanvas>(k).is_none_or(|c| c.visible);
-        flags & (NODE_TOP_LEVEL | NODE_PART) == 0 && visible
+        flags & exclude == 0 && visible
     });
     kids
 }

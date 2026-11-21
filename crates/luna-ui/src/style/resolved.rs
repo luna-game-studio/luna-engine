@@ -139,21 +139,14 @@ impl Styles {
             track::<UiMargin>(registry, Scope::Node),
             track::<UiGrid>(registry, Scope::Node),
             track::<UiFlow>(registry, Scope::Node),
-            track::<UiSplit>(registry, Scope::Node),
             track::<widgets::range::UiSlider>(registry, Scope::Node),
             track::<widgets::range::UiScrollBar>(registry, Scope::Node),
             track::<widgets::range::UiProgress>(registry, Scope::Node),
             track::<crate::widgets::button::UiButton>(registry, Scope::Node),
             track::<crate::widgets::button::UiCheck>(registry, Scope::Node),
             track::<crate::widgets::button::UiLink>(registry, Scope::Node),
-            track::<crate::widgets::foldable::UiFoldable>(registry, Scope::Node),
-            track::<crate::widgets::tabs::UiTabBar>(registry, Scope::Node),
-            track::<crate::widgets::tab_container::UiTabContainer>(registry, Scope::Node),
             track::<crate::widgets::scroll::UiScroll>(registry, Scope::Node),
-            track::<crate::widgets::item_list::UiItemList>(registry, Scope::Node),
-            track::<crate::widgets::item_list::UiListItem>(registry, Scope::Node),
             track::<crate::widgets::rich_text::UiRichText>(registry, Scope::Node),
-            track::<crate::widgets::tree::UiTree>(registry, Scope::Node),
             track::<UiNode>(registry, Scope::Subtree),
             track::<Hierarchy>(registry, Scope::Moved),
             track::<UiTheme>(registry, Scope::Theme),
@@ -223,7 +216,7 @@ fn stale_default_theme(registry: &Registry, s: &UiSettings) -> bool {
 
 /// Rebuilds the default theme when the settings ask for another one, then re-resolves the
 /// nodes the logged changes can restyle. Layout calls it first.
-pub(crate) fn sync(registry: &mut Registry, st: &mut Styles, pending: &mut events::Pending) {
+pub(crate) fn sync(registry: &mut Registry, st: &mut Styles) {
     let settings = all::<UiSettings>(registry).first().map(|(_, s)| *s);
     if let Some(s) = settings.filter(|s| stale_default_theme(registry, s)) {
         super::default_theme::build(registry, s.theme_scale, s.default_font);
@@ -289,7 +282,7 @@ pub(crate) fn sync(registry: &mut Registry, st: &mut Styles, pending: &mut event
     // In entity order, as before the set was hashed.
     let mut nodes: Vec<Entity> = nodes.into_iter().collect();
     nodes.sort_unstable();
-    restyle(registry, nodes, Some(pending));
+    restyle(registry, nodes, true);
 }
 
 /// Resolves the styles of those of `nodes` that have none yet: a node's first style is not a
@@ -301,16 +294,12 @@ pub(crate) fn resolve_new(registry: &mut Registry, nodes: &[Entity]) {
         .copied()
         .filter(|&e| registry.blob(e, id).is_none());
     let new: Vec<Entity> = new.collect();
-    restyle(registry, new, None);
+    restyle(registry, new, false);
 }
 
 /// Resolves the values of the items each of `nodes` reads into its resolved style, and queues
-/// `theme_changed` on `pending` for a node whose values changed.
-fn restyle(
-    registry: &mut Registry,
-    nodes: impl IntoIterator<Item = Entity>,
-    mut pending: Option<&mut events::Pending>,
-) {
+/// `theme_changed` for a node whose values changed when `notify` is set.
+fn restyle(registry: &mut Registry, nodes: impl IntoIterator<Item = Entity>, notify: bool) {
     let id = registry.register_blob(RESOLVED_BLOB);
     let nodes: Vec<Entity> = nodes.into_iter().collect();
     // What each node reads, worked out in parallel.
@@ -336,8 +325,8 @@ fn restyle(
             // A node's first style is not a change.
             let changed = old.is_some();
             registry.set_blob(e, id, values.clone());
-            if let Some(p) = pending.as_deref_mut().filter(|_| changed) {
-                p.queue(registry, "theme_changed", events::CAUSE_API, e);
+            if notify && changed {
+                events::queue(registry, "theme_changed", events::CAUSE_API, e);
             }
         }
     }

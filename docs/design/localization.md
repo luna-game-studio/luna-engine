@@ -12,7 +12,7 @@ Today luna-ui translates a label by looking its exact English text up in catalog
 4. **Numbers are formatted by `icu_decimal`** everywhere, so native, the browser and both script forms agree; no dates (§4.3).
 5. **Languages are BCP 47 tags** listed in `luna.project`, English first, resolved through CLDR's fallback chain to English with `luna_app::lang`, the code the docs use; the game starts in the player's language (§3).
 6. **The module `luna.i18n`** (crate `luna-i18n`) loads the tables, holds the language as Registry data (`I18nSettings`, `I18nState`), sends `luna-i18n::LanguageChanged`, and serves `text` to Rust and `luna.i18n.text` to TypeScript (§5).
-7. **UI binds text with `UiText { key, tooltip, name }`** and the blob `text_args`; luna-ui resolves bound text on load, on a change and on every `LanguageChanged`, and relays out what changed. Placeholders, rich text, tree cells, tooltips and accessibility names follow (§6).
+7. **UI binds text with `UiText { key, tooltip, name }`** and the blob `text_args`; luna-ui resolves bound text on load, on a change and on every `LanguageChanged`, and relays out what changed. Placeholders, rich text, tooltips and accessibility names follow (§6).
 8. **Fonts are named per language or script in `luna.project`** and held from the start; luna-text tries the active language's fonts before the script fallbacks; the cooker cuts each font to the characters of the packed tables with `skera`, unless the language's fonts are marked `full` (§7).
 9. **A language's table may remap assets with baked text**; a switch reloads the remapped assets in use through the residency reload path (§8).
 10. **The window title is a message**, and so is the web page's title, which follows it (§9).
@@ -394,7 +394,6 @@ component! {
 ```
 
 - **`luna-ui::text_args`**: the arguments, a JSON object (`{"count": 3}`, `{"title": {"key": "demo.layout.physics"}}`), shared by the three messages. Once F2's codec v3 exists luna-ui gives the blob a codec, so an entity file writes it as a table; before, it is a text blob, written as a string (whichever lands later adds the codec).
-- **`luna-ui::text_keys`**: for a tree item, the key of each column's `cell_text`, and for a tree, of each of its `column_titles` (`widgets/tree.rs:45-51`), separated by NUL as those blobs are; an empty key leaves that column as written.
 - An entity file binds a HUD label as data (the form after F2):
 
 ```toml
@@ -409,11 +408,9 @@ text_args = { count = 3 }
 
 | Element | `key` gives | As written today in |
 |---|---|---|
-| labels, buttons, check boxes and buttons, link buttons, menu items, tabs, foldable titles, item list items, dialog text | the shown text | blob `luna-ui::text` |
+| labels, buttons, check boxes and buttons, link buttons, menu items | the shown text | blob `luna-ui::text` |
 | line edits, text edits | the placeholder; the edited text is the player's | `luna-ui::placeholder` (`line_edit.rs:42-43`) |
 | rich text labels | the BBCode | `luna-ui::text` |
-| tab container pages | the tab's title | `luna-ui::name` (`tab_container.rs:34`) |
-| tree items, trees | nothing: `text_keys` binds the columns | `cell_text`, `column_titles` |
 
 `tooltip` replaces the `luna-ui::tooltip` blob (`input/tooltip.rs:21`) and `name` the `luna-ui::a11y_name` blob (`a11y/mod.rs:38`). A bound element's blob keeps what code wrote and is not shown while the key is set: the binding is the input, the resolved text is derived.
 
@@ -422,12 +419,11 @@ text_args = { count = 3 }
 - **The resolved text lives in luna-ui's text cache**, not the Registry: per bound entity its shown text, tooltip and name. `shown_text` (`text.rs:1131`) returns it, accessibility reads it (`text_of`, `a11y/roles.rs:276-278`; the name, `a11y/mod.rs:188`; the tooltip, `:147`; a placeholder, `roles.rs:372`), the tooltip window shows it (`input/tooltip.rs:37-55`), and `ui.find` matches it.
 - **Resolved again** when `UiText` or `text_args` change (change logs), and for every bound entity on `LanguageChanged`. A result equal to the last marks nothing; a different one marks the node for measure and paint, as a text blob write does today (`ui.md` §3.4). The paragraph language becomes `I18nState.language` (`text.rs:697-699`, `:1198-1201`, `:1222`), and `UiRichText.language` 0 (`widgets/rich_text.rs:77`) means the active language.
 - **Layout direction**: `UiSettings::root_layout_direction`'s `DIR_LOCALE` (`components.rs:24`) is renamed `DIR_LANGUAGE`, and right to left comes from `luna_i18n::is_rtl` of the active language (`layout/mod.rs:1094-1107`).
-- **Player edits clear a key**: an editable tree cell the player edits loses its column's key, as it keeps no translation today (`tree_view.rs:1311`).
 - **Cost**: TEXT §9.3 measured the demo panel switching with catalogs at 9.7–14.6 ms for the first switch (new glyphs rasterized) and 5.5–7.1 ms later; a binding redoes the same work, and resolving adds about 17 µs (§4.1).
 
 ### 6.4 Helpers
 
-luna-ui's helpers that take text take `impl Into<luna_i18n::Text>`, so a `&str` call stays as it is and a `Message` binds: `set_text` (`text.rs:301`), `menu::add_item` (`widgets/menu.rs:415-427`), `option_add_item` and `menu_bar_add_menu` (`menu_button.rs:351-370`, `:457-472`), `add_tab` (`tabs.rs:801`), `tree::set_item_text` and `set_column_title` (`tree.rs:1231`, `:1630`), the tooltip setter and `add_dialog_cancel_button` (`dialog.rs:409-417`). A `Plain` writes the blob and clears the key; a `Message` writes the key and `text_args`.
+luna-ui's text helpers accept `impl Into<luna_i18n::Text>`. A `&str` supplies literal text and a `Message` binds a key. This applies to `text::set_text`, the popup menu's item helpers, `input::set_tooltip` and `a11y::set_name`.
 
 ### 6.5 What goes
 
@@ -515,10 +511,10 @@ source = "d9930099c8df8432"
 
 `crates/luna-ui` (#449), where the text above is less precise or differs:
 
-- **`UiText`** is §6.1's, documented in `docs/ui.luna` with `text_args` and `text_keys`. `text_args` is not shared: each binding keeps the arguments it was bound with. The key's sit at the top level, as §6.1's entity file writes them; the tooltip's, the name's and each tree column's under `@tooltip`, `@name` and `@<column>` (`{"count": 3, "@tooltip": {"count": 1}}`), names no argument can have, since an argument name is ASCII letters, digits and `_`. Binding a message without arguments drops only its own; the blob goes when no binding has any. The blob holds the JSON text of the object; `Args::from_json` and `Args::to_json` (luna-i18n, which gains `serde_json`) read and write it: an integral number below 2^53 is an integer, another number a number, a string a string, `{"key": id}` a message, anything else is skipped.
+- **`UiText`** carries the three message symbols. Each binding keeps its own arguments in the `text_args` blob. The text's arguments sit at the top level. The tooltip and name take their arguments from `@tooltip` and `@name`.
 - **Helpers**: §6.4's list, plus `menu::add_check_item`, `add_separator` and `add_submenu_item`, and `a11y::set_name`. luna-ui had no tooltip setter (callers wrote the blob), so `input::set_tooltip(registry, e, text)` is new. `add_dialog_button` keeps `&str`; `add_dialog_cancel_button` binds. `Text` converts from `&T` for every `T: AsRef<str>`, so calls passing `&&str` or `&String` compile as before. A tree cell's `Plain` writes `cell_text` and clears that column's key; the blob `text_keys` is removed when no column keeps one. On a line edit or a text edit, `set_text` with plain text writes the field's text and keeps the placeholder's key.
-- **What an element shows** is `text::shown(registry, e)`: its resolved key, else its `text` blob; a text field's is the player's text whatever its key. `text::text` stays the blob, what code wrote. `tab_title`, `item_text`, `item_texts`, `column_titles`, menu items' and option buttons' copies, a dialog's label and a foldable's title read the shown text.
-- **Resolving** runs at the start of layout and again after each `text::sync`, so a binding a widget writes while it syncs resolves in the same frame. The cache keeps per bound entity its key, tooltip, name and tree columns. A result that differs from the last writes the entity's `UiText` again unchanged (a tree item without one, its `UiTreeItem`), and the trackers that take a text blob write take that: layout measures the node, drawing repaints it, accessibility sends it, a line edit shows it; the resolver skips its own writes. A switch from `en` to `zh-CN` of three labels, one reading `OK` in both, shapes one paragraph and measures what writing one label's text measures.
+- **What an element shows** is `text::shown(registry, e)`. It returns the resolved key or the literal `text` blob. A text field shows its user's text. `text::text` reads the blob.
+- **Resolving** runs at the start of layout and after `text::sync`. A changed resolution marks `UiText` so layout, drawing and accessibility update. The cache holds the text, tooltip and name for each bound entity.
 - **The paragraph language** is `luna_i18n::language`, English without `luna.i18n`. A label whose text a switch leaves alone keeps the paragraphs it shaped in the old language until it is measured again for another reason; TEXT §9.3's locale change reshaped all 175 paragraphs. Rich text lays out every frame, so `UiRichText.language` 0 follows a switch at once (`Paragraph::language` and `LaidPara::language` in luna-text expose it).
 - **Right to left**: layout compares the active language's direction with the last run's, and a flip lays every root out again (a node whose own text did not change would otherwise keep its mirrored place).
 - **Placeholders**: a line edit's key gives the placeholder it draws and announces. luna's text edits draw none and announced none; they now announce theirs (the `placeholder` blob or the resolved key), so a text edit's key gives the announced placeholder.

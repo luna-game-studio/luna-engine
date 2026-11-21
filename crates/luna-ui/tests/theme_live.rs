@@ -189,6 +189,13 @@ fn an_icon_is_rasterised_from_its_svg_when_drawn() {
 #[test]
 fn a_theme_scale_rebuilds_the_default_theme_with_godot_s_quirks() {
     let mut ui = UiTestApp::new();
+    let w = ui.registry();
+    let theme = default_theme(w).unwrap();
+    let svg = w.blob_id(luna_ui::draw::SVG_BLOB).unwrap();
+    let before = w
+        .children(theme)
+        .filter(|&e| w.blob(e, svg).is_some())
+        .count();
     let s = settings_entity(ui.registry()).unwrap();
     ui.get_mut::<UiSettings>(s).theme_scale = 2.0;
     ui.step();
@@ -206,8 +213,6 @@ fn a_theme_scale_rebuilds_the_default_theme_with_godot_s_quirks() {
     // Not scaled: header sizes and the line edit's bottom border.
     assert_eq!(get(DATA_FONT_SIZE, "font_size", "HeaderSmall").int(), 20);
     assert_eq!(flat("normal", "LineEdit").border_widths[3], 2);
-    // Scaled twice: the dialog panel's margins.
-    assert_eq!(flat("panel", "AcceptDialog").content_margins, [32.0; 4]);
     let button = flat("normal", "Button");
     assert_eq!(
         (
@@ -217,7 +222,6 @@ fn a_theme_scale_rebuilds_the_default_theme_with_godot_s_quirks() {
         ),
         ([8.0; 4], [6; 4], 10)
     );
-    assert_eq!(flat("panel", "GraphFrame").expand_margins[1], 76.0);
     let e = get(DATA_ICON, "checked", "CheckBox").entity().unwrap();
     let icon = *w.get::<luna_ui::draw::UiTexture>(e).unwrap();
     assert_eq!((icon.width, icon.height), (32, 32));
@@ -227,5 +231,5 @@ fn a_theme_scale_rebuilds_the_default_theme_with_godot_s_quirks() {
         .children(theme)
         .filter(|&e| w.blob(e, svg).is_some())
         .count();
-    assert_eq!(icons, 98);
+    assert_eq!(icons, before);
 }

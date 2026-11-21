@@ -117,7 +117,6 @@ pub(crate) fn key(
                 set_ime(registry, e, String::new(), [0, 0], cause);
             }
             type_text(registry, e, &text, ta.overtype, cause);
-            crate::widgets::code_edit_assist::typed(registry, e, &text);
             return true;
         }
         INPUT_IME_PREEDIT => {
@@ -165,10 +164,6 @@ pub(crate) fn key(
     let Device::Key(k) = ev else { return false };
     let pressed = r.flags & INPUT_PRESSED != 0;
     let cause = key_cause(r, CAUSE_KEY);
-    use crate::widgets::code_edit_assist as assist;
-    if let Some(taken) = assist::key(registry, e, ev, k, pressed, apple, cause) {
-        return taken;
-    }
     // Releases and modifiers alone do nothing.
     let bare_modifier = matches!(
         luna_platform::key_name(&k.key).as_str(),
@@ -182,10 +177,6 @@ pub(crate) fn key(
         input::action_matches(registry, name, ev, true, apple)
     };
 
-    if let Some(f) = crate::widgets::code_edit::key_edit(registry, e, &is) {
-        act(registry, e, cause, f);
-        return true;
-    }
     let edits: [(&str, Edit); 9] = [
         ("ui_text_newline_above", |t| t.new_line(false, true)),
         ("ui_text_newline_blank", |t| t.new_line(false, false)),

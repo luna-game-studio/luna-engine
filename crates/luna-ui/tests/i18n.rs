@@ -7,7 +7,6 @@ use luna_ecs::Entity;
 use luna_i18n::{I18nModule, args, msg};
 use luna_ui::testing::UiTestApp;
 use luna_ui::widgets::menu::{self, CHECKABLE_RADIO};
-use luna_ui::widgets::menu_button::{menu_bar_add_menu, option_add_item};
 use luna_ui::*;
 
 const EN: &str = r#"{"demo": {
@@ -171,19 +170,6 @@ fn each_binding_keeps_the_arguments_it_was_bound_with() {
     text::set_text(ui.registry(), b, msg("demo.start"));
     ui.step();
     assert_eq!(ui.a11y_tree().node(b).label(), Some("You found 1 key."));
-
-    let t = placed(&mut ui, "tree");
-    let w = ui.registry();
-    set_tree_columns(w, t, 2).unwrap();
-    let it = create_tree_item(w, t, None, -1).unwrap();
-    set_item_text(w, it, 0, keys(2)).unwrap();
-    set_item_text(w, it, 1, keys(5)).unwrap();
-    ui.step();
-    let both = ["You found 2 keys.", "You found 5 keys."];
-    assert_eq!(item_texts(ui.registry(), it), both);
-    set_item_text(ui.registry(), it, 1, msg("demo.cube")).unwrap();
-    ui.step();
-    assert_eq!(item_texts(ui.registry(), it), ["You found 2 keys.", "Cube"]);
 }
 
 /// The module `late`, whose English table is whatever `en` holds when it is enabled.
@@ -282,11 +268,6 @@ fn i18n_check_names_a_bound_key_english_lacks() {
     w.register::<luna_scene::Name>();
     let name = w.intern("hud/start").0;
     w.insert(l, (luna_scene::Name { name },));
-    let t = ui.spawn("tree", root);
-    let w = ui.registry();
-    let it = create_tree_item(w, t, None, -1).unwrap();
-    set_item_text(w, it, 0, msg("demo.cub")).unwrap();
-    set_column_title(w, t, 0, msg("demo.node")).unwrap();
     // A message argument is a key too.
     let s = ui.spawn("label", root);
     let w = ui.registry();
@@ -306,8 +287,6 @@ fn i18n_check_names_a_bound_key_english_lacks() {
         serde_json::json!(bound),
         serde_json::json!([
             { "at": "entity hud/start", "message": "no message \"demo.strat\"; nearest: demo.start" },
-            { "at": format!("entity {}", it.to_bits()),
-              "message": "no message \"demo.cub\"; nearest: demo.cube" },
             { "at": format!("entity {}", s.to_bits()),
               "message": "no message \"demo.physcs\"; nearest: demo.physics" },
         ]),
@@ -538,118 +517,6 @@ fn rich_text_with_language_zero_shapes_in_the_active_language() {
 }
 
 #[test]
-fn tree_columns_bind_through_text_keys_and_an_edited_cell_loses_its_key() {
-    let mut ui = ui();
-    let root = ui.root;
-    let t = ui.spawn("tree", root);
-    set_size(ui.registry(), t, [300.0, 200.0], false).unwrap();
-    let c = ui.get_mut::<UiTree>(t);
-    (c.columns, c.column_titles_visible) = (2, true);
-    let w = ui.registry();
-    set_column_title(w, t, 0, msg("demo.node")).unwrap();
-    set_column_title(w, t, 1, "Visible").unwrap();
-    let it = create_tree_item(w, t, None, -1).unwrap();
-    set_item_text(w, it, 0, msg("demo.cube")).unwrap();
-    set_item_text(w, it, 1, "yes").unwrap();
-    ui.step();
-    let w = ui.registry();
-    assert_eq!(column_titles(w, t), ["Node", "Visible"]);
-    assert_eq!(item_texts(w, it), ["Cube", "yes"]);
-    let keys = w.register_blob(text::TEXT_KEYS_BLOB);
-    assert_eq!(w.blob(it, keys), Some(&b"demo.cube"[..]));
-
-    switch(&mut ui, "zh-CN");
-    let w = ui.registry();
-    assert_eq!(column_titles(w, t), ["节点", "Visible"]);
-    assert_eq!(item_texts(w, it), ["立方体", "yes"]);
-    let mut cells = part_texts(&mut ui, t, TREE_CELL_PART);
-    cells.extend(part_texts(&mut ui, t, TREE_TITLE_PART));
-    assert!(
-        cells.contains(&"立方体".into()) && cells.contains(&"节点".into()),
-        "{cells:?}"
-    );
-    assert_eq!(ui.a11y_tree().node(it).label(), Some("立方体, yes"));
-
-    // The player edits the first cell: it keeps what was typed in every language.
-    let w = ui.registry();
-    set_cell_mode(w, it, 0, CELL_MODE_STRING).unwrap();
-    let mut cell = item_cell(w, it, 0).unwrap();
-    cell.editable = true;
-    set_item_cell(w, it, 0, cell).unwrap();
-    select_cell(w, it, 0).unwrap();
-    ui.step();
-    assert!(edit_selected(ui.registry(), t).unwrap());
-    ui.step();
-    ui.text("Box");
-    ui.key("Enter", true);
-    ui.step();
-    switch(&mut ui, "en");
-    let w = ui.registry();
-    assert_eq!(item_texts(w, it), ["Box", "yes"]);
-    assert!(
-        w.blob(it, keys).is_none_or(|b| b.is_empty()),
-        "the column's key is gone"
-    );
-}
-
-#[test]
-fn a_tree_whose_only_binding_is_a_column_title_shows_it_after_a_switch() {
-    let mut ui = ui();
-    let root = ui.root;
-    let t = ui.spawn("tree", root);
-    set_size(ui.registry(), t, [300.0, 200.0], false).unwrap();
-    let c = ui.get_mut::<UiTree>(t);
-    (c.columns, c.column_titles_visible) = (1, true);
-    set_column_title(ui.registry(), t, 0, msg("demo.node")).unwrap();
-    let it = create_tree_item(ui.registry(), t, None, -1).unwrap();
-    set_item_text(ui.registry(), it, 0, "cube").unwrap();
-    ui.step();
-    assert_eq!(part_texts(&mut ui, t, TREE_TITLE_PART), ["Node"]);
-    switch(&mut ui, "zh-CN");
-    assert_eq!(part_texts(&mut ui, t, TREE_TITLE_PART), ["节点"]);
-}
-
-#[test]
-fn a_tab_container_page_key_titles_its_tab() {
-    let mut ui = ui();
-    let c = placed(&mut ui, "tab_container");
-    set_size(ui.registry(), c, [300.0, 200.0], false).unwrap();
-    let [named, bound] = [(); 2].map(|_| ui.spawn("control", c));
-    let w = ui.registry();
-    let name = w.register_blob(NAME_BLOB);
-    w.set_blob(named, name, b"Scene".to_vec());
-    text::set_text(w, bound, msg("demo.physics"));
-    ui.step();
-    let titles = |ui: &mut UiTestApp| [0, 1].map(|i| tab_title(ui.registry(), c, i));
-    assert_eq!(titles(&mut ui), ["Scene", "Physics"]);
-    switch(&mut ui, "zh-CN");
-    assert_eq!(titles(&mut ui), ["Scene", "物理"]);
-}
-
-#[test]
-fn a_page_whose_key_goes_titles_its_tab_by_its_name_again() {
-    let mut ui = ui();
-    let c = placed(&mut ui, "tab_container");
-    set_size(ui.registry(), c, [300.0, 200.0], false).unwrap();
-    let page = ui.spawn("control", c);
-    let w = ui.registry();
-    let name = w.register_blob(NAME_BLOB);
-    w.set_blob(page, name, b"Page".to_vec());
-    let physics = msg("demo.settings").with(args! { title: msg("demo.physics") });
-    text::set_text(w, page, physics);
-    ui.step();
-    assert_eq!(tab_title(ui.registry(), c, 0), "Physics settings");
-    switch(&mut ui, "zh-CN");
-    assert_eq!(tab_title(ui.registry(), c, 0), "物理设置");
-
-    ui.registry().remove::<text::UiText>(page);
-    ui.step();
-    assert_eq!(tab_title(ui.registry(), c, 0), "Page");
-    switch(&mut ui, "en");
-    assert_eq!(tab_title(ui.registry(), c, 0), "Page");
-}
-
-#[test]
 fn a_helper_given_a_message_binds_and_given_plain_text_clears_the_binding() {
     let mut ui = ui();
     let root = ui.root;
@@ -658,14 +525,6 @@ fn a_helper_given_a_message_binds_and_given_plain_text_clears_the_binding() {
     let popup = spawn(w, "popup_menu", None).unwrap();
     let item = menu::add_item(w, popup, msg("demo.ok"), -1).unwrap();
     let radio = menu::add_check_item(w, popup, msg("demo.start"), -1, CHECKABLE_RADIO).unwrap();
-    let bar = spawn(w, "tab_bar", Some(root)).unwrap();
-    let tab = add_tab(w, bar, msg("demo.physics")).unwrap();
-    let option = spawn(w, "option_button", Some(root)).unwrap();
-    option_add_item(w, option, msg("demo.start"), None, -1).unwrap();
-    let menus = spawn(w, "menu_bar", Some(root)).unwrap();
-    let menu = menu_bar_add_menu(w, menus, msg("demo.physics")).unwrap();
-    let dialog = spawn(w, "accept_dialog", None).unwrap();
-    let cancel = add_dialog_cancel_button(w, dialog, msg("demo.start")).unwrap();
     text::set_text(w, label, msg("demo.start"));
     let start = w.intern("demo.start").0;
     assert_eq!(w.get::<text::UiText>(label).unwrap().key, start);
@@ -673,23 +532,17 @@ fn a_helper_given_a_message_binds_and_given_plain_text_clears_the_binding() {
     let shown = |ui: &mut UiTestApp| {
         let parts = [item, radio].map(|i| part_text(ui, i, menu::ITEM_TEXT_PART));
         let w = ui.registry();
-        let nodes = [label, tab, option, menu, cancel].map(|e| text::shown(w, e));
-        (parts, nodes)
+        let label = text::shown(w, label);
+        (parts, label)
     };
     assert_eq!(
         shown(&mut ui),
-        (
-            ["OK".into(), "Start".into()],
-            ["Start", "Physics", "Start", "Physics", "Start"].map(String::from)
-        )
+        (["OK".into(), "Start".into()], "Start".into())
     );
     switch(&mut ui, "zh-CN");
     assert_eq!(
         shown(&mut ui),
-        (
-            ["OK".into(), "开始".into()],
-            ["开始", "物理", "开始", "物理", "开始"].map(String::from)
-        )
+        (["OK".into(), "开始".into()], "开始".into())
     );
 
     let w = ui.registry();

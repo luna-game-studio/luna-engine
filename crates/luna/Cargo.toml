@@ -17,6 +17,7 @@ luna-resource = { path = "../luna-resource" }
 luna-scene = { path = "../luna-scene", default-features = false, features = ["module"] }
 luna-script = { path = "../luna-script" }
 luna-ui = { path = "../luna-ui" }
+luna-ui-kit = { path = "../luna-ui-kit" }
 luna-i18n = { path = "../luna-i18n" }
 luna-video = { path = "../luna-video" }
 luna-physics-module = { path = "../luna-physics-module" }

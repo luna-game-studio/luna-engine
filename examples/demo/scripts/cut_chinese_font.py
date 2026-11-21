@@ -11,8 +11,8 @@ GB 2312 lacks; the demo's test `every_chinese_character_of_the_tables_is_in_the_
 fails until it is.
 
 It keeps GB 2312 (6,763 hanzi and 682 symbols), the base set a packed font keeps (ASCII, CJK
-punctuation, full-width forms, quotes, dashes and the bullet) and every character of the demo's
-and luna-ui's string tables, with fontTools' default layout features less those for other
+punctuation, full-width forms, quotes, dashes and the bullet) and every character of the demo,
+luna-ui and luna-ui-kit's string tables, with fontTools' default layout features less those for other
 regions' forms (`locl`) and vertical text. The cooker cuts fonts with TrueType outlines only, so
 the face's CFF outlines are converted to quadratic curves (within one font unit) before it is
 written as WOFF2. Needs fontTools with brotli (made with fontTools 4.65.0).
@@ -34,6 +34,8 @@ TABLES = [
     DEMO / "assets/strings/zh-CN.strings",
     REPO / "crates/luna-ui/strings/en.strings",
     REPO / "crates/luna-ui/strings/zh-CN.strings",
+    REPO / "crates/luna-ui-kit/strings/en.strings",
+    REPO / "crates/luna-ui-kit/strings/zh-CN.strings",
 ]
 
 

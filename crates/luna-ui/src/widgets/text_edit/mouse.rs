@@ -1,6 +1,6 @@
 //! The pointer on a text edit (Godot's TextEdit `gui_input` for the mouse): clicks placing the
 //! caret, Shift extending, Alt adding or removing carets, double and triple clicks selecting
-//! words and lines that grow with drags, gutter clicks, the minimap, the middle button pasting
+//! words and lines that grow with drags, the middle button pasting
 //! the primary selection, the right button's context menu, and dragging the selection as text.
 
 use luna_ecs::{Entity, EventCursor, Registry, Symbol};
@@ -11,11 +11,9 @@ use luna_platform_module::{
 };
 use luna_text::SelectionMode;
 
-use super::gutters::{GUTTER_CLICKABLE, GUTTER_DRAW, gutters, text_edit_line_gutter};
 use super::{UiTextArea, edit_caused, now, view};
-use crate::events::{CAUSE_AGENT, CAUSE_POINTER, emit, event};
+use crate::events::{CAUSE_AGENT, CAUSE_POINTER};
 use crate::input::{DRAG_DATA, UiDrag, UiDragSource, UiDropTarget};
-use crate::widgets::button::CURSOR_POINTING_HAND;
 use crate::widgets::line_edit::{
     CURSOR_IBEAM, MENU, MENU_CLEAR, MENU_REDO, MENU_SELECT_ALL, MENU_UNDO, UiTextEdit,
 };
@@ -108,9 +106,6 @@ pub(crate) fn pointer(registry: &mut Registry, e: Entity, r: &InputEvent, at: [f
     if registry.get::<UiTextArea>(e).is_none() {
         return false;
     }
-    if let Some(taken) = crate::widgets::code_edit_assist::pointer(registry, e, r, at) {
-        return taken;
-    }
     if view::wheel(registry, e, r) {
         return true;
     }
@@ -151,58 +146,12 @@ pub fn text_edit_is_dragging_cursor(registry: &Registry, e: Entity) -> bool {
     super::state(registry, e, |s| s.mouse.dragging_selection).unwrap_or(false)
 }
 
-/// The line and gutter under the pointer on text edit `e` (Godot's `get_hovered_gutter`).
-pub fn text_edit_hovered_gutter(registry: &mut Registry, e: Entity) -> Option<(usize, usize)> {
-    let (inside, p) = super::state(registry, e, |s| (s.mouse.inside, s.mouse.at))?;
-    if inside {
-        gutter_at(registry, e, p)
-    } else {
-        None
-    }
-}
-
-/// The gutter under `p` (node units) of text edit `e` and its row's line (Godot's
-/// `_get_hovered_gutter`).
-fn gutter_at(registry: &mut Registry, e: Entity, p: [f32; 2]) -> Option<(usize, usize)> {
-    let f = view::frame(registry, e)?;
-    let mut left = f.margins[0].ceil();
-    if p[0] > left + f.gutters {
-        return None;
-    }
-    let (line, _) = view::text_edit_line_column_at(registry, e, p, false, true)?;
-    for (i, g) in gutters(registry, e).iter().enumerate() {
-        if g.flags & GUTTER_DRAW == 0 || g.width <= 0 {
-            continue;
-        }
-        if p[0] >= left && p[0] < left + g.width as f32 {
-            return Some((line, i));
-        }
-        left += g.width as f32;
-    }
-    None
-}
-
 fn left_press(registry: &mut Registry, e: Entity, p: [f32; 2], cause: u32) {
     super::keys::apply_ime(registry, e);
     let Some(f) = view::frame(registry, e) else {
         return;
     };
-    if let Some((line, gutter)) = gutter_at(registry, e, p) {
-        let mut ev = event(registry, "gutter_clicked", cause, e);
-        ev.i = [line as i64, gutter as i64];
-        emit(registry, ev, &[]);
-        let shift = mods(registry) & MOD_SHIFT != 0;
-        crate::widgets::code_edit::gutter_clicked(registry, e, line, gutter, shift, cause);
-        return;
-    }
-    if p[0] < f.margins[0].ceil() + f.gutters {
-        return;
-    }
-    if registry
-        .get::<UiTextArea>(e)
-        .is_some_and(|t| t.minimap_draw)
-        && view::minimap_press(registry, e, p)
-    {
+    if p[0] < f.text_x() {
         return;
     }
     let Some((line, col)) = at(registry, e, p) else {
@@ -354,7 +303,6 @@ fn left_release(registry: &mut Registry, e: Entity, p: [f32; 2], cause: u32) {
         s.mouse.dragging_selection = false;
         t.set_selection_mode(SelectionMode::None);
     });
-    view::minimap_release(registry, e);
     if attempt.is_some() {
         view::adjust_viewport_to_caret(registry, e, 0);
     }
@@ -372,17 +320,9 @@ fn left_release(registry: &mut Registry, e: Entity, p: [f32; 2], cause: u32) {
 
 fn motion(registry: &mut Registry, e: Entity, p: [f32; 2], left: bool, cause: u32) {
     let dnd = dragging_text(registry);
-    let ta = *registry.get::<UiTextArea>(e).unwrap();
-    if left && !dnd {
-        let dragging = mouse_state(registry, e, |m| m.dragging_selection).unwrap_or(false);
-        let minimap = ta.minimap_draw && !dragging && view::minimap_motion(registry, e, p, true);
-        if !minimap && !super::keys::has_ime(registry, e) {
-            follow(registry, e, p, cause);
-        }
-    } else if ta.minimap_draw {
-        view::minimap_motion(registry, e, p, false);
+    if left && !dnd && !super::keys::has_ime(registry, e) {
+        follow(registry, e, p, cause);
     }
-    let hovered = gutter_at(registry, e, p);
     // Where dragged text would go.
     let target = registry
         .find_singleton(UI)
@@ -397,33 +337,18 @@ fn motion(registry: &mut Registry, e: Entity, p: [f32; 2], left: bool, cause: u3
         super::keys::apply_ime(registry, e);
     }
     mouse_state(registry, e, |m| m.drop_caret = drop);
-    cursor(registry, e, p, hovered);
+    cursor(registry, e, p);
 }
 
-/// Godot's `get_cursor_shape` at `p`: a pointing hand over a clickable gutter, an arrow over
-/// the other gutters and the minimap, the I-beam elsewhere.
-fn cursor(registry: &mut Registry, e: Entity, p: [f32; 2], hovered: Option<(usize, usize)>) {
+fn cursor(registry: &mut Registry, e: Entity, p: [f32; 2]) {
     let Some(f) = view::frame(registry, e) else {
         return;
     };
     let dragging = mouse_state(registry, e, |m| m.dragging_selection).unwrap_or(false);
-    let assisted = crate::widgets::code_edit_assist::cursor(registry, e, p);
-    let shape = if let Some(shape) = assisted.filter(|_| !dragging) {
-        shape
-    } else if dragging {
+    let shape = if dragging || p[0] >= f.text_x() {
         CURSOR_IBEAM
-    } else if let Some((line, g)) = hovered {
-        let clickable = gutters(registry, e)
-            .get(g)
-            .is_some_and(|g| g.flags & GUTTER_CLICKABLE != 0)
-            || text_edit_line_gutter(registry, e, line, g).clickable;
-        if clickable { CURSOR_POINTING_HAND } else { 0 }
-    } else if p[0] < f.margins[0].ceil() + f.gutters
-        || (f.minimap > 0.0 && p[0] > f.text_end() && p[0] <= f.text_end() + f.minimap)
-    {
-        0
     } else {
-        CURSOR_IBEAM
+        0
     };
     if let Some(m) = registry.get::<UiMouse>(e).copied()
         && m.cursor != shape
@@ -622,7 +547,6 @@ pub(crate) fn react(registry: &mut Registry, cursor: &mut Option<EventCursor>) {
                     t.set_selection_mode(SelectionMode::None);
                     s.mouse.dragging_selection = false;
                 });
-                view::minimap_release(registry, src);
             }
             "drag_end" if registry.get::<UiTextArea>(src).is_some() => {
                 drag_ended(registry, src, ev.i[0] != 0, ev.cause);

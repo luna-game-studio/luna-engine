@@ -446,32 +446,6 @@ pub(crate) fn draws(
     draws_kept(registry, e, size, l)
 }
 
-/// What `e`'s text draws in a box of `size` with the text `inset` from its edges.
-pub(crate) fn draws_with(
-    registry: &Registry,
-    e: Entity,
-    size: [f32; 2],
-    inset: Inset,
-) -> Option<(LabelStyle, Vec<GlyphDraw>)> {
-    draws_lines(
-        registry,
-        e,
-        size,
-        Lines::with_inset(registry, e, size[0], inset)?,
-    )
-}
-
-/// What `e`'s text draws in a box of `size` from its lines `l`, broken at that width.
-pub(crate) fn draws_lines(
-    registry: &Registry,
-    e: Entity,
-    size: [f32; 2],
-    l: Lines,
-) -> Option<(LabelStyle, Vec<GlyphDraw>)> {
-    let (style, out, _) = draws_kept(registry, e, size, l)?;
-    Some((style, out))
-}
-
 /// A text's fitted lines, kept to place its glyphs at another size without shaping again: only
 /// for text whose lines do not depend on the width (no wrapping, trimming or fill alignment).
 pub(crate) struct Kept {
@@ -488,8 +462,7 @@ impl Kept {
     }
 }
 
-/// [`draws_lines`], with the lines kept when the glyphs follow the box size only by where the
-/// lines are placed.
+/// Draws the lines, keeping them when their glyphs can move without reshaping.
 pub(crate) fn draws_kept(
     registry: &Registry,
     e: Entity,
@@ -601,7 +574,6 @@ fn emit(l: &Lines, size: [f32; 2], rtl_layout: bool, shown: usize) -> Vec<GlyphD
 pub(crate) fn drawing(registry: &Registry, e: Entity) -> Vec<u8> {
     if registry.get::<UiLabel>(e).is_none()
         || super::button_look::is_text_button(registry, e)
-        || super::item_list::is_item(registry, e)
         || super::text_edit::draw::is_text(registry, e)
     {
         return vec![];

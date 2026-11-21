@@ -298,3 +298,22 @@ fn screen_roots_share_one_focus_owner() {
     assert_eq!(focus_owner(ui.registry(), second), Some(b));
     assert_events!(ui, [("focus_exited", a), ("focus_entered", b)]);
 }
+
+#[test]
+fn routed_input_can_be_matched_against_the_enabled_action_bindings() {
+    let mut ui = ready();
+    let root = ui.root;
+    let owner = control(&mut ui, root, FOCUS_ALL);
+    ui.registry().insert(owner, (UiInputLog {},));
+    grab_focus(ui.registry(), owner).unwrap();
+    ui.key("ArrowLeft", true);
+    let payload = ui
+        .events()
+        .into_iter()
+        .find(|(event, _)| event.source == Some(owner) && ui.kind_name(event.kind) == "input")
+        .unwrap()
+        .1;
+    let input = InputEvent::from_bytes(&payload);
+    assert!(input_matches(ui.registry(), &input, "ui_left", true));
+    assert!(!input_matches(ui.registry(), &input, "ui_right", true));
+}

@@ -12,7 +12,7 @@
 //!   paragraph is shaped once and kept while its text, font, size, language and direction stay;
 //!   a changed text reshapes only the paragraphs that changed.
 //! - **Bound text**: [`UiText`] names an element's messages by id, with the arguments in the
-//!   `text_args` blob; a tree item's or a tree's columns bind through the `text_keys` blob. The
+//!   `text_args` blob. The
 //!   text cache resolves them in the active language when they change and on every
 //!   `LanguageChanged`; a different result is measured and painted again. Paragraphs are
 //!   shaped in the active language.
@@ -37,13 +37,10 @@ use crate::*;
 
 /// A node's text, UTF-8.
 pub const TEXT_BLOB: &str = "luna-ui::text";
-/// The arguments of a [`UiText`]'s messages and of `text_keys`, a JSON object: the key's at the
-/// top level (`{"count": 3}`, `{"title": {"key": "demo.layout.physics"}}`), each other binding's
-/// under its slot, `@tooltip`, `@name` or `@<column>` (`{"@tooltip": {"count": 1}}`).
+/// The arguments of a [`UiText`]'s messages. The JSON object holds the main text's
+/// arguments at its top level and the other messages' under `@tooltip` and `@name`.
 pub const TEXT_ARGS_BLOB: &str = "luna-ui::text_args";
-/// A tree item's message per column of its cells, or a tree's per column title, separated by
-/// NUL; an empty key leaves that column as written.
-pub const TEXT_KEYS_BLOB: &str = "luna-ui::text_keys";
+
 /// A font entity's file: TTF, OTF, TTC, WOFF, WOFF2 or BMFont.
 pub const FONT_DATA_BLOB: &str = "luna-ui::font_data";
 /// Font entities tried, in order, for characters a font lacks: entity bits, `u64` little endian.
@@ -302,11 +299,10 @@ pub(crate) fn register(registry: &mut Registry) {
     }
 }
 
-const BLOBS: [&str; 12] = [
+const BLOBS: [&str; 11] = [
     FONT_PAGES_BLOB,
     TEXT_BLOB,
     TEXT_ARGS_BLOB,
-    TEXT_KEYS_BLOB,
     FONT_DATA_BLOB,
     FALLBACKS_BLOB,
     SCRIPTS_BLOB,
@@ -333,46 +329,66 @@ pub fn set_text(registry: &mut Registry, e: Entity, text: impl Into<Text>) -> bo
 /// luna-ui's table in English, as its build script wrote it.
 const ENGLISH: &str = include_str!(concat!(env!("OUT_DIR"), "/strings/en.strings.json"));
 
-/// Message `key` with `args` in the active language. luna-ui's own messages read in English
-/// where `luna.i18n` is not loaded (it then gives the key back), so a UI without it never shows
-/// their keys.
+pub(crate) static ENGLISH_FALLBACK: luna_app::Slot<HashMap<String, String>> = luna_app::Slot::new();
+
+/// Adds a module's compiled English string table as a fallback for its UI bindings.
+/// Returns false if the UI module is unavailable or the table is not JSON.
+pub fn register_english_fallback(registry: &Registry, json: &str) -> bool {
+    let (Some(mut fallback), Ok(entries)) =
+        (ENGLISH_FALLBACK.write(registry), english_entries(json))
+    else {
+        return false;
+    };
+    fallback.extend(entries);
+    true
+}
+
+fn english_entries(json: &str) -> serde_json::Result<HashMap<String, String>> {
+    let mut out = HashMap::new();
+    let mut todo = vec![(String::new(), serde_json::from_str(json)?)];
+    while let Some((id, v)) = todo.pop() {
+        let serde_json::Value::Object(fields) = v else {
+            continue;
+        };
+        if let Some(serde_json::Value::String(t)) = fields.get("text") {
+            out.insert(id.clone(), t.clone());
+        }
+        let path = |k: String| match id.is_empty() {
+            true => k,
+            false => format!("{id}.{k}"),
+        };
+        todo.extend(fields.into_iter().map(|(k, v)| (path(k), v)));
+    }
+    Ok(out)
+}
+
+/// Message `key` with `args` in the active language. An embedded English table supplies the
+/// text when `luna.i18n` is unavailable or has no message with the key.
 pub(crate) fn message(registry: &Registry, key: &str, args: Args) -> String {
     let resolved = luna_i18n::text(registry, key, args.clone());
     if resolved != key {
         return resolved;
     }
-    english(key, &args).unwrap_or(resolved)
+    english(registry, key, &args).unwrap_or(resolved)
 }
 
-/// luna-ui's English message `key` with `args` inserted as written.
+/// The embedded English message `key` with `args` inserted as written.
 // shortcut: only `{name}` is read (`{{`, `}}` and plural forms are not, and a test keeps them
 // out of luna-ui's English table) and numbers are inserted without grouping (`1500`, not
 // `1,500`); only a UI without luna.i18n reads this, so ask luna.i18n for the formatting if one
 // ever needs it.
-fn english(key: &str, args: &Args) -> Option<String> {
+fn english(registry: &Registry, key: &str, args: &Args) -> Option<String> {
     static TEXTS: std::sync::OnceLock<HashMap<String, String>> = std::sync::OnceLock::new();
-    let texts = TEXTS.get_or_init(|| {
-        let mut out = HashMap::new();
-        let mut todo = vec![(
-            String::new(),
-            serde_json::from_str(ENGLISH).unwrap_or_default(),
-        )];
-        while let Some((id, v)) = todo.pop() {
-            let serde_json::Value::Object(fields) = v else {
-                continue;
-            };
-            if let Some(serde_json::Value::String(t)) = fields.get("text") {
-                out.insert(id.clone(), t.clone());
-            }
-            let path = |k: String| match id.is_empty() {
-                true => k,
-                false => format!("{id}.{k}"),
-            };
-            todo.extend(fields.into_iter().map(|(k, v)| (path(k), v)));
-        }
-        out
-    });
-    let mut rest = texts.get(key)?.as_str();
+    let texts = TEXTS.get_or_init(|| english_entries(ENGLISH).unwrap_or_default());
+    let fallback = if texts.contains_key(key) {
+        None
+    } else {
+        ENGLISH_FALLBACK.read(registry)
+    };
+    let mut rest = texts
+        .get(key)
+        .or_else(|| fallback.as_ref()?.get(key))?
+        .as_str();
     let mut out = String::new();
     while let Some(open) = rest.find('{') {
         let Some(len) = rest[open..].find('}') else {
@@ -385,7 +401,7 @@ fn english(key: &str, args: &Args) -> Option<String> {
             Some(Arg::Number(n)) => out.push_str(&n.to_string()),
             Some(Arg::Str(s)) => out.push_str(s),
             Some(Arg::Message(k)) => {
-                out.push_str(&english(k, &Args::default()).unwrap_or_else(|| k.clone()))
+                out.push_str(&english(registry, k, &Args::default()).unwrap_or_else(|| k.clone()))
             }
             None => out.push_str(written),
         }
@@ -485,30 +501,6 @@ pub(crate) fn set_args(registry: &mut Registry, e: Entity, slot: &str, args: &Ar
         true => registry.remove_blob(e, id),
         false => registry.set_blob(e, id, serde_json::Value::from(all).to_string().into_bytes()),
     };
-}
-
-/// Makes `to`'s key `from`'s, with the key's arguments; writes nothing when they match.
-pub(crate) fn copy_key(registry: &mut Registry, from: Entity, to: Entity) {
-    let key = registry.get::<UiText>(from).map_or(0, |t| t.key);
-    let was = registry.get::<UiText>(to).copied();
-    if was.map_or(0, |t| t.key) != key {
-        registry.insert(
-            to,
-            (UiText {
-                key,
-                ..was.unwrap_or_default()
-            },),
-        );
-    }
-    let id = registry.register_blob(TEXT_ARGS_BLOB);
-    if registry.blob(from, id).is_none() && registry.blob(to, id).is_none() {
-        return;
-    }
-    let args = |e: Entity| slot_args(&args_object(registry.blob(e, id)), "");
-    let (own, given) = (args(to), args(from));
-    if own != given {
-        set_args(registry, to, "", &given);
-    }
 }
 
 /// Whether binding `slot` of the `text_args` blob `bytes` holds `args`.
@@ -770,8 +762,8 @@ pub struct TextCache {
     language: String,
     /// Bound elements: what their keys show in the active language.
     resolved: luna_ecs::EntityMap<Resolved>,
-    /// `UiText`, `text_args` and `text_keys` changes.
-    bind_logs: [ChangeCursor; 3],
+    /// `UiText` and `text_args` changes.
+    bind_logs: [ChangeCursor; 2],
     /// Where `LanguageChanged` was read to, once `luna.i18n` registered it.
     switches: Option<EventCursor>,
     /// Whether every binding was resolved since the cache was made.
@@ -803,7 +795,6 @@ struct Blobs {
     stacked_outlines: BlobId,
     stacked_shadows: BlobId,
     text_args: BlobId,
-    text_keys: BlobId,
 }
 
 impl Blobs {
@@ -819,7 +810,6 @@ impl Blobs {
             stacked_outlines: registry.register_blob(STACKED_OUTLINES_BLOB),
             stacked_shadows: registry.register_blob(STACKED_SHADOWS_BLOB),
             text_args: registry.register_blob(TEXT_ARGS_BLOB),
-            text_keys: registry.register_blob(TEXT_KEYS_BLOB),
         }
     }
 }
@@ -847,7 +837,6 @@ impl TextCache {
             bind_logs: [
                 track::<UiText>(registry),
                 registry.track_blob_changes(b.text_args),
-                registry.track_blob_changes(b.text_keys),
             ],
             switches: None,
             bound: false,
@@ -1064,8 +1053,6 @@ pub(crate) struct Resolved {
     pub key: Option<String>,
     pub tooltip: Option<String>,
     pub name: Option<String>,
-    /// A tree item's cells or a tree's column titles, per column.
-    pub columns: Vec<Option<String>>,
 }
 
 impl Resolved {
@@ -1124,20 +1111,6 @@ fn resolve_bindings(registry: &mut Registry, t: &mut TextCache) {
         t.bound = true;
         changed.extend(t.resolved.keys().copied());
         changed.extend(crate::all::<UiText>(registry).into_iter().map(|(e, _)| e));
-        let mut trees: Vec<Entity> = crate::all::<crate::widgets::tree::UiTreeItem>(registry)
-            .into_iter()
-            .map(|(e, _)| e)
-            .collect();
-        trees.extend(
-            crate::all::<crate::widgets::tree::UiTree>(registry)
-                .iter()
-                .map(|(e, _)| *e),
-        );
-        changed.extend(
-            trees
-                .into_iter()
-                .filter(|&e| registry.blob(e, t.blobs.text_keys).is_some()),
-        );
     }
     changed.sort_unstable();
     changed.dedup();
@@ -1152,20 +1125,15 @@ fn resolve_bindings(registry: &mut Registry, t: &mut TextCache) {
             touched.push(e);
         }
     }
-    // Writing the binding (or the tree item) again tells layout, drawing and accessibility to
+    // Writing the binding again tells layout, drawing and accessibility to
     // take the new text; the resolver skips its own writes.
     for e in touched {
-        if registry.get_mut::<UiText>(e).is_none() {
-            registry.get_mut::<crate::widgets::tree::UiTreeItem>(e);
-        }
+        registry.get_mut::<UiText>(e);
     }
     let _ = registry.read_changes(&mut t.bind_logs[0]);
 }
 
-/// The message keys bound in `registry`, for `i18n.check`: each `UiText`'s, each tree column's
-/// through `text_keys`, and the message arguments of their `text_args`, with the entity that
-/// binds it (by its `Name`, else its bits), in entity order. Reads only components that are
-/// registered.
+/// Message keys bound by UiText and its arguments, paired with the binding's entity name.
 pub(crate) fn bound_keys(registry: &mut Registry) -> Vec<(String, String)> {
     use luna_ecs::Component;
     let registered = |r: &Registry, name: &str| r.component_id_by_name(name).is_some();
@@ -1180,26 +1148,6 @@ pub(crate) fn bound_keys(registry: &mut Registry) -> Vec<(String, String)> {
                     .to_string()
             });
             bound.push((e, keys.collect()));
-        }
-    }
-    if let Some(blob) = registry.blob_id(TEXT_KEYS_BLOB) {
-        let mut trees = Vec::new();
-        if registered(registry, crate::widgets::tree::UiTreeItem::NAME) {
-            let items = crate::all::<crate::widgets::tree::UiTreeItem>(registry);
-            trees.extend(items.into_iter().map(|(e, _)| e));
-        }
-        if registered(registry, crate::widgets::tree::UiTree::NAME) {
-            let all = crate::all::<crate::widgets::tree::UiTree>(registry);
-            trees.extend(all.into_iter().map(|(e, _)| e));
-        }
-        for e in trees {
-            let keys = registry.blob(e, blob).unwrap_or_default();
-            let keys = keys.split(|&c| c == 0).filter(|k| !k.is_empty());
-            bound.push((
-                e,
-                keys.map(|k| String::from_utf8_lossy(k).into_owned())
-                    .collect(),
-            ));
         }
     }
     // In entity order, whatever order the queries found them in.
@@ -1241,21 +1189,10 @@ fn resolve_one(registry: &Registry, b: Blobs, e: Entity) -> Resolved {
         let name = registry.symbol_name(Symbol(s)).filter(|k| !k.is_empty());
         name.filter(|_| s != 0).map(|k| text(k, slot))
     };
-    let keys = registry.blob(e, b.text_keys).unwrap_or_default();
-    let columns = match keys.is_empty() {
-        true => vec![],
-        false => (keys.split(|&c| c == 0).enumerate())
-            .map(|(c, k)| {
-                let slot = format!("@{c}");
-                (!k.is_empty()).then(|| text(&String::from_utf8_lossy(k), &slot))
-            })
-            .collect(),
-    };
     Resolved {
         key: symbol(ui.key, ""),
         tooltip: symbol(ui.tooltip, "@tooltip"),
         name: symbol(ui.name, "@name"),
-        columns,
     }
 }
 
@@ -1460,11 +1397,7 @@ mod items {
 
 fn label_style(registry: &Registry, t: &TextCache, e: Entity, label: &UiLabel) -> LabelStyle {
     let settings = (label.settings).and_then(|s| Some((s, *registry.get::<UiLabelSettings>(s)?)));
-    // A list item's text takes its list's theme.
-    let src = crate::widgets::item_list::style_source(registry, e)
-        .or_else(|| crate::widgets::tree_view::style_source(registry, e))
-        .or_else(|| crate::widgets::text_edit::draw::style_source(registry, e))
-        .unwrap_or(e);
+    let src = crate::widgets::text_edit::draw::style_source(registry, e).unwrap_or(e);
     let theme = |item| style::item_value(registry, src, item);
     let loaded = |f: &Entity| t.fonts.contains_key(f);
     let entity = (settings.and_then(|(_, s)| s.font).filter(loaded))
@@ -1473,9 +1406,7 @@ fn label_style(registry: &Registry, t: &TextCache, e: Entity, label: &UiLabel) -
     let f = entity.and_then(|e| registry.get::<UiFont>(e).copied());
     let int = |item| theme(item).int() as f32;
     let color = |item| theme(item).color();
-    let state_color = crate::widgets::button::text_color(registry, e)
-        .or_else(|| crate::widgets::item_list::text_color(registry, e))
-        .or_else(|| crate::widgets::tree_view::text_color(registry, e));
+    let state_color = crate::widgets::button::text_color(registry, e);
     // A button's text has no shadows and its colour follows its state.
     let plain = state_color.is_none();
     let base = LabelStyle {

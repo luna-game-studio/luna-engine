@@ -9,7 +9,7 @@ use luna::luna_i18n::args;
 use luna::luna_renderer::{Backend, RendererConfig, Target};
 use luna::luna_scene::Pack;
 use luna::luna_ui::text;
-use luna::luna_ui::widgets::menu_button::option_items;
+use luna::luna_ui::widgets::menu;
 use luna::luna_ui::{GLOBAL_VISIBLE_IN_TREE, UiGlobal, UiNode, UiRect, set_screen_size};
 use luna::{App, Entity};
 use luna_demo::DemoUi;
@@ -182,28 +182,43 @@ fn the_language_menu_switches_the_panel_and_rebuilds_the_flow_buttons() {
     let mut app = demo(&["en-US"]);
     let english = ["Flow", "wraps", "its", "children", "onto", "more", "lines"];
     assert_eq!(flow_words(&mut app), english);
+    let button = widgets(&app).language_button.unwrap();
     let menu = widgets(&app).language.unwrap();
-    assert_eq!(text::shown(&app.registry, menu), "English");
-    let items = option_items(&app.registry, menu);
+    assert_eq!(text::shown(&app.registry, button), "English");
+    let items = menu::menu_items(&app.registry, menu);
     let names: Vec<String> = items
         .iter()
         .map(|&i| text::shown(&app.registry, i))
         .collect();
     assert_eq!(names, ["English", "简体中文"]);
 
-    click(&mut app, menu);
+    click(&mut app, button);
+    assert!(
+        luna::luna_ui::is_shown(&app.registry, menu),
+        "language popup opens"
+    );
+    let button_rect = app.registry.get::<UiRect>(button).unwrap();
+    let button_global = app.registry.get::<UiGlobal>(button).unwrap();
+    let popup = app.registry.get::<luna::luna_ui::UiWindow>(menu).unwrap();
+    assert_eq!(
+        popup.position,
+        [
+            button_global.xform[4],
+            button_global.xform[5] + button_rect.size[1]
+        ]
+    );
     click(&mut app, items[1]);
     frame(&mut app);
     assert_eq!(luna::luna_i18n::language(&app.registry), "zh-CN");
     let chinese = ["流式布局", "会把", "子控件", "排到", "更多的", "行", "上"];
     assert_eq!(flow_words(&mut app), chinese);
-    assert_eq!(text::shown(&app.registry, menu), "简体中文");
+    assert_eq!(text::shown(&app.registry, button), "简体中文");
     assert!(shown(&mut app).iter().any(|s| s == "luna 界面"));
 
     // A switch from elsewhere (an agent, a script) rebuilds them too, and the menu follows.
     switch(&mut app, "en");
     assert_eq!(flow_words(&mut app), english);
-    assert_eq!(text::shown(&app.registry, menu), "English");
+    assert_eq!(text::shown(&app.registry, button), "English");
 }
 
 /// The main window's title, as `platform.get` reads it.
@@ -225,20 +240,7 @@ fn the_window_title_follows_the_language() {
 /// Messages whose Chinese is their English: each language's name in its own words.
 const SAME_IN_CHINESE: [&str; 2] = ["demo.language.en", "demo.language.zh-CN"];
 
-/// Everything `e` shows: its text, and a tree's or tree item's columns.
-fn texts_of(app: &App, e: Entity) -> Vec<String> {
-    let w = &app.registry;
-    let mut out = vec![text::shown(w, e)];
-    out.extend(luna::luna_ui::item_texts(w, e));
-    out.extend(luna::luna_ui::column_titles(w, e));
-    out.retain(|s| !s.is_empty());
-    out
-}
-
-/// The nodes bound to a `demo.` message other than `SAME_IN_CHINESE`, by their shown text, a
-/// tree's and tree items' columns, or a tab container page's title.
 fn bound_to_demo(app: &mut App) -> Vec<Entity> {
-    let keys = app.registry.register_blob(text::TEXT_KEYS_BLOB);
     let nodes = nodes(app);
     let w = &app.registry;
     let demo = |id: &str| id.starts_with("demo.") && !SAME_IN_CHINESE.contains(&id);
@@ -246,9 +248,7 @@ fn bound_to_demo(app: &mut App) -> Vec<Entity> {
         .into_iter()
         .filter(|&e| {
             let key = w.get::<text::UiText>(e).map_or(0, |t| t.key);
-            let named = w.symbol_name(Symbol(key)).is_some_and(demo);
-            let columns = w.blob(e, keys).unwrap_or_default();
-            named || String::from_utf8_lossy(columns).split('\0').any(demo)
+            w.symbol_name(Symbol(key)).is_some_and(demo)
         })
         .collect()
 }
@@ -273,16 +273,18 @@ fn in_chinese_no_bound_text_of_the_panel_shows_its_english() {
 
     let mut app = demo(&["en-US"]);
     let bound = bound_to_demo(&mut app);
-    assert!(bound.len() > 90, "{} bound nodes", bound.len());
-    let english: Vec<Vec<String>> = bound.iter().map(|&e| texts_of(&app, e)).collect();
+    assert!(bound.len() > 30, "{} bound nodes", bound.len());
+    let english: Vec<String> = bound
+        .iter()
+        .map(|&e| text::shown(&app.registry, e))
+        .collect();
     let english_flow = flow_words(&mut app);
     switch(&mut app, "zh-CN");
     for (&e, english) in bound.iter().zip(&english) {
-        let shown = texts_of(&app, e);
-        let kept: Vec<&String> = shown.iter().filter(|s| english.contains(s)).collect();
+        let shown = text::shown(&app.registry, e);
         assert!(
-            kept.is_empty(),
-            "{kept:?} still shown in Chinese, among {shown:?}"
+            shown.is_empty() || &shown != english,
+            "{shown} still shown in Chinese"
         );
     }
     let flow = flow_words(&mut app);
@@ -305,24 +307,17 @@ fn the_panel_in_en_xa_shows_no_unbound_text() {
     let under = |e: Entity, top: Option<Entity>| {
         std::iter::successors(Some(e), |&n| w.parent(n)).any(|n| Some(n) == top)
     };
-    // Shown as written: what the player typed into a text field, the files the file dialog
-    // lists, colour codes and the language menu's tag for `en-XA`, which no table names. A
-    // field's placeholder is still checked: the label inside the field draws it.
     let as_written = |e: Entity| {
         w.get::<luna::luna_ui::UiLineEdit>(e).is_some()
             || w.get::<luna::luna_ui::UiTextEdit>(e).is_some()
-            || under(e, ui.file_dialog)
             || under(e, ui.flow)
     };
-    let code = |s: &str| s.len() == 6 && s.chars().all(|c| c.is_ascii_hexdigit());
     let unbound: Vec<String> = nodes
         .into_iter()
         .filter(|&e| !as_written(e))
-        .flat_map(|e| texts_of(&app, e))
+        .map(|e| text::shown(&app.registry, e))
         .filter(|s| s.chars().any(|c| c.is_ascii_alphabetic()))
-        .filter(|s| {
-            !s.starts_with('«') && !["scene.json", "en-XA"].contains(&s.as_str()) && !code(s)
-        })
+        .filter(|s| !s.starts_with('«') && s != "en-XA")
         .collect();
     assert!(unbound.is_empty(), "text outside the tables: {unbound:?}");
 }
@@ -429,10 +424,20 @@ fn every_chinese_character_of_the_tables_is_in_the_packed_font() {
     let (pack, _) = cook_web("demo-web-characters");
     let font = packed_font(&pack, CHINESE_FONT);
     let ui = concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/luna-ui/strings");
+    let kit = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../crates/luna-ui-kit/strings"
+    );
+    let video = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../crates/luna-video/strings"
+    );
     let mut chars: Vec<char> = Vec::new();
     for table in [
         format!("{STRINGS}/zh-CN.strings"),
         format!("{ui}/zh-CN.strings"),
+        format!("{kit}/zh-CN.strings"),
+        format!("{video}/zh-CN.strings"),
     ] {
         let table = std::fs::read_to_string(table).unwrap();
         for (_, m) in messages(&table) {
@@ -444,7 +449,7 @@ fn every_chinese_character_of_the_tables_is_in_the_packed_font() {
     chars.sort();
     chars.dedup();
     let all: String = chars.into_iter().collect();
-    assert!(all.contains('渲') && all.contains('确'), "{all}");
+    assert!(all.contains('界') && all.contains('停'), "{all}");
     assert_eq!(has(&font, &all), all, "the packed font has every character");
 }
 
@@ -457,14 +462,14 @@ fn a_switch_before_the_first_frame_reaches_the_flow_and_the_menu() {
     }
     let chinese = ["流式布局", "会把", "子控件", "排到", "更多的", "行", "上"];
     assert_eq!(flow_words(&mut app), chinese);
-    let menu = widgets(&app).language.unwrap();
-    assert_eq!(text::shown(&app.registry, menu), "简体中文");
+    let button = widgets(&app).language_button.unwrap();
+    assert_eq!(text::shown(&app.registry, button), "简体中文");
 }
 
 /// The menu's items as shown.
 fn menu_items(app: &App) -> Vec<String> {
     let menu = widgets(app).language.unwrap();
-    let items = option_items(&app.registry, menu);
+    let items = menu::menu_items(&app.registry, menu);
     items
         .into_iter()
         .map(|i| text::shown(&app.registry, i))
@@ -494,11 +499,11 @@ fn the_language_menu_lists_the_languages_the_project_lists() {
 fn in_a_language_the_game_does_not_list_the_menu_shows_its_tag() {
     let mut app = demo(&["en-US"]);
     switch(&mut app, "en-XA");
-    let menu = widgets(&app).language.unwrap();
-    assert_eq!(text::shown(&app.registry, menu), "en-XA");
+    let button = widgets(&app).language_button.unwrap();
+    assert_eq!(text::shown(&app.registry, button), "en-XA");
     assert_eq!(menu_items(&app), ["«Éñĝļíšĥ~~~»", "«简体中文~~»", "en-XA"]);
     switch(&mut app, "en");
-    assert_eq!(text::shown(&app.registry, menu), "English");
+    assert_eq!(text::shown(&app.registry, button), "English");
     assert_eq!(menu_items(&app), ["English", "简体中文"]);
 }
 

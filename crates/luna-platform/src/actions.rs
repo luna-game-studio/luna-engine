@@ -409,13 +409,12 @@ type UiAction = (
     Option<&'static [&'static str]>,
 );
 
-/// Godot 4.7's built-in UI actions; the third column replaces the second on Apple systems.
+/// The default actions for basic controls. The third column overrides Apple bindings.
 /// Godot binds Enter and keypad Enter separately; the logical `Enter` covers both.
 const UI_ACTIONS: &[UiAction] = &[
     ("ui_accept", &["Enter", "Space"], None),
     ("ui_select", &["pad:north", "Space"], None),
     ("ui_cancel", &["Escape"], None),
-    ("ui_close_dialog", &["Escape"], Some(&["meta+w", "Escape"])),
     ("ui_focus_next", &["Tab"], None),
     ("ui_focus_prev", &["shift+Tab"], None),
     (
@@ -445,18 +444,10 @@ const UI_ACTIONS: &[UiAction] = &[
     ("ui_paste", &["cmd+v", "shift+Insert"], None),
     ("ui_undo", &["cmd+z"], None),
     ("ui_redo", &["cmd+shift+z", "cmd+y"], None),
-    ("ui_text_completion_query", &["ctrl+Space"], None),
-    ("ui_text_completion_accept", &["Tab", "Enter"], None),
-    (
-        "ui_text_completion_replace",
-        &["shift+Tab", "shift+Enter"],
-        None,
-    ),
     ("ui_text_newline", &["Enter", "shift+Enter"], None),
     ("ui_text_newline_blank", &["cmd+Enter"], None),
     ("ui_text_newline_above", &["cmd+shift+Enter"], None),
     ("ui_text_indent", &["Tab"], None),
-    ("ui_text_dedent", &["shift+Tab"], None),
     ("ui_text_backspace", &["Backspace", "shift+Backspace"], None),
     (
         "ui_text_backspace_word",
@@ -552,32 +543,5 @@ const UI_ACTIONS: &[UiAction] = &[
     ("ui_menu", &["ContextMenu"], None),
     ("ui_text_submit", &["Enter"], None),
     ("ui_unicode_start", &["ctrl+shift+u"], None),
-    ("ui_graph_duplicate", &["cmd+d"], None),
-    ("ui_graph_delete", &["Delete"], None),
-    (
-        "ui_graph_follow_left",
-        &["cmd+ArrowLeft"],
-        Some(&["alt+ArrowLeft"]),
-    ),
-    (
-        "ui_graph_follow_right",
-        &["cmd+ArrowRight"],
-        Some(&["alt+ArrowRight"]),
-    ),
-    ("ui_filedialog_delete", &["Delete"], None),
-    ("ui_filedialog_up_one_level", &["Backspace"], None),
-    ("ui_filedialog_refresh", &["F5"], None),
-    ("ui_filedialog_show_hidden", &["h"], None),
-    ("ui_filedialog_find", &["cmd+f"], None),
-    (
-        "ui_filedialog_focus_path",
-        &["cmd+l"],
-        Some(&["cmd+g", "cmd+l"]),
-    ),
     ("ui_swap_input_direction", &["cmd+`"], None),
-    (
-        "ui_colorpicker_delete_preset",
-        &["pad:west", "Delete"],
-        None,
-    ),
 ];

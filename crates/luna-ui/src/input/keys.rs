@@ -169,11 +169,6 @@ fn deliver(
         log.i = [r.kind as i64, seq as i64];
         emit(registry, log, record_bytes(r));
     }
-    let mut is =
-        |w: &mut Registry, n: &str| ev.is_some_and(|d| action_matches(w, n, d, false, keys.apple));
-    if widgets::tree_edit::key(registry, owner, r, &mut is) {
-        return true;
-    }
     if widgets::line_edit::key(registry, owner, r, payload, ev, keys.apple)
         || widgets::text_edit::keys::key(registry, owner, r, payload, ev, keys.apple)
     {
@@ -182,56 +177,16 @@ fn deliver(
     let Some(ev) = ev else {
         return false;
     };
-    if widgets::panner::key(registry, owner, r, ev, keys.apple) {
-        return true;
-    }
     let mut matches = |w: &mut Registry, n: &str| action_matches(w, n, ev, false, keys.apple);
     widgets::range::key(registry, owner, r, &mut matches);
-    if is_press(r) && widgets::split::key(registry, owner, &mut matches) {
-        return true;
-    }
     if registry
         .get::<widgets::button::UiPressable>(owner)
         .is_some()
     {
         let accept = action_matches(registry, "ui_accept", ev, true, keys.apple);
-        if widgets::button::key(registry, owner, r, accept) {
-            return true;
-        }
-    }
-    if registry
-        .get::<widgets::foldable::UiFoldable>(owner)
-        .is_some()
-    {
-        let accept = action_matches(registry, "ui_accept", ev, true, keys.apple);
-        if widgets::foldable::key(registry, owner, r, accept) {
-            return true;
-        }
-    }
-    if registry
-        .get::<widgets::item_list::UiItemList>(owner)
-        .is_some()
-    {
-        let mut is = |w: &mut Registry, n: &str| action_matches(w, n, ev, false, keys.apple);
-        if widgets::item_list::key(registry, owner, r, &mut is) {
-            return true;
-        }
+        widgets::button::key(registry, owner, r, accept);
     }
     if widgets::rich_text::key(registry, owner, r, &mut matches) {
-        return true;
-    }
-    if registry.get::<widgets::tree::UiTree>(owner).is_some() {
-        let mut is = |w: &mut Registry, n: &str| action_matches(w, n, ev, false, keys.apple);
-        if widgets::tree_view::key(registry, owner, r, &mut is) {
-            return true;
-        }
-    }
-    if widgets::tabs::key(registry, owner, r, &mut matches) {
-        return true;
-    }
-    if widgets::graph::key(registry, owner, r, &mut |w, n| {
-        action_matches(w, n, ev, true, keys.apple)
-    }) {
         return true;
     }
     let blob = registry.register_blob(CONSUMES);
@@ -331,10 +286,8 @@ impl Keys {
             return true;
         }
         let shortcut = shortcuts && matches!(r.kind, INPUT_KEY | INPUT_GAMEPAD_BUTTON);
-        let mut is = |w: &mut Registry, n: &str| action_matches(w, n, &ev, true, self.apple);
         shortcut
-            && (widgets::file_dialog::shortcut(registry, r, &mut is)
-                || widgets::menu_button::shortcut(registry, r, &ev, self.apple)
+            && (widgets::menu::shortcut(registry, r, &ev, self.apple)
                 || shortcut::fire(registry, owner.map(|o| o.1), r, &ev, self.apple))
     }
 

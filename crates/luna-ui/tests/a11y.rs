@@ -3,7 +3,7 @@
 //! Godot has no accessibility tests).
 
 use luna_ecs::Entity;
-use luna_platform::accesskit::{Action, HasPopup, Node, NodeId, Role, Toggled};
+use luna_platform::accesskit::{Action, Node, NodeId, Role, Toggled};
 use luna_platform::{A11yData, InputEvent, Services};
 use luna_ui::a11y::{self, A11yTree, WINDOW_NODE, node_id};
 use luna_ui::testing::UiTestApp;
@@ -95,8 +95,6 @@ fn buttons_show_their_kind_and_state() {
     assert_eq!(n.role(), Role::Link);
     assert_eq!(n.url(), Some("https://example.com"));
     assert!(n.is_disabled());
-    let menu = spawn(&mut ui, "menu_button", "File");
-    assert_eq!(node(&mut ui, menu).has_popup(), Some(HasPopup::Menu));
 }
 
 #[test]
@@ -106,7 +104,6 @@ fn ranges_show_their_value_and_take_steps() {
     widgets::range::set_value(ui.registry(), slider, 40.0).unwrap();
     let progress = spawn(&mut ui, "progress_bar", "");
     let bar = spawn(&mut ui, "vscroll_bar", "");
-    let spin = spawn(&mut ui, "spin_box", "");
     ui.step();
     let n = node(&mut ui, slider);
     assert_eq!(n.role(), Role::Slider);
@@ -124,7 +121,6 @@ fn ranges_show_their_value_and_take_steps() {
     }
     assert_eq!(node(&mut ui, progress).role(), Role::ProgressIndicator);
     assert_eq!(node(&mut ui, bar).role(), Role::ScrollBar);
-    assert_eq!(node(&mut ui, spin).role(), Role::SpinButton);
 }
 
 #[test]
@@ -178,40 +174,8 @@ fn rich_text_shows_its_text_without_tags_and_its_scrolling() {
 }
 
 #[test]
-fn lists_tabs_and_menus_expose_their_items() {
+fn popup_menus_expose_their_items() {
     let mut ui = UiTestApp::new();
-    let list = spawn(&mut ui, "item_list", "");
-    let a = ui.spawn("list_item", list);
-    let b = ui.spawn("list_item", list);
-    text::set_text(ui.registry(), a, "Apple");
-    text::set_text(ui.registry(), b, "Pear");
-    ui.step();
-    select_item(ui.registry(), list, b, true).unwrap();
-    ui.step();
-    let tree = ui.a11y_tree();
-    assert_eq!(tree.node(list).role(), Role::ListBox);
-    let n = tree.node(b);
-    assert_eq!((n.role(), n.label()), (Role::ListBoxOption, Some("Pear")));
-    assert_eq!(
-        (n.is_selected(), tree.node(a).is_selected()),
-        (Some(true), Some(false))
-    );
-    assert_eq!((n.position_in_set(), n.size_of_set()), (Some(2), Some(2)));
-
-    let bar = spawn(&mut ui, "tab_bar", "");
-    let one = add_tab(ui.registry(), bar, "One").unwrap();
-    let two = add_tab(ui.registry(), bar, "Two").unwrap();
-    set_current_tab(ui.registry(), bar, 1).unwrap();
-    ui.step();
-    let tree = ui.a11y_tree();
-    assert_eq!(tree.node(bar).role(), Role::TabList);
-    let n = tree.node(two);
-    assert_eq!(
-        (n.role(), n.label(), n.is_selected()),
-        (Role::Tab, Some("Two"), Some(true))
-    );
-    assert_eq!(tree.node(one).is_selected(), Some(false));
-
     let menu = luna_ui::spawn(ui.registry(), "popup_menu", None).unwrap();
     let open = widgets::menu::add_item(ui.registry(), menu, "Open", 1).unwrap();
     let wrap = widgets::menu::add_check_item(
@@ -257,6 +221,7 @@ fn a11y_overrides_name_describe_and_recast_a_node() {
         (UiA11y {
             role: region,
             live: a11y::LIVE_POLITE,
+            ..UiA11y::default()
         },),
     );
     ui.step();
@@ -274,20 +239,13 @@ fn a11y_overrides_name_describe_and_recast_a_node() {
 }
 
 #[test]
-fn the_focus_is_the_focus_owner_or_its_current_item() {
+fn the_reader_follows_the_focus_owner() {
     let mut ui = UiTestApp::new();
     let b = spawn(&mut ui, "button", "OK");
     assert_eq!(ui.a11y_tree().focus, WINDOW_NODE);
     grab_focus(ui.registry(), b).unwrap();
     ui.step();
     assert_eq!(ui.a11y_tree().focus, node_id(b));
-    let list = spawn(&mut ui, "item_list", "");
-    let item = ui.spawn("list_item", list);
-    ui.step();
-    select_item(ui.registry(), list, item, true).unwrap();
-    grab_focus(ui.registry(), list).unwrap();
-    ui.step();
-    assert_eq!(ui.a11y_tree().focus, node_id(item));
 }
 
 // A screen reader's view.
@@ -450,32 +408,13 @@ fn text_fields_take_values_selections_and_replacements() {
 }
 
 #[test]
-fn focus_and_items_follow_reader_actions() {
+fn focus_follows_reader_actions() {
     let mut ui = UiTestApp::new();
     let b = spawn(&mut ui, "button", "OK");
     act(&mut ui, b, "focus", A11yData::None);
     assert_eq!(focus_owner(&ui.app.registry, ui.root), Some(b));
     act(&mut ui, b, "blur", A11yData::None);
     assert_eq!(focus_owner(&ui.app.registry, ui.root), None);
-
-    let bar = spawn(&mut ui, "tab_bar", "");
-    add_tab(ui.registry(), bar, "One").unwrap();
-    let two = add_tab(ui.registry(), bar, "Two").unwrap();
-    ui.step();
-    act(&mut ui, two, "click", A11yData::None);
-    assert_eq!(current_tab(ui.registry(), bar), 1);
-
-    let list = spawn(&mut ui, "item_list", "");
-    let item = ui.spawn("list_item", list);
-    ui.step();
-    act(&mut ui, item, "focus", A11yData::None);
-    assert_eq!(selected_items(ui.registry(), list), [item]);
-
-    let fold = spawn(&mut ui, "foldable", "More");
-    act(&mut ui, fold, "collapse", A11yData::None);
-    assert!(ui.get::<UiFoldable>(fold).folded);
-    act(&mut ui, fold, "expand", A11yData::None);
-    assert!(!ui.get::<UiFoldable>(fold).folded);
 }
 
 #[test]
@@ -547,29 +486,6 @@ fn focus_changes_are_announced_without_a_reader() {
 // Keys that serve readers.
 
 #[test]
-fn arrows_on_a_focused_split_dragger_move_its_bar() {
-    let mut ui = UiTestApp::new();
-    let root = ui.root;
-    let s = ui.spawn("hsplit", root);
-    set_size(ui.registry(), s, [500.0, 500.0], false).unwrap();
-    ui.spawn("control", s);
-    ui.spawn("control", s);
-    ui.step();
-    attach(&mut ui);
-    let d = split_draggers(ui.registry(), s)[0];
-    assert_eq!(node(&mut ui, d).role(), Role::Splitter);
-    let before = split_offsets(ui.registry(), s)[0];
-    grab_focus(ui.registry(), d).unwrap();
-    ui.action("ui_right");
-    assert!(split_offsets(ui.registry(), s)[0] > before);
-    assert_eq!(
-        focus_owner(&ui.app.registry, root),
-        Some(d),
-        "the arrow did not navigate"
-    );
-}
-
-#[test]
 fn the_keyboard_drag_key_is_used_up() {
     let mut ui = UiTestApp::new();
     let src = spawn(&mut ui, "control", "");
@@ -593,286 +509,6 @@ fn the_keyboard_drag_key_is_used_up() {
 }
 
 // Later widgets.
-
-#[test]
-fn a_file_dialog_names_its_fields_lists_and_entries() {
-    let dir = std::env::temp_dir().join(format!("luna-a11y-files-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join("sub")).unwrap();
-    std::fs::write(dir.join("a.txt"), b"a").unwrap();
-    let mut ui = UiTestApp::new();
-    ui.step();
-    let d = luna_ui::spawn(ui.registry(), "file_dialog", None).unwrap();
-    set_current_dir(ui.registry(), d, dir.to_str().unwrap()).unwrap();
-    popup_centered(ui.registry(), d, [0.0; 2]).unwrap();
-    ui.step();
-    let p = ui.get::<UiFileDialogParts>(d);
-    let tree = ui.a11y_tree();
-    let n = tree.node(d);
-    assert_eq!((n.role(), n.label()), (Role::Dialog, Some("Save a File")));
-    let labels = |e: Option<Entity>| -> Vec<String> {
-        let ids = tree.node(e.unwrap()).labelled_by();
-        ids.iter()
-            .map(|id| tree.nodes[id].value().unwrap().to_string())
-            .collect()
-    };
-    assert_eq!(labels(p.path), ["Path:"]);
-    assert_eq!(labels(p.filename), ["File:"]);
-    assert_eq!(labels(p.files), ["Directories & Files:"]);
-    assert_eq!(labels(p.favorites), ["Favorites:"]);
-    assert_eq!(labels(p.recents), ["Recent:"]);
-    let up = tree.node(p.favorite_up.unwrap());
-    assert_eq!(
-        (up.role(), up.label()),
-        (Role::Button, Some("Move the favorite up"))
-    );
-    let entries: Vec<(Role, Option<&str>, Option<&str>)> = tree
-        .node(p.files.unwrap())
-        .children()
-        .iter()
-        .map(|id| {
-            let n = &tree.nodes[id];
-            (n.role(), n.label(), n.description())
-        })
-        .collect();
-    assert_eq!(
-        entries,
-        [
-            (Role::ListBoxOption, Some("sub"), Some("folder")),
-            (Role::ListBoxOption, Some("a.txt"), Some("file")),
-        ]
-    );
-    ui.get_mut::<UiFileDialog>(d).file_mode = FILE_MODE_OPEN_DIR;
-    ui.step();
-    assert_eq!(node(&mut ui, d).label(), Some("Open a Directory"));
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn a_color_picker_shows_its_color_its_shape_and_named_controls() {
-    use luna_platform::accesskit::Color;
-    use luna_ui::widgets::color_picker::*;
-    let mut ui = UiTestApp::new();
-    let root = ui.root;
-    let p = ui.spawn("color_picker", root);
-    ui.step();
-    ui.step();
-    let x = ui.get::<UiColorPickerParts>(p);
-    let tree = ui.a11y_tree();
-    let white = Color {
-        red: 255,
-        green: 255,
-        blue: 255,
-        alpha: 255,
-    };
-    let n = tree.node(p);
-    assert_eq!((n.role(), n.color_value()), (Role::ColorWell, Some(white)));
-    let main = tree.node(x.main.unwrap());
-    assert_eq!(
-        (main.role(), main.label(), main.value()),
-        (
-            Role::Group,
-            Some("Saturation and value"),
-            Some("saturation 0%, value 100%")
-        )
-    );
-    let bar = tree.node(x.bar.unwrap());
-    assert_eq!(
-        (bar.role(), bar.label(), bar.numeric_value()),
-        (Role::Slider, Some("Hue"), Some(0.0))
-    );
-    assert_eq!(bar.max_numeric_value(), Some(360.0));
-    for i in 0..5 {
-        let l = node_id(x.labels[i].unwrap());
-        assert_eq!(tree.node(x.slider[i].unwrap()).labelled_by(), [l]);
-        assert_eq!(tree.node(x.spin[i].unwrap()).labelled_by(), [l]);
-    }
-    let hex = tree.node(x.hex.unwrap());
-    assert_eq!(hex.labelled_by(), [node_id(x.hex_label.unwrap())]);
-    for b in [x.pick, x.shape_button, x.mode_button, x.hex_copy] {
-        assert!(
-            tree.node(b.unwrap()).label().is_some(),
-            "every button is named"
-        );
-    }
-
-    add_preset(ui.registry(), p, [1.0, 0.0, 0.0, 1.0]).unwrap();
-    act(&mut ui, x.presets_toggle.unwrap(), "click", A11yData::None);
-    ui.step();
-    let w = &ui.app.registry;
-    let swatch = w
-        .descendants(p)
-        .find(|&e| w.get::<UiColorSwatch>(e).is_some())
-        .unwrap();
-    let red = Color {
-        red: 255,
-        green: 0,
-        blue: 0,
-        alpha: 255,
-    };
-    let s = node(&mut ui, swatch);
-    assert_eq!(
-        (s.role(), s.label(), s.color_value()),
-        (Role::Button, Some("Color #ff0000"), Some(red))
-    );
-
-    // A reader hears the shape follow a new colour.
-    let mut mirror = attach(&mut ui);
-    ui.get_mut::<UiColorPicker>(p).color = [0.0, 0.0, 1.0, 1.0];
-    ui.step();
-    ui.step();
-    for u in services(&mut ui).take_a11y_updates() {
-        mirror.apply(u);
-    }
-    assert_eq!(
-        mirror.node(x.main.unwrap()).value(),
-        Some("saturation 100%, value 100%")
-    );
-    assert_eq!(mirror.node(x.bar.unwrap()).numeric_value(), Some(240.0));
-}
-
-#[test]
-fn a_color_picker_button_opens_a_dialog_and_shows_its_color() {
-    use luna_platform::accesskit::Color;
-    use luna_ui::widgets::color_picker::UiColorPickerButton;
-    let mut ui = UiTestApp::new();
-    let b = spawn(&mut ui, "color_picker_button", "");
-    ui.get_mut::<UiColorPickerButton>(b).color = [0.0, 1.0, 0.0, 1.0];
-    ui.step();
-    let n = node(&mut ui, b);
-    assert_eq!(n.role(), Role::Button);
-    assert_eq!(n.has_popup(), Some(HasPopup::Dialog));
-    let green = Color {
-        red: 0,
-        green: 255,
-        blue: 0,
-        alpha: 255,
-    };
-    assert_eq!(n.color_value(), Some(green));
-    assert_eq!(n.label(), Some("Color #00ff00"));
-}
-
-/// A graph node `title` at `x` with one label child whose slot has a port of type 1 on each
-/// side; returns the node and the child.
-fn graph_node(ui: &mut UiTestApp, g: Entity, title: &str, x: f32) -> (Entity, Entity) {
-    let n = ui.spawn("graph_node", g);
-    text::set_text(ui.registry(), n, title);
-    ui.get_mut::<UiGraphElement>(n).position_offset = [x, 0.0];
-    let c = ui.spawn("label", n);
-    text::set_text(ui.registry(), c, "value");
-    let slot = GraphSlot {
-        enable_left: true,
-        type_left: 1,
-        enable_right: true,
-        type_right: 1,
-        ..GraphSlot::default()
-    };
-    set_graph_slot(ui.registry(), n, 0, slot).unwrap();
-    (n, c)
-}
-
-/// A graph edit of 800 × 600 without its toolbar, whose port type 1 is named `Float`.
-fn graph(ui: &mut UiTestApp) -> Entity {
-    let g = ui.spawn("graph_edit", ui.root);
-    set_size(ui.registry(), g, [800.0, 600.0], false).unwrap();
-    ui.get_mut::<UiGraphEdit>(g).show_menu = false;
-    set_graph_type_name(ui.registry(), g, 1, "Float").unwrap();
-    g
-}
-
-#[test]
-fn graph_nodes_tell_their_title_slots_ports_and_connections() {
-    let mut ui = UiTestApp::new();
-    let g = graph(&mut ui);
-    let (a, a_child) = graph_node(&mut ui, g, "Add", 0.0);
-    let (b, _) = graph_node(&mut ui, g, "Mul", 300.0);
-    let f = ui.spawn("graph_frame", g);
-    text::set_text(ui.registry(), f, "Math");
-    connect_graph_nodes(ui.registry(), g, a, 0, b, 0, false).unwrap();
-    set_graph_element_selected(ui.registry(), b, true).unwrap();
-    ui.step();
-    ui.step();
-    let tree = ui.a11y_tree();
-    assert_eq!(tree.node(g).role(), Role::Group);
-    let n = tree.node(a);
-    assert_eq!((n.role(), n.label()), (Role::Group, Some("Add")));
-    assert_eq!(n.flow_to(), [node_id(b)], "a feeds b");
-    assert!(n.supports_action(Action::CustomAction));
-    let actions: Vec<(i32, &str)> = n
-        .custom_actions()
-        .iter()
-        .map(|c| (c.id, &*c.description))
-        .collect();
-    assert_eq!(
-        actions,
-        [
-            (0, "Edit Input Port Connection"),
-            (1, "Edit Output Port Connection"),
-            (2, "Follow Input Port Connection"),
-            (3, "Follow Output Port Connection"),
-        ]
-    );
-    assert_eq!(tree.node(b).is_selected(), Some(true));
-    assert_eq!(tree.node(a).is_selected(), Some(false));
-    assert_eq!(
-        tree.node(a_child).description(),
-        Some("slot 1 of 1, input port Float, output port Float")
-    );
-    let frame = tree.node(f);
-    assert_eq!((frame.role(), frame.label()), (Role::Group, Some("Math")));
-}
-
-#[test]
-fn a_reader_walks_graph_slots_and_connects_them_with_custom_actions() {
-    let mut ui = UiTestApp::new();
-    let g = graph(&mut ui);
-    let (a, _) = graph_node(&mut ui, g, "Add", 0.0);
-    let (b, _) = graph_node(&mut ui, g, "Mul", 300.0);
-    ui.step();
-    attach(&mut ui);
-    grab_focus(ui.registry(), a).unwrap();
-    ui.step();
-    ui.action("ui_down");
-    assert_eq!(
-        ui.get::<UiGraphNode>(a).selected_slot,
-        0,
-        "slots take the arrows"
-    );
-    assert_eq!(
-        node(&mut ui, a).description(),
-        Some("slot 1 of 1, input port Float, output port Float")
-    );
-    ui.events();
-    act(&mut ui, a, "custom_action", A11yData::Custom { id: 1 });
-    assert!(ui.get::<UiGraphGesture>(g).keyboard_connecting);
-    ui.get_mut::<UiGraphNode>(b).selected_slot = 0;
-    act(&mut ui, b, "custom_action", A11yData::Custom { id: 0 });
-    let asked = ui.take(&["connection_request"]);
-    assert_eq!(asked, [("connection_request".to_string(), g)]);
-
-    connect_graph_nodes(ui.registry(), g, a, 0, b, 0, false).unwrap();
-    ui.step();
-    assert_eq!(
-        node(&mut ui, a).description(),
-        Some("slot 1 of 1, input port Float, output port Float connected to Mul")
-    );
-    act(&mut ui, a, "custom_action", A11yData::Custom { id: 3 });
-    assert_eq!(focus_owner(&ui.app.registry, ui.root), Some(b));
-}
-
-#[test]
-fn a_video_player_tells_whether_it_plays() {
-    let mut ui = UiTestApp::new();
-    let p = spawn(&mut ui, "video_player", "");
-    let n = node(&mut ui, p);
-    assert_eq!((n.role(), n.value()), (Role::Video, Some("stopped")));
-    ui.get_mut::<UiVideo>(p).playing = true;
-    ui.step();
-    assert_eq!(node(&mut ui, p).value(), Some("playing"));
-    ui.get_mut::<UiVideo>(p).paused = true;
-    ui.step();
-    assert_eq!(node(&mut ui, p).value(), Some("paused"));
-}
 
 #[test]
 fn a_sub_viewport_host_holds_the_root_it_shows() {
@@ -934,146 +570,69 @@ fn text_edits_show_their_lines_and_main_caret_and_take_reader_edits() {
 }
 
 #[test]
-fn code_edits_read_as_multi_line_text_with_their_folded_lines_kept() {
-    use luna_ui::widgets::code_edit::UiCodeEdit;
-    use luna_ui::widgets::text_edit::text_edit;
+fn a_custom_node_announces_its_data_defined_role_state_and_actions() {
     let mut ui = UiTestApp::new();
-    let e = spawn(&mut ui, "code_edit", "if x:\n\ty\nz");
-    ui.get_mut::<UiCodeEdit>(e).line_folding = true;
-    ui.step();
-    text_edit(ui.registry(), e, |t| t.fold_line(0)).unwrap();
-    ui.step();
-    let n = node(&mut ui, e);
-    assert_eq!(n.role(), Role::MultilineTextInput);
-    // A reader gets the whole text, folded lines too.
-    assert_eq!(n.value(), Some("if x:\n\ty\nz"));
-    assert!(n.supports_action(Action::SetValue));
-    assert!(n.supports_action(Action::SetTextSelection));
-    act(&mut ui, e, "set_value", value("a"));
-    assert_eq!(text::text(ui.registry(), e), "a");
-}
-
-/// Writes blob `name` of `e`.
-fn put(ui: &mut UiTestApp, e: Entity, name: &str, bytes: &[u8]) {
-    let id = ui.registry().register_blob(name);
-    ui.registry().set_blob(e, id, bytes.to_vec());
-}
-
-/// The entity of each of `n`'s children.
-fn kids(n: &Node) -> Vec<Entity> {
-    n.children()
-        .iter()
-        .filter_map(|&c| a11y::entity_of(c))
-        .collect()
-}
-
-/// The completion options a reader gets under code edit `e`.
-fn items_of(ui: &mut UiTestApp, e: Entity) -> Vec<Entity> {
-    let n = node(ui, e);
-    let list = a11y::entity_of(n.controls()[0]).unwrap();
-    kids(&node(ui, list))
-}
-
-#[test]
-fn a_code_edits_completion_is_a_list_box_its_options_selected_and_accepted_by_a_reader() {
-    use luna_ui::widgets::code_edit::UiCodeEdit;
-    use luna_ui::widgets::code_edit_assist::COMPLETION_OPTIONS_BLOB;
-    use luna_ui::widgets::text_edit::text_edit;
-    let mut ui = UiTestApp::new();
-    let e = spawn(&mut ui, "code_edit", "");
-    ui.get_mut::<UiCodeEdit>(e).code_completion = true;
-    text_edit(ui.registry(), e, |t| t.insert_text_at_caret("i", None)).unwrap();
-    input::grab_focus(ui.registry(), e).unwrap();
+    let e = spawn(&mut ui, "control", "");
+    let w = ui.registry();
+    let name = w.intern("game.quality").0;
+    let check = w.intern("check_box").0;
+    let alias = w.spawn((UiA11yRole { name, role: check },));
+    a11y::set_name(w, e, "Quality");
+    w.insert(
+        e,
+        (UiA11y {
+            role: name,
+            state: a11y::STATE_CHECKED | a11y::STATE_EXPANDED,
+            actions: a11y::ACTION_CLICK | a11y::ACTION_SET_SCROLL_OFFSET,
+            ..UiA11y::default()
+        },),
+    );
     ui.step();
     let mut mirror = attach(&mut ui);
-    let closed = node(&mut ui, e);
-    assert_eq!(closed.active_descendant(), None);
-    assert!(closed.controls().is_empty());
+    let n = mirror.node(e);
+    assert_eq!(n.role(), Role::CheckBox);
+    assert_eq!(n.label(), Some("Quality"));
+    assert_eq!(n.toggled(), Some(Toggled::True));
+    assert_eq!(n.is_expanded(), Some(true));
+    assert!(n.supports_action(Action::Click));
+    assert!(n.supports_action(Action::SetScrollOffset));
 
-    let options = "0\t1024\titem_0.\titem_0\n3\t1024\titem_1.\titem_1\n";
-    let three = format!("{options}3\t1024\titem_2.\titem_2\n");
-    put(&mut ui, e, COMPLETION_OPTIONS_BLOB, three.as_bytes());
+    let switch = ui.registry().intern("check_button").0;
+    ui.get_mut::<UiA11yRole>(alias).role = switch;
+    ui.get_mut::<UiA11y>(e).state = a11y::STATE_UNCHECKED | a11y::STATE_COLLAPSED;
     ui.step();
-    let last = items_of(&mut ui, e)[2];
-    assert_eq!(node(&mut ui, last).size_of_set(), Some(3));
-    for u in services(&mut ui).take_a11y_updates() {
-        mirror.apply(u);
+    for update in services(&mut ui).take_a11y_updates() {
+        mirror.apply(update);
     }
-    assert_eq!(mirror, ui.a11y_tree());
-    // A new answer with fewer options: the reader's copy loses the last one.
-    put(&mut ui, e, COMPLETION_OPTIONS_BLOB, options.as_bytes());
-    ui.step();
-    let n = node(&mut ui, e);
-    assert_eq!(n.controls().len(), 1, "the editor controls its popup");
-    let list = a11y::entity_of(n.controls()[0]).unwrap();
-    assert!(
-        kids(&n).contains(&list),
-        "the popup is read inside the editor"
-    );
-    let l = node(&mut ui, list);
-    assert_eq!(l.role(), Role::ListBox);
-    let items = kids(&l);
-    assert_eq!(items.len(), 2);
-    let first = node(&mut ui, items[0]);
-    assert_eq!(first.role(), Role::ListBoxOption);
-    assert_eq!(first.label(), Some("item_0."));
-    assert_eq!(first.is_selected(), Some(true));
-    assert_eq!(
-        (first.position_in_set(), first.size_of_set()),
-        (Some(1), Some(2))
-    );
-    assert!(first.supports_action(Action::Click));
-    assert!(first.supports_action(Action::Focus));
-    assert_eq!(node(&mut ui, items[1]).is_selected(), Some(false));
-    assert_eq!(n.active_descendant(), Some(node_id(items[0])));
-    for u in services(&mut ui).take_a11y_updates() {
-        mirror.apply(u);
-    }
-    assert_eq!(mirror, ui.a11y_tree());
+    let n = mirror.node(e);
+    assert_eq!(n.role(), Role::Switch);
+    assert_eq!(n.toggled(), Some(Toggled::False));
+    assert_eq!(n.is_expanded(), Some(false));
 
-    // The code hint is the editor's description, without its parameter marks.
-    put(
+    ui.events();
+    act(
         &mut ui,
         e,
-        widgets::code_edit_assist::CODE_HINT_BLOB,
-        "f(\u{ffff}a\u{ffff}, b)".as_bytes(),
+        "set_scroll_offset",
+        A11yData::Point { x: 3.0, y: 17.0 },
     );
-    ui.step();
-    assert_eq!(node(&mut ui, e).description(), Some("f(a, b)"));
+    let action = ui.registry().symbol("set_scroll_offset").unwrap().0;
+    let received = ui.events();
+    let (event, payload) = received
+        .iter()
+        .find(|(ev, _)| ev.source == Some(e) && ui.kind_name(ev.kind) == "action")
+        .unwrap();
+    assert_eq!(event.cause, events::CAUSE_ACCESSIBILITY);
+    assert_eq!(event.i[0], i64::from(action));
+    assert_eq!(event.f[..2], [3.0, 17.0]);
+    assert!(payload.is_empty());
 
-    // Focus selects an option, click accepts it.
-    act(&mut ui, items[1], "focus", A11yData::None);
-    assert_eq!(ui.get::<UiCodeEdit>(e).completion_selected, 1);
-    assert_eq!(node(&mut ui, items[1]).is_selected(), Some(true));
-    assert_eq!(
-        node(&mut ui, e).active_descendant(),
-        Some(node_id(items[1]))
-    );
-    for u in services(&mut ui).take_a11y_updates() {
-        mirror.apply(u);
+    ui.registry().despawn(alias);
+    ui.step();
+    for update in services(&mut ui).take_a11y_updates() {
+        mirror.apply(update);
     }
-    assert_eq!(mirror, ui.a11y_tree());
-    ui.events();
-    act(&mut ui, items[0], "click", A11yData::None);
-    assert_eq!(text::text(ui.registry(), e), "item_0");
-    let action = ui
-        .events()
-        .into_iter()
-        .find(|(ev, _)| ui.kind_name(ev.kind) == "action")
-        .map(|(ev, _)| (ev.source, ev.item, ev.cause));
-    assert_eq!(
-        action,
-        Some((Some(e), Some(items[0]), events::CAUSE_ACCESSIBILITY))
-    );
-    let n = node(&mut ui, e);
-    assert_eq!(n.active_descendant(), None);
-    assert!(n.controls().is_empty());
-    for u in services(&mut ui).take_a11y_updates() {
-        mirror.apply(u);
-    }
-    assert_eq!(mirror, ui.a11y_tree());
-    assert!(
-        mirror.get(list).is_none(),
-        "the closed popup leaves the tree"
-    );
+    assert_eq!(mirror.node(e).role(), Role::GenericContainer);
+    ui.step();
+    assert!(services(&mut ui).take_a11y_updates().is_empty());
 }

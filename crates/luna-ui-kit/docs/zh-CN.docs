@@ -1,0 +1,90 @@
+
+["luna-ui-kit::UiDialogButton"]
+summary = "记录对话框按钮的动作及其后方的间隔。"
+details = "对话框的自定义动作事件携带 `action` 符号。间隔随按钮一起显示或隐藏。"
+source = "ac6c1dc26c157705"
+
+["luna-ui-kit::UiDialog"]
+summary = "带有消息和操作按钮行的对话框窗口。"
+details = "设置 `hide_on_ok` 可在确认时关闭窗口。`close_on_escape` 允许通过键盘取消。启用 `autowrap` 后，消息按词换行。"
+source = "8623cecdfcdfb7fb"
+
+["luna-ui-kit::UiFoldableGroup"]
+summary = "最多同时展开一个成员的折叠区分组。"
+details = "默认情况下，当前成员会保持展开，直到另一个成员展开。启用 `allow_folding_all` 可让所有成员同时折叠。"
+source = "4683cce43af561f4"
+
+["luna-ui-kit::UiFoldable"]
+summary = "带有可获取焦点的标题按钮和可折叠内容的分区。"
+details = "`folded` 字段控制内容的显隐。可选的 `group` 协调哪个分区保持展开。"
+source = "673037ea5f55e815"
+
+["luna-ui-kit::UiMenuButton"]
+summary = "打开自身弹出菜单的按钮。"
+details = "`popup` 部件包含可用操作。启用 `switch_on_hover` 后，其他同级菜单已打开时，指针移到按钮上可切换菜单。"
+source = "9d866154426b2a05"
+
+["luna-ui-kit::UiOptionButton"]
+summary = "从弹出菜单中选取一项的按钮。"
+details = "`selected` 按索引选择一项，-1 表示未选择。`fit_to_longest_item` 为菜单预留宽度，`allow_reselect` 让用户再次选择当前项时也能发出事件。"
+source = "85849cd80e4d213a"
+
+["luna-ui-kit::UiSpinBox"]
+summary = "可输入算术表达式并通过按钮增减的数值框。"
+details = "根节点的 `UiRange` 保存当前值、步长和范围。可以单独设置按钮的步长。启用 `update_on_text_changed` 后，输入有效表达式时立即应用。"
+source = "046fa45ae3a999af"
+
+["luna-ui-kit::UiSplitDivider"]
+summary = "位于分隔容器的两个可见面板之间且可获取焦点的分隔条。"
+details = "`offset` 以逻辑单位表示相对于默认位置的偏移。分隔容器会根据面板的尺寸限制分隔条的位置。"
+source = "0bcc0fb97b62e27e"
+
+["luna-ui-kit::UiSplit"]
+summary = "横向或纵向排列且可调整大小的面板容器。"
+details = "分隔布局器根据分隔条部件的位置排列可见面板。用 `separation` 字段或主题常量 `separation` 设置间距，用 `collapsed` 暂时恢复默认位置。将 `dragger_visibility` 设为 0 可显示滑块，设为 1 可隐藏滑块并保留间距，设为 2 可隐藏滑块并合拢间距。主题类型 `SplitContainer` 提供 `split_bar_background` 样式盒和 `grabber` 图标，也可按方向设置 `h_grabber` 和 `v_grabber` 图标，还可设置 `minimum_grab_thickness` 和 `autohide` 常量。"
+source = "cd0213dac995eb3e"
+
+["luna-ui-kit::UiSplitPane"]
+summary = "分隔容器上次布局时记录的面板状态。"
+details = "这条临时记录在控件套件模块重启后保留面板顺序和隐藏面板的尺寸。"
+source = "73f417ae2a79badf"
+
+["luna-ui-kit::UiTab"]
+summary = "标签的可选页面及交互设置。"
+details = "通过 `tab_button` 部件修改标题和图标。隐藏的标签不参与布局，键盘导航会跳过隐藏和禁用的标签。"
+source = "1b000a90597e8887"
+
+["luna-ui-kit::UiTabBar"]
+summary = "用一排切换按钮按实体选择标签。"
+details = "通过 `selected` 选择标签。启用裁剪后，标签放不下时会出现滚动按钮。要跨标签栏拖动标签，需要在两栏启用拖动并设置相同的分组。"
+source = "98317eb6b4c29d25"
+
+["luna-ui-kit::UiTabContainer"]
+summary = "标签栏和显示所选页面的面板。"
+details = "将 UI 页面挂接为容器的子节点即可调整顺序。新页面以本地名称生成标签，移动页面时保留当前选中的页面。预制体也可以把页面放在 `pages` 部件内，并为对应的标签设置自定义标题。标签栏可以隐藏或放在页面下方。启用 `use_hidden_tabs_for_min_size` 后，隐藏页面也计入容器的最小尺寸。\n\n点击标签时，容器发出 `luna.ui_kit.tab_container.clicked`，事件的 `item` 指向该标签的页面。"
+source = "451cd9f0fe7e095f"
+
+["luna.ui_kit.widgets.v1.add_tab"]
+summary = "为标签栏添加标签，或为标签页容器挂接页面。"
+details = "将标签栏设为 `node` 时，省略 `page`。将标签页容器设为 `node` 时，传入要挂接的 UI 页面。`title` 是保存显示文本的符号。符号 0 代表空标题。结果的 `node` 指向标签，其 `tab_button` 部件可以绑定翻译消息。再次传入同一页面时会更新标签标题。"
+source = "e9f8d5de581daa3e"
+
+["luna.ui_kit.widgets.v1.move_tab"]
+summary = "在同一控件内移动标签及其页面。"
+details = "`from` 是原来的索引，`to` 是移动后的索引，均从 0 开始计数。选中的标签移动后仍保持选中。"
+source = "dbdde9e3a8cf486a"
+
+["luna.ui_kit.widgets.v1.select_tab"]
+summary = "按从 0 开始的索引选中标签并发出控件的选择事件。"
+details = "将标签栏或标签页容器设为 `node`。标签栏允许取消选择或没有可用标签时，可以传入索引 −1。节点类型不符或节点不存在时返回 `NOT_FOUND`。索引超出范围或不允许取消选择时返回 `INVALID`。"
+source = "06a028e94e64c965"
+
+["luna.ui_kit.widgets.v1.show_dialog"]
+summary = "居中显示对话框，并将焦点移到确认按钮。"
+details = "传入对话框根节点以及以逻辑单位表示的目标宽度和高度。任一轴传入 0 时，该轴使用对话框自身的尺寸。窗口布局会按内容需要扩大对话框。"
+source = "a21a8f29714acb7c"
+
+["luna.ui_kit.widgets.v1.spawn"]
+summary = "创建组合控件及其部件。"
+details = "传入控件的类型符号和可选的 UI 父节点。对话框会将父节点作为窗口所有者。结果的 `node` 指向控件根节点。创建后可以通过反射设置属性，也可以编辑部件上的文本。父节点不存在或不属于 UI 树时返回 `NOT_FOUND`。类型不属于控件套件时返回 `INVALID`。"
+source = "900f7b3a43d23584"

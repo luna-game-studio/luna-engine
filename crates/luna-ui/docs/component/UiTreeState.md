@@ -1,6 +1,0 @@
-+++
-id = "luna-ui::UiTreeState"
-summary = "What a tree remembers between inputs, written by `luna.ui` (`cursor` and `cursor_column` also by the selection functions)."
-+++
-
-What a tree remembers between inputs, written by `luna.ui` (`cursor` and `cursor_column` also by the selection functions): the `cursor` cell (Godot's selected item and column), the hovered item, column, button and column title, the anchor of a Shift range, a press whose single selection waits for its release (`deferred`), the pressed cell button or title, the last left press (`clicked` at `click_at`, `click_time`), when the type-ahead text was last typed (`search_time`), and a pending scroll: to the cursor (`ensure_visible`) or to `scroll_to` (centred with `scroll_center`), its inline `editor` and `option_menu` windows once made, a press on an editable cell waiting for its release to edit it (`edit_press` on `edit_item`, `edit_column`, last at `edit_at`) or dragging a range's value (`range_drag` from `range_value`), a held range spinner (`range_item`, `range_column`, `range_up`, next step at `range_time`), whether the tree had the focus before this frame's input (`focus_seen`), and during a drag where it would drop (`drop_item`, `drop_section`, the item under the pointer since `drop_since`). Columns and buttons are -1 for none.

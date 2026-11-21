@@ -1,169 +1,27 @@
 //! The default theme's icons: Godot's SVGs (MIT, `assets/icons/LICENSE.Godot.txt`), by name.
 
 pub(crate) const ICONS: &[(&str, &[u8])] = &[
-    (
-        "action_copy",
-        include_bytes!("../../assets/icons/action_copy.svg"),
-    ),
-    ("add", include_bytes!("../../assets/icons/add.svg")),
-    (
-        "arrow_down",
-        include_bytes!("../../assets/icons/arrow_down.svg"),
-    ),
-    (
-        "arrow_left",
-        include_bytes!("../../assets/icons/arrow_left.svg"),
-    ),
-    (
-        "arrow_right",
-        include_bytes!("../../assets/icons/arrow_right.svg"),
-    ),
-    (
-        "arrow_up",
-        include_bytes!("../../assets/icons/arrow_up.svg"),
-    ),
-    (
-        "bookmark",
-        include_bytes!("../../assets/icons/bookmark.svg"),
-    ),
-    (
-        "breakpoint",
-        include_bytes!("../../assets/icons/breakpoint.svg"),
-    ),
     ("checked", include_bytes!("../../assets/icons/checked.svg")),
     (
         "checked_disabled",
         include_bytes!("../../assets/icons/checked_disabled.svg"),
     ),
-    ("clear", include_bytes!("../../assets/icons/clear.svg")),
     ("close", include_bytes!("../../assets/icons/close.svg")),
     (
         "close_hl",
         include_bytes!("../../assets/icons/close_hl.svg"),
     ),
     (
-        "color_picker_bar_arrow",
-        include_bytes!("../../assets/icons/color_picker_bar_arrow.svg"),
-    ),
-    (
-        "color_picker_cursor",
-        include_bytes!("../../assets/icons/color_picker_cursor.svg"),
-    ),
-    (
-        "color_picker_cursor_bg",
-        include_bytes!("../../assets/icons/color_picker_cursor_bg.svg"),
-    ),
-    (
-        "color_picker_overbright",
-        include_bytes!("../../assets/icons/color_picker_overbright.svg"),
-    ),
-    (
-        "color_picker_pipette",
-        include_bytes!("../../assets/icons/color_picker_pipette.svg"),
-    ),
-    (
         "error_icon",
         include_bytes!("../../assets/icons/error_icon.svg"),
-    ),
-    (
-        "favorite",
-        include_bytes!("../../assets/icons/favorite.svg"),
-    ),
-    ("file", include_bytes!("../../assets/icons/file.svg")),
-    (
-        "file_mode_list",
-        include_bytes!("../../assets/icons/file_mode_list.svg"),
-    ),
-    (
-        "file_mode_thumbnail",
-        include_bytes!("../../assets/icons/file_mode_thumbnail.svg"),
-    ),
-    (
-        "file_thumbnail",
-        include_bytes!("../../assets/icons/file_thumbnail.svg"),
-    ),
-    ("folder", include_bytes!("../../assets/icons/folder.svg")),
-    (
-        "folder_create",
-        include_bytes!("../../assets/icons/folder_create.svg"),
-    ),
-    (
-        "folder_thumbnail",
-        include_bytes!("../../assets/icons/folder_thumbnail.svg"),
-    ),
-    (
-        "folder_up",
-        include_bytes!("../../assets/icons/folder_up.svg"),
-    ),
-    (
-        "graph_port",
-        include_bytes!("../../assets/icons/graph_port.svg"),
-    ),
-    (
-        "grid_layout",
-        include_bytes!("../../assets/icons/grid_layout.svg"),
-    ),
-    (
-        "grid_minimap",
-        include_bytes!("../../assets/icons/grid_minimap.svg"),
-    ),
-    (
-        "grid_snap",
-        include_bytes!("../../assets/icons/grid_snap.svg"),
-    ),
-    (
-        "grid_toggle",
-        include_bytes!("../../assets/icons/grid_toggle.svg"),
-    ),
-    (
-        "h_dragger",
-        include_bytes!("../../assets/icons/h_dragger.svg"),
     ),
     (
         "hslider_tick",
         include_bytes!("../../assets/icons/hslider_tick.svg"),
     ),
     (
-        "hsplitter",
-        include_bytes!("../../assets/icons/hsplitter.svg"),
-    ),
-    (
-        "indeterminate",
-        include_bytes!("../../assets/icons/indeterminate.svg"),
-    ),
-    (
-        "indeterminate_disabled",
-        include_bytes!("../../assets/icons/indeterminate_disabled.svg"),
-    ),
-    (
         "line_edit_clear",
         include_bytes!("../../assets/icons/line_edit_clear.svg"),
-    ),
-    ("load", include_bytes!("../../assets/icons/load.svg")),
-    (
-        "mini_checkerboard",
-        include_bytes!("../../assets/icons/mini_checkerboard.svg"),
-    ),
-    (
-        "move_down",
-        include_bytes!("../../assets/icons/move_down.svg"),
-    ),
-    ("move_up", include_bytes!("../../assets/icons/move_up.svg")),
-    (
-        "option_button_arrow",
-        include_bytes!("../../assets/icons/option_button_arrow.svg"),
-    ),
-    (
-        "picker_shape_circle",
-        include_bytes!("../../assets/icons/picker_shape_circle.svg"),
-    ),
-    (
-        "picker_shape_rectangle",
-        include_bytes!("../../assets/icons/picker_shape_rectangle.svg"),
-    ),
-    (
-        "picker_shape_rectangle_wheel",
-        include_bytes!("../../assets/icons/picker_shape_rectangle_wheel.svg"),
     ),
     (
         "popup_menu_arrow_left",
@@ -190,41 +48,6 @@ pub(crate) const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("../../assets/icons/radio_unchecked_disabled.svg"),
     ),
     (
-        "region_folded",
-        include_bytes!("../../assets/icons/region_folded.svg"),
-    ),
-    (
-        "region_unfolded",
-        include_bytes!("../../assets/icons/region_unfolded.svg"),
-    ),
-    ("reload", include_bytes!("../../assets/icons/reload.svg")),
-    (
-        "resizer_nw",
-        include_bytes!("../../assets/icons/resizer_nw.svg"),
-    ),
-    (
-        "resizer_se",
-        include_bytes!("../../assets/icons/resizer_se.svg"),
-    ),
-    ("save", include_bytes!("../../assets/icons/save.svg")),
-    ("script", include_bytes!("../../assets/icons/script.svg")),
-    (
-        "scroll_button_left",
-        include_bytes!("../../assets/icons/scroll_button_left.svg"),
-    ),
-    (
-        "scroll_button_left_hl",
-        include_bytes!("../../assets/icons/scroll_button_left_hl.svg"),
-    ),
-    (
-        "scroll_button_right",
-        include_bytes!("../../assets/icons/scroll_button_right.svg"),
-    ),
-    (
-        "scroll_button_right_hl",
-        include_bytes!("../../assets/icons/scroll_button_right_hl.svg"),
-    ),
-    (
         "scroll_hint_horizontal",
         include_bytes!("../../assets/icons/scroll_hint_horizontal.svg"),
     ),
@@ -245,23 +68,6 @@ pub(crate) const ICONS: &[(&str, &[u8])] = &[
         "slider_grabber_hl",
         include_bytes!("../../assets/icons/slider_grabber_hl.svg"),
     ),
-    ("sort", include_bytes!("../../assets/icons/sort.svg")),
-    (
-        "tabs_drop_mark",
-        include_bytes!("../../assets/icons/tabs_drop_mark.svg"),
-    ),
-    (
-        "tabs_menu",
-        include_bytes!("../../assets/icons/tabs_menu.svg"),
-    ),
-    (
-        "tabs_menu_hl",
-        include_bytes!("../../assets/icons/tabs_menu_hl.svg"),
-    ),
-    (
-        "text_edit_ellipsis",
-        include_bytes!("../../assets/icons/text_edit_ellipsis.svg"),
-    ),
     (
         "text_edit_space",
         include_bytes!("../../assets/icons/text_edit_space.svg"),
@@ -269,10 +75,6 @@ pub(crate) const ICONS: &[(&str, &[u8])] = &[
     (
         "text_edit_tab",
         include_bytes!("../../assets/icons/text_edit_tab.svg"),
-    ),
-    (
-        "toggle_filename_filter",
-        include_bytes!("../../assets/icons/toggle_filename_filter.svg"),
     ),
     (
         "toggle_off",
@@ -314,41 +116,8 @@ pub(crate) const ICONS: &[(&str, &[u8])] = &[
         "unchecked_disabled",
         include_bytes!("../../assets/icons/unchecked_disabled.svg"),
     ),
-    ("updown", include_bytes!("../../assets/icons/updown.svg")),
-    (
-        "v_dragger",
-        include_bytes!("../../assets/icons/v_dragger.svg"),
-    ),
-    (
-        "value_down",
-        include_bytes!("../../assets/icons/value_down.svg"),
-    ),
-    (
-        "value_up",
-        include_bytes!("../../assets/icons/value_up.svg"),
-    ),
-    (
-        "visibility_visible",
-        include_bytes!("../../assets/icons/visibility_visible.svg"),
-    ),
     (
         "vslider_tick",
         include_bytes!("../../assets/icons/vslider_tick.svg"),
-    ),
-    (
-        "vsplitter",
-        include_bytes!("../../assets/icons/vsplitter.svg"),
-    ),
-    (
-        "zoom_less",
-        include_bytes!("../../assets/icons/zoom_less.svg"),
-    ),
-    (
-        "zoom_more",
-        include_bytes!("../../assets/icons/zoom_more.svg"),
-    ),
-    (
-        "zoom_reset",
-        include_bytes!("../../assets/icons/zoom_reset.svg"),
     ),
 ];
