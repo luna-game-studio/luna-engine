@@ -69,7 +69,7 @@ pub use layout::place::{
     set_anchors_preset, set_grow_direction_preset, set_offsets_preset, set_position, set_rect,
     set_size, set_size_flags, set_stretch_ratio,
 };
-pub use layout::{MeasureFn, PreOrder, UiArranger, UiLayoutStats};
+pub use layout::{MeasureFn, PreOrder, UiArranger, UiArrangerDef, UiLayoutStats, UiMeasureDef};
 pub use overlay::*;
 pub use props::set_props;
 pub use widgets::line_edit::{
@@ -150,6 +150,8 @@ pub fn init(registry: &mut Registry) {
     registry.register::<UiState>();
     registry.register::<UiSettings>();
     registry.register::<UiArranger>();
+    registry.register::<UiArrangerDef>();
+    registry.register::<UiMeasureDef>();
     registry.register::<UiBox>();
     registry.register::<UiCenter>();
     registry.register::<UiPanelBox>();
@@ -197,6 +199,7 @@ impl Module for UiModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(UI, env!("CARGO_PKG_VERSION"))
             .provides_api(api::ui_api::NAME, 1)
+            .provides_api(layout::ui_layout_api::NAME, 0)
             .provides_api(focus_api::NAME, 0)
             .provides_api(widgets::line_edit::line_edit_api::NAME, 0)
             .provides_api(widgets::menu::menu_api::NAME, 0)
@@ -272,6 +275,7 @@ impl Module for UiModule {
         let mut draw = draw::Draw::new(ctx.registry());
         ctx.system(labelled(DRAW), move |w, _: &mut QueryState<()>| draw.run(w))?;
         api::provide(ctx)?;
+        layout::provide_layout_api(ctx)?;
         input::provide_focus_api(ctx)?;
         widgets::line_edit::provide(ctx)?;
         widgets::menu::provide(ctx)?;

@@ -3,10 +3,11 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use luna_ecs::{Entity, EntitySet, Registry, Symbol, component};
+use luna_ecs::{Entity, EntitySet, Registry, component};
 
 use super::MeasureFn;
 use super::arrangers::{Kid, Me};
+use super::providers::{self, Definitions, UiArrangerDef, known};
 use crate::UiRect;
 
 component! {
@@ -35,6 +36,7 @@ pub struct ArrangerFn {
 pub(crate) struct Extensions {
     measures: HashMap<u32, MeasureFn>,
     arrangers: HashMap<u32, ArrangerFn>,
+    foreign: Definitions,
     changed: bool,
     invalidated: EntitySet,
 }
@@ -46,10 +48,6 @@ fn with<T>(registry: &Registry, f: impl FnOnce(&mut Extensions) -> T) -> Option<
     let extensions = EXTENSIONS.get(registry)?;
     let mut extensions = extensions.lock().unwrap();
     Some(f(&mut extensions))
-}
-
-fn known(registry: &Registry, name: u32) -> bool {
-    name != 0 && registry.symbol_name(Symbol(name)).is_some()
 }
 
 /// Registers or replaces the measure for a widget kind. Returns false without a live UI module
@@ -104,12 +102,83 @@ pub fn invalidate(registry: &Registry, node: Entity) -> bool {
         .is_some()
 }
 
-pub(crate) fn measure(registry: &Registry, kind: u32) -> Option<MeasureFn> {
-    with(registry, |x| x.measures.get(&kind).copied()).flatten()
+pub(crate) fn measure(
+    registry: &Registry,
+    kind: u32,
+    node: Entity,
+    width: f32,
+) -> Option<([f32; 2], bool)> {
+    let (linked, foreign) = with(registry, |x| {
+        (
+            x.measures.get(&kind).copied(),
+            x.foreign.measures.get(&kind).copied(),
+        )
+    })?;
+    if let Some(f) = linked {
+        let min = (f.min)(registry, node, width);
+        return super::valid_size(min).then_some((min, f.height_for_width));
+    }
+    let def = foreign?;
+    providers::measure(registry, def, node, width).map(|min| (min, def.height_for_width))
 }
 
-pub(crate) fn arranger(registry: &Registry, name: u32) -> Option<ArrangerFn> {
-    with(registry, |x| x.arrangers.get(&name).copied()).flatten()
+pub(super) fn update_providers(registry: &Registry, definitions: Definitions, reloaded: bool) {
+    with(registry, |x| {
+        x.changed |= x.foreign != definitions || reloaded && !definitions.is_empty();
+        x.foreign = definitions;
+    });
+}
+
+pub(super) enum RegisteredArranger {
+    Linked(ArrangerFn),
+    Provider(UiArrangerDef),
+}
+
+impl RegisteredArranger {
+    pub fn measure(
+        &self,
+        registry: &Registry,
+        node: Entity,
+        size: [f32; 2],
+        kids: Vec<ArrangerChild>,
+    ) -> Option<([f32; 2], [f32; 2])> {
+        match self {
+            Self::Linked(f) => Some((f.measure)(registry, node, size, &kids)),
+            Self::Provider(def) => providers::arrange_measure(registry, *def, node, size, kids)
+                .map(|m| (m.min, m.desired)),
+        }
+    }
+
+    pub fn slots(
+        &self,
+        registry: &Registry,
+        node: Entity,
+        size: [f32; 2],
+        me: &Me,
+        kids: Vec<ArrangerChild>,
+    ) -> Option<Vec<UiRect>> {
+        match self {
+            Self::Linked(f) => Some((f.slots)(registry, node, size, me, &kids)),
+            Self::Provider(def) => providers::arrange_slots(registry, *def, node, size, me, kids),
+        }
+    }
+}
+
+pub(super) fn arranger(registry: &Registry, name: u32) -> Option<RegisteredArranger> {
+    with(registry, |x| {
+        x.arrangers
+            .get(&name)
+            .copied()
+            .map(RegisteredArranger::Linked)
+            .or_else(|| {
+                x.foreign
+                    .arrangers
+                    .get(&name)
+                    .copied()
+                    .map(RegisteredArranger::Provider)
+            })
+    })
+    .flatten()
 }
 
 pub(crate) fn take_changes(registry: &Registry) -> (bool, EntitySet) {
