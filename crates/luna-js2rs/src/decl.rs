@@ -13,7 +13,7 @@ use luna_js_syntax::ast::{
 use luna_js_syntax::scope::SymbolId;
 use luna_js_syntax::visit::AstKind;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// `e` without parentheses.
 fn bare<'b, 'a>(e: &'b Expression<'a>) -> &'b Expression<'a> {
@@ -549,7 +549,14 @@ pub(crate) fn tables(semantic: &Semantic<'_>) -> Vec<Declared> {
             return Err(not());
         };
         let mut laid = Vec::new();
+        let mut names = HashSet::new();
         for (field, t) in props(fields)? {
+            let rust = crate::check::ident(&field);
+            if syn::parse_str::<syn::Ident>(&rust).is_err() || !names.insert(rust) {
+                return Err(format!(
+                    "has field `{field}` whose name luna cannot compile"
+                ));
+            }
             let (kind, count) = field_type(semantic, t)
                 .ok_or_else(|| format!("has field `{field}` of a type luna does not read"))?;
             laid.push((field, kind, count));

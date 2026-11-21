@@ -77,6 +77,29 @@ export function load() {
     );
 }
 
+#[test]
+fn an_api_entry_with_a_field_luna_cannot_emit_runs_interpreted() {
+    let source = r#"import { api, record, u32 } from "luna";
+const Input = record("t.mixed.v1::Input", { "1": u32 });
+const Output = record("t.mixed.v1::Output", { value: u32 });
+const Table = api("t.mixed.v1", { minor: 0 }, {
+  read: { since: 0, thread: "chunk", input: Input, output: Output },
+});
+export function load() {
+  api.provide(Table, { read() { return { value: 42 }; } });
+}
+"#;
+    let output = luna_js2rs::compile(&luna_js2rs::Module {
+        name: "t.mixed".into(),
+        files: vec![("main.js".into(), source.into())],
+        contracts: Vec::new(),
+    })
+    .unwrap();
+    let entry = output.entry("main.js#load/api[t.mixed.v1].read").unwrap();
+    assert_eq!(entry.form, luna_js2rs::Form::Interpreted);
+    assert!(entry.detail.contains("field `1`"), "{entry:?}");
+}
+
 const MANIFEST: &str = "[module]\nname = 't.mixed'\nversion = '0.1.0'\nscript = 'm.js'\n";
 
 /// A crate in a directory of its own named `test`: manifest `module.toml`, entry `m.js` of
