@@ -53,6 +53,10 @@ impl Boundary {
                 "`{name}`, whose sends are blocked during this call"
             ));
         }
+        self.send_denied_by_grants(channel, name)
+    }
+
+    fn send_denied_by_grants(&self, channel: ChannelId, name: &str) -> Option<String> {
         let foreign = self.foreign.as_ref()?;
         if name == crate::InvokeRequest::NAME {
             return Some(format!("`{name}`, which is reserved for trusted callers"));
@@ -112,7 +116,10 @@ impl ModuleContext<'_> {
                 .channels
                 .iter()
                 .filter(|(_, touched)| *touched == Touched::Write)
-                .find_map(|(ch, _)| b.send_denied(registry, *ch))
+                .find_map(|(ch, _)| {
+                    let name = &registry.channel_desc(*ch)?.record.name;
+                    b.send_denied_by_grants(*ch, name)
+                })
         };
         let why = write
             .map(|why| format!("writes {why}"))

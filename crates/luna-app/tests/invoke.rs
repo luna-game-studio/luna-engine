@@ -203,6 +203,33 @@ fn a_native_capability_cannot_queue_an_invocation_for_a_sandboxed_caller() {
 }
 
 #[test]
+fn a_trusted_module_can_declare_future_queued_invocations_during_a_sandboxed_call() {
+    let mut app = App::new();
+    app.add_module(luna_script::ScriptHost).unwrap();
+    let manifest = r#"{
+        "module": { "name": "test.trusted", "version": "1.0.0", "script": "main.js" },
+        "requires": { "luna.core": "*" }
+    }"#;
+    let script = r#"
+        import { system } from "luna";
+        import { InvokeRequest } from "luna.core";
+        export function load() {
+          system({ name: "test.trusted.run", sends: [InvokeRequest], run() {} });
+        }
+    "#;
+    luna_script::load_files(&mut app, manifest, [("main.js", script)]).unwrap();
+    app.disable_module("test.trusted").unwrap();
+
+    app.invoke_for_sandboxed_script(
+        "module.enable",
+        json!({ "name": "test.trusted" }),
+        &["module".into()],
+    )
+    .unwrap();
+    assert_eq!(app.module_state("test.trusted"), Some(ModuleState::Enabled));
+}
+
+#[test]
 fn a_command_buffer_cannot_fill_the_invoke_queue_during_a_sandboxed_call() {
     let mut app = app();
     app.with_module("test.victim", |ctx| {
