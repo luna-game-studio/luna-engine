@@ -365,11 +365,11 @@ The repository has 27 tracked `.ts` files outside `research/` (two of them luna'
 
 `crates/luna-script/tests/declarations.rs` parses the generated declarations with oxc's TypeScript parser today. It becomes a comparison with checked-in expected files, and the tests of §17.3 compile them with `tsc`.
 
-The guides (`docs/guides/scripting.md`, `gameplay.md` §6, `module-authoring.md`), `luna-script`'s operations (`op.script.agent`, `op.script.compile`, `op.script.develop`) with their `zh-CN.docs.toml` entries, and the design docs' examples show JavaScript, with one section on writing a module in TypeScript (§17.1).
+The guides (`docs/guides/scripting.md`, `gameplay.md` §6, `module-authoring.md`), `luna-script`'s operations (`op.script.agent`, `op.script.compile`, `op.script.develop`) with their `zh-CN.docs` entries, and the design docs' examples show JavaScript, with one section on writing a module in TypeScript (§17.1).
 
 ### 17.3 A pinned `tsc` for luna's own tests
 
-`tools/fetch-js-sources.sh` fetches TypeScript's native compiler at the version of the compiler's corpus, 7.0.2. `tools/js-test-sources.toml` records the test pins and `~/.cache/luna/tsc/<version>/` holds the compiler. The tests use the shared cache locator from `luna-js` and report the fetch command when the tool is missing.
+`tools/fetch-js-sources.sh` fetches TypeScript's native compiler at the version of the compiler's corpus, 7.0.2. `tools/js.test-sources` records the test pins and `~/.cache/luna/tsc/<version>/` holds the compiler. The tests use the shared cache locator from `luna-js` and report the fetch command when the tool is missing.
 
 - `the_generated_declarations_compile_with_tsc` (`luna-script`): the declarations of an App with every engine module and the examples, under the generated `tsconfig.json`, with no error; and a script that uses a pruned global (`Math.random`, `Date`) reported, as compiled-scripts §7.7 checked by hand.
 - `the_corpus_rebuilds_byte_for_byte` (`luna-js2rs`): `build.sh` with the pinned `tsc` reproduces `tests/emitted/tsc-*` (esbuild's part stays by hand: no esbuild is fetched).

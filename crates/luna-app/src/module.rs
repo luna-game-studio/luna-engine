@@ -109,7 +109,7 @@ impl Default for Limits {
 }
 
 /// What the host reads before running any of a module's code. A hot or script module ships it
-/// as `module.toml` in its directory: this as its `[module]` table, and `requires` as a
+/// as `luna.module` in its directory: this as its `[module]` table, and `requires` as a
 /// `[requires]` table of its own. Static modules build it in Rust.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
@@ -228,7 +228,7 @@ impl ModuleManifest {
         Self::from_item(&file, tags)
     }
 
-    /// Reads `module.toml`'s text. The web build reads no TOML and refuses it.
+    /// Reads `luna.module`'s text. The web build reads no TOML and refuses it.
     pub fn from_text<T: AsRef<str>>(text: &str, tags: &[T]) -> Result<Self, String> {
         #[cfg(target_arch = "wasm32")]
         {
@@ -706,7 +706,7 @@ pub enum ModuleState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StringsFile {
     /// Embedded: the table's path from the root of its repository
-    /// (`crates/luna-ui/strings/zh-CN.strings.toml`) and its JSON.
+    /// (`crates/luna-ui/strings/zh-CN.strings`) and its JSON.
     Embedded(&'static str, &'static str),
     /// A file read when it is needed: TOML, or JSON when its name ends in `.json`.
     File(std::path::PathBuf),

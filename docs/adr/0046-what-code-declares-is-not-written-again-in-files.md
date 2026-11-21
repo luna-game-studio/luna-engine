@@ -25,7 +25,7 @@ We chose this because:
 - `component!` captures doc comments into `ComponentDesc.doc` and `FieldDesc.doc`. Docs are not layout, so `same_layout` and snapshots ignore them.
 - 690 of today's 718 doc entries leave the doc files. `tools/docs_draft.py` and `LUNA_DOCS_DRAFT` go.
 - Contract files carry doc entries, so `docs.search` finds components of modules that are not enabled, and its hits say whether a module is enabled.
-- A linked hot module turns its `module.toml` into JSON in `build.rs`, so the web module parses no TOML.
+- A linked hot module turns its `luna.module` into JSON in `build.rs`, so the web module parses no TOML.
 - `abi.json` stays hand-written, and so does its lock: it is the input that the host table is generated from.
 
 ## Status

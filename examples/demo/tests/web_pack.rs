@@ -58,8 +58,8 @@ fn cook() -> Vec<u8> {
 
 #[test]
 fn the_web_package_is_the_examples_package() {
-    let demo = include_str!("../assets/packages/web.package.toml");
-    let example = include_str!("../../../docs/design/assets-examples/packages/web.package.toml");
+    let demo = include_str!("../assets/packages/web.package");
+    let example = include_str!("../../../docs/design/assets-examples/packages/web.package");
     assert_eq!(demo, example);
 }
 
@@ -70,7 +70,7 @@ fn the_demo_runs_from_its_web_pack_alone() {
     let mut paths: Vec<(&str, &str)> = pack.entries().map(|e| (e.path, e.kind)).collect();
     paths.sort();
     for (path, kind) in [
-        ("demo.scene.toml", "scene"),
+        ("demo.scene", "scene"),
         ("sphere.lvgm", "import"),
         ("cube.lvgm", "import"),
         ("checker.png", "import"),
@@ -89,10 +89,7 @@ fn the_demo_runs_from_its_web_pack_alone() {
             "{path} ({kind}) in {paths:?}"
         );
     }
-    assert!(
-        !paths.iter().any(|p| p.0.ends_with(".import.toml")),
-        "{paths:?}"
-    );
+    assert!(!paths.iter().any(|p| p.0.ends_with(".import")), "{paths:?}");
 
     // The browser's App: the project and everything else from the pack, the demo's modules
     // without the sources the native binary imports.

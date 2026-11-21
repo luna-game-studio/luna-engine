@@ -2,13 +2,13 @@
 //! checker-textured) next to a pyramid of boxes that two thrown balls knock over, all driven by
 //! `luna.physics`, lit by a sun and colored point lights and seen through a fly camera, with the
 //! agent link open. The same project runs natively (`main.rs`) and in the browser from its web
-//! pack, `packages/web.package.toml` cooked (the wasm32 `start` entry in `web.rs`, which also links in
+//! pack, `packages/web.package` cooked (the wasm32 `start` entry in `web.rs`, which also links in
 //! the example modules listed there). `luna-demo asset <command>` is the asset tool with the
 //! demo's modules.
 //!
-//! The game is data: `assets/luna.toml` lists its modules, its module directory (the example
+//! The game is data: `assets/luna.project` lists its modules, its module directory (the example
 //! counter script module in `assets/modules/counter`), its settings and its first scene,
-//! `assets/demo.scene.toml`, whose meshes and texture are imported assets. Behaviour is the `demo`
+//! `assets/demo.scene`, whose meshes and texture are imported assets. Behaviour is the `demo`
 //! plugin: `demo.camera` flies the camera on the gameplay actions, `demo.bodies` draws physics
 //! objects that come without a mesh.
 
@@ -41,27 +41,27 @@ const ASSETS: [(&str, &[u8], &str); 5] = [
     (
         "sphere.lvgm",
         include_bytes!(concat!(env!("OUT_DIR"), "/sphere.lvgm")),
-        include_str!("../assets/sphere.lvgm.import.toml"),
+        include_str!("../assets/sphere.lvgm.import"),
     ),
     (
         "cube.lvgm",
         include_bytes!(concat!(env!("OUT_DIR"), "/cube.lvgm")),
-        include_str!("../assets/cube.lvgm.import.toml"),
+        include_str!("../assets/cube.lvgm.import"),
     ),
     (
         PICTURE,
         include_bytes!("../assets/checker.png"),
-        include_str!("../assets/checker.png.import.toml"),
+        include_str!("../assets/checker.png.import"),
     ),
     (
         FONT,
         include_bytes!("../assets/fonts/Inter_Regular.woff2"),
-        include_str!("../assets/fonts/Inter_Regular.woff2.import.toml"),
+        include_str!("../assets/fonts/Inter_Regular.woff2.import"),
     ),
     (
         CLIP,
         include_bytes!("../assets/video/clip.ogv"),
-        include_str!("../assets/video/clip.ogv.import.toml"),
+        include_str!("../assets/video/clip.ogv.import"),
     ),
 ];
 
@@ -77,7 +77,7 @@ fn description_id(text: &str) -> String {
 
 /// The demo's project file: its directory is the project root.
 #[cfg(not(target_arch = "wasm32"))]
-pub const PROJECT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/luna.toml");
+pub const PROJECT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/luna.project");
 
 /// The demo's project, natively its file.
 #[cfg(not(target_arch = "wasm32"))]
@@ -94,7 +94,7 @@ pub fn app(renderer: RendererConfig) -> App {
 /// The App the project at `root` builds with the demo's modules and `renderer`.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn app_in(renderer: RendererConfig, root: &str) -> App {
-    let project = Project::open(std::path::Path::new(root).join("luna.toml"));
+    let project = Project::open(std::path::Path::new(root).join("luna.project"));
     app_of(&project.unwrap_or_else(|e| panic!("{e}")), renderer)
 }
 
@@ -158,7 +158,7 @@ pub fn run() -> Result<(), String> {
     project().run(&linked, &[])
 }
 
-/// Runs the demo's web pack `pack` (`packages/web.package.toml` cooked) with the web build's linked
+/// Runs the demo's web pack `pack` (`packages/web.package` cooked) with the web build's linked
 /// modules; it returns and the browser drives the frames.
 #[cfg(target_arch = "wasm32")]
 pub fn run_pack(pack: Vec<u8>) -> Result<(), String> {

@@ -1,6 +1,6 @@
 # Translating doc entries into Simplified Chinese (`zh-CN`)
 
-How an agent writes an entry of a docs directory's `zh-CN.docs.toml`. Where the table sits, its keys and what `check_docs` checks: `docs/design/luna-files.md` §8.7.1–§8.7.5. This file is the wording: every translation of the engine's docs follows it, and a group that needs a term this list lacks adds it here in the same change.
+How an agent writes an entry of a docs directory's `zh-CN.docs`. Where the table sits, its keys and what `check_docs` checks: `docs/design/luna-files.md` §8.7.1–§8.7.5. This file is the wording: every translation of the engine's docs follows it, and a group that needs a term this list lacks adds it here in the same change.
 
 The reader is a game programmer in China reading luna's docs through MCP or the docs browser. Write as a careful Chinese technical writer would write the text from scratch: Chinese word order, short sentences, one term for one thing. Translate the meaning whole, adding and dropping nothing. Where the English is wrong or unclear, translate what it says and report the entry; the English is fixed in its own change.
 
@@ -94,7 +94,7 @@ One Chinese term per luna term, in every entry. Luna's terms are defined in `GLO
 | entity file, binary scene | 实体文件，二进制场景 | codec | 编解码器 |
 | data model, data kind | 数据模型，数据类型 | kind table (of an entity file) | 类型表 |
 | part (of an asset), variant | 部件，变体 | path hint, referrer | 路径提示，引用方 |
-| source (of an import), description (`.import.toml`) | 源文件，描述文件 | preset | 预设 |
+| source (of an import), description (`.import`) | 源文件，描述文件 | preset | 预设 |
 | cook, mount (a pack) | 烘焙，挂载 | feature tag | 特性标签 |
 | residency, resident | 驻留，常驻 | warm (an import), stub | 保温，存根 |
 | propagation (of transforms) | 传播 | sync-in (of the physics world) | 同步入 |
@@ -220,7 +220,7 @@ A singleton's summary is generated as "Singleton of `<module>`." in every App; i
 
 ## UI entries
 
-`luna.ui`'s components, channels and capabilities keep Godot's class and property names in English (Godot 的 Button, and Godot 的 `RichTextLabel` where the English writes a code span), as they keep BBCode, RTL, Ctrl, Shift and Escape. Where `luna.ui`'s own string tables (`crates/luna-ui/strings/zh-CN.strings.toml`) already name a thing for players, the docs use the same word: 取色器, 色板, 节点图编辑器, 小地图, 吸附, 端口, 插槽, 文件对话框, 收藏夹, 最近访问. The rest:
+`luna.ui`'s components, channels and capabilities keep Godot's class and property names in English (Godot 的 Button, and Godot 的 `RichTextLabel` where the English writes a code span), as they keep BBCode, RTL, Ctrl, Shift and Escape. Where `luna.ui`'s own string tables (`crates/luna-ui/strings/zh-CN.strings`) already name a thing for players, the docs use the same word: 取色器, 色板, 节点图编辑器, 小地图, 吸附, 端口, 插槽, 文件对话框, 收藏夹, 最近访问. The rest:
 
 | English | 中文 | English | 中文 |
 |---|---|---|---|

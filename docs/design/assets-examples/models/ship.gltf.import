@@ -15,12 +15,12 @@ GltfImport = { max_texture_size = 1024 }
 # entity, and references to `materials/hull_paint` reach that entity.
 [[entity]]
 name = "root/materials/hull_paint"
-use = "@models/ship_hull_paint.material.toml#shjzn0f7en"
+use = "@models/ship_hull_paint.material#shjzn0f7en"
 
 # The flag uses the project's red paint instead of the material in the file.
 [[entity]]
 name = "root/materials/flag"
-use = "@materials/red.material.toml#e4k62kd2pa"
+use = "@materials/red.material#e4k62kd2pa"
 
 # The hull gets a static body around the deck.
 [[entity]]

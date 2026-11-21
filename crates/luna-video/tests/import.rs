@@ -41,7 +41,7 @@ fn an_ogv_imports_as_a_video_stream_the_player_plays() {
     let blob = ui.registry().register_blob(OGG_BLOB);
     let sample = std::fs::read(SAMPLE).unwrap();
     assert_eq!(ui.registry().blob(stream, blob), Some(&sample[..]));
-    let description = std::fs::read_to_string(root.join("clip.ogv.import.toml")).unwrap();
+    let description = std::fs::read_to_string(root.join("clip.ogv.import")).unwrap();
     assert!(
         description.contains("importer = \"luna.video.ogv\"\n"),
         "{description}"

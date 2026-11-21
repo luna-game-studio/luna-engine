@@ -26,9 +26,9 @@ fn project_files_lists_the_root_natively_and_the_newest_mount_first() {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("project-files");
     let _ = std::fs::remove_dir_all(&root);
     for (path, text) in [
-        ("strings/fr.strings.toml", "root fr"),
-        ("strings/en.strings.toml", "root en"),
-        ("strings/old/en.strings.toml", "root old en"),
+        ("strings/fr.strings", "root fr"),
+        ("strings/en.strings", "root en"),
+        ("strings/old/en.strings", "root old en"),
         ("other.txt", "not below strings"),
     ] {
         let file = root.join(path);
@@ -58,9 +58,9 @@ fn project_files_lists_the_root_natively_and_the_newest_mount_first() {
     let want = [
         ("strings/en.strings.json", "new en"),
         ("strings/de.strings.json", "old de"),
-        ("strings/en.strings.toml", "root en"),
-        ("strings/fr.strings.toml", "root fr"),
-        ("strings/old/en.strings.toml", "root old en"),
+        ("strings/en.strings", "root en"),
+        ("strings/fr.strings", "root fr"),
+        ("strings/old/en.strings", "root old en"),
     ];
     let want: Vec<(String, String)> = want
         .iter()

@@ -14,7 +14,7 @@ use luna_data::{Diagnostic, Item, Reference};
 
 use crate::asset_ref::AssetRef;
 use crate::assets::{ASSETS, Asset, REMAPS_BLOB};
-use crate::index::{self, INDEX_FILE, Index, fnv1a_128, is_source};
+use crate::index::{self, INDEX_FILE, Index, fnv1a_128};
 use crate::pack::{Pack, Packed};
 use crate::residency::{self, AssetResidency};
 use crate::scene::{AssetId, load_into, resolve_refs, root_of, spawn_tree};
@@ -25,6 +25,10 @@ pub(crate) struct Database {
     /// The project root: a directory natively, a URL prefix in the browser.
     pub root: String,
     pub index: Index,
+    /// The index from the previous session, kept while startup repairs are deferred.
+    pub startup_index: Option<Index>,
+    /// Data file extensions declared by loaded modules and their contracts.
+    pub data_kinds: BTreeSet<String>,
     /// Sources imported without a description file (in the browser, or below a root that is no
     /// directory), by id: their paths.
     pub imported: BTreeMap<u64, String>,
@@ -42,13 +46,13 @@ pub(crate) struct Database {
     /// The mounted packs, oldest first: a later one wins for the same id or path, and every
     /// one over the project's files.
     pub mounts: Vec<Pack>,
-    /// The project's model (`luna.toml`, or a pack's `luna.json`), `when` tables kept.
+    /// The project's model (`luna.project`, or a pack's `luna.json`), `when` tables kept.
     pub project: Option<Item>,
     /// The file name and model of the package being cooked: its `[importer."…"]` tables
     /// replace the project's.
     pub package: Option<(String, Item)>,
     /// The string tables compiled into the enabled static modules: module, path
-    /// (`strings/zh-CN.strings.toml`) and JSON.
+    /// (`strings/zh-CN.strings`) and JSON.
     pub strings: Vec<(String, &'static str, &'static str)>,
     /// API tables declared by static modules, which have no manifest files to scan.
     pub static_apis: BTreeMap<String, luna_app::Apis>,
@@ -182,7 +186,7 @@ impl Database {
             return (e.id != 0).then_some(e.id);
         }
         let imported = || self.imported.iter().find(|i| i.1 == path).map(|i| *i.0);
-        self.index.id(path).or_else(imported)
+        self.index.id(path, &self.data_kinds).or_else(imported)
     }
 
     /// Whether the payload asset `id` holds can be read back after it is unloaded, its remap's
@@ -211,18 +215,43 @@ impl Database {
         Some((e.id, e.data.to_vec()))
     }
 
-    /// Scans the project again (natively; nothing in the browser) and writes the index.
+    /// Scans the project again, repairing files and writing the index outside project startup.
     pub(crate) fn scan(&mut self) -> index::Scan {
+        self.scan_from(None)
+    }
+
+    /// Completes repairs now that project modules have declared their file extensions.
+    pub(crate) fn finish_startup_scan(&mut self) {
+        if let Some(before_startup) = self.startup_index.take() {
+            self.scan_from(Some(&before_startup));
+        }
+    }
+
+    fn scan_from(&mut self, repair_from: Option<&Index>) -> index::Scan {
         if cfg!(target_arch = "wasm32") {
             return index::Scan::default();
         }
         let root = Path::new(&self.root);
-        if self.index.files().is_empty()
+        let saved = if self.index.files().is_empty()
             && let Ok(text) = std::fs::read_to_string(root.join(INDEX_FILE))
         {
-            self.index = Index::parse(&text);
+            Some(Index::parse(&text, &self.data_kinds))
+        } else {
+            None
+        };
+        let previous = saved.as_ref().unwrap_or(&self.index);
+        let mut scan = index::scan(root, previous, &self.data_kinds);
+        if self.startup_index.is_none() {
+            scan.repairs = index::repair(
+                root,
+                repair_from.unwrap_or(previous),
+                &mut scan.index,
+                &self.data_kinds,
+            );
+        } else if let (Some(before_startup), Some(saved)) = (&mut self.startup_index, saved) {
+            *before_startup = saved;
         }
-        let scan = index::scan(root, &self.index);
+        scan.index.rebuild_ids(&self.data_kinds);
         self.revision += 1;
         for r in scan.repairs.iter().chain(&scan.retired) {
             log::warn!("luna.assets: {r}");
@@ -234,7 +263,7 @@ impl Database {
 
     /// Writes the index below the root, under a temporary name first, when the root exists.
     pub(crate) fn save_index(&self) {
-        if !self.has_files() {
+        if self.startup_index.is_some() || !self.has_files() {
             return;
         }
         let file = Path::new(&self.root).join(INDEX_FILE);
@@ -259,9 +288,120 @@ impl Database {
         self.importers.iter().rev().find(|i| i.extension == ext)
     }
 
+    pub(crate) fn file_kind<'p>(&self, path: &'p str) -> Option<&'p str> {
+        index::kind_for(path, &self.data_kinds)
+    }
+
+    pub(crate) fn is_source(&self, path: &str) -> bool {
+        index::is_source(path, &self.data_kinds)
+    }
+
+    /// A loaded import whose file or active remap would change classification.
+    pub(crate) fn loaded_import_of_kind(&self, registry: &Registry, kind: &str) -> Option<&str> {
+        if self.data_kinds.contains(kind) {
+            return None;
+        }
+        let import = registry.symbol("import")?.0;
+        self.loaded.keys().find_map(|&id| {
+            let asset = self.loaded_entity(registry, id)?;
+            if registry.get::<Asset>(asset)?.kind != import {
+                return None;
+            }
+            let paths = [
+                self.index.path(id),
+                self.imported.get(&id).map(String::as_str),
+                self.watched.get(&id).map(|w| w.path.as_str()),
+            ];
+            paths
+                .into_iter()
+                .flatten()
+                .find(|p| index::kind_of_name(p) == Some(kind))
+        })
+    }
+
+    /// Restores the descriptions needed during startup and records references to duplicated ids.
+    pub(crate) fn prepare_startup_imports<'a>(
+        &mut self,
+        references: impl Iterator<Item = &'a str>,
+    ) -> BTreeMap<&'a str, Option<u64>> {
+        let Some(previous) = &self.startup_index else {
+            return BTreeMap::new();
+        };
+        let wanted: Vec<_> = references
+            .filter_map(|reference| {
+                let Reference::Asset { path, id, .. } = Reference::parse(reference).ok()? else {
+                    return None;
+                };
+                Some((reference, normalize(&path).ok()?, id.map(|id| id.bits())))
+            })
+            .collect();
+        if wanted.is_empty() {
+            return BTreeMap::new();
+        }
+        let repairs = index::repair_descriptions(
+            Path::new(&self.root),
+            previous,
+            &mut self.index,
+            &self.data_kinds,
+            |path, id| {
+                let extension = crate::import::extension(path);
+                wanted.iter().any(|(_, p, i)| p == path || *i == Some(id))
+                    && self.importers.iter().any(|i| i.extension == extension)
+            },
+        );
+        if !repairs.is_empty() {
+            self.index.rebuild_ids(&self.data_kinds);
+            self.revision += 1;
+            for repair in repairs {
+                log::warn!("luna.assets: {repair}");
+            }
+        }
+        wanted
+            .into_iter()
+            .filter_map(|(reference, path, id)| {
+                let at_path = self.id_of(&path);
+                let actual = id.filter(|&id| self.path_of(id).is_some()).or(at_path)?;
+                let duplicate = self.index.has_duplicate_id(actual, &self.data_kinds);
+                // Follow the path when it named a claimant of the old id.
+                let has_matching_path = at_path == Some(actual) && self.index.get(&path).is_some();
+                duplicate.then_some((reference, id.filter(|_| !has_matching_path)))
+            })
+            .collect()
+    }
+
+    /// Reclassifies existing files when modules or contracts change their declared kinds.
+    pub(crate) fn set_data_kinds(&mut self, kinds: BTreeSet<String>) {
+        if self.data_kinds == kinds {
+            return;
+        }
+        let previous_imports = self.imported.len();
+        self.imported
+            .retain(|_, path| index::kind_for(path, &kinds).is_none());
+        self.revision += u64::from(self.imported.len() != previous_imports);
+        let previous = std::mem::replace(&mut self.data_kinds, kinds);
+        if let Some(repairs) = index::reclassify(
+            Path::new(&self.root),
+            &mut self.index,
+            &previous,
+            &self.data_kinds,
+            self.startup_index.is_none(),
+        ) {
+            for repair in repairs {
+                log::warn!("luna.assets: {repair}");
+            }
+            self.revision += 1;
+            self.save_index();
+        }
+    }
+
     /// Reads `path` again into the index after a tool wrote, moved or removed it.
     pub(crate) fn refresh(&mut self, path: &str) {
-        index::refresh(Path::new(&self.root), path, &mut self.index);
+        index::refresh(
+            Path::new(&self.root),
+            path,
+            &mut self.index,
+            &self.data_kinds,
+        );
         self.revision += 1;
     }
 }
@@ -373,7 +513,7 @@ pub fn named_asset(registry: &Registry, reference: &str) -> Result<NamedAsset, S
     let path = d.path_of(id).ok_or_else(none)?.to_string();
     let kind = match d.mounts.iter().rev().find_map(|p| p.get(id)) {
         Some(e) => e.kind.to_string(),
-        None if is_source(&path) => "import".to_string(),
+        None if d.is_source(&path) => "import".to_string(),
         None => d
             .index
             .get(&path)
@@ -382,8 +522,8 @@ pub fn named_asset(registry: &Registry, reference: &str) -> Result<NamedAsset, S
     Ok(NamedAsset { id, path, kind })
 }
 
-/// The name of the importer of source `path` (`luna.render_import.image`): its description's,
-/// else its extension's. None without one, or for a pack's asset.
+/// The importer of source `path` (`luna.render_import.image`), named by its description or
+/// extension. For an import in a mounted pack, uses the extension's registered importer.
 pub fn importer_name(registry: &Registry, path: &str) -> Option<String> {
     let db = get(registry)?;
     crate::import::importer_name(registry, &db, &normalize(path).ok()?)
@@ -529,7 +669,10 @@ pub fn load_asset(registry: &mut Registry, id: u64, hint: &str) -> Result<Entity
 pub fn load_path(registry: &mut Registry, path: &str) -> Result<Entity, String> {
     let path = normalize(path).map_err(|e| e.to_string())?;
     let db = get(registry).ok_or("luna.assets is not loaded")?;
-    let id = lock(&db).id_of(&path);
+    let (id, kind) = {
+        let d = lock(&db);
+        (d.id_of(&path), d.file_kind(&path))
+    };
     if let Some(id) = id
         && remap_of(registry, id) != id
     {
@@ -544,17 +687,14 @@ pub fn load_path(registry: &mut Registry, path: &str) -> Result<Entity, String> 
     if let Some(entry) = pack.as_ref().zip(id).and_then(|(p, id)| p.get(id)) {
         return load_mounted(registry, &db, entry);
     }
-    let description = lock(&db)
-        .index
-        .get(&path)
-        .is_some_and(|e| e.kind == "import");
-    if description {
+    if kind == Some("import") {
         return load_path(
             registry,
             path.strip_suffix(crate::import::DESCRIPTION).unwrap(),
         );
     }
-    if is_source(&path) {
+    let source = kind.is_none() && !index::ignored(&path) && !index::is_table(&path);
+    if source {
         return crate::import::import(registry, &db, &path, None, None, false)
             .map(|(e, _)| e)
             .map_err(|e| e.to_string());
@@ -631,8 +771,8 @@ pub(crate) fn read_entity_file(path: &str, text: &str) -> Result<(String, Item),
         let lines: Vec<String> = errors.iter().map(|e| format!("{path}:{e}")).collect();
         lines.join("\n")
     };
+    let kind = entity_kind(path).map_err(|e| e.to_string())?;
     let file = parse_toml(text).map_err(lines)?;
-    let kind = index::kind_of_name(path).unwrap_or_default().to_string();
     index::check_kind(&kind, &file).map_err(|e| lines(vec![e]))?;
     Ok((kind, file))
 }
@@ -898,12 +1038,6 @@ pub(crate) fn stat_of(root: &str, path: &str) -> Option<(u64, u64)> {
     index::stat(&Path::new(root).join(path))
 }
 
-/// Whether files of kind `kind` carry an id: scenes, data kinds, descriptions and presets.
-pub(crate) fn has_id(registry: &Registry, kind: &str) -> bool {
-    matches!(kind, "scene" | "import" | "preset")
-        || crate::text::kinds(registry).iter().any(|k| k.0 == kind)
-}
-
 /// Points the asset references of model `item` (every string that is `@path#id`) at the paths
 /// where the project has their assets now.
 fn refresh_model(db: &Database, item: &mut Item) {
@@ -948,7 +1082,7 @@ fn id_of_file(file: &Item) -> Option<u64> {
 }
 
 /// Writes entity file `file` (the model of a scene or data asset) as `path`, a
-/// `<name>.<kind>.toml` of the project whose kind its kind table must have, and returns the path
+/// `<name>.<kind>` of the project whose kind its kind table must have, and returns the path
 /// and the id it has: the id of the file it replaces, else the model's unless another file has
 /// it, else a new one. References get the paths where the project has their assets now. An
 /// existing file is edited: what did not change stays byte for byte, comments included; a new
@@ -1002,15 +1136,13 @@ pub(crate) fn save_entity(
     Ok((path, id))
 }
 
-/// The kind of entity file `path` from its name, `<name>.<kind>.toml`; INVALID for another
+/// The kind of entity file `path` from its name, `<name>.<kind>`; INVALID for another
 /// name.
 pub(crate) fn entity_kind(path: &str) -> Result<String, CapError> {
     match index::kind_of_name(path) {
-        Some(kind) if !["project", "module", "package", "import", "preset"].contains(&kind) => {
-            Ok(kind.to_string())
-        }
+        Some(kind) if !index::SCHEMA_KINDS.contains(&kind) => Ok(kind.to_string()),
         _ => Err(CapError::InvalidArgs(format!(
-            "`{path}` is no entity file's name: a scene is `<name>.scene.toml`, a data asset `<name>.<kind>.toml`"
+            "`{path}` is no entity file's name: a scene is `<name>.scene`, a data asset `<name>.<kind>`"
         ))),
     }
 }

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the corpus again, as `emitted.toml` records it. Run from the repository's root with
+# Builds the corpus again, as `emitted.corpus` records it. Run from the repository's root with
 # the directory that holds `tsc` and `esbuild` (a `node_modules/.bin`) as the first argument.
 set -e
 T="$1"

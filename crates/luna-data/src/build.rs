@@ -4,9 +4,9 @@
 use std::path::Path;
 
 /// Writes the TOML file at `path` (relative to the crate; an absolute path is refused) as JSON
-/// to `OUT_DIR/<path>.json` (`strings/en.strings.toml` to `OUT_DIR/strings/en.strings.toml.json`)
+/// to `OUT_DIR/<path>.json` (`strings/en.strings` to `OUT_DIR/strings/en.strings.json`)
 /// and has Cargo run the build script again when the file changes. Each `..` of `path` is `up` there, so the file stays
-/// below `OUT_DIR` (`../x/module.toml` to `OUT_DIR/up/x/module.toml.json`). A file that does not
+/// below `OUT_DIR` (`../x/luna.module` to `OUT_DIR/up/x/luna.module.json`). A file that does not
 /// read fails the build with every error at its `path:line:col`.
 pub fn json(path: &str) {
     assert!(
@@ -40,15 +40,15 @@ mod tests {
     #[test]
     fn a_path_above_the_crate_is_written_below_out_dir() {
         assert_eq!(
-            super::out_path("../../x/module.toml"),
-            "up/up/x/module.toml"
+            super::out_path("../../x/luna.module"),
+            "up/up/x/luna.module"
         );
-        assert_eq!(super::out_path("module.toml"), "module.toml");
+        assert_eq!(super::out_path("luna.module"), "luna.module");
     }
 
     #[test]
-    #[should_panic(expected = "/x/module.toml: a path relative to the crate")]
+    #[should_panic(expected = "/x/luna.module: a path relative to the crate")]
     fn an_absolute_path_is_refused() {
-        super::json("/x/module.toml");
+        super::json("/x/luna.module");
     }
 }

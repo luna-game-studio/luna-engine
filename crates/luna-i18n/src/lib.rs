@@ -1,5 +1,5 @@
 //! The `luna.i18n` module: a game's text in every language it ships. String tables
-//! (`strings/<lang>.strings.toml`, JSON in packs) come from modules and the project; the
+//! (`strings/<lang>.strings`, JSON in packs) come from modules and the project; the
 //! language is BCP 47, chosen from the player's and resolved through CLDR's fallback chain and
 //! likely subtags (`zh` and `zh-SG` reach `zh-CN`) to English; a message is text with `{name}`
 //! placeholders or CLDR plural forms chosen on `count`, with numbers formatted for the language
@@ -48,8 +48,8 @@ macro_rules! args {
 }
 
 /// A static module's string tables, embedded as the JSON its build script wrote with
-/// `luna_data::build::json` for each path: `strings!("crates/luna-ui": "strings/en.strings.toml",
-/// "strings/zh-CN.strings.toml")` in its `Module::strings`. The first literal is the module's
+/// `luna_data::build::json` for each path: `strings!("crates/luna-ui": "strings/en.strings",
+/// "strings/zh-CN.strings")` in its `Module::strings`. The first literal is the module's
 /// directory from the root of its repository, so each table is named by the path an agent edits.
 #[macro_export]
 macro_rules! strings {

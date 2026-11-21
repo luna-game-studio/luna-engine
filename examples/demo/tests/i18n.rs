@@ -32,7 +32,7 @@ fn the_demo_tables_pass_check_strings() {
         zh[0].missing.is_empty() && zh[0].stale.is_empty(),
         "every message is translated and fresh: {zh:?}"
     );
-    let english = std::fs::read_to_string(format!("{STRINGS}/en.strings.toml")).unwrap();
+    let english = std::fs::read_to_string(format!("{STRINGS}/en.strings")).unwrap();
     let undescribed: Vec<String> = messages(&english)
         .into_iter()
         .filter(|(_, m)| m.get("description").and_then(|d| d.as_str()).is_none())
@@ -256,8 +256,8 @@ fn bound_to_demo(app: &mut App) -> Vec<Entity> {
 #[test]
 fn in_chinese_no_bound_text_of_the_panel_shows_its_english() {
     let read = |name: &str| std::fs::read_to_string(format!("{STRINGS}/{name}")).unwrap();
-    let chinese = messages(&read("zh-CN.strings.toml"));
-    let same: Vec<String> = messages(&read("en.strings.toml"))
+    let chinese = messages(&read("zh-CN.strings"));
+    let same: Vec<String> = messages(&read("en.strings"))
         .into_iter()
         .filter(|(id, m)| {
             let forms = ["text", "other"];
@@ -431,8 +431,8 @@ fn every_chinese_character_of_the_tables_is_in_the_packed_font() {
     let ui = concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/luna-ui/strings");
     let mut chars: Vec<char> = Vec::new();
     for table in [
-        format!("{STRINGS}/zh-CN.strings.toml"),
-        format!("{ui}/zh-CN.strings.toml"),
+        format!("{STRINGS}/zh-CN.strings"),
+        format!("{ui}/zh-CN.strings"),
     ] {
         let table = std::fs::read_to_string(table).unwrap();
         for (_, m) in messages(&table) {
@@ -477,10 +477,10 @@ fn the_language_menu_lists_the_languages_the_project_lists() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("demo-english-only");
     let _ = std::fs::remove_dir_all(&dir);
     copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"), &dir);
-    let project = std::fs::read_to_string(dir.join("luna.toml")).unwrap();
+    let project = std::fs::read_to_string(dir.join("luna.project")).unwrap();
     let project = project.replace("languages = [\"en\", \"zh-CN\"]", "languages = [\"en\"]");
     let project = project.replace("[fonts]\nzh-CN = [", "# [");
-    std::fs::write(dir.join("luna.toml"), project).unwrap();
+    std::fs::write(dir.join("luna.project"), project).unwrap();
     luna::luna_i18n::testing::set_system_languages(&["en-US"]);
     let mut app = luna_demo::app_in(null_renderer(), dir.to_str().unwrap());
     for _ in 0..3 {

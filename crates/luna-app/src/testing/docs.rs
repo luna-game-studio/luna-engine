@@ -303,7 +303,7 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<DocsReport
         for k in e.keywords.iter().filter(|k| k.chars().any(is_cjk)) {
             let to = dir
                 .as_ref()
-                .map_or("a translation".into(), |d| format!("{d}/zh-CN.docs.toml"));
+                .map_or("a translation".into(), |d| format!("{d}/zh-CN.docs"));
             bad(format!("keyword `{k}` is not English; move it to {to}"));
         }
         // A capability's examples run under `check_capabilities`.
@@ -378,7 +378,7 @@ fn translations(module: &str, docs: &crate::docs::Parsed) -> Vec<TranslationStat
 }
 
 /// Every entry of `module` a translation table can translate, in id order, as `(dir, id,
-/// english)`: the docs directory whose `<lang>.docs.toml` holds its translations, and its
+/// english)`: the docs directory whose `<lang>.docs` holds its translations, and its
 /// English under a table's keys with the `source` a translation made from it now writes.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn translatable(app: &mut App, module: &str) -> Vec<(String, String, Value)> {
@@ -494,7 +494,7 @@ fn dir_problems(
     }
     let mut names: Vec<String> = listed("")
         .into_iter()
-        .filter(|n| n.ends_with(".md") || n.ends_with(".docs.toml"))
+        .filter(|n| n.ends_with(".md") || n.ends_with(".docs"))
         .collect();
     names.extend(luna_abi::docs::kind_files(&root.join(dir)));
     names.sort();

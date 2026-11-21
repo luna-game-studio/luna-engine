@@ -181,7 +181,7 @@ fn a_hot_library_reads_module_toml_from_its_directory_and_without_one_is_named_b
 
     // Without one it is named by the library's stem and provides nothing, so the counter's
     // `counter.v1` is refused.
-    std::fs::remove_file(renamed.with_file_name("module.toml")).unwrap();
+    std::fs::remove_file(renamed.with_file_name("luna.module")).unwrap();
     let mut app = App::new();
     let err = app.load_hot_module(&renamed).unwrap_err().to_string();
     assert!(
@@ -764,7 +764,7 @@ fn one_host_table_serves_a_hot_module_and_a_script_library_in_one_binary() {
     let module = "example.counter_js";
     luna_script::add_library(&mut app, module, luna_script::Library::Linked(library));
     let dir = workspace().join("crates/luna-script/tests/library/counter");
-    luna_script::load(&mut app, dir.join("module.toml")).unwrap();
+    luna_script::load(&mut app, dir.join("luna.module")).unwrap();
     let hot = spawn_counter(&mut app, 0);
     let spawned = app
         .invoke("counter_js.spawn", json!({ "count": 1 }))

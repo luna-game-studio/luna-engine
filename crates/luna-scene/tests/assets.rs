@@ -288,8 +288,10 @@ fn a_description_names_the_asset_id_and_importer() {
         "described",
         &[
             ("hello.txt", "hello"),
-            ("hello.txt.import.toml", &description("w84e430t70", "")),
+            ("hello.txt.import", &description("w84e430t70", "")),
             ("bye.txt", "bye"),
+            ("prepared.line", "[line]\nLine = {}\n"),
+            ("prepared.line.import", &description("7n6g68cgg2", "")),
         ],
     );
     let mut app = app(&root);
@@ -321,13 +323,25 @@ fn a_description_names_the_asset_id_and_importer() {
         "SHOUT",
         "a new description takes the latest importer"
     );
-    assert!(read(&root, "bye.txt.import.toml").contains("importer = \"game.shout\"\n"));
+    assert!(read(&root, "bye.txt.import").contains("importer = \"game.shout\"\n"));
 
     let none = "[import]\nid = \"w84e430t70\"\nimporter = \"game.none\"\n";
-    write(&root, &[("hello.txt.import.toml", none)]);
+    write(&root, &[("hello.txt.import", none)]);
     let err = import(&mut app, "hello.txt").unwrap_err();
     assert_eq!(err.status(), status::NOT_FOUND, "{err}");
     assert!(err.to_string().contains("game.none"), "{err}");
+
+    let err = app
+        .invoke(
+            "asset.import",
+            json!({ "path": "prepared.line", "bytes": [97], "force": true }),
+        )
+        .unwrap_err();
+    assert_eq!(err.status(), status::INVALID, "{err}");
+    assert_eq!(
+        luna_scene::importer_name(&app.registry, "prepared.line"),
+        None
+    );
 }
 
 #[test]
@@ -336,7 +350,7 @@ fn a_missing_description_is_created_with_its_id_and_importer() {
     let out = import(&mut app(&root), "notes/a.txt").unwrap();
     let id = out["id"].as_str().unwrap();
     assert_eq!(
-        read(&root, "notes/a.txt.import.toml"),
+        read(&root, "notes/a.txt.import"),
         format!("[import]\nid = \"{id}\"\nimporter = \"game.text\"\n")
     );
     let again = import(&mut app(&root), "notes/a.txt").unwrap();
@@ -348,7 +362,7 @@ fn a_missing_description_is_created_with_its_id_and_importer() {
         app.invoke("asset.import", given).unwrap()["id"],
         "7n6g68cgg2"
     );
-    assert!(read(&root, "b.txt.import.toml").starts_with("[import]\nid = \"7n6g68cgg2\"\n"));
+    assert!(read(&root, "b.txt.import").starts_with("[import]\nid = \"7n6g68cgg2\"\n"));
     let id = luna_data::AssetId::parse("7n6g68cgg2").unwrap().bits();
     assert_eq!(
         luna_scene::asset_path(&app.registry, id),
@@ -377,18 +391,18 @@ fn import_settings_merge_from_defaults_project_preset_and_description_in_that_or
             ("a.txt", "ab"),
             ("b.txt", "ab"),
             (
-                "presets/twice.preset.toml",
+                "presets/twice.preset",
                 "[preset]\nid = \"6x7v05xdyj\"\nimporter = \"game.text\"\n\
                  TextImport = { repeat = 2, limit = 3 }\n",
             ),
             (
-                "a.txt.import.toml",
+                "a.txt.import",
                 &description(
                     "2jcsb9g1a3",
-                    "preset = \"@presets/twice.preset.toml#6x7v05xdyj\"\nTextImport.limit = 4\n",
+                    "preset = \"@presets/twice.preset#6x7v05xdyj\"\nTextImport.limit = 4\n",
                 ),
             ),
-            ("b.txt.import.toml", &description("3k4m5n6p7q", "")),
+            ("b.txt.import", &description("3k4m5n6p7q", "")),
         ],
     );
     let project = "[project]\nname = \"defaults\"\n\n\
@@ -427,7 +441,7 @@ fn a_when_web_override_in_a_description_applies_only_with_the_web_tag() {
         &[
             ("a.txt", "ab"),
             (
-                "a.txt.import.toml",
+                "a.txt.import",
                 &description(
                     "2jcsb9g1a3",
                     "TextImport = { repeat = 2 }\n\n[import.when.web]\nTextImport = { repeat = 3 }\n",
@@ -451,15 +465,15 @@ fn a_preset_s_when_tables_resolve_before_the_description_s() {
         &[
             ("a.txt", "ab"),
             (
-                "presets/p.preset.toml",
+                "presets/p.preset",
                 "[preset]\nid = \"6x7v05xdyj\"\nimporter = \"game.text\"\nTextImport = { repeat = 2 }\n\n\
                  [preset.when.web]\nTextImport = { repeat = 9, upper = true }\n",
             ),
             (
-                "a.txt.import.toml",
+                "a.txt.import",
                 &description(
                     "2jcsb9g1a3",
-                    "preset = \"@presets/p.preset.toml#6x7v05xdyj\"\nTextImport = { repeat = 4 }\n",
+                    "preset = \"@presets/p.preset#6x7v05xdyj\"\nTextImport = { repeat = 4 }\n",
                 ),
             ),
         ],
@@ -488,7 +502,7 @@ fn a_setting_outside_the_settings_component_is_an_error_naming_it() {
         &[
             ("a.txt", "ab"),
             (
-                "a.txt.import.toml",
+                "a.txt.import",
                 &description(
                     "2jcsb9g1a3",
                     "TextImport = { upper = true }\nLine = { number = 1 }\n",
@@ -499,7 +513,7 @@ fn a_setting_outside_the_settings_component_is_an_error_naming_it() {
     let err = import(&mut app(&root), "a.txt").unwrap_err();
     assert_eq!(err.status(), status::INVALID, "{err}");
     let message = err.to_string();
-    assert!(message.contains("a.txt.import.toml:5:1:"), "{message}");
+    assert!(message.contains("a.txt.import:5:1:"), "{message}");
     assert!(
         message.contains("`Line`") && message.contains(TextImport::NAME),
         "{message}"
@@ -513,34 +527,31 @@ fn a_description_s_error_names_its_file_line_and_column() {
         &[
             ("a.txt", "ab"),
             (
-                "presets/p.preset.toml",
+                "presets/p.preset",
                 "[preset]\nid = \"6x7v05xdyj\"\nimporter = \"game.text\"\nTextImport = { uper = true }\n",
             ),
         ],
     );
     let mut app = app(&root);
     let field = description("2jcsb9g1a3", "TextImport = { loud = 1 }\n");
-    write(&root, &[("a.txt.import.toml", &field)]);
+    write(&root, &[("a.txt.import", &field)]);
     let err = import(&mut app, "a.txt").unwrap_err();
     assert_eq!(err.status(), status::INVALID, "{err}");
-    assert!(err.to_string().contains("a.txt.import.toml:4:16:"), "{err}");
+    assert!(err.to_string().contains("a.txt.import:4:16:"), "{err}");
     assert!(err.to_string().contains("loud"), "{err}");
 
     let syntax = description("2jcsb9g1a3", "TextImport = { repeat = }\n");
-    write(&root, &[("a.txt.import.toml", &syntax)]);
+    write(&root, &[("a.txt.import", &syntax)]);
     let err = import(&mut app, "a.txt").unwrap_err();
     assert_eq!(err.status(), status::INVALID, "{err}");
-    assert!(err.to_string().contains("a.txt.import.toml:4:"), "{err}");
+    assert!(err.to_string().contains("a.txt.import:4:"), "{err}");
 
-    let preset = description(
-        "2jcsb9g1a3",
-        "preset = \"@presets/p.preset.toml#6x7v05xdyj\"\n",
-    );
-    write(&root, &[("a.txt.import.toml", &preset)]);
+    let preset = description("2jcsb9g1a3", "preset = \"@presets/p.preset#6x7v05xdyj\"\n");
+    write(&root, &[("a.txt.import", &preset)]);
     let err = import(&mut app, "a.txt").unwrap_err();
     assert_eq!(err.status(), status::INVALID, "{err}");
     assert!(
-        err.to_string().contains("presets/p.preset.toml:4:16:"),
+        err.to_string().contains("presets/p.preset:4:16:"),
         "the preset's own file: {err}"
     );
 }
@@ -552,17 +563,17 @@ fn when_overrides_follow_the_active_tags() {
         &[
             ("a.txt", "ab"),
             (
-                "presets/p.preset.toml",
+                "presets/p.preset",
                 "[preset]\nid = \"6x7v05xdyj\"\nimporter = \"game.text\"\nTextImport.repeat = 1\n\n\
                  [preset.when.loud]\nTextImport.repeat = 2\n\n\
                  [preset.when.\"loud+native\"]\nTextImport.repeat = 3\n\n\
                  [preset.when.quiet]\nTextImport.repeat = 9\n",
             ),
             (
-                "a.txt.import.toml",
+                "a.txt.import",
                 &description(
                     "2jcsb9g1a3",
-                    "preset = \"@presets/p.preset.toml#6x7v05xdyj\"\n\n\
+                    "preset = \"@presets/p.preset#6x7v05xdyj\"\n\n\
                      [import.when.loud]\nTextImport.upper = true\n\n\
                      [import.when.quiet]\nTextImport.upper = false\n",
                 ),
@@ -599,7 +610,7 @@ fn project_importer_tables_are_the_import_defaults_with_their_when_tables() {
         "project-importer",
         &[
             ("a.txt", "ab"),
-            ("a.txt.import.toml", &description("2jcsb9g1a3", "")),
+            ("a.txt.import", &description("2jcsb9g1a3", "")),
         ],
     );
     let project = "[project]\nname = \"defaults\"\n\n\
@@ -614,7 +625,7 @@ fn project_importer_tables_are_the_import_defaults_with_their_when_tables() {
     let bad = "[project]\nname = \"bad\"\n\n[importer.\"game.text\"]\nTextImport = { loud = 1 }\n";
     let err = import(&mut app_with_project(&root, bad, &[]), "a.txt").unwrap_err();
     assert_eq!(err.status(), status::INVALID, "{err}");
-    assert!(err.to_string().contains("luna.toml:5:16:"), "{err}");
+    assert!(err.to_string().contains("luna.project:5:16:"), "{err}");
 }
 
 #[test]
@@ -700,11 +711,11 @@ fn changing_the_source_settings_importer_version_or_a_dependency_imports_again_i
     again(&mut app, 1);
     write(&root, &[("a.txt", "y\ninclude b.txt")]);
     again(&mut app, 2);
-    let description = read(&root, "a.txt.import.toml");
+    let description = read(&root, "a.txt.import");
     write(
         &root,
         &[(
-            "a.txt.import.toml",
+            "a.txt.import",
             &format!("{description}TextImport.repeat = 2\n"),
         )],
     );
@@ -800,7 +811,7 @@ fn an_entry_overrides_a_part_after_every_import() {
         "entry-override",
         &[
             ("a.txt", "hello\nbye"),
-            ("a.txt.import.toml", &description("w84e430t70", entry)),
+            ("a.txt.import", &description("w84e430t70", entry)),
         ],
     );
     after_every_import(&root, |app, asset| {
@@ -818,7 +829,7 @@ fn a_removed_entry_drops_a_part_after_every_import() {
         "entry-removed",
         &[
             ("a.txt", "hello\nbye\nstay"),
-            ("a.txt.import.toml", &description("w84e430t70", entry)),
+            ("a.txt.import", &description("w84e430t70", entry)),
         ],
     );
     after_every_import(&root, |app, asset| {
@@ -835,7 +846,7 @@ fn an_entry_with_parent_adds_an_entity_under_an_imported_part() {
         "entry-parent",
         &[
             ("a.txt", "hello\nbye"),
-            ("a.txt.import.toml", &description("w84e430t70", entry)),
+            ("a.txt.import", &description("w84e430t70", entry)),
         ],
     );
     after_every_import(&root, |app, asset| {
@@ -847,14 +858,13 @@ fn an_entry_with_parent_adds_an_entity_under_an_imported_part() {
 #[test]
 fn a_use_entry_replaces_a_part_and_references_to_the_part_reach_the_asset() {
     let extracted = "# Tuned by hand.\n[line]\nid = \"shjzn0f7en\"\nLine = { number = 42 }\n";
-    let entry =
-        "\n[[entity]]\nname = \"root/hello\"\nuse = \"@lines/hello.line.toml#shjzn0f7en\"\n";
+    let entry = "\n[[entity]]\nname = \"root/hello\"\nuse = \"@lines/hello.line#shjzn0f7en\"\n";
     let root = project(
         "use",
         &[
             ("a.txt", "hello\nbye"),
-            ("a.txt.import.toml", &description("w84e430t70", entry)),
-            ("lines/hello.line.toml", extracted),
+            ("a.txt.import", &description("w84e430t70", entry)),
+            ("lines/hello.line", extracted),
         ],
     );
     let mut app = app(&root);
@@ -867,7 +877,7 @@ fn a_use_entry_replaces_a_part_and_references_to_the_part_reach_the_asset() {
     let at = app.registry.get::<Pointer>(p).unwrap().at.unwrap();
     assert_eq!(app.registry.get::<Line>(at).unwrap().number, 42);
     assert_eq!(
-        luna_scene::find_path(&app.registry, "lines/hello.line.toml"),
+        luna_scene::find_path(&app.registry, "lines/hello.line"),
         Some(at)
     );
 
@@ -875,7 +885,7 @@ fn a_use_entry_replaces_a_part_and_references_to_the_part_reach_the_asset() {
     assert_eq!(app.invoke("asset.import", forced).unwrap()["cached"], false);
     assert_eq!(runs(&app), 2);
     assert_eq!(parts(&app, asset), [("bye".into(), 1)]);
-    assert_eq!(read(&root, "lines/hello.line.toml"), extracted);
+    assert_eq!(read(&root, "lines/hello.line"), extracted);
 }
 
 #[test]
@@ -886,13 +896,13 @@ fn when_tables_in_an_entry_are_refused() {
         "entry-when",
         &[
             ("a.txt", "hello\nbye"),
-            ("a.txt.import.toml", &description("w84e430t70", entry)),
+            ("a.txt.import", &description("w84e430t70", entry)),
         ],
     );
     let err = import(&mut app(&root), "a.txt").unwrap_err();
     assert_eq!(err.status(), status::INVALID, "{err}");
     let message = err.to_string();
-    assert!(message.contains("a.txt.import.toml:9:"), "{message}");
+    assert!(message.contains("a.txt.import:9:"), "{message}");
     assert!(message.contains("`when`"), "{message}");
 }
 
@@ -904,7 +914,7 @@ fn a_comment_or_layout_change_in_a_description_does_not_reimport() {
     );
     let root = project(
         "comment",
-        &[("a.txt", "hello\nbye"), ("a.txt.import.toml", &plain)],
+        &[("a.txt", "hello\nbye"), ("a.txt.import", &plain)],
     );
     let mut app = app(&root);
     let asset = entity(&import(&mut app, "a.txt").unwrap()["asset"]);
@@ -913,14 +923,14 @@ fn a_comment_or_layout_change_in_a_description_does_not_reimport() {
     let commented = "# The greeting, imported twice.\n[import]\nimporter = \"game.text\" # the text importer\n\
                      id = \"w84e430t70\"\nTextImport.upper = true\nTextImport.repeat = 2\n\n\
                      # The first line, renumbered.\n[[entity]]\nLine.number = 9\nname = \"root/hello\"\n";
-    write(&root, &[("a.txt.import.toml", commented)]);
+    write(&root, &[("a.txt.import", commented)]);
     let out = import(&mut app, "a.txt").unwrap();
     assert_eq!(out["cached"], true, "{out}");
     assert_eq!(runs(&app), 1, "nothing was imported again");
     assert_eq!(app.registry.get::<Asset>(asset).unwrap().key, key);
 
     let changed = commented.replace("Line.number = 9", "Line.number = 8");
-    write(&root, &[("a.txt.import.toml", &changed)]);
+    write(&root, &[("a.txt.import", &changed)]);
     import(&mut app, "a.txt").unwrap();
     assert_ne!(
         app.registry.get::<Asset>(asset).unwrap().key,
@@ -938,18 +948,18 @@ fn extraction_appends_a_use_entry_and_leaves_the_rest_of_the_file_byte_for_byte(
     let before = format!("{body}# The end.\n");
     let root = project(
         "extract",
-        &[("a.txt", "hello\nbye"), ("a.txt.import.toml", &before)],
+        &[("a.txt", "hello\nbye"), ("a.txt.import", &before)],
     );
     let mut app = app(&root);
     let asset = entity(&import(&mut app, "a.txt").unwrap()["asset"]);
     let bye = app.registry.children(asset).nth(1).unwrap();
-    let args = json!({ "entity": bye.to_bits(), "path": "lines/bye.line.toml" });
+    let args = json!({ "entity": bye.to_bits(), "path": "lines/bye.line" });
     let made = app.invoke("asset.create", args).unwrap();
     let id = made["id"].as_str().unwrap();
     assert_eq!(
-        read(&root, "a.txt.import.toml"),
+        read(&root, "a.txt.import"),
         format!(
-            "{body}\n[[entity]]\nname = \"root/bye\"\nuse = \"@lines/bye.line.toml#{id}\"\n# The end.\n"
+            "{body}\n[[entity]]\nname = \"root/bye\"\nuse = \"@lines/bye.line#{id}\"\n# The end.\n"
         ),
         "the file's last comment stays last"
     );
@@ -974,7 +984,7 @@ fn scan_dependencies_reach_the_importer_and_asset_dependencies_import_first() {
             ("parts/p.txt", "p"),
             ("other.txt", "o"),
             (
-                "other.txt.import.toml",
+                "other.txt.import",
                 &description("7n6g68cgg2", "TextImport.upper = true\n"),
             ),
         ],
@@ -1027,7 +1037,7 @@ fn a_changed_source_is_reimported_by_the_watch_system() {
         &[
             ("a.txt", "one"),
             (
-                "lines/l.line.toml",
+                "lines/l.line",
                 "[line]\nid = \"e4k62kd2pa\"\nLine = { number = 1 }\n",
             ),
         ],
@@ -1041,7 +1051,7 @@ fn a_changed_source_is_reimported_by_the_watch_system() {
     );
     app.registry.get_mut::<AssetSettings>(s).unwrap().watch_ms = 1;
     let asset = entity(&import(&mut app, "a.txt").unwrap()["asset"]);
-    let line = luna_scene::load_path(&mut app.registry, "lines/l.line.toml").unwrap();
+    let line = luna_scene::load_path(&mut app.registry, "lines/l.line").unwrap();
     app.update();
 
     write(
@@ -1049,7 +1059,7 @@ fn a_changed_source_is_reimported_by_the_watch_system() {
         &[
             ("a.txt", "three"),
             (
-                "lines/l.line.toml",
+                "lines/l.line",
                 "[line]\nid = \"e4k62kd2pa\"\nLine = { number = 22 }\n",
             ),
         ],
@@ -1125,14 +1135,33 @@ fn imports_need_a_registered_extension_and_a_path_inside_the_root() {
 #[test]
 fn source_bytes_can_be_given_instead_of_read() {
     let root = project("bytes", &[]);
-    let mut app = app(&root);
-    let out = app
-        .invoke(
-            "asset.import",
-            json!({ "path": "inline.txt", "bytes": [104, 105] }),
-        )
-        .unwrap();
-    assert_eq!(text(&app, entity(&out["asset"])), "hi");
+    let without_files = root.join("without-files");
+    for root in [&root, &without_files] {
+        let mut app = app(root);
+        let out = app
+            .invoke(
+                "asset.import",
+                json!({ "path": "inline.txt", "bytes": [104, 105] }),
+            )
+            .unwrap();
+        let asset = entity(&out["asset"]);
+        assert_eq!(text(&app, asset), "hi");
+        assert_eq!(
+            luna_scene::register_kind(&mut app.registry, "txt", Line::NAME),
+            Err(status::CONFLICT),
+        );
+        assert_eq!(
+            luna_scene::load_path(&mut app.registry, "inline.txt"),
+            Ok(asset)
+        );
+
+        app.registry.despawn(asset);
+        luna_scene::register_kind(&mut app.registry, "txt", Line::NAME).unwrap();
+        assert_eq!(luna_scene::importer_name(&app.registry, "inline.txt"), None);
+        if root == &without_files {
+            assert_eq!(app.invoke("asset.list", json!({})).unwrap(), json!([]));
+        }
+    }
 }
 
 #[test]
@@ -1168,54 +1197,54 @@ fn cooking_project(test: &str, package: &str) -> PathBuf {
         test,
         &[
             (
-                "scenes/main.scene.toml",
+                "scenes/main.scene",
                 "[scene]\nid = \"4nqfxpn5nv\"\n\n[[entity]]\nname = \"holder\"\n\
                  Pointer = { at = \"@a.txt#2jcsb9g1a3\" }\n\n[[entity]]\nname = \"other\"\n\
-                 Pointer = { at = \"@lines/one.line.toml#5k6m7n8p9q\" }\n",
+                 Pointer = { at = \"@lines/one.line#5k6m7n8p9q\" }\n",
             ),
             ("a.txt", "hello\nword"),
             (
-                "a.txt.import.toml",
+                "a.txt.import",
                 &description(
                     "2jcsb9g1a3",
-                    "preset = \"@presets/loud.preset.toml#6x7v05xdyj\"\n\n\
+                    "preset = \"@presets/loud.preset#6x7v05xdyj\"\n\n\
                      [import.when.release]\nTextImport = { limit = 7 }\n",
                 ),
             ),
             (
-                "presets/loud.preset.toml",
+                "presets/loud.preset",
                 "[preset]\nid = \"6x7v05xdyj\"\nimporter = \"game.text\"\nTextImport = { upper = true }\n",
             ),
             ("b.txt", "unused"),
-            ("b.txt.import.toml", &description("3k4m5n6p7q", "")),
+            ("b.txt.import", &description("3k4m5n6p7q", "")),
             (
-                "lines/one.line.toml",
+                "lines/one.line",
                 "[line]\nid = \"5k6m7n8p9q\"\nLine = { number = 1 }\n",
             ),
             (
-                "lines/two.line.toml",
+                "lines/two.line",
                 "[line]\nid = \"8r9s0t1v2w\"\nLine = { number = 2 }\n",
             ),
             (
-                "lines/hidden.line.toml",
+                "lines/hidden.line",
                 "[line]\nid = \"9x0y1z2a3b\"\nLine = { number = 3 }\n",
             ),
             ("docs/readme.md", "read me"),
             ("docs/hidden.md", "hidden"),
             (
-                "modules/m/module.toml",
+                "modules/m/luna.module",
                 "[module]\nname = \"m\"\nversion = \"0.1.0\"\nscript = \"m.js\"\n",
             ),
             ("modules/m/m.js", "export function load() {}\n"),
             ("modules/m/m.ts", "export function load(): void {}\n"),
             ("modules/m/m.d.ts", "export function load(): void;\n"),
             ("modules/m/docs/m.md", "+++\nid = \"op.m.m\"\n+++\n"),
-            ("packages/web.package.toml", package),
+            ("packages/web.package", package),
         ],
     )
 }
 
-const COOKING: &str = "[project]\nname = \"cook\"\nmain_scene = \"@scenes/main.scene.toml#4nqfxpn5nv\"\n\
+const COOKING: &str = "[project]\nname = \"cook\"\nmain_scene = \"@scenes/main.scene#4nqfxpn5nv\"\n\
                        module_dirs = [\"modules\"]\n\n\
                        [importer.\"game.text\"]\nTextImport.repeat = 2\n\n\
                        [importer.\"game.text\".when.web]\nTextImport.repeat = 3\n";
@@ -1247,7 +1276,7 @@ fn a_tooling_module_stays_out_of_the_packed_project_and_its_assets() {
     std::fs::create_dir_all(&dir).unwrap();
     let manifest = "[module]\nname = \"game.lint\"\nversion = \"0.1.0\"\n\
                     script = \"lint.js\"\ntooling = true\n";
-    std::fs::write(dir.join("module.toml"), manifest).unwrap();
+    std::fs::write(dir.join("luna.module"), manifest).unwrap();
     std::fs::write(dir.join("lint.js"), "export function load() {}\n").unwrap();
     let config = format!("{COOKING}\n[module.when.web.\"game.lint\"]\npath = \"tools/lint\"\n");
     let mut app = app_with_project(&root, &config, &[]);
@@ -1258,7 +1287,7 @@ fn a_tooling_module_stays_out_of_the_packed_project_and_its_assets() {
         serde_json::from_slice::<Value>(pack.get_path("luna.json").unwrap().data).unwrap();
     assert!(project["module"]["when"]["web"]["game.lint"].is_null());
 
-    let path = root.join("modules/m/module.toml");
+    let path = root.join("modules/m/luna.module");
     let text = std::fs::read_to_string(&path).unwrap();
     std::fs::write(path, text + "\n[requires]\n\"game.lint\" = \"*\"\n").unwrap();
     let mut app = app_with_project(&root, &config, &[]);
@@ -1282,21 +1311,21 @@ fn a_shipping_module_needs_a_compatible_api_provider_in_the_package() {
         &root,
         &[
             (
-                "modules/m/module.toml",
+                "modules/m/luna.module",
                 "[module]\nname = \"m\"\nversion = \"0.1.0\"\nscript = \"m.js\"\n\
                  uses.apis = { \"game.api.v1\" = 2, \"luna.assets.v1\" = 2 }\n",
             ),
             (
-                "modules/tool/module.toml",
+                "modules/tool/luna.module",
                 "[module]\nname = \"game.tool\"\nversion = \"0.1.0\"\nscript = \"tool.js\"\n\
                  tooling = true\nprovides.apis = { \"game.api.v1\" = 2, \"luna.assets.v1\" = 2 }\n",
             ),
             (
-                "modules/excluded/module.toml",
+                "modules/excluded/luna.module",
                 "[module]\nname = \"game.excluded\"\nversion = \"0.1.0\"\nscript = \"api.js\"\n\
                  provides.apis = { \"game.api.v1\" = 2 }\n",
             ),
-            ("modules/api/module.toml", old),
+            ("modules/api/luna.module", old),
             ("modules/api/api.js", "export function load() {}\n"),
         ],
     );
@@ -1311,7 +1340,7 @@ fn a_shipping_module_needs_a_compatible_api_provider_in_the_package() {
     );
 
     let matching = format!("{old}\n[module.when.web]\nprovides.apis = {{ \"game.api.v1\" = 3 }}\n");
-    write(&root, &[("modules/api/module.toml", &matching)]);
+    write(&root, &[("modules/api/luna.module", &matching)]);
     let mut app = app_with_project(&root, COOKING, &[]);
     let (pack, _) = cook(&mut app, &root);
     assert!(pack.get_path("modules/api/module.json").is_some());
@@ -1325,7 +1354,7 @@ fn an_excluded_draft_manifest_does_not_block_cooking() {
     let root = cooking_project("cook-excluded-draft", &package);
     write(
         &root,
-        &[("modules/draft/module.toml", "[module]\nscript =\n")],
+        &[("modules/draft/luna.module", "[module]\nscript =\n")],
     );
     let mut app = app_with_project(&root, COOKING, &["development"]);
     let tags = app.tags();
@@ -1338,6 +1367,10 @@ fn an_excluded_draft_manifest_does_not_block_cooking() {
 #[test]
 fn cooking_collects_the_main_scene_and_everything_it_references() {
     let root = cooking_project("cook-closure", WEB);
+    write(
+        &root,
+        &[("lines/one.line.import", &description("w84e430t70", ""))],
+    );
     let mut app = app_with_project(&root, COOKING, &[]);
     let (pack, imported) = cook(&mut app, &root);
     let kinds: Vec<(&str, &str)> = pack.entries().map(|e| (e.path, e.kind)).collect();
@@ -1348,8 +1381,8 @@ fn cooking_collects_the_main_scene_and_everything_it_references() {
             ("modules/m/m.js", "raw"),
             ("modules/m/module.json", "module"),
             ("a.txt", "import"),
-            ("scenes/main.scene.toml", "scene"),
-            ("lines/one.line.toml", "line"),
+            ("scenes/main.scene", "scene"),
+            ("lines/one.line", "line"),
         ],
         "the main scene, what it references, the project and its module; no docs"
     );
@@ -1358,7 +1391,7 @@ fn cooking_collects_the_main_scene_and_everything_it_references() {
     let project = std::str::from_utf8(pack.get_path("luna.json").unwrap().data).unwrap();
     assert_eq!(
         project,
-        r#"{"project":{"main_scene":"@scenes/main.scene.toml#4nqfxpn5nv","module_dirs":["modules"],"name":"cook"}}"#
+        r#"{"project":{"main_scene":"@scenes/main.scene#4nqfxpn5nv","module_dirs":["modules"],"name":"cook"}}"#
     );
 
     let mut again = app_with_project(&root, COOKING, &[]);
@@ -1372,8 +1405,8 @@ fn cooking_collects_the_main_scene_and_everything_it_references() {
 #[test]
 fn include_paths_add_raw_files_and_exclude_paths_win() {
     let package = format!(
-        "{WEB}include = [\"@lines/two.line.toml#8r9s0t1v2w\"]\n\
-         include_paths = [\"docs/**\", \"lines/*.toml\"]\n\
+        "{WEB}include = [\"@lines/two.line#8r9s0t1v2w\"]\n\
+         include_paths = [\"docs/**\", \"lines/*.line\"]\n\
          exclude_paths = [\"**/hidden*\", \"a.txt\"]\ndocs = [\"en\"]\n"
     );
     let root = cooking_project("cook-paths", &package);
@@ -1381,15 +1414,12 @@ fn include_paths_add_raw_files_and_exclude_paths_win() {
     let (pack, imported) = cook(&mut app, &root);
     let readme = pack.get_path("docs/readme.md").unwrap();
     assert_eq!((readme.kind, readme.data), ("raw", &b"read me"[..]));
-    assert_eq!(
-        pack.get(id("8r9s0t1v2w")).unwrap().path,
-        "lines/two.line.toml"
-    );
+    assert_eq!(pack.get(id("8r9s0t1v2w")).unwrap().path, "lines/two.line");
     assert!(
         pack.get_path("modules/m/docs/m.md").is_none(),
         "a module's doc files never ship: its entries are docs/<module>.json"
     );
-    for gone in ["docs/hidden.md", "lines/hidden.line.toml", "a.txt"] {
+    for gone in ["docs/hidden.md", "lines/hidden.line", "a.txt"] {
         assert!(pack.get_path(gone).is_none(), "{gone} is excluded");
     }
     assert!(imported.is_empty(), "{imported:?}");
@@ -1402,7 +1432,7 @@ fn sources_descriptions_and_settings_are_not_in_the_pack() {
     let (pack, _) = cook(&mut app, &root);
     for e in pack.entries() {
         let p = e.path;
-        let described = p.ends_with(".import.toml") || p.starts_with("presets/");
+        let described = p.ends_with(".import") || p.starts_with("presets/");
         assert!(!described && !p.starts_with("packages/"), "{p}");
     }
     let bytes = std::fs::read(root.join("out/web.lpk")).unwrap();
@@ -1464,7 +1494,7 @@ fn a_packaged_scene_loads_into_the_same_registry_as_its_text() {
     let mut app = app_with_project(&root, COOKING, &["web", "release"]);
     let (pack, _) = cook(&mut app, &root);
     let saved = |app: &mut App| {
-        let out = app.invoke("scene.load", json!({ "path": "scenes/main.scene.toml" }));
+        let out = app.invoke("scene.load", json!({ "path": "scenes/main.scene" }));
         let root = out.unwrap()["root"].clone();
         app.invoke("scene.save", json!({ "root": root })).unwrap()
     };

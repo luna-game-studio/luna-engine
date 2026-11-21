@@ -28,12 +28,12 @@ const DROP: &str = "90c472418f4eb77c";
 fn tables(test: &str, zh: &str) -> PathBuf {
     let root = project(&format!("check-{test}"), &[]);
     let dir = root.join("strings");
-    write(&dir, &[("en.strings.toml", EN), ("zh-CN.strings.toml", zh)]);
+    write(&dir, &[("en.strings", EN), ("zh-CN.strings", zh)]);
     dir
 }
 
 fn zh_file(dir: &std::path::Path) -> String {
-    dir.join("zh-CN.strings.toml").display().to_string()
+    dir.join("zh-CN.strings").display().to_string()
 }
 
 #[test]
@@ -94,8 +94,8 @@ fn check_strings_fails_on_a_plural_message_without_other() {
     let root = project("check-other", &[]);
     let dir = root.join("strings");
     let en = "[hud.keys]\none = \"You found {count} key.\"\n";
-    write(&dir, &[("en.strings.toml", en)]);
-    let file = dir.join("en.strings.toml").display().to_string();
+    write(&dir, &[("en.strings", en)]);
+    let file = dir.join("en.strings").display().to_string();
     assert_eq!(
         check_strings(&dir, "").unwrap_err(),
         [format!(
@@ -137,8 +137,8 @@ fn check_strings_fails_on_a_reserved_word_as_an_id_part() {
     let root = project("check-reserved", &[]);
     let dir = root.join("strings");
     let en = "[menu.start]\ntext = \"Start\"\n\n[menu.source.code]\ntext = \"Source code\"\n";
-    write(&dir, &[("en.strings.toml", en)]);
-    let file = dir.join("en.strings.toml").display().to_string();
+    write(&dir, &[("en.strings", en)]);
+    let file = dir.join("en.strings").display().to_string();
     assert_eq!(
         check_strings(&dir, "").unwrap_err(),
         [format!(
@@ -154,9 +154,9 @@ fn check_strings_fails_on_what_english_lacks_and_on_a_translation_of_another_sha
         "[demo.layout.rows]\ntext = \"行\"\nsource = \"{ROW}\"\n\n[demo.dialog.drop_spheres]\ntext = \"投放\"\nsource = \"{DROP}\"\n"
     );
     let dir = tables("shape", &zh);
-    write(&dir, &[("zh_TW.strings.toml", "")]);
+    write(&dir, &[("zh_TW.strings", "")]);
     let file = zh_file(&dir);
-    let posix = dir.join("zh_TW.strings.toml").display().to_string();
+    let posix = dir.join("zh_TW.strings").display().to_string();
     assert_eq!(
         check_strings(&dir, "demo.").unwrap_err(),
         [

@@ -29,7 +29,7 @@ const PLURAL_FORMS: [&str; 6] = ["zero", "one", "two", "few", "many", "other"];
 /// Each message of luna-ui's table in `language`: its id and its fields, from the JSON the
 /// module hands `luna.i18n`.
 fn table(language: &str) -> Vec<(String, serde_json::Map<String, serde_json::Value>)> {
-    let name = format!("crates/luna-ui/strings/{language}.strings.toml");
+    let name = format!("crates/luna-ui/strings/{language}.strings");
     let json = UiModule::default()
         .strings()
         .into_iter()
@@ -591,7 +591,7 @@ fn reader_over_a_table(word: &str) -> (UiTestApp, std::path::PathBuf, Entity, a1
 
 fn write_table(root: &std::path::Path, word: &str) {
     let table = format!("[ui.a11y.video.stopped]\ntext = \"{word}\"\n");
-    std::fs::write(root.join("strings/en.strings.toml"), table).unwrap();
+    std::fs::write(root.join("strings/en.strings"), table).unwrap();
 }
 
 /// Two frames after the watch's interval.

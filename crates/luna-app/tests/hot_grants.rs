@@ -1,4 +1,4 @@
-//! A hot module's manifest (`module.toml` in its library's directory) is resolved before its
+//! A hot module's manifest (`luna.module` in its library's directory) is resolved before its
 //! code loads, and its grants are checked at the host and API boundaries.
 
 mod common;
@@ -48,7 +48,7 @@ fn a_hot_module_s_string_tables_are_the_strings_beside_its_manifest() {
     // An earlier run's tables may still be there.
     let _ = std::fs::remove_dir_all(&strings);
     std::fs::create_dir_all(&strings).unwrap();
-    for name in ["zh-CN.strings.toml", "en.strings.toml", "notes.txt"] {
+    for name in ["zh-CN.strings", "en.strings", "notes.txt"] {
         std::fs::write(strings.join(name), "").unwrap();
     }
     let mut app = App::new();
@@ -56,8 +56,8 @@ fn a_hot_module_s_string_tables_are_the_strings_beside_its_manifest() {
     assert_eq!(
         app.exports(&name).unwrap().strings,
         [
-            luna_app::StringsFile::File(strings.join("en.strings.toml")),
-            luna_app::StringsFile::File(strings.join("zh-CN.strings.toml")),
+            luna_app::StringsFile::File(strings.join("en.strings")),
+            luna_app::StringsFile::File(strings.join("zh-CN.strings")),
         ]
     );
 }

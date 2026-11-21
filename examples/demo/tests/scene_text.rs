@@ -11,7 +11,7 @@ use luna::{App, Entity};
 use luna_demo::Looks;
 use serde_json::json;
 
-const SCENE: &str = include_str!("../assets/demo.scene.toml");
+const SCENE: &str = include_str!("../assets/demo.scene");
 
 fn demo() -> App {
     luna_demo::app(RendererConfig {
@@ -76,10 +76,10 @@ fn codecs(app: &App) -> Codecs {
 fn the_demo_scene_and_its_descriptions_are_the_examples() {
     let examples = "../../docs/design/assets-examples";
     for file in [
-        "demo.scene.toml",
-        "sphere.lvgm.import.toml",
-        "cube.lvgm.import.toml",
-        "checker.png.import.toml",
+        "demo.scene",
+        "sphere.lvgm.import",
+        "cube.lvgm.import",
+        "checker.png.import",
     ] {
         let read = |dir: &str| std::fs::read_to_string(format!("{dir}/{file}")).unwrap();
         assert_eq!(read("assets"), read(examples), "{file}");
@@ -108,13 +108,10 @@ fn the_demo_assets_have_the_ids_of_their_descriptions() {
 fn text_to_binary_to_text_gives_the_same_text() {
     let (mut app, dir) = demo_in("same");
     let root = root(&mut app);
-    let args = json!({ "root": root.to_bits(), "path": "demo.scene.toml" });
+    let args = json!({ "root": root.to_bits(), "path": "demo.scene" });
     let out = app.invoke("scene.save", args).unwrap();
-    assert_eq!(
-        out,
-        json!({ "path": "demo.scene.toml", "id": "4nqfxpn5nv" })
-    );
-    let saved = std::fs::read_to_string(dir.join("demo.scene.toml")).unwrap();
+    assert_eq!(out, json!({ "path": "demo.scene", "id": "4nqfxpn5nv" }));
+    let saved = std::fs::read_to_string(dir.join("demo.scene")).unwrap();
     assert_eq!(
         saved, SCENE,
         "a save as an edit keeps the file, comments and all"
@@ -156,12 +153,12 @@ fn the_demo_scene_text_reads_into_a_binary_scene_in_900_us() {
 fn a_registry_save_of_the_demo_scene_as_an_edit_stays_within_its_gate() {
     let (mut app, dir) = demo_in("save-gate");
     let root = root(&mut app);
-    let args = json!({ "root": root.to_bits(), "path": "demo.scene.toml" });
+    let args = json!({ "root": root.to_bits(), "path": "demo.scene" });
     let best = best_us(20, || {
         app.invoke("scene.save", args.clone()).unwrap();
     });
     assert_eq!(
-        std::fs::read_to_string(dir.join("demo.scene.toml")).unwrap(),
+        std::fs::read_to_string(dir.join("demo.scene")).unwrap(),
         SCENE
     );
     println!("a Registry save of the demo scene as an edit takes {best:.1} us");

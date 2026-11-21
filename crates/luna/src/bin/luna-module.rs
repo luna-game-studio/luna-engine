@@ -5,7 +5,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    luna::module_tool(&args, std::path::Path::new("luna.toml"), &[])
+    luna::module_tool(&args, std::path::Path::new("luna.project"), &[])
 }
 
 // The browser has no project files to work on.

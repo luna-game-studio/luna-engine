@@ -1,5 +1,6 @@
 //! The asset tool, `luna-asset`: check, import and pack over a project, headless.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -18,7 +19,7 @@ fn project(test: &str, files: &[(&str, &[u8])]) -> PathBuf {
 }
 
 fn tool(root: &Path, args: &[&str]) -> Output {
-    let project = root.join("luna.toml");
+    let project = root.join("luna.project");
     Command::new(env!("CARGO_BIN_EXE_luna-asset"))
         .arg("--project")
         .arg(&project)
@@ -38,13 +39,13 @@ fn luna_asset_check_reports_errors_with_positions_and_exits_nonzero() {
     let root = project(
         "check",
         &[
-            ("luna.toml", PROJECT),
+            ("luna.project", PROJECT),
             (
-                "scenes/good.scene.toml",
+                "scenes/good.scene",
                 b"[scene]\nid = \"4nqfxpn5nv\"\nTransform = {}\n",
             ),
             (
-                "scenes/bad.scene.toml",
+                "scenes/bad.scene",
                 b"[scene]\nid = \"5k6m7n8p9q\"\n\n[[entity]]\nname = \"a\"\nTransform.scal = [2, 2, 2]\n",
             ),
         ],
@@ -52,11 +53,11 @@ fn luna_asset_check_reports_errors_with_positions_and_exits_nonzero() {
     let out = tool(&root, &["check"]);
     let err = text(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{err}");
-    assert!(err.contains("scenes/bad.scene.toml:6:11"), "{err}");
+    assert!(err.contains("scenes/bad.scene:6:11"), "{err}");
     assert!(err.contains("scal"), "{err}");
-    assert!(!err.contains("good.scene.toml"), "{err}");
+    assert!(!err.contains("good.scene"), "{err}");
 
-    std::fs::remove_file(root.join("scenes/bad.scene.toml")).unwrap();
+    std::fs::remove_file(root.join("scenes/bad.scene")).unwrap();
     let out = tool(&root, &["check"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(tool(&root, &["nonsense"]).status.code(), Some(2));
@@ -67,9 +68,9 @@ fn luna_asset_check_runs_i18n_check_when_the_project_enables_luna_i18n() {
     let en = b"[menu.start]\ntext = \"Start\"\n";
     let zh = "[menu.start]\ntext = \"开始\"\nsource = \"87e8621085cbb69a\"\n\n[menu.strat]\ntext = \"x\"\nsource = \"87e8621085cbb69a\"\n";
     let files: [(&str, &[u8]); 3] = [
-        ("luna.toml", PROJECT),
-        ("strings/en.strings.toml", en),
-        ("strings/zh-CN.strings.toml", zh.as_bytes()),
+        ("luna.project", PROJECT),
+        ("strings/en.strings", en),
+        ("strings/zh-CN.strings", zh.as_bytes()),
     ];
     // Without luna.i18n the tables are no concern of the check.
     let root = project("check-i18n", &files);
@@ -78,19 +79,17 @@ fn luna_asset_check_runs_i18n_check_when_the_project_enables_luna_i18n() {
 
     let with_i18n =
         b"[project]\nname = \"Tool\"\nmodules = [\"luna.scene\", \"luna.assets\", \"luna.i18n\"]\n";
-    std::fs::write(root.join("luna.toml"), with_i18n).unwrap();
+    std::fs::write(root.join("luna.project"), with_i18n).unwrap();
     let out = tool(&root, &["check"]);
     let err = text(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{err}");
     assert!(
-        err.contains(
-            "strings/zh-CN.strings.toml:5:1: English has no menu.strat; nearest: menu.start"
-        ),
+        err.contains("strings/zh-CN.strings:5:1: English has no menu.strat; nearest: menu.start"),
         "{err}"
     );
 
     let fixed = "[menu.start]\ntext = \"开始\"\nsource = \"87e8621085cbb69a\"\n";
-    std::fs::write(root.join("strings/zh-CN.strings.toml"), fixed).unwrap();
+    std::fs::write(root.join("strings/zh-CN.strings"), fixed).unwrap();
     let out = tool(&root, &["check"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
 }
@@ -105,17 +104,17 @@ fn luna_asset_pack_reuses_the_import_cache_and_id_prints_a_new_id() {
         "pack",
         &[
             (
-                "luna.toml",
+                "luna.project",
                 b"[project]\nname = \"Tool\"\nmodules = [\"luna.scene\", \"luna.assets\", \
                   \"luna.renderer\", \"luna.render_import\"]\n",
             ),
             ("checker.png", &checker.unwrap()),
             (
-                "checker.png.import.toml",
+                "checker.png.import",
                 b"[import]\nid = \"7n6g68cgg2\"\nimporter = \"luna.render_import.image\"\n",
             ),
             (
-                "packages/web.package.toml",
+                "packages/web.package",
                 b"[package]\nplatform = \"web\"\nprofile = \"release\"\ninclude_paths = [\"*.png\"]\n\
                   output = \"out/web.lpk\"\n",
             ),
@@ -155,7 +154,7 @@ fn luna_asset_pack_prints_what_it_packed_per_language_and_the_pack_runs_with_its
         "pack-languages",
         &[
             (
-                "luna.toml",
+                "luna.project",
                 "[project]\nname = \"Tool\"\nmodules = [\"luna.scene\", \"luna.assets\", \"luna.ui\", \
                  \"luna.ui_import\"]\nlanguages = [\"en\", \"zh-CN\", \"fr\"]\n\n[fonts]\n\
                  zh-CN = [\"@fonts/cjk.ttf\"]\nHani = { fonts = [\"@fonts/whole.ttf\"], full = true }\n"
@@ -164,19 +163,19 @@ fn luna_asset_pack_prints_what_it_packed_per_language_and_the_pack_runs_with_its
             ("fonts/cjk.ttf", cjk),
             ("fonts/whole.ttf", cjk),
             (
-                "strings/en.strings.toml",
+                "strings/en.strings",
                 b"[menu.start]\ntext = \"Start\"\n\n[menu.render]\ntext = \"Rendering\"\n",
             ),
             (
-                "strings/zh-CN.strings.toml",
+                "strings/zh-CN.strings",
                 "[menu.start]\ntext = \"你好\"\n\n[menu.render]\ntext = \"渲染\"\n".as_bytes(),
             ),
             (
-                "strings/fr.strings.toml",
+                "strings/fr.strings",
                 "[menu.start]\ntext = \"Départ\"\n".as_bytes(),
             ),
             (
-                "packages/web.package.toml",
+                "packages/web.package",
                 b"[package]\nplatform = \"web\"\nprofile = \"release\"\nlanguages = [\"en\", \"zh-CN\"]\n\
                   output = \"out/web.lpk\"\n",
             ),
@@ -221,16 +220,16 @@ fn the_packed_game_offers_only_the_package_s_languages() {
         "pack-offers",
         &[
             (
-                "luna.toml",
+                "luna.project",
                 b"[project]\nname = \"Tool\"\nmodules = [\"luna.scene\", \"luna.assets\", \"luna.i18n\"]\n\
                   languages = [\"en\", \"zh-CN\", \"fr\"]\n\n\
                   [project.when.native]\nlanguages = [\"en\", \"fr\", \"zh-CN\"]\n",
             ),
-            ("strings/en.strings.toml", table),
-            ("strings/zh-CN.strings.toml", table),
-            ("strings/fr.strings.toml", table),
+            ("strings/en.strings", table),
+            ("strings/zh-CN.strings", table),
+            ("strings/fr.strings", table),
             (
-                "packages/web.package.toml",
+                "packages/web.package",
                 b"[package]\nplatform = \"web\"\nprofile = \"release\"\nlanguages = [\"en\", \"zh-CN\"]\n\
                   output = \"out/web.lpk\"\n",
             ),
@@ -251,7 +250,7 @@ fn luna_asset_pack_fails_on_a_project_the_packed_game_could_not_open() {
         "pack-unopenable",
         &[
             (
-                "luna.toml",
+                "luna.project",
                 b"[project]\nname = \"Tool\"\nmodules = [\"luna.scene\", \"luna.assets\", \"luna.ui\", \
                   \"luna.ui_import\"]\nlanguages = [\"en\", \"zh-CN\"]\n",
             ),
@@ -260,7 +259,7 @@ fn luna_asset_pack_fails_on_a_project_the_packed_game_could_not_open() {
                 include_bytes!("../../luna-text/tests/fonts/cjk_subset.ttf"),
             ),
             (
-                "packages/web.package.toml",
+                "packages/web.package",
                 b"[package]\nplatform = \"web\"\nprofile = \"release\"\noutput = \"out/web.lpk\"\n\n\
                   [fonts]\nHans = [\"@fonts/cjk.ttf\"]\n",
             ),
@@ -284,9 +283,9 @@ fn a_package_is_named_by_its_file_name_and_asset_pack_finds_it_by_that_name() {
     let root = project(
         "package-names",
         &[
-            ("luna.toml", PROJECT),
-            ("packages/web.package.toml", web),
-            ("builds/linux.package.toml", linux),
+            ("luna.project", PROJECT),
+            ("packages/web.package", web),
+            ("builds/linux.package", linux),
         ],
     );
     for name in ["web", "linux"] {
@@ -298,17 +297,17 @@ fn a_package_is_named_by_its_file_name_and_asset_pack_finds_it_by_that_name() {
     let err = text(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{err}");
     assert!(
-        err.contains("no package is named `mac`") && err.contains("packages/web.package.toml"),
+        err.contains("no package is named `mac`") && err.contains("packages/web.package"),
         "{err}"
     );
 
     // The file names the package, so the package does not.
     let named = b"[package]\nname = \"web\"\nplatform = \"web\"\nprofile = \"release\"\n\
                   output = \"out/web.lpk\"\n";
-    std::fs::write(root.join("packages/web.package.toml"), named).unwrap();
+    std::fs::write(root.join("packages/web.package"), named).unwrap();
     let err = text(&tool(&root, &["pack", "web"]).stderr);
     assert!(
-        err.contains("packages/web.package.toml:2:1: unknown key `name`"),
+        err.contains("packages/web.package:2:1: unknown key `name`"),
         "{err}"
     );
 }
@@ -339,7 +338,7 @@ fn written_schemas(root: &Path) -> Vec<(String, serde_json::Value)> {
 
 /// A project with every engine module, its schemas and `.taplo.toml` written.
 fn engine_schemas(test: &str) -> PathBuf {
-    let root = project(test, &[("luna.toml", ENGINE)]);
+    let root = project(test, &[("luna.project", ENGINE)]);
     let out = tool(&root, &["schemas"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     root
@@ -475,37 +474,32 @@ fn violations(root: &Value, schema: &Value, value: &Value, at: &str, out: &mut V
     }
 }
 
-/// The repository's TOML files of luna's kinds, by path from the repository root, with the
-/// kind each one's name gives: `luna.toml`, `module.toml` and `<stem>.<kind>.toml`, but the
-/// docs' translation tables and the string tables, which have no schema.
-fn luna_files(repo: &Path) -> Vec<(String, String)> {
-    fn walk(dir: &Path, repo: &Path, out: &mut Vec<(String, String)>) {
+/// The repository's Luna files with schemas, by path from the repository root.
+fn luna_files(repo: &Path, kinds: &BTreeSet<&str>) -> Vec<(String, String)> {
+    fn walk(dir: &Path, repo: &Path, kinds: &BTreeSet<&str>, out: &mut Vec<(String, String)>) {
         for e in std::fs::read_dir(dir).unwrap() {
             let path = e.unwrap().path();
             let name = path.file_name().unwrap().to_str().unwrap().to_string();
             if path.is_dir() {
                 if !name.starts_with('.') && name != "target" && name != "node_modules" {
-                    walk(&path, repo, out);
+                    walk(&path, repo, kinds, out);
                 }
                 continue;
             }
             let kind = match name.as_str() {
-                "luna.toml" => "project",
-                "module.toml" => "module",
-                _ => match name.strip_suffix(".toml").and_then(|s| s.rsplit_once('.')) {
+                "luna.project" => "project",
+                "luna.module" => "module",
+                _ => match name.rsplit_once('.') {
                     Some((stem, kind))
                         if !stem.is_empty()
-                            && !kind.is_empty()
-                            && kind.chars().all(|c| c.is_ascii_lowercase()) =>
+                            && !matches!(kind, "project" | "module")
+                            && kinds.contains(kind) =>
                     {
                         kind
                     }
                     _ => continue,
                 },
             };
-            if kind == "docs" || kind == "strings" {
-                continue;
-            }
             let rel = path
                 .strip_prefix(repo)
                 .unwrap()
@@ -517,7 +511,7 @@ fn luna_files(repo: &Path) -> Vec<(String, String)> {
     }
     let mut out = Vec::new();
     for top in ["crates", "examples", "docs"] {
-        walk(&repo.join(top), repo, &mut out);
+        walk(&repo.join(top), repo, kinds, &mut out);
     }
     out.sort();
     out
@@ -525,7 +519,7 @@ fn luna_files(repo: &Path) -> Vec<(String, String)> {
 
 #[test]
 fn luna_asset_schemas_writes_schemas_and_a_taplo_config_when_missing() {
-    let root = project("schemas", &[("luna.toml", PROJECT)]);
+    let root = project("schemas", &[("luna.project", PROJECT)]);
     let out = tool(&root, &["schemas"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     let kinds: Vec<String> = written_schemas(&root).into_iter().map(|s| s.0).collect();
@@ -534,6 +528,25 @@ fn luna_asset_schemas_writes_schemas_and_a_taplo_config_when_missing() {
     }
     let taplo = std::fs::read_to_string(root.join(".taplo.toml")).expect(".taplo.toml");
     let config = luna_data::toml::parse(&taplo).unwrap().to_json();
+    let includes = config["include"].as_array().expect("top-level include");
+    for path in [
+        "Cargo.toml",
+        "luna.project",
+        "modules/paint/luna.module",
+        "scenes/demo.scene",
+        "packages/web.package",
+        "textures/checker.png.import",
+        "presets/props.preset",
+        "strings/en.strings",
+        "modules/paint/docs/zh-CN.docs",
+    ] {
+        assert!(
+            includes
+                .iter()
+                .any(|g| glob_matches(g.as_str().unwrap(), path)),
+            "{path} is outside Taplo's top-level include: {taplo}"
+        );
+    }
     let rules = config["rule"].as_array().expect("[[rule]] tables");
     assert_eq!(rules.len(), kinds.len(), "one rule per kind: {taplo}");
     let rule = |kind: &str| {
@@ -541,10 +554,10 @@ fn luna_asset_schemas_writes_schemas_and_a_taplo_config_when_missing() {
         let found = rules.iter().find(|r| r["schema"]["path"] == path.as_str());
         found.unwrap_or_else(|| panic!("no rule for {kind}: {taplo}"))["include"].clone()
     };
-    assert_eq!(rule("scene"), json!(["**/*.scene.toml"]));
-    assert_eq!(rule("project"), json!(["luna.toml"]));
-    assert_eq!(rule("module"), json!(["**/module.toml"]));
-    assert_eq!(rule("package"), json!(["**/*.package.toml"]));
+    assert_eq!(rule("scene"), json!(["**/*.scene"]));
+    assert_eq!(rule("project"), json!(["luna.project"]));
+    assert_eq!(rule("module"), json!(["**/luna.module"]));
+    assert_eq!(rule("package"), json!(["**/*.package"]));
     assert!(
         text(&out.stdout).contains("wrote .taplo.toml"),
         "{}",
@@ -562,7 +575,7 @@ fn luna_asset_finds_the_project_of_the_directory_it_runs_in() {
     let bad = b"[scene]\nid = \"5k6m7n8p9q\"\nTransform.scal = [2, 2, 2]\n";
     let root = project(
         "here",
-        &[("luna.toml", PROJECT), ("scenes/bad.scene.toml", bad)],
+        &[("luna.project", PROJECT), ("scenes/bad.scene", bad)],
     );
     let here = |args: &[&str]| {
         let mut tool = Command::new(env!("CARGO_BIN_EXE_luna-asset"));
@@ -571,7 +584,7 @@ fn luna_asset_finds_the_project_of_the_directory_it_runs_in() {
     let out = here(&["check"]);
     let err = text(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{err}");
-    assert!(err.contains("scenes/bad.scene.toml:3:11"), "{err}");
+    assert!(err.contains("scenes/bad.scene:3:11"), "{err}");
 
     let out = here(&["schemas"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
@@ -582,10 +595,10 @@ fn luna_asset_finds_the_project_of_the_directory_it_runs_in() {
 
 #[test]
 fn an_existing_taplo_config_is_left_alone() {
-    let own = b"# Our own rules.\n[[rule]]\ninclude = [\"luna.toml\"]\n";
+    let own = b"# Our own rules.\n[[rule]]\ninclude = [\"luna.project\"]\n";
     let root = project(
         "taplo-kept",
-        &[("luna.toml", PROJECT), (".taplo.toml", own)],
+        &[("luna.project", PROJECT), (".taplo.toml", own)],
     );
     let out = tool(&root, &["schemas"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
@@ -600,7 +613,7 @@ fn an_existing_taplo_config_is_left_alone() {
 
 #[test]
 fn a_project_schema_comes_from_the_project_type() {
-    let root = project("project-schema", &[("luna.toml", PROJECT)]);
+    let root = project("project-schema", &[("luna.project", PROJECT)]);
     let out = tool(&root, &["schemas"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     let schemas = written_schemas(&root);
@@ -717,25 +730,25 @@ fn schemas_use_only_keywords_common_to_drafts_4_to_2020_12() {
 }
 
 #[test]
-fn every_toml_file_of_the_repository_validates_against_its_kind_s_schema() {
+fn the_repository_s_luna_files_match_their_schemas() {
     let root = engine_schemas("schema-repository");
     let schemas = written_schemas(&root);
     let taplo = std::fs::read_to_string(root.join(".taplo.toml")).unwrap();
-    let config = luna_data::toml::parse(&taplo).unwrap().to_json();
-    let generated = config["rule"].as_array().unwrap().clone();
+    let generated = luna_data::toml::parse(&taplo).unwrap().to_json();
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
         .unwrap();
-    let files = luna_files(&repo);
+    let kinds = schemas.iter().map(|(kind, _)| kind.as_str()).collect();
+    let files = luna_files(&repo, &kinds);
     assert!(files.len() > 40, "{files:?}");
     let mut wrong = Vec::new();
     for (path, kind) in &files {
         // A file's patterns apply from its project's root, the directory of the nearest
-        // `luna.toml`, whose `.taplo.toml` is the one committed there, if any; else the
+        // `luna.project`, whose `.taplo.toml` is the one committed there, if any; else the
         // generated one's apply from the repository's root.
         let dir = (Path::new(path).ancestors().skip(1))
-            .find(|d| repo.join(d).join("luna.toml").is_file());
+            .find(|d| repo.join(d).join("luna.project").is_file());
         let rel = match dir {
             Some(d) if !d.as_os_str().is_empty() => {
                 path.strip_prefix(&format!("{}/", d.display())).unwrap()
@@ -745,14 +758,20 @@ fn every_toml_file_of_the_repository_validates_against_its_kind_s_schema() {
         let committed = dir
             .map(|d| repo.join(d).join(".taplo.toml"))
             .filter(|t| t.is_file());
-        let rules = match committed {
+        let config = match committed {
             Some(t) => {
                 let text = std::fs::read_to_string(t).unwrap();
-                let config = luna_data::toml::parse(&text).unwrap().to_json();
-                config["rule"].as_array().unwrap().clone()
+                luna_data::toml::parse(&text).unwrap().to_json()
             }
             None => generated.clone(),
         };
+        let included = config["include"]
+            .as_array()
+            .is_some_and(|globs| globs.iter().any(|g| glob_matches(g.as_str().unwrap(), rel)));
+        if !included {
+            wrong.push(format!("{path}: the top-level Taplo include misses {rel}"));
+        }
+        let rules = config["rule"].as_array().unwrap();
         let matched: Vec<&Value> = (rules.iter())
             .filter(|r| {
                 (r["include"].as_array().unwrap().iter())

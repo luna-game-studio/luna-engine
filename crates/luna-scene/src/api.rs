@@ -295,7 +295,7 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                           entries for its parts, `without`, `removed` for missing parts and \
                           `parent` for added entities. With `binary`, the binary form as a byte \
                           array, which also keeps outputs. With `path`, writes the tree to that \
-                          `<name>.scene.toml` (or a data kind's `<name>.<kind>.toml`) of the \
+                          `<name>.scene` (or a data kind's `<name>.<kind>`) of the \
                           project (`luna.assets`) instead and returns `{path, id}`: a file that \
                           exists is edited, so it keeps its id, its comments and the layout of \
                           what did not change; a new file gets the root's `luna-scene::AssetId` \

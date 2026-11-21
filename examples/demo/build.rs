@@ -26,11 +26,11 @@ fn main() {
             "counter_compiled.rs",
         );
         for manifest in [
-            "src/gate/module.toml",
-            "src/heap/module.toml",
-            "assets/modules/counter/module.toml",
-            "../../crates/luna-script/examples/orbit/module.toml",
-            "../gameplay/scripts/combat/module.toml",
+            "src/gate/luna.module",
+            "src/heap/luna.module",
+            "assets/modules/counter/luna.module",
+            "../../crates/luna-script/examples/orbit/luna.module",
+            "../gameplay/scripts/combat/luna.module",
         ] {
             luna_data::build::json(manifest);
         }

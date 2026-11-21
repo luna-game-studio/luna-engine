@@ -210,7 +210,7 @@ struct LunaHostV1 {
 };
 ```
 
-- **Manifest**: a sidecar `module.toml`, like Godot's `.gdextension` and Unreal's `.uplugin`. It holds:
+- **Manifest**: a sidecar `luna.module`, like Godot's `.gdextension` and Unreal's `.uplugin`. It holds:
   - `name`, `version` (semver), `abi = 1`
   - `dependencies = [{name, version_req}]`
   - `reloadable = true|false`

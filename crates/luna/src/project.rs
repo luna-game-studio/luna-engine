@@ -1,4 +1,4 @@
-//! The project file, `luna.toml`: the modules a game runs, the directories its native and
+//! The project file, `luna.project`: the modules a game runs, the directories its native and
 //! script modules are found in, its first scene, its languages and their fonts, and the settings
 //! `luna.assets` applies (module singletons, importer defaults). A pack holds it as `luna.json`.
 //! [`run_project`] builds the App from it and runs it.
@@ -106,7 +106,7 @@ pub struct Fonts {
     pub full: bool,
 }
 
-/// A project file (`luna.toml`): its `[project]` table, with what the other tables give. Its
+/// A project file (`luna.project`): its `[project]` table, with what the other tables give. Its
 /// directory is the project root, which every asset path is relative to.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
@@ -320,7 +320,7 @@ impl Project {
         Ok(Project::from_item(&self.model(), tags)?.cpu)
     }
 
-    /// Reads the project file at `path`, which is named `luna.toml`, for the build's built-in
+    /// Reads the project file at `path`, which is named `luna.project`, for the build's built-in
     /// feature tags; its directory is the root. A pack (`.lpk`) is a packaged build's project
     /// instead ([`Project::from_pack`]), mapped natively rather than read into memory.
     pub fn open(path: impl AsRef<Path>) -> Result<Project, String> {
@@ -374,11 +374,11 @@ impl Project {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn read_source_path(path: &Path) -> Result<(), String> {
-        if path.file_name().is_some_and(|n| n == "luna.toml") {
+        if path.file_name().is_some_and(|n| n == "luna.project") {
             return Ok(());
         }
         Err(format!(
-            "{} is no project file: a project is the file luna.toml in its root directory",
+            "{} is no project file: a project is the file luna.project in its root directory",
             path.display()
         ))
     }
@@ -396,7 +396,7 @@ impl Project {
             .map_err(|e| format!("{}:{}", path.display(), lines(&e)))?;
         let mut project = Project::from_item_for(&file, tags, package_tags)
             .map_err(|e| format!("{}:{e}", path.display()))?;
-        // `luna.toml` alone names the current directory's.
+        // `luna.project` alone names the current directory's.
         let root = path.parent().filter(|p| !p.as_os_str().is_empty());
         project.root = root.unwrap_or(Path::new(".")).to_path_buf();
         Ok(project)
@@ -514,7 +514,8 @@ impl Project {
             .with_project(self.model())
             .with_packs(self.packs.clone())
             .with_static_modules(statics)
-            .with_contract_dir(self.cache_dir().join("contracts"));
+            .with_contract_dir(self.cache_dir().join("contracts"))
+            .with_deferred_repairs();
         let added = app
             .add_module(luna_scene::SceneModule)
             .and_then(|()| app.add_module(assets));
@@ -531,29 +532,59 @@ impl Project {
                 find(name).unwrap()(&mut app).map_err(|e| format!("adding `{name}`: {e}"))?;
             }
         }
-        self.languages_and_fonts(&mut app)?;
+        let deferred_fonts = luna_scene::AssetsModule::prepare_startup_imports(
+            &app.registry,
+            self.fonts
+                .values()
+                .flat_map(|entry| &entry.fonts)
+                .map(String::as_str),
+        );
+        if !self.languages.is_empty() {
+            let tags: Vec<&str> = self.languages.iter().map(String::as_str).collect();
+            luna_i18n::set_languages(&mut app.registry, &tags);
+        }
+        self.load_fonts(&mut app, &deferred_fonts, false)?;
         self.name_libraries(&mut app, &libraries)?;
         self.load_modules(&mut app, natives_to_load)?;
+        luna_scene::AssetsModule::finish_startup_scan(&app.registry);
+        if !deferred_fonts.is_empty() {
+            self.load_fonts(&mut app, &deferred_fonts, true)?;
+        }
         self.load_main_scene(&mut app)?;
         Ok(app)
     }
 
-    /// Writes `languages` and `[fonts]` to `luna.i18n`, each font loaded through `luna.assets`
-    /// and so held from the start.
-    fn languages_and_fonts(&self, app: &mut App) -> Result<(), String> {
+    /// Holds the project's fonts from startup. A font with a duplicate id waits for the scan
+    /// to repair it; then its group is written in the project's order.
+    fn load_fonts(
+        &self,
+        app: &mut App,
+        deferred: &BTreeMap<&str, Option<u64>>,
+        repaired: bool,
+    ) -> Result<(), String> {
         let w = &mut app.registry;
-        if !self.languages.is_empty() {
-            let tags: Vec<&str> = self.languages.iter().map(String::as_str).collect();
-            luna_i18n::set_languages(w, &tags);
-        }
         for (key, fonts) in &self.fonts {
+            if repaired
+                && !fonts
+                    .fonts
+                    .iter()
+                    .any(|font| deferred.contains_key(font.as_str()))
+            {
+                continue;
+            }
             let mut entities = Vec::new();
             for font in &fonts.fonts {
+                let override_id = deferred.get(font.as_str()).copied();
+                if override_id.is_some() && !repaired {
+                    continue;
+                }
                 let loaded = match Reference::parse(font) {
-                    Ok(Reference::Asset { path, id, .. }) => match id {
-                        Some(id) => luna_scene::load_asset(w, id.bits(), &path),
-                        None => luna_scene::load_path(w, &path),
-                    },
+                    Ok(Reference::Asset { path, id, .. }) => {
+                        match override_id.unwrap_or_else(|| id.map(|id| id.bits())) {
+                            Some(id) => luna_scene::load_asset(w, id, &path),
+                            None => luna_scene::load_path(w, &path),
+                        }
+                    }
                     _ => Err("not a font reference".into()),
                 };
                 let e = loaded.map_err(|e| format!("loading `{font}` of `[fonts]` {key}: {e}"))?;
@@ -656,7 +687,7 @@ impl Project {
     }
 
     /// The path and the manifest of the module of `section`, read for `tags`: `module.json`
-    /// of its directory in [`Project::packs`] when there are any, else its `module.toml` below
+    /// of its directory in [`Project::packs`] when there are any, else its `luna.module` below
     /// the root.
     pub(crate) fn manifest_of<T: AsRef<str>>(
         &self,
@@ -796,7 +827,7 @@ impl Project {
             }
         }
         let file = match self.packs.is_empty() {
-            true => "module.toml",
+            true => "luna.module",
             false => "module.json",
         };
         let mut found = Vec::new();

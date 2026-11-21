@@ -68,7 +68,7 @@ pub fn library_dir(root: &Path, profile: &str) -> PathBuf {
     root.join(".luna-cache").join("libraries").join(profile)
 }
 
-/// The `[module."<name>"]` tables of project `project` (the model of `luna.toml`), read with
+/// The `[module."<name>"]` tables of project `project` (the model of `luna.project`), read with
 /// their `when` tables for `tags`: `form` is the form of a release build, `interpreted` when a
 /// table names none. A debug build also defaults to `interpreted` unless a matching `when`
 /// table names a form. Errors start with their `line:col`.
@@ -164,9 +164,9 @@ fn read<T: AsRef<str>>(project: &Item, tags: &[T]) -> Result<Vec<ModuleSection>,
 }
 
 /// The path of the manifest of `section`'s module from the project root:
-/// `<path>/module.toml`, or `<path>/module.json` in a pack (`json`).
+/// `<path>/luna.module`, or `<path>/module.json` in a pack (`json`).
 pub fn module_manifest_path(section: &ModuleSection, json: bool) -> String {
-    let file = if json { "module.json" } else { "module.toml" };
+    let file = if json { "module.json" } else { "luna.module" };
     match section.path.as_str() {
         "" => file.to_string(),
         dir => format!("{dir}/{file}"),
@@ -185,7 +185,7 @@ pub fn module_manifest(
     let dir = if dir.is_empty() { "." } else { dir };
     let Some(file) = file else {
         return Err(format!(
-            "[module.\"{name}\"]: `{dir}` holds no `module.toml`"
+            "[module.\"{name}\"]: `{dir}` holds no `luna.module`"
         ));
     };
     let named = file

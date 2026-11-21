@@ -1,6 +1,6 @@
 # Compiled JavaScript modules
 
-> The engine compiles JavaScript with `luna-js2rs` and links the generated Rust with `luna-js-rt`. Native scripts run on V8 and Web scripts run in the browser. Native games can link compiled functions into the executable or load shared module libraries. Web builds link modules into Wasm. Project and module manifests use `luna.toml` and `module.toml`, and packs carry JSON manifests. The sections below record the design history. [Scripting guide](../guides/scripting.md) · [ADR 0057](../adr/0057-extract-luna-js-and-restore-native-v8.md)
+> The engine compiles JavaScript with `luna-js2rs` and links the generated Rust with `luna-js-rt`. Native scripts run on V8 and Web scripts run in the browser. Native games can link compiled functions into the executable or load shared module libraries. Web builds link modules into Wasm. Project and module manifests use `luna.project` and `luna.module`, and packs carry JSON manifests. The sections below record the design history. [Scripting guide](../guides/scripting.md) · [ADR 0057](../adr/0057-extract-luna-js-and-restore-native-v8.md)
 
 Resolves the design ticket #401 of map #396 (requirement R12, with R1.2, R3, R6 and R8.3). The nine decisions it turns into a design are those of #400; the evidence is the research of #397 ([engine contract](../research/script-language-engine-contract.md), "contract §n"), #398 ([prior art](../research/script-language-prior-art.md), "prior art §n") and #399 ([backends](../research/script-language-backends.md), "backends §n"), and the earlier [AOT research](../research/scripting-aot.md) ("AOT §n") whose prototype B (`research/scripting-aot/ts2rs`) the compiler grows from. Written against [`scripting.md`](scripting.md) as built (S1–S13), [`modules.md`](modules.md) (ABI 2.5), [`paradigm.md`](paradigm.md) §2, §3.4, §9, §12 and ADRs 0022, 0023, 0024 and 0028. Decision records: ADR 0042, ADR 0043, ADR 0044. Slices: [`compiled-scripts-slices/`](compiled-scripts-slices/) (T1–T9, §17).
 
@@ -8,7 +8,7 @@ Today a script module is TypeScript that luna transforms with oxc and runs on Qu
 
 Files are shown in today's Luna File syntax (the project's `[module]` sections, the build report, the hot update). Map #406 replaces that syntax with a well-known format; these files take whatever it settles, with the same fields.
 
-*Superseded by ADR 0045 and ADR 0046* ([`luna-files.md`](luna-files.md)): the project's `[module <name>]` sections are `[module."<name>"]` tables of `luna.toml` whose `path` names the module's directory (§6 there); a manifest is `module.toml`, with `script = "<entry>.ts"` for a script or mixed module, read by `luna_tsc::build("module.toml")` (§7); provided tables are declared with `api()` in TypeScript and `luna_abi::api!` in Rust instead of `api/<table>.luna` (§9); the build report is `report.json`, the hot update and contract files JSON (§10); module docs are Markdown operations and declaration docs (§8). The fields are those shown here.
+*Superseded by ADR 0045 and ADR 0046* ([`luna-files.md`](luna-files.md)): the project's `[module <name>]` sections are `[module."<name>"]` tables of `luna.project` whose `path` names the module's directory (§6 there); a manifest is `luna.module`, with `script = "<entry>.ts"` for a script or mixed module, read by `luna_tsc::build("luna.module")` (§7); provided tables are declared with `api()` in TypeScript and `luna_abi::api!` in Rust instead of `api/<table>.luna` (§9); the build report is `report.json`, the hot update and contract files JSON (§10); module docs are Markdown operations and declaration docs (§8). The fields are those shown here.
 
 *Revised by ADR 0050–0053* ([`js-engine.md`](js-engine.md), #461): the compiler reads JavaScript as tools emit it, of which TypeScript stripped by luna's transform is one source, so "TypeScript" below means the JavaScript the runtime loads; the interpreter is `luna-js`, luna's own engine, natively and for sandboxed code on the web, where this document says QuickJS-NG, from the switch on; V8 is removed by that design's first slice; compile on save (§8) gives way to the typed tier, and the signed hot update (§10) is not built. §18 holds the revision and what happens to T4–T9.
 
@@ -22,7 +22,7 @@ Files are shown in today's Luna File syntax (the project's `[module]` sections, 
 6. **Boundaries copy, by type.** Interpreted code enters a compiled function through its **checked entry** (arguments that are not the compiled types run the interpreted body instead); compiled code calls compiled code directly (**typed entry**) and interpreted code through a **trampoline**. Records, arrays and maps live in a per-call arena; a captured `let` that compiled code writes is a luna-owned **module cell**. Compiled code holds no reference into QuickJS-NG's heap (§4).
 7. **One host table.** A module library speaks the C ABI (2.6) through the table every hot module gets; `luna-app` serves it for its own hot modules and for `luna.script`'s calls through one trait, so a binary that links many modules has one table (§5).
 8. **A mixed module is one crate.** Hand-written Rust and the Rust generated from TypeScript under one `luna_module!`: one manifest, one contract (either part declares into it, from one layout description), calls both ways, re-entry inside the module, one fault scope, one reload (§6).
-9. **Projects list their modules.** `luna.toml` names each of the game's modules with its form per build; `luna-module build` builds each compiled module as its own shared library natively and links them into the one wasm module on the web, registered before the scripts that need them; types come from contract files at build time. In development, **compile on save**: the new source runs interpreted at once and the rebuilt library is linked when it lands; V8 is removed. A shipped compiled module takes a signed **hot update** of its source: changed functions run interpreted (§7–§10).
+9. **Projects list their modules.** `luna.project` names each of the game's modules with its form per build; `luna-module build` builds each compiled module as its own shared library natively and links them into the one wasm module on the web, registered before the scripts that need them; types come from contract files at build time. In development, **compile on save**: the new source runs interpreted at once and the rebuilt library is linked when it lands; V8 is removed. A shipped compiled module takes a signed **hot update** of its source: changed functions run interpreted (§7–§10).
 10. **Equal, and checked.** Every module test runs interpreted and compiled with equal snapshot hashes, events and faults; every interpreted run of a module that ships compiled uses `luna.math`; a differential fuzzer and a test262 subset cover the admitted constructs; gates are calibrated on the test machine (Intel Core i5-14490F, Intel Arc B580) (§11, §14).
 
 ## 1. Concepts
@@ -162,7 +162,7 @@ Each function of a compiled module is `compiled`, `interpreted` (with a reason) 
 5. **emitter**: one Rust function per compiled TypeScript function, the generated layout structs, the dispatch tables, the site table and the library's description (§5.3), written to `OUT_DIR/luna_compiled.rs`.
 6. **report** (§2.4).
 
-`luna_tsc::build("module.toml")` in a crate's `build.rs` runs it and prints `cargo:rerun-if-changed` for every file it read.
+`luna_tsc::build("luna.module")` in a crate's `build.rs` runs it and prints `cargo:rerun-if-changed` for every file it read.
 
 ### 3.2 JavaScript semantics in Rust
 
@@ -469,9 +469,9 @@ JSON, as every descriptor of the ABI: `luna_tsc` version, `build` (the build id)
 ```text
 examples/mixed/armor/
   Cargo.toml   crate luna-example-armor: cdylib + rlib, feature linked, build-dependency luna-tsc
-  module.toml  the manifest, name = "game.armor"
+  luna.module  the manifest, name = "game.armor"
   armor.ts     the TypeScript part (entry file)
-  build.rs     luna_tsc::build("module.toml")
+  build.rs     luna_tsc::build("luna.module")
   src/lib.rs   the Rust part and luna_module!
   src/script.rs  Rust functions TypeScript calls
 ```
@@ -483,7 +483,7 @@ luna_abi::layout! {
     pub struct Armor = "game.armor::Armor" { reduction: f32 }
 }
 pub mod script;
-luna_abi::luna_module!(ArmorRust, manifest = "module.toml", script = "armor.ts");
+luna_abi::luna_module!(ArmorRust, manifest = "luna.module", script = "armor.ts");
 ```
 
 `script = "armor.ts"` includes `OUT_DIR/luna_compiled.rs` and wires `luna_module_compiled`, `luna_module_call` and the compiled id range. A TypeScript-only module that is compiled gets the same crate generated in `.luna-cache/modules/<module>/` with an empty Rust part (§7.2).
@@ -541,7 +541,7 @@ Load: the Rust part's `load(host)` (through `luna.script`'s scope), then the Typ
 
 ### 7.1 The module list
 
-`luna.toml` gains a `[module."<name>"]` table per module of the game's own, beside `[project]`, `[singleton."…"]` and `[importer."…"]`:
+`luna.project` gains a `[module."<name>"]` table per module of the game's own, beside `[project]`, `[singleton."…"]` and `[importer."…"]`:
 
 ```toml
 [project]
@@ -562,7 +562,7 @@ path = "modules/armor"
 form = "compiled"
 ```
 
-- `path` is the module's directory, which holds its `module.toml`, relative to the project root. `form` is `interpreted` (the default) or `compiled`; a `when.<tag>` table (`web`, `native`, `debug`, `release` or any tag) overrides it per build with the feature tags the project already has.
+- `path` is the module's directory, which holds its `luna.module`, relative to the project root. `form` is `interpreted` (the default) or `compiled`; a `when.<tag>` table (`web`, `native`, `debug`, `release` or any tag) overrides it per build with the feature tags the project already has.
 - A Rust-only module (`build = native`) is listed the same way, without `form`.
 - `module_dirs` is still scanned, for modules dropped in (mods); a module with a `[module."…"]` table is not looked for there.
 - Dependencies stay `requires` and `uses.apis` in each manifest. Modules load in dependency order, as `load_module_dirs` already retries them.
@@ -965,7 +965,7 @@ T2 kept recursion interpreted because compiled code's native stack has no limit 
 - **The corpus** is `crates/luna-tsc/tests/emitted/<tool>/<module>/`, built by TypeScript 7.0.2 and esbuild 0.28.2: each module's files as the tool wrote them, with their `.js.map`.
   - **The examples**: `counter`, `orbit`, `spin`, `turret` and `game.combat`, each module's file and its test file, in `tsc-es2020`, `tsc-es2022` and `esbuild-es2020`; and `counter`, which uses `?.` and `??`, also in `tsc-es2019` and `esbuild-es2019`, where the tools write the operators out. A test runs a module from a copy of the example's directory with the tool's files in place of the TypeScript.
   - **The forms the examples do not hold**, four small modules whose TypeScript is in the corpus's `src/`: `ops` (the operators written out), `enums` (an enum of the reader's file, one it exports and one imported from another file) and `computed` (an enum with a computed member and one with a string member, read from another file: both readers run interpreted with the same reason in either tool's shape) in `tsc-es2019` and `esbuild-es2019`, and `bundle` (two files that each declare a `count`) in `esbuild-bundle`. The tests of the forms read these files, not transcriptions: `ops` compiles to the same Rust as its TypeScript through luna's transform, `enums` to the same Rust as with the members' numbers written out, and it runs with the same result in both forms.
-  - **The record.** `emitted.toml` lists each tool's version, command and modules, and each module's source directory and files; `build.sh` beside it runs the commands from the repository's root, and reproduced the ES2020 and ES2022 files byte for byte. A test holds the record to the corpus: every directory has exactly the files the record says a tool wrote, and each source map names the TypeScript it was built from. The versions and commands themselves are what no test can check. `tsc` takes `--noCheck`, since luna's declarations are not on its path and the check changes nothing it emits.
+  - **The record.** `emitted.corpus` lists each tool's version, command and modules, and each module's source directory and files; `build.sh` beside it runs the commands from the repository's root, and reproduced the ES2020 and ES2022 files byte for byte. A test holds the record to the corpus: every directory has exactly the files the record says a tool wrote, and each source map names the TypeScript it was built from. The versions and commands themselves are what no test can check. `tsc` takes `--noCheck`, since luna's declarations are not on its path and the check changes nothing it emits.
   - Every example compiles to the same report as its TypeScript, per tool: `counter` 4 functions compiled and 2 interpreted, `orbit` 1 and 2, `spin` 1 and 1, `turret` 3 and 2, `game.combat` 0 and 3, with the same reasons. Each passes `check_script_module` (its contract, docs and capabilities, and its tests in both forms with equal hashes).
   - With T4 every callback and helper of the examples compiles, in the TypeScript and in each tool's output alike: `counter` 5 functions compiled and 1 interpreted, `orbit` 2 and 1, `spin` 1 and 1, `turret` 4 and 1, `game.combat` 2 and 1, the one interpreted being `load` by rule; `the_example_modules_built_by_tsc_and_esbuild_compile_as_their_typescript_does` checks it. At ES2019, ES2020 and ES2022 the tools keep T4's constructs as written (object spread, `for…of`, `try`, `new Map`), so what they change is `var`, `void 0` and the operators written out, which the fuzzer writes over T4's constructs too and the 20 seeds compare.
   - At ES2020 and ES2022 the tools write none of the forms above for the examples: they strip the types, and esbuild also gathers the exports in a list and writes numbers its own way (`4294967295`, `1e4`). TypeScript 7 has no ES5 target.

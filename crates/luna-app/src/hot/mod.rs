@@ -36,7 +36,7 @@ pub(crate) enum Source {
 
 /// A hot module as the App's module list sees it.
 pub(crate) struct HotModule {
-    /// From its `module.toml` or JSON form, with `build` set by the host.
+    /// From its `luna.module` or JSON form, with `build` set by the host.
     manifest: ModuleManifest,
     source: Source,
     code: Option<Arc<Code>>,
@@ -127,7 +127,7 @@ impl Module for HotModule {
         }
     }
 
-    /// The `*.strings.toml` files in `strings/` beside the library and its manifest.
+    /// The `*.strings` files in `strings/` beside the library and its manifest.
     fn strings(&self) -> Vec<crate::StringsFile> {
         let Source::File(path) = &self.source else {
             return Vec::new();
@@ -138,7 +138,7 @@ impl Module for HotModule {
         };
         let mut files: Vec<PathBuf> = read
             .filter_map(|e| Some(e.ok()?.path()))
-            .filter(|p| p.to_string_lossy().ends_with(".strings.toml"))
+            .filter(|p| p.to_string_lossy().ends_with(".strings"))
             .collect();
         files.sort();
         files.into_iter().map(crate::StringsFile::File).collect()

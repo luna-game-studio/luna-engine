@@ -4,7 +4,7 @@ Research for issue #522 (map #396). It builds on the layout map #406 settled ([`
 
 Givens from the user (2026-11-16, not reopened here): a game holds several modules, each with scripts, possibly a Rust part, and its own assets, plus game-level assets; one directory holds modules imported from outside and peripheral extensions, like Godot's `addons/`; imported modules may arrive as TypeScript source; luna may scaffold a TypeScript project for a module or a game but never fetches or runs the tool; one module contract for engine, gameplay and third-party code (ADR 0010); JavaScript is first-class.
 
-Notes: researched 2026-11-16 and 17. luna is read at `t-proj` (a branch of `map-396` at `09cec096`) and, for the files map #406 changed since, at `main` (`09da17f6`); a path with `main:` in front is read there (`git show main:<path>`), and `t-noxc:` likewise. Other engines and tools are cited from their official documentation and source (§Sources gives the versions), by a short name and a page or file; nothing was built or run. "Derived" marks a conclusion drawn from the cited facts rather than stated by a source. A package manager or registry for luna is out of scope; §5.10 notes where one would plug in. In luna's vocabulary a **Package** is a build description (`<name>.package.toml`) and a **Plugin** a named set of modules enabled together (`GLOSSARY.md`), so this note says **addon** for a module brought in from outside, never "package".
+Notes: researched 2026-11-16 and 17. luna is read at `t-proj` (a branch of `map-396` at `09cec096`) and, for the files map #406 changed since, at `main` (`09da17f6`); a path with `main:` in front is read there (`git show main:<path>`), and `t-noxc:` likewise. Other engines and tools are cited from their official documentation and source (§Sources gives the versions), by a short name and a page or file; nothing was built or run. "Derived" marks a conclusion drawn from the cited facts rather than stated by a source. A package manager or registry for luna is out of scope; §5.10 notes where one would plug in. In luna's vocabulary a **Package** is a build description (`<name>.package`) and a **Plugin** a named set of modules enabled together (`GLOSSARY.md`), so this note says **addon** for a module brought in from outside, never "package".
 
 ## TL;DR
 
@@ -13,7 +13,7 @@ Notes: researched 2026-11-16 and 17. luna is read at `t-proj` (a branch of `map-
 - **Among the engines, imported code is a plain directory of the project, except in Unity.** Godot's `addons/` is a convention, installed as source from a zip, edited in place, with no record of origin or version and no updater; GDExtensions load by presence and editor plugins by a list in `project.godot`. Unreal project plugins are folders under `Plugins/`, enabled in `.uproject`. Cocos extensions are folders under `extensions/`. Unity alone resolves packages through `manifest.json` and a committed `packages-lock.json`, keeps registry packages immutable in a cache, and makes a package editable by copying it into `Packages/` ("embedding"). Deno's `vendor/` is the middle way: dependencies copied into the repository and committed, "for patching or otherwise modifying" (§2).
 - **Tooling-only code is a declared property of the code unit**, not of its location: Unreal module `Type` (`Editor`, `Developer` never in shipping builds), Unity's `Editor` folders and Editor-only asmdefs, Godot's `EditorPlugin` class absent from export templates (yet an addon's files still export unless filtered) (§2, §3).
 - **Generated and committed split the same way everywhere:** caches and build output (`.godot/`, `Library/`, `temp/`, `Intermediate/`, `DerivedDataCache/`, `node_modules/`, `out/`) are ignored; descriptors, sidecars, locks and the copied third-party sources are committed (§3).
-- **Proposal** (§5): one directory per game holding `luna.toml`; game assets in `assets/`; the game's modules in `modules/`; addons in `addons/`, listed in `luna.toml` like the game's own modules (one contract, so one listing) with an `enabled` key; generated declarations stay in `.luna-cache/types/`, never committed. A TypeScript module is its own small TypeScript project whose output goes into `js/` inside the module, so a module stays one self-contained directory; a game-level solution `tsconfig.json` references them and one base config holds the settings through `${configDir}`; the scaffold writes both. Modules share types through luna's generated declarations (and, if wanted, type-only files erased at emit); plain JavaScript helpers stay inside a module, copied or bundled by the author's tool, because modules meet only through data and API tables. Authors need no `.d.ts` of their own, and luna reads none. A module declares itself tooling-only in its manifest, and the cook leaves it out. luna's scan skips `node_modules/` and `build/`, and the cook ships `.js` only.
+- **Proposal** (§5): one directory per game holding `luna.project`; game assets in `assets/`; the game's modules in `modules/`; addons in `addons/`, listed in `luna.project` like the game's own modules (one contract, so one listing) with an `enabled` key; generated declarations stay in `.luna-cache/types/`, never committed. A TypeScript module is its own small TypeScript project whose output goes into `js/` inside the module, so a module stays one self-contained directory; a game-level solution `tsconfig.json` references them and one base config holds the settings through `${configDir}`; the scaffold writes both. Modules share types through luna's generated declarations (and, if wanted, type-only files erased at emit); plain JavaScript helpers stay inside a module, copied or bundled by the author's tool, because modules meet only through data and API tables. Authors need no `.d.ts` of their own, and luna reads none. A module declares itself tooling-only in its manifest, and the cook leaves it out. luna's scan skips `node_modules/` and `build/`, and the cook ships `.js` only.
 - **Open for the user** (§6): the addons directory's name; whether a game may share plain JavaScript between modules; whether a Rust part may arrive prebuilt; whether luna records where an addon came from; whether the scaffold gives JavaScript modules editor types.
 
 ## Sources
@@ -40,14 +40,14 @@ Notes: researched 2026-11-16 and 17. luna is read at `t-proj` (a branch of `map-
 
 ### 1.1 The project root and what it scans
 
-- **The project is `luna.toml`; its directory is the project root**, and every asset path is relative to it (`main:docs/design/luna-files.md` §6; `GLOSSARY.md` "Project"). `[project]` holds `modules` (engine modules and plugins linked into the binary, in load order) and `module_dirs`; one `[module."<name>"]` table per module of the game's own holds `path` (the module's directory) and `form` (`interpreted`, `compiled` or `jit`, with `when` overrides per build) (`main:docs/design/luna-files.md` §6 and "As built (F4)"; `docs/design/compiled-scripts.md` §7.7).
-- **Two ways a module reaches a project.** A `[module."…"]` table names it; or it lies below a `module_dirs` directory, every `module.toml` there loading, sorted and retried until dependencies resolve, for "modules dropped in (mods)" that run interpreted (`docs/design/compiled-scripts.md` §7.1; `main:docs/design/luna-files.md` §7.3; ADR 0043 Consequences: "`module_dirs` is still scanned for dropped-in modules, which run interpreted").
-- **The scan lists every file below the root except `.luna-cache/`, `target/` and dot-directories**, and reads and hashes each file whose size or time changed (`main:crates/luna-scene/src/index.rs:416-460`). A `.toml` file is luna's only when its name is `luna.toml`, `module.toml` or `<stem>.<kind>.toml` (`main:docs/design/luna-files.md` §3.1). Derived: a `node_modules/` directory of a TypeScript tool under the root would be walked, read and hashed on the first scan, since nothing skips it.
-- **The two example games differ in where the root is.** `examples/demo` keeps `luna.toml` in `assets/`, below the Rust crate (`main:examples/demo/assets/luna.toml`, its own modules in `assets/modules/`); `examples/gameplay` keeps `luna.toml` beside `Cargo.toml` and its script module in `scripts/combat/` (`main:examples/gameplay/luna.toml`). Neither layout is prescribed by a design.
+- **The project is `luna.project`; its directory is the project root**, and every asset path is relative to it (`main:docs/design/luna-files.md` §6; `GLOSSARY.md` "Project"). `[project]` holds `modules` (engine modules and plugins linked into the binary, in load order) and `module_dirs`; one `[module."<name>"]` table per module of the game's own holds `path` (the module's directory) and `form` (`interpreted`, `compiled` or `jit`, with `when` overrides per build) (`main:docs/design/luna-files.md` §6 and "As built (F4)"; `docs/design/compiled-scripts.md` §7.7).
+- **Two ways a module reaches a project.** A `[module."…"]` table names it; or it lies below a `module_dirs` directory, every `luna.module` there loading, sorted and retried until dependencies resolve, for "modules dropped in (mods)" that run interpreted (`docs/design/compiled-scripts.md` §7.1; `main:docs/design/luna-files.md` §7.3; ADR 0043 Consequences: "`module_dirs` is still scanned for dropped-in modules, which run interpreted").
+- **The scan lists every file below the root except `.luna-cache/`, `target/` and dot-directories**, and reads and hashes each file whose size or time changed (`main:crates/luna-scene/src/index.rs:416-460`). A `.toml` file is luna's only when its name is `luna.project`, `luna.module` or `<stem>.<kind>` (`main:docs/design/luna-files.md` §3.1). Derived: a `node_modules/` directory of a TypeScript tool under the root would be walked, read and hashed on the first scan, since nothing skips it.
+- **The two example games differ in where the root is.** `examples/demo` keeps `luna.project` in `assets/`, below the Rust crate (`main:examples/demo/assets/luna.project`, its own modules in `assets/modules/`); `examples/gameplay` keeps `luna.project` beside `Cargo.toml` and its script module in `scripts/combat/` (`main:examples/gameplay/luna.project`). Neither layout is prescribed by a design.
 
 ### 1.2 A module is one directory
 
-- **Files.** `module.toml` names the entry (`script = "turret.ts"`) or the library (`library = "counter"`, `<prefix>counter.<ext>` beside the manifest) (`main:docs/design/luna-files.md` §7.1, §7.2). Beside it sit the module's docs directory (`docs = "docs"`: one Markdown file per entry and one `<lang>.docs.toml` per language, §8), its string tables (`strings/<lang>.strings.toml`, §3.1), its API locks (`api/<table>.lock.json`, §9.4) and its tests (`*.test.ts`, `docs/design/scripting.md` §4.3). A mixed module is a crate: `Cargo.toml`, `module.toml`, the script entry, `build.rs` and the Rust part in `src/` (`docs/design/compiled-scripts.md` §6.1; `main:examples/mixed/armor/`).
+- **Files.** `luna.module` names the entry (`script = "turret.ts"`) or the library (`library = "counter"`, `<prefix>counter.<ext>` beside the manifest) (`main:docs/design/luna-files.md` §7.1, §7.2). Beside it sit the module's docs directory (`docs = "docs"`: one Markdown file per entry and one `<lang>.docs` per language, §8), its string tables (`strings/<lang>.strings`, §3.1), its API locks (`api/<table>.lock.json`, §9.4) and its tests (`*.test.ts`, `docs/design/scripting.md` §4.3). A mixed module is a crate: `Cargo.toml`, `luna.module`, the script entry, `build.rs` and the Rust part in `src/` (`docs/design/compiled-scripts.md` §6.1; `main:examples/mixed/armor/`).
 - **Imports stop at the directory.** "A module is one directory: imports are `luna`, contract modules and relative paths inside the directory; anything else is a load error, so modules meet only through data and API tables (paradigm rule 9)" (`docs/design/scripting.md` §4.3). A module imports another module only by name, as its **contract module**, and only when it requires it (§5.6); the contract module exports that module's component and channel handles and API tables, not its functions (§5.11). Derived: no plain JavaScript function crosses from one module to another at run time; a helper two modules share is either in both or behind an API table, whose entries take and return records (§5.12).
 - **Assets are referenced by id.** `"@cube.lvgm#14xjzccnr6"` is "the asset with that id; the path is a hint the writer keeps current" (`main:docs/design/luna-files.md` §4.3), and the scan repairs moved descriptions and duplicate ids (`main:crates/luna-scene/src/index.rs:416-418`). Derived: a module directory moved or copied into another project keeps its references valid, and two copies of one module in one project would have one of each pair of ids rewritten by the repair.
 - **One contract for every module.** "Everything else (renderer, physics, …, a game's features, script hosts and their scripts, third-party extensions) is a Module under one contract"; a separate plugin or extension unit "with its own manifest (Unreal plugins, GDExtension beside modules)" was rejected, and "A Plugin stays a bundle of modules" (ADR 0010). `GLOSSARY.md`: "An extension is a Module someone else wrote."
@@ -216,7 +216,7 @@ Derived from §1–§3:
 2. **Output goes where the runtime reads.** Puerts writes into `Content/JavaScript`, roblox-ts into `out/` that Rojo maps, Cocos into its library. luna reads a module's JavaScript from the module's directory and nowhere else (§1.2), so the tool's output must land inside the module.
 3. **The engine's declarations are generated by the engine and kept out of version control** (Cocos's `temp/`), extended by a small committed `tsconfig.json`. luna does this already (`.luna-cache/types/tsconfig.json`, §1.3). Puerts's `Typing/` is the counter-example, with no stated rule.
 4. **No engine has imported code reach the game without a list,** except by plain presence (Godot's runtime addons and GDExtensions, luna's `module_dirs`). Where a list exists it is in the project file (Godot's `editor_plugins/enabled`, Unreal's `.uproject`, Unity's `manifest.json`).
-5. **Copying into the repository is the lock when there is no package manager** (Godot, Deno's `vendor/`, Unity's embedded packages, Unreal's project plugins). Version records live in the imported unit's own descriptor (`plugin.cfg` `version`, `.uplugin` `VersionName`, `package.json` `version`), which luna's `module.toml` already has (`name`, `version`, `requires`, `abi`).
+5. **Copying into the repository is the lock when there is no package manager** (Godot, Deno's `vendor/`, Unity's embedded packages, Unreal's project plugins). Version records live in the imported unit's own descriptor (`plugin.cfg` `version`, `.uplugin` `VersionName`, `package.json` `version`), which luna's `luna.module` already has (`name`, `version`, `requires`, `abi`).
 6. **Tooling-only is declared by the code unit's author** (Unreal module `Type`, Unity asmdef platforms, Godot's `EditorPlugin`), and the build leaves it out; Godot's addons show the cost of not doing so: editor files export unless filtered.
 7. **Hand-written declarations are for code that has none** (an untyped JavaScript library). Every luna module has declarations generated from its registration (§1.3), so a module needs none of its own to be typed by others.
 
@@ -227,21 +227,21 @@ It adds to `luna-files.md` and does not replace it: the files, kinds and formats
 ### 5.1 The tree
 
 ```text
-my-game/                          the project root, luna.toml's directory, and the repository root
-  luna.toml                       the project: engine modules, a [module."<name>"] table per module of the game's own and per addon
+my-game/                          the project root, luna.project's directory, and the repository root
+  luna.project                       the project: engine modules, a [module."<name>"] table per module of the game's own and per addon
   .gitignore                      written by the scaffold (§5.8)
   .taplo.toml                     written by `luna-asset schemas`, committed (as the demo's)
-  assets/                         the game's own assets: scenes, prefabs, data assets, sources with their .import.toml, presets, fonts
-  strings/                        the game's string tables (<lang>.strings.toml)
-  packages/                       build descriptions (web.package.toml, linux.package.toml)
+  assets/                         the game's own assets: scenes, prefabs, data assets, sources with their .import, presets, fonts
+  strings/                        the game's string tables (<lang>.strings)
+  packages/                       build descriptions (web.package, linux.package)
   modules/                        the game's own modules, one directory each
     combat/                       a JavaScript module
-      module.toml                 script = "combat.js"
+      luna.module                 script = "combat.js"
       combat.js  rules.js  combat.test.js
       docs/  strings/  api/       as today (luna-files §3.1, §8, §9.4)
-      prefabs/zone.scene.toml     the module's own assets, referenced by id
+      prefabs/zone.scene     the module's own assets, referenced by id
     turret/                       a TypeScript module
-      module.toml                 script = "js/turret.js"
+      luna.module                 script = "js/turret.js"
       tsconfig.json               { "extends": "../../tsconfig.base.json" }
       .gitignore                  /js/
       ts/turret.ts  ts/aim.ts  ts/turret.test.ts
@@ -249,7 +249,7 @@ my-game/                          the project root, luna.toml's directory, and t
       docs/  …
     armor/                        a module with a Rust part: a crate
       Cargo.toml  build.rs  src/lib.rs  src/script.rs
-      module.toml  armor.js       (or tsconfig.json, ts/ and js/ as in turret)
+      luna.module  armor.js       (or tsconfig.json, ts/ and js/ as in turret)
   addons/                         modules from outside, one directory each, as received
     tween/                        JavaScript
     pathfinding/                  TypeScript source: tsconfig.json, ts/, and js/ once built
@@ -265,14 +265,14 @@ my-game/                          the project root, luna.toml's directory, and t
   build/                          packs, each package's `output`
 ```
 
-- **One root.** `luna.toml`, `Cargo.toml` and the solution `tsconfig.json` sit side by side, so `luna-js2rs`'s "nearest directory holding `luna.toml`" (`main:docs/design/luna-files.md` "As built (F4)"), cargo's workspace root and `tsc -b` all start from the same place; `examples/gameplay` already has this shape and `examples/demo` does not (§1.1). Asset paths begin with `assets/`, `modules/<name>/` or `addons/<name>/`; references resolve by id, so the paths are hints (§1.2).
+- **One root.** `luna.project`, `Cargo.toml` and the solution `tsconfig.json` sit side by side, so `luna-js2rs`'s "nearest directory holding `luna.project`" (`main:docs/design/luna-files.md` "As built (F4)"), cargo's workspace root and `tsc -b` all start from the same place; `examples/gameplay` already has this shape and `examples/demo` does not (§1.1). Asset paths begin with `assets/`, `modules/<name>/` or `addons/<name>/`; references resolve by id, so the paths are hints (§1.2).
 - **`assets/` is a convention**, as Bevy's default `assets` is (§2.8): the scan covers the whole root, and nothing in luna depends on the name.
 - **The scan skips `node_modules/` and `build/`** as it skips `target/` (one rule in `luna-scene/src/index.rs:416-460`): a TypeScript tool's dependencies are tens of thousands of files that are no assets, and packs are outputs. This is the only change the tree needs from the scan.
 
 ### 5.2 The game's modules and addons are listed the same way
 
 - Every module of the game and every addon has a `[module."<name>"]` table with its `path`, as the game's own modules have today (§1.1). One contract (ADR 0010) means one listing: an addon differs from the game's own module only by the directory it sits in.
-- **A new key `enabled`** (default `true`) keeps a module in the project but unloaded, the persistent form of `module.disable`, which changes the running App only (`docs/design/modules.md` capability table; derived: nothing writes it to `luna.toml`). With `when` it is per build (`[module."debug_overlay".when.release] enabled = false`), through the mechanism every project table already has (`main:docs/design/luna-files.md` §2.6). The cook leaves a module that is not enabled for the package's tags out of the pack.
+- **A new key `enabled`** (default `true`) keeps a module in the project but unloaded, the persistent form of `module.disable`, which changes the running App only (`docs/design/modules.md` capability table; derived: nothing writes it to `luna.project`). With `when` it is per build (`[module."debug_overlay".when.release] enabled = false`), through the mechanism every project table already has (`main:docs/design/luna-files.md` §2.6). The cook leaves a module that is not enabled for the package's tags out of the pack.
 - `module_dirs` keeps its job: modules dropped into a shipped game (mods), found by presence and run interpreted (ADR 0043). `addons/` is not a `module_dirs` directory, so that imported code loads only when the project lists it, as Godot's editor plugins, Unreal's plugins and Unity's packages do (§4 item 4), and so that it can take a `form` and be compiled.
 - **A Plugin** (several modules enabled together) arrives as one directory of `addons/` with its modules below it, one table each; its TypeScript modules' one-line `tsconfig.json` then reaches the base one level further up (`../../../tsconfig.base.json`).
 
@@ -303,7 +303,7 @@ luna reads the `.js` file a manifest names and the files it imports inside the m
 - **Modules do not reference each other.** What one module sees of another is its contract module, typed by the `<module>.d.ts` luna generates (§1.3) and mapped by `paths`, which leaves the emitted specifier (`"game.combat"`) as written for luna to resolve (§2.7). Each module therefore builds alone, in any order, which also matches how `luna-module` builds compiled libraries (`docs/design/compiled-scripts.md` §7.2).
 - **The generated `.luna-cache/types/tsconfig.json` carries types only**: `noLib`, `paths`, `types: []`, `strict`, `moduleResolution: "bundler"`, target and module. `noEmit` and `allowImportingTsExtensions` leave it: they were for luna reading `.ts`, and `allowImportingTsExtensions` makes an emitting project an error (TS5096, §2.7).
 - **Why not one project per game.** It is what Godot, Cocos, Puerts and roblox-ts do (§4 item 1), and luna does not forbid it: a game may compile everything with one `tsconfig.json`, emitting each `.js` beside its `.ts`, or bundle with esbuild. The scaffold does not choose it because one project's output either leaves the modules (an `outDir`) or mixes generated files with committed ones in every module directory, and because an addon that arrives as TypeScript source brings a project of its own (§5.5). Per module, the scaffold's choice costs `composite` (declarations are emitted into `js/`, where nothing reads them) and one line per module.
-- **JavaScript modules have no TypeScript files at all**: `module.toml`, the `.js` files, tests and docs.
+- **JavaScript modules have no TypeScript files at all**: `luna.module`, the `.js` files, tests and docs.
 
 ### 5.4 Sharing between modules
 
@@ -314,7 +314,7 @@ luna reads the `.js` file a manifest names and the files it imports inside the m
 
 | Part | Arrives as | The game does |
 |---|---|---|
-| manifest | `module.toml` (`name`, `version`, `requires`, `abi`) | lists it in `luna.toml` |
+| manifest | `luna.module` (`name`, `version`, `requires`, `abi`) | lists it in `luna.project` |
 | scripts | `.js` with maps; or TypeScript source (`tsconfig.json`, `ts/`), with or without a built `js/` | for TypeScript: a reference in the solution, and its `tsconfig.json` is the game's one line (§5.3) |
 | Rust part | a crate (`Cargo.toml`, `src/`); or a prebuilt library beside the manifest | a crate joins the game's workspace (§5.6); a prebuilt library runs natively only (§6 question 3) |
 | assets, docs, string tables, API locks | files in its directory, as for any module | nothing: referenced by id, cooked when referenced |
@@ -325,7 +325,7 @@ luna reads the `.js` file a manifest names and the files it imports inside the m
 - **Enable, disable**: `enabled` (§5.2).
 - **Update**: replace the directory. Version control shows what changed upstream and what the game had changed; `requires` and `abi` are checked at load as for any module.
 - **Remove**: delete the directory and its table; its contract file stays in `.luna-cache` until that is cleared (`main:docs/design/luna-files.md` §10.1).
-- **Locked by being committed.** The copy in the repository is the version the game runs, as in Godot and Deno's `vendor/` (§4 item 5); `module.toml`'s `version` says which it is.
+- **Locked by being committed.** The copy in the repository is the version the game runs, as in Godot and Deno's `vendor/` (§4 item 5); `luna.module`'s `version` says which it is.
 - **Edited in place** freely: it is the game's copy. Two copies of one addon in one project are a mistake luna's scan repairs by giving one of each pair of asset ids a new id (§1.2), which the add command should refuse.
 
 ### 5.6 Rust parts
@@ -343,7 +343,7 @@ luna reads the `.js` file a manifest names and the files it imports inside the m
 
 | Committed | Generated, ignored |
 |---|---|
-| `luna.toml`, `assets/` with every `.import.toml`, `strings/`, `packages/` | `.luna-cache/` (declarations included), `linked-modules/` |
+| `luna.project`, `assets/` with every `.import`, `strings/`, `packages/` | `.luna-cache/` (declarations included), `linked-modules/` |
 | every module and addon directory, as written or received | each TypeScript module's `js/` (its own `.gitignore`) |
 | `tsconfig.json`, `tsconfig.base.json`, each module's `tsconfig.json` and `.gitignore`, `types/` | `node_modules/` |
 | `Cargo.toml`, `Cargo.lock`, `src/` | `target/` |
@@ -356,14 +356,14 @@ luna reads the `.js` file a manifest names and the files it imports inside the m
 
 ### 5.9 What the scaffold writes
 
-- **For a game**: `luna.toml`, `.gitignore` (`.luna-cache/`, `linked-modules/`, `target/`, `node_modules/`, `build/`), `assets/`, `modules/`, `addons/`, `packages/`; with TypeScript, `tsconfig.json` (solution, no references yet) and `tsconfig.base.json`.
-- **For a JavaScript module**: `modules/<name>/module.toml`, `<name>.js` exporting `load`, `<name>.test.js`, `docs/`, and the `[module."…"]` table.
+- **For a game**: `luna.project`, `.gitignore` (`.luna-cache/`, `linked-modules/`, `target/`, `node_modules/`, `build/`), `assets/`, `modules/`, `addons/`, `packages/`; with TypeScript, `tsconfig.json` (solution, no references yet) and `tsconfig.base.json`.
+- **For a JavaScript module**: `modules/<name>/luna.module`, `<name>.js` exporting `load`, `<name>.test.js`, `docs/`, and the `[module."…"]` table.
 - **For a TypeScript module**: the same with `ts/<name>.ts`, `ts/<name>.test.ts`, `tsconfig.json`, `.gitignore`, `script = "js/<name>.js"`, and the module's reference in the solution.
 - It never fetches or runs a tool (ADR 0055).
 
 ### 5.10 Where a package manager would plug in
 
-A registry client would do what §5.5's add and update steps do, from a name and a version instead of a directory, and would record what it fetched (name, version, source, hash) in a lock file of luna's generated JSON (`luna-files.md` §10), committed beside `luna.toml` as Unity's `packages-lock.json` and Deno's `deno.lock` are. Nothing in §5.1–§5.9 depends on it.
+A registry client would do what §5.5's add and update steps do, from a name and a version instead of a directory, and would record what it fetched (name, version, source, hash) in a lock file of luna's generated JSON (`luna-files.md` §10), committed beside `luna.project` as Unity's `packages-lock.json` and Deno's `deno.lock` are. Nothing in §5.1–§5.9 depends on it.
 
 ### 5.11 What changes in luna, for the design
 
@@ -373,7 +373,7 @@ A registry client would do what §5.5's add and update steps do, from a name and
 - Cook: ship `.js` only from module directories (and maps where the design decides).
 - Declarations: the generated `tsconfig.json` loses `noEmit` and `allowImportingTsExtensions`; every tool that loads the project writes `.luna-cache/types/`.
 - Scaffold: the game, JavaScript module and TypeScript module of §5.9, and the add step of §5.5.
-- Examples: `examples/demo` moves `luna.toml` to its crate root, and the examples follow §5.1, JavaScript first (`t-noxc:docs/design/js-syntax.md` §17.2).
+- Examples: `examples/demo` moves `luna.project` to its crate root, and the examples follow §5.1, JavaScript first (`t-noxc:docs/design/js-syntax.md` §17.2).
 
 ## 6. Open questions for the user
 

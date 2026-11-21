@@ -1,4 +1,4 @@
-//! The import pipeline of `luna.assets`. A source and its description `<source>.import.toml`
+//! The import pipeline of `luna.assets`. A source and its description `<source>.import`
 //! (its kind table `[import]` with `id`, `importer`, `preset` and the importer's settings
 //! component, `when` tables for builds, then `[[entity]]` entries over the importer's output)
 //! become an asset entity: the settings resolve in a fixed order, the importer's `scan` names the
@@ -18,15 +18,15 @@ use crate::assets::{
     SOURCE_BLOB,
 };
 use crate::database::{
-    self, Importer, Shared, Watched, find, held, load_asset, load_file, load_path, lock, normalize,
-    read, stat_of,
+    self, Database, Importer, Shared, Watched, find, held, load_asset, load_file, load_path, lock,
+    normalize, read, stat_of,
 };
-use crate::index::{self, fnv1a_128, is_source};
+use crate::index::{self, fnv1a_128};
 use crate::scene::{AssetId, Name, load_into, resolve_refs, root_of, save, spawn_tree};
 use crate::{Empty, cache};
 
-/// The end of an import description's name: `<source>.import.toml`.
-pub(crate) const DESCRIPTION: &str = ".import.toml";
+/// The end of an import description's name: `<source>.import`.
+pub(crate) const DESCRIPTION: &str = ".import";
 
 /// The description of source `path`.
 pub(crate) fn description_path(path: &str) -> String {
@@ -233,7 +233,7 @@ fn preset_settings(
     let root = lock(db).root.clone();
     if index::kind_of_name(&path) != Some("preset") {
         return Err(CapError::InvalidArgs(format!(
-            "{file}: `preset` names `{path}`, which is no preset (`<name>.preset.toml`)"
+            "{file}: `preset` names `{path}`, which is no preset (`<name>.preset`)"
         )));
     }
     let bytes = read(&root, &path)?;
@@ -331,7 +331,7 @@ fn importer_defaults(
     };
     let (file, from) = match package {
         Some((from, file)) => (Some(file), from),
-        None => (project, "luna.toml".to_string()),
+        None => (project, "luna.project".to_string()),
     };
     let tags = luna_app::tags(registry);
     let table = file.map(|f| crate::assets::table_of(&f, "importer", name, &tags));
@@ -441,7 +441,8 @@ fn dependencies(
                 hash
             }
             "asset" => {
-                let e = match is_source(&dep) {
+                let is_source = lock(db).is_source(&dep);
+                let e = match is_source {
                     true => import(registry, db, &dep, None, None, false)?.0,
                     false => load_path(registry, &dep).map_err(CapError::Failed)?,
                 };
@@ -497,7 +498,7 @@ pub(crate) fn used(registry: &Registry, entries: &[Item]) -> Vec<(String, AssetR
 }
 
 /// The lowercase extension of `path`.
-fn extension(path: &str) -> String {
+pub(crate) fn extension(path: &str) -> String {
     let name = path.rsplit('/').next().unwrap_or(path);
     name.rsplit_once('.')
         .map_or(String::new(), |(_, e)| e.to_ascii_lowercase())
@@ -584,6 +585,16 @@ fn is_current(held: Option<&Asset>, planned: &Asset, force: bool, wanted: Wanted
     wanted == Wanted::Asset && !force && held == Some(planned)
 }
 
+fn source_root(db: &Database, path: &str) -> Result<String, CapError> {
+    if db.is_source(path) {
+        Ok(db.root.clone())
+    } else {
+        Err(CapError::InvalidArgs(format!(
+            "`{path}` is not an import source"
+        )))
+    }
+}
+
 /// Imports source `path` (relative to the project root) through its description: `bytes`, else
 /// the file, are imported by the importer the description names, with its resolved settings and
 /// the dependencies its scan names, unless the asset or the import cache already holds that
@@ -650,12 +661,10 @@ pub(crate) fn reload(
 ) -> Result<(), CapError> {
     let (root, unchanged) = {
         let d = lock(db);
+        let root = source_root(&d, path)?;
         let w = d.watched.get(&id);
         let same = w.is_some_and(|w| w.files.iter().all(|(f, s)| stat_of(&d.root, f) == *s));
-        (
-            d.root.clone(),
-            w.and_then(|w| w.cached.clone()).filter(|_| same),
-        )
+        (root, w.and_then(|w| w.cached.clone()).filter(|_| same))
     };
     let cached =
         unchanged.and_then(|(key, parts)| Some((key, cache::read(&root, id, key, false)?, parts)));
@@ -737,10 +746,19 @@ fn scene(
     Ok((scene, asset, !from_cache, watched))
 }
 
-/// The name of the importer of source `path`: its description's, else its extension's.
+/// The importer named by a source's description or extension. Packs use the extension.
 pub(crate) fn importer_name(registry: &Registry, db: &Shared, path: &str) -> Option<String> {
+    let root = {
+        let d = lock(db);
+        if let Some(entry) = d.mounts.iter().rev().find_map(|p| p.get_path(path)) {
+            return match entry.kind {
+                "import" => Some(d.importer_of(&extension(path))?.name().to_string()),
+                _ => None,
+            };
+        }
+        source_root(&d, path).ok()?
+    };
     let file = description_path(path);
-    let root = lock(db).root.clone();
     let named = read(&root, &file).ok().and_then(|bytes| {
         let ids = |p: &str| database::id_by_path(registry, p);
         let text = String::from_utf8_lossy(&bytes);
@@ -768,7 +786,7 @@ fn plan(
     let file = description_path(path);
     let (root, has_files) = {
         let d = lock(db);
-        (d.root.clone(), d.has_files())
+        (source_root(&d, path)?, d.has_files())
     };
     let desc = match read(&root, &file) {
         Ok(b) => {
@@ -840,11 +858,11 @@ fn plan(
             let text = index::write_toml(None, &new).map_err(CapError::Failed)?;
             database::write(&root, &file, text.as_bytes())?;
         }
-        if has_files && d.index.id(path) != Some(id) {
+        if has_files && d.index.id(path, &d.data_kinds) != Some(id) {
             d.refresh(&file);
             d.save_index();
         }
-        if d.index.id(path) != Some(id) {
+        if d.index.id(path, &d.data_kinds) != Some(id) {
             d.imported.insert(id, path.to_string());
             d.revision += 1;
         }
@@ -989,8 +1007,11 @@ pub(crate) fn watch(registry: &mut Registry, db: &Shared) {
         if stub == Some(Asset::UNLOADED) {
             continue;
         }
-        let remapped = lock(db).remapped.contains_key(&id);
-        let done = match (is_source(&path), found) {
+        let (remapped, is_source) = {
+            let d = lock(db);
+            (d.remapped.contains_key(&id), d.is_source(&path))
+        };
+        let done = match (is_source, found) {
             // Its files are its remap's: it shows that payload again.
             (_, Some(e)) if remapped => database::reload_remap(registry, db, id, e),
             (_, None) if remapped => {

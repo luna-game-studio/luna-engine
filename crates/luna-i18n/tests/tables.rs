@@ -23,10 +23,7 @@ source = "87e8621085cbb69a"
 fn menu(test: &str) -> luna_app::App {
     app_with(
         test,
-        &[
-            ("strings/en.strings.toml", EN),
-            ("strings/zh-CN.strings.toml", ZH),
-        ],
+        &[("strings/en.strings", EN), ("strings/zh-CN.strings", ZH)],
     )
 }
 
@@ -83,16 +80,13 @@ fn zh_zh_hans_zh_sg_and_zh_hans_cn_reach_zh_cn() {
 fn a_posix_tag_is_refused_naming_its_bcp47_form() {
     let root = project(
         "posix",
-        &[
-            ("strings/en.strings.toml", EN),
-            ("strings/zh_CN.strings.toml", ZH),
-        ],
+        &[("strings/en.strings", EN), ("strings/zh_CN.strings", ZH)],
     );
     start_log();
     let mut app = app(&root);
     assert_eq!(
         logged(),
-        ["luna.i18n: strings/zh_CN.strings.toml: write the language as zh-CN"]
+        ["luna.i18n: strings/zh_CN.strings: write the language as zh-CN"]
     );
     let refused = luna_i18n::set_language(&mut app.registry, "zh_CN").unwrap_err();
     assert_eq!(
@@ -105,10 +99,10 @@ fn a_posix_tag_is_refused_naming_its_bcp47_form() {
 #[test]
 fn a_table_named_zh_or_zh_hans_is_refused_naming_zh_cn() {
     for tag in ["zh", "zh-Hans", "zh-cn"] {
-        let file = format!("strings/{tag}.strings.toml");
+        let file = format!("strings/{tag}.strings");
         let root = project(
             &format!("spelling-{tag}"),
-            &[("strings/en.strings.toml", EN), (&file, ZH)],
+            &[("strings/en.strings", EN), (&file, ZH)],
         );
         start_log();
         let app = app(&root);
@@ -137,7 +131,7 @@ fn a_project_id_replaces_the_same_module_id() {
     let root = project(
         "replace",
         &[(
-            "strings/en.strings.toml",
+            "strings/en.strings",
             "[game.hud.title]\ntext = \"Heads-up\"\n",
         )],
     );
@@ -147,7 +141,7 @@ fn a_project_id_replaces_the_same_module_id() {
         &mut app,
         &root,
         "game.hud",
-        &[("hud/strings/en.strings.toml", hud)],
+        &[("hud/strings/en.strings", hud)],
     );
     assert_eq!(text(&app.registry, "game.hud.title"), "Heads-up");
     assert_eq!(text(&app.registry, "game.hud.ammo"), "Ammo");
@@ -163,9 +157,9 @@ fn a_module_id_outside_its_prefix_is_refused_with_its_position() {
         &mut app,
         &root,
         "game.hud",
-        &[("hud/strings/en.strings.toml", hud)],
+        &[("hud/strings/en.strings", hud)],
     );
-    let file = root.join("hud/strings/en.strings.toml");
+    let file = root.join("hud/strings/en.strings");
     assert_eq!(
         logged(),
         [format!(
@@ -190,11 +184,11 @@ options.sound = { text = "Sound" }
 text = "Keys"
 "#;
     start_log();
-    let app = app_with("nest", &[("strings/en.strings.toml", en)]);
+    let app = app_with("nest", &[("strings/en.strings", en)]);
     assert_eq!(
         logged(),
         [
-            "luna.i18n: strings/en.strings.toml:8:1: [\"hud.keys\"] is one key with dots in it; \
+            "luna.i18n: strings/en.strings:8:1: [\"hud.keys\"] is one key with dots in it; \
           write [hud.keys]"
         ]
     );
@@ -247,10 +241,7 @@ source = "923910ae231f594f"
 text = "{value}%"
 source = "37a2bc9172b6fd67"
 "#;
-    let files = [
-        ("strings/en.strings.toml", en),
-        ("strings/zh-CN.strings.toml", zh),
-    ];
+    let files = [("strings/en.strings", en), ("strings/zh-CN.strings", zh)];
     let mut app = app_with("stale", &files);
     switch(&mut app, "zh-CN");
     assert_eq!(text(&app.registry, "menu.start"), "开始");
@@ -278,7 +269,7 @@ fn a_static_module_table_embedded_as_json_is_read() {
         let StringsFile::Embedded(path, json) = file else {
             panic!("a static module embeds its tables");
         };
-        assert!(path.ends_with(".strings.toml"), "{path}");
+        assert!(path.ends_with(".strings"), "{path}");
         assert!(json.starts_with('{'), "{path} is embedded as JSON: {json}");
     }
     let mut app = app_with("static", &[]);
@@ -291,7 +282,7 @@ fn a_static_module_table_embedded_as_json_is_read() {
 #[test]
 fn the_project_tables_are_read_from_the_root_and_from_a_mounted_pack() {
     use luna_scene::{AssetsModule, Pack, PackEntry, SceneModule, write_pack};
-    let root = project("pack", &[("strings/en.strings.toml", EN)]);
+    let root = project("pack", &[("strings/en.strings", EN)]);
     let zh = r#"{"menu":{"start":{"source":"87e8621085cbb69a","text":"开始"}}}"#;
     let pack = write_pack(vec![PackEntry {
         id: 0,

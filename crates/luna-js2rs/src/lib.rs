@@ -383,7 +383,7 @@ fn refuse_eval<'a>(
 }
 
 /// Compiles, in the `build.rs` of a module crate of Rust and JavaScript, the JavaScript of the
-/// script module whose `module.toml` is `manifest` (a path from the crate's directory), typed
+/// script module whose `luna.module` is `manifest` (a path from the crate's directory), typed
 /// against the crate's Rust part as
 /// [`rust::read`] reads it from `src/` and, when the environment names a directory of contract
 /// files in `LUNA_CONTRACTS` (as `luna-module build` does) or else those of the project the
@@ -505,14 +505,14 @@ pub struct Sources {
     pub imports: Vec<String>,
 }
 
-/// The JavaScript entry named by `[module].script` in the module's `module.toml`.
+/// The JavaScript entry named by `[module].script` in the module's `luna.module`.
 pub fn entry(path: &Path) -> Result<String, String> {
     entry_for(path, &host_tags())
 }
 
 /// [`entry`] for a project's active feature tags.
 pub fn entry_for(path: &Path, tags: &[impl AsRef<str>]) -> Result<String, String> {
-    let (_, entry) = manifest_fields(path, &read_text(path)?, tags)?;
+    let (_, entry) = manifest_fields(path, &read_manifest(path)?, tags)?;
     Ok(entry)
 }
 
@@ -525,7 +525,7 @@ pub fn sources(path: &Path) -> Result<Sources, String> {
 /// [`sources`] for a project's active feature tags.
 pub fn sources_for(path: &Path, tags: &[impl AsRef<str>]) -> Result<Sources, String> {
     let manifest = path.display().to_string();
-    let text = read_text(path)?;
+    let text = read_manifest(path)?;
     let (name, entry) = manifest_fields(path, &text, tags)?;
     let dir = path
         .parent()
@@ -632,7 +632,7 @@ fn requests(path: &str, text: &str) -> Result<Vec<String>, String> {
 }
 
 /// The contracts of `imports`, which module `name` in `dir` imports, from the contract files in
-/// `contracts`, or else those of the project `dir` is in (the nearest `luna.toml` at or above
+/// `contracts`, or else those of the project `dir` is in (the nearest `luna.project` at or above
 /// it: a project nested in another uses its own). Adds the lines for cargo: a rerun when a file
 /// read changes, or the project file or its contracts directory, or, with no project, `dir`,
 /// where one would go. A project whose contract files are not written yet (a fresh clone) types
@@ -743,6 +743,16 @@ fn diagnostic_lines(errors: Vec<Diagnostic>) -> String {
         .join("\n")
 }
 
+fn read_manifest(path: &Path) -> Result<String, String> {
+    if path.file_name().is_none_or(|name| name != "luna.module") {
+        return Err(format!(
+            "{}: a script module's manifest is named luna.module",
+            path.display()
+        ));
+    }
+    read_text(path)
+}
+
 fn manifest_fields(
     path: &Path,
     text: &str,
@@ -778,7 +788,7 @@ fn manifest_fields(
 
 fn project_file(dir: &Path) -> Option<PathBuf> {
     dir.ancestors()
-        .map(|d| d.join("luna.toml"))
+        .map(|d| d.join("luna.project"))
         .find(|p| p.is_file())
 }
 
@@ -819,7 +829,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("lib")).unwrap();
         let write = |p: &str, t: &str| std::fs::write(dir.join(p), t).unwrap();
         write(
-            "module.toml",
+            "luna.module",
             "[module]\nname = 't.build'\nversion = '0.1.0'\nscript = 'm.js'\n",
         );
         write(
@@ -833,7 +843,12 @@ mod tests {
              export function twice(x) { return [x].length + one; }\n",
         );
         write("lib/one.js", "export const one = 1;\n");
-        let lines = super::build_at(&dir.join("module.toml"), None, &dir, None).unwrap();
+        let old = dir.join("module.toml");
+        std::fs::copy(dir.join("luna.module"), &old).unwrap();
+        let why = super::build_at(&old, None, &dir, None).unwrap_err();
+        assert!(why.contains("luna.module"), "{why}");
+
+        let lines = super::build_at(&dir.join("luna.module"), None, &dir, None).unwrap();
         // With no project above it, the directory a project file would be in is watched.
         let watched = format!("cargo:rerun-if-changed={}", dir.display());
         assert!(lines.contains(&watched), "{lines:?}");

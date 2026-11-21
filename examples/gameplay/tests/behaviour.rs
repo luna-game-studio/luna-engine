@@ -15,7 +15,7 @@ use luna_mcp::server::Bridge;
 use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 
-const ZONE: &str = include_str!("../damage_zone.scene.toml");
+const ZONE: &str = include_str!("../damage_zone.scene");
 
 /// An entity file's TOML as the JSON `scene.load` takes.
 fn json_of(text: &str) -> Value {
@@ -132,7 +132,7 @@ fn numbers(v: Value) -> Value {
 
 #[test]
 fn text_to_binary_to_text_gives_the_same_text() {
-    let example = "docs/design/assets-examples/modules/combat/damage_zone.scene.toml";
+    let example = "docs/design/assets-examples/modules/combat/damage_zone.scene";
     let example = std::fs::read_to_string(workspace().join(example)).unwrap();
     assert_eq!(ZONE, example, "the zone is the design's example");
     let mut app = engine();
@@ -147,7 +147,7 @@ fn text_to_binary_to_text_gives_the_same_text() {
 }
 
 /// The JavaScript module's manifest.
-const SCRIPT: &str = "scripts/combat/module.toml";
+const SCRIPT: &str = "scripts/combat/luna.module";
 
 fn script_app() -> App {
     let mut app = engine();
@@ -215,8 +215,8 @@ fn install_hot(dir: &str) -> PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     let module = dir.join(format!("combat.{}", std::env::consts::DLL_EXTENSION));
     std::fs::copy(built, &module).unwrap();
-    let manifest = workspace().join("examples/hot-gameplay/module.toml");
-    std::fs::copy(manifest, dir.join("module.toml")).unwrap();
+    let manifest = workspace().join("examples/hot-gameplay/luna.module");
+    std::fs::copy(manifest, dir.join("luna.module")).unwrap();
     let docs = workspace().join("examples/hot-gameplay/docs");
     luna_app::testing::install_docs(&docs, &dir.join("docs"));
     module
@@ -395,10 +395,10 @@ fn every_code_block_of_the_gameplay_guide_is_an_excerpt_of_the_examples() {
     let sources = [
         "examples/gameplay/src/lib.rs",
         "examples/gameplay/tests/behaviour.rs",
-        "examples/gameplay/damage_zone.scene.toml",
+        "examples/gameplay/damage_zone.scene",
         "examples/hot-gameplay/src/lib.rs",
-        "examples/hot-gameplay/module.toml",
-        "examples/gameplay/scripts/combat/module.toml",
+        "examples/hot-gameplay/luna.module",
+        "examples/gameplay/scripts/combat/luna.module",
         "examples/gameplay/scripts/combat/combat.js",
         "crates/luna-capi/tests/c/gameplay.c",
     ]

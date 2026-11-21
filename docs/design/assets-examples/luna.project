@@ -3,13 +3,12 @@
 [project]
 name = "Luna demo"
 version = "0.1.0"
-main_scene = "@demo.scene.toml#4nqfxpn5nv"
+main_scene = "@demo.scene#4nqfxpn5nv"
 modules = [
     "luna.platform",
     "luna.scene",
     "luna.assets",
     "luna.renderer",
-    "luna.resource",
     "luna.render_import",
     "luna.physics",
     "luna.physics_hair",
@@ -21,20 +20,10 @@ modules = [
 ]
 # Native and script modules: each module's manifest is found below these directories.
 module_dirs = ["modules"]
-# English and Simplified Chinese, from strings/en.strings.toml and strings/zh-CN.strings.toml.
-languages = ["en", "zh-CN"]
-
-# The face Chinese text draws in, held from the start; a package cuts it to its tables.
-[fonts]
-zh-CN = ["@fonts/NotoSansCJKsc-Regular-subset.woff2#kzxwez5rts"]
 
 [singleton."luna.script"]
 # Agents drive the demo, so they may run code in it.
 ScriptSettings = { eval = 1 }
-
-[singleton."luna.script".when.debug]
-# A saved script file reloads its module while the demo runs.
-ScriptSettings = { watch_ms = 250 }
 
 # Default import settings for every image in the project.
 [importer."luna.render_import.image"]
@@ -42,9 +31,3 @@ ImageImport = { max_size = 4096 }
 
 [importer."luna.render_import.image".when.web]
 ImageImport = { max_size = 2048 }
-
-# The demo's own script module, compiled in a release build: natively its library from
-# `luna-demo module build --release`, on the web linked in.
-[module."example.counter_js"]
-path = "modules/counter"
-form = "compiled"

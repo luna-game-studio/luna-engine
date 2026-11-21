@@ -26,7 +26,7 @@ modules = ["luna.scene", "luna.assets", "luna.resource", "luna.renderer", "luna.
 const PACKAGE: &str = r#"[package]
 platform = "linux"
 profile = "release"
-include = ["@a.scene.toml#q5p7tre7gk", "@b.scene.toml#6x7v05xdyj"]
+include = ["@a.scene#q5p7tre7gk", "@b.scene#6x7v05xdyj"]
 output = "switch.lpk"
 "#;
 
@@ -79,33 +79,33 @@ fn pack() -> &'static Path {
         let _ = std::fs::remove_dir_all(&root);
         let sphere = include_bytes!(concat!(env!("OUT_DIR"), "/sphere.lvgm"));
         let files: [(&str, Vec<u8>); 10] = [
-            ("luna.toml", PROJECT.into()),
-            ("packages/linux.package.toml", PACKAGE.into()),
+            ("luna.project", PROJECT.into()),
+            ("packages/linux.package", PACKAGE.into()),
             ("texture.png", png(2048)),
             (
-                "texture.png.import.toml",
+                "texture.png.import",
                 "[import]\nid = \"w84e430t70\"\nimporter = \"luna.render_import.image\"\n".into(),
             ),
             ("sphere.lvgm", sphere.to_vec()),
             (
-                "sphere.lvgm.import.toml",
-                include_str!("../assets/sphere.lvgm.import.toml").into(),
+                "sphere.lvgm.import",
+                include_str!("../assets/sphere.lvgm.import").into(),
             ),
             (
-                "mat_a.material.toml",
+                "mat_a.material",
                 material_file("e4k62kd2pa", "[0.69, 0.03, 0.02, 1]").into(),
             ),
             (
-                "mat_b.material.toml",
+                "mat_b.material",
                 material_file("34ymbsdj8c", "[0.02, 0.17, 0.69, 1]").into(),
             ),
             (
-                "a.scene.toml",
-                scene_file("q5p7tre7gk", "@mat_a.material.toml#e4k62kd2pa").into(),
+                "a.scene",
+                scene_file("q5p7tre7gk", "@mat_a.material#e4k62kd2pa").into(),
             ),
             (
-                "b.scene.toml",
-                scene_file("6x7v05xdyj", "@mat_b.material.toml#34ymbsdj8c").into(),
+                "b.scene",
+                scene_file("6x7v05xdyj", "@mat_b.material#34ymbsdj8c").into(),
             ),
         ];
         for (path, bytes) in files {
@@ -159,19 +159,19 @@ fn shared_resident(app: &App) -> bool {
 #[test]
 fn returning_to_a_scene_within_the_idle_time_reads_nothing() {
     let mut app = packaged();
-    let a = load_scene(&mut app, "a.scene.toml");
+    let a = load_scene(&mut app, "a.scene");
     after(&mut app, 1_000);
     let first = stats(&mut app);
     // Each switch leaves a frame between the scenes, so a sweep sees the shared assets warm.
     app.registry.despawn(a);
     after(&mut app, 1_000);
-    let b = load_scene(&mut app, "b.scene.toml");
+    let b = load_scene(&mut app, "b.scene");
     after(&mut app, 1_000);
     app.registry.despawn(b);
     after(&mut app, 1_000);
 
     let before = stats(&mut app);
-    load_scene(&mut app, "a.scene.toml");
+    load_scene(&mut app, "a.scene");
     after(&mut app, 1_000);
     let back = stats(&mut app);
     println!("asset.stats in A: {first:#}");
@@ -197,13 +197,13 @@ fn returning_to_a_scene_within_the_idle_time_reads_nothing() {
 #[allow(clippy::disallowed_methods)] // a timing gate reads the wall clock
 fn returning_after_the_idle_time_reads_the_pack_within_the_gate() {
     let mut app = packaged();
-    let mut at = load_scene(&mut app, "a.scene.toml");
+    let mut at = load_scene(&mut app, "a.scene");
     after(&mut app, 1_000);
     let s = stats(&mut app);
     let shared_bytes = s["resident_bytes"].as_u64().unwrap();
     let mut times = vec![];
     for _ in 0..7 {
-        for next in ["b.scene.toml", "a.scene.toml"] {
+        for next in ["b.scene", "a.scene"] {
             app.registry.despawn(at);
             after(&mut app, 11_000);
             assert!(!shared_resident(&app), "unloaded after the idle time");
@@ -222,7 +222,7 @@ fn returning_after_the_idle_time_reads_the_pack_within_the_gate() {
             assert!(shared_resident(&app));
             assert_eq!(grew(&before, &loaded, "reloads"), 2, "both shared assets");
             assert_eq!(grew(&before, &loaded, "reload_bytes"), shared_bytes);
-            if next == "a.scene.toml" {
+            if next == "a.scene" {
                 times.push(ms);
             }
             after(&mut app, 1_000);

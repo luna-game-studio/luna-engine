@@ -131,7 +131,7 @@ fn a_title_follows_its_table_edited_while_the_game_runs() {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("strings")).unwrap();
     let table = |t: &str| format!("[demo.title]\ntext = \"{t}\"\n");
-    std::fs::write(root.join("strings/en.strings.toml"), table("luna demo")).unwrap();
+    std::fs::write(root.join("strings/en.strings"), table("luna demo")).unwrap();
     luna_i18n::testing::set_system_languages(&["en-US"]);
     let mut app = App::new();
     app.add_module(PlatformModule).unwrap();
@@ -145,7 +145,7 @@ fn a_title_follows_its_table_edited_while_the_game_runs() {
     luna_platform_module::set_title(&app.registry, msg("demo.title"));
     app.update();
     assert_eq!(title(&mut app), "luna demo");
-    std::fs::write(root.join("strings/en.strings.toml"), table("luna showcase")).unwrap();
+    std::fs::write(root.join("strings/en.strings"), table("luna showcase")).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(5));
     app.update();
     app.update();

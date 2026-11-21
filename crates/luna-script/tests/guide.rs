@@ -13,7 +13,7 @@ use luna_script::testing::check_script_module;
 fn spin_app() -> App {
     let mut app = eval_app();
     app.add_module(luna_scene::SceneModule).unwrap();
-    luna_script::load(&mut app, "examples/guide/module.toml").unwrap();
+    luna_script::load(&mut app, "examples/guide/luna.module").unwrap();
     app
 }
 

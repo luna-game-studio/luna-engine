@@ -30,10 +30,10 @@ DEMO = Path(__file__).resolve().parent.parent
 REPO = DEMO.parent.parent
 OUT = DEMO / "assets/fonts/NotoSansCJKsc-Regular-subset.woff2"
 TABLES = [
-    DEMO / "assets/strings/en.strings.toml",
-    DEMO / "assets/strings/zh-CN.strings.toml",
-    REPO / "crates/luna-ui/strings/en.strings.toml",
-    REPO / "crates/luna-ui/strings/zh-CN.strings.toml",
+    DEMO / "assets/strings/en.strings",
+    DEMO / "assets/strings/zh-CN.strings",
+    REPO / "crates/luna-ui/strings/en.strings",
+    REPO / "crates/luna-ui/strings/zh-CN.strings",
 ]
 
 

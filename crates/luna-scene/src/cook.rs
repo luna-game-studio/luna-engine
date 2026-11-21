@@ -1,4 +1,4 @@
-//! Cooking: a package (`<name>.package.toml`) describes one build, and [`cook`] turns the project
+//! Cooking: a package (`<name>.package`) describes one build, and [`cook`] turns the project
 //! into that build's pack. Its roots (the project's `main_scene`, the package's `include` and the
 //! assets its `include_paths` match) and everything they reference become binary scenes; files its
 //! `include_paths` match that are no asset ship raw; the project ships as `luna.json`, the model as
@@ -23,12 +23,12 @@ use luna_ecs::Registry;
 use serde::{Deserialize, Serialize};
 
 use crate::assets::LACKING_CHARS_BLOB;
-use crate::database::{self, Shared, find, has_id, lock, normalize, parse_toml, read, read_doc};
-use crate::index::is_source;
+use crate::database::{self, Shared, find, lock, normalize, parse_toml, read, read_doc};
+use crate::index::{self, SCHEMA_KINDS};
 use crate::pack::{PackEntry, write_pack};
 use crate::scene::{AssetId, refs_in, save};
 
-/// A package file (`<name>.package.toml`, named by its file): one build of the project.
+/// A package file (`<name>.package`, named by its file): one build of the project.
 #[derive(Clone, Debug, Deserialize)]
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -467,10 +467,10 @@ fn shown(text: &str) -> String {
     out
 }
 
-/// The language a table file is named for (`strings/zh-CN.strings.toml`), when it sits in
+/// The language a table file is named for (`strings/zh-CN.strings`), when it sits in
 /// directory `dir`.
 fn table_language<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
-    let name = path.strip_prefix(dir)?.strip_suffix(".strings.toml")?;
+    let name = path.strip_prefix(dir)?.strip_suffix(".strings")?;
     (!name.contains('/')).then_some(name)
 }
 
@@ -517,7 +517,7 @@ fn cook_in(
 ) -> Result<Cooked, String> {
     let tags = luna_app::tags(registry);
     let in_project = |e: &[Diagnostic]| {
-        let lines: Vec<String> = e.iter().map(|e| format!("luna.toml:{e}")).collect();
+        let lines: Vec<String> = e.iter().map(|e| format!("luna.project:{e}")).collect();
         lines.join("\n")
     };
     let project = lock(db).project.clone();
@@ -565,14 +565,14 @@ fn cook_in(
     // The project's own modules ship with the files of their directories.
     let sections = match &project {
         Some(p) => {
-            crate::modules::module_sections(p, &tags).map_err(|e| format!("luna.toml:{e}"))?
+            crate::modules::module_sections(p, &tags).map_err(|e| format!("luna.project:{e}"))?
         }
         None => Vec::new(),
     };
     let mut manifests = Vec::new();
     for s in &sections {
         let manifest = crate::modules::module_manifest_at(Path::new(&root), s)
-            .map_err(|e| format!("luna.toml: {e}"))?;
+            .map_err(|e| format!("luna.project: {e}"))?;
         manifests.push(manifest);
     }
     // A module at the root ships its manifest and the files it reads alone.
@@ -692,13 +692,13 @@ fn cook_in(
         let file = crate::library_file(&s.name);
         let cache = if legacy { &dev_cache } else { cache };
         let from = cache.join("libraries").join(&package.profile).join(&file);
-        let build = if package.file.ends_with(".package.toml") {
+        let build = if package.file.ends_with(".package") {
             format!(
                 "`luna-module build --package {:?}`",
                 root_path.join(&package.file)
             )
         } else {
-            "`luna-module build --package <file.package.toml>`".into()
+            "`luna-module build --package <file.package>`".into()
         };
         let build = if legacy {
             let option = if package.profile == "release" {
@@ -738,7 +738,7 @@ fn cook_in(
     let mut entries = Vec::new();
     let mut owners = vec![("strings/".to_string(), "strings/".to_string())];
     for (path, _, manifest) in modules.iter().filter(|(path, _, _)| shipped(path)) {
-        let dir = path.strip_suffix("module.toml").unwrap_or_default();
+        let dir = path.strip_suffix("luna.module").unwrap_or_default();
         owners.push((
             format!("{dir}strings/"),
             format!("strings/{}/", manifest.name),
@@ -778,7 +778,9 @@ fn cook_in(
             continue;
         }
         let name = path.rsplit('/').next().unwrap_or(path);
-        let lang = name.split_once(".strings.").map_or(name, |(lang, _)| lang);
+        let Some(lang) = name.strip_suffix(".strings") else {
+            continue;
+        };
         if let (true, Ok(table)) = (packs(lang), luna_data::json::parse(json)) {
             let mut found = Vec::new();
             messages(table.as_table().unwrap_or(&Table::new()), "", &mut found);
@@ -797,7 +799,7 @@ fn cook_in(
     };
     if let Some(v) = head.and_then(|t| t.get("main_scene")) {
         let main = reference(registry, v, "main_scene");
-        roots.push(main.map_err(|m| format!("luna.toml:{}", Diagnostic::new(v.at, m)))?);
+        roots.push(main.map_err(|m| format!("luna.project:{}", Diagnostic::new(v.at, m)))?);
     }
     for r in &package.include {
         let v = Item::new(luna_data::Value::String(r.clone()));
@@ -808,13 +810,17 @@ fn cook_in(
         if !included(path) || excluded(path) {
             continue;
         }
-        if !is_source(path) {
-            if has_id(registry, &e.kind) && !matches!(e.kind.as_str(), "import" | "preset") {
+        if !e.kind.is_empty() || index::is_table(path) {
+            if !e.kind.is_empty() && !SCHEMA_KINDS.contains(&e.kind.as_str()) {
                 roots.push((e.id, path.clone()));
             }
             continue;
         }
-        match lock(db).index.id(path) {
+        let id = {
+            let d = lock(db);
+            d.index.id(path, &d.data_kinds)
+        };
+        match id {
             Some(id) => roots.push((id, path.clone())),
             None => entries.push(PackEntry {
                 id: 0,
@@ -831,7 +837,7 @@ fn cook_in(
     let package_resolved = luna_data::when::resolve(&package_model, &tags)
         .map_err(|e| format!("{}:{}", package.file, lines(&e)))?;
     let (mut fonts, mut own) = (BTreeMap::new(), BTreeMap::new());
-    read_fonts(&resolved, "luna.toml", &mut fonts)?;
+    read_fonts(&resolved, "luna.project", &mut fonts)?;
     fonts.retain(|key, _| is_script(key) || packs(key));
     read_fonts(&package_resolved, &package.file, &mut own)?;
     if let Some(key) = own.keys().find(|key| !is_script(key) && !packs(key)) {
@@ -913,7 +919,8 @@ fn cook_in(
                 continue;
             }
             let mut lacking = None;
-            let (kind, scene) = if is_source(&path) {
+            let is_source = lock(db).is_source(&path);
+            let (kind, scene) = if is_source {
                 if cuts && keep.is_none() {
                     waiting.push((id, path));
                     continue;
@@ -1014,7 +1021,7 @@ fn cook_in(
         ));
     }
     for (path, file, _) in modules.iter().filter(|(p, _, _)| shipped(p)) {
-        let dir = path.strip_suffix("module.toml").unwrap_or_default();
+        let dir = path.strip_suffix("luna.module").unwrap_or_default();
         let json = luna_data::json::write_sorted(file);
         entries.push(text(&format!("{dir}module.json"), json, "module"));
     }

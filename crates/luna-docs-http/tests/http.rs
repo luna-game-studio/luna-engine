@@ -40,7 +40,7 @@ impl Module for Spin {
     fn docs(&self) -> Vec<DocFile> {
         vec![
             ("crates/game-spin/docs/speed_up.md", SPEED_UP),
-            ("crates/game-spin/docs/zh-CN.docs.toml", SPEED_UP_ZH),
+            ("crates/game-spin/docs/zh-CN.docs", SPEED_UP_ZH),
         ]
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

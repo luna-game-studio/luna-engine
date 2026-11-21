@@ -293,10 +293,10 @@ fn a_static_module_embeds_exactly_the_markdown_files_and_tables_of_its_docs_dire
     let zh = "[\"game.embedding.steer\"]\nsummary = \"转向。\"\nsource = \"0000000000000000\"\n";
     for (file, text) in [
         ("steer.md", STEER),
-        ("zh-CN.docs.toml", zh),
+        ("zh-CN.docs", zh),
         ("forgotten.md", STEER),
         ("component/Lost.md", STEER),
-        ("component/zh-CN.docs.toml", zh),
+        ("component/zh-CN.docs", zh),
         ("notes/skipped.md", STEER),
         ("api/game.embedding.v1/lost.md", STEER),
         ("api/stray.md", STEER),
@@ -333,7 +333,7 @@ fn a_static_module_embeds_exactly_the_markdown_files_and_tables_of_its_docs_dire
                 "`game.embedding`: `{dir}/forgotten.md` is in the docs directory and not embedded"
             ),
             format!(
-                "`game.embedding`: `{dir}/zh-CN.docs.toml` is in the docs directory and not \
+                "`game.embedding`: `{dir}/zh-CN.docs` is in the docs directory and not \
                  embedded"
             ),
         ]
@@ -384,8 +384,8 @@ fn fresh() -> String {
 
 const CHECK_BODY_ZH: &str = "goal = \"知道轮子的角度。\"\nsteps = [\"调用 `wheel.get`。\"]\n";
 
-const TABLE: &str = "zh-CN.docs.toml";
-const FILE: &str = "crates/game-wheel/docs/zh-CN.docs.toml";
+const TABLE: &str = "zh-CN.docs";
+const FILE: &str = "crates/game-wheel/docs/zh-CN.docs";
 
 /// `check_docs`'s problems for the wheel module with this Chinese table.
 fn table_problems(table: &str) -> Vec<String> {
@@ -451,7 +451,7 @@ fn a_translation_without_a_summary_fails() {
 #[test]
 fn a_table_name_with_a_non_canonical_language_tag_fails() {
     for tag in ["zh-Hans", "zh-cn", "zh_CN", "zh"] {
-        let file = format!("{tag}.docs.toml");
+        let file = format!("{tag}.docs");
         let problems = check_docs(translated(&[(&file, &check_zh(&fresh()))]), "game.wheel");
         assert_eq!(
             problems.unwrap_err(),
@@ -650,13 +650,13 @@ fn an_id_written_twice_in_a_table_fails_with_both_positions() {
 #[test]
 fn an_en_table_fails() {
     let problems = check_docs(
-        translated(&[("en.docs.toml", &check_zh(&fresh()))]),
+        translated(&[("en.docs", &check_zh(&fresh()))]),
         "game.wheel",
     );
     assert_eq!(
         problems.unwrap_err(),
         [
-            "`game.wheel`: crates/game-wheel/docs/en.docs.toml: English has no table; its text \
+            "`game.wheel`: crates/game-wheel/docs/en.docs: English has no table; its text \
              is the docs directory's files"
         ]
     );
@@ -749,7 +749,7 @@ fn missing_translations_are_reported_per_language_with_their_source() {
     );
     assert_eq!(report.translations[0].module, "game.wheel");
     let fr = check_zh("summary = \"Vérifier la roue.\"\nsource = \"0123456789abcdef\"\n");
-    let report = check_docs(translated(&[("fr.docs.toml", &fr)]), "game.wheel").unwrap();
+    let report = check_docs(translated(&[("fr.docs", &fr)]), "game.wheel").unwrap();
     assert_eq!(
         check_states(&report),
         [
@@ -856,7 +856,7 @@ fn chinese_keywords_on_an_english_entry_fail_check_docs() {
         problems,
         [
             "`game.wheel`: entry `game.wheel.check`: keyword `检查` is not English; move it to \
-             crates/game-wheel/docs/zh-CN.docs.toml"
+             crates/game-wheel/docs/zh-CN.docs"
         ]
     );
 }
@@ -1138,7 +1138,7 @@ fn chinese_keywords_in_a_capability_descriptor_fail_check_docs() {
         problems,
         [
             "`game.wheel`: entry `wheel.get`: keyword `轮子` is not English; move it to \
-             crates/game-wheel/docs/zh-CN.docs.toml"
+             crates/game-wheel/docs/zh-CN.docs"
         ]
     );
 }
@@ -1214,7 +1214,7 @@ fn a_core_capability_translated_outside_luna_app_s_table_fails_naming_that_table
     assert_eq!(
         check_docs(app, luna_app::CORE).unwrap_err(),
         [
-            "`luna.core`: crates/luna-abi/docs/zh-CN.docs.toml:1:2: crates/luna-abi/docs \
+            "`luna.core`: crates/luna-abi/docs/zh-CN.docs:1:2: crates/luna-abi/docs \
              documents no \"module.list\"; crates/luna-app/docs does: translate it in its table"
         ]
     );
@@ -1246,7 +1246,7 @@ fn a_component_id_in_another_docs_directory_s_table_fails_naming_the_table_that_
     assert_eq!(
         check_docs(app, luna_app::CORE).unwrap_err(),
         [
-            "`luna.core`: crates/luna-app/docs/zh-CN.docs.toml:1:2: crates/luna-app/docs \
+            "`luna.core`: crates/luna-app/docs/zh-CN.docs:1:2: crates/luna-app/docs \
              documents no \"luna-ecs::Time\"; crates/luna-ecs/docs does: translate it in its table"
         ]
     );
@@ -1418,7 +1418,7 @@ fn chinese_keywords_in_an_english_component_file_fail_naming_the_table() {
         problems_with(&[(WHEEL_NAME, &file)]),
         [
             "`game.wheel`: entry `game-wheel::Wheel`: keyword `轮子` is not English; move it to \
-             crates/game-wheel/docs/zh-CN.docs.toml"
+             crates/game-wheel/docs/zh-CN.docs"
         ]
     );
 }

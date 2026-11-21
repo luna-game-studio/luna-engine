@@ -1,4 +1,4 @@
-//! The design examples' `models/ship.gltf.import.toml` applied to a stand-in model (the renderer's
+//! The design examples' `models/ship.gltf.import` applied to a stand-in model (the renderer's
 //! glTF test asset): its settings, the extracted and replaced materials, the body added to a
 //! node and the removed helpers hold after every import, in this session and the next.
 

@@ -58,7 +58,7 @@ Transform = { translation = [0, 1.1, 0] }
 
 const HEAVY: &str = r#"[scene]
 id = "8fmkxebgn4"
-from = "@prefabs/crate.scene.toml#q5p7tre7gk"
+from = "@prefabs/crate.scene#q5p7tre7gk"
 Body = { mass = 80 }
 
 [[entity]]
@@ -135,12 +135,12 @@ fn child(w: &Registry, e: Entity, n: &str) -> Option<Entity> {
 #[test]
 fn an_instance_copies_the_asset_and_applies_its_keys() {
     let mut app = app();
-    let crate_ = prefab(&mut app, CRATE, "prefabs/crate.scene.toml");
+    let crate_ = prefab(&mut app, CRATE, "prefabs/crate.scene");
     let text = r#"[scene]
 
 [[entity]]
 name = "crate_1"
-from = "@prefabs/crate.scene.toml#q5p7tre7gk"
+from = "@prefabs/crate.scene#q5p7tre7gk"
 Transform = { translation = [-2, 0.5, 0] }
 "#;
     let root = load(&mut app, text).unwrap();
@@ -193,12 +193,12 @@ name = "paint"
 parent = "materials"
 Tint = { rgb = [0, 0, 1] }
 "#;
-    let ship = prefab(&mut app, ship, "models/ship.scene.toml");
+    let ship = prefab(&mut app, ship, "models/ship.scene");
     let text = r#"[scene]
 
 [[entity]]
 name = "ship"
-from = "@models/ship.scene.toml#w84e430t70:scene"
+from = "@models/ship.scene#w84e430t70:scene"
 Transform = { translation = [0, 0, -20] }
 "#;
     let root = load(&mut app, text).unwrap();
@@ -219,7 +219,7 @@ Transform = { translation = [0, 0, -20] }
 #[test]
 fn a_part_override_by_name_path_changes_only_the_fields_it_writes() {
     let mut app = app();
-    prefab(&mut app, CRATE, "prefabs/crate.scene.toml");
+    prefab(&mut app, CRATE, "prefabs/crate.scene");
     let text = r#"[scene]
 
 [[entity]]
@@ -228,7 +228,7 @@ Tint = { rgb = [1, 0, 0] }
 
 [[entity]]
 name = "crate_2"
-from = "@prefabs/crate.scene.toml#q5p7tre7gk"
+from = "@prefabs/crate.scene#q5p7tre7gk"
 
 [[entity]]
 name = "crate_2/lid"
@@ -253,9 +253,8 @@ Transform = { scale = [2, 2, 2] }
 #[test]
 fn a_part_path_that_matches_nothing_is_an_error() {
     let mut app = app();
-    prefab(&mut app, CRATE, "prefabs/crate.scene.toml");
-    let instance =
-        "[[entity]]\nname = \"crate_1\"\nfrom = \"@prefabs/crate.scene.toml#q5p7tre7gk\"\n";
+    prefab(&mut app, CRATE, "prefabs/crate.scene");
+    let instance = "[[entity]]\nname = \"crate_1\"\nfrom = \"@prefabs/crate.scene#q5p7tre7gk\"\n";
     let err = error(
         &mut app,
         &format!("[scene]\n\n{instance}\n[[entity]]\nname = \"crate_1/knob\"\nTint = {{}}\n"),
@@ -274,7 +273,7 @@ fn a_part_path_that_matches_nothing_is_an_error() {
     );
     let err = error(
         &mut app,
-        "[scene]\n\n[[entity]]\nname = \"crate_1\"\nfrom = \"@prefabs/crate.scene.toml#zzzzzzzzzz\"\n",
+        "[scene]\n\n[[entity]]\nname = \"crate_1\"\nfrom = \"@prefabs/crate.scene#zzzzzzzzzz\"\n",
     );
     assert!(
         err.contains("/entity/0/from:") && err.contains("zzzzzzzzzz"),
@@ -285,12 +284,12 @@ fn a_part_path_that_matches_nothing_is_an_error() {
 #[test]
 fn without_takes_components_and_blobs_off_an_instance_and_off_a_variant_root() {
     let mut app = app();
-    prefab(&mut app, CRATE, "prefabs/crate.scene.toml");
+    prefab(&mut app, CRATE, "prefabs/crate.scene");
     let text = r#"[scene]
 
 [[entity]]
 name = "crate_3"
-from = "@prefabs/crate.scene.toml#q5p7tre7gk"
+from = "@prefabs/crate.scene#q5p7tre7gk"
 without = ["Body"]
 Transform = { translation = [2, 0.5, 0] }
 
@@ -309,7 +308,7 @@ without = ["note"]
 
     let prop = r#"[scene]
 id = "6mq1c2s8tp"
-from = "@prefabs/crate.scene.toml#q5p7tre7gk"
+from = "@prefabs/crate.scene#q5p7tre7gk"
 without = ["Body", "Look"]
 "#;
     let root = load(&mut app, prop).unwrap();
@@ -329,7 +328,7 @@ without = ["Body", "Look"]
     );
     let err = error(
         &mut app,
-        "[scene]\nfrom = \"@prefabs/crate.scene.toml#q5p7tre7gk\"\nwithout = [\"Tint\"]\n",
+        "[scene]\nfrom = \"@prefabs/crate.scene#q5p7tre7gk\"\nwithout = [\"Tint\"]\n",
     );
     assert!(
         err.contains("/scene/without/0:") && err.contains("does not hold"),
@@ -353,12 +352,12 @@ parent = "top"
 [[entity]]
 name = "base"
 "#;
-    prefab(&mut app, shelf, "prefabs/shelf.scene.toml");
+    prefab(&mut app, shelf, "prefabs/shelf.scene");
     let text = r#"[scene]
 
 [[entity]]
 name = "shelf_1"
-from = "@prefabs/shelf.scene.toml#1t0p5h2e1f"
+from = "@prefabs/shelf.scene#1t0p5h2e1f"
 
 [[entity]]
 name = "shelf_1/top"
@@ -374,7 +373,7 @@ removed = true
 
     let err = error(
         &mut app,
-        "[scene]\n\n[[entity]]\nname = \"shelf_1\"\nfrom = \"@prefabs/shelf.scene.toml#1t0p5h2e1f\"\n\n[[entity]]\nname = \"shelf_1/top\"\nremoved = true\nTint = {}\n",
+        "[scene]\n\n[[entity]]\nname = \"shelf_1\"\nfrom = \"@prefabs/shelf.scene#1t0p5h2e1f\"\n\n[[entity]]\nname = \"shelf_1/top\"\nremoved = true\nTint = {}\n",
     );
     assert!(
         err.contains("/entity/1/Tint:") && err.contains("holds nothing else"),
@@ -385,12 +384,12 @@ removed = true
 #[test]
 fn an_entity_added_with_parent_inside_an_instance_is_saved_back_under_that_part() {
     let mut app = app();
-    prefab(&mut app, CRATE, "prefabs/crate.scene.toml");
+    prefab(&mut app, CRATE, "prefabs/crate.scene");
     let text = r#"[scene]
 
 [[entity]]
 name = "crate_1"
-from = "@prefabs/crate.scene.toml#q5p7tre7gk"
+from = "@prefabs/crate.scene#q5p7tre7gk"
 
 [[entity]]
 name = "label"
@@ -411,7 +410,7 @@ Transform = { translation = [0, 0.6, 0] }
 #[test]
 fn a_variant_copies_its_base_and_applies_its_keys() {
     let mut app = app();
-    let crate_ = prefab(&mut app, CRATE, "prefabs/crate.scene.toml");
+    let crate_ = prefab(&mut app, CRATE, "prefabs/crate.scene");
     let root = load(&mut app, HEAVY).unwrap();
     let w = &app.registry;
     assert_eq!(w.get::<AssetId>(root).unwrap().to_string(), "8fmkxebgn4");
@@ -439,11 +438,11 @@ fn a_variant_copies_its_base_and_applies_its_keys() {
 #[test]
 fn a_variant_of_a_variant_flattens() {
     let mut app = app();
-    prefab(&mut app, CRATE, "prefabs/crate.scene.toml");
-    let heavy = prefab(&mut app, HEAVY, "prefabs/crate_heavy.scene.toml");
+    prefab(&mut app, CRATE, "prefabs/crate.scene");
+    let heavy = prefab(&mut app, HEAVY, "prefabs/crate_heavy.scene");
     let text = r#"[scene]
 id = "3v4ghq1m0a"
-from = "@prefabs/crate_heavy.scene.toml#8fmkxebgn4"
+from = "@prefabs/crate_heavy.scene#8fmkxebgn4"
 Body = { mass = 200 }
 "#;
     let root = load(&mut app, text).unwrap();
@@ -461,21 +460,21 @@ Body = { mass = 200 }
 #[test]
 fn use_replaces_a_part_and_redirects_references_to_it() {
     let mut app = app();
-    prefab(&mut app, CRATE, "prefabs/crate.scene.toml");
+    prefab(&mut app, CRATE, "prefabs/crate.scene");
     let red = prefab(
         &mut app,
         "[scene]\nid = \"e4k62kd2pa\"\n",
-        "materials/red.scene.toml",
+        "materials/red.scene",
     );
     let text = r#"[scene]
 
 [[entity]]
 name = "crate_1"
-from = "@prefabs/crate.scene.toml#q5p7tre7gk"
+from = "@prefabs/crate.scene#q5p7tre7gk"
 
 [[entity]]
 name = "crate_1/wood"
-use = "@materials/red.scene.toml#e4k62kd2pa"
+use = "@materials/red.scene#e4k62kd2pa"
 
 [[entity]]
 name = "sign"
@@ -495,12 +494,12 @@ Look = { material = "&crate_1/wood" }
 #[test]
 fn editing_a_part_in_the_registry_shows_up_as_one_override_when_saved() {
     let mut app = app();
-    prefab(&mut app, CRATE, "prefabs/crate.scene.toml");
+    prefab(&mut app, CRATE, "prefabs/crate.scene");
     let text = r#"[scene]
 
 [[entity]]
 name = "crate_1"
-from = "@prefabs/crate.scene.toml#q5p7tre7gk"
+from = "@prefabs/crate.scene#q5p7tre7gk"
 "#;
     let root = load(&mut app, text).unwrap();
     let copy = child(&app.registry, root, "crate_1").unwrap();
@@ -528,21 +527,21 @@ from = "@prefabs/crate.scene.toml#q5p7tre7gk"
 #[test]
 fn nested_instances_are_addressed_by_longer_paths() {
     let mut app = app();
-    let crate_ = prefab(&mut app, CRATE, "prefabs/crate.scene.toml");
+    let crate_ = prefab(&mut app, CRATE, "prefabs/crate.scene");
     let shelf = r#"[scene]
 id = "a1b2c3d4e5"
 
 [[entity]]
 name = "box"
-from = "@prefabs/crate.scene.toml#q5p7tre7gk"
+from = "@prefabs/crate.scene#q5p7tre7gk"
 Transform = { translation = [0, 1, 0] }
 "#;
-    prefab(&mut app, shelf, "prefabs/shelf.scene.toml");
+    prefab(&mut app, shelf, "prefabs/shelf.scene");
     let text = r#"[scene]
 
 [[entity]]
 name = "shelf_1"
-from = "@prefabs/shelf.scene.toml#a1b2c3d4e5"
+from = "@prefabs/shelf.scene#a1b2c3d4e5"
 
 [[entity]]
 name = "shelf_1/box/lid"

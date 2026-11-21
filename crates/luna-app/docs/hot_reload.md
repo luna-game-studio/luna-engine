@@ -7,7 +7,7 @@ refs = ["module.load", "module.reload", "module.list"]
 
 New module code runs in the engine without restarting it, and the Registry keeps its data.
 
-1. Put the module's manifest `module.toml` (and its `docs/` directory) in the built file's
+1. Put the module's manifest `luna.module` (and its `docs/` directory) in the built file's
    directory.
 2. Call `module.load` with the file's path; the result names the module.
 3. Rebuild the file, then call `module.reload` with the module's name. Its components keep their

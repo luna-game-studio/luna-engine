@@ -22,7 +22,7 @@ fn source(path: &str, id: &str, importer: &str) -> [(String, String); 2] {
     [
         (path.to_string(), "pixels".to_string()),
         (
-            format!("{path}.import.toml"),
+            format!("{path}.import"),
             format!("[import]\nid = \"{id}\"\nimporter = \"{importer}\"\n"),
         ),
     ]
@@ -41,7 +41,7 @@ fn remap_project(test: &str, tables: &[(&str, &str)]) -> std::path::PathBuf {
     .flatten()
     .collect();
     files.push((
-        "scenes/menu.scene.toml".into(),
+        "scenes/menu.scene".into(),
         format!("[scene]\nid = \"{MENU}\"\n"),
     ));
     files.extend(tables.iter().map(|(p, t)| (p.to_string(), t.to_string())));
@@ -68,8 +68,8 @@ fn the_active_language_s_remaps_are_written_sorted_on_every_switch() {
     );
     let en = format!("{EN}\n[assets]\n\"@textures/title.png#{TITLE}\" = \"@textures/logo.png\"\n");
     let tables = [
-        ("strings/en.strings.toml", en.as_str()),
-        ("strings/zh-CN.strings.toml", zh.as_str()),
+        ("strings/en.strings", en.as_str()),
+        ("strings/zh-CN.strings", zh.as_str()),
     ];
     let mut app = app(&remap_project("sorted", &tables));
     assert!(bits(TITLE) < bits(LOGO));
@@ -90,11 +90,11 @@ fn assets_in_english_fail_the_check() {
     let en = format!(
         "{EN}\n[assets]\n\"@textures/title.png#{TITLE}\" = \"@textures/title.zh-CN.png#{TITLE_ZH}\"\n"
     );
-    let root = remap_project("english", &[("strings/en.strings.toml", &en)]);
+    let root = remap_project("english", &[("strings/en.strings", &en)]);
     let why = format!(
         "5:1: English shows its own assets; remap @textures/title.png#{TITLE} in a translation"
     );
-    let file = root.join("strings/en.strings.toml").display().to_string();
+    let file = root.join("strings/en.strings").display().to_string();
     assert_eq!(
         check_strings(root.join("strings"), "").unwrap_err(),
         [format!("{file}:{why}")]
@@ -103,7 +103,7 @@ fn assets_in_english_fail_the_check() {
     let app = app(&root);
     assert_eq!(
         check_remaps(&app.registry),
-        [format!("strings/en.strings.toml:{why}")]
+        [format!("strings/en.strings:{why}")]
     );
 }
 
@@ -111,15 +111,15 @@ fn assets_in_english_fail_the_check() {
 fn a_remap_between_two_importers_or_to_a_non_import_fails_the_check_with_its_position() {
     let zh = format!(
         "[assets]\n\"@textures/title.png#{TITLE}\" = \"@sounds/theme.ogg#{THEME}\"\n\
-         \"@textures/logo.png\" = \"@scenes/menu.scene.toml#{MENU}\"\n\
-         \"@scenes/menu.scene.toml\" = \"@textures/logo.zh-CN.png\"\n"
+         \"@textures/logo.png\" = \"@scenes/menu.scene#{MENU}\"\n\
+         \"@scenes/menu.scene\" = \"@textures/logo.zh-CN.png\"\n"
     );
     let tables = [
-        ("strings/en.strings.toml", EN),
-        ("strings/zh-CN.strings.toml", zh.as_str()),
+        ("strings/en.strings", EN),
+        ("strings/zh-CN.strings", zh.as_str()),
     ];
     let app = app(&remap_project("importers", &tables));
-    let at = "strings/zh-CN.strings.toml";
+    let at = "strings/zh-CN.strings";
     assert_eq!(
         check_remaps(&app.registry),
         [
@@ -127,10 +127,10 @@ fn a_remap_between_two_importers_or_to_a_non_import_fails_the_check_with_its_pos
                 "{at}:2:1: sounds/theme.ogg is imported by game.sound, textures/title.png by game.image"
             ),
             format!(
-                "{at}:3:1: scenes/menu.scene.toml is no import but a scene; [assets] shows one import in place of another"
+                "{at}:3:1: scenes/menu.scene is no import but a scene; [assets] shows one import in place of another"
             ),
             format!(
-                "{at}:4:1: scenes/menu.scene.toml is no import but a scene; [assets] shows one import in place of another"
+                "{at}:4:1: scenes/menu.scene is no import but a scene; [assets] shows one import in place of another"
             ),
         ]
     );
@@ -144,11 +144,11 @@ fn a_remap_reference_that_resolves_to_nothing_fails_the_check() {
          \"textures/logo.png\" = \"@textures/logo.zh-CN.png\"\n"
     );
     let tables = [
-        ("strings/en.strings.toml", EN),
-        ("strings/zh-CN.strings.toml", zh.as_str()),
+        ("strings/en.strings", EN),
+        ("strings/zh-CN.strings", zh.as_str()),
     ];
     let mut app = app(&remap_project("nothing", &tables));
-    let at = "strings/zh-CN.strings.toml";
+    let at = "strings/zh-CN.strings";
     assert_eq!(
         check_remaps(&app.registry),
         [
@@ -169,13 +169,13 @@ fn a_remap_reference_that_resolves_to_nothing_fails_the_check() {
 #[test]
 fn the_runtime_leaves_out_every_pair_the_check_refuses() {
     let zh = format!(
-        "[assets]\n\"@scenes/menu.scene.toml#{MENU}\" = \"@textures/title.zh-CN.png#{TITLE_ZH}\"\n\
+        "[assets]\n\"@scenes/menu.scene#{MENU}\" = \"@textures/title.zh-CN.png#{TITLE_ZH}\"\n\
          \"@textures/title.png#{TITLE}\" = \"@sounds/theme.ogg#{THEME}\"\n\
          \"@textures/logo.png#{LOGO}\" = \"@textures/logo.zh-CN.png#{LOGO_ZH}\"\n"
     );
     let tables = [
-        ("strings/en.strings.toml", EN),
-        ("strings/zh-CN.strings.toml", zh.as_str()),
+        ("strings/en.strings", EN),
+        ("strings/zh-CN.strings", zh.as_str()),
     ];
     let mut app = app(&remap_project("refused", &tables));
     switch(&mut app, "zh-CN");
@@ -190,14 +190,14 @@ fn a_remap_to_an_asset_that_is_itself_remapped_fails_the_check_and_is_left_out()
          \"@textures/logo.png#{LOGO}\" = \"@textures/logo.zh-CN.png#{LOGO_ZH}\"\n"
     );
     let tables = [
-        ("strings/en.strings.toml", EN),
-        ("strings/zh-CN.strings.toml", zh.as_str()),
+        ("strings/en.strings", EN),
+        ("strings/zh-CN.strings", zh.as_str()),
     ];
     let mut app = app(&remap_project("chain", &tables));
     assert_eq!(
         check_remaps(&app.registry),
         [
-            "strings/zh-CN.strings.toml:2:1: textures/logo.png is remapped too, to \
+            "strings/zh-CN.strings:2:1: textures/logo.png is remapped too, to \
              textures/logo.zh-CN.png; name that asset here"
         ]
     );
@@ -208,10 +208,7 @@ fn a_remap_to_an_asset_that_is_itself_remapped_fails_the_check_and_is_left_out()
 #[test]
 fn a_target_added_to_the_project_is_shown_once_the_index_has_it() {
     let zh = "[assets]\n\"@textures/title.png\" = \"@textures/title.fr.png\"\n";
-    let tables = [
-        ("strings/en.strings.toml", EN),
-        ("strings/zh-CN.strings.toml", zh),
-    ];
+    let tables = [("strings/en.strings", EN), ("strings/zh-CN.strings", zh)];
     let root = remap_project("added", &tables);
     let mut app = app(&root);
     switch(&mut app, "zh-CN");
@@ -231,8 +228,8 @@ fn a_target_added_to_the_project_is_shown_once_the_index_has_it() {
 fn i18n_check_reports_a_bad_remap_with_its_position() {
     let zh = format!("[assets]\n\"@textures/gone.png\" = \"@textures/title.png#{TITLE}\"\n");
     let tables = [
-        ("strings/en.strings.toml", EN),
-        ("strings/zh-CN.strings.toml", zh.as_str()),
+        ("strings/en.strings", EN),
+        ("strings/zh-CN.strings", zh.as_str()),
     ];
     let mut app = app(&remap_project("i18n-check", &tables));
     let out = app.invoke("i18n.check", serde_json::json!({})).unwrap();
@@ -240,7 +237,7 @@ fn i18n_check_reports_a_bad_remap_with_its_position() {
     assert_eq!(
         out["problems"],
         serde_json::json!([{
-            "at": "strings/zh-CN.strings.toml:2:1",
+            "at": "strings/zh-CN.strings:2:1",
             "message": "@textures/gone.png names no asset of the project",
         }])
     );

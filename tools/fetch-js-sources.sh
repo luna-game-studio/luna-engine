@@ -3,7 +3,7 @@
 # ~/.cache/luna. A compiler already at its pin is left alone.
 set -euo pipefail
 
-pins="$(dirname "$0")/js-test-sources.toml"
+pins="$(dirname "$0")/js.test-sources"
 root="${LUNA_JS_SOURCES:-$HOME/.cache/luna}"
 
 # The value of `key` in the table `[name]` of the pins.

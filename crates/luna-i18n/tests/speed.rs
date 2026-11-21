@@ -41,7 +41,7 @@ fn median_ns(mut f: impl FnMut() -> String) -> f64 {
 #[test]
 #[ignore = "a timing gate: run in release with --ignored"]
 fn text_resolves_plain_placeholder_and_plural_messages_within_the_gate() {
-    let app = app_with("speed", &[("strings/en.strings.toml", EN)]);
+    let app = app_with("speed", &[("strings/en.strings", EN)]);
     let w = &app.registry;
     assert_eq!(text(w, "menu.start", Args::default()), "Start");
     let plain = median_ns(|| text(w, black_box("menu.start"), Args::default()));

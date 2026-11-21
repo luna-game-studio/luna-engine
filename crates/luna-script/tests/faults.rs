@@ -646,7 +646,7 @@ fn a_compile_deeper_than_the_thread_s_stack_allows_fails_without_ending_the_proc
     assert!(text.contains("deep compile: Err"), "{text}");
 }
 
-/// A sandboxed App that loads module `t.out` from `<test>/m/module.toml`, whose `script` is
+/// A sandboxed App that loads module `t.out` from `<test>/m/luna.module`, whose `script` is
 /// `script`, beside `<test>/outside.js` (which would set `globalThis.escaped`) and
 /// `<test>/secret.txt`: the load's error, or none.
 fn load_with_script(test: &str, script: &str) -> (App, Option<String>) {

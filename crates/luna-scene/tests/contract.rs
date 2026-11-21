@@ -229,7 +229,9 @@ fn contract_files_are_json_and_files_are_checked_against_them_while_the_module_i
         "modules loaded before luna.assets get one too"
     );
 
-    let offline = app(&root, vec![]);
+    let zone_file = "[zone]\nid = \"q5p7tre7gk\"\nHealth = { current = 5, state = \"dead\" }\n";
+    std::fs::write(root.join("example.zone"), zone_file).unwrap();
+    let mut offline = app(&root, vec![]);
     assert!(
         offline
             .registry
@@ -237,6 +239,12 @@ fn contract_files_are_json_and_files_are_checked_against_them_while_the_module_i
             .is_none()
     );
     check(&offline, zone).unwrap();
+    let asset = luna_scene::named_asset(&offline.registry, "@example.zone").unwrap();
+    assert_eq!(asset.kind, "zone");
+    let checked = offline
+        .invoke("asset.check", json!({ "path": "example.zone" }))
+        .unwrap();
+    assert_eq!(checked["errors"], json!([]));
     let err = check(&offline, "[scene]\nHealth.curent = 5\n").unwrap_err();
     assert!(
         err.starts_with("2:8:") && err.contains("did you mean \"current\""),
@@ -405,7 +413,7 @@ impl Guard {
         std::fs::create_dir_all(dir.join("component")).unwrap();
         std::fs::write(dir.join("component/Armor.md"), ARMOR_MD).unwrap();
         std::fs::write(dir.join("raise.md"), RAISE_MD).unwrap();
-        std::fs::write(dir.join("zh-CN.docs.toml"), ARMOR_ZH).unwrap();
+        std::fs::write(dir.join("zh-CN.docs"), ARMOR_ZH).unwrap();
         Guard(dir)
     }
 }
@@ -768,20 +776,20 @@ fn cook_ships_each_compiled_modules_library_and_files() {
         "[package]\nplatform = \"{platform}\"\nprofile = \"release\"\noutput = \"out/game.lpk\"\n"
     );
     let files = [
-        ("luna.toml", project),
+        ("luna.project", project),
         (
-            "scripts/fast/module.toml",
+            "scripts/fast/luna.module",
             "[module]\nname = \"t.fast\"\nversion = \"0.1.0\"\nscript = \"fast.js\"\n",
         ),
         ("scripts/fast/fast.js", "export function load() {}\n"),
         (
-            "scripts/slow/module.toml",
+            "scripts/slow/luna.module",
             "[module]\nname = \"t.slow\"\nversion = \"0.1.0\"\nscript = \"slow.js\"\n",
         ),
         ("scripts/slow/slow.js", "export function load() {}\n"),
-        ("packages/linux.package.toml", &native),
+        ("packages/linux.package", &native),
         (
-            "packages/web.package.toml",
+            "packages/web.package",
             "[package]\nplatform = \"web\"\nprofile = \"release\"\noutput = \"web/game.lpk\"\n",
         ),
     ];
@@ -823,9 +831,9 @@ fn cook_ships_each_compiled_modules_library_and_files() {
                    [module.\"t.slow\"]\npath = \"scripts/slow\"\n\n\
                    [module.\"t.root\"]\npath = \".\"\n";
     let files = [
-        ("luna.toml", project),
+        ("luna.project", project),
         (
-            "modules/crate/module.toml",
+            "modules/crate/luna.module",
             "[module]\nname = \"t.crate\"\nversion = \"0.1.0\"\nlibrary = \"t_crate\"\n",
         ),
         ("modules/crate/crate.js", "export function load() {}\n"),
@@ -834,7 +842,7 @@ fn cook_ships_each_compiled_modules_library_and_files() {
             "[package]\nname = \"t-crate\"\n",
         ),
         (
-            "module.toml",
+            "luna.module",
             "[module]\nname = \"t.root\"\nversion = \"0.1.0\"\nscript = \"root.js\"\n",
         ),
         (
@@ -893,7 +901,7 @@ fn cook_ships_each_compiled_modules_library_and_files() {
         "[package]\nplatform = \"{platform}\"\nprofile = \"release\"\n\
          linked_modules = true\noutput = \"linked/game.lpk\"\n"
     );
-    std::fs::write(root.join("packages/linux.package.toml"), conf).unwrap();
+    std::fs::write(root.join("packages/linux.package"), conf).unwrap();
     std::fs::remove_file(library.join(crate_file)).unwrap();
     assert_eq!(pack(&mut app, "linux").unwrap()["libraries"], json!([]));
 }
@@ -901,7 +909,7 @@ fn cook_ships_each_compiled_modules_library_and_files() {
 /// `luna.scene` and `luna.assets` rooted at `root` over project `luna_toml`, whose build has the
 /// static modules `statics`.
 fn project_app(root: &Path, luna_toml: &str, statics: &[&str]) -> App {
-    std::fs::write(root.join("luna.toml"), luna_toml).unwrap();
+    std::fs::write(root.join("luna.project"), luna_toml).unwrap();
     let mut app = App::new();
     app.add_module(SceneModule).unwrap();
     let assets = AssetsModule::new(root.to_str().unwrap())
@@ -920,7 +928,7 @@ fn a_contract_file_serves_docs_only_for_a_module_the_project_can_still_load() {
 
     // Its manifest is below `module_dirs`, and the build has `game.wards`.
     std::fs::create_dir_all(root.join("mods/guard")).unwrap();
-    std::fs::write(root.join("mods/guard/module.toml"), manifest).unwrap();
+    std::fs::write(root.join("mods/guard/luna.module"), manifest).unwrap();
     let mut kept = project_app(&root, project, &["game.wards"]);
     assert_eq!(
         doc(&mut kept, "guard::Armor").unwrap()["loaded"],
@@ -938,7 +946,7 @@ fn a_contract_file_serves_docs_only_for_a_module_the_project_can_still_load() {
     // A `[module."…"]` table names it.
     std::fs::remove_dir_all(root.join("mods/guard")).unwrap();
     std::fs::create_dir_all(root.join("game/guard")).unwrap();
-    std::fs::write(root.join("game/guard/module.toml"), manifest).unwrap();
+    std::fs::write(root.join("game/guard/luna.module"), manifest).unwrap();
     let listed = format!("{project}\n[module.\"game.guard\"]\npath = \"game/guard\"\n");
     let mut listed = project_app(&root, &listed, &[]);
     assert_eq!(

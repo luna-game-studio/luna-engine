@@ -9,7 +9,7 @@ use luna::luna_scene::{AssetsModule, Codecs, SceneModule, read_scene};
 
 /// The examples that are entity files without composition; the rest are prefab instances,
 /// variants, import descriptions and project files, which are checked by other means.
-const EXAMPLES: [&str; 2] = ["demo.scene.toml", "modules/combat/damage_zone.scene.toml"];
+const EXAMPLES: [&str; 2] = ["demo.scene", "modules/combat/damage_zone.scene"];
 
 fn check(app: &App, file: &str) -> Result<(), String> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))

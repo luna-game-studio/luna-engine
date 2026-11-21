@@ -10,7 +10,7 @@ fn entries() -> Vec<PackEntry> {
         data: data.to_vec(),
     };
     vec![
-        entry(7, "scene", "scenes/main.scene.toml", b"main scene"),
+        entry(7, "scene", "scenes/main.scene", b"main scene"),
         entry(0, "raw", "fonts/LICENSE.txt", b"license"),
         entry(3, "import", "a.png", b"pixels"),
         entry(0, "project", "luna.json", b"{\"project\":{}}"),
@@ -25,7 +25,7 @@ fn a_pack_round_trips_and_finds_assets_by_id_and_path() {
     let main = pack.get(7).unwrap();
     assert_eq!(
         (main.kind, main.path, main.data),
-        ("scene", "scenes/main.scene.toml", &b"main scene"[..])
+        ("scene", "scenes/main.scene", &b"main scene"[..])
     );
     assert_eq!(pack.get(3).unwrap().data, b"pixels");
     assert!(pack.get(5).is_none());
@@ -44,7 +44,7 @@ fn a_pack_round_trips_and_finds_assets_by_id_and_path() {
             (0, "fonts/LICENSE.txt"),
             (0, "luna.json"),
             (3, "a.png"),
-            (7, "scenes/main.scene.toml")
+            (7, "scenes/main.scene")
         ],
         "sorted by id, then path"
     );
@@ -141,7 +141,7 @@ mod mounts {
         write_pack(vec![PackEntry {
             id,
             kind: "scene".into(),
-            path: "a.scene.toml".into(),
+            path: "a.scene".into(),
             data: scene_at(x),
         }])
     }
@@ -167,16 +167,13 @@ mod mounts {
         mount(&mut app, pack_at(2.0)).unwrap();
         let id = luna_data::AssetId::parse(ID).unwrap().bits();
         let path = luna_scene::asset_path(&app.registry, id);
-        assert_eq!(path.as_deref(), Some("a.scene.toml"));
-        let asset = luna_scene::load_path(&mut app.registry, "a.scene.toml").unwrap();
+        assert_eq!(path.as_deref(), Some("a.scene"));
+        let asset = luna_scene::load_path(&mut app.registry, "a.scene").unwrap();
         assert_eq!(
             luna_scene::load_asset(&mut app.registry, id, "").unwrap(),
             asset
         );
-        assert_eq!(
-            luna_scene::find_path(&app.registry, "a.scene.toml"),
-            Some(asset)
-        );
+        assert_eq!(luna_scene::find_path(&app.registry, "a.scene"), Some(asset));
         let t = app.registry.get::<Transform>(asset).unwrap();
         assert_eq!(t.translation, [2.0, 0.0, 0.0], "the later mount wins");
         assert!(
@@ -210,20 +207,20 @@ fn cook_docs(test: &str, package: &str) -> Pack {
     Pack::read(std::fs::read(root.join("out/web.lpk")).unwrap()).unwrap()
 }
 
-/// An empty project at a fresh root with `package` as `packages/web.package.toml`, and an App
+/// An empty project at a fresh root with `package` as `packages/web.package`, and an App
 /// on it.
 fn docs_project(test: &str, package: &str) -> (std::path::PathBuf, luna_app::App) {
     project_at(test, "[project]\nname = \"docs\"\n", package)
 }
 
-/// A project of `luna.toml` text `project` at a fresh root with `package` as
-/// `packages/web.package.toml`, and an App on it.
+/// A project of `luna.project` text `project` at a fresh root with `package` as
+/// `packages/web.package`, and an App on it.
 fn project_at(test: &str, project: &str, package: &str) -> (std::path::PathBuf, luna_app::App) {
     let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(test);
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("packages")).unwrap();
-    std::fs::write(root.join("luna.toml"), project).unwrap();
-    std::fs::write(root.join("packages/web.package.toml"), package).unwrap();
+    std::fs::write(root.join("luna.project"), project).unwrap();
+    std::fs::write(root.join("packages/web.package"), package).unwrap();
     let mut app = luna_app::App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
     let project = luna_data::toml::parse(project).unwrap();
@@ -350,7 +347,7 @@ fn a_package_listing_zh_cn_holds_each_module_s_translations_as_json() {
         table.as_object().unwrap().keys().cloned().collect()
     };
 
-    let file = include_str!("../docs/zh-CN.docs.toml");
+    let file = include_str!("../docs/zh-CN.docs");
     let (text, scene) = translations("luna.scene");
     assert_eq!(ids(&scene), table_ids(file));
     let served = app
@@ -373,7 +370,7 @@ fn a_package_listing_zh_cn_holds_each_module_s_translations_as_json() {
     let (_, assets) = translations("luna.assets");
     assert_eq!(
         ids(&assets),
-        table_ids(include_str!("../docs/assets/zh-CN.docs.toml"))
+        table_ids(include_str!("../docs/assets/zh-CN.docs"))
     );
     let (_, core) = translations("luna.core");
     assert!(ids(&core).contains(&"op.docs.find".to_string()));
@@ -399,7 +396,7 @@ fn a_package_listing_zh_cn_holds_the_module_s_table_as_json() {
     });
     let source = luna_data::json::from_value(&view).unwrap().hash64();
     // The module's table with its `Transform` entry replaced by one for this English.
-    let ours = include_str!("../docs/zh-CN.docs.toml");
+    let ours = include_str!("../docs/zh-CN.docs");
     let start = ours.find("[\"luna-scene::Transform\"]").unwrap();
     let end = start + ours[start..].find("\n\n").unwrap() + 2;
     let table = format!(
@@ -408,7 +405,7 @@ fn a_package_listing_zh_cn_holds_the_module_s_table_as_json() {
         &ours[..start],
         &ours[end..]
     );
-    std::fs::write(dir.join("zh-CN.docs.toml"), table).unwrap();
+    std::fs::write(dir.join("zh-CN.docs"), table).unwrap();
     let (root, mut app) = docs_project("pack-table", &format!("{WEB}docs = [\"en\", \"zh-CN\"]\n"));
     app.set_docs_root(Some(docs));
     app.invoke("asset.pack", serde_json::json!({ "package": "web" }))
@@ -557,7 +554,7 @@ fn a_package_s_singleton_value_wins_over_the_project_s_when_tables_in_the_pack()
 fn two_package_files_of_one_name_are_refused_naming_both() {
     let (root, _) = project_at("pack-two-web", "[project]\nname = \"Two\"\n", WEB);
     std::fs::create_dir_all(root.join("more")).unwrap();
-    std::fs::write(root.join("more/web.package.toml"), WEB).unwrap();
+    std::fs::write(root.join("more/web.package"), WEB).unwrap();
     let mut app = luna_app::App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(luna_scene::AssetsModule::new(root.to_str().unwrap()))
@@ -568,7 +565,7 @@ fn two_package_files_of_one_name_are_refused_naming_both() {
     assert_eq!(refused.status(), luna_abi::status::INVALID, "{refused}");
     let message = refused.message();
     assert!(
-        message.contains("packages/web.package.toml") && message.contains("more/web.package.toml"),
+        message.contains("packages/web.package") && message.contains("more/web.package"),
         "{message}"
     );
 }

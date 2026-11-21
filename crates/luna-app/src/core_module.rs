@@ -229,7 +229,7 @@ impl Module for CoreModule {
             CapabilityDesc {
                 title: "Load hot module".into(),
                 summary: "Loads a hot module from a native shared library and enables it.".into(),
-                description: "Its manifest is the `module.toml` in the library's directory; without one the \
+                description: "Its manifest is the `luna.module` in the library's directory; without one the \
                               module is named after the file, without extension and `lib` prefix. Its systems \
                               and capabilities appear right away; its components join the Registry by name. \
                               Hot modules are native shared libraries; the web build links source modules \

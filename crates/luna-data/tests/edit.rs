@@ -26,7 +26,7 @@ Material = { base_color = [0.5, 0.5, 0.48, 1], roughness = 0.95 }
 
 [[entity]]
 name = "crate_1"
-from = "@prefabs/crate.scene.toml#q5p7tre7gk"
+from = "@prefabs/crate.scene#q5p7tre7gk"
 Transform = { translation = [-2, 0.5, 0] }
 
 # A label added under the first crate's lid.
@@ -34,23 +34,23 @@ Transform = { translation = [-2, 0.5, 0] }
 name = "label"
 parent = "crate_1/lid"
 MeshInstance.mesh = "@cube.lvgm#14xjzccnr6"
-MeshInstance.material = "@materials/red.material.toml#e4k62kd2pa"
+MeshInstance.material = "@materials/red.material#e4k62kd2pa"
 Transform = { translation = [0, 0.6, 0], scale = [0.3, 0.05, 0.3] }
 
 # Only the lid of this one is painted.
 [[entity]]
 name = "crate_2"
-from = "@prefabs/crate.scene.toml#q5p7tre7gk"
+from = "@prefabs/crate.scene#q5p7tre7gk"
 Transform = { translation = [0, 0.5, 0] }
 
 [[entity]]
 name = "crate_2/lid"
-MeshInstance = { material = "@materials/red_glossy.material.toml#34ymbsdj8c" }
+MeshInstance = { material = "@materials/red_glossy.material#34ymbsdj8c" }
 
 # A prop: no body, and no lid.
 [[entity]]
 name = "crate_3"
-from = "@prefabs/crate.scene.toml#q5p7tre7gk"
+from = "@prefabs/crate.scene#q5p7tre7gk"
 without = ["RigidBody"]
 Transform = { translation = [2, 0.5, 0] }
 
@@ -60,7 +60,7 @@ removed = true
 
 [[entity]]
 name = "heavy"
-from = "@prefabs/crate_heavy.scene.toml#8fmkxebgn4"
+from = "@prefabs/crate_heavy.scene#8fmkxebgn4"
 Transform = { translation = [0, 0.5, 3] }
 
 [[entity]]
@@ -76,7 +76,7 @@ const PROJECT: &str = r#"# The luna demo's project: the modules it runs, its fir
 name = "Luna demo"
 version = "0.1.0"
 # The scene the demo opens with.
-main_scene = "@demo.scene.toml#4nqfxpn5nv"   # the editor sets this
+main_scene = "@demo.scene#4nqfxpn5nv"   # the editor sets this
 modules = [
     "luna.platform",
     "luna.scene",
@@ -122,14 +122,14 @@ fn an_unchanged_model_gives_back_the_file_byte_for_byte() {
 fn a_changed_value_keeps_the_comments_above_and_after_it() {
     let new = with(
         PROJECT,
-        "@demo.scene.toml#4nqfxpn5nv",
-        "@warehouse.scene.toml#sjmvgtf2de",
+        "@demo.scene#4nqfxpn5nv",
+        "@warehouse.scene#sjmvgtf2de",
     );
     assert_eq!(edited(PROJECT, &model(&new)), new);
     let mut edit = Edit::open(PROJECT, Width::F32).unwrap();
     edit.set(
         &["project", "main_scene"],
-        &json::parse(r#""@warehouse.scene.toml#sjmvgtf2de""#).unwrap(),
+        &json::parse(r#""@warehouse.scene#sjmvgtf2de""#).unwrap(),
     )
     .unwrap();
     assert_eq!(edit.text(), new, "a set keeps them too");
@@ -159,7 +159,7 @@ fn a_removed_entry_leaves_with_its_comments() {
 # A prop: no body, and no lid.
 [[entity]]
 name = "crate_3"
-from = "@prefabs/crate.scene.toml#q5p7tre7gk"
+from = "@prefabs/crate.scene#q5p7tre7gk"
 without = ["RigidBody"]
 Transform = { translation = [2, 0.5, 0] }
 
@@ -174,7 +174,7 @@ removed = true
     assert_eq!(edit.text(), new, "removed by index, the same");
     let new = with(
         PROJECT,
-        "# The scene the demo opens with.\nmain_scene = \"@demo.scene.toml#4nqfxpn5nv\"   # the editor sets this\n",
+        "# The scene the demo opens with.\nmain_scene = \"@demo.scene#4nqfxpn5nv\"   # the editor sets this\n",
         "",
     );
     assert_eq!(
@@ -189,9 +189,9 @@ fn a_new_key_and_a_new_entry_go_to_their_canonical_places() {
     let lamp = "[[entity]]\nname = \"lamp\"\nPointLight = { range = 6, color = [1, 0.8, 0.4] }\n";
     let new = with(
         WAREHOUSE,
-        "from = \"@prefabs/crate.scene.toml#q5p7tre7gk\"\nTransform = { translation = [-2, 0.5, 0] }\n",
+        "from = \"@prefabs/crate.scene#q5p7tre7gk\"\nTransform = { translation = [-2, 0.5, 0] }\n",
         &format!(
-            "from = \"@prefabs/crate.scene.toml#q5p7tre7gk\"\nwithout = [\"RigidBody\"]\n\
+            "from = \"@prefabs/crate.scene#q5p7tre7gk\"\nwithout = [\"RigidBody\"]\n\
              Transform = {{ translation = [-2, 0.5, 0] }}\n\n{lamp}"
         ),
     );

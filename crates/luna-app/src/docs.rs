@@ -3,7 +3,7 @@
 //! their registered descriptors; API entries, `docs/api/<table>/<entry>.md`, with the tables it
 //! provides; host and C functions, `docs/host_function/<name>.md`, with `abi.json`), the entries
 //! generated from its capabilities and singletons, and their translations (one table per docs
-//! directory and language, `docs/<lang>.docs.toml`), loaded with the module, dropped on unload,
+//! directory and language, `docs/<lang>.docs`), loaded with the module, dropped on unload,
 //! searched with BM25 and served by `docs.search` and `docs.get` in the language asked for.
 
 use std::borrow::Cow;
@@ -217,14 +217,14 @@ pub(crate) fn split_dir(path: &str) -> (&str, &str) {
     path.rsplit_once(['/', '\\']).unwrap_or(("", path))
 }
 
-/// Reads translation table `name` (`<dir>/<lang>.docs.toml`) into translations of the
+/// Reads translation table `name` (`<dir>/<lang>.docs`) into translations of the
 /// operations `docs` read from its directory. Each rule an entry breaks is an error at its
 /// `name:line:col`, and that entry is left out. A table that does not parse, or whose name is
 /// not a language as the docs spell it, gives its errors only.
 #[cfg(not(target_arch = "wasm32"))]
 fn read_table(name: &str, text: &str, docs: &Parsed) -> (Vec<Translation>, Vec<String>) {
     let (dir, file) = split_dir(name);
-    let lang = file.strip_suffix(".docs.toml").unwrap_or(file);
+    let lang = file.strip_suffix(".docs").unwrap_or(file);
     let refused = match crate::lang::spelling(lang) {
         Err(e) => Some(format!("{name}: {e}")),
         Ok(tag) if tag != lang => Some(format!("{name}: write the language as {tag}")),
@@ -1827,7 +1827,7 @@ pub(crate) fn singleton_entry(
 
 /// Whether doc file `name` is Markdown or a translation table.
 fn markdown_or_table(name: &str) -> bool {
-    name.ends_with(".md") || name.ends_with(".docs.toml")
+    name.ends_with(".md") || name.ends_with(".docs")
 }
 
 /// Parses a module's doc files, with its generated entries; its Markdown files and translation
@@ -1863,7 +1863,7 @@ fn parse_files(m: &ModuleDocs, root: Option<&Path>, markdown: bool) -> Parsed {
         let name = f.name();
         if !markdown_or_table(&name) {
             docs.errors.push(format!(
-                "doc file {name}: a docs directory holds Markdown files and `<lang>.docs.toml` \
+                "doc file {name}: a docs directory holds Markdown files and `<lang>.docs` \
                  tables, not this file"
             ));
             continue;
@@ -1892,13 +1892,12 @@ fn parse_files(m: &ModuleDocs, root: Option<&Path>, markdown: bool) -> Parsed {
 
 /// Reads `(name, text)` Markdown files and translation tables into `docs`: every `*.md` of a
 /// kind directory a reference doc joined with its declaration among `declared`, every other
-/// `*.md` an operation, whatever its name, and every `<lang>.docs.toml` the translations of the
+/// `*.md` an operation, whatever its name, and every `<lang>.docs` the translations of the
 /// entries read from its directory.
 #[cfg(not(target_arch = "wasm32"))]
 fn markdown_and_tables(files: Vec<(String, String)>, declared: &Declared, docs: &mut Parsed) {
-    let (tables, markdown): (Vec<_>, Vec<_>) = files
-        .iter()
-        .partition(|(name, _)| name.ends_with(".docs.toml"));
+    let (tables, markdown): (Vec<_>, Vec<_>) =
+        files.iter().partition(|(name, _)| name.ends_with(".docs"));
     // Each file parses on its own, so a large directory parses on rayon's pool too.
     let parsed = par_map(&markdown, |(name, text)| match reference_kind(name) {
         None => Err(Box::new(parse_operation(text))),

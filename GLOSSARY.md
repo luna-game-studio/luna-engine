@@ -105,7 +105,7 @@ A named set of Modules that is enabled or disabled together.
 _Avoid_: Package, bundle
 
 **Manifest**:
-What the host reads about a Module before running its code and that its code does not say: name, version, ABI, entry file or library, requirements, provided and used API Tables, Grants, limits, determinism, docs directory and the Components it opens to the `gpu` Grant. A hot or script Module's is its `module.toml`.
+What the host reads about a Module before running its code and that its code does not say: name, version, ABI, entry file or library, requirements, provided and used API Tables, Grants, limits, determinism, docs directory and the Components it opens to the `gpu` Grant. A hot or script Module's is its `luna.module`.
 _Avoid_: Module descriptor
 
 **Data Contract**:
@@ -251,7 +251,7 @@ An API table registered for file extensions, a version and a settings Component,
 _Avoid_: Loader, asset processor
 
 **Luna File**:
-A file luna reads before packaging, its kind in its name: TOML for data (`luna.toml`, `module.toml`, `<name>.<kind>.toml`, `<source>.import.toml`) and Markdown for an Operation.
+A file luna reads before packaging. The extension identifies its kind. Data files such as `luna.project`, `luna.module`, `<name>.scene` and `<source>.import` hold TOML. Operations hold Markdown.
 _Avoid_: Resource file, config file
 
 **Data Model**:
@@ -278,7 +278,7 @@ _Avoid_: Label, tag, id (for this)
 The string `"@path#id"` in a Luna File, optionally `:part` after it: the id decides, the path is a hint the writer keeps current. `"@path"` alone resolves through the index and gets its id at the next tool save.
 
 **Import Description**:
-The Luna File beside a source file (`checker.png.import.toml`) holding the Asset Id, the Importer, a Preset, settings and Asset Part overrides; with the source it is the authoritative Asset.
+The Luna File beside a source file (`checker.png.import`) holding the Asset Id, the Importer, a Preset, settings and Asset Part overrides; with the source it is the authoritative Asset.
 _Avoid_: Meta file, import file
 
 **Import Cache**:
@@ -293,7 +293,7 @@ _Avoid_: Sub-asset, sub-resource
 Moving an Entity, or an import's Asset Part, into a Luna File of its own, after which references reach that file's Asset and reimports leave it alone.
 
 **Preset**:
-A Luna File (`<name>.preset.toml`) of Importer settings that Import Descriptions name.
+A Luna File (`<name>.preset`) of Importer settings that Import Descriptions name.
 
 **Prefab Instance**:
 An Entity made by copying a Prefab (`from` in an Entity Entry), whose Asset Parts the file can override, remove or add to.
@@ -312,11 +312,11 @@ A generated JSON file (`.luna-cache/contracts/<module>.json`) holding a Module's
 A name (`web`, `release`, a custom one) whose `when` sub-tables apply only while it is active (the one naming more tags wins); an App's active set is the built-in ones plus those its Project adds.
 
 **Project**:
-The Luna File `luna.toml` describing a game: its Modules (its own ones with their manifest and the form each takes per build), its module directories, its main Scene, Singleton settings and Importer defaults; its directory is the project root every Asset path is relative to.
+The Luna File `luna.project` describing a game: its Modules (its own ones with their manifest and the form each takes per build), its module directories, its main Scene, Singleton settings and Importer defaults; its directory is the project root every Asset path is relative to.
 _Avoid_: Game config, manifest (for this)
 
 **Package**:
-A Luna File (`<name>.package.toml`, named by its file) describing one build: platform, profile, Feature Tags, what to include and the Importer defaults.
+A Luna File (`<name>.package`, named by its file) describing one build: platform, profile, Feature Tags, what to include and the Importer defaults.
 _Avoid_: Export preset
 
 **Pack**:

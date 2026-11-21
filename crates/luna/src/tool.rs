@@ -11,12 +11,12 @@ use serde_json::{Value, json};
 
 use crate::{AddLinked, Linked, Project};
 
-const USAGE: &str = "usage: luna-asset [--project <luna.toml>] <command>
+const USAGE: &str = "usage: luna-asset [--project <luna.project>] <command>
 commands:
   check [fix]      check every file of the project, and its string tables when it enables
                    luna.i18n; `fix` rewrites stale path hints
   import           import every asset whose import cache entry is stale
-  pack <package>   cook the package <package>.package.toml into its pack; prints the messages
+  pack <package>   cook the package <package>.package into its pack; prints the messages
                    packed per language, the fonts cut, and the characters no font has
   id               print a new asset id
   schemas          write the schema of each kind of file below .luna-cache/schemas/, and a
