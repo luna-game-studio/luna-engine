@@ -25,7 +25,13 @@ pub struct UiKitModule;
 
 impl Module for UiKitModule {
     fn manifest(&self) -> ModuleManifest {
-        ModuleManifest::new(UI_KIT, env!("CARGO_PKG_VERSION")).requires(luna_ui::UI, "*")
+        ModuleManifest::new(UI_KIT, env!("CARGO_PKG_VERSION"))
+            .requires(luna_ui::UI, "*")
+            .docs_dir("crates/luna-ui-kit/docs")
+    }
+
+    fn docs(&self) -> Vec<luna_app::DocFile> {
+        luna_app::doc_files!("crates/luna-ui-kit/docs")
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

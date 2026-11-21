@@ -100,8 +100,6 @@ impl Module for UiPanelModule {
         let mut showcase = kit::Showcase::new(registry);
         ctx.add_system(Stage::Update, "demo.ui.language", move |w| {
             follow.run(w, s);
-        });
-        ctx.add_system(Stage::Update, "demo.ui.showcase", move |w| {
             showcase.update(w, s);
         });
         let mut painted = None;

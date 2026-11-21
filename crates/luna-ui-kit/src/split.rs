@@ -52,6 +52,7 @@ component! {
 pub(crate) struct SplitInputs {
     holds: EntityMap<Hold>,
     layout_settings: EntityMap<(u16, bool, bool)>,
+    offsets: EntityMap<u32>,
 }
 
 struct Hold {
@@ -571,10 +572,19 @@ impl SplitInputs {
     pub(crate) fn sync(&mut self, registry: &mut Registry) {
         self.layout_settings
             .retain(|&split, _| registry.contains(split));
+        self.offsets
+            .retain(|&divider, _| registry.contains(divider));
         for (split, config) in instances::<UiSplit>(registry) {
-            sync_dividers(registry, split, config);
+            let dividers = sync_dividers(registry, split, config);
             let settings = (config.separation, config.vertical, config.collapsed);
-            if self.layout_settings.insert(split, settings) != Some(settings) {
+            let mut changed = self.layout_settings.insert(split, settings) != Some(settings);
+            for divider in dividers {
+                if let Some(divider_state) = registry.get::<UiSplitDivider>(divider) {
+                    let bits = divider_state.offset.to_bits();
+                    changed |= self.offsets.insert(divider, bits) != Some(bits);
+                }
+            }
+            if changed {
                 layout::invalidate(registry, split);
             }
         }

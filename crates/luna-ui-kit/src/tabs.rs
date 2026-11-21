@@ -457,17 +457,37 @@ fn sync_bar(registry: &mut Registry, bar: Entity) {
 
 pub(crate) fn sync(registry: &mut Registry) {
     for (bar, _) in instances::<UiTabBar>(registry) {
+        let container = registry.get::<UiPart>(bar).and_then(|part| part.owner);
+        let panel = container.and_then(|container| part(registry, container, "pages"));
         let tabs = tab_entities(registry, bar);
         for tab in tabs {
             if registry
                 .get::<UiTab>(tab)
                 .and_then(|tab| tab.page)
-                .is_some_and(|page| !registry.contains(page))
+                .is_some_and(|page| !registry.contains(page) || registry.parent(page) != panel)
             {
                 registry.despawn(tab);
             }
         }
-        sync_bar(registry, bar);
+        let current = registry.get::<UiTabBar>(bar).and_then(|bar| bar.selected);
+        if let Some(hidden) = current.filter(|&node| {
+            registry
+                .get::<UiTab>(node)
+                .is_some_and(|tab| tab.hidden && tab.page.is_some())
+        }) {
+            let tabs = tab_entities(registry, bar);
+            let position = tabs.iter().position(|&tab| tab == hidden);
+            let next = position.and_then(|i| {
+                tabs[i + 1..]
+                    .iter()
+                    .chain(tabs[..i].iter().rev())
+                    .copied()
+                    .find(|&tab| available(registry, tab))
+            });
+            select(registry, bar, next, CAUSE_API);
+        } else {
+            sync_bar(registry, bar);
+        }
     }
     for (container, state) in instances::<UiTabContainer>(registry) {
         let (Some(bar), Some(panel)) = (
@@ -544,6 +564,9 @@ fn drop_tab(registry: &mut Registry, bar: Entity, source: Entity, target: Entity
             }
             (None, None) => {}
             _ => return,
+        }
+        if let Some(button) = registry.get_mut::<UiPressable>(drag) {
+            button.group = Some(bar);
         }
         let parts = registry.children(drag_tab).collect::<Vec<_>>();
         for part in parts.into_iter().chain([drag_tab]) {
