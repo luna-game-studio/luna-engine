@@ -23,13 +23,20 @@ pub struct ArrangerChild {
     pub kid: Kid,
 }
 
+/// Computes a registered arranger's content minimum and desired sizes.
+pub type ArrangerMeasureFn =
+    fn(&Registry, Entity, [f32; 2], &[ArrangerChild]) -> ([f32; 2], [f32; 2]);
+
+/// Gives each arranged child a slot in the parent.
+pub type ArrangerSlotsFn = fn(&Registry, Entity, [f32; 2], &Me, &[ArrangerChild]) -> Vec<UiRect>;
+
 /// A registered arranger's content sizes and child slots. The children are visible and
 /// non-top-level, including parts, in tree order. Return one slot per child in that order.
 /// Layout fits each child into its slot using its placement. The callbacks may run in parallel.
 #[derive(Clone, Copy)]
 pub struct ArrangerFn {
-    pub measure: fn(&Registry, Entity, [f32; 2], &[ArrangerChild]) -> ([f32; 2], [f32; 2]),
-    pub slots: fn(&Registry, Entity, [f32; 2], &Me, &[ArrangerChild]) -> Vec<UiRect>,
+    pub measure: ArrangerMeasureFn,
+    pub slots: ArrangerSlotsFn,
 }
 
 #[derive(Clone, Default)]
