@@ -14,13 +14,8 @@ use crate::fonts::FontDb;
 use crate::shape::{Paragraph, ShapedText, TextStyle};
 use crate::unicode::{character_breaks, is_whitespace};
 
-mod code;
-mod completion;
 mod input;
 mod select;
-
-pub use code::{CodeOptions, Delimiter, DelimiterKind, NEW_CODE_REGION};
-pub use completion::*;
 
 /// [`MultilineBuffer::search`] flags (Godot's `SearchFlags`).
 pub const SEARCH_MATCH_CASE: u32 = 1;
@@ -38,12 +33,6 @@ pub enum TextEvent {
     TextChanged,
     /// A caret moved, or carets were added or removed; deferred, at most once until taken.
     CaretChanged,
-    /// A line break typed at the start of line `l` moved what the editor keeps for the line
-    /// (gutters, background, hidden) to the new line `l + 1`; immediate, after its
-    /// `LinesEdited`.
-    LineMovedDown(usize),
-    /// `clear` dropped what the editor kept for every line; immediate.
-    LinesCleared,
 }
 
 /// What the user is doing; consecutive edits of one kind undo as one step (Godot's
@@ -360,18 +349,12 @@ impl Op {
 struct Line {
     text: String,
     len: usize,
-    /// Folded away (Godot's line hiding).
-    hidden: bool,
 }
 
 impl Line {
     fn new(text: String) -> Self {
         let len = text.chars().count();
-        Line {
-            text,
-            len,
-            hidden: false,
-        }
+        Line { text, len }
     }
 }
 
@@ -434,10 +417,6 @@ pub struct MultilineBuffer {
     /// How the selection is being made (Godot's `selecting_mode`).
     pub selection_mode: SelectionMode,
     events: Vec<TextEvent>,
-    /// Lines may be hidden (Godot's `hiding_enabled`, a code edit's line folding).
-    hiding: bool,
-    /// The code editing state while this is a code edit (Godot's CodeEdit).
-    code: Option<Box<code::Code>>,
 }
 
 impl Default for MultilineBuffer {
@@ -477,8 +456,6 @@ impl MultilineBuffer {
             pending_action_end: false,
             selection_mode: SelectionMode::None,
             events: Vec::new(),
-            hiding: false,
-            code: None,
         }
     }
 
@@ -496,9 +473,6 @@ impl MultilineBuffer {
     }
 
     fn report(&mut self, e: TextEvent) {
-        if let TextEvent::LinesEdited(a, b) = e {
-            self.update_delimiter_cache(a as i64, b as i64);
-        }
         let deferred = matches!(e, TextEvent::TextChanged | TextEvent::CaretChanged);
         if !(deferred && self.events.contains(&e)) {
             self.events.push(e);
@@ -973,23 +947,12 @@ impl MultilineEdit<'_> {
         parts[0] = std::mem::take(&mut l.text) + &parts[0];
         parts.last_mut().unwrap().push_str(&post);
         let n = parts.len();
-        let hidden = l.hidden;
-        let mut new: Vec<Line> = parts.into_iter().map(Line::new).collect();
-        new[0].hidden = hidden;
+        let new: Vec<Line> = parts.into_iter().map(Line::new).collect();
         self.b.lines.splice(line..=line, new);
-        // A line break typed at a line's start moves the line's state down with its text.
-        let shift = column == 0 && text == "\n";
-        if shift {
-            self.b.lines[line + 1].hidden = hidden;
-            self.b.lines[line].hidden = false;
-        }
         let end_line = line + n - 1;
         let end_column = self.b.lines[end_line].len - post_len;
         self.text_changed();
         self.b.report(TextEvent::LinesEdited(line, end_line));
-        if shift {
-            self.b.report(TextEvent::LineMovedDown(line));
-        }
         (end_line, end_column)
     }
 
@@ -1000,8 +963,7 @@ impl MultilineEdit<'_> {
         let pre = chars(self.b.line(from.0), 0..from.1).to_string();
         let to_line = self.b.line(to.0);
         let post = to_line[byte(to_line, to.1)..].to_string();
-        let mut joined = Line::new(pre + &post);
-        joined.hidden = self.b.lines[from.0].hidden;
+        let joined = Line::new(pre + &post);
         self.b.lines.splice(from.0..=to.0, [joined]);
         self.text_changed();
         self.b.report(TextEvent::LinesEdited(to.0, from.0));
@@ -1186,7 +1148,6 @@ impl MultilineEdit<'_> {
         }
         let carets = self.b.undo[pos].start_carets.clone();
         self.restore_carets(carets);
-        self.unhide_carets();
     }
 
     /// Applies the last undone edit, or group, again and restores the carets it ended with.
@@ -1217,7 +1178,6 @@ impl MultilineEdit<'_> {
         let carets = self.b.undo[pos].end_carets.clone();
         self.restore_carets(carets);
         self.b.undo_pos = (pos + 1 < self.b.undo.len()).then_some(pos + 1);
-        self.unhide_carets();
     }
 
     /// Forgets every undo step; the version stays and the saved version becomes 0.
@@ -1306,9 +1266,6 @@ impl MultilineEdit<'_> {
             self.deselect(None);
             self.b.report(TextEvent::LinesEdited(old, 0));
         }
-        // Godot's `Text::clear`: the one line left keeps nothing of the old lines.
-        self.b.lines[0].hidden = false;
-        self.b.report(TextEvent::LinesCleared);
         self.b.setting_text = false;
         self.b.report(TextEvent::TextSet);
     }
@@ -1555,9 +1512,6 @@ impl MultilineEdit<'_> {
     pub fn backspace(&mut self, caret: Option<usize>) {
         if caret.is_some_and(|c| c >= self.b.carets.len()) || !self.b.editable {
             return;
-        }
-        if self.b.code.is_some() {
-            return self.code_backspace(caret);
         }
         if self.b.has_selection(caret) {
             self.delete_selection(caret);
@@ -2157,7 +2111,6 @@ impl MultilineEdit<'_> {
         let end = nc as i64 + (to.1 as i64 + 1 - column as i64);
         if let Some(n) = self.add_caret(nl as i64, end) {
             self.select((nl as i64, nc as i64), (nl as i64, end), n);
-            self.unhide_carets();
             self.merge_overlapping_carets();
         }
         true

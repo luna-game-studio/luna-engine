@@ -1,12 +1,11 @@
 //! The view of a text edit (Godot's TextEdit viewport): rows, scrolling and positions.
 //!
 //! Lines break into rows when `UiTextArea::wrap_mode` asks (at the width the text has beside
-//! the gutters, the minimap and the vertical bar). The scroll position is the `UiRange::value`
+//! the vertical bar). The scroll position is the `UiRange::value`
 //! of the scroll bar parts `v_scroll` (rows; the fraction is a part of a row) and `h_scroll`
 //! (units). After each layout `luna.ui` shows the bars the text needs, places them and keeps
 //! the rows that show, which drawing and [`text_edit_rect_at`] read (as Godot's draw cache).
-//! The wheel scrolls three rows (Alt fifteen, Shift sideways), smoothly while `scroll_smooth`;
-//! the minimap scrolls to the line clicked or drags the view.
+//! The wheel scrolls three rows (Alt fifteen, Shift sideways), smoothly while scroll_smooth.
 
 use std::ops::Range;
 
@@ -31,11 +30,6 @@ pub const TEXT_EDIT_TEXT_PART: &str = "text";
 /// Part names of a text edit's scroll bars.
 pub const TEXT_EDIT_V_SCROLL_PART: &str = "v_scroll";
 pub const TEXT_EDIT_H_SCROLL_PART: &str = "h_scroll";
-
-/// A minimap row: Godot's minimap chars are 2 units high with 1 unit between rows.
-const MINIMAP_ROW: f32 = 3.0;
-/// Rows a second a smooth scroll started on the minimap moves.
-const MINIMAP_SPEED: f64 = 3000.0;
 
 /// A row that shows: its line, which row of the line, where it is and its shaped text.
 #[derive(Clone, Debug)]
@@ -68,16 +62,6 @@ pub(crate) struct ViewState {
     /// A smooth scroll moving toward `target` rows.
     pub scrolling: bool,
     pub target: f64,
-    /// The smooth scroll came from a minimap click.
-    pub minimap_clicked: bool,
-    /// A press on the minimap is held, and whether it drags the view (from `minimap_ratio` of
-    /// the bar at `minimap_click_y`).
-    pub dragging_minimap: bool,
-    pub can_drag_minimap: bool,
-    pub minimap_ratio: f64,
-    pub minimap_click_y: f32,
-    /// The pointer is over the minimap's lines that show in the view.
-    pub hovering_minimap: bool,
 }
 
 /// The view's geometry, read from the node, its theme and its parts.
@@ -89,10 +73,6 @@ pub(crate) struct Frame {
     pub style_min: [f32; 2],
     /// Godot's `get_line_height`: the font's height plus `line_spacing`.
     pub line_height: f32,
-    /// The drawn gutters' widths plus their padding.
-    pub gutters: f32,
-    /// The minimap's width while it is drawn.
-    pub minimap: f32,
     pub rtl: bool,
     /// Lines wrap into rows.
     pub wrapping: bool,
@@ -102,7 +82,6 @@ pub(crate) struct Frame {
     pub v_scroll: f64,
     pub h_scroll: f64,
     /// The vertical bar's range end.
-    pub v_max: f64,
     pub wrap_offset: f32,
 }
 
@@ -117,24 +96,19 @@ impl Frame {
         (self.control_height() / self.line_height).max(0.0) as usize
     }
 
-    /// Where text starts: the left margin (rounded up) and the gutters.
+    /// Where text starts: the left margin (rounded up).
     pub fn text_x(&self) -> f32 {
-        self.margins[0].ceil() + self.gutters
+        self.margins[0].ceil()
     }
 
-    /// Where text ends: the right margin (rounded down) and the minimap.
+    /// Where text ends: the right margin (rounded down).
     pub fn text_end(&self) -> f32 {
-        self.size[0] - self.margins[2].floor() - self.minimap
+        self.size[0] - self.margins[2].floor()
     }
 
     /// Godot's `wrap_at_column`.
     pub fn wrap_width(&self) -> f32 {
-        self.size[0]
-            - self.style_min[0]
-            - self.gutters
-            - self.minimap
-            - self.v_bar
-            - self.wrap_offset
+        self.size[0] - self.style_min[0] - self.v_bar - self.wrap_offset
     }
 
     /// The fraction of a row the view is scrolled past its first row.
@@ -151,11 +125,6 @@ impl Frame {
     fn visible_lines_offset(&self) -> f64 {
         let total = (self.control_height() / self.line_height) as f64;
         1.0 - (total - total.floor()).clamp(0.001, 1.0)
-    }
-
-    /// The minimap's left edge.
-    fn minimap_x(&self) -> f32 {
-        self.size[0] - self.margins[2].floor()
     }
 }
 
@@ -220,12 +189,6 @@ pub(crate) fn frame(registry: &Registry, e: Entity) -> Option<Frame> {
         margins,
         style_min,
         line_height: (font_h + line_spacing).max(1.0),
-        gutters: super::gutters::total_width(registry, e),
-        minimap: if ta.minimap_draw {
-            ta.minimap_width as f32
-        } else {
-            0.0
-        },
         rtl: registry
             .get::<UiGlobal>(e)
             .is_some_and(|g| g.flags & GLOBAL_RTL != 0),
@@ -234,7 +197,6 @@ pub(crate) fn frame(registry: &Registry, e: Entity) -> Option<Frame> {
         v_bar: room(bars.map(|b| b[1]), 0),
         v_scroll: range_of(bars.map(|b| b[1])).value,
         h_scroll: range_of(bars.map(|b| b[0])).value,
-        v_max: range_of(bars.map(|b| b[1])).max,
         wrap_offset: int("wrap_offset"),
     })
 }
@@ -279,13 +241,9 @@ fn model<R>(
 
 // Rows.
 
-/// The rows line `l` takes: at least one, none while it is hidden.
+/// The rows line `l` takes: at least one.
 pub(crate) fn rows_of(t: &mut MultilineEdit, l: usize) -> usize {
-    if t.is_line_hidden(l) {
-        0
-    } else {
-        t.line_wrap_count(l) + 1
-    }
+    t.line_wrap_count(l) + 1
 }
 
 /// Godot's `get_total_visible_line_count`: every row of every line.
@@ -312,7 +270,7 @@ pub(crate) fn row_line(t: &mut MultilineEdit, row: usize) -> (usize, usize) {
         }
         seen += n;
     }
-    let last = t.last_unhidden_line();
+    let last = t.line_count() - 1;
     (last, rows_of(t, last) - 1)
 }
 
@@ -322,7 +280,7 @@ fn rows_in(t: &mut MultilineEdit, a: usize, b: usize) -> usize {
 }
 
 /// Godot's `get_next_visible_line_index_offset_from`: how many lines from row `wrap` of line
-/// `line` it takes to cover `amount` rows (back while negative; hidden lines take none), and
+/// `line` it takes to cover `amount` rows (back while negative), and
 /// the row of the line reached.
 pub(crate) fn next_offset(
     t: &mut MultilineEdit,
@@ -332,7 +290,7 @@ pub(crate) fn next_offset(
     wrapping: bool,
 ) -> (usize, usize) {
     let n = t.line_count();
-    if line >= n || !(wrapping || t.is_line_folding_enabled()) {
+    if line >= n || !wrapping {
         return (amount.unsigned_abs() as usize, 0);
     }
     let wraps = |t: &mut MultilineEdit, l: usize| t.line_wrap_count(l) as i64;
@@ -349,14 +307,7 @@ pub(crate) fn next_offset(
             i += 1;
         }
         let w = wraps(t, i.min(n - 1)) - (seen - amount).max(0);
-        // Ending on a hidden line, the last line shown before it is the one reached.
-        let last = line + total - 1;
-        if t.is_line_hidden(last) {
-            let (back, w) = next_offset(t, last, 0, -1, wrapping);
-            (total - (back - 1), w as i64)
-        } else {
-            (total, w)
-        }
+        (total, w)
     } else {
         let amount = -amount;
         let (mut seen, mut total) = (-(wraps(t, line) - wrap as i64), 0);
@@ -455,10 +406,9 @@ pub fn text_edit_scroll_pos_for_line(
     model(registry, e, |t, _| scroll_pos(t, line, wrap)).unwrap_or(0.0)
 }
 
-/// Stops a smooth scroll (and a minimap click's) of text edit `e`.
+/// Stops a smooth scroll of text edit `e`.
 fn stop_scrolling(s: &mut ViewState) {
     s.scrolling = false;
-    s.minimap_clicked = false;
 }
 
 /// Shows row `wrap` of `line` first in text edit `e` (Godot's `set_line_as_first_visible`);
@@ -579,18 +529,14 @@ pub fn text_edit_visible_line_count_in_range(
     .unwrap_or(0)
 }
 
-/// Godot's `get_next_visible_line_offset_from`: how many lines from `line` of text edit `e` it
-/// takes to pass `amount` lines that are not hidden (back while negative).
+/// The number of lines covered by the requested offset.
 pub fn text_edit_next_visible_line_offset_from(
-    registry: &mut Registry,
-    e: Entity,
-    line: usize,
+    _registry: &mut Registry,
+    _e: Entity,
+    _line: usize,
     amount: i64,
 ) -> usize {
-    model(registry, e, |t, _| {
-        t.next_visible_line_offset_from(line, amount)
-    })
-    .unwrap_or(amount.unsigned_abs() as usize)
+    amount.unsigned_abs() as usize
 }
 
 /// Godot's `get_next_visible_line_index_offset_from`: the lines from row `wrap` of `line` of
@@ -696,7 +642,7 @@ fn adjust_horizontally(registry: &mut Registry, e: Entity, caret: usize, maximiz
         set_h(registry, e, 0.0, CAUSE_API);
         return;
     }
-    let width = (f.size[0] - f.style_min[0]).trunc() - f.gutters - f.minimap - f.v_bar - 20.0;
+    let width = (f.size[0] - f.style_min[0]).trunc() - f.v_bar - 20.0;
     if width <= 0.0 {
         return;
     }
@@ -828,11 +774,10 @@ fn delta(registry: &Registry) -> f64 {
 }
 
 /// Per frame before layout: a smooth scroll moves `v_scroll_speed` rows a second toward its
-/// target (3000 after a minimap click).
+/// target.
 pub(crate) fn tick(registry: &mut Registry, e: Entity) {
-    let Some((true, target, fast)) = super::state(registry, e, |s| {
-        (s.view.scrolling, s.view.target, s.view.minimap_clicked)
-    }) else {
+    let Some((true, target)) = super::state(registry, e, |s| (s.view.scrolling, s.view.target))
+    else {
         return;
     };
     let speed = registry
@@ -840,7 +785,7 @@ pub(crate) fn tick(registry: &mut Registry, e: Entity) {
         .map_or(1.0, |t| t.v_scroll_speed) as f64;
     let v = text_edit_v_scroll(registry, e);
     let dist = (target - v).abs();
-    let vel = sign(target - v) * if fast { MINIMAP_SPEED } else { speed } * delta(registry);
+    let vel = sign(target - v) * speed * delta(registry);
     let done = dist == 0.0 || vel.abs() >= dist;
     set_v(registry, e, if done { target } else { v + vel }, CAUSE_API);
     if done {
@@ -849,7 +794,7 @@ pub(crate) fn tick(registry: &mut Registry, e: Entity) {
 }
 
 fn modifiers(registry: &Registry) -> u32 {
-    // shortcut: the modifiers at the end of the frame's input, as the view panner reads them.
+    // shortcut: the modifiers at the end of the frame's input.
     registry
         .find_singleton(PLATFORM)
         .and_then(|p| registry.get::<KeyboardState>(p))
@@ -1011,7 +956,7 @@ pub fn text_edit_line_column_at(
         let mut t = b.edit(m);
         let rows = (pos[1] - f.margins[1]) / f.line_height + f.v_fraction() as f32;
         let (first, first_wrap) = first_visible(&mut t, &f);
-        let (row, wrap) = if f.wrapping || t.is_line_folding_enabled() {
+        let (row, wrap) = if f.wrapping {
             let amount = (rows + sign(rows as f64) as f32) as i64;
             let (n, w) = next_offset(&mut t, first, first_wrap, amount, true);
             let n = n as i64 - 1;
@@ -1127,168 +1072,6 @@ pub fn text_edit_pos_at(registry: &Registry, e: Entity, line: usize, column: usi
         return [-1.0, -1.0];
     }
     [r[0], r[1] + text_edit_line_height(registry, e)]
-}
-
-// The minimap.
-
-/// Godot's `get_minimap_visible_lines`: the minimap rows that fit in text edit `e`.
-pub fn text_edit_minimap_visible_lines(registry: &Registry, e: Entity) -> usize {
-    frame(registry, e).map_or(0, |f| (f.control_height() / MINIMAP_ROW).max(0.0) as usize)
-}
-
-/// Godot's `get_minimap_line_at_pos`: the line of text edit `e`'s minimap at height `pos[1]`
-/// (node units).
-pub fn text_edit_minimap_line_at(registry: &mut Registry, e: Entity, pos: [f32; 2]) -> usize {
-    let Some(f) = frame(registry, e) else {
-        return 0;
-    };
-    let smooth = registry
-        .get::<UiTextArea>(e)
-        .is_some_and(|t| t.scroll_smooth);
-    model(registry, e, |t, _| minimap_line(t, &f, smooth, pos[1])).unwrap_or(0)
-}
-
-fn minimap_line(t: &mut MultilineEdit, f: &Frame, smooth: bool, y: f32) -> usize {
-    let rows = (y - f.margins[1]) / MINIMAP_ROW + f.v_fraction() as f32;
-    let row_h = MINIMAP_ROW as i64;
-    let minimap_rows = (f.control_height() / MINIMAP_ROW) as i64;
-    let (first, first_wrap) = first_visible(t, f);
-    // Godot counts from the line above the first that shows.
-    let above = first as i64 - 1;
-    let draw = f.visible_rows() as i64 + 2 + t.line_wrap_count(first) as i64;
-    let height = f.control_height() as i64 - (draw - 1) * row_h;
-    let small = f.v_max <= minimap_rows as f64;
-    let span = if small {
-        (minimap_rows - draw) as f64
-    } else {
-        f.v_max - draw as f64
-    };
-    let offset_y = if span == 0.0 {
-        0
-    } else {
-        ((scroll_pos(t, first, 0) * height as f64).round() / span) as i64
-    };
-    let before = offset_y / row_h;
-    let mut line = if small { -1 } else { above };
-    if above > 0 && line >= 0 {
-        line -= next_offset(t, above as usize, 0, -before, f.wrapping).0 as i64;
-        line -= (line > 0 && smooth) as i64;
-    }
-    let line = line.max(0);
-    let row = if f.wrapping {
-        let amount = (rows + sign(rows as f64) as f32) as i64;
-        let n = next_offset(t, line as usize, first_wrap, amount, true).0 as i64 - 1;
-        if rows < 0.0 { line - n } else { line + n }
-    } else {
-        line + rows.floor() as i64
-    };
-    row.clamp(0, t.line_count() as i64 - 1) as usize
-}
-
-/// A left press at `p` (node units) on text edit `e`'s minimap (Godot's
-/// `_update_minimap_click`): on the lines that show it starts dragging the view, elsewhere it
-/// scrolls to centre the line pressed. Returns whether the minimap took it.
-pub(crate) fn minimap_press(registry: &mut Registry, e: Entity, p: [f32; 2]) -> bool {
-    let Some(&ta) = registry.get::<UiTextArea>(e) else {
-        return false;
-    };
-    let Some(f) = frame(registry, e) else {
-        return false;
-    };
-    if !ta.minimap_draw {
-        return false;
-    }
-    let x = if f.rtl { f.size[0] - p[0] } else { p[0] };
-    let end = f.minimap_x();
-    let ratio = bars(registry, e)
-        .and_then(|[_, v]| registry.get::<UiRange>(v))
-        .map_or(0.0, |r| r.ratio());
-    let delta = model(registry, e, |t, s| {
-        if !s.dragging_minimap && (x < end - ta.minimap_width as f32 || x > end) {
-            s.minimap_clicked = false;
-            return None;
-        }
-        s.minimap_clicked = true;
-        s.dragging_minimap = true;
-        let row = minimap_line(t, &f, ta.scroll_smooth, p[1]);
-        let (first, last) = (first_visible(t, &f).0, last_full_visible(t, &f).0);
-        if row >= first && (row < last || row + 1 >= t.line_count()) {
-            s.minimap_ratio = ratio;
-            s.minimap_click_y = p[1];
-            s.can_drag_minimap = true;
-            return Some(None);
-        }
-        let back = -(f.visible_rows() as i64) / 2;
-        let (n, w) = next_offset(t, row, 0, back, f.wrapping);
-        let first_line = (row as i64 - n as i64 + 1).max(0) as usize;
-        Some(Some(scroll_pos(t, first_line, w) - f.v_scroll))
-    })
-    .flatten();
-    match delta {
-        None => false,
-        Some(d) => {
-            if let Some(d) = d {
-                scroll_by(registry, e, d, true, CAUSE_POINTER);
-            }
-            true
-        }
-    }
-}
-
-/// The pointer moved to `p` (left button held: `dragging`) over text edit `e` (Godot's
-/// `_update_minimap_drag` and `_update_minimap_hover`); returns whether a minimap drag took it.
-pub(crate) fn minimap_motion(
-    registry: &mut Registry,
-    e: Entity,
-    p: [f32; 2],
-    dragging: bool,
-) -> bool {
-    let Some(&ta) = registry.get::<UiTextArea>(e) else {
-        return false;
-    };
-    let Some(f) = frame(registry, e) else {
-        return false;
-    };
-    if !ta.minimap_draw {
-        return false;
-    }
-    let x = if f.rtl { f.size[0] - p[0] } else { p[0] };
-    let end = f.minimap_x();
-    let over = x > end - ta.minimap_width as f32 && x < end;
-    let Some((drag, ratio, click_y, held)) = model(registry, e, |t, s| {
-        s.hovering_minimap = over && {
-            let row = minimap_line(t, &f, ta.scroll_smooth, p[1]);
-            row >= first_visible(t, &f).0 && row <= last_full_visible(t, &f).0
-        };
-        (
-            s.can_drag_minimap,
-            s.minimap_ratio,
-            s.minimap_click_y,
-            s.dragging_minimap,
-        )
-    }) else {
-        return false;
-    };
-    if dragging && drag {
-        let height = f
-            .control_height()
-            .min((f.v_max as f32 * MINIMAP_ROW).trunc());
-        let diff = ((p[1] - click_y) / height) as f64;
-        if let Some([_, v]) = bars(registry, e)
-            && let Some(r) = registry.get::<UiRange>(v).copied()
-        {
-            set_v(registry, e, r.value_at_ratio(ratio + diff), CAUSE_POINTER);
-        }
-    }
-    dragging && held
-}
-
-/// The left button went up over text edit `e`: a minimap drag ends.
-pub(crate) fn minimap_release(registry: &mut Registry, e: Entity) {
-    with_area(registry, e, |_, _, s| {
-        s.view.dragging_minimap = false;
-        s.view.can_drag_minimap = false;
-    });
 }
 
 // Parts and layout.
@@ -1425,7 +1208,7 @@ fn update_bars(registry: &mut Registry, e: Entity, ta: &UiTextArea, h: Entity, v
     }
     let visible_width = (f.size[0] - f.style_min[0]).trunc();
     // Godot rounds shaped widths up.
-    let total_width = max_width.ceil() + f.gutters + f.minimap;
+    let total_width = max_width.ceil();
     let content = [total_width + 10.0, rows.max(1) as f32 * f.line_height];
     let fits = [ta.fit_content_width, ta.fit_content_height];
     let min: [f32; 2] =
@@ -1556,9 +1339,6 @@ fn keep_rows(registry: &mut Registry, e: Entity) {
         let mut left = f.visible_rows() + 2 + b.edit(m).line_wrap_count(line);
         let mut y = top;
         'lines: for l in line..b.line_count() {
-            if b.is_line_hidden(l) {
-                continue;
-            }
             for (i, (chars, text, indent)) in m.shaped_rows(b.line(l)).into_iter().enumerate() {
                 if y > bottom || left == 0 {
                     break 'lines;

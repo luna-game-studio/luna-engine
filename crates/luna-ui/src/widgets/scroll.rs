@@ -16,7 +16,7 @@ use luna_platform_module::{
 };
 
 use crate::draw::DrawList;
-use crate::layout::arrangers::split::texture_size;
+use crate::draw::texture_size;
 use crate::layout::arrangers::{Kid, Me, largest};
 use crate::style::{DATA_COLOR, DATA_CONSTANT, DATA_ICON, DATA_STYLEBOX, StyleBox, value};
 use crate::widgets::range::{self, UiRange, UiScrollBar};

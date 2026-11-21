@@ -145,9 +145,7 @@ fn measure_fn(registry: &Registry, e: Entity, added: &Measures) -> Option<Measur
         .copied()
         .or_else(|| widgets::button::measure_fn(registry, e))
         .or_else(|| widgets::menu::measure_fn(registry, e))
-        .or_else(|| widgets::item_list::measure_fn(registry, e))
         .or_else(|| widgets::rich_text::measure_fn(registry, e))
-        .or_else(|| widgets::tree_view::measure_fn(registry, e))
         .or_else(|| {
             registry.get::<text::UiLabel>(e).map(|l| MeasureFn {
                 min: widgets::label::measure,
@@ -159,7 +157,6 @@ fn measure_fn(registry: &Registry, e: Entity, added: &Measures) -> Option<Measur
         .or_else(|| widgets::range::measure_fn(registry, e))
         .or_else(|| widgets::line_edit::measure_fn(registry, e))
         .or_else(|| widgets::text_edit::view::measure_fn(registry, e))
-        .or_else(|| widgets::spin_box::measure_fn(registry, e))
         .or_else(|| widgets::subviewport::measure_fn(registry, e))
         .or_else(|| widgets::video::measure_fn(registry, e))
 }
@@ -328,29 +325,11 @@ impl Cache {
             track::<arrangers::UiAspect>(registry, Source::Arranger),
             track::<arrangers::UiGrid>(registry, Source::Arranger),
             track::<arrangers::UiFlow>(registry, Source::Arranger),
-            track::<arrangers::UiSplit>(registry, Source::Arranger),
-            track::<widgets::foldable::UiFoldable>(registry, Source::Arranger),
-            track::<widgets::dialog::UiDialog>(registry, Source::Arranger),
             track::<widgets::line_edit::UiLineEdit>(registry, Source::Kind),
             track::<widgets::line_edit::UiTextEdit>(registry, Source::Kind),
-            track::<widgets::spin_box::UiSpinBox>(registry, Source::Kind),
-            track::<widgets::tabs::UiTabBar>(registry, Source::Arranger),
-            track::<widgets::tabs::UiTabBarState>(registry, Source::Arranger),
-            track::<widgets::tab_container::UiTabContainer>(registry, Source::Arranger),
-            track::<widgets::tabs::UiTab>(registry, Source::Canvas),
             track::<widgets::menu::UiMenu>(registry, Source::Arranger),
             track::<widgets::menu::UiMenuItem>(registry, Source::Kind),
-            track::<widgets::menu_button::UiOptionButton>(registry, Source::Kind),
             track::<widgets::scroll::UiScroll>(registry, Source::Arranger),
-            track::<widgets::item_list::UiItemList>(registry, Source::Arranger),
-            track::<widgets::item_list::UiListItem>(registry, Source::Kind),
-            track::<widgets::tree::UiTree>(registry, Source::Kind),
-            track::<widgets::graph::UiGraphEdit>(registry, Source::Arranger),
-            // An element's offset and size place it in its graph edit.
-            track::<widgets::graph::UiGraphElement>(registry, Source::Place),
-            track::<widgets::graph_node::UiGraphNode>(registry, Source::Arranger),
-            track_blob(registry, widgets::graph_node::SLOTS_BLOB, Source::Arranger),
-            track_blob(registry, arrangers::SPLIT_OFFSETS_BLOB, Source::Arranger),
             // A node's resolved theme items: separations, fonts, style boxes.
             track_blob(registry, style::RESOLVED_BLOB, Source::Arranger),
             // shortcut: any style box change relayouts everything; dirty only the nodes whose
@@ -415,46 +394,25 @@ impl Cache {
     pub fn frame(&mut self, registry: &mut Registry) {
         text::resolve(registry);
         kinds::complete_requested(registry, &mut self.kinds);
-        widgets::color_picker::step(registry);
         widgets::range::sync(registry);
-        widgets::graph::sync(registry);
-        widgets::foldable::sync(registry);
-        widgets::dialog::sync(registry);
-        widgets::file_dialog::sync(registry);
-        widgets::spin_box::sync(registry);
         widgets::line_edit::sync(registry);
-        widgets::tabs::sync(registry);
         widgets::menu::sync(registry);
         widgets::scroll::sync(registry);
-        widgets::item_list::sync(registry);
-        widgets::tree_view::sync(registry);
         widgets::subviewport::sync(registry);
         widgets::video::sync(registry);
         widgets::text_edit::sync(registry);
         style::sync(registry, &mut self.styles, &mut self.events);
         text::sync(registry);
         widgets::rich_text::sync(registry);
-        widgets::split::sync(registry);
         self.run(registry);
         if widgets::scroll::after_layout(registry)
-            | widgets::item_list::after_layout(registry)
-            | widgets::tree_view::after_layout(registry)
             | widgets::subviewport::after_layout(registry)
             | widgets::text_edit::view::after_layout(registry)
             | widgets::rich_text::after_layout(registry)
-            | widgets::graph::after_layout(registry)
         {
             self.run(registry);
         }
-        if widgets::tabs::settle(registry) {
-            self.run(registry);
-        }
-        widgets::tabs::paint(registry);
         widgets::text_edit::draw::after_layout(registry);
-        widgets::tree_view::paint(registry);
-        widgets::split::paint(registry);
-        widgets::color_picker::after_layout(registry);
-        widgets::joystick::sync(registry);
     }
 
     fn run(&mut self, registry: &mut Registry) {
@@ -1032,33 +990,6 @@ fn arrange(
                 let m = UiMeasure { max, ..k.measure };
                 let kid_rtl = env.rtl(k.place.layout_dir, rtl);
                 out.push((ke, fit::fit(&m, &k.place, slot, rect.size, rtl, kid_rtl)));
-            }
-            if let Arranger::Split(s) = &a {
-                out.extend(widgets::split::drag_areas(
-                    registry, e, s, rect.size, rtl, &ks,
-                ));
-            }
-            if let Arranger::Foldable(fo) = &a {
-                out.extend(widgets::foldable::place_parts(
-                    registry, e, fo, rect.size, rtl,
-                ));
-            }
-            if let Arranger::GraphNode(gn) = &a {
-                out.extend(widgets::graph_node::place_parts(registry, e, gn, rect.size));
-            }
-            if let Arranger::GraphFrame(gf) = &a {
-                out.extend(widgets::graph_frame::place_parts(
-                    registry, e, gf, rect.size,
-                ));
-            }
-            if let Arranger::Dialog(dl) = &a {
-                out.extend(widgets::dialog::place_parts(registry, e, dl, rect.size));
-            }
-            if let Arranger::TabBar(b) = &a {
-                out.extend(widgets::tabs::place_parts(b, rect.size, rtl));
-            }
-            if let Arranger::TabContainer(t) = &a {
-                out.extend(t.place_parts(rect.size, rtl));
             }
             if let Arranger::Scroll(sc) = &a {
                 out.extend(widgets::scroll::place_parts(

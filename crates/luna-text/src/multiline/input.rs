@@ -61,9 +61,6 @@ impl MultilineEdit<'_> {
         if !self.b.editable {
             return;
         }
-        if self.b.code.is_some() {
-            return self.code_new_line(split, above);
-        }
         self.begin_complex_operation();
         self.begin_multicaret_edit();
         let mut i = 0;
@@ -205,9 +202,6 @@ impl MultilineEdit<'_> {
         if caret.is_some_and(|c| c >= self.b.carets.len()) || !self.b.editable {
             return;
         }
-        if self.b.code.is_some() {
-            return self.code_unicode_input(c, caret, overtype);
-        }
         self.start_action(EditAction::Typing);
         self.begin_multicaret_edit();
         let mut i = 0;
@@ -249,7 +243,7 @@ impl MultilineEdit<'_> {
                 if line == 0 {
                     continue;
                 }
-                let to = line - self.b.next_visible_line_offset_from(line - 1, -1);
+                let to = line - 1;
                 self.set_caret_line(to as i64, -1, i);
                 self.set_caret_column(self.b.line_len(to) as i64, i);
             } else if by_word {
@@ -291,10 +285,10 @@ impl MultilineEdit<'_> {
             let (line, column) = (self.b.carets[i].line, self.b.carets[i].column);
             let len = self.b.line_len(line);
             if column == len {
-                if line + 1 >= self.b.lines.len() || line == self.b.last_unhidden_line() {
+                if line + 1 >= self.b.lines.len() {
                     continue;
                 }
-                let to = line + self.b.next_visible_line_offset_from(line + 1, 1);
+                let to = line + 1;
                 self.set_caret_line(to as i64, -1, i);
                 self.set_caret_column(0, i);
             } else if by_word {
@@ -333,7 +327,7 @@ impl MultilineEdit<'_> {
             } else if line == 0 {
                 self.set_caret_column(0, i);
             } else {
-                let to = line - self.b.next_visible_line_offset_from(line - 1, -1);
+                let to = line - 1;
                 let last_row = self.line_wrap_count(to);
                 self.set_caret_line(to as i64, last_row as i64, i);
             }
@@ -355,11 +349,10 @@ impl MultilineEdit<'_> {
             let line = self.b.carets[i].line;
             if wrap < self.line_wrap_count(line) {
                 self.set_caret_line(line as i64, wrap as i64 + 1, i);
-            } else if line == self.b.last_unhidden_line() {
+            } else if line + 1 == self.b.lines.len() {
                 self.set_caret_column(self.b.line_len(line) as i64, i);
             } else {
-                let next = (line + 1).min(self.b.lines.len() - 1);
-                let to = line + self.b.next_visible_line_offset_from(next, 1);
+                let to = line + 1;
                 self.set_caret_line(to as i64, 0, i);
             }
         }
@@ -476,16 +469,33 @@ impl MultilineEdit<'_> {
         if !empty_selection_clipboard {
             return copied;
         }
-        // Whole lines go unfolded (Godot's CodeEdit `_cut_internal`).
         match caret {
             None => self.delete_lines(),
             Some(c) => {
                 let l = self.b.carets[c].line;
-                self.unfold_line(l);
                 let _ = self.remove_line_at(l, true);
             }
         }
         copied
+    }
+
+    /// Deletes the carets' whole lines as one undo step.
+    fn delete_lines(&mut self) {
+        self.begin_complex_operation();
+        self.begin_multicaret_edit();
+        let mut offset = 0;
+        for [from, to] in self.b.line_ranges_from_carets(false, true) {
+            // The last line goes alone, so the carets keep their columns.
+            let (a, z) = ((from + offset) as usize, (to + offset) as usize);
+            let _ = self.remove_line_at(z, true);
+            if from != to {
+                let _ = self.remove_text((a, 0), (z, 0));
+            }
+            offset += from - to - 1;
+        }
+        self.deselect(None);
+        self.end_multicaret_edit();
+        self.end_complex_operation();
     }
 
     /// Pastes `clipboard` (Godot's `_paste_internal`): whole lines above the caret's line when

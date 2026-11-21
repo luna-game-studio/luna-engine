@@ -1,11 +1,5 @@
-//! Drawing a text edit (Godot's TextEdit `NOTIFICATION_DRAW`).
-//!
-//! The node draws its `normal` (or `read_only`) box and, focused, its `focus` box. Its text
-//! label part draws the rest over the whole node, clipped to it: under the text the background,
-//! line background colours, the current lines, the gutters, the selections, the search results
-//! and the occurrences of the selected word, and the minimap; the text of the rows that show
-//! (in the highlighter's colours, with the IME composition at each caret) and the gutters'
-//! text; over it the tab and space marks, the carets and the composition's underline.
+//! Text edit drawing. The text part paints selections and search highlights behind the
+//! visible text, then it paints carets and IME composition on its own draw list.
 
 use std::hash::{Hash, Hasher};
 
@@ -14,15 +8,11 @@ use luna_text::{
     MultilineBuffer, Paragraph, SEARCH_MATCH_CASE, SEARCH_WHOLE_WORDS, ShapedText, TextStyle,
 };
 
-use super::gutters::{
-    GUTTER_DRAW, GUTTER_TYPE_CUSTOM, GUTTER_TYPE_ICON, GUTTER_TYPE_STRING, gutters,
-};
 use super::view::{self, Frame, ShownRow};
-use super::{CARET_TYPE_BLOCK, CARETS_BLOB, HIGHLIGHTS_BLOB, SEARCH_TEXT_BLOB, UiTextArea, now};
+use super::{CARET_TYPE_BLOCK, CARETS_BLOB, SEARCH_TEXT_BLOB, UiTextArea, now};
 use crate::draw::DrawList;
 use crate::style::{DATA_COLOR, DATA_CONSTANT, DATA_ICON, DATA_STYLEBOX, value};
 use crate::text::{LabelStyle, TEXT_BLOB};
-use crate::widgets::code_edit;
 use crate::widgets::label::GlyphDraw;
 use crate::widgets::line_edit::UiTextEdit;
 use crate::*;
@@ -35,7 +25,6 @@ component! {
 }
 
 /// Minimap rows are 2 units high with 1 unit between them; chars are 1 unit wide.
-const MINIMAP_ROW: f32 = 3.0;
 
 /// The text edit whose text part `e` is.
 fn owner(registry: &Registry, e: Entity) -> Option<Entity> {
@@ -93,13 +82,8 @@ pub(crate) fn drawing(registry: &Registry, e: Entity) -> Vec<u8> {
 pub(crate) struct Shown {
     rows: Vec<ShownRow>,
     pub(crate) b: MultilineBuffer,
-    backgrounds: Vec<[f32; 4]>,
-    pub(crate) cells: Vec<Vec<super::GutterCell>>,
     ime: (String, [u32; 2]),
     blink_reset: f64,
-    minimap_first: usize,
-    hovering_minimap: bool,
-    dragging_minimap: bool,
 }
 
 fn shown(registry: &Registry, e: Entity) -> Option<Shown> {
@@ -110,13 +94,8 @@ fn shown(registry: &Registry, e: Entity) -> Option<Shown> {
     Some(Shown {
         rows: s.view.rows.clone(),
         b: a.buffer.clone(),
-        backgrounds: s.gutters.backgrounds.clone(),
-        cells: s.gutters.cells.clone(),
         ime: (ime.to_string(), sel),
         blink_reset: s.blink_reset,
-        minimap_first: s.minimap_first,
-        hovering_minimap: s.view.hovering_minimap,
-        dragging_minimap: s.view.dragging_minimap,
     })
 }
 
@@ -200,20 +179,6 @@ pub(crate) fn shape_str(registry: &Registry, e: Entity, s: &str) -> Option<Shape
     Some(p.shape(db).clone())
 }
 
-/// The left edge of each drawn gutter of text edit `e`, with its index.
-fn gutter_offsets(registry: &Registry, e: Entity, f: &Frame) -> Vec<(usize, f32, super::Gutter)> {
-    let mut x = f.margins[0].ceil();
-    let mut out = Vec::new();
-    for (i, g) in gutters(registry, e).into_iter().enumerate() {
-        if g.flags & GUTTER_DRAW == 0 || g.width <= 0 {
-            continue;
-        }
-        out.push((i, x, g));
-        x += g.width as f32;
-    }
-    out
-}
-
 fn under_text(registry: &Registry, e: Entity) -> Vec<u8> {
     let mut out = DrawList::new();
     let (Some(f), Some(s), Some(ta)) = (
@@ -231,15 +196,10 @@ fn under_text(registry: &Registry, e: Entity) -> Vec<u8> {
     if background[3] > 0.01 {
         out.rect([0.0, 0.0, size[0], size[1]], background, true, -1.0, false);
     }
-    if ta.minimap_draw && f.minimap > 0.0 {
-        minimap(registry, e, &f, &s, &mut out);
-    }
-    crate::widgets::code_edit_assist::draw_guidelines(registry, e, &f, &mut out);
     let current = color(registry, e, "current_line_color");
     let carets_rows: Vec<(usize, usize)> = (0..b.caret_count())
         .map(|c| (b.caret_line(c), caret_row(&s.rows, b, c)))
         .collect();
-    let drawn_gutters = gutter_offsets(registry, e, &f);
     let sel_color = color(registry, e, "selection_color");
     let search_color = color(registry, e, "search_result_color");
     let search_border = color(registry, e, "search_result_border_color");
@@ -255,47 +215,14 @@ fn under_text(registry: &Registry, e: Entity) -> Vec<u8> {
     let occurrences_on = ta.highlight_all_occurrences && !highlighted.trim().is_empty();
     let space = text::string_size(registry, e, " ").map_or(0.0, |s| s[0]);
     for r in &s.rows {
-        let line_bg = s.backgrounds.get(r.line).copied().unwrap_or_default();
-        if line_bg[3] > 0.0 {
-            out.rect([beg, r.y, end - beg, rh], line_bg, true, -1.0, false);
-        }
-        code_edit::draw_line_background(
-            registry,
-            e,
-            b,
-            r.line,
-            [beg, r.y, end - beg, rh],
-            &mut out,
-        );
         if ta.highlight_current_line && carets_rows.contains(&(r.line, r.wrap)) {
             out.rect([0.0, r.y, end, rh], current, true, -1.0, false);
-        }
-        if r.wrap == 0 {
-            for &(g, x, gutter) in &drawn_gutters {
-                let region = [x, r.y, gutter.width as f32, rh];
-                if gutter.kind == GUTTER_TYPE_CUSTOM {
-                    code_edit::draw_gutter(registry, e, &s, gutter, g, r.line, region, &mut out);
-                }
-                if gutter.kind != GUTTER_TYPE_ICON {
-                    continue;
-                }
-                let cell = s.cells.get(r.line).and_then(|c| c.get(g));
-                let Some((icon, tint)) = cell.and_then(|c| Some((c.icon?, c.color))) else {
-                    continue;
-                };
-                if let Some(rect) = icon_rect(registry, icon, [x, r.y, gutter.width as f32, rh]) {
-                    out.texture_rect(icon, rect, false, tint, false);
-                }
-            }
         }
         let last_row = !s
             .rows
             .iter()
             .any(|n| n.line == r.line && n.wrap == r.wrap + 1)
             && r.chars.end == b.line_len(r.line);
-        if last_row {
-            code_edit::draw_folded_end(registry, e, b, r, [beg, end, rh], &mut out);
-        }
         for c in 0..b.caret_count() {
             let Some((a, z)) = selected(b, c, r) else {
                 continue;
@@ -346,33 +273,6 @@ pub(crate) fn texture_size(registry: &Registry, t: Entity) -> Option<[f32; 2]> {
     (t.width > 0 && t.height > 0).then_some([t.width as f32, t.height as f32])
 }
 
-/// Godot's gutter icon rect: the cell less a sixth on each side, at the icon's aspect ratio.
-fn icon_rect(registry: &Registry, icon: Entity, cell: [f32; 4]) -> Option<[f32; 4]> {
-    let [w, h] = texture_size(registry, icon)?;
-    if w <= 0.0 || h <= 0.0 {
-        return None;
-    }
-    let (hp, vp) = ((cell[2] / 6.0).trunc(), (cell[3] / 6.0).trunc());
-    let mut r = [
-        cell[0] + hp,
-        cell[1] + vp,
-        cell[2] - 2.0 * hp,
-        cell[3] - 2.0 * vp,
-    ];
-    let (icon_ratio, cell_ratio) = (w / h, r[2] / r[3]);
-    if cell_ratio > icon_ratio {
-        let rw = (r[3] * icon_ratio).floor();
-        r[0] += (r[2] - rw) / 2.0;
-        r[2] = rw;
-    } else {
-        let rh = (r[2] / icon_ratio).floor();
-        r[1] += (r[3] - rh) / 2.0;
-        r[3] = rh;
-    }
-    Some(r)
-}
-
-/// The wrap row caret `c` is on.
 fn caret_row(rows: &[ShownRow], b: &MultilineBuffer, c: usize) -> usize {
     let (line, col) = (b.caret_line(c), b.caret_column(c));
     let mut on: Vec<&ShownRow> = rows.iter().filter(|r| r.line == line).collect();
@@ -383,127 +283,6 @@ fn caret_row(rows: &[ShownRow], b: &MultilineBuffer, c: usize) -> usize {
         .map_or(0, |r| r.wrap)
 }
 
-/// The minimap (Godot's): the viewport's band, then each line as runs of its chars, 1 unit
-/// per char, in the highlighter's colours at 60 % alpha.
-fn minimap(registry: &Registry, e: Entity, f: &Frame, s: &Shown, out: &mut DrawList) {
-    let Some(ta) = registry.get::<UiTextArea>(e) else {
-        return;
-    };
-    let editable = registry.get::<UiTextEdit>(e).is_some_and(|t| t.editable);
-    let x0 = f.text_end() + 2.0;
-    let width = f.minimap;
-    let first = s.rows.first().map_or(0, |r| r.line);
-    let mut band = color(registry, e, "caret_color");
-    band[3] = if s.dragging_minimap {
-        0.25
-    } else if s.hovering_minimap {
-        0.175
-    } else {
-        0.1
-    };
-    // shortcut: one minimap row per line, wrapped lines too; follow wrap rows when the
-    // minimap must match wrapped text row by row.
-    let band_y = first.saturating_sub(s.minimap_first) as f32 * MINIMAP_ROW;
-    let band_h = f.visible_rows() as f32 * MINIMAP_ROW;
-    out.rect([x0, band_y, width, band_h], band, true, -1.0, false);
-    let base = if editable {
-        color(registry, e, "font_color")
-    } else {
-        color(registry, e, "font_readonly_color")
-    };
-    let current = color(registry, e, "current_line_color");
-    let lines = view::text_edit_minimap_visible_lines(registry, e);
-    let caret_lines: Vec<usize> = (0..s.b.caret_count()).map(|c| s.b.caret_line(c)).collect();
-    let highlights = highlights(registry, e);
-    for i in 0..lines {
-        let line = s.minimap_first + i;
-        if line >= s.b.line_count() {
-            break;
-        }
-        let y = i as f32 * MINIMAP_ROW;
-        let bg = s.backgrounds.get(line).copied().unwrap_or_default();
-        if bg != [0.0; 4] {
-            out.rect(
-                [x0, y, width, 2.0],
-                [bg[0], bg[1], bg[2], 1.0],
-                true,
-                -1.0,
-                false,
-            );
-        } else if ta.highlight_current_line && caret_lines.contains(&line) {
-            out.rect([x0, y, width, 2.0], current, true, -1.0, false);
-        }
-        let chars: Vec<char> = s.b.line(line).chars().collect();
-        let mut x = 0.0f32;
-        let mut col = 0usize;
-        let mut tab_align = 0usize;
-        while col < chars.len() && x < width {
-            let c = chars[col];
-            if c == ' ' || c == '\t' {
-                if c == '\t' {
-                    let tab = ta.tab_size.max(1) as usize;
-                    x += (tab - tab_align % tab) as f32;
-                    tab_align = 0;
-                } else {
-                    x += 1.0;
-                    tab_align += 1;
-                }
-                col += 1;
-                continue;
-            }
-            let run_color = |col: usize| {
-                let mut c = highlight_at(&highlights, line, col).unwrap_or(base);
-                if !editable {
-                    c[3] = c[3].min(base[3]);
-                }
-                [c[0], c[1], c[2], c[3] * 0.6]
-            };
-            let tint = run_color(col);
-            let start = x;
-            while col < chars.len() && !matches!(chars[col], ' ' | '\t') && x < width {
-                if run_color(col) != tint {
-                    break;
-                }
-                x += 1.0;
-                col += 1;
-                tab_align += 1;
-            }
-            out.rect([x0 + start, y, x - start, 2.0], tint, true, -1.0, false);
-        }
-    }
-}
-
-/// The highlighter's colour runs of text edit `e`: (line, column, colour), sorted.
-fn highlights(registry: &Registry, e: Entity) -> Vec<(usize, usize, [f32; 4])> {
-    let Some(bytes) = registry
-        .blob_id(HIGHLIGHTS_BLOB)
-        .and_then(|id| registry.blob(e, id))
-    else {
-        return vec![];
-    };
-    let words: Vec<u32> = (bytes.as_chunks::<4>().0.iter())
-        .map(|w| u32::from_le_bytes(*w))
-        .collect();
-    let mut out: Vec<(usize, usize, [f32; 4])> = (words.as_chunks::<6>().0.iter())
-        .map(|&[l, c, r, g, b, a]| {
-            let rgba = [r, g, b, a].map(f32::from_bits);
-            (l as usize, c as usize, rgba)
-        })
-        .collect();
-    out.sort_by_key(|&(l, c, _)| (l, c));
-    out
-}
-
-/// The highlighter's colour at (`line`, `col`): the last run starting at or before it.
-fn highlight_at(h: &[(usize, usize, [f32; 4])], line: usize, col: usize) -> Option<[f32; 4]> {
-    let from = h.partition_point(|&(l, _, _)| l < line);
-    (h[from..].iter())
-        .take_while(|&&(l, c, _)| l == line && c <= col)
-        .last()
-        .map(|&(_, _, c)| c)
-}
-
-/// The baseline of row `r` (Godot's `ofs_y` after centring the text in the row).
 fn baseline(r: &ShownRow, row_height: f32) -> f32 {
     let h = r.text.ascent + r.text.descent;
     r.y + (row_height - h) / 2.0 + r.text.ascent
@@ -552,8 +331,7 @@ fn ime_shift(r: &ShownRow, b: &MultilineBuffer, ime_w: f32, col: usize) -> f32 {
     before as f32 * ime_w
 }
 
-/// The glyphs of text part `e`: the rows that show, coloured, the composition at each caret
-/// and the gutters' text.
+/// The glyphs of text part `e`: the visible rows and the composition at each caret.
 pub(crate) fn text_draws(
     registry: &Registry,
     e: Entity,
@@ -571,11 +349,9 @@ pub(crate) fn text_draws(
         color(registry, te, "font_readonly_color")
     };
     let selected_color = color(registry, te, "font_selected_color");
-    let highlights = highlights(registry, te);
     let ime = ime_text(registry, te, &s);
     let ime_w = ime.as_ref().map_or(0.0, |t| t.width);
     let (beg, end) = (f.text_x(), f.text_end());
-    let drawn_gutters = gutter_offsets(registry, te, &f);
     let mut out = Vec::new();
     for r in &s.rows {
         let y = baseline(r, f.line_height);
@@ -588,14 +364,10 @@ pub(crate) fn text_draws(
             let sel = (0..b.caret_count())
                 .filter_map(|c| selected(b, c, r))
                 .any(|(a, z)| start >= a && (g.cluster.end as usize) <= z);
-            let mut c = highlight_at(&highlights, r.line, start).unwrap_or(base);
-            if !t.editable && c[3] > base[3] {
-                c[3] = base[3];
-            }
             Some(if sel && selected_color[3] != 0.0 {
                 selected_color
             } else {
-                c
+                base
             })
         });
         // The shift above is per glyph; glyphs after a caret move right by the composition.
@@ -609,29 +381,6 @@ pub(crate) fn text_draws(
                 push_glyphs(&mut out, it, [x, y], |_, pen| {
                     (pen >= beg && pen <= end).then_some(base)
                 });
-            }
-        }
-        if r.wrap == 0 {
-            for &(g, x, gutter) in &drawn_gutters {
-                if gutter.kind == GUTTER_TYPE_CUSTOM {
-                    let region = [x, r.y, gutter.width as f32, f.line_height];
-                    code_edit::gutter_glyphs(registry, te, &s, gutter, g, r.line, region, &mut out);
-                }
-                if gutter.kind != GUTTER_TYPE_STRING {
-                    continue;
-                }
-                let Some(cell) = s.cells.get(r.line).and_then(|c| c.get(g)) else {
-                    continue;
-                };
-                if cell.text.is_empty() {
-                    continue;
-                }
-                let Some(gt) = shape_str(registry, te, &cell.text) else {
-                    continue;
-                };
-                let h = gt.ascent + gt.descent;
-                let gy = r.y + ((f.line_height - h) / 2.0).trunc() + gt.ascent;
-                push_glyphs(&mut out, &gt, [x, gy], |_, _| Some(cell.color));
             }
         }
     }
@@ -687,7 +436,6 @@ pub(crate) fn over(registry: &Registry, e: Entity) -> Vec<u8> {
     if ta.draw_tabs || ta.draw_spaces {
         marks(registry, te, &f, &s, ta, base, ime_w, &mut out);
     }
-    crate::widgets::code_edit_assist::draw_lookup(registry, te, &f, &s.rows, b, &mut out);
     let caret_w = value(registry, te, DATA_CONSTANT, "caret_width")
         .int()
         .max(1) as f32;
@@ -846,13 +594,7 @@ fn marks(
 /// A digest of what text edit `e`'s text part draws.
 fn paint_key(registry: &mut Registry, e: Entity) -> u64 {
     let mut h = std::hash::DefaultHasher::new();
-    for name in [
-        TEXT_BLOB,
-        CARETS_BLOB,
-        super::gutters::GUTTERS_BLOB,
-        SEARCH_TEXT_BLOB,
-        HIGHLIGHTS_BLOB,
-    ] {
+    for name in [TEXT_BLOB, CARETS_BLOB, SEARCH_TEXT_BLOB] {
         let id = registry.register_blob(name);
         registry.blob(e, id).hash(&mut h);
     }
@@ -860,7 +602,6 @@ fn paint_key(registry: &mut Registry, e: Entity) -> u64 {
     format!("{:?}", w.get::<UiTextArea>(e)).hash(&mut h);
     format!("{:?}", w.get::<UiTextEdit>(e)).hash(&mut h);
     w.get::<UiState>(e).map(|s| s.flags).hash(&mut h);
-    code_edit::paint_key(w, e).hash(&mut h);
     w.get::<UiRect>(e)
         .map(|r| r.size.map(f32::to_bits))
         .hash(&mut h);
@@ -869,9 +610,7 @@ fn paint_key(registry: &mut Registry, e: Entity) -> u64 {
     }
     if let Some(s) = shown(w, e) {
         carets_shown(w, e, &s).hash(&mut h);
-        format!("{:?}{:?}", s.backgrounds, s.cells).hash(&mut h);
         s.ime.hash(&mut h);
-        (s.minimap_first, s.hovering_minimap, s.dragging_minimap).hash(&mut h);
         for r in &s.rows {
             (r.line, r.wrap, r.y.to_bits(), r.x.to_bits()).hash(&mut h);
         }
@@ -879,25 +618,15 @@ fn paint_key(registry: &mut Registry, e: Entity) -> u64 {
     h.finish()
 }
 
-/// After layout: keeps the minimap's first line and marks the text part of every text edit
-/// whose drawing changed.
+/// Marks a text edit's text part when its drawing changes.
 pub(crate) fn after_layout(registry: &mut Registry) {
-    for (e, ta) in all::<UiTextArea>(registry) {
+    for (e, _) in all::<UiTextArea>(registry) {
         let Some(part) = view::part(registry, e, view::TEXT_EDIT_TEXT_PART) else {
             continue;
         };
-        if ta.minimap_draw
-            && let Some(f) = view::frame(registry, e)
-        {
-            let first = view::text_edit_minimap_line_at(registry, e, [f.text_end() + 3.0, 0.0]);
-            if super::state(registry, e, |s| s.minimap_first) != Some(first) {
-                super::with_area(registry, e, |_, _, s| s.minimap_first = first);
-            }
-        }
         let key = paint_key(registry, e);
         if registry.get::<UiTextEditPaint>(part).map(|p| p.key) != Some(key) {
             registry.insert(part, (UiTextEditPaint { key },));
         }
-        crate::widgets::code_edit_assist::after_layout(registry, e);
     }
 }

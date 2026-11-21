@@ -299,9 +299,7 @@ fn accepting(
     let mut n = e;
     loop {
         let t = registry.get::<UiDropTarget>(n).copied();
-        if let Some(t) = t.filter(|t| {
-            d.kind != 0 && t.kinds.contains(&d.kind) && widgets::tabs::accepts(registry, n, d)
-        }) {
+        if let Some(t) = t.filter(|t| d.kind != 0 && t.kinds.contains(&d.kind)) {
             let p = match at {
                 Some(at) => hit::local(registry, n, widgets::subviewport::into(registry, n, at)),
                 None => Some([f32::INFINITY; 2]),
@@ -380,7 +378,6 @@ pub(crate) fn drop_on(
         ev.other = d.source;
         ev.f = [x as f64, y as f64, 0.0, 0.0];
         emit(registry, ev, &payload);
-        widgets::tabs::dropped(registry, t, &d, &payload, [x, y], cause);
     }
     if let Some(t) = d.target {
         focus::set_state(registry, t, STATE_DRAG_OVER, false);

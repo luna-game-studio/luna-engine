@@ -25,6 +25,7 @@ mod keys;
 mod nav;
 mod panel;
 mod shortcut;
+pub(crate) use shortcut::matches as matches_shortcut;
 mod tooltip;
 mod windows;
 
@@ -40,8 +41,6 @@ use luna_platform_module::{
     INPUT_TEXT, INPUT_TOUCH, INPUT_WHEEL, INPUT_WINDOW, InputEvent, PLATFORM, PointerCursor,
 };
 
-pub(crate) use dnd::pointer as drag_pointer;
-pub(crate) use dnd::state as drag_state;
 pub use dnd::{
     DRAG_DATA, PREVIEW_LAYER, UiDrag, UiDragSource, UiDropTarget, cancel_drag, dragging, force_drag,
 };
@@ -66,7 +65,6 @@ pub use nav::{
     find_prev_valid_focus,
 };
 pub use panel::UiWorldPanel;
-pub(crate) use shortcut::matches as matches_shortcut;
 pub use shortcut::{SHORTCUT_EVENTS, UiShortcut, UiShortcutDef};
 pub(crate) use tooltip::tooltip_of;
 pub use tooltip::{TOOLTIP_BLOB, set_tooltip};
@@ -227,34 +225,13 @@ fn deliver(registry: &mut Registry, _commands: &mut Commands, target: Entity, ev
             log.f = [x as f64, y as f64, 0.0, 0.0];
             emit(registry, log, record_bytes(ev.record));
         }
-        if f != MOUSE_IGNORE
-            && (widgets::split::pointer(registry, n, ev.record, at)
-                || widgets::range::pointer(registry, n, ev.record, at))
-        {
-            return true;
-        }
-        if f != MOUSE_IGNORE && widgets::joystick::touch(registry, n, ev.record, at) {
-            return true;
-        }
-        if f != MOUSE_IGNORE && widgets::panner::pointer(registry, n, ev.record, at) {
-            return true;
-        }
-        if f != MOUSE_IGNORE && widgets::graph::pointer(registry, n, ev.record, at) {
+        if f != MOUSE_IGNORE && widgets::range::pointer(registry, n, ev.record, at) {
             return true;
         }
         if f != MOUSE_IGNORE && widgets::button::pointer(registry, n, ev.record, at) {
             return true;
         }
-        if f != MOUSE_IGNORE && widgets::foldable::pointer(registry, n, ev.record, at) {
-            return true;
-        }
-        if f != MOUSE_IGNORE
-            && (widgets::line_edit::pointer(registry, n, ev.record, at)
-                || widgets::spin_box::pointer(registry, n, ev.record, at))
-        {
-            return true;
-        }
-        if f != MOUSE_IGNORE && widgets::tabs::pointer(registry, n, ev.record, at) {
+        if f != MOUSE_IGNORE && widgets::line_edit::pointer(registry, n, ev.record, at) {
             return true;
         }
         if f != MOUSE_IGNORE && widgets::scroll::pointer(registry, n, ev.record, at) {
@@ -263,13 +240,7 @@ fn deliver(registry: &mut Registry, _commands: &mut Commands, target: Entity, ev
         if f != MOUSE_IGNORE && widgets::text_edit::mouse::pointer(registry, n, ev.record, at) {
             return true;
         }
-        if f != MOUSE_IGNORE && widgets::item_list::pointer(registry, n, ev.record, at) {
-            return true;
-        }
         if f != MOUSE_IGNORE && widgets::rich_text::pointer(registry, n, ev.record, at) {
-            return true;
-        }
-        if f != MOUSE_IGNORE && widgets::tree_view::pointer(registry, n, ev.record, at) {
             return true;
         }
         // Gestures are not pointer events: a stopping node never consumes them.
@@ -406,8 +377,6 @@ impl Router {
         );
         self.drag.seen = dnd::dragging(registry);
         self.tooltip_tick(registry);
-        widgets::spin_box::tick(registry);
-        widgets::color_picker::step(registry);
     }
 
     /// Drops what the tree no longer holds: hovered, captured and focused nodes that were

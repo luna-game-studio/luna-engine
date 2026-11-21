@@ -1,0 +1,107 @@
+{
+  "api": {
+    "minor": 0,
+    "name": "luna.ui.menu.v2"
+  },
+  "functions": [
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "menu",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "i32",
+            "name": "index",
+            "offset": 8
+          }
+        ],
+        "name": "luna-ui::MenuIndex",
+        "size": 16
+      },
+      "name": "activate_item",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::MenuDone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "menu",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "i32",
+            "name": "index",
+            "offset": 8
+          }
+        ],
+        "name": "luna-ui::MenuIndex",
+        "size": 16
+      },
+      "name": "set_focused_item",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::MenuDone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "node",
+            "offset": 0
+          }
+        ],
+        "name": "luna-ui::MenuNode",
+        "size": 8
+      },
+      "name": "show_popup",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::MenuDone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND",
+        "INVALID"
+      ],
+      "thread": "exclusive"
+    }
+  ]
+}

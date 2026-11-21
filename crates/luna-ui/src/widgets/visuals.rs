@@ -37,16 +37,6 @@ component! {
 }
 
 component! {
-    /// Outlines the node with `border_color`, `border_width` wide (below 0 draws as 0), unless
-    /// `editor_only`.
-    pub struct UiReferenceRect {
-        #[color(srgb)] pub border_color: [f32; 4],
-        pub border_width: f32,
-        pub editor_only: bool,
-    }
-}
-
-component! {
     /// A line across the node (down it when `vertical`): the theme's `separator` style box in a
     /// centred strip as thick as the box's minimum size; `separation` is the minimum thickness.
     pub struct UiSeparator { pub vertical: bool }
@@ -86,16 +76,6 @@ impl Default for UiColorRect {
     }
 }
 
-impl Default for UiReferenceRect {
-    fn default() -> Self {
-        UiReferenceRect {
-            border_color: [1.0, 0.0, 0.0, 1.0],
-            border_width: 1.0,
-            editor_only: true,
-        }
-    }
-}
-
 impl Default for UiNinePatch {
     fn default() -> Self {
         UiNinePatch {
@@ -111,7 +91,6 @@ impl Default for UiNinePatch {
 pub(crate) fn register(registry: &mut Registry) {
     registry.register::<UiPanel>();
     registry.register::<UiColorRect>();
-    registry.register::<UiReferenceRect>();
     registry.register::<UiSeparator>();
     registry.register::<UiNinePatch>();
     registry.register::<UiTextureRect>();
@@ -129,9 +108,6 @@ pub(crate) fn define_kinds(registry: &mut Registry) {
     }
     if let Some(e) = kinds::define(registry, "color_rect", "ColorRect") {
         registry.insert(e, (UiColorRect::default(),));
-    }
-    if let Some(e) = kinds::define(registry, "reference_rect", "ReferenceRect") {
-        registry.insert(e, (UiReferenceRect::default(),));
     }
     if let Some(e) = kinds::define(registry, "texture_rect", "TextureRect") {
         registry.insert(e, (UiTextureRect::default(), mouse(MOUSE_PASS)));
@@ -256,7 +232,6 @@ pub(crate) fn width_for_height(registry: &Registry, e: Entity) -> bool {
 pub(crate) fn draws(registry: &Registry, e: Entity) -> bool {
     registry.get::<UiPanel>(e).is_some()
         || registry.get::<UiColorRect>(e).is_some()
-        || registry.get::<UiReferenceRect>(e).is_some()
         || registry.get::<UiSeparator>(e).is_some()
         || registry.get::<UiNinePatch>(e).is_some()
         || registry.get::<UiTextureRect>(e).is_some()
@@ -282,12 +257,6 @@ pub(crate) fn drawing(registry: &Registry, e: Entity) -> Vec<u8> {
     }
     if let Some(c) = registry.get::<UiColorRect>(e) {
         l.rect(full, c.color, true, -1.0, false);
-    }
-    if let Some(r) = registry
-        .get::<UiReferenceRect>(e)
-        .filter(|r| !r.editor_only)
-    {
-        l.rect(full, r.border_color, false, r.border_width.max(0.0), false);
     }
     if let Some(s) = registry.get::<UiSeparator>(e)
         && let Some((b, sb)) = style_box(registry, e, "separator")

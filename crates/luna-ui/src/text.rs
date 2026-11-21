@@ -12,7 +12,7 @@
 //!   paragraph is shaped once and kept while its text, font, size, language and direction stay;
 //!   a changed text reshapes only the paragraphs that changed.
 //! - **Bound text**: [`UiText`] names an element's messages by id, with the arguments in the
-//!   `text_args` blob; a tree item's or a tree's columns bind through the `text_keys` blob. The
+//!   `text_args` blob. The
 //!   text cache resolves them in the active language when they change and on every
 //!   `LanguageChanged`; a different result is measured and painted again. Paragraphs are
 //!   shaped in the active language.
@@ -37,13 +37,10 @@ use crate::*;
 
 /// A node's text, UTF-8.
 pub const TEXT_BLOB: &str = "luna-ui::text";
-/// The arguments of a [`UiText`]'s messages and of `text_keys`, a JSON object: the key's at the
-/// top level (`{"count": 3}`, `{"title": {"key": "demo.layout.physics"}}`), each other binding's
-/// under its slot, `@tooltip`, `@name` or `@<column>` (`{"@tooltip": {"count": 1}}`).
+/// The arguments of a [`UiText`]'s messages. The JSON object holds the main text's
+/// arguments at its top level and the other messages' under `@tooltip` and `@name`.
 pub const TEXT_ARGS_BLOB: &str = "luna-ui::text_args";
-/// A tree item's message per column of its cells, or a tree's per column title, separated by
-/// NUL; an empty key leaves that column as written.
-pub const TEXT_KEYS_BLOB: &str = "luna-ui::text_keys";
+
 /// A font entity's file: TTF, OTF, TTC, WOFF, WOFF2 or BMFont.
 pub const FONT_DATA_BLOB: &str = "luna-ui::font_data";
 /// Font entities tried, in order, for characters a font lacks: entity bits, `u64` little endian.
@@ -302,11 +299,10 @@ pub(crate) fn register(registry: &mut Registry) {
     }
 }
 
-const BLOBS: [&str; 12] = [
+const BLOBS: [&str; 11] = [
     FONT_PAGES_BLOB,
     TEXT_BLOB,
     TEXT_ARGS_BLOB,
-    TEXT_KEYS_BLOB,
     FONT_DATA_BLOB,
     FALLBACKS_BLOB,
     SCRIPTS_BLOB,
@@ -485,30 +481,6 @@ pub(crate) fn set_args(registry: &mut Registry, e: Entity, slot: &str, args: &Ar
         true => registry.remove_blob(e, id),
         false => registry.set_blob(e, id, serde_json::Value::from(all).to_string().into_bytes()),
     };
-}
-
-/// Makes `to`'s key `from`'s, with the key's arguments; writes nothing when they match.
-pub(crate) fn copy_key(registry: &mut Registry, from: Entity, to: Entity) {
-    let key = registry.get::<UiText>(from).map_or(0, |t| t.key);
-    let was = registry.get::<UiText>(to).copied();
-    if was.map_or(0, |t| t.key) != key {
-        registry.insert(
-            to,
-            (UiText {
-                key,
-                ..was.unwrap_or_default()
-            },),
-        );
-    }
-    let id = registry.register_blob(TEXT_ARGS_BLOB);
-    if registry.blob(from, id).is_none() && registry.blob(to, id).is_none() {
-        return;
-    }
-    let args = |e: Entity| slot_args(&args_object(registry.blob(e, id)), "");
-    let (own, given) = (args(to), args(from));
-    if own != given {
-        set_args(registry, to, "", &given);
-    }
 }
 
 /// Whether binding `slot` of the `text_args` blob `bytes` holds `args`.
@@ -770,8 +742,8 @@ pub struct TextCache {
     language: String,
     /// Bound elements: what their keys show in the active language.
     resolved: luna_ecs::EntityMap<Resolved>,
-    /// `UiText`, `text_args` and `text_keys` changes.
-    bind_logs: [ChangeCursor; 3],
+    /// `UiText` and `text_args` changes.
+    bind_logs: [ChangeCursor; 2],
     /// Where `LanguageChanged` was read to, once `luna.i18n` registered it.
     switches: Option<EventCursor>,
     /// Whether every binding was resolved since the cache was made.
@@ -803,7 +775,6 @@ struct Blobs {
     stacked_outlines: BlobId,
     stacked_shadows: BlobId,
     text_args: BlobId,
-    text_keys: BlobId,
 }
 
 impl Blobs {
@@ -819,7 +790,6 @@ impl Blobs {
             stacked_outlines: registry.register_blob(STACKED_OUTLINES_BLOB),
             stacked_shadows: registry.register_blob(STACKED_SHADOWS_BLOB),
             text_args: registry.register_blob(TEXT_ARGS_BLOB),
-            text_keys: registry.register_blob(TEXT_KEYS_BLOB),
         }
     }
 }
@@ -847,7 +817,6 @@ impl TextCache {
             bind_logs: [
                 track::<UiText>(registry),
                 registry.track_blob_changes(b.text_args),
-                registry.track_blob_changes(b.text_keys),
             ],
             switches: None,
             bound: false,
@@ -1064,8 +1033,6 @@ pub(crate) struct Resolved {
     pub key: Option<String>,
     pub tooltip: Option<String>,
     pub name: Option<String>,
-    /// A tree item's cells or a tree's column titles, per column.
-    pub columns: Vec<Option<String>>,
 }
 
 impl Resolved {
@@ -1124,20 +1091,6 @@ fn resolve_bindings(registry: &mut Registry, t: &mut TextCache) {
         t.bound = true;
         changed.extend(t.resolved.keys().copied());
         changed.extend(crate::all::<UiText>(registry).into_iter().map(|(e, _)| e));
-        let mut trees: Vec<Entity> = crate::all::<crate::widgets::tree::UiTreeItem>(registry)
-            .into_iter()
-            .map(|(e, _)| e)
-            .collect();
-        trees.extend(
-            crate::all::<crate::widgets::tree::UiTree>(registry)
-                .iter()
-                .map(|(e, _)| *e),
-        );
-        changed.extend(
-            trees
-                .into_iter()
-                .filter(|&e| registry.blob(e, t.blobs.text_keys).is_some()),
-        );
     }
     changed.sort_unstable();
     changed.dedup();
@@ -1152,20 +1105,15 @@ fn resolve_bindings(registry: &mut Registry, t: &mut TextCache) {
             touched.push(e);
         }
     }
-    // Writing the binding (or the tree item) again tells layout, drawing and accessibility to
+    // Writing the binding again tells layout, drawing and accessibility to
     // take the new text; the resolver skips its own writes.
     for e in touched {
-        if registry.get_mut::<UiText>(e).is_none() {
-            registry.get_mut::<crate::widgets::tree::UiTreeItem>(e);
-        }
+        registry.get_mut::<UiText>(e);
     }
     let _ = registry.read_changes(&mut t.bind_logs[0]);
 }
 
-/// The message keys bound in `registry`, for `i18n.check`: each `UiText`'s, each tree column's
-/// through `text_keys`, and the message arguments of their `text_args`, with the entity that
-/// binds it (by its `Name`, else its bits), in entity order. Reads only components that are
-/// registered.
+/// Message keys bound by UiText and its arguments, paired with the binding's entity name.
 pub(crate) fn bound_keys(registry: &mut Registry) -> Vec<(String, String)> {
     use luna_ecs::Component;
     let registered = |r: &Registry, name: &str| r.component_id_by_name(name).is_some();
@@ -1180,26 +1128,6 @@ pub(crate) fn bound_keys(registry: &mut Registry) -> Vec<(String, String)> {
                     .to_string()
             });
             bound.push((e, keys.collect()));
-        }
-    }
-    if let Some(blob) = registry.blob_id(TEXT_KEYS_BLOB) {
-        let mut trees = Vec::new();
-        if registered(registry, crate::widgets::tree::UiTreeItem::NAME) {
-            let items = crate::all::<crate::widgets::tree::UiTreeItem>(registry);
-            trees.extend(items.into_iter().map(|(e, _)| e));
-        }
-        if registered(registry, crate::widgets::tree::UiTree::NAME) {
-            let all = crate::all::<crate::widgets::tree::UiTree>(registry);
-            trees.extend(all.into_iter().map(|(e, _)| e));
-        }
-        for e in trees {
-            let keys = registry.blob(e, blob).unwrap_or_default();
-            let keys = keys.split(|&c| c == 0).filter(|k| !k.is_empty());
-            bound.push((
-                e,
-                keys.map(|k| String::from_utf8_lossy(k).into_owned())
-                    .collect(),
-            ));
         }
     }
     // In entity order, whatever order the queries found them in.
@@ -1241,21 +1169,10 @@ fn resolve_one(registry: &Registry, b: Blobs, e: Entity) -> Resolved {
         let name = registry.symbol_name(Symbol(s)).filter(|k| !k.is_empty());
         name.filter(|_| s != 0).map(|k| text(k, slot))
     };
-    let keys = registry.blob(e, b.text_keys).unwrap_or_default();
-    let columns = match keys.is_empty() {
-        true => vec![],
-        false => (keys.split(|&c| c == 0).enumerate())
-            .map(|(c, k)| {
-                let slot = format!("@{c}");
-                (!k.is_empty()).then(|| text(&String::from_utf8_lossy(k), &slot))
-            })
-            .collect(),
-    };
     Resolved {
         key: symbol(ui.key, ""),
         tooltip: symbol(ui.tooltip, "@tooltip"),
         name: symbol(ui.name, "@name"),
-        columns,
     }
 }
 
@@ -1460,11 +1377,7 @@ mod items {
 
 fn label_style(registry: &Registry, t: &TextCache, e: Entity, label: &UiLabel) -> LabelStyle {
     let settings = (label.settings).and_then(|s| Some((s, *registry.get::<UiLabelSettings>(s)?)));
-    // A list item's text takes its list's theme.
-    let src = crate::widgets::item_list::style_source(registry, e)
-        .or_else(|| crate::widgets::tree_view::style_source(registry, e))
-        .or_else(|| crate::widgets::text_edit::draw::style_source(registry, e))
-        .unwrap_or(e);
+    let src = crate::widgets::text_edit::draw::style_source(registry, e).unwrap_or(e);
     let theme = |item| style::item_value(registry, src, item);
     let loaded = |f: &Entity| t.fonts.contains_key(f);
     let entity = (settings.and_then(|(_, s)| s.font).filter(loaded))
@@ -1473,9 +1386,7 @@ fn label_style(registry: &Registry, t: &TextCache, e: Entity, label: &UiLabel) -
     let f = entity.and_then(|e| registry.get::<UiFont>(e).copied());
     let int = |item| theme(item).int() as f32;
     let color = |item| theme(item).color();
-    let state_color = crate::widgets::button::text_color(registry, e)
-        .or_else(|| crate::widgets::item_list::text_color(registry, e))
-        .or_else(|| crate::widgets::tree_view::text_color(registry, e));
+    let state_color = crate::widgets::button::text_color(registry, e);
     // A button's text has no shadows and its colour follows its state.
     let plain = state_color.is_none();
     let base = LabelStyle {

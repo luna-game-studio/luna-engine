@@ -473,12 +473,9 @@ impl Draw {
                 changed::<UiGlobal>(registry),
                 changed::<widgets::visuals::UiPanel>(registry),
                 changed::<widgets::visuals::UiColorRect>(registry),
-                changed::<widgets::visuals::UiReferenceRect>(registry),
                 changed::<widgets::visuals::UiSeparator>(registry),
                 changed::<widgets::visuals::UiNinePatch>(registry),
                 changed::<widgets::visuals::UiTextureRect>(registry),
-                changed::<widgets::joystick::UiJoystick>(registry),
-                changed::<widgets::joystick::UiJoystickState>(registry),
                 changed::<widgets::range::UiRange>(registry),
                 changed::<widgets::range::UiSlider>(registry),
                 changed::<widgets::range::UiScrollBar>(registry),
@@ -490,25 +487,12 @@ impl Draw {
                 changed::<widgets::button::UiCheck>(registry),
                 changed::<widgets::button::UiLink>(registry),
                 changed::<widgets::button::UiTextureButton>(registry),
-                changed::<widgets::foldable::UiFoldable>(registry),
                 changed::<widgets::line_edit::UiTextEdit>(registry),
                 changed::<widgets::line_edit::UiLineEdit>(registry),
-                changed::<widgets::spin_box::UiSpinBox>(registry),
                 changed::<widgets::menu::UiMenuItem>(registry),
                 changed::<widgets::menu::UiMenuRow>(registry),
-                changed::<widgets::menu_button::UiOptionButton>(registry),
-                changed::<widgets::item_list::UiItemList>(registry),
-                changed::<widgets::item_list::UiListItem>(registry),
                 changed::<widgets::subviewport::UiSubViewportHost>(registry),
                 changed::<widgets::video::UiVideo>(registry),
-                changed::<widgets::graph::UiGraphEdit>(registry),
-                changed::<widgets::graph::UiGraphElement>(registry),
-                changed::<widgets::graph_node::UiGraphNode>(registry),
-                changed::<widgets::graph_frame::UiGraphFrame>(registry),
-                {
-                    let id = registry.register_blob(widgets::graph_node::SLOTS_BLOB);
-                    registry.track_blob_changes(id)
-                },
                 changed::<UiState>(registry),
             ],
             text_logs: {
@@ -619,20 +603,15 @@ impl Draw {
             let panel = |e: Entity| {
                 registry.get::<UiPanelBox>(e).is_some()
                     || widgets::visuals::draws(registry, e)
-                    || widgets::joystick::draws(registry, e)
                     || widgets::range::draws(registry, e)
                     || widgets::button::draws(registry, e)
-                    || widgets::foldable::draws(registry, e)
                     || widgets::line_edit::draws(registry, e)
-                    || widgets::spin_box::draws(registry, e)
                     || widgets::menu::draws(registry, e)
                     || widgets::scroll::draws(registry, e)
-                    || widgets::item_list::draws(registry, e)
                     || widgets::subviewport::draws(registry, e)
                     || widgets::video::draws(registry, e)
                     || widgets::text_edit::draw::draws(registry, e)
                     || widgets::rich_text::draws(registry, e)
-                    || widgets::graph::draws(registry, e)
             };
             let label = |e: Entity| {
                 registry.get::<text::UiLabel>(e).is_some() || widgets::rich_text::draws(registry, e)
@@ -640,18 +619,12 @@ impl Draw {
             let moved: Vec<Entity> = moved.into_iter().collect();
             let glyphs = &self.glyphs;
             let needs = layout::par_map(registry, &moved, |e| {
-                (
-                    panel(e),
-                    // A graph node draws its ports where its children are.
-                    widgets::graph_node::slot_owner(registry, e),
-                    label(e) && glyphs.reshaped(registry, e),
-                )
+                (panel(e), label(e) && glyphs.reshaped(registry, e))
             });
-            for (e, (panel, owner, label)) in moved.into_iter().zip(needs) {
+            for (e, (panel, label)) in moved.into_iter().zip(needs) {
                 if panel {
                     drawn.insert(e);
                 }
-                drawn.extend(owner);
                 if label {
                     labels.insert(e);
                 }
@@ -677,20 +650,15 @@ impl Draw {
                 registry.blob(e, self.draw).is_some()
                     || registry.get::<UiPanelBox>(e).is_some()
                     || widgets::visuals::draws(registry, e)
-                    || widgets::joystick::draws(registry, e)
                     || widgets::range::draws(registry, e)
                     || widgets::button::draws(registry, e)
-                    || widgets::foldable::draws(registry, e)
                     || widgets::line_edit::draws(registry, e)
-                    || widgets::spin_box::draws(registry, e)
                     || widgets::menu::draws(registry, e)
                     || widgets::scroll::draws(registry, e)
-                    || widgets::item_list::draws(registry, e)
                     || widgets::subviewport::draws(registry, e)
                     || widgets::video::draws(registry, e)
                     || widgets::text_edit::draw::draws(registry, e)
                     || widgets::rich_text::draws(registry, e)
-                    || widgets::graph::draws(registry, e)
             }));
             textures.clear();
         }
@@ -1394,28 +1362,21 @@ fn drawing(registry: &Registry, e: Entity, draw: BlobId) -> Drawing {
     let behind = [
         layout::arrangers::panel::drawing(registry, e),
         widgets::visuals::drawing(registry, e),
-        widgets::joystick::drawing(registry, e),
         widgets::label::drawing(registry, e),
         widgets::range::drawing(registry, e),
         widgets::button::drawing(registry, e),
         widgets::line_edit::drawing(registry, e),
-        widgets::spin_box::drawing(registry, e),
         widgets::menu::drawing(registry, e),
         widgets::scroll::drawing(registry, e),
-        widgets::item_list::drawing(registry, e),
         widgets::subviewport::drawing(registry, e),
         widgets::video::drawing(registry, e),
         widgets::text_edit::draw::drawing(registry, e),
-        widgets::code_edit_assist::drawing(registry, e),
         widgets::rich_text::drawing(registry, e),
-        widgets::graph::drawing(registry, e),
     ]
     .concat();
     let text = glyphs::text(registry, e);
-    // A foldable container's boxes may be drawn upside down, so they take transforms; a rich
-    // text label's underlines and `[fgcolor]` boxes go over its glyphs.
+    // A rich text label's underlines and `[fgcolor]` boxes go over its glyphs.
     let own = [
-        widgets::foldable::drawing(registry, e),
         widgets::rich_text::front(registry, e),
         widgets::text_edit::draw::over(registry, e),
     ]
@@ -2093,4 +2054,10 @@ fn batch(
             order.push(i);
         }
     }
+}
+
+/// The width and height of a registered texture in texels.
+pub(crate) fn texture_size(registry: &Registry, t: Option<Entity>) -> [i32; 2] {
+    t.and_then(|t| registry.get::<UiTexture>(t))
+        .map_or([0; 2], |t| [t.width as i32, t.height as i32])
 }
