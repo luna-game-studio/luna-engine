@@ -4,8 +4,8 @@ use luna_i18n::{Text, msg};
 use luna_platform_module::{INPUT_GAMEPAD_BUTTON, INPUT_KEY, INPUT_MOUSE_BUTTON, INPUT_PRESSED};
 use luna_scene::Name;
 use luna_ui::events::CAUSE_API;
-use luna_ui::layout::arrangers::{Kid, Me, Panel};
-use luna_ui::layout::{self, ArrangerChild, ArrangerFn};
+use luna_ui::layout::arrangers::{Arranger, Kid, Me, Panel};
+use luna_ui::layout::{self, ArrangerChild, ArrangerFn, MeasureFn};
 use luna_ui::style::{self, DATA_CONSTANT};
 use luna_ui::text;
 use luna_ui::widgets::button::{self, ACTION_MODE_BUTTON_PRESS, UiButtonGroup, UiPressable};
@@ -28,6 +28,7 @@ pub const TAB_HOVERED: &str = "luna.ui_kit.tab_bar.hovered";
 pub const TAB_CLOSE_PRESSED: &str = "luna.ui_kit.tab_bar.close_pressed";
 pub const TAB_CONTAINER_SELECTED: &str = "luna.ui_kit.tab_container.selected";
 pub const TAB_CONTAINER_CHANGED: &str = "luna.ui_kit.tab_container.changed";
+pub const TAB_CONTAINER_CLICKED: &str = "luna.ui_kit.tab_container.clicked";
 
 pub const TAB_CLOSE_NEVER: u8 = 0;
 pub const TAB_CLOSE_ACTIVE: u8 = 1;
@@ -96,6 +97,7 @@ impl Default for UiTabContainer {
 }
 
 pub(crate) fn register(registry: &mut Registry) -> bool {
+    let tab_bar = registry.intern(TAB_BAR).0;
     let arranger = registry.intern(TAB_CONTAINER).0;
     registry.register::<UiTab>();
     if let Some(definition) = define(registry, TAB_BAR, "HBoxContainer") {
@@ -124,13 +126,62 @@ pub(crate) fn register(registry: &mut Registry) -> bool {
             ),
         );
     }
-    layout::register_arranger(registry, arranger, ArrangerFn { measure, slots })
+    layout::register_measure(
+        registry,
+        tab_bar,
+        MeasureFn {
+            min: tab_bar_min,
+            height_for_width: false,
+        },
+    ) && layout::register_arranger(registry, arranger, ArrangerFn { measure, slots })
 }
 
 pub(crate) fn unload(registry: &Registry) {
+    if let Some(kind) = registry.symbol(TAB_BAR) {
+        layout::unregister_measure(registry, kind.0);
+    }
     if let Some(arranger) = registry.symbol(TAB_CONTAINER) {
         layout::unregister_arranger(registry, arranger.0);
     }
+}
+
+fn tab_bar_min(registry: &Registry, bar: Entity, _: f32) -> [f32; 2] {
+    if registry
+        .get::<UiTabBar>(bar)
+        .is_none_or(|bar| !bar.clip_tabs)
+    {
+        return [0.0; 2];
+    }
+    let width = |node| {
+        let m = registry.get::<UiMeasure>(node).copied().unwrap_or_default();
+        if m.max[0] >= 0.0 {
+            m.min[0].min(m.max[0]).ceil()
+        } else {
+            m.min[0].ceil()
+        }
+    };
+    let tabs = tab_entities(registry, bar);
+    let widest = tabs
+        .iter()
+        .copied()
+        .filter(|&tab| registry.get::<UiTab>(tab).is_some_and(|tab| !tab.hidden))
+        .map(width)
+        .fold(0.0, f32::max);
+    let scroll = part(registry, bar, "scroll").map_or(0.0, width);
+    let arrows = if tabs.len() > 1 {
+        let gap = match Arranger::of(registry, bar) {
+            Some(Arranger::Box(box_)) => box_.separation as f32,
+            _ => 0.0,
+        };
+        ["previous", "next"]
+            .into_iter()
+            .filter_map(|name| part(registry, bar, name))
+            .map(|node| width(node) + gap)
+            .sum()
+    } else {
+        0.0
+    };
+    [widest + scroll + arrows, 0.0]
 }
 
 fn page_node(registry: &Registry, node: Entity) -> bool {
@@ -339,6 +390,7 @@ fn insert_tab(
     text::set_text(registry, close, "×");
     luna_ui::a11y::set_name(registry, close, msg("ui_kit.tabs.close"));
     set_visible(registry, close, false);
+    layout::invalidate(registry, bar);
     Ok(tab)
 }
 
@@ -442,6 +494,7 @@ fn report_tab(registry: &mut Registry, bar: Entity, kind: &str, tab: Option<Enti
     let container_kind = match kind {
         TAB_CHANGED => TAB_CONTAINER_CHANGED,
         TAB_SELECTED => TAB_CONTAINER_SELECTED,
+        TAB_CLICKED => TAB_CONTAINER_CLICKED,
         _ => return,
     };
     if let Some(container) = registry.get::<UiPart>(bar).and_then(|part| part.owner)
@@ -623,6 +676,7 @@ fn sync_bar(registry: &mut Registry, bar: Entity) {
                 .get_mut::<UiScroll>(scroll)
                 .unwrap()
                 .horizontal_mode = mode;
+            layout::invalidate(registry, bar);
         }
     }
     if let Some(row) = part(registry, bar, "row")
@@ -818,6 +872,8 @@ pub(crate) fn sync(registry: &mut Registry, tab_positions: &SlotOwner<TabPositio
                     minimum = std::array::from_fn(|axis| minimum[axis].max(measure.min[axis]));
                 }
             }
+            let insets = Panel::of(registry, panel).min;
+            minimum = std::array::from_fn(|axis| minimum[axis] + insets[axis]);
         }
         if registry
             .get::<UiPlace>(panel)
@@ -894,6 +950,10 @@ pub(crate) fn input(
     let Some(state) = registry.get::<UiTabBar>(bar).copied() else {
         return;
     };
+    if state.clip_tabs && registry.symbol_name(Symbol(ev.kind)) == Some("minimum_size_changed") {
+        layout::invalidate(registry, bar);
+        return;
+    }
     let pressed = ev.kind == registry.intern("pressed").0;
     if pressed && [registry.intern("previous").0, registry.intern("next").0].contains(&name) {
         if let Some(scroll) = part(registry, bar, "scroll") {
