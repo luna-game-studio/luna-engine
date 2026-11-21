@@ -767,14 +767,14 @@ fn cook_ships_each_compiled_modules_library_and_files() {
         ("luna.toml", project),
         (
             "scripts/fast/module.toml",
-            "[module]\nname = \"t.fast\"\nversion = \"0.1.0\"\nscript = \"fast.ts\"\n",
+            "[module]\nname = \"t.fast\"\nversion = \"0.1.0\"\nscript = \"fast.js\"\n",
         ),
-        ("scripts/fast/fast.ts", "export function load() {}\n"),
+        ("scripts/fast/fast.js", "export function load() {}\n"),
         (
             "scripts/slow/module.toml",
-            "[module]\nname = \"t.slow\"\nversion = \"0.1.0\"\nscript = \"slow.ts\"\n",
+            "[module]\nname = \"t.slow\"\nversion = \"0.1.0\"\nscript = \"slow.js\"\n",
         ),
-        ("scripts/slow/slow.ts", "export function load() {}\n"),
+        ("scripts/slow/slow.js", "export function load() {}\n"),
         (
             "packages/linux.package.toml",
             "[package]\nplatform = \"linux\"\nprofile = \"release\"\noutput = \"out/game.lpk\"\n",
@@ -815,7 +815,7 @@ fn cook_ships_each_compiled_modules_library_and_files() {
     );
     let lpk = || luna_scene::Pack::read(std::fs::read(root.join("out/game.lpk")).unwrap()).unwrap();
 
-    // A module crate of Rust and TypeScript ships its library in every form, for its Rust part;
+    // A Rust module crate ships its library in every form;
     // a module whose manifest is at the root ships its own files and no others.
     let project = "[project]\nname = \"Modules\"\n\n\
                    [module.\"t.crate\"]\npath = \"modules/crate\"\nform = \"interpreted\"\n\n\
@@ -825,26 +825,23 @@ fn cook_ships_each_compiled_modules_library_and_files() {
         ("luna.toml", project),
         (
             "modules/crate/module.toml",
-            "[module]\nname = \"t.crate\"\nversion = \"0.1.0\"\nscript = \"crate.ts\"\n",
+            "[module]\nname = \"t.crate\"\nversion = \"0.1.0\"\nlibrary = \"t_crate\"\n",
         ),
-        ("modules/crate/crate.ts", "export function load() {}\n"),
+        ("modules/crate/crate.js", "export function load() {}\n"),
         (
             "modules/crate/Cargo.toml",
             "[package]\nname = \"t-crate\"\n",
         ),
         (
             "module.toml",
-            "[module]\nname = \"t.root\"\nversion = \"0.1.0\"\nscript = \"root.ts\"\n",
+            "[module]\nname = \"t.root\"\nversion = \"0.1.0\"\nscript = \"root.js\"\n",
         ),
         (
-            "root.ts",
+            "root.js",
             "import { half } from \"./half\";\nexport function load() {}\n",
         ),
-        (
-            "half.ts",
-            "export function half(x: number): number {\n  return x / 2;\n}\n",
-        ),
-        ("stray.ts", "export function stray() {}\n"),
+        ("half.js", "export function half(x) {\n  return x / 2;\n}\n"),
+        ("stray.js", "export function stray() {}\n"),
     ];
     for (path, text) in files {
         std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
@@ -864,18 +861,18 @@ fn cook_ships_each_compiled_modules_library_and_files() {
     let lpk = lpk();
     for path in [
         "modules/crate/module.json",
-        "modules/crate/crate.ts",
+        "modules/crate/crate.js",
         "scripts/slow/module.json",
-        "scripts/slow/slow.ts",
+        "scripts/slow/slow.js",
         "module.json",
-        "root.ts",
-        "half.ts",
+        "root.js",
+        "half.js",
     ] {
         assert!(lpk.get_path(path).is_some(), "{path} ships");
     }
     for path in [
-        "stray.ts",
-        "scripts/fast/fast.ts",
+        "stray.js",
+        "scripts/fast/fast.js",
         "modules/crate/Cargo.toml",
     ] {
         assert!(lpk.get_path(path).is_none(), "{path} does not ship");
@@ -890,6 +887,12 @@ fn cook_ships_each_compiled_modules_library_and_files() {
     // The web build links its modules into the engine's module: no library ships.
     let out = pack(&mut app, "web").unwrap();
     assert_eq!(out["libraries"], json!([]));
+
+    let conf = "[package]\nplatform = \"linux\"\nprofile = \"release\"\n\
+                linked_modules = true\noutput = \"linked/game.lpk\"\n";
+    std::fs::write(root.join("packages/linux.package.toml"), conf).unwrap();
+    std::fs::remove_file(library.join(crate_file)).unwrap();
+    assert_eq!(pack(&mut app, "linux").unwrap()["libraries"], json!([]));
 }
 
 /// `luna.scene` and `luna.assets` rooted at `root` over project `luna_toml`, whose build has the
@@ -909,7 +912,7 @@ fn project_app(root: &Path, luna_toml: &str, statics: &[&str]) -> App {
 fn a_contract_file_serves_docs_only_for_a_module_the_project_can_still_load() {
     let root = root("ghosts");
     app(&root, vec![Box::new(Guard::new(&root)), Box::new(Wards)]);
-    let manifest = "[module]\nname = \"game.guard\"\nversion = \"0.1.0\"\nscript = \"guard.ts\"\n";
+    let manifest = "[module]\nname = \"game.guard\"\nversion = \"0.1.0\"\nscript = \"guard.js\"\n";
     let project = "[project]\nname = \"ghosts\"\nversion = \"0.1.0\"\nmodule_dirs = [\"mods\"]\n";
 
     // Its manifest is below `module_dirs`, and the build has `game.wards`.

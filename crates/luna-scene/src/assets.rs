@@ -4,7 +4,7 @@
 //! write, check, move, remove and extract the project's files.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 
 use luna_abi::status;
@@ -210,6 +210,7 @@ pub struct AssetsModule {
     root: String,
     project: Option<luna_data::Item>,
     packs: Vec<crate::Pack>,
+    contracts: PathBuf,
     /// The static modules the build has, when known.
     statics: Option<Vec<String>>,
 }
@@ -218,8 +219,10 @@ impl AssetsModule {
     /// The project root: a directory natively, a URL prefix in the browser. Natively the
     /// module scans it when it loads.
     pub fn new(root: impl Into<String>) -> Self {
+        let root = root.into();
         AssetsModule {
-            root: root.into(),
+            contracts: Path::new(&root).join(".luna-cache/contracts"),
+            root,
             project: None,
             packs: Vec::new(),
             statics: None,
@@ -246,6 +249,12 @@ impl AssetsModule {
     /// serves no docs. Unnamed, every one's does.
     pub fn with_static_modules(mut self, names: Vec<String>) -> Self {
         self.statics = Some(names);
+        self
+    }
+
+    /// Uses a separate directory for build target contracts.
+    pub fn with_contract_dir(mut self, contracts: PathBuf) -> Self {
+        self.contracts = contracts;
         self
     }
 }
@@ -377,7 +386,13 @@ impl Module for AssetsModule {
                 }
             }
         });
-        follow_contracts(ctx, &self.root, &db, self.statics.as_deref());
+        follow_contracts(
+            ctx,
+            &self.root,
+            &self.contracts,
+            &db,
+            self.statics.as_deref(),
+        );
         let d = db.clone();
         ctx.provide(assets_api::table(), move |call| assets_entry(&d, call))?;
         let d = db.clone();
@@ -506,7 +521,13 @@ fn assets_entry(_db: &Shared, call: &mut ApiCall) -> i32 {
 /// modules they describe that the project can still load (see [`loadable`]) until those load,
 /// then, as each module is enabled, writes its contract file and drops it from the list: from
 /// then on the Registry holds the module's descriptors, which stay registered when it unloads.
-fn follow_contracts(ctx: &mut ModuleContext, root: &str, db: &Shared, statics: Option<&[String]>) {
+fn follow_contracts(
+    ctx: &mut ModuleContext,
+    root: &str,
+    contracts: &Path,
+    db: &Shared,
+    statics: Option<&[String]>,
+) {
     // The browser has no files, and loads the modules whose data its scenes hold.
     if cfg!(target_arch = "wasm32") {
         return;
@@ -514,7 +535,7 @@ fn follow_contracts(ctx: &mut ModuleContext, root: &str, db: &Shared, statics: O
     let tags = luna_app::tags(ctx.registry());
     let manifests = manifested(db, &tags);
     let mut lines = Vec::new();
-    for (module, l, docs, build) in contract::files::read_all(root) {
+    for (module, l, docs, build) in contract::files::read_all(root, contracts) {
         if loadable(&module, &build, manifests.as_deref(), statics) {
             ctx.serve_not_loaded_docs(&module, docs);
         }
@@ -527,12 +548,16 @@ fn follow_contracts(ctx: &mut ModuleContext, root: &str, db: &Shared, statics: O
         lines.join("\n").into_bytes(),
     );
     let (root, db) = (root.to_string(), db.clone());
+    let contracts = contracts.to_path_buf();
     ctx.on_module_enabled(move |registry, exports| {
         let importers = lock(&db).importers.clone();
         let text = contract::contract(registry, exports, &importers, &root);
         let module = &exports.manifest.name;
-        if let Err(e) = contract::files::write(&root, module, &text) {
-            eprintln!("writing the contract file of `{module}` below `{root}`: {e}");
+        if let Err(e) = contract::files::write(&root, &contracts, module, &text) {
+            eprintln!(
+                "writing the contract file of `{module}` below {}: {e}",
+                contracts.display()
+            );
         }
         let held = luna_app::state_blob(registry, ASSETS, CONTRACTS_BLOB).unwrap_or_default();
         let prefix = format!("{module} ");

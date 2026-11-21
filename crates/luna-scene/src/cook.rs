@@ -3,7 +3,7 @@
 //! assets its `include_paths` match) and everything they reference become binary scenes; files its
 //! `include_paths` match that are no asset ship raw; the project ships as `luna.json`, the model as
 //! sorted JSON; the module manifests below its `module_dirs` and in the directories of its
-//! `[module."…"]` tables ship as `<dir>/module.json`, sorted JSON of their model, and their sources
+//! `[module."…"]` tables ship as `<dir>/module.json`, sorted JSON of their model, and their JavaScript
 //! (and docs, when `docs` lists languages) as text, and a native package's compiled modules'
 //! libraries beside the pack. With `docs`, each enabled module's operations ship as
 //! `docs/<module>.json`, and its translations into each other language listed as
@@ -66,6 +66,9 @@ pub struct Package {
     /// of the project's (`["en", "zh-CN"]`); the project's when left out.
     #[serde(default)]
     pub languages: Vec<String>,
+    /// The game links its module libraries into the binary. Web builds always do.
+    #[serde(default)]
+    pub linked_modules: bool,
     /// Where the pack is written, relative to the project root.
     pub output: String,
     /// The file's model, `when` tables kept: its `[importer."…"]` tables replace the project's
@@ -510,7 +513,7 @@ fn cook_in(
     let head = resolved
         .as_table()
         .and_then(|t| t.get("project")?.as_table());
-    let excluded = |p: &str| package.exclude_paths.iter().any(|g| glob(g, p));
+    let excluded_by_glob = |p: &str| package.exclude_paths.iter().any(|g| glob(g, p));
     let included = |p: &str| package.include_paths.iter().any(|g| glob(g, p));
     let (root, files) = {
         let d = lock(db);
@@ -566,7 +569,7 @@ fn cook_in(
                 // Cooking is native: the web build reads no project files.
                 #[cfg(not(target_arch = "wasm32"))]
                 {
-                    let read = luna_tsc::sources(&Path::new(&root).join(manifest));
+                    let read = luna_js2rs::sources_for(&Path::new(&root).join(manifest), &tags);
                     own.extend(read.into_iter().flat_map(|r| r.files).map(|(p, _)| p));
                 }
             }
@@ -581,19 +584,52 @@ fn cook_in(
                         .is_some_and(|r| r.starts_with('/'))
             })
     };
-    // A native build carries the library of each compiled module, and of each module crate
-    // of Rust and TypeScript, whose Rust part runs from it in every form; the web build links
-    // them in.
+    let mut modules = Vec::new();
+    for (path, _) in files
+        .iter()
+        .filter(|(p, e)| e.kind == "module" && in_dirs(p))
+    {
+        let bytes = read(&root, path).map_err(|e| e.to_string())?;
+        let file =
+            parse_toml(&String::from_utf8_lossy(&bytes)).map_err(|e| format!("{path}:{}", e[0]))?;
+        let manifest =
+            luna_app::ModuleManifest::from_item(&file, &tags).map_err(|e| format!("{path}:{e}"))?;
+        modules.push((path.as_str(), file, manifest));
+    }
+    let tooling: BTreeSet<&str> = modules
+        .iter()
+        .filter(|(_, _, m)| m.tooling)
+        .map(|(_, _, m)| m.name.as_str())
+        .collect();
+    let in_tooling = |path: &str| {
+        modules.iter().any(|(manifest, _, m)| {
+            m.tooling
+                && match manifest.rsplit_once('/') {
+                    Some((dir, _)) => path.strip_prefix(dir).is_some_and(|r| r.starts_with('/')),
+                    None => own.iter().any(|file| path == file),
+                }
+        })
+    };
+    let excluded = |path: &str| excluded_by_glob(path) || in_tooling(path);
+    for (path, _, m) in &modules {
+        if !excluded(path)
+            && let Some(t) = m.requires.keys().find(|n| tooling.contains(n.as_str()))
+        {
+            return Err(format!(
+                "`{}` would ship and requires `{t}`, a tooling module",
+                m.name
+            ));
+        }
+    }
+    // The native shared libraries beside a pack also supply the Rust parts of mixed modules.
     let mut libraries = Vec::new();
     for (s, manifest) in sections.iter().zip(&manifests) {
-        if package.platform == "web" {
+        if package.platform == "web" || package.linked_modules || in_tooling(manifest) {
             continue;
         }
         // Cooking is native: the web build never checks a library against its files.
         #[cfg(not(target_arch = "wasm32"))]
         let manifest = Path::new(&root).join(manifest);
-        #[cfg(target_arch = "wasm32")]
-        let _ = manifest;
         let in_crate = Path::new(&root).join(&s.path).join("Cargo.toml").is_file();
         if s.form != crate::Form::Compiled && !in_crate {
             continue;
@@ -611,17 +647,20 @@ fn cook_in(
                 from.display(),
             ));
         }
-        // A compiled script module's library must be of its files as they are.
+        // Mixed modules need a compatible library for their Rust part in every form.
         #[cfg(not(target_arch = "wasm32"))]
-        if s.form == crate::Form::Compiled && names_script(&manifest, &tags)? {
-            let contracts = Path::new(&root).join(".luna-cache/contracts");
-            library_fits(&s.name, &manifest, &from, &contracts).map_err(|why| {
-                format!(
-                    "`{}` ships compiled, and its library {} {why}: run `{build}`",
-                    s.name,
-                    from.display()
-                )
-            })?;
+        if names_script(&manifest, &tags)? {
+            let contracts = (s.form == crate::Form::Compiled)
+                .then(|| Path::new(&root).join(".luna-cache/contracts"));
+            library_fits(&s.name, &manifest, &from, contracts.as_deref(), &tags).map_err(
+                |why| {
+                    format!(
+                        "`{}` ships compiled, and its library {} {why}: run `{build}`",
+                        s.name,
+                        from.display()
+                    )
+                },
+            )?;
         }
         libraries.push((file, from));
     }
@@ -631,12 +670,12 @@ fn cook_in(
     // holds every message a packed language shows, the modules' compiled in among them.
     let mut entries = Vec::new();
     let mut owners = vec![("strings/".to_string(), "strings/".to_string())];
-    for (path, _) in (files.iter()).filter(|(p, e)| e.kind == "module" && shipped(p)) {
-        let bytes = read(&root, path).map_err(|e| e.to_string())?;
-        let manifest = luna_app::ModuleManifest::from_text(&String::from_utf8_lossy(&bytes), &tags);
-        let name = manifest.map_err(|e| format!("{path}:{e}"))?.name;
-        let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
-        owners.push((format!("{dir}/strings/"), format!("strings/{name}/")));
+    for (path, _, manifest) in modules.iter().filter(|(path, _, _)| shipped(path)) {
+        let dir = path.strip_suffix("module.toml").unwrap_or_default();
+        owners.push((
+            format!("{dir}strings/"),
+            format!("strings/{}/", manifest.name),
+        ));
     }
     let mut counts: Vec<(String, usize)> = languages.iter().map(|l| (l.clone(), 0)).collect();
     let mut tables: Vec<(String, Vec<(String, String)>)> = Vec::new();
@@ -668,6 +707,9 @@ fn cook_in(
     }
     let compiled = lock(db).strings.clone();
     for (module, path, json) in compiled {
+        if tooling.contains(module.as_str()) {
+            continue;
+        }
         let name = path.rsplit('/').next().unwrap_or(path);
         let lang = name.split_once(".strings.").map_or(name, |(lang, _)| lang);
         if let (true, Ok(table)) = (packs(lang), luna_data::json::parse(json)) {
@@ -900,36 +942,34 @@ fn cook_in(
     if let Some(top) = project.as_ref().and_then(Item::as_table) {
         entries.push(text(
             "luna.json",
-            packed_project(db, top, package, &languages, &fonts, &tags)?,
+            packed_project(db, top, package, &languages, &fonts, &tags, &tooling)?,
             "project",
         ));
     }
-    for (path, e) in files.iter().filter(|(p, _)| shipped(p)) {
-        let ships = match e.kind.as_str() {
-            "module" => true,
-            _ => path.ends_with(".ts") || path.ends_with(".js"),
-        };
-        if !ships {
-            continue;
-        }
-        let bytes = read(&root, path).map_err(|e| e.to_string())?;
-        let body = String::from_utf8_lossy(&bytes).into_owned();
-        entries.push(match e.kind.as_str() {
-            // The web build reads no TOML: a manifest ships as its model in JSON.
-            "module" => {
-                let file = parse_toml(&body).map_err(|e| format!("{path}:{}", e[0]))?;
-                let json = luna_data::json::write_sorted(&file);
-                let dir = path.strip_suffix("module.toml").unwrap_or_default();
-                text(&format!("{dir}module.json"), json, "module")
-            }
-            _ => text(path, body, "raw"),
-        });
+    for (path, file, _) in modules.iter().filter(|(p, _, _)| shipped(p)) {
+        let dir = path.strip_suffix("module.toml").unwrap_or_default();
+        let json = luna_data::json::write_sorted(file);
+        entries.push(text(&format!("{dir}module.json"), json, "module"));
     }
-    for (module, list) in operations {
+    for path in files.keys().filter(|p| p.ends_with(".js") && shipped(p)) {
+        let bytes = read(&root, path).map_err(|e| e.to_string())?;
+        entries.push(text(
+            path,
+            String::from_utf8_lossy(&bytes).into_owned(),
+            "raw",
+        ));
+    }
+    for (module, list) in operations
+        .iter()
+        .filter(|(m, _)| !tooling.contains(m.as_str()))
+    {
         let json = serde_json::to_string(list).map_err(|e| e.to_string())?;
         entries.push(text(&format!("docs/{module}.json"), json, "docs"));
     }
-    for (module, lang, table) in translations {
+    for (module, lang, table) in translations
+        .iter()
+        .filter(|(m, _, _)| !tooling.contains(m.as_str()))
+    {
         let path = format!("docs/{module}.{lang}.json");
         entries.push(text(&path, table.to_string(), "docs"));
     }
@@ -957,6 +997,7 @@ fn packed_project(
     languages: &[String],
     fonts: &BTreeMap<String, Fonts>,
     tags: &[String],
+    tooling: &BTreeSet<&str>,
 ) -> Result<String, String> {
     let mut out = Table::new();
     if let Some(head) = top.get("project") {
@@ -995,7 +1036,9 @@ fn packed_project(
         out.insert("singleton", Item::new(luna_data::Value::Table(singletons)));
     }
     if let Some(modules) = top.get("module") {
-        out.insert("module", modules.clone());
+        let mut modules = modules.clone();
+        remove_tooling(&mut modules, tooling);
+        out.insert("module", modules);
     }
     if !fonts.is_empty() {
         // The fonts the packed game holds: the entries as cooked, for any tags.
@@ -1011,6 +1054,24 @@ fn packed_project(
         return Err(format!("the packed luna.json would not open: {e}"));
     }
     Ok(luna_data::json::write_sorted(&model))
+}
+
+fn remove_tooling(modules: &mut Item, tooling: &BTreeSet<&str>) {
+    let luna_data::Value::Table(modules) = &mut modules.value else {
+        return;
+    };
+    for name in tooling {
+        modules.remove(name);
+    }
+    if let Some(luna_data::Value::Table(when)) = modules.get_mut("when").map(|item| &mut item.value)
+    {
+        let tags: Vec<_> = when.iter().map(|(tag, _)| tag.name.clone()).collect();
+        for tag in tags {
+            if let Some(over) = when.get_mut(&tag) {
+                remove_tooling(over, tooling);
+            }
+        }
+    }
 }
 
 /// Whether the manifest at `path` names a `script`.
@@ -1031,20 +1092,22 @@ fn library_fits(
     module: &str,
     manifest: &Path,
     file: &Path,
-    contracts: &Path,
+    contracts: Option<&Path>,
+    tags: &[String],
 ) -> Result<(), String> {
     let lib = luna_app::NativeLibrary::open(file).map_err(|e| format!("does not open: {e}"))?;
     let description = lib.compiled().ok_or("has no compiled functions")?;
     let description: serde_json::Value = serde_json::from_slice(description)
         .map_err(|e| format!("has a description that does not parse: {e}"))?;
+    luna_js2rs::check_description_version(&description)?;
     if description["module"] != module {
         return Err(format!("was built for module {}", description["module"]));
     }
-    let ours = luna_tsc::fingerprint_at(manifest, Some(contracts))?;
-    if description["fingerprint"] != format!("{ours:016x}").as_str() {
-        return Err(
-            "is stale: it was built from other files or contracts than the module's".into(),
-        );
+    if let Some(contracts) = contracts {
+        let ours = luna_js2rs::fingerprint_at_for(manifest, Some(contracts), tags)?;
+        if description["fingerprint"] != format!("{ours:016x}").as_str() {
+            return Err("is stale after a change to its source, contracts, or compiler".into());
+        }
     }
     Ok(())
 }

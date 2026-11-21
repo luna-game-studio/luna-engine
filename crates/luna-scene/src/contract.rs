@@ -385,18 +385,14 @@ pub(crate) mod files {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    fn dir(root: &str) -> PathBuf {
-        Path::new(root).join(".luna-cache").join("contracts")
-    }
-
     /// One contract file as [`read_all`] reads it: its module, its index lines, its docs and
     /// the module's build (`static`, `native`, `script` or `linked`).
     pub(crate) type Read = (String, Vec<String>, luna_app::NotLoadedDocs, String);
 
-    /// The index lines and docs of every contract file below `root`; files that are no valid
+    /// The index lines and docs of every contract file in `dir`; files that are no valid
     /// contract are skipped with a message, since the module's next load writes them again.
-    pub(crate) fn read_all(root: &str) -> Vec<Read> {
-        let Ok(entries) = std::fs::read_dir(dir(root)) else {
+    pub(crate) fn read_all(root: &str, dir: &Path) -> Vec<Read> {
+        let Ok(entries) = std::fs::read_dir(dir) else {
             return Vec::new();
         };
         let mut paths: Vec<PathBuf> = entries
@@ -425,18 +421,18 @@ pub(crate) mod files {
     /// Writes `text` as the contract file of `module` unless it already holds it. Nothing is
     /// written when `root` is not a directory. The file is written whole under a temporary
     /// name and renamed, so a reader never sees half of it.
-    pub(crate) fn write(root: &str, module: &str, text: &str) -> std::io::Result<()> {
+    pub(crate) fn write(root: &str, dir: &Path, module: &str, text: &str) -> std::io::Result<()> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         if !Path::new(root).is_dir() {
             return Ok(());
         }
-        let path = dir(root).join(format!("{module}.json"));
+        let path = dir.join(format!("{module}.json"));
         if std::fs::read_to_string(&path).is_ok_and(|t| t == text) {
             return Ok(());
         }
-        std::fs::create_dir_all(dir(root))?;
+        std::fs::create_dir_all(dir)?;
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let tmp = dir(root).join(format!(".{module}.{}.{n}.tmp", std::process::id()));
+        let tmp = dir.join(format!(".{module}.{}.{n}.tmp", std::process::id()));
         std::fs::write(&tmp, text)?;
         std::fs::rename(&tmp, &path)
     }

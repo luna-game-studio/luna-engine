@@ -10,8 +10,6 @@ use luna_data::{Diagnostic, Item, Pos, Value};
 pub enum Form {
     /// Its library's functions run compiled, the rest interpreted.
     Compiled,
-    /// The typed tier compiles its typed functions when it loads; no build step.
-    Jit,
     /// Its source runs on the interpreter alone.
     Interpreted,
 }
@@ -21,7 +19,6 @@ impl Form {
     pub fn name(self) -> &'static str {
         match self {
             Form::Compiled => "compiled",
-            Form::Jit => "jit",
             Form::Interpreted => "interpreted",
         }
     }
@@ -73,14 +70,14 @@ pub fn library_dir(root: &Path, profile: &str) -> PathBuf {
 
 /// The `[module."<name>"]` tables of project `project` (the model of `luna.toml`), read with
 /// their `when` tables for `tags`: `form` is the form of a release build, `interpreted` when a
-/// table names none; a debug build runs every module as `jit` unless one of its matching `when`
-/// tables names the form. Errors start with their `line:col`.
+/// table names none. A debug build also defaults to `interpreted` unless a matching `when`
+/// table names a form. Errors start with their `line:col`.
 pub fn module_sections<T: AsRef<str>>(
     project: &Item,
     tags: &[T],
 ) -> Result<Vec<ModuleSection>, String> {
     // Read as written first, so a debug build reports what a release build would.
-    let written = read(project, tags, Form::Interpreted)?;
+    let written = read(project, tags)?;
     if !tags.iter().any(|t| t.as_ref() == "debug") {
         return Ok(written);
     }
@@ -96,7 +93,7 @@ pub fn module_sections<T: AsRef<str>>(
             }
         }
     }
-    read(&project, tags, Form::Jit)
+    read(&project, tags)
 }
 
 /// `message` at `at`, as `line:col: message`.
@@ -104,12 +101,8 @@ fn at(at: Pos, message: impl Into<String>) -> String {
     Diagnostic::new(at, message).to_string()
 }
 
-/// The module tables of `project` for `tags`; a table that names no form takes `default`.
-fn read<T: AsRef<str>>(
-    project: &Item,
-    tags: &[T],
-    default: Form,
-) -> Result<Vec<ModuleSection>, String> {
+/// The module tables of `project` for `tags`, defaulting to interpreted.
+fn read<T: AsRef<str>>(project: &Item, tags: &[T]) -> Result<Vec<ModuleSection>, String> {
     let lines = |errors: Vec<Diagnostic>| {
         let lines: Vec<String> = errors.iter().map(Diagnostic::to_string).collect();
         lines.join("\n")
@@ -131,7 +124,7 @@ fn read<T: AsRef<str>>(
             let m = format!("[module.\"{name}\"] is a table of `path` and `form`");
             return Err(at(key.at, m));
         };
-        let (mut path, mut form) = (None, default);
+        let (mut path, mut form) = (None, Form::Interpreted);
         for (k, v) in table.iter() {
             match (k.name.as_str(), &v.value) {
                 ("path", Value::String(p)) => {
@@ -141,15 +134,14 @@ fn read<T: AsRef<str>>(
                 ("form", Value::String(w)) => {
                     form = match w.as_str() {
                         "compiled" => Form::Compiled,
-                        "jit" => Form::Jit,
-                        "interpreted" => Form::Interpreted,
+                        "jit" | "interpreted" => Form::Interpreted,
                         _ => {
-                            let m = format!("`form` is compiled, jit or interpreted, not `{w}`");
+                            let m = format!("`form` is compiled or interpreted, not `{w}`");
                             return Err(at(v.at, m));
                         }
                     }
                 }
-                ("form", _) => return Err(at(v.at, "`form` is compiled, jit or interpreted")),
+                ("form", _) => return Err(at(v.at, "`form` is compiled or interpreted")),
                 ("path", _) => {
                     let m = "`path` is the module's directory as a string, from the project root";
                     return Err(at(v.at, m));

@@ -461,7 +461,7 @@ pub fn schemas(registry: &Registry) -> Vec<(String, Json)> {
                 "path": { "type": "string", "description": "The module's directory, holding \
                                                            its `module.toml`, from the project \
                                                            root." },
-                "form": { "enum": ["compiled", "jit", "interpreted"], "description": "How the \
+                "form": { "enum": ["compiled", "interpreted"], "description": "How the \
                           module runs in a release build." },
             },
             "required": ["path"],

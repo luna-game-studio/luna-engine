@@ -102,7 +102,7 @@ fn the_scan_skips_node_modules_and_build() {
     let root = project(
         "scan-skips",
         &[
-            ("project.luna", "[project]\n"),
+            ("luna.toml", "[project]\n"),
             ("modules/shop/shop.js", "export function load() {}\n"),
             ("node_modules/typescript/lib/x.d.ts", "export {};\n"),
             ("modules/shop/node_modules/a.js", "export {};\n"),
@@ -116,7 +116,7 @@ fn the_scan_skips_node_modules_and_build() {
     assert!(list(&mut app).is_empty());
     let index: Value = serde_json::from_str(&read(&root, ".luna-cache/index.json")).unwrap();
     let paths: Vec<&String> = index["files"].as_object().unwrap().keys().collect();
-    assert_eq!(paths, ["modules/shop/shop.js", "project.luna"]);
+    assert_eq!(paths, ["luna.toml", "modules/shop/shop.js"]);
 }
 
 #[test]
@@ -124,10 +124,10 @@ fn the_scan_skips_only_the_build_of_the_project_and_of_a_module() {
     let root = project(
         "scan-build",
         &[
-            ("project.luna", "[project]\n"),
+            ("luna.toml", "[project]\n"),
             (
-                "modules/shop/shop.luna",
-                "[module game.shop]\nversion = \"0.1.0\"\n",
+                "modules/shop/module.toml",
+                "[module]\nname = \"game.shop\"\nversion = \"0.1.0\"\nscript = \"shop.js\"\n",
             ),
             ("modules/shop/build/out.js", "export {};\n"),
             (
@@ -144,8 +144,8 @@ fn the_scan_skips_only_the_build_of_the_project_and_of_a_module() {
         paths,
         [
             "assets/ui/build/kept.scene.toml",
-            "modules/shop/shop.luna",
-            "project.luna"
+            "luna.toml",
+            "modules/shop/module.toml",
         ]
     );
 }

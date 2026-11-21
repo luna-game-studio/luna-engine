@@ -1204,9 +1204,11 @@ fn cooking_project(test: &str, package: &str) -> PathBuf {
             ("docs/hidden.md", "hidden"),
             (
                 "modules/m/module.toml",
-                "[module]\nname = \"m\"\nversion = \"0.1.0\"\nscript = \"m.ts\"\n",
+                "[module]\nname = \"m\"\nversion = \"0.1.0\"\nscript = \"m.js\"\n",
             ),
-            ("modules/m/m.ts", "export function load() {}\n"),
+            ("modules/m/m.js", "export function load() {}\n"),
+            ("modules/m/m.ts", "export function load(): void {}\n"),
+            ("modules/m/m.d.ts", "export function load(): void;\n"),
             ("modules/m/docs/m.md", "+++\nid = \"op.m.m\"\n+++\n"),
             ("packages/web.package.toml", package),
         ],
@@ -1239,6 +1241,38 @@ fn id(text: &str) -> u64 {
 }
 
 #[test]
+fn a_tooling_module_stays_out_of_the_packed_project_and_its_assets() {
+    let root = cooking_project("cook-tooling", WEB);
+    let dir = root.join("tools/lint");
+    std::fs::create_dir_all(&dir).unwrap();
+    let manifest = "[module]\nname = \"game.lint\"\nversion = \"0.1.0\"\n\
+                    script = \"lint.js\"\ntooling = true\n";
+    std::fs::write(dir.join("module.toml"), manifest).unwrap();
+    std::fs::write(dir.join("lint.js"), "export function load() {}\n").unwrap();
+    let config = format!("{COOKING}\n[module.when.web.\"game.lint\"]\npath = \"tools/lint\"\n");
+    let mut app = app_with_project(&root, &config, &[]);
+    let (pack, _) = cook(&mut app, &root);
+    assert!(pack.get_path("tools/lint/module.json").is_none());
+    assert!(pack.get_path("tools/lint/lint.js").is_none());
+    let project =
+        serde_json::from_slice::<Value>(pack.get_path("luna.json").unwrap().data).unwrap();
+    assert!(project["module"]["when"]["web"]["game.lint"].is_null());
+
+    let path = root.join("modules/m/module.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(path, text + "\n[requires]\n\"game.lint\" = \"*\"\n").unwrap();
+    let mut app = app_with_project(&root, &config, &[]);
+    let error = app
+        .invoke("asset.pack", json!({ "package": "web" }))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("`m`") && error.contains("`game.lint`"),
+        "{error}"
+    );
+}
+
+#[test]
 fn cooking_collects_the_main_scene_and_everything_it_references() {
     let root = cooking_project("cook-closure", WEB);
     let mut app = app_with_project(&root, COOKING, &[]);
@@ -1248,7 +1282,7 @@ fn cooking_collects_the_main_scene_and_everything_it_references() {
         kinds,
         [
             ("luna.json", "project"),
-            ("modules/m/m.ts", "raw"),
+            ("modules/m/m.js", "raw"),
             ("modules/m/module.json", "module"),
             ("a.txt", "import"),
             ("scenes/main.scene.toml", "scene"),
