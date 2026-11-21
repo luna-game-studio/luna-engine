@@ -380,7 +380,7 @@ A sandboxed module is JavaScript only, like every module. Its files are parsed b
 
 ## 18. `script.eval`
 
-- `script.eval { code, fuel?, memory_mb?, grants? }`: `code` is JavaScript, the body of an async function, as today; `lang` is gone from the descriptor's arguments and, like any argument the capability does not list, is not read. Code with TypeScript syntax fails as a `SyntaxError` at its first TypeScript token.
+- `script.eval { code, timeout_ms?, memory_mb? }`: `code` is JavaScript, the body of an async function, as today; `lang` is gone from the descriptor's arguments and, like any argument the capability does not list, is not read. Code with TypeScript syntax fails as a `SyntaxError` at its first TypeScript token.
 - The wrapper parses the code with `Goal::Script` and `return` allowed, moves its import declarations after the function and blanks them in place, as today, by edits, so its source map maps every position exactly: the columns of line 1 no longer carry the function header's length. The file is `eval.js`.
 - `luna-mcp` forwards the arguments as given. Its instructions say: "luna_invoke `script.describe` for the TypeScript declarations of a module, component or API table, then `script.eval` with JavaScript code". The operation `op.script.agent` and the agent guides say the same: an agent reads TypeScript declarations as the reference for names and types and writes JavaScript.
 

@@ -144,7 +144,7 @@ A Blob on a Module's Singleton that the Module writes when it unloads and reads 
 _Avoid_: Physics Snapshot, save hook
 
 **Grant**:
-A permission a Module requests in its Manifest and the App's policy gives (writing another Module's data, using the GPU, invoking capabilities, controlling Modules, file IO).
+A permission the App gives to a Sandboxed Module, such as writing another Module's inputs, sending to its Channels or invoking a Capability in a named area. The Module requests it in its Manifest.
 _Avoid_: Capability (reserved for agent operations), privilege
 
 **Fault**:
@@ -181,11 +181,11 @@ The TypeScript declarations (`.d.ts`) luna writes for its runtime and for each M
 _Avoid_: Typings, type stubs
 
 **Trusted Module**:
-A Module the App's policy runs without a sandbox (static, native and linked Modules, and Script Modules while the policy trusts them; only then is a Script Module's Module Library opened); its Grants are still checked at every boundary.
+A Module the App runs with the authority of the game's own code. Static, native and linked Modules are trusted, as are Script Modules the App chooses to trust. Trusted Modules may use a Module Library and need no Grants.
 _Avoid_: Privileged module, unsafe module
 
 **Sandboxed Module**:
-A native Script Module that runs in V8 with the App's restricted Grants, a per-call deadline, a heap limit and a Registry name budget.
+A Script Module the App runs with restricted Grants and execution limits. Its Grants apply to each Capability reached through its calls. The App reserves debug eval and the invoke request Channel for trusted code.
 _Avoid_: Untrusted module (for the running state), guest
 
 **Script Realm**:

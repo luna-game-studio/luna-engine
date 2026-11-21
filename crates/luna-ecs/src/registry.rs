@@ -49,6 +49,7 @@ pub struct Registry {
     scratch: InsertBuf,
     /// Fixed step and `resimulating` flag stamped on events sent now.
     event_header: (u64, bool),
+    blocked_event_channel: Option<ChannelId>,
     /// The running system's declared access, in debug builds.
     pub(crate) guard: Option<Box<Guard>>,
     /// An applied command buffer kept for its capacity, handed out by `commands` again.
@@ -233,6 +234,7 @@ impl Registry {
             channel_by_name: HashMap::new(),
             scratch: InsertBuf::default(),
             event_header: (0, false),
+            blocked_event_channel: None,
             guard: None,
             spare_commands: Mutex::new(None),
         };
@@ -1035,6 +1037,21 @@ impl Registry {
         self.channels.get(id.0 as usize).map(|c| &c.desc)
     }
 
+    /// The channel whose sends are blocked for the host's current call.
+    #[doc(hidden)]
+    pub fn blocked_event_channel(&self) -> Option<ChannelId> {
+        self.blocked_event_channel
+    }
+
+    /// Changes the host's temporary send restriction and returns its previous value.
+    #[doc(hidden)]
+    pub fn replace_blocked_event_channel(
+        &mut self,
+        channel: Option<ChannelId>,
+    ) -> Option<ChannelId> {
+        std::mem::replace(&mut self.blocked_event_channel, channel)
+    }
+
     /// Appends an event and returns its sequence number, dropping the oldest events beyond the
     /// channel's bounds. `record` must be exactly the record's size.
     pub fn send_event(
@@ -1045,10 +1062,16 @@ impl Registry {
     ) -> Result<u64, EcsError> {
         self.check(Need::Send(id));
         let header = self.event_header;
-        self.channels
+        let channel = self
+            .channels
             .get_mut(id.0 as usize)
-            .ok_or(EcsError::UnknownChannel(id))?
-            .send(record, payload, header)
+            .ok_or(EcsError::UnknownChannel(id))?;
+        if self.blocked_event_channel == Some(id) {
+            return Err(EcsError::ChannelSendDenied(
+                channel.desc.record.name.clone(),
+            ));
+        }
+        channel.send(record, payload, header)
     }
 
     /// A cursor after the newest event of the channel. Panics if the channel is not registered.

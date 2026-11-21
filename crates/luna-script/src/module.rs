@@ -121,7 +121,7 @@ impl ScriptModule {
             .chain(program.maps_read.iter().cloned())
             .collect();
         let program = Arc::new(program);
-        let invoke = self.manifest.grants.invoke.clone();
+        let invoke = self.sandboxed.then(|| self.manifest.grants.invoke.clone());
         let sandbox = self.sandboxed.then_some(&self.manifest.limits);
         let strings = !self.sandboxed || crate::settings(ctx.registry()).eval == 1;
         let host = Host::new(name, program, self.backend, sandbox, invoke, strings);
@@ -232,6 +232,10 @@ fn demote<'a>(r: &mut Value, why: impl Fn(&str) -> Option<&'a str>) {
 }
 
 impl Module for ScriptModule {
+    fn sandboxed(&self) -> bool {
+        self.sandboxed
+    }
+
     fn manifest(&self) -> ModuleManifest {
         self.manifest.clone()
     }

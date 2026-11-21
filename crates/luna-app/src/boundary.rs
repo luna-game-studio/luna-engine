@@ -1,23 +1,22 @@
-//! The checks a host applies to code it does not trust to stay within its declaration: a
-//! system declaration against the module's grants and ownership, writes and sends at call time,
-//! and what a chunk may touch. Hot and script modules use them; static modules are not checked.
+//! Ownership and declared access for hot and script modules. A sandboxed module also needs
+//! grants to access foreign data and channels.
 
 use luna_abi::status;
 use luna_ecs::{
-    ChannelId, ComponentFlags, ComponentId, DeclaredAccess, Registry, SystemDesc, Touched,
+    ChannelId, Component, ComponentFlags, ComponentId, DeclaredAccess, Registry, SystemDesc,
+    Touched,
 };
 
 use crate::module::Foreign;
-use crate::{App, Grants, ModuleContext, ModuleError};
+use crate::{ModuleContext, ModuleError};
 
-/// What a module may write and send to at call time (an invoke, an exclusive API call): it owns
-/// `owned` and is kept from what other modules own unless its grants open it.
+/// What a module may write and send to at call time (an invoke or an exclusive API call).
 #[derive(Clone, Default)]
 pub struct Boundary {
     /// The components the module's registration created; it may write them even when they are
     /// output components.
     pub(crate) owned: Vec<ComponentId>,
-    pub(crate) foreign: Foreign,
+    foreign: Option<Foreign>,
 }
 
 impl Boundary {
@@ -32,7 +31,14 @@ impl Boundary {
                 d.name
             ));
         }
-        let (_, owner) = self.foreign.components.iter().find(|(c, _)| *c == id)?;
+        let foreign = self.foreign.as_ref()?;
+        if id.0 as usize >= foreign.known_components {
+            return Some(format!(
+                "`{}`, which was registered after the sandbox loaded",
+                d.name
+            ));
+        }
+        let (_, owner) = foreign.components.iter().find(|(c, _)| *c == id)?;
         Some(format!(
             "`{}` of module `{owner}`, which its manifest's grants.registry_write does not list",
             d.name
@@ -41,8 +47,26 @@ impl Boundary {
 
     /// Why the module may not send to `channel`, as the end of a sentence starting "sends to".
     pub fn send_denied(&self, registry: &Registry, channel: ChannelId) -> Option<String> {
-        let (_, owner) = self.foreign.channels.iter().find(|(c, _)| *c == channel)?;
         let name = &registry.channel_desc(channel)?.record.name;
+        if registry.blocked_event_channel() == Some(channel) {
+            return Some(format!(
+                "`{name}`, whose sends are blocked during this call"
+            ));
+        }
+        self.send_denied_by_grants(channel, name)
+    }
+
+    fn send_denied_by_grants(&self, channel: ChannelId, name: &str) -> Option<String> {
+        let foreign = self.foreign.as_ref()?;
+        if name == crate::InvokeRequest::NAME {
+            return Some(format!("`{name}`, which is reserved for trusted callers"));
+        }
+        if channel.0 as usize >= foreign.known_channels {
+            return Some(format!(
+                "`{name}`, which was registered after the sandbox loaded"
+            ));
+        }
+        let (_, owner) = foreign.channels.iter().find(|(c, _)| *c == channel)?;
         Some(format!(
             "`{name}` of module `{owner}`, which its manifest's grants.send does not list"
         ))
@@ -54,25 +78,19 @@ impl Boundary {
     }
 }
 
-impl App {
-    /// What code that belongs to no module (an agent's `script.eval`) may write and send to at
-    /// call time with `grants`: it owns nothing, and every module's components and channels are
-    /// kept from it unless `grants` open them.
-    pub fn boundary(&self, grants: &Grants) -> Boundary {
-        Boundary {
-            owned: Vec::new(),
-            foreign: self.foreign_to(grants, None),
-        }
-    }
-}
-
 impl ModuleContext<'_> {
     /// What the loading module may write and send to at call time, given the components its
     /// registration created (`owned`). What other modules own is taken now.
     pub fn boundary(&self, owned: &[ComponentId]) -> Boundary {
+        let foreign = self.foreign.clone().map(|mut foreign| {
+            let [components, channels, _] = crate::app::registered(self.registry);
+            foreign.known_components = components;
+            foreign.known_channels = channels;
+            foreign
+        });
         Boundary {
             owned: owned.to_vec(),
-            foreign: self.foreign.clone(),
+            foreign,
         }
     }
 
@@ -98,7 +116,10 @@ impl ModuleContext<'_> {
                 .channels
                 .iter()
                 .filter(|(_, touched)| *touched == Touched::Write)
-                .find_map(|(ch, _)| b.send_denied(registry, *ch))
+                .find_map(|(ch, _)| {
+                    let name = &registry.channel_desc(*ch)?.record.name;
+                    b.send_denied_by_grants(*ch, name)
+                })
         };
         let why = write
             .map(|why| format!("writes {why}"))
@@ -114,15 +135,6 @@ impl ModuleContext<'_> {
 pub const READ: u8 = 1;
 /// Writing a component or blob, sending to a channel.
 pub const WRITE: u8 = 2;
-
-/// Applies `f` to the entries of `table` at `ids` (ids beyond it are not registered).
-pub(crate) fn grant<T>(table: &mut [T], ids: impl IntoIterator<Item = u32>, f: impl Fn(&mut T)) {
-    for i in ids {
-        if let Some(e) = table.get_mut(i as usize) {
-            f(e);
-        }
-    }
-}
 
 /// What a system's chunks may read, write and send to, built once per system from the Registry's
 /// registrations and the system's declaration. Ids registered after it are unknown.

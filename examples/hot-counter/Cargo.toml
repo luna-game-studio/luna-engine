@@ -14,6 +14,8 @@ v2 = []
 wide = []
 # Leaves `counter::Gain` out of the mirror system's declared reads, so reading it is refused.
 undeclared = []
+# Queues a module disable from the gain capability for the hot host's invocation test.
+invoke_request = []
 # Takes each increment from the `counter.step.v1` API inside the increment system's chunks.
 step_api = []
 # Exports only `luna_module_abi`, reporting ABI 1, so the host refuses the library.

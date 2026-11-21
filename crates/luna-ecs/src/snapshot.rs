@@ -785,9 +785,19 @@ impl Registry {
     /// registered from the snapshot's descriptor, one registered with another layout is
     /// migrated by field name. Names this Registry interned that the snapshot lacks are interned
     /// after the snapshot's. Every change log reader gets `None` next. Nothing changes if the
-    /// bytes are not a valid snapshot.
+    /// bytes are not a valid snapshot or its channels include one with a temporary send block.
     pub fn restore(&mut self, bytes: &[u8]) -> Result<(), EcsError> {
         let s = parse(bytes)?;
+        if let Some(blocked) = self
+            .blocked_event_channel()
+            .and_then(|id| self.channel_desc(id))
+            && s.channels
+                .iter()
+                .flatten()
+                .any(|c| c.desc.record.name == blocked.record.name)
+        {
+            return Err(EcsError::ChannelSendDenied(blocked.record.name.clone()));
+        }
         let ids = self.map_components(&s.descs);
         for t in &mut self.tables {
             t.clear();

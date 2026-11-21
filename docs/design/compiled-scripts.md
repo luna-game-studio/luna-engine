@@ -420,7 +420,7 @@ pub trait HostScope {
 }
 ```
 
-The handle is the address of a `&mut dyn HostScope` on the caller's stack. `luna.script`'s scope applies the checks it applies to interpreted calls (scripting §4.5), so grants, declared access and ownership hold for both forms.
+The handle is the address of a `&mut dyn HostScope` on the caller's stack. `luna.script`'s scope applies the checks it applies to interpreted calls (scripting §4.5), so declared access and ownership hold for both forms. Sandboxed script modules use the interpreter with their grants.
 
 ### 5.2 ABI 2.6
 
@@ -800,7 +800,7 @@ Measured on the i5-14490F, release, pinned to cores 0–11. Chrome is headless C
 
 - **`script.describe`** of a module adds `functions`: `[{ key, at, form, reason }]` (`form` is `compiled`, `interpreted` or `stale`), so an agent sees which functions run at interpreter speed and why. Declarations are unchanged by the form.
 - **`script.list`** adds per module `form`, `library` (path, or the linked name), `build`, `compiled`, `interpreted`, `stale`, `library_error`, `capture_mismatches`, `enum_errors` and `build_error`.
-- **`script.eval`** is unchanged: sandboxed, on QuickJS-NG, interpreted, with the eval's grants. It can call a compiled module's API entries like any module's.
+- **`script.eval`** executes JavaScript with full host access when enabled. It can call a compiled module's API entries.
 - **Docs.** `luna.script`'s docs gain the operations "compile a script module" (the project's `[module."…"]` table, `luna-module build`, reading the report) and "find what runs interpreted" (`script.describe`), and the new `functions` fields.
 
 ## 13. Where the code goes

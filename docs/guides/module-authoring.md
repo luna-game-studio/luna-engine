@@ -17,13 +17,13 @@ Every module, whatever language or build, has:
 | State blobs | optional bytes the module writes to its singleton on unload to continue exactly on load | §3.3 |
 | API tables | versioned function tables it provides or uses for per-frame calls | §10.3 |
 | Capabilities | JSON operations for agents and tools; at least one, plus one per mutating API entry | §15 |
-| Grants | what it may touch beyond its own data | §10.4 |
+| Grants | what sandboxed code may touch beyond its own data | §10.4 |
 | Lifecycle | resolve, load, run, unload, reload; faults suspend dependents | §10.6 |
 
 What may differ between modules are three properties, never the contract:
 
 - **Build**. A `static` module is Rust built with the host. A `native` module is a shared library loaded from a file. A `linked` module uses the same host interface and is linked into the binary (§4). A `script` module loads JavaScript at runtime and can use a library for compiled functions or its Rust part (§5).
-- **grants**: what the App's policy gives it; native and static code is trusted but still checked at every host and API boundary;
+- **Trust**. Static, native and linked modules are trusted. The App chooses whether scripts run with sandbox grants.
 - **restart**: every module can be disabled and enabled live; `native` and `script` modules reload code live; `static` and `linked` modules need a process restart for new code.
 
 A **Plugin** is only a named bundle of modules enabled together (a game, a game mode).
@@ -69,7 +69,7 @@ pub fn rotate_y(q: [f32; 4], a: f32) -> [f32; 4] {
 #[cfg(feature = "module")]
 mod module {
     use super::*;
-    use luna_app::{App, CapabilityDesc, Effects, Example, Grants, Module, ModuleContext, ModuleError, ModuleManifest};
+    use luna_app::{App, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError, ModuleManifest};
     use luna_ecs::{CORE, Component, FixedTime, QueryState, Stage, SystemDesc};
     use luna_scene::Transform;                             // luna-scene's `contract` feature
     use serde_json::{Value, json};
@@ -78,9 +78,7 @@ mod module {
 
     impl Module for SpinModule {
         fn manifest(&self) -> ModuleManifest {
-            let m = ModuleManifest::new("game.spin", "0.1.0").requires("luna.scene", "^0.1");
-            let grants = Grants { registry_write: vec!["luna.scene".into()], ..Grants::default() };
-            ModuleManifest { grants, ..m }                 // Transform is an input of luna.scene
+            ModuleManifest::new("game.spin", "0.1.0").requires("luna.scene", "^0.1")
         }
 
         fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -144,7 +142,6 @@ name = "game.spin"
 version = "0.1.0"
 abi = "2.0"
 library = "spin"
-grants.registry_write = ["luna.scene"]
 
 [requires]
 "luna.scene" = "^0.1"
@@ -236,8 +233,8 @@ luna_abi::luna_module!(
 ## 5. From C, and as a script module
 
 ```c
-luna_module_begin_manifest(app, "{\"module\":{\"name\":\"game.spin\",\"version\":\"0.1.0\",\"abi\":\"2.0\","
-                       "\"grants\":{\"registry_write\":[\"luna.scene\"]}},\"requires\":{\"luna.scene\":\"^0.1\"}}", len);
+luna_module_begin_manifest(app, "{\"module\":{\"name\":\"game.spin\",\"version\":\"0.1.0\",\"abi\":\"2.0\"},"
+                       "\"requires\":{\"luna.scene\":\"^0.1\"}}", len);
 luna_component_register(app, spin_desc_json, len, &spin_id);
 luna_system_register(app, system_desc_json, len, spin_chunk, NULL, &spin_sys);   /* same system JSON as hot modules */
 luna_capability_register(app, cap_json, len, spin_set, NULL);
@@ -245,7 +242,7 @@ luna_module_end(app);
 ```
 
 - A C system's chunk callback gets the same `LunaChunk` as a hot module; a non-zero status faults the module.
-- A script host is a module whose scripts are child modules registered the same way, each with its own manifest and grants (paradigm §14).
+- A script host is a module whose scripts are child modules registered the same way, each with its own manifest (paradigm §14).
 
 The JavaScript version lives in `crates/luna-script/examples/guide/`. Its `luna.module` names
 `script = "spin.js"`. The script registers its component and system, which reads and writes
@@ -477,7 +474,7 @@ A `chunk`-class entry may be called from a parallel chunk; an `exclusive` one on
 
 ## 8. Extension points
 
-| Subsystem | How a module extends it | Grant |
+| Subsystem | How a module extends it | Sandbox grant |
 |---|---|---|
 | Renderer | spawn `GpuBuffer` / `GpuTexture` entities and `RenderPass` entities (WGSL blob) in a named slot: `simulate`, `after_gbuffer`, `after_lighting`, `post_process`, `overlay`, `ui` | `gpu` |
 | Physics | read `ContactEvent` / `TriggerEvent` channels (opt-in flag on `RigidBody`); pair and material rules on the `luna.physics` singleton; queries through `luna.physics.query.v1` | `registry_write = ["luna.physics"]` to configure |

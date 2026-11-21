@@ -11,6 +11,53 @@ use luna::{AgentLink, App, PlatformModule};
 use luna_physics_module::{PhysicsModule, hair::PhysicsHairModule};
 use serde_json::Value;
 
+#[test]
+fn a_ui_click_from_a_sandbox_checks_the_platform_grant() {
+    use luna::luna_script::{ScriptHost, ScriptSettings, TRUST_NONE, load_files};
+    use serde_json::json;
+
+    let mut app = App::new();
+    app.add_module(PlatformModule).unwrap();
+    app.add_module(UiModule::default()).unwrap();
+    app.add_module(ScriptHost).unwrap();
+    let host = app.registry.find_singleton("luna.script").unwrap();
+    app.registry.get_mut::<ScriptSettings>(host).unwrap().trust = TRUST_NONE;
+    let load = |app: &mut App, name: &str, areas: &[&str]| {
+        let manifest = json!({
+            "module": {
+                "name": format!("test.{name}"),
+                "version": "1.0.0",
+                "script": "main.js",
+                "grants": { "invoke": areas },
+            }
+        });
+        let js = format!(
+            r#"import {{ capability }} from "luna";
+               export function load() {{
+                 capability({{ id: "{name}.click", effects: "mutating", summary: "Clicks UI." }},
+                   (cx) => cx.invoke("ui.input.click", {{ at: [10, 10] }}));
+               }}"#
+        );
+        load_files(app, &manifest.to_string(), [("main.js", &*js)]).unwrap();
+    };
+    load(&mut app, "ui_only", &["ui"]);
+    load(&mut app, "ui_and_platform", &["ui", "platform"]);
+
+    let denied = app.invoke("ui_only.click", json!({})).unwrap_err();
+    assert!(matches!(denied, luna_app::CapError::Denied(_)), "{denied}");
+    assert!(
+        denied.message().contains("platform.input.simulate"),
+        "{denied}"
+    );
+
+    let result = app.invoke("ui_and_platform.click", json!({})).unwrap();
+    assert_eq!(result["queued"], 3);
+    let trusted = app
+        .invoke("ui.input.click", json!({ "at": [10, 10] }))
+        .unwrap();
+    assert_eq!(trusted["queued"], 3);
+}
+
 /// An App with every engine module enabled, after one frame.
 fn engine() -> App {
     let mut app = App::new();

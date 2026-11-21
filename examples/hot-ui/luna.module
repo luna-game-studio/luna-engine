@@ -6,4 +6,3 @@ version = "0.1.0"
 abi = "2.5"
 library = "badge"
 # Defines a widget kind by spawning a `luna-ui::UiKindDef` entity.
-grants.registry_write = ["luna.ui"]

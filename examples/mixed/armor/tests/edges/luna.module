@@ -4,5 +4,4 @@
 name = "t.edges"
 version = "0.1.0"
 script = "edges.js"
-grants.invoke = ["caller", "user"]
 provides.apis = { "t.edges.v1" = 0, "t.edges.ts.v1" = 0 }

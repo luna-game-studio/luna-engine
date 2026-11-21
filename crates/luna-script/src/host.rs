@@ -58,7 +58,7 @@ impl Host {
         program: Arc<Program>,
         backend: Backend,
         sandbox: Option<&Limits>,
-        invoke: Vec<String>,
+        invoke: Option<Vec<String>>,
         strings: bool,
     ) -> Result<Host, String> {
         let shared = Arc::new(Shared::new(name, invoke, sandbox.is_some(), strings));
@@ -258,7 +258,7 @@ impl Host {
             // users until the call returns.
             registry: unsafe { &mut (*app).registry },
             app,
-            boundary,
+            boundary: Some(boundary),
             cmds: &mut cmds,
             eval: None,
         };
@@ -301,7 +301,7 @@ impl Host {
             // SAFETY: as in `invoke`.
             registry: unsafe { &mut (*app).registry },
             app,
-            boundary,
+            boundary: Some(boundary),
             cmds: &mut cmds,
             eval: None,
         };
@@ -360,7 +360,7 @@ impl Host {
             ApiRegistry::Exclusive(w) => Scope::Invoke {
                 registry: &mut **w,
                 app: std::ptr::null_mut(),
-                boundary,
+                boundary: Some(boundary),
                 cmds: &mut cmds,
                 eval: None,
             },
@@ -418,7 +418,7 @@ impl Host {
             ApiRegistry::Exclusive(w) => Scope::Invoke {
                 registry: &mut **w,
                 app: std::ptr::null_mut(),
-                boundary,
+                boundary: Some(boundary),
                 cmds: &mut cmds,
                 eval: None,
             },

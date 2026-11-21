@@ -61,9 +61,8 @@ export declare const i18n: {
   readonly languages: () => string[];
   /** Asks for language `tag`, any BCP 47 form (`"zh-Hans"` reaches `zh-CN`), empty for the
    *  player's, and returns the listed language it reaches (`"zh-CN"`), shown from the next
-   *  frame. It writes `luna.i18n`'s `I18nSettings`, so the manifest's `grants.registry_write`
-   *  must list `luna.i18n` (`DENIED` otherwise), and a system declares it in `writes`; in a
-   *  system the write is deferred with the chunk's commands to the end of its stage. Throws
+   *  frame. A sandboxed module needs `luna.i18n` in `grants.registry_write`. A system declares
+   *  `I18nSettings` in `writes` and the write applies at the end of its stage. Throws
    *  `INVALID` at once for a tag that is not BCP 47 (`"zh_CN"`), naming the form to write. */
   readonly setLanguage: (tag: string) => string;
 };
@@ -350,7 +349,7 @@ export interface SystemDesc {
 export declare function system(desc: SystemDesc): void;
 
 /** What a capability's handler may do: read the Registry, queue commands, send, call the API
- *  tables the module uses (exclusive entries too) and invoke capabilities its grants open. */
+ *  tables the module uses (exclusive entries too) and invoke capabilities. */
 export interface CapabilityContext {
   readonly registry: { get<V>(e: Entity, h: ComponentHandle<V>): V | undefined };
   readonly commands: Commands;
@@ -358,8 +357,8 @@ export interface CapabilityContext {
   /** The wrapper `api.use` made for `table` during load. */
   api<N extends keyof ApiTables>(table: N): ApiTables[N];
   api<E>(table: ApiTable<E> | string): E;
-  /** Runs capability `id` now and returns its result; its area must be in the manifest's
-   *  `grants.invoke`. */
+  /** Runs capability `id` now and returns its result. Every capability reached by Sandbox
+   *  code needs its area in `grants.invoke`. */
   invoke(id: string, args?: object): any;
 }
 
@@ -446,15 +445,14 @@ export interface EvalRegistry extends Commands {
   send<V>(ch: ChannelHandle<V>, record: Partial<V>, payload?: ArrayBuffer | ArrayBufferView): void;
 }
 
-/** What `script.eval` code gets as `luna`. The code is the body of an async function and may
- *  import `luna` and the contract module of any of the App's modules, enabled or not. */
+/** What `script.eval` code gets as `luna`. It may import `luna` and the contract modules of
+ *  the App's enabled, disabled and faulted modules. */
 export interface EvalLuna {
   readonly registry: EvalRegistry;
   /** A wrapper over any API table an enabled module provides, exclusive entries included. */
   api<E>(table: ApiTable<E>): E;
   api(table: string): any;
-  /** Runs capability `id` now and returns its result: a read-only one of any area the eval's
-   *  grants open, a mutating or destructive one only when `grants.invoke` names its area. */
+  /** Runs capability `id` now and returns its result. Recursive debug eval returns `DENIED`. */
   invoke(id: string, args?: object): any;
   readonly Status: typeof Status;
 }

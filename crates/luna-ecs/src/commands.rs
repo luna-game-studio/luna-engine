@@ -188,8 +188,8 @@ impl Commands {
     }
 
     /// Sends an event when applied; buffers applied in row order keep events in row order.
-    /// Applying panics if the channel rejects the event (unknown channel, wrong record size,
-    /// payload beyond the channel's bound).
+    /// Applying skips sends to a temporarily blocked channel. It panics for an unknown
+    /// channel, a wrong record size or a payload beyond the channel's bound.
     pub fn send_event(&mut self, id: ChannelId, record: &[u8], payload: &[u8]) {
         // SAFETY: a slice is readable for its length.
         let at = unsafe { self.put(record.as_ptr(), record.len()) };
@@ -321,8 +321,9 @@ impl Commands {
                     }
                     let all = bytes(at, len);
                     let (record, payload) = all.split_at(record as usize);
-                    if let Err(e) = registry.send_event(id, record, payload) {
-                        panic!("cannot send a queued event: {e}");
+                    match registry.send_event(id, record, payload) {
+                        Ok(_) | Err(EcsError::ChannelSendDenied(_)) => {}
+                        Err(e) => panic!("cannot send a queued event: {e}"),
                     }
                 }
             }
