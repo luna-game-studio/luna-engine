@@ -1,5 +1,5 @@
 +++
-id = "luna.ui.text_edit.v2.clipboard"
+id = "luna.ui.text_edit.v1.clipboard"
 summary = "Runs clipboard operation `op` on text edit `node` with every caret, as its keys would."
 +++
 

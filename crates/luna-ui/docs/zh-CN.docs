@@ -725,7 +725,7 @@ summary = "如果 `node` 持有键盘焦点，就把焦点从它那里拿走；`
 keywords = ["释放焦点", "失去焦点"]
 source = "e02b4e6484a5c850"
 
-["luna.ui.line_edit.v2.edit"]
+["luna.ui.line_edit.v1.edit"]
 summary = "让单行文本框进入编辑模式（`edit` 为 1，获取焦点和输入法）或退出编辑模式（0）。"
 keywords = ["编辑模式", "进入编辑", "输入框编辑"]
 details = '''
@@ -733,7 +733,7 @@ details = '''
 '''
 source = "126d7c1d769a7689"
 
-["luna.ui.line_edit.v2.menu_option"]
+["luna.ui.line_edit.v1.menu_option"]
 summary = "执行单行文本框的上下文菜单动作：0 剪切，1 复制，2 粘贴，3 清空，4 全选，5 撤销，6 重做。"
 keywords = ["剪切复制粘贴", "右键菜单", "输入框菜单"]
 details = '''
@@ -741,7 +741,7 @@ details = '''
 '''
 source = "398ef073f5eba525"
 
-["luna.ui.line_edit.v2.select"]
+["luna.ui.line_edit.v1.select"]
 summary = "选中单行文本框的第 `from`..`to` 个字符（0、0 取消选择；`to` 小于 0 表示末尾）。"
 keywords = ["选中文字", "输入框选区"]
 details = '''
@@ -749,7 +749,7 @@ details = '''
 '''
 source = "4ae188a76cbce90d"
 
-["luna.ui.menu.v2.activate_item"]
+["luna.ui.menu.v1.activate_item"]
 summary = "像点击或 `ui_accept` 那样激活弹出菜单 `menu` 的第 `index` 项：菜单隐藏，然后菜单发出 `id_pressed`。"
 keywords = ["激活菜单项", "点击菜单项"]
 details = '''
@@ -757,7 +757,7 @@ details = '''
 '''
 source = "aed98746f647ccdb"
 
-["luna.ui.menu.v2.set_focused_item"]
+["luna.ui.menu.v1.set_focused_item"]
 summary = "高亮弹出菜单 `menu` 的第 `index` 项（-1 清除高亮），不发出事件。"
 keywords = ["高亮菜单项", "菜单焦点"]
 details = '''
@@ -765,7 +765,7 @@ details = '''
 '''
 source = "9f96dabf99668b5d"
 
-["luna.ui.menu.v2.show_popup"]
+["luna.ui.menu.v1.show_popup"]
 summary = "在弹出菜单 `node` 自己的位置显示它，大小由内容决定。"
 keywords = ["弹出菜单", "打开菜单"]
 details = '''
@@ -853,7 +853,7 @@ details = '''
 '''
 source = "67f92d9dd1add10b"
 
-["luna.ui.text_edit.v2.action"]
+["luna.ui.text_edit.v1.action"]
 summary = "在多行文本框上执行一个编辑动作：撤销、重做、历史、选择、下一个匹配项、上方或下方的文本光标、清空。"
 keywords = ["撤销重做", "编辑动作", "多光标"]
 details = '''
@@ -861,7 +861,7 @@ details = '''
 '''
 source = "afb37e442d83c476"
 
-["luna.ui.text_edit.v2.add_caret"]
+["luna.ui.text_edit.v1.add_caret"]
 summary = "在多行文本框的某行某列添加一个文本光标并返回它的下标（那里已有文本光标或选区时为 -1）。"
 keywords = ["添加光标", "多光标编辑"]
 details = '''
@@ -869,7 +869,7 @@ details = '''
 '''
 source = "66dd1b6a93f145f2"
 
-["luna.ui.text_edit.v2.clipboard"]
+["luna.ui.text_edit.v1.clipboard"]
 summary = "像按键那样用每个文本光标在多行文本框 `node` 上执行剪贴板操作 `op`。"
 keywords = ["剪切粘贴", "复制文字", "粘贴主选区"]
 details = '''
@@ -877,7 +877,7 @@ details = '''
 '''
 source = "ace4f08abe8e610c"
 
-["luna.ui.text_edit.v2.remove_text"]
+["luna.ui.text_edit.v1.remove_text"]
 summary = "作为一个可撤销的步骤删除多行文本框中的一段文字；其中的文本光标移到它的起点，其后的文本光标向前移。"
 keywords = ["删除文字", "删除文本范围"]
 details = '''
@@ -885,7 +885,7 @@ details = '''
 '''
 source = "018e1199cd2a2f9f"
 
-["luna.ui.text_edit.v2.select"]
+["luna.ui.text_edit.v1.select"]
 summary = "用多行文本框的一个文本光标从起点选到光标位置（限制在文字之内；两者重合时不选中）。"
 keywords = ["选中文本", "设置选区"]
 details = '''

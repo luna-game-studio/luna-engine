@@ -1951,38 +1951,48 @@ pub(crate) fn drawing(registry: &Registry, e: Entity) -> Vec<u8> {
 // --- API table ---------------------------------------------------------------------------------
 
 component! {
-    /// Input of `luna.ui.menu.v2` `activate_item` and `set_focused_item`: a popup menu and an
+    /// Input of `luna.ui.menu.v1` `activate_item` and `set_focused_item`: a popup menu and an
     /// item index (-1 clears the highlight).
     #[derive(Default)]
     pub struct MenuIndex { pub menu: Option<Entity>, pub index: i32 }
 }
 
 component! {
-    /// Input of `luna.ui.menu.v2` `show_popup`: the popup menu.
+    /// Input of `luna.ui.menu.v1` `show_popup`: the popup menu.
     #[derive(Default)]
     pub struct MenuNode { pub node: Option<Entity> }
 }
 
 component! {
-    /// Output of the `luna.ui.menu.v2` entries.
+    /// Output of the `luna.ui.menu.v1` entries.
     #[derive(Default)]
     pub struct MenuDone {}
 }
 
+component! {
+    /// Retained ABI input of `luna.ui.menu.v1` `option_select`: an option button and an item index (-1
+    /// none).
+    #[derive(Default)]
+    pub struct OptionSelect { pub node: Option<Entity>, pub index: i32 }
+}
+
 luna_app::api! {
-    /// Typed calls into `luna.ui.menu.v2`: activating and highlighting menu items, popping
+    /// Typed calls into `luna.ui.menu.v1`: activating and highlighting menu items, popping
     /// menus up from any module.
-    pub mod menu_api = "luna.ui.menu.v2", minor 0 {
+    pub mod menu_api = "luna.ui.menu.v1", minor 0 {
         0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
             fn activate_item(MenuIndex) -> MenuDone;
         1 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
             fn set_focused_item(MenuIndex) -> MenuDone;
         2 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
             fn show_popup(MenuNode) -> MenuDone;
+        3 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            #[deprecated(note = "Use the option button in luna.ui_kit.")]
+            fn option_select(OptionSelect) -> MenuDone;
     }
 }
 
-/// Provides `luna.ui.menu.v2`.
+/// Provides `luna.ui.menu.v1`.
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
     ctx.provide(menu_api::table(), entry)
 }
@@ -2033,6 +2043,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
                 _ => NOT_FOUND,
             }
         }
+        3 => return NOT_FOUND,
         _ => return INVALID,
     };
     if done != OK {

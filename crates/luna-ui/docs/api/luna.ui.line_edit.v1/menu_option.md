@@ -1,5 +1,5 @@
 +++
-id = "luna.ui.line_edit.v2.menu_option"
+id = "luna.ui.line_edit.v1.menu_option"
 summary = "Runs a line edit's context-menu action: 0 cut, 1 copy, 2 paste, 3 clear, 4 select all, 5 undo, 6 redo."
 +++
 

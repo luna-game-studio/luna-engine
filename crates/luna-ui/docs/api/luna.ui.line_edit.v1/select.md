@@ -1,5 +1,5 @@
 +++
-id = "luna.ui.line_edit.v2.select"
+id = "luna.ui.line_edit.v1.select"
 summary = "Selects characters `from`..`to` of a line edit (0, 0 deselects; `to` below 0 is the end)."
 +++
 

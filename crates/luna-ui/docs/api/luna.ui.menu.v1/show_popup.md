@@ -1,5 +1,5 @@
 +++
-id = "luna.ui.menu.v2.show_popup"
+id = "luna.ui.menu.v1.show_popup"
 summary = "Shows popup menu `node` at its position, sized to its content."
 +++
 

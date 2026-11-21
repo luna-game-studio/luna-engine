@@ -1,5 +1,5 @@
 +++
-id = "luna.ui.menu.v2.set_focused_item"
+id = "luna.ui.menu.v1.set_focused_item"
 summary = "Highlights item `index` of popup menu `menu` (-1 clears the highlight) without emitting."
 +++
 

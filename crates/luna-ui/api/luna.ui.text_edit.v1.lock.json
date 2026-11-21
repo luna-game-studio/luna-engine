@@ -1,7 +1,7 @@
 {
   "api": {
     "minor": 0,
-    "name": "luna.ui.text_edit.v2"
+    "name": "luna.ui.text_edit.v1"
   },
   "functions": [
     {
@@ -184,41 +184,6 @@
         "size": 16
       },
       "name": "action",
-      "output": {
-        "align": 1,
-        "fields": [],
-        "name": "luna-ui::TextEditDone",
-        "size": 0
-      },
-      "since": 0,
-      "status": [
-        "OK",
-        "NOT_FOUND",
-        "INVALID"
-      ],
-      "thread": "exclusive"
-    },
-    {
-      "input": {
-        "align": 8,
-        "fields": [
-          {
-            "count": 1,
-            "kind": "entity",
-            "name": "node",
-            "offset": 0
-          },
-          {
-            "count": 1,
-            "kind": "u32",
-            "name": "op",
-            "offset": 8
-          }
-        ],
-        "name": "luna-ui::TextEditClipboard",
-        "size": 16
-      },
-      "name": "clipboard",
       "output": {
         "align": 1,
         "fields": [],

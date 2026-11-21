@@ -208,7 +208,7 @@ impl Module for UiModule {
             .provides_api(widgets::menu::menu_api::NAME, 0)
             .provides_api(widgets::scroll::scroll_api::NAME, 0)
             .provides_api(widgets::rich_text::rich_text_api::NAME, 1)
-            .provides_api(widgets::text_edit::text_edit_api::NAME, 0)
+            .provides_api(widgets::text_edit::text_edit_api::NAME, 1)
             .provides_api(window_api::NAME, 0)
             .docs_dir("crates/luna-ui/docs")
     }

@@ -1,7 +1,7 @@
 {
   "api": {
     "minor": 0,
-    "name": "luna.ui.menu.v2"
+    "name": "luna.ui.line_edit.v1"
   },
   "functions": [
     {
@@ -11,31 +11,36 @@
           {
             "count": 1,
             "kind": "entity",
-            "name": "menu",
+            "name": "node",
             "offset": 0
           },
           {
             "count": 1,
             "kind": "i32",
-            "name": "index",
+            "name": "from",
             "offset": 8
+          },
+          {
+            "count": 1,
+            "kind": "i32",
+            "name": "to",
+            "offset": 12
           }
         ],
-        "name": "luna-ui::MenuIndex",
+        "name": "luna-ui::LineEditSelect",
         "size": 16
       },
-      "name": "activate_item",
+      "name": "select",
       "output": {
         "align": 1,
         "fields": [],
-        "name": "luna-ui::MenuDone",
+        "name": "luna-ui::LineEditDone",
         "size": 0
       },
       "since": 0,
       "status": [
         "OK",
-        "NOT_FOUND",
-        "INVALID"
+        "NOT_FOUND"
       ],
       "thread": "exclusive"
     },
@@ -46,24 +51,58 @@
           {
             "count": 1,
             "kind": "entity",
-            "name": "menu",
+            "name": "node",
             "offset": 0
           },
           {
             "count": 1,
-            "kind": "i32",
-            "name": "index",
+            "kind": "u32",
+            "name": "edit",
             "offset": 8
           }
         ],
-        "name": "luna-ui::MenuIndex",
+        "name": "luna-ui::LineEditEdit",
         "size": 16
       },
-      "name": "set_focused_item",
+      "name": "edit",
       "output": {
         "align": 1,
         "fields": [],
-        "name": "luna-ui::MenuDone",
+        "name": "luna-ui::LineEditDone",
+        "size": 0
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "NOT_FOUND"
+      ],
+      "thread": "exclusive"
+    },
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "node",
+            "offset": 0
+          },
+          {
+            "count": 1,
+            "kind": "u32",
+            "name": "option",
+            "offset": 8
+          }
+        ],
+        "name": "luna-ui::LineEditMenu",
+        "size": 16
+      },
+      "name": "menu_option",
+      "output": {
+        "align": 1,
+        "fields": [],
+        "name": "luna-ui::LineEditDone",
         "size": 0
       },
       "since": 0,
@@ -85,21 +124,20 @@
             "offset": 0
           }
         ],
-        "name": "luna-ui::MenuNode",
+        "name": "luna-ui::SpinBoxApply",
         "size": 8
       },
-      "name": "show_popup",
+      "name": "spin_box_apply",
       "output": {
         "align": 1,
         "fields": [],
-        "name": "luna-ui::MenuDone",
+        "name": "luna-ui::LineEditDone",
         "size": 0
       },
       "since": 0,
       "status": [
         "OK",
-        "NOT_FOUND",
-        "INVALID"
+        "NOT_FOUND"
       ],
       "thread": "exclusive"
     }

@@ -1,5 +1,5 @@
 +++
-id = "luna.ui.menu.v2.activate_item"
+id = "luna.ui.menu.v1.activate_item"
 summary = "Activates item `index` of popup menu `menu` as a click or `ui_accept` does: menus hide, then the menu emits `id_pressed`."
 +++
 

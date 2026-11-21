@@ -173,43 +173,52 @@ component! {
 }
 
 component! {
-    /// Input of `luna.ui.line_edit.v2` `select`.
+    /// Input of `luna.ui.line_edit.v1` `select`.
     #[derive(Default)]
     pub struct LineEditSelect { pub node: Option<Entity>, pub from: i32, pub to: i32 }
 }
 
 component! {
-    /// Input of `luna.ui.line_edit.v2` `edit`.
+    /// Input of `luna.ui.line_edit.v1` `edit`.
     #[derive(Default)]
     pub struct LineEditEdit { pub node: Option<Entity>, pub edit: u32 }
 }
 
 component! {
-    /// Input of `luna.ui.line_edit.v2` `menu_option`.
+    /// Input of `luna.ui.line_edit.v1` `menu_option`.
     #[derive(Default)]
     pub struct LineEditMenu { pub node: Option<Entity>, pub option: u32 }
 }
 
 component! {
-    /// Output of the `luna.ui.line_edit.v2` entries.
+    /// Output of the `luna.ui.line_edit.v1` entries.
     #[derive(Default)]
     pub struct LineEditDone {}
 }
 
+component! {
+    /// Retained ABI input of `luna.ui.line_edit.v1` `spin_box_apply`.
+    #[derive(Default)]
+    pub struct SpinBoxApply { pub node: Option<Entity> }
+}
+
 luna_app::api! {
-    /// Typed calls into `luna.ui.line_edit.v2`: selection, edit mode, the context menu's
+    /// Typed calls into `luna.ui.line_edit.v1`: selection, edit mode, the context menu's
     /// actions from any module.
-    pub mod line_edit_api = "luna.ui.line_edit.v2", minor 0 {
+    pub mod line_edit_api = "luna.ui.line_edit.v1", minor 0 {
         0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
             fn select(LineEditSelect) -> LineEditDone;
         1 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
             fn edit(LineEditEdit) -> LineEditDone;
         2 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
             fn menu_option(LineEditMenu) -> LineEditDone;
+        3 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            #[deprecated(note = "Use the spin box in luna.ui_kit.")]
+            fn spin_box_apply(SpinBoxApply) -> LineEditDone;
     }
 }
 
-/// Provides `luna.ui.line_edit.v2`.
+/// Provides `luna.ui.line_edit.v1`.
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
     ctx.provide(line_edit_api::table(), entry)
 }
@@ -270,6 +279,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
                 None => NOT_FOUND,
             }
         }
+        3 => return NOT_FOUND,
         _ => return INVALID,
     };
     if done != OK {

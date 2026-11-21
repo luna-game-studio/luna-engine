@@ -1,5 +1,5 @@
 +++
-id = "luna.ui.text_edit.v2.select"
+id = "luna.ui.text_edit.v1.select"
 summary = "Selects from an origin to a caret position with one caret of a text edit (clamped to the text; nothing when they meet)."
 +++
 

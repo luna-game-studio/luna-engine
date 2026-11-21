@@ -1,5 +1,5 @@
 +++
-id = "luna.ui.line_edit.v2.edit"
+id = "luna.ui.line_edit.v1.edit"
 summary = "Puts a line edit in edit mode (`edit` 1, taking the focus and the IME) or takes it out (0)."
 +++
 
