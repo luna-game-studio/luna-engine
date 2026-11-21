@@ -36,6 +36,8 @@ use crate::*;
 
 /// Blob of a node: the name a reader speaks, instead of its text.
 pub const A11Y_NAME: &str = "luna-ui::a11y_name";
+/// UTF-8 value presented by the node's screen reader.
+pub const A11Y_VALUE: &str = "luna-ui::a11y_value";
 /// Blob of a node: its longer description.
 pub const A11Y_DESCRIPTION: &str = "luna-ui::a11y_description";
 /// Blob of a node: its relations to other nodes, 16-byte records (`REL_*`, entity bits), both
@@ -71,7 +73,13 @@ pub fn entity_of(id: NodeId) -> Option<Entity> {
 }
 
 pub(crate) fn register(registry: &mut Registry) {
-    for name in [A11Y_NAME, A11Y_DESCRIPTION, A11Y_RELATIONS, ANNOUNCEMENT] {
+    for name in [
+        A11Y_NAME,
+        A11Y_VALUE,
+        A11Y_DESCRIPTION,
+        A11Y_RELATIONS,
+        ANNOUNCEMENT,
+    ] {
         registry.register_blob(name);
     }
 }
@@ -190,6 +198,12 @@ pub(crate) fn describe(registry: &Registry, e: Entity) -> Node {
     let name = bound.unwrap_or_else(|| roles::blob_text(registry, e, A11Y_NAME));
     if !name.is_empty() {
         n.set_label(name);
+    }
+    if let Some(value) = registry
+        .blob_id(A11Y_VALUE)
+        .and_then(|id| registry.blob(e, id))
+    {
+        n.set_value(String::from_utf8_lossy(value).into_owned());
     }
     let description = roles::blob_text(registry, e, A11Y_DESCRIPTION);
     if !description.is_empty() {
@@ -723,6 +737,7 @@ fn watch(registry: &mut Registry) -> Vec<ChangeLogKey> {
         TEXT_BLOB,
         input::TOOLTIP_BLOB,
         A11Y_NAME,
+        A11Y_VALUE,
         A11Y_DESCRIPTION,
         A11Y_RELATIONS,
     ];

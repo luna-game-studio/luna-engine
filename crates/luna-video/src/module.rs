@@ -5,7 +5,7 @@
 //! is loaded before it, it imports `.ogv` files as stream entities.
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use luna_abi::status;
 use luna_app::{ApiCall, Module, ModuleContext, ModuleError, ModuleManifest};
@@ -13,10 +13,11 @@ use luna_ecs::{
     ChangeFeed, ChangeLogKey, Entity, Poll, QueryState, Registry, Stage, SystemDesc, component,
 };
 use luna_scene::{Import, ImporterName, SOURCE_BLOB, importer_api};
+use luna_ui::UI;
 use luna_ui::draw::{PIXELS_BLOB, UiTexture, spawn_texture};
-use luna_ui::{UI, UiVideo, UiVideoStream};
 
 use crate::media::{AudioCursor, Media, VideoTrack};
+use crate::player::{self, UiVideo, UiVideoStream};
 
 /// Name of the video module.
 pub const VIDEO: &str = "luna.video";
@@ -80,9 +81,14 @@ impl Module for VideoModule {
         luna_app::doc_files!("crates/luna-video/docs")
     }
 
+    fn strings(&self) -> Vec<luna_app::StringsFile> {
+        luna_i18n::strings!("crates/luna-video": "strings/en.strings", "strings/zh-CN.strings")
+    }
+
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         ctx.provide(ogv_api::table(), import_ogv)?;
-        let players = Arc::new(Mutex::new(Players::new(ctx.registry())));
+        player::register(ctx.registry());
+        let mut players = Players::new(ctx.registry());
         // Without `luna.assets` there is nothing to import into, so it is no dependency.
         let registry = ctx.registry();
         if let Some(importers) = luna_app::provided_api(registry, importer_api::NAME) {
@@ -96,25 +102,16 @@ impl Module for VideoModule {
                 ModuleError::Failed(format!("registering the `.ogv` importer: {s}"))
             })?;
         }
-        // Streams get their length before the UI advances its players in layout; the frames
-        // follow the players' new positions before the UI draws them.
-        let streams = SystemDesc {
-            exclusive: true,
-            before: vec![luna_ui::LAYOUT.into()],
-            ..SystemDesc::new("luna.video.streams", Stage::PostUpdate)
-        };
-        let p = players.clone();
-        ctx.system(streams, move |w, _: &mut QueryState<()>| {
-            p.lock().unwrap().streams(w)
-        })?;
         let play = SystemDesc {
             exclusive: true,
-            after: vec![luna_ui::LAYOUT.into()],
-            before: vec![luna_ui::DRAW.into()],
+            before: vec![luna_ui::LAYOUT.into()],
             ..SystemDesc::new("luna.video.play", Stage::PostUpdate)
         };
         ctx.system(play, move |w, _: &mut QueryState<()>| {
-            players.lock().unwrap().players(w)
+            players.streams(w);
+            player::advance(w);
+            players.players(w);
+            player::display(w);
         })?;
         Ok(())
     }

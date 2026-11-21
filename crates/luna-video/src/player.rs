@@ -8,15 +8,17 @@
 //! that enters a tree with `autoplay` and a stream plays.
 //!
 //! The built-in source is an image sequence: a stream entity with `UiVideoStream` and the blob
-//! [`FRAMES_BLOB`]; `luna.ui` writes its `length` and the frame each player shows. Decoders
+//! [`FRAMES_BLOB`]; `luna.video` writes its `length` and the frame each player shows. Decoders
 //! (other modules) write `length` and fill the player's `texture` themselves.
 
-use luna_ecs::{Entity, Registry, component};
+use luna_ecs::{Component, Entity, Registry, component};
 
-use crate::draw::{DrawList, UiTexture};
-use crate::events::{CAUSE_API, emit, event};
-use crate::layout::MeasureFn;
-use crate::*;
+use luna_ui::a11y::A11Y_VALUE;
+use luna_ui::events::{CAUSE_API, emit, event};
+use luna_ui::widgets::visuals::{
+    EXPAND_IGNORE_SIZE, EXPAND_KEEP_SIZE, STRETCH_KEEP, STRETCH_SCALE,
+};
+use luna_ui::{UiA11y, UiRoot, UiTextureRect, tree};
 
 /// Blob of an image-sequence stream: its frames, texture entities as little-endian `u64`
 /// entity bits.
@@ -24,7 +26,7 @@ pub const FRAMES_BLOB: &str = "luna-ui::frames";
 
 component! {
     /// A video stream `length` seconds long. With the blob [`FRAMES_BLOB`] it is an image
-    /// sequence of `fps` frames a second, whose `length` `luna.ui` writes.
+    /// sequence of `fps` frames a second, whose `length` `luna.video` writes.
     #[derive(Default)]
     pub struct UiVideoStream { pub length: f64, pub fps: f32 }
 }
@@ -34,7 +36,7 @@ component! {
     /// `texture` at `position` (seconds), at its texture's size or, with `expand`, over the
     /// whole node; without `expand` the texture's size is the node's minimum. `speed_scale`
     /// scales the advance. `volume_db`, `audio_track`, `buffering_msec` and `bus` (a symbol)
-    /// are stored for an audio module. `luna.ui` writes `texture` for image sequences and
+    /// are stored for an audio module. `luna.video` writes `texture` for image sequences and
     /// `in_tree`, `ran` and `at` (its playback state).
     pub struct UiVideo {
         pub stream: Option<Entity>,
@@ -56,16 +58,14 @@ component! {
     }
 }
 
-pub(crate) fn register(registry: &mut Registry) {
+pub(super) fn register(registry: &mut Registry) {
     registry.register::<UiVideo>();
     registry.register::<UiVideoStream>();
     registry.register_blob(FRAMES_BLOB);
-}
-
-/// Defines the kind `video_player` when it is missing, with Godot's defaults.
-pub(crate) fn define_kinds(registry: &mut Registry) {
+    luna_scene::entity_blob(registry, FRAMES_BLOB, 8, 0);
     let bus = registry.intern("Master").0;
-    if let Some(e) = kinds::define(registry, "video_player", "VideoStreamPlayer") {
+    let role = registry.intern("video").0;
+    if let Some(e) = luna_ui::define_kind(registry, "video_player", "VideoStreamPlayer") {
         let v = UiVideo {
             stream: None,
             texture: None,
@@ -84,7 +84,15 @@ pub(crate) fn define_kinds(registry: &mut Registry) {
             in_tree: false,
             ran: false,
         };
-        registry.insert(e, (v,));
+        let a11y = UiA11y {
+            role,
+            ..UiA11y::default()
+        };
+        let visual = UiTextureRect {
+            stretch_mode: STRETCH_KEEP,
+            ..UiTextureRect::default()
+        };
+        registry.insert(e, (v, a11y, visual));
     }
 }
 
@@ -109,8 +117,15 @@ fn in_tree(registry: &Registry, mut e: Entity) -> bool {
     registry.get::<UiRoot>(e).is_some()
 }
 
-/// Before layout: image sequences get their length, players advance and show their frame.
-pub(crate) fn sync(registry: &mut Registry) {
+fn all<T: Component>(registry: &mut Registry) -> Vec<(Entity, T)> {
+    let mut query = registry.query::<(Entity, &T)>();
+    let mut data = Vec::new();
+    query.for_each(registry, |(e, v)| data.push((e, *v)));
+    data
+}
+
+/// Updates sequence lengths and playback positions before the frame decoders run.
+pub(super) fn advance(registry: &mut Registry) {
     for (s, st) in all::<UiVideoStream>(registry) {
         if let Some(f) = frames(registry, s) {
             let length = if st.fps > 0.0 {
@@ -173,43 +188,37 @@ pub(crate) fn sync(registry: &mut Registry) {
     }
 }
 
-fn texture_size(registry: &Registry, e: Entity) -> Option<(Entity, [f32; 2])> {
-    let t = registry.get::<UiVideo>(e)?.texture?;
-    let tex = registry.get::<UiTexture>(t)?;
-    (tex.width > 0).then_some((t, [tex.width as f32, tex.height as f32]))
-}
-
-pub(crate) fn measure_fn(registry: &Registry, e: Entity) -> Option<MeasureFn> {
-    registry.get::<UiVideo>(e).map(|_| MeasureFn {
-        min: measure,
-        height_for_width: false,
-    })
-}
-
-/// Godot's minimum: the frame's size unless `expand`.
-fn measure(registry: &Registry, e: Entity, _width: f32) -> [f32; 2] {
-    let expand = registry.get::<UiVideo>(e).is_some_and(|v| v.expand);
-    match texture_size(registry, e) {
-        Some((_, size)) if !expand => size,
-        _ => [0.0; 2],
+/// Publishes the decoded frame and spoken playback state before layout reads them.
+pub(super) fn display(registry: &mut Registry) {
+    let value = registry.register_blob(A11Y_VALUE);
+    for (e, v) in all::<UiVideo>(registry) {
+        let (expand_mode, stretch_mode) = if v.expand {
+            (EXPAND_IGNORE_SIZE, STRETCH_SCALE)
+        } else {
+            (EXPAND_KEEP_SIZE, STRETCH_KEEP)
+        };
+        let visual = UiTextureRect {
+            texture: v.texture,
+            expand_mode,
+            stretch_mode,
+            ..UiTextureRect::default()
+        };
+        if registry.get::<UiTextureRect>(e) != Some(&visual) {
+            registry.insert(e, (visual,));
+        }
+        let (key, english) = match (v.playing, v.paused) {
+            (_, true) => ("video.a11y.paused", "paused"),
+            (true, false) => ("video.a11y.playing", "playing"),
+            (false, false) => ("video.a11y.stopped", "stopped"),
+        };
+        let translated = luna_i18n::text(registry, key, luna_i18n::Args::default());
+        let text = if translated == key {
+            english
+        } else {
+            &translated
+        };
+        if registry.blob(e, value) != Some(text.as_bytes()) {
+            registry.set_blob(e, value, text.as_bytes().to_vec());
+        }
     }
-}
-
-pub(crate) fn draws(registry: &Registry, e: Entity) -> bool {
-    registry.get::<UiVideo>(e).is_some()
-}
-
-/// The frame at the top-left corner, at its size or over the node with `expand`.
-pub(crate) fn drawing(registry: &Registry, e: Entity) -> Vec<u8> {
-    let (Some(v), Some((t, size))) = (registry.get::<UiVideo>(e), texture_size(registry, e)) else {
-        return vec![];
-    };
-    let size = if v.expand {
-        registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size)
-    } else {
-        size
-    };
-    let mut l = DrawList::new();
-    l.texture_rect(t, [0.0, 0.0, size[0], size[1]], false, [1.0; 4], false);
-    l.to_bytes()
 }

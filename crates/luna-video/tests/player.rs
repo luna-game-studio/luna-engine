@@ -4,9 +4,9 @@
 
 use luna_app::App;
 use luna_ecs::Entity;
+use luna_ui::UiModule;
 use luna_ui::draw::{PIXELS_BLOB, UiTexture};
 use luna_ui::testing::UiTestApp;
-use luna_ui::{UiModule, UiVideo, UiVideoStream};
 use luna_video::*;
 
 mod common;
@@ -46,6 +46,34 @@ fn shown(ui: &mut UiTestApp, p: Entity) -> Vec<u8> {
 fn frame(f: usize) -> Vec<u8> {
     let track = Media::parse(&file()).unwrap().video.unwrap();
     VideoCursor::new(track).unwrap().seek(f).unwrap().rgba()
+}
+
+#[test]
+fn the_player_kind_is_added_by_the_video_module() {
+    let mut ui = UiTestApp::new();
+    let root = ui.root;
+    assert!(luna_ui::spawn(ui.registry(), "video_player", Some(root)).is_err());
+
+    ui.app.add_module(VideoModule).unwrap();
+    let player = ui.spawn("video_player", root);
+    assert_eq!(ui.get::<UiVideo>(player).speed_scale, 1.0);
+}
+
+#[test]
+fn a_video_player_tells_whether_it_plays() {
+    use luna_ui::a11y::accesskit::Role;
+    let mut ui = app();
+    let p = ui.spawn("video_player", ui.root);
+    ui.step();
+    let tree = ui.a11y_tree();
+    assert_eq!(tree.node(p).role(), Role::Video);
+    assert_eq!(tree.node(p).value(), Some("stopped"));
+    ui.get_mut::<UiVideo>(p).playing = true;
+    ui.step();
+    assert_eq!(ui.a11y_tree().node(p).value(), Some("playing"));
+    ui.get_mut::<UiVideo>(p).paused = true;
+    ui.step();
+    assert_eq!(ui.a11y_tree().node(p).value(), Some("paused"));
 }
 
 #[test]

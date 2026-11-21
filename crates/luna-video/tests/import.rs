@@ -6,7 +6,6 @@ use luna_app::CapError;
 use luna_ecs::Entity;
 use luna_scene::{AssetsModule, SceneModule};
 use luna_ui::testing::UiTestApp;
-use luna_ui::{UiVideo, UiVideoStream};
 use luna_video::*;
 use serde_json::json;
 

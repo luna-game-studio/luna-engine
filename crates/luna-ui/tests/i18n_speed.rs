@@ -371,12 +371,6 @@ fn views(registry: &mut Registry, page: Entity) {
     let h = registry.get_mut::<UiSubViewportHost>(host).unwrap();
     (h.root, h.stretch) = (Some(target), true);
     min_size(registry, host, [SECTION, 168.0]);
-
-    let s = section(registry, page, "video");
-    let video = add(registry, "video_player", s);
-    let v = registry.get_mut::<UiVideo>(video).unwrap();
-    (v.playing, v.looping, v.expand) = (true, true, true);
-    min_size(registry, video, [240.0, 136.0]);
 }
 
 fn ms(f: impl FnOnce()) -> f64 {

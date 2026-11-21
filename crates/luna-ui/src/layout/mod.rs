@@ -158,7 +158,6 @@ fn measure_fn(registry: &Registry, e: Entity, added: &Measures) -> Option<Measur
         .or_else(|| widgets::line_edit::measure_fn(registry, e))
         .or_else(|| widgets::text_edit::view::measure_fn(registry, e))
         .or_else(|| widgets::subviewport::measure_fn(registry, e))
-        .or_else(|| widgets::video::measure_fn(registry, e))
 }
 
 /// Layout counters of the last frame (`rounds_overflow` counts every frame so far), a Registry
@@ -348,7 +347,6 @@ impl Cache {
             track::<widgets::visuals::UiTextureRect>(registry, Source::Kind),
             track::<widgets::range::UiSlider>(registry, Source::Kind),
             track::<widgets::subviewport::UiSubViewportHost>(registry, Source::Kind),
-            track::<widgets::video::UiVideo>(registry, Source::Kind),
             track::<widgets::rich_text::UiRichText>(registry, Source::Kind),
             track::<widgets::range::UiScrollBar>(registry, Source::Kind),
             track::<widgets::range::UiProgress>(registry, Source::Kind),
@@ -399,7 +397,6 @@ impl Cache {
         widgets::menu::sync(registry);
         widgets::scroll::sync(registry);
         widgets::subviewport::sync(registry);
-        widgets::video::sync(registry);
         widgets::text_edit::sync(registry);
         style::sync(registry, &mut self.styles, &mut self.events);
         text::sync(registry);

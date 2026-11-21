@@ -5,6 +5,13 @@ use luna_ecs::Entity;
 use luna_ui::draw::spawn_texture;
 use luna_ui::testing::UiTestApp;
 use luna_ui::*;
+use luna_video::{FRAMES_BLOB, UiVideo, UiVideoStream, VideoModule};
+
+fn app() -> UiTestApp {
+    let mut ui = UiTestApp::new();
+    ui.app.add_module(VideoModule).unwrap();
+    ui
+}
 
 /// A stream of `n` frames at `fps`, frame `i` being `10 + i` texels wide and 8 high.
 fn stream(ui: &mut UiTestApp, n: u32, fps: f32) -> (Entity, Vec<Entity>) {
@@ -41,7 +48,7 @@ fn finished(ui: &mut UiTestApp) -> usize {
 
 #[test]
 fn a_player_starts_with_godots_defaults() {
-    let mut ui = UiTestApp::new();
+    let mut ui = app();
     let screen = ui.root;
     let p = ui.spawn("video_player", screen);
     let v = ui.get::<UiVideo>(p);
@@ -60,7 +67,7 @@ fn a_player_starts_with_godots_defaults() {
 
 #[test]
 fn playing_shows_the_frame_at_the_position_and_sizes_the_node_to_it() {
-    let mut ui = UiTestApp::new();
+    let mut ui = app();
     let (s, frames) = stream(&mut ui, 4, 10.0);
     let p = player(&mut ui, s);
     ui.step();
@@ -93,7 +100,7 @@ fn playing_shows_the_frame_at_the_position_and_sizes_the_node_to_it() {
 
 #[test]
 fn the_end_of_the_stream_stops_with_finished_unless_it_loops() {
-    let mut ui = UiTestApp::new();
+    let mut ui = app();
     let (s, frames) = stream(&mut ui, 4, 10.0);
     let p = player(&mut ui, s);
     ui.get_mut::<UiVideo>(p).playing = true;
@@ -121,7 +128,7 @@ fn the_end_of_the_stream_stops_with_finished_unless_it_loops() {
 
 #[test]
 fn autoplay_plays_on_entering_a_tree_and_leaving_it_stops_and_rewinds() {
-    let mut ui = UiTestApp::new();
+    let mut ui = app();
     let (s, _) = stream(&mut ui, 4, 10.0);
     let p = spawn(ui.registry(), "video_player", None).unwrap();
     let v = ui.get_mut::<UiVideo>(p);

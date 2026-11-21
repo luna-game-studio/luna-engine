@@ -73,7 +73,7 @@ fn the_built_in_kinds_are_kind_definition_entities() {
 }
 
 #[test]
-fn the_default_module_defines_only_basic_kinds_and_the_video_player() {
+fn the_default_module_defines_only_basic_kinds() {
     let mut ui = UiTestApp::new();
     let mut names = kind_names(ui.registry());
     names.sort();
@@ -116,7 +116,6 @@ fn the_default_module_defines_only_basic_kinds_and_the_video_player() {
             "texture_rect",
             "vbox",
             "vflow",
-            "video_player",
             "vscroll_bar",
             "vseparator",
             "vslider",

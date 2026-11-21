@@ -57,17 +57,3 @@ source = "c0d5d30bc0b689be"
 [ui.key.command]
 text = "Command"
 source = "a507ce0b5fa894a9"
-
-# 读屏软件听到的话。
-
-[ui.a11y.video.playing]
-text = "正在播放"
-source = "b5e667c47032aa1e"
-
-[ui.a11y.video.paused]
-text = "已暂停"
-source = "942ecce04c9c39af"
-
-[ui.a11y.video.stopped]
-text = "已停止"
-source = "3dbfa6efaba29699"

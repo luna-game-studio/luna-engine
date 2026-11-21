@@ -53,7 +53,7 @@ pub use components::*;
 pub use events::UiEvent;
 pub use import::{FONT_IMPORTER, FONT_IMPORTER_VERSION, UI_CODEC, UI_IMPORT, UiImportModule};
 pub use input::*;
-pub use kinds::{UiKindDef, spawn, spawn_batch, spawn_root};
+pub use kinds::{UiKindDef, define as define_kind, spawn, spawn_batch, spawn_root};
 pub use layout::arrangers::{
     ALIGN_BEGIN, ALIGN_CENTER, ALIGN_END, UiBox, UiCenter, UiPanelBox, add_spacer,
 };
@@ -98,7 +98,6 @@ pub use widgets::text_edit::{
     TextEditDone, TextEditRange, TextEditSelect, UiTextArea, UiTextAreas, WORD_SEPARATORS_BLOB,
     text_edit, text_edit_api, text_edit_buffer,
 };
-pub use widgets::video::{FRAMES_BLOB, UiVideo, UiVideoStream};
 pub use widgets::visuals::{
     UiColorRect, UiNinePatch, UiPanel, UiSeparator, UiTextureRect, set_nine_patch_texture,
 };
@@ -154,7 +153,6 @@ pub fn init(registry: &mut Registry) {
     registry.register::<UiPanelBox>();
     widgets::visuals::register(registry);
     widgets::subviewport::register(registry);
-    widgets::video::register(registry);
     widgets::range::register(registry);
     widgets::button::register(registry);
     widgets::line_edit::register(registry);
@@ -227,7 +225,6 @@ impl Module for UiModule {
         let lists = [
             (text::FALLBACKS_BLOB, 8, 0),
             (text::FONT_PAGES_BLOB, 8, 0),
-            (FRAMES_BLOB, 8, 0),
             (style::ITEMS_BLOB, 28, 12),
             (style::OVERRIDES_BLOB, 28, 12),
             (RICH_ASSETS_BLOB, 8, 0),
@@ -268,7 +265,11 @@ impl Module for UiModule {
             events::flush(w, &mut c.events)
         });
         let mut a11y = a11y::A11y::new(ctx.registry());
-        ctx.add_system(Stage::PostUpdate, "luna.ui.a11y", move |w| a11y.run(w));
+        let accessibility = luna_ecs::SystemDesc {
+            after: vec![LAYOUT.into()],
+            ..labelled("luna.ui.a11y")
+        };
+        ctx.system(accessibility, move |w, _: &mut QueryState<()>| a11y.run(w))?;
         let mut draw = draw::Draw::new(ctx.registry());
         ctx.system(labelled(DRAW), move |w, _: &mut QueryState<()>| draw.run(w))?;
         api::provide(ctx)?;

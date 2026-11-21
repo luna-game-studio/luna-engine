@@ -57,17 +57,3 @@ description = "The Meta key (the Windows or Super key) in a menu item's shortcut
 [ui.key.command]
 text = "Command"
 description = "The Command key of Apple keyboards in a menu item's shortcut, as in Command+S."
-
-# What a screen reader is told.
-
-[ui.a11y.video.playing]
-text = "playing"
-description = "What a reader says of a video player that plays."
-
-[ui.a11y.video.paused]
-text = "paused"
-description = "What a reader says of a video player that is paused."
-
-[ui.a11y.video.stopped]
-text = "stopped"
-description = "What a reader says of a video player that is stopped."

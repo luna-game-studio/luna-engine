@@ -9,7 +9,6 @@ use luna_resource::{ResourceModule, advance_clock};
 use luna_scene::{ASSETS, Asset, AssetSettings, AssetsModule, SceneModule};
 use luna_ui::draw::PIXELS_BLOB;
 use luna_ui::testing::UiTestApp;
-use luna_ui::{UiVideo, UiVideoStream};
 use luna_video::*;
 use serde_json::json;
 
