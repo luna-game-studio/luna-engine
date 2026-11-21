@@ -1135,14 +1135,30 @@ fn imports_need_a_registered_extension_and_a_path_inside_the_root() {
 #[test]
 fn source_bytes_can_be_given_instead_of_read() {
     let root = project("bytes", &[]);
-    let mut app = app(&root);
-    let out = app
-        .invoke(
-            "asset.import",
-            json!({ "path": "inline.txt", "bytes": [104, 105] }),
-        )
-        .unwrap();
-    assert_eq!(text(&app, entity(&out["asset"])), "hi");
+    let without_files = root.join("without-files");
+    for root in [&root, &without_files] {
+        let mut app = app(root);
+        let out = app
+            .invoke(
+                "asset.import",
+                json!({ "path": "inline.txt", "bytes": [104, 105] }),
+            )
+            .unwrap();
+        let asset = entity(&out["asset"]);
+        assert_eq!(text(&app, asset), "hi");
+        assert_eq!(
+            luna_scene::register_kind(&mut app.registry, "txt", Line::NAME),
+            Err(status::CONFLICT),
+        );
+        assert_eq!(
+            luna_scene::load_path(&mut app.registry, "inline.txt"),
+            Ok(asset)
+        );
+
+        app.registry.despawn(asset);
+        luna_scene::register_kind(&mut app.registry, "txt", Line::NAME).unwrap();
+        assert_eq!(luna_scene::importer_name(&app.registry, "inline.txt"), None);
+    }
 }
 
 #[test]

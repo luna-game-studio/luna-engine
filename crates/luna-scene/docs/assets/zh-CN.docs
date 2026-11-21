@@ -189,9 +189,9 @@ source = "cf0ce1f63f8743b8"
 summary = "让由符号 `kind` 命名的词成为实体文件的一种数据类型，其根实体必须持有由符号 `component` 命名的组件。"
 keywords = ["注册数据类型", "数据资产", "文件类型"]
 details = '''
-让由符号 `kind` 命名的词成为实体文件的一种数据类型，其根实体必须持有由符号 `component` 命名的组件（它的全名）：文件头为 `[<kind> …]` 的文件只有在根实体带有该组件时才能加载，`scene.save` 用这个文件头写出持有该组件的根实体。数据类型列在 `luna.assets` 单例的 blob `luna-scene::kinds` 中，每行一个 `kind component`。之后对同一类型的注册会替换它。对 `scene` 或带空格的名称返回 `INVALID`，某个符号未驻留时返回 `NOT_FOUND`。`luna.assets` 先于 `luna.renderer`、`luna.platform` 和 `luna.ui` 加载时，它们分别注册 `material`、`input` 和 `theme`。
+名为 `<name>.<kind>` 的实体文件用 TOML 保存 `[<kind>]` 表。只有根实体持有符号 `component` 指定的组件（用组件全名）时，文件才能加载。根实体持有该组件时，`scene.save` 会写入这个表，并要求路径使用同样的后缀。数据类型列在 `luna.assets` 单例的 blob `luna-scene::kinds` 中，每行一个 `kind component`。再次注册同一类型会覆盖原来的注册。后缀保留或不合法、组件名包含空格，或已有加载的导入资产使用该后缀时返回 `INVALID`。符号未驻留时返回 `NOT_FOUND`。`luna.assets` 先于 `luna.renderer`、`luna.platform` 和 `luna.ui` 加载时，它们分别注册 `material`、`input` 和 `theme`。
 '''
-source = "1548ef22ed71182d"
+source = "0ab07aefc7eb0b25"
 
 ["op.assets.edit_files"]
 summary = "读取、修改并写入项目的资产文件，同时让指向它们的引用保持有效。"

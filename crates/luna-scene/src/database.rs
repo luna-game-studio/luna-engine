@@ -269,6 +269,29 @@ impl Database {
         index::is_source(path, &self.data_kinds)
     }
 
+    /// A loaded import whose file or active remap would change classification.
+    pub(crate) fn loaded_import_of_kind(&self, registry: &Registry, kind: &str) -> Option<&str> {
+        if self.data_kinds.contains(kind) {
+            return None;
+        }
+        let import = registry.symbol("import")?.0;
+        self.loaded.keys().find_map(|&id| {
+            let asset = self.loaded_entity(registry, id)?;
+            if registry.get::<Asset>(asset)?.kind != import {
+                return None;
+            }
+            let paths = [
+                self.index.path(id),
+                self.imported.get(&id).map(String::as_str),
+                self.watched.get(&id).map(|w| w.path.as_str()),
+            ];
+            paths
+                .into_iter()
+                .flatten()
+                .find(|p| index::kind_of_name(p) == Some(kind))
+        })
+    }
+
     /// Reclassifies existing files when modules or contracts change their declared kinds.
     pub(crate) fn set_data_kinds(&mut self, kinds: BTreeSet<String>) {
         if self.data_kinds == kinds {
@@ -417,8 +440,8 @@ pub fn named_asset(registry: &Registry, reference: &str) -> Result<NamedAsset, S
     Ok(NamedAsset { id, path, kind })
 }
 
-/// The name of the importer of source `path` (`luna.render_import.image`): its description's,
-/// else its extension's. None without one, or for a pack's asset.
+/// The importer of source `path` (`luna.render_import.image`), named by its description or
+/// extension. For an import in a mounted pack, uses the extension's registered importer.
 pub fn importer_name(registry: &Registry, path: &str) -> Option<String> {
     let db = get(registry)?;
     crate::import::importer_name(registry, &db, &normalize(path).ok()?)

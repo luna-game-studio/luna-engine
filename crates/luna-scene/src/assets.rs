@@ -314,14 +314,24 @@ impl Default for AssetsModule {
 
 /// Makes `kind` a data kind of entity files whose root holds `component` (a full name), as
 /// `luna.assets.v1` `register_kind` does. Modules that own such a component call it from their
-/// `load`; while `luna.assets` is not loaded nothing reads data files, so nothing is registered.
+/// `load`. Registration takes effect while `luna.assets` is loaded.
 /// `INVALID` for a reserved or invalid extension, or a component name with a space.
+/// `CONFLICT` if a loaded import already uses the extension.
 pub fn register_kind(registry: &mut Registry, kind: &str, component: &str) -> Result<(), i32> {
     if !index::data_kind_name(kind) || component.contains(' ') {
         return Err(status::INVALID);
     }
     if registry.find_singleton(ASSETS).is_none() {
         return Ok(());
+    }
+    let db = database::get(registry);
+    if let Some(path) = db.as_ref().and_then(|d| {
+        lock(d)
+            .loaded_import_of_kind(registry, kind)
+            .map(str::to_owned)
+    }) {
+        log::error!("luna.assets: `{kind}` is already used by loaded import `{path}`");
+        return Err(status::CONFLICT);
     }
     let mut lines: Vec<String> = kinds(registry)
         .into_iter()
@@ -330,7 +340,7 @@ pub fn register_kind(registry: &mut Registry, kind: &str, component: &str) -> Re
         .collect();
     lines.push(format!("{kind} {component}"));
     set_state_blob(registry, ASSETS, KINDS_BLOB, lines.join("\n").into_bytes());
-    if let Some(db) = database::get(registry) {
+    if let Some(db) = db {
         lock(&db).set_data_kinds(data_kind_names(registry));
     }
     Ok(())
@@ -485,6 +495,7 @@ fn assets_entry(_db: &Shared, call: &mut ApiCall) -> i32 {
         };
         return match register_kind(w, &kind, &component) {
             Ok(()) => status::OK,
+            Err(status::CONFLICT) => status::INVALID,
             Err(s) => s,
         };
     }
