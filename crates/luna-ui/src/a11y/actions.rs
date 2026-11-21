@@ -45,10 +45,10 @@ fn act(registry: &mut Registry, e: Entity, action: &str, value: &str, xy: [f32; 
         "click" => {
             if registry.get::<UiPressable>(e).is_some() {
                 let _ = button::press_with(registry, e, cause);
-            } else if registry.get::<UiMenuItem>(e).is_some() {
-                if let Some((m, i)) = index_in(registry, e, menu::menu_items) {
-                    let _ = menu::activate_item(registry, m, i, cause);
-                }
+            } else if registry.get::<UiMenuItem>(e).is_some()
+                && let Some((m, i)) = index_in(registry, e, menu::menu_items)
+            {
+                let _ = menu::activate_item(registry, m, i, cause);
             }
         }
         "focus" => {
