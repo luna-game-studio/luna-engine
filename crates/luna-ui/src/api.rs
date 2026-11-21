@@ -331,9 +331,12 @@ fn theme_resolve(call: &mut ApiCall) -> i32 {
         return status::INVALID;
     }
     let value = style::resolve(w, node, req.data_type, item, ty);
-    call.output(&ThemeResolved {
-        color: value.color(),
-        value: value.int(),
-        entity: value.entity(),
-    })
+    // Keep the padding between the integer and the entity initialized.
+    let color = value.color().map(f32::to_ne_bytes);
+    call.output[..16].copy_from_slice(color.as_flattened());
+    call.output[16..20].copy_from_slice(&value.int().to_ne_bytes());
+    call.output[20..24].fill(0);
+    let entity = value.entity().map_or(0, Entity::to_bits);
+    call.output[24..32].copy_from_slice(&entity.to_ne_bytes());
+    status::OK
 }
