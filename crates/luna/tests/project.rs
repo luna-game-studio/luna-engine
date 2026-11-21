@@ -73,11 +73,33 @@ fn a_project_adds_its_modules_and_loads_its_main_scene() {
                 "scenes/main.scene",
                 "[scene]\nid = \"4nqfxpn5nv\"\n\n[[entity]]\nname = \"marker\"\nTransform = {}\n",
             ),
+            (
+                "scenes/rules.scene",
+                "[scene]\nid = \"4nqfxpn5nv\"\nStateMachineDef = {}\n",
+            ),
+            (
+                "controls/game.input",
+                "[input]\nid = \"5k6m7n8p9q\"\nActionSet = {}\n\
+                 StateMachine = { def = \"@scenes/rules.scene#4nqfxpn5nv\" }\n",
+            ),
         ],
     );
     let project = Project::open(&path).unwrap();
     assert_eq!(project.name, "Main");
-    let mut app = project.app(&[]).unwrap();
+    let add_logic = |app: &mut App| {
+        app.add_module(luna::luna_logic::LogicModule)?;
+        let id = luna_data::AssetId::parse("4nqfxpn5nv").unwrap().bits();
+        assert_eq!(
+            luna::luna_scene::asset_path(&app.registry, id).as_deref(),
+            Some("scenes/main.scene"),
+            "assets are available to modules during startup"
+        );
+        let checked = app.invoke("asset.check", serde_json::json!({})).unwrap();
+        assert_eq!(checked["repairs"], serde_json::json!([]));
+        assert!(!project.root.join(".luna-cache/index.json").exists());
+        Ok(())
+    };
+    let mut app = project.app(&[("luna.logic", &add_logic)]).unwrap();
     for m in ["luna.scene", "luna.assets", "luna.platform", "luna.logic"] {
         assert!(app.module(m).is_some(), "{m} is added");
     }
@@ -86,6 +108,15 @@ fn a_project_adds_its_modules_and_loads_its_main_scene() {
     let kinds = luna::luna_app::state_blob(&app.registry, "luna.assets", KINDS_BLOB).unwrap();
     let kinds = String::from_utf8_lossy(kinds);
     assert!(kinds.lines().any(|l| l.starts_with("input ")), "{kinds}");
+
+    let w = &mut app.registry;
+    let input = luna::luna_scene::load_path(w, "controls/game.input").unwrap();
+    let rules = luna::luna_scene::load_path(w, "scenes/rules.scene").unwrap();
+    assert_eq!(
+        w.get::<luna::luna_logic::StateMachine>(input).unwrap().def,
+        Some(rules),
+        "the reference in the input asset follows the scene's repaired id"
+    );
 }
 
 #[test]
@@ -292,6 +323,23 @@ fn languages_and_fonts_are_read_from_the_project_and_given_to_luna_i18n() {
         app.registry.blob(font, data.unwrap()),
         Some(CJK),
         "the font is loaded"
+    );
+
+    let id = app.registry.get::<luna::luna_scene::AssetId>(font).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(
+        &path,
+        text.replace("@fonts/cjk.ttf", &format!("@fonts/cjk.ttf#{id}")),
+    )
+    .unwrap();
+    let root = path.parent().unwrap();
+    std::fs::rename(root.join("fonts/cjk.ttf"), root.join("fonts/moved.ttf")).unwrap();
+    let app = Project::open(&path).unwrap().app(&[]).unwrap();
+    assert!(root.join("fonts/moved.ttf.import").is_file());
+    assert_eq!(
+        luna::luna_scene::asset_path(&app.registry, id.id).as_deref(),
+        Some("fonts/moved.ttf"),
+        "startup loads the moved font through its restored description"
     );
 }
 

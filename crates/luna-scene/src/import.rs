@@ -498,7 +498,7 @@ pub(crate) fn used(registry: &Registry, entries: &[Item]) -> Vec<(String, AssetR
 }
 
 /// The lowercase extension of `path`.
-fn extension(path: &str) -> String {
+pub(crate) fn extension(path: &str) -> String {
     let name = path.rsplit('/').next().unwrap_or(path);
     name.rsplit_once('.')
         .map_or(String::new(), |(_, e)| e.to_ascii_lowercase())

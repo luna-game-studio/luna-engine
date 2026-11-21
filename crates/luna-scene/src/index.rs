@@ -298,10 +298,11 @@ impl Index {
         }
     }
 
-    fn rebuild_ids(&mut self, data_kinds: &BTreeSet<String>) {
+    pub(crate) fn rebuild_ids(&mut self, data_kinds: &BTreeSet<String>) {
         self.by_id = self
             .files
             .iter()
+            .rev() // The first path keeps a duplicate id when the scan repairs it.
             .filter(|(path, e)| Self::holds_asset(path, e, data_kinds))
             .map(|(path, e)| (e.id, asset_path(path, e).to_string()))
             .collect();
@@ -450,8 +451,8 @@ fn retired(path: &str, text: &str) -> String {
 
 /// Lists every file below `root` except under `.luna-cache/`, `target/`, `node_modules/`,
 /// dot-directories and the `build/` beside `luna.project` or `luna.module`,
-/// reading and hashing only those whose size or modification time differ from `old`; then
-/// repairs moved descriptions and duplicate ids ([`repair`]). A missing root lists nothing.
+/// reading and hashing only those whose size, modification time or kind differ from `old`.
+/// A missing root lists nothing.
 pub(crate) fn scan(root: &Path, old: &Index, data_kinds: &BTreeSet<String>) -> Scan {
     let mut out = Scan::default();
     let mut dirs = vec![String::new()];
@@ -505,8 +506,6 @@ pub(crate) fn scan(root: &Path, old: &Index, data_kinds: &BTreeSet<String>) -> S
             out.index.files.insert(path, e);
         }
     }
-    out.repairs = repair(root, old, &mut out.index, data_kinds);
-    out.index.rebuild_ids(data_kinds);
     out
 }
 
@@ -516,6 +515,7 @@ pub(crate) fn reclassify(
     index: &mut Index,
     previous_kinds: &BTreeSet<String>,
     data_kinds: &BTreeSet<String>,
+    repair: bool,
 ) -> Option<Vec<String>> {
     let paths: Vec<String> = index
         .files
@@ -536,7 +536,9 @@ pub(crate) fn reclassify(
         refresh(root, &path, index, data_kinds);
     }
     let mut repairs = Vec::new();
-    repair_ids(root, index, &mut repairs, data_kinds);
+    if repair {
+        repair_ids(root, index, &mut repairs, data_kinds);
+    }
     index.rebuild_ids(data_kinds);
     Some(repairs)
 }
@@ -546,11 +548,24 @@ pub(crate) fn reclassify(
 ///   bytes hash as that source did in `old`;
 /// - when files share an id, the one whose path sorts first by bytes keeps it, each other gets
 ///   a new id, and references naming that other file by its path hint are rewritten.
-fn repair(
+pub(crate) fn repair(
     root: &Path,
     old: &Index,
     index: &mut Index,
     data_kinds: &BTreeSet<String>,
+) -> Vec<String> {
+    let mut repairs = repair_descriptions(root, old, index, data_kinds, |_, _| true);
+    repair_ids(root, index, &mut repairs, data_kinds);
+    repairs
+}
+
+/// Moves orphan descriptions whose new source path and description id satisfy `accept`.
+pub(crate) fn repair_descriptions(
+    root: &Path,
+    old: &Index,
+    index: &mut Index,
+    data_kinds: &BTreeSet<String>,
+    accept: impl Fn(&str, u64) -> bool,
 ) -> Vec<String> {
     let mut repairs = Vec::new();
     let files = &index.files;
@@ -569,12 +584,14 @@ fn repair(
         let Some(hash) = old.get(&was).map(|e| e.hash) else {
             continue;
         };
+        let id = index.files[&d].id;
         let files = &index.files;
         let found = files.iter().find(|(p, e)| {
             e.kind.is_empty()
                 && !is_table(p)
                 && e.hash == hash
                 && !files.contains_key(&description_path(p))
+                && accept(p, id)
         });
         let Some(source) = found.map(|f| f.0.clone()) else {
             continue;
@@ -589,7 +606,6 @@ fn repair(
         }
     }
 
-    repair_ids(root, index, &mut repairs, data_kinds);
     repairs
 }
 

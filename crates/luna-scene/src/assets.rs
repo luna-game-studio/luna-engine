@@ -213,6 +213,7 @@ pub struct AssetsModule {
     contracts: PathBuf,
     /// The static modules the build has, when known.
     statics: Option<Vec<String>>,
+    defer_repairs: bool,
 }
 
 impl AssetsModule {
@@ -226,6 +227,7 @@ impl AssetsModule {
             project: None,
             packs: Vec::new(),
             statics: None,
+            defer_repairs: false,
         }
     }
 
@@ -256,6 +258,30 @@ impl AssetsModule {
     pub fn with_contract_dir(mut self, contracts: PathBuf) -> Self {
         self.contracts = contracts;
         self
+    }
+
+    /// Indexes the project on load and defers its first repairs until
+    /// [`Self::finish_startup_scan`] after the project modules register their data kinds.
+    pub fn with_deferred_repairs(mut self) -> Self {
+        self.defer_repairs = true;
+        self
+    }
+
+    /// Restores moved descriptions during startup for the named sources with available importers.
+    pub fn restore_startup_imports<'a>(
+        registry: &Registry,
+        references: impl Iterator<Item = &'a str>,
+    ) {
+        if let Some(db) = database::get(registry) {
+            lock(&db).restore_startup_imports(references);
+        }
+    }
+
+    /// Repairs moved descriptions and duplicate asset ids with all startup data kinds known.
+    pub fn finish_startup_scan(registry: &Registry) {
+        if let Some(db) = database::get(registry) {
+            lock(&db).finish_startup_scan();
+        }
     }
 }
 
@@ -387,10 +413,19 @@ impl Module for AssetsModule {
         registry.register_blob(IMPORT_ERROR_BLOB);
         registry.register_blob(REMAPS_BLOB);
         let db = Shared::default();
-        lock(&db).root.clone_from(&self.root);
-        lock(&db).project.clone_from(&self.project);
+        {
+            let mut d = lock(&db);
+            d.root.clone_from(&self.root);
+            d.project.clone_from(&self.project);
+            d.mounts.clone_from(&self.packs);
+            if std::mem::take(&mut self.defer_repairs)
+                && self.packs.is_empty()
+                && !cfg!(target_arch = "wasm32")
+            {
+                d.startup_index = Some(index::Index::default());
+            }
+        }
         registry.register_blob(CONTRACTS_BLOB);
-        lock(&db).mounts.clone_from(&self.packs);
         database::publish(registry, &db);
         let singleton = ctx.singleton();
         ctx.registry()

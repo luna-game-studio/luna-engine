@@ -514,7 +514,8 @@ impl Project {
             .with_project(self.model())
             .with_packs(self.packs.clone())
             .with_static_modules(statics)
-            .with_contract_dir(self.cache_dir().join("contracts"));
+            .with_contract_dir(self.cache_dir().join("contracts"))
+            .with_deferred_repairs();
         let added = app
             .add_module(luna_scene::SceneModule)
             .and_then(|()| app.add_module(assets));
@@ -531,9 +532,17 @@ impl Project {
                 find(name).unwrap()(&mut app).map_err(|e| format!("adding `{name}`: {e}"))?;
             }
         }
+        luna_scene::AssetsModule::restore_startup_imports(
+            &app.registry,
+            self.fonts
+                .values()
+                .flat_map(|entry| &entry.fonts)
+                .map(String::as_str),
+        );
         self.languages_and_fonts(&mut app)?;
         self.name_libraries(&mut app, &libraries)?;
         self.load_modules(&mut app, natives_to_load)?;
+        luna_scene::AssetsModule::finish_startup_scan(&app.registry);
         self.load_main_scene(&mut app)?;
         Ok(app)
     }

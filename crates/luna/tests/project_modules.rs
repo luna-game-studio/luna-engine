@@ -165,6 +165,7 @@ fn a_module_in_a_section_is_not_looked_for_in_module_dirs() {
 #[test]
 fn a_section_whose_manifest_names_another_module_fails_the_load() {
     let (other, entry) = script("t.other");
+    let duplicate = "[scene]\nid = \"4nqfxpn5nv\"\n";
     let path = project(
         "misnamed",
         &[
@@ -175,6 +176,8 @@ fn a_section_whose_manifest_names_another_module_fails_the_load() {
             ),
             ("scripts/x/luna.module", &other),
             ("scripts/x/x.js", entry),
+            ("scenes/a.scene", duplicate),
+            ("scenes/b.scene", duplicate),
         ],
     );
     let err = Project::open(&path).unwrap().app(&[]).err().unwrap();
@@ -182,6 +185,12 @@ fn a_section_whose_manifest_names_another_module_fails_the_load() {
         err.contains("[module.\"t.listed\"]") && err.contains("`t.other`"),
         "{err}"
     );
+    let root = path.parent().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(root.join("scenes/b.scene")).unwrap(),
+        duplicate
+    );
+    assert!(!root.join(".luna-cache/index.json").exists());
 }
 
 #[test]

@@ -25,6 +25,8 @@ pub(crate) struct Database {
     /// The project root: a directory natively, a URL prefix in the browser.
     pub root: String,
     pub index: Index,
+    /// The index from the previous session, kept while startup repairs are deferred.
+    pub startup_index: Option<Index>,
     /// Data file extensions declared by loaded modules and their contracts.
     pub data_kinds: BTreeSet<String>,
     /// Sources imported without a description file (in the browser, or below a root that is no
@@ -213,18 +215,43 @@ impl Database {
         Some((e.id, e.data.to_vec()))
     }
 
-    /// Scans the project again (natively; nothing in the browser) and writes the index.
+    /// Scans the project again, repairing files and writing the index outside project startup.
     pub(crate) fn scan(&mut self) -> index::Scan {
+        self.scan_from(None)
+    }
+
+    /// Completes repairs now that project modules have declared their file extensions.
+    pub(crate) fn finish_startup_scan(&mut self) {
+        if let Some(before_startup) = self.startup_index.take() {
+            self.scan_from(Some(&before_startup));
+        }
+    }
+
+    fn scan_from(&mut self, repair_from: Option<&Index>) -> index::Scan {
         if cfg!(target_arch = "wasm32") {
             return index::Scan::default();
         }
         let root = Path::new(&self.root);
-        if self.index.files().is_empty()
+        let saved = if self.index.files().is_empty()
             && let Ok(text) = std::fs::read_to_string(root.join(INDEX_FILE))
         {
-            self.index = Index::parse(&text, &self.data_kinds);
+            Some(Index::parse(&text, &self.data_kinds))
+        } else {
+            None
+        };
+        let previous = saved.as_ref().unwrap_or(&self.index);
+        let mut scan = index::scan(root, previous, &self.data_kinds);
+        if self.startup_index.is_none() {
+            scan.repairs = index::repair(
+                root,
+                repair_from.unwrap_or(previous),
+                &mut scan.index,
+                &self.data_kinds,
+            );
+        } else if let (Some(before_startup), Some(saved)) = (&mut self.startup_index, saved) {
+            *before_startup = saved;
         }
-        let scan = index::scan(root, &self.index, &self.data_kinds);
+        scan.index.rebuild_ids(&self.data_kinds);
         self.revision += 1;
         for r in scan.repairs.iter().chain(&scan.retired) {
             log::warn!("luna.assets: {r}");
@@ -236,7 +263,7 @@ impl Database {
 
     /// Writes the index below the root, under a temporary name first, when the root exists.
     pub(crate) fn save_index(&self) {
-        if !self.has_files() {
+        if self.startup_index.is_some() || !self.has_files() {
             return;
         }
         let file = Path::new(&self.root).join(INDEX_FILE);
@@ -292,6 +319,43 @@ impl Database {
         })
     }
 
+    /// Restores the descriptions needed by imports that run during project startup.
+    pub(crate) fn restore_startup_imports<'a>(
+        &mut self,
+        references: impl Iterator<Item = &'a str>,
+    ) {
+        let Some(previous) = &self.startup_index else {
+            return;
+        };
+        let wanted: Vec<_> = references
+            .filter_map(|r| match Reference::parse(r) {
+                Ok(Reference::Asset { path, id, .. }) => Some((path, id.map(|id| id.bits()))),
+                _ => None,
+            })
+            .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        let repairs = index::repair_descriptions(
+            Path::new(&self.root),
+            previous,
+            &mut self.index,
+            &self.data_kinds,
+            |path, id| {
+                let extension = crate::import::extension(path);
+                wanted.iter().any(|r| r.0 == path || r.1 == Some(id))
+                    && self.importers.iter().any(|i| i.extension == extension)
+            },
+        );
+        if !repairs.is_empty() {
+            self.index.rebuild_ids(&self.data_kinds);
+            self.revision += 1;
+            for repair in repairs {
+                log::warn!("luna.assets: {repair}");
+            }
+        }
+    }
+
     /// Reclassifies existing files when modules or contracts change their declared kinds.
     pub(crate) fn set_data_kinds(&mut self, kinds: BTreeSet<String>) {
         if self.data_kinds == kinds {
@@ -303,6 +367,7 @@ impl Database {
             &mut self.index,
             &previous,
             &self.data_kinds,
+            self.startup_index.is_none(),
         ) {
             for repair in repairs {
                 log::warn!("luna.assets: {repair}");
