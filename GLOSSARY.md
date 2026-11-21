@@ -165,7 +165,7 @@ The Module `luna.script`, which adds Script Modules as Modules that require it a
 _Avoid_: Script engine (for the Module), VM (for the Module)
 
 **JavaScript Engine**:
-What runs a Script Module's JavaScript inside the Script Host: luna-js, luna's own, modeled on official QuickJS, for every script natively and for Sandboxed Modules and `script.eval` on the web; the browser's own for trusted Script Modules on the web.
+What runs a Script Module's JavaScript inside the Script Host. Native Trusted Modules use V8 and web Trusted Modules use the browser's engine. Sandboxed Modules and `script.eval` use the standalone `luna-js` interpreter.
 _Avoid_: VM, Backend (an RHI term), luna's engine (that is luna)
 
 **Linked Module**:
@@ -235,10 +235,6 @@ _Avoid_: Callback, bridge
 **Module Cell**:
 A captured binding that compiled code reads and other code writes after it is initialised: a typed slot in a block the Script Host owns per load, reset by reload.
 _Avoid_: Global, static (for these)
-
-**Typed Tier**:
-The Script Host's JIT: at load it compiles the functions the compiler can type into machine code natively or WebAssembly on the web, linked by Fingerprint as a Module Library is. It never speculates; untyped code stays interpreted, and Sandboxed Modules never use it.
-_Avoid_: Baseline JIT, compile on save
 
 ## Scenes and gameplay
 
