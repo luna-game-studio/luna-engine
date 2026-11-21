@@ -414,11 +414,11 @@ Set `linked_modules = true` in a native package file to ship the linked form. Fo
 Build for a package with `luna-module build --package packages/game.package.toml`. The package
 selects the platform, profile, custom feature tags and whether to link the modules. Native
 packages build on their target OS. The package's custom tags replace the project's development
-tags during the build, the cook and the packaged game's startup. A native shared package build
-keeps its contracts and libraries under `.luna-cache/packages/`. Before that build, the cook can
-use ordinary module libraries if the package and project use the same custom tags. For a linked
-package, pass the generated Cargo config to the game's build so mixed modules use the same tags
-and contract files.
+tags during the build, the cook and the packaged game's startup. Native package builds keep their
+contracts and libraries under `.luna-cache/packages/`. Before a shared-library package build, the
+cook can use ordinary module libraries if the package and project use the same custom tags. For a
+linked package, pass the generated Cargo config to the game's build so mixed modules use the same
+tags and contract files.
 For example, a native release package uses `cargo --config linked-modules/cargo-config.toml build
 --release`. A web package also passes the game's WebAssembly target to Cargo.
 

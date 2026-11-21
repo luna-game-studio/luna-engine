@@ -763,6 +763,10 @@ fn cook_ships_each_compiled_modules_library_and_files() {
     let project = "[project]\nname = \"Modules\"\n\n\
                    [module.\"t.fast\"]\npath = \"scripts/fast\"\nform = \"compiled\"\n\n\
                    [module.\"t.slow\"]\npath = \"scripts/slow\"\n";
+    let platform = std::env::consts::OS;
+    let native = format!(
+        "[package]\nplatform = \"{platform}\"\nprofile = \"release\"\noutput = \"out/game.lpk\"\n"
+    );
     let files = [
         ("luna.toml", project),
         (
@@ -775,10 +779,7 @@ fn cook_ships_each_compiled_modules_library_and_files() {
             "[module]\nname = \"t.slow\"\nversion = \"0.1.0\"\nscript = \"slow.js\"\n",
         ),
         ("scripts/slow/slow.js", "export function load() {}\n"),
-        (
-            "packages/linux.package.toml",
-            "[package]\nplatform = \"linux\"\nprofile = \"release\"\noutput = \"out/game.lpk\"\n",
-        ),
+        ("packages/linux.package.toml", &native),
         (
             "packages/web.package.toml",
             "[package]\nplatform = \"web\"\nprofile = \"release\"\noutput = \"web/game.lpk\"\n",
@@ -888,8 +889,10 @@ fn cook_ships_each_compiled_modules_library_and_files() {
     let out = pack(&mut app, "web").unwrap();
     assert_eq!(out["libraries"], json!([]));
 
-    let conf = "[package]\nplatform = \"linux\"\nprofile = \"release\"\n\
-                linked_modules = true\noutput = \"linked/game.lpk\"\n";
+    let conf = format!(
+        "[package]\nplatform = \"{platform}\"\nprofile = \"release\"\n\
+         linked_modules = true\noutput = \"linked/game.lpk\"\n"
+    );
     std::fs::write(root.join("packages/linux.package.toml"), conf).unwrap();
     std::fs::remove_file(library.join(crate_file)).unwrap();
     assert_eq!(pack(&mut app, "linux").unwrap()["libraries"], json!([]));

@@ -181,17 +181,17 @@ impl Package {
         tags
     }
 
-    /// The build cache for native shared modules, relative to the project root. Contract
-    /// layouts, generated code and libraries can all differ with the active tags.
+    /// A native package's module build cache, relative to the project root. Linked builds
+    /// use temporary shared libraries to load contract providers at build time.
     pub fn native_module_cache(&self) -> Option<PathBuf> {
-        if self.platform == "web" || self.linked_modules {
+        if self.platform == "web" {
             return None;
         }
         let mut tags = self.feature_tags();
         tags.sort_unstable();
         tags.dedup();
-        let key = serde_json::to_vec(&(&self.platform, &self.profile, tags))
-            .expect("platform, profile and tags serialize to JSON");
+        let key = serde_json::to_vec(&(&self.platform, &self.profile, self.linked_modules, tags))
+            .expect("native build settings serialize to JSON");
         let key = crate::index::fnv1a_128(&key);
         Some(Path::new(".luna-cache/packages").join(format!("{key:032x}")))
     }
@@ -660,9 +660,13 @@ fn cook_in(
     }
     // The native shared libraries beside a pack also supply the Rust parts of mixed modules.
     let root_path = Path::new(&root);
-    let target_cache = package
-        .native_module_cache()
-        .map(|cache| root_path.join(cache));
+    let target_cache = if package.linked_modules {
+        None
+    } else {
+        package
+            .native_module_cache()
+            .map(|cache| root_path.join(cache))
+    };
     let dev_header = project
         .as_ref()
         .and_then(|p| p.as_table()?.get("project")?.as_table());
