@@ -14,7 +14,6 @@ mod draw;
 mod gpu;
 mod hair;
 mod math;
-mod object_stream;
 mod settings;
 mod shaders;
 mod state;
@@ -24,7 +23,6 @@ pub use draw::{HairDrawSettings, RenderStrandColor};
 pub use gpu::{HairBuffer, HairDispatch, HairStep, SettingsBuffers, buffer_size};
 pub use hair::{Hair, HairStateRead};
 
-pub use object_stream::register_object_stream_types;
 pub use settings::*;
 pub use shaders::{HairShaders, Kernel};
 
