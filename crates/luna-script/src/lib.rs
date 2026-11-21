@@ -39,6 +39,8 @@ pub mod testing;
 mod tier;
 mod timing;
 mod transform;
+#[cfg(all(feature = "v8", not(target_arch = "wasm32")))]
+mod v8;
 #[cfg(not(target_arch = "wasm32"))]
 mod watch;
 #[cfg(target_arch = "wasm32")]

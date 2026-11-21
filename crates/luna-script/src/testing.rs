@@ -14,10 +14,9 @@ pub use crate::backend::Backend;
 use crate::backend::CHOSEN;
 use crate::source::Source;
 
-/// The backends this build runs trusted script modules on: `luna-js`, and the browser's JS
-/// engine in the web build.
+/// The backends this build runs trusted script modules on.
 pub fn backends() -> Vec<Backend> {
-    [Backend::Luna, Backend::Browser]
+    [Backend::Luna, Backend::V8, Backend::Browser]
         .into_iter()
         .filter(|b| b.built())
         .collect()

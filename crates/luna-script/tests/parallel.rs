@@ -415,9 +415,14 @@ fn a_system_formats_in_the_active_language_without_declaring_luna_i18n() {
             const C = component("t.now::C", { v: u32 });
             export function load() {
               system({ name: "t.now.mark", query: { write: [C] }, run(chunk) {
-                const zh = new Intl.NumberFormat().resolvedOptions().locale === "zh-CN";
+                const active = new Intl.NumberFormat().resolvedOptions().locale;
+                const fallback = new Intl.ListFormat(["zz"]).resolvedOptions().locale;
+                const explicit = new Intl.ListFormat("fr").resolvedOptions().locale;
+                const localized = (1234.5).toLocaleString() === (1234.5).toLocaleString(active);
+                const v = active !== fallback || explicit !== "fr" || !localized ? 0
+                  : active === "zh-CN" ? 1 : 2;
                 const c = chunk.write(C);
-                for (let i = 0; i < chunk.len; i++) c.setV(i, zh ? 1 : 2);
+                for (let i = 0; i < chunk.len; i++) c.setV(i, v);
               }});
             }
             "#,

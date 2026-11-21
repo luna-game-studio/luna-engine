@@ -1136,7 +1136,7 @@ impl Buf<'_> {
         self.len
     }
 
-    fn get(&self) -> &[u8] {
+    pub(crate) fn get(&self) -> &[u8] {
         if self.len == 0 {
             return &[];
         }
@@ -1327,6 +1327,12 @@ pub(crate) struct RawFn {
     pub(crate) name: &'static str,
     pub(crate) raw: Raw,
     pub(crate) args: &'static [Kind],
+    /// The host call can run script code while its caller waits.
+    #[cfg_attr(
+        not(all(feature = "v8", not(target_arch = "wasm32"))),
+        allow(dead_code)
+    )]
+    pub(crate) calls_out: bool,
 }
 
 /// The longest name `symbol()`, `singleton()` and `blob()` take, in bytes.
@@ -1337,7 +1343,15 @@ const MAX_NAME: usize = 1024;
 pub(crate) const NAME_BYTES: usize = 1 << 20;
 
 const fn f(name: &'static str, raw: Raw, args: &'static [Kind]) -> RawFn {
-    RawFn { name, raw, args }
+    RawFn {
+        name,
+        raw,
+        args,
+        calls_out: matches!(
+            raw,
+            Raw::ApiCall | Raw::InvokeCapability | Raw::Step | Raw::CallCompiled
+        ),
+    }
 }
 
 use Kind::{Bytes, Ids, Num, Text};

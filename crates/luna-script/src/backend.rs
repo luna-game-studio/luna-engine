@@ -71,9 +71,11 @@ export { handle, compiled, methods, enter, script, enumOf, cx, f64, view, out, o
 /// A JavaScript engine a script module runs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
-    /// `luna-js`, luna's own engine: every build; every module natively, and sandboxed modules
-    /// and evals on the web.
+    /// The `luna-js` interpreter: sandboxed modules and evals in every build, and trusted
+    /// modules when selected or when a native build does not include V8.
     Luna,
+    /// V8 in native builds with the `v8` feature: trusted modules only.
+    V8,
     /// The browser's JS engine, in a script realm of the page: the web build; trusted script
     /// modules only.
     Browser,
@@ -84,6 +86,7 @@ impl Backend {
     pub fn name(self) -> &'static str {
         match self {
             Backend::Luna => "luna",
+            Backend::V8 => "v8",
             Backend::Browser => "browser",
         }
     }
@@ -97,6 +100,7 @@ impl Backend {
     pub fn built_on(self, web: bool) -> bool {
         match self {
             Backend::Luna => true,
+            Backend::V8 => !web && cfg!(feature = "v8"),
             Backend::Browser => web,
         }
     }
@@ -109,17 +113,18 @@ thread_local! {
 
 /// The backend a script module added now runs on, and `script.eval` with `sandboxed`: the
 /// backend `testing::with_backend` chose on this thread, else `LUNA_SCRIPT_BACKEND`
-/// (`luna` or `browser`), as [`pick`] takes it.
+/// (`luna`, `v8` or `browser`), as [`pick`] takes it.
 pub(crate) fn choose(sandboxed: bool) -> Result<Backend, ModuleError> {
     let chosen = match CHOSEN.get() {
         Some(b) => Some(b),
         None => match std::env::var("LUNA_SCRIPT_BACKEND").ok().as_deref() {
             None | Some("") => None,
             Some("luna") => Some(Backend::Luna),
+            Some("v8") => Some(Backend::V8),
             Some("browser") => Some(Backend::Browser),
             Some(other) => {
                 return Err(ModuleError::Failed(format!(
-                    "LUNA_SCRIPT_BACKEND is `{other}`; it is `luna` or `browser`"
+                    "LUNA_SCRIPT_BACKEND is `{other}`; it is `luna`, `v8` or `browser`"
                 )));
             }
         },
@@ -128,17 +133,28 @@ pub(crate) fn choose(sandboxed: bool) -> Result<Backend, ModuleError> {
 }
 
 /// The backend a script module runs on in the web build when `web`, else natively, with
-/// `chosen` asked for: a sandboxed module (and `script.eval`) on `luna-js`; a trusted module on the backend chosen, else on the browser's engine in
-/// the web build and on `luna-js` natively. Fails for a backend the build lacks.
+/// `chosen` asked for. Sandboxed modules and evals use `luna-js`. A trusted module
+/// defaults to the browser's engine on the web, V8 where present, and `luna-js` otherwise.
 pub(crate) fn pick(web: bool, chosen: Option<Backend>, sandboxed: bool) -> Result<Backend, String> {
     if sandboxed {
         return Ok(Backend::Luna);
     }
-    let backend = chosen.unwrap_or(if web { Backend::Browser } else { Backend::Luna });
+    let backend = chosen.unwrap_or(if web {
+        Backend::Browser
+    } else if Backend::V8.built_on(false) {
+        Backend::V8
+    } else {
+        Backend::Luna
+    });
     if !backend.built_on(web) {
+        let why = match backend {
+            Backend::Browser => "it runs only in the web build (wasm32 in a browser)",
+            Backend::V8 if web => "it runs only in native builds",
+            Backend::V8 => "build luna-script with the `v8` feature",
+            Backend::Luna => unreachable!("luna-js is always built"),
+        };
         return Err(format!(
-            "the script backend `{}` is not built: it runs only in the web build (wasm32 in a \
-             browser)",
+            "the script backend `{}` is not built: {why}",
             backend.name()
         ));
     }
@@ -249,6 +265,10 @@ pub(crate) fn engine(
         Backend::Luna => Ok(Box::new(crate::luna::Luna::new(
             program, shared, sandbox, strings,
         )?)),
+        #[cfg(all(feature = "v8", not(target_arch = "wasm32")))]
+        Backend::V8 => Ok(Box::new(crate::v8::V8::new(program, shared)?)),
+        #[cfg(not(all(feature = "v8", not(target_arch = "wasm32"))))]
+        Backend::V8 => Err("V8 is not built".into()),
         #[cfg(target_arch = "wasm32")]
         Backend::Browser => Ok(Box::new(crate::web::Browser::new(program, shared)?)),
         #[cfg(not(target_arch = "wasm32"))]

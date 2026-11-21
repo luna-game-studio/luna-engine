@@ -28,10 +28,25 @@ fn counter(app: &mut App, name: &str) -> luna_ecs::Entity {
 }
 
 #[test]
-fn luna_js_runs_trusted_and_sandboxed_modules_by_default_natively() {
-    assert_eq!(chosen(None), r#"trusted: "luna"; sandboxed: "luna""#);
-    assert_eq!(backend_on(false, None, false), Ok(Backend::Luna));
+fn v8_runs_trusted_modules_and_luna_runs_sandboxed_modules_by_default_natively() {
+    let trusted = if cfg!(feature = "v8") {
+        Backend::V8
+    } else {
+        Backend::Luna
+    };
+    assert_eq!(
+        chosen(None),
+        format!("trusted: \"{}\"; sandboxed: \"luna\"", trusted.name())
+    );
+    assert_eq!(backend_on(false, None, false), Ok(trusted));
     assert_eq!(backend_on(false, None, true), Ok(Backend::Luna));
+    assert_eq!(
+        backend_on(false, Some(Backend::V8), true),
+        Ok(Backend::Luna)
+    );
+    if cfg!(feature = "v8") {
+        assert_eq!(chosen(Some("v8")), r#"trusted: "v8"; sandboxed: "luna""#);
+    }
 }
 
 /// What a trusted and a sandboxed module run on in a process of their own, so the variable
@@ -80,21 +95,33 @@ fn luna_js_is_built_natively_and_selected_by_luna_script_backend_luna() {
 }
 
 #[test]
-fn the_backends_are_luna_js_and_the_browsers() {
-    assert_eq!(backends(), [Backend::Luna]);
-    for backend in [Backend::Luna, Backend::Browser] {
+fn the_backends_are_luna_js_v8_and_the_browsers() {
+    let mut expected = vec![Backend::Luna];
+    if cfg!(feature = "v8") {
+        expected.push(Backend::V8);
+    }
+    assert_eq!(backends(), expected);
+    for backend in [Backend::Luna, Backend::V8, Backend::Browser] {
         // The match names every backend there is.
         let name = match backend {
             Backend::Luna => "luna",
+            Backend::V8 => "v8",
             Backend::Browser => "browser",
         };
         assert_eq!(backend.name(), name);
     }
     // A backend no build has is refused.
-    for other in ["quickjs", "v8"] {
-        let why = format!("LUNA_SCRIPT_BACKEND is `{other}`; it is `luna` or `browser`");
-        let text = refused(other);
-        assert!(text.contains(&why), "{text}");
+    let text = refused("quickjs");
+    assert!(
+        text.contains("LUNA_SCRIPT_BACKEND is `quickjs`; it is `luna`, `v8` or `browser`"),
+        "{text}"
+    );
+    if !cfg!(feature = "v8") {
+        let text = refused("v8");
+        assert!(
+            text.contains("build luna-script with the `v8` feature"),
+            "{text}"
+        );
     }
 }
 
@@ -152,6 +179,9 @@ fn check_script_module_runs_every_example_in_every_form_of_the_build() {
 
         let runs: Vec<String> = runs.into_inner().into_iter().collect();
         let mut forms = vec!["compiled on luna", "interpreted on luna"];
+        if cfg!(feature = "v8") {
+            forms.push("interpreted on v8");
+        }
         if cfg!(feature = "jit") {
             forms.push("jit on luna");
         }
@@ -461,6 +491,9 @@ fn luna_js_is_built_for_wasm32_and_runs_sandboxed_modules_there_when_chosen() {
     assert_eq!(web(Some(Backend::Browser), true), Ok(Backend::Luna));
     assert_eq!(web(None, false), Ok(Backend::Browser));
     assert_eq!(web(Some(Backend::Luna), false), Ok(Backend::Luna));
+    assert_eq!(web(Some(Backend::V8), true), Ok(Backend::Luna));
+    let refused = web(Some(Backend::V8), false).unwrap_err();
+    assert!(refused.contains("only in native builds"), "{refused}");
     // Natively, the browser's engine is not built.
     let refused = backend_on(false, Some(Backend::Browser), false).unwrap_err();
     assert!(refused.contains("only in the web build"), "{refused}");
