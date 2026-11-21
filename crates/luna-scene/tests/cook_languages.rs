@@ -142,8 +142,16 @@ fn a_package_packs_the_tables_of_its_languages_as_sorted_json_without_descriptio
         ],
         "only the package's languages"
     );
-    let toml: Vec<&str> = pack.entries().map(|e| e.path).collect();
-    assert!(!toml.iter().any(|p| p.ends_with(".toml")), "{toml:?}");
+    let paths: Vec<&str> = pack.entries().map(|e| e.path).collect();
+    assert!(
+        !paths.iter().any(|p| {
+            p.ends_with(".strings")
+                || p.ends_with(".docs")
+                || p.ends_with(".module")
+                || p.ends_with(".project")
+        }),
+        "{paths:?}"
+    );
     assert_eq!(
         out["languages"],
         json!([
@@ -157,10 +165,7 @@ fn a_package_packs_the_tables_of_its_languages_as_sorted_json_without_descriptio
     std::fs::write(root.join("strings/zh-CN.strings"), "[menu.start\n").unwrap();
     let refused = app.invoke("asset.pack", json!({ "package": "web" }));
     let message = refused.unwrap_err().message();
-    assert!(
-        message.starts_with("strings/zh-CN.strings:1:"),
-        "{message}"
-    );
+    assert!(message.starts_with("strings/zh-CN.strings:1:"), "{message}");
 }
 
 #[test]

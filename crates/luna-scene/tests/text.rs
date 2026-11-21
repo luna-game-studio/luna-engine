@@ -469,8 +469,7 @@ fn local_references_and_asset_references_resolve() {
     let (rock, lid) = rock(&mut app);
     let text = format!(
         r#"[scene]
-Draw.mesh = "@rock.scene#{ROCK}"
-Draw.parts = ["&part", "@rock.scene#{ROCK}:lid"]
+Draw = {{ mesh = "@rock.scene#{ROCK}", parts = ["&part", "@rock.scene#{ROCK}:lid"] }}
 
 [[entity]]
 name = "part"

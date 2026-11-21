@@ -14,7 +14,7 @@ use luna_data::{Diagnostic, Item, Reference};
 
 use crate::asset_ref::AssetRef;
 use crate::assets::{ASSETS, Asset, REMAPS_BLOB};
-use crate::index::{self, INDEX_FILE, Index, fnv1a_128, is_source};
+use crate::index::{self, INDEX_FILE, Index, fnv1a_128};
 use crate::pack::{Pack, Packed};
 use crate::residency::{self, AssetResidency};
 use crate::scene::{AssetId, load_into, resolve_refs, root_of, spawn_tree};
@@ -25,6 +25,8 @@ pub(crate) struct Database {
     /// The project root: a directory natively, a URL prefix in the browser.
     pub root: String,
     pub index: Index,
+    /// Data file extensions declared by loaded modules and their contracts.
+    pub data_kinds: BTreeSet<String>,
     /// Sources imported without a description file (in the browser, or below a root that is no
     /// directory), by id: their paths.
     pub imported: BTreeMap<u64, String>,
@@ -222,7 +224,7 @@ impl Database {
         {
             self.index = Index::parse(&text);
         }
-        let scan = index::scan(root, &self.index);
+        let scan = index::scan(root, &self.index, &self.data_kinds);
         self.revision += 1;
         for r in scan.repairs.iter().chain(&scan.retired) {
             log::warn!("luna.assets: {r}");
@@ -259,9 +261,35 @@ impl Database {
         self.importers.iter().rev().find(|i| i.extension == ext)
     }
 
+    pub(crate) fn file_kind<'p>(&self, path: &'p str) -> Option<&'p str> {
+        index::kind_for(path, &self.data_kinds)
+    }
+
+    pub(crate) fn is_source(&self, path: &str) -> bool {
+        !index::ignored(path) && !index::is_table(path) && self.file_kind(path).is_none()
+    }
+
+    /// Reclassifies existing files when modules or contracts change their declared kinds.
+    pub(crate) fn set_data_kinds(&mut self, kinds: BTreeSet<String>) {
+        if self.data_kinds == kinds {
+            return;
+        }
+        self.data_kinds = kinds;
+        if let Some(repairs) =
+            index::reclassify(Path::new(&self.root), &mut self.index, &self.data_kinds)
+        {
+            for repair in repairs {
+                log::warn!("luna.assets: {repair}");
+            }
+            self.revision += 1;
+            self.save_index();
+        }
+    }
+
     /// Reads `path` again into the index after a tool wrote, moved or removed it.
     pub(crate) fn refresh(&mut self, path: &str) {
-        index::refresh(Path::new(&self.root), path, &mut self.index);
+        let kind = self.file_kind(path).unwrap_or_default();
+        index::refresh(Path::new(&self.root), path, kind, &mut self.index);
         self.revision += 1;
     }
 }
@@ -373,7 +401,7 @@ pub fn named_asset(registry: &Registry, reference: &str) -> Result<NamedAsset, S
     let path = d.path_of(id).ok_or_else(none)?.to_string();
     let kind = match d.mounts.iter().rev().find_map(|p| p.get(id)) {
         Some(e) => e.kind.to_string(),
-        None if is_source(&path) => "import".to_string(),
+        None if d.is_source(&path) => "import".to_string(),
         None => d
             .index
             .get(&path)
@@ -529,7 +557,10 @@ pub fn load_asset(registry: &mut Registry, id: u64, hint: &str) -> Result<Entity
 pub fn load_path(registry: &mut Registry, path: &str) -> Result<Entity, String> {
     let path = normalize(path).map_err(|e| e.to_string())?;
     let db = get(registry).ok_or("luna.assets is not loaded")?;
-    let id = lock(&db).id_of(&path);
+    let (id, kind) = {
+        let d = lock(&db);
+        (d.id_of(&path), d.file_kind(&path))
+    };
     if let Some(id) = id
         && remap_of(registry, id) != id
     {
@@ -544,17 +575,14 @@ pub fn load_path(registry: &mut Registry, path: &str) -> Result<Entity, String> 
     if let Some(entry) = pack.as_ref().zip(id).and_then(|(p, id)| p.get(id)) {
         return load_mounted(registry, &db, entry);
     }
-    let description = lock(&db)
-        .index
-        .get(&path)
-        .is_some_and(|e| e.kind == "import");
-    if description {
+    if kind == Some("import") {
         return load_path(
             registry,
             path.strip_suffix(crate::import::DESCRIPTION).unwrap(),
         );
     }
-    if is_source(&path) {
+    let source = kind.is_none() && !index::ignored(&path) && !index::is_table(&path);
+    if source {
         return crate::import::import(registry, &db, &path, None, None, false)
             .map(|(e, _)| e)
             .map_err(|e| e.to_string());
@@ -631,8 +659,8 @@ pub(crate) fn read_entity_file(path: &str, text: &str) -> Result<(String, Item),
         let lines: Vec<String> = errors.iter().map(|e| format!("{path}:{e}")).collect();
         lines.join("\n")
     };
+    let kind = entity_kind(path).map_err(|e| e.to_string())?;
     let file = parse_toml(text).map_err(lines)?;
-    let kind = index::kind_of_name(path).unwrap_or_default().to_string();
     index::check_kind(&kind, &file).map_err(|e| lines(vec![e]))?;
     Ok((kind, file))
 }
@@ -898,12 +926,6 @@ pub(crate) fn stat_of(root: &str, path: &str) -> Option<(u64, u64)> {
     index::stat(&Path::new(root).join(path))
 }
 
-/// Whether files of kind `kind` carry an id: scenes, data kinds, descriptions and presets.
-pub(crate) fn has_id(registry: &Registry, kind: &str) -> bool {
-    matches!(kind, "scene" | "import" | "preset")
-        || crate::text::kinds(registry).iter().any(|k| k.0 == kind)
-}
-
 /// Points the asset references of model `item` (every string that is `@path#id`) at the paths
 /// where the project has their assets now.
 fn refresh_model(db: &Database, item: &mut Item) {
@@ -1006,9 +1028,7 @@ pub(crate) fn save_entity(
 /// name.
 pub(crate) fn entity_kind(path: &str) -> Result<String, CapError> {
     match index::kind_of_name(path) {
-        Some(kind) if !["project", "module", "package", "import", "preset"].contains(&kind) => {
-            Ok(kind.to_string())
-        }
+        Some(kind) if !index::SCHEMA_KINDS.contains(&kind) => Ok(kind.to_string()),
         _ => Err(CapError::InvalidArgs(format!(
             "`{path}` is no entity file's name: a scene is `<name>.scene`, a data asset `<name>.<kind>`"
         ))),
