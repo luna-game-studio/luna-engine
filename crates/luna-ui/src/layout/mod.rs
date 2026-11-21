@@ -15,13 +15,26 @@
 //! back in pre-order, so results and events do not depend on the thread count.
 
 pub mod arrangers;
+mod extensions;
 pub mod fit;
 pub mod place;
+mod providers;
 
 use std::collections::HashMap;
 
-use arrangers::{Arranger, Me, arranged, kid, min_max};
+use arrangers::{Arranger, Me, kid, min_max};
+pub use extensions::{
+    ArrangerChild, ArrangerFn, UiArranger, invalidate, register_arranger, register_measure,
+    unregister_arranger, unregister_measure,
+};
+pub(crate) use extensions::{EXTENSIONS, Extensions};
 use luna_ecs::{ChangeCursor, ChangeFeed, Component, Entity, Hierarchy, Registry};
+
+pub(crate) use providers::provide as provide_layout_api;
+pub use providers::{
+    ArrangeInput, ArrangeMeasure, LayoutChild, LayoutChildData, LayoutInvalidate, MeasureInput,
+    MeasureOutput, UiArrangerDef, UiMeasureDef, ui_layout_api,
+};
 
 use crate::*;
 
@@ -133,17 +146,9 @@ pub struct MeasureFn {
     pub height_for_width: bool,
 }
 
-/// Measure functions added to the module, by kind symbol.
-pub(crate) type Measures = HashMap<u32, MeasureFn>;
-
-/// The measure function of node `e`: one added for its kind, else the built-in one of its
-/// components (a `UiLabel` measures its text).
-fn measure_fn(registry: &Registry, e: Entity, added: &Measures) -> Option<MeasureFn> {
-    let kind = registry.get::<UiKind>(e).map_or(0, |k| k.kind);
-    added
-        .get(&kind)
-        .copied()
-        .or_else(|| widgets::button::measure_fn(registry, e))
+/// The built-in measure supplied by the node's components (a `UiLabel` measures its text).
+fn builtin_measure(registry: &Registry, e: Entity) -> Option<MeasureFn> {
+    widgets::button::measure_fn(registry, e)
         .or_else(|| widgets::menu::measure_fn(registry, e))
         .or_else(|| widgets::rich_text::measure_fn(registry, e))
         .or_else(|| {
@@ -184,19 +189,18 @@ pub struct UiLayoutStats {
 /// The content minimum of a node: its built-in measure and its arranger over its children, as
 /// last measured, without the custom minimum.
 pub fn content_min(registry: &Registry, e: Entity) -> [f32; 2] {
-    measure(registry, e, &Measures::new()).0
+    measure(registry, e).0
 }
 
 /// The arranger of `e`'s parent and the slot it gives `e`, when that arranger places `e`.
 pub fn slot_of(registry: &Registry, e: Entity) -> Option<(Arranger, UiRect)> {
     let pe = tree::parent(registry, e)?;
     let a = Arranger::of(registry, pe)?;
-    let kids = arranged(registry, pe);
+    let kids = a.children(registry, pe);
     let at = kids.iter().position(|&k| k == e)?;
-    let ks: Vec<_> = kids.iter().map(|&k| kid(registry, k)).collect();
     let size = registry.get::<UiRect>(pe).map_or([0.0; 2], |r| r.size);
     let me = me_of(registry, pe);
-    let slot = a.sort(size, &me, &ks)[at].0;
+    let slot = a.sort(registry, pe, size, &me, &kids).get(at)?.0;
     Some((a, slot))
 }
 
@@ -217,11 +221,14 @@ fn kid_maxes(registry: &Registry, e: Entity) -> luna_ecs::EntityMap<[f32; 2]> {
     let me = me_of(registry, e);
     let mut out = luna_ecs::EntityMap::default();
     let inner = match Arranger::of(registry, e) {
+        Some(a @ Arranger::Registered(_)) => a.inner_max(&me),
         Some(a) => {
-            let kids = arranged(registry, e);
-            let ks: Vec<_> = kids.iter().map(|&k| kid(registry, k)).collect();
+            let kids = a.children(registry, e);
             let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
-            let sorted = a.sort(size, &me, &ks).into_iter().map(|(_, m)| m);
+            let sorted = a
+                .sort(registry, e, size, &me, &kids)
+                .into_iter()
+                .map(|(_, m)| m);
             out.extend(kids.into_iter().zip(sorted));
             a.inner_max(&me)
         }
@@ -256,6 +263,8 @@ enum Source {
     Canvas,
     Visual,
     Arranger,
+    LayoutInput,
+    Part,
     Kind,
     Everything,
 }
@@ -275,7 +284,7 @@ struct Touch {
 
 /// The module cache of `luna.ui`, rebuilt from the Registry when the module loads: the layout's
 /// change-log cursors, the pre-order of each root and the nodes still dirty, the resolved-style
-/// cursors, the coalesced events of the frame and the added measure functions.
+/// cursors and the coalesced events of the frame.
 pub(crate) struct Cache {
     logs: Vec<(ChangeCursor, Source)>,
     trees: Vec<Tree>,
@@ -290,8 +299,8 @@ pub(crate) struct Cache {
     /// Whether the active language was written right to left at the last pass.
     language_rtl: bool,
     styles: style::Styles,
+    providers: providers::Providers,
     pub events: events::Pending,
-    measures: Measures,
 }
 
 fn track<T: Component>(registry: &mut Registry, src: Source) -> (ChangeCursor, Source) {
@@ -305,7 +314,7 @@ fn track_blob(registry: &mut Registry, name: &str, src: Source) -> (ChangeCursor
 }
 
 impl Cache {
-    pub fn new(registry: &mut Registry, measures: Measures) -> Self {
+    pub fn new(registry: &mut Registry) -> Self {
         let logs = vec![
             track::<UiNode>(registry, Source::Tree),
             track::<Hierarchy>(registry, Source::Tree),
@@ -317,6 +326,8 @@ impl Cache {
             track::<UiTransform>(registry, Source::Visual),
             track::<UiOffsetTransform>(registry, Source::Visual),
             track::<UiModulate>(registry, Source::Visual),
+            track::<UiArranger>(registry, Source::LayoutInput),
+            track::<UiPart>(registry, Source::Part),
             track::<UiBox>(registry, Source::Arranger),
             track::<UiCenter>(registry, Source::Arranger),
             track::<arrangers::UiPanelBox>(registry, Source::Arranger),
@@ -382,8 +393,8 @@ impl Cache {
             kinds: ChangeFeed::default(),
             language_rtl: false,
             styles: style::Styles::new(registry),
+            providers: providers::Providers::default(),
             events: events::Pending::default(),
-            measures,
         }
     }
 
@@ -417,6 +428,7 @@ impl Cache {
         // A language written the other way mirrors every node.
         self.full |=
             std::mem::replace(&mut self.language_rtl, env.language_rtl) != env.language_rtl;
+        self.providers.refresh(registry);
         let rebuilt = self.collect(registry);
         let mut stats = UiLayoutStats {
             nodes: self.index.len() as u32,
@@ -488,7 +500,12 @@ impl Cache {
     /// Reads the change logs into dirty flags, rebuilding the pre-orders of the roots whose tree
     /// changed. Returns how many nodes the rebuilt pre-orders hold.
     fn collect(&mut self, registry: &mut Registry) -> u32 {
-        let mut changed = Vec::new();
+        let (registered, invalidated) = extensions::take_changes(registry);
+        self.full |= registered;
+        let mut changed: Vec<_> = invalidated
+            .into_iter()
+            .map(|e| (e, Source::LayoutInput))
+            .collect();
         for (cursor, src) in &mut self.logs {
             match registry.read_changes(cursor) {
                 None => {
@@ -540,6 +557,11 @@ impl Cache {
                 }
                 Source::Visual => self.mark(t, i, GLOBAL),
                 Source::Arranger => self.mark(t, i, MEASURE | SORT),
+                Source::LayoutInput => {
+                    self.mark(t, i, MEASURE | SORT);
+                    self.mark_children(t, i, MAX | PLACE);
+                }
+                Source::Part => self.mark_parent(t, i, MEASURE | SORT),
                 Source::Kind => self.mark(t, i, MEASURE),
                 Source::Everything => unreachable!("handled as a full relayout"),
             }
@@ -674,9 +696,8 @@ impl Cache {
                 let idx = self.dirty_at(t, d, MEASURE);
                 let tree = &self.trees[t];
                 let w: &Registry = registry;
-                let fns = &self.measures;
                 let out = par_map(w, &idx, |i| {
-                    let (_, m, hfw) = measure(w, tree.o.entities[i as usize], fns);
+                    let (_, m, hfw) = measure(w, tree.o.entities[i as usize]);
                     (m, hfw)
                 });
                 stats.measured += idx.len() as u32;
@@ -859,25 +880,27 @@ fn measure_of(registry: &Registry, e: Entity) -> UiMeasure {
 
 /// The content minimum and the new `UiMeasure` of `e` from its children's measures, and whether
 /// its height follows its width.
-fn measure(registry: &Registry, e: Entity, added: &Measures) -> ([f32; 2], UiMeasure, bool) {
+fn measure(registry: &Registry, e: Entity) -> ([f32; 2], UiMeasure, bool) {
     let p = place_of(registry, e);
     let old = measure_of(registry, e);
     let mut content = [0.0f32; 2];
     let mut desired = [0.0f32; 2];
     let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
-    let f = measure_fn(registry, e, added);
-    if let Some(f) = f {
+    let kind = registry.get::<UiKind>(e).map_or(0, |k| k.kind);
+    let mut hfw = false;
+    if let Some((min, wraps)) = extensions::measure(registry, kind, e, size[0]) {
+        content = min;
+        hfw = wraps;
+    } else if let Some(f) = builtin_measure(registry, e) {
         content = (f.min)(registry, e, size[0]);
+        hfw = f.height_for_width;
     }
     if let Some(d) = widgets::label::desired(registry, e, size[0]) {
         desired = d;
     }
     if let Some(a) = Arranger::of(registry, e) {
-        let kids: Vec<_> = arranged(registry, e)
-            .iter()
-            .map(|&k| kid(registry, k))
-            .collect();
-        let (m, d) = a.measure(size, &kids);
+        let kids = a.children(registry, e);
+        let (m, d) = a.measure(registry, e, size, &kids);
         content = std::array::from_fn(|i| content[i].max(m[i]));
         desired = d;
     }
@@ -887,7 +910,6 @@ fn measure(registry: &Registry, e: Entity, added: &Measures) -> ([f32; 2], UiMea
         let d = desired[i].max(min[i]);
         if max[i] >= 0.0 { d.min(max[i]) } else { d }
     });
-    let hfw = f.is_some_and(|f| f.height_for_width);
     (content, UiMeasure { min, desired, max }, hfw)
 }
 
@@ -936,7 +958,9 @@ fn arrange(
             !top && registry
                 .get::<UiNode>(e)
                 .is_some_and(|n| n.flags & NODE_PART == 0)
-                && env.arranger(registry, pe).is_some()
+                && env
+                    .arranger(registry, pe)
+                    .is_some_and(|a| !matches!(a, Arranger::Registered(_)))
         };
         let rect = match slots[i as usize] {
             _ if f & PLACE == 0 => old,
@@ -961,34 +985,42 @@ fn arrange(
     let wraps = |a: usize| rect.size[a] != old.size[a];
     let rewrap = wraps(0) && tree.hfw[i as usize]
         || wraps(1) && widgets::visuals::width_for_height(registry, e)
+        || matches!(arranger, Some(Arranger::Registered(_))) && rect.size != old.size
         || arranger
             .as_ref()
             .and_then(|a| a.wraps_along())
             .is_some_and(wraps);
     let sorted = match arranger {
         Some(a) if resort => {
-            let kids = arranged(registry, e);
-            let ks: Vec<_> = kids.iter().map(|&k| kid(registry, k)).collect();
+            let kids = a.children(registry, e);
             let me = Me {
                 max: measure_of(registry, e).max,
                 propagate_max: p.propagate_max,
                 rtl,
             };
             let mut out = Vec::with_capacity(kids.len());
-            for ((slot, given), (&ke, k)) in a
-                .sort(rect.size, &me, &ks)
-                .into_iter()
-                .zip(kids.iter().zip(&ks))
-            {
+            let slots = a.sort(registry, e, rect.size, &me, &kids);
+            for (i, &ke) in kids.iter().enumerate() {
+                let k = kid(registry, ke);
+                let slot = slots.get(i);
+                let given = slot.map_or_else(|| a.inner_max(&me), |s| s.1);
                 let max = min_max(k.place.max_size, given);
                 if max != k.measure.max {
                     remax.push(ke);
                 }
                 let m = UiMeasure { max, ..k.measure };
                 let kid_rtl = env.rtl(k.place.layout_dir, rtl);
-                out.push((ke, fit::fit(&m, &k.place, slot, rect.size, rtl, kid_rtl)));
+                let placed = match slot {
+                    Some(&(slot, _)) => fit::fit(&m, &k.place, slot, rect.size, rtl, kid_rtl),
+                    None => {
+                        let min = std::array::from_fn(|a| m.min[a].max(m.desired[a]));
+                        place::place(&k.place, min, m.max, rect.size, kid_rtl)
+                    }
+                };
+                out.push((ke, placed));
             }
             if let Arranger::Scroll(sc) = &a {
+                let ks: Vec<_> = kids.iter().map(|&k| kid(registry, k)).collect();
                 out.extend(widgets::scroll::place_parts(
                     registry, e, sc, rect.size, rtl, &ks,
                 ));
@@ -1247,4 +1279,8 @@ fn local_xform(registry: &Registry, e: Entity, rect: &UiRect) -> [f32; 6] {
         }
         _ => m,
     }
+}
+
+fn valid_size(size: [f32; 2]) -> bool {
+    size.into_iter().all(|n| n.is_finite() && n >= 0.0)
 }

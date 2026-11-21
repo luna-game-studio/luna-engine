@@ -69,7 +69,7 @@ pub use layout::place::{
     set_anchors_preset, set_grow_direction_preset, set_offsets_preset, set_position, set_rect,
     set_size, set_size_flags, set_stretch_ratio,
 };
-pub use layout::{MeasureFn, PreOrder, UiLayoutStats};
+pub use layout::{MeasureFn, PreOrder, UiArranger, UiArrangerDef, UiLayoutStats, UiMeasureDef};
 pub use overlay::*;
 pub use props::set_props;
 pub use widgets::line_edit::{
@@ -143,11 +143,15 @@ pub fn init(registry: &mut Registry) {
     registry.register::<UiStyle>();
     registry.register::<UiKind>();
     registry.register::<UiA11y>();
+    registry.register::<UiA11yRole>();
     registry.register::<UiMeasure>();
     registry.register::<UiRect>();
     registry.register::<UiGlobal>();
     registry.register::<UiState>();
     registry.register::<UiSettings>();
+    registry.register::<UiArranger>();
+    registry.register::<UiArrangerDef>();
+    registry.register::<UiMeasureDef>();
     registry.register::<UiBox>();
     registry.register::<UiCenter>();
     registry.register::<UiPanelBox>();
@@ -194,6 +198,7 @@ impl Module for UiModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(UI, env!("CARGO_PKG_VERSION"))
             .provides_api(api::ui_api::NAME, 1)
+            .provides_api(layout::ui_layout_api::NAME, 0)
             .provides_api(focus_api::NAME, 0)
             .provides_api(widgets::line_edit::line_edit_api::NAME, 0)
             .provides_api(widgets::menu::menu_api::NAME, 0)
@@ -235,12 +240,11 @@ impl Module for UiModule {
         self.caches.push(declared);
         luna_scene::register_kind(w, "theme", style::UiTheme::NAME)
             .map_err(|_| ModuleError::Failed("registering the `theme` kind".into()))?;
-        let measures = self
-            .measures
-            .iter()
-            .map(|(k, f)| (w.intern(k).0, *f))
-            .collect();
-        let cache = Arc::new(Mutex::new(layout::Cache::new(w, measures)));
+        for (kind, f) in &self.measures {
+            let kind = w.intern(kind).0;
+            layout::register_measure(w, kind, *f);
+        }
+        let cache = Arc::new(Mutex::new(layout::Cache::new(w)));
         ctx.add_system(Stage::PreUpdate, "luna.ui.screen", screen_from_window);
         ctx.add_system(Stage::PreUpdate, "luna.ui.windows", |w| {
             overlay::sync_windows(w, events::CAUSE_API)
@@ -273,6 +277,7 @@ impl Module for UiModule {
         let mut draw = draw::Draw::new(ctx.registry());
         ctx.system(labelled(DRAW), move |w, _: &mut QueryState<()>| draw.run(w))?;
         api::provide(ctx)?;
+        layout::provide_layout_api(ctx)?;
         input::provide_focus_api(ctx)?;
         widgets::line_edit::provide(ctx)?;
         widgets::menu::provide(ctx)?;
@@ -304,8 +309,14 @@ fn own_caches(registry: &Registry) -> Vec<Arc<dyn Any + Send + Sync>> {
     vec![
         text::TEXT.own(registry, None),
         layout::LAYOUT_STATS.own(registry, None),
+        {
+            let extensions = Arc::new(Mutex::new(layout::Extensions::default()));
+            layout::EXTENSIONS.set(registry, &extensions);
+            extensions
+        },
         draw::DRAW_STATS.own(registry, None),
         a11y::DESCRIBED.own(registry, None),
+        a11y::ROLE_TABLE.own(registry, Some(Default::default())),
         ALL_QUERIES.own(registry, None),
         widgets::line_edit::FIELDS.own(registry, None),
         kinds::DEFS.own(registry, None),

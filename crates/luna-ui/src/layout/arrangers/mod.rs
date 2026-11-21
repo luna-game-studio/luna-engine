@@ -1,6 +1,6 @@
 //! Arrangers: a node with an arranger component measures itself from its children and gives
-//! each child a slot. Each arranger is a pure function ported from its Godot container,
-//! rounding included.
+//! each child a slot. Built-in arrangers are ports of their Godot containers, including rounding.
+//! Registered arrangers use the same measure and slot passes.
 
 pub mod aspect;
 pub mod box_container;
@@ -25,6 +25,8 @@ pub use panel::{Panel, UiPanelBox};
 
 use luna_ecs::{Entity, Registry};
 
+use super::extensions::{self, ArrangerChild};
+use super::valid_size;
 use crate::*;
 
 /// What an arranger knows of one child.
@@ -76,6 +78,7 @@ pub enum Arranger {
     Flow(Flow),
     Menu(crate::widgets::menu::Menu),
     Scroll(crate::widgets::scroll::Scroll),
+    Registered(u32),
 }
 
 /// The components [`Arranger::of`] arranges by, sorted: a node with none of them has no
@@ -83,6 +86,7 @@ pub enum Arranger {
 pub(crate) fn components(registry: &mut Registry) -> Vec<luna_ecs::ComponentId> {
     use crate::widgets::*;
     let mut ids = vec![
+        registry.register::<UiArranger>(),
         registry.register::<menu::UiMenu>(),
         registry.register::<UiBox>(),
         registry.register::<UiPanelBox>(),
@@ -99,6 +103,11 @@ pub(crate) fn components(registry: &mut Registry) -> Vec<luna_ecs::ComponentId> 
 
 impl Arranger {
     pub fn of(registry: &Registry, e: Entity) -> Option<Arranger> {
+        if let Some(a) = registry.get::<UiArranger>(e)
+            && extensions::arranger(registry, a.arranger).is_some()
+        {
+            return Some(Arranger::Registered(a.arranger));
+        }
         if registry.get::<crate::widgets::menu::UiMenu>(e).is_some() {
             return Some(Arranger::Menu(crate::widgets::menu::Menu::of(registry, e)));
         }
@@ -143,6 +152,15 @@ impl Arranger {
             Arranger::Flow(_) => "flow",
             Arranger::Menu(_) => "menu",
             Arranger::Scroll(_) => "scroll",
+            Arranger::Registered(_) => "registered",
+        }
+    }
+
+    /// The children this arranger places, in tree order.
+    pub fn children(&self, registry: &Registry, e: Entity) -> Vec<Entity> {
+        match self {
+            Arranger::Registered(_) => selected(registry, e, NODE_TOP_LEVEL),
+            _ => arranged(registry, e),
         }
     }
 
@@ -187,6 +205,7 @@ impl Arranger {
                  and as tall as its height plus the separation, unrounded; the minimum height \
                  is ceiled"
             }
+            Arranger::Registered(_) => "the registered arranger supplies each child slot",
             Arranger::Scroll(_) => {
                 "scroll: every child gets its minimum size (the view's along an expanding axis) at \
                  the margins less the scroll position, floored; the room of the vertical bar is \
@@ -196,7 +215,34 @@ impl Arranger {
     }
 
     /// Content minimum and desired size from the children, in a node of `size`.
-    pub fn measure(&self, size: [f32; 2], kids: &[Kid]) -> ([f32; 2], [f32; 2]) {
+    pub fn measure(
+        &self,
+        registry: &Registry,
+        node: Entity,
+        size: [f32; 2],
+        children: &[Entity],
+    ) -> ([f32; 2], [f32; 2]) {
+        if let Arranger::Registered(name) = self {
+            let Some(f) = extensions::arranger(registry, *name) else {
+                return Default::default();
+            };
+            let kids: Vec<_> = children
+                .iter()
+                .map(|&entity| ArrangerChild {
+                    entity,
+                    kid: kid(registry, entity),
+                })
+                .collect();
+            return f
+                .measure(registry, node, size, kids)
+                .filter(|(min, desired)| valid_size(*min) && valid_size(*desired))
+                .unwrap_or_default();
+        }
+        let kids: Vec<_> = children.iter().map(|&e| kid(registry, e)).collect();
+        self.measure_builtin(size, &kids)
+    }
+
+    fn measure_builtin(&self, size: [f32; 2], kids: &[Kid]) -> ([f32; 2], [f32; 2]) {
         match self {
             Arranger::Box(b) => b.measure(kids),
             Arranger::Center(c) => c.measure(kids),
@@ -207,11 +253,12 @@ impl Arranger {
             Arranger::Flow(f) => f.measure(size, kids),
             Arranger::Menu(m) => m.measure(),
             Arranger::Scroll(s) => s.measure(size, kids),
+            Arranger::Registered(_) => unreachable!(),
         }
     }
 
     /// The slot of each child in a node of `size`.
-    pub fn slots(&self, size: [f32; 2], me: &Me, kids: &[Kid]) -> Vec<UiRect> {
+    fn slots_builtin(&self, size: [f32; 2], me: &Me, kids: &[Kid]) -> Vec<UiRect> {
         match self {
             Arranger::Box(b) => b.slots(size, me, kids),
             Arranger::Center(c) => c.slots(size, me, kids),
@@ -222,6 +269,7 @@ impl Arranger {
             Arranger::Flow(f) => f.slots(size, me, kids),
             Arranger::Menu(m) => m.slots(size, me, kids),
             Arranger::Scroll(s) => s.slots(size, me, kids),
+            Arranger::Registered(_) => unreachable!(),
         }
     }
 
@@ -289,19 +337,42 @@ impl Arranger {
 
     /// Each child's slot and the maximum it gets. The slots are computed with each child's
     /// maximum taken from the inner maximum (before per-child shrinking), as Godot's sort does.
-    pub fn sort(&self, size: [f32; 2], me: &Me, kids: &[Kid]) -> Vec<(UiRect, [f32; 2])> {
+    pub fn sort(
+        &self,
+        registry: &Registry,
+        node: Entity,
+        size: [f32; 2],
+        me: &Me,
+        children: &[Entity],
+    ) -> Vec<(UiRect, [f32; 2])> {
         let inner = self.inner_max(me);
-        let kids: Vec<Kid> = kids
-            .iter()
-            .map(|k| Kid {
-                measure: UiMeasure {
-                    max: min_max(k.place.max_size, inner),
-                    ..k.measure
-                },
-                place: k.place,
-            })
-            .collect();
-        let slots = self.slots(size, me, &kids);
+        let child = |e| {
+            let mut k = kid(registry, e);
+            k.measure.max = min_max(k.place.max_size, inner);
+            k
+        };
+        if let Arranger::Registered(name) = self {
+            let Some(f) = extensions::arranger(registry, *name) else {
+                return Vec::new();
+            };
+            let kids: Vec<_> = children
+                .iter()
+                .map(|&entity| ArrangerChild {
+                    entity,
+                    kid: child(entity),
+                })
+                .collect();
+            let Some(slots) = f.slots(registry, node, size, me, kids) else {
+                return Vec::new();
+            };
+            let valid = |r: &UiRect| r.position.iter().all(|p| p.is_finite()) && valid_size(r.size);
+            if slots.len() != children.len() || !slots.iter().all(valid) {
+                return Vec::new();
+            }
+            return slots.into_iter().map(|r| (r, inner)).collect();
+        }
+        let kids: Vec<_> = children.iter().copied().map(child).collect();
+        let slots = self.slots_builtin(size, me, &kids);
         let maxes = self.kid_maxes(me, &slots);
         slots.into_iter().zip(maxes).collect()
     }
@@ -315,13 +386,17 @@ pub struct Me {
     pub rtl: bool,
 }
 
-/// The children an arranger lays out: not top-level, not parts, visible.
+/// The children a built-in arranger lays out: visible ordinary children.
 pub fn arranged(registry: &Registry, e: Entity) -> Vec<Entity> {
+    selected(registry, e, NODE_TOP_LEVEL | NODE_PART)
+}
+
+fn selected(registry: &Registry, e: Entity, exclude: u32) -> Vec<Entity> {
     let mut kids = tree::children(registry, e);
     kids.retain(|&k| {
         let flags = registry.get::<UiNode>(k).map_or(0, |n| n.flags);
         let visible = registry.get::<UiCanvas>(k).is_none_or(|c| c.visible);
-        flags & (NODE_TOP_LEVEL | NODE_PART) == 0 && visible
+        flags & exclude == 0 && visible
     });
     kids
 }

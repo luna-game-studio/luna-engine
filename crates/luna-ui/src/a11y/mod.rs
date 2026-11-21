@@ -16,6 +16,7 @@
 //!   (the browser's `aria-live`).
 
 mod actions;
+mod data;
 pub mod roles;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -29,6 +30,8 @@ use luna_platform::{Services, takes_focus};
 use luna_platform_module::{NativeWindow, PLATFORM, ScreenReader};
 
 pub(crate) use actions::route;
+pub(crate) use data::ROLE_TABLE;
+pub use data::*;
 pub use roles::{ROLES, role_name};
 
 use crate::text::TEXT_BLOB;
@@ -101,7 +104,13 @@ pub fn announce(registry: &mut Registry, text: &str, assertive: bool) {
     } else {
         LIVE_POLITE
     };
-    registry.insert(s, (UiA11y { role: 0, live },));
+    registry.insert(
+        s,
+        (UiA11y {
+            live,
+            ..UiA11y::default()
+        },),
+    );
     let blob = registry.register_blob(ANNOUNCEMENT);
     registry.set_blob(s, blob, text.as_bytes().to_vec());
 }
@@ -185,10 +194,11 @@ pub(crate) fn describe(registry: &Registry, e: Entity) -> Node {
         }
     }
     let a = registry.get::<UiA11y>(e).copied().unwrap_or_default();
-    let role = registry.symbol_name(luna_ecs::Symbol(a.role));
-    if let Some(role) = role.and_then(roles::role_named).filter(|_| a.role != 0) {
+    if let Some(role) = data::role(registry, a.role) {
         n.set_role(role);
     }
+    data::apply_state(&mut n, a.state);
+    data::apply_actions(&mut n, a.actions);
     match a.live {
         LIVE_POLITE => n.set_live(Live::Polite),
         LIVE_ASSERTIVE => n.set_live(Live::Assertive),
@@ -399,6 +409,7 @@ fn add_subtree(
 
 /// The main window's whole tree as a reader would get it now.
 pub fn tree(registry: &mut Registry) -> A11yTree {
+    data::refresh(registry);
     build(registry, None)
 }
 
@@ -406,6 +417,7 @@ pub fn tree(registry: &mut Registry) -> A11yTree {
 /// system focus): a window node in its pixels holding its root and the shown windows read in
 /// it.
 pub fn window_tree(registry: &mut Registry, w: Entity) -> A11yTree {
+    data::refresh(registry);
     build(registry, Some(w))
 }
 
@@ -448,6 +460,7 @@ struct Reader {
     sent: HashMap<NodeId, Node>,
     /// The request the reader's copy answers; none while it holds no tree.
     request: Option<u32>,
+    roles: u64,
     focus: NodeId,
     /// Change logs of what descriptions read, from the reader's last whole tree on.
     watch: ChangeFeed,
@@ -474,6 +487,7 @@ impl A11y {
     }
 
     pub(crate) fn run(&mut self, registry: &mut Registry) {
+        data::refresh(registry);
         self.step(registry);
         let windows = self.windows.values_mut();
         let described = std::iter::once(&mut self.main).chain(windows);
@@ -564,6 +578,7 @@ impl Reader {
             native,
             sent: HashMap::new(),
             request: None,
+            roles: 0,
             focus: WINDOW_NODE,
             watch: ChangeFeed::default(),
             switches: None,
@@ -589,12 +604,14 @@ impl Reader {
                 self.switches.is_some()
             }
         };
+        let revision = data::revision(registry);
+        let roles_changed = std::mem::replace(&mut self.roles, revision) != revision;
         if self.request != Some(requests) {
             self.request = Some(requests);
             self.watch.start(registry, watch);
             self.whole(registry)
         } else {
-            self.changes(registry, announced, switched)
+            self.changes(registry, announced, switched || roles_changed)
         }
     }
 
@@ -613,13 +630,12 @@ impl Reader {
     }
 
     /// The nodes whose description changed since the last frame, or none when nothing did.
-    /// `switched`: the language changed or its tables were read again, and the words
-    /// descriptions build follow it, so every node the reader holds is described again.
+    /// `describe_all`: a language or role table change may affect any node the reader holds.
     fn changes(
         &mut self,
         registry: &mut Registry,
         announced: bool,
-        switched: bool,
+        describe_all: bool,
     ) -> Option<TreeUpdate> {
         let dirty = match self.watch.poll(registry, watch) {
             Poll::Changed(dirty) => dirty,
@@ -627,7 +643,7 @@ impl Reader {
             Poll::Missed => return self.whole(registry),
         };
         let mut check: Vec<Entity> = Vec::new();
-        if switched {
+        if describe_all {
             let held = self.sent.keys().filter_map(|&id| entity_of(id));
             check.extend(held.filter(|&e| registry.contains(e)));
         }

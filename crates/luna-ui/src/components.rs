@@ -188,10 +188,20 @@ component! {
 }
 
 component! {
-    /// Accessibility overrides: `role` a role name symbol (`a11y::ROLES`; 0 keeps the one the
-    /// node's components give), `live` how changes are spoken (`a11y::LIVE_*`).
+    /// Accessibility overrides for a node. Zero fields use the defaults its components give.
     #[derive(Default)]
-    pub struct UiA11y { pub role: u32, pub live: u8 }
+    pub struct UiA11y {
+        pub role: u32,
+        pub live: u8,
+        pub state: u32,
+        pub actions: u32,
+    }
+}
+
+component! {
+    /// Maps an accessibility role symbol `name` to a standard role symbol `role`.
+    #[derive(Default)]
+    pub struct UiA11yRole { pub name: u32, pub role: u32 }
 }
 
 component! {
