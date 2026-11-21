@@ -24,8 +24,8 @@ use std::collections::HashMap;
 
 use arrangers::{Arranger, Me, kid, min_max};
 pub use extensions::{
-    ArrangerChild, ArrangerFn, UiArranger, invalidate, register_arranger, register_measure,
-    unregister_arranger, unregister_measure,
+    ArrangerChild, ArrangerFn, ArrangerMeasureFn, ArrangerSlotsFn, UiArranger, invalidate,
+    register_arranger, register_measure, unregister_arranger, unregister_measure,
 };
 pub(crate) use extensions::{EXTENSIONS, Extensions};
 use luna_ecs::{ChangeCursor, ChangeFeed, Component, Entity, Hierarchy, Registry};
