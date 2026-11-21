@@ -142,21 +142,12 @@ fn build(
         return Err("a packaged build's project has no modules to build".into());
     }
     let profile = if release { "release" } else { "debug" };
-    let mut project = if web {
-        Project::open(path)?
-    } else {
-        Project::open_for_native_build(path, profile)?
-    };
+    let mut project = Project::open_for_module_build(path, profile, web)?;
     project.root = std::path::absolute(&project.root).map_err(|e| e.to_string())?;
     project.keep_going = true;
     let root = project.root.clone();
 
-    let (sections, cpu) = if web {
-        let tags = ["web", profile];
-        (project.module_sections_for(&tags)?, project.cpu_for(&tags)?)
-    } else {
-        (project.module_sections.clone(), project.cpu.clone())
-    };
+    let sections = &project.module_sections;
     if let Some(m) = only
         .iter()
         .find(|m| !sections.iter().any(|s| s.name == **m))
@@ -164,7 +155,7 @@ fn build(
         return Err(format!("the project has no `[module {m}]` section"));
     }
     let targets: Vec<Target> = sections
-        .into_iter()
+        .iter()
         .filter_map(|section| {
             let manifest = root.join(&section.path);
             let dir = manifest.parent()?.to_path_buf();
@@ -174,7 +165,7 @@ fn build(
             // A module crate's Rust part runs from its library in every form.
             let builds = section.form == Form::Compiled || krate;
             builds.then_some(Target {
-                section,
+                section: section.clone(),
                 dir,
                 krate,
                 script,
@@ -192,48 +183,34 @@ fn build(
         Ok(sources.imports)
     };
     // A linked build also needs current generated Rust for every other module it links.
-    let compiled: Vec<&Target> = (targets.iter())
-        .filter(|t| !t.krate)
-        .filter(|t| {
-            chosen(t)
-                || (static_link
-                    && !has_generated_header(
-                        &t.generated(&root).join("luna_compiled.rs"),
-                        luna_js2rs::GENERATED_SOURCE_HEADER,
-                    ))
-        })
+    let compiled: Vec<&Target> = targets
+        .iter()
+        .filter(|t| !t.krate && (static_link || chosen(t)))
         .collect();
-    let mut imported = Vec::new();
-    for t in &compiled {
-        imported.extend(imports(t)?);
-    }
     // Module crates load from their libraries, so they are built first: then the App that
-    // types the rest has them, and their contracts. A linked build compiles them itself, and
-    // needs here only those a script imports, and those they import.
-    let mut crates: Vec<&Target> = Vec::new();
-    loop {
-        let more: Vec<&Target> = (targets.iter())
-            .filter(|t| t.krate && !crates.iter().any(|c| c.section.name == t.section.name))
-            .filter(|t| match static_link {
-                false => chosen(t),
-                true => imported.contains(&t.section.name),
-            })
-            .collect();
-        if more.is_empty() {
-            break;
-        }
-        for t in &more {
+    // types the rest has their contracts. The linked crate includes every target's Rust, so
+    // only the modules imported by some linked script need a shared library here.
+    let mut imported = Vec::new();
+    if static_link {
+        for t in &targets {
             imported.extend(imports(t)?);
         }
-        crates.extend(more);
     }
-    let rustflags = match cpu.as_deref() {
-        Some("x86-64-v3") if !cfg!(target_arch = "x86_64") => {
+    let mut pending: Vec<&Target> = targets
+        .iter()
+        .filter(|t| t.krate)
+        .filter(|t| match static_link {
+            false => chosen(t),
+            true => imported.contains(&t.section.name),
+        })
+        .collect();
+    let rustflags = match (web, project.cpu.as_deref()) {
+        (false, Some("x86-64-v3")) if !cfg!(target_arch = "x86_64") => {
             return Err(
                 "`cpu = \"x86-64-v3\"` builds for x86-64, which this machine is not".into(),
             );
         }
-        Some("x86-64-v3") if !web => Some("-C target-cpu=x86-64-v3"),
+        (false, Some("x86-64-v3")) => Some("-C target-cpu=x86-64-v3"),
         _ => None,
     };
     let cargo = Cargo {
@@ -245,7 +222,6 @@ fn build(
     // module crate is built once the modules it imports have loaded, and the App loads again
     // with it.
     let mut app = load(&project, linked)?;
-    let mut pending = crates;
     while !pending.is_empty() {
         let mut next = None;
         for (i, t) in pending.iter().enumerate() {
@@ -283,7 +259,6 @@ fn build(
     if static_link {
         return linked_crate(&root, &targets);
     }
-    let compiled: Vec<&Target> = compiled.into_iter().filter(chosen).collect();
     let built = native(&cargo, &compiled)?;
     install(&cargo, &compiled, built)
 }

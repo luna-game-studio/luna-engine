@@ -155,13 +155,19 @@ pub struct Project {
     /// The file's text: `luna.assets` applies its `[singleton]` and `[importer]` sections.
     #[serde(skip)]
     text: String,
-    /// The profile whose native libraries and manifests a module-tool App loads.
+    /// The target a module-tool App reads project files for, and the native library profile.
     #[serde(skip)]
-    build_profile: Option<&'static str>,
+    module_build: Option<ModuleBuild>,
     /// A tool's App: a module of `module_dirs` or a `[module]` section that does not load is
     /// reported and left out instead of failing the App.
     #[serde(skip)]
     pub(crate) keep_going: bool,
+}
+
+#[derive(Clone, Debug)]
+struct ModuleBuild {
+    profile: &'static str,
+    tags: Vec<&'static str>,
 }
 
 impl Project {
@@ -282,14 +288,24 @@ impl Project {
         Self::read_project(path, &luna_app::builtin_tags())
     }
 
-    /// Reads the source project for the native profile a tool builds.
+    /// Reads the source project for the platform and profile a tool builds. The native App
+    /// still loads any shared libraries used to write contracts from that profile.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn open_for_native_build(
+    pub(crate) fn open_for_module_build(
         path: &Path,
         profile: &'static str,
+        web: bool,
     ) -> Result<Project, String> {
-        let mut project = Self::read_project(path, &Self::build_tags(Some(profile)))?;
-        project.build_profile = Some(profile);
+        let tags = if web {
+            vec!["web", profile]
+        } else {
+            let mut tags = luna_app::builtin_tags();
+            tags.retain(|tag| !matches!(*tag, "debug" | "release"));
+            tags.push(profile);
+            tags
+        };
+        let mut project = Self::read_project(path, &tags)?;
+        project.module_build = Some(ModuleBuild { profile, tags });
         Ok(project)
     }
 
@@ -304,15 +320,6 @@ impl Project {
             .unwrap_or(Path::new("."))
             .to_path_buf();
         Ok(project)
-    }
-
-    fn build_tags(profile: Option<&'static str>) -> Vec<&'static str> {
-        let mut tags = luna_app::builtin_tags();
-        if let Some(profile) = profile {
-            tags.retain(|tag| !matches!(*tag, "debug" | "release"));
-            tags.push(profile);
-        }
-        tags
     }
 
     /// A packaged build's project: the pack's `project.luna`, read for the build's built-in
@@ -376,7 +383,10 @@ impl Project {
         if !self.packs.is_empty() {
             app.set_pack_docs(self.pack_operations());
         }
-        let mut tags = Self::build_tags(self.build_profile);
+        let mut tags = self
+            .module_build
+            .as_ref()
+            .map_or_else(luna_app::builtin_tags, |b| b.tags.clone());
         tags.extend(self.tags.iter().map(String::as_str));
         luna_app::set_tags(&mut app.registry, &tags);
         let root = self.root.to_string_lossy();
@@ -526,11 +536,12 @@ impl Project {
         if cfg!(target_arch = "wasm32") {
             return None;
         }
-        let profile = self.build_profile.unwrap_or(if cfg!(debug_assertions) {
+        let default = if cfg!(debug_assertions) {
             "debug"
         } else {
             "release"
-        });
+        };
+        let profile = self.module_build.as_ref().map_or(default, |b| b.profile);
         match (&self.pack_dir, self.packs.is_empty()) {
             (_, true) => Some(luna_scene::library_dir(&self.root, profile)),
             (Some(pack), false) => Some(pack.join("modules")),
