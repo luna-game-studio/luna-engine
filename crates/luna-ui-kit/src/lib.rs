@@ -16,7 +16,7 @@ pub use tabs::*;
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{Component, Entity, Registry, Stage};
-use luna_ui::{UiCanvas, UiEvent, UiKindDef, UiPart, UiStyle, events};
+use luna_ui::{UiCanvas, UiEvent, UiPart, define_kind as define, events};
 
 pub const UI_KIT: &str = "luna.ui_kit";
 
@@ -72,24 +72,6 @@ impl Module for UiKitModule {
     fn unload(&mut self, registry: &mut Registry) {
         split::unload(registry);
     }
-}
-
-fn define(registry: &mut Registry, name: &str, theme_type: &str) -> Option<Entity> {
-    let name = registry.intern(name).0;
-    let type_name = registry.intern(theme_type).0;
-    // Definitions remain across module unloads so existing nodes and prefabs keep their kinds.
-    let mut definitions = registry.query::<&UiKindDef>();
-    let mut exists = false;
-    definitions.for_each(registry, |definition| exists |= definition.name == name);
-    (!exists).then(|| {
-        registry.spawn((
-            UiKindDef { name },
-            UiStyle {
-                type_name,
-                ..UiStyle::default()
-            },
-        ))
-    })
 }
 
 fn instances<T: Component>(registry: &mut Registry) -> Vec<(Entity, T)> {
@@ -186,5 +168,11 @@ fn now(registry: &Registry) -> f64 {
 
 fn role(registry: &mut Registry, node: Entity, name: &str) {
     let role = registry.intern(name).0;
-    registry.insert(node, (luna_ui::UiA11y { role, live: 0 },));
+    registry.insert(
+        node,
+        (luna_ui::UiA11y {
+            role,
+            ..luna_ui::UiA11y::default()
+        },),
+    );
 }

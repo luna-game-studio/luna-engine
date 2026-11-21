@@ -223,3 +223,49 @@ fn the_video_player_plays_the_imported_clip() {
     assert_eq!(info.map(|i| (i.width, i.height)), Some((120, 68)));
     assert!(player.texture.is_some(), "a frame is shown");
 }
+
+#[test]
+fn the_demo_shows_composed_widgets_and_handles_input_on_the_custom_level() {
+    let mut app = demo();
+    let showcase = widget(&mut app, "compositions");
+    let names: Vec<String> = app
+        .registry
+        .descendants(showcase)
+        .filter_map(|node| {
+            let kind = app.registry.get::<luna_ui::UiKind>(node)?.kind;
+            app.registry
+                .symbol_name(luna::luna_ecs::Symbol(kind))
+                .map(str::to_owned)
+        })
+        .collect();
+    for kind in [
+        "luna.ui_kit.spin_box",
+        "luna.ui_kit.menu_button",
+        "luna.ui_kit.option_button",
+        "luna.ui_kit.tab_container",
+        "luna.ui_kit.tab_bar",
+        "luna.ui_kit.foldable",
+        "luna.ui_kit.split",
+        "luna.ui_kit.accept_dialog",
+        "luna.ui_kit.confirmation_dialog",
+        "demo.ui.level",
+    ] {
+        assert!(names.iter().any(|name| name == kind), "missing {kind}");
+    }
+
+    let level = widget(&mut app, "level");
+    let scroll = app
+        .registry
+        .ancestors(level)
+        .find(|&parent| app.registry.get::<luna_ui::UiScroll>(parent).is_some())
+        .unwrap();
+    luna_ui::ensure_control_visible(&mut app.registry, scroll, level).unwrap();
+    frame(&mut app);
+    app.invoke("ui.input.click", json!({ "entity": level.to_bits() }))
+        .unwrap();
+    frame(&mut app);
+    assert_eq!(
+        events(&mut app, "demo.ui.level.changed", level),
+        [json!(luna_ui::events::CAUSE_AGENT)]
+    );
+}

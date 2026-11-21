@@ -28,7 +28,7 @@ pub use luna_platform_module::{PlatformFrame, PlatformHost, PlatformModule};
 pub use {
     luna_agent_link, luna_app, luna_ecs, luna_i18n, luna_logic, luna_platform,
     luna_platform_module, luna_renderer, luna_resource, luna_scene, luna_script, luna_ui,
-    luna_video,
+    luna_ui_kit, luna_video,
 };
 
 /// Runs one frame: hands `frame` to `luna.platform` (which publishes it in `First`), runs the

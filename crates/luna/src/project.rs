@@ -78,6 +78,9 @@ pub fn modules() -> &'static [(&'static str, AddModule)] {
             }
             add_or_enable(app, luna_ui::UiModule::default)
         }),
+        (luna_ui_kit::UI_KIT, |app| {
+            add_or_enable(app, || luna_ui_kit::UiKitModule)
+        }),
         ("luna.ui_import", |app| {
             add_or_enable(app, || luna_ui::UiImportModule)
         }),
