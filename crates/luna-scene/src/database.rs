@@ -361,6 +361,10 @@ impl Database {
         if self.data_kinds == kinds {
             return;
         }
+        let previous_imports = self.imported.len();
+        self.imported
+            .retain(|_, path| index::kind_for(path, &kinds).is_none());
+        self.revision += u64::from(self.imported.len() != previous_imports);
         let previous = std::mem::replace(&mut self.data_kinds, kinds);
         if let Some(repairs) = index::reclassify(
             Path::new(&self.root),

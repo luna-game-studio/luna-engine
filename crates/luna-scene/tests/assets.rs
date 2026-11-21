@@ -1158,6 +1158,9 @@ fn source_bytes_can_be_given_instead_of_read() {
         app.registry.despawn(asset);
         luna_scene::register_kind(&mut app.registry, "txt", Line::NAME).unwrap();
         assert_eq!(luna_scene::importer_name(&app.registry, "inline.txt"), None);
+        if root == &without_files {
+            assert_eq!(app.invoke("asset.list", json!({})).unwrap(), json!([]));
+        }
     }
 }
 
