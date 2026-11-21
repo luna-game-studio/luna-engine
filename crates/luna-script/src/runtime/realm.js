@@ -179,13 +179,20 @@ function pending(r) {
 
 function fail(r, e) {
   if (e !== null && (typeof e === "object" || typeof e === "function")) {
-    const lines = String(e.stack ?? "").split("\n");
+    // Diagnostic properties can run script while the bridge is reporting a failure.
+    const read = (get, fallback) => {
+      try { return get(); } catch { return fallback; }
+    };
+    const name = read(() => String(e.name ?? "Error"), "Error");
+    const message = read(() => String(e.message ?? ""), "could not read the exception's message");
+    const lines = read(() => String(e.stack ?? ""), "").split("\n");
     const host = lines.findIndex((l) => l.includes(HERE));
+    const status = read(() => e.status, null);
     r.out = JSON.stringify({
-      name: String(e.name ?? "Error"),
-      message: String(e.message ?? ""),
+      name,
+      message,
       stack: (host < 0 ? lines : lines.slice(0, host)).join("\n"),
-      status: typeof e.status === "number" ? e.status : null,
+      status: typeof status === "number" ? status : null,
     });
   } else {
     let text;
