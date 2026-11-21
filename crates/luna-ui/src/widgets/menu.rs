@@ -82,6 +82,13 @@ impl Default for UiMenu {
 }
 
 component! {
+    /// Enables item shortcuts when the menu's window owner is visible but the menu is closed.
+    /// Set `disabled` to block these shortcuts.
+    #[derive(Default)]
+    pub struct UiMenuAccelerators { pub disabled: bool }
+}
+
+component! {
     /// A popup menu's state, written by `luna.ui`. `focused` is the highlighted item (index, -1
     /// none); `active_submenu` the item whose submenu is open; `submenu_over` the submenu item
     /// the timer runs for; `index` this menu's item in its parent menu while open as a submenu.
@@ -203,6 +210,7 @@ component! {
 pub(crate) fn register(registry: &mut Registry) {
     registry.register::<UiMenuRow>();
     registry.register::<UiMenu>();
+    registry.register::<UiMenuAccelerators>();
     registry.register::<UiMenuState>();
     registry.register::<UiMenuItem>();
     registry.register_blob(METADATA_BLOB);
@@ -1716,10 +1724,37 @@ fn keys(registry: &mut Registry, m: Entity, r: &InputEvent, apple: bool) -> bool
             None => {}
         }
     }
-    activate_shortcut(registry, m, &items, r, &ev, apple) || search(registry, m, r)
+    activate_shortcut(registry, m, &items, r, &ev, apple, None) || search(registry, m, r)
 }
 
-/// Tries the focused menu's item shortcuts in row order.
+/// Routes an accelerator when a composition has attached a popup menu to a visible owner.
+pub(crate) fn shortcut(registry: &mut Registry, r: &InputEvent, ev: &Device, apple: bool) -> bool {
+    if r.flags & INPUT_PRESSED == 0 {
+        return false;
+    }
+    for (menu, config) in all::<UiMenuAccelerators>(registry) {
+        if config.disabled || !is_menu(registry, menu) || shown(registry, menu) {
+            continue;
+        }
+        let Some(owner) = registry.get::<UiWindow>(menu).and_then(|w| w.owner) else {
+            continue;
+        };
+        if input::shown_in(registry, owner).is_none()
+            || registry
+                .get::<widgets::button::UiPressable>(owner)
+                .is_some_and(|button| button.disabled)
+        {
+            continue;
+        }
+        let items = menu_items(registry, menu);
+        if activate_shortcut(registry, menu, &items, r, ev, apple, Some(&mut vec![menu])) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Tries item shortcuts in row order. Closed menus also search their submenus.
 fn activate_shortcut(
     registry: &mut Registry,
     m: Entity,
@@ -1727,6 +1762,7 @@ fn activate_shortcut(
     r: &InputEvent,
     ev: &Device,
     apple: bool,
+    mut path: Option<&mut Vec<Entity>>,
 ) -> bool {
     if r.flags & INPUT_PRESSED == 0 {
         return false;
@@ -1754,6 +1790,18 @@ fn activate_shortcut(
         if matches {
             let _ = activate_item(registry, m, index, input::key_cause(r));
             return true;
+        }
+        if let Some(path) = path.as_deref_mut()
+            && let Some(child) = it.submenu.filter(|&child| is_menu(registry, child))
+            && !path.contains(&child)
+        {
+            path.push(child);
+            let items = menu_items(registry, child);
+            let activated = activate_shortcut(registry, child, &items, r, ev, apple, Some(path));
+            path.pop();
+            if activated {
+                return true;
+            }
         }
     }
     false

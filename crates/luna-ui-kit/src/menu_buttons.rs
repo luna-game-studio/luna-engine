@@ -95,6 +95,7 @@ fn make_parts(registry: &mut Registry, node: Entity) -> Result<Entity, String> {
         .map_err(|err| err.to_string())?;
     let popup = luna_ui::spawn(registry, "popup_menu", None)?;
     mark_part(registry, node, popup, "popup");
+    registry.insert(popup, (menu::UiMenuAccelerators::default(),));
     registry.get_mut::<UiWindow>(popup).unwrap().owner = Some(button);
     registry
         .attach(popup, host, None)

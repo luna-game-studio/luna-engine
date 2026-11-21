@@ -51,7 +51,7 @@ A scene can author the same root and part. The `"&root"` entity reference follow
 
 The entries belong to `luna.ui.api.v1`, minor 2. JavaScript calls them by name using `api.use`. In C, pass the entry index and its records to `luna_api_call`. Native hot modules use the same table through the Host API. [API records](../../crates/luna-ui/api/luna.ui.api.v1.lock.json) · [Module authoring](module-authoring.md) · [Scripting](scripting.md).
 
-The three write entries run in an exclusive call. A declared system can send requests during Update, using `chunk.send` in scripts or `luna_commands_send_event` in C. List the request channels in the system's sends and the script manifest's `grants.send`. The UI applies them before layout in PostUpdate. Queued events flush in tree order at the end of PostUpdate and keep the first cause. Theme lookup is available in a chunk with the listed reads. [Script manifest](../../crates/luna-capi/tests/fixtures/custom-widgets/luna.module) · [Theme lookup](../../crates/luna-ui/docs/api/luna.ui.api.v1/theme_resolve.md).
+The three write entries run in an exclusive call. A declared system can send requests during Update, using `chunk.send` in scripts or `luna_commands_send_event` in C. List the request channels in the system's sends. Add them to `grants.send` in a sandboxed script's manifest. The UI applies them before layout in PostUpdate. Queued events flush in tree order at the end of PostUpdate and keep the first cause. Theme lookup is available in a chunk with the listed reads. [Script manifest](../../crates/luna-capi/tests/fixtures/custom-widgets/luna.module) · [Theme lookup](../../crates/luna-ui/docs/api/luna.ui.api.v1/theme_resolve.md).
 
 ## Follow the result
 
