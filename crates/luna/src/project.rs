@@ -561,8 +561,7 @@ impl Project {
     /// manifest names, and natively the file of each script module of a `[module."…"]` table
     /// whose form is `compiled`, or that has Rust beside its script (a module crate, whose Rust
     /// part runs from the library in every form). A compiled module with no library in this
-    /// build is named as missing, with why. Sets each section's form and typed tier: a
-    /// compiled module whose library does not link runs in the typed tier.
+    /// build is named as missing, with why.
     fn name_libraries(
         &self,
         app: &mut App,

@@ -568,6 +568,7 @@ fn a_web_build_uses_target_options_without_overwriting_native_contracts_or_libra
              [project.when.\"web+release\"]\nmodules = [\"luna.script\"]\n\n\
              [module.counter]\npath = \"native\"\n\n\
              [module.counter.when.\"web+release\"]\npath = \"modules/counter\"\n\n\
+             [module.\"t.bridge\"]\npath = \"bridge\"\n\n\
              [module.\"t.reader\"]\npath = \"reader\"\nform = \"compiled\"\n",
         ),
         (
@@ -576,15 +577,26 @@ fn a_web_build_uses_target_options_without_overwriting_native_contracts_or_libra
         ),
         ("native/counter.js", "export function load() {}\n"),
         (
+            "bridge/module.toml",
+            "[module]\nname = \"t.bridge\"\nversion = \"0.1.0\"\nscript = \"bridge.js\"\n\
+             [requires]\ncounter = \"^0.1\"\n",
+        ),
+        (
+            "bridge/bridge.js",
+            "import { component, f32 } from \"luna\";\n\
+             export const Reading = component(\"t.bridge::Reading\", { value: f32 });\n\
+             export function load() {}\n",
+        ),
+        (
             "reader/module.toml",
             "[module]\nname = \"t.reader\"\nversion = \"0.1.0\"\nscript = \"reader.js\"\n\
              [module.when.\"web+reader\"]\nscript = \"web.js\"\n\
-             [requires]\ncounter = \"^0.1\"\n",
+             [requires]\n\"t.bridge\" = \"*\"\n",
         ),
         ("reader/reader.js", "export function load() {}\n"),
         (
             "reader/web.js",
-            "import { Counter } from \"counter\";\nexport function load() { void Counter; }\n",
+            "import { Reading } from \"t.bridge\";\nexport function load() { void Reading; }\n",
         ),
     ];
     for (file, text) in files {
@@ -613,6 +625,9 @@ fn a_web_build_uses_target_options_without_overwriting_native_contracts_or_libra
     assert_eq!(std::fs::read_to_string(contract).unwrap(), native_contract);
     let web = std::fs::read_to_string(root.join(".luna-cache/web/contracts/counter.json")).unwrap();
     assert!(web.contains("counter::Counter"), "{web}");
+    let bridge =
+        std::fs::read_to_string(root.join(".luna-cache/web/contracts/t.bridge.json")).unwrap();
+    assert!(bridge.contains("t.bridge::Reading"), "{bridge}");
     let source = std::fs::read_to_string(root.join("linked-modules/src/lib.rs")).unwrap();
     assert!(
         source.contains("luna_example_hot_counter::linked()"),
@@ -621,6 +636,8 @@ fn a_web_build_uses_target_options_without_overwriting_native_contracts_or_libra
     let report =
         std::fs::read_to_string(root.join(".luna-cache/web/modules/t.reader/report.json")).unwrap();
     assert!(report.contains("web.js"), "{report}");
+    let (ok, out) = luna_module(&path, &["report", "t.reader"], &[]);
+    assert!(ok && out.contains("web.js"), "{out}");
 }
 
 #[test]

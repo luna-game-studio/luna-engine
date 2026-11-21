@@ -708,7 +708,7 @@ fn schemas_use_only_keywords_common_to_drafts_4_to_2020_12() {
     // Bounds mean the same in every draft, so they stay.
     let module = &schemas.iter().find(|s| s.0 == "module").unwrap().1;
     let limits = &module["properties"]["module"]["properties"]["limits"]["properties"];
-    assert_eq!(limits["fuel_per_frame"]["minimum"], 0, "{limits}");
+    assert_eq!(limits["timeout_ms"]["minimum"], 0, "{limits}");
     let mut wrong = Vec::new();
     for (kind, schema) in &schemas {
         check(schema, kind, &mut wrong);

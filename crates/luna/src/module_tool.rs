@@ -161,7 +161,12 @@ fn contract_providers<'a>(
         if !seen.insert(target.section.name.as_str()) {
             continue;
         }
-        let imports = target.imports(tags)?;
+        let imports = if target.krate {
+            target.imports(tags)?
+        } else {
+            // The headless App reports source errors and the consumer checks that it loaded.
+            target.imports(tags).unwrap_or_default()
+        };
         names.extend(imports.iter().chain(&target.requires).cloned());
         providers.push(ContractProvider { target, imports });
     }
@@ -289,8 +294,11 @@ fn build(
     if static_link {
         return linked_crate(root, &cache, &builds);
     }
-    let built = native(&cargo, &compiled)?;
-    install(&cargo, &compiled, built)
+    if !compiled.is_empty() {
+        let built = native(&cargo, &compiled)?;
+        install(&cargo, &compiled, built)?;
+    }
+    Ok(())
 }
 
 /// Whether every module of `imports`, which `t` imports, loaded in `app`: a module that did not
@@ -610,11 +618,22 @@ fn linked_crate(root: &Path, cache: &Path, targets: &[&Target]) -> Result<(), St
 
 fn report(path: &Path, module: &str) -> Result<(), String> {
     let project = Project::open(path)?;
-    let file = project
-        .root
-        .join(".luna-cache/modules")
-        .join(module)
-        .join("report.json");
+    let file = |cache: &str| {
+        project
+            .root
+            .join(cache)
+            .join("modules")
+            .join(module)
+            .join("report.json")
+    };
+    let native = file(".luna-cache");
+    let web = file(".luna-cache/web");
+    let modified = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let file = if modified(&web) > modified(&native) {
+        web
+    } else {
+        native
+    };
     print_report(module, &file, false)
 }
 

@@ -1599,12 +1599,14 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           match, and of everything they reference; the other files those globs \
                           match, raw; the project as `luna.json`, its model as sorted JSON (its \
                           `[project]`, `[module.\"…\"]` and `[singleton.\"…\"]` tables with the \
-                          package's singleton tables merged in), the manifests, API descriptions \
-                          and script sources of the modules below the project's `module_dirs` \
+                          package's singleton tables merged in), the manifests in JSON \
+                          and JavaScript of the modules below the project's `module_dirs` \
                           and in the directories of its `[module.\"…\"]` tables, and, when the \
                           package's `docs` lists languages (`[\"en\", \"zh-CN\"]`), their docs, every enabled \
                           module's operations (`docs/<module>.json`) and its translations into \
-                          each other language listed (`docs/<module>.<lang>.json`). Of the \
+                          each other language listed (`docs/<module>.<lang>.json`). Modules \
+                          with `tooling = true` stay out of the pack. A module that ships \
+                          cannot require one. Of the \
                           package's `languages` (`[\"en\", \"zh-CN\"]`, each one of the project's; the \
                           project's when left out) it holds the string tables as JSON without \
                           their descriptions, the project's as `strings/<lang>.strings.json` and \
@@ -1625,12 +1627,11 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           packed game could not open. \
                           `exclude_paths` globs win. Sources, import descriptions, \
                           presets and settings never ship. A native package's compiled modules \
-                          (and module crates of Rust and TypeScript) ship their libraries, which \
+                          and mixed modules ship their libraries, which \
                           `luna-module build` put below `.luna-cache/libraries/<profile>/`, in \
                           `modules/` beside the pack. Web packages and native packages with \
                           `linked_modules = true` use the libraries linked into the game binary. \
-                          Imports reuse \
-                          the import cache's entries whose key matches. Returns `{output, \
+                          Imports reuse the import cache's entries whose key matches. Returns `{output, \
                           entries, imported, libraries, languages, fonts, lacking}`: the pack's \
                           path, its entry count, the sources whose importer ran, the libraries \
                           written beside it, per language `{language, messages}` (the \
@@ -1643,9 +1644,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           NOT_FOUND for an unknown package; INVALID for errors in it or the files \
                           it ships, a library that is not built, or a compiled module's library \
                           that is not of the module as it is (stale: built from other files or \
-                          contracts); \
-                          FAILED in the browser, which \
-                          has no project files."
+                          contracts); FAILED in the browser, which has no project files."
                 .into(),
             keywords: ["asset", "pack", "package", "cook", "build", "export", "lpk"]
                 .map(String::from)
