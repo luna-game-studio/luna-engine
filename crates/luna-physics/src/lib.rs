@@ -21,7 +21,6 @@ mod island;
 pub mod layers;
 pub mod material;
 pub mod math;
-pub mod object_stream;
 pub mod query;
 pub mod ragdoll;
 pub mod scene;
