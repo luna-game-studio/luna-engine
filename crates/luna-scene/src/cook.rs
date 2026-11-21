@@ -23,8 +23,8 @@ use luna_ecs::Registry;
 use serde::{Deserialize, Serialize};
 
 use crate::assets::LACKING_CHARS_BLOB;
-use crate::database::{self, Shared, find, has_id, lock, normalize, parse_toml, read, read_doc};
-use crate::index::is_source;
+use crate::database::{self, Shared, find, lock, normalize, parse_toml, read, read_doc};
+use crate::index::{self, SCHEMA_KINDS};
 use crate::pack::{PackEntry, write_pack};
 use crate::scene::{AssetId, refs_in, save};
 
@@ -778,7 +778,9 @@ fn cook_in(
             continue;
         }
         let name = path.rsplit('/').next().unwrap_or(path);
-        let lang = name.split_once(".strings.").map_or(name, |(lang, _)| lang);
+        let Some(lang) = name.strip_suffix(".strings") else {
+            continue;
+        };
         if let (true, Ok(table)) = (packs(lang), luna_data::json::parse(json)) {
             let mut found = Vec::new();
             messages(table.as_table().unwrap_or(&Table::new()), "", &mut found);
@@ -808,8 +810,8 @@ fn cook_in(
         if !included(path) || excluded(path) {
             continue;
         }
-        if !is_source(path) {
-            if has_id(registry, &e.kind) && !matches!(e.kind.as_str(), "import" | "preset") {
+        if !e.kind.is_empty() || index::is_table(path) {
+            if !e.kind.is_empty() && !SCHEMA_KINDS.contains(&e.kind.as_str()) {
                 roots.push((e.id, path.clone()));
             }
             continue;
@@ -913,7 +915,8 @@ fn cook_in(
                 continue;
             }
             let mut lacking = None;
-            let (kind, scene) = if is_source(&path) {
+            let is_source = lock(db).is_source(&path);
+            let (kind, scene) = if is_source {
                 if cuts && keep.is_none() {
                     waiting.push((id, path));
                     continue;

@@ -22,7 +22,7 @@ use crate::asset_ref;
 use crate::contract::{self, CONTRACTS_BLOB};
 use crate::database::{self, Database, Shared, lock, normalize};
 use crate::import::description_path;
-use crate::index::{self, is_source};
+use crate::index::{self, SCHEMA_KINDS};
 use crate::residency::{AssetResidency, PAYLOAD_BLOB, Preload, RESIDENCY};
 use crate::scene::{AssetId, Name, tree};
 use crate::text::{KINDS_BLOB, kinds, write_scene};
@@ -315,9 +315,9 @@ impl Default for AssetsModule {
 /// Makes `kind` a data kind of entity files whose root holds `component` (a full name), as
 /// `luna.assets.v1` `register_kind` does. Modules that own such a component call it from their
 /// `load`; while `luna.assets` is not loaded nothing reads data files, so nothing is registered.
-/// `INVALID` for `scene` or a name with a space.
+/// `INVALID` for a reserved or invalid extension, or a component name with a space.
 pub fn register_kind(registry: &mut Registry, kind: &str, component: &str) -> Result<(), i32> {
-    if kind == "scene" || kind.contains(' ') || component.contains(' ') {
+    if !index::data_kind_name(kind) || component.contains(' ') {
         return Err(status::INVALID);
     }
     if registry.find_singleton(ASSETS).is_none() {
@@ -330,7 +330,22 @@ pub fn register_kind(registry: &mut Registry, kind: &str, component: &str) -> Re
         .collect();
     lines.push(format!("{kind} {component}"));
     set_state_blob(registry, ASSETS, KINDS_BLOB, lines.join("\n").into_bytes());
+    if let Some(db) = database::get(registry) {
+        lock(&db).set_data_kinds(data_kind_names(registry));
+    }
     Ok(())
+}
+
+fn data_kind_names(registry: &Registry) -> std::collections::BTreeSet<String> {
+    kinds(registry)
+        .into_iter()
+        .map(|(kind, _)| kind)
+        .chain(
+            contract::Contracts::of(registry)
+                .kinds()
+                .map(|(kind, _)| kind.to_string()),
+        )
+        .collect()
 }
 
 #[cfg(feature = "module")]
@@ -365,9 +380,6 @@ impl Module for AssetsModule {
         lock(&db).root.clone_from(&self.root);
         lock(&db).project.clone_from(&self.project);
         registry.register_blob(CONTRACTS_BLOB);
-        if self.packs.is_empty() {
-            lock(&db).scan();
-        }
         lock(&db).mounts.clone_from(&self.packs);
         database::publish(registry, &db);
         let singleton = ctx.singleton();
@@ -401,6 +413,7 @@ impl Module for AssetsModule {
             &self.contracts,
             &db,
             self.statics.as_deref(),
+            self.packs.is_empty(),
         );
         let d = db.clone();
         ctx.provide(assets_api::table(), move |call| assets_entry(&d, call))?;
@@ -536,26 +549,37 @@ fn follow_contracts(
     contracts: &Path,
     db: &Shared,
     statics: Option<&[String]>,
+    scan_project: bool,
 ) {
     // The browser has no files, and loads the modules whose data its scenes hold.
     if cfg!(target_arch = "wasm32") {
         return;
     }
-    let tags = luna_app::tags(ctx.registry());
-    let manifests = manifested(db, &tags);
-    let mut lines = Vec::new();
-    for (module, l, docs, build) in contract::files::read_all(root, contracts) {
-        if loadable(&module, &build, manifests.as_deref(), statics) {
-            ctx.serve_not_loaded_docs(&module, docs);
-        }
-        lines.extend(l);
-    }
+    let files = contract::files::read_all(root, contracts);
+    let lines: Vec<&str> = files
+        .iter()
+        .flat_map(|(_, lines, _, _)| lines.iter().map(String::as_str))
+        .collect();
     set_state_blob(
         ctx.registry(),
         ASSETS,
         CONTRACTS_BLOB,
         lines.join("\n").into_bytes(),
     );
+    {
+        let mut d = lock(db);
+        d.set_data_kinds(data_kind_names(ctx.registry()));
+        if scan_project {
+            d.scan();
+        }
+    }
+    let tags = luna_app::tags(ctx.registry());
+    let manifests = manifested(db, &tags);
+    for (module, _, docs, build) in files {
+        if loadable(&module, &build, manifests.as_deref(), statics) {
+            ctx.serve_not_loaded_docs(&module, docs);
+        }
+    }
     let (root, db) = (root.to_string(), db.clone());
     let contracts = contracts.to_path_buf();
     ctx.on_module_enabled(move |registry, exports| {
@@ -578,6 +602,7 @@ fn follow_contracts(
         let lines = lines.join("\n").into_bytes();
         set_state_blob(registry, ASSETS, CONTRACTS_BLOB, lines);
         let mut d = lock(&db);
+        d.set_data_kinds(data_kind_names(registry));
         for e in &exports.component_docs {
             d.component_docs.insert(e.id.clone(), e.clone());
         }
@@ -731,11 +756,16 @@ fn line_of(e: &Value) -> String {
 }
 
 /// The file holding an asset at `path`: the file itself, or a source's description.
-fn file_of(path: &str) -> String {
-    if is_source(path) {
-        description_path(path)
+fn file_of(db: &Database, path: &str) -> Result<String, CapError> {
+    if index::ignored(path) {
+        return Err(CapError::InvalidArgs(format!(
+            "`{path}` needs a luna file extension"
+        )));
+    }
+    if db.is_source(path) {
+        Ok(description_path(path))
     } else {
-        path.to_string()
+        Ok(path.to_string())
     }
 }
 
@@ -796,10 +826,11 @@ fn check_model(
     {
         return vec![e];
     }
-    let entity = kind.is_none_or(|k| k == "scene" || kinds(registry).iter().any(|x| x.0 == k));
+    let entity = kind.is_none_or(|k| k == "scene" || lock(db).data_kinds.contains(k));
     match (kind, entity) {
         (Some(k), false) if !SCHEMA_KINDS.contains(&k) => {
-            let known: Vec<String> = kinds(registry).into_iter().map(|k| k.0).collect();
+            let d = lock(db);
+            let known: Vec<&str> = d.data_kinds.iter().map(String::as_str).collect();
             let message = format!(
                 "no file kind is named \"{k}\"; kinds: scene, {}, {}",
                 known.join(", "),
@@ -866,11 +897,8 @@ fn refresh(db: &Database, p: &mut String, id: &str) -> bool {
     }
 }
 
-/// Kinds whose schema the engine owns rather than component descriptors.
-const SCHEMA_KINDS: [&str; 5] = ["import", "preset", "project", "package", "module"];
-
 /// Every asset reference of a project file's text: id and path hint.
-fn references(path: &str, text: &str) -> Vec<(u64, String)> {
+fn references(text: &str) -> Vec<(u64, String)> {
     let mut out = Vec::new();
     let mut take = |p: &mut String, id: &mut String| {
         if let Ok(i) = luna_data::AssetId::parse(id) {
@@ -878,23 +906,21 @@ fn references(path: &str, text: &str) -> Vec<(u64, String)> {
         }
         false
     };
-    if path.ends_with(".toml") {
-        index::edit_toml_refs(text, &mut take);
-    }
+    index::edit_toml_refs(text, &mut take);
     out
 }
 
 /// The files of the project whose references name asset `id`.
 fn referencing(db: &Database, id: u64) -> Vec<String> {
     let needle = format!("#{}", id_text(id));
-    let files = (db.index.files().keys()).filter(|p| !is_source(p) && !index::is_table(p));
+    let files = db.index.files().iter().filter(|(_, e)| !e.kind.is_empty());
     files
-        .filter(|p| {
+        .filter_map(|(p, _)| {
             let text = database::read(&db.root, p).unwrap_or_default();
             let text = String::from_utf8_lossy(&text);
-            text.contains(&needle) && references(p, &text).iter().any(|r| r.0 == id)
+            (text.contains(&needle) && references(&text).iter().any(|r| r.0 == id))
+                .then(|| p.clone())
         })
-        .cloned()
         .collect()
 }
 
@@ -1091,7 +1117,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 .index
                 .files()
                 .iter()
-                .filter(|(p, e)| e.id != 0 && !is_source(p))
+                .filter(|(path, e)| d.index.holds_asset(path, e))
                 .map(|(p, e)| (index::asset_path(p, e).to_string(), e.kind.clone(), e.id))
                 .collect();
             let mut known: BTreeSet<u64> = BTreeSet::new();
@@ -1237,7 +1263,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 (None, Some(path)) => normalize(path)?,
                 _ => return Err(CapError::InvalidArgs("give `id` or `path`".into())),
             };
-            let file = file_of(&path);
+            let file = file_of(&d, &path)?;
             let bytes = database::read(&d.root, &file)?;
             let text = String::from_utf8_lossy(&bytes).into_owned();
             let model = database::parse_toml(&text).map_err(|e| {
@@ -1246,7 +1272,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             })?;
             let kind = index::kind_of_name(&file).unwrap_or_default().to_string();
             let id = toml_id(&text, &kind);
-            let refs: Vec<Value> = references(&file, &text)
+            let refs: Vec<Value> = references(&text)
                 .into_iter()
                 .map(|(id, p)| json!({ "id": id_text(id), "path": p }))
                 .collect();
@@ -1408,6 +1434,9 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             let fix = args["fix"].as_bool() == Some(true);
             let path = string(&args, "path")?.map(normalize).transpose()?;
             let empty = json!({ "errors": [], "fixed": [], "repairs": [], "hashed": 0 });
+            if let Some(path) = path.as_deref().filter(|p| index::ignored(p)) {
+                return Err(CapError::InvalidArgs(format!("`{path}` needs a luna file extension")));
+            }
             // A string or translation table is no entity file: `check_strings` and `check_docs`
             // check it.
             if path.as_deref().is_some_and(index::is_table) {
@@ -1444,7 +1473,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 Some(p) => (vec![p], vec![], 0),
                 None => {
                     let scan = lock(&d).scan();
-                    let files = scan.index.files().keys().filter(|p| !is_source(p) && !index::is_table(p)).cloned().collect();
+                    let files = scan.index.files().iter().filter(|(_, e)| !e.kind.is_empty()).map(|(p, _)| p.clone()).collect();
                     (files, scan.repairs, scan.hashed)
                 }
             };
@@ -1509,7 +1538,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 return Err(CapError::NotFound(format!("no file is at `{from}`")));
             }
             let mut pairs = vec![(from.clone(), to.clone())];
-            if is_source(&from) && root.join(description_path(&from)).is_file() {
+            if d.is_source(&from) && root.join(description_path(&from)).is_file() {
                 pairs.push((description_path(&from), description_path(&to)));
             }
             if let Some((_, t)) = pairs.iter().find(|(_, t)| root.join(t).exists()) {
@@ -1575,7 +1604,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             }
             let id = d.id_of(&path);
             let mut removed = vec![path.clone()];
-            if is_source(&path) && root.join(description_path(&path)).is_file() {
+            if d.is_source(&path) && root.join(description_path(&path)).is_file() {
                 removed.push(description_path(&path));
             }
             for p in &removed {

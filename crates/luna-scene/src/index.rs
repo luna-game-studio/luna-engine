@@ -1,11 +1,11 @@
 //! The project index: every file below the project root with its size, modification time and
-//! content hash, and for luna's files their kind and id. A `.toml` file is luna's by its name
-//! (`luna.project`, `luna.module`, `<name>.<kind>`), which gives its kind; its id is its kind
-//! table's, and an import description's (`<source>.import`) is its source's. A scan builds
+//! content hash, and for luna's files their kind and id. The file's extension gives its kind
+//! (`luna.project`, `luna.module`, `<name>.<kind>`); its id is its kind table's, and an
+//! import description's (`<source>.import`) is its source's. A scan builds
 //! the index, written to `.luna-cache/index.json`, and repairs what moves outside the tools
 //! broke.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use luna_data::{Diagnostic, Item, Pos, Reference, Table, Value as Model};
@@ -37,39 +37,55 @@ pub(crate) struct Index {
     by_id: HashMap<u64, String>,
 }
 
-/// Whether `path` is a source rather than one of luna's files. No `.toml` file is a source:
-/// one whose name is not luna's (`Cargo.toml`) is no file of the project at all.
-pub(crate) fn is_source(path: &str) -> bool {
-    !path.ends_with(".toml")
+/// Kinds whose schema comes from the engine rather than component descriptors.
+pub(crate) const SCHEMA_KINDS: [&str; 5] = ["import", "preset", "project", "package", "module"];
+
+/// Tool configuration such as `Cargo.toml` is outside the project index.
+pub(crate) fn ignored(path: &str) -> bool {
+    path.ends_with(".toml")
 }
 
 /// Whether `path` is a string table (`<lang>.strings`) or a docs translation table
 /// (`<lang>.docs`): luna's files, but no assets, with no kind table to read. The scan
-/// lists them without opening them.
+/// lists them without parsing them.
 pub(crate) fn is_table(path: &str) -> bool {
     path.ends_with(".strings") || path.ends_with(".docs")
 }
 
-/// The kind a `.toml` file's name gives: `luna.project` a project, `luna.module` a module, and
-/// `<name>.<kind>`, `<kind>` a lower-case word, that kind; none for a table
-/// ([`is_table`]) or any other name.
+fn kind_word(kind: &str) -> bool {
+    kind.starts_with(|c: char| c.is_ascii_lowercase())
+        && kind
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// Whether a module can declare `kind` as the extension of a data asset.
+pub(crate) fn data_kind_name(kind: &str) -> bool {
+    kind_word(kind)
+        && !matches!(kind, "scene" | "strings" | "docs" | "toml" | "luna")
+        && !SCHEMA_KINDS.contains(&kind)
+}
+
+/// The kind a name gives if used as a luna file.
 pub(crate) fn kind_of_name(path: &str) -> Option<&str> {
-    if is_table(path) {
-        return None;
-    }
-    let name = path.rsplit('/').next()?.strip_suffix(".toml")?;
+    let name = path.rsplit('/').next()?;
     match name {
-        "luna" => Some("project"),
-        "module" => Some("module"),
+        "luna.project" => Some("project"),
+        "luna.module" => Some("module"),
         _ => {
             let (stem, kind) = name.rsplit_once('.')?;
-            let word = kind.starts_with(|c: char| c.is_ascii_lowercase())
-                && kind
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
-            (word && !stem.is_empty()).then_some(kind)
+            let typed =
+                matches!(kind, "scene" | "package" | "import" | "preset") || data_kind_name(kind);
+            (!stem.is_empty() && typed).then_some(kind)
         }
     }
+}
+
+/// The file kind in a project with the given data kinds. Other extensions are sources.
+pub(crate) fn kind_for<'p>(path: &'p str, data_kinds: &BTreeSet<String>) -> Option<&'p str> {
+    kind_of_name(path).filter(|kind| {
+        *kind == "scene" || SCHEMA_KINDS.contains(kind) || data_kinds.contains(*kind)
+    })
 }
 
 /// Checks that entity file `file` starts with the kind table its name gives, `[<kind>]`; the
@@ -244,18 +260,38 @@ impl Index {
 
     /// The id of the asset at `path`: an entity file, or a source through its description.
     pub(crate) fn id(&self, path: &str) -> Option<u64> {
-        let own = self.files.get(path).filter(|e| e.kind != "import");
-        let own = own.map(|e| e.id).filter(|&id| id != 0);
-        own.or_else(|| {
-            let d = self.files.get(&description_path(path))?;
-            (d.kind == "import" && d.id != 0).then_some(d.id)
-        })
+        if let Some(entry) = self.files.get(path).filter(|e| !e.kind.is_empty()) {
+            return (entry.kind != "import" && entry.id != 0).then_some(entry.id);
+        }
+        let description = description_path(path);
+        let entry = self.files.get(&description)?;
+        (entry.kind == "import" && self.holds_asset(&description, entry)).then_some(entry.id)
+    }
+
+    /// Whether this entry names an asset. A typed file takes precedence over an import
+    /// description beside it.
+    pub(crate) fn holds_asset(&self, path: &str, entry: &Entry) -> bool {
+        entry.id != 0
+            && !entry.kind.is_empty()
+            && (entry.kind != "import" || {
+                let source = asset_path(path, entry);
+                !is_table(source)
+                    && !ignored(source)
+                    && self.files.get(source).is_none_or(|e| e.kind.is_empty())
+            })
     }
 
     /// Adds or replaces the entry of `path`.
     pub(crate) fn set(&mut self, path: &str, e: Entry) {
         self.remove(path);
-        if e.id != 0 && !is_source(path) {
+        if !e.kind.is_empty()
+            && e.kind != "import"
+            && let Some(description) = self.files.get(&description_path(path))
+            && self.by_id.get(&description.id).map(String::as_str) == Some(path)
+        {
+            self.by_id.remove(&description.id);
+        }
+        if self.holds_asset(path, &e) {
             self.by_id.insert(e.id, asset_path(path, &e).to_string());
         }
         self.files.insert(path.to_string(), e);
@@ -267,6 +303,15 @@ impl Index {
         {
             self.by_id.remove(&old.id);
         }
+    }
+
+    fn rebuild_ids(&mut self) {
+        self.by_id = self
+            .files
+            .iter()
+            .filter(|(path, e)| self.holds_asset(path, e))
+            .map(|(path, e)| (e.id, asset_path(path, e).to_string()))
+            .collect();
     }
 
     /// The index as JSON: `{"files": {path: {id, kind, size, mtime, hash}}}`, `id` and `kind`
@@ -336,30 +381,27 @@ pub(crate) fn fnv1a_128(bytes: &[u8]) -> u128 {
         .fold(OFFSET, |h, &b| (h ^ b as u128).wrapping_mul(PRIME))
 }
 
-/// The kind and id of a `.toml` file of luna's: the kind its name gives, the id its kind
-/// table's `id` (0 when it has none or does not parse).
-fn toml_header(path: &str, text: &str) -> (String, u64) {
-    let kind = kind_of_name(path).unwrap_or_default().to_string();
+/// The id from a file's kind table (0 when it has none or does not parse).
+fn toml_id(kind: &str, text: &str) -> u64 {
     let file = crate::database::parse_toml(text).ok();
     let id = file
         .as_ref()
         .and_then(Item::as_table)
-        .and_then(|t| t.get(&kind)?.as_table()?.get("id")?.as_str())
+        .and_then(|t| t.get(kind)?.as_table()?.get("id")?.as_str())
         .and_then(|id| luna_data::AssetId::parse(id).ok());
-    (kind, id.map_or(0, |i| i.bits()))
+    id.map_or(0, |i| i.bits())
 }
 
 /// The entry of a file from its bytes and metadata.
-pub(crate) fn entry(path: &str, bytes: &[u8], size: u64, mtime: u64) -> Entry {
-    let text = || String::from_utf8_lossy(bytes);
-    let (kind, id) = if is_source(path) || is_table(path) {
-        (String::new(), 0)
+fn entry(kind: &str, bytes: &[u8], size: u64, mtime: u64) -> Entry {
+    let id = if kind.is_empty() {
+        0
     } else {
-        toml_header(path, &text())
+        toml_id(kind, &String::from_utf8_lossy(bytes))
     };
     Entry {
         id,
-        kind,
+        kind: kind.to_string(),
         hash: fnv1a_128(bytes),
         size,
         mtime,
@@ -417,7 +459,7 @@ fn retired(path: &str, text: &str) -> String {
 /// dot-directories and the `build/` beside `luna.project` or `luna.module`,
 /// reading and hashing only those whose size or modification time differ from `old`; then
 /// repairs moved descriptions and duplicate ids ([`repair`]). A missing root lists nothing.
-pub(crate) fn scan(root: &Path, old: &Index) -> Scan {
+pub(crate) fn scan(root: &Path, old: &Index, data_kinds: &BTreeSet<String>) -> Scan {
     let mut out = Scan::default();
     let mut dirs = vec![String::new()];
     while let Some(dir) = dirs.pop() {
@@ -443,15 +485,16 @@ pub(crate) fn scan(root: &Path, old: &Index) -> Scan {
                 }
                 continue;
             }
-            if path.ends_with(".toml") && kind_of_name(&path).is_none() && !is_table(&path) {
+            if ignored(&path) {
                 continue;
             }
             let Some((size, mtime)) = stat(&item.path()) else {
                 continue;
             };
+            let kind = kind_for(&path, data_kinds).unwrap_or_default();
             let known = old
                 .get(&path)
-                .filter(|e| e.size == size && e.mtime == mtime);
+                .filter(|e| e.size == size && e.mtime == mtime && e.kind == kind);
             let e = match known {
                 Some(e) => e.clone(),
                 None => {
@@ -463,19 +506,40 @@ pub(crate) fn scan(root: &Path, old: &Index) -> Scan {
                         out.retired
                             .push(retired(&path, &String::from_utf8_lossy(&bytes)));
                     }
-                    entry(&path, &bytes, size, mtime)
+                    entry(kind, &bytes, size, mtime)
                 }
             };
             out.index.files.insert(path, e);
         }
     }
     out.repairs = repair(root, old, &mut out.index);
-    out.index.by_id.clear();
-    let files = std::mem::take(&mut out.index.files);
-    for (path, e) in files {
-        out.index.set(&path, e);
-    }
+    out.index.rebuild_ids();
     out
+}
+
+/// Refreshes indexed paths whose file kind has changed after a module or contract declares it.
+pub(crate) fn reclassify(
+    root: &Path,
+    index: &mut Index,
+    data_kinds: &BTreeSet<String>,
+) -> Option<Vec<String>> {
+    let paths: Vec<String> = index
+        .files
+        .iter()
+        .filter(|(path, e)| e.kind != kind_for(path, data_kinds).unwrap_or_default())
+        .map(|(path, _)| path.clone())
+        .collect();
+    if paths.is_empty() {
+        return None;
+    }
+    for path in paths {
+        let kind = kind_for(&path, data_kinds).unwrap_or_default();
+        refresh(root, &path, kind, index);
+    }
+    let mut repairs = Vec::new();
+    repair_ids(root, index, &mut repairs);
+    index.rebuild_ids();
+    Some(repairs)
 }
 
 /// Repairs the files of `index` (not yet keyed by id) and returns what it did:
@@ -498,7 +562,10 @@ fn repair(root: &Path, old: &Index, index: &mut Index) -> Vec<String> {
         };
         let files = &index.files;
         let found = files.iter().find(|(p, e)| {
-            is_source(p) && e.hash == hash && !files.contains_key(&description_path(p))
+            e.kind.is_empty()
+                && !is_table(p)
+                && e.hash == hash
+                && !files.contains_key(&description_path(p))
         });
         let Some(source) = found.map(|f| f.0.clone()) else {
             continue;
@@ -513,9 +580,14 @@ fn repair(root: &Path, old: &Index, index: &mut Index) -> Vec<String> {
         }
     }
 
+    repair_ids(root, index, &mut repairs);
+    repairs
+}
+
+fn repair_ids(root: &Path, index: &mut Index, repairs: &mut Vec<String>) {
     let mut by_id: BTreeMap<u64, Vec<String>> = BTreeMap::new();
     for (p, e) in &index.files {
-        if e.id != 0 && !is_source(p) {
+        if index.holds_asset(p, e) {
             by_id.entry(e.id).or_default().push(p.clone());
         }
     }
@@ -527,24 +599,26 @@ fn repair(root: &Path, old: &Index, index: &mut Index) -> Vec<String> {
             let new = luna_data::AssetId::new_random(taken);
             let file = root.join(other);
             let text = std::fs::read_to_string(&file).ok();
-            let kind = kind_of_name(other);
-            let Some(text) = text
-                .zip(kind)
-                .and_then(|(t, k)| set_id(&t, k, &new.to_string()))
-            else {
+            let kind = index.files[other].kind.clone();
+            let Some(text) = text.and_then(|t| set_id(&t, &kind, &new.to_string())) else {
                 continue;
             };
             if std::fs::write(&file, &text).is_err() {
                 continue;
             }
-            refresh(root, other, index);
+            refresh(root, other, &kind, index);
             repairs.push(format!(
                 "`{other}` had the id {old_id} of `{keeper}`; it now has {new}"
             ));
             let hint = asset_path(other, &index.files[other]).to_string();
-            let paths: Vec<String> = index.files.keys().cloned().collect();
-            for p in paths.iter().filter(|p| !is_source(p)) {
-                let changed = edit_file(root, p, |path, rid| {
+            let paths: Vec<(String, String)> = index
+                .files
+                .iter()
+                .filter(|(p, e)| !e.kind.is_empty() || is_table(p))
+                .map(|(p, e)| (p.clone(), e.kind.clone()))
+                .collect();
+            for (p, kind) in paths {
+                let changed = edit_file(root, &p, |path, rid| {
                     if *rid == old_id && *path == hint {
                         *rid = new.to_string();
                         true
@@ -553,7 +627,7 @@ fn repair(root: &Path, old: &Index, index: &mut Index) -> Vec<String> {
                     }
                 });
                 if changed {
-                    refresh(root, p, index);
+                    refresh(root, &p, &kind, index);
                     repairs.push(format!(
                         "`{p}`: references to `{hint}` now use its new id {new}"
                     ));
@@ -561,15 +635,18 @@ fn repair(root: &Path, old: &Index, index: &mut Index) -> Vec<String> {
             }
         }
     }
-    repairs
 }
 
 /// Reads `path` again into `index` after a tool wrote it.
-pub(crate) fn refresh(root: &Path, path: &str, index: &mut Index) {
+pub(crate) fn refresh(root: &Path, path: &str, kind: &str, index: &mut Index) {
+    if ignored(path) {
+        index.remove(path);
+        return;
+    }
     let file = root.join(path);
     match (std::fs::read(&file), stat(&file)) {
         (Ok(bytes), Some((size, mtime))) => {
-            index.set(path, entry(path, &bytes, size, mtime));
+            index.set(path, entry(kind, &bytes, size, mtime));
         }
         _ => index.remove(path),
     }

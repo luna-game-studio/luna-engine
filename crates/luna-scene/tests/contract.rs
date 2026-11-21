@@ -229,7 +229,9 @@ fn contract_files_are_json_and_files_are_checked_against_them_while_the_module_i
         "modules loaded before luna.assets get one too"
     );
 
-    let offline = app(&root, vec![]);
+    let zone_file = "[zone]\nid = \"q5p7tre7gk\"\nHealth = { current = 5, state = \"dead\" }\n";
+    std::fs::write(root.join("example.zone"), zone_file).unwrap();
+    let mut offline = app(&root, vec![]);
     assert!(
         offline
             .registry
@@ -237,6 +239,12 @@ fn contract_files_are_json_and_files_are_checked_against_them_while_the_module_i
             .is_none()
     );
     check(&offline, zone).unwrap();
+    let asset = luna_scene::named_asset(&offline.registry, "@example.zone").unwrap();
+    assert_eq!(asset.kind, "zone");
+    let checked = offline
+        .invoke("asset.check", json!({ "path": "example.zone" }))
+        .unwrap();
+    assert_eq!(checked["errors"], json!([]));
     let err = check(&offline, "[scene]\nHealth.curent = 5\n").unwrap_err();
     assert!(
         err.starts_with("2:8:") && err.contains("did you mean \"current\""),

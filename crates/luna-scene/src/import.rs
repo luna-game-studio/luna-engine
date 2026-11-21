@@ -21,7 +21,7 @@ use crate::database::{
     self, Importer, Shared, Watched, find, held, load_asset, load_file, load_path, lock, normalize,
     read, stat_of,
 };
-use crate::index::{self, fnv1a_128, is_source};
+use crate::index::{self, fnv1a_128};
 use crate::scene::{AssetId, Name, load_into, resolve_refs, root_of, save, spawn_tree};
 use crate::{Empty, cache};
 
@@ -441,7 +441,8 @@ fn dependencies(
                 hash
             }
             "asset" => {
-                let e = match is_source(&dep) {
+                let is_source = lock(db).is_source(&dep);
+                let e = match is_source {
                     true => import(registry, db, &dep, None, None, false)?.0,
                     false => load_path(registry, &dep).map_err(CapError::Failed)?,
                 };
@@ -598,6 +599,11 @@ pub(crate) fn import(
     id: Option<u64>,
     force: bool,
 ) -> Result<(Entity, bool), CapError> {
+    if !lock(db).is_source(path) {
+        return Err(CapError::InvalidArgs(format!(
+            "`{path}` is not an import source"
+        )));
+    }
     let planned = plan(registry, db, path, bytes, id, force, Wanted::Asset, None)?;
     let Planned {
         id,
@@ -989,8 +995,11 @@ pub(crate) fn watch(registry: &mut Registry, db: &Shared) {
         if stub == Some(Asset::UNLOADED) {
             continue;
         }
-        let remapped = lock(db).remapped.contains_key(&id);
-        let done = match (is_source(&path), found) {
+        let (remapped, is_source) = {
+            let d = lock(db);
+            (d.remapped.contains_key(&id), d.is_source(&path))
+        };
+        let done = match (is_source, found) {
             // Its files are its remap's: it shows that payload again.
             (_, Some(e)) if remapped => database::reload_remap(registry, db, id, e),
             (_, None) if remapped => {

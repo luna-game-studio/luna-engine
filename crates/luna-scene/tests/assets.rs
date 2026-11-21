@@ -532,10 +532,7 @@ fn a_description_s_error_names_its_file_line_and_column() {
     assert_eq!(err.status(), status::INVALID, "{err}");
     assert!(err.to_string().contains("a.txt.import:4:"), "{err}");
 
-    let preset = description(
-        "2jcsb9g1a3",
-        "preset = \"@presets/p.preset#6x7v05xdyj\"\n",
-    );
+    let preset = description("2jcsb9g1a3", "preset = \"@presets/p.preset#6x7v05xdyj\"\n");
     write(&root, &[("a.txt.import", &preset)]);
     let err = import(&mut app, "a.txt").unwrap_err();
     assert_eq!(err.status(), status::INVALID, "{err}");
@@ -847,8 +844,7 @@ fn an_entry_with_parent_adds_an_entity_under_an_imported_part() {
 #[test]
 fn a_use_entry_replaces_a_part_and_references_to_the_part_reach_the_asset() {
     let extracted = "# Tuned by hand.\n[line]\nid = \"shjzn0f7en\"\nLine = { number = 42 }\n";
-    let entry =
-        "\n[[entity]]\nname = \"root/hello\"\nuse = \"@lines/hello.line#shjzn0f7en\"\n";
+    let entry = "\n[[entity]]\nname = \"root/hello\"\nuse = \"@lines/hello.line#shjzn0f7en\"\n";
     let root = project(
         "use",
         &[
@@ -1373,7 +1369,7 @@ fn cooking_collects_the_main_scene_and_everything_it_references() {
 fn include_paths_add_raw_files_and_exclude_paths_win() {
     let package = format!(
         "{WEB}include = [\"@lines/two.line#8r9s0t1v2w\"]\n\
-         include_paths = [\"docs/**\", \"lines/*.toml\"]\n\
+         include_paths = [\"docs/**\", \"lines/*.line\"]\n\
          exclude_paths = [\"**/hidden*\", \"a.txt\"]\ndocs = [\"en\"]\n"
     );
     let root = cooking_project("cook-paths", &package);
@@ -1381,10 +1377,7 @@ fn include_paths_add_raw_files_and_exclude_paths_win() {
     let (pack, imported) = cook(&mut app, &root);
     let readme = pack.get_path("docs/readme.md").unwrap();
     assert_eq!((readme.kind, readme.data), ("raw", &b"read me"[..]));
-    assert_eq!(
-        pack.get(id("8r9s0t1v2w")).unwrap().path,
-        "lines/two.line"
-    );
+    assert_eq!(pack.get(id("8r9s0t1v2w")).unwrap().path, "lines/two.line");
     assert!(
         pack.get_path("modules/m/docs/m.md").is_none(),
         "a module's doc files never ship: its entries are docs/<module>.json"
