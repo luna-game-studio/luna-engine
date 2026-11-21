@@ -66,6 +66,7 @@ pub(crate) struct Database {
     /// describe their schemas.
     pub component_docs: BTreeMap<String, luna_app::DocEntry>,
     /// The schema of the project file's `[project]` table.
+    #[cfg(not(target_arch = "wasm32"))]
     pub project_schema: Option<serde_json::Value>,
     /// The schemas no longer match the modules: the next frame writes them again.
     pub schemas_stale: bool,
