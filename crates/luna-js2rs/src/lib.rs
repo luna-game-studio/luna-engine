@@ -36,8 +36,6 @@ pub struct Module {
     pub files: Vec<(String, String)>,
     /// The contract modules its files import, by module name.
     pub contracts: Vec<Contract>,
-    /// The descriptions of the API tables it provides, as the host describes them.
-    pub provides: Vec<Value>,
 }
 
 /// What a module's contract module exports, by export name: component and channel descriptors
@@ -266,8 +264,9 @@ fn checked<R>(
     let mut files = Vec::new();
     for ((path, text), parsed) in texts.iter().zip(&parsed) {
         refuse_eval(path, text, parsed)?;
-        front.extend(front::functions_of(path, &parsed.program));
-        files.push(check::File::new(&arena, parsed, path, text)?);
+        let file = check::File::new(&arena, parsed, path, text)?;
+        front.extend(front::functions_of(path, file.semantic(), &file.tables));
+        files.push(file);
     }
     // A module crate's own Rust part is built with its library: no fingerprint holds it.
     let own = rust::specifier(&module.name);
@@ -277,7 +276,7 @@ fn checked<R>(
         .cloned()
         .collect();
     typed_against.sort_by(|a, b| a.module.cmp(&b.module));
-    let mut cx = check::Ctx::new(files, &front, &module.contracts, &module.provides);
+    let mut cx = check::Ctx::new(files, &front, &module.contracts);
     // The functions the Rust part calls are typed by its declarations, as a compiled caller
     // types a helper.
     let declared = rust.map_or(&[][..], |r| &r.exports[..]);
@@ -324,6 +323,9 @@ fn checked<R>(
             .collect(),
         ts,
         exports,
+        apis: (cx.files.iter().flat_map(|f| &f.tables))
+            .filter_map(|d| d.table.as_ref().ok().cloned())
+            .collect(),
     };
     Ok(then(&cx, &typed, &m))
 }
@@ -394,6 +396,7 @@ pub fn build(manifest: &str) -> Result<(), String> {
     let var =
         |k: &str| std::env::var(k).map_err(|_| format!("`{k}` is not set: run from build.rs"));
     let root = PathBuf::from(var("CARGO_MANIFEST_DIR")?);
+    let path = root.join(manifest);
     let out = PathBuf::from(var("OUT_DIR")?);
     println!("cargo:rerun-if-env-changed=LUNA_CONTRACTS");
     println!("cargo:rerun-if-env-changed=LUNA_FEATURE_TAGS");
@@ -408,7 +411,7 @@ pub fn build(manifest: &str) -> Result<(), String> {
                 .into_iter()
                 .map(str::to_string)
                 .collect();
-            if let Some(project) = project_file(&root) {
+            if let Some(project) = path.parent().and_then(project_file) {
                 println!("cargo:rerun-if-changed={}", project.display());
                 tags.extend(project_tags(project)?);
             }
@@ -417,13 +420,7 @@ pub fn build(manifest: &str) -> Result<(), String> {
         Err(e) => return Err(format!("`LUNA_FEATURE_TAGS`: {e}")),
     };
     let src = root.join("src");
-    for line in build_at_for(
-        &root.join(manifest),
-        Some(&src),
-        &out,
-        contracts.as_deref(),
-        &tags,
-    )? {
+    for line in build_at_for(&path, Some(&src), &out, contracts.as_deref(), &tags)? {
         println!("{line}");
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -479,7 +476,6 @@ pub fn build_at_for(
         name,
         files,
         contracts,
-        provides: Vec::new(),
     })?;
     lines.extend(output.warnings.iter().map(|w| format!("cargo:warning={w}")));
     // Written only when changed, so a build that watches the files rebuilds only then.
@@ -736,23 +732,21 @@ fn manifest_fields(
         .ok_or_else(|| located("1:1: a module manifest has a `[module]` table".into()))?;
     let field = |key: &str| {
         let item = fields.get(key);
-        item.and_then(Item::as_str).ok_or_else(|| {
+        item.and_then(|v| Some((v.as_str()?, v.at))).ok_or_else(|| {
             let at = item.unwrap_or(module).at;
             located(Diagnostic::new(at, format!("`[module].{key}` takes a string")).to_string())
         })
     };
-    let name = field("name")?;
-    let script = field("script")?;
+    let (name, _) = field("name")?;
+    let (script, at) = field("script")?;
     let entry = luna_data::within(script).ok_or_else(|| {
-        format!(
-            "{manifest}: `script = {script:?}` names a file outside the module's directory, \
-             where its entry must be"
-        )
+        let why = format!("`script = {script:?}` names a file outside the module's directory");
+        located(Diagnostic::new(at, why).to_string())
     })?;
     if entry.ends_with(".ts") {
-        return Err(format!(
-            "{manifest}: `{entry}` is TypeScript: compile it to JavaScript with tsc, esbuild or swc"
-        ));
+        let why =
+            format!("`{entry}` is TypeScript: compile it to JavaScript with tsc, esbuild or swc");
+        return Err(located(Diagnostic::new(at, why).to_string()));
     }
     Ok((name.to_string(), entry))
 }

@@ -5,6 +5,7 @@ use luna_js2rs::front::{Function, functions};
 use luna_js2rs::{Contract, fingerprint};
 
 const MAIN: &str = r#"import { api, capability, component, singleton, system, u32 } from "luna";
+const FrontV1 = api("t.front.v1", { minor: 0 }, {});
 import { half } from "./util";
 
 export const Counter = component("t.front::Counter", { value: u32 });
@@ -21,7 +22,7 @@ export function load() {
     },
   });
   capability({ id: "t_front.get", effects: "read_only" }, (cx) => ({ v: half(LIMIT), input }));
-  api.provide("t.front.v1", {
+  api.provide(FrontV1, {
     value(cx, input) { return { value: clamp(input.value) }; },
   });
   function local(x) { return x + 1; }

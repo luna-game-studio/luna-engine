@@ -16,13 +16,12 @@ pub fn build(name: &str, source: &str) -> Result<luna_js2rs::testing::Built, Str
         name: name.into(),
         files: vec![("main.js".into(), source.into())],
         contracts: Vec::new(),
-        provides: Vec::new(),
     };
     luna_js2rs::testing::build(&module, &manifest(name))
 }
 
 pub fn manifest(name: &str) -> String {
-    format!("[module {name}]\nversion = \"0.1.0\"\n")
+    format!("[module]\nname = {name:?}\nversion = '0.1.0'\nscript = 'main.js'\n")
 }
 
 /// The engine the interpreted form of a module runs on, as `script.list` names it.
@@ -67,7 +66,8 @@ pub fn app_in(name: &str, source: &str, form: Run) -> App {
         _ => PathBuf::from("no-library-for-the-interpreted-form"),
     };
     luna_script::add_library(&mut app, name, Library::File(lib));
-    luna_script::load_files(&mut app, &manifest(name), "main.js", [("main.js", source)])
+    let manifest = json!({ "module": { "name": name, "version": "0.1.0", "script": "main.js" } });
+    luna_script::load_files(&mut app, &manifest.to_string(), [("main.js", source)])
         .unwrap_or_else(|e| panic!("loading `{name}`: {e}\n{source}"));
     app
 }

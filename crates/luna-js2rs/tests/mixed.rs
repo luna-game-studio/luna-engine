@@ -11,17 +11,55 @@ fn module_toml_names_the_javascript_entry_and_its_imports() {
     let write = |p: &str, t: &str| std::fs::write(dir.join(p), t).unwrap();
     write(
         "module.toml",
-        "[module]\nname = 't.source'\nversion = '0.1.0'\nscript = 'lib/entry.js'\n",
+        "[module]\nname = 't.source'\nversion = '0.1.0'\nscript = 'lib/entry.js'\n\
+         [module.when.web]\nscript = 'lib/web.js'\n",
     );
     write(
         "lib/entry.js",
         "import './helper';\nexport function load() {}\n",
     );
     write("lib/helper.js", "export const answer = 42;\n");
+    write("lib/web.js", "export function load() {}\n");
     let sources = luna_js2rs::sources(&dir.join("module.toml")).unwrap();
     assert_eq!(sources.name, "t.source");
     let files: Vec<&str> = sources.files.iter().map(|(p, _)| p.as_str()).collect();
     assert_eq!(files, ["lib/entry.js", "lib/helper.js"]);
+    let web = luna_js2rs::sources_for(&dir.join("module.toml"), &["web", "debug"]).unwrap();
+    assert_eq!(
+        web.files,
+        [("lib/web.js".into(), "export function load() {}\n".into())]
+    );
+}
+
+#[test]
+fn the_library_records_the_layout_of_a_script_api_entry() {
+    let rust = build(
+        "api",
+        r#"import { api as table, record as row, f64 as number, u32 } from "luna";
+const Input = row("t.mixed.v1::Input", { increment: u32, value: number });
+const Output = row("t.mixed.v1::Output", { value: number });
+const Reads = table("t.mixed.v1", { minor: 1 }, {
+  read: { since: 1, thread: "chunk", input: Input, output: Output },
+});
+export function load() {
+  table.provide(Reads, {
+    read(cx, { increment, value }) { return { value: value + increment }; },
+  });
+}
+"#,
+        "",
+    )
+    .unwrap();
+    assert!(rust.contains("m.js#load/api[t.mixed.v1].read"), "{rust}");
+    assert!(rust.contains(r#""kind":"api_entry""#), "{rust}");
+    assert!(
+        rust.contains(r#""api":{"minor":1,"name":"t.mixed.v1"}"#),
+        "{rust}"
+    );
+    assert!(
+        rust.contains(r#""kind":"f64","name":"value","offset":8"#),
+        "{rust}"
+    );
 }
 
 const MANIFEST: &str = "[module]\nname = 't.mixed'\nversion = '0.1.0'\nscript = 'm.js'\n";

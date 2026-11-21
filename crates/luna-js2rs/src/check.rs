@@ -21,7 +21,7 @@ use luna_js_syntax::visit::AstKind;
 use luna_js_syntax::{Arena, Parsed, Unbounded};
 use serde_json::{Value, json};
 
-use crate::decl::{Kind as FieldKind, Layout, Table};
+use crate::decl::{self, Declared, Kind as FieldKind, Layout, Table};
 use crate::ir::{
     Arith, Base, Bits, Capture, Cmd, Cmp, E, Expr, Function, Kind, N, Param, Part, S, Shape,
     Thrown, Ty, always_exits,
@@ -95,7 +95,7 @@ pub(crate) enum Reg<'a> {
         call: Span,
     },
     Api {
-        table: String,
+        table: usize,
         entry: String,
         call: Span,
     },
@@ -116,6 +116,8 @@ pub(crate) struct File<'a> {
     pub(crate) path: String,
     pub(crate) text: &'a str,
     semantic: Semantic<'a>,
+    /// The tables this file declares with `api()`.
+    pub(crate) tables: Vec<Declared>,
     /// Function nodes by their start.
     nodes: HashMap<u32, Node<'a>>,
     /// Registered callbacks by their start.
@@ -146,10 +148,12 @@ impl<'a> File<'a> {
             }
         }
         let semantic = Semantic::new(arena, parsed, path)?;
+        let tables = decl::tables(&semantic);
         let mut file = File {
             path: path.to_string(),
             text,
             semantic,
+            tables,
             nodes: HashMap::new(),
             regs: HashMap::new(),
             bound: HashMap::new(),
@@ -240,18 +244,11 @@ impl<'a> File<'a> {
                                 ));
                             }
                         }
-                        Expression::StaticMemberExpression(m)
-                            if m.property.name == "provide"
-                                && matches!(&m.object, Expression::Identifier(o) if o.name == "api") =>
-                        {
-                            if let (
-                                Some(Expression::StringLiteral(t)),
-                                Some(Expression::ObjectExpression(o)),
-                            ) = (arg(0), arg(1))
-                                && let Some(table) = t.value_str()
+                        _ => {
+                            if let Some((table, o)) =
+                                decl::provided(&self.semantic, &self.tables, c)
                             {
                                 for (entry, s) in props(o) {
-                                    let table = table.to_string();
                                     regs.push((
                                         s,
                                         Reg::Api {
@@ -263,7 +260,6 @@ impl<'a> File<'a> {
                                 }
                             }
                         }
-                        _ => {}
                     }
                 }
                 _ => {}
@@ -487,7 +483,7 @@ pub(crate) struct Ctx<'a> {
     pub(crate) funs: Vec<Fun<'a>>,
     by_start: HashMap<(usize, u32), usize>,
     contracts: &'a [Contract],
-    /// Contracts' tables, then the provided ones.
+    /// Contracts' tables, then those the module's files declare.
     tables: Vec<Table>,
     /// Record shapes: only ever added to, so an index means the same in every round.
     pub(crate) shapes: Vec<Shape>,
@@ -525,7 +521,6 @@ impl<'a> Ctx<'a> {
         files: Vec<File<'a>>,
         front: &[crate::front::Function],
         contracts: &'a [Contract],
-        provides: &[Value],
     ) -> Ctx<'a> {
         let mut funs = Vec::new();
         let mut by_start = HashMap::new();
@@ -558,7 +553,9 @@ impl<'a> Ctx<'a> {
             });
         }
         let used = contracts.iter().flat_map(|c| c.apis.iter().map(|(_, d)| d));
-        let tables = used.chain(provides).filter_map(Table::from_json).collect();
+        let declared = files.iter().flat_map(|f| f.tables.iter());
+        let declared = declared.filter_map(|d| d.table.as_ref().ok());
+        let tables = used.chain(declared).filter_map(Table::from_json).collect();
         let mut cells = Vec::new();
         for (i, file) in files.iter().enumerate() {
             for c in crate::front::cells_of(file, front) {
@@ -1468,18 +1465,23 @@ impl<'c, 'a> Fx<'c, 'a> {
         let Some(Reg::Api { table, entry, .. }) = self.fun().reg.clone() else {
             unreachable!("an entry has its registration")
         };
-        let found = self.cx.tables.iter().position(|t| t.name == table);
-        let Some(t) = found else {
+        let declared = &self.cx.files[self.fun().file].tables[table];
+        let table = &declared.name;
+        let desc = declared.table.as_ref().map_err(|why| Why {
+            reason: Reason::Construct,
+            detail: format!("serves `{table}`, {why}"),
+        })?;
+        let Some(desc) = Table::from_json(desc) else {
             return construct(format!(
                 "serves `{table}`, whose description luna does not have"
             ));
         };
-        let Some(e) = self.cx.tables[t].entries.iter().find(|e| e.name == entry) else {
+        let Some(e) = desc.entries.into_iter().find(|e| e.name == entry) else {
             return construct(format!(
                 "serves `{entry}`, which `{table}` does not describe"
             ));
         };
-        let (exclusive, input, output) = (e.exclusive, e.input.clone(), e.output.clone());
+        let (exclusive, input, output) = (e.exclusive, e.input, e.output);
         let kind = CxKind::Api { exclusive };
         self.cx_kind = Some(kind);
         let mut sig = Vec::new();
@@ -3230,20 +3232,7 @@ impl<'c, 'a> Fx<'c, 'a> {
 
     /// The `luna` function `callee` names in `file`: `component`, `api.use`, …
     fn luna_call(&mut self, file: usize, callee: &Expression) -> Option<String> {
-        let resolve = |id: &IdentifierReference| {
-            let r = id.reference_id.get()?;
-            let sym = self.cx.files[file].scoping().get_reference(r).symbol_id()?;
-            let f = &self.cx.files[file];
-            let decl = f.semantic.symbol_declaration(sym);
-            match (decl.kind(), f.semantic.nodes().parent_kind(decl.id())) {
-                (AstKind::ImportSpecifier(s), AstKind::ImportDeclaration(d))
-                    if d.source.value_str().as_deref() == Some("luna") =>
-                {
-                    Some(s.imported.name().to_string())
-                }
-                _ => None,
-            }
-        };
+        let resolve = |id: &IdentifierReference| decl::luna_name(&self.cx.files[file].semantic, id);
         match callee {
             Expression::Identifier(id) => resolve(id),
             Expression::StaticMemberExpression(m) => match &m.object {

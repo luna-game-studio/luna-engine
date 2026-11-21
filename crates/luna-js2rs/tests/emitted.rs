@@ -242,23 +242,27 @@ type Example = (&'static str, &'static str, fn(&mut App));
 const EXAMPLES: [Example; 5] = [
     (
         "counter",
-        "examples/demo/assets/modules/counter/counter.luna",
+        "examples/demo/assets/modules/counter/module.toml",
         |_| {},
     ),
     (
         "orbit",
-        "crates/luna-script/examples/orbit/orbit.luna",
+        "crates/luna-script/examples/orbit/module.toml",
         |_| {},
     ),
-    ("spin", "crates/luna-script/examples/guide/spin.luna", scene),
+    (
+        "spin",
+        "crates/luna-script/examples/guide/module.toml",
+        scene,
+    ),
     (
         "turret",
-        "crates/luna-script/examples/turret/turret.luna",
+        "crates/luna-script/examples/turret/module.toml",
         physics,
     ),
     (
         "game.combat",
-        "examples/gameplay/scripts/combat/combat.luna",
+        "examples/gameplay/scripts/combat/module.toml",
         logic,
     ),
 ];
@@ -321,7 +325,6 @@ fn the_example_modules_built_by_tsc_and_esbuild_compile_as_the_example_s_javascr
                 name: javascript.name.clone(),
                 files: vec![(entry.clone(), text)],
                 contracts: javascript.contracts.clone(),
-                provides: javascript.provides.clone(),
             });
             let emitted = emitted.unwrap();
             assert_eq!(forms(&emitted), forms(&expected), "{name} built by {tool}");
@@ -353,7 +356,6 @@ fn compile_module(files: &[(&str, &str)]) -> Output {
         name: "t.emitted".into(),
         files: files.map(|(p, t)| (p.to_string(), t.to_string())).collect(),
         contracts: Vec::new(),
-        provides: Vec::new(),
     };
     luna_js2rs::compile(&module).unwrap_or_else(|e| panic!("{e}"))
 }

@@ -13,21 +13,7 @@ fn try_compile(main: &str) -> Result<Output, String> {
         name: "t.typing".into(),
         files: vec![("main.js".into(), main.into())],
         contracts: Vec::new(),
-        provides: vec![table()],
     })
-}
-
-/// `t.typing.v1`, which the module may provide: `peek` from any chunk and `poke` from
-/// exclusive code, each taking an entity and giving a number.
-fn table() -> serde_json::Value {
-    let input = serde_json::json!({ "name": "t.typing.v1::In", "size": 8, "align": 8,
-        "fields": [{ "name": "e", "offset": 0, "kind": "entity", "count": 1 }] });
-    let output = serde_json::json!({ "name": "t.typing.v1::Out", "size": 8, "align": 8,
-        "fields": [{ "name": "v", "offset": 0, "kind": "f64", "count": 1 }] });
-    serde_json::json!({ "api": { "name": "t.typing.v1" }, "functions": [
-        { "name": "peek", "thread": "chunk", "input": input, "output": output },
-        { "name": "poke", "thread": "exclusive", "input": input, "output": output },
-    ] })
 }
 
 /// A module whose system `t.typing.step` runs `body` over `query`, with the components
@@ -442,10 +428,17 @@ fn a_record_that_is_only_read_stays_a_value() {
 #[test]
 fn an_input_record_written_through_another_name_is_one_object_of_the_heap() {
     let out = compile(
-        r#"import { api } from "luna";
+        r#"import { api, entity, f64, record } from "luna";
+
+const In = record("t.typing.v1::In", { e: entity });
+const Out = record("t.typing.v1::Out", { v: f64 });
+const TypingV1 = api("t.typing.v1", { minor: 0 }, {
+  peek: { since: 0, thread: "chunk", input: In, output: Out },
+  poke: { since: 0, thread: "exclusive", input: In, output: Out },
+});
 
 export function load() {
-  api.provide("t.typing.v1", {
+  api.provide(TypingV1, {
     peek(cx, input) {
       return { v: input.e };
     },
@@ -907,7 +900,7 @@ fn a_module_is_typed_from_contract_files_without_an_app() {
     drop(app);
 
     let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let manifest = workspace.join("examples/gameplay/scripts/combat/combat.luna");
+    let manifest = workspace.join("examples/gameplay/scripts/combat/module.toml");
     let out = root.join("out");
     std::fs::create_dir_all(&out).unwrap();
     let contracts = root.join(".luna-cache/contracts");
@@ -934,15 +927,15 @@ fn a_module_is_typed_from_contract_files_without_an_app() {
 
     // A module inside a project, built without a directory named, is typed against the
     // project's contract files, as a module crate's build script builds it.
-    std::fs::write(root.join("project.luna"), "[project]\nname = \"Typed\"\n").unwrap();
+    std::fs::write(root.join("luna.toml"), "[project]\nname = \"Typed\"\n").unwrap();
     let inside = root.join("scripts/combat");
     std::fs::create_dir_all(&inside).unwrap();
-    for file in ["combat.luna", "combat.js"] {
+    for file in ["module.toml", "combat.js"] {
         std::fs::copy(manifest.parent().unwrap().join(file), inside.join(file)).unwrap();
     }
     let found = root.join("found");
     std::fs::create_dir_all(&found).unwrap();
-    luna_js2rs::build_at(&inside.join("combat.luna"), None, &found, None).unwrap();
+    luna_js2rs::build_at(&inside.join("module.toml"), None, &found, None).unwrap();
     let found = std::fs::read_to_string(found.join("luna_compiled.rs")).unwrap();
     assert!(found == built, "the Rust differs");
 
@@ -960,7 +953,7 @@ fn a_module_built_without_a_contracts_directory_watches_where_its_project_keeps_
     let combat = workspace.join("examples/gameplay/scripts/combat");
     let copy = |dir: &std::path::Path| {
         std::fs::create_dir_all(dir).unwrap();
-        for file in ["combat.luna", "combat.js"] {
+        for file in ["module.toml", "combat.js"] {
             std::fs::copy(combat.join(file), dir.join(file)).unwrap();
         }
     };
@@ -970,19 +963,15 @@ fn a_module_built_without_a_contracts_directory_watches_where_its_project_keeps_
     // is typed without them, with a warning, and built again once they are.
     let project = root.join("game");
     std::fs::create_dir_all(&project).unwrap();
-    std::fs::write(
-        project.join("project.luna"),
-        "[project]\nname = \"Fresh\"\n",
-    )
-    .unwrap();
+    std::fs::write(project.join("luna.toml"), "[project]\nname = \"Fresh\"\n").unwrap();
     let inside = project.join("scripts/combat");
     copy(&inside);
     let out = root.join("out");
     std::fs::create_dir_all(&out).unwrap();
-    let lines = luna_js2rs::build_at(&inside.join("combat.luna"), None, &out, None).unwrap();
+    let lines = luna_js2rs::build_at(&inside.join("module.toml"), None, &out, None).unwrap();
     let watched = |p: std::path::PathBuf| format!("cargo:rerun-if-changed={}", p.display());
     assert!(
-        has(&lines, watched(project.join("project.luna"))),
+        has(&lines, watched(project.join("luna.toml"))),
         "{lines:#?}"
     );
     assert!(
@@ -997,7 +986,7 @@ fn a_module_built_without_a_contracts_directory_watches_where_its_project_keeps_
     // No project above it: the directory a project file would be in is watched.
     let alone = root.join("alone/combat");
     copy(&alone);
-    let lines = luna_js2rs::build_at(&alone.join("combat.luna"), None, &out, None).unwrap();
+    let lines = luna_js2rs::build_at(&alone.join("module.toml"), None, &out, None).unwrap();
     assert!(has(&lines, watched(alone.clone())), "{lines:#?}");
 }
 

@@ -14,7 +14,8 @@ use luna_js_syntax::visit::{AstKind, Visit, walk};
 use luna_js_syntax::{Analysis, Arena};
 
 use crate::check::File;
-use crate::sema::{self, AstNodes};
+use crate::decl::{self, Declared};
+use crate::sema::{self, AstNodes, Semantic};
 
 /// A keyed function of a script module.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,20 +93,28 @@ pub fn functions(files: &[(&str, &str)]) -> Result<Vec<Function>, String> {
         let arena = Arena::new();
         let source = sema::source(path, text)?;
         let parsed = sema::parse(&arena, &source, path)?;
-        found.extend(functions_of(path, &parsed.program));
+        let semantic = Semantic::new(&arena, &parsed, path)?;
+        let tables = decl::tables(&semantic);
+        found.extend(functions_of(path, &semantic, &tables));
     }
     Ok(found)
 }
 
-/// The keyed functions of `program`, the file at `path`, in source order.
-pub fn functions_of<'a>(path: &str, program: &'a Program<'a>) -> Vec<Function> {
+/// The keyed functions of the file at `path`, in source order.
+pub(crate) fn functions_of<'a>(
+    path: &str,
+    semantic: &Semantic<'a>,
+    tables: &[Declared],
+) -> Vec<Function> {
     let mut v = Walk {
         path: path.to_string(),
+        semantic,
+        tables,
         names: HashMap::new(),
         stack: Vec::new(),
         found: Vec::new(),
     };
-    v.visit_program(program);
+    v.visit_program(semantic.program());
     v.found
 }
 
@@ -255,8 +264,10 @@ fn early(nodes: AstNodes, load: u32, at: u32) -> bool {
 }
 
 /// Walks one file: names functions and keeps the stack of keyed functions around each node.
-struct Walk {
+struct Walk<'s, 'a> {
     path: String,
+    semantic: &'s Semantic<'a>,
+    tables: &'s [Declared],
     /// Names given to function nodes by where they appear, by the node's start.
     names: HashMap<u32, String>,
     /// The keyed functions around the node being visited, by index into `found`.
@@ -284,7 +295,7 @@ fn function_start(e: &Expression) -> Option<u32> {
     }
 }
 
-impl Walk {
+impl Walk<'_, '_> {
     /// Starts a keyed function named `name` inside the innermost keyed one.
     fn enter(&mut self, name: &str, span: Span) {
         let mut key = self
@@ -315,7 +326,7 @@ impl Walk {
     }
 }
 
-impl<'a> Visit<'a> for Walk {
+impl<'a> Visit<'a> for Walk<'_, 'a> {
     fn visit_call_expression(&mut self, it: &'a CallExpression<'a>) {
         let arg = |k: usize| it.arguments.get(k).and_then(Argument::as_expression);
         match &it.callee {
@@ -352,17 +363,12 @@ impl<'a> Visit<'a> for Walk {
                     self.names.insert(start, format!("capability[{id}]"));
                 }
             }
-            Expression::StaticMemberExpression(m)
-                if m.property.name == "provide"
-                    && matches!(&m.object, Expression::Identifier(o) if o.name == "api") =>
-            {
-                if let (Some(table), Some(Expression::ObjectExpression(o))) =
-                    (arg(0).and_then(literal), arg(1))
-                {
+            _ => {
+                if let Some((table, o)) = decl::provided(self.semantic, self.tables, it) {
+                    let table = &self.tables[table].name;
                     self.properties(o, &format!("api[{table}]"));
                 }
             }
-            _ => {}
         }
         walk::walk_call_expression(self, it);
     }
