@@ -56,6 +56,7 @@ impl Module for UiKitModule {
                 "registering the tab container arranger".into(),
             ));
         }
+        let tab_positions = tabs::SELECTED_POSITIONS.own(registry, Some(Default::default()));
         let mut spin_inputs = spin::SpinInputs::default();
         let mut cursor = events::cursor(registry);
         ctx.add_system(Stage::Update, "luna.ui_kit.update", move |registry| {
@@ -81,7 +82,7 @@ impl Module for UiKitModule {
             menu_buttons::sync(registry);
             spin_inputs.sync(registry);
             split_inputs.sync(registry);
-            tabs::sync(registry);
+            tabs::sync(registry, &tab_positions);
         });
         Ok(())
     }
