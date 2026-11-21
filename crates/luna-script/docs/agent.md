@@ -6,7 +6,7 @@ refs = ["docs.search", "script.describe", "script.eval"]
 +++
 
 Read and change the running engine with a few lines of JavaScript instead of one capability call per
-step.
+step. The App enables this debugger with `ScriptSettings.eval = 1`.
 
 1. Find the module, component or API table you need with `docs.search` (the bridge's `luna_search`).
 2. Call `script.describe` with its `module`, `component`, `channel` or `api` to get its TypeScript
@@ -15,8 +15,8 @@ step.
    types; the code you run is JavaScript.
 3. Call `script.eval` with JavaScript code: import handles from the contract modules
    (`import { Transform } from "luna.scene"`), read and write through `luna.registry`, call tables
-   with `luna.api(name)` and capabilities with `luna.invoke(id, args)`, and `return` what you want
-   to see. Writes apply at once; frames run between evals.
+   with `luna.api(name)` and capabilities in every area with `luna.invoke(id, args)`.
+   Use `return` for what you want to see. Writes apply at once. Frames run between evals.
 4. On an error, the message names the status and the line of your code; `console.log` lines come
    back in `logs`.
 

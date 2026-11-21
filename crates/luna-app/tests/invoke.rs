@@ -1,6 +1,7 @@
 use luna_app::{
-    App, CapError, CapabilityDesc, Effects, InvokeResult, Module, ModuleContext, ModuleError,
-    ModuleManifest, ModuleState, catalog_async, catalog_version, invoke_async, invoke_result,
+    App, CapError, CapabilityDesc, Effects, InvokeRequest, InvokeResult, Module, ModuleContext,
+    ModuleError, ModuleManifest, ModuleState, catalog_async, catalog_version, invoke_async,
+    invoke_result,
 };
 use luna_ecs::{Component, Registry, Stage};
 use serde_json::{Value, json};
@@ -165,6 +166,159 @@ fn a_failing_invocation_posts_its_error() {
     assert_eq!(id, "victim.gte");
     assert!(suggestions.contains(&"victim.get".to_string()));
     assert!(matches!(&got[1].1, Err(CapError::InvalidArgs(m)) if m.contains("snapshot")));
+}
+
+#[test]
+fn a_native_capability_cannot_queue_an_invocation_for_a_sandboxed_caller() {
+    let mut app = app();
+    app.with_module("test.victim", |ctx| {
+        ctx.capability(
+            CapabilityDesc::new("victim.disable.queue", Effects::Mutating),
+            |app, _| {
+                let ticket = invoke_async(
+                    &mut app.registry,
+                    "module.disable",
+                    json!({ "name": "test.victim" }),
+                )?;
+                Ok(json!(ticket))
+            },
+        )
+    })
+    .unwrap()
+    .unwrap();
+    let pending = invoke_async(&mut app.registry, "victim.get", json!({})).unwrap();
+
+    let denied = app
+        .invoke_for_sandboxed_script("victim.disable.queue", json!({}), &["victim".into()])
+        .unwrap_err();
+    assert!(matches!(denied, CapError::Denied(_)), "{denied}");
+    assert!(denied.message().contains("InvokeRequest"), "{denied}");
+    assert_eq!(results_of_next_frame(&mut app), vec![pending]);
+    assert_eq!(app.module_state("test.victim"), Some(ModuleState::Enabled));
+
+    let next = app.invoke("victim.disable.queue", json!({})).unwrap();
+    assert_eq!(next, pending + 1);
+    assert_eq!(results_of_next_frame(&mut app), vec![pending + 1]);
+    assert_eq!(app.module_state("test.victim"), Some(ModuleState::Disabled));
+}
+
+#[test]
+fn a_trusted_module_can_declare_future_queued_invocations_during_a_sandboxed_call() {
+    let mut app = App::new();
+    app.add_module(luna_script::ScriptHost).unwrap();
+    let manifest = r#"{
+        "module": { "name": "test.trusted", "version": "1.0.0", "script": "main.js" },
+        "requires": { "luna.core": "*" }
+    }"#;
+    let script = r#"
+        import { system } from "luna";
+        import { InvokeRequest } from "luna.core";
+        export function load() {
+          system({ name: "test.trusted.run", sends: [InvokeRequest], run() {} });
+        }
+    "#;
+    luna_script::load_files(&mut app, manifest, [("main.js", script)]).unwrap();
+    app.disable_module("test.trusted").unwrap();
+
+    app.invoke_for_sandboxed_script(
+        "module.enable",
+        json!({ "name": "test.trusted" }),
+        &["module".into()],
+    )
+    .unwrap();
+    assert_eq!(app.module_state("test.trusted"), Some(ModuleState::Enabled));
+}
+
+#[test]
+fn a_command_buffer_cannot_fill_the_invoke_queue_during_a_sandboxed_call() {
+    let mut app = app();
+    app.with_module("test.victim", |ctx| {
+        ctx.capability(
+            CapabilityDesc::new("victim.disable.buffer", Effects::Mutating),
+            |app, _| {
+                let channel = app.registry.channel_id(InvokeRequest::NAME).unwrap();
+                let mut commands = app.registry.commands();
+                commands.send_event(
+                    channel,
+                    &0u64.to_ne_bytes(),
+                    br#"{"id":"module.disable","args":{"name":"test.victim"}}"#,
+                );
+                commands.apply(&mut app.registry);
+                Ok(Value::Null)
+            },
+        )
+    })
+    .unwrap()
+    .unwrap();
+
+    app.invoke_for_sandboxed_script("victim.disable.buffer", json!({}), &["victim".into()])
+        .unwrap();
+    assert!(results_of_next_frame(&mut app).is_empty());
+    assert_eq!(app.module_state("test.victim"), Some(ModuleState::Enabled));
+}
+
+#[test]
+fn a_snapshot_cannot_fill_the_invoke_queue_during_a_sandboxed_call() {
+    let mut saved = App::new();
+    invoke_async(
+        &mut saved.registry,
+        "module.disable",
+        json!({ "name": "test.victim" }),
+    )
+    .unwrap();
+    let snapshot = saved.registry.snapshot(true);
+    let mut app = app();
+    app.with_module("test.victim", |ctx| {
+        ctx.capability(
+            CapabilityDesc::new("victim.restore", Effects::Destructive),
+            move |app, _| {
+                app.registry.restore(&snapshot)?;
+                Ok(Value::Null)
+            },
+        )
+    })
+    .unwrap()
+    .unwrap();
+
+    let denied = app
+        .invoke_for_sandboxed_script("victim.restore", json!({}), &["victim".into()])
+        .unwrap_err();
+    assert!(matches!(denied, CapError::Denied(_)), "{denied}");
+    assert!(denied.message().contains("InvokeRequest"), "{denied}");
+    assert!(results_of_next_frame(&mut app).is_empty());
+    assert_eq!(app.module_state("test.victim"), Some(ModuleState::Enabled));
+}
+
+#[test]
+fn a_sandboxed_invocation_keeps_the_queue_blocked_through_fault_cleanup() {
+    struct Faulting;
+
+    impl Module for Faulting {
+        fn manifest(&self) -> ModuleManifest {
+            ModuleManifest::new("test.faulting", "1.0.0")
+        }
+
+        fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+            ctx.capability(
+                CapabilityDesc::new("faulting.invoke", Effects::Mutating),
+                |_, _| panic!("a capability fault"),
+            )
+        }
+
+        fn unload(&mut self, registry: &mut Registry) {
+            let _ = invoke_async(registry, "module.disable", json!({ "name": "test.victim" }));
+        }
+    }
+
+    let mut app = app();
+    app.add_module(Faulting).unwrap();
+    let fault = app.invoke_for_sandboxed_script("faulting.invoke", json!({}), &["faulting".into()]);
+    assert!(matches!(fault, Err(CapError::Panic(_))), "{fault:?}");
+    assert!(results_of_next_frame(&mut app).is_empty());
+    assert_eq!(app.module_state("test.victim"), Some(ModuleState::Enabled));
+
+    let trusted = invoke_async(&mut app.registry, "victim.get", json!({})).unwrap();
+    assert_eq!(results_of_next_frame(&mut app), vec![trusted]);
 }
 
 #[test]

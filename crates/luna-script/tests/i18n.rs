@@ -45,9 +45,8 @@ const AR: &str = r#"
 text = "النتيجة: {points}"
 "#;
 
-/// The module's manifest; switching the language writes `luna.i18n`'s settings, which its
-/// grants open.
-const MANIFEST: &str = "[module]\nname = \"game.hud\"\nversion = \"0.1.0\"\nscript = \"hud.js\"\ngrants.registry_write = [\"luna.i18n\"]\n\n\
+/// The trusted HUD's manifest.
+const MANIFEST: &str = "[module]\nname = \"game.hud\"\nversion = \"0.1.0\"\nscript = \"hud.js\"\n\n\
                         [requires]\n\"luna.i18n\" = \"*\"\n";
 
 const SCRIPT: &str = r#"
@@ -352,8 +351,13 @@ fn non_finite_numbers_and_negative_zero_give_the_rust_result() {
 }
 
 #[test]
-fn set_language_needs_the_grant_that_opens_luna_i18n_s_settings() {
+fn only_a_sandboxed_script_needs_a_grant_to_switch_the_language() {
     let mut app = app("grant");
+    let host = app.registry.find_singleton(luna_script::MODULE).unwrap();
+    app.registry
+        .get_mut::<luna_script::ScriptSettings>(host)
+        .unwrap()
+        .trust = luna_script::TRUST_NONE;
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("script-i18n-grant-none");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -385,22 +389,14 @@ export function load() {
 }
 
 #[test]
-fn script_eval_switches_the_language_only_with_the_grant() {
-    let mut app = app("eval-grant");
+fn script_eval_switches_the_language() {
+    let mut app = app("eval");
     let e = app.registry.find_singleton(luna_script::MODULE).unwrap();
     app.registry
         .get_mut::<luna_script::ScriptSettings>(e)
         .unwrap()
         .eval = 1;
-    let b = app.registry.blob_id(luna_script::EVAL_GRANTS).unwrap();
-    let policy = |w: &[&str]| json!({ "registry_write": w }).to_string().into_bytes();
     let code = json!({ "code": r#"import { i18n } from "luna"; return i18n.setLanguage("ar");"# });
-    app.registry.set_blob(e, b, policy(&[]));
-    let err = app.invoke("script.eval", code.clone()).unwrap_err();
-    assert_eq!(err.status(), status::DENIED, "{err:?}");
-    app.update();
-    assert_eq!(luna_i18n::language(&app.registry), "en");
-    app.registry.set_blob(e, b, policy(&["luna.i18n"]));
     assert_eq!(app.invoke("script.eval", code).unwrap()["value"], "ar");
     app.update();
     assert_eq!(luna_i18n::language(&app.registry), "ar");

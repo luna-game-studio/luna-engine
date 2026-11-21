@@ -10,7 +10,7 @@ use crate::docs::{DocStore, Text};
 use crate::hot::{HotModule, Source};
 use crate::module::{EnableHook, Foreign, names_match};
 use crate::{
-    Api, Build, CapError, CapabilityRegistry, Contract, Grants, Module, ModuleContext, ModuleError,
+    Api, Build, CapError, CapabilityRegistry, Contract, Module, ModuleContext, ModuleError,
     ModuleExports, ModuleInfo, ModuleManifest, ModuleState, Plugin,
 };
 
@@ -82,6 +82,9 @@ pub struct App {
     pub(crate) docs: DocStore,
     /// Where the invoke boundary stopped reading queued invocations.
     pub(crate) requests: EventCursor,
+    /// The allowed areas of each sandboxed caller in the current capability call stack.
+    sandbox_invocations: Vec<Vec<String>>,
+    eval_running: bool,
 }
 
 impl Default for App {
@@ -98,7 +101,7 @@ fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
 }
 
 /// How many components, channels and blobs `registry` has registered.
-fn registered(registry: &Registry) -> [usize; 3] {
+pub(crate) fn registered(registry: &Registry) -> [usize; 3] {
     let channels = (0..).take_while(|&i| registry.channel_desc(ChannelId(i)).is_some());
     [
         registry.components().count(),
@@ -148,6 +151,8 @@ impl App {
                 channel: ChannelId(0),
                 next: 0,
             },
+            sandbox_invocations: Vec::new(),
+            eval_running: false,
         };
         app.apis.publish(&app.registry);
         app.add_module(CoreModule)
@@ -494,15 +499,15 @@ impl App {
     }
 
     /// The components and channels of other modules that module `i`'s grants do not open.
-    fn foreign(&self, i: usize) -> Foreign {
-        self.foreign_to(&self.modules[i].manifest.grants, Some(i))
-    }
-
-    /// The components and channels of every module but `except` that `grants` do not open.
-    pub(crate) fn foreign_to(&self, grants: &Grants, except: Option<usize>) -> Foreign {
+    fn foreign(&self, i: usize) -> Option<Foreign> {
+        let rec = &self.modules[i];
+        if !rec.module.sandboxed() {
+            return None;
+        }
+        let grants = &rec.manifest.grants;
         let mut f = Foreign::default();
         let others = self.modules.iter().enumerate();
-        for (_, rec) in others.filter(|(j, _)| Some(*j) != except) {
+        for (_, rec) in others.filter(|(j, _)| *j != i) {
             let owner = &rec.manifest.name;
             if !grants.registry_write.contains(owner) {
                 let gpu = &rec.manifest.open_to_gpu;
@@ -519,7 +524,7 @@ impl App {
             let ids = channels.filter_map(|n| self.registry.channel_id(n));
             f.channels.extend(ids.map(|id| (id, owner.clone())));
         }
-        f
+        Some(f)
     }
 
     fn is_enabled(&self, name: &str) -> bool {
@@ -892,28 +897,91 @@ impl App {
         result
     }
 
+    /// A sandboxed script's call. Its granted areas apply to every capability on the stack.
+    /// The invoke request channel stays blocked through the call and its cleanup.
+    pub fn invoke_for_sandboxed_script(
+        &mut self,
+        id: &str,
+        args: Value,
+        areas: &[String],
+    ) -> Result<Value, CapError> {
+        let previous = self
+            .registry
+            .replace_blocked_event_channel(Some(self.requests.channel));
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let mut result = self.invoke_with_grants(id, args, Some(areas));
+            self.capabilities.for_scripts(id, &mut result);
+            result
+        }));
+        self.registry.replace_blocked_event_channel(previous);
+        result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    }
+
     /// Runs the capability `id` with JSON arguments. A handler that panics faults its module
     /// and returns [`CapError::Panic`]; an error it returns does not.
     pub fn invoke(&mut self, id: &str, args: Value) -> Result<Value, CapError> {
-        let Some(handler) = self.capabilities.handler(id) else {
+        self.invoke_with_grants(id, args, None)
+    }
+
+    fn invoke_with_grants(
+        &mut self,
+        id: &str,
+        args: Value,
+        areas: Option<&[String]>,
+    ) -> Result<Value, CapError> {
+        let target = self.capabilities.handler(id);
+        let canonical = target.as_ref().map_or(id, |(d, _)| d.id.as_str());
+        let is_eval = canonical == "script.eval";
+        if is_eval {
+            if areas.is_some() || !self.sandbox_invocations.is_empty() {
+                return Err(CapError::Denied(
+                    "a sandboxed module may not invoke `script.eval`".into(),
+                ));
+            }
+            if self.eval_running {
+                return Err(CapError::Denied(
+                    "script.eval does not invoke `script.eval`".into(),
+                ));
+            }
+        }
+        let area = canonical.split('.').next().unwrap_or(canonical);
+        let mut grants = self
+            .sandbox_invocations
+            .iter()
+            .map(Vec::as_slice)
+            .chain(areas);
+        if grants.any(|granted| !granted.iter().any(|a| a == area)) {
+            return Err(CapError::Denied(format!(
+                "invokes `{canonical}`, whose area `{area}` a sandboxed caller's grants.invoke does not list"
+            )));
+        }
+        let Some((desc, handler)) = target else {
             return Err(CapError::Unknown {
                 id: id.to_string(),
                 suggestions: self.capabilities.closest(id, 3),
             });
         };
-        let owner = self.capabilities.get(id).map(|d| d.module.clone());
+        let owner = desc.module.clone();
         // One tick for every write of the invocation, unless it runs inside a system's run.
         let outer = self.registry.in_run();
         if !outer {
             self.registry.begin_run();
         }
+        let sandbox_depth = self.sandbox_invocations.len();
+        if let Some(areas) = areas {
+            self.sandbox_invocations.push(areas.to_vec());
+        }
+        let was_evaluating = self.eval_running;
+        self.eval_running |= is_eval;
         let r = catch_unwind(AssertUnwindSafe(|| handler(self, args)));
+        self.eval_running = was_evaluating;
+        self.sandbox_invocations.truncate(sandbox_depth);
         if !outer {
             self.registry.end_run();
         }
         let r = r.unwrap_or_else(|p| {
             let why = format!("capability `{id}` panicked: {}", panic_text(&*p));
-            if let Some(i) = owner.and_then(|o| self.index(&o).ok()) {
+            if let Ok(i) = self.index(&owner) {
                 self.fault(i, &why);
             }
             Err(CapError::Panic(why))

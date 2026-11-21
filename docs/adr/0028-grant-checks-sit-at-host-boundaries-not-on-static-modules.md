@@ -1,5 +1,7 @@
 # Grant checks sit where a host boundary exists, so a static module's systems are not checked
 
+Superseded by [ADR 0058](0058-grants-apply-only-to-sandboxed-modules.md).
+
 The `SystemDesc` a Module registers is checked against its Grants only where the Module's code
 reaches the engine through a host: the Host API adapters of a Hot Module and the Script Host of a
 Script Module. A static Module's systems are registered unchecked, and that stays. The line is

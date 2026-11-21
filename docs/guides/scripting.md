@@ -1,6 +1,6 @@
 # Scripting guide
 
-Write a script module in JavaScript, or use your own tool to build JavaScript from TypeScript (§17). Script modules use the same lifecycle, data contracts, API tables and grants as Rust modules. [Module authoring](module-authoring.md)
+Write a script module in JavaScript, or use your own tool to build JavaScript from TypeScript (§17). Script modules use the same lifecycle, data contracts and API tables as Rust modules. [Module authoring](module-authoring.md)
 
 The guide shows the tested `game.spin`, `game.turret`, `example.orbit`, `example.counter_js`, and `game.combat` examples.
 
@@ -40,7 +40,6 @@ name = "game.spin"
 version = "0.1.0"
 script = "spin.js"
 # Transform is an input of luna.scene.
-grants.registry_write = ["luna.scene"]
 # Applied when luna.script sandboxes its script modules.
 limits.timeout_ms = 30_000
 limits.memory_mb = 16
@@ -116,7 +115,7 @@ Names follow `<module>::<Type>`; no file lists them again. A script can register
 
 ## 5. Systems and chunks
 
-`system(desc)` takes every field of a declared system: `name`, `stage` (`startup`, `first`, `pre_update`, `fixed`, `update`, `post_update`, `render`, `last`), `labels`, `before`, `after`, `query: { read, write, writeMarked, with, without, changed }`, `reads` and `writes` (components touched beyond the query, singleton components included), `blobReads`, `blobWrites`, `sends`, `readsEvents`, `parallel` and `run`. It is checked against the module's grants and registered like any declared system, so `schedule.list` shows it and the access guard checks it. Order against other modules uses their labels (`after: ["luna.physics.events"]`), never their system names.
+`system(desc)` takes every field of a declared system: `name`, `stage` (`startup`, `first`, `pre_update`, `fixed`, `update`, `post_update`, `render`, `last`), `labels`, `before`, `after`, `query: { read, write, writeMarked, with, without, changed }`, `reads` and `writes` (components touched beyond the query, singleton components included), `blobReads`, `blobWrites`, `sends`, `readsEvents`, `parallel` and `run`. The host checks ownership and checks grants for sandboxed modules. The scheduler uses the declaration and `schedule.list` shows it. The debug access guard catches undeclared access. Order against other modules uses their labels (`after: ["luna.physics.events"]`), never their system names.
 
 `run(chunk)` is called once per chunk of rows, never per entity. A chunk has `len`, `entity(i)`, `dt` and `step` (`FixedTime` in the fixed stage, else `Time` and the frame count), `read(C)` and `write(C)` for the query's terms, `get(e, C)` for a component in `reads`, `events(ch, since)` for a channel in `readsEvents`, `blob(e, b)`, `send(ch, record)` for a channel in `sends`, and `commands` (`spawn`, `insert`, `remove`, `despawn`, `attach`, `detach`, `setBlob`), applied after the system's last chunk. Anything the declaration does not list is `DENIED` and faults the module, even if the script catches the thrown status.
 
@@ -213,7 +212,7 @@ Rust modules call a script's table through a `luna_app::api!` declaration of it 
 
 ## 8. Capabilities
 
-Plain data edits and API entries need no capability: agents reach every component through `luna.registry` and every entry through `luna.api(name)` in `script.eval`. Register one only for what eval cannot do from inside the invoke boundary (module-authoring §7). `capability(desc, handler)` takes the descriptor (`id`, `summary`, `effects`, `args` as a JSON schema or the short form `{ name: type }`, `examples`) and a handler of `cx` and the arguments; `cx.registry.get` reads, `cx.commands` and `cx.send` are checked against the module's grants, `cx.api(table)` returns a wrapper `load` made, and `cx.invoke(id, args)` runs another capability whose area the manifest's `grants.invoke` names. The returned value is the result; a thrown `luna.Status` is the error:
+Plain data edits and API entries need no capability: agents reach every component through `luna.registry` and every entry through `luna.api(name)` in `script.eval`. Register one only for what eval cannot do from inside the invoke boundary (module-authoring §7). `capability(desc, handler)` takes the descriptor (`id`, `summary`, `effects`, `args` as a JSON schema or the short form `{ name: type }`, `examples`) and a handler of `cx` and the arguments; `cx.registry.get` reads, `cx.commands` and `cx.send` apply the module's access rules, `cx.api(table)` returns a wrapper `load` made, and `cx.invoke(id, args)` runs another capability. For sandboxed modules, `grants.invoke` must open every capability area reached, including through nested calls. The returned value is the result; a thrown `luna.Status` is the error:
 
 ```js
   capability({
@@ -251,15 +250,18 @@ Trust is the App's policy, never something a module declares. `luna-script::Scri
 
 | | trusted | sandboxed |
 |---|---|---|
-| grants | what the manifest asks for | the same, except `modules` and `io_write` |
-| checks | every call against the declaration, grants and ownership | the same |
+| grants | omitted | the manifest's grants, with `modules` and `io_write` cleared |
+| checks | declared access and ownership | declared access, ownership and grants |
 | limits | The game controls its frame budget. | The manifest sets `limits.timeout_ms` per V8 call (30,000 ms by default) and `limits.memory_mb` per isolate (64 MiB by default). The host also limits stack use and gives each module 1 MiB for new Registry names. |
 | execution engine | V8 natively and the browser's JavaScript engine on the web | native V8 |
 
-`ScriptSettings.eval = 1` enables debug evaluation. Native `script.eval` uses V8 with its own
-deadline of 60,000 ms and heap limit of 64 MiB by default. Web eval runs synchronously in a
-browser script realm with the same host grants and the browser's execution limits. Serve web
-projects that use scripts with `ScriptSettings.trust = 0`.
+Sandboxed modules cannot send to `luna-app::InvokeRequest` or invoke `script.eval`.
+
+`ScriptSettings.eval` defaults to 0. Set it to 1 to enable full host access for debug
+evaluation. Eval can edit inputs and outputs, send to any channel and invoke every
+capability area. Native V8 defaults to a 60,000 ms deadline and a 64 MiB heap limit.
+Web eval runs synchronously within the browser's execution limits. Use
+`ScriptSettings.trust = 0` for web projects that load script modules.
 
 Script systems with substantial per-frame work can ship as compiled libraries (§16).
 Batch per-frame work into systems over many rows. A host call per row (`chunk.get` or an API
@@ -329,7 +331,7 @@ fn the_guide_module_keeps_the_module_contract_and_passes_its_tests() {
 }
 ```
 
-Test files run with every grant. `cargo test --workspace` covers V8. The web demo's
+Test files have full host access. `cargo test --workspace` covers V8. The web demo's
 `script_tests` export runs the examples' tests in the browser through `browser_smoke.py`.
 The tests compare snapshot hashes at one and eight threads for parallel systems and across
 JavaScript engines for a `platform` module.

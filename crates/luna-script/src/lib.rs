@@ -63,13 +63,6 @@ pub const MODULE: &str = "luna.script";
 /// The blob on the `luna.script` singleton that holds each script module's entry, backend,
 /// trust and last error, as a JSON object by module name.
 pub const SCRIPTS: &str = "luna-script::scripts";
-/// The blob on the `luna.script` singleton that holds the policy's eval grants as JSON in the
-/// shape of a manifest's `grants`, where `*` in a list names everything: the most any
-/// `script.eval` gets. Without it, an eval may write every module's inputs, send to every
-/// channel and invoke the read-only capabilities of every area but `module`; a capability
-/// that changes the engine is invoked only when the eval's grants name its area.
-pub const EVAL_GRANTS: &str = "luna-script::eval_grants";
-
 /// Script modules are trusted, as a game's own scripts are: no limits.
 pub const TRUST_OWN: u32 = 0;
 /// Every script module is sandboxed: its `limits` apply, and it gets neither the `modules`
@@ -125,7 +118,6 @@ impl Module for ScriptHost {
         let registry = ctx.registry();
         registry.register::<ScriptSettings>();
         registry.register_blob(SCRIPTS);
-        registry.register_blob(EVAL_GRANTS);
         registry.register_blob(LIBRARIES);
         if registry.get::<ScriptSettings>(e).is_none() {
             registry.insert(e, (ScriptSettings::default(),));
@@ -215,14 +207,14 @@ It may import `luna` and the contract module of any of the App's modules (enable
 
 - `luna.registry`: `get(e, C)` (the fields, or undefined), `query(C, ...)` (entities with all of them; none given, every entity), `events(ch, since)`, `blob(e, b)`, `singleton(name)`, `symbol(name)`, `symbolName(id)`, and writes applied at once: `spawn([[C, values], ...])`, `insert(e, C, values)`, `set(e, C, values)` (the given fields of a component the entity has), `remove`, `despawn`, `attach`, `detach`, `setBlob`, `send(ch, record)`.
 - `luna.api(table)`: a wrapper over any API table an enabled module provides (its name or a contract module's constant), exclusive entries included: `luna.api("luna.physics.query.v1").raycast({ ... })`.
-- `luna.invoke(id, args)`: runs a capability and returns its result. Read-only capabilities of any area the grants open; a mutating or destructive one only when the grants name its area in `invoke` (`"grants": {"invoke": ["physics"]}`; `*` does not count); never `script.eval` itself. `ecs.snapshot.restore` is refused, since it replaces Registry data the grants cannot check.
+- `luna.invoke(id, args)`: runs a capability and returns its result. Every area is available, including `module` and `ecs`. Recursive calls to `script.eval` return `DENIED`.
 - `luna.Status`: the error type of a failed host call.
 
-Grants: `grants` (a manifest's `grants`: `registry_write` and `send` by owner module and channel, `invoke` by capability area, `*` for all) intersected with the policy's eval grants, the blob `luna-script::eval_grants`; without `grants`, the policy's. Writes to outputs and managed components are refused as for every module.
+Eval can write module inputs and outputs and send to every channel. Use Registry operations such as `attach` to edit managed data.
 
 Native eval applies `timeout_ms` (default 60,000) and `memory_mb` (default 64) to the V8 call. Browser eval uses the browser's execution limits. The source parsing budget uses `memory_mb` on either target. A reached limit ends the call with `LIMIT`. Writes made before that stay. The result is `{ value, logs }`: `value` is `JSON.stringify` of what the code returned (entities are numbers, BigInts strings, `undefined` null); `logs` holds the first 1,000 `console` lines (`warn: ` and `error: ` lines prefixed). An exception fails the call with its message and the code's line; a thrown `luna.Status` fails it with that status.
 
-Errors: `DENIED`: eval is off, or the code writes, sends or invokes outside its grants; `INVALID`: a syntax error, an import of a module that is not enabled, or bad arguments of a host call; `LIMIT`: a deadline or memory limit was reached; `PANIC`: the code threw an exception."#
+Errors include `DENIED` when eval is off or calls itself, `INVALID` for syntax errors, unknown imports or bad host call arguments, `LIMIT` when a deadline or memory limit is reached, and `PANIC` when the code throws an exception."#
                     .into(),
                 keywords: vec![
                     "script".into(),
@@ -241,7 +233,6 @@ Errors: `DENIED`: eval is off, or the code writes, sends or invokes outside its 
                                         "description": "Native V8 execution deadline in milliseconds." },
                         "memory_mb": { "type": "integer", "minimum": 1, "default": 64,
                                        "description": "Source parsing budget and native V8 heap limit in MiB." },
-                        "grants": { "type": "object", "description": "The grants it asks for, within the policy's." },
                     },
                     "required": ["code"],
                 }),

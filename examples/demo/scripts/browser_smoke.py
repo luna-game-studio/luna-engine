@@ -725,8 +725,8 @@ def check_script(bridge, browser):
     report["evals"] = evals
     if evals.get("spawn") != {"value": [1, 2, 3], "logs": ["warn: spawned"]}:
         raise RuntimeError(f"script.eval value and logs in Chrome: {evals}")
-    if evals.get("denied", {}).get("status") != -4:
-        raise RuntimeError(f"script.eval write grants in Chrome: {evals}")
+    if evals.get("recursive", {}).get("status") != -4:
+        raise RuntimeError(f"recursive script.eval in Chrome: {evals}")
     if "a promise was still pending" not in evals.get("pending", {}).get("error", ""):
         raise RuntimeError(f"script.eval awaiting a promise in Chrome: {evals}")
 
