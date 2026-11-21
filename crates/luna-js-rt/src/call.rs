@@ -127,29 +127,32 @@ const TRAMPOLINE_COST: u32 = MAX_RECURSION / MAX_NESTED;
 thread_local! {
     static NESTED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static RECURSION: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-    /// The lowest address of this thread's stack, once looked up; `None` inside where the
-    /// platform does not say.
-    static STACK_END: std::cell::Cell<Option<Option<usize>>> = const { std::cell::Cell::new(None) };
+    /// The bounds of this thread's stack, once looked up.
+    static STACK: Option<Stack> = stack_bounds();
+}
+
+/// A native thread has a stack size. On wasm32, only the low address is known.
+#[derive(Clone, Copy)]
+struct Stack {
+    bottom: usize,
+    size: Option<usize>,
 }
 
 /// How many bytes of the current thread's stack are left below the caller's frame, where the
 /// platform says where the stack ends.
 pub fn stack_left() -> Option<usize> {
-    let end = match STACK_END.get() {
-        Some(end) => end,
-        None => {
-            let end = stack_end();
-            STACK_END.set(Some(end));
-            end
-        }
-    };
     let here = 0u8;
     let sp = std::hint::black_box(&here) as *const u8 as usize;
-    sp.checked_sub(end?)
+    STACK.with(|stack| sp.checked_sub(stack.as_ref()?.bottom))
+}
+
+/// The configured stack size of the current native thread, when the platform provides it.
+pub fn stack_size() -> Option<usize> {
+    STACK.with(|stack| stack.as_ref()?.size)
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
-fn stack_end() -> Option<usize> {
+fn stack_bounds() -> Option<Stack> {
     let mut attr = std::mem::MaybeUninit::<libc::pthread_attr_t>::uninit();
     let (mut addr, mut size) = (std::ptr::null_mut(), 0);
     // SAFETY: `pthread_getattr_np` initializes `attr`, which is read and destroyed only then.
@@ -159,12 +162,15 @@ fn stack_end() -> Option<usize> {
         }
         let r = libc::pthread_attr_getstack(attr.as_ptr(), &mut addr, &mut size);
         libc::pthread_attr_destroy(attr.as_mut_ptr());
-        (r == 0).then_some(addr as usize)
+        (r == 0).then_some(Stack {
+            bottom: addr as usize,
+            size: Some(size),
+        })
     }
 }
 
 #[cfg(target_vendor = "apple")]
-fn stack_end() -> Option<usize> {
+fn stack_bounds() -> Option<Stack> {
     // SAFETY: both read the calling thread's own attributes.
     let (top, size) = unsafe {
         let me = libc::pthread_self();
@@ -173,13 +179,19 @@ fn stack_end() -> Option<usize> {
             libc::pthread_get_stacksize_np(me),
         )
     };
-    top.checked_sub(size)
+    Some(Stack {
+        bottom: top.checked_sub(size)?,
+        size: Some(size),
+    })
 }
 
 // rustc links a wasm32 module with its stack first, from its size down to address 0.
 #[cfg(target_arch = "wasm32")]
-fn stack_end() -> Option<usize> {
-    Some(0)
+fn stack_bounds() -> Option<Stack> {
+    Some(Stack {
+        bottom: 0,
+        size: None,
+    })
 }
 
 #[cfg(not(any(
@@ -188,7 +200,7 @@ fn stack_end() -> Option<usize> {
     target_vendor = "apple",
     target_arch = "wasm32"
 )))]
-fn stack_end() -> Option<usize> {
+fn stack_bounds() -> Option<Stack> {
     None
 }
 

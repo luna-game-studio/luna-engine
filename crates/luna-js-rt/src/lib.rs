@@ -8,7 +8,8 @@ mod heap;
 
 pub use call::{
     Call, Chunk, Entity, Events, Fault, Frame, MAX_NESTED, Nested, Plain, Reader, SCRIPT_STACK,
-    STACK_MARGIN, Throw, Writer, bytes, entity_result, finish, rust_failed, stack_left, zeroed,
+    STACK_MARGIN, Throw, Writer, bytes, entity_result, finish, rust_failed, stack_left, stack_size,
+    zeroed,
 };
 pub use heap::{Heap, Held, JsArray, JsMap, JsValue, MAX_LEN, MapKey, Ref, Walk, index};
 pub use luna_script_num::{

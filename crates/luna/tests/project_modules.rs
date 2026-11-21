@@ -618,6 +618,63 @@ fn a_partial_linked_build_refreshes_rust_from_an_old_compiler() {
 }
 
 #[test]
+fn a_partial_linked_build_refreshes_other_scripts_and_their_imported_contracts() {
+    let path = partial_build_project("partial-linked-current");
+    let root = path.parent().unwrap();
+    let text = std::fs::read_to_string(&path).unwrap()
+        + "\n[module t.data]\npath = \"data/data.luna\"\nform = interpreted\n";
+    std::fs::write(&path, text).unwrap();
+    std::fs::write(
+        root.join("peer/peer.luna"),
+        WEARER[0]
+            .1
+            .replace("game.wearer", "t.peer")
+            .replace("game.armor", "t.data"),
+    )
+    .unwrap();
+    let peer = root.join("peer/peer.js");
+    let script = WEARER[1]
+        .1
+        .replace("game.wearer", "t.peer")
+        .replace("game.armor", "t.data");
+    std::fs::write(&peer, &script).unwrap();
+    std::fs::create_dir(root.join("data")).unwrap();
+    std::fs::write(
+        root.join("data/data.luna"),
+        "[module t.data]\nversion = \"0.1.0\"\ncontract.components = [t.data::Health]\n",
+    )
+    .unwrap();
+    let provider = root.join("data/data.js");
+    let data = "import { component, f32 } from \"luna\";\n\
+                export const Health = component(\"t.data::Health\", { current: f32 });\n\
+                export function load() {}\n";
+    std::fs::write(&provider, data).unwrap();
+
+    let partial = || {
+        let (ok, out) = luna_module(&path, &["build", "--linked", "t.chosen"], &[]);
+        assert!(ok && out.contains("t.peer: 1 compiled"), "{out}");
+        std::fs::read_to_string(root.join("linked-modules/src/m_luna_module_t_peer.rs")).unwrap()
+    };
+    let before = partial();
+    std::fs::write(&peer, script.replace("let total = 0", "let total = 1")).unwrap();
+    let with_source = partial();
+    assert_ne!(
+        before, with_source,
+        "the linked module must include the script edit"
+    );
+    std::fs::write(
+        &provider,
+        data.replace("{ current: f32 }", "{ max: f32, current: f32 }"),
+    )
+    .unwrap();
+    assert_ne!(
+        with_source,
+        partial(),
+        "the linked module must read the updated component layout"
+    );
+}
+
+#[test]
 fn a_partial_native_build_ignores_an_old_generated_manifest() {
     let path = partial_build_project("partial-native");
     let root = path.parent().unwrap();
@@ -678,6 +735,65 @@ fn a_linked_release_build_reads_the_release_modules_and_their_contracts() {
     }
     let (ok, out) = luna_module(&path, &["build", "--linked", "--release"], &[]);
     assert!(ok, "{out}");
+    let contract =
+        std::fs::read_to_string(root.join(".luna-cache/contracts/counter.json")).unwrap();
+    assert!(contract.contains("counter::Counter"), "{contract}");
+    let linked = std::fs::read_to_string(root.join("linked-modules/src/lib.rs")).unwrap();
+    assert!(
+        linked.contains("luna_example_hot_counter::linked()"),
+        "{linked}"
+    );
+}
+
+#[test]
+fn a_web_build_loads_the_web_release_modules_and_native_contract_providers() {
+    let path = counter_crate_project("web-release");
+    let root = path.parent().unwrap();
+    let files = [
+        (
+            "project.luna",
+            "[project]\nname = \"Web\"\n\n\
+             [when web release]\nmodules = [luna.script]\n\n\
+             [module counter]\npath = \"native/counter.luna\"\n\n\
+             [when web release]\npath = \"modules/counter/counter.luna\"\n\n\
+             [module t.reader]\npath = \"reader/reader.luna\"\nform = compiled\n",
+        ),
+        (
+            "native/counter.luna",
+            "[module counter]\nversion = \"0.0.1\"\n",
+        ),
+        ("native/counter.js", "export function load() {}\n"),
+        (
+            "reader/reader.luna",
+            "[module t.reader]\nversion = \"0.1.0\"\n\n\
+             [requires counter version=\"^0.1\"]\n",
+        ),
+        (
+            "reader/reader.js",
+            "import { Counter } from \"counter\";\nexport function load() { void Counter; }\n",
+        ),
+    ];
+    for (file, text) in files {
+        let file = root.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    let manifest = root.join("modules/counter/counter.luna");
+    let text = std::fs::read_to_string(&manifest)
+        .unwrap()
+        .replace("version = \"0.1.0\"", "version = \"0.0.1\"")
+        + "\n[when web release]\nversion = \"0.1.0\"\n";
+    std::fs::write(manifest, text).unwrap();
+    let native = luna::luna_scene::library_dir(root, "release");
+    std::fs::create_dir_all(&native).unwrap();
+    let library = native.join(luna::luna_scene::library_file("counter"));
+    std::fs::write(&library, "native release library").unwrap();
+    let (ok, out) = luna_module(&path, &["build", "--web", "--release"], &[]);
+    assert!(ok, "{out}");
+    assert!(
+        std::fs::read(&library).unwrap() == b"native release library",
+        "the web contract build overwrote the native release library"
+    );
     let contract =
         std::fs::read_to_string(root.join(".luna-cache/contracts/counter.json")).unwrap();
     assert!(contract.contains("counter::Counter"), "{contract}");
@@ -1057,7 +1173,11 @@ fn counter_crate_project(test: &str) -> PathBuf {
             ("packages/linux.luna", &package),
         ],
     );
-    let counter = path.parent().unwrap().join("modules/counter");
+    write_counter_crate(&path.parent().unwrap().join("modules/counter"));
+    path
+}
+
+fn write_counter_crate(counter: &Path) {
     for dir in ["src", "docs", "api"] {
         copy_dir(&format!("examples/hot-counter/{dir}"), &counter.join(dir));
     }
@@ -1075,7 +1195,6 @@ fn counter_crate_project(test: &str) -> PathBuf {
         c = crates.display()
     );
     std::fs::write(counter.join("Cargo.toml"), cargo).unwrap();
-    path
 }
 
 #[cfg(target_os = "linux")]
@@ -1124,13 +1243,13 @@ fn a_rust_module_crate_built_for_a_cpu_level_this_cpu_lacks_is_refused_before_it
     );
 }
 
-/// The Rust part of the module crate `game.plate`: nothing of its own.
-const PLATE_RUST: &str = "//! The Rust part of `game.plate`: nothing of its own.
+/// The Rust part of a test module crate that registers nothing.
+const NOOP_RUST: &str = "//! A module crate that registers nothing in Rust.
 
 /// The module's Rust part.
-pub struct PlateRust;
+pub struct Library;
 
-impl luna_abi::HotModule for PlateRust {
+impl luna_abi::HotModule for Library {
     fn load(_: luna_abi::Host) -> Result<(), i32> {
         Ok(())
     }
@@ -1143,18 +1262,15 @@ impl luna_abi::HotModule for PlateRust {
         Err(luna_abi::status::NOT_FOUND)
     }
 }
-
-luna_abi::luna_module!(PlateRust, manifest = \"plate.luna\", script = \"plate.js\");
 ";
 
-#[test]
-fn one_build_of_a_clean_project_builds_module_crates_that_import_named_modules() {
+fn crate_imports_project(test: &str) -> PathBuf {
     let project = "[project]\nname = \"Crates\"\nmodules = [luna.script]\n\n\
                    [module game.plate]\npath = \"modules/plate/plate.luna\"\nform = compiled\n\n\
                    [when debug]\nform = compiled\n\n\
                    [module game.armor]\npath = \"modules/armor/armor.luna\"\nform = compiled\n\n\
                    [when debug]\nform = compiled\n";
-    let path = armor_project("crate-imports", project, &[]);
+    let path = armor_project(test, project, &[]);
     let root = path.parent().unwrap();
     // `game.armor` imports an engine module, and `game.plate`, listed first, imports it.
     let js = root.join("modules/armor/armor.js");
@@ -1180,7 +1296,12 @@ fn one_build_of_a_clean_project_builds_module_crates_that_import_named_modules()
             "build.rs",
             "fn main() {\n    luna_js2rs::build(\"plate.luna\").unwrap();\n}\n",
         ),
-        ("src/lib.rs", PLATE_RUST),
+        (
+            "src/lib.rs",
+            &format!(
+                "{NOOP_RUST}\nluna_abi::luna_module!(Library, manifest = \"plate.luna\", script = \"plate.js\");\n"
+            ),
+        ),
         (
             "plate.luna",
             &manifest.1.replace("game.wearer", "game.plate"),
@@ -1190,6 +1311,12 @@ fn one_build_of_a_clean_project_builds_module_crates_that_import_named_modules()
     for (file, text) in files {
         std::fs::write(plate.join(file), text).unwrap();
     }
+    path
+}
+
+#[test]
+fn one_build_of_a_clean_project_builds_module_crates_that_import_named_modules() {
+    let path = crate_imports_project("crate-imports");
     let (ok, out) = build(&path);
     assert!(ok, "{out}");
     let mut app = Project::open(&path).unwrap().app(&[]).unwrap();
@@ -1197,4 +1324,89 @@ fn one_build_of_a_clean_project_builds_module_crates_that_import_named_modules()
         let entry = listed(&mut app, module);
         assert_eq!(entry["form"], "compiled", "{entry}");
     }
+}
+
+#[test]
+fn a_clean_linked_build_prepares_the_contracts_of_mixed_crates() {
+    let path = crate_imports_project("linked-crate-imports");
+    let root = path.parent().unwrap();
+    let project = std::fs::read_to_string(&path).unwrap()
+        + "\n[module counter]\npath = \"modules/counter/counter.luna\"\n\n\
+           [module game.foundation]\npath = \"modules/foundation/foundation.luna\"\n";
+    std::fs::write(&path, project).unwrap();
+    let armor = root.join("modules/armor");
+    let script = armor.join("armor.js");
+    let source = "import { Counter } from \"counter\";\nvoid Counter;\n".to_string()
+        + &std::fs::read_to_string(&script).unwrap();
+    std::fs::write(script, source).unwrap();
+    let manifest = armor.join("armor.luna");
+    let source =
+        std::fs::read_to_string(&manifest).unwrap() + "\n[requires counter version=\"*\"]\n";
+    std::fs::write(manifest, source).unwrap();
+
+    let counter = root.join("modules/counter");
+    write_counter_crate(&counter);
+    let manifest = counter.join("counter.luna");
+    let source = std::fs::read_to_string(&manifest).unwrap()
+        + "\n[when native]\nrequires = [{name = game.foundation, version = \"*\"}]\n";
+    std::fs::write(manifest, source).unwrap();
+    let foundation = root.join("modules/foundation");
+    std::fs::create_dir_all(foundation.join("src")).unwrap();
+    let cargo = std::fs::read_to_string(armor.join("Cargo.toml"))
+        .unwrap()
+        .replace("luna-example-armor", "luna-example-foundation");
+    std::fs::write(foundation.join("Cargo.toml"), cargo).unwrap();
+    std::fs::write(
+        foundation.join("foundation.luna"),
+        "[module game.foundation]\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        foundation.join("src/lib.rs"),
+        format!("{NOOP_RUST}\nluna_abi::luna_module!(Library, manifest = \"foundation.luna\");\n"),
+    )
+    .unwrap();
+
+    let (profile, flags) = profile();
+    let mut args = vec!["build", "--linked", "game.plate"];
+    args.extend(flags);
+    let (ok, out) = luna_module(&path, &args, &[]);
+    assert!(ok, "{out}");
+
+    let game = root.join("game");
+    std::fs::create_dir_all(game.join("src")).unwrap();
+    std::fs::write(
+        game.join("Cargo.toml"),
+        "[package]\nname = \"linked-crate-game\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n\
+         [dependencies]\nluna-project-modules = { path = \"../linked-modules\" }\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        game.join("src/main.rs"),
+        "fn main() { assert_eq!(luna_project_modules::linked().len(), 4); }\n",
+    )
+    .unwrap();
+    let out = std::process::Command::new(std::env::var_os("CARGO").unwrap_or("cargo".into()))
+        .args(["run", "--manifest-path"])
+        .arg(game.join("Cargo.toml"))
+        .arg("--target-dir")
+        .arg(root.join(".luna-cache/modules/target"))
+        .args(flags)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let libs = luna::luna_scene::library_dir(root, profile);
+    for name in ["game.armor", "counter", "game.foundation"] {
+        assert!(libs.join(luna::luna_scene::library_file(name)).is_file());
+    }
+    assert!(
+        !libs
+            .join(luna::luna_scene::library_file("game.plate"))
+            .exists()
+    );
 }
