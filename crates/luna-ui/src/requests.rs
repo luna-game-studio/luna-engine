@@ -38,18 +38,18 @@ impl Requests {
     }
 
     pub fn run(&mut self, w: &mut Registry) {
-        for (req, bytes) in read::<UiDrawRequest>(w, &mut self.draw) {
-            if let Some(node) = req.node.filter(|&n| w.contains(n))
+        for (bits, bytes) in read::<u64>(w, &mut self.draw) {
+            if let Some(node) = Entity::from_bits(bits).filter(|&n| w.contains(n))
                 && let Ok(list) = draw::encode_draw(w, &bytes)
             {
                 draw::set_draw(w, node, &list);
             }
         }
-        for (req, payload) in read::<UiEmitRequest>(w, &mut self.emit) {
-            if let Some(source) = req.source {
+        for (req, payload) in read::<EmitRecord>(w, &mut self.emit) {
+            if let Some(source) = Entity::from_bits(req.source) {
                 let ev = events::UiEvent {
-                    item: req.item,
-                    other: req.other,
+                    item: Entity::from_bits(req.item),
+                    other: Entity::from_bits(req.other),
                     i: req.i,
                     f: req.f,
                     ..events::UiEvent::new(req.kind, req.cause, source)
@@ -57,8 +57,15 @@ impl Requests {
                 let _ = api::publish(w, ev, &payload);
             }
         }
-        for (req, _) in read::<api::EventQueue>(w, &mut self.queue) {
-            let _ = api::queue(w, req);
+        for (req, _) in read::<QueueRecord>(w, &mut self.queue) {
+            let _ = api::queue(
+                w,
+                api::EventQueue {
+                    source: Entity::from_bits(req.source),
+                    kind: req.kind,
+                    cause: req.cause,
+                },
+            );
         }
     }
 }
@@ -74,7 +81,27 @@ fn register<T: Component>(w: &mut Registry, payload_bytes: u32) -> EventCursor {
     w.channel_cursor(ch)
 }
 
-fn read<T: Component>(w: &Registry, cursor: &mut EventCursor) -> Vec<(T, Box<[u8]>)> {
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct EmitRecord {
+    source: u64,
+    item: u64,
+    other: u64,
+    kind: u32,
+    cause: u32,
+    i: [i64; 2],
+    f: [f64; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct QueueRecord {
+    source: u64,
+    kind: u32,
+    cause: u32,
+}
+
+fn read<T: bytemuck::Pod>(w: &Registry, cursor: &mut EventCursor) -> Vec<(T, Box<[u8]>)> {
     let records = match w.read_events(cursor) {
         Ok(events) => events,
         Err(_) => w
@@ -82,11 +109,11 @@ fn read<T: Component>(w: &Registry, cursor: &mut EventCursor) -> Vec<(T, Box<[u8
             .expect("the cursor resumes at the oldest retained request"),
     };
     records
-        .map(|e| {
-            assert_eq!(e.record.len(), size_of::<T>());
-            // SAFETY: this cursor's channel was registered with T's plain-data layout.
-            let record = unsafe { e.record.as_ptr().cast::<T>().read_unaligned() };
-            (record, e.payload.into())
+        .map(|event| {
+            (
+                bytemuck::pod_read_unaligned(event.record),
+                event.payload.into(),
+            )
         })
         .collect()
 }

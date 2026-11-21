@@ -269,4 +269,14 @@ fn the_chunk_theme_lookup_resolves_overrides_and_fallbacks() {
     assert_eq!(lookup(DATA_FONT_SIZE, 0).value, 16);
     let font: Entity = lookup(DATA_FONT, 0).entity.unwrap();
     assert!(app.registry.get::<luna_ui::text::UiFont>(font).is_some());
+    let mut input = [0; 24];
+    input[..8].copy_from_slice(&node.to_bits().to_ne_bytes());
+    input[8..12].copy_from_slice(&item.to_ne_bytes());
+    input[16] = DATA_FONT;
+    let mut output = [0xff; 32];
+    assert_eq!(
+        api.call_raw(8, (&app.registry).into(), &input, &mut output),
+        status::OK
+    );
+    assert_eq!(output[20..24], [0; 4]);
 }
