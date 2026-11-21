@@ -49,7 +49,7 @@ fn scaled(app: &mut App) -> Value {
 
 /// Saves `counter.js` with `scaled` adding `n` to its product.
 fn save_plus(manifest: &Path, n: u32) {
-    let path = manifest.with_extension("js");
+    let path = manifest.with_file_name("counter.js");
     let text = std::fs::read_to_string(&path).unwrap();
     let line = text.lines().find(|l| l.contains("const v = value * gain"));
     let new = format!("  const v = value * gain + {n};");
@@ -115,7 +115,7 @@ fn a_saved_file_reloads_its_module_at_the_frame_boundary_after_two_looks_see_it_
 #[test]
 fn a_save_that_does_not_parse_leaves_the_module_running_and_script_list_names_the_error() {
     let (mut app, manifest) = watched("watch-broken");
-    let path = manifest.with_extension("js");
+    let path = manifest.with_file_name("counter.js");
     let good = std::fs::read_to_string(&path).unwrap();
     let broken = good.replacen("const v = value * gain;", "const v = value * ;", 1);
     assert_ne!(broken, good);
@@ -154,7 +154,7 @@ fn a_save_that_does_not_parse_leaves_the_module_running_and_script_list_names_th
 #[test]
 fn a_file_written_in_two_steps_reloads_once_it_is_whole() {
     let (mut app, manifest) = watched("watch-two-steps");
-    let path = manifest.with_extension("js");
+    let path = manifest.with_file_name("counter.js");
     let whole = std::fs::read_to_string(&path).unwrap();
     let whole = whole.replacen("value * gain;", "value * gain + 1;", 1);
     // An editor truncates the file, and writes it a moment later.
@@ -173,7 +173,7 @@ fn a_file_written_in_two_steps_reloads_once_it_is_whole() {
 #[test]
 fn a_tool_rewriting_a_js_file_and_its_map_reloads_the_module_once() {
     let manifest = install("watch-tool").0;
-    let path = manifest.with_extension("js");
+    let path = manifest.with_file_name("counter.js");
     let map = path.with_extension("js.map");
     let js = std::fs::read_to_string(&path).unwrap() + "//# sourceMappingURL=counter.js.map\n";
     std::fs::write(&path, &js).unwrap();
@@ -204,7 +204,7 @@ fn a_tool_rewriting_a_js_file_and_its_map_reloads_the_module_once() {
 #[test]
 fn a_save_whose_load_throws_leaves_the_module_watched_and_the_next_good_save_loads_it() {
     let (mut app, manifest) = watched("watch-throws");
-    let path = manifest.with_extension("js");
+    let path = manifest.with_file_name("counter.js");
     let good = std::fs::read_to_string(&path).unwrap();
     let load = "export function load() {";
     let throws = good.replacen(load, &format!("{load}\n  throw new Error(\"no\");"), 1);

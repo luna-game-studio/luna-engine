@@ -12,7 +12,7 @@ fn counter_app() -> App {
     let mut app = app();
     luna_script::load(
         &mut app,
-        "../../examples/demo/assets/modules/counter/counter.luna",
+        "../../examples/demo/assets/modules/counter/module.toml",
     )
     .unwrap();
     app
@@ -31,7 +31,8 @@ fn a_script_module_registers_its_contract_and_systems() {
     let app = counter_app();
     let m = app.module("example.counter_js").unwrap();
     assert_eq!(m.manifest.build, luna_app::Build::Script);
-    assert_eq!(m.manifest.requires[0].name, luna_script::MODULE);
+    assert!(m.manifest.requires.contains_key(luna_script::MODULE));
+    assert_eq!(m.owned.channels, ["example.counter_js::Stepped"]);
     assert_eq!(
         m.systems,
         ["example.counter_js.increment", "example.counter_js.scale"]
@@ -39,14 +40,42 @@ fn a_script_module_registers_its_contract_and_systems() {
 }
 
 #[test]
-fn a_script_module_reads_its_luna_manifest() {
-    let app = counter_app();
-    let m = app.module("example.counter_js").unwrap().manifest;
-    assert_eq!(m.version, "0.1.0");
-    let contract = m.contract.unwrap();
-    assert_eq!(contract.channels, ["example.counter_js::Stepped"]);
+fn a_module_toml_with_script_loads_a_script_module_from_its_directory() {
+    let m = counter_app().module("example.counter_js").unwrap().manifest;
+    assert_eq!(
+        (m.version.as_str(), m.script.as_deref()),
+        ("0.1.0", Some("counter.js"))
+    );
     assert_eq!(m.limits.memory_mb, 16);
     assert!(m.docs.unwrap().ends_with("modules/counter/docs"));
+
+    let dir = std::env::temp_dir().join(format!("luna-script-entry-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    let manifest = "[module]\nname = \"t.entry\"\nversion = \"0.1.0\"\nscript = \"src/game.js\"\n";
+    std::fs::write(dir.join("module.toml"), manifest).unwrap();
+    let js = r#"import { capability } from "luna";
+export function load() {
+  capability({ id: "entry.get", effects: "read_only", summary: "Says hi." }, () => ({ hi: 1 }));
+}
+"#;
+    std::fs::write(dir.join("src/game.js"), js).unwrap();
+    let mut app = app();
+    assert_eq!(
+        luna_script::load(&mut app, dir.join("module.toml")).unwrap(),
+        "t.entry"
+    );
+    assert_eq!(
+        app.invoke("entry.get", json!({})).unwrap(),
+        json!({ "hi": 1 })
+    );
+
+    let manifest = "[module]\nname = \"t.none\"\nversion = \"0.1.0\"\n";
+    std::fs::write(dir.join("module.toml"), manifest).unwrap();
+    let why = luna_script::load(&mut app, dir.join("module.toml"))
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains("names no `script`"), "{why}");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 const TESTED: &str = r#"
@@ -193,8 +222,8 @@ fn reload_keeps_registry_state_and_drops_module_variables() {
 fn a_changed_layout_migrates_on_reload() {
     let dir = std::env::temp_dir().join(format!("luna-script-migrate-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let manifest = dir.join("grow.luna");
-    std::fs::write(&manifest, "[module t.grow]\nversion = \"0.1.0\"\n").unwrap();
+    let text = "[module]\nname = \"t.grow\"\nversion = \"0.1.0\"\n";
+    let manifest = write_manifest(&dir, text, "grow.js");
     let js = dir.join("grow.js");
     let v1 = r#"
         import { component, u32 } from "luna";
@@ -256,8 +285,8 @@ fn imports_reach_only_luna_and_the_modules_own_files() {
         ),
         ("lib/math.js", "export const twice = (x) => 2 * x;"),
     ];
-    let manifest = "[module t.files]\nversion = \"0.1.0\"\n";
-    luna_script::load_files(&mut app, manifest, "main.js", files).unwrap();
+    let manifest = "[module]\nname = \"t.files\"\nversion = \"0.1.0\"\n";
+    load_toml(&mut app, manifest, "main.js", files).unwrap();
 
     let outside = script(&mut app, "t.out", "", "import \"../other/x.js\";");
     assert!(
@@ -277,18 +306,18 @@ fn every_script_example_module_passes_check_docs() {
         app.add_module(luna_scene::SceneModule).unwrap();
         app.add_module(luna_physics_module::PhysicsModule::default())
             .unwrap();
-        luna_script::load(&mut app, "examples/turret/turret.luna").unwrap();
+        luna_script::load(&mut app, "examples/turret/module.toml").unwrap();
         app
     }
     fn orbit() -> App {
         let mut app = app();
-        luna_script::load(&mut app, "examples/orbit/orbit.luna").unwrap();
+        luna_script::load(&mut app, "examples/orbit/module.toml").unwrap();
         app
     }
     fn spin() -> App {
         let mut app = eval_app();
         app.add_module(luna_scene::SceneModule).unwrap();
-        luna_script::load(&mut app, "examples/guide/spin.luna").unwrap();
+        luna_script::load(&mut app, "examples/guide/module.toml").unwrap();
         app
     }
     let check = |make_app: fn() -> App, module: &str| {
@@ -300,7 +329,7 @@ fn every_script_example_module_passes_check_docs() {
     check(counter_app, "example.counter_js");
 }
 
-/// A module laid out as `tsc` builds one: `m.luna` names `js/m.js`, and `tests` (path, text)
+/// A module laid out as `tsc` builds one: `module.toml` names `js/m.js`, and `tests` (path, text)
 /// beside it. The module's directory.
 fn compiled_layout(test: &str, tests: &[(&str, &str)]) -> std::path::PathBuf {
     let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
@@ -308,8 +337,8 @@ fn compiled_layout(test: &str, tests: &[(&str, &str)]) -> std::path::PathBuf {
         .join(test);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("js")).unwrap();
-    let manifest = "[module t.layout]\nversion = \"0.1.0\"\nscript = \"js/m.js\"\n";
-    std::fs::write(dir.join("m.luna"), manifest).unwrap();
+    let manifest = "[module]\nname = \"t.layout\"\nversion = \"0.1.0\"\n";
+    write_manifest(&dir, manifest, "js/m.js");
     std::fs::write(dir.join("js/m.js"), "export function load() {}\n").unwrap();
     for (path, text) in tests {
         std::fs::write(dir.join(path), text).unwrap();
@@ -321,7 +350,7 @@ fn compiled_layout(test: &str, tests: &[(&str, &str)]) -> std::path::PathBuf {
 fn check_script_module_runs_the_tests_beside_the_entry() {
     let failing = "export function test_it_fails(t) { t.assert(false, \"failed here\"); }\n";
     let dir = compiled_layout("beside", &[("js/m.test.js", failing)]);
-    let manifest = dir.join("m.luna");
+    let manifest = dir.join("module.toml");
     let make = move || {
         let mut app = app();
         luna_script::load(&mut app, &manifest).unwrap();
@@ -335,7 +364,7 @@ fn check_script_module_runs_the_tests_beside_the_entry() {
 #[test]
 fn check_script_module_without_tests_fails_saying_so() {
     let dir = compiled_layout("none", &[]);
-    let manifest = dir.join("m.luna");
+    let manifest = dir.join("module.toml");
     let make = move || {
         let mut app = app();
         luna_script::load(&mut app, &manifest).unwrap();

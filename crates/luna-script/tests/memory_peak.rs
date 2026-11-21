@@ -63,15 +63,16 @@ fn an_eval_larger_than_its_memory_is_refused_within_a_few_caps() {
 fn a_tool_s_source_map_larger_than_the_memory_is_ignored_within_a_few_caps() {
     let _alone = alone();
     let mut app = sandboxed_app();
-    let manifest = format!("[module t.bigmap]\nversion = \"0.1.0\"\nlimits.memory_mb = {CAP_MB}\n");
+    let manifest = format!(
+        "[module]\nname = \"t.bigmap\"\nversion = \"0.1.0\"\nlimits.memory_mb = {CAP_MB}\n"
+    );
     let js = "export function load() {}\n//# sourceMappingURL=main.js.map\n";
     // 7 MB of one-field segments: within the cap as text, each a token once read, far past
     // it as tokens.
     let mappings = "A,".repeat(3_500_000);
     let map = format!(r#"{{"version":3,"sources":["main.ts"],"mappings":"{mappings}"}}"#);
     let files = [("main.js", js), ("main.js.map", map.as_str())];
-    let (loaded, grown) =
-        peak_growth(|| luna_script::load_files(&mut app, &manifest, "main.js", files));
+    let (loaded, grown) = peak_growth(|| load_toml(&mut app, &manifest, "main.js", files));
     loaded.unwrap();
     println!("the map grew the peak by {} MiB", grown >> 20);
     let why = listed(&mut app, "t.bigmap")["source_map_error"].to_string();
@@ -89,14 +90,15 @@ fn load_peak(name: &str, js: &str, map: Option<&str>) -> (serde_json::Value, u64
         .join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let manifest = format!("[module t.{name}]\nversion = \"0.1.0\"\nlimits.memory_mb = {CAP_MB}\n");
-    std::fs::write(dir.join(format!("{name}.luna")), manifest).unwrap();
+    let manifest = format!(
+        "[module]\nname = \"t.{name}\"\nversion = \"0.1.0\"\nlimits.memory_mb = {CAP_MB}\n"
+    );
+    let path = write_manifest(&dir, &manifest, &format!("{name}.js"));
     std::fs::write(dir.join(format!("{name}.js")), js).unwrap();
     if let Some(map) = map {
         std::fs::write(dir.join(format!("{name}.js.map")), map).unwrap();
     }
     let mut app = sandboxed_app();
-    let path = dir.join(format!("{name}.luna"));
     let path = path.to_str().unwrap();
     let (_, grown) = peak_growth(|| app.invoke("script.load", json!({ "path": path })));
     println!("t.{name} grew the peak by {} MiB", grown >> 20);

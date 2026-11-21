@@ -9,18 +9,18 @@ A script module's functions run as native code where luna can type them complete
 module keeps running interpreted, and the module means the same in both forms.
 
 1. Write the module in JavaScript, or in TypeScript that your own tool (`tsc`, esbuild, swc, …)
-   builds to JavaScript: luna loads `.js` files only, and a `.ts` file is a load error. The entry is
-   the manifest's stem with `.js`. What a tool writes compiles as the code it came from does: `var`,
+   builds to JavaScript. Set `script` in `module.toml` to the entry file relative to that manifest.
+   A `.ts` entry fails to load. The compiler handles emitted JavaScript including `var`,
    `void 0`, optional chaining and nullish coalescing written out for older targets, enums as `tsc`
    and esbuild write them, and a bundle's renamed bindings and export list.
 2. Keep ES modules and a source map when a tool builds the JavaScript: `tsc --module es2020
    --target es2020 --sourceMap` (or a later module and target), or `esbuild --format=esm
    --target=es2020 --sourcemap`. Put each `.js.map` beside its `.js` inside the module's directory,
    or have the tool write the map into the file (`--inlineSourceMap`, `--sourcemap=inline`).
-3. List the module in the project with a `[module <name>]` section: `path`, its manifest from
-   the project root, and `form`, the form of a release build. Choose `compiled` for its built
+3. Give the module a `[module."<name>"]` table in `luna.toml`. The `path` is the module's directory
+   relative to the project root. Set `form` for release builds. Choose `compiled` for its built
    library or `interpreted` for the script backend. Debug builds default to `interpreted`
-   unless a matching `[when]` section sets the form. Existing `form = jit` is read as
+   unless a matching `when` table sets the form. Existing `form = "jit"` is read as
    `interpreted`.
 4. Run `luna-module build --release` (a game with modules of its own runs `luna::module_tool`
    from its binary). It loads the project headless, so every module writes its contract file,

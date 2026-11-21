@@ -88,7 +88,7 @@ fn a_library_with_an_old_description_reports_that_it_needs_a_rebuild() {
 
 /// `counter.js` with function `scaled` (and its doc comment) moved to the end of the file.
 fn move_scaled_down(manifest: &Path) {
-    let path = manifest.with_extension("js");
+    let path = manifest.with_file_name("counter.js");
     let text = std::fs::read_to_string(&path).unwrap();
     let start = text.find("/** Counter `e`'s value times").unwrap();
     let end = start + text[start..].find("\n}\n").unwrap() + 3;
@@ -268,9 +268,9 @@ export function load() {
         name: name.into(),
         files: vec![("main.js".into(), code.into())],
         contracts: vec![],
-        provides: vec![],
     };
-    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
+    let manifest =
+        format!("[module]\nname = \"{name}\"\nversion = \"0.1.0\"\nscript = \"main.js\"\n");
     let built = luna_js2rs::testing::build(&module, &manifest).unwrap();
     for key in ["main.js#pick", "main.js#positive", "main.js#record"] {
         assert_eq!(

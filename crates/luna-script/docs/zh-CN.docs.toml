@@ -1,16 +1,18 @@
 ["luna-script::ScriptSettings"]
-summary = "`luna.script` 如何运行脚本模块：`trust`（0 受信任，1 沙箱）、`eval`（0 关闭，1 开启）、`jit`（0 由构建决定，1 开启，2 关闭）、`watch_ms`（0 关闭）。"
+summary = "`luna.script` 如何运行脚本模块：`trust`（0 受信任，1 沙箱）、`eval`（0 关闭，1 开启）、`jit`（旧配置字段）、`watch_ms`（0 关闭）。"
 keywords = ["脚本设置", "沙箱", "信任级别", "脚本权限"]
 details = '''
-位于 `luna.script` 单例上。`trust` 在添加脚本模块时读取：0 不加限制地运行它，就像游戏自己的脚本；1 把它放进沙箱，于是它的清单中的 `limits` 生效（每帧和每次能力调用 `fuel_per_frame` 个解释器检查点、`memory_mb` 的堆、512 KiB 的栈），它也得不到 `modules` 和 `io_write` 授权。任何一项限制用尽，都会让模块以 `LIMIT` 故障。
+位于 `luna.script` 单例上。添加脚本模块时读取 `trust`。值为 0 时按受信任的游戏脚本运行，原生环境使用 V8，Web 构建使用浏览器的 JavaScript 引擎。值为 1 时，原生环境在受限的 V8 上运行模块，清单中的 `limits.timeout_ms` 控制每次 V8 调用的时限（默认 30,000 毫秒），`limits.memory_mb` 控制堆上限（默认 64 MiB）。宿主另给模块在 Registry 中添加的名字分配 1 MiB，并移除 `modules` 和 `io_write` 授权。达到任一限制时，模块以 `LIMIT` 故障。浏览器拒绝加载需要这些执行限额的模块。
+
+`eval` 为 1 时，agent 可以调用 `script.eval`。原生环境使用带执行限额的 V8，也允许受限模块通过函数构造器编译字符串，浏览器只为受信任的本地调试提供同步调用，返回 Promise 会使该调用失败。
 
 在 `luna.script` 单例上，blob `luna-script::scripts` 是一个以脚本模块名为键的 JSON 对象，含每个模块的入口文件、后端、信任级别和最近的错误，`script.list` 显示的就是它。blob `luna-script::eval_grants` 由 App 设置，保存任何 `script.eval` 最多能得到的授权，形式为 JSON，形状与清单的 `grants` 相同（`{"registry_write": ["game"], "send": [], "invoke": ["physics"]}`），列表中的 `*` 指所有模块、通道或能力领域（`invoke` 的 `*` 不包括领域 `module`，它必须写明）。没有它时，eval 可以写入每个模块的输入、向每个通道发送，并调用除 `module` 外每个领域的只读能力；会改变引擎的能力需要写明它的领域，不能通过 `*` 获得。eval 从不改变这个单例。blob `luna-script::libraries` 由 `luna_script::add_library` 在模块加载前写入，以模块名为键给出每个脚本模块的库（它的 TypeScript 编译成的 Rust），形式为 `{"file": path}` 或 `{"linked": n}`。
 
-`jit` 在脚本模块加载时读取，决定受信任的脚本模块是否使用类型化层：它在加载时于内存中编译 `luna-tsc` 能完整推断类型的函数。0 由构建决定（带调试断言的构建使用它），1 开启，2 关闭。只有启用了 `luna-script` 的特性 `jit` 的构建才有类型化层（`luna` crate 会开启该特性）；沙箱中的模块和 `script.eval` 从不使用它。在 web 上，每次加载的函数成为一个 WebAssembly 模块，由页面编译并放入引擎模块的函数表：web 构建必须以可增长的表链接（`-C link-arg=--growable-table`）；拒绝该 WebAssembly 的页面（内容安全策略中没有 `'wasm-unsafe-eval'`）以解释方式运行这些函数，原因在 `script.list` 的 `jit_error` 中给出一次，之后不再尝试。使用它的模块在解释运行时用 `luna.math` 计算 `Math` 函数、用 `Math.pow` 计算 `**`，与以编译形式发布的模块相同，因此它的函数在代码就位前后给出相同的位。
+旧项目仍可设置 `jit`。该字段保留在组件布局中，其值不影响脚本运行方式。
 
-`watch_ms` 是系统 `luna.script.watch` 查看每个从目录加载的受信任脚本模块的文件大小和修改时间的间隔，单位为毫秒；默认值 0 关闭它，它只在原生环境中运行。文件有变化、且下一次查看时没有再变（这样不会加载仍在写入的文件）的模块，在该帧的 invoke 边界重载，与 `module.reload` 的重载相同。有类型化层时，每个函数都从保存的源码重新编译；在这些代码链接之前，模块以解释方式运行。源码无法读取的保存（语法错误、清单不允许的导入）让模块照常运行，`script.list` 显示该错误，直到下一次保存。
+`watch_ms` 是系统 `luna.script.watch` 查看每个从目录加载的受信任脚本模块的文件大小和修改时间的间隔，单位为毫秒；默认值 0 关闭它，它只在原生环境中运行。文件有变化、且下一次查看时没有再变（这样不会加载仍在写入的文件）的模块，在该帧的 invoke 边界重载，与 `module.reload` 的重载相同。源码无法读取的保存（语法错误、清单不允许的导入）让模块照常运行，`script.list` 显示该错误，直到下一次保存。
 '''
-source = "c9e62a78f0638904"
+source = "a989edaf2821bb96"
 
 ["luna.script"]
 summary = "`luna.script` 的单例。"
@@ -18,68 +20,96 @@ keywords = ["脚本单例", "脚本设置"]
 source = "dc61c5fba6679fd3"
 
 ["op.script.agent"]
-summary = "以 agent 的身份用脚本驱动引擎：找到所需的内容，阅读它的 TypeScript 声明，再用 script.eval 运行代码。"
+summary = "以 agent 的身份用脚本驱动引擎：找到所需的内容，阅读它的 TypeScript 声明，再用 script.eval 运行 JavaScript。"
 keywords = ["脚本", "自动化", "脚本驱动", "智能体"]
 goal = '''
-用几行 TypeScript 读取和修改运行中的引擎，而不是每一步调用一次能力。
+用几行 JavaScript 读取和修改运行中的引擎，而不是每一步调用一次能力。
 '''
 steps = [
     "用 `docs.search`（桥接器的 `luna_search`）找到需要的模块、组件或 API 表。",
-    "用它的 `module`、`component`、`channel` 或 `api` 调用 `script.describe`，获取它的 TypeScript 声明、文档摘要和 eval 示例；不带参数时给出 `luna` 运行时（`EvalLuna` 就是你的代码中的 `luna`）。",
-    '用代码调用 `script.eval`：从契约模块导入句柄（`import { Transform } from "luna.scene"`），通过 `luna.registry` 读写，用 `luna.api(name)` 调用 API 表，用 `luna.invoke(id, args)` 调用能力，并用 `return` 返回你想看到的内容。写入立即生效；两次 eval 之间会运行帧。',
+    "用它的 `module`、`component`、`channel` 或 `api` 调用 `script.describe`，获取它的 TypeScript 声明、文档摘要和 eval 示例；不带参数时给出 `luna` 运行时（`EvalLuna` 就是你的代码中的 `luna`）。这些声明是名称和类型的参考；你运行的代码是 JavaScript。",
+    '用 JavaScript 代码调用 `script.eval`：从契约模块导入句柄（`import { Transform } from "luna.scene"`），通过 `luna.registry` 读写，用 `luna.api(name)` 调用 API 表，用 `luna.invoke(id, args)` 调用能力，并用 `return` 返回你想看到的内容。写入立即生效；两次 eval 之间会运行帧。',
     "出错时，消息给出状态码和你的代码所在的行；`console.log` 输出的行在 `logs` 中返回。",
 ]
-source = "27f97e895388e92d"
+source = "df5d0ecffd945c49"
 
 ["op.script.compile"]
-summary = "编译脚本模块（用 TypeScript 编写，或由其他工具构建为 JavaScript），并查看它的哪些函数以编译形式运行。"
+summary = "编译脚本模块（用 JavaScript 编写，或由你自己的工具构建为 JavaScript），并查看它的哪些函数以编译形式运行。"
 keywords = ["编译脚本", "源映射", "脚本库", "打包工具"]
 goal = '''
 luna 能完整推断类型的脚本模块函数以原生代码运行；模块的其余部分继续以解释方式运行，模块在两种形式下含义相同。
 '''
 steps = [
-    "用 TypeScript 编写模块，或用你自己的工具把它构建为 JavaScript。`.js` 入口（清单同名、扩展名为 `.js`，且旁边没有 `.ts`）的编译方式与它所来自的 TypeScript 相同：为旧目标写出的 `var`、`void 0`、可选链和空值合并，`tsc` 和 esbuild 写出的枚举，以及打包产物中重命名的绑定和导出列表。",
+    "用 JavaScript 编写模块，也可以用 TypeScript 编写，再通过自己的工具（`tsc`、esbuild、swc 等）构建为 JavaScript。在 `module.toml` 的 `script` 中填写相对于清单的入口文件路径。`.ts` 入口会加载失败。编译器支持工具生成的 JavaScript，包括为旧目标写出的 `var`、`void 0`、可选链和空值合并，`tsc` 和 esbuild 写出的枚举，以及打包产物中重命名的绑定和导出列表。",
     "用工具构建 JavaScript 时，保留 ES 模块和源映射：`tsc --module es2020 --target es2020 --sourceMap`（或更新的 module 和 target），或 `esbuild --format=esm --target=es2020 --sourcemap`。把每个 `.js.map` 放在模块目录内它的 `.js` 旁边，或让工具把源映射写进文件（`--inlineSourceMap`、`--sourcemap=inline`）。",
-    "在项目中用 `[module <name>]` 节列出模块：`path` 是它的清单相对项目根目录的路径，`form` 是发布构建中的形式：`compiled`、`jit`（类型化层在加载时编译它）或 `interpreted`。调试构建以 `jit` 运行它，除非它后面的 `[when]` 节指定了形式。",
-    "运行 `luna-module build --release`（自带模块的游戏从自己的二进制文件运行 `luna::module_tool`）。它以无头方式加载项目，让每个模块写出契约文件，脚本的类型来自这些文件；每个模块 crate（其构建脚本调用 `luna_tsc::build`）在它导入的模块加载之后构建，随后再次加载项目；它构建每个编译模块的库，导入了未能加载的模块的模块则拒绝构建；它列出每个保持解释的函数及原因，`luna-module report <module>` 可再次列出；它还把 TypeScript 声明和一个 `tsconfig.json` 写到 `.luna-cache/types/`。项目的 App 按模块名打开这些库；`luna-module build --web --release` 则把 crate `luna-project-modules` 写到 `linked-modules/`，网页入口把它的 `linked()` 传给 `Project::run`。库缺失、过期或为本机 CPU 不支持的级别构建的编译模块，在构建带有类型化层时由类型化层运行，否则以解释方式运行，`library_error` 说明原因；Rust 与 TypeScript 合一的模块 crate 的 Rust 部分只能从它的库运行，因此这时它加载失败。在项目之外，先用 `luna_script::add_library` 指定库，再调用 `script.load`。",
+    '在 `luna.toml` 的 `[module."<name>"]` 表中列出模块。`path` 是模块目录相对于项目根目录的路径。`form` 指定发布构建的形式。`compiled` 使用构建后的库，`interpreted` 使用脚本后端。调试构建默认使用 `interpreted`，匹配的 `when` 表可以指定形式。旧项目里的 `form = "jit"` 按 `interpreted` 读取。',
+    "运行 `luna-module build --release`（自带模块的游戏从自己的二进制文件运行 `luna::module_tool`）。它以无头方式加载项目，让每个模块写出契约文件，脚本的类型来自这些文件。每个模块 crate（其构建脚本调用 `luna_js2rs::build`）在它导入的模块加载之后构建，随后再次加载项目。工具构建每个编译模块的库，拒绝构建导入了未加载模块的模块，列出保持解释的函数及原因，并把 TypeScript 声明和一个 `tsconfig.json` 写到 `.luna-cache/types/`。`luna-module report <module>` 可再次列出函数。项目的 App 按模块名打开库。用 `luna-module build --linked --release` 为原生二进制文件静态链接，或用 `luna-module build --web --release` 为 Web 构建链接。两种方式都把 crate `luna-project-modules` 写到 `linked-modules/`。将该 crate 加入游戏的 Cargo 依赖，并将 `luna_project_modules::linked()` 传给 `Project::run` 或 `Project::app_with`。原生包设置 `linked_modules = true` 后会把模块打包进二进制文件。发布包之前，先用生成的 crate 构建游戏二进制文件。游戏加载时校验链接模块的指纹。在游戏的 Cargo 构建中为链接模块配置目标 CPU。库缺失、过期或需要本机 CPU 不支持的指令时，纯脚本模块以解释方式运行，`library_error` 说明原因。Rust 与 JavaScript 合一的模块 crate 的 Rust 部分只能从它的库运行，因此这时它加载失败。在项目之外，先用 `luna_script::add_library` 指定库，再调用 `script.load`。",
     "调用 `script.list`：模块的 `form` 为 `compiled`，并给出 `compiled`、`interpreted` 和 `stale` 的函数各有多少。带 `module` 调用 `script.describe` 会列出每个函数及其形式和原因。`source_map_error` 说明 `.js` 文件的源映射为什么被忽略。",
-    "在作者的位置读取故障：工具构建的 `.js` 文件中的错误，在两种形式下都给出源映射对应的 TypeScript 文件、行和列。",
+    "在作者的位置读取故障：工具构建的 `.js` 文件中的错误，在两种形式下都给出源映射对应的作者文件（TypeScript）的文件、行和列。",
 ]
-source = "ae5c13e287e46ae0"
+source = "13fe6fc9c41298af"
 
 ["op.script.develop"]
-summary = "用类型化层开发脚本模块：保存文件，模块在下一帧重载，它的类型化函数无需构建即可运行编译代码。"
-keywords = ["热重载", "脚本开发", "保存重载", "类型化层"]
+summary = "在游戏运行时编辑脚本模块，保存后在帧边界重载。"
+keywords = ["热重载", "脚本开发", "保存重载"]
 goal = '''
-在游戏运行时编辑脚本模块，以编译代码的速度运行，且无需构建它的库。
+在游戏运行时编辑脚本模块，从最近保存的源码重载。
 '''
 steps = [
+    "用 `luna-module new <js|ts> <name>` 新建模块（`--addon` 把来自外部的模块放进 `addons/` 而不是 `modules/`）：它写出模块的清单、入口、测试和文档，并在项目中列出该模块。TypeScript 模块是一个独立的 TypeScript 项目，把 `ts/` 构建到 `js/`（清单的 `script` 指向 `js/<name>.js`），由游戏的 `tsconfig.json` 引用；`luna-module build` 把用于类型检查的声明写到 `.luna-cache/types/`，在游戏根目录运行 `tsc -b --watch` 让 `js/` 保持最新。JavaScript 模块得到一个供编辑器补全用的 `jsconfig.json`。",
     "开启监视：把 `luna.script` 单例上 `luna-script::ScriptSettings` 的 `watch_ms` 设为查看模块文件的间隔，单位为毫秒（示例项目在调试构建中用 250；默认值 0 为关闭）。监视只在原生环境中进行，覆盖从目录加载的受信任脚本模块。",
-    "保存文件。连续两次查看到模块的文件相同后（这样不会加载仍在写入的文件），模块在该帧的边界卸载并重新加载：Registry 的数据保留，模块自己的变量是新加载的，`load()` 再次运行。无法读取的保存（语法错误、清单不允许的导入）让模块照原样运行；`script.list` 显示错误及其文件、行和列，直到下一次保存。",
-    "在带类型化层的构建中（`luna-script::ScriptSettings` 的 `jit`：未设置时在调试构建中开启），`luna-tsc` 能完整推断类型的函数在每次加载时于内存中编译。`script.list` 把它们计为 `jit`，对模块调用 `script.describe` 会列出每个函数及其 `form`：`jit`、`compiled`（从模块的库链接）、`stale` 或 `interpreted`。",
-    "保存之后，每个类型化函数都在另一个线程上从保存的源码重新编译。在这些代码于几毫秒后在帧边界链接之前，模块以解释方式运行：不会运行上一次加载的任何代码。切换前后结果相同。",
-    "沙箱中的模块（`trust` 为 1）和 `script.eval` 从不使用类型化层，沙箱中的模块也不受监视。",
+    "保存文件。连续两次查看到模块的文件相同后（这样不会加载仍在写入的文件），模块在该帧的边界卸载并重新加载：Registry 的数据保留，模块自己的变量是新加载的，`load()` 再次运行。无法读取的保存（语法错误、清单不允许的导入）让模块照原样运行；`script.list` 显示错误及其文件、行和列，直到下一次保存。监视模式下的工具（`tsc --watch`、`esbuild --watch`）先后写出文件的 JavaScript 和它的源映射；两者都保存后模块才重载。",
+    "用 `script.list` 查看模块的运行形式。编辑让库过期时，模块的脚本函数由脚本后端运行，直到重新构建库。`script.describe` 列出每个函数的形式。",
+    "文件监视适用于从目录加载的受信任模块。",
 ]
-source = "8772fad9bf1b8b7f"
+source = "0f4bc2692723d96c"
+
+["op.script.format"]
+summary = "在脚本中用 Intl 以游戏的语言格式化数字、日期、列表和其他与区域设置相关的文本。"
+keywords = ["区域设置", "格式化", "本地化格式", "数字格式", "日期格式"]
+goal = '''
+在脚本模块或 `script.eval` 中，以玩家选择的语言写出数字、日期、列表或相对时间。
+'''
+steps = [
+    "创建 `Intl.NumberFormat`、`Intl.DateTimeFormat`、`Intl.ListFormat` 等格式化器时省略区域设置，或省略区域设置调用 `toLocaleString()`、`toLocaleUpperCase()` 和 `localeCompare`。在原生脚本模块和脚本调试 中，默认使用 `luna.i18n` 的当前语言（`i18n.language()`），App 没有该模块时为 `en`。Web 上使用浏览器语言。传入 `i18n.language()` 可让两个平台都选用应用的当前语言。",
+    "切换语言会改变之后创建的对象的默认值；对象保留创建时的区域设置。收到 `LanguageChanged` 时重新创建格式化器，就像重建代码中构建的文本一样。",
+    "显式给出日期、时间和 `timeZone`。在原生环境中，未传日期的 `DateTimeFormat.format()` 会抛出 TypeError，默认时区为 UTC。Web 上日期和时区的默认值由浏览器决定。",
+    "原生环境使用 V8 的 ICU 数据，Web 使用浏览器的数据。`supportedLocalesOf` 列出当前引擎支持的区域设置。要让脚本和 Rust 代码使用同一套游戏消息，请调用 `luna.i18n` 提供的接口。",
+]
+source = "e0ec99c0bf3b6fc3"
+
+["op.script.untyped_time"]
+summary = "查看游戏中受信任的脚本模块每帧在解释代码里花费多少时间，以及是哪些函数。"
+keywords = ["解释时间", "脚本耗时", "帧时间", "性能分析", "未类型化代码"]
+goal = '''
+编译函数可以回调源码函数。`interpreted_ms` 会计入这些回调在源码中花费的时间。
+'''
+steps = [
+    "在你关心的场景和负载下运行游戏几秒钟，至少 120 帧。",
+    "调用 `script.list`。每个受信任模块的 `interpreted_ms` 是它最近 120 帧中每帧在解释代码里花费的毫秒数的中位数；它调用的编译函数所花的时间不计入，编译代码回调解释函数所花的时间计入。在第一帧结束前它为 0，模块重载后重新开始；沙箱中的模块给出 null，因为沙箱中的代码总是以解释方式运行。",
+    "比较各模块的 `interpreted_ms`，找出脚本时间主要花在哪里。",
+    "找出背后的函数：带 `module` 调用 `script.describe` 会列出每个函数的形式，以及它保持解释的原因。原因只需小改动就能消除的函数（缺少类型、`any`、动态属性）是着手之处；改完后重新构建，再查看 `interpreted_ms`。",
+]
+source = "55a4727f2f863cf2"
 
 ["script.describe"]
 title = "描述脚本 API"
 summary = "返回模块、API 表、组件或通道供 script.eval 使用的 TypeScript 声明，或 `luna` 本身的声明。"
 keywords = ["脚本接口", "类型声明", "函数签名"]
 details = '''
-给出 `module`（已启用模块的契约模块：它的组件、通道和 API 表）、`api`（按名称指定一个表）、`component` 或 `channel`（按全名）之一。结果中的 `declarations` 是 TypeScript，开头说明 `script.eval` 代码如何导入该项；`docs` 列出每个声明项的文档条目 id、摘要和 `eval` 示例。不带参数时返回 `luna.d.ts`，即 `luna` 模块的声明，其中的 `EvalLuna` 就是 `script.eval` 代码中的 `luna`。对于带库加载或通过类型化层加载的脚本模块，`functions` 列出它的每个函数，带有 `key`、`at`（file:line:column）、`form`（`compiled`、`jit`、`interpreted` 或 `stale`）、`reason` 和 `detail`。解释运行的函数的 `reason` 是构建让它保持解释的原因（`construct`、`unsound`、`polymorphic`、`untyped_result`、`capture` 或 `parallel_cell`），它的 `detail` 说明是其中的什么（`captures 'names', an array`）；库构建之后新增的函数和过期的函数，`reason` 为 null，`detail` 说明这一点。错误：`NOT_FOUND`：没有已启用的模块拥有所指定的模块、表、组件或通道；`INVALID`：给出了 `module`、`api`、`component` 和 `channel` 中的多个。
+给出 `module`（已启用模块的契约模块：它的组件、通道和 API 表）、`api`（按名称指定一个表）、`component` 或 `channel`（按全名）之一。结果中的 `declarations` 是 TypeScript，是名称和类型的参考，开头说明 `script.eval` 代码（JavaScript）如何导入该项；`docs` 列出每个声明项的文档条目 id、摘要和 `eval` 示例。不带参数时返回 `luna.d.ts`，即 `luna` 模块的声明，其中的 `EvalLuna` 就是 `script.eval` 代码中的 `luna`。对于带库加载的脚本模块，`functions` 列出它的每个函数，带有 `key`、`at`（file:line:column）、`form`（`compiled`、`interpreted` 或 `stale`）、`reason` 和 `detail`。解释运行的函数的 `reason` 是构建让它保持解释的原因（`construct`、`unsound`、`polymorphic`、`untyped_result`、`capture` 或 `parallel_cell`），它的 `detail` 说明是其中的什么（`captures 'names', an array`）；库构建之后新增的函数和过期的函数，`reason` 为 null，`detail` 说明这一点。错误：`NOT_FOUND`：没有已启用的模块拥有所指定的模块、表、组件或通道；`INVALID`：给出了 `module`、`api`、`component` 和 `channel` 中的多个。
 '''
 examples.1.title = "luna 运行时"
 examples.2.title = "脚本宿主的契约模块"
 examples.3.title = "一个组件"
-source = "e6eda9edb7221d70"
+source = "e105d79282e263f6"
 
 ["script.eval"]
 title = "运行脚本"
-summary = "立即对引擎运行 TypeScript（在沙箱中），返回它的值和控制台输出行。"
-keywords = ["执行脚本", "运行代码", "脚本", "沙箱"]
+summary = "在帧与帧之间对引擎运行 JavaScript，返回它的值和控制台输出行。"
+keywords = ["执行脚本", "运行代码", "脚本调试"]
 details = '''
-在 `luna.script` 单例上 `luna-script::ScriptSettings` 的 `eval` 为 1 之前，一律拒绝（`DENIED`）。`code` 是一个异步函数的函数体：`return` 给出值，调用中可以使用 `await`。它在帧与帧之间、在新的上下文中运行于 QuickJS-NG 上，原生和浏览器中都一样，带有脚本模块的全局对象（没有 `Date`、`Math.random` 或 `eval`）。
+将 `luna.script` 单例上 `luna-script::ScriptSettings` 的 `eval` 设为 1 后才能使用此能力，否则返回 `DENIED`。`code` 是 JavaScript 函数体，`return` 给出值。代码在帧与帧之间的新上下文中运行，可以使用脚本模块的全局对象。原生 V8 支持 `await`。浏览器为受信任的本地调试提供同步调用，`await` 和返回 Promise 都会使调用失败。
 
 它可以导入 `luna` 以及 App 中任何模块的契约模块（已启用、已禁用或已故障的都可以，这样 agent 可以在重新启用模块之前修复它的数据），契约模块以模块命名（`import { Transform } from "luna.scene"`），并得到 `luna`：
 
@@ -90,36 +120,37 @@ details = '''
 
 授权：`grants`（清单的 `grants`：`registry_write` 和 `send` 按所有者模块和通道，`invoke` 按能力领域，`*` 表示全部）与策略的 eval 授权（即 blob `luna-script::eval_grants`）的交集；不带 `grants` 时，使用策略的授权。对输出组件和托管组件的写入会被拒绝，与每个模块相同。
 
-限制：`fuel` 个解释器检查点（默认 50,000,000）和 `memory_mb`（默认 64）；任何一项用尽时以 `LIMIT` 结束，之前的写入保留。结果是 `{ value, logs }`：`value` 是代码返回值的 `JSON.stringify`（实体是数字，BigInt 是字符串，`undefined` 是 null）；`logs` 保存前 1,000 行 `console` 输出（`warn: ` 和 `error: ` 行带前缀）。异常会让调用失败，并给出异常消息和代码的行号；抛出的 `luna.Status` 让调用以该状态码失败。
+原生 V8 调用使用 `timeout_ms`（默认 60,000 毫秒）和 `memory_mb`（默认 64 MiB）。源码解析在两个平台上都使用 `memory_mb` 作为预算。浏览器使用自己的执行限额，传入 `timeout_ms` 会返回 `INVALID`。达到限额时返回 `LIMIT`，之前的写入保留。
 
-错误：`DENIED`：eval 已关闭，或代码在授权之外写入、发送或调用；`INVALID`：语法错误、导入了未启用的模块，或宿主调用的参数错误；`LIMIT`：燃料或内存耗尽；`PANIC`：代码抛出了异常。
+结果为 `{ value, logs }`。`value` 是代码返回值经 `JSON.stringify` 编码后的值，实体用数字，BigInt 用字符串，`undefined` 用 null。`logs` 保存前 1,000 行 `console` 输出，警告和错误行分别带有 `warn: ` 和 `error: ` 前缀。异常导致调用失败，并给出异常消息和代码行号。抛出 `luna.Status` 时使用异常携带的状态码。
+
+`DENIED` 表示 eval 已关闭，或代码在授权之外写入、发送或调用。`INVALID` 表示语法错误、导入了未知模块，或宿主调用的参数错误。`LIMIT` 表示执行超时或内存耗尽。`PANIC` 表示代码抛出了异常，或浏览器调用返回了待处理的 Promise。
 '''
-params.code = "异步函数的函数体。"
-params.fuel = "它可以消耗的解释器检查点数。"
+params.code = "JavaScript 函数体。原生环境支持 await。"
+params.timeout_ms = "原生 JavaScript 的最长执行时间，单位为毫秒。"
 params.grants = "它请求的授权，不超出策略的授权。"
-params.lang = "`ts`（默认）或 `js`。"
-params.memory_mb = "它的堆限制。"
+params.memory_mb = "源码解析预算和原生 V8 的堆限制，单位为 MiB。"
 examples.1.title = "统计实体数量"
 examples.2.title = "通过契约模块读取组件"
 examples.3.title = "生成一个实体并读回"
-source = "f3af3096686866a4"
+source = "327b127df1ea70fe"
 
 ["script.list"]
 title = "列出脚本模块"
-summary = "列出脚本模块及其状态、后端、信任级别、入口文件、最近的错误和形式（编译、jit 或解释）。"
+summary = "列出脚本模块及其状态、后端、信任级别、入口文件、最近的错误和形式（编译或解释）。"
 keywords = ["脚本模块", "脚本错误", "故障"]
 details = '''
-每一项：`name`、`state`（enabled、disabled、faulted、suspended）、`entry`、`backend`（`quickjs`；web 构建中受信任的模块为 `browser`）、`trust`（`own` 或 `none`）、`error`：上次加载失败或模块故障的原因，带有脚本的文件、行、列和调用栈，或为 null；`form`（库链接了某个函数时为 `compiled`，否则类型化层编译了某个函数时为 `jit`，否则为 `interpreted`）以及 `library`（库的路径；库链接进二进制文件时为模块名；没有库时为 null）。有库时还给出 `shadow`（模块运行所用的库文件副本，仅当模块运行其中的代码时）、`build`，`compiled`、`interpreted` 和 `stale`（由一个从与模块不同的文件构建的库编译：任何文件的任何编辑都会让库的每个函数过期，直到重新构建）的函数各有多少，以及 `library_error`：库为什么什么都没有链接（App 启用了沙箱、是另一个模块的库、布局已改变、库已过期、库所需的 CPU 级别本机 CPU 不具备）。App 为模块指定了库、而本构建没有这个库时，给出 `library_error`，`library` 为 null。编译过的辅助函数因为捕获的变量无法读取、或类型与编译时不同而以解释方式运行其函数体时，给出 `capture_mismatches`：每个辅助函数的 `key`、`calls` 和最近的 `reason`。模块的文件运行完后，若某个枚举的对象不是库为它保存的常量，给出 `enum_errors`：读取它的函数以解释方式运行。`.js` 文件指明的源映射（`//# sourceMappingURL=` 注释：旁边的文件，或内联的 `data:` URL）无法读取或无法解析时，给出 `source_map_error`：源映射被忽略，该文件中的位置是 JavaScript 的位置。使用类型化层的模块给出 `jit`（加载时在内存中编译；在它们的代码于帧边界就位之前以解释方式运行）和 `interpreted` 的函数各有多少，以及 `jit_error`：类型化层为什么什么都没有编译，或者它的代码为什么没有到达（这时它统计的函数计为解释）。
+每项包括 `name`、`state`（enabled、disabled、faulted、suspended）、`entry`、`backend`（原生环境为 `v8`，Web 构建为 `browser`）、`trust`（`own` 或 `none`）、`error`：上次加载失败或模块故障的原因，带有脚本的文件、行、列和调用栈，或为 null；`form`（库链接了某个函数时为 `compiled`，否则为 `interpreted`）以及 `library`（库的路径；库链接进二进制文件时为模块名；没有库时为 null）。有库时还给出 `shadow`（模块运行所用的库文件副本，仅当模块运行其中的代码时）、`build`，`compiled`、`interpreted` 和 `stale`（由一个从与模块不同的文件构建的库编译：任何文件的任何编辑都会让库的每个函数过期，直到重新构建）的函数各有多少，以及 `library_error`：库为什么什么都没有链接（App 启用了沙箱、是另一个模块的库、布局已改变、库已过期、库所需的 CPU 级别本机 CPU 不具备）。App 为模块指定了库、而本构建没有这个库时，给出 `library_error`，`library` 为 null。编译过的辅助函数因为捕获的变量无法读取、或类型与编译时不同而以解释方式运行其函数体时，给出 `capture_mismatches`：每个辅助函数的 `key`、`calls` 和最近的 `reason`。模块的文件运行完后，若某个枚举的对象不是库为它保存的常量，给出 `enum_errors`：读取它的函数以解释方式运行。`.js` 文件指明的源映射（`//# sourceMappingURL=` 注释：旁边的文件，或内联的 `data:` URL）无法读取或无法解析时，给出 `source_map_error`：源映射被忽略，该文件中的位置是 JavaScript 的位置。`interpreted_ms` 是模块最近 120 帧中每帧在其解释代码里花费的毫秒数的中位数（不含这些代码调用的编译函数所花的时间，加上编译代码回调它们所花的时间），由宿主计时；在第一帧结束前为 0，沙箱中的模块为 null；脚本调用 `script.list` 得到的结果中、以及排队的 `script.list` 结果在 `InvokeResult` 通道上的副本中都没有这个字段（agent 经 agent link 得到的回复中有）。参见 `op.script.untyped_time`。
 '''
 examples.1.title = "列出脚本模块"
-source = "525d3fb6584833c7"
+source = "ed1eee4a0aeeb358"
 
 ["script.load"]
 title = "加载脚本模块"
 summary = "添加清单为 `path` 的脚本模块并启用它。"
 keywords = ["加载脚本", "脚本模块"]
 details = '''
-`path` 是模块的清单 `module.toml`；入口文件是它的 `script` 指定的 `.ts` 或 `.js` 文件。TypeScript 在模块加载时转换为 JavaScript，从不做类型检查；错误给出 TypeScript 中的位置。`.js` 文件按原样运行；如果它由工具构建并留下了源映射（指向旁边某个文件的 `//# sourceMappingURL=` 注释，或内联的 `data:` URL），错误给出构建它所用的源文件中的位置。可导入的有 `luna`、模块目录内的相对路径（`.ts` 和 `.js` 文件可以互相导入），以及它所依赖模块的契约模块（它的 `[requires]` 表，或 `uses.apis` 中某个 API 表的提供者），以那些模块命名：`import { Transform } from "luna.scene"` 给出该模块的组件和通道的句柄以及它的 API 表。模块依赖 `luna.script`，所以禁用宿主会挂起它。加载失败的模块保持已注册、已禁用，`script.list` 显示错误及其文件、行和列。它运行在 QuickJS-NG 上，或者在 web 构建中以受信任方式运行在浏览器的 JS 引擎上；`ScriptSettings.trust` 为 1 时在沙箱中运行。错误：`NOT_FOUND`：`luna.script` 未启用；`FAILED`：文件无法读取或模块加载失败。
+`path` 是模块的 `module.toml` 清单，`script` 键指向模块目录内的 JavaScript 入口文件。加载模块前，先用自己的工具编译 TypeScript。JavaScript 按原样运行。若工具在 `//# sourceMappingURL=` 注释中留下了源映射，不论是脚本旁的文件还是内联的 `data:` URL，错误都会指出作者的源文件中的位置。模块可以导入 `luna`、模块目录内的相对路径，以及所依赖模块的契约模块。相对导入使用给出的路径或加上 `.js` 的路径。依赖来自 `[requires]` 中列出的模块，或 `uses.apis` 中某个 API 表的提供方。例如，`import { Transform } from "luna.scene"` 导入组件句柄。禁用 `luna.script` 会挂起它的模块。代码加载失败的模块保持已注册、已禁用，`script.list` 会显示错误。原生模块使用 V8，`ScriptSettings.trust` 为 1 时应用执行限额。Web 构建在浏览器的 JavaScript 引擎上运行受信任的模块。`NOT_FOUND` 表示 `luna.script` 未启用。`FAILED` 表示文件无法读取或模块加载失败。
 '''
 examples.1.title = "加载示例 orbit 脚本"
-source = "bc3d0343714913a5"
+source = "5c695ace4140b122"

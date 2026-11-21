@@ -53,7 +53,10 @@ impl Module for Provider {
         registry
             .register_channel(parse_channel(&hurt).unwrap())
             .unwrap();
-        ctx.provide_api(STATS, |_| luna_abi::status::OK)
+        ctx.provide(
+            luna_app::ApiDesc::parse(STATS).map_err(ModuleError::Failed)?,
+            |_| luna_abi::status::OK,
+        )
     }
 }
 
@@ -74,7 +77,7 @@ export function load() {
 fn a_script_imports_the_contract_of_a_module_it_requires() {
     let mut app = app();
     app.add_module(Provider).unwrap();
-    let requires = "\n[requires t.prov version=\"*\"]\n";
+    let requires = "\n[requires]\n\"t.prov\" = \"*\"\n";
     script(&mut app, "t.user", requires, USER).unwrap();
 
     let got = app.invoke("user.contract.get", json!({})).unwrap();
@@ -88,7 +91,7 @@ fn a_script_imports_the_contract_of_a_module_it_requires() {
     );
 
     // Using one of its API tables makes it a dependency too.
-    let uses = "uses.apis = [{name = \"t.prov.stats.v1\", minor = 0}]\n";
+    let uses = "uses.apis = { \"t.prov.stats.v1\" = 0 }\n";
     let user = USER.replace("user.contract.get", "user2.contract.get");
     script(&mut app, "t.user2", uses, &user).unwrap();
 }
@@ -101,7 +104,7 @@ fn importing_the_contract_of_an_unrequired_module_fails_naming_it() {
         .unwrap_err()
         .to_string();
     assert!(
-        why.contains("main.js imports `t.prov`") && why.contains("[requires t.prov]"),
+        why.contains("main.js imports `t.prov`") && why.contains("[requires]"),
         "{why}"
     );
     assert_eq!(state(&app, "t.user"), Some(ModuleState::Disabled));
@@ -111,7 +114,7 @@ fn importing_the_contract_of_an_unrequired_module_fails_naming_it() {
 fn contract_views_read_another_modules_components() {
     let mut app = app();
     app.add_module(luna_scene::SceneModule).unwrap();
-    let requires = "\n[requires luna.scene version=\"*\"]\n";
+    let requires = "\n[requires]\n\"luna.scene\" = \"*\"\n";
     script(
         &mut app,
         "t.seen",

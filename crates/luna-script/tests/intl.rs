@@ -8,7 +8,8 @@ use luna_i18n::I18nModule;
 use luna_script::ScriptHost;
 use serde_json::{Value, json};
 
-const MANIFEST: &str = "[module game.clock]\nversion = \"0.1.0\"\n";
+const MANIFEST: &str =
+    "[module]\nname = \"game.clock\"\nversion = \"0.1.0\"\nscript = \"clock.js\"\n";
 
 /// A module that keeps a list format made at its load and formats in the default locale.
 const SCRIPT: &str = r#"
@@ -40,7 +41,7 @@ fn module_dir(test: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("script-intl-{test}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("clock.luna"), MANIFEST).unwrap();
+    std::fs::write(dir.join("module.toml"), MANIFEST).unwrap();
     std::fs::write(dir.join("clock.js"), SCRIPT).unwrap();
     dir
 }
@@ -62,7 +63,7 @@ fn app(test: &str, i18n: bool) -> App {
         .unwrap();
     settings.trust = luna_script::TRUST_NONE;
     settings.eval = 1;
-    luna_script::load(&mut app, module_dir(test).join("clock.luna")).unwrap();
+    luna_script::load(&mut app, module_dir(test).join("module.toml")).unwrap();
     app.update();
     app
 }

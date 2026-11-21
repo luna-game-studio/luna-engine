@@ -7,13 +7,13 @@
 //! `cargo run -p luna-script --example luna-script-types -- <dir>`
 //!
 //! The App here is the script host, `luna.scene`, `luna.physics` and every script module in
-//! `<dir>` (a `<stem>.luna` whose entry, its `script` or a `<stem>.js` beside it, is there); a
+//! `<dir>` (a `module.toml` whose `[module]` table names a `script`); a
 //! game writes the same files from its own App with `luna_script::declarations`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use luna_app::App;
+use luna_app::{App, ModuleManifest, builtin_tags};
 use serde_json::json;
 
 /// The manifests of the script modules under `dir`.
@@ -26,20 +26,19 @@ fn manifests(dir: &Path, out: &mut Vec<PathBuf>) {
     for p in paths {
         if p.is_dir() {
             manifests(&p, out);
-        } else if p.extension().is_some_and(|e| e == "luna")
-            && luna_js2rs::entry(&p).is_ok_and(|e| p.with_file_name(e).is_file())
-        {
-            out.push(p);
+        } else if p.file_name().is_some_and(|n| n == "module.toml") {
+            // Let the load report a manifest that does not read.
+            let text = fs::read_to_string(&p).unwrap_or_default();
+            if !matches!(ModuleManifest::from_text(&text, &builtin_tags()), Ok(m) if m.script.is_none())
+            {
+                out.push(p);
+            }
         }
     }
 }
 
-fn main() {
-    let Some(dir) = std::env::args().nth(1) else {
-        eprintln!("usage: luna-script-types <dir>");
-        std::process::exit(2);
-    };
-    let dir = Path::new(&dir);
+/// Loads the scene and physics modules and the script modules under `dir`.
+pub fn app(dir: &Path) -> App {
     let mut app = App::new();
     app.add_module(luna_script::ScriptHost).unwrap();
     app.add_module(luna_scene::SceneModule).unwrap();
@@ -52,6 +51,20 @@ fn main() {
             eprintln!("{}: {e}", manifest.display());
         }
     }
+    app
+}
+
+#[allow(
+    dead_code,
+    reason = "the declarations test includes this file for `app`"
+)]
+fn main() {
+    let Some(dir) = std::env::args().nth(1) else {
+        eprintln!("usage: luna-script-types <dir>");
+        std::process::exit(2);
+    };
+    let dir = Path::new(&dir);
+    let mut app = app(dir);
 
     let types = dir.join("types");
     let mut modules = 0;

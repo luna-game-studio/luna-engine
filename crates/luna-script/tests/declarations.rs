@@ -2,6 +2,8 @@
 //! `script.describe`, which hands them to agents.
 
 mod common;
+#[path = "../examples/luna-script-types.rs"]
+mod types_example;
 
 use std::collections::BTreeSet;
 
@@ -374,7 +376,7 @@ fn the_editor_files_luna_script_types_writes_are_read_by_tsc_which_writes_nothin
     let _ = std::fs::remove_dir_all(&dir);
     let guide = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/guide");
     std::fs::create_dir_all(dir.join("guide")).unwrap();
-    for file in ["spin.luna", "spin.js", "spin.test.js"] {
+    for file in ["module.toml", "spin.js", "spin.test.js"] {
         std::fs::copy(guide.join(file), dir.join("guide").join(file)).unwrap();
     }
     // An author's TypeScript, which its own tool builds: no `.js` may appear beside it.
@@ -422,4 +424,17 @@ fn the_editor_files_luna_script_types_writes_are_read_by_tsc_which_writes_nothin
     let checked = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{checked}");
     assert_eq!(files_below(&dir, "types"), before, "tsc wrote files");
+}
+
+#[test]
+fn the_types_example_declares_the_script_modules_of_the_examples_directory() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let mut app = types_example::app(&dir);
+    let files: BTreeSet<String> = luna_script::declarations(&mut app)
+        .into_iter()
+        .map(|(file, _)| file)
+        .collect();
+    for module in ["game.turret.d.ts", "example.orbit.d.ts"] {
+        assert!(files.contains(module), "no {module} in {files:?}");
+    }
 }

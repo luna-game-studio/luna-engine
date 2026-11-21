@@ -56,11 +56,7 @@ fn emitted(tool: &str, name: &str, example: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     copy(&example, &dir);
     copy(&corpus().join(tool).join(name), &dir);
-    let manifest = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path());
-    let manifest = manifest
-        .into_iter()
-        .find(|p| p.extension().is_some_and(|e| e == "luna"));
-    let manifest = manifest.expect("a manifest");
+    let manifest = dir.join("module.toml");
     let text = std::fs::read_to_string(&manifest).unwrap();
     let docs = text.lines().find_map(|l| l.strip_prefix("docs = \""));
     if let Some(docs) = docs.and_then(|d| d.strip_suffix('"')) {
@@ -201,8 +197,8 @@ fn faulted(entry: &str, files: &[(&str, &str)], library: Option<&Path>) -> App {
     if let Some(lib) = library {
         luna_script::add_library(&mut app, NAME, Library::File(lib.to_path_buf()));
     }
-    let manifest = format!("[module {NAME}]\nversion = \"0.1.0\"\n");
-    luna_script::load_files(&mut app, &manifest, entry, files.iter().copied()).unwrap();
+    let manifest = format!("[module]\nname = \"{NAME}\"\nversion = \"0.1.0\"\n");
+    load_toml(&mut app, &manifest, entry, files.iter().copied()).unwrap();
     spawn(&mut app, &[("t.js.fault::A", &(-1f64).to_ne_bytes())]);
     app.run_fixed(1);
     assert_eq!(state(&app, NAME), Some(ModuleState::Faulted));
@@ -265,9 +261,9 @@ fn a_compiled_site_in_tool_emitted_javascript_names_the_author_s_position_in_bot
             name: NAME.into(),
             files: vec![("main.js".into(), files[0].1.into())],
             contracts: Vec::new(),
-            provides: Vec::new(),
         };
-        let manifest = format!("[module {NAME}]\nversion = \"0.1.0\"\n");
+        let manifest =
+            format!("[module]\nname = \"{NAME}\"\nversion = \"0.1.0\"\nscript = \"main.js\"\n");
         let built = luna_js2rs::testing::build(&module, &manifest).unwrap();
         assert_eq!(built.output.form(CHECK), Some(Form::Compiled), "{tool}");
         let interpreted = fault(&mut faulted("main.js", &files, None));
@@ -434,8 +430,8 @@ fn stepped(name: &str, files: &[(&str, &str)], library: Option<&Path>, steps: u6
     if let Some(lib) = library {
         luna_script::add_library(&mut app, name, Library::File(lib.to_path_buf()));
     }
-    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
-    let loaded = luna_script::load_files(&mut app, &manifest, "main.js", files.iter().copied());
+    let manifest = format!("[module]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
+    let loaded = load_toml(&mut app, &manifest, "main.js", files.iter().copied());
     if let Err(e) = loaded {
         let first = e.to_string().lines().next().unwrap_or_default().to_string();
         return (Value::Null, state(&app, name), first, (0, 0));
@@ -468,9 +464,8 @@ fn library(name: &str, built: &[(&str, &str)]) -> luna_js2rs::testing::Built {
             .map(|(p, t)| (p.to_string(), t.to_string()))
             .collect(),
         contracts: Vec::new(),
-        provides: Vec::new(),
     };
-    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
+    let manifest = format!("[module]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
     luna_js2rs::testing::build(&module, &manifest).unwrap_or_else(|e| panic!("{e}"))
 }
 
@@ -899,8 +894,8 @@ fn any_edit_of_any_file_of_a_module_makes_its_library_stale_and_an_unchanged_mod
     // `script.list` says why nothing of the library runs.
     let mut app = app();
     luna_script::add_library(&mut app, name, Library::File(built.library.clone()));
-    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
-    luna_script::load_files(&mut app, &manifest, "main.js", files.iter().copied()).unwrap();
+    let manifest = format!("[module]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
+    load_toml(&mut app, &manifest, "main.js", files.iter().copied()).unwrap();
     let listed = listed(&mut app, name);
     let why = listed["library_error"].as_str().unwrap_or_default();
     assert!(why.starts_with("the library is stale"), "{listed}");
@@ -994,8 +989,8 @@ fn a_helper_called_before_what_it_captures_is_declared_runs_its_interpreted_body
     // `script.list` names the helper whose captures a call could not take, and why.
     let mut app = app();
     luna_script::add_library(&mut app, name, Library::File(built.library.clone()));
-    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
-    luna_script::load_files(&mut app, &manifest, "main.js", [("main.js", main.as_str())]).unwrap();
+    let manifest = format!("[module]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
+    load_toml(&mut app, &manifest, "main.js", [("main.js", main.as_str())]).unwrap();
     let missed = listed(&mut app, name)["capture_mismatches"].clone();
     assert_eq!(missed[0]["key"], "main.js#load/pick", "{missed}");
     assert_eq!(missed[0]["calls"], 1, "{missed}");
@@ -1024,8 +1019,8 @@ fn script_list_counts_the_calls_of_a_helper_whose_captures_are_never_there() {
     assert_eq!(x, json!(1.0));
     let mut app = app();
     luna_script::add_library(&mut app, name, Library::File(built.library.clone()));
-    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
-    luna_script::load_files(&mut app, &manifest, "main.js", [("main.js", main.as_str())]).unwrap();
+    let manifest = format!("[module]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
+    load_toml(&mut app, &manifest, "main.js", [("main.js", main.as_str())]).unwrap();
     assert_eq!(listed(&mut app, name)["capture_mismatches"], Value::Null);
     spawn(&mut app, &[(&format!("{name}::A"), &1f64.to_ne_bytes())]);
     app.run_fixed(2);
@@ -1056,8 +1051,8 @@ fn an_enum_whose_object_is_not_its_constants_after_loading_keeps_its_readers_int
     // `script.list` names the enum and what its object holds instead.
     let mut app = app();
     luna_script::add_library(&mut app, name, Library::File(built.library.clone()));
-    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
-    luna_script::load_files(&mut app, &manifest, "main.js", [("main.js", main.as_str())]).unwrap();
+    let manifest = format!("[module]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
+    load_toml(&mut app, &manifest, "main.js", [("main.js", main.as_str())]).unwrap();
     let listed = listed(&mut app, name);
     let why = listed["enum_errors"][0].as_str().unwrap_or_default();
     assert!(why.contains("`Mode`") && why.contains("`Run`"), "{listed}");
@@ -1104,8 +1099,8 @@ fn an_enum_from_a_plain_object_is_checked_at_load_like_an_emitted_one() {
     assert_eq!(compiled_calls(), before, "a reader ran compiled");
     let mut app = app();
     luna_script::add_library(&mut app, name, Library::File(built.library.clone()));
-    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
-    luna_script::load_files(&mut app, &manifest, "main.js", [("main.js", main.as_str())]).unwrap();
+    let manifest = format!("[module]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
+    load_toml(&mut app, &manifest, "main.js", [("main.js", main.as_str())]).unwrap();
     let listed = listed(&mut app, name);
     let why = listed["enum_errors"][0].as_str().unwrap_or_default();
     assert!(why.contains("`Mode`") && why.contains("`Run`"), "{listed}");

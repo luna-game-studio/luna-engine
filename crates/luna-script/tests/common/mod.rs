@@ -46,8 +46,24 @@ pub fn set_eval_grants(app: &mut App, grants: Value) {
 
 /// Adds script module `name` with `main.js` as its entry and `extra` appended to its manifest.
 pub fn script(app: &mut App, name: &str, extra: &str, js: &str) -> Result<String, ModuleError> {
+    script_with(app, name, extra, js, &[])
+}
+
+/// Adds a script with additional files, by path relative to the module's directory.
+pub fn script_with(
+    app: &mut App,
+    name: &str,
+    extra: &str,
+    js: &str,
+    files: &[(&str, &str)],
+) -> Result<String, ModuleError> {
     let manifest = format!("[module]\nname = \"{name}\"\nversion = \"0.1.0\"\n{extra}");
-    load_toml(app, &manifest, "main.js", [("main.js", js)])
+    load_toml(
+        app,
+        &manifest,
+        "main.js",
+        files.iter().copied().chain([("main.js", js)]),
+    )
 }
 
 /// The JSON form of manifest `toml`, with `entry` as its `script`.

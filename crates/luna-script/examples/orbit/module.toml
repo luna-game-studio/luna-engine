@@ -3,6 +3,6 @@
 [module]
 name = "example.orbit"
 version = "0.1.0"
-script = "orbit.ts"
+script = "orbit.js"
 determinism = "platform"
 docs = "docs"
