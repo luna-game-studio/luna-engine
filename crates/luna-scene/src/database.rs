@@ -50,6 +50,8 @@ pub(crate) struct Database {
     /// The string tables compiled into the enabled static modules: module, path
     /// (`strings/zh-CN.strings.toml`) and JSON.
     pub strings: Vec<(String, &'static str, &'static str)>,
+    /// API tables declared by static modules, which have no manifest files to scan.
+    pub static_apis: BTreeMap<String, luna_app::Apis>,
     /// By owner, what gives the characters a language is drawn with beyond its tables' text.
     pub characters: Vec<(String, DrawnCharacters)>,
     /// What reads the project when a game starts, asked about the one a cook writes.

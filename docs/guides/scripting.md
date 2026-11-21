@@ -411,6 +411,14 @@ dependencies and pass `luna_project_modules::linked()` to `Project::run` or `Pro
 Set `linked_modules = true` in a native package file to ship the linked form. For shared libraries,
 `asset.pack` verifies library fingerprints and ships the libraries in `modules/` beside the pack.
 
+Build for a package with `luna-module build --package packages/game.package.toml`. The package
+selects the platform, profile, custom feature tags and whether to link the modules. Native
+packages build on their target OS. The package's custom tags replace the project's development
+tags during the build, the cook and the packaged game's startup. For a linked package, pass the
+generated Cargo config to the game's build so mixed modules use the same tags and contract files.
+For example, a native release package uses `cargo --config linked-modules/cargo-config.toml build
+--release`. A web package also passes the game's WebAssembly target to Cargo.
+
 The demo also shows how to generate a linked library in `build.rs` with `luna_js2rs` and convert
 `module.toml` to JSON with `luna_data::build::json`. The web entry includes the generated code and
 manifest in `luna_module!(…, manifest_json = …, compiled = COMPILED)`.

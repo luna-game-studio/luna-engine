@@ -45,7 +45,7 @@ pub struct Package {
         schemars(extend("enum" = ["debug", "release"]))
     )]
     pub profile: String,
-    /// Custom feature tags.
+    /// Custom feature tags, in place of the project's development tags.
     #[serde(default)]
     pub tags: Vec<String>,
     /// References (`@path#id`, or `@path`) to roots beyond the project's `main_scene`.
@@ -587,7 +587,7 @@ fn cook_in(
     let mut modules = Vec::new();
     for (path, _) in files
         .iter()
-        .filter(|(p, e)| e.kind == "module" && in_dirs(p))
+        .filter(|(p, e)| e.kind == "module" && in_dirs(p) && !excluded_by_glob(p))
     {
         let bytes = read(&root, path).map_err(|e| e.to_string())?;
         let file =
@@ -611,14 +611,36 @@ fn cook_in(
         })
     };
     let excluded = |path: &str| excluded_by_glob(path) || in_tooling(path);
-    for (path, _, m) in &modules {
-        if !excluded(path)
-            && let Some(t) = m.requires.keys().find(|n| tooling.contains(n.as_str()))
-        {
+    let shipped = |p: &str| in_dirs(p) && !excluded(p);
+    let mut statics = strings(head, "modules");
+    statics.extend([luna_app::CORE, crate::SCENE, crate::ASSETS].map(str::to_string));
+    for (_, _, m) in modules.iter().filter(|(path, _, _)| shipped(path)) {
+        if let Some(t) = m.requires.keys().find(|n| tooling.contains(n.as_str())) {
             return Err(format!(
                 "`{}` would ship and requires `{t}`, a tooling module",
                 m.name
             ));
+        }
+        for (api, &minor) in &m.uses.apis {
+            let compatible = |apis: &luna_app::Apis| apis.get(api).is_some_and(|&p| p >= minor);
+            let Some((_, _, tool)) = modules
+                .iter()
+                .find(|(_, _, p)| p.tooling && compatible(&p.provides.apis))
+            else {
+                continue;
+            };
+            let available = modules.iter().any(|(path, _, p)| {
+                p.name != m.name && shipped(path) && compatible(&p.provides.apis)
+            }) || lock(db).static_apis.iter().any(|(name, apis)| {
+                (project.is_none() || statics.contains(name)) && compatible(apis)
+            });
+            if !available {
+                return Err(format!(
+                    "`{}` would ship and uses `{api}` at minor {minor}, supplied only by tooling \
+                     modules such as `{}`",
+                    m.name, tool.name
+                ));
+            }
         }
     }
     // The native shared libraries beside a pack also supply the Rust parts of mixed modules.
@@ -664,8 +686,6 @@ fn cook_in(
         }
         libraries.push((file, from));
     }
-    let shipped = |p: &str| in_dirs(p) && !excluded(p);
-
     // The string tables: the project's, then those beside each module's manifest. `tables`
     // holds every message a packed language shows, the modules' compiled in among them.
     let mut entries = Vec::new();
@@ -988,8 +1008,8 @@ fn cook_in(
 
 /// The project as the pack holds it, sorted JSON of the model (`luna.json`): its `[project]` and
 /// `[module."…"]` tables and its `[singleton."…"]` tables with the package's merged in, `when`
-/// tables kept, the packed `languages` in place of the project's, and the `[fonts]` entries as
-/// cooked; importer defaults are for cooking only. Fails when `project_check` would not open it.
+/// tables kept, the package's `tags` and packed `languages` in place of the project's, and the
+/// `[fonts]` entries as cooked. Fails when `project_check` would not open it.
 fn packed_project(
     db: &Shared,
     top: &Table,
@@ -1002,23 +1022,21 @@ fn packed_project(
     let mut out = Table::new();
     if let Some(head) = top.get("project") {
         let mut head = head.clone();
-        if !languages.is_empty()
-            && let luna_data::Value::Table(t) = &mut head.value
-        {
-            // The packed game offers the languages cooked, whatever tags it runs with.
-            t.remove("languages");
-            if let Some(luna_data::Value::Table(when)) = t.get_mut("when").map(|w| &mut w.value) {
-                let keys: Vec<String> = when.iter().map(|(k, _)| k.name.clone()).collect();
-                for k in keys {
-                    if let Some(luna_data::Value::Table(o)) = when.get_mut(&k).map(|o| &mut o.value)
-                    {
-                        o.remove("languages");
-                    }
-                }
+        if let luna_data::Value::Table(t) = &mut head.value {
+            let list = |values: &[String]| {
+                let items = values.iter().cloned().map(luna_data::Value::String);
+                Item::new(luna_data::Value::Array(items.map(Item::new).collect()))
+            };
+            let mut packed = Table::new();
+            packed.insert("tags", list(&package.tags));
+            if !languages.is_empty() {
+                packed.insert("languages", list(languages));
             }
-            let list = languages.iter().cloned().map(luna_data::Value::String);
-            let list = list.map(Item::new).collect();
-            t.insert("languages", Item::new(luna_data::Value::Array(list)));
+            forget(t, &packed, true);
+            if package.tags.is_empty() {
+                packed.remove("tags");
+            }
+            luna_data::when::merge(t, &packed);
         }
         out.insert("project", head);
     }
