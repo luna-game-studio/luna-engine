@@ -79,3 +79,50 @@ fn a_closed_submenu_routes_accelerators_with_its_parent_open_or_closed() {
         ui.key("ctrl+e", false);
     }
 }
+
+#[test]
+fn hiding_a_menu_buttons_parent_closes_its_popup() {
+    let mut ui = UiTestApp::new();
+    ui.app.add_module(UiKitModule).unwrap();
+    let parent = ui.spawn("control", ui.root);
+    let node = spawn_menu_button(ui.registry(), Some(parent), "File").unwrap();
+    let popup = button_popup(ui.registry(), node).unwrap();
+    menu::add_item(ui.registry(), popup, "Save", 1).unwrap();
+    ui.step();
+    show_button_popup(ui.registry(), node, luna_ui::events::CAUSE_API).unwrap();
+    assert!(luna_ui::is_shown(ui.registry(), popup));
+
+    ui.get_mut::<luna_ui::UiCanvas>(parent).visible = false;
+    ui.step();
+    assert!(!luna_ui::is_shown(ui.registry(), popup));
+}
+
+#[test]
+fn an_open_menu_switches_to_the_sibling_under_the_pointer() {
+    let mut ui = UiTestApp::new();
+    ui.app.add_module(UiKitModule).unwrap();
+    let row = ui.spawn("hbox", ui.root);
+    let file = spawn_menu_button(ui.registry(), Some(row), "File").unwrap();
+    let edit = spawn_menu_button(ui.registry(), Some(row), "Edit").unwrap();
+    let file_popup = button_popup(ui.registry(), file).unwrap();
+    let edit_popup = button_popup(ui.registry(), edit).unwrap();
+    menu::add_item(ui.registry(), file_popup, "Save", 1).unwrap();
+    menu::add_item(ui.registry(), edit_popup, "Copy", 2).unwrap();
+    ui.get_mut::<luna_ui_kit::UiMenuButton>(edit)
+        .switch_on_hover = true;
+    ui.step();
+
+    let center = |ui: &mut UiTestApp, node| {
+        let button = part(ui.registry(), node, "button").unwrap();
+        let [w, h] = ui.get::<luna_ui::UiRect>(button).size;
+        let [_, _, _, _, x, y] = ui.get::<luna_ui::UiGlobal>(button).xform;
+        [x + w / 2.0, y + h / 2.0]
+    };
+    let at_file = center(&mut ui, file);
+    let at_edit = center(&mut ui, edit);
+    ui.click(at_file);
+    assert!(luna_ui::is_shown(ui.registry(), file_popup));
+    ui.mouse_motion(at_edit);
+    assert!(luna_ui::is_shown(ui.registry(), edit_popup));
+    assert!(!luna_ui::is_shown(ui.registry(), file_popup));
+}

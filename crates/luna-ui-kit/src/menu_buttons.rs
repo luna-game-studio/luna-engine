@@ -1,10 +1,13 @@
 use luna_ecs::{Entity, Registry, component};
 use luna_i18n::Text;
-use luna_ui::events::{CAUSE_API, CAUSE_KEY};
+use luna_platform_module::{PLATFORM, PointerState};
+use luna_ui::events::{CAUSE_API, CAUSE_KEY, CAUSE_POINTER};
 use luna_ui::text;
 use luna_ui::widgets::button::{self, ACTION_MODE_BUTTON_PRESS, UiButton, UiPressable};
 use luna_ui::widgets::menu::{self, CHECKABLE_RADIO, UiMenuItem};
-use luna_ui::{GLOBAL_RTL, UiCanvas, UiEvent, UiGlobal, UiMeasure, UiPlace, UiRect, UiWindow};
+use luna_ui::{
+    GLOBAL_RTL, UiCanvas, UiEvent, UiGlobal, UiMeasure, UiPart, UiPlace, UiRect, UiRoot, UiWindow,
+};
 
 use crate::{define, instances, mark_part, part, signal, spawn_part};
 
@@ -295,19 +298,6 @@ pub(crate) fn input(registry: &mut Registry, source: Entity, node: Entity, name:
             } else {
                 let _ = show_button_popup(registry, node, ev.cause);
             }
-        } else if ev.kind == registry.intern("mouse_entered").0
-            && menu.is_some_and(|menu| menu.switch_on_hover)
-            && let Some(parent) = registry.parent(node)
-        {
-            let neighbor = luna_ui::tree::children(registry, parent)
-                .into_iter()
-                .filter(|&other| other != node && registry.get::<UiMenuButton>(other).is_some())
-                .filter_map(|other| button_popup(registry, other).ok())
-                .find(|&other| luna_ui::is_shown(registry, other));
-            if let Some(neighbor) = neighbor {
-                let _ = luna_ui::hide_window(registry, neighbor);
-                let _ = show_button_popup(registry, node, ev.cause);
-            }
         }
     } else if name == registry.intern("popup").0 {
         if ev.kind == registry.intern("popup_hidden").0 {
@@ -351,10 +341,66 @@ pub(crate) fn input(registry: &mut Registry, source: Entity, node: Entity, name:
     }
 }
 
+fn popup_owner(registry: &Registry, popup: Entity) -> Option<(Entity, Entity)> {
+    let part = registry.get::<UiPart>(popup)?;
+    let owner = part.owner?;
+    let button = registry.get::<UiWindow>(popup)?.owner?;
+    let kit_popup = registry
+        .symbol("popup")
+        .is_some_and(|name| name.0 == part.part)
+        && (registry.get::<UiMenuButton>(owner).is_some()
+            || registry.get::<UiOptionButton>(owner).is_some());
+    kit_popup.then_some((owner, button))
+}
+
+fn switch_on_hover(registry: &mut Registry, windows: &[Entity]) -> Option<()> {
+    let platform = registry.find_singleton(PLATFORM)?;
+    let pointer = *registry.get::<PointerState>(platform)?;
+    if pointer.inside == 0 || (pointer.dx == 0.0 && pointer.dy == 0.0) {
+        return None;
+    }
+    let screen = luna_ui::screen_root(registry)?;
+    let scale = registry.get::<UiRoot>(screen)?.scale;
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    let at = [pointer.x / scale, pointer.y / scale];
+    let button = luna_ui::find_control(registry, at)?;
+    if registry.get::<UiPressable>(button)?.disabled {
+        return None;
+    }
+    let node = registry.get::<UiPart>(button)?.owner?;
+    if !registry.get::<UiMenuButton>(node)?.switch_on_hover {
+        return None;
+    }
+    let parent = registry.parent(node)?;
+    let previous = windows.iter().rev().copied().find(|&popup| {
+        luna_ui::is_shown(registry, popup)
+            && popup_owner(registry, popup).is_some_and(|(owner, _)| {
+                owner != node
+                    && registry.get::<UiMenuButton>(owner).is_some()
+                    && registry.parent(owner) == Some(parent)
+            })
+    })?;
+    luna_ui::hide_window(registry, previous).ok()?;
+    show_button_popup(registry, node, CAUSE_POINTER).ok()
+}
+
 pub(crate) fn sync(registry: &mut Registry) {
     for (node, _) in instances::<UiOptionButton>(registry) {
         if let Ok(popup) = button_popup(registry, node) {
             sync_option(registry, node, popup);
         }
     }
+    if luna_ui::focused_window(registry).is_none() {
+        return;
+    }
+    let windows = luna_ui::stack(registry);
+    for &popup in &windows {
+        if let Some((_, button)) = popup_owner(registry, popup)
+            && luna_ui::shown_in(registry, button).is_none()
+        {
+            let _ = luna_ui::hide_window(registry, popup);
+            button::set_pressed_silent(registry, button, false);
+        }
+    }
+    let _ = switch_on_hover(registry, &windows);
 }

@@ -86,7 +86,7 @@ pub(crate) fn visible_in_tree(registry: &Registry, e: Entity) -> bool {
 }
 
 /// The root of `e`'s tree when `e` exists and is visible in it.
-pub(crate) fn shown_in(registry: &Registry, e: Entity) -> Option<Entity> {
+pub fn shown_in(registry: &Registry, e: Entity) -> Option<Entity> {
     let top = visible_top(registry, e).filter(|_| registry.contains(e))?;
     is_root(registry, top).then_some(top)
 }
