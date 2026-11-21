@@ -127,3 +127,48 @@ source = "8bcd6475db4784b5"
 [demo.views.video]
 text = "视频播放器"
 source = "e234f243dbf5629b"
+
+[demo.kit.title]
+text = "组合控件"
+
+[demo.kit.quantity]
+text = "数量"
+
+[demo.kit.actions]
+text = "操作"
+
+[demo.kit.primary]
+text = "主面板"
+
+[demo.kit.secondary]
+text = "副面板"
+
+[demo.kit.primary_page]
+text = "第一个标签页的内容"
+
+[demo.kit.secondary_page]
+text = "第二个标签页的内容"
+
+[demo.kit.message]
+text = "显示消息"
+
+[demo.kit.message_body]
+text = "这个对话框只有一个操作。"
+
+[demo.kit.confirm]
+text = "确认操作"
+
+[demo.kit.confirm_body]
+text = "要应用这些更改吗？"
+
+[demo.kit.ok]
+text = "确定"
+
+[demo.kit.cancel]
+text = "取消"
+
+[demo.kit.advanced]
+text = "可调整大小的面板"
+
+[demo.kit.level]
+text = "示例数值"

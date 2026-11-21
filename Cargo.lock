@@ -2538,6 +2538,7 @@ dependencies = [
  "luna-script",
  "luna-test-counter-library",
  "luna-ui",
+ "luna-ui-kit",
  "luna-video",
  "regex",
  "schemars",

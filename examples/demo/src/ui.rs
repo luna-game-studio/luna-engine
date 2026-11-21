@@ -1,6 +1,8 @@
 //! The demo's basic UI controls live in a scrollable panel on the right. The demo.ui
 //! singleton's DemoUi names the widgets and their sections for tools.
 
+mod kit;
+
 use std::f32::consts::FRAC_PI_4;
 
 use luna::luna_ecs::EventCursor;
@@ -62,6 +64,8 @@ component! {
         pub containers: Option<Entity>,
         pub flow: Option<Entity>,
         pub scroll: Option<Entity>,
+        pub compositions: Option<Entity>,
+        pub level: Option<Entity>,
     }
 }
 
@@ -73,6 +77,7 @@ impl Module for UiPanelModule {
         ModuleManifest::new(DEMO_UI, env!("CARGO_PKG_VERSION"))
             .docs_dir("examples/demo/docs/ui")
             .requires("luna.ui", "*")
+            .requires(luna::luna_ui_kit::UI_KIT, "*")
             .requires("luna.platform", "*")
     }
 
@@ -83,6 +88,7 @@ impl Module for UiPanelModule {
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let registry = ctx.registry();
         registry.register::<DemoUi>();
+        kit::register(registry);
         let s = registry.singleton(DEMO_UI);
         let kept = registry.get::<DemoUi>(s).and_then(|d| d.panel);
         if !kept.is_some_and(|p| registry.contains(p)) {
@@ -91,9 +97,23 @@ impl Module for UiPanelModule {
         }
         luna::luna_platform_module::set_title(registry, msg("demo.title"));
         let mut follow = Follow::default();
+        let mut showcase = kit::Showcase::new(registry);
         ctx.add_system(Stage::Update, "demo.ui.language", move |w| {
             follow.run(w, s);
         });
+        ctx.add_system(Stage::Update, "demo.ui.showcase", move |w| {
+            showcase.update(w, s);
+        });
+        let mut painted = None;
+        let draw = luna::luna_ecs::SystemDesc {
+            exclusive: true,
+            after: vec![luna_ui::LAYOUT.into()],
+            before: vec![luna_ui::DRAW.into()],
+            ..luna::luna_ecs::SystemDesc::new("demo.ui.level", Stage::PostUpdate)
+        };
+        ctx.system(draw, move |w, _: &mut luna::luna_ecs::QueryState<()>| {
+            kit::draw_level(w, s, &mut painted);
+        })?;
         Ok(())
     }
 }
@@ -303,6 +323,7 @@ fn panel(registry: &mut Registry) -> Result<DemoUi, String> {
     layout(registry, &mut ui, flow)?;
     texts(registry, &mut ui, flow)?;
     views(registry, &mut ui, flow)?;
+    kit::showcase(registry, &mut ui, flow)?;
     Ok(ui)
 }
 
