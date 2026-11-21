@@ -17,9 +17,12 @@ ownership rule when authoring their systems.
 
 Trusted callers may queue capabilities on `luna-app::InvokeRequest`. A sandboxed
 module cannot send to that channel or call `script.eval`, even if its manifest opens
-the channel or capability area. Every invocation on a sandboxed caller's stack must
-fit its grants. For example, `ui.input.click` needs both `ui` and `platform` because
-it calls `platform.input.simulate`.
+the channel or capability area. The host blocks the request channel for the duration
+of a sandboxed invocation, including when trusted handlers serve the call.
+A restore that includes the blocked channel returns `DENIED` before changing the
+Registry. Every invocation on a sandboxed caller's stack must fit its grants.
+For example, `ui.input.click` needs both `ui` and `platform` because it calls
+`platform.input.simulate`.
 
 `script.eval` is a debugger. It starts disabled and `ScriptSettings.eval = 1` turns
 it on. It can edit Registry data, send to any channel and call all capability areas,

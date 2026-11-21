@@ -47,8 +47,13 @@ impl Boundary {
 
     /// Why the module may not send to `channel`, as the end of a sentence starting "sends to".
     pub fn send_denied(&self, registry: &Registry, channel: ChannelId) -> Option<String> {
-        let foreign = self.foreign.as_ref()?;
         let name = &registry.channel_desc(channel)?.record.name;
+        if registry.blocked_event_channel() == Some(channel) {
+            return Some(format!(
+                "`{name}`, whose sends are blocked during this call"
+            ));
+        }
+        let foreign = self.foreign.as_ref()?;
         if name == crate::InvokeRequest::NAME {
             return Some(format!("`{name}`, which is reserved for trusted callers"));
         }

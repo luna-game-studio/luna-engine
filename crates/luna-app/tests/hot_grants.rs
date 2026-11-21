@@ -5,7 +5,8 @@ use common::install;
 
 use luna_abi::status;
 use luna_app::{
-    App, Build, CapError, Module, ModuleContext, ModuleError, ModuleManifest, ModuleState,
+    App, Build, CapError, CapabilityDesc, Effects, Module, ModuleContext, ModuleError,
+    ModuleManifest, ModuleState,
 };
 use luna_ecs::{ComponentDesc, ComponentFlags, Entity, FieldDesc, ScalarKind};
 use serde_json::json;
@@ -213,6 +214,60 @@ fn a_hot_capability_writes_another_modules_input_and_queues_a_mutating_capabilit
         Some(ModuleState::Enabled)
     );
 
+    app.update();
+    assert_eq!(
+        app.module_state("counter.input"),
+        Some(ModuleState::Disabled)
+    );
+}
+
+#[test]
+fn a_hot_capability_cannot_queue_an_invocation_for_a_sandboxed_caller() {
+    struct Relay;
+
+    impl Module for Relay {
+        fn manifest(&self) -> ModuleManifest {
+            ModuleManifest::new("test.relay", "1.0.0")
+        }
+
+        fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+            ctx.capability(
+                CapabilityDesc::new("relay.gain.set", Effects::Mutating),
+                |app, args| app.invoke("counter.gain.set", args),
+            )
+        }
+    }
+
+    let path = install(
+        "sandbox_cannot_queue_through_hot_capability",
+        "invoke_request",
+    );
+    let mut app = App::new();
+    app.add_module(Owner {
+        name: "counter.input",
+        component: "counter::Gain",
+        flags: ComponentFlags::NONE,
+    })
+    .unwrap();
+    app.load_hot_module(&path).unwrap();
+    app.add_module(Relay).unwrap();
+
+    let denied = app
+        .invoke_for_sandboxed_script(
+            "relay.gain.set",
+            json!({ "gain": 3 }),
+            &["relay".into(), "counter".into()],
+        )
+        .unwrap_err();
+    assert!(matches!(denied, CapError::Denied(_)), "{denied}");
+    assert!(denied.message().contains("InvokeRequest"), "{denied}");
+    app.update();
+    assert_eq!(
+        app.module_state("counter.input"),
+        Some(ModuleState::Enabled)
+    );
+
+    app.invoke("relay.gain.set", json!({ "gain": 3 })).unwrap();
     app.update();
     assert_eq!(
         app.module_state("counter.input"),

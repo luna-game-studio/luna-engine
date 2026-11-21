@@ -1104,6 +1104,12 @@ impl HostScope for Scope<'_, '_> {
                 c.1 &= !WRITE;
             }
         }
+        if let Some(channel) = registry
+            .blocked_event_channel()
+            .and_then(|id| layouts.channels.get_mut(id.0 as usize))
+        {
+            channel.2 &= !WRITE;
+        }
         let Ok(mut q) = registry.query_dynamic(desc) else {
             return status::INVALID;
         };

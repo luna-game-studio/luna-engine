@@ -290,7 +290,7 @@ impl From<luna_ecs::EcsError> for CapError {
         match e {
             UnknownComponent(_) | UnknownChannel(_) | DeadEntity(_) => CapError::NotFound(m),
             LayoutMismatch(_) | AccessConflict(_) | OrderCycle(_) => CapError::Conflict(m),
-            ManagedWrite(_) => CapError::Denied(m),
+            ManagedWrite(_) | ChannelSendDenied(_) => CapError::Denied(m),
             PayloadTooLarge { .. } => CapError::Limit(m),
             InvalidDescriptor(_) | SizeMismatch { .. } | InvalidLink(_) | InvalidSnapshot(_) => {
                 CapError::InvalidArgs(m)

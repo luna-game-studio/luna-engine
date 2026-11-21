@@ -897,17 +897,24 @@ impl App {
         result
     }
 
-    /// A sandboxed script's call. Its granted areas apply to every capability reached on this
-    /// call stack, including through a trusted handler.
+    /// A sandboxed script's call. Its granted areas apply to every capability on the stack.
+    /// The invoke request channel stays blocked through the call and its cleanup.
     pub fn invoke_for_sandboxed_script(
         &mut self,
         id: &str,
         args: Value,
         areas: &[String],
     ) -> Result<Value, CapError> {
-        let mut result = self.invoke_with_grants(id, args, Some(areas));
-        self.capabilities.for_scripts(id, &mut result);
-        result
+        let previous = self
+            .registry
+            .replace_blocked_event_channel(Some(self.requests.channel));
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let mut result = self.invoke_with_grants(id, args, Some(areas));
+            self.capabilities.for_scripts(id, &mut result);
+            result
+        }));
+        self.registry.replace_blocked_event_channel(previous);
+        result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     }
 
     /// Runs the capability `id` with JSON arguments. A handler that panics faults its module
