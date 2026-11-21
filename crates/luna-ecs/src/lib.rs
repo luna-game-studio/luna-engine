@@ -48,6 +48,8 @@ pub enum EcsError {
     },
     AccessConflict(ComponentId),
     UnknownChannel(ChannelId),
+    /// The host temporarily blocked sends to this channel.
+    ChannelSendDenied(String),
     PayloadTooLarge {
         channel: String,
         limit: u32,
@@ -89,6 +91,12 @@ impl std::fmt::Display for EcsError {
             ),
             EcsError::UnknownChannel(id) => {
                 write!(f, "event channel id {} is not registered", id.0)
+            }
+            EcsError::ChannelSendDenied(name) => {
+                write!(
+                    f,
+                    "sending to event channel `{name}` is blocked during this call"
+                )
             }
             EcsError::PayloadTooLarge {
                 channel,

@@ -1,5 +1,5 @@
 //! `script.eval`: an agent's JavaScript runs at the invoke boundary in a fresh sandboxed
-//! context, with the Registry, every API table and the capabilities its grants open.
+//! context, with the Registry, every API table and every capability.
 
 mod common;
 
@@ -88,7 +88,7 @@ fn data_module(app: &mut App, name: &str) {
 }
 
 #[test]
-fn eval_is_denied_until_the_policy_allows_it() {
+fn eval_is_denied_until_script_settings_enable_it() {
     let mut app = app();
 
     let denied = eval(&mut app, "return 1").unwrap_err();
@@ -180,11 +180,9 @@ fn eval_turns_text_into_utf8_bytes_and_back() {
 fn eval_cannot_call_eval() {
     let mut app = eval_app();
 
-    // Even with the area named.
-    let r = eval_with(
+    let r = eval(
         &mut app,
         r#"return luna.invoke("script.eval", { code: "return 1" });"#,
-        json!({ "grants": { "invoke": ["script"] } }),
     );
 
     let e = r.unwrap_err();
@@ -193,65 +191,68 @@ fn eval_cannot_call_eval() {
 }
 
 #[test]
-fn eval_invokes_capabilities_that_change_the_engine_only_when_its_grants_name_the_area() {
+fn eval_enables_a_disabled_module() {
     let mut app = eval_app();
     app.add_module(Math).unwrap();
-    let set = r#"return luna.invoke("math.set", {});"#;
+    app.disable_module("t.math").unwrap();
 
-    assert!(eval(&mut app, r#"luna.invoke("ecs.symbol.list", {})"#).is_ok());
-    let r = eval(&mut app, set).unwrap_err();
-    assert_eq!(r.status(), status::DENIED, "{r}");
-    assert!(r.message().contains("\"invoke\": [\"math\"]"), "{r}");
-    let star = json!({ "grants": { "invoke": ["*"] } });
-    let r = eval_with(&mut app, set, star).unwrap_err();
-    assert_eq!(r.status(), status::DENIED, "{r}");
+    eval(
+        &mut app,
+        r#"luna.invoke("module.enable", { name: "t.math" });"#,
+    )
+    .unwrap();
 
-    let named = json!({ "grants": { "invoke": ["math"] } });
-    assert_eq!(eval_with(&mut app, set, named).unwrap()["value"], true);
-}
-
-#[test]
-fn eval_cannot_restore_a_registry_snapshot_even_with_the_ecs_area_named() {
-    let mut app = eval_app();
-    let grants = json!({ "grants": { "invoke": ["ecs"] } });
-
-    let code = r#"luna.invoke("ecs.snapshot.restore", { snapshot: [] });"#;
-    let r = eval_with(&mut app, code, grants).unwrap_err();
-
-    assert_eq!(r.status(), status::DENIED, "{r}");
-    assert!(
-        r.message()
-            .contains("does not invoke `ecs.snapshot.restore`"),
-        "{r}"
+    assert_eq!(
+        app.module_state("t.math"),
+        Some(luna_app::ModuleState::Enabled)
     );
 }
 
 #[test]
-fn eval_cannot_write_outputs_or_managed_components() {
+fn eval_restores_a_registry_snapshot() {
     let mut app = eval_app();
     data_module(&mut app, "t.data");
-    let e = spawn(&mut app, &[("t.data::N", &1u32.to_ne_bytes())]);
-    let bits = e.to_bits();
+    let e = spawn(&mut app, &[("t.data::N", &7u32.to_ne_bytes())]);
 
-    for code in [
-        format!(
-            r#"import {{ Out }} from "t.data"; luna.registry.insert({bits}, Out, {{ value: 1 }});"#
-        ),
-        format!(
-            r#"import {{ Man }} from "t.data"; luna.registry.insert({bits}, Man, {{ value: 1 }});"#
-        ),
-        r#"import { Out } from "t.data"; luna.registry.spawn([[Out, { value: 1 }]]);"#.into(),
-    ] {
-        let r = eval(&mut app, &code).unwrap_err();
-        assert_eq!(r.status(), status::DENIED, "{code}: {r}");
-        assert!(r.message().contains("written by its owner only"), "{r}");
-    }
-    let wrote = eval(
+    let value = eval(
         &mut app,
-        &format!(r#"import {{ N }} from "t.data"; luna.registry.set({bits}, N, {{ value: 9 }});"#),
-    );
-    assert!(wrote.is_ok(), "{wrote:?}");
-    assert_eq!(u32_of(&app, e, "t.data::N"), Some(9));
+        &format!(
+            r#"import {{ N }} from "t.data";
+               const saved = luna.invoke("ecs.snapshot.save");
+               luna.registry.set({e}, N, {{ value: 9 }});
+               luna.invoke("ecs.snapshot.restore", saved);
+               return luna.registry.get({e}, N).value;"#,
+            e = e.to_bits()
+        ),
+    )
+    .unwrap();
+
+    assert_eq!(value["value"], 7);
+    assert_eq!(u32_of(&app, e, "t.data::N"), Some(7));
+}
+
+#[test]
+fn eval_writes_outputs_and_respects_managed_components() {
+    let mut app = eval_app();
+    data_module(&mut app, "t.data");
+    let out = eval(
+        &mut app,
+        r#"import { Out } from "t.data";
+           return luna.registry.spawn([[Out, { value: 9 }]]);"#,
+    )
+    .unwrap();
+    let e = luna_ecs::Entity::from_bits(out["value"].as_u64().unwrap()).unwrap();
+    assert_eq!(u32_of(&app, e, "t.data::Out"), Some(9));
+
+    let r = eval(
+        &mut app,
+        &format!(
+            r#"import {{ Man }} from "t.data"; luna.registry.insert({}, Man, {{ value: 1 }});"#,
+            e.to_bits()
+        ),
+    )
+    .unwrap_err();
+    assert_eq!(r.status(), status::DENIED, "{r}");
 }
 
 #[test]
@@ -271,59 +272,17 @@ fn eval_repairs_the_data_of_a_module_that_is_not_running() {
 }
 
 #[test]
-fn eval_grants_are_intersected_with_the_policy() {
+fn eval_can_turn_itself_off_in_script_settings() {
     let mut app = eval_app();
-    data_module(&mut app, "t.a");
-    data_module(&mut app, "t.b");
-    set_eval_grants(
+    eval(
         &mut app,
-        json!({ "registry_write": ["t.a", "t.b"], "invoke": ["script"] }),
-    );
-    let e = spawn(&mut app, &[("t.a::N", &[0; 4]), ("t.b::N", &[0; 4])]);
-    let bits = e.to_bits();
-    let write = |m: &str| {
-        format!(r#"import {{ N }} from "{m}"; luna.registry.set({bits}, N, {{ value: 3 }});"#)
-    };
-    let granted = |w: &[&str]| json!({ "grants": { "registry_write": w, "invoke": ["*"] } });
-
-    // The policy alone: what it opens.
-    assert!(eval(&mut app, &write("t.a")).is_ok());
-    assert!(eval(&mut app, r#"luna.invoke("script.list", {})"#).is_ok());
-    let r = eval(&mut app, r#"luna.invoke("ecs.symbol.list", {})"#).unwrap_err();
-    assert_eq!(r.status(), status::DENIED, "{r}");
-
-    // Asking for less narrows it; asking for more gets no more than the policy.
-    let r = eval_with(&mut app, &write("t.b"), granted(&["t.a"])).unwrap_err();
-    assert_eq!(r.status(), status::DENIED, "{r}");
-    assert!(eval_with(&mut app, &write("t.b"), granted(&["*"])).is_ok());
-    set_eval_grants(&mut app, json!({ "registry_write": ["t.a"] }));
-    let r = eval_with(&mut app, &write("t.b"), granted(&["*"])).unwrap_err();
-    assert_eq!(r.status(), status::DENIED, "{r}");
-    let r = eval_with(
-        &mut app,
-        r#"luna.invoke("script.list", {})"#,
-        granted(&["*"]),
+        r#"import { ScriptSettings } from "luna.script";
+           luna.registry.set(luna.registry.singleton("luna.script"), ScriptSettings, { eval: 0 });"#,
     )
-    .unwrap_err();
+    .unwrap();
+
+    let r = eval(&mut app, "return 2").unwrap_err();
     assert_eq!(r.status(), status::DENIED, "{r}");
-    assert_eq!(u32_of(&app, e, "t.a::N"), Some(3));
-    assert_eq!(u32_of(&app, e, "t.b::N"), Some(3));
-}
-
-#[test]
-fn eval_cannot_change_the_script_hosts_singleton() {
-    let mut app = eval_app();
-
-    for code in [
-        r#"luna.registry.despawn(luna.registry.singleton("luna.script"));"#,
-        r#"import { blob } from "luna";
-           luna.registry.setBlob(luna.registry.singleton("luna.script"), blob("luna-script::eval_grants"),
-             new Uint8Array([123, 125]));"#,
-    ] {
-        let r = eval(&mut app, code).unwrap_err();
-        assert_eq!(r.status(), status::DENIED, "{code}: {r}");
-    }
-    assert_eq!(eval(&mut app, "return 2").unwrap()["value"], 2);
 }
 
 #[test]
@@ -424,12 +383,10 @@ fn script_eval_requires_positive_deadlines() {
 }
 
 #[test]
-fn script_eval_awaits_and_observes_its_grants() {
+fn script_eval_awaits_and_reads_its_earlier_writes() {
     let mut app = eval_app();
     data_module(&mut app, "t.a");
-    data_module(&mut app, "t.b");
-    set_eval_grants(&mut app, json!({ "registry_write": ["t.a"] }));
-    let e = spawn(&mut app, &[("t.a::N", &[0; 4]), ("t.b::N", &[0; 4])]);
+    let e = spawn(&mut app, &[("t.a::N", &[0; 4])]);
     let bits = e.to_bits();
 
     let out = eval(
@@ -444,13 +401,7 @@ fn script_eval_awaits_and_observes_its_grants() {
     )
     .unwrap();
     assert_eq!(out, json!({ "value": { "read": 5 }, "logs": ["set 5"] }));
-
-    let write =
-        format!(r#"import {{ N }} from "t.b"; luna.registry.set({bits}, N, {{ value: 3 }});"#);
-    let r = eval(&mut app, &write).unwrap_err();
-    assert_eq!(r.status(), status::DENIED, "{r}");
     assert_eq!(u32_of(&app, e, "t.a::N"), Some(5));
-    assert_eq!(u32_of(&app, e, "t.b::N"), Some(0));
 }
 
 #[test]

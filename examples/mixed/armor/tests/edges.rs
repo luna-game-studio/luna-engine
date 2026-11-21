@@ -476,8 +476,7 @@ fn an_exported_function_that_returns_another_type_faults_at_its_return() {
 /// A script module of the test, `t.caller`, whose capability `caller.edges.check` calls back
 /// into `edges.zoom.get`.
 fn caller(app: &mut App) {
-    let manifest = r#"{"module": {"name": "t.caller", "version": "0.1.0", "script": "c.js",
-        "grants": {"invoke": ["edges"]}}}"#;
+    let manifest = r#"{"module": {"name": "t.caller", "version": "0.1.0", "script": "c.js"}}"#;
     let code = r#"import { capability } from "luna";
 export function load() {
   capability({ id: "caller.edges.check", effects: "read_only", summary: "Calls back into the edges." },
@@ -556,7 +555,7 @@ fn a_fault_in_either_part_faults_the_module_and_suspends_its_dependents() {
 /// part's `t.edges.ts.v1`, with `x`.
 fn user(app: &mut App) {
     let manifest = r#"{"module": {"name": "t.user", "version": "0.1.0", "script": "u.js",
-        "uses": {"apis": {"t.edges.v1": 0, "t.edges.ts.v1": 0}}, "grants": {"invoke": ["edges"]}},
+        "uses": {"apis": {"t.edges.v1": 0, "t.edges.ts.v1": 0}}},
         "requires": {"t.edges": "^0.1"}}"#;
     let code = r#"import { api, capability } from "luna";
 export function load() {
