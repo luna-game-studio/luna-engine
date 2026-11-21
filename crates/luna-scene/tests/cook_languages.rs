@@ -517,8 +517,8 @@ fn characters_no_language_font_has_are_reported_per_language_and_message() {
         "what neither font has; `OK` is in the second"
     );
     // The tables compiled into luna.ui are Chinese text of the game too.
-    let ok = json!({ "language": "zh-CN", "message": "ui.dialog.ok", "characters": "确定" });
-    assert!(of("ui.").contains(&&ok), "{lacking:?}");
+    let copy = json!({ "language": "zh-CN", "message": "ui.edit.copy", "characters": "复制" });
+    assert!(of("ui.").contains(&&copy), "{lacking:?}");
     assert_eq!(of("menu.").len() + of("ui.").len(), lacking.len());
     let cjk = &out["fonts"][0];
     assert_eq!(
