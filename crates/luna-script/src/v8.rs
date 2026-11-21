@@ -1164,6 +1164,21 @@ impl Engine for V8 {
     }
 
     fn call_script(&self, function: u32, args: &[u8]) -> Result<Vec<u8>, Fail> {
+        // V8 measures its budget from the thread's stack start. Leave space to enter
+        // JavaScript and report a fault even when the native stack itself has room.
+        let used = luna_js_rt::stack_size()
+            .zip(luna_js_rt::stack_left())
+            .map(|(size, left)| size.saturating_sub(left));
+        if used.is_some_and(|used| used > (STACK_KIB << 10) - HOST_STACK) {
+            return Err((
+                status::LIMIT,
+                format!(
+                    "calls between the module's Rust and script parts leave less than {} KiB \
+                     of V8's stack budget",
+                    HOST_STACK >> 10
+                ),
+            ));
+        }
         self.with(|scope| {
             let raw = self.raw(scope);
             let call = entry(scope, raw, "call_script")?;
