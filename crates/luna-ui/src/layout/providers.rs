@@ -19,8 +19,8 @@ component! {
     /// A widget kind's runtime measure, provided by a chunk entry of the named API table.
     #[derive(Default)]
     pub struct UiMeasureDef {
-        pub kind: u32,
-        pub api: u32,
+        #[symbol] pub kind: u32,
+        #[symbol] pub api: u32,
         pub entry: u32,
         pub height_for_width: bool,
     }
@@ -44,12 +44,6 @@ pub(super) struct Definitions {
     pub arrangers: HashMap<u32, UiArrangerDef>,
 }
 
-impl Definitions {
-    pub fn is_empty(&self) -> bool {
-        self.measures.is_empty() && self.arrangers.is_empty()
-    }
-}
-
 /// At most one usable definition per symbol. These definitions name providers without keeping
 /// their code alive after the App unloads them.
 #[derive(Default)]
@@ -61,7 +55,6 @@ pub(super) struct Providers {
 
 impl Providers {
     pub fn refresh(&mut self, registry: &mut Registry) {
-        let revision = provided_api_revision(registry);
         let changed = self.changes.poll(registry, |w| {
             vec![
                 ChangeLogKey::Component(w.register::<UiMeasureDef>()),
@@ -70,9 +63,13 @@ impl Providers {
                 ChangeLogKey::Component(w.register::<Prefab>()),
             ]
         });
+        if changed == Poll::Nothing && !self.has_definitions {
+            return;
+        }
+        let revision = provided_api_revision(registry);
         let reloaded = revision != self.revision;
         self.revision = revision;
-        if changed == Poll::Nothing && !(self.has_definitions && reloaded) {
+        if changed == Poll::Nothing && !reloaded {
             return;
         }
         let mut measures = crate::all::<UiMeasureDef>(registry);
@@ -154,8 +151,8 @@ component! {
     /// A symbol's arranger, provided by two chunk entries of the named API table.
     #[derive(Default)]
     pub struct UiArrangerDef {
-        pub arranger: u32,
-        pub api: u32,
+        #[symbol] pub arranger: u32,
+        #[symbol] pub api: u32,
         pub measure: u32,
         pub slot: u32,
     }
