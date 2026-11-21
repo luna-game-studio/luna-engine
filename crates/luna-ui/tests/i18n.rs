@@ -170,19 +170,6 @@ fn each_binding_keeps_the_arguments_it_was_bound_with() {
     text::set_text(ui.registry(), b, msg("demo.start"));
     ui.step();
     assert_eq!(ui.a11y_tree().node(b).label(), Some("You found 1 key."));
-
-    let t = placed(&mut ui, "tree");
-    let w = ui.registry();
-    set_tree_columns(w, t, 2).unwrap();
-    let it = create_tree_item(w, t, None, -1).unwrap();
-    set_item_text(w, it, 0, keys(2)).unwrap();
-    set_item_text(w, it, 1, keys(5)).unwrap();
-    ui.step();
-    let both = ["You found 2 keys.", "You found 5 keys."];
-    assert_eq!(item_texts(ui.registry(), it), both);
-    set_item_text(ui.registry(), it, 1, msg("demo.cube")).unwrap();
-    ui.step();
-    assert_eq!(item_texts(ui.registry(), it), ["You found 2 keys.", "Cube"]);
 }
 
 /// The module `late`, whose English table is whatever `en` holds when it is enabled.
@@ -281,11 +268,6 @@ fn i18n_check_names_a_bound_key_english_lacks() {
     w.register::<luna_scene::Name>();
     let name = w.intern("hud/start").0;
     w.insert(l, (luna_scene::Name { name },));
-    let t = ui.spawn("tree", root);
-    let w = ui.registry();
-    let it = create_tree_item(w, t, None, -1).unwrap();
-    set_item_text(w, it, 0, msg("demo.cub")).unwrap();
-    set_column_title(w, t, 0, msg("demo.node")).unwrap();
     // A message argument is a key too.
     let s = ui.spawn("label", root);
     let w = ui.registry();
@@ -305,8 +287,6 @@ fn i18n_check_names_a_bound_key_english_lacks() {
         serde_json::json!(bound),
         serde_json::json!([
             { "at": "entity hud/start", "message": "no message \"demo.strat\"; nearest: demo.start" },
-            { "at": format!("entity {}", it.to_bits()),
-              "message": "no message \"demo.cub\"; nearest: demo.cube" },
             { "at": format!("entity {}", s.to_bits()),
               "message": "no message \"demo.physcs\"; nearest: demo.physics" },
         ]),

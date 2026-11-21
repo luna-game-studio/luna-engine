@@ -1,5 +1,5 @@
 +++
-id = "luna.ui.text_edit.v1.add_caret"
+id = "luna.ui.text_edit.v2.add_caret"
 summary = "Adds a caret to a text edit at a line and column and returns its index (-1 where a caret or selection already is)."
 +++
 

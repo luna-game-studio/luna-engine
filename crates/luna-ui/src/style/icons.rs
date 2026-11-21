@@ -6,7 +6,6 @@ pub(crate) const ICONS: &[(&str, &[u8])] = &[
         "checked_disabled",
         include_bytes!("../../assets/icons/checked_disabled.svg"),
     ),
-    ("clear", include_bytes!("../../assets/icons/clear.svg")),
     ("close", include_bytes!("../../assets/icons/close.svg")),
     (
         "close_hl",

@@ -848,7 +848,7 @@ fn cause_of(r: &InputEvent) -> u32 {
 }
 
 fn shift_held(registry: &Registry) -> bool {
-    // shortcut: the modifiers at the end of the frame's input, as the view panner reads them.
+    // shortcut: reads the last modifier state of the frame while it handles each scroll.
     registry
         .find_singleton(PLATFORM)
         .and_then(|p| registry.get::<KeyboardState>(p))

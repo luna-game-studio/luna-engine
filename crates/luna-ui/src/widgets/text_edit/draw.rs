@@ -24,8 +24,6 @@ component! {
     pub struct UiTextEditPaint { pub key: u64 }
 }
 
-/// Minimap rows are 2 units high with 1 unit between them; chars are 1 unit wide.
-
 /// The text edit whose text part `e` is.
 fn owner(registry: &Registry, e: Entity) -> Option<Entity> {
     let p = registry.get::<UiPart>(e)?;

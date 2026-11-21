@@ -1,5 +1,5 @@
 +++
-id = "luna.ui.text_edit.v1.remove_text"
+id = "luna.ui.text_edit.v2.remove_text"
 summary = "Removes a range of a text edit's text as one undoable step; carets inside go to its start, carets after it move back."
 +++
 

@@ -81,7 +81,6 @@ pub(crate) struct Frame {
     pub v_bar: f32,
     pub v_scroll: f64,
     pub h_scroll: f64,
-    /// The vertical bar's range end.
     pub wrap_offset: f32,
 }
 

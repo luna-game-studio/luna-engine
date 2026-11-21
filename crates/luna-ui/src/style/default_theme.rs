@@ -472,13 +472,10 @@ fn fill(b: &mut Builder, [bold_font, bold_italics_font, italics_font]: [Entity; 
         ..button_pressed_v
     });
 
-    for ty in ["FlatButton", "FlatMenuButton"] {
-        b.style("normal", ty, flat_button_normal);
-        b.style("hover", ty, flat_button_normal);
-        b.style("pressed", ty, flat_button_pressed);
-        b.style("disabled", ty, flat_button_normal);
-    }
-
+    b.style("normal", "FlatButton", flat_button_normal);
+    b.style("hover", "FlatButton", flat_button_normal);
+    b.style("pressed", "FlatButton", flat_button_pressed);
+    b.style("disabled", "FlatButton", flat_button_normal);
     // Label
     let e = b.spawn(UiStyleBoxEmpty::default());
     b.style("normal", "Label", e);

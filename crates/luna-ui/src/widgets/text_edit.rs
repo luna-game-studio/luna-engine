@@ -168,7 +168,7 @@ impl Default for UiTextArea {
 }
 
 component! {
-    /// Input of `luna.ui.text_edit.v1` `select`.
+    /// Input of `luna.ui.text_edit.v2` `select`.
     #[derive(Default)]
     pub struct TextEditSelect {
         pub node: Option<Entity>,
@@ -181,20 +181,20 @@ component! {
 }
 
 component! {
-    /// Input of `luna.ui.text_edit.v1` `add_caret`.
+    /// Input of `luna.ui.text_edit.v2` `add_caret`.
     #[derive(Default)]
     pub struct TextEditAddCaret { pub node: Option<Entity>, pub line: i32, pub column: i32 }
 }
 
 component! {
-    /// Output of `luna.ui.text_edit.v1` `add_caret`: the new caret's index, -1 when none was
+    /// Output of `luna.ui.text_edit.v2` `add_caret`: the new caret's index, -1 when none was
     /// added.
     #[derive(Default)]
     pub struct TextEditCaretIndex { pub index: i32 }
 }
 
 component! {
-    /// Input of `luna.ui.text_edit.v1` `remove_text`.
+    /// Input of `luna.ui.text_edit.v2` `remove_text`.
     #[derive(Default)]
     pub struct TextEditRange {
         pub node: Option<Entity>,
@@ -206,13 +206,13 @@ component! {
 }
 
 component! {
-    /// Input of `luna.ui.text_edit.v1` `action`.
+    /// Input of `luna.ui.text_edit.v2` `action`.
     #[derive(Default)]
     pub struct TextEditAction { pub node: Option<Entity>, pub action: u32 }
 }
 
 component! {
-    /// Input of `luna.ui.text_edit.v1` `clipboard`: `op` is a `CLIPBOARD_*` operation.
+    /// Input of `luna.ui.text_edit.v2` `clipboard`: `op` is a `CLIPBOARD_*` operation.
     #[derive(Default)]
     pub struct TextEditClipboard { pub node: Option<Entity>, pub op: u32 }
 }
@@ -224,15 +224,15 @@ pub const CLIPBOARD_PASTE: u32 = 2;
 pub const CLIPBOARD_PASTE_PRIMARY: u32 = 3;
 
 component! {
-    /// Output of the `luna.ui.text_edit.v1` entries that return nothing.
+    /// Output of the `luna.ui.text_edit.v2` entries that return nothing.
     #[derive(Default)]
     pub struct TextEditDone {}
 }
 
 luna_app::api! {
-    /// Typed calls into `luna.ui.text_edit.v1`: selections, carets, removing text and the
+    /// Typed calls into `luna.ui.text_edit.v2`: selections, carets, removing text and the
     /// editing actions from any module.
-    pub mod text_edit_api = "luna.ui.text_edit.v1", minor 1 {
+    pub mod text_edit_api = "luna.ui.text_edit.v2", minor 0 {
         0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
             fn select(TextEditSelect) -> TextEditDone;
         1 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
@@ -241,12 +241,12 @@ luna_app::api! {
             fn remove_text(TextEditRange) -> TextEditDone;
         3 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
             fn action(TextEditAction) -> TextEditDone;
-        4 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+        4 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
             fn clipboard(TextEditClipboard) -> TextEditDone;
     }
 }
 
-/// Provides `luna.ui.text_edit.v1`.
+/// Provides `luna.ui.text_edit.v2`.
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
     ctx.provide(text_edit_api::table(), entry)
 }

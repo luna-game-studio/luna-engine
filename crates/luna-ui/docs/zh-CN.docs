@@ -711,12 +711,6 @@ details = '''
 '''
 source = "139843996fce1227"
 
-["弹出菜单", "打开菜单", "下拉菜单"]
-details = '''
-在菜单按钮或选项按钮 `node` 下方弹出它的菜单，高亮选中的项（选项按钮）或第一个启用的项；菜单按钮发出 `about_to_popup`，并在菜单显示期间显示为按下。`node` 是弹出菜单时，它在自己的位置弹出，并缩小到内容的大小。`node` 不是这几种之一时返回 `NOT_FOUND`。
-'''
-source = "0b79e64ef6dec10e"
-
 ["luna.ui.rich_text.v1.append_text"]
 summary = "把富文本标签 `node` 的 `luna-ui::rich_append` blob 追加到它的文档（`bbcode` 时为 Godot 的 `append_text`，否则为 `add_text`）。"
 keywords = ["追加富文本", "追加文字"]
@@ -797,7 +791,7 @@ details = '''
 '''
 source = "67f92d9dd1add10b"
 
-["luna.ui.text_edit.v1.action"]
+["luna.ui.text_edit.v2.action"]
 summary = "在多行文本框上执行一个编辑动作：撤销、重做、历史、选择、下一个匹配项、上方或下方的文本光标、清空。"
 keywords = ["撤销重做", "编辑动作", "多光标"]
 details = '''
@@ -805,7 +799,7 @@ details = '''
 '''
 source = "afb37e442d83c476"
 
-["luna.ui.text_edit.v1.add_caret"]
+["luna.ui.text_edit.v2.add_caret"]
 summary = "在多行文本框的某行某列添加一个文本光标并返回它的下标（那里已有文本光标或选区时为 -1）。"
 keywords = ["添加光标", "多光标编辑"]
 details = '''
@@ -813,7 +807,7 @@ details = '''
 '''
 source = "66dd1b6a93f145f2"
 
-["luna.ui.text_edit.v1.clipboard"]
+["luna.ui.text_edit.v2.clipboard"]
 summary = "像按键那样用每个文本光标在多行文本框 `node` 上执行剪贴板操作 `op`。"
 keywords = ["剪切粘贴", "复制文字", "粘贴主选区"]
 details = '''
@@ -821,7 +815,7 @@ details = '''
 '''
 source = "ace4f08abe8e610c"
 
-["luna.ui.text_edit.v1.remove_text"]
+["luna.ui.text_edit.v2.remove_text"]
 summary = "作为一个可撤销的步骤删除多行文本框中的一段文字；其中的文本光标移到它的起点，其后的文本光标向前移。"
 keywords = ["删除文字", "删除文本范围"]
 details = '''
@@ -829,7 +823,7 @@ details = '''
 '''
 source = "018e1199cd2a2f9f"
 
-["luna.ui.text_edit.v1.select"]
+["luna.ui.text_edit.v2.select"]
 summary = "用多行文本框的一个文本光标从起点选到光标位置（限制在文字之内；两者重合时不选中）。"
 keywords = ["选中文本", "设置选区"]
 details = '''

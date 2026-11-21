@@ -15,7 +15,7 @@ use luna::luna_ui::widgets::visuals;
 use luna::luna_ui::{
     self, SIZE_EXPAND, SIZE_FILL, UiAspect, UiColorRect, UiFlow, UiGlobal, UiGrid, UiNinePatch,
     UiPlace, UiRect, UiRichText, UiScroll, UiSubViewportHost, UiTextEdit, UiTextureRect, UiVideo,
-    draw, screen_root, set_scroll, set_size_flags, style, text_edit,
+    UiWindow, draw, screen_root, set_scroll, set_size_flags, style, text_edit,
 };
 use luna::{
     Component, Entity, Module, ModuleContext, ModuleError, ModuleManifest, Registry, Stage,
@@ -133,7 +133,7 @@ impl Follow {
             {
                 let [_, _, _, _, x, y] = global.xform;
                 let [width, height] = rect.size;
-                let _ = luna_ui::popup(registry, menu, [x, y + height, width, 0.0]);
+                let _ = luna_ui::popup(registry, menu, [x, y + height, width, 1.0]);
             }
             if ev.kind == selected && ev.source == ui.language {
                 let tag = usize::try_from(ev.i[0]).ok().and_then(|i| self.tags.get(i));
@@ -277,7 +277,8 @@ fn panel(registry: &mut Registry) -> Result<DemoUi, String> {
     let row = add(registry, "hbox", body)?;
     add_text(registry, "label", row, msg("demo.language"))?;
     let language_button = add(registry, "button", row)?;
-    let language = add(registry, "popup_menu", language_button)?;
+    let language = luna_ui::spawn(registry, "popup_menu", None)?;
+    registry.get_mut::<UiWindow>(language).unwrap().owner = Some(language_button);
     let scroll = add(registry, "scroll_container", body)?;
     fill(registry, scroll, 1)?;
     registry

@@ -1,5 +1,5 @@
 //! What a text edit draws, on the null backend: its box, selections and carets, the current
-//! line, line backgrounds, gutters, search results, the highlighter's colours, the blinking
+//! line, search results, the blinking
 //! caret and the IME composition.
 
 use luna_app::App;
@@ -10,9 +10,6 @@ use luna_renderer::{
 use luna_ui::widgets::line_edit::UiTextEdit;
 use luna_ui::widgets::text_edit::*;
 use luna_ui::*;
-
-const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
-const GREEN: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
 
 /// The renderer on the null backend, the UI module and a 300 × 200 text edit.
 fn app(text: &str) -> (App, Entity) {
@@ -49,18 +46,6 @@ fn of(app: &mut App, kind: PrimKind) -> Vec<UiPrim> {
     let ps = prims(app);
     ps.into_iter()
         .filter(|p| p.kind_flags & 0xff == kind as u32)
-        .collect()
-}
-
-fn color(p: &UiPrim) -> [f32; 4] {
-    luna_renderer::unpack_color(p.c0).map(|c| (c * 100.0).round() / 100.0)
-}
-
-fn boxes_of(app: &mut App, c: [f32; 4]) -> Vec<[f32; 4]> {
-    let ps = of(app, PrimKind::Box);
-    ps.iter()
-        .filter(|p| color(p) == c)
-        .map(|p| p.rect)
         .collect()
 }
 

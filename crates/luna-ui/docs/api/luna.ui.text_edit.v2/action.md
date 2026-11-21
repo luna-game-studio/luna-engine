@@ -1,5 +1,5 @@
 +++
-id = "luna.ui.text_edit.v1.action"
+id = "luna.ui.text_edit.v2.action"
 summary = "Runs an editing action on a text edit: undo, redo, history, selection, next occurrence, carets above or below, clear."
 +++
 

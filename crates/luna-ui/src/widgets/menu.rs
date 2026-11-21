@@ -1064,8 +1064,8 @@ fn timers(registry: &mut Registry, m: Entity, t: f64) {
 }
 
 /// Follows menus opening and closing: an opened menu notes when and under which held buttons it
-/// opened; a closed one drops its highlight, closes its submenus, frees its parent's submenu
-/// state and turns its menu button off.
+/// opened. A closed menu drops its highlight, closes its submenus and clears its parent's
+/// active submenu state.
 pub(crate) fn track(registry: &mut Registry) {
     for (m, _) in all::<UiMenu>(registry) {
         if !registry.contains(m) {
@@ -1279,8 +1279,7 @@ fn hides_on(u: &UiMenu, it: &UiMenuItem) -> bool {
 
 /// Activates item `x` of menu `m` (Godot's `activate_item`): hides the parent menus up to the
 /// first that keeps open for such items, then `m` unless it keeps open, then emits `id_pressed`
-/// (`item` the item, `i0` its id, `i1` its index). Check state is left alone. An option button
-/// owning `m` selects the item.
+/// (`item` the item, `i0` its id, `i1` its index).
 pub fn activate_item(
     registry: &mut Registry,
     m: Entity,

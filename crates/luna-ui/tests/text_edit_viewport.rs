@@ -554,10 +554,7 @@ fn view_options_keep_what_they_are_set_to() {
         ta.draw_tabs,
         ta.draw_spaces,
     ];
-    assert_eq!(toggles, [true; 6]);
-    ui.get_mut::<UiTextArea>(e).minimap_width = 1000;
-    ui.step();
-    assert_eq!(ui.get::<UiTextArea>(e).minimap_width, 1000);
+    assert_eq!(toggles, [true; 5]);
 }
 
 #[test]

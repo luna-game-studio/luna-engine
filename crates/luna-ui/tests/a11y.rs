@@ -104,7 +104,6 @@ fn ranges_show_their_value_and_take_steps() {
     widgets::range::set_value(ui.registry(), slider, 40.0).unwrap();
     let progress = spawn(&mut ui, "progress_bar", "");
     let bar = spawn(&mut ui, "vscroll_bar", "");
-    let spin = spawn(&mut ui, "spin_box", "");
     ui.step();
     let n = node(&mut ui, slider);
     assert_eq!(n.role(), Role::Slider);
@@ -122,7 +121,6 @@ fn ranges_show_their_value_and_take_steps() {
     }
     assert_eq!(node(&mut ui, progress).role(), Role::ProgressIndicator);
     assert_eq!(node(&mut ui, bar).role(), Role::ScrollBar);
-    assert_eq!(node(&mut ui, spin).role(), Role::SpinButton);
 }
 
 #[test]

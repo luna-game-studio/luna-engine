@@ -193,6 +193,20 @@ fn the_language_menu_switches_the_panel_and_rebuilds_the_flow_buttons() {
     assert_eq!(names, ["English", "简体中文"]);
 
     click(&mut app, button);
+    assert!(
+        luna::luna_ui::is_shown(&app.registry, menu),
+        "language popup opens"
+    );
+    let button_rect = app.registry.get::<UiRect>(button).unwrap();
+    let button_global = app.registry.get::<UiGlobal>(button).unwrap();
+    let popup = app.registry.get::<luna::luna_ui::UiWindow>(menu).unwrap();
+    assert_eq!(
+        popup.position,
+        [
+            button_global.xform[4],
+            button_global.xform[5] + button_rect.size[1]
+        ]
+    );
     click(&mut app, items[1]);
     frame(&mut app);
     assert_eq!(luna::luna_i18n::language(&app.registry), "zh-CN");
@@ -204,7 +218,7 @@ fn the_language_menu_switches_the_panel_and_rebuilds_the_flow_buttons() {
     // A switch from elsewhere (an agent, a script) rebuilds them too, and the menu follows.
     switch(&mut app, "en");
     assert_eq!(flow_words(&mut app), english);
-    assert_eq!(text::shown(&app.registry, menu), "English");
+    assert_eq!(text::shown(&app.registry, button), "English");
 }
 
 /// The main window's title, as `platform.get` reads it.
@@ -425,7 +439,7 @@ fn every_chinese_character_of_the_tables_is_in_the_packed_font() {
     chars.sort();
     chars.dedup();
     let all: String = chars.into_iter().collect();
-    assert!(all.contains('渲') && all.contains('确'), "{all}");
+    assert!(all.contains('界') && all.contains('停'), "{all}");
     assert_eq!(has(&font, &all), all, "the packed font has every character");
 }
 
