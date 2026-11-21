@@ -119,8 +119,14 @@ pub const SCRIPT_STACK: usize = 512 * 1024;
 /// process.
 pub const STACK_MARGIN: usize = SCRIPT_STACK + 128 * 1024;
 
+/// The stack budget shared by compiled recursion and trampolines on a thread.
+const MAX_RECURSION: u32 = 512;
+// A trampoline keeps Rust and JavaScript frames live through exception handling.
+const TRAMPOLINE_COST: u32 = MAX_RECURSION / MAX_NESTED;
+
 thread_local! {
     static NESTED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static RECURSION: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// The lowest address of this thread's stack, once looked up; `None` inside where the
     /// platform does not say.
     static STACK_END: std::cell::Cell<Option<Option<usize>>> = const { std::cell::Cell::new(None) };
@@ -184,6 +190,35 @@ fn stack_end() -> Option<usize> {
 )))]
 fn stack_end() -> Option<usize> {
     None
+}
+
+/// A live compiled recursive call or a trampoline back to JavaScript.
+pub struct Frame(u32, std::marker::PhantomData<*const ()>);
+
+impl Frame {
+    /// Enter a recursive compiled function at the caller's source position.
+    pub fn enter(site: u32) -> Result<Self, Fault> {
+        Self::reserve(site, 1, STACK_MARGIN - SCRIPT_STACK)
+    }
+
+    fn reserve(site: u32, cost: u32, margin: usize) -> Result<Self, Fault> {
+        let depth = RECURSION.get() + cost;
+        if depth > MAX_RECURSION || stack_left().is_some_and(|left| left < margin) {
+            return Err(Fault::throw(
+                site,
+                Throw::RangeError,
+                "Maximum call stack size exceeded",
+            ));
+        }
+        RECURSION.set(depth);
+        Ok(Self(cost, std::marker::PhantomData))
+    }
+}
+
+impl Drop for Frame {
+    fn drop(&mut self) {
+        RECURSION.set(RECURSION.get() - self.0);
+    }
 }
 
 /// A call from the Rust part into exported script function `name` in progress: see
@@ -493,6 +528,7 @@ impl Call {
     /// A call of interpreted function `function` whose result is not used, through the
     /// trampoline.
     pub fn call_script(&mut self, site: u32, function: u32, args: &[u8]) -> Result<(), Fault> {
+        let _frame = Frame::reserve(site, TRAMPOLINE_COST, STACK_MARGIN)?;
         let r = self.host.call_script(function, args, &mut []);
         r.map(drop).map_err(|s| Fault::host(site, s))
     }

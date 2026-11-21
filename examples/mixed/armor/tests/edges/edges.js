@@ -39,6 +39,8 @@ export function owner(x) {
 
 /** `k` script calls deep, then the Rust part's `bounce_pad`, which calls `padded` back. */
 function pad(k, n, k0) {
+  // These calls add depth to the JavaScript stack during Rust re-entry.
+  void k;
   if (k <= 0) return bounce_pad(n, k0);
   return pad(k - 1, n, k0) + 0;
 }

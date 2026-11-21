@@ -503,7 +503,7 @@ export function load() {
 }
 
 #[test]
-fn a_function_that_calls_itself_runs_interpreted_and_overflows_as_the_interpreter_does() {
+fn direct_and_mutual_recursion_return_results_and_fault_on_stack_exhaustion() {
     let code = r#"import { capability } from "luna";
 
 
@@ -512,11 +512,12 @@ function depth(n) {
 }
 
 function ping(n) {
-  if (n > 0) pong(n - 1);
+  return n <= 0 ? true : pong(n - 1);
 }
 
 function pong(n) {
-  if (n > 0) ping(n - 1);
+  if (n > 0) return ping(n - 1);
+  return false;
 }
 
 export function load() {
@@ -526,54 +527,153 @@ export function load() {
   });
   capability({ id: "t.rec.ping", effects: "read_only", summary: "Recurses `n` deep.",
     args: { n: "integer" } }, (cx, { n }) => {
-    ping(n);
-    return { n };
+    return { even: ping(n) };
   });
 }
 "#;
     let built = build_ts("t.recurse", code);
-    // Each deep call gets its own App because a stack overflow faults the module.
-    let calls = |calls: &'static [(&'static str, u32)]| {
-        move |app: &mut App| {
-            let ask = |&(id, n): &(&str, u32)| {
-                let r = format!("{:?}", app.invoke(id, json!({ "n": n })));
-                r.split("\\n").next().unwrap_or_default().to_string()
-            };
-            json!(calls.iter().map(ask).collect::<Vec<_>>())
-        }
-    };
-    let first =
-        |(r, state, e): Outcome| (r, state, e.lines().next().unwrap_or_default().to_string());
-    let mut overflows = 0;
-    for run in [
-        calls(&[
-            ("t.rec.ping", 10),
-            ("t.rec.depth", 10),
-            ("t.rec.ping", 1_000_000),
-        ]),
-        calls(&[("t.rec.ping", 10), ("t.rec.depth", 1_000_000)]),
-    ] {
-        let interpreted = first(outcome("t.recurse", code, None, &run));
-        let before = compiled_calls();
-        let compiled = first(outcome("t.recurse", code, Some(&built.library), &run));
-        assert!(
-            compiled_calls() > before,
-            "nothing ran compiled: {compiled:?}"
-        );
-        assert_eq!(compiled, interpreted);
-        overflows += usize::from(interpreted.2.contains("Maximum call stack size exceeded"));
-    }
-    assert_eq!(overflows, 2);
     for f in ["depth", "ping", "pong"] {
         let e = built.output.entry(&format!("main.js#{f}")).unwrap();
         assert_eq!(
             (e.form, e.reason),
-            (Form::Interpreted, Some(Reason::Construct)),
+            (Form::Compiled, None),
             "{f}: {}",
             e.detail
         );
-        assert!(e.detail.contains("calls itself"), "{f}: {}", e.detail);
     }
+    // Each deep call gets its own App because a stack overflow faults the module.
+    let calls = |deep| {
+        move |app: &mut App| {
+            let depth = app.invoke("t.rec.depth", json!({ "n": 10 })).unwrap();
+            let odd = app.invoke("t.rec.ping", json!({ "n": 9 })).unwrap();
+            let even = app.invoke("t.rec.ping", json!({ "n": 10 })).unwrap();
+            let r = app.invoke(deep, json!({ "n": 1_000_000 })).unwrap_err();
+            json!([
+                depth,
+                odd,
+                even,
+                format!("{r:?}").split("\\n").next().unwrap()
+            ])
+        }
+    };
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .stack_size(1 << 20)
+        .build()
+        .unwrap();
+    pool.install(|| {
+        for deep in ["t.rec.depth", "t.rec.ping"] {
+            let run = calls(deep);
+            let interpreted = outcome("t.recurse", code, None, &run);
+            let before = compiled_calls();
+            let compiled = outcome("t.recurse", code, Some(&built.library), &run);
+            assert!(
+                compiled_calls() > before,
+                "nothing ran compiled: {compiled:?}"
+            );
+            assert_eq!(compiled.0, interpreted.0);
+            assert_eq!(
+                &compiled.0.as_array().unwrap()[..3],
+                &[
+                    json!({"depth": 10}),
+                    json!({"even": false}),
+                    json!({"even": true})
+                ]
+            );
+            assert_eq!(compiled.1, Some(ModuleState::Faulted));
+            assert_eq!(compiled.1, interpreted.1);
+            assert_eq!(compiled.2.lines().next(), interpreted.2.lines().next());
+            assert!(
+                compiled
+                    .2
+                    .contains("RangeError: Maximum call stack size exceeded"),
+                "{compiled:?}"
+            );
+            let line = |s: &str| code.lines().position(|l| l.contains(s)).unwrap() + 1;
+            let calls: &[&str] = if deep == "t.rec.depth" {
+                &["1 + depth"]
+            } else {
+                &[": pong", "return ping"]
+            };
+            assert!(
+                calls
+                    .iter()
+                    .any(|call| compiled.2.contains(&format!("main.js:{}:", line(call)))),
+                "{compiled:?}"
+            );
+        }
+    });
+}
+
+#[test]
+fn recursion_through_a_trampoline_faults_at_its_source_site() {
+    let code = r#"import { capability } from "luna";
+function again(n) {
+  if (n > 0) relay(n - 1);
+}
+function relay(n) {
+  String(n);
+  again(n);
+}
+export function load() {
+  capability({ id: "t.recurse.mixed", effects: "read_only", summary: "Recurses via JavaScript.",
+    args: { n: "integer" } }, (cx, { n }) => {
+    again(n);
+    return { n };
+  });
+}
+"#;
+    let built = build_ts("t.mixed", code);
+    assert_eq!(
+        built.output.entry("main.js#again").unwrap().form,
+        Form::Compiled
+    );
+    assert_eq!(
+        built.output.entry("main.js#relay").unwrap().form,
+        Form::Interpreted
+    );
+    let run = |app: &mut App| {
+        let shallow = app.invoke("t.recurse.mixed", json!({ "n": 4 })).unwrap();
+        assert_eq!(shallow, json!({ "n": 4 }));
+        let fault = app.invoke("t.recurse.mixed", json!({ "n": 1_000_000 }));
+        fault.unwrap_err();
+        shallow
+    };
+    let interpreted = outcome("t.mixed", code, None, &run);
+    let before = luna_script::testing::trampolines();
+    let compiled = outcome("t.mixed", code, Some(&built.library), &run);
+    assert!(luna_script::testing::trampolines() > before + 4);
+    assert_eq!(compiled.1, Some(ModuleState::Faulted));
+    assert_eq!(compiled.1, interpreted.1);
+    assert_eq!(compiled.2.lines().next(), interpreted.2.lines().next());
+    assert!(
+        compiled
+            .2
+            .contains("RangeError: Maximum call stack size exceeded"),
+        "{compiled:?}"
+    );
+    assert!(compiled.2.contains("main.js:3:"), "{compiled:?}");
+}
+
+#[test]
+fn recursive_calls_observe_a_reassigned_function_binding() {
+    let code = r#"import { capability } from "luna";
+function depth(n) {
+  return n <= 0 ? 0 : 1 + depth(n - 1);
+}
+function replacement(n) {
+  return 100;
+}
+export function load() {
+  capability({ id: "t.rebound.depth", effects: "read_only", summary: "Calls the bound function.",
+    args: { n: "integer" } }, (cx, { n }) => ({ depth: depth(n) }));
+  depth = replacement;
+}
+"#;
+    let built = build_ts("t.rebound", code);
+    let run = |app: &mut App| app.invoke("t.rebound.depth", json!({ "n": 10 })).unwrap();
+    let compiled = outcome("t.rebound", code, Some(&built.library), &run);
+    assert_eq!(compiled.0, json!({ "depth": 100 }));
 }
 
 #[test]

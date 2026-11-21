@@ -5,15 +5,13 @@
 
 mod call;
 mod heap;
-mod num;
 
 pub use call::{
-    Call, Chunk, Entity, Events, Fault, MAX_NESTED, Nested, Plain, Reader, SCRIPT_STACK,
+    Call, Chunk, Entity, Events, Fault, Frame, MAX_NESTED, Nested, Plain, Reader, SCRIPT_STACK,
     STACK_MARGIN, Throw, Writer, bytes, entity_result, finish, rust_failed, stack_left, zeroed,
 };
 pub use heap::{Heap, Held, JsArray, JsMap, JsValue, MAX_LEN, MapKey, Ref, Walk, index};
 pub use luna_script_num::{
-    hypot, is_integer, js_round, libm, max, min, pow, sign, to_int8, to_int16, to_int32, to_uint8,
-    to_uint16, to_uint32, truthy,
+    hypot, is_integer, js_round, libm, max, min, number_to_string as num_to_string, pow, sign,
+    store_f32, store_f64, to_int8, to_int16, to_int32, to_uint8, to_uint16, to_uint32, truthy,
 };
-pub use num::{num_to_string, store_f32, store_f64};

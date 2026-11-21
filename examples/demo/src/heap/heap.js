@@ -1,7 +1,14 @@
-import { component, f32, symbol, system } from "luna";
+import { capability, component, f32, symbol, system } from "luna";
 const Body = component("heap::Body", { x: f32, v: f32, hits: f32 });
 let frames = 0;
+
+function depth(n) {
+  return n <= 0 ? 0 : 1 + depth(n - 1);
+}
+
 export function load() {
+  capability({ id: "heap.depth", effects: "read_only", summary: "Counts recursive calls.",
+    args: { n: "integer" } }, (cx, { n }) => ({ depth: depth(n) }));
   const scale = 0.5, tag = symbol("heap.tag");
   system({ name: "heap.step", query: { write: [Body] }, run(chunk) {
     frames++;

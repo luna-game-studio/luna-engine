@@ -280,6 +280,7 @@ pub enum E {
         f: usize,
         args: Vec<Expr>,
         caps: Vec<String>,
+        site: Option<u32>,
     },
     /// Public function `f` of the module's Rust part, a Rust call.
     Rust {
@@ -618,6 +619,7 @@ pub struct Function {
     pub time: Option<u32>,
     /// The site of reading its captures.
     pub entry_site: u32,
+    pub recursive: bool,
     /// Its locals' types, for tests.
     pub locals: BTreeMap<String, String>,
     /// The component (false) and channel (true) layouts it uses by handle.

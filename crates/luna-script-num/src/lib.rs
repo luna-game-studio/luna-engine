@@ -9,6 +9,25 @@ pub use libm;
 
 pub use dtoa::{number_to_string, parse_literal};
 
+/// An `f64` field stores every NaN as the NaN literal's bits.
+pub fn store_f64(x: f64) -> f64 {
+    // LLVM can otherwise fold the literal to the CPU's NaN, which may have another sign.
+    if x.is_nan() {
+        std::hint::black_box(f64::NAN)
+    } else {
+        x
+    }
+}
+
+/// An `f32` field stores every NaN as the NaN literal's bits.
+pub fn store_f32(x: f32) -> f32 {
+    if x.is_nan() {
+        std::hint::black_box(f32::NAN)
+    } else {
+        x
+    }
+}
+
 /// `x` modulo 2^32 after truncation; NaN and the infinities are 0 (ECMA-262 ToUint32).
 fn modulo_2_32(x: f64) -> u32 {
     if !x.is_finite() {

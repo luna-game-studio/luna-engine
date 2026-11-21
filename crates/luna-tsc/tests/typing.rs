@@ -247,6 +247,27 @@ fn using_the_result_of_an_interpreted_function_keeps_the_caller_interpreted() {
 }
 
 #[test]
+fn recursive_helpers_compile_with_typed_results() {
+    let module = system(
+        "{ write: [P] }",
+        "      const p = chunk.write(P);
+      for (let i = 0; i < chunk.len; i++) {
+        p.setX(i, even(p.y(i)) ? depth(p.y(i)) : 0);
+      }",
+    );
+    let out = compile(&format!(
+        "{module}
+function depth(n) {{ return n <= 0 ? 0 : 1 + depth(n - 1); }}
+function even(n) {{ return n <= 0 ? true : odd(n - 1); }}
+function odd(n) {{ if (n > 0) return even(n - 1); return false; }}
+"
+    ));
+    for key in [STEP, "main.js#depth", "main.js#even", "main.js#odd"] {
+        compiled(&out, key);
+    }
+}
+
+#[test]
 fn operands_are_evaluated_in_source_order() {
     // `a[l_i] += f()` of an array compiles with arrays; here the same order on a column and a
     // local: the left operand is read before `f` runs, and arguments run left to right.
