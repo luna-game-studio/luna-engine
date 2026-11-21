@@ -123,10 +123,8 @@ impl ScriptModule {
         let program = Arc::new(program);
         let invoke = self.manifest.grants.invoke.clone();
         let sandbox = self.sandboxed.then_some(&self.manifest.limits);
-        // A sandboxed module compiles no code from strings unless evals are on.
         let strings = !self.sandboxed || crate::settings(ctx.registry()).eval == 1;
-        let intl = crate::intl_data(ctx.registry());
-        let host = Host::new(name, program, self.backend, sandbox, invoke, strings, intl);
+        let host = Host::new(name, program, self.backend, sandbox, invoke, strings);
         let host = Arc::new(host.map_err(failed)?);
         let library = library.map(Arc::new);
         if let Some(l) = &library {
@@ -278,10 +276,5 @@ impl Module for ScriptModule {
 
     fn faulted(&self) -> bool {
         self.host.as_ref().is_some_and(|h| h.faulted())
-    }
-
-    fn begin_frame(&mut self) {
-        let Some(h) = &self.host else { return };
-        h.refuel();
     }
 }

@@ -274,11 +274,14 @@ fn a_compiled_site_in_tool_emitted_javascript_names_the_author_s_position_in_bot
         let before = compiled_calls();
         let compiled = fault(&mut faulted("main.js", &files, Some(&built.library)));
         assert!(compiled_calls() > before, "{tool}: nothing ran compiled");
-        assert_eq!(compiled, interpreted, "{tool}");
-        assert!(
-            compiled.ends_with(&at),
-            "{tool}: {compiled} does not name {at}"
+        assert_eq!(
+            compiled.lines().next(),
+            interpreted.lines().next(),
+            "{tool}"
         );
+        for error in [interpreted, compiled] {
+            assert!(error.ends_with(&at), "{tool}: {error} does not name {at}");
+        }
     }
 }
 

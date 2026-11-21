@@ -235,7 +235,7 @@ impl<'a, 'b> Parser<'a, 'b> {
             AssignmentOperator::Assign => ReferenceFlags::Write,
             _ => ReferenceFlags::Read | ReferenceFlags::Write,
         };
-        match self.to_simple(expression, flags, !operator.is_logical())? {
+        match self.convert_simple_target(expression, flags, !operator.is_logical())? {
             Some(target) => Ok(target),
             None => self.error_at(span, "invalid assignment left-hand side"),
         }
@@ -243,7 +243,7 @@ impl<'a, 'b> Parser<'a, 'b> {
 
     /// `expression` as a simple target, `None` when it is none; a call is one in sloppy
     /// code when `call` allows it.
-    pub(super) fn to_simple(
+    pub(super) fn convert_simple_target(
         &mut self,
         expression: Expression<'a>,
         flags: ReferenceFlags,
@@ -275,7 +275,7 @@ impl<'a, 'b> Parser<'a, 'b> {
                 let inner = bumpalo::boxed::Box::into_inner(parenthesized).expression;
                 let target = match inner {
                     Expression::ObjectExpression(_) | Expression::ArrayExpression(_) => None,
-                    inner => self.to_simple(inner, flags, call)?,
+                    inner => self.convert_simple_target(inner, flags, call)?,
                 };
                 if let Some(AssignmentTarget::AssignmentTargetIdentifier(identifier)) = &target {
                     let start = identifier.span.start;
@@ -575,7 +575,7 @@ impl<'a, 'b> Parser<'a, 'b> {
     ) -> Result<Expression<'a>> {
         let flags = ReferenceFlags::Read | ReferenceFlags::Write;
         let argument_span = argument.span();
-        let target = match self.to_simple(argument, flags, true)? {
+        let target = match self.convert_simple_target(argument, flags, true)? {
             Some(AssignmentTarget::AssignmentTargetIdentifier(it)) => {
                 SimpleAssignmentTarget::AssignmentTargetIdentifier(it)
             }

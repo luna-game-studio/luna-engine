@@ -424,7 +424,7 @@ impl<'a, 'b> Parser<'a, 'b> {
         let mut params_items = self.vec();
         for item in items {
             let item_start = item.span().start;
-            let pattern = self.to_binding(item)?;
+            let pattern = self.convert_binding_pattern(item)?;
             let (pattern, initializer) = match pattern {
                 BindingPattern::AssignmentPattern(assignment) => {
                     let assignment = ArenaBox::into_inner(assignment);
@@ -445,7 +445,7 @@ impl<'a, 'b> Parser<'a, 'b> {
         let rest = match rest {
             None => None,
             Some((target, span)) => {
-                let argument = self.to_binding(target)?;
+                let argument = self.convert_binding_pattern(target)?;
                 if matches!(argument, BindingPattern::AssignmentPattern(_)) {
                     return self.error_at(span, "a rest parameter may not have a default");
                 }

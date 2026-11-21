@@ -1718,8 +1718,8 @@ impl HostScope for Call<'_> {
             // layouts: they are the module's as loaded.
             let library = self.host.library.get().filter(|l| l.ts);
             let compiled = library.is_some_and(|l| {
-                let errors = self.on(|sc| Ok(l.layout_errors(sc.reader()).is_empty()));
-                errors.unwrap_or(false)
+                self.on(|sc| Ok(l.layout_error(sc.reader()).is_none()))
+                    .unwrap_or(false)
             });
             return i32::from(compiled);
         }

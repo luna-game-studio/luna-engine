@@ -165,11 +165,11 @@ The Module `luna.script`, which adds Script Modules as Modules that require it a
 _Avoid_: Script engine (for the Module), VM (for the Module)
 
 **JavaScript Engine**:
-What runs a Script Module's JavaScript inside the Script Host. Native Trusted Modules use V8 and web Trusted Modules use the browser's engine. Sandboxed Modules and `script.eval` use the standalone `luna-js` interpreter.
+What runs JavaScript inside the Script Host. Native Script Modules and debug eval use V8. Trusted web Script Modules and synchronous web debug eval use the browser's engine.
 _Avoid_: VM, Backend (an RHI term), luna's engine (that is luna)
 
 **Linked Module**:
-A Module written for the shared-library path whose code is compiled into the engine's binary and registered at startup with the same Manifest and checks; how such Modules run on the web.
+A Module whose library is compiled into the game's binary and registered at startup with its Manifest. Native games can request this form; web games use it for compiled modules.
 _Avoid_: Static module (that is a Rust Module), built-in plugin
 
 **Contract Module**:
@@ -185,12 +185,8 @@ A Module the App's policy runs without a sandbox (static, native and linked Modu
 _Avoid_: Privileged module, unsafe module
 
 **Sandboxed Module**:
-A Script Module the App's policy does not trust: it runs with Fuel, a memory cap and a stack limit, and with fewer Grants by default. `script.eval` always runs sandboxed.
+A native Script Module that runs in V8 with the App's restricted Grants, a per-call deadline, a heap limit and a Registry name budget.
 _Avoid_: Untrusted module (for the running state), guest
-
-**Fuel**:
-The per-frame work budget of a Sandboxed Module; running out is `LIMIT` and faults the Module. A safety net against runaway code, not a gameplay budget.
-_Avoid_: Gas, instruction budget
 
 **Script Realm**:
 The separate JavaScript global object a trusted Script Module runs in on the web, one per load, from which non-deterministic globals are removed.

@@ -10,10 +10,10 @@
 
 use std::collections::HashMap;
 
-use luna_js::syntax::ast::*;
-use luna_js::syntax::scope::SymbolId;
-use luna_js::syntax::visit::{Visit, walk};
-use luna_js::syntax::{Analysis, Arena, Goal, Unbounded};
+use luna_js_syntax::ast::*;
+use luna_js_syntax::scope::SymbolId;
+use luna_js_syntax::visit::{Visit, walk};
+use luna_js_syntax::{Analysis, Arena, Goal, Unbounded};
 
 use crate::edit::{EditMap, Edits};
 use crate::transform::string;
@@ -229,11 +229,11 @@ impl FunctionModule {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
 
-    /// Evaluates the function forms of `modules` (imports by module name) on `luna-js` through a
+    /// Evaluates the function forms of `modules` (imports by module name) on V8 through a
     /// loader that runs each once, and returns `expr` over `m`, the namespace of the first one.
     fn run(modules: &[(&str, &str)], expr: &str) -> String {
         let defs: Vec<String> = modules
@@ -253,11 +253,7 @@ mod tests {
             defs.join(",\n"),
             quote(modules[0].0)
         );
-        let mut rt = luna_js::Runtime::new();
-        let mut cx = rt.context();
-        let value = cx.eval("modules.js", &script);
-        let value = value.unwrap_or_else(|e| panic!("{e:?}"));
-        cx.text(&value)
+        crate::testing::eval_text(&script)
     }
 
     #[test]

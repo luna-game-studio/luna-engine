@@ -480,49 +480,17 @@ fn cook_project(test: &str, project: &str, package: &str) -> (Pack, serde_json::
     (pack, out)
 }
 
-/// The languages of the Intl data the pack holds.
-fn intl_languages(pack: &Pack) -> Vec<String> {
-    let entry = pack
-        .get_path(luna_scene::INTL_DATA)
-        .expect("the pack holds Intl's data");
-    assert_eq!(entry.kind, "intl");
-    let data = luna_js::intl::Data::from_blob(entry.data.to_vec()).unwrap();
-    luna_js::testing::intl_languages(&data).unwrap()
-}
-
-const LISTING: &str = "[project]\nname = \"Game\"\nlanguages = [en, zh-CN, fr]\n";
-
 #[test]
-fn cook_writes_an_intl_blob_for_the_packages_languages_and_en() {
+fn a_web_package_keeps_its_languages_without_an_intl_data_blob() {
+    let project = "[project]\nname = \"Game\"\nlanguages = [en, zh-CN, fr]\n";
     let package = format!("{WEB}languages = [en, zh-CN]\n");
-    let (pack, _) = cook_project("pack-intl", LISTING, &package);
-    assert_eq!(intl_languages(&pack), ["en", "zh"]);
-    // Only English listed: English alone.
-    let (pack, _) = cook_project("pack-intl-en", LISTING, &format!("{WEB}languages = [en]\n"));
-    assert_eq!(intl_languages(&pack), ["en"]);
-}
-
-#[test]
-fn a_package_without_languages_cooks_the_projects() {
-    let project = "[project]\nname = \"Game\"\nlanguages = [en, fr]\n";
-    let (pack, _) = cook_project("pack-intl-project", project, WEB);
-    assert_eq!(intl_languages(&pack), ["en", "fr"]);
-}
-
-#[test]
-fn the_cook_report_lists_the_intl_blobs_bytes_per_language() {
-    let package = format!("{WEB}languages = [en, zh-CN]\n");
-    let (pack, out) = cook_project("pack-intl-report", LISTING, &package);
-    let intl = out["intl"].as_array().unwrap();
-    let languages: Vec<&str> = intl
+    let (pack, out) = cook_project("pack-web-languages", project, &package);
+    let languages: Vec<&str> = out["languages"]
+        .as_array()
+        .unwrap()
         .iter()
         .map(|l| l["language"].as_str().unwrap())
         .collect();
     assert_eq!(languages, ["en", "zh-CN"]);
-    let bytes: Vec<u64> = intl.iter().map(|l| l["bytes"].as_u64().unwrap()).collect();
-    assert!(bytes.iter().all(|b| *b > 1000), "{bytes:?}");
-    let blob = pack.get_path(luna_scene::INTL_DATA).unwrap().data.len() as u64;
-    // Each language's own bytes, the root's counted with English's.
-    let sum: u64 = bytes.iter().sum();
-    assert!(sum.abs_diff(blob) < blob / 50, "{sum} of {blob}");
+    assert!(pack.get_path("intl/data.postcard").is_none());
 }

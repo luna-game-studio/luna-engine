@@ -30,10 +30,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use luna_js::syntax::Analysis;
-use luna_js::syntax::ast::*;
-use luna_js::syntax::scope::SymbolId;
-use luna_js::syntax::visit::{Visit, walk};
+use luna_js_syntax::Analysis;
+use luna_js_syntax::ast::*;
+use luna_js_syntax::scope::SymbolId;
+use luna_js_syntax::visit::{Visit, walk};
 
 use crate::edit::Edits;
 

@@ -29,8 +29,15 @@ module keeps running interpreted, and the module means the same in both forms.
    imports one that did not load; prints each function that stays interpreted with its reason,
    which `luna-module report <module>` prints again; and writes the TypeScript declarations and
    a `tsconfig.json` to `.luna-cache/types/`. The project's App opens the libraries by module
-   name; `luna-module build --web --release` writes instead the crate `luna-project-modules` to
-   `linked-modules/`, whose `linked()` the web entry passes to `Project::run`. A compiled module
+   name. To link modules into the game binary, run `luna-module build --linked --release`
+   natively or `luna-module build --web --release` for WebAssembly. Add the generated
+   `luna-project-modules` crate at `linked-modules/` to the game's Cargo dependencies
+   and pass `luna_project_modules::linked()` to `Project::run` or `Project::app_with`.
+   Set `linked_modules = true` in a native package to ship the modules in the binary.
+   Build the game binary with that generated crate before shipping the pack. The game
+   validates the linked module fingerprints as it loads. Configure the target CPU in the
+   game's Cargo build for linked modules.
+   A compiled module
    whose library is missing, stale or built for a CPU this one is not runs interpreted, and
    `library_error` says why. A module crate of Rust
    and JavaScript, whose Rust part runs only from its library, fails to load instead. Outside a

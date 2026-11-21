@@ -3,19 +3,18 @@ name = "luna-script"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "luna.script: the script host that runs JavaScript script modules on V8, luna-js or the browser's JS engine"
+description = "luna.script: the JavaScript host for native V8 and the browser"
 
 [features]
-default = ["module", "v8"]
+default = ["module"]
 # The data contract other module crates build against: `ScriptSettings` and the blob name.
 contract = []
 # The running module: the script host's `Module` impl.
 module = ["contract"]
-# Trusted script modules use the native V8 backend.
-v8 = ["dep:v8"]
 
 [dependencies]
 luna-abi = { path = "../luna-abi" }
+luna-js-syntax.workspace = true
 luna-tsc = { path = "../luna-tsc" }
 # Number::toString, which a compiled handler's numbers are read back through as JSON.
 luna-script-rt = { path = "../luna-script-rt" }
@@ -23,8 +22,6 @@ luna-app = { path = "../luna-app" }
 luna-ecs = { path = "../luna-ecs" }
 # `luna.i18n` in scripts: messages, the language and a switch, resolved by the Rust functions.
 luna-i18n = { path = "../luna-i18n", default-features = false, features = ["contract"] }
-# The pack's Intl data, through `luna.assets`'s project files.
-luna-scene = { path = "../luna-scene", default-features = false, features = ["contract"] }
 # A path a manifest names, kept within the module's directory.
 luna-format = { path = "../luna-format" }
 serde = "1"
@@ -33,16 +30,11 @@ serde_json = "1"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Parallel systems run their chunks on the job pool, one replica per pool thread.
 rayon.workspace = true
-v8 = { version = "152.2.0", optional = true }
-# luna's own JavaScript engine, with Intl (its exporter is the cooker's, in luna-scene).
-luna-js = { path = "../luna-js", default-features = false, features = ["intl"] }
+v8 = "152.2.0"
 
 # The browser backend: the engine module's exports and its script realm's page-side code.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2.130"
-# luna's own JavaScript engine, with Intl; the web module reads the data a blob carries from
-# the pack.
-luna-js = { path = "../luna-js", default-features = false, features = ["intl"] }
 
 [build-dependencies]
 luna-abi = { path = "../luna-abi" }

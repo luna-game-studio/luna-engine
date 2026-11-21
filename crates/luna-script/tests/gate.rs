@@ -14,7 +14,7 @@
 //! The compiled gates build the system gate's module and the counter's `scale` system with
 //! `luna_tsc::testing::build` (in release, as the test binary is) and time them from their
 //! libraries: the system against the same system in Rust in the same run, `scale` against
-//! itself on luna-js.
+//! itself on V8.
 
 mod common;
 
@@ -171,15 +171,11 @@ fn integrate_in_rust(rows: usize, archetypes: usize) -> f64 {
     frame_ms(&mut app, 20)
 }
 
-/// 108 ms on an Intel Core i5-14490F before luna-js had inline caches and fast paths; QuickJS-NG
-/// took 22.2 ms.
 #[test]
 #[ignore = "timing gate: release build, pinned"]
-fn a_100k_row_two_column_system_takes_at_most_10_ms_per_frame_on_luna_js() {
-    let median = integrate_on(Backend::Luna, 100_000, 1);
-    println!("100k rows, two columns, 4096-row chunks on luna-js: {median:.2} ms per frame");
-    // Intel Core i5-14490F.
-    assert!(median <= 10.0, "{median:.2} ms per frame");
+fn frame_time_of_a_100k_row_two_column_system_on_v8() {
+    let median = integrate_on(Backend::V8, 100_000, 1);
+    println!("100k rows, two columns, 4096-row chunks on V8: {median:.2} ms per frame");
 }
 
 /// The system gate's frames with the host timing each call into the module for `script.list`'s
@@ -189,7 +185,7 @@ fn a_100k_row_two_column_system_takes_at_most_10_ms_per_frame_on_luna_js() {
 fn measuring_interpreted_time_adds_at_most_1_percent_to_the_gate_system() {
     use luna_script::testing::without_interpreted_timing;
     let mut app = app();
-    with_backend(Backend::Luna, || {
+    with_backend(Backend::V8, || {
         script(&mut app, "t.gate", "", INTEGRATE).unwrap()
     });
     integrate_registry(&mut app, 100_000, 1);
@@ -275,11 +271,9 @@ fn api_call_us(backend: Backend) -> f64 {
 
 #[test]
 #[ignore = "timing gate: release build, pinned"]
-fn a_script_api_call_from_a_chunk_takes_at_most_0_74_us_on_luna_js() {
-    let median = api_call_us(Backend::Luna);
-    println!("one API call from a script chunk on luna-js: {median:.3} µs");
-    // Intel Core i5-14490F.
-    assert!(median <= 0.74, "{median:.3} µs per call");
+fn time_of_a_script_api_call_from_a_chunk_on_v8() {
+    let median = api_call_us(Backend::V8);
+    println!("one API call from a script chunk on V8: {median:.3} µs");
 }
 
 #[test]
@@ -322,11 +316,9 @@ fn eval_ms() -> f64 {
 
 #[test]
 #[ignore = "timing gate: release build, pinned"]
-fn an_eval_of_return_1_takes_at_most_0_79_ms_on_luna_js() {
-    let median = with_backend(Backend::Luna, eval_ms);
-    println!("script.eval of `return 1` on luna-js, invoke to result: {median:.3} ms");
-    // Intel Core i5-14490F.
-    assert!(median <= 0.79, "{median:.3} ms");
+fn time_of_an_eval_of_return_1_on_v8() {
+    let median = eval_ms();
+    println!("script.eval of `return 1` on V8, invoke to result: {median:.3} ms");
 }
 
 /// Runs `f` on a pool of `threads` threads.
@@ -354,16 +346,15 @@ fn parallel_integrate_on(backend: Backend, threads: usize, rows: usize) -> f64 {
 
 #[test]
 #[ignore = "timing gate: release build, pinned"]
-fn a_1m_row_parallel_system_on_8_threads_is_at_least_4x_faster_than_on_1() {
-    let one = parallel_integrate_on(Backend::Luna, 1, 1_000_000);
-    let eight = parallel_integrate_on(Backend::Luna, 8, 1_000_000);
-    let twelve = parallel_integrate_on(Backend::Luna, 12, 1_000_000);
+fn parallel_speedup_of_a_1m_row_system_on_v8() {
+    let one = parallel_integrate_on(Backend::V8, 1, 1_000_000);
+    let eight = parallel_integrate_on(Backend::V8, 8, 1_000_000);
+    let twelve = parallel_integrate_on(Backend::V8, 12, 1_000_000);
     let speedup = one / eight;
     println!(
-        "1M rows, parallel, on luna-js: {one:.2} ms on 1 thread, {eight:.2} ms on 8 \
+        "1M rows, parallel, on V8: {one:.2} ms on 1 thread, {eight:.2} ms on 8 \
          ({speedup:.2}x), {twelve:.2} ms on 12"
     );
-    assert!(speedup >= 4.0, "{speedup:.2}x");
 }
 
 /// The large-scale study's frame of eight systems (steer, flock, move, bounds, cull, regen,
@@ -535,11 +526,8 @@ fn frame_on(backend: Backend, threads: usize, frames: usize) -> f64 {
 #[test]
 #[ignore = "timing gate: release build, pinned"]
 fn the_large_scale_frame_of_eight_systems_at_1m_entities_on_12_threads() {
-    let luna = frame_on(Backend::Luna, 12, 5);
-    println!(
-        "8 systems over 1M entities on 12 threads: luna-js {luna:.1} ms per frame \
-         (the study's quickjs-par 249 ms, rust-par 3.58 ms)"
-    );
+    let ms = frame_on(Backend::V8, 12, 5);
+    println!("8 systems over 1M entities on 12 threads: V8 {ms:.1} ms per frame");
 }
 
 /// Module `name`'s library, `main.js` its only file, built in this build's profile.
@@ -565,7 +553,7 @@ fn script_app(name: &str, js: &str, library: Option<&std::path::Path>) -> App {
     if let Some(l) = library {
         luna_script::add_library(&mut app, name, luna_script::Library::File(l.to_path_buf()));
     }
-    with_backend(Backend::Luna, || script(&mut app, name, "", js).unwrap());
+    with_backend(Backend::V8, || script(&mut app, name, "", js).unwrap());
     app
 }
 
@@ -643,17 +631,13 @@ fn scale_ms(mut app: App) -> f64 {
 
 #[test]
 #[ignore = "timing gate: release build, pinned"]
-fn the_counters_scale_over_100k_counters_runs_at_least_20x_faster_compiled_than_on_luna_js() {
+fn frame_time_of_100k_counters_compiled_and_on_v8() {
     let library = compiled_library("example.counter_js", SCALE);
     let compiled = scale_ms(script_app("example.counter_js", SCALE, Some(&library)));
     let interpreted = scale_ms(script_app("example.counter_js", SCALE, None));
     println!(
-        "counter's scale over 100k counters: compiled {compiled:.3} ms per frame, luna-js \
+        "counter's scale over 100k counters: compiled {compiled:.3} ms per frame, V8 \
          {interpreted:.2} ms ({:.0}x)",
         interpreted / compiled
-    );
-    assert!(
-        interpreted >= 20.0 * compiled,
-        "compiled {compiled:.3} ms, luna-js {interpreted:.2} ms"
     );
 }

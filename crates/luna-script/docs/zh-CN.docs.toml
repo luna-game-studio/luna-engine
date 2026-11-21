@@ -2,7 +2,7 @@
 summary = "`luna.script` 如何运行脚本模块：`trust`（0 受信任，1 沙箱）、`eval`（0 关闭，1 开启）、`jit`（旧配置字段）、`watch_ms`（0 关闭）。"
 keywords = ["脚本设置", "沙箱", "信任级别", "脚本权限"]
 details = '''
-位于 `luna.script` 单例上。添加脚本模块时读取 `trust`。值为 0 时按受信任的游戏脚本运行，原生环境使用 V8，Web 构建使用浏览器的 JavaScript 引擎。值为 1 时，原生环境在受限的 V8 上运行模块，清单中的 `limits` 控制每次进入 JavaScript 的时长（`timeout_ms`，默认 30,000 毫秒）和堆内存（`memory_mb`，默认 64 MiB）。宿主另给模块在 Registry 中添加的名字分配 1 MiB，并移除 `modules` 和 `io_write` 授权。达到任一限制时，模块以 `LIMIT` 故障。浏览器拒绝加载需要这些执行限额的模块。
+位于 `luna.script` 单例上。添加脚本模块时读取 `trust`。值为 0 时按受信任的游戏脚本运行，原生环境使用 V8，Web 构建使用浏览器的 JavaScript 引擎。值为 1 时，原生环境在受限的 V8 上运行模块，清单中的 `limits.timeout_ms` 控制每次 V8 调用的时限（默认 30,000 毫秒），`limits.memory_mb` 控制堆上限（默认 64 MiB）。宿主另给模块在 Registry 中添加的名字分配 1 MiB，并移除 `modules` 和 `io_write` 授权。达到任一限制时，模块以 `LIMIT` 故障。浏览器拒绝加载需要这些执行限额的模块。
 
 `eval` 为 1 时，agent 可以调用 `script.eval`。原生环境使用带执行限额的 V8，也允许受限模块通过函数构造器编译字符串，浏览器只为受信任的本地调试提供同步调用，返回 Promise 会使该调用失败。
 
@@ -71,9 +71,9 @@ goal = '''
 在脚本模块或 `script.eval` 中，以玩家选择的语言写出数字、日期、列表或相对时间。
 '''
 steps = [
-    "创建 `Intl.NumberFormat`、`Intl.DateTimeFormat`、`Intl.ListFormat` 等格式化器时省略区域设置，或省略区域设置调用 `toLocaleString()`、`toLocaleUpperCase()` 和 `localeCompare`。在原生脚本模块和 `script.eval` 中，默认使用 `luna.i18n` 的当前语言（`i18n.language()`），App 没有该模块时为 `en`。Web 上使用浏览器语言。传入 `i18n.language()` 可让两个平台都选用应用的当前语言。",
+    "创建 `Intl.NumberFormat`、`Intl.DateTimeFormat`、`Intl.ListFormat` 等格式化器时省略区域设置，或省略区域设置调用 `toLocaleString()`、`toLocaleUpperCase()` 和 `localeCompare`。在原生脚本模块和脚本调试 中，默认使用 `luna.i18n` 的当前语言（`i18n.language()`），App 没有该模块时为 `en`。Web 上使用浏览器语言。传入 `i18n.language()` 可让两个平台都选用应用的当前语言。",
     "切换语言会改变之后创建的对象的默认值；对象保留创建时的区域设置。收到 `LanguageChanged` 时重新创建格式化器，就像重建代码中构建的文本一样。",
-    "显式给出日期、时间和 `timeZone`。在原生环境中，未传日期的 `DateTimeFormat.format()` 会抛出 `TypeError`，默认时区为 UTC。Web 上日期和时区的默认值由浏览器决定。",
+    "显式给出日期、时间和 `timeZone`。在原生环境中，未传日期的 `DateTimeFormat.format()` 会抛出 TypeError，默认时区为 UTC。Web 上日期和时区的默认值由浏览器决定。",
     "原生环境使用 V8 的 ICU 数据，Web 使用浏览器的数据。`supportedLocalesOf` 列出当前引擎支持的区域设置。要让脚本和 Rust 代码使用同一套游戏消息，请调用 `luna.i18n` 提供的接口。",
 ]
 source = "e0ec99c0bf3b6fc3"
@@ -109,7 +109,7 @@ title = "运行脚本"
 summary = "在帧与帧之间对引擎运行 JavaScript，返回它的值和控制台输出行。"
 keywords = ["执行脚本", "运行代码", "脚本调试"]
 details = '''
-将 `luna.script` 单例上 `luna-script::ScriptSettings` 的 `eval` 设为 1 后才能使用此能力，否则返回 `DENIED`。`code` 是 JavaScript 函数体，`return` 给出值。代码在帧与帧之间的新上下文中运行，可以使用脚本模块的全局对象（已移除 `Date`、`Math.random` 和 `eval`）。原生 V8 支持 `await`。浏览器为受信任的本地调试提供同步调用，`await` 和返回 Promise 都会使调用失败。
+将 `luna.script` 单例上 `luna-script::ScriptSettings` 的 `eval` 设为 1 后才能使用此能力，否则返回 `DENIED`。`code` 是 JavaScript 函数体，`return` 给出值。代码在帧与帧之间的新上下文中运行，可以使用脚本模块的全局对象。原生 V8 支持 `await`。浏览器为受信任的本地调试提供同步调用，`await` 和返回 Promise 都会使调用失败。
 
 它可以导入 `luna` 以及 App 中任何模块的契约模块（已启用、已禁用或已故障的都可以，这样 agent 可以在重新启用模块之前修复它的数据），契约模块以模块命名（`import { Transform } from "luna.scene"`），并得到 `luna`：
 
@@ -122,11 +122,11 @@ details = '''
 
 原生 V8 调用使用 `timeout_ms`（默认 60,000 毫秒）和 `memory_mb`（默认 64 MiB）。源码解析在两个平台上都使用 `memory_mb` 作为预算。浏览器使用自己的执行限额，传入 `timeout_ms` 会返回 `INVALID`。达到限额时返回 `LIMIT`，之前的写入保留。
 
-结果为 `{ value, logs }`。`value` 是代码返回值的 JSON 表示，实体用数字，BigInt 用字符串，`undefined` 用 null。`logs` 保存前 1,000 行 `console` 输出，警告和错误行分别带有 `warn: ` 和 `error: ` 前缀。异常导致调用失败，并给出异常消息和代码行号。抛出 `luna.Status` 时使用异常携带的状态码。
+结果为 `{ value, logs }`。`value` 是代码返回值经 `JSON.stringify` 编码后的值，实体用数字，BigInt 用字符串，`undefined` 用 null。`logs` 保存前 1,000 行 `console` 输出，警告和错误行分别带有 `warn: ` 和 `error: ` 前缀。异常导致调用失败，并给出异常消息和代码行号。抛出 `luna.Status` 时使用异常携带的状态码。
 
 `DENIED` 表示 eval 已关闭，或代码在授权之外写入、发送或调用。`INVALID` 表示语法错误、导入了未知模块，或宿主调用的参数错误。`LIMIT` 表示执行超时或内存耗尽。`PANIC` 表示代码抛出了异常，或浏览器调用返回了待处理的 Promise。
 '''
-params.code = "JavaScript 函数体。原生环境支持 `await`。"
+params.code = "JavaScript 函数体。原生环境支持 await。"
 params.timeout_ms = "原生 JavaScript 的最长执行时间，单位为毫秒。"
 params.grants = "它请求的授权，不超出策略的授权。"
 params.memory_mb = "源码解析预算和原生 V8 的堆限制，单位为 MiB。"

@@ -103,7 +103,7 @@ fn a_fault_has_the_same_status_message_and_position_in_both_forms() {
             Some(ModuleState::Faulted)
         );
         let e = error(&mut app, "example.counter_js");
-        e.lines().take(2).collect::<Vec<_>>().join("\n")
+        error_at(&e)
     };
     let interpreted = fault(false);
     assert!(
@@ -245,8 +245,25 @@ fn build_ts(name: &str, code: &str) -> luna_tsc::testing::Built {
     luna_tsc::testing::build(&module, &manifest).unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// What `run` returns on module `name` of `code`, linked to `library` or interpreted when
-/// there is none, with the module's state and the first two lines of its error after.
+/// The error message with its first source position. V8's inferred method names differ from
+/// the names emitted in generated Rust.
+fn error_at(error: &str) -> String {
+    let mut lines = error.lines();
+    let message = lines.next().unwrap_or_default();
+    let Some(frame) = lines
+        .next()
+        .and_then(|line| line.trim().strip_prefix("at "))
+    else {
+        return message.to_string();
+    };
+    let at = frame
+        .rsplit_once(" (")
+        .and_then(|(_, at)| at.strip_suffix(')'))
+        .unwrap_or(frame);
+    format!("{message}\n    at {at}")
+}
+
+/// The module's result, state, and error with its first source position.
 type Outcome = (Value, Option<ModuleState>, String);
 
 fn outcome(
@@ -263,11 +280,7 @@ fn outcome(
     script(&mut app, name, "", code).unwrap();
     let r = run(&mut app);
     let e = error(&mut app, name);
-    (
-        r,
-        state(&app, name),
-        e.lines().take(2).collect::<Vec<_>>().join("\n"),
-    )
+    (r, state(&app, name), error_at(&e))
 }
 
 /// Builds module `name` of `code`, checks that the functions `keys` compiled, and runs `run`
@@ -519,9 +532,7 @@ export function load() {
 }
 "#;
     let built = build_ts("t.recurse", code);
-    // An overflow faults the module, so each deep call runs in an App of its own. Its error
-    // is the same but for the frame it names first: luna-js's limit counts the native frames of
-    // the compiled caller too, so the recursion stops a call sooner or later.
+    // Each deep call gets its own App because a stack overflow faults the module.
     let calls = |calls: &'static [(&'static str, u32)]| {
         move |app: &mut App| {
             let ask = |&(id, n): &(&str, u32)| {
@@ -1101,12 +1112,9 @@ export function load() {
             json!(4294967296.0),
         ] {
             let r = app.invoke("t.arrays.length", json!({ "n": n }));
-            // A fault: its message, the frame of `Array` and the first position. The
-            // interpreter's stack goes on into the runtime.
             out.push(r.unwrap_or_else(|e| {
-                let text = format!("{e:?}").replace("\\n", "\n");
-                let lines = text.lines().take(3).map(|l| l.trim_end_matches("\")"));
-                json!(lines.collect::<Vec<_>>())
+                let message = format!("{}: {}", e.status(), e.message());
+                json!(error_at(&message).lines().collect::<Vec<_>>())
             }));
         }
         json!(out)

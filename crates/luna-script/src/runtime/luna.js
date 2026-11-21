@@ -14,16 +14,13 @@ export const math = {};
 {
   const platform = globalThis.__luna_platform === true;
   delete globalThis.__luna_platform;
-  // On luna-js, `Math`'s own functions are these: the same bits, nothing to compile.
-  const native = globalThis.__luna_engine_math === true;
-  delete globalThis.__luna_engine_math;
   const names = ["sin", "cos", "tan", "asin", "acos", "atan", "atan2", "exp", "expm1", "log",
     "log1p", "log2", "log10", "pow", "cbrt", "hypot", "sinh", "cosh", "tanh", "asinh", "acosh",
     "atanh"];
   // Compiled on first use: until then each name is a getter that compiles them and puts them
   // in its place.
   const fill = () => {
-    const f = native ? Math : compile(raw.math_source())();
+    const f = compile(raw.math_source())();
     for (const k of names) Object.defineProperty(math, k, { value: f[k], enumerable: true });
     Object.freeze(math);
     return f;
@@ -32,7 +29,7 @@ export const math = {};
     Object.defineProperty(math, k, { get() { return fill()[k]; }, enumerable: true, configurable: true });
   }
   Object.preventExtensions(math);
-  if (platform && !native) {
+  if (platform) {
     const f = fill();
     for (const k of names) Object.defineProperty(Math, k, { value: f[k], writable: false, configurable: false });
   }

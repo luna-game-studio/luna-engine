@@ -1608,9 +1608,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           their descriptions, the project's as `strings/<lang>.strings.json` and \
                           those beside a module's manifest as \
                           `strings/<module>/<lang>.strings.json`, and its project file lists \
-                          those languages; a web package also holds Intl's data for them and \
-                          English, the ICU4X blob `intl/data.postcard` that scripts' `Intl` \
-                          reads in the browser. The fonts `[fonts]` names for those languages and for \
+                          those languages. The fonts `[fonts]` names for those languages and for \
                           scripts are in it, the package's `[fonts]` entries in place of the \
                           project's for their keys: each cut to the characters of the packed \
                           tables, of the tables compiled into the enabled modules, of the \
@@ -1627,9 +1625,11 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           presets and settings never ship. A native package's compiled modules \
                           (and module crates of Rust and TypeScript) ship their libraries, which \
                           `luna-module build` put below `.luna-cache/libraries/<profile>/`, in \
-                          `modules/` beside the pack; a web build links them in. Imports reuse \
+                          `modules/` beside the pack. Web packages and native packages with \
+                          `linked_modules = true` use the libraries linked into the game binary. \
+                          Imports reuse \
                           the import cache's entries whose key matches. Returns `{output, \
-                          entries, imported, libraries, languages, fonts, lacking, intl}`: the pack's \
+                          entries, imported, libraries, languages, fonts, lacking}`: the pack's \
                           path, its entry count, the sources whose importer ran, the libraries \
                           written beside it, per language `{language, messages}` (the \
                           messages packed), per font of `[fonts]` `{key, font, whole, kept, \
@@ -1637,14 +1637,11 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           cut, how many of the characters asked for it has and lacks), and per \
                           message `{language, message, characters}` the characters of its text, \
                           placeholders and markup tags aside, that none of its language's cut \
-                          fonts has, and per language `{language, bytes}` the bytes of a web \
-                          package's Intl data: English's, then what each other language adds. \
+                          fonts has. \
                           NOT_FOUND for an unknown package; INVALID for errors in it or the files \
                           it ships, a library that is not built, or a compiled module's library \
                           that is not of the module as it is (stale: built from other files or \
-                          contracts), and for a web package in a build without the feature \
-                          `luna/intl-export`, which exports Intl's data (a cooking `luna-asset`: \
-                          `cargo run -p luna --features intl-export --bin luna-asset -- …`); \
+                          contracts); \
                           FAILED in the browser, which \
                           has no project files."
                 .into(),
@@ -1734,9 +1731,6 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             let languages: Vec<Value> = (cooked.languages.iter())
                 .map(|(language, messages)| json!({ "language": language, "messages": messages }))
                 .collect();
-            let intl: Vec<Value> = (cooked.intl.iter())
-                .map(|(language, bytes)| json!({ "language": language, "bytes": bytes }))
-                .collect();
             Ok(json!({
                 "output": out.to_string_lossy(),
                 "entries": entries.entries().count(),
@@ -1745,7 +1739,6 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 "languages": languages,
                 "fonts": cooked.fonts,
                 "lacking": cooked.lacking,
-                "intl": intl,
             }))
         },
     )?;

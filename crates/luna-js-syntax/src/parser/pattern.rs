@@ -216,14 +216,14 @@ impl<'a, 'b> Parser<'a, 'b> {
                             if index + 1 != count || rest_with_comma {
                                 return self.error_at(spread.span, "a rest element must be last");
                             }
-                            let target = self.to_target(spread.argument)?;
+                            let target = self.convert_assignment_target(spread.argument)?;
                             rest = Some(self.alloc(AssignmentTargetRest {
                                 span: spread.span,
                                 target,
                             })?);
                         }
                         ArrayExpressionElement::Expression(expression) => {
-                            let element = self.to_maybe_default(expression)?;
+                            let element = self.convert_target_or_default(expression)?;
                             self.push(&mut elements, Some(element))?;
                         }
                     }
@@ -249,7 +249,7 @@ impl<'a, 'b> Parser<'a, 'b> {
                                 return self.error_at(spread.span, "a rest element must be last");
                             }
                             let span = spread.argument.span();
-                            let target = match self.to_simple(
+                            let target = match self.convert_simple_target(
                                 spread.argument,
                                 ReferenceFlags::Write,
                                 false,
@@ -299,7 +299,7 @@ impl<'a, 'b> Parser<'a, 'b> {
                                     )
                                 }
                                 (_, value) => {
-                                    let binding = self.to_maybe_default(value)?;
+                                    let binding = self.convert_target_or_default(value)?;
                                     AssignmentTargetProperty::AssignmentTargetPropertyProperty(
                                         self.alloc(AssignmentTargetPropertyProperty {
                                             span: property.span,
@@ -341,7 +341,7 @@ impl<'a, 'b> Parser<'a, 'b> {
     }
 
     /// An element of a pattern: a target, or one with a default.
-    fn to_maybe_default(
+    fn convert_target_or_default(
         &mut self,
         expression: Expression<'a>,
     ) -> Result<AssignmentTargetMaybeDefault<'a>> {
@@ -363,20 +363,23 @@ impl<'a, 'b> Parser<'a, 'b> {
                 ))
             }
             other => Ok(AssignmentTargetMaybeDefault::AssignmentTarget(
-                self.to_target(other)?,
+                self.convert_assignment_target(other)?,
             )),
         }
     }
 
     /// A target inside a pattern: a nested pattern, or a simple target.
-    pub(super) fn to_target(&mut self, expression: Expression<'a>) -> Result<AssignmentTarget<'a>> {
+    pub(super) fn convert_assignment_target(
+        &mut self,
+        expression: Expression<'a>,
+    ) -> Result<AssignmentTarget<'a>> {
         match expression {
             Expression::ObjectExpression(_) | Expression::ArrayExpression(_) => {
                 self.assignment_pattern(expression)
             }
             other => {
                 let span = other.span();
-                match self.to_simple(other, ReferenceFlags::Write, false)? {
+                match self.convert_simple_target(other, ReferenceFlags::Write, false)? {
                     Some(target) => Ok(target),
                     None => self.error_at(span, "invalid destructuring target"),
                 }
@@ -387,7 +390,10 @@ impl<'a, 'b> Parser<'a, 'b> {
     // Expressions turned into binding patterns: an arrow's parameters.
 
     /// An expression the cover read as an arrow's parameter, declared in the current scope.
-    pub(super) fn to_binding(&mut self, expression: Expression<'a>) -> Result<BindingPattern<'a>> {
+    pub(super) fn convert_binding_pattern(
+        &mut self,
+        expression: Expression<'a>,
+    ) -> Result<BindingPattern<'a>> {
         match expression {
             Expression::Identifier(identifier) => {
                 let identifier = ArenaBox::into_inner(identifier);

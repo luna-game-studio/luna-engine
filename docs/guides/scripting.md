@@ -43,7 +43,6 @@ contract.components = [game.spin::Spin]
 // Transform is an input of luna.scene.
 grants.registry_write = [luna.scene]
 // Applied when luna.script sandboxes its script modules.
-limits.fuel_per_frame = 10000000
 limits.memory_mb = 16
 docs = "docs"
 
@@ -225,7 +224,7 @@ Plain data edits and API entries need no capability: agents reach every componen
 | an exception from `run`, an API entry or a capability | `PANIC`: the module faults, its dependents are suspended, `script.list` keeps the message and stack at source positions |
 | `throw new Status("INVALID", "…")` from a capability or API entry | that status to the caller; no fault |
 | an access outside the declaration, a write the grants do not allow | `DENIED`; a system faults, a capability fails |
-| fuel, memory or stack exhausted (sandboxed) | `LIMIT`; the module faults while the frame finishes |
+| native sandbox deadline or heap limit reached | `LIMIT`. The module faults and the frame finishes |
 
 A position in a `.js` file that a tool built is given in the file the tool built it from, through the file's source map: `../src/combat.ts:42:7` for a module whose directory is the tool's output directory beside `src`. A map that cannot be read or does not parse is ignored: positions are then the JavaScript's, and `script.list` gives the reason as the module's `source_map_error`.
 
@@ -239,17 +238,13 @@ Trust is the App's policy, never something a module declares. `luna-script::Scri
 |---|---|---|
 | grants | what the manifest asks for | the same, except `modules` and `io_write` |
 | checks | every call against the declaration, grants and ownership | the same |
-| limits | none: a module that loops hangs the frame, as native code would | the manifest's `limits`: `fuel_per_frame` units of fuel per frame (a loop's turn or a call is one), `memory_mb`, the interpreter's stack (256 Ki slots, 256 calls back in from native code); out of any is `LIMIT` |
-| backend | the browser's JS engine on the web, `luna-js` natively | `luna-js`, natively and in the web build |
+| limits | the game controls its frame budget | `limits.timeout_ms` per native V8 call (30,000 ms by default), `limits.memory_mb` per isolate (64 MiB by default), and a 1 MiB Registry name budget |
+| backend | V8 natively, the browser's JS engine on the web | native V8 |
 
-`script.eval` always runs sandboxed on `luna-js`, luna's own JavaScript engine. A sandboxed module compiles no code from strings (the `Function` constructor) unless `ScriptSettings.eval` is 1. The same source runs on every backend, and a module's tests run it on each one built (§13).
-
-**Performance per backend** (release; the 100k-row two-column system of `crates/luna-script/tests/gate.rs`, against 0.072 ms for the same system in Rust):
-
-| Backend | 100k rows per frame | other costs |
-|---|---|---|
-| the browser's engine (web) | 0.19 ms in Chrome | text and bytes crossing into the engine are copied, which `chunk.get` and API calls pay |
-| `luna-js` (native default, sandbox, eval) | 108 ms natively, 146 ms in Chrome (Intel Core i5-14490F) | an API call 6.2 µs; `script.eval` about 0.45 ms |
+`ScriptSettings.eval = 1` enables debug eval. Native eval uses V8 with its own deadline
+(60,000 ms) and heap limit (64 MiB). Web eval runs synchronously in a browser script realm
+with the same host grants. Restricted native modules can use function constructors to
+compile strings when `ScriptSettings.eval` is 1.
 
 Script systems with substantial per-frame work can ship as compiled libraries (§16). Batch per-frame work into systems over many rows, since a host call per row (`chunk.get` or an API entry) costs more than reading a column view.
 
@@ -257,7 +252,7 @@ Script systems with substantial per-frame work can ship as compiled libraries (�
 
 Every backend removes the globals that read time, randomness or the collector before any module code runs: `Math.random`, `Date`, `performance`, `WeakRef`, `FinalizationRegistry`, `setTimeout`, `setInterval`, `SharedArrayBuffer`, `Atomics`, `eval` and `Function`. Using one throws a `ReferenceError` naming the replacement: `luna-ecs::FixedTime` and `Time` for time, `luna-logic::Rng` for randomness. Arithmetic, `Math.sqrt`, `Math.fround`, `Math.abs`, `floor`, `ceil`, `round`, `trunc`, `sign`, `min`, `max`, `imul`, `clz32`, typed-array conversions, `JSON`, strings and `Array.prototype.sort` give the same bits on every engine and target, so f32 component math written with them (`Math.fround` after each operation, as `game.combat` does) matches a Rust module's.
 
-The transcendental `Math` functions (`sin`, `cos`, `exp`, `pow`, …) differ between engines: `luna-js`'s are the Rust `libm`'s natively and in the web build, the browser's engine's are its own. A module that must give the same bits everywhere says so in its manifest:
+The transcendental `Math` functions (`sin`, `cos`, `exp`, `pow`, …) can differ between JavaScript engines. A module that must give the same bits everywhere says so in its manifest:
 
 ```luna
 [module example.orbit]
@@ -267,7 +262,8 @@ determinism = platform
 
 Its `Math` functions are then `luna.math`'s (importable as `math` from `luna` by any module): the Rust `libm` the physics module uses, ported to JavaScript arithmetic, so they agree on every engine and with Rust. `**` and `**=` fail the load of a `platform` module with their position, since they are the engine's own `pow`; write `Math.pow`. A module without `platform` is at most `threads`-deterministic. A NaN a `platform` module stores in a component is always the NaN literal's bits; in a module without `platform` it keeps the sign and payload the engine left, unless the module ships compiled.
 
-**No async callbacks on the web.** `luna-js` settles a promise a callback returns within the call, but the browser runs promises only after the whole frame, so on the browser backend a `load`, `run`, capability or API entry that returns a promise faults (`PANIC: a promise was still pending…`). Write callbacks as plain functions; `async` code does not finish within a call there.
+V8 runs microtasks during the call. The browser runs them after the frame.
+Use plain functions for web callbacks and debug eval, which return their results synchronously.
 
 ## 12. Static declarations
 
@@ -295,7 +291,7 @@ export function test_a_half_turn_per_second_turns_half_way_in_a_second(t) {
 }
 ```
 
-The Rust side runs them with `luna_script::testing::check_script_module(make_app, dir)`: on every backend this build has (`luna-js`, and the browser's engine in the web build) it runs `check_module`, `check_docs`, `check_capabilities` when the module has capabilities, and every test; a failure names the backend, file and test, with the source position of the throw. `make_app` builds an App with what the module requires and adds it:
+The Rust side runs them with `luna_script::testing::check_script_module(make_app, dir)` on the build's JavaScript engine. It runs `check_module`, `check_docs`, `check_capabilities` when the module has capabilities, and every test. A failure names the backend, file and test, with the source position of the throw. `make_app` builds an App with what the module requires and adds it:
 
 ```rust
 fn spin_app() -> App {
@@ -311,7 +307,10 @@ fn the_guide_module_keeps_the_module_contract_and_passes_its_tests() {
 }
 ```
 
-Test files themselves run on `luna-js` with every grant; the module under test runs on each backend in turn. `cargo test --workspace` covers `luna-js`; the web demo's `script_tests` export runs the examples' tests on the browser backend in `browser_smoke.py`. A parallel system is checked at 1 and 8 threads by comparing snapshot hashes, a `platform` module by comparing them across backends.
+Test files run with every grant. `cargo test --workspace` covers V8. The web demo's
+`script_tests` export runs the examples' tests in the browser in `browser_smoke.py`. A
+parallel system is checked at 1 and 8 threads by comparing snapshot hashes, a
+`platform` module by comparing hashes across engines.
 
 ## 14. Editor setup
 
@@ -329,7 +328,10 @@ The gameplay guide's damage zone is written as a script module too: `examples/ga
 
 ## 16. Compiled modules (T1–T9)
 
-A script module runs in one of two forms, chosen per build by the project. **Interpreted** is everything above: the source on `luna-js` or the browser's engine. **Compiled** is the same source plus a module library: at build time `luna-tsc` compiles each function it can type completely to Rust, and the rest of the module keeps running on the interpreter. Nothing about the module changes: manifest, contract, tests and faults are the same, and its tests pass in both forms with equal snapshot hashes (design §11).
+A script module runs in one of two forms, chosen per build by the project. In **interpreted** form
+the source runs on V8 or the browser's engine. In **compiled** form `luna-tsc` translates
+each function it can type completely to Rust at build time. Module registration and other
+functions still run on the platform's JavaScript engine.
 
 **What compiles.** Systems, capability handlers, API entries and helpers, function by function: numbers, views, chunk and registry reads, commands, events, sends, API calls, `Math`, and thrown messages first (T2); then records, arrays, `Map`, closures and `try` (T4). `load` and top-level code always run interpreted: they register the module once per load. Types come from luna (layouts, channels, API descriptions, capability `args`) and from what the code does with them; JavaScript has no annotations to take them from. `eval` of a string and `new Function` fail the load in every form. Write what the module means; the compiler takes what it can type.
 
@@ -356,7 +358,7 @@ form = compiled
 form = interpreted
 ```
 
-`luna-module build --release` builds the libraries; a game with modules of its own runs the same tool from its binary (`luna::module_tool`, as `luna-demo module build`). It loads the project headless, so each module writes its contract file, and builds the module crates in the order they import each other, loading the project again after each (`.luna-cache/contracts/<module>.json`, now with its channels and API tables), and the scripts are typed from those files alone. Each compiled module becomes its own shared library: a script-only one from a crate generated in `.luna-cache/modules/<module>/`, a module crate of Rust and JavaScript from its own crate, rebuilt whenever its JavaScript or its Rust changes; a module crate all of Rust is built and loaded from its library the same way. The libraries land in `.luna-cache/libraries/<profile>/` under the module's name, where the project's App opens them; a compiled module whose library is missing or stale runs interpreted, and `script.list` says why. A module that imports one that did not load is not built: the tool says which. The tool also writes the declarations editors read to `.luna-cache/types/`, with a `tsconfig.json` that sets `"noLib": true` and lists `lib.luna.d.ts`, ECMAScript's library without `Date`, `Math.random`, `eval` and the other globals scripts lack: the game's `tsconfig.base.json` extends it, and through it every TypeScript module's project, as a JavaScript module's `jsconfig.json` does (§17). `cpu = "x86-64-v3"` in `[project]` (or in a `[when release]` after it) builds native libraries for x86-64-v3 CPUs (AVX2, FMA, BMI2), about 1.7 times as fast in float-heavy systems; the default is the x86-64 baseline. A CPU without them refuses such a library at load, before any of its code runs: a script-only module then runs interpreted, while a module crate, whose Rust part runs only from its library, fails to load and says why. For the web, the game's web crate links its compiled modules in: generate them in its `build.rs` as the demo does (`examples/demo/build.rs` compiles `example.counter_js` with `luna_tsc` into `OUT_DIR`, and `src/web.rs` includes it in a module with `luna_module!(…, compiled = COMPILED)` and passes its `linked()` to `Project::run`, which names each library to `luna.script` before any `[module]` section loads), so the workspace of a fresh clone loads. `luna-module build --web --release` writes the same list as a crate, `luna-project-modules`, to `linked-modules/` beside the project file, for a game that runs it before its web build; a manifest that depends on that crate does not load until it is written. `asset.pack` ships a native package's libraries in `modules/` beside the pack, and refuses a compiled module's library that is stale: run `luna-module build --release` again first.
+`luna-module build --release` builds the libraries; a game with modules of its own runs the same tool from its binary (`luna::module_tool`, as `luna-demo module build`). It loads the project headless, so each module writes its contract file, and builds the module crates in the order they import each other, loading the project again after each (`.luna-cache/contracts/<module>.json`, now with its channels and API tables), and the scripts are typed from those files alone. Each compiled module becomes its own shared library: a script-only one from a crate generated in `.luna-cache/modules/<module>/`, a module crate of Rust and JavaScript from its own crate, rebuilt whenever its JavaScript or its Rust changes; a module crate all of Rust is built and loaded from its library the same way. The libraries land in `.luna-cache/libraries/<profile>/` under the module's name, where the project's App opens them; a compiled module whose library is missing or stale runs interpreted, and `script.list` says why. A module that imports one that did not load is not built: the tool says which. The tool also writes the declarations editors read to `.luna-cache/types/`, with a `tsconfig.json` that sets `"noLib": true` and lists `lib.luna.d.ts`, ECMAScript's library without `Date`, `Math.random`, `eval` and the other globals scripts lack: the game's `tsconfig.base.json` extends it, and through it every TypeScript module's project, as a JavaScript module's `jsconfig.json` does (§17). `cpu = "x86-64-v3"` in `[project]` (or in a `[when release]` after it) builds native libraries for x86-64-v3 CPUs (AVX2, FMA, BMI2), about 1.7 times as fast in float-heavy systems; the default is the x86-64 baseline. A CPU without them refuses such a library at load, before any of its code runs: a script-only module then runs interpreted, while a module crate, whose Rust part runs only from its library, fails to load and says why. The game can also link its compiled modules into the binary. For a native build run `luna-module build --linked --release`; for WebAssembly run `luna-module build --web --release`. Both generate the `luna-project-modules` crate in `linked-modules/`. Add it to the game's Cargo dependencies and pass `luna_project_modules::linked()` to `Project::run`. For a native package set `linked_modules = true` in the package file. A game can generate them in its `build.rs` as the demo does (`examples/demo/build.rs` compiles `example.counter_js` with `luna_tsc` into `OUT_DIR`, and `src/web.rs` includes it in a module with `luna_module!(…, compiled = COMPILED)` and passes its `linked()` to `Project::run`, which names each library to `luna.script` before any `[module]` section loads), so the workspace of a fresh clone loads. `asset.pack` copies shared libraries into `modules/` for native packages that use them and validates their fingerprints.
 
 **Rust in the same module.** A module may hold Rust beside its JavaScript in one crate, and the parts call each other (`import { mitigate } from "game.armor/rust"`); see the module-authoring guide (T5).
 

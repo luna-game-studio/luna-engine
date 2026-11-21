@@ -68,7 +68,7 @@ fn luna_module(path: &Path, args: &[&str]) -> (bool, String) {
 
 /// Runs the pinned `tsc` with `args` in `dir`: whether it succeeded, and what it printed.
 fn tsc(dir: &Path, args: &[&str]) -> (bool, String) {
-    let tsc = luna_js::testing::tsc().unwrap_or_else(|e| panic!("{e}"));
+    let tsc = luna_tsc::testing::tsc().unwrap_or_else(|e| panic!("{e}"));
     let out = Command::new(tsc)
         .args(args)
         .current_dir(dir)

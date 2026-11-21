@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use luna_js::syntax::{Budget, Unbounded};
+use luna_js_syntax::{Budget, Unbounded};
 
 use crate::edit::EditMap;
 use crate::transform::{

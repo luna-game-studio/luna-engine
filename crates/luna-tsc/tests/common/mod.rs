@@ -110,7 +110,21 @@ pub fn fault(app: &mut App, name: &str) -> (Option<ModuleState>, String) {
 }
 
 pub fn first_lines(text: &str) -> String {
-    text.lines().take(2).collect::<Vec<_>>().join("\n")
+    let mut lines = text.lines();
+    let message = lines.next().unwrap_or_default();
+    match lines.next() {
+        Some(frame) => match frame.trim().strip_prefix("at ") {
+            Some(at) => {
+                let pos = at
+                    .rsplit_once(" (")
+                    .and_then(|(_, pos)| pos.strip_suffix(')'))
+                    .unwrap_or(at);
+                format!("{message}\n    at {pos}")
+            }
+            None => format!("{message}\n{frame}"),
+        },
+        None => message.to_string(),
+    }
 }
 
 /// A capability's result as both forms must give it: the value, or the error's first lines.

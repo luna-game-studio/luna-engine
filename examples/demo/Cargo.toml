@@ -14,8 +14,7 @@ crate-type = ["cdylib", "rlib"]
 vulkan = ["luna/vulkan"]
 
 [dependencies]
-# The demo cooks its web pack (`asset pack web`), which carries Intl's data.
-luna = { path = "../../crates/luna", features = ["intl-export"] }
+luna = { path = "../../crates/luna" }
 luna-physics-module = { path = "../../crates/luna-physics-module" }
 luna-data = { path = "../../crates/luna-data" }
 glam = "0.34"

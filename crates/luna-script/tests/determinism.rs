@@ -7,7 +7,7 @@ use common::*;
 use luna_app::App;
 use luna_script::Library;
 use luna_script::testing::{
-    Backend, backends, build_library, check_script_module, compiled_calls, with_backend,
+    backends, build_library, check_script_module, compiled_calls, with_backend,
 };
 use serde_json::json;
 
@@ -103,19 +103,25 @@ function run(op) {
 }
 "#;
 
-/// `luna.math`'s JavaScript, compiled on luna-js as the browser compiles it, gives the bits of
-/// the Rust libm: natively a `platform` module's `Math` is luna-js's own, which no other test
-/// then compares with what the browser runs.
+/// The shared `luna.math` JavaScript gives the same bits as Rust's libm.
 #[test]
 fn luna_math_in_javascript_matches_the_rust_libm() {
-    let mut rt = luna_js::Runtime::new();
-    let mut cx = rt.context();
-    let script = format!("globalThis.math = (function () {{ {MATH_JS} }})();\n{INPUTS_JS}");
-    cx.eval("math.js", &script).unwrap();
+    let mut app = app();
+    enable_eval(&mut app);
+    let source = format!("const math = (function () {{ {MATH_JS} }})();\n{INPUTS_JS}");
     for &(op, libm) in OPS {
-        let out = cx.eval("run.js", &format!("run({op:?})")).unwrap();
-        let words: Vec<u32> = cx
-            .text(&out)
+        let out = app
+            .invoke(
+                "script.eval",
+                json!({
+                    "code": format!("{source}\nreturn run({op:?});"),
+                    "timeout_ms": 10_000,
+                }),
+            )
+            .unwrap();
+        let words: Vec<u32> = out["value"]
+            .as_str()
+            .unwrap()
             .split(' ')
             .map(|w| u32::from_str_radix(w, 16).unwrap())
             .collect();
@@ -166,10 +172,8 @@ fn a_platform_module_sees_luna_math_for_math_sin() {
             let mut app = common::app();
             script(&mut app, "t.plain", "", PLATFORM).unwrap();
             let r = app.invoke("plat.check", json!({})).unwrap();
-            // luna-js's own `Math` is luna.math.
             assert_eq!(
-                r["same"],
-                backend == Backend::Luna,
+                r["same"], false,
                 "on {on}: a module without `platform` keeps Math"
             );
         });
@@ -210,25 +214,11 @@ fn orbit_hash(library: Option<std::path::PathBuf>) -> u32 {
 
 #[test]
 fn orbit_is_platform_deterministic_interpreted_and_compiled() {
-    assert_eq!(orbit_hash(None), 0xf6f07fed, "interpreted on luna-js");
+    assert_eq!(orbit_hash(None), 0xf6f07fed, "interpreted on V8");
     let library = build_library(orbit_app, "examples/orbit").unwrap().library;
     let calls = compiled_calls();
     assert_eq!(orbit_hash(Some(library)), 0xf6f07fed, "compiled");
     assert!(compiled_calls() > calls, "the step ran interpreted");
-}
-
-#[test]
-fn luna_math_on_luna_js_is_the_engines_own_math() {
-    with_backend(Backend::Luna, || {
-        let mut app = app();
-        script(&mut app, "t.plain", "", PLATFORM).unwrap();
-        let r = app.invoke("plat.check", json!({})).unwrap();
-        assert_eq!(r["same"], true, "{r}");
-        assert_eq!(r["sin"].as_f64(), Some(libm::sin(1e22)));
-        assert_eq!(r["pow"].as_f64(), Some(libm::pow(2.5, 7.3)));
-    });
-    // That they are the bits of luna.math's JavaScript is
-    // `luna_math_in_javascript_matches_the_rust_libm`.
 }
 
 #[test]
@@ -258,12 +248,10 @@ fn orbit_snapshot_hash() -> String {
     format!("{:016x}", tree.iter().fold(0xcbf29ce484222325, fnv))
 }
 
-/// The hash `examples/demo/scripts/browser_smoke.py` requires of the web module's `luna-js`.
+/// The hash `examples/demo/scripts/browser_smoke.py` checks in the browser.
 const ORBIT_SNAPSHOT: &str = "a3a1ebf4e222f6d8";
 
 #[test]
-fn a_platform_module_gives_the_same_snapshot_on_luna_js_natively_and_on_the_web() {
-    let luna = with_backend(Backend::Luna, orbit_snapshot_hash);
-    println!("the orbit's snapshot hash on luna-js natively: {luna}");
-    assert_eq!(luna, ORBIT_SNAPSHOT);
+fn a_platform_module_gives_the_same_snapshot_natively_and_on_the_web() {
+    assert_eq!(orbit_snapshot_hash(), ORBIT_SNAPSHOT);
 }

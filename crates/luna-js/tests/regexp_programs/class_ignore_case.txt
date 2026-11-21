@@ -1,7 +1,0 @@
-/[a-c\u212A][^k]/iu
-flags "iu", captures 1, registers 0
-   0: save_start 0
-   1: set_i 'a'-'c' 'k'
-   2: set_i U+0000-'j' 'l'-U+10FFFF
-   3: save_end 0
-   4: match

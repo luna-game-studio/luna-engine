@@ -16,7 +16,7 @@ use crate::source::Source;
 
 /// The backends this build runs trusted script modules on.
 pub fn backends() -> Vec<Backend> {
-    [Backend::Luna, Backend::V8, Backend::Browser]
+    [Backend::V8, Backend::Browser]
         .into_iter()
         .filter(|b| b.built())
         .collect()
@@ -29,9 +29,8 @@ pub fn backend_on(web: bool, chosen: Option<Backend>, sandboxed: bool) -> Result
     crate::backend::pick(web, chosen, sandboxed)
 }
 
-/// Runs `f` with the trusted script modules this thread adds running on `backend`; its
-/// sandboxed modules and evals run on `luna-js`. Adding a module on a backend this build lacks
-/// fails.
+/// Runs `f` with script modules this thread adds running on `backend`. Adding a module on
+/// a backend this build lacks fails.
 pub fn with_backend<R>(backend: Backend, f: impl FnOnce() -> R) -> R {
     struct Restore(Option<Backend>);
     impl Drop for Restore {
@@ -199,14 +198,12 @@ fn check(
                 .map(|p| format!("compiled: {p}"))
         };
         with_form(&module, Some(compiled.clone()), || {
-            with_backend(Backend::Luna, || {
-                problems.extend(named(check_module(make_app, &module)));
-                problems.extend(named(check_docs(make_app, &module).map(drop)));
-                let app = make_app();
-                if app.capabilities().of_module(&module).next().is_some() {
-                    problems.extend(named(check_capabilities(make_app, &module)));
-                }
-            })
+            problems.extend(named(check_module(make_app, &module)));
+            problems.extend(named(check_docs(make_app, &module).map(drop)));
+            let app = make_app();
+            if app.capabilities().of_module(&module).next().is_some() {
+                problems.extend(named(check_capabilities(make_app, &module)));
+            }
         });
         problems.extend(compare_forms(
             make_app,
@@ -356,15 +353,13 @@ fn compare_forms(
     let mut problems = Vec::new();
     let run = |library: Option<Value>, file: &str, name: &str| -> Outcome {
         with_form(module, library, || {
-            with_backend(Backend::Luna, || {
-                let mut app = make_app();
-                let platform = app.module(module).map(|m| m.manifest.determinism);
-                let platform = platform == Some(Determinism::Platform);
-                let r = crate::eval::test(&mut app, source, file, name, platform, true);
-                let first = |e: String| e.lines().take(2).collect::<Vec<_>>().join("\n");
-                let state = format!("{:?}", app.module_state(module));
-                (r.map_err(first), hash(&mut app), state)
-            })
+            let mut app = make_app();
+            let platform = app.module(module).map(|m| m.manifest.determinism);
+            let platform = platform == Some(Determinism::Platform);
+            let r = crate::eval::test(&mut app, source, file, name, platform, true);
+            let first = |e: String| e.lines().take(2).collect::<Vec<_>>().join("\n");
+            let state = format!("{:?}", app.module_state(module));
+            (r.map_err(first), hash(&mut app), state)
         })
     };
     for file in files {
@@ -392,6 +387,21 @@ fn compare_forms(
     problems
 }
 
+/// Runs generated JavaScript in the unit tests of the source transforms.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn eval_text(code: &str) -> String {
+    crate::v8::platform();
+    let isolate = &mut v8::Isolate::new(Default::default());
+    v8::scope!(let scope, isolate);
+    let context = v8::Context::new(scope, Default::default());
+    let scope = &mut v8::ContextScope::new(scope, context);
+    let source = v8::String::new(scope, code).unwrap();
+    let value = v8::Script::compile(scope, source, None)
+        .and_then(|s| s.run(scope))
+        .unwrap_or_else(|| panic!("failed to evaluate {code}"));
+    value.to_rust_string_lossy(scope)
+}
+
 /// The hash of `app`'s Registry with its events, without the script host's own blobs, which
 /// name the form.
 fn hash(app: &mut App) -> u64 {
@@ -415,7 +425,7 @@ fn hash(app: &mut App) -> u64 {
 /// `t.invoke` call any API table and capability, `t.update(n)` runs `n` frames and `t.fixed(n)`
 /// `n` fixed steps, and `t.assert(ok, message?)` and `t.equal(actual, expected, message?)`
 /// throw when they fail. Test files import the module's contract module by its name (and may
-/// import its other files) and run on `luna-js`, with `luna.math` for `Math` when the
+/// import its other files) and run on the build's JavaScript engine, with `luna.math` when the
 /// module's manifest says `determinism = "platform"`; the module runs on each backend. Returns
 /// how many tests ran, or each failure with its backend, file, test and the position of the
 /// throw (the author's, through a tool's source map).

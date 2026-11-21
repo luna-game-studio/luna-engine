@@ -31,16 +31,9 @@ luna-tsc = { path = "../luna-tsc" }
 
 [features]
 vulkan = ["luna-renderer/vulkan"]
-# Cooking web packages (`asset pack` of a package whose platform is `web`), which carry Intl's
-# data: luna-js's exporter, about 15 MB of a native binary. The build that cooks turns it on.
-intl-export = ["luna-scene/intl-export"]
 
 [dev-dependencies]
 luna-data = { path = "../luna-data" }
-# The tests cook web packages.
-luna-scene = { path = "../luna-scene", features = ["intl-export"] }
 # Linked into the tests as a web build links its modules: a native module and a module library.
 luna-example-hot-counter = { path = "../../examples/hot-counter", features = ["linked"] }
 luna-test-counter-library = { path = "../luna-script/tests/library/counter", features = ["linked"] }
-# The pinned TypeScript compiler the game-layout tests run.
-luna-js = { path = "../luna-js", default-features = false }

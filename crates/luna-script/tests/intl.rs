@@ -23,6 +23,7 @@ export function load() {
       number: (1234.5).toLocaleString(),
       locale: new Intl.NumberFormat().resolvedOptions().locale,
       date: new Intl.DateTimeFormat(undefined, { dateStyle: "long", timeZone: "UTC" }).format(0),
+      defaultZone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
       list: new Intl.ListFormat().format(["a", "b"]),
       early: early.resolvedOptions().locale,
     }));
@@ -119,6 +120,7 @@ fn an_app_without_luna_i18n_formats_in_en() {
     let text = app.invoke("clock.text.get", json!({})).unwrap();
     assert_eq!(text["locale"], "en");
     assert_eq!(text["date"], "January 1, 1970");
+    assert_eq!(text["defaultZone"], "UTC");
     assert_eq!(
         eval(&mut app, EVAL),
         json!(["1,234.5", "en", "January 1, 1970", "a and b"])
@@ -132,59 +134,4 @@ fn date_time_format_without_a_date_fails_as_the_pruned_date_does() {
     assert_eq!(now["thrown"], "TypeError", "{now}");
     let message = now["message"].as_str().unwrap();
     assert!(message.contains("clock"), "{message}");
-}
-
-#[test]
-fn the_intl_data_a_pack_holds_is_what_scripts_negotiate_over() {
-    // A web pack's data, here as the project's file: English's alone.
-    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("script-intl-pack");
-    let _ = std::fs::remove_dir_all(&root);
-    let blob = root.join(luna_scene::INTL_DATA);
-    std::fs::create_dir_all(blob.parent().unwrap()).unwrap();
-    std::fs::write(&blob, luna_js::intl::export_blob(&[]).unwrap()).unwrap();
-    let mut app = App::new();
-    app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(luna_scene::AssetsModule::new(root.to_str().unwrap()))
-        .unwrap();
-    app.add_module(ScriptHost).unwrap();
-    let e = app.registry.find_singleton(luna_script::MODULE).unwrap();
-    let settings = app
-        .registry
-        .get_mut::<luna_script::ScriptSettings>(e)
-        .unwrap();
-    settings.eval = 1;
-    let code = r#"return [Intl.ListFormat.supportedLocalesOf(["en", "zh-CN", "fr"]).join(), new Intl.ListFormat("zh-CN").format(["a", "b"])];"#;
-    assert_eq!(eval(&mut app, code), json!(["en", "a and b"]));
-}
-
-#[test]
-fn every_script_runtime_shares_the_one_intl_data_of_the_project() {
-    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("script-intl-shared");
-    let _ = std::fs::remove_dir_all(&root);
-    let blob = root.join(luna_scene::INTL_DATA);
-    std::fs::create_dir_all(blob.parent().unwrap()).unwrap();
-    std::fs::write(&blob, luna_js::intl::export_blob(&[]).unwrap()).unwrap();
-    let mut app = App::new();
-    app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(luna_scene::AssetsModule::new(root.to_str().unwrap()))
-        .unwrap();
-    app.add_module(ScriptHost).unwrap();
-    let first = luna_script::intl_data(&app.registry).unwrap();
-    let again = luna_script::intl_data(&app.registry).unwrap();
-    assert!(std::sync::Arc::ptr_eq(&first, &again), "read once");
-    // Another file in its place is read again.
-    std::fs::write(
-        &blob,
-        luna_js::intl::export_blob(&["fr".to_string()]).unwrap(),
-    )
-    .unwrap();
-    let other = luna_script::intl_data(&app.registry).unwrap();
-    assert!(!std::sync::Arc::ptr_eq(&first, &other), "the new file");
-    let code = r#"return Intl.ListFormat.supportedLocalesOf(["fr"]).join();"#;
-    let e = app.registry.find_singleton(luna_script::MODULE).unwrap();
-    app.registry
-        .get_mut::<luna_script::ScriptSettings>(e)
-        .unwrap()
-        .eval = 1;
-    assert_eq!(eval(&mut app, code), json!("fr"));
 }
