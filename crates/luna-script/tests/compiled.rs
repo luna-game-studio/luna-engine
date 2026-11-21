@@ -271,8 +271,7 @@ fn outcome(
 }
 
 /// Builds module `name` of `code`, checks that the functions `keys` compiled, and runs `run`
-/// on it interpreted, compiled and, in a build that carries it, through the typed tier; the
-/// outcomes must be equal. Returns the outcome.
+/// on it interpreted and compiled. Checks that the outcomes are equal and returns the outcome.
 fn same_in_both_forms(
     name: &str,
     code: &str,

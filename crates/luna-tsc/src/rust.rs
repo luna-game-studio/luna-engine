@@ -761,8 +761,7 @@ pub(crate) fn functions(contracts: &[Contract]) -> Vec<(String, RustFn)> {
     all.collect()
 }
 
-/// The contract module of `module`'s Rust part as a library's description holds it (its
-/// `rust`): what the typed tier types the script part against.
+/// Reconstructs the contract for `module`'s Rust part from the library description's `rust` field.
 pub fn from_description(module: &str, rust: &Value) -> Contract {
     let list = |k: &str| rust[k].as_array().cloned().unwrap_or_default();
     let components = list("components").into_iter().map(|d| {

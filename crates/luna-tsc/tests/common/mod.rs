@@ -1,5 +1,4 @@
-//! Runs a script module in each form: interpreted (luna-js, whose `Math` is `luna.math`),
-//! compiled (with its library linked) and through the typed tier.
+//! Runs a script module interpreted and with its compiled library linked.
 
 #![allow(dead_code)]
 

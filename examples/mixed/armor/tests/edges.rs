@@ -23,8 +23,8 @@ fn edges_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/edges")
 }
 
-/// An App with `luna.script` without the typed tier and `t.edges` run in `form` from
-/// `library`; `before` runs first.
+/// An App with `luna.script` and `t.edges` run in `form` from `library`. Runs `before`
+/// before loading the script.
 fn edges_with(form: Form, library: Library, before: impl FnOnce(&mut App)) -> Result<App, String> {
     let mut app = App::new();
     app.add_module(ScriptHost).unwrap();

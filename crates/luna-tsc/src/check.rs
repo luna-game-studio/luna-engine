@@ -43,8 +43,8 @@ pub(crate) struct Why {
 }
 
 /// How deep a function's statements and expressions may nest for it to be typed: a deeper
-/// one runs interpreted. The typer, the emitter and the typed tier's lowerings follow a
-/// function's nesting on the stack of the thread that loads the module.
+/// one runs interpreted. The typer and Rust emitter follow a function's nesting on the
+/// compiler thread's stack.
 pub const NESTING: usize = 256;
 
 fn why<T>(reason: Reason, detail: impl Into<String>) -> R<T> {

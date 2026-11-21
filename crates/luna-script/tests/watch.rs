@@ -1,7 +1,6 @@
 //! Watching: with `ScriptSettings.watch_ms` set, a saved file reloads its script module at a
-//! frame boundary once the watch has seen it the same twice; a save that cannot load leaves
-//! the module running; and with the typed tier every function is compiled again from the
-//! saved source, so no code of the load before runs after a save.
+//! frame boundary once the watch has seen it the same twice. A save that cannot load leaves
+//! the module running.
 
 #![cfg(not(target_arch = "wasm32"))]
 

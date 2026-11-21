@@ -5,9 +5,8 @@
 //! what physics and timers would: one creature leaves each zone and enters it again (2,000
 //! trigger events, which `game.combat.track` turns into 1,000 written `Inside`s), and each
 //! zone's timer fires twice (2,000 events, which `game.combat.apply_damage` turns into 10,000
-//! hits on 5,000 creatures). The step is timed with the module compiled, through the typed
-//! tier, interpreted on luna-js, and without it; the two systems' time is the step's less the
-//! step without them. The typed tier's gate steps its three Apps in turn.
+//! hits on 5,000 creatures). The gate times steps with the module compiled, interpreted and
+//! absent. It subtracts the time of the step without the module to estimate the systems' time.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};

@@ -320,7 +320,7 @@ impl Project {
     /// `[module]` section runs in its form: natively a `compiled` one's library is
     /// [`luna_scene::library_file`] below [`luna_scene::library_dir`] (beside a packaged
     /// build's pack, in `modules/`), and one that is missing or does not link leaves the module
-    /// interpreted, which `script.list` says; `jit` has the typed tier compile it as it loads.
+    /// interpreted, which `script.list` reports.
     pub fn app_with(&self, linked: &Linked, natives: &[LinkedModule]) -> Result<App, String> {
         let engine = modules();
         let find = |name: &str| {

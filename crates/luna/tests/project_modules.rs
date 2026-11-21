@@ -226,7 +226,7 @@ fn project_run_adds_linked_modules_before_loading_script_modules() {
 }
 
 #[test]
-fn a_compiled_module_whose_library_is_missing_runs_in_the_typed_tier_and_says_why() {
+fn a_compiled_module_whose_library_is_missing_runs_interpreted_and_says_why() {
     let mut files = vec![(
         "project.luna",
         "[project]\nname = \"Missing\"\nmodules = [luna.script]\n\n\
@@ -238,12 +238,7 @@ fn a_compiled_module_whose_library_is_missing_runs_in_the_typed_tier_and_says_wh
     let path = project("missing", &files);
     let mut app = Project::open(&path).unwrap().app(&[]).unwrap();
     let entry = listed(&mut app, "example.counter_js");
-    // A build that has the typed tier runs it there instead.
-    let form = match luna::luna_script::testing::TIER {
-        true => "jit",
-        false => "interpreted",
-    };
-    assert_eq!(entry["form"], form, "{entry}");
+    assert_eq!(entry["form"], "interpreted", "{entry}");
     let profile = if cfg!(debug_assertions) {
         "debug"
     } else {
