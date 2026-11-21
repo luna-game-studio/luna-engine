@@ -300,7 +300,6 @@ pub(crate) struct Cache {
     language_rtl: bool,
     styles: style::Styles,
     providers: providers::Providers,
-    pub events: events::Pending,
 }
 
 fn track<T: Component>(registry: &mut Registry, src: Source) -> (ChangeCursor, Source) {
@@ -394,7 +393,6 @@ impl Cache {
             language_rtl: false,
             styles: style::Styles::new(registry),
             providers: providers::Providers::default(),
-            events: events::Pending::default(),
         }
     }
 
@@ -409,7 +407,7 @@ impl Cache {
         widgets::scroll::sync(registry);
         widgets::subviewport::sync(registry);
         widgets::text_edit::sync(registry);
-        style::sync(registry, &mut self.styles, &mut self.events);
+        style::sync(registry, &mut self.styles);
         text::sync(registry);
         widgets::rich_text::sync(registry);
         self.run(registry);
@@ -709,8 +707,7 @@ impl Cache {
                         continue;
                     }
                     if m.min != old.min {
-                        self.events
-                            .queue(registry, "minimum_size_changed", events::CAUSE_API, e);
+                        events::queue(registry, "minimum_size_changed", events::CAUSE_API, e);
                     }
                     write(registry, e, m);
                     self.mark(tu, i, PLACE);

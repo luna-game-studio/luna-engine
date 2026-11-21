@@ -6,6 +6,7 @@
 //! - **windows** (`PreUpdate`): shows and hides window roots (`overlay`).
 //! - **native** (`PreUpdate`): native windows the OS resized take the new size (`overlay`).
 //! - **route** (`PreUpdate`): routes the frame's pointer input to nodes (`input`).
+//! - **requests** (`PostUpdate`): applies draw and event requests sent by systems.
 //! - **layout** (`PostUpdate`): measures and arranges the nodes a change touched and writes
 //!   `UiMeasure`, `UiRect` and `UiGlobal`, then appends the layout events.
 //! - **overlay** (`PostUpdate`, after layout): hides closing popups, places and sizes windows
@@ -34,6 +35,7 @@ mod kinds;
 pub mod layout;
 pub mod overlay;
 mod props;
+mod requests;
 pub mod style;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -72,6 +74,7 @@ pub use layout::place::{
 pub use layout::{MeasureFn, PreOrder, UiArranger, UiArrangerDef, UiLayoutStats, UiMeasureDef};
 pub use overlay::*;
 pub use props::set_props;
+pub use requests::{UiDrawRequest, UiEmitRequest};
 pub use widgets::line_edit::{
     LineEditDone, LineEditEdit, LineEditMenu, LineEditSelect, UiLineEdit, UiTextEdit, UiTextFields,
     line_edit_api,
@@ -106,6 +109,7 @@ pub use widgets::visuals::{
 pub const UI: &str = "luna.ui";
 /// Labels of the systems that lay out and draw the UI; modules that feed them this frame run
 /// before them.
+pub const REQUESTS: &str = "luna.ui.requests";
 pub const LAYOUT: &str = "luna.ui.layout";
 pub const DRAW: &str = "luna.ui.draw";
 
@@ -197,7 +201,7 @@ pub fn init(registry: &mut Registry) {
 impl Module for UiModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(UI, env!("CARGO_PKG_VERSION"))
-            .provides_api(api::ui_api::NAME, 1)
+            .provides_api(api::ui_api::NAME, 2)
             .provides_api(layout::ui_layout_api::NAME, 0)
             .provides_api(focus_api::NAME, 0)
             .provides_api(widgets::line_edit::line_edit_api::NAME, 0)
@@ -253,6 +257,14 @@ impl Module for UiModule {
         ctx.add_system(Stage::PreUpdate, "luna.ui.native", move |w| os_sizes.run(w));
         let mut router = input::Router::new(ctx.registry());
         ctx.add_system(Stage::PreUpdate, "luna.ui.route", move |w| router.run(w));
+        let mut requests = requests::Requests::new(ctx.registry());
+        ctx.system(
+            luna_ecs::SystemDesc {
+                before: vec![LAYOUT.into()],
+                ..labelled(REQUESTS)
+            },
+            move |w, _: &mut QueryState<()>| requests.run(w),
+        )?;
         let c = cache.clone();
         ctx.system(labelled(LAYOUT), move |w, _: &mut QueryState<()>| {
             c.lock().unwrap().frame(w)
@@ -264,9 +276,8 @@ impl Module for UiModule {
             }
         });
         ctx.add_system(Stage::PostUpdate, "luna.ui.flush_events", move |w| {
-            let mut c = cache.lock().unwrap();
-            widgets::text_edit::flush(w, &mut c.events);
-            events::flush(w, &mut c.events)
+            widgets::text_edit::flush(w);
+            events::flush(w)
         });
         let mut a11y = a11y::A11y::new(ctx.registry());
         let accessibility = luna_ecs::SystemDesc {
@@ -308,6 +319,7 @@ fn labelled(name: &str) -> luna_ecs::SystemDesc {
 fn own_caches(registry: &Registry) -> Vec<Arc<dyn Any + Send + Sync>> {
     vec![
         text::TEXT.own(registry, None),
+        events::PENDING.own(registry, Some(events::Pending::default())),
         layout::LAYOUT_STATS.own(registry, None),
         {
             let extensions = Arc::new(Mutex::new(layout::Extensions::default()));

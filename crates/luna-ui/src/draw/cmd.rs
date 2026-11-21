@@ -31,7 +31,8 @@ pub(crate) const GLYPH: u16 = 20;
 pub(crate) const STYLE_BOX: u16 = 21;
 
 /// Gradient shapes of [`DrawList::gradient`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Gradient {
     /// `params`: start point, end point.
     Linear = 0,
@@ -42,7 +43,8 @@ pub enum Gradient {
 }
 
 /// Nine-patch axis modes (Godot's `NinePatchRect.AxisStretchMode`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AxisMode {
     Stretch = 0,
     Tile = 1,
