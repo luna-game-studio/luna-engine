@@ -1,4 +1,4 @@
-//! The V8 backend (feature `v8`, natively), for trusted script modules.
+//! The native script backend.
 //!
 //! One platform per process and one isolate per script module, shared between threads through
 //! V8's locker so that a caller on another thread (a parallel Rust system calling the module's
@@ -6,17 +6,21 @@
 //! callback that dispatches through the table, and `read_component` (a chunk's `get`) and
 //! `events_send` (a send) are also fast API calls. A chunk call copies its read-only inputs and
 //! gives the script writable columns as external backing stores, detached on return.
-//! There is no fuel: a trusted module that loops hangs the frame, as a native module would. Its
-//! heap is limited: a module that reaches the limit is terminated and faults with `LIMIT`.
+//! Sandboxed scripts and evals have a wall-clock deadline. V8 terminates execution at its
+//! heap limit or the deadline, and the host reports `LIMIT`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, Once};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use luna_abi::status;
+use luna_app::Limits;
 use v8::Local;
 
 use crate::backend::{CONTRACT, ChunkCall, Engine, Feed, RUNTIME, thrown};
@@ -24,13 +28,25 @@ use crate::raw::{Arg, Buf, Fail, Kind, RAW, Raw, RawFn, Ret, Shared};
 use crate::source::{CONTRACT_RUNTIME, Program};
 
 /// The heap of a trusted script module's isolate.
-const HEAP: usize = 512 << 20;
+const HEAP_MB: u32 = 512;
 const PENDING: &str = "a promise was still pending when the call returned";
+
+// The prelude has already saved Function for the runtime's layout and math code.
+const NO_STRINGS: &str = r#"
+(() => {
+  const denied = function () { throw new EvalError("code generation from strings is disabled"); };
+  for (const f of [function () {}, function* () {}, async function () {}, async function* () {}]) {
+    Object.defineProperty(Object.getPrototypeOf(f), "constructor", {
+      value: denied, writable: false, configurable: false,
+    });
+  }
+})();
+"#;
 
 /// Starts V8 once per process. The platform is the unprotected one: the engine's threads
 /// (the test harness, the job pool) may exist before V8 starts, and a protected platform would
 /// fault them.
-fn platform() {
+pub(crate) fn platform() {
     static START: Once = Once::new();
     START.call_once(|| {
         let platform = v8::new_unprotected_default_platform(0, false).make_shared();
@@ -52,8 +68,71 @@ struct Slot {
 
 /// The heap limit's state: set when the isolate reached it.
 struct Heap {
+    memory_mb: u32,
     out: AtomicBool,
+    timeout: Option<Duration>,
+    timed_out: AtomicBool,
     handle: v8::IsolateHandle,
+}
+
+impl Heap {
+    fn failure(&self) -> Option<Fail> {
+        if self.out.load(Ordering::Acquire) {
+            Some((
+                status::LIMIT,
+                format!(
+                    "out of memory: the V8 heap is limited to {} MiB",
+                    self.memory_mb
+                ),
+            ))
+        } else if self.timed_out.load(Ordering::Acquire) {
+            let ms = self.timeout.expect("a deadline was reached").as_millis();
+            Some((status::LIMIT, format!("exceeded its time limit of {ms} ms")))
+        } else {
+            None
+        }
+    }
+
+    /// A bounded call owns one timer. It stops before the isolate lock is released.
+    fn run<T>(&self, f: impl FnOnce() -> Result<T, Fail>) -> Result<T, Fail> {
+        if let Some(failure) = self.failure() {
+            return Err(failure);
+        }
+        let result = match self.timeout {
+            None => f(),
+            Some(timeout) => thread::scope(|scope| {
+                let start = Instant::now();
+                let (cancel, wait) = mpsc::channel::<()>();
+                thread::Builder::new()
+                    .name("luna-script-deadline".into())
+                    .spawn_scoped(scope, move || {
+                        let remaining = timeout.saturating_sub(start.elapsed());
+                        if matches!(wait.recv_timeout(remaining), Err(RecvTimeoutError::Timeout)) {
+                            self.timed_out.store(true, Ordering::Release);
+                            self.handle.terminate_execution();
+                        }
+                    })
+                    .map_err(|e| {
+                        (
+                            status::FAILED,
+                            format!("cannot start the script deadline: {e}"),
+                        )
+                    })?;
+                let result = f();
+                drop(cancel);
+                if start.elapsed() >= timeout {
+                    self.timed_out.store(true, Ordering::Release);
+                }
+                result
+            }),
+        };
+        if let Some(failure) = self.failure() {
+            // The timer has stopped and all JavaScript frames have unwound.
+            self.handle.cancel_terminate_execution();
+            return Err(failure);
+        }
+        result
+    }
 }
 
 unsafe extern "C" fn near_heap_limit(data: *mut c_void, current: usize, _: usize) -> usize {
@@ -62,15 +141,7 @@ unsafe extern "C" fn near_heap_limit(data: *mut c_void, current: usize, _: usize
     heap.out.store(true, Ordering::Release);
     heap.handle.terminate_execution();
     // Room for the terminated call to unwind.
-    current * 2
-}
-
-fn heap_limit() -> Fail {
-    let mb = HEAP >> 20;
-    (
-        status::LIMIT,
-        format!("out of memory: a trusted script module's V8 heap is limited to {mb} MiB"),
-    )
+    current.saturating_mul(2)
 }
 
 /// The JS values the engine keeps between calls.
@@ -144,6 +215,7 @@ pub(crate) struct V8 {
     _bound: Box<[Bound]>,
     program: Arc<Program>,
     shared: usize,
+    sandbox: Option<Limits>,
 }
 
 /// How a call into the script ended.
@@ -179,9 +251,10 @@ macro_rules! settled {
             Some(v) => settle($tc, v),
             None => Outcome::Threw($tc.exception(), $tc.message()),
         };
-        if $tc.has_terminated() || $heap.out.load(Ordering::Acquire) {
-            let _ = $tc.cancel_terminate_execution();
-            Err(heap_limit())
+        if let Some(failure) = $heap.failure() {
+            Err(failure)
+        } else if $tc.has_terminated() {
+            Err((status::LIMIT, "script execution terminated".into()))
         } else {
             match outcome {
                 Outcome::Value(v) => Ok(v),
@@ -260,6 +333,9 @@ fn call_entry<'s>(
     args: &[Local<'s, v8::Value>],
     json: bool,
 ) -> Result<Option<String>, Fail> {
+    if let Some(failure) = heap.failure() {
+        return Err(failure);
+    }
     let f = entry(scope, raw, name)?;
     let recv = v8::undefined(scope).into();
     v8::tc_scope!(let tc, &mut *scope);
@@ -703,13 +779,23 @@ fn run_chunk(
 impl V8 {
     /// A fresh isolate and context with the globals pruned, the raw functions bound and the
     /// `luna` runtime evaluated.
-    pub(crate) fn new(program: Arc<Program>, shared: Arc<Shared>) -> Result<V8, String> {
+    pub(crate) fn new(
+        program: Arc<Program>,
+        shared: Arc<Shared>,
+        sandbox: Option<&Limits>,
+    ) -> Result<V8, String> {
         platform();
-        let params = v8::CreateParams::default().heap_limits(0, HEAP);
+        let memory_mb = sandbox.map_or(HEAP_MB, |limits| limits.memory_mb.max(1));
+        let params = v8::CreateParams::default()
+            .heap_limits(0, crate::source::room(memory_mb))
+            .allow_atomics_wait(false);
         let mut isolate = v8::Isolate::new(params);
         isolate.set_microtasks_policy(v8::MicrotasksPolicy::Explicit);
         let heap = Box::new(Heap {
+            memory_mb,
             out: AtomicBool::new(false),
+            timeout: sandbox.map(|limits| Duration::from_millis(limits.timeout_ms.max(1))),
+            timed_out: AtomicBool::new(false),
             handle: isolate.thread_safe_handle(),
         });
         let data = &*heap as *const Heap as *mut c_void;
@@ -722,6 +808,10 @@ impl V8 {
             })
             .collect();
         let shared_key = Arc::as_ptr(&shared).addr();
+        let mut prelude = crate::backend::prelude(program.platform);
+        if !shared.strings {
+            prelude.push_str(NO_STRINGS);
+        }
         isolate.set_slot(Slot {
             shared,
             program: program.clone(),
@@ -735,8 +825,8 @@ impl V8 {
             v8::scope!(let hs, &mut *locker);
             let context = v8::Context::new(hs, Default::default());
             let scope = &mut v8::ContextScope::new(hs, context);
-            let prelude = crate::backend::prelude(program.platform);
-            Self::setup(scope, &heap, &bound, context, &prelude).map_err(|(_, why)| why)?
+            let kept = Self::setup(scope, &heap, &bound, context, &prelude);
+            heap.failure().map_or(kept, Err).map_err(|(_, why)| why)?
         };
         Ok(V8 {
             kept: Mutex::new(kept),
@@ -745,6 +835,7 @@ impl V8 {
             _bound: bound,
             program,
             shared: shared_key,
+            sandbox: sandbox.cloned(),
         })
     }
 
@@ -822,6 +913,9 @@ impl V8 {
     /// Runs `f` in the module's context, including during a raw callback on this thread.
     fn with<R>(&self, f: impl FnOnce(&mut v8::PinScope) -> Result<R, Fail>) -> Result<R, Fail> {
         if let Some(suspended) = suspended_scope(self.shared) {
+            if let Some(failure) = self.heap.failure() {
+                return Err(failure);
+            }
             // SAFETY: the matching callback waits on this thread and lends its live scope
             // until the host call returns. The isolate remains locked by the outer call.
             let scope = unsafe { &mut *suspended.cast::<v8::PinScope>() };
@@ -837,7 +931,7 @@ impl V8 {
             &self.kept.lock().unwrap_or_else(|e| e.into_inner()).context,
         );
         let scope = &mut v8::ContextScope::new(hs, context);
-        f(scope)
+        self.heap.run(|| f(scope))
     }
 
     fn raw<'s>(&self, scope: &v8::PinScope<'s, '_>) -> Local<'s, v8::Object> {
@@ -919,6 +1013,40 @@ impl Engine for V8 {
         Ok(text.unwrap_or_else(|| "null".into()))
     }
 
+    fn script_eval(&self, name: &str, test: Option<&str>) -> Result<Option<String>, Fail> {
+        let heap = &*self.heap;
+        self.with(|scope| {
+            let namespace = run_module(scope, heap, name)?;
+            let namespace = Local::new(scope, &namespace);
+            let raw = self.raw(scope);
+            v8::tc_scope!(let tc, &mut *scope);
+            let (f, args) = match test {
+                Some(test) => {
+                    let test = v8::String::new(tc, test)
+                        .ok_or_else(|| (status::INVALID, "the test name is too long".into()))?;
+                    (
+                        entry(tc, raw, "script_test")?,
+                        vec![namespace.into(), test.into()],
+                    )
+                }
+                None => {
+                    let key = v8::String::new(tc, "default").expect("a short key");
+                    let eval = namespace.get(tc, key.into());
+                    let eval = eval.ok_or_else(|| {
+                        let (e, m) = (tc.exception(), tc.message());
+                        describe(tc, e, m)
+                    })?;
+                    (entry(tc, raw, "script_eval")?, vec![eval])
+                }
+            };
+            let recv = v8::undefined(tc).into();
+            let result = f.call(tc, recv, &args);
+            let result = settled!(heap, tc, result)?;
+            let text = Local::<v8::String>::try_from(result).ok();
+            Ok(text.map(|s| s.to_rust_string_lossy(tc)))
+        })
+    }
+
     fn call_script(&self, function: u32, args: &[u8]) -> Result<Vec<u8>, Fail> {
         self.with(|scope| {
             let raw = self.raw(scope);
@@ -960,7 +1088,7 @@ impl Engine for V8 {
     }
 
     fn replica(&self, shared: Arc<Shared>) -> Option<Result<Box<dyn Engine>, String>> {
-        let r = V8::new(self.program.clone(), shared);
+        let r = V8::new(self.program.clone(), shared, self.sandbox.as_ref());
         Some(r.map(|e| Box::new(e) as Box<dyn Engine>))
     }
 }
