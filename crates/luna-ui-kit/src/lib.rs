@@ -44,7 +44,11 @@ impl Module for UiKitModule {
             return Err(ModuleError::Failed("registering the split arranger".into()));
         }
         let mut split_inputs = split::SplitInputs::default();
-        tabs::register(registry);
+        if !tabs::register(registry) {
+            return Err(ModuleError::Failed(
+                "registering the tab container arranger".into(),
+            ));
+        }
         let mut spin_inputs = spin::SpinInputs::default();
         let mut cursor = events::cursor(registry);
         ctx.add_system(Stage::Update, "luna.ui_kit.update", move |registry| {
@@ -77,6 +81,7 @@ impl Module for UiKitModule {
 
     fn unload(&mut self, registry: &mut Registry) {
         split::unload(registry);
+        tabs::unload(registry);
     }
 }
 

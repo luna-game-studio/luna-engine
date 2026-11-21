@@ -155,6 +155,75 @@ fn tabs_skip_disabled_choices_and_a_container_shows_only_the_selected_page() {
 }
 
 #[test]
+fn attached_pages_get_named_tabs_and_reordering_keeps_the_selected_page() {
+    use luna_ui_kit::{
+        TAB_CONTAINER_CHANGED, UiTab, current_tab, move_tab, set_current_tab, spawn_tab_container,
+        tab_entities,
+    };
+
+    let mut ui = app();
+    let root = ui.root;
+    let container = spawn_tab_container(ui.registry(), Some(root)).unwrap();
+    luna_ui::set_size(ui.registry(), container, [300.0, 150.0], false).unwrap();
+    let pages = ["General", "Audio", "Video"].map(|title| {
+        let page = ui.spawn("control", container);
+        let name = ui.registry().intern(title).0;
+        ui.registry().insert(page, (luna_scene::Name { name },));
+        page
+    });
+    ui.step();
+
+    let tabs = tab_entities(ui.registry(), container);
+    assert_eq!(tabs.len(), 3);
+    for ((tab, page), title) in tabs.iter().zip(pages).zip(["General", "Audio", "Video"]) {
+        assert_eq!(ui.get::<UiTab>(*tab).page, Some(page));
+        let label = ui.registry().intern("tab_button").0;
+        let registry = &ui.app.registry;
+        let button = registry
+            .children(*tab)
+            .find(|&child| {
+                registry
+                    .get::<luna_ui::UiPart>(child)
+                    .is_some_and(|part| part.part == label)
+            })
+            .unwrap();
+        assert_eq!(luna_ui::text::text(ui.registry(), button), title);
+    }
+    assert_eq!(current_tab(ui.registry(), container), 0);
+    set_current_tab(ui.registry(), container, 1).unwrap();
+    ui.step();
+    ui.events();
+
+    ui.registry()
+        .attach(pages[2], container, Some(pages[0]))
+        .unwrap();
+    ui.step();
+    assert_eq!(
+        tab_entities(ui.registry(), container),
+        [tabs[2], tabs[0], tabs[1]]
+    );
+    assert_eq!(current_tab(ui.registry(), container), 2);
+    assert_eq!(
+        pages.map(|page| ui.get::<UiCanvas>(page).visible),
+        [false, true, false]
+    );
+    let bar = part(ui.registry(), container, "tab_bar").unwrap();
+    assert!(ui.get::<UiRect>(pages[1]).position[1] >= ui.size(bar)[1]);
+    let changed = ui.registry().intern(TAB_CONTAINER_CHANGED).0;
+    assert!(ui.events().iter().all(|(event, _)| event.kind != changed));
+
+    move_tab(ui.registry(), container, 2, 0).unwrap();
+    ui.step();
+    let ordered: Vec<_> = ui
+        .registry()
+        .children(container)
+        .filter(|page| pages.contains(page))
+        .collect();
+    assert_eq!(ordered, [pages[1], pages[2], pages[0]]);
+    assert_eq!(current_tab(ui.registry(), container), 0);
+}
+
+#[test]
 fn confirmation_dialogs_focus_ok_and_report_confirming_and_cancelling() {
     use luna_ui_kit::{DIALOG_CANCELED, DIALOG_CONFIRMED, show_dialog, spawn_confirmation_dialog};
 

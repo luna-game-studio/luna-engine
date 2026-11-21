@@ -1,12 +1,17 @@
-use luna_ecs::{Entity, Registry, component};
+use luna_ecs::{Entity, Registry, Symbol, component};
 use luna_i18n::Text;
 use luna_platform_module::{INPUT_GAMEPAD_BUTTON, INPUT_KEY, INPUT_MOUSE_BUTTON, INPUT_PRESSED};
+use luna_scene::Name;
 use luna_ui::events::CAUSE_API;
+use luna_ui::layout::arrangers::{Kid, Me, Panel};
+use luna_ui::layout::{self, ArrangerChild, ArrangerFn};
+use luna_ui::style::{self, DATA_CONSTANT};
 use luna_ui::text;
 use luna_ui::widgets::button::{self, ACTION_MODE_BUTTON_PRESS, UiButtonGroup, UiPressable};
 use luna_ui::{
-    CONSUMES, GLOBAL_RTL, SIZE_EXPAND, SIZE_FILL, UiBox, UiCanvas, UiDragSource, UiDropTarget,
-    UiEvent, UiGlobal, UiInputLog, UiMeasure, UiPart, UiPlace, UiRect, UiScroll,
+    CONSUMES, GLOBAL_RTL, NODE_PART, NODE_TOP_LEVEL, SIZE_EXPAND, SIZE_FILL, UiArranger, UiBox,
+    UiCanvas, UiDragSource, UiDropTarget, UiEvent, UiGlobal, UiInputLog, UiMeasure, UiNode, UiPart,
+    UiPlace, UiRect, UiScroll,
 };
 
 use crate::{
@@ -85,7 +90,8 @@ impl Default for UiTabContainer {
     }
 }
 
-pub(crate) fn register(registry: &mut Registry) {
+pub(crate) fn register(registry: &mut Registry) -> bool {
+    let arranger = registry.intern(TAB_CONTAINER).0;
     registry.register::<UiTab>();
     if let Some(definition) = define(registry, TAB_BAR, "HBoxContainer") {
         registry.insert(
@@ -105,6 +111,7 @@ pub(crate) fn register(registry: &mut Registry) {
             definition,
             (
                 UiTabContainer::default(),
+                UiArranger { arranger },
                 UiBox {
                     vertical: true,
                     ..UiBox::default()
@@ -112,6 +119,116 @@ pub(crate) fn register(registry: &mut Registry) {
             ),
         );
     }
+    layout::register_arranger(registry, arranger, ArrangerFn { measure, slots })
+}
+
+pub(crate) fn unload(registry: &Registry) {
+    if let Some(arranger) = registry.symbol(TAB_CONTAINER) {
+        layout::unregister_arranger(registry, arranger.0);
+    }
+}
+
+fn page_node(registry: &Registry, node: Entity) -> bool {
+    registry
+        .get::<UiNode>(node)
+        .is_some_and(|node| node.flags & (NODE_PART | NODE_TOP_LEVEL) == 0)
+        && registry.get::<UiPart>(node).is_none()
+}
+
+fn pages(
+    registry: &Registry,
+    container: Entity,
+    panel: Entity,
+) -> impl Iterator<Item = Entity> + '_ {
+    registry
+        .children(panel)
+        .chain(registry.children(container))
+        .filter(|&node| page_node(registry, node))
+}
+
+// Direct pages share the panel's content slot while keeping their place in the UI tree.
+fn layout_stack(
+    registry: &Registry,
+    container: Entity,
+    children: &[ArrangerChild],
+) -> (UiBox, Panel, Vec<Kid>, Option<usize>) {
+    let mut stack = registry.get::<UiBox>(container).copied().unwrap_or(UiBox {
+        vertical: true,
+        ..UiBox::default()
+    });
+    if stack.separation < 0 {
+        stack.separation =
+            style::resolve(registry, container, DATA_CONSTANT, "separation", "").int();
+    }
+    let panel = part(registry, container, "pages");
+    let i = children
+        .iter()
+        .filter(|child| !page_node(registry, child.entity))
+        .position(|child| Some(child.entity) == panel);
+    let insets = panel.map_or(
+        Panel {
+            min: [0.0; 2],
+            offset: [0.0; 2],
+        },
+        |panel| Panel::of(registry, panel),
+    );
+    let mut boxes: Vec<_> = children
+        .iter()
+        .filter(|child| !page_node(registry, child.entity))
+        .map(|child| child.kid)
+        .collect();
+    if let Some(panel) = i {
+        for child in children
+            .iter()
+            .filter(|child| page_node(registry, child.entity))
+        {
+            let kid = &mut boxes[panel];
+            let min = child.kid.bound_min();
+            for axis in 0..2 {
+                kid.measure.min[axis] = kid.measure.min[axis].max(min[axis] + insets.min[axis]);
+                kid.measure.desired[axis] = kid.measure.desired[axis]
+                    .max(child.kid.measure.desired[axis] + insets.min[axis]);
+            }
+        }
+    }
+    (stack, insets, boxes, i)
+}
+
+fn measure(
+    registry: &Registry,
+    container: Entity,
+    _: [f32; 2],
+    children: &[ArrangerChild],
+) -> ([f32; 2], [f32; 2]) {
+    let (stack, _, boxes, _) = layout_stack(registry, container, children);
+    stack.measure(&boxes)
+}
+
+fn slots(
+    registry: &Registry,
+    container: Entity,
+    size: [f32; 2],
+    me: &Me,
+    children: &[ArrangerChild],
+) -> Vec<UiRect> {
+    let (stack, insets, boxes, panel) = layout_stack(registry, container, children);
+    let mut slots = stack.slots(size, me, &boxes).into_iter();
+    let page = panel
+        .and_then(|i| slots.as_slice().get(i))
+        .map_or_else(UiRect::default, |panel| UiRect {
+            position: std::array::from_fn(|axis| panel.position[axis] + insets.offset[axis]),
+            size: std::array::from_fn(|axis| (panel.size[axis] - insets.min[axis]).max(0.0)),
+        });
+    children
+        .iter()
+        .map(|child| {
+            if page_node(registry, child.entity) {
+                page
+            } else {
+                slots.next().unwrap()
+            }
+        })
+        .collect()
 }
 
 pub fn spawn_tab_bar(registry: &mut Registry, parent: Option<Entity>) -> Result<Entity, String> {
@@ -208,7 +325,6 @@ fn insert_tab(
     text::set_text(registry, close, "×");
     luna_ui::a11y::set_name(registry, close, "Close tab");
     set_visible(registry, close, false);
-    sync_bar(registry, bar);
     Ok(tab)
 }
 
@@ -217,7 +333,9 @@ pub fn add_tab(
     bar: Entity,
     title: impl Into<Text>,
 ) -> Result<Entity, String> {
-    insert_tab(registry, bar, title, None)
+    let tab = insert_tab(registry, bar, title, None)?;
+    sync_bar(registry, bar);
+    Ok(tab)
 }
 
 /// Attaches an existing UI node as a page, and creates its corresponding tab.
@@ -240,10 +358,20 @@ pub fn add_tab_page(
         }
         return Ok(tab);
     }
+    let parent = if registry
+        .children(container)
+        .any(|node| page_node(registry, node))
+    {
+        container
+    } else {
+        panel
+    };
     registry
-        .attach(page, panel, None)
+        .attach(page, parent, None)
         .map_err(|err| err.to_string())?;
-    insert_tab(registry, bar, title, Some(page))
+    let tab = insert_tab(registry, bar, title, Some(page))?;
+    sync_bar(registry, bar);
+    Ok(tab)
 }
 
 pub fn current_tab(registry: &Registry, node: Entity) -> i32 {
@@ -338,6 +466,34 @@ pub fn move_tab(
     }
     let row = registry.parent(tab).ok_or("the source tab has no row")?;
     let before = tabs.get(to + usize::from(from < to)).copied();
+    place_tab(registry, row, tab, before)
+}
+
+fn tab_page(registry: &Registry, tab: Entity) -> Option<Entity> {
+    registry.get::<UiTab>(tab)?.page
+}
+
+fn place_tab(
+    registry: &mut Registry,
+    row: Entity,
+    tab: Entity,
+    before: Option<Entity>,
+) -> Result<(), String> {
+    if let Some(page) = tab_page(registry, tab) {
+        let before_page = before.and_then(|other| tab_page(registry, other));
+        let neighbor = before_page.or_else(|| {
+            registry
+                .children(row)
+                .filter_map(|tab| tab_page(registry, tab))
+                .filter(|&other| other != page)
+                .last()
+        });
+        if let Some(parent) = neighbor.and_then(|other| registry.parent(other)) {
+            registry
+                .attach(page, parent, before_page)
+                .map_err(|err| err.to_string())?;
+        }
+    }
     registry
         .attach(tab, row, before)
         .map_err(|err| err.to_string())
@@ -461,24 +617,85 @@ fn page_visible(registry: &Registry, page: Entity) -> bool {
         .is_some_and(|canvas| canvas.visible)
 }
 
+fn reconcile_pages(
+    registry: &mut Registry,
+    container: Entity,
+    panel: Entity,
+    bar: Entity,
+    tabs: &mut Vec<Entity>,
+) {
+    if pages(registry, container, panel).eq(tabs.iter().filter_map(|&tab| tab_page(registry, tab)))
+    {
+        return;
+    }
+    let pages: Vec<_> = pages(registry, container, panel).collect();
+    tabs.retain(|&tab| {
+        if tab_page(registry, tab).is_some_and(|page| !pages.contains(&page)) {
+            registry.despawn(tab);
+            false
+        } else {
+            true
+        }
+    });
+    let Some(row) = part(registry, bar, "row") else {
+        return;
+    };
+    for page in pages {
+        if let Some(tab) = tabs
+            .iter()
+            .copied()
+            .find(|&tab| tab_page(registry, tab) == Some(page))
+        {
+            let _ = registry.attach(tab, row, None);
+        } else {
+            let title = registry
+                .get::<Name>(page)
+                .and_then(|name| registry.symbol_name(Symbol(name.name)))
+                .unwrap_or_default()
+                .to_owned();
+            if insert_tab(registry, bar, title, Some(page)).is_ok() {
+                set_visible(registry, page, false);
+            }
+        }
+    }
+    *tabs = tab_entities(registry, bar);
+}
+
 pub(crate) fn sync(registry: &mut Registry) {
     for (bar, state) in instances::<UiTabBar>(registry) {
-        let panel = registry
+        let container = registry
             .get::<UiPart>(bar)
             .and_then(|part| part.owner)
-            .and_then(|container| part(registry, container, "pages"));
+            .filter(|&container| registry.get::<UiTabContainer>(container).is_some());
+        let panel = container.and_then(|container| part(registry, container, "pages"));
         let mut tabs = tab_entities(registry, bar);
         let old_index = tabs.iter().position(|&tab| Some(tab) == state.selected);
-        tabs.retain(|&tab| {
-            let stale = registry
-                .get::<UiTab>(tab)
-                .and_then(|tab| tab.page)
-                .is_some_and(|page| !registry.contains(page) || registry.parent(page) != panel);
-            if stale {
-                registry.despawn(tab);
+        let had_tabs = !tabs.is_empty();
+        if let (Some(container), Some(panel)) = (container, panel) {
+            reconcile_pages(registry, container, panel, bar, &mut tabs);
+            if !had_tabs
+                && state.selected.is_none()
+                && !state.deselect_enabled
+                && let Some(first) = tabs.iter().copied().find(|&tab| available(registry, tab))
+            {
+                select(registry, bar, Some(first), CAUSE_API);
+                continue;
             }
-            !stale
-        });
+        }
+        if state.selected.is_some_and(|tab| !tabs.contains(&tab)) {
+            let index = old_index.unwrap_or(0).min(tabs.len());
+            let next = tabs[index..]
+                .iter()
+                .chain(tabs[..index].iter().rev())
+                .copied()
+                .find(|&tab| available(registry, tab));
+            let state = registry.get_mut::<UiTabBar>(bar).unwrap();
+            state.previous = state.selected;
+            state.selected = next;
+            sync_bar(registry, bar);
+            report_tab(registry, bar, TAB_CHANGED, next, CAUSE_API);
+            continue;
+        }
 
         if let Some((tab, data)) = state
             .selected
@@ -517,10 +734,6 @@ pub(crate) fn sync(registry: &mut Registry) {
             continue;
         }
         sync_bar(registry, bar);
-        if state.selected.is_some_and(|tab| !tabs.contains(&tab)) {
-            let current = registry.get::<UiTabBar>(bar).and_then(|bar| bar.selected);
-            report_tab(registry, bar, TAB_CHANGED, current, CAUSE_API);
-        }
     }
     for (container, state) in instances::<UiTabContainer>(registry) {
         let (Some(bar), Some(panel)) = (
@@ -534,10 +747,16 @@ pub(crate) fn sync(registry: &mut Registry) {
         if let Some(first) = first.filter(|&first| first != want_first) {
             let _ = registry.move_before(want_first, first);
         }
+        let second = registry.children(container).nth(1);
+        if !state.tabs_bottom
+            && let Some(second) = second.filter(|&child| child != panel)
+        {
+            let _ = registry.move_before(panel, second);
+        }
         set_visible(registry, bar, state.tabs_visible);
         let mut minimum = [0.0f32; 2];
         if state.use_hidden_tabs_for_min_size {
-            for page in registry.children(panel) {
+            for page in pages(registry, container, panel) {
                 if let Some(measure) = registry.get::<UiMeasure>(page) {
                     minimum = std::array::from_fn(|axis| minimum[axis].max(measure.min[axis]));
                 }
@@ -586,18 +805,14 @@ fn drop_tab(registry: &mut Registry, bar: Entity, source: Entity, target: Entity
     }
     if from != Some(bar) {
         let target_container = registry.get::<UiPart>(bar).and_then(|part| part.owner);
-        match (data.page, target_container) {
-            (Some(page), Some(container)) => {
-                let Some(panel) = part(registry, container, "pages") else {
-                    return;
-                };
-                if registry.attach(page, panel, None).is_err() {
-                    return;
-                }
-            }
-            (None, None) => {}
-            _ => return,
+        if data.page.is_some() != target_container.is_some() {
+            return;
         }
+    }
+    if place_tab(registry, row, drag_tab, before).is_err() {
+        return;
+    }
+    if from != Some(bar) {
         if let Some(button) = registry.get_mut::<UiPressable>(drag) {
             button.group = Some(bar);
         }
@@ -608,7 +823,6 @@ fn drop_tab(registry: &mut Registry, bar: Entity, source: Entity, target: Entity
             }
         }
     }
-    let _ = registry.attach(drag_tab, row, before);
     select(registry, bar, Some(drag_tab), event.cause);
 }
 
