@@ -13,4 +13,5 @@ luna-platform-module = { path = "../luna-platform-module", default-features = fa
 luna-ui = { path = "../luna-ui", default-features = false, features = ["contract"] }
 
 [dev-dependencies]
+luna-platform = { path = "../luna-platform" }
 luna-ui = { path = "../luna-ui", features = ["testing"] }

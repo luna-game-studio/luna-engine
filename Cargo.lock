@@ -3122,6 +3122,7 @@ dependencies = [
  "luna-app",
  "luna-ecs",
  "luna-i18n",
+ "luna-platform",
  "luna-platform-module",
  "luna-ui",
 ]

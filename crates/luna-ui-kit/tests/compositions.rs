@@ -179,3 +179,37 @@ fn confirmation_dialogs_focus_ok_and_report_confirming_and_cancelling() {
     assert_eq!(events, [(DIALOG_CANCELED.into(), dialog)]);
     assert!(!luna_ui::is_shown(ui.registry(), dialog));
 }
+
+#[test]
+fn dragging_a_split_divider_respects_both_panes_minima_and_emits_its_position() {
+    use luna_ui_kit::{SPLIT_DRAGGED, spawn_split};
+
+    let mut ui = app();
+    let root = ui.root;
+    let split = spawn_split(ui.registry(), Some(root), false).unwrap();
+    luna_ui::set_size(ui.registry(), split, [240.0, 100.0], false).unwrap();
+    let left = ui.spawn("panel", split);
+    let right = ui.spawn("panel", split);
+    for pane in [left, right] {
+        ui.place(pane).min_size = [55.0, 30.0];
+        ui.place(pane).size_flags[0] = luna_ui::SIZE_EXPAND | luna_ui::SIZE_FILL;
+    }
+    ui.step();
+    let divider = part(ui.registry(), split, "divider").unwrap();
+    let initial = ui.size(left)[0];
+    assert_eq!(initial, 116.0);
+    let at = center(&ui, divider);
+    ui.mouse_button(at, luna_platform::MouseButton::Left, true);
+    ui.mouse_motion([at[0] + 90.0, at[1]]);
+    ui.mouse_button(
+        [at[0] + 90.0, at[1]],
+        luna_platform::MouseButton::Left,
+        false,
+    );
+    assert_eq!(ui.size(left)[0], 177.0);
+    assert_eq!(ui.size(right)[0], 55.0);
+    let kind = ui.registry().intern(SPLIT_DRAGGED).0;
+    assert!(ui.events().iter().any(|(event, _)| {
+        event.kind == kind && event.source == Some(split) && event.f[0] == 177.0
+    }));
+}

@@ -4,12 +4,14 @@ mod dialog;
 mod foldable;
 mod menu_buttons;
 mod spin;
+mod split;
 mod tabs;
 
 pub use dialog::*;
 pub use foldable::*;
 pub use menu_buttons::*;
 pub use spin::*;
+pub use split::*;
 pub use tabs::*;
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
@@ -32,6 +34,10 @@ impl Module for UiKitModule {
         foldable::register(registry);
         menu_buttons::register(registry);
         spin::register(registry);
+        if !split::register(registry) {
+            return Err(ModuleError::Failed("registering the split arranger".into()));
+        }
+        let mut split_inputs = split::SplitInputs::default();
         tabs::register(registry);
         let mut spin_inputs = spin::SpinInputs::default();
         let mut cursor = events::cursor(registry);
@@ -49,6 +55,7 @@ impl Module for UiKitModule {
                     foldable::input(registry, source, owner, name, event);
                     menu_buttons::input(registry, source, owner, name, event);
                     spin_inputs.input(registry, source, owner, name, event, &payload);
+                    split_inputs.input(registry, source, owner, event, &payload);
                     tabs::input(registry, source, owner, name, event, &payload);
                 }
             }
@@ -56,9 +63,14 @@ impl Module for UiKitModule {
             foldable::sync(registry);
             menu_buttons::sync(registry);
             spin_inputs.sync(registry);
+            split_inputs.sync(registry);
             tabs::sync(registry);
         });
         Ok(())
+    }
+
+    fn unload(&mut self, registry: &mut Registry) {
+        split::unload(registry);
     }
 }
 
