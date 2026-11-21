@@ -1,0 +1,11 @@
+[module]
+name = "game.c_layout"
+version = "0.1.0"
+abi = "2.6"
+library = "c_layout"
+provides.apis = { "game.c_layout.callbacks.v1" = 0 }
+uses.apis = { "luna.ui.layout.v1" = 0 }
+grants.registry_write = ["luna.ui"]
+
+[requires]
+"luna.ui" = "*"

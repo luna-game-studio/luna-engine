@@ -1,8 +1,9 @@
 //! The same input and observations for user-defined widgets in Rust, JavaScript, C and a prefab.
 
+use std::fmt::Write as _;
 use std::io::Write;
-use std::path::Path;
-use std::process::{Child, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::ptr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -19,8 +20,8 @@ use luna_ui::draw::{DrawList, set_draw};
 use luna_ui::events;
 use luna_ui::text::set_text;
 use luna_ui::{
-    MOUSE_IGNORE, NODE_PART, UiInputLog, UiKindDef, UiModule, UiMouse, UiNode, UiPart, UiPlace,
-    screen_root, set_screen_size, spawn,
+    MOUSE_IGNORE, NODE_PART, UiArranger, UiInputLog, UiKind, UiKindDef, UiModule, UiMouse, UiNode,
+    UiPart, UiPlace, screen_root, set_screen_size, spawn,
 };
 use serde_json::{Value, json};
 use tokio::runtime::{Builder, Runtime};
@@ -308,11 +309,14 @@ impl CApp {
         assert_eq!(unsafe { luna_platform_step(self.0, 1.0 / 60.0) }, LUNA_OK);
     }
 
-    fn observe(&mut self, source: u64, event: &str) {
+    fn rect(&self, source: u64) -> LunaUiRect {
         let mut rect = LunaUiRect::default();
         assert_eq!(unsafe { luna_ui_rect(self.0, source, &mut rect) }, LUNA_OK);
-        assert_eq!(rect.size, [80.0, 40.0], "{event}");
+        rect
+    }
 
+    fn observe(&mut self, source: u64, event: &str) {
+        assert_eq!(self.rect(source).size, [80.0, 40.0], "{event}");
         let channel = events::UiEvent::NAME;
         let (mut id, mut kind) = (0, 0);
         assert_eq!(
@@ -460,4 +464,113 @@ fn a_c_module_responds_to_real_mcp_clicks_and_reads_the_same_events() {
         result.is_some()
     });
     assert!(result.unwrap().success(), "C widget checks: {result:?}");
+}
+
+fn compile_layout_module() -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("c-layout");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("luna.module"),
+        include_str!("fixtures/c-layout/luna.module"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("luna_host.h"), host_header()).unwrap();
+    let lib = dir.join(format!(
+        "{}c_layout{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    ));
+    let built = Command::new("cc")
+        .args([
+            "-std=c11", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC",
+        ])
+        .arg("-I")
+        .arg(dir)
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/c/ui_layout.c"))
+        .arg("-o")
+        .arg(&lib)
+        .output()
+        .expect("run the C compiler for the layout module");
+    assert!(
+        built.status.success(),
+        "cc failed:\n{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    lib
+}
+
+fn host_header() -> String {
+    let abi: Value = serde_json::from_str(luna_abi::ABI_JSON).unwrap();
+    let mut header = String::from("#include <stdint.h>\n");
+    writeln!(header, "#define LUNA_ABI_VERSION {}", abi["abi"]["major"]).unwrap();
+    for status in abi["status"].as_array().unwrap() {
+        writeln!(
+            header,
+            "#define LUNA_{} {}",
+            status["name"].as_str().unwrap(),
+            status["code"]
+        )
+        .unwrap();
+    }
+    header.push_str("typedef struct {\n    uint32_t size;\n");
+    for f in abi["functions"].as_array().unwrap() {
+        if f["surfaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s == "host")
+        {
+            let result = f["result"].as_str().unwrap();
+            let name = f["name"].as_str().unwrap();
+            let params = f["params"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p["type"].as_str().unwrap())
+                .collect::<Vec<_>>()
+                .join(", ");
+            writeln!(header, "    {result} (*{name})({params});").unwrap();
+        }
+    }
+    header.push_str("} LunaHostV2;\n");
+    header
+}
+
+#[test]
+fn a_c_hot_module_measures_and_arranges_existing_nodes() {
+    let lib = compile_layout_module();
+    let mut host = CApp::new();
+    let app = host.app();
+    app.add_module(UiModule::default()).unwrap();
+    app.add_module(luna::PlatformModule).unwrap();
+    let w = &mut app.registry;
+    set_screen_size(w, [320.0, 160.0], 1.0);
+    let screen = screen_root(w).unwrap();
+    let row = spawn(w, "control", Some(screen)).unwrap();
+    let badge = spawn(w, "control", Some(row)).unwrap();
+    let sibling = spawn(w, "control", Some(row)).unwrap();
+    w.get_mut::<UiPlace>(sibling).unwrap().min_size = [12.0, 0.0];
+    let kind = w.intern("game.c_layout.badge").0;
+    let arranger = w.intern("game.c_layout.row").0;
+    w.get_mut::<UiKind>(badge).unwrap().kind = kind;
+    w.insert(row, (UiArranger { arranger },));
+    host.step();
+    assert_eq!(host.rect(row.to_bits()).size, [0.0, 0.0]);
+    assert_eq!(host.rect(sibling.to_bits()).position, [0.0, 0.0]);
+
+    let app = host.app();
+    let name = app.load_hot_module(lib).unwrap();
+    app.invoke("game.c_layout.register", json!({})).unwrap();
+    host.step();
+    assert_eq!(host.rect(row.to_bits()).size, [40.0, 7.0]);
+    assert_eq!(host.rect(badge.to_bits()).size, [28.0, 7.0]);
+    assert_eq!(host.rect(sibling.to_bits()).position, [28.0, 0.0]);
+    assert_eq!(host.rect(sibling.to_bits()).size, [12.0, 7.0]);
+
+    host.app().disable_module(&name).unwrap();
+    host.step();
+    assert_eq!(host.rect(row.to_bits()).size, [0.0, 0.0]);
+    assert_eq!(host.rect(badge.to_bits()).size, [0.0, 0.0]);
+    assert_eq!(host.rect(sibling.to_bits()).position, [0.0, 0.0]);
+    assert_eq!(host.rect(sibling.to_bits()).size, [12.0, 0.0]);
 }
