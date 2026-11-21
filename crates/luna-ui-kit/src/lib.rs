@@ -18,8 +18,10 @@ pub use spin::*;
 pub use split::*;
 pub use tabs::*;
 
+use std::sync::{Arc, Mutex};
+
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
-use luna_ecs::{Component, Entity, Registry, Stage};
+use luna_ecs::{Component, Entity, QueryState, Registry, Stage, SystemDesc};
 use luna_ui::{UiCanvas, UiEvent, UiPart, define_kind as define, events};
 
 pub const UI_KIT: &str = "luna.ui_kit";
@@ -50,7 +52,8 @@ impl Module for UiKitModule {
         if !split::register(registry) {
             return Err(ModuleError::Failed("registering the split arranger".into()));
         }
-        let mut split_inputs = split::SplitInputs::default();
+        let split_inputs = Arc::new(Mutex::new(split::SplitInputs::default()));
+        let split_update = Arc::clone(&split_inputs);
         if !tabs::register(registry) {
             return Err(ModuleError::Failed(
                 "registering the tab container arranger".into(),
@@ -59,6 +62,7 @@ impl Module for UiKitModule {
         let mut spin_inputs = spin::SpinInputs::default();
         let mut cursor = events::cursor(registry);
         ctx.add_system(Stage::Update, "luna.ui_kit.update", move |registry| {
+            let mut split_inputs = split_update.lock().unwrap();
             let received = events::read(registry, &mut cursor).unwrap_or_default();
             for (event, payload) in received {
                 let Some(source) = event.source else { continue };
@@ -83,6 +87,18 @@ impl Module for UiKitModule {
             split_inputs.sync(registry);
             tabs::sync(registry);
         });
+        let mut split_paint = split::SplitPaint::default();
+        ctx.system(
+            SystemDesc {
+                exclusive: true,
+                after: vec![luna_ui::LAYOUT.into()],
+                before: vec![luna_ui::DRAW.into()],
+                ..SystemDesc::new("luna.ui_kit.paint_splits", Stage::PostUpdate)
+            },
+            move |registry, _: &mut QueryState<()>| {
+                split_paint.run(registry, &split_inputs.lock().unwrap())
+            },
+        )?;
         Ok(())
     }
 

@@ -41,8 +41,13 @@ source = "0bcc0fb97b62e27e"
 
 ["luna-ui-kit::UiSplit"]
 summary = "横向或纵向排列且可调整大小的面板容器。"
-details = "分隔布局器根据分隔条部件的位置排列可见面板。通过 `separation` 调整间距，使用 `collapsed` 暂时恢复默认位置。"
-source = "e2ab1c2f6c8fb464"
+details = "分隔布局器根据分隔条部件的位置排列可见面板。用 `separation` 字段或主题常量 `separation` 设置间距，用 `collapsed` 暂时恢复默认位置。将 `dragger_visibility` 设为 0 可显示滑块，设为 1 可隐藏滑块并保留间距，设为 2 可隐藏滑块并合拢间距。主题类型 `SplitContainer` 提供 `split_bar_background` 样式盒和 `grabber` 图标，也可按方向设置 `h_grabber` 和 `v_grabber` 图标，还可设置 `minimum_grab_thickness` 和 `autohide` 常量。"
+source = "cd0213dac995eb3e"
+
+["luna-ui-kit::UiSplitPane"]
+summary = "分隔容器上次布局时记录的面板状态。"
+details = "这条临时记录在控件套件模块重启后保留面板顺序和隐藏面板的尺寸。"
+source = "73f417ae2a79badf"
 
 ["luna-ui-kit::UiTab"]
 summary = "标签的可选页面及交互设置。"
