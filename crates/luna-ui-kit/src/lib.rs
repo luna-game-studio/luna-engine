@@ -1,12 +1,14 @@
 //! The `luna.ui_kit` module, built from the same basic UI nodes and events games can use.
 
 mod foldable;
+mod spin;
 
 pub use foldable::*;
+pub use spin::*;
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
 use luna_ecs::{Component, Entity, Registry, Stage};
-use luna_ui::{UiCanvas, UiKindDef, UiPart, UiStyle, events};
+use luna_ui::{UiCanvas, UiEvent, UiKindDef, UiPart, UiStyle, events};
 
 pub const UI_KIT: &str = "luna.ui_kit";
 
@@ -21,10 +23,12 @@ impl Module for UiKitModule {
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let registry = ctx.registry();
         foldable::register(registry);
+        spin::register(registry);
+        let mut spin_inputs = spin::SpinInputs::default();
         let mut cursor = events::cursor(registry);
         ctx.add_system(Stage::Update, "luna.ui_kit.update", move |registry| {
             let received = events::read(registry, &mut cursor).unwrap_or_default();
-            for (event, _) in received {
+            for (event, payload) in received {
                 let Some(source) = event.source else { continue };
                 if let Some(UiPart {
                     owner: Some(owner),
@@ -32,9 +36,11 @@ impl Module for UiKitModule {
                 }) = registry.get::<UiPart>(source).copied()
                 {
                     foldable::input(registry, source, owner, name, event);
+                    spin_inputs.input(registry, source, owner, name, event, &payload);
                 }
             }
             foldable::sync(registry);
+            spin_inputs.sync(registry);
         });
         Ok(())
     }
@@ -130,4 +136,22 @@ fn signal(
     event.item = item;
     event.i = i;
     events::emit(registry, event, &[]);
+}
+
+// A UI input log carries the platform record as its payload.
+fn input_record(
+    registry: &Registry,
+    event: UiEvent,
+    payload: &[u8],
+) -> Option<luna_platform_module::InputEvent> {
+    (registry.symbol("input")?.0 == event.kind
+        && payload.len() == std::mem::size_of::<luna_platform_module::InputEvent>())
+    .then(|| luna_platform_module::InputEvent::from_bytes(payload))
+}
+
+fn now(registry: &Registry) -> f64 {
+    registry
+        .find_singleton(luna_ecs::CORE)
+        .and_then(|core| registry.get::<luna_ecs::Time>(core))
+        .map_or(0.0, |time| time.elapsed)
 }

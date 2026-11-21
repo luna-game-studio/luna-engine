@@ -33,3 +33,37 @@ fn clicking_the_title_folds_the_content_and_emits_the_new_state() {
         event.kind == kind && event.source == Some(foldable) && event.i[0] == 1
     }));
 }
+
+#[test]
+fn a_spin_box_accepts_arithmetic_restores_canceled_text_and_steps_with_arrows() {
+    use luna_ui::widgets::{line_edit, range};
+    use luna_ui_kit::{SPIN_VALUE_CHANGED, spawn_spin_box};
+
+    let mut ui = app();
+    let root = ui.root;
+    let spin = spawn_spin_box(ui.registry(), Some(root)).unwrap();
+    luna_ui::set_size(ui.registry(), spin, [140.0, 48.0], false).unwrap();
+    ui.step();
+    let field = part(ui.registry(), spin, "line_edit").unwrap();
+    ui.click(center(&ui, field));
+    line_edit::select_all(ui.registry(), field);
+    ui.text("3 * 7");
+    assert_eq!(ui.get::<range::UiRange>(spin).value, 0.0);
+    ui.action("ui_text_submit");
+    assert_eq!(ui.get::<range::UiRange>(spin).value, 21.0);
+    assert_eq!(luna_ui::text::text(ui.registry(), field), "21");
+
+    ui.action("ui_text_submit");
+    line_edit::select_all(ui.registry(), field);
+    ui.text("99");
+    ui.action("ui_cancel");
+    assert_eq!(luna_ui::text::text(ui.registry(), field), "21");
+
+    let up = part(ui.registry(), spin, "up").unwrap();
+    ui.click(center(&ui, up));
+    assert_eq!(ui.get::<range::UiRange>(spin).value, 22.0);
+    let kind = ui.registry().intern(SPIN_VALUE_CHANGED).0;
+    assert!(ui.events().iter().any(|(event, _)| {
+        event.kind == kind && event.source == Some(spin) && event.f[0] == 22.0
+    }));
+}
