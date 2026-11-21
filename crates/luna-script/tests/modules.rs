@@ -40,7 +40,7 @@ fn a_script_module_registers_its_contract_and_systems() {
 }
 
 #[test]
-fn a_module_toml_with_script_loads_a_script_module_from_its_directory() {
+fn a_script_manifest_loads_a_script_module_from_its_directory() {
     let m = counter_app().module("example.counter_js").unwrap().manifest;
     assert_eq!(
         (m.version.as_str(), m.script.as_deref()),
@@ -60,6 +60,13 @@ export function load() {
 "#;
     std::fs::write(dir.join("src/game.js"), js).unwrap();
     let mut app = app();
+    let old_path = dir.join("module.toml");
+    std::fs::write(&old_path, manifest).unwrap();
+    let why = luna_script::load(&mut app, &old_path)
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains("luna.module"), "{why}");
+
     assert_eq!(
         luna_script::load(&mut app, dir.join("luna.module")).unwrap(),
         "t.entry"

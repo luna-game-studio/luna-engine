@@ -591,6 +591,14 @@ fn a_native_package_build_requires_the_package_s_platform() {
         ],
     );
     let package = path.with_file_name("game.package");
+    let old = package.with_extension("package.toml");
+    std::fs::copy(&package, &old).unwrap();
+    let (ok, out) = luna_module(&path, &["build", "--package", old.to_str().unwrap()], &[]);
+    assert!(
+        !ok && out.contains("a package file ends in .package"),
+        "{out}"
+    );
+
     let (ok, out) = luna_module(
         &path,
         &["build", "--package", package.to_str().unwrap()],

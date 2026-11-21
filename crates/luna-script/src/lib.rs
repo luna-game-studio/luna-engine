@@ -328,6 +328,12 @@ pub fn settings(registry: &Registry) -> ScriptSettings {
 /// `luna.script` must be enabled.
 pub fn load(app: &mut App, path: impl AsRef<Path>) -> Result<String, ModuleError> {
     let path = path.as_ref();
+    if path.file_name().is_none_or(|name| name != "luna.module") {
+        return Err(ModuleError::Failed(format!(
+            "{}: a script module's manifest is named luna.module",
+            path.display()
+        )));
+    }
     let text = std::fs::read_to_string(path)
         .map_err(|e| ModuleError::Failed(format!("cannot read {}: {e}", path.display())))?;
     let mut manifest = ModuleManifest::from_text(&text, &app.tags())

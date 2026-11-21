@@ -251,7 +251,7 @@ An API table registered for file extensions, a version and a settings Component,
 _Avoid_: Loader, asset processor
 
 **Luna File**:
-A file luna reads before packaging, its kind in its name: TOML for data (`luna.project`, `luna.module`, `<name>.<kind>`, `<source>.import`) and Markdown for an Operation.
+A file luna reads before packaging. The extension identifies its kind. Data files such as `luna.project`, `luna.module`, `<name>.scene` and `<source>.import` hold TOML. Operations hold Markdown.
 _Avoid_: Resource file, config file
 
 **Data Model**:

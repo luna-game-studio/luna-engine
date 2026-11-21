@@ -512,7 +512,7 @@ pub fn entry(path: &Path) -> Result<String, String> {
 
 /// [`entry`] for a project's active feature tags.
 pub fn entry_for(path: &Path, tags: &[impl AsRef<str>]) -> Result<String, String> {
-    let (_, entry) = manifest_fields(path, &read_text(path)?, tags)?;
+    let (_, entry) = manifest_fields(path, &read_manifest(path)?, tags)?;
     Ok(entry)
 }
 
@@ -525,7 +525,7 @@ pub fn sources(path: &Path) -> Result<Sources, String> {
 /// [`sources`] for a project's active feature tags.
 pub fn sources_for(path: &Path, tags: &[impl AsRef<str>]) -> Result<Sources, String> {
     let manifest = path.display().to_string();
-    let text = read_text(path)?;
+    let text = read_manifest(path)?;
     let (name, entry) = manifest_fields(path, &text, tags)?;
     let dir = path
         .parent()
@@ -743,6 +743,16 @@ fn diagnostic_lines(errors: Vec<Diagnostic>) -> String {
         .join("\n")
 }
 
+fn read_manifest(path: &Path) -> Result<String, String> {
+    if path.file_name().is_none_or(|name| name != "luna.module") {
+        return Err(format!(
+            "{}: a script module's manifest is named luna.module",
+            path.display()
+        ));
+    }
+    read_text(path)
+}
+
 fn manifest_fields(
     path: &Path,
     text: &str,
@@ -833,6 +843,11 @@ mod tests {
              export function twice(x) { return [x].length + one; }\n",
         );
         write("lib/one.js", "export const one = 1;\n");
+        let old = dir.join("module.toml");
+        std::fs::copy(dir.join("luna.module"), &old).unwrap();
+        let why = super::build_at(&old, None, &dir, None).unwrap_err();
+        assert!(why.contains("luna.module"), "{why}");
+
         let lines = super::build_at(&dir.join("luna.module"), None, &dir, None).unwrap();
         // With no project above it, the directory a project file would be in is watched.
         let watched = format!("cargo:rerun-if-changed={}", dir.display());

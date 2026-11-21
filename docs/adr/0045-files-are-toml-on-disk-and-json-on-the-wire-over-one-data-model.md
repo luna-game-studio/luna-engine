@@ -18,6 +18,8 @@ We chose this because:
 
 ## Considered options
 
+The November 21, 2026 naming revision uses the kind as the extension of each authored Luna data file. The same TOML reader serves each type. An editor selects TOML mode for the typed extensions, and each schema is associated with its kind's extension.
+
 - **Keep `.luna`, or a `.luna` extension holding TOML**: rejected. It hides the format from agents and editors, and a project also holds TOML that is not luna's (`Cargo.toml`, `pyproject.toml`).
 - **JSON5 or JSONC on disk, one family for disk and wire**: rejected by the human, who kept TOML on disk.
 - **YAML** for files or for front matter: rejected. It has the weakest crates in Rust (serde_yaml archived, yaml-rust unmaintained), its plain scalars collide with luna's sigils, and the human chose TOML front matter, so luna has no YAML crate.

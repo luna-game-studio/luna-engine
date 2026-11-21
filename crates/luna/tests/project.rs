@@ -386,8 +386,7 @@ fn luna_project_is_the_project_and_its_directory_the_root() {
             ),
             ("scenes/a.scene", "[scene]\nid = \"4nqfxpn5nv\"\n"),
         ],
-    )
-    .with_file_name("luna.project");
+    );
     let project = Project::open(&path).unwrap();
     assert_eq!(project.name, "Rooted");
     assert_eq!(project.root, path.parent().unwrap());
