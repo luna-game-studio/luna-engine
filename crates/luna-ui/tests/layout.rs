@@ -270,3 +270,140 @@ fn only_labels_and_buttons_whose_text_wraps_are_measured_again_at_their_new_widt
         ui.step();
     }
 }
+
+#[test]
+fn runtime_measure_changes_only_when_registered_or_invalidated() {
+    let mut ui = UiTestApp::new();
+    let node = ui.spawn("control", ui.root);
+    let kind = ui.registry().intern("runtime_measured").0;
+    ui.get_mut::<UiKind>(node).kind = kind;
+    ui.step();
+    assert_eq!(layout::content_min(ui.registry(), node), [0.0, 0.0]);
+
+    layout::register_measure(
+        ui.registry(),
+        kind,
+        MeasureFn {
+            min: |w, e, _| {
+                w.get::<UiPlace>(e).unwrap().offsets[..2]
+                    .try_into()
+                    .unwrap()
+            },
+            height_for_width: false,
+        },
+    );
+    ui.step();
+    assert_eq!(ui.get::<UiMeasure>(node).min, [0.0, 0.0]);
+
+    // A custom property can live on any component the measure reads.
+    ui.get_mut::<UiMouse>(node).filter = MOUSE_IGNORE;
+    layout::register_measure(
+        ui.registry(),
+        kind,
+        MeasureFn {
+            min: |w, e, _| [w.get::<UiMouse>(e).unwrap().filter as f32 + 7.0, 19.0],
+            height_for_width: false,
+        },
+    );
+    ui.step();
+    assert_eq!(
+        ui.get::<UiMeasure>(node).min,
+        [MOUSE_IGNORE as f32 + 7.0, 19.0]
+    );
+
+    ui.get_mut::<UiMouse>(node).filter = MOUSE_STOP;
+    layout::invalidate(ui.registry(), node);
+    ui.step();
+    assert_eq!(
+        ui.get::<UiMeasure>(node).min,
+        [MOUSE_STOP as f32 + 7.0, 19.0]
+    );
+    ui.step();
+    assert_eq!((stats(&ui).measured, stats(&ui).arranged), (0, 0));
+
+    layout::unregister_measure(ui.registry(), kind);
+    ui.step();
+    assert_eq!(ui.get::<UiMeasure>(node).min, [0.0, 0.0]);
+}
+
+#[test]
+fn runtime_arranger_places_its_parts_and_restores_ordinary_placement_when_removed() {
+    use layout::arrangers::Me;
+    use layout::{ArrangerChild, ArrangerFn};
+
+    fn measure(
+        _: &Registry,
+        _: Entity,
+        _: [f32; 2],
+        kids: &[ArrangerChild],
+    ) -> ([f32; 2], [f32; 2]) {
+        let width = kids.iter().map(|k| k.kid.bound_min()[0]).sum();
+        ([width, 15.0], [width, 15.0])
+    }
+
+    fn slots(
+        _: &Registry,
+        _: Entity,
+        size: [f32; 2],
+        _: &Me,
+        kids: &[ArrangerChild],
+    ) -> Vec<UiRect> {
+        let mut right = size[0];
+        kids.iter()
+            .map(|k| {
+                let width = k.kid.bound_min()[0];
+                right -= width;
+                UiRect {
+                    position: [right, 0.0],
+                    size: [width, size[1]],
+                }
+            })
+            .collect()
+    }
+
+    let mut ui = UiTestApp::new();
+    let root = ui.root;
+    let panel = ui.spawn("control", root);
+    let child = ui.spawn("control", panel);
+    let part = ui.spawn("control", panel);
+    set_size(ui.registry(), panel, [100.0, 35.0], false).unwrap();
+    ui.place(child).min_size = [20.0, 0.0];
+    ui.place(part).min_size = [30.0, 0.0];
+    ui.get_mut::<UiNode>(part).flags |= NODE_PART;
+    ui.registry().insert(
+        part,
+        (UiPart {
+            owner: Some(panel),
+            part: 0,
+        },),
+    );
+    let name = ui.registry().intern("reverse_row").0;
+    ui.registry()
+        .insert(panel, (UiArranger { arranger: name },));
+    ui.step();
+    assert_eq!(ui.position(part), [0.0, 0.0]);
+
+    assert!(layout::register_arranger(
+        ui.registry(),
+        name,
+        ArrangerFn { measure, slots }
+    ));
+    ui.step();
+    assert_eq!(ui.get::<UiMeasure>(panel).min, [50.0, 15.0]);
+    assert_eq!(ui.position(child), [80.0, 0.0]);
+    assert_eq!(ui.position(part), [50.0, 0.0]);
+    assert_eq!(
+        layout::slot_of(ui.registry(), part).unwrap().1.size,
+        [30.0, 35.0]
+    );
+
+    ui.get_mut::<UiCanvas>(child).visible = false;
+    ui.step();
+    assert_eq!(ui.position(part), [70.0, 0.0]);
+    assert_eq!(ui.get::<UiMeasure>(panel).min, [30.0, 15.0]);
+
+    assert!(layout::unregister_arranger(ui.registry(), name));
+    ui.step();
+    assert_eq!(ui.position(part), [0.0, 0.0]);
+    assert_eq!(ui.get::<UiMeasure>(panel).min, [0.0, 0.0]);
+}
