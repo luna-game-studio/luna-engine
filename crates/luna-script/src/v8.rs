@@ -4,8 +4,8 @@
 //! V8's locker so that a caller on another thread (a parallel Rust system calling the module's
 //! `chunk` entry) waits its turn. Every raw function of `raw::RAW` is a function over one
 //! callback that dispatches through the table, and `read_component` (a chunk's `get`) and
-//! `events_send` (a send) are also fast API calls. A chunk call hands the script its columns
-//! as external backing stores, detached when the call returns.
+//! `events_send` (a send) are also fast API calls. A chunk call copies its read-only inputs and
+//! gives the script writable columns as external backing stores, detached on return.
 //! There is no fuel: a trusted module that loops hangs the frame, as a native module would. Its
 //! heap is limited: a module that reaches the limit is terminated and faults with `LIMIT`.
 
@@ -561,15 +561,50 @@ const FAST_READ_COMPONENT: v8::fast_api::CFunction = {
 
 unsafe extern "C" fn keep(_: *mut c_void, _: usize, _: *mut c_void) {}
 
-/// An `ArrayBuffer` over `len` bytes at `p`, which V8 does not free.
+/// Copies an input the script can read into an owned buffer.
 ///
 /// # Safety
-/// The bytes must stay valid until the buffer is detached.
-unsafe fn external<'s>(
+/// A nonempty input must be valid to read for `len` bytes.
+unsafe fn copy_buffer<'s>(
+    scope: &v8::PinScope<'s, '_>,
+    p: *const u8,
+    len: usize,
+) -> Local<'s, v8::ArrayBuffer> {
+    let data = if len == 0 {
+        Vec::new()
+    } else {
+        // SAFETY: as the caller promises.
+        unsafe { std::slice::from_raw_parts(p, len) }.to_vec()
+    };
+    buffer(scope, data)
+}
+
+/// A writable buffer whose storage belongs to the host call.
+struct BorrowedBuffer<'s> {
+    value: Local<'s, v8::ArrayBuffer>,
+    key: Local<'s, v8::Value>,
+}
+
+impl Drop for BorrowedBuffer<'_> {
+    fn drop(&mut self) {
+        if self.value.detach(Some(self.key)) != Some(true) || !self.value.was_detached() {
+            // Returning or unwinding would give this storage back to the caller.
+            eprintln!("V8 failed to detach a borrowed script buffer");
+            std::process::abort();
+        }
+    }
+}
+
+/// An `ArrayBuffer` over `len` writable bytes at `p`, detached using the call's private key.
+///
+/// # Safety
+/// The bytes must stay valid and exclusively writable until the guard is dropped.
+unsafe fn borrow_buffer<'s>(
     scope: &v8::PinScope<'s, '_>,
     p: *mut u8,
     len: usize,
-) -> Local<'s, v8::ArrayBuffer> {
+    key: Local<'s, v8::Value>,
+) -> BorrowedBuffer<'s> {
     let p = if len == 0 {
         NonNull::<u8>::dangling().as_ptr()
     } else {
@@ -578,7 +613,9 @@ unsafe fn external<'s>(
     let null = std::ptr::null_mut();
     // SAFETY: as the caller promises.
     let store = unsafe { v8::ArrayBuffer::new_backing_store_from_ptr(p.cast(), len, keep, null) };
-    v8::ArrayBuffer::with_backing_store(scope, &store.make_shared())
+    let value = v8::ArrayBuffer::with_backing_store(scope, &store.make_shared());
+    value.set_detach_key(key);
+    BorrowedBuffer { value, key }
 }
 
 /// What every call of one system's `run` passes: the entry point, the system and the clock.
@@ -617,8 +654,7 @@ impl<'s> Call<'s> {
     }
 }
 
-/// One call of a system's `run` over a large chunk call, its columns in external buffers
-/// detached when it returns.
+/// One call of a system's `run` over a large chunk, with writable buffers detached on return.
 fn run_chunk(
     scope: &mut v8::PinScope,
     heap: &Heap,
@@ -626,24 +662,34 @@ fn run_chunk(
     c: &ChunkCall,
 ) -> Result<(), Fail> {
     v8::scope!(let hs, &mut *scope);
-    // SAFETY (for every buffer): the chunk's rows stay valid while the script runs, and the
-    // buffers are detached before this returns.
-    let ents = unsafe { external(hs, c.entities as *mut u8, c.rows * 8) };
-    let columns = c.columns.iter();
-    let columns = columns.map(|&(p, len, _)| unsafe { external(hs, p, len) });
-    let columns: Vec<Local<v8::ArrayBuffer>> = columns.collect();
-    let marks = c.marks.map(|m| unsafe { external(hs, m, c.rows) });
-    let list: Vec<Local<v8::Value>> = columns.iter().map(|&b| b.into()).collect();
-    let list = v8::Array::new_with_elements(hs, &list).into();
-    let m = match marks {
-        Some(m) => m.into(),
+    // SAFETY: the chunk's rows stay valid and its writable ranges stay exclusive until
+    // the guards detach their buffers on return.
+    let ents = unsafe { copy_buffer(hs, c.entities, c.rows * 8) };
+    let key = v8::Object::new(hs).into();
+    let mut borrowed = Vec::with_capacity(c.columns.len());
+    let list: Vec<Local<v8::Value>> = c
+        .columns
+        .iter()
+        .map(|&(p, len, read_only)| {
+            if read_only {
+                unsafe { copy_buffer(hs, p, len) }.into()
+            } else {
+                let buffer = unsafe { borrow_buffer(hs, p, len, key) };
+                let value = buffer.value.into();
+                borrowed.push(buffer);
+                value
+            }
+        })
+        .collect();
+    let columns = v8::Array::new_with_elements(hs, &list).into();
+    let marks = c
+        .marks
+        .map(|p| unsafe { borrow_buffer(hs, p, c.rows, key) });
+    let m = match &marks {
+        Some(m) => m.value.into(),
         None => v8::undefined(hs).into(),
     };
-    let r = call.run(hs, heap, c, ents.into(), list, m);
-    for b in columns.into_iter().chain([ents]).chain(marks) {
-        let _ = b.detach(None);
-    }
-    r
+    call.run(hs, heap, c, ents.into(), columns, m)
 }
 
 impl V8 {
@@ -890,21 +936,18 @@ impl Engine for V8 {
         let heap = &*self.heap;
         self.with(|scope| {
             let raw = self.raw(scope);
-            // SAFETY: the call's buffers outlive it and are detached before it returns; the
-            // input is never written (the runtime copies it out).
-            let i = unsafe { external(scope, input.as_ptr() as *mut u8, input.len()) };
-            let o = unsafe { external(scope, output.as_mut_ptr(), output.len()) };
+            let i = buffer(scope, input.to_vec());
+            let key = v8::Object::new(scope).into();
+            // SAFETY: the exclusive output borrow lasts until its guard detaches.
+            let o = unsafe { borrow_buffer(scope, output.as_mut_ptr(), output.len(), key) };
             let args = [
                 v8::Integer::new_from_unsigned(scope, index).into(),
                 v8::Integer::new_from_unsigned(scope, entry).into(),
                 i.into(),
-                o.into(),
+                o.value.into(),
                 v8::Boolean::new(scope, exclusive).into(),
             ];
-            let r = call_entry(scope, heap, raw, "serve", &args, false);
-            let _ = i.detach(None);
-            let _ = o.detach(None);
-            r.map(|_| ())
+            call_entry(scope, heap, raw, "serve", &args, false).map(|_| ())
         })
     }
 
