@@ -382,7 +382,7 @@ struct Part {
     /// Each fault site's frame, `    at <name> (<file>:<line>:<column>)`, if its function is
     /// in the source.
     pub(crate) sites: Vec<Option<String>>,
-    /// The component and channel layouts the code was typed against.
+    /// The component, channel and API layouts the code was typed against.
     pub(crate) layouts: Value,
     /// Why the layouts differ from the Registry's, once compared.
     pub(crate) differs: OnceLock<Option<String>>,
@@ -1211,16 +1211,13 @@ impl Linked {
         all.get_or_insert_default().extend(unlike);
     }
 
-    /// The enums that are not the constants the code holds for them, each with why, and the
-    /// keys of the functions that run interpreted for it; `None` when every enum is, or the
-    /// code has none.
     /// Why function `key` may not serve `entry` of the table `table` describes, as the runtime
     /// built it from the module's declaration: its code was typed against another input or
     /// output. The module's report gets the reason.
     pub(crate) fn api_error(&self, key: &str, table: &Value, entry: &Value) -> Option<String> {
-        let part = self.part(*self.keys.get(key)?)?;
+        self.keys.get(key)?;
         let name = table["api"]["name"].as_str().unwrap_or_default();
-        let typed = (part.layouts["apis"].as_array().into_iter().flatten())
+        let typed = (self.part.layouts["apis"].as_array().into_iter().flatten())
             .find(|t| t["api"]["name"] == name)
             .and_then(|t| {
                 t["functions"]
@@ -1249,6 +1246,7 @@ impl Linked {
         self.api_errors.lock().unwrap().clone()
     }
 
+    /// The enums that differ from the library's constants and the functions that read them.
     pub(crate) fn enum_errors(&self) -> Option<(Vec<String>, Vec<&str>)> {
         if self.enums.is_empty() {
             return None;

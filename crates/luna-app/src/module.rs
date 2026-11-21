@@ -93,9 +93,8 @@ pub struct Grants {
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
-    /// Interpreter checkpoints (loop back-edges and calls) for each frame, and again for each
-    /// capability call.
-    pub fuel_per_frame: u64,
+    /// Maximum time in milliseconds for each native JavaScript entry into the module.
+    pub timeout_ms: u64,
     /// The cap on the module's script heap.
     pub memory_mb: u32,
 }
@@ -103,7 +102,7 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Limits {
-            fuel_per_frame: 200_000_000,
+            timeout_ms: 30_000,
             memory_mb: 64,
         }
     }
@@ -157,6 +156,9 @@ pub struct ModuleManifest {
     /// passes).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub open_to_gpu: Vec<String>,
+    /// Only for tools. Packs leave these modules out and refuse a dependency on them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tooling: bool,
 }
 
 /// A manifest file: its `[module]` and `[requires]` tables.
@@ -188,6 +190,7 @@ impl ModuleManifest {
             limits: Limits::default(),
             docs: None,
             open_to_gpu: Vec::new(),
+            tooling: false,
         }
     }
 
@@ -479,6 +482,19 @@ impl ModuleContext<'_> {
     ) -> Result<(), ModuleError> {
         self.caps
             .insert(&self.manifest.name, desc, Arc::new(handler))
+    }
+
+    /// Gives this module's capability result a view for scripts, including on `InvokeResult`.
+    pub fn script_view(&mut self, id: &str, view: crate::ScriptView) -> Result<(), ModuleError> {
+        self.caps.set_script_view(&self.manifest.name, id, view)
+    }
+
+    /// Gives `sink` the host's result of each queued invocation by ticket.
+    pub fn on_queued_result(
+        &mut self,
+        sink: impl Fn(u64, &Result<Value, CapError>) + Send + Sync + 'static,
+    ) {
+        self.caps.add_sink(&self.manifest.name, Arc::new(sink));
     }
 
     /// Provides the API table `desc` describes (`table()` of an [`crate::api!`] declaration);

@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "The module library of the counter script module the module-library tests run, written by hand in the shape luna-tsc emits"
+description = "The module library of the counter script module, written by hand in the shape luna-js2rs emits"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -15,8 +15,8 @@ linked = []
 
 [dependencies]
 luna-abi = { path = "../../../../luna-abi" }
-luna-script-rt = { path = "../../../../luna-script-rt" }
+luna-js-rt = { path = "../../../../luna-js-rt" }
 
 [build-dependencies]
-luna-tsc = { path = "../../../../luna-tsc" }
+luna-js2rs = { path = "../../../../luna-js2rs" }
 luna-data = { path = "../../../../luna-data" }

@@ -26,7 +26,7 @@ impl Source {
     pub(crate) fn read(&self, path: &str) -> Result<String, String> {
         match self {
             Source::Dir(dir) => {
-                let inside = luna_format::within(path);
+                let inside = luna_data::within(path);
                 let inside = inside.ok_or_else(|| outside(path))?;
                 let p = dir.join(inside);
                 std::fs::read_to_string(&p).map_err(|e| format!("cannot read {}: {e}", p.display()))
@@ -42,7 +42,7 @@ impl Source {
     /// past what is left. A file that is not there is charged nothing; its read says why.
     fn charge(&self, path: &str, budget: &mut dyn Budget) -> Result<(), String> {
         let size = match self {
-            Source::Dir(dir) => luna_format::within(path)
+            Source::Dir(dir) => luna_data::within(path)
                 .and_then(|p| std::fs::metadata(dir.join(p)).ok())
                 .map(|m| m.len()),
             Source::Files(files) => files.get(path).map(|t| t.len() as u64),
@@ -53,7 +53,7 @@ impl Source {
 
     fn has(&self, path: &str) -> bool {
         match self {
-            Source::Dir(dir) => luna_format::within(path).is_some_and(|p| dir.join(p).is_file()),
+            Source::Dir(dir) => luna_data::within(path).is_some_and(|p| dir.join(p).is_file()),
             Source::Files(files) => files.contains_key(path),
         }
     }

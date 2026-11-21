@@ -59,7 +59,7 @@ fn modules_are_listed_and_toggled_through_capabilities() {
                 "uses": { "apis": {} },
                 "grants": { "registry_write": [], "send": [], "invoke": [], "gpu": false,
                             "modules": false, "io_read": false, "io_write": false },
-                "limits": { "fuel_per_frame": 200_000_000, "memory_mb": 64 },
+                "limits": { "timeout_ms": 30_000, "memory_mb": 64 },
                 "owned": { "components": [], "channels": [], "blobs": [] },
                 "plugin": null, "state": "enabled", "systems": [], "capabilities": [] })
     );

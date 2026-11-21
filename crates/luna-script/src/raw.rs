@@ -615,12 +615,10 @@ impl Scope<'_, '_> {
         let Scope::Load { ctx, host, .. } = self else {
             return Err(phase("api.provide()"));
         };
-        let desc = ApiDesc::parse(json);
+        let desc = ApiDesc::parse(json).map_err(invalid)?;
         let host = host.clone();
-        ctx.provide(desc.map_err(invalid)?, move |call| {
-            host.serve_rust(api, call)
-        })
-        .map_err(|e| cap(e.into()))?;
+        ctx.provide(desc, move |call| host.serve_rust(api, call))
+            .map_err(|e| cap(e.into()))?;
         Ok(0.0)
     }
 

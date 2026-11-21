@@ -14,17 +14,23 @@ pub use crate::backend::Backend;
 use crate::backend::CHOSEN;
 use crate::source::Source;
 
-/// The backends this build runs trusted script modules on: QuickJS-NG, and the browser's JS
-/// engine in the web build.
+/// The backends this build runs trusted script modules on.
 pub fn backends() -> Vec<Backend> {
-    [Backend::QuickJs, Backend::Browser]
+    [Backend::V8, Backend::Browser]
         .into_iter()
         .filter(|b| b.built())
         .collect()
 }
 
-/// Runs `f` with the trusted script modules this thread adds running on `backend`; sandboxed
-/// ones stay on QuickJS-NG. Adding a module on a backend this build lacks fails.
+/// The backend a script module runs on in the web build when `web`, else natively, sandboxed
+/// or trusted, with `chosen` asked for by [`with_backend`]: the rules of either build, read in
+/// this one. An error says why a build cannot run the backend chosen.
+pub fn backend_on(web: bool, chosen: Option<Backend>, sandboxed: bool) -> Result<Backend, String> {
+    crate::backend::pick(web, chosen, sandboxed)
+}
+
+/// Runs `f` with script modules this thread adds running on `backend`. Adding a module on
+/// a backend this build lacks fails.
 pub fn with_backend<R>(backend: Backend, f: impl FnOnce() -> R) -> R {
     struct Restore(Option<Backend>);
     impl Drop for Restore {
@@ -36,86 +42,7 @@ pub fn with_backend<R>(backend: Backend, f: impl FnOnce() -> R) -> R {
     f()
 }
 
-/// How the loads of trusted script modules on a thread use the typed tier, whatever
-/// `ScriptSettings.jit` says.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Jit {
-    /// Never.
-    Off,
-    /// Always, and a load waits for its code and links it before it returns, as a frame
-    /// boundary does for code a load under [`Jit::Hold`] left compiling. On the web nothing can
-    /// wait: the page compiles between calls, and the code is linked at a frame boundary after.
-    Wait,
-    /// Always, and no code is linked at a frame boundary: every function stays interpreted.
-    Hold,
-}
-
-/// Runs `f` with the loads and frames of trusted script modules on this thread using the
-/// typed tier as `mode` says. A build without the typed tier never uses it.
-pub fn with_jit<R>(mode: Jit, f: impl FnOnce() -> R) -> R {
-    struct Restore(Option<Jit>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            JIT.set(self.0);
-        }
-    }
-    let _restore = Restore(JIT.replace(Some(mode)));
-    f()
-}
-
-/// The mode [`with_jit`] set on this thread.
-pub(crate) fn jit() -> Option<Jit> {
-    JIT.get()
-}
-
-/// Whether this build carries the typed tier natively, which [`with_jit`] turns on.
-pub const TIER: bool = cfg!(all(feature = "jit", not(target_arch = "wasm32")));
-
-/// How many script modules' typed-tier code is in memory in this process.
-pub fn jit_modules() -> usize {
-    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
-    return luna_jit::live();
-    #[cfg(not(all(feature = "jit", not(target_arch = "wasm32"))))]
-    0
-}
-
-/// Keeps why a module's typed-tier compile failed, for [`jit_failures`].
-#[cfg_attr(not(feature = "jit"), allow(dead_code))]
-pub(crate) fn jit_failed(why: String) {
-    JIT_FAILURES.with_borrow_mut(|all| all.push(why));
-}
-
-/// Keeps how long each function of code that landed on this thread took to compile.
-#[cfg_attr(not(feature = "jit"), allow(dead_code))]
-pub(crate) fn jit_landed(times: &[std::time::Duration]) {
-    JIT_TIMES.with_borrow_mut(|all| all.extend(times));
-    JIT_COMPILES.set(JIT_COMPILES.get() + times.len());
-}
-
-/// How many functions the typed-tier code that landed on this thread compiled: every typed
-/// function of a module at each of its loads.
-pub fn jit_compiles() -> usize {
-    JIT_COMPILES.get()
-}
-
-/// How long each function of the typed-tier code that landed on this thread took to compile,
-/// since the last call. On the web the page compiles a load's functions as one module: one
-/// time per load, from the load until its functions were linked.
-pub fn jit_compile_times() -> Vec<std::time::Duration> {
-    JIT_TIMES.take()
-}
-
-/// Why the typed tier compiled nothing for a module this thread loaded, and why the compiles
-/// that landed on this thread failed, since the last call.
-pub fn jit_failures() -> Vec<String> {
-    JIT_FAILURES.take()
-}
-
 thread_local! {
-    static JIT: Cell<Option<Jit>> = const { Cell::new(None) };
-    static JIT_FAILURES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
-    static JIT_COMPILES: Cell<usize> = const { Cell::new(0) };
-    static JIT_TIMES: RefCell<Vec<std::time::Duration>> = const { RefCell::new(Vec::new()) };
     pub(crate) static CALLS: Cell<u64> = const { Cell::new(0) };
     pub(crate) static CAPTURES: Cell<u64> = const { Cell::new(0) };
     pub(crate) static TRAMPOLINES: Cell<u64> = const { Cell::new(0) };
@@ -133,8 +60,8 @@ pub fn with_cpu<R>(cpu: &str, f: impl FnOnce() -> R) -> R {
 
 /// Runs `f` with the loads of script module `module` on this thread shipping compiled: with
 /// `library` (an entry of the `LIBRARIES` blob), or interpreted with `luna.math` when it is
-/// `None`; and with the typed tier as `jit` says.
-fn with_form<R>(module: &str, library: Option<Value>, jit: Jit, f: impl FnOnce() -> R) -> R {
+/// `None`.
+fn with_form<R>(module: &str, library: Option<Value>, f: impl FnOnce() -> R) -> R {
     struct Restore(Option<(String, Option<Value>)>);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -142,7 +69,7 @@ fn with_form<R>(module: &str, library: Option<Value>, jit: Jit, f: impl FnOnce()
         }
     }
     let _restore = Restore(FORM.replace(Some((module.to_string(), library))));
-    with_jit(jit, f)
+    f()
 }
 
 /// Whether a check on this thread runs module `module` as shipping compiled.
@@ -186,11 +113,11 @@ pub fn replicas(module: &str) -> usize {
     crate::replica::live(module)
 }
 
-/// Checks the script module in directory `dir` (its manifest is the `module.toml` there, whose
-/// `script` names its entry file) on every backend of [`backends`], in the Apps `make_app` builds,
+/// Checks the script module in directory `dir` with its `module.toml` on every backend of
+/// [`backends`], in the Apps `make_app` builds,
 /// which add it: `check_module`,
 /// `check_docs`, `check_capabilities` if it registers capabilities, and its tests, the
-/// `test_*` exports of its `*.test.ts` and `*.test.js` files (see [`run_script_tests`]). Each
+/// `test_*` exports of its `*.test.js` files (see [`run_script_tests`]). Each
 /// problem names its backend.
 pub fn check_script_module(
     make_app: impl Fn() -> App,
@@ -217,6 +144,13 @@ fn check(
     mixed: Option<luna_abi::LinkedModule>,
 ) -> Result<(), Vec<String>> {
     let found = find(dir).map_err(|why| vec![format!("{}: {why}", dir.display())])?;
+    if found.tests.is_empty() {
+        return Err(vec![format!(
+            "{}: no tests: no `*.test.js` beside the manifest or the entry `{}`",
+            dir.display(),
+            found.entry
+        )]);
+    }
     let module = found.module.clone();
     let mut problems = Vec::new();
     let source = Source::Dir(dir.to_path_buf());
@@ -227,7 +161,7 @@ fn check(
         e
     });
     // Every interpreted run of a module that ships compiled uses luna.math.
-    with_form(&module, reference.clone(), Jit::Off, || {
+    with_form(&module, reference.clone(), || {
         for backend in backends() {
             let on = |r: Result<(), Vec<String>>| {
                 let found = r.err().unwrap_or_default().into_iter();
@@ -246,47 +180,40 @@ fn check(
             problems.extend(failed);
         }
     });
-    // The other forms: the same checks with the module's library and, in a build that
-    // carries it, through the typed tier, and each test in every form with the same result,
-    // Registry, events and faults.
-    let mut forms = Vec::new();
-    match linked {
-        Some(entry) => forms.push(("compiled", Some(entry), Jit::Off)),
+    let compiled = match linked {
+        Some(entry) => Some(entry),
         None => match build(make_app, dir, &found) {
-            Ok(built) => {
-                let entry = json!({ "file": built.library.display().to_string() });
-                forms.push(("compiled", Some(entry), Jit::Off));
+            Ok(built) => Some(json!({ "file": built.library.display().to_string() })),
+            Err(why) => {
+                problems.push(format!("building the library of `{module}`: {why}"));
+                None
             }
-            Err(why) => problems.push(format!("building the library of `{module}`: {why}")),
         },
-    }
-    if cfg!(all(feature = "jit", not(target_arch = "wasm32"))) {
-        forms.push(("typed tier", reference.clone(), Jit::Wait));
-    }
-    for (form, library, jit) in &forms {
+    };
+    if let Some(compiled) = compiled {
         let named = |r: Result<(), Vec<String>>| {
-            let found = r.err().unwrap_or_default().into_iter();
-            found.map(move |p| format!("{form}: {p}"))
+            r.err()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|p| format!("compiled: {p}"))
         };
-        with_form(&module, library.clone(), *jit, || {
-            with_backend(Backend::QuickJs, || {
-                problems.extend(named(check_module(make_app, &module)));
-                problems.extend(named(check_docs(make_app, &module).map(drop)));
-                let app = make_app();
-                if app.capabilities().of_module(&module).next().is_some() {
-                    problems.extend(named(check_capabilities(make_app, &module)));
-                }
-            })
+        with_form(&module, Some(compiled.clone()), || {
+            problems.extend(named(check_module(make_app, &module)));
+            problems.extend(named(check_docs(make_app, &module).map(drop)));
+            let app = make_app();
+            if app.capabilities().of_module(&module).next().is_some() {
+                problems.extend(named(check_capabilities(make_app, &module)));
+            }
         });
+        problems.extend(compare_forms(
+            make_app,
+            &module,
+            &source,
+            &found.tests,
+            reference,
+            compiled,
+        ));
     }
-    problems.extend(compare_forms(
-        make_app,
-        &module,
-        &source,
-        &found.tests,
-        (reference, &forms),
-    ));
-    problems.extend(jit_failures());
     if problems.is_empty() {
         Ok(())
     } else {
@@ -303,22 +230,31 @@ struct Found {
     tests: Vec<String>,
 }
 
-/// The script module in `dir`: its manifest is its `module.toml`, its entry the file the
-/// manifest's `script` names.
+/// The script module in `dir` and its `*.test.js` files beside the manifest or the entry.
 fn find(dir: &Path) -> Result<Found, String> {
-    let file = dir.join("module.toml");
-    let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let path = dir.join("module.toml");
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let manifest = ModuleManifest::from_text(&text, &luna_app::builtin_tags())
-        .map_err(|e| format!("{}:{e}", file.display()))?;
-    let entry = (manifest.script.clone())
-        .ok_or_else(|| format!("{}: `[module]` names no `script`", file.display()))?;
+        .map_err(|e| format!("{}:{e}", path.display()))?;
+    let entry = crate::entry(&manifest)?;
     let mut tests = Vec::new();
-    let entries = std::fs::read_dir(dir).map_err(|e| e.to_string())?;
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.ends_with(".test.ts") || name.ends_with(".test.js") {
-            tests.push(name);
+    let mut push = |folder: &str| -> Result<(), String> {
+        let entries = std::fs::read_dir(dir.join(folder)).map_err(|e| e.to_string())?;
+        for file in entries.flatten().filter(|e| e.path().is_file()) {
+            let name = file.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".test.js") {
+                tests.push(if folder.is_empty() {
+                    name
+                } else {
+                    format!("{folder}/{name}")
+                });
+            }
         }
+        Ok(())
+    };
+    push("")?;
+    if let Some((folder, _)) = entry.rsplit_once('/') {
+        push(folder)?;
     }
     tests.sort();
     Ok(Found {
@@ -335,7 +271,7 @@ fn find(dir: &Path) -> Result<Found, String> {
 pub fn build_library(
     make_app: impl Fn() -> App,
     dir: impl AsRef<Path>,
-) -> Result<luna_tsc::testing::Built, String> {
+) -> Result<luna_js2rs::testing::Built, String> {
     let dir = dir.as_ref();
     build(&make_app, dir, &find(dir)?)
 }
@@ -346,7 +282,7 @@ pub fn build_library(
 pub fn module(
     make_app: impl Fn() -> App,
     dir: impl AsRef<Path>,
-) -> Result<luna_tsc::Module, String> {
+) -> Result<luna_js2rs::Module, String> {
     let dir = dir.as_ref();
     gather(&make_app, dir, &find(dir)?)
 }
@@ -355,27 +291,28 @@ fn build(
     make_app: &impl Fn() -> App,
     dir: &Path,
     found: &Found,
-) -> Result<luna_tsc::testing::Built, String> {
-    luna_tsc::testing::build(&gather(make_app, dir, found)?, &found.manifest)
+) -> Result<luna_js2rs::testing::Built, String> {
+    luna_js2rs::testing::build(&gather(make_app, dir, found)?, &found.manifest)
 }
 
 fn gather(
     make_app: &impl Fn() -> App,
     dir: &Path,
     found: &Found,
-) -> Result<luna_tsc::Module, String> {
+) -> Result<luna_js2rs::Module, String> {
     let app = make_app();
     let mut imported = Vec::new();
     let source = Source::Dir(dir.to_path_buf());
-    let program = crate::source::Program::build(&source, &found.entry, false, false, |name| {
-        imported.push(name.to_string());
-        Ok(String::new())
-    })?;
+    let program =
+        crate::source::Program::build(&source, &found.entry, false, false, None, |name| {
+            imported.push(name.to_string());
+            Ok(String::new())
+        })?;
     let contracts = imported.iter().filter_map(|name| {
         let exports = app.exports(name)?;
         Some(crate::contract::ContractModule::new(&app.registry, &exports).typed(name))
     });
-    Ok(luna_tsc::Module {
+    Ok(luna_js2rs::Module {
         name: found.module.clone(),
         files: program.sources.clone(),
         contracts: contracts.collect(),
@@ -386,36 +323,29 @@ fn gather(
 /// Registry's hash with its events, and the module's state and error.
 type Outcome = (Result<String, String>, u64, String);
 
-/// A form a module's tests run in beside interpreted: its name, the library its loads link
-/// (an entry of the `LIBRARIES` blob) and how they use the typed tier.
-type CompiledForm = (&'static str, Option<Value>, Jit);
-
-/// Runs each test of `files` on QuickJS-NG interpreted (with the library `reference` names,
-/// for a module crate's Rust part) and in each of `forms`, all with luna.math; each
-/// difference is a problem.
+/// Compares each test of `files` on the script backend with its compiled result.
 fn compare_forms(
     make_app: &impl Fn() -> App,
     module: &str,
     source: &Source,
     files: &[String],
-    (reference, forms): (Option<Value>, &[CompiledForm]),
+    reference: Option<Value>,
+    compiled: Value,
 ) -> Vec<String> {
     let mut problems = Vec::new();
-    let run = |library: Option<Value>, jit: Jit, file: &str, name: &str| -> Outcome {
-        with_form(module, library, jit, || {
-            with_backend(Backend::QuickJs, || {
-                let mut app = make_app();
-                let platform = app.module(module).map(|m| m.manifest.determinism);
-                let platform = platform == Some(Determinism::Platform);
-                let r = crate::eval::test(&mut app, source, file, name, platform, true);
-                let first = |e: String| e.lines().take(2).collect::<Vec<_>>().join("\n");
-                let state = format!("{:?}", app.module_state(module));
-                (r.map_err(first), hash(&mut app), state)
-            })
+    let run = |library: Option<Value>, file: &str, name: &str| -> Outcome {
+        with_form(module, library, || {
+            let mut app = make_app();
+            let platform = app.module(module).map(|m| m.manifest.determinism);
+            let platform = platform == Some(Determinism::Platform);
+            let r = crate::eval::test(&mut app, source, file, name, platform, true);
+            let first = |e: String| e.lines().take(2).collect::<Vec<_>>().join("\n");
+            let state = format!("{:?}", app.module_state(module));
+            (r.map_err(first), hash(&mut app), state)
         })
     };
     for file in files {
-        let names = run(reference.clone(), Jit::Off, file, "")
+        let names = run(reference.clone(), file, "")
             .0
             .and_then(|text| serde_json::from_str::<Vec<String>>(&text).map_err(|e| e.to_string()));
         let names = match names {
@@ -426,19 +356,32 @@ fn compare_forms(
             }
         };
         for name in names {
-            let interpreted = run(reference.clone(), Jit::Off, file, &name);
-            for (form, library, jit) in forms {
-                let other = run(library.clone(), *jit, file, &name);
-                if interpreted != other {
-                    problems.push(format!(
-                        "{file}: {name}: the {form} form differs: interpreted {interpreted:?}, \
-                         {form} {other:?}"
-                    ));
-                }
+            let interpreted = run(reference.clone(), file, &name);
+            let compiled = run(Some(compiled.clone()), file, &name);
+            if interpreted != compiled {
+                problems.push(format!(
+                    "{file}: {name}: the compiled form differs: interpreted {interpreted:?}, \
+                     compiled {compiled:?}"
+                ));
             }
         }
     }
     problems
+}
+
+/// Runs generated JavaScript in the unit tests of the source transforms.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn eval_text(code: &str) -> String {
+    crate::v8::platform();
+    let isolate = &mut v8::Isolate::new(Default::default());
+    v8::scope!(let scope, isolate);
+    let context = v8::Context::new(scope, Default::default());
+    let scope = &mut v8::ContextScope::new(scope, context);
+    let source = v8::String::new(scope, code).unwrap();
+    let value = v8::Script::compile(scope, source, None)
+        .and_then(|s| s.run(scope))
+        .unwrap_or_else(|| panic!("failed to evaluate {code}"));
+    value.to_rust_string_lossy(scope)
 }
 
 /// The hash of `app`'s Registry with its events, without the script host's own blobs, which
@@ -458,16 +401,16 @@ fn hash(app: &mut App) -> u64 {
 }
 
 /// Runs the tests of script module `module` on every backend of [`backends`]: each `test_*`
-/// export of each `*.test.ts` and `*.test.js` file among `files` (the module's files by path),
+/// export of each `*.test.js` file among `files` (the module's files by path),
 /// in a fresh App from `make_app`, which adds the module. A test is a function of `t`: `t.registry`
 /// reads and writes the Registry at once (as `luna.registry` does in `script.eval`), `t.api` and
 /// `t.invoke` call any API table and capability, `t.update(n)` runs `n` frames and `t.fixed(n)`
 /// `n` fixed steps, and `t.assert(ok, message?)` and `t.equal(actual, expected, message?)`
 /// throw when they fail. Test files import the module's contract module by its name (and may
-/// import its other files) and run on QuickJS-NG, with `luna.math` for `Math` when the
+/// import its other files) and run on the build's JavaScript engine, with `luna.math` when the
 /// module's manifest says `determinism = "platform"`; the module runs on each backend. Returns
-/// how many tests ran, or each failure with its backend, file, test and the TypeScript
-/// position of the throw.
+/// how many tests ran, or each failure with its backend, file, test and the position of the
+/// throw (the author's, through a tool's source map).
 pub fn run_script_tests<'a>(
     make_app: impl Fn() -> App,
     module: &str,
@@ -479,7 +422,7 @@ pub fn run_script_tests<'a>(
         .collect();
     let tests: Vec<String> = files
         .keys()
-        .filter(|p| p.ends_with(".test.ts") || p.ends_with(".test.js"))
+        .filter(|p| p.ends_with(".test.js"))
         .cloned()
         .collect();
     tests_on(&make_app, module, &Source::Files(Arc::new(files)), &tests)
@@ -530,4 +473,13 @@ fn tests_on(
     } else {
         Err(problems)
     }
+}
+
+/// Runs `f` with the calls into script modules on this thread not timed for `script.list`'s
+/// `interpreted_ms`: what measuring it costs is the difference.
+pub fn without_interpreted_timing<R>(f: impl FnOnce() -> R) -> R {
+    crate::timing::UNTIMED.set(true);
+    let r = f();
+    crate::timing::UNTIMED.set(false);
+    r
 }

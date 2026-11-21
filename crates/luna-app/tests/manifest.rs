@@ -13,7 +13,7 @@ script = \"turret.ts\"
 docs = \"docs\"
 provides.apis = { \"game.turret.v1\" = 2 }
 uses.apis = { \"luna.physics.query.v1\" = 0 }
-limits = { fuel_per_frame = 10_000_000, memory_mb = 16 }
+limits = { timeout_ms = 1250, memory_mb = 16 }
 
 [requires]
 \"luna.scene\" = \"*\"
@@ -30,10 +30,7 @@ fn requires_provides_and_uses_are_tables_keyed_by_name() {
     assert_eq!(m.requires["luna.physics"], "^0.1");
     assert_eq!(m.provides.apis["game.turret.v1"], 2);
     assert_eq!(m.uses.apis["luna.physics.query.v1"], 0);
-    assert_eq!(
-        (m.limits.fuel_per_frame, m.limits.memory_mb),
-        (10_000_000, 16)
-    );
+    assert_eq!((m.limits.timeout_ms, m.limits.memory_mb), (1250, 16));
     let built = ModuleManifest::new("game.turret", "0.1.0")
         .requires("luna.scene", "*")
         .requires("luna.physics", "^0.1")
@@ -48,7 +45,7 @@ fn requires_provides_and_uses_are_tables_keyed_by_name() {
     let json = r#"{"module": {"name": "game.turret", "version": "0.1.0", "script": "turret.ts",
         "docs": "docs", "provides": {"apis": {"game.turret.v1": 2}},
         "uses": {"apis": {"luna.physics.query.v1": 0}},
-        "limits": {"fuel_per_frame": 10000000, "memory_mb": 16}},
+        "limits": {"timeout_ms": 1250, "memory_mb": 16}},
         "requires": {"luna.scene": "*", "luna.physics": "^0.1"}}"#;
     assert_eq!(ModuleManifest::from_json(json, &builtin_tags()).unwrap(), m);
 }

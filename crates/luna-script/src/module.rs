@@ -17,7 +17,7 @@ use crate::source::{Program, Source};
 /// import, evaluates them in a fresh context on its backend and calls the entry module's `load()`;
 /// `unload` drops the context.
 pub struct ScriptModule {
-    /// From the sidecar, with `build = "script"` and a requirement on `luna.script`.
+    /// From `module.toml` or its JSON form, with a requirement on `luna.script`.
     manifest: ModuleManifest,
     source: Source,
     /// The entry file, relative to the module's directory.
@@ -36,8 +36,8 @@ pub struct ScriptModule {
 pub(crate) fn not_required(name: &str, import: &str) -> String {
     format!(
         "a script module imports only `luna`, its own files by relative paths and the contract \
-         modules of the modules it requires; `{name}` does not require `{import}` (add a \
-         `[requires {import}]` section, or use one of its API tables in `uses.apis`)"
+         modules of the modules it requires. `{name}` does not require `{import}` (add \
+         `\"{import}\"` to its `[requires]` table, or use one of its API tables in `uses.apis`)"
     )
 }
 
@@ -138,7 +138,6 @@ impl ScriptModule {
             ctx,
             owned: &mut self.owned,
             host: host.clone(),
-            source: &self.source,
             apis: Vec::new(),
             pending: Some(Vec::new()),
         };
@@ -164,25 +163,13 @@ impl ScriptModule {
             interpreted(&mut self.report, why);
         }
         if let Some((errors, readers)) = host.library.get().and_then(|l| l.enum_errors()) {
-            let r = &mut self.report;
-            r["enum_errors"] = json!(errors);
-            let functions = r["functions"].as_array_mut().into_iter().flatten();
-            let mut lost = 0;
-            for f in functions
-                .filter(|f| f["form"] == "compiled" && readers.iter().any(|key| f["key"] == *key))
-            {
-                lost += 1;
-                f["form"] = json!("interpreted");
-                f["reason"] = json!(errors[0]);
-            }
-            let compiled = r["compiled"].as_u64().unwrap_or(0) - lost;
-            r["compiled"] = json!(compiled);
-            r["interpreted"] = json!(r["interpreted"].as_u64().unwrap_or(0) + lost);
-            r["form"] = json!(if compiled > 0 {
-                "compiled"
-            } else {
-                "interpreted"
+            self.report["enum_errors"] = json!(errors);
+            demote(&mut self.report, |key| {
+                readers.contains(&key).then_some(errors[0].as_str())
             });
+        }
+        if let Some(differs) = host.library.get().map(|l| l.api_errors()) {
+            demote(&mut self.report, |key| differs.get(key).map(String::as_str));
         }
         host.set_apis(apis);
         let _ = host.boundary.set(ctx.boundary(owned));
@@ -219,14 +206,28 @@ impl ScriptModule {
 /// The module's compiled functions fall back to their source when the layouts differ.
 fn interpreted(r: &mut Value, why: &str) {
     r["library_error"] = json!(why);
-    let lost = r["compiled"].as_u64().unwrap_or(0);
-    r["interpreted"] = json!(r["interpreted"].as_u64().unwrap_or(0) + lost);
-    r["compiled"] = json!(0);
-    r["form"] = json!("interpreted");
+    demote(r, |_| Some(why));
+}
+
+/// Reports compiled functions whose runtime layout or bindings require interpreted execution.
+fn demote<'a>(r: &mut Value, why: impl Fn(&str) -> Option<&'a str>) {
     let functions = r["functions"].as_array_mut().into_iter().flatten();
+    let mut lost = 0;
     for f in functions.filter(|f| f["form"] == "compiled") {
+        let Some(reason) = f["key"].as_str().and_then(&why) else {
+            continue;
+        };
+        lost += 1;
         f["form"] = json!("interpreted");
-        f["reason"] = json!(why);
+        f["reason"] = json!(reason);
+    }
+    if lost > 0 {
+        let compiled = r["compiled"].as_u64().unwrap_or(0) - lost;
+        r["compiled"] = json!(compiled);
+        r["interpreted"] = json!(r["interpreted"].as_u64().unwrap_or(0) + lost);
+        if compiled == 0 {
+            r["form"] = json!("interpreted");
+        }
     }
 }
 
