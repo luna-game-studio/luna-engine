@@ -186,6 +186,42 @@ fn the_gameplay_behaviour_test_passes_with_game_combat_compiled() {
     assert!(luna_script::testing::compiled_calls() > before);
 }
 
+fn workspace() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Builds the hot combat module and installs it with its manifest as `combat.<ext>` in
+/// directory `dir`; returns the installed file.
+fn install_hot(dir: &str) -> PathBuf {
+    let target_dir = workspace().join("target/hot-modules/gameplay");
+    let mut cmd = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
+    cmd.current_dir(workspace())
+        .args([
+            "build",
+            "-q",
+            "-p",
+            "luna-example-hot-gameplay",
+            "--target-dir",
+        ])
+        .arg(&target_dir);
+    let built = cmd.status().expect("cargo runs");
+    assert!(built.success(), "building the hot module failed");
+    let built = target_dir.join("debug").join(format!(
+        "{}luna_example_hot_gameplay{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    ));
+    let dir = target_dir.join("installed").join(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let module = dir.join(format!("combat.{}", std::env::consts::DLL_EXTENSION));
+    std::fs::copy(built, &module).unwrap();
+    let manifest = workspace().join("examples/hot-gameplay/combat.luna");
+    std::fs::copy(manifest, module.with_extension("luna")).unwrap();
+    let docs = workspace().join("examples/hot-gameplay/docs");
+    luna_app::testing::install_docs(&docs, &dir.join("docs"));
+    module
+}
+
 #[test]
 fn the_native_hot_module_passes_the_damage_zone_behaviour() {
     let mut app = engine();
