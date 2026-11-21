@@ -5,6 +5,15 @@ use luna_app::{
 use luna_ecs::{Entity, component};
 use serde_json::{Value, json};
 
+#[test]
+fn script_limits_deserialize_a_deadline_and_heap_budget() {
+    let limits: luna_app::Limits =
+        serde_json::from_value(json!({ "timeout_ms": 250, "memory_mb": 32 })).unwrap();
+    assert_eq!((limits.timeout_ms, limits.memory_mb), (250, 32));
+    let defaults = luna_app::Limits::default();
+    assert_eq!((defaults.timeout_ms, defaults.memory_mb), (30_000, 64));
+}
+
 struct Named(&'static str, &'static [&'static str]);
 
 impl Module for Named {
@@ -59,7 +68,7 @@ fn modules_are_listed_and_toggled_through_capabilities() {
                 "uses": { "apis": [] }, "contract": null,
                 "grants": { "registry_write": [], "send": [], "invoke": [], "gpu": false,
                             "modules": false, "io_read": false, "io_write": false },
-                "limits": { "fuel_per_frame": 200_000_000, "memory_mb": 64 },
+                "limits": { "timeout_ms": 30_000, "memory_mb": 64 },
                 "docs": null, "plugin": null, "state": "enabled", "systems": [], "capabilities": [] })
     );
     assert_eq!(

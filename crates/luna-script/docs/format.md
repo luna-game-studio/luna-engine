@@ -10,23 +10,16 @@ script module or `script.eval`.
 
 1. Make `Intl.NumberFormat`, `Intl.DateTimeFormat`, `Intl.ListFormat` and the other
    formatters without a locale, or call `toLocaleString()`, `toLocaleUpperCase()` and
-   `localeCompare` without one: in a sandboxed module and in `script.eval` the locale is the
-   active language of `luna.i18n` (`i18n.language()`), and `en` in an App without that module.
-   A trusted module on the web runs on the browser's engine, whose default is the browser's
-   language: pass `i18n.language()` as the locale to format alike on every engine.
+   `localeCompare` without one. Natively the default is the active language of `luna.i18n`
+   (`i18n.language()`), or `en` in an App without that module. Web scripts use the browser's
+   default locale. Pass `i18n.language()` explicitly to use the game's language on either target.
 2. A language switch changes the default of objects made after it; an object keeps the locale
    it was made with. Make the formatters again when `LanguageChanged` comes, as text built in
    code is rebuilt.
-3. Give dates and times explicitly: scripts have no clock (`Date` is pruned, and
-   `DateTimeFormat.format()` without a date throws a `TypeError`), and the time zone is UTC
-   unless `timeZone` names another.
-4. Natively every locale has its data. A web build carries the data of its package's
-   `languages` and English, which `asset.pack` writes into the pack; a locale outside them falls
-   back to one it has (`en-GB`, when the package lists `en` alone, formats as `en`), and
-   `supportedLocalesOf` lists only those and their regions. Number and plural formats keep
-   every locale's data in a web build too. On the web `Intl.Segmenter` finds words by rules
-   alone: text without spaces between words (Chinese, Japanese, Thai) splits otherwise than
-   natively.
+3. Give dates and times explicitly. Native `DateTimeFormat.format()` requires a date and
+   defaults to UTC. Pass a `timeZone` explicitly to control it on either target.
+4. `supportedLocalesOf` reports the locales provided by V8 or the browser. Use
+   `luna.i18n` for the game's packed message tables.
 
 ## Example
 

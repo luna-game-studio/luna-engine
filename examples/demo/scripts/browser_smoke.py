@@ -17,12 +17,9 @@ searches the page's own docs
 are listed with `build: linked` and run, checks the example counter script module runs on
 the browser backend in its script realm, compiled from the library linked in (pruned globals,
 reload, a fault at its line,
-the 100k-row timing gate, `i18n.text` in a script module giving the Rust result), checks the typed tier (the typed functions of the counter, the orbit,
-`game.combat`, the gate and the heap fixture compiled by the page as WebAssembly: their tests, the
-orbit's snapshot hash and the heap fixture's rows against the interpreted run and the library
-linked into the module, and the 100k-row system and the heap fixture within 1.5 times that
-library's; and a page that refuses the WebAssembly, which runs them interpreted and says
-why), performs one step through `script.eval` (spawns a body, lets the page
+the 100k-row timing gate, `i18n.text` in a script module giving the Rust result), compares
+linked Rust libraries with the script backend, performs one step through `script.eval` (spawns
+a body, lets the page
 step, reads the body's position), renames the page with
 `platform.title.set`, drives the hidden text field (IME focus, inputmode, a composition, a paste, a
 forwarded key, the CSS cursor, surrounding text with an autocorrection, Ctrl + wheel zoom, a dropped file, a
@@ -602,19 +599,15 @@ GATE = "import('./pkg/luna_demo.js').then((m) => m.script_gate())"
 GROWTH = "import('./pkg/luna_demo.js').then((m) => m.script_memory_growth())"
 PATHS = "import('./pkg/luna_demo.js').then((m) => m.script_paths())"
 TESTS = "import('./pkg/luna_demo.js').then((m) => m.script_tests())"
-EVALS = "import('./pkg/luna_demo.js').then((m) => m.script_eval_on_luna_js())"
-# A date in Chinese through `script.eval`, and what native luna-js writes for it.
+EVALS = "import('./pkg/luna_demo.js').then((m) => m.script_eval_checks())"
 INTL_EVAL = 'return new Intl.DateTimeFormat("zh-CN", { dateStyle: "long", timeZone: "UTC" }).format(0);'
 INTL_TEXT = "1970年1月1日"
-# The status of a call that ran out of a limit (`luna_abi::status::LIMIT`).
-LIMIT = -6
-# The orbit's snapshot hash after 200 fixed steps of 300 bodies, as native luna-js gives it
-# (`a_platform_module_gives_the_same_snapshot_on_luna_js_natively_and_on_the_web`).
+# The orbit's snapshot hash after 200 fixed steps of 300 bodies.
 ORBIT_SNAPSHOT = "a3a1ebf4e222f6d8"
 I18N = "import('./pkg/luna_demo.js').then((m) => m.script_i18n())"
 # The example counter's, orbit's and gameplay module's two tests each and the mixed
-# module's in two forms, on the browser backend and on luna-js.
-SCRIPT_TESTS = 20
+# module's in two forms.
+SCRIPT_TESTS = 10
 # The mixed module's capability, by form: what its handler runs as, and what it returns.
 ARMOR = {form: {"handler": form, "taken": {"taken": 5}} for form in ("compiled", "interpreted")}
 
@@ -634,14 +627,9 @@ def check_script(bridge, browser):
     compiled from the library the project's modules link into the engine's module: it spawns a counter,
     steps it and scales it by the gain; the realm has no `Math.random` and `Date` while the
     page keeps them; a reload keeps the counter; a scaled value past u32 faults the module with
-    the position of its `throw` in `counter.js`; and it loads again. Then the 100k-row timing
-    gate runs in the page, beside the same system sandboxed on luna-js in the engine module;
-    a chunk's host calls and the engine's memory growing mid-chunk work on both; evals run on
-    luna-js, whose Intl formats from the pack's data as native luna-js does; `script.list` gives the
-    module's interpreted time per frame; and the example script modules' tests (the gameplay module
-    `game.combat`'s damage zone among them) run on the browser backend and on luna-js in the
-    engine module, where the `platform` orbit example's snapshot hash is the same on both and
-    the one native luna-js gives."""
+    the position of its `throw` in `counter.js`; and it loads again. The page then checks the
+    timing gate, host calls, memory growing mid-chunk, debugging evals and the example
+    script modules' tests."""
 
     def invoke(capability, args=None):
         err, body = bridge.invoke(capability, args)
@@ -719,63 +707,48 @@ def check_script(bridge, browser):
     report["gate"] = gate
     if gate.get("backend") != "browser" or not gate.get("x", 0) > 0 or gate["ms"] > GATE_MS:
         raise RuntimeError(f"100k-row script system in Chrome (gate {GATE_MS} ms): {gate}")
-    # The same system sandboxed on luna-js in the engine module: recorded, not gated.
-    luna = gate.get("luna") or {}
-    if luna.get("backend") != "luna" or not luna.get("x", 0) > 0:
-        raise RuntimeError(f"100k-row script system on luna-js in Chrome: {luna}")
-
-    # A host call that grows the engine's memory mid-chunk: the rows written after it land too,
-    # on the browser backend and sandboxed on luna-js.
+    # Rows written after a host call grows the engine's memory mid-chunk.
     grown = page_json(js(GROWTH))
     report["memory_growth"] = grown
-    if grown != {b: {"grew": True, "written": 1000} for b in ("browser", "luna")}:
+    if grown != {"grew": True, "written": 1000}:
         raise RuntimeError(f"a chunk's writes after the engine's memory grew: {grown}")
 
-    # Another script module's API entry from a chunk, events, a blob and a symbol's name, on the
-    # browser backend and sandboxed on luna-js.
+    # Another script module's API entry from a chunk, events, a blob and a symbol's name.
     paths = page_json(js(PATHS))
     report["paths"] = paths
     want = {"doubled": 42, "blob": 5, "named": 1}
-    for backend in ("browser", "luna"):
-        got = paths.get(backend) or {}
-        if any(got.get(k) != v for k, v in want.items()) or not got.get("events", 0) > 0 or got["events"] % 7:
-            raise RuntimeError(f"host calls on {backend}: {paths}")
+    events = paths.get("events", 0)
+    if any(paths.get(k) != v for k, v in want.items()) or not events > 0 or events % 7:
+        raise RuntimeError(f"host calls in Chrome: {paths}")
 
-    # Evals on luna-js give their values, and an eval out of fuel is LIMIT.
     evals = page_json(js(EVALS))
     report["evals"] = evals
-    limit = evals[2] if len(evals) == 3 and isinstance(evals[2], dict) else {}
-    out_of_fuel = limit.get("status") == LIMIT and limit.get("error", "").startswith("ran out of fuel")
-    if evals[:2] != [1, [1, 2, 3]] or not out_of_fuel:
-        raise RuntimeError(f"script.eval on luna-js: {evals}")
+    if evals.get("spawn") != {"value": [1, 2, 3], "logs": ["warn: spawned"]}:
+        raise RuntimeError(f"script.eval value and logs in Chrome: {evals}")
+    if evals.get("denied", {}).get("status") != -4:
+        raise RuntimeError(f"script.eval write grants in Chrome: {evals}")
+    if "a promise was still pending" not in evals.get("pending", {}).get("error", ""):
+        raise RuntimeError(f"script.eval awaiting a promise in Chrome: {evals}")
 
-    # Intl on luna-js in the engine module, from the data the pack holds for its languages: the
-    # text native luna-js gives (`a_blob_provider_serves_every_constructor_for_its_languages`).
     intl = invoke("script.eval", {"code": INTL_EVAL})["value"]
     report["intl"] = intl
     if intl != INTL_TEXT:
-        raise RuntimeError(f"Intl on luna-js in the engine module: {intl!r}, natively {INTL_TEXT!r}")
+        raise RuntimeError(f"Intl in Chrome: {intl!r}, expected {INTL_TEXT!r}")
 
-    # The example modules' own tests on the browser backend and on luna-js in the engine
-    # module (the gameplay module's damage zone, the mixed module `game.armor` compiled and
-    # interpreted; the orbit's checks the hash its bodies reach
-    # natively), and the `platform` orbit's snapshot hash the same on both.
-    # A script module's `i18n.text` on the browser backend: the Rust result, in English and in
-    # Chinese, as on luna-js.
     i18n = page_json(js(I18N))
     report["i18n"] = i18n
     want = [("en", "12,345 keys"), ("zh-CN", "12,345 把钥匙")]
-    for backend in ("browser", "luna"):
-        got = [(a.get("language"), a.get("text")) for a in i18n.get(backend, [])]
-        same = all(a.get("text") == a.get("rust") and a.get("languages") == ["en", "zh-CN"] for a in i18n[backend])
-        if got != want or not same or i18n[backend][0].get("backend") != backend:
-            raise RuntimeError(f"i18n.text in a script module on {backend}: {i18n}")
+    got = [(a.get("language"), a.get("text")) for a in i18n]
+    same = all(
+        a.get("text") == a.get("rust") and a.get("languages") == ["en", "zh-CN"]
+        and a.get("backend") == "browser" for a in i18n
+    )
+    if got != want or not same:
+        raise RuntimeError(f"i18n.text in Chrome: {i18n}")
 
     tests = page_json(js(TESTS))
     report["tests"] = tests
-    orbit = tests.get("orbit") or {}
-    hashes = {orbit.get(b) for b in ("browser", "luna")}
-    if tests.get("problems") or tests.get("ran") != SCRIPT_TESTS or hashes != {ORBIT_SNAPSHOT}:
+    if tests.get("problems") or tests.get("ran") != SCRIPT_TESTS or tests.get("orbit") != ORBIT_SNAPSHOT:
         raise RuntimeError(f"the example script modules' tests in Chrome: {tests}")
     # The mixed module: compiled, its TypeScript calls its Rust part in the library; interpreted,
     # through the binding, and the Rust part calls back through the trampoline.
@@ -788,110 +761,23 @@ EVAL_READ = """import { Transform } from "luna.scene";
 return luna.registry.get(%d, Transform).translation;"""
 
 
-# The typed tier's page checks: started, polled while the browser compiles the WebAssembly, read.
-JIT_START = "import('./pkg/luna_demo.js').then((m) => m.script_jit_start(%d))"
-JIT_POLL = "import('./pkg/luna_demo.js').then((m) => m.script_jit_poll())"
-JIT_FINISH = "import('./pkg/luna_demo.js').then((m) => m.script_jit_finish())"
-# The 100k-row system and the heap fixture through the typed tier in Chrome take at most this
-# many times what the same system compiled and linked into the module takes (Intel Core
-# i5-14490F).
-JIT_GATE = 1.5
-# The counter's, the orbit's and `game.combat`'s two tests each, on the browser backend and on
-# luna-js.
-JIT_TESTS = 12
-# The loads whose code is linked: the gate, the orbit, three Apps per example module and
-# backend for the tests, and the heap fixture.
-JIT_COMPILES = 1 + 1 + 3 * 3 * 2 + 1
-# A page whose `WebAssembly.compile` rejects, as under a content security policy without
-# 'wasm-unsafe-eval' (which would not let the engine module itself start, so the policy cannot
-# be the page's): the engine module loads by `instantiateStreaming`, the typed tier compiles.
-REFUSE = """WebAssembly.compile = () =>
-  Promise.reject(new WebAssembly.CompileError("refused by the page's content security policy"));
-"""
+COMPILED = "import('./pkg/luna_demo.js').then((m) => m.script_compiled())"
 
 
-def script_jit(browser):
-    """Runs the typed tier's page checks in `browser`'s page: what `script_jit_finish` gives."""
-
-    def js(code):
-        return browser.run("eval", code, timeout=120).strip()
-
-    # The gate (the page's first compile), the orbit (a later one), the Apps of the tests, the
-    # heap fixture.
-    for stage in range(4):
-        js(JIT_START % stage)
-        wait_for("the page compiling the typed tier's WebAssembly", 60, lambda: (js(JIT_POLL) == "true", None))
-    return page_json(js(JIT_FINISH))
-
-
-def check_script_jit(browser):
-    """The typed tier on the web: the page compiles the typed functions of the counter, the
-    orbit, `game.combat`, the gate and the heap fixture as WebAssembly (`script.list` counts
-    them `jit`); the counter's, the orbit's and `game.combat`'s tests pass with that code
-    linked; the orbit's snapshot hash and the hash of the heap fixture's rows (objects, an
-    array, a map, captures, a module cell and `try`) are the same through the typed tier, from
-    the library linked into the module and interpreted; and the 100k-row system and the heap
-    fixture through the typed tier take at most `JIT_GATE` times what the linked library
-    takes."""
-    r = script_jit(browser)
-    for name, l in r["lists"].items():
-        if not l or not l.get("jit", 0) > 0 or l.get("jit_error"):
-            raise RuntimeError(f"script.list of {name} with the typed tier: {l}")
-    tests = r["tests"]
-    if tests["problems"] or tests["ran"] != JIT_TESTS or not tests["calls"] > 0 or len(r["compile_ms"]) != JIT_COMPILES:
-        raise RuntimeError(f"the example modules' tests through the typed tier: {tests}; compiles linked: {r['compile_ms']}")
-    if len(set(r["orbit"].values())) != 1:
-        raise RuntimeError(f"the orbit's snapshot hash by form: {r['orbit']}")
-    jit, compiled = r["gate"]["jit"], r["gate"]["compiled"]
-    forms = (jit["listed"].get("form"), compiled["listed"].get("form"))
-    ratio = jit["ms"] / compiled["ms"]
-    if forms != ("jit", "compiled") or not jit["x"] > 0 or ratio > JIT_GATE:
-        raise RuntimeError(f"script_jit_gate: the typed tier {jit['ms']} ms, compiled {compiled['ms']} ms ({forms}); the gate is {JIT_GATE}x")
-    heap = r["heap"]
-    forms = tuple(heap[f]["listed"].get("form") for f in ("jit", "compiled", "interpreted"))
-    hashes = {f: heap[f]["hash"] for f in heap}
-    heap_ratio = heap["jit"]["ms"] / heap["compiled"]["ms"]
-    if forms != ("jit", "compiled", "interpreted") or len(set(hashes.values())) != 1 or heap_ratio > JIT_GATE:
-        raise RuntimeError(f"the heap fixture by form: {forms}, hashes {hashes}, the typed tier {heap['jit']['ms']} ms, compiled {heap['compiled']['ms']} ms; the gate is {JIT_GATE}x")
-    return {
-        # The page's first compile (the gate's) and a later one (the orbit's); the tests' Apps
-        # are 18 loads in one call, whose compiles wait for it to return.
-        "compile_ms": {"first": round(r["compile_ms"][0], 1), "later": round(r["compile_ms"][1], 1)},
-        "jit": {name: l["jit"] for name, l in r["lists"].items()},
-        "tests": tests,
-        "orbit": r["orbit"],
-        "gate": {"jit_ms": jit["ms"], "compiled_ms": compiled["ms"], "ratio": round(ratio, 3)},
-        "heap": {
-            "hash": hashes["jit"], "jit_ms": heap["jit"]["ms"], "compiled_ms": heap["compiled"]["ms"],
-            "interpreted_ms": heap["interpreted"]["ms"], "ratio": round(heap_ratio, 3),
-        },
-    }
-
-
-def check_script_jit_refused(browser):
-    """A page that refuses the typed tier's WebAssembly runs the same modules interpreted: the
-    load whose compile it refused says why in `script.list`'s `jit_error`, once: the modules
-    loaded after it are not given to the tier. The tests pass without compiled code and the
-    orbit's snapshot hash is the other forms'."""
-    r = script_jit(browser)
-    first = r["lists"]["gate"]
-    if first.get("jit") != 0 or first.get("form") != "interpreted" or "refused" not in (first.get("jit_error") or ""):
-        raise RuntimeError(f"script.list of the module whose WebAssembly the page refused: {first}")
-    later = {"orbit": r["lists"]["orbit"], "counter": r["lists"]["counter"], "after": r["after"]}
-    for name, l in later.items():
-        if not l or l.get("jit") is not None or l.get("jit_error") or l.get("error") or l.get("form") != "interpreted":
-            raise RuntimeError(f"script.list of {name}, loaded after the page refused the typed tier: {l}")
-    tests = r["tests"]
-    if tests["problems"] or tests["ran"] != JIT_TESTS or tests["calls"] != 0:
-        raise RuntimeError(f"the counter's and the orbit's tests in a page that refuses WebAssembly: {tests}")
-    if len(set(r["orbit"].values())) != 1:
-        raise RuntimeError(f"the orbit's snapshot hash by form: {r['orbit']}")
-    return {"jit_error": first["jit_error"], "later": {name: l.get("form") for name, l in later.items()}}
+def check_script_compiled(browser):
+    result = page_json(browser.run("eval", COMPILED, timeout=120).strip())
+    if len(set(result["orbit"].values())) != 1:
+        raise RuntimeError(f"the orbit's snapshot hash by form: {result['orbit']}")
+    if result["gate"]["listed"].get("form") != "compiled" or not result["gate"]["x"] > 0:
+        raise RuntimeError(f"the linked gate library: {result['gate']}")
+    compiled, interpreted = (result["heap"][form] for form in ("compiled", "interpreted"))
+    if (compiled["form"], interpreted["form"]) != ("compiled", "interpreted") or compiled["hash"] != interpreted["hash"]:
+        raise RuntimeError(f"the heap fixture by form: {result['heap']}")
+    return result
 
 
 def check_eval(bridge):
-    """One step through `script.eval` on luna-js in the engine module, as an agent scripts
-    the engine: spawn a body, let the page step, read its position back."""
+    """Spawn a body with `script.eval`, let the page step and read its position back."""
     body = spawn_body(bridge, {"kind": "sphere", "radius": 0.4}, [-6.0, 10.0, -2.0])
 
     def fallen():
@@ -971,17 +857,9 @@ def main():
     hang = out / "hang-request-adapter.js"
     hang.write_text("if (navigator.gpu) navigator.gpu.requestAdapter = () => new Promise(() => {});\n")
     no_gpu = Browser("no-gpu", args.chrome_args, headed, hang)
-    refuse = out / "refuse-wasm-compile.js"
-    refuse.write_text(REFUSE)
-    refused = Browser("refused", args.chrome_args, headed, refuse)
-
     def script_checks():
         report["script"] = check_script(bridge, browser)
-        report["script_jit"] = check_script_jit(browser)
-        # A page of its own, which the bridge does not speak to.
-        refused.run("open", url.split("?")[0])
-        report["script_jit_refused"] = check_script_jit_refused(refused)
-        refused.close()
+        report["script_compiled"] = check_script_compiled(browser)
 
     report = {}
     try:
@@ -1145,7 +1023,6 @@ def main():
     finally:
         browser.close()
         no_gpu.close()
-        refused.close()
         bridge.close()
         server.shutdown()
     print(json.dumps(report, indent=2))

@@ -1,18 +1,12 @@
 //! `luna.script`: the script host. It adds JavaScript script modules as child modules that
 //! require it; each registers its components, channels, systems and capabilities
-//! through the `luna` runtime, trusted or sandboxed (fuel, memory and stack limits) as the App's
-//! policy in `ScriptSettings` says: sandboxed ones on `luna-js`, trusted ones on the browser's
-//! JS engine in the web build, else on `luna-js`.
-//! It reads JavaScript only, with `luna-js`'s parser; an author's TypeScript is compiled by the
+//! through the `luna` runtime. V8 runs native scripts, with deadlines and a heap limit for
+//! sandboxed modules. The web build uses the browser's JS engine for trusted scripts.
+//! Its parser reads JavaScript. An author's TypeScript is compiled by the
 //! author's tool, and its source map names the TypeScript's positions. Scripts import other
 //! modules' data and API tables through generated contract modules, and [`declarations`]
 //! gives editors the TypeScript declarations of both. Agents run code against
 //! the engine with `script.eval` and read the declarations with `script.describe`.
-//!
-//! The typed tier is the feature `jit`. `cargo test -p luna-script` tests the build without
-//! it; `cargo test -p luna-script --features jit` runs the tier's tests, as the workspace's
-//! test runs do (`luna-tsc` turns the feature on).
-
 // The contract-only build compiles the module's code without its `Module` impl.
 #![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
 
@@ -28,17 +22,16 @@ mod eval;
 mod host;
 mod inline;
 mod library;
-mod luna;
 mod module;
 mod raw;
 mod replica;
 mod source;
 mod sourcemap;
 pub mod testing;
-#[cfg(feature = "jit")]
-mod tier;
 mod timing;
 mod transform;
+#[cfg(not(target_arch = "wasm32"))]
+mod v8;
 #[cfg(not(target_arch = "wasm32"))]
 mod watch;
 #[cfg(target_arch = "wasm32")]
@@ -60,7 +53,7 @@ pub use backend::Backend;
 #[cfg(not(target_arch = "wasm32"))]
 pub use dts::LIB_LUNA_D_TS;
 pub use dts::{LUNA_D_TS, contract_declarations, declarations};
-pub use library::{Form, LIBRARIES, Library, add_library, set_form, set_jit};
+pub use library::{Form, LIBRARIES, Library, add_library, set_form};
 pub use module::ScriptModule;
 use source::Source;
 pub use transform::{Transformed, transform};
@@ -83,18 +76,10 @@ pub const TRUST_OWN: u32 = 0;
 /// nor the `io_write` grant.
 pub const TRUST_NONE: u32 = 1;
 
-/// The build decides whether trusted script modules use the typed tier: builds with debug
-/// assertions do.
-pub const JIT_BY_BUILD: u32 = 0;
-/// Trusted script modules use the typed tier, in a build that carries it.
-pub const JIT_ON: u32 = 1;
-/// No script module uses the typed tier.
-pub const JIT_OFF: u32 = 2;
-
 luna_ecs::component! {
     /// How `luna.script` runs script modules, on its singleton: `trust` is [`TRUST_OWN`] or
-    /// [`TRUST_NONE`], read when a script module is added; `eval` is 0 (off) or 1; `jit` is
-    /// [`JIT_BY_BUILD`], [`JIT_ON`] or [`JIT_OFF`], read when a script module loads;
+    /// [`TRUST_NONE`], read when a script module is added; `eval` is 0 (off) or 1.
+    /// `jit` remains in the component layout for existing projects.
     /// `watch_ms` is how often, natively, the files of loaded trusted script modules are
     /// looked at for a save that reloads their module (0, the default, never).
     pub struct ScriptSettings {
@@ -110,7 +95,7 @@ impl Default for ScriptSettings {
         ScriptSettings {
             trust: TRUST_OWN,
             eval: 0,
-            jit: JIT_BY_BUILD,
+            jit: 0,
             watch_ms: 0,
         }
     }
@@ -134,16 +119,12 @@ impl Module for ScriptHost {
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let e = ctx.singleton();
-        let later = Arc::new(Later::default());
-        LATERS.set(ctx.registry(), &later);
         let timings = Arc::new(timing::Timings::default());
         timing::serve(ctx.registry(), &timings);
         let desc = luna_ecs::SystemDesc::new("luna.script.timing", luna_ecs::Stage::Last);
         ctx.system(desc, move |_, _: &mut luna_ecs::QueryState<()>| {
             timing::end_frame(&timings)
         })?;
-        let intl = Arc::new(IntlData::default());
-        INTL_DATA.set(ctx.registry(), &intl);
         let registry = ctx.registry();
         registry.register::<ScriptSettings>();
         registry.register_blob(SCRIPTS);
@@ -154,10 +135,6 @@ impl Module for ScriptHost {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let min_stack = std::env::var("RUST_MIN_STACK").ok();
-            if let Some(why) = luna::stack_warning(min_stack.as_deref()) {
-                eprintln!("luna.script: {why}");
-            }
             let watch = Arc::new(std::sync::Mutex::new(watch::Watch::default()));
             watch::serve(ctx.registry(), &watch);
             let desc = luna_ecs::SystemDesc {
@@ -165,26 +142,14 @@ impl Module for ScriptHost {
                 ..luna_ecs::SystemDesc::new(watch::WATCH, luna_ecs::Stage::Last)
             };
             ctx.system(desc, move |registry, _: &mut luna_ecs::QueryState<()>| {
-                recorded(registry, &later);
                 watch::poll(registry, &watch)
-            })?;
-        }
-        // Nothing is watched there; a typed-tier compile that failed is still recorded.
-        #[cfg(all(target_arch = "wasm32", feature = "jit"))]
-        {
-            let desc = luna_ecs::SystemDesc {
-                exclusive: true,
-                ..luna_ecs::SystemDesc::new("luna.script.tier", luna_ecs::Stage::Last)
-            };
-            ctx.system(desc, move |registry, _: &mut luna_ecs::QueryState<()>| {
-                recorded(registry, &later)
             })?;
         }
         ctx.capability(
             CapabilityDesc {
                 title: "Load script module".into(),
                 summary: "Adds the script module whose manifest is `path` and enables it.".into(),
-                description: r#"`path` is the module's `.luna` manifest (kind `module`); the entry file is the one its `script` key names, a path inside the module's directory (the manifest refuses one outside it), else its stem with `.js` beside it. luna loads JavaScript only: a `.ts` file is a load error that says to compile it with the author's tool (tsc, esbuild, swc, …). A `.js` file runs as written, and when a tool built it and left its source map (a `//# sourceMappingURL=` comment naming a file beside it, or an inline `data:` URL), errors name positions in the file the tool built it from. Imports are `luna`, relative paths inside the module's directory (the path as written, or with `.js` added), and the contract modules of the modules it requires (a `[requires]` section, or a provider of an API table in `uses.apis`), named after them: `import { Transform } from "luna.scene"` gives the handles of that module's components and channels and its API tables. The module requires `luna.script`, so disabling the host suspends it. A module that fails to load stays registered and disabled, and `script.list` shows the error with its file, line and column. It runs on luna-js, or trusted in the web build on the browser's JS engine, and is sandboxed when `ScriptSettings.trust` is 1. Errors: `NOT_FOUND`: `luna.script` is not enabled; `FAILED`: the files do not read or the module fails to load."#
+                description: r#"`path` is the module's `.luna` manifest (kind `module`); the entry file is the one its `script` key names, a path inside the module's directory (the manifest refuses one outside it), else its stem with `.js` beside it. luna loads JavaScript only: a `.ts` file is a load error that says to compile it with the author's tool (tsc, esbuild, swc, …). A `.js` file runs as written, and when a tool built it and left its source map (a `//# sourceMappingURL=` comment naming a file beside it, or an inline `data:` URL), errors name positions in the file the tool built it from. Imports are `luna`, relative paths inside the module's directory (the path as written, or with `.js` added), and the contract modules of the modules it requires (a `[requires]` section, or a provider of an API table in `uses.apis`), named after them: `import { Transform } from "luna.scene"` gives the handles of that module's components and channels and its API tables. The module requires `luna.script`, so disabling the host suspends it. A module that fails to load stays registered and disabled, and `script.list` shows the error with its file, line and column. Native modules run on V8, with limits when `ScriptSettings.trust` is 1. The web build runs trusted modules on the browser's JavaScript engine. Errors: `NOT_FOUND`: `luna.script` is not enabled; `FAILED`: the files do not read or the module fails to load."#
                     .into(),
                 keywords: vec![
                     "script".into(),
@@ -217,9 +182,9 @@ impl Module for ScriptHost {
             CapabilityDesc {
                 title: "List script modules".into(),
                 summary: "Lists the script modules with their state, backend, trust, entry \
-                          file, last error and form (compiled, jit or interpreted)."
+                          file, last error and form (compiled or interpreted)."
                     .into(),
-                description: r#"Each item: `name`, `state` (enabled, disabled, faulted, suspended), `entry`, `backend` (`luna`; `browser` for a trusted module in the web build), `trust` (`own` or `none`), `error`: why the last load failed or why the module faulted, with the script's file, line, column and stack, or null, `form` (`compiled` when its library linked a function, else `jit` when the typed tier compiles one, else `interpreted`) and `library` (the library's path, or the module's name for a library linked into the binary; null without one). With a library it also gives `shadow` (the copy of the library file the module runs with, while it runs with code from it), `build`, how many functions are `compiled`, `interpreted` and `stale` (compiled by a library that was built from other files than the module's: any edit of any file makes every function of the library stale until it is built again), and `library_error`: why the library links nothing (a sandboxing App, another module's library, a layout that changed, a stale library, a CPU level this CPU lacks). A module the App names a library for that this build does not have gives `library_error` with `library` null. `capture_mismatches` is there when calls of a compiled helper ran its interpreted body because its captures could not be read or were not of the types it was compiled for: per helper its `key`, the `calls` and the last `reason`. `enum_errors` is there when an enum's object was not the constants the library holds for it once the module's files had run: its readers run interpreted. `source_map_error` is there when the source map a `.js` file names (a `//# sourceMappingURL=` comment: a file beside it, or an inline `data:` URL) could not be read or does not parse: the map is ignored, and positions in that file are the JavaScript's. A module that uses the typed tier gives how many functions are `jit` (compiled in memory at load; they run interpreted until their code lands at a frame boundary) and `interpreted`, and `jit_error`: why the typed tier compiles nothing, or why its code did not arrive (the functions it counted are then counted as interpreted). `interpreted_ms` is the median, over the module's last 120 frames, of the milliseconds a frame spends in its interpreted code (less what that code spends in compiled or typed-tier functions it calls, plus what compiled code spends calling back into it), timed by the host; 0 before a frame ends, null for a sandboxed module, and left out of what a script gets from `script.list` and of the copy of a queued `script.list`'s result on the `InvokeResult` channel (an agent's reply through the agent link has it). See `op.script.untyped_time`."#
+                description: r#"Each item: `name`, `state` (enabled, disabled, faulted, suspended), `entry`, `backend` (`v8` natively or `browser` on the web), `trust` (`own` or `none`), `error`: why the last load failed or why the module faulted, with the script's file, line, column and stack, or null, `form` (`compiled` when its library linked a function, otherwise `interpreted`) and `library` (the library's path, or the module's name for a library linked into the binary; null without one). With a library it also gives `shadow` (the copy of the library file the module runs with, while it runs with code from it), `build`, how many functions are `compiled`, `interpreted` and `stale` (compiled by a library that was built from other files than the module's: any edit of any file makes every function of the library stale until it is built again), and `library_error`: why the library links nothing (a sandboxing App, another module's library, a layout that changed, a stale library, a CPU level this CPU lacks). A module the App names a library for that this build does not have gives `library_error` with `library` null. `capture_mismatches` is there when calls of a compiled helper ran its interpreted body because its captures could not be read or were not of the types it was compiled for: per helper its `key`, the `calls` and the last `reason`. `enum_errors` is there when an enum's object was not the constants the library holds for it once the module's files had run: its readers run interpreted. `source_map_error` is there when the source map a `.js` file names (a `//# sourceMappingURL=` comment: a file beside it, or an inline `data:` URL) could not be read or does not parse: the map is ignored, and positions in that file are the JavaScript's. `interpreted_ms` is the median, over the module's last 120 frames, of the milliseconds a frame spends in its interpreted code (less what that code spends in compiled functions it calls, plus what compiled code spends calling back into it), timed by the host; 0 before a frame ends, null for a sandboxed module, and left out of what a script gets from `script.list` and of the copy of a queued `script.list`'s result on the `InvokeResult` channel (an agent's reply through the agent link has it). See `op.script.untyped_time`."#
                     .into(),
                 keywords: vec!["script".into(), "error".into(), "fault".into()],
                 idempotent: true,
@@ -244,10 +209,10 @@ impl Module for ScriptHost {
         ctx.capability(
             CapabilityDesc {
                 title: "Run script".into(),
-                summary: "Runs JavaScript against the engine now, sandboxed, and returns its \
+                summary: "Runs JavaScript against the engine in a fresh context and returns its \
                           value and console lines."
                     .into(),
-                description: r#"Refused (`DENIED`) until `eval` of `luna-script::ScriptSettings` on the `luna.script` singleton is 1. `code` is JavaScript, the body of an async function: `return` gives the value and `await` works within the call. It runs between frames on luna-js in a fresh context, natively and in the browser alike, with the globals of script modules (no `Date`, `Math.random` or `eval`).
+                description: r#"Refused (`DENIED`) until `eval` of `luna-script::ScriptSettings` on the `luna.script` singleton is 1. `code` is the JavaScript body of a function. Use `return` to give its value. Code runs between frames in a fresh context with the globals of script modules. Native eval runs on V8 and may `await` work that settles within the call. Web eval runs synchronously in the browser's script realm.
 
 It may import `luna` and the contract module of any of the App's modules (enabled, disabled or faulted, so an agent can repair a module's data before enabling it again), named after the module (`import { Transform } from "luna.scene"`), and gets `luna`:
 
@@ -258,9 +223,9 @@ It may import `luna` and the contract module of any of the App's modules (enable
 
 Grants: `grants` (a manifest's `grants`: `registry_write` and `send` by owner module and channel, `invoke` by capability area, `*` for all) intersected with the policy's eval grants, the blob `luna-script::eval_grants`; without `grants`, the policy's. Writes to outputs and managed components are refused as for every module.
 
-Limits: `fuel` units of `luna-js`'s fuel (default 50,000,000) and `memory_mb` (default 64); out of either it ends with `LIMIT`, and writes made before stay. The result is `{ value, logs }`: `value` is `JSON.stringify` of what the code returned (entities are numbers, BigInts strings, `undefined` null); `logs` holds the first 1,000 `console` lines (`warn: ` and `error: ` lines prefixed). An exception fails the call with its message and the code's line; a thrown `luna.Status` fails it with that status.
+Native eval applies `timeout_ms` (default 60,000) and `memory_mb` (default 64) to the V8 call. Browser eval uses the browser's execution limits. The source parsing budget uses `memory_mb` on either target. A reached limit ends the call with `LIMIT`. Writes made before that stay. The result is `{ value, logs }`: `value` is `JSON.stringify` of what the code returned (entities are numbers, BigInts strings, `undefined` null); `logs` holds the first 1,000 `console` lines (`warn: ` and `error: ` lines prefixed). An exception fails the call with its message and the code's line; a thrown `luna.Status` fails it with that status.
 
-Errors: `DENIED`: eval is off, or the code writes, sends or invokes outside its grants; `INVALID`: a syntax error, an import of a module that is not enabled, or bad arguments of a host call; `LIMIT`: it ran out of fuel or memory; `PANIC`: the code threw an exception."#
+Errors: `DENIED`: eval is off, or the code writes, sends or invokes outside its grants; `INVALID`: a syntax error, an import of a module that is not enabled, or bad arguments of a host call; `LIMIT`: a deadline or memory limit was reached; `PANIC`: the code threw an exception."#
                     .into(),
                 keywords: vec![
                     "script".into(),
@@ -274,11 +239,11 @@ Errors: `DENIED`: eval is off, or the code writes, sends or invokes outside its 
                 input_schema: json!({
                     "type": "object",
                     "properties": {
-                        "code": { "type": "string", "description": "The body of an async function." },
-                        "fuel": { "type": "integer", "minimum": 1, "default": 50_000_000,
-                                  "description": "Units of `luna-js`'s fuel it may spend." },
+                        "code": { "type": "string", "description": "The body of a JavaScript function. Native eval supports await." },
+                        "timeout_ms": { "type": "integer", "minimum": 1, "default": 60_000,
+                                        "description": "Native V8 execution deadline in milliseconds." },
                         "memory_mb": { "type": "integer", "minimum": 1, "default": 64,
-                                       "description": "Its heap limit." },
+                                       "description": "Source parsing budget and native V8 heap limit in MiB." },
                         "grants": { "type": "object", "description": "The grants it asks for, within the policy's." },
                     },
                     "required": ["code"],
@@ -304,11 +269,7 @@ Errors: `DENIED`: eval is off, or the code writes, sends or invokes outside its 
                 docs: vec!["script.describe".into(), "op.script.agent".into()],
                 ..CapabilityDesc::new(eval::ID, Effects::Destructive)
             },
-            // The capability holds the App's Intl data for as long as the module is loaded.
-            move |app, args| {
-                let _ = &intl;
-                eval::run(app, args)
-            },
+            eval::run,
         )?;
         ctx.capability(
             CapabilityDesc {
@@ -316,7 +277,7 @@ Errors: `DENIED`: eval is off, or the code writes, sends or invokes outside its 
                 summary: "Returns the TypeScript declarations of a module, API table, component \
                           or channel for script.eval, or of `luna` itself."
                     .into(),
-                description: r#"Give one of `module` (the contract module of an enabled module: its components, channels and API tables), `api` (one table by name), `component` or `channel` (by full name). The result's `declarations` is TypeScript, the reference for names and types, headed by how `script.eval` code (JavaScript) imports the item; `docs` lists each declared item's doc entry id, summary and `eval` examples. With no argument it returns `luna.d.ts`, the declarations of the `luna` module, whose `EvalLuna` is what `script.eval` code gets as `luna`. For a script module loaded with a library or through the typed tier, `functions` lists each of its functions with `key`, `at` (file:line:column), `form` (`compiled`, `jit`, `interpreted` or `stale`), `reason` and `detail`. An interpreted function's `reason` is why the build left it so (`construct`, `unsound`, `polymorphic`, `untyped_result`, `capture` or `parallel_cell`) and its `detail` says what in it (`captures 'names', an array`); a function added since the library was built, and a stale one, have a null `reason` and a `detail` that says so. Errors: `NOT_FOUND`: no enabled module has the named module, table, component or channel; `INVALID`: more than one of `module`, `api`, `component` and `channel` is given."#
+                description: r#"Give one of `module` (the contract module of an enabled module: its components, channels and API tables), `api` (one table by name), `component` or `channel` (by full name). The result's `declarations` is TypeScript, the reference for names and types, headed by how `script.eval` code (JavaScript) imports the item; `docs` lists each declared item's doc entry id, summary and `eval` examples. With no argument it returns `luna.d.ts`, the declarations of the `luna` module, whose `EvalLuna` is what `script.eval` code gets as `luna`. For a script module loaded with a library, `functions` lists each of its functions with `key`, `at` (file:line:column), `form` (`compiled`, `interpreted` or `stale`), `reason` and `detail`. An interpreted function's `reason` is why the build left it so (`construct`, `unsound`, `polymorphic`, `untyped_result`, `capture` or `parallel_cell`) and its `detail` says what in it (`captures 'names', an array`); a function added since the library was built, and a stale one, have a null `reason` and a `detail` that says so. Errors: `NOT_FOUND`: no enabled module has the named module, table, component or channel; `INVALID`: more than one of `module`, `api`, `component` and `channel` is given."#
                     .into(),
                 keywords: vec![
                     "script".into(),
@@ -357,46 +318,6 @@ Errors: `DENIED`: eval is off, or the code writes, sends or invokes outside its 
         Ok(())
     }
 }
-
-/// The Intl data the project's packs hold for a web build's languages, which its scripts'
-/// `luna-js` runtimes read in place of the compiled data; `None` without it, or when it does
-/// not read. Read once for the file where it is: every runtime shares it.
-pub fn intl_data(registry: &Registry) -> Option<Arc<luna_js::intl::Data>> {
-    let source = luna_scene::project_file_source(registry, luna_scene::INTL_DATA)?;
-    let cache = INTL_DATA.get(registry);
-    let mut cached = cache.as_ref().map(|cache| {
-        cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    });
-    if let Some(Some((from, data))) = cached.as_deref()
-        && *from == source
-    {
-        return data.clone();
-    }
-    let files = luna_scene::project_files(registry, "intl/");
-    let (_, bytes) = files
-        .into_iter()
-        .find(|(p, _)| p == luna_scene::INTL_DATA)?;
-    let data = match luna_js::intl::Data::from_blob(bytes) {
-        Ok(data) => Some(Arc::new(data)),
-        Err(why) => {
-            eprintln!("luna.script: {}: {why}", luna_scene::INTL_DATA);
-            None
-        }
-    };
-    if let Some(cached) = cached.as_deref_mut() {
-        *cached = Some((source, data.clone()));
-    }
-    data
-}
-
-/// The Intl data an App's scripts read, and where it was read from.
-type IntlData =
-    std::sync::Mutex<Option<(luna_scene::FileSource, Option<Arc<luna_js::intl::Data>>)>>;
-
-/// The Intl data of each App's script host, found from its Registry.
-static INTL_DATA: luna_app::ModuleCache<IntlData> = luna_app::ModuleCache::new();
 
 /// The script host's settings, the defaults while it has none.
 pub fn settings(registry: &Registry) -> ScriptSettings {
@@ -488,38 +409,6 @@ pub(crate) fn record(registry: &mut Registry, module: &str, status: Value) {
     registry.set_blob(host, blob, bytes);
 }
 
-/// Statuses of an App's script modules that changed at a frame's start, where no Registry is
-/// at hand: the host's system keeps them at the frame's end ([`recorded`]).
-pub(crate) type Later = std::sync::Mutex<Vec<(String, Value)>>;
-
-/// The statuses kept for the frame's end of each App's script host, found from its Registry.
-static LATERS: luna_app::ModuleCache<Later> = luna_app::ModuleCache::new();
-
-/// The queue of statuses kept for the frame's end of `registry`'s App.
-pub(crate) fn later(registry: &Registry) -> Option<Arc<Later>> {
-    LATERS.get(registry)
-}
-
-/// Keeps the statuses queued in `later`, each under the error its module shows now.
-#[cfg_attr(
-    not(any(not(target_arch = "wasm32"), feature = "jit")),
-    allow(dead_code)
-)]
-fn recorded(registry: &mut Registry, later: &Later) {
-    let queued = std::mem::take(&mut *later.lock().unwrap());
-    for (module, mut status) in queued {
-        let known = registry
-            .find_singleton(MODULE)
-            .zip(registry.blob_id(SCRIPTS));
-        let blob = known.and_then(|(e, b)| registry.blob(e, b));
-        let all: Option<Value> = blob.and_then(|b| serde_json::from_slice(b).ok());
-        if let Some(old) = all.filter(|a| a[&module].is_object()) {
-            status["error"] = old[&module]["error"].clone();
-            record(registry, &module, status);
-        }
-    }
-}
-
 /// Makes `why` the error `script.list` shows of module `module`, whatever else it shows.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn record_error(registry: &mut Registry, module: &str, why: String) {
@@ -565,39 +454,4 @@ fn list(app: &App) -> Vec<Value> {
             v
         })
         .collect()
-}
-
-#[cfg(all(test, feature = "module", not(target_arch = "wasm32")))]
-mod tests {
-    use super::*;
-
-    /// The status `registry`'s App lists of script module `module`.
-    fn status(registry: &Registry, module: &str) -> Value {
-        let known = registry
-            .find_singleton(MODULE)
-            .zip(registry.blob_id(SCRIPTS));
-        let blob = known.and_then(|(e, b)| registry.blob(e, b)).unwrap();
-        serde_json::from_slice::<Value>(blob).unwrap()[module].clone()
-    }
-
-    #[test]
-    fn a_status_a_frame_s_start_changes_is_kept_by_its_own_app_only() {
-        let app = || {
-            let mut app = App::new();
-            app.add_module(ScriptHost).unwrap();
-            record(&mut app.registry, "t.same", json!({ "error": "" }));
-            app
-        };
-        let (mut a, mut b) = (app(), app());
-        let changed = json!({ "jit_error": "refused", "error": "" });
-        later(&a.registry)
-            .unwrap()
-            .lock()
-            .unwrap()
-            .push(("t.same".into(), changed.clone()));
-        b.update();
-        assert_eq!(status(&b.registry, "t.same"), json!({ "error": "" }));
-        a.update();
-        assert_eq!(status(&a.registry, "t.same"), changed);
-    }
 }

@@ -1211,7 +1211,6 @@ fn cooking_collects_the_main_scene_and_everything_it_references() {
     assert_eq!(
         kinds,
         [
-            ("intl/data.postcard", "intl"),
             ("modules/m/m.js", "raw"),
             ("modules/m/m.luna", "module"),
             ("project.luna", "project"),
@@ -1219,7 +1218,7 @@ fn cooking_collects_the_main_scene_and_everything_it_references() {
             ("scenes/main.scene.toml", "scene"),
             ("lines/one.line.toml", "line"),
         ],
-        "the main scene, what it references, the project and its module, Intl's data; no docs"
+        "the main scene, what it references, the project and its module"
     );
     assert_eq!(pack.get(id("2jcsb9g1a3")).unwrap().path, "a.txt");
     assert_eq!(imported, ["a.txt"]);

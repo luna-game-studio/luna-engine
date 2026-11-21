@@ -1,7 +1,7 @@
 //! `luna-module`: builds the libraries of a project's compiled script modules. It loads the
 //! project headless first, as `luna-asset` does, so every module writes its contract file and
-//! a script's types come from those files; then natively each compiled module becomes a shared
-//! library of its own, and for the web one crate, `luna-project-modules`, links them all.
+//! a script's types come from those files. A native build can make shared libraries or use
+//! the crate the web build uses, `luna-project-modules`, to link them into the game.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -13,7 +13,7 @@ use crate::{Linked, Project};
 
 const USAGE: &str = "usage: luna-module [--project <project.luna>] <command>
 commands:
-  build [--web] [--release] [<module>...]   build the project's compiled modules
+  build [--web|--linked] [--release] [<module>...]   build the project's compiled modules
   report <module>                          print a module's last build report
   new <js|ts> <name> [--addon]             write a new module's files and list it";
 
@@ -36,14 +36,22 @@ pub fn module_tool(args: &[String], project: &Path, linked: &Linked) -> ExitCode
             let flag = |f: &str| args.iter().any(|a| a == f);
             let modules = args[1..].iter().map(String::as_str);
             let modules = modules.filter(|a| !a.starts_with("--")).collect();
-            let unknown = args[1..]
-                .iter()
-                .find(|a| a.starts_with("--") && !["--web", "--release"].contains(&a.as_str()));
+            let unknown = args[1..].iter().find(|a| {
+                a.starts_with("--") && !["--web", "--linked", "--release"].contains(&a.as_str())
+            });
             if unknown.is_some() {
                 eprintln!("{USAGE}");
                 return ExitCode::from(2);
             }
-            build(&path, linked, flag("--web"), flag("--release"), modules)
+            let web = flag("--web");
+            build(
+                &path,
+                linked,
+                web,
+                web || flag("--linked"),
+                flag("--release"),
+                modules,
+            )
         }
         Some("report") if args.len() == 2 => report(&path, &args[1]),
         Some("new") if (3..=4).contains(&args.len()) => {
@@ -123,26 +131,29 @@ fn build(
     path: &Path,
     linked: &Linked,
     web: bool,
+    static_link: bool,
     release: bool,
     only: Vec<&str>,
 ) -> Result<(), String> {
-    let mut project = Project::open(path)?;
-    if !project.packs.is_empty() {
+    if path.extension().is_some_and(|ext| ext == "lpk") {
         return Err("a packaged build's project has no modules to build".into());
     }
+    let profile = if release { "release" } else { "debug" };
+    let mut project = if web {
+        Project::open(path)?
+    } else {
+        Project::open_for_native_build(path, profile)?
+    };
     project.root = std::path::absolute(&project.root).map_err(|e| e.to_string())?;
     project.keep_going = true;
     let root = project.root.clone();
 
-    let profile = if release { "release" } else { "debug" };
-    let mut tags = vec![if web { "web" } else { "native" }];
-    let os = std::env::consts::OS;
-    if !web && ["linux", "windows", "macos"].contains(&os) {
-        tags.push(os);
-    }
-    tags.push(profile);
-    let sections = project.module_sections_for(&tags)?;
-    let cpu = project.cpu_for(&tags)?;
+    let (sections, cpu) = if web {
+        let tags = ["web", profile];
+        (project.module_sections_for(&tags)?, project.cpu_for(&tags)?)
+    } else {
+        (project.module_sections.clone(), project.cpu.clone())
+    };
     if let Some(m) = only
         .iter()
         .find(|m| !sections.iter().any(|s| s.name == **m))
@@ -177,24 +188,26 @@ fn build(
             luna_tsc::sources(&manifest).map_err(|e| format!("`{}`: {e}", t.section.name))?;
         Ok(sources.imports)
     };
-    // The script modules luna-module compiles itself: those asked for, and on the web any
+    // The script modules luna-module compiles itself: those asked for, and in a linked build any
     // other the list links whose compiled functions are not written yet.
     let compiled: Vec<&Target> = (targets.iter())
         .filter(|t| !t.krate)
-        .filter(|t| chosen(t) || (web && !t.generated(&root).join("luna_compiled.rs").is_file()))
+        .filter(|t| {
+            chosen(t) || (static_link && !t.generated(&root).join("luna_compiled.rs").is_file())
+        })
         .collect();
     let mut imported = Vec::new();
     for t in &compiled {
         imported.extend(imports(t)?);
     }
     // Module crates load from their libraries, so they are built first: then the App that
-    // types the rest has them, and their contracts. The web build compiles them itself, and
+    // types the rest has them, and their contracts. A linked build compiles them itself, and
     // needs here only those a script imports, and those they import.
     let mut crates: Vec<&Target> = Vec::new();
     loop {
         let more: Vec<&Target> = (targets.iter())
             .filter(|t| t.krate && !crates.iter().any(|c| c.section.name == t.section.name))
-            .filter(|t| match web {
+            .filter(|t| match static_link {
                 false => chosen(t),
                 true => imported.contains(&t.section.name),
             })
@@ -260,7 +273,7 @@ fn build(
             .map_err(|e| format!("`{}`: {e}", t.section.name))?;
     }
     drop(app);
-    if web {
+    if static_link {
         return linked_crate(&root, &targets);
     }
     let compiled: Vec<&Target> = compiled.into_iter().filter(chosen).collect();
@@ -540,8 +553,7 @@ fn linked_crate(root: &Path, targets: &[Target]) -> Result<(), String> {
         list.push(format!("{ident}::linked()"));
     }
     let cargo = format!(
-        "# Generated by `luna-module build --web`: the project's compiled modules, linked into its web\n\
-         # build. Every such build writes it.\n\
+        "# Generated by `luna-module build --linked` or `--web`: modules linked into the game.\n\
          [package]\nname = \"luna-project-modules\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
          publish = false\n\n[features]\n# Many modules in one binary: no unmangled entry points.\n\
          default = [\"linked\"]\nlinked = []\n\n[dependencies]\n\
@@ -550,8 +562,7 @@ fn linked_crate(root: &Path, targets: &[Target]) -> Result<(), String> {
     );
     write_if_changed(&dir.join("Cargo.toml"), &cargo)?;
     let lib = format!(
-        "//! The project's compiled modules, generated by `luna-module build --web`: what its web build\n\
-         //! links in, registered with `luna.script` before the scripts that need them.\n{modules}\n\
+        "//! The project's linked modules, registered before the scripts that need them.\n{modules}\n\
          /// The libraries of the project's compiled modules.\n\
          #[rustfmt::skip]\n\
          pub fn linked() -> Vec<luna_abi::LinkedModule> {{\n    vec![{}]\n}}\n",

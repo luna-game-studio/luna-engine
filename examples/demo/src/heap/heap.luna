@@ -1,4 +1,3 @@
-// The typed tier's page check of objects, arrays, maps, captures, module cells and `try`,
-// which the web build runs in Apps of its own.
+// The browser smoke compares interpreted and compiled heap operations.
 [module heap]
 version = "0.1.0"

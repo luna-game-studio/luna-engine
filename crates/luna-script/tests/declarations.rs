@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 
 use serde_json::json;
 
-use luna_js::syntax::ast::{Declaration, Statement};
-use luna_js::syntax::{Arena, Context, Goal, Source, Unbounded, parse};
+use luna_js_syntax::ast::{Declaration, Statement};
+use luna_js_syntax::{Arena, Context, Goal, Source, Unbounded, parse};
 
 /// The values a JavaScript module exports by declaration.
 fn value_exports(path: &str, text: &str) -> BTreeSet<String> {
@@ -297,7 +297,7 @@ fn the_tsconfig_sets_no_lib_and_maps_each_module() {
 
 #[test]
 fn the_generated_declarations_compile_with_tsc() {
-    let tsc = luna_js::testing::tsc().unwrap_or_else(|e| panic!("{e}"));
+    let tsc = luna_tsc::testing::tsc().unwrap_or_else(|e| panic!("{e}"));
     let mut app = common::app();
     app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(luna_physics_module::PhysicsModule::default())
@@ -369,7 +369,7 @@ fn files_below(dir: &std::path::Path, skip: &str) -> BTreeSet<String> {
 
 #[test]
 fn the_editor_files_luna_script_types_writes_are_read_by_tsc_which_writes_nothing() {
-    let tsc = luna_js::testing::tsc().unwrap_or_else(|e| panic!("{e}"));
+    let tsc = luna_tsc::testing::tsc().unwrap_or_else(|e| panic!("{e}"));
     let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("script-types");
     let _ = std::fs::remove_dir_all(&dir);
     let guide = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/guide");

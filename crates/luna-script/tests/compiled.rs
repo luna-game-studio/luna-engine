@@ -43,27 +43,6 @@ fn counter_orbit_spin_and_turret_pass_their_tests_in_every_form_with_equal_hashe
     }
 }
 
-/// Debug builds check every function the typed tier generates before compiling it; a
-/// function that fails the check fails its module's compile. A release build compiles without
-/// the check, so there this test could not fail for a function the check refuses: it is
-/// built only with debug assertions.
-#[cfg(all(feature = "jit", debug_assertions))]
-#[test]
-fn the_verifier_accepts_every_function_of_the_example_modules() {
-    use luna_script::testing::{Jit, jit_compile_times, jit_failures, with_jit};
-    with_jit(Jit::Wait, || {
-        for (make, dir) in example_modules() {
-            let mut app = make();
-            app.update();
-            let functions = jit_compile_times().len();
-            let listed = app.invoke("script.list", json!({})).unwrap();
-            let jit = listed["scripts"][0]["jit"].as_u64().unwrap_or(0) as usize;
-            assert!(jit > 0 && functions >= jit, "{dir}: {listed}, {functions}");
-            assert_eq!(jit_failures(), Vec::<String>::new(), "{dir}");
-        }
-    });
-}
-
 #[test]
 fn every_callback_and_helper_of_the_example_modules_compiles() {
     // Registration (`load`) runs interpreted by rule; nothing else does.
@@ -124,7 +103,7 @@ fn a_fault_has_the_same_status_message_and_position_in_both_forms() {
             Some(ModuleState::Faulted)
         );
         let e = error(&mut app, "example.counter_js");
-        e.lines().take(2).collect::<Vec<_>>().join("\n")
+        error_at(&e)
     };
     let interpreted = fault(false);
     assert!(
@@ -266,8 +245,25 @@ fn build_ts(name: &str, code: &str) -> luna_tsc::testing::Built {
     luna_tsc::testing::build(&module, &manifest).unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// What `run` returns on module `name` of `code`, linked to `library` or interpreted when
-/// there is none, with the module's state and the first two lines of its error after.
+/// The error message with its first source position. V8's inferred method names differ from
+/// the names emitted in generated Rust.
+fn error_at(error: &str) -> String {
+    let mut lines = error.lines();
+    let message = lines.next().unwrap_or_default();
+    let Some(frame) = lines
+        .next()
+        .and_then(|line| line.trim().strip_prefix("at "))
+    else {
+        return message.to_string();
+    };
+    let at = frame
+        .rsplit_once(" (")
+        .and_then(|(_, at)| at.strip_suffix(')'))
+        .unwrap_or(frame);
+    format!("{message}\n    at {at}")
+}
+
+/// The module's result, state, and error with its first source position.
 type Outcome = (Value, Option<ModuleState>, String);
 
 fn outcome(
@@ -284,16 +280,11 @@ fn outcome(
     script(&mut app, name, "", code).unwrap();
     let r = run(&mut app);
     let e = error(&mut app, name);
-    (
-        r,
-        state(&app, name),
-        e.lines().take(2).collect::<Vec<_>>().join("\n"),
-    )
+    (r, state(&app, name), error_at(&e))
 }
 
 /// Builds module `name` of `code`, checks that the functions `keys` compiled, and runs `run`
-/// on it interpreted, compiled and, in a build that carries it, through the typed tier; the
-/// outcomes must be equal. Returns the outcome.
+/// on it interpreted and compiled. Checks that the outcomes are equal and returns the outcome.
 fn same_in_both_forms(
     name: &str,
     code: &str,
@@ -311,18 +302,6 @@ fn same_in_both_forms(
     let compiled = outcome(name, code, Some(&built.library), &run);
     assert!(compiled_calls() > before, "nothing ran compiled");
     assert_eq!(compiled, interpreted);
-    // In a build that carries it, the typed tier compiles the functions without the library.
-    #[cfg(feature = "jit")]
-    {
-        use luna_script::testing::{Jit, with_jit};
-        let before = compiled_calls();
-        let tier = with_jit(Jit::Wait, || outcome(name, code, None, &run));
-        assert!(
-            compiled_calls() > before,
-            "nothing ran the typed tier's code"
-        );
-        assert_eq!(tier, interpreted, "the typed tier");
-    }
     interpreted
 }
 
@@ -553,9 +532,7 @@ export function load() {
 }
 "#;
     let built = build_ts("t.recurse", code);
-    // An overflow faults the module, so each deep call runs in an App of its own. Its error
-    // is the same but for the frame it names first: luna-js's limit counts the native frames of
-    // the compiled caller too, so the recursion stops a call sooner or later.
+    // Each deep call gets its own App because a stack overflow faults the module.
     let calls = |calls: &'static [(&'static str, u32)]| {
         move |app: &mut App| {
             let ask = |&(id, n): &(&str, u32)| {
@@ -1135,12 +1112,9 @@ export function load() {
             json!(4294967296.0),
         ] {
             let r = app.invoke("t.arrays.length", json!({ "n": n }));
-            // A fault: its message, the frame of `Array` and the first position. The
-            // interpreter's stack goes on into the runtime.
             out.push(r.unwrap_or_else(|e| {
-                let text = format!("{e:?}").replace("\\n", "\n");
-                let lines = text.lines().take(3).map(|l| l.trim_end_matches("\")"));
-                json!(lines.collect::<Vec<_>>())
+                let message = format!("{}: {}", e.status(), e.message());
+                json!(error_at(&message).lines().collect::<Vec<_>>())
             }));
         }
         json!(out)

@@ -63,7 +63,7 @@ pub mod status {
     pub const DENIED: i32 = -4;
     /// Layout mismatch, access conflict, duplicate id, ordering cycle.
     pub const CONFLICT: i32 = -5;
-    /// Capacity, fuel, memory or a bound reached.
+    /// Capacity, memory, time or another bound reached.
     pub const LIMIT: i32 = -6;
     /// The operation failed for another reason.
     pub const FAILED: i32 = -7;

@@ -60,6 +60,9 @@ pub struct Package {
     /// of the project's (`[en, zh-CN]`); the project's when left out.
     #[serde(default)]
     pub languages: Vec<String>,
+    /// The game's binary links its compiled modules. Web builds always link them.
+    #[serde(default)]
+    pub linked_modules: bool,
     /// Where the pack is written, relative to the project root.
     pub output: String,
     /// The file's text: its `[importer]` sections replace the project's while cooking, its
@@ -169,13 +172,7 @@ pub struct Cooked {
     pub languages: Vec<(String, usize)>,
     pub fonts: Vec<PackedFont>,
     pub lacking: Vec<Lacking>,
-    /// A web package's Intl data, per language: `en`'s bytes, then each other language's
-    /// beyond `en`'s.
-    pub intl: Vec<(String, usize)>,
 }
-
-/// Where a web package's pack holds Intl's data for its languages: an ICU4X blob.
-pub const INTL_DATA: &str = "intl/data.postcard";
 
 /// A font packed for one key of `[fonts]`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -564,10 +561,12 @@ fn cook_in(
         })
     };
     // A native build carries the library of each compiled module, and of each module crate
-    // of Rust and JavaScript, whose Rust part runs from it in every form; the web build links
-    // them in.
+    // of Rust and JavaScript, whose Rust part runs from it in every form. Linked builds
+    // carry their modules in the binary.
     let mut libraries = Vec::new();
-    let packed = |s: &&crate::ModuleSection| package.platform != "web" && !in_tooling(&s.path);
+    let packed = |s: &&crate::ModuleSection| {
+        package.platform != "web" && !package.linked_modules && !in_tooling(&s.path)
+    };
     for s in sections.iter().filter(packed) {
         let manifest = Path::new(&root).join(&s.path);
         let dir = manifest.parent().unwrap_or(Path::new(""));
@@ -945,34 +944,6 @@ fn cook_in(
         let path = format!("docs/{module}.{lang}.json");
         entries.push(text(&path, table.to_string(), "docs"));
     }
-    // A web build reads Intl's data for the languages packed (each table's, when nothing lists
-    // them) from the pack.
-    #[cfg(all(not(target_arch = "wasm32"), not(feature = "intl-export")))]
-    if package.platform == "web" {
-        return Err(
-            "a web package carries Intl's data, which this build cannot export: build the game \
-             with the feature `luna/intl-export`, or cook with `cargo run -p luna --features \
-             intl-export --bin luna-asset -- …`"
-                .into(),
-        );
-    }
-    #[cfg(all(not(target_arch = "wasm32"), feature = "intl-export"))]
-    let intl = match package.platform == "web" {
-        true => {
-            let spoken: Vec<String> = counts.iter().map(|(l, _)| l.clone()).collect();
-            let (blob, bytes) = intl_data(&spoken)?;
-            entries.push(PackEntry {
-                id: 0,
-                kind: "intl".into(),
-                path: INTL_DATA.into(),
-                data: blob,
-            });
-            bytes
-        }
-        false => Vec::new(),
-    };
-    #[cfg(any(target_arch = "wasm32", not(feature = "intl-export")))]
-    let intl = Vec::new();
     let mut paths = HashSet::new();
     entries.retain(|e| paths.insert(e.path.clone()));
     imported.sort();
@@ -983,25 +954,7 @@ fn cook_in(
         languages: counts,
         fonts: packed_fonts,
         lacking,
-        intl,
     })
-}
-
-/// Bytes per language: `en`'s alone, then what each other language adds to it.
-#[cfg(all(not(target_arch = "wasm32"), feature = "intl-export"))]
-type LanguageBytes = Vec<(String, usize)>;
-
-/// Intl's data for `languages` and `en`, and its bytes per language.
-#[cfg(all(not(target_arch = "wasm32"), feature = "intl-export"))]
-fn intl_data(languages: &[String]) -> Result<(Vec<u8>, LanguageBytes), String> {
-    let others: Vec<String> = languages.iter().filter(|l| *l != "en").cloned().collect();
-    let en = luna_js::intl::export_blob(&[])?.len();
-    let mut bytes = vec![("en".to_string(), en)];
-    for language in &others {
-        let with = luna_js::intl::export_blob(std::slice::from_ref(language))?.len();
-        bytes.push((language.clone(), with.saturating_sub(en)));
-    }
-    Ok((luna_js::intl::export_blob(&others)?, bytes))
 }
 
 /// Whether the library at `file` holds script module `module` as its manifest at `manifest`

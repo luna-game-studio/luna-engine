@@ -1,9 +1,0 @@
-/[\w--[a-z]--\d]|[[a-z]&&[^aeiou]]/v
-flags "v", captures 1, registers 0
-   0: save_start 0
-   1: split_next_first 4
-   2: set 'A'-'Z' '_'
-   3: goto 5
-   4: set 'b'-'d' 'f'-'h' 'j'-'n' 'p'-'t' 'v'-'z'
-   5: save_end 0
-   6: match

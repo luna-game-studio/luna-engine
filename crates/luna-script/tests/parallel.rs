@@ -198,56 +198,48 @@ fn replicas_are_dropped_on_unload_and_rebuilt_after_reload() {
 }
 
 #[test]
-fn fuel_is_shared_across_replicas() {
+fn a_sandboxed_parallel_system_keeps_its_time_limit_on_replicas() {
     on_threads(8, || {
-        with_backend(Backend::Luna, || {
-            let mut app = sandboxed_app();
-            // About 65,536 x (iterations + 2) units per frame against 2,000,000: 10 iterations fit, 75 do not, though an eighth of them would fit
-            // on each replica.
-            script(
-                &mut app,
-                "t.fuel",
-                "limits.fuel_per_frame = 2_000_000\n",
-                r#"
-            import { component, singleton, system, u32 } from "luna";
-            const C = component("t.fuel::C", { v: u32 });
-            const Work = component("t.fuel::Work", { iterations: u32 });
-            export function load() {
-              const work = singleton("t.fuel.work");
-              system({ name: "t.fuel.burn", parallel: true, query: { write: [C] }, reads: [Work],
-                run(chunk) {
-                  const n = chunk.get(work, Work).iterations, c = chunk.write(C);
-                  for (let i = 0; i < chunk.len; i++) {
-                    let s = 0;
-                    for (let k = 0; k < n; k++) s += k;
-                    c.setV(i, s);
-                  }
-                }});
-            }
+        let mut app = sandboxed_app();
+        script(
+            &mut app,
+            "t.deadline",
+            "limits.timeout_ms = 500\n",
+            r#"
+                import { component, singleton, system, u32 } from "luna";
+                const C = component("t.deadline::C", { v: u32 });
+                const Work = component("t.deadline::Work", { wait: u32 });
+                export function load() {
+                  const work = singleton("t.deadline.work");
+                  system({ name: "t.deadline.step", parallel: true, query: { write: [C] },
+                    reads: [Work], run(chunk) {
+                      if (chunk.get(work, Work).wait) for (;;) {}
+                      const c = chunk.write(C);
+                      for (let i = 0; i < chunk.len; i++) c.setV(i, 1);
+                    }});
+                }
             "#,
-            )
+        )
+        .unwrap();
+        rows(&mut app, "t.deadline::C");
+        let work = app.registry.find_singleton("t.deadline.work").unwrap();
+        let w = id(&app, "t.deadline::Work");
+        app.registry.insert_raw(work, &[(w, &[0; 4])]).unwrap();
+
+        app.update();
+        assert_eq!(state(&app, "t.deadline"), Some(ModuleState::Enabled));
+        assert_eq!(replicas("t.deadline"), 8);
+
+        app.registry
+            .insert_raw(work, &[(w, &1u32.to_ne_bytes())])
             .unwrap();
-            for _ in 0..65_536 {
-                spawn(&mut app, &[("t.fuel::C", &[0; 4])]);
-            }
-            let work = app.registry.find_singleton("t.fuel.work").unwrap();
-            let w = id(&app, "t.fuel::Work");
-            app.registry
-                .insert_raw(work, &[(w, &10u32.to_ne_bytes())])
-                .unwrap();
-
-            app.update();
-            assert_eq!(state(&app, "t.fuel"), Some(ModuleState::Enabled));
-            assert_eq!(replicas("t.fuel"), 8);
-
-            app.registry
-                .insert_raw(work, &[(w, &75u32.to_ne_bytes())])
-                .unwrap();
-            app.update();
-            assert_eq!(state(&app, "t.fuel"), Some(ModuleState::Faulted));
-            let error = error(&mut app, "t.fuel");
-            assert!(error.starts_with("LIMIT: ran out of fuel"), "{error}");
-        })
+        app.update();
+        assert_eq!(state(&app, "t.deadline"), Some(ModuleState::Faulted));
+        let error = error(&mut app, "t.deadline");
+        assert!(
+            error.starts_with("LIMIT: exceeded its time limit of 500 ms"),
+            "{error}"
+        );
     });
 }
 
@@ -415,9 +407,14 @@ fn a_system_formats_in_the_active_language_without_declaring_luna_i18n() {
             const C = component("t.now::C", { v: u32 });
             export function load() {
               system({ name: "t.now.mark", query: { write: [C] }, run(chunk) {
-                const zh = new Intl.NumberFormat().resolvedOptions().locale === "zh-CN";
+                const active = new Intl.NumberFormat().resolvedOptions().locale;
+                const fallback = new Intl.ListFormat(["zz"]).resolvedOptions().locale;
+                const explicit = new Intl.ListFormat("fr").resolvedOptions().locale;
+                const localized = (1234.5).toLocaleString() === (1234.5).toLocaleString(active);
+                const v = active !== fallback || explicit !== "fr" || !localized ? 0
+                  : active === "zh-CN" ? 1 : 2;
                 const c = chunk.write(C);
-                for (let i = 0; i < chunk.len; i++) c.setV(i, zh ? 1 : 2);
+                for (let i = 0; i < chunk.len; i++) c.setV(i, v);
               }});
             }
             "#,

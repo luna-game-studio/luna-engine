@@ -10,15 +10,15 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::sema::{ArrowExt, FunctionExt, PatternExt, Scoping, Semantic, SpanExt, StrValue};
-use luna_js::syntax::ast::operator::{
+use luna_js_syntax::ast::operator::{
     AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator, UpdateOperator,
 };
-use luna_js::syntax::ast::*;
-use luna_js::syntax::module::ModuleRecord;
-use luna_js::syntax::nodes::NodeId;
-use luna_js::syntax::scope::{ScopeId, SymbolId};
-use luna_js::syntax::visit::AstKind;
-use luna_js::syntax::{Arena, Parsed, Unbounded};
+use luna_js_syntax::ast::*;
+use luna_js_syntax::module::ModuleRecord;
+use luna_js_syntax::nodes::NodeId;
+use luna_js_syntax::scope::{ScopeId, SymbolId};
+use luna_js_syntax::visit::AstKind;
+use luna_js_syntax::{Arena, Parsed, Unbounded};
 use serde_json::{Value, json};
 
 use crate::decl::{Kind as FieldKind, Layout, Table};
@@ -43,8 +43,8 @@ pub(crate) struct Why {
 }
 
 /// How deep a function's statements and expressions may nest for it to be typed: a deeper
-/// one runs interpreted. The typer, the emitter and the typed tier's lowerings follow a
-/// function's nesting on the stack of the thread that loads the module.
+/// one runs interpreted. The typer and Rust emitter follow a function's nesting on the
+/// compiler thread's stack.
 pub const NESTING: usize = 256;
 
 fn why<T>(reason: Reason, detail: impl Into<String>) -> R<T> {
@@ -63,7 +63,7 @@ type R<T> = Result<T, Why>;
 /// A function or arrow function node.
 #[derive(Clone, Copy)]
 pub(crate) enum Node<'a> {
-    Fn(&'a luna_js::syntax::ast::Function<'a>),
+    Fn(&'a luna_js_syntax::ast::Function<'a>),
     Arrow(&'a ArrowFunctionExpression<'a>),
 }
 
@@ -2517,8 +2517,8 @@ impl<'c, 'a> Fx<'c, 'a> {
                 let mut parts = Vec::new();
                 for (k, q) in t.quasis.iter().enumerate() {
                     let cooked = q.cooked().and_then(|c| match c {
-                        luna_js::syntax::Cooked::Utf8(text) => Some(text),
-                        luna_js::syntax::Cooked::Units(_) => None,
+                        luna_js_syntax::Cooked::Utf8(text) => Some(text),
+                        luna_js_syntax::Cooked::Units(_) => None,
                     });
                     let Some(text) = cooked else {
                         return construct("throws a message with an invalid escape");

@@ -60,13 +60,9 @@ impl Host {
         sandbox: Option<&Limits>,
         invoke: Vec<String>,
         strings: bool,
-        intl: Option<Arc<luna_js::intl::Data>>,
     ) -> Result<Host, String> {
-        let mut shared = Shared::new(name, invoke, sandbox.is_some());
-        shared.intl = intl;
-        let shared = Arc::new(shared);
-        let engine =
-            crate::backend::engine(backend, program.clone(), shared.clone(), sandbox, strings)?;
+        let shared = Arc::new(Shared::new(name, invoke, sandbox.is_some(), strings));
+        let engine = crate::backend::engine(backend, program.clone(), shared.clone(), sandbox)?;
         let timing = Arc::default();
         Ok(Host::with(name, engine, program, shared, None, timing))
     }
@@ -178,10 +174,6 @@ impl Host {
         *self.fault.lock().unwrap() = Some(why);
     }
 
-    pub(crate) fn refuel(&self) {
-        self.engine.refuel();
-    }
-
     /// Runs `f` on the engine with `scope` as the call's scope, one call at a time; positions
     /// in the failure's text are mapped back to the TypeScript.
     pub(crate) fn enter<R>(
@@ -225,7 +217,6 @@ impl Host {
     /// Evaluates the entry module and calls its `load()`.
     pub(crate) fn load(&self, scope: &mut Scope, entry: &str) -> Result<(), Fail> {
         let _ = self.entry.set(entry.to_string());
-        self.refuel();
         self.enter(Some(scope), |e| e.evaluate(entry))?;
         scope.migrate_declared()?;
         self.enter(Some(scope), |e| e.load())
@@ -259,7 +250,6 @@ impl Host {
                 self.name
             )));
         }
-        self.refuel();
         let boundary = self.boundary.get().expect("capabilities run after load");
         let mut cmds = app.registry.commands();
         let app: *mut App = app;
@@ -438,7 +428,7 @@ impl Host {
         // Either form enters the module, so a call back into it from one of its own calls is
         // refused before the entry runs.
         let r = self.enter(Some(&mut scope), |e| match (compiled, self.library.get()) {
-            (Some((id, captures)), Some(library)) if library.ready(*id) => {
+            (Some((id, captures)), Some(library)) => {
                 // The context's slot, then the input record.
                 let args = [&0u32.to_le_bytes()[..], input].concat();
                 let scope = self.shared.current();
@@ -747,7 +737,7 @@ impl ScriptSystem {
             return;
         }
         if let Some(library) = host.library.get()
-            && let Some((id, captures)) = self.compiled.take_if(|(id, _)| library.ready(*id))
+            && let Some((id, captures)) = self.compiled.take()
         {
             self.run_compiled(library, id, &captures, registry, query);
             self.compiled = Some((id, captures));

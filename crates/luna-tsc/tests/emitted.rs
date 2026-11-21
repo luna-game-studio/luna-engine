@@ -149,7 +149,7 @@ fn resolved(map: &[u8], dir: &Path) -> serde_json::Value {
 
 #[test]
 fn the_corpus_rebuilds_byte_for_byte() {
-    let tsc = luna_js::testing::tsc().unwrap_or_else(|e| panic!("{e}"));
+    let tsc = luna_tsc::testing::tsc().unwrap_or_else(|e| panic!("{e}"));
     let text = std::fs::read_to_string(corpus().join("emitted.toml")).unwrap();
     let text: toml::Table = toml::from_str(&text).unwrap();
     let record = record();

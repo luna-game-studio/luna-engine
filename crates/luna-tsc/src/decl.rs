@@ -2,8 +2,8 @@
 //! the API tables a module provides or uses, from the module's literals and the descriptions the
 //! host gives.
 
-use luna_js::syntax::Cooked;
-use luna_js::syntax::ast::{
+use luna_js_syntax::Cooked;
+use luna_js_syntax::ast::{
     AssignmentExpression, AssignmentOperator, AssignmentTarget, BindingPattern, CallExpression,
     Expression, IdentifierReference, LogicalOperator, ObjectPropertyKind, PropertyKey,
     PropertyKind, Statement, UnaryOperator,
@@ -26,7 +26,7 @@ fn called<'b, 'a>(c: &'b CallExpression<'a>) -> Option<(&'b str, &'b [Statement<
             (&f.params, &**f.body.as_ref()?)
         }
         Expression::ArrowFunctionExpression(f) if !f.r#async => match &f.body {
-            luna_js::syntax::ast::ArrowFunctionBody::FunctionBody(body) => (&f.params, &**body),
+            luna_js_syntax::ast::ArrowFunctionBody::FunctionBody(body) => (&f.params, &**body),
             _ => return None,
         },
         _ => return None,

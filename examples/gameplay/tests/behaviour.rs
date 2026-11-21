@@ -186,36 +186,6 @@ fn the_gameplay_behaviour_test_passes_with_game_combat_compiled() {
     assert!(luna_script::testing::compiled_calls() > before);
 }
 
-#[test]
-fn the_gameplay_behaviour_test_passes_with_game_combat_through_the_typed_tier() {
-    use luna_script::testing::{Jit, compiled_calls, with_jit};
-    // A build without the typed tier has nothing to run it with: the test is for builds with
-    // it (`--features luna-script/jit`, or the workspace's tests).
-    if !luna_script::testing::TIER {
-        return;
-    }
-    with_jit(Jit::Wait, || {
-        let mut app = script_app();
-        let d = app.invoke("script.describe", json!({ "module": "game.combat" }));
-        let d = d.unwrap();
-        // Registration (`load`) runs interpreted by rule; both systems run their code.
-        let forms: Vec<(String, String)> = (d["functions"].as_array().unwrap().iter())
-            .map(|f| {
-                (
-                    f["key"].as_str().unwrap().into(),
-                    f["form"].as_str().unwrap().into(),
-                )
-            })
-            .collect();
-        let jit = forms.iter().filter(|f| f.1 == "jit").count();
-        let load = forms.iter().filter(|f| f.0.ends_with("#load")).count();
-        assert_eq!((jit, load, forms.len()), (2, 1, 3), "{forms:#?}");
-        let before = compiled_calls();
-        through_app(app);
-        assert!(compiled_calls() > before);
-    });
-}
-
 fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }

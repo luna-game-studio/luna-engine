@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use luna_ecs::{ChannelId, EventCursor};
-use luna_script::testing::{Backend, backends, with_backend};
+use luna_script::testing::{backends, with_backend};
 
 #[test]
 fn a_chunk_callback_reads_and_writes_columns_in_place() {
@@ -364,21 +364,6 @@ fn a_nan_a_platform_module_does_not_store_keeps_its_sign_and_payload() {
             }
         });
     }
-}
-
-#[test]
-fn a_nan_stored_in_a_column_is_the_nan_literal_on_luna_js_in_a_module_neither_platform_nor_compiled()
- {
-    with_backend(Backend::Luna, || {
-        for rows in [1, 300] {
-            let [dst, marked, sent] = stored_nans("", rows, &[0; 16]);
-            // luna-js holds every NaN as the literal, so neither its sign nor its payload
-            // survives a read.
-            assert_eq!(dst, [NAN_NAN], "{rows} rows");
-            assert_eq!(marked, [NAN_NAN], "{rows} rows");
-            assert_eq!(sent, [NAN_NAN], "{rows} rows");
-        }
-    });
 }
 
 /// `store` writes `Src`'s NaN in one field of each row, a different one from row to row, and

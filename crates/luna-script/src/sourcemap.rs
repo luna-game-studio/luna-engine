@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use luna_js::syntax::Budget;
+use luna_js_syntax::Budget;
 use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 /// A segment of the generated file: its `(line, column)` and the `(source, line, column)` it
@@ -262,7 +262,7 @@ mod tests {
     fn a_lookup_finds_the_last_segment_at_or_before_the_position_on_its_line() {
         // Line 0: column 0 from a.ts 0:0, column 6 from a.ts 1:2; line 1: column 4 from 2:0.
         let json = r#"{"version":3,"sources":["a.ts"],"names":[],"mappings":"AAAA,MACE;IACF"}"#;
-        let map = SourceMap::from_json(json, &mut luna_js::syntax::Unbounded).unwrap();
+        let map = SourceMap::from_json(json, &mut luna_js_syntax::Unbounded).unwrap();
         assert_eq!(map.lookup(0, 3), Some(("a.ts".into(), 0, 0)));
         assert_eq!(map.lookup(0, 9), Some(("a.ts".into(), 1, 2)));
         assert_eq!(map.lookup(1, 4), Some(("a.ts".into(), 2, 0)));
@@ -279,7 +279,7 @@ mod tests {
             let json = format!(
                 r#"{{"version":3,"sourceRoot":"{root}","sources":["a.ts"],"mappings":"AAAA"}}"#
             );
-            SourceMap::from_json(&json, &mut luna_js::syntax::Unbounded)
+            SourceMap::from_json(&json, &mut luna_js_syntax::Unbounded)
                 .unwrap()
                 .lookup(0, 0)
                 .unwrap()
@@ -295,9 +295,9 @@ mod tests {
     fn a_map_with_sources_content_reads_and_an_index_map_does_not() {
         let json =
             r#"{"version":3,"sources":["a.ts"],"sourcesContent":["let a = 1;"],"mappings":"AAAA"}"#;
-        assert!(SourceMap::from_json(json, &mut luna_js::syntax::Unbounded).is_ok());
+        assert!(SourceMap::from_json(json, &mut luna_js_syntax::Unbounded).is_ok());
         let index = r#"{"version":3,"sections":[]}"#;
-        let err = SourceMap::from_json(index, &mut luna_js::syntax::Unbounded).unwrap_err();
+        let err = SourceMap::from_json(index, &mut luna_js_syntax::Unbounded).unwrap_err();
         assert!(err.contains("sections"), "{err}");
     }
 }

@@ -50,6 +50,29 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// The pinned TypeScript compiler used to verify generated declarations and the input corpus.
+pub fn tsc() -> Result<PathBuf, String> {
+    const PINS: &str = include_str!("../../../tools/js-test-sources.toml");
+    let version = PINS
+        .lines()
+        .find_map(|line| line.strip_prefix("version = \"")?.strip_suffix('"'))
+        .ok_or("no version pinned for the TypeScript test compiler")?;
+    let cache = match std::env::var_os("LUNA_JS_SOURCES") {
+        Some(dir) => PathBuf::from(dir),
+        None => std::env::home_dir()
+            .ok_or("cannot find the home directory or LUNA_JS_SOURCES")?
+            .join(".cache/luna"),
+    };
+    let tsc = cache.join("tsc").join(version).join("tsc");
+    if !tsc.is_file() {
+        return Err(format!(
+            "tsc {version} is not at {}: run tools/fetch-js-sources.sh",
+            tsc.display()
+        ));
+    }
+    Ok(tsc)
+}
+
 /// Writes `text` to `path` unless it holds it already, so cargo rebuilds only what changed.
 fn write(path: &Path, text: &str) -> Result<(), String> {
     if std::fs::read_to_string(path).is_ok_and(|t| t == text) {

@@ -11,7 +11,7 @@ use serde_json::json;
 /// How deep each probe nests.
 const N: usize = 100_000;
 
-/// What comes first, refused by `luna-js`'s parser for a reason of its own.
+/// Leading syntax errors that the parser can report before reaching the deep expression.
 const BEFORE: [&str; 4] = [
     "let a; let a;\n",
     "'use strict'; 010;\n",

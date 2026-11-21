@@ -146,9 +146,8 @@ pub struct Grants {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
-    /// Interpreter checkpoints (loop back-edges and calls) for each frame, and again for each
-    /// capability call.
-    pub fuel_per_frame: u64,
+    /// Maximum time in milliseconds for each native JavaScript entry into the module.
+    pub timeout_ms: u64,
     /// The cap on the module's script heap.
     pub memory_mb: u32,
 }
@@ -156,7 +155,7 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Limits {
-            fuel_per_frame: 200_000_000,
+            timeout_ms: 30_000,
             memory_mb: 64,
         }
     }

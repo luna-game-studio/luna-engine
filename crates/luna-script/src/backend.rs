@@ -31,7 +31,8 @@ const PRUNE: &str = r#"(() => {
   });
   const time = "the luna-ecs::Time or luna-ecs::FixedTime clock (chunk.dt, chunk.step)";
   for (const [name, use] of [
-    ["Date", time], ["performance", time], ["setTimeout", "a system"], ["setInterval", "a system"],
+    ["Date", time], ["Temporal", time], ["performance", time],
+    ["setTimeout", "a system"], ["setInterval", "a system"],
     ["WeakRef", "Registry data"], ["FinalizationRegistry", "Registry data"],
     ["SharedArrayBuffer", "ArrayBuffer"], ["Atomics", null], ["eval", null], ["Function", null],
   ]) {
@@ -71,11 +72,9 @@ export { handle, compiled, methods, enter, script, enumOf, cx, f64, view, out, o
 /// A JavaScript engine a script module runs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
-    /// `luna-js`, luna's own engine: every build; every module natively, and sandboxed modules
-    /// and evals on the web.
-    Luna,
-    /// The browser's JS engine, in a script realm of the page: the web build; trusted script
-    /// modules only.
+    /// V8 in native builds.
+    V8,
+    /// The browser's JS engine, in a script realm of the page.
     Browser,
 }
 
@@ -83,7 +82,7 @@ impl Backend {
     /// Its name in `script.list` and `LUNA_SCRIPT_BACKEND`.
     pub fn name(self) -> &'static str {
         match self {
-            Backend::Luna => "luna",
+            Backend::V8 => "v8",
             Backend::Browser => "browser",
         }
     }
@@ -96,7 +95,7 @@ impl Backend {
     /// Whether the web build has it, when `web`, else a native build.
     pub fn built_on(self, web: bool) -> bool {
         match self {
-            Backend::Luna => true,
+            Backend::V8 => !web,
             Backend::Browser => web,
         }
     }
@@ -107,19 +106,18 @@ thread_local! {
     pub(crate) static CHOSEN: Cell<Option<Backend>> = const { Cell::new(None) };
 }
 
-/// The backend a script module added now runs on, and `script.eval` with `sandboxed`: the
-/// backend `testing::with_backend` chose on this thread, else `LUNA_SCRIPT_BACKEND`
-/// (`luna` or `browser`), as [`pick`] takes it.
+/// The backend for this platform, as requested by `testing::with_backend` or
+/// `LUNA_SCRIPT_BACKEND` (`v8` or `browser`).
 pub(crate) fn choose(sandboxed: bool) -> Result<Backend, ModuleError> {
     let chosen = match CHOSEN.get() {
         Some(b) => Some(b),
         None => match std::env::var("LUNA_SCRIPT_BACKEND").ok().as_deref() {
             None | Some("") => None,
-            Some("luna") => Some(Backend::Luna),
+            Some("v8") => Some(Backend::V8),
             Some("browser") => Some(Backend::Browser),
             Some(other) => {
                 return Err(ModuleError::Failed(format!(
-                    "LUNA_SCRIPT_BACKEND is `{other}`; it is `luna` or `browser`"
+                    "LUNA_SCRIPT_BACKEND is `{other}`; it is `v8` or `browser`"
                 )));
             }
         },
@@ -127,18 +125,19 @@ pub(crate) fn choose(sandboxed: bool) -> Result<Backend, ModuleError> {
     pick(cfg!(target_arch = "wasm32"), chosen, sandboxed).map_err(ModuleError::Failed)
 }
 
-/// The backend a script module runs on in the web build when `web`, else natively, with
-/// `chosen` asked for: a sandboxed module (and `script.eval`) on `luna-js`; a trusted module on the backend chosen, else on the browser's engine in
-/// the web build and on `luna-js` natively. Fails for a backend the build lacks.
+/// The backend on the target. Sandboxed modules require native execution limits.
 pub(crate) fn pick(web: bool, chosen: Option<Backend>, sandboxed: bool) -> Result<Backend, String> {
-    if sandboxed {
-        return Ok(Backend::Luna);
+    if web && sandboxed {
+        return Err("sandboxed script modules require native V8 limits".into());
     }
-    let backend = chosen.unwrap_or(if web { Backend::Browser } else { Backend::Luna });
+    let backend = chosen.unwrap_or(if web { Backend::Browser } else { Backend::V8 });
     if !backend.built_on(web) {
+        let why = match backend {
+            Backend::Browser => "it runs only in the web build (wasm32 in a browser)",
+            Backend::V8 => "it runs only in native builds",
+        };
         return Err(format!(
-            "the script backend `{}` is not built: it runs only in the web build (wasm32 in a \
-             browser)",
+            "the script backend `{}` is not built: {why}",
             backend.name()
         ));
     }
@@ -211,11 +210,8 @@ pub(crate) trait Engine: Send + Sync {
     /// Runs `script.eval`'s code: evaluates module `entry` and hands its default export to the
     /// runtime's `script_eval`; returns the JSON of `{ value, logs }`. With `test`, `entry` is a
     /// script module's test file and the runtime's `script_test` runs its export `test` (or,
-    /// for "", lists its tests). Only `luna-js` runs them.
-    fn script_eval(&self, entry: &str, test: Option<&str>) -> Result<Option<String>, Fail> {
-        let _ = (entry, test);
-        Err((status::PANIC, "script.eval runs on luna-js only".into()))
-    }
+    /// for "", lists its tests).
+    fn script_eval(&self, entry: &str, test: Option<&str>) -> Result<Option<String>, Fail>;
     /// Calls interpreted function `function`, which the module's library calls by id, with
     /// `args` encoded by its parameters, nested in the call in progress; returns its encoded
     /// result.
@@ -224,11 +220,8 @@ pub(crate) trait Engine: Send + Sync {
         let why = "this script backend does not call interpreted functions from a module library";
         Err((status::WRONG_PHASE, why.into()))
     }
-    /// Refills a sandboxed module's fuel; engines without fuel ignore it.
-    fn refuel(&self) {}
     /// A fresh context of the same module on the same engine, with the same limits and the
-    /// same fuel, for a replica whose raw functions act on `shared`; `None` for an engine that
-    /// runs parallel systems serially.
+    /// replica's own raw state. Engines that run parallel systems serially return `None`.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     fn replica(&self, shared: Arc<Shared>) -> Option<Result<Box<dyn Engine>, String>> {
         let _ = shared;
@@ -236,19 +229,20 @@ pub(crate) trait Engine: Send + Sync {
     }
 }
 
-/// Makes the engine `backend` for a script module; `strings` says whether its realm compiles
-/// code from strings, on an engine that can refuse it (`luna-js`).
+/// Makes the engine `backend` for a script module.
 pub(crate) fn engine(
     backend: Backend,
     program: Arc<Program>,
     shared: Arc<Shared>,
     sandbox: Option<&Limits>,
-    strings: bool,
 ) -> Result<Box<dyn Engine>, String> {
+    #[cfg(target_arch = "wasm32")]
+    let _ = sandbox;
     match backend {
-        Backend::Luna => Ok(Box::new(crate::luna::Luna::new(
-            program, shared, sandbox, strings,
-        )?)),
+        #[cfg(not(target_arch = "wasm32"))]
+        Backend::V8 => Ok(Box::new(crate::v8::V8::new(program, shared, sandbox)?)),
+        #[cfg(target_arch = "wasm32")]
+        Backend::V8 => Err("V8 is not built".into()),
         #[cfg(target_arch = "wasm32")]
         Backend::Browser => Ok(Box::new(crate::web::Browser::new(program, shared)?)),
         #[cfg(not(target_arch = "wasm32"))]

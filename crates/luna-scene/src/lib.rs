@@ -39,7 +39,7 @@ pub use assets::{
     PROJECT_BLOB, REMAPS_BLOB, SOURCE_BLOB, WATCH, assets_api, importer_api, register_kind,
 };
 pub use contract::{CODECS_BLOB, CONTRACTS_BLOB};
-pub use cook::{Cooked, INTL_DATA, Lacking, Package, PackedFont, base_set, cook};
+pub use cook::{Cooked, Lacking, Package, PackedFont, base_set, cook};
 pub use database::{
     DrawnCharacters, FileSource, NamedAsset, ProjectCheck, asset_path, check_packed_project, find,
     find_path, importer_name, index_revision, keep_characters, load_asset, load_path, mount,

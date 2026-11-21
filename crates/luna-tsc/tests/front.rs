@@ -129,7 +129,7 @@ fn the_compiler_s_part_of_a_fingerprint_takes_the_runtime_its_code_calls() {
         luna_tsc::COMPILER,
         luna_tsc::testing::compiler_hash(&crates, &lock)
     );
-    // A copy of the sources it reads, with a change to the runtime's source alone.
+    // A copy of the sources it reads, with one source changed at a time.
     let copy = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("compiler-crates");
     let _ = std::fs::remove_dir_all(&copy);
     for dir in [
@@ -137,7 +137,8 @@ fn the_compiler_s_part_of_a_fingerprint_takes_the_runtime_its_code_calls() {
         "luna-script-rt/src",
         "luna-abi/src",
         "luna-format/src",
-        "luna-js/src/syntax",
+        "luna-js-syntax/src",
+        "luna-script-num/src",
     ] {
         copy_dir(&crates.join(dir), &copy.join(dir));
     }
@@ -145,32 +146,21 @@ fn the_compiler_s_part_of_a_fingerprint_takes_the_runtime_its_code_calls() {
         luna_tsc::testing::compiler_hash(&copy, &lock),
         luna_tsc::COMPILER
     );
-    let call = copy.join("luna-script-rt/src/lib.rs");
-    let text = std::fs::read_to_string(&call).unwrap() + "\n// another runtime\n";
-    std::fs::write(&call, text).unwrap();
-    assert_ne!(
-        luna_tsc::testing::compiler_hash(&copy, &lock),
-        luna_tsc::COMPILER
-    );
-    // And the parser it reads scripts with: luna-js's own.
-    let parser = crates.join("luna-js/src/syntax");
-    copy_dir(&parser, &copy.join("luna-js/src/syntax"));
-    std::fs::copy(
-        crates.join("luna-script-rt/src/lib.rs"),
-        copy.join("luna-script-rt/src/lib.rs"),
-    )
-    .unwrap();
-    assert_eq!(
-        luna_tsc::testing::compiler_hash(&copy, &lock),
-        luna_tsc::COMPILER
-    );
-    let lexer = copy.join("luna-js/src/syntax/lexer.rs");
-    let text = std::fs::read_to_string(&lexer).unwrap() + "\n// another parser\n";
-    std::fs::write(&lexer, text).unwrap();
-    assert_ne!(
-        luna_tsc::testing::compiler_hash(&copy, &lock),
-        luna_tsc::COMPILER
-    );
+    for file in [
+        "luna-script-rt/src/lib.rs",
+        "luna-js-syntax/src/lexer.rs",
+        "luna-script-num/src/dtoa.rs",
+    ] {
+        let path = copy.join(file);
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, format!("{text}\n// changed source\n")).unwrap();
+        assert_ne!(
+            luna_tsc::testing::compiler_hash(&copy, &lock),
+            luna_tsc::COMPILER,
+            "{file}"
+        );
+        std::fs::write(&path, text).unwrap();
+    }
     // And the version of `syn`, which reads a module crate's Rust part.
     let older = lock.replacen(
         "name = \"syn\"\nversion = \"",

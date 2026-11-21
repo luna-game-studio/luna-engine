@@ -1,4 +1,4 @@
-//! `script.eval`: an agent's TypeScript runs at the invoke boundary in a fresh sandboxed
+//! `script.eval`: an agent's JavaScript runs at the invoke boundary in a fresh sandboxed
 //! context, with the Registry, every API table and the capabilities its grants open.
 
 mod common;
@@ -335,13 +335,15 @@ fn a_looping_eval_ends_with_limit_and_keeps_earlier_writes() {
         &format!(
             r#"import {{ N }} from "t.data";
                luna.registry.set({bits}, N, {{ value: 7 }});
+               await Promise.resolve();
                for (;;) {{}}"#
         ),
-        json!({ "fuel": 1_000_000 }),
+        json!({ "timeout_ms": 100 }),
     );
 
     let r = r.unwrap_err();
     assert_eq!(r.status(), status::LIMIT, "{r}");
+    assert!(r.message().contains("100 ms"), "{r}");
     assert_eq!(u32_of(&app, e, "t.data::N"), Some(7));
     assert_eq!(eval(&mut app, "return 3").unwrap()["value"], 3);
 }
@@ -409,55 +411,60 @@ fn javascript_evals_keep_the_first_1000_log_lines() {
 }
 
 #[test]
-fn script_eval_runs_on_luna_js_by_default() {
+fn script_eval_requires_positive_deadlines() {
     let mut app = eval_app();
-    let r = eval_with(&mut app, "for (;;) {}", json!({ "fuel": 100_000 })).unwrap_err();
-    assert_eq!(r.status(), status::LIMIT, "{r}");
-    // luna-js counts fuel in units.
-    assert!(r.to_string().contains("units per frame"), "{r}");
+    for timeout in [json!(0), json!(-1), json!(1.5), json!("1")] {
+        let r = eval_with(&mut app, "return 1", json!({ "timeout_ms": timeout })).unwrap_err();
+        assert_eq!(r.status(), status::INVALID, "{r}");
+        assert!(r.message().contains("`timeout_ms`"), "{r}");
+    }
 }
 
 #[test]
-fn script_eval_runs_on_luna_js_when_it_is_chosen() {
-    use luna_script::testing::{Backend, with_backend};
-    with_backend(Backend::Luna, || {
-        let mut app = eval_app();
-        data_module(&mut app, "t.a");
-        data_module(&mut app, "t.b");
-        set_eval_grants(&mut app, json!({ "registry_write": ["t.a"] }));
-        let e = spawn(&mut app, &[("t.a::N", &[0; 4]), ("t.b::N", &[0; 4])]);
-        let bits = e.to_bits();
+fn script_eval_awaits_and_observes_its_grants() {
+    let mut app = eval_app();
+    data_module(&mut app, "t.a");
+    data_module(&mut app, "t.b");
+    set_eval_grants(&mut app, json!({ "registry_write": ["t.a"] }));
+    let e = spawn(&mut app, &[("t.a::N", &[0; 4]), ("t.b::N", &[0; 4])]);
+    let bits = e.to_bits();
 
-        let out = eval(
-            &mut app,
-            &format!(
-                r#"import {{ N }} from "t.a";
-                   luna.registry.set({bits}, N, {{ value: 5 }});
-                   console.log("set", 5);
-                   await Promise.resolve();
-                   return {{ read: luna.registry.get({bits}, N).value }};"#
-            ),
-        )
-        .unwrap();
-        assert_eq!(out, json!({ "value": { "read": 5 }, "logs": ["set 5"] }));
+    let out = eval(
+        &mut app,
+        &format!(
+            r#"import {{ N }} from "t.a";
+               luna.registry.set({bits}, N, {{ value: 5 }});
+               console.log("set", 5);
+               await Promise.resolve();
+               return {{ read: luna.registry.get({bits}, N).value }};"#
+        ),
+    )
+    .unwrap();
+    assert_eq!(out, json!({ "value": { "read": 5 }, "logs": ["set 5"] }));
 
-        let write =
-            format!(r#"import {{ N }} from "t.b"; luna.registry.set({bits}, N, {{ value: 3 }});"#);
-        let r = eval(&mut app, &write).unwrap_err();
-        assert_eq!(r.status(), status::DENIED, "{r}");
+    let write =
+        format!(r#"import {{ N }} from "t.b"; luna.registry.set({bits}, N, {{ value: 3 }});"#);
+    let r = eval(&mut app, &write).unwrap_err();
+    assert_eq!(r.status(), status::DENIED, "{r}");
+    assert_eq!(u32_of(&app, e, "t.a::N"), Some(5));
+    assert_eq!(u32_of(&app, e, "t.b::N"), Some(0));
+}
 
-        let r = eval_with(&mut app, "for (;;) {}", json!({ "fuel": 1_000_000 })).unwrap_err();
-        assert_eq!(r.status(), status::LIMIT, "{r}");
-        assert_eq!(u32_of(&app, e, "t.a::N"), Some(5));
-        assert_eq!(u32_of(&app, e, "t.b::N"), Some(0));
-    });
+#[test]
+fn an_eval_workload_that_exceeds_its_heap_returns_limit() {
+    let mut app = eval_app();
+    let code = "return Array.from({ length: 32 }, (_, page) => Array(128000).fill(page + 0.5));";
+    let r = eval_with(&mut app, code, json!({ "memory_mb": 8 })).unwrap_err();
+    assert_eq!(r.status(), status::LIMIT, "{r}");
+    assert!(r.message().contains("out of memory"), "{r}");
+    assert_eq!(eval(&mut app, "return 3").unwrap()["value"], 3);
 }
 
 #[test]
 fn an_eval_that_throws_an_object_whose_message_runs_away_is_limit() {
     let mut app = eval_app();
     let code = "throw { name: 'X', get message() { for (;;) {} } };";
-    let r = eval_with(&mut app, code, json!({ "fuel": 100_000 })).unwrap_err();
+    let r = eval_with(&mut app, code, json!({ "timeout_ms": 100 })).unwrap_err();
     assert_eq!(r.status(), status::LIMIT, "{r}");
 }
 

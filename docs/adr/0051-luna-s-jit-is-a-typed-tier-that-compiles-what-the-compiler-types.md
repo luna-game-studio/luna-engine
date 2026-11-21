@@ -22,4 +22,6 @@ We chose this because systems over columns, the code that matters most in a game
 
 ## Status
 
+Retired by #526. The engine still builds Rust libraries from JavaScript ahead of time.
+
 Accepted 2026-11-14 (map #396, decision 3 of 2026-11-14, delegated to the lead). Supersedes ADR 0044's compile on save and its rejection of a Cranelift JIT. Design: `docs/design/js-engine.md` §16.

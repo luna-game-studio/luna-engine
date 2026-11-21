@@ -1,7 +1,7 @@
 //! The test262 tests of the built-ins the compiled subset admits, vendored under `tests/test262/`
 //! with test262's licence and harness (the commit is in `tests/test262/UPSTREAM`). Each test is
 //! the body of a capability of one module, with the harness in the subset's form; a test whose
-//! capability compiles runs interpreted (luna-js) and compiled and must pass
+//! capability compiles runs interpreted (V8) and compiled and must pass
 //! in both. Every other test is skipped with its reason, listed in `tests/test262/skipped.lock`,
 //! and the count may only fall.
 
@@ -12,12 +12,12 @@ use std::path::{Path, PathBuf};
 
 use common::*;
 use luna_app::ModuleState;
-use luna_js::syntax::ast::{
+use luna_js_syntax::ast::{
     Argument, BinaryOperator, CallExpression, Expression, GetSpan, MemberExpression, NewExpression,
     UnaryOperator, VariableDeclaration, VariableDeclarationKind,
 };
-use luna_js::syntax::visit::{Visit, walk};
-use luna_js::syntax::{Arena, Context, Error, Goal, Source, Span, Unbounded};
+use luna_js_syntax::visit::{Visit, walk};
+use luna_js_syntax::{Arena, Context, Error, Goal, Source, Span, Unbounded};
 use luna_tsc::Form;
 use serde_json::json;
 
@@ -245,7 +245,7 @@ impl<'a> Visit<'a> for Harness<'_> {
 fn parse_error(text: &str) -> Option<String> {
     let arena = Arena::new();
     let source = Source::new(text).ok()?;
-    match luna_js::syntax::parse(
+    match luna_js_syntax::parse(
         &arena,
         &source,
         Goal::Module,
@@ -265,7 +265,7 @@ fn rewrite(source: &str) -> Result<String, String> {
     }
     let arena = Arena::new();
     let text = Source::new(source).map_err(|e| format!("{e:?}"))?;
-    let parsed = luna_js::syntax::parse(
+    let parsed = luna_js_syntax::parse(
         &arena,
         &text,
         Goal::Module,
@@ -398,12 +398,10 @@ fn the_test262_subset_passes_in_every_form() {
         results
     };
     let mut interpreted = run(Run::Interpreted);
-    for form in [Run::Library(&built.library), Run::Tier] {
-        let before = luna_script::testing::compiled_calls();
-        assert_eq!(run(form), interpreted, "{}", form.name());
-        let calls = luna_script::testing::compiled_calls() - before;
-        assert_eq!(calls, names.len() as u64, "calls that ran {}", form.name());
-    }
+    let before = luna_script::testing::compiled_calls();
+    assert_eq!(run(Run::Library(&built.library)), interpreted);
+    let calls = luna_script::testing::compiled_calls() - before;
+    assert_eq!(calls, names.len() as u64, "calls that ran compiled");
     let last = interpreted.pop().expect("the wrong value");
     assert!(
         last.contains("Expected SameValue(«0», «0») to be true"),
@@ -445,6 +443,6 @@ fn the_count_of_skipped_tests_does_not_grow() {
 }
 
 #[test]
-fn the_differential_reference_is_luna_js() {
-    assert_eq!(reference_backend(), "luna");
+fn the_differential_reference_is_v8() {
+    assert_eq!(reference_backend(), "v8");
 }

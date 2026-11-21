@@ -1,5 +1,4 @@
-//! What compiled code needs of JavaScript's numbers beside the conversions the engine shares:
-//! float stores, and Number-to-string by the name compiled code calls.
+//! Float stores and Number-to-string by the names compiled code calls.
 
 /// `x` as a script's store into an `f64` field writes it: every NaN as the NaN literal's bits
 /// (a NaN's sign and payload are whatever the last operation left, which differs between
@@ -23,8 +22,7 @@ pub fn store_f32(x: f32) -> f32 {
     }
 }
 
-/// `String(x)`: Number::toString as the interpreter writes it, the fewest digits that read
-/// back as `x`.
+/// `String(x)`: the fewest digits that read back as `x`.
 pub fn num_to_string(x: f64) -> String {
-    luna_js_num::number_to_string(x)
+    luna_script_num::number_to_string(x)
 }

@@ -369,7 +369,7 @@ The guides (`docs/guides/scripting.md`, `gameplay.md` §6, `module-authoring.md`
 
 ### 17.3 A pinned `tsc` for luna's own tests
 
-A test-only tool, as test262 and official QuickJS are (js-engine §20.3): `tools/fetch-js-sources.sh` also fetches TypeScript's native compiler at a pinned version (7.0.2, the corpus's, recorded in `crates/luna-js/sources.toml` with each platform's URL and SHA-256) into the shared cache (`~/.cache/luna/tsc/<version>/`). No build, pack or shipped binary uses it, and luna never runs it for an author. Tests that need it fail naming the script when it is missing, as the test262 tests do:
+`tools/fetch-js-sources.sh` fetches TypeScript's native compiler at the version of the compiler's corpus, 7.0.2. `tools/js-test-sources.toml` records the test pins and `~/.cache/luna/tsc/<version>/` holds the compiler. The tests use the shared cache locator from `luna-js` and report the fetch command when the tool is missing.
 
 - `the_generated_declarations_compile_with_tsc` (`luna-script`): the declarations of an App with every engine module and the examples, under the generated `tsconfig.json`, with no error; and a script that uses a pruned global (`Math.random`, `Date`) reported, as compiled-scripts §7.7 checked by hand.
 - `the_corpus_rebuilds_byte_for_byte` (`luna-tsc`): `build.sh` with the pinned `tsc` reproduces `tests/emitted/tsc-*` (esbuild's part stays by hand: no esbuild is fetched).

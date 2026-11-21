@@ -7,7 +7,6 @@ contract.components = [game.spin::Spin]
 // Transform is an input of luna.scene.
 grants.registry_write = [luna.scene]
 // Applied when luna.script sandboxes its script modules.
-limits.fuel_per_frame = 10000000
 limits.memory_mb = 16
 docs = "docs"
 

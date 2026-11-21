@@ -1,5 +1,5 @@
 //! `script.eval`: an agent's JavaScript, run at the invoke boundary in a fresh
-//! sandboxed `luna-js` context as the body of an async function. It sees `luna.registry` (reads,
+//! sandboxed script context as the body of a function. It sees `luna.registry` (reads,
 //! and writes applied at once), every API table through `luna.api`, capabilities through
 //! `luna.invoke` and the contract module of every enabled module, within the grants it asked
 //! for and the policy allows.
@@ -10,8 +10,8 @@ use std::sync::Arc;
 use luna_abi::status;
 use luna_app::{App, Boundary, CapError, Effects, Grants, Limits};
 use luna_ecs::{ChannelId, Registry};
-use luna_js::syntax::ast::Statement;
-use luna_js::syntax::{Arena, Goal};
+use luna_js_syntax::ast::Statement;
+use luna_js_syntax::{Arena, Goal};
 use serde_json::Value;
 
 use crate::contract::ContractModule;
@@ -22,8 +22,7 @@ use crate::{EVAL_GRANTS, MODULE};
 
 /// The capability's id; an eval never invokes it.
 pub(crate) const ID: &str = "script.eval";
-/// Checkpoints an eval may spend when it does not say.
-const FUEL: u64 = 50_000_000;
+const TIMEOUT_MS: u64 = 60_000;
 const MEMORY_MB: u32 = 64;
 
 fn invalid(why: impl Into<String>) -> CapError {
@@ -130,7 +129,7 @@ fn concrete(app: &App, mut grants: Grants) -> Grants {
     grants
 }
 
-/// `code` as the body of the default export, an async function of `luna`, with the map of
+/// `code` as the body of the default export, a function of `luna`, with the map of
 /// its positions back to `code`. Its import declarations move after the function, where a
 /// module may have them, and their text is blanked in place, to a `;`. Code that does not parse is an
 /// error with its position in `code`; so is code whose parse takes more than `room` bytes.
@@ -146,7 +145,12 @@ fn wrap(path: &str, code: &str, room: usize) -> Result<crate::edit::Edited, Stri
         ));
     }
     let mut edits = crate::edit::Edits::default();
-    edits.insert(0, "export default async function (luna) {");
+    let function = if cfg!(target_arch = "wasm32") {
+        "export default function (luna) {"
+    } else {
+        "export default async function (luna) {"
+    };
+    edits.insert(0, function);
     let mut imports = String::new();
     for s in &parsed.program.body {
         if let Statement::ImportDeclaration(d) = s {
@@ -209,7 +213,7 @@ fn call(
 }
 
 /// Runs test `test` of script module test file `file` of `source` against `app`, as eval code
-/// with every grant, on `luna-js` without limits, with `luna.math` for `Math` when `platform`
+/// with every grant, with `luna.math` for `Math` when `platform`
 /// or the module ships `compiled`.
 /// The test gets `t`: `luna.registry`, `api`, `invoke`, `update(n)`, `fixed(n)` and asserts. With
 /// `test` "" it returns the JSON list of the file's tests.
@@ -241,9 +245,8 @@ pub(crate) fn test(
     });
     let program = build?;
     let program = Arc::new(program);
-    let backend = crate::backend::choose(true).map_err(|e| e.to_string())?;
-    let intl = crate::intl_data(&app.registry);
-    let host = Host::new(ID, program, backend, None, named.clone(), true, intl)?;
+    let backend = crate::backend::choose(false).map_err(|e| e.to_string())?;
+    let host = Host::new(ID, program, backend, None, named.clone(), true)?;
     let eval = Eval {
         apis: Vec::new(),
         host: None,
@@ -256,7 +259,7 @@ pub(crate) fn test(
     }
 }
 
-/// Runs `script.eval { code, fuel?, memory_mb?, grants? }`; returns `{ value, logs }`.
+/// Runs `script.eval { code, timeout_ms?, memory_mb?, grants? }`; returns `{ value, logs }`.
 pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
     if crate::settings(&app.registry).eval != 1 {
         return Err(CapError::Denied(
@@ -268,6 +271,9 @@ pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
     let code = args["code"]
         .as_str()
         .ok_or_else(|| invalid("`code` must be a string"))?;
+    if cfg!(target_arch = "wasm32") && args.get("timeout_ms").is_some() {
+        return Err(invalid("`timeout_ms` is available only for native eval"));
+    }
     let number = |key: &str, default: u64| match args.get(key) {
         None => Ok(default),
         Some(v) => v
@@ -276,8 +282,8 @@ pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
             .ok_or_else(|| invalid(format!("`{key}` must be a positive integer"))),
     };
     let limits = Limits {
-        fuel_per_frame: number("fuel", FUEL)?,
         memory_mb: number("memory_mb", MEMORY_MB.into())?.min(u32::MAX.into()) as u32,
+        timeout_ms: number("timeout_ms", TIMEOUT_MS)?,
     };
     let policy = policy(&app.registry)?;
     let grants = match args.get("grants") {
@@ -312,8 +318,7 @@ pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
     });
     let mut program = build.map_err(refused)?;
     program.wrapped(&entry, wrapped.map);
-    // The sandbox, whatever backend trusted modules run on; evals are on, so strings compile.
-    let backend = crate::backend::choose(true).map_err(|e| CapError::Failed(e.to_string()))?;
+    let backend = crate::backend::choose(false).map_err(|e| CapError::Failed(e.to_string()))?;
     let host = Host::new(
         ID,
         Arc::new(program),
@@ -321,7 +326,6 @@ pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
         Some(&limits),
         grants.invoke,
         true,
-        crate::intl_data(&app.registry),
     )
     .map_err(CapError::Failed)?;
 

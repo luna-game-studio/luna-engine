@@ -16,10 +16,10 @@ pub mod rust;
 mod sema;
 pub mod testing;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
-use luna_js::syntax::Arena;
-use luna_js::syntax::module::ModuleRecord;
+use luna_js_syntax::Arena;
+use luna_js_syntax::module::ModuleRecord;
 use serde_json::Value;
 
 pub use check::NESTING;
@@ -158,61 +158,6 @@ impl Output {
         let (_, types) = self.functions.get(key)?;
         types.get(name).map(String::as_str)
     }
-}
-
-/// A module typed: what the emitter writes Rust from, for another lowering of the same
-/// functions.
-pub struct Typed {
-    /// The record shapes the functions' types name by index.
-    pub shapes: Vec<ir::Shape>,
-    /// The functions that typed completely, in the order of their ids.
-    pub functions: Vec<ir::Function>,
-    /// Per module function index an `E::Call` names, its index in `functions`.
-    pub callees: HashMap<usize, usize>,
-    /// The parameters each interpreted function compiled code calls is passed, in the order
-    /// of their ids, which follow the functions'.
-    pub scripts: Vec<Vec<ir::Param>>,
-    /// How many module cells the module has.
-    pub cells: usize,
-    /// The library's description with ids from `ids` up: the module's fingerprint, keys,
-    /// signatures, captures, fault sites and layouts.
-    pub description: String,
-    pub report: Report,
-    /// One per function that runs interpreted.
-    pub warnings: Vec<String>,
-}
-
-/// Types `module` as [`compile`] does, without writing Rust; the description numbers the
-/// functions from `ids` up.
-pub fn typed(module: &Module, ids: u32) -> Result<Typed, String> {
-    checked(module, |cx, typed, m| {
-        let description = emit::description(m, ids);
-        let build = format!("{:016x}", emit::fnv(&description));
-        let description = description.replace("\"build\":\"\"", &format!("\"build\":\"{build}\""));
-        let (entries, warnings) = entries(cx, typed);
-        let param = |p: &check::PTy| match p {
-            check::PTy::Cx(_) => ir::Param::Cx,
-            check::PTy::Val(t) => ir::Param::Value(String::new(), t.clone()),
-        };
-        Typed {
-            shapes: cx.shapes.clone(),
-            functions: typed.functions.iter().map(|(_, f)| f.clone()).collect(),
-            callees: (typed.functions.iter().enumerate())
-                .map(|(k, (f, _))| (*f, k))
-                .collect(),
-            scripts: (m.scripts.iter())
-                .map(|(_, ps)| ps.iter().map(param).collect())
-                .collect(),
-            cells: m.cells.len(),
-            description,
-            report: Report {
-                module: module.name.clone(),
-                build,
-                functions: entries,
-            },
-            warnings,
-        }
-    })
 }
 
 /// What sets the code this compiler emits: the hash of its own sources at its build. A library
@@ -399,7 +344,7 @@ fn entries(cx: &check::Ctx, typed: &check::Typed) -> (Vec<Entry>, Vec<String>) {
 fn refuse_eval<'a>(
     path: &str,
     text: &str,
-    parsed: &'a luna_js::syntax::Parsed<'a>,
+    parsed: &'a luna_js_syntax::Parsed<'a>,
 ) -> Result<(), String> {
     match front::code_from_string(&parsed.program, &parsed.analysis) {
         Some((at, what)) => {
@@ -631,7 +576,7 @@ fn requests(path: &str, text: &str) -> Result<Vec<String>, String> {
     let arena = Arena::new();
     let source = sema::source(path, text)?;
     let parsed = sema::parse(&arena, &source, path)?;
-    let record = ModuleRecord::new(&arena, &mut luna_js::syntax::Unbounded, &parsed.program)
+    let record = ModuleRecord::new(&arena, &mut luna_js_syntax::Unbounded, &parsed.program)
         .map_err(|_| format!("{path}: nests too deep to read"))?;
     let specs = record.requests.iter();
     Ok(specs

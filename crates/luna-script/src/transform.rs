@@ -1,12 +1,12 @@
 //! A script module's file as the JS engine runs it. Each `.js` file is parsed once by
-//! `luna_js::syntax`, for its imports, its `throw`s, its first `**`, code built from strings
+//! `luna_js_syntax`, for its imports, its `throw`s, its first `**`, code built from strings
 //! and its source map comment, and rewritten by edits of its text where luna rewrites it
 //! (inlined view accessors, a module library's rewrites, `**` as `Math.pow`), with the map of
 //! the edits back to the file. A `.ts` file is no script luna loads.
 
-use luna_js::syntax::ast::*;
-use luna_js::syntax::visit::{Visit, walk};
-use luna_js::syntax::{Arena, Budget, Context, Error, Exhausted, Goal, Parsed, Source, Unbounded};
+use luna_js_syntax::ast::*;
+use luna_js_syntax::visit::{Visit, walk};
+use luna_js_syntax::{Arena, Budget, Context, Error, Exhausted, Goal, Parsed, Source, Unbounded};
 
 use crate::edit::{EditMap, Edits};
 use crate::sourcemap::SourceMap;
@@ -80,11 +80,11 @@ pub(crate) fn parse<'a>(
 ) -> Result<Parsed<'a>, String> {
     let left = luna_script_rt::stack_left();
     let context = Context {
-        max_depth: left.and_then(luna_js::front::depth_for_stack),
+        max_depth: left.and_then(luna_js_syntax::depth_for_stack),
         ..Context::default()
     };
     let text = std::str::from_utf8(source.text()).unwrap_or_default();
-    luna_js::syntax::parse(arena, source, goal, &context, budget).map_err(|e| match e {
+    luna_js_syntax::parse(arena, source, goal, &context, budget).map_err(|e| match e {
         Error::Syntax(e) => {
             let (line, col) = line_col(text, e.span.start);
             format!("SyntaxError: {}\n    at {path}:{line}:{col}", e.message)
@@ -116,8 +116,9 @@ pub(crate) fn line_col(text: &str, offset: u32) -> (usize, usize) {
 
 /// The URL in the last `//# sourceMappingURL=` comment after the code of `program`, whose text
 /// is `text`: the comment a tool leaves at the end of the file it wrote. The same text in a
-/// string or between statements names no map.
-fn map_url(program: &Program, text: &str) -> Option<String> {
+/// string or between statements names no map. The host reads the comments and removes
+/// them from the code the engine compiles.
+fn map_url(program: &Program, text: &str, edits: &mut Edits) -> Option<String> {
     let code = (program.directives.iter().map(|d| d.span.end))
         .chain(program.body.iter().map(|s| s.span().end))
         .max()
@@ -131,6 +132,9 @@ fn map_url(program: &Program, text: &str) -> Option<String> {
             let (comment, after) = line.split_at(end.unwrap_or(line.len()));
             if let Some(u) = comment.strip_prefix("# sourceMappingURL=") {
                 url = Some(u.trim().to_string());
+                let from = (text.len() - rest.len()) as u32;
+                let to = (text.len() - after.len()) as u32;
+                edits.replace(from, to, "");
             }
             rest = after;
         } else if let Some(block) = rest.strip_prefix("/*") {
@@ -267,8 +271,8 @@ pub(crate) fn snap(throws: &[Throw], line: usize, col: usize) -> (usize, usize) 
 /// A string literal's value; a lone surrogate as U+FFFD.
 pub(crate) fn string(s: &StringLiteral) -> String {
     match s.value() {
-        luna_js::syntax::Cooked::Utf8(text) => text.into_owned(),
-        luna_js::syntax::Cooked::Units(units) => String::from_utf16_lossy(&units),
+        luna_js_syntax::Cooked::Utf8(text) => text.into_owned(),
+        luna_js_syntax::Cooked::Units(units) => String::from_utf16_lossy(&units),
     }
 }
 
@@ -469,7 +473,7 @@ impl Link<'_> {
 struct Returns(Vec<(Span, Option<Span>)>);
 
 impl Returns {
-    fn visit_statements<'a>(&mut self, statements: &'a luna_js::syntax::Vec<'a, Statement<'a>>) {
+    fn visit_statements<'a>(&mut self, statements: &'a luna_js_syntax::Vec<'a, Statement<'a>>) {
         for s in statements {
             self.visit_statement(s);
         }
@@ -716,11 +720,11 @@ pub(crate) fn transform_with(
         let (line, col) = line_col(text, at);
         format!("{why}\n    at {path}:{line}:{col}")
     });
-    let map_url = map_url(program, text);
     let rewrite_pow = pow && power.0.is_some();
     let power = power.0.map(|at| line_col(text, at));
 
     let mut edits = Edits::default();
+    let map_url = map_url(program, text, &mut edits);
     if !plan.is_empty() {
         // First, before any other edit at the start of the file.
         edits.insert(0, GLUE);
@@ -969,7 +973,7 @@ fn remap_to(text: &str, path: &str, to: impl Fn(u32, u32) -> Option<String>) -> 
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
 
@@ -978,7 +982,7 @@ mod tests {
         let text = "function f(x) {\n  if (x) return\n  (x)\n  return 7;\n}\n\
                     function g(x) {\n  if (x) return\n  +5\n  return 7;\n}\n\
                     function h(x) { if (x) return; else return 2; }\n\
-                    print([f(1), f(0), g(1), g(0), h(1), h(0)].join());\n";
+                    [f(1), f(0), g(1), g(0), h(1), h(0)].join();\n";
         let at = |name: &str| text.find(&format!("function {name}")).unwrap() as u32;
         let plan: Vec<Rewrite> = ["f", "g", "h"]
             .map(|name| Rewrite::Returns {
@@ -988,12 +992,9 @@ mod tests {
             })
             .into();
         let out = transform_with("m.js", text, &plan, false, &mut Unbounded).unwrap();
-        let mut host = luna_js::testing::Host::new();
         // The runtime's check, as a global: it passes every value through.
         let (_, code) = out.code.split_once("from \"luna:contract\";").unwrap();
         let code = format!("globalThis.__luna_returns = (v) => v;\n{code}");
-        host.run_module("m.js", &code)
-            .unwrap_or_else(|e| panic!("{e:?}\n{}", out.code));
-        assert_eq!(host.take_output(), ",7,,7,,2\n", "{}", out.code);
+        assert_eq!(crate::testing::eval_text(&code), ",7,,7,,2", "{}", out.code);
     }
 }

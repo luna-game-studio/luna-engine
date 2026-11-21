@@ -171,21 +171,19 @@ pub(crate) struct Shared {
     /// For a sandboxed module, the bytes the names it may still add to the Registry may take,
     /// shared with its replicas.
     names: Option<Arc<AtomicUsize>>,
-    /// The bytes the names it added since its engine last charged for them take.
-    unpaid: AtomicUsize,
-    /// The Intl data its `luna-js` runtimes read in place of the compiled data: the pack's,
-    /// in a web build.
-    pub(crate) intl: Option<Arc<luna_js::intl::Data>>,
+    /// Whether the module may compile strings with a function constructor.
+    pub(crate) strings: bool,
     /// The `luna.i18n` language the module's load saw, which its replicas' loads see.
     load_language: Mutex<Option<String>>,
 }
 
 impl Shared {
     /// The state of module `module`, which `sandboxed` limits to [`NAME_BYTES`] of names.
-    pub(crate) fn new(module: &str, invoke: Vec<String>, sandboxed: bool) -> Shared {
+    pub(crate) fn new(module: &str, invoke: Vec<String>, sandboxed: bool, strings: bool) -> Shared {
         Shared {
             module: module.to_string(),
             invoke,
+            strings,
             names: sandboxed.then(|| Arc::new(AtomicUsize::new(NAME_BYTES))),
             ..Shared::default()
         }
@@ -194,6 +192,7 @@ impl Shared {
     /// The active language of `luna.i18n` in the Registry the call in progress reads; `en`
     /// without the module, or outside a call. A replica's load sees the language the module's
     /// own load saw, so the two make the same things.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn language(&self) -> String {
         let p = self.scope.load(Ordering::Acquire) as *mut Scope;
         let loaded = || self.load_language.lock().unwrap().clone();
@@ -215,10 +214,6 @@ impl Shared {
 
     /// The bytes the names the module added since the last call take, for its engine to
     /// charge.
-    pub(crate) fn take_unpaid(&self) -> usize {
-        self.unpaid.swap(0, Ordering::Relaxed)
-    }
-
     /// Lets `name` into the Registry that `sc` changes, where it adds `size` of that Registry:
     /// refused past [`MAX_NAME`] bytes, and for a sandboxed module past what is left of its
     /// [`NAME_BYTES`]. What it adds is kept for the engine to charge.
@@ -248,16 +243,14 @@ impl Shared {
                 return Err((status::LIMIT, why));
             }
         }
-        self.unpaid.fetch_add(size, Ordering::Relaxed);
         Ok(())
     }
 
     /// The state of a replica of the same module: the same module name, grants and tables.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn sibling(&self) -> Shared {
-        let mut s = Shared::new(&self.module, self.invoke.clone(), false);
+        let mut s = Shared::new(&self.module, self.invoke.clone(), false, self.strings);
         s.names.clone_from(&self.names);
-        s.intl.clone_from(&self.intl);
         s.load_language = Mutex::new(self.load_language.lock().unwrap().clone());
         if let Some(apis) = self.apis.get() {
             let _ = s.apis.set(apis.clone());
@@ -1136,7 +1129,7 @@ impl Buf<'_> {
         self.len
     }
 
-    fn get(&self) -> &[u8] {
+    pub(crate) fn get(&self) -> &[u8] {
         if self.len == 0 {
             return &[];
         }
@@ -1327,6 +1320,9 @@ pub(crate) struct RawFn {
     pub(crate) name: &'static str,
     pub(crate) raw: Raw,
     pub(crate) args: &'static [Kind],
+    /// The host call can run script code while its caller waits.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub(crate) calls_out: bool,
 }
 
 /// The longest name `symbol()`, `singleton()` and `blob()` take, in bytes.
@@ -1337,7 +1333,15 @@ const MAX_NAME: usize = 1024;
 pub(crate) const NAME_BYTES: usize = 1 << 20;
 
 const fn f(name: &'static str, raw: Raw, args: &'static [Kind]) -> RawFn {
-    RawFn { name, raw, args }
+    RawFn {
+        name,
+        raw,
+        args,
+        calls_out: matches!(
+            raw,
+            Raw::ApiCall | Raw::InvokeCapability | Raw::Step | Raw::CallCompiled
+        ),
+    }
 }
 
 use Kind::{Bytes, Ids, Num, Text};

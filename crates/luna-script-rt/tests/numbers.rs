@@ -1,9 +1,35 @@
-//! The number operations Rust spells differently from JavaScript give official QuickJS's
-//! results (or, where `luna-js` departs from it, ECMA-262's), bit for bit, on a table of edge
-//! values. `luna-js` calls the same functions, so it is no reference for them.
+//! Compares the compiled runtime's number operations with JavaScript on V8.
 
-use luna_js::heap::Value;
+#![cfg(not(target_arch = "wasm32"))]
+
+mod common;
+
+use common::Js;
 use luna_script_rt::{hypot, num_to_string, store_f32, store_f64};
+
+#[test]
+fn the_compiled_runtime_uses_the_shared_number_functions() {
+    use luna_script_num as num;
+    use luna_script_rt as rt;
+
+    // Each function has its own item type, even when its signature matches another's.
+    fn same_function<F>(_: F, _: F) {}
+
+    same_function(rt::to_int32, num::to_int32);
+    same_function(rt::to_uint32, num::to_uint32);
+    same_function(rt::to_int8, num::to_int8);
+    same_function(rt::to_uint8, num::to_uint8);
+    same_function(rt::to_int16, num::to_int16);
+    same_function(rt::to_uint16, num::to_uint16);
+    same_function(rt::truthy, num::truthy);
+    same_function(rt::sign, num::sign);
+    same_function(rt::is_integer, num::is_integer);
+    same_function(rt::js_round, num::js_round);
+    same_function(rt::min, num::min);
+    same_function(rt::max, num::max);
+    same_function(rt::pow, num::pow);
+    same_function(rt::hypot, num::hypot);
+}
 
 const P31: f64 = 2147483648.0;
 const P32: f64 = 4294967296.0;
@@ -73,55 +99,27 @@ fn edges() -> Vec<f64> {
     v
 }
 
-/// luna-js's functions of the JavaScript texts [`luna_js`] was given, by index.
-struct Js<'r> {
-    cx: luna_js::embed::Context<'r>,
-    fns: Vec<Value>,
-}
-
-impl Js<'_> {
-    /// Function `k` called with the numbers `args`.
-    fn call(&mut self, k: usize, args: &[f64]) -> Value {
-        let args: Vec<_> = args.iter().map(|&a| Value::number(a)).collect();
-        let f = self.fns[k].clone();
-        self.cx.call(&f, &Value::UNDEFINED, &args).unwrap()
-    }
-
-    /// Function `k`'s number for `args`.
-    fn num(&mut self, k: usize, args: &[f64]) -> f64 {
-        self.call(k, args).as_number().expect("a number")
-    }
-}
-
-/// Runs `f` with luna-js's function for each JavaScript text in `code`.
-fn luna_js(code: &[&str], f: impl FnOnce(&mut Js)) {
-    let mut rt = luna_js::Runtime::new();
-    let mut cx = rt.context();
-    let fns = code.iter().map(|c| cx.eval("f.js", c).unwrap()).collect();
-    f(&mut Js { cx, fns });
-}
-
-/// What official QuickJS's function for each JavaScript text in `code` prints for each of
-/// `args` (JavaScript of the arguments), per argument list a line per function: a number as
-/// the decimal of its two 32-bit words, the high one first.
-fn official(code: &[&str], args: &[String]) -> Vec<Vec<String>> {
-    let calls: String = args
-        .iter()
-        .flat_map(|a| (0..code.len()).map(move |k| format!("p(f[{k}]({a}));\n")))
-        .collect();
-    let program = format!(
-        "const f = [{}];
-const b = new Float64Array(1), u = new Uint32Array(b.buffer);
+/// The result of `function` for each JavaScript argument list. Numbers are encoded by bits.
+fn javascript(function: &str, args: &[String]) -> Vec<String> {
+    let mut js = Js::new();
+    let mut results = Vec::with_capacity(args.len());
+    for batch in args.chunks(4096) {
+        let calls: String = batch.iter().map(|a| format!("p(f({a}));\n")).collect();
+        let code = format!(
+            "const f = {function};
+const b = new Float64Array(1), u = new Uint32Array(b.buffer), out = [];
 const x = (hi, lo) => {{ u[1] = hi; u[0] = lo; return b[0]; }};
-const p = (v) => {{ if (typeof v === 'number') {{ b[0] = v; print(u[1], u[0]); }} else print(v); }};
-{calls}",
-        code.join(", ")
-    );
-    let out = luna_js_oracle::run(&program).unwrap();
-    assert_eq!(out.ended, luna_js_oracle::Ended::Normal, "{}", out.printed);
-    let lines: Vec<String> = out.printed.lines().map(str::to_string).collect();
-    assert_eq!(lines.len(), args.len() * code.len());
-    lines.chunks(code.len()).map(<[String]>::to_vec).collect()
+const p = (v) => {{
+    if (typeof v === 'number') {{ b[0] = v; out.push(u[1] + ' ' + u[0]); }}
+    else out.push(v);
+}};
+{calls} out.join('\\n')"
+        );
+        let text = js.eval(&code);
+        assert_eq!(text.lines().count(), batch.len());
+        results.extend(text.lines().map(str::to_string));
+    }
+    results
 }
 
 /// A double as JavaScript that makes it, bit for bit.
@@ -130,29 +128,17 @@ fn num(x: f64) -> String {
     format!("x({}, {})", bits >> 32, bits as u32)
 }
 
-/// A number [`official`] printed.
+/// A number [`javascript`] returned.
 fn number(line: &str) -> f64 {
     let (hi, lo) = line.split_once(' ').expect("two words");
     let word = |w: &str| w.parse::<u64>().expect("a word");
     f64::from_bits(word(hi) << 32 | word(lo))
 }
 
-/// Whether `x` is ± a power of two, where `luna-js` writes ECMA-262's fewest digits and
-/// official QuickJS sometimes one more.
-fn power_of_two(x: f64) -> bool {
-    let bits = x.abs().to_bits();
-    match (bits >> 52, bits & ((1 << 52) - 1)) {
-        (0, fraction) => fraction.is_power_of_two(),
-        (0x7ff, _) => false,
-        (_, fraction) => fraction == 0,
-    }
-}
-
-/// `String(x)` on official QuickJS for each of `xs`.
-fn official_strings(xs: &[f64]) -> Vec<String> {
+/// `String(x)` in JavaScript for each of `xs`.
+fn strings(xs: &[f64]) -> Vec<String> {
     let args: Vec<String> = xs.iter().map(|&x| num(x)).collect();
-    let lines = official(&["(x) => String(x)"], &args);
-    lines.into_iter().map(|mut l| l.remove(0)).collect()
+    javascript("(x) => String(x)", &args)
 }
 
 fn same(a: f64, b: f64) -> bool {
@@ -161,8 +147,8 @@ fn same(a: f64, b: f64) -> bool {
 
 #[test]
 fn num_to_string_matches_string_of_the_number() {
-    let xs: Vec<f64> = edges().into_iter().filter(|&x| !power_of_two(x)).collect();
-    for (x, s) in xs.iter().zip(official_strings(&xs)) {
+    let xs = edges();
+    for (x, s) in xs.iter().zip(strings(&xs)) {
         assert_eq!(num_to_string(*x), s, "String({x:e})");
     }
 }
@@ -182,8 +168,7 @@ fn num_to_string_of_a_tie_between_shortest_digits_takes_the_even_one() {
             .wrapping_add(1442695040888963407);
         xs.extend([f64::from(f), f64::from(f) * 1e-9, f64::from_bits(x >> 2)]);
     }
-    xs.retain(|&v| !power_of_two(v));
-    for (v, s) in xs.iter().zip(official_strings(&xs)) {
+    for (v, s) in xs.iter().zip(strings(&xs)) {
         assert_eq!(num_to_string(*v), s, "String({v:e})");
     }
 }
@@ -193,73 +178,53 @@ fn num_to_string_of_a_power_of_two_has_the_fewest_digits_that_read_back() {
     // 2^149 reads back from 7.1362384635298e+44, though 7.136238463529799e+44, the 16 digits
     // nearest it, does not: the Number below a power of two is half as far as the one above.
     assert_eq!(num_to_string(2f64.powi(149)), "7.1362384635298e+44");
-    // Official QuickJS writes the same, but for 54 powers of two, where it stops at the first
-    // length whose nearest digits do not read back and writes more than ECMA-262's fewest.
-    let digits = |text: &str| {
-        let mantissa = text.split(['e', 'E']).next().unwrap_or_default();
-        let all: String = mantissa.chars().filter(char::is_ascii_digit).collect();
-        all.trim_start_matches('0').trim_end_matches('0').len()
-    };
     // 2^e from its bits: subnormal below 2^-1022.
     let power = |e: i64| match e < -1022 {
         true => f64::from_bits(1 << (e + 1074)),
         false => f64::from_bits(((e + 1023) as u64) << 52),
     };
     let xs: Vec<f64> = (-1074..=1023).map(power).collect();
-    let mut fewer = 0;
-    for (x, official) in xs.iter().zip(official_strings(&xs)) {
-        let text = num_to_string(*x);
-        if text != official {
-            assert_eq!(text.parse::<f64>(), Ok(*x), "{text} does not read back");
-            assert!(
-                digits(&text) < digits(&official),
-                "{text} against {official}"
-            );
-            fewer += 1;
-        }
+    for (x, text) in xs.iter().zip(strings(&xs)) {
+        assert_eq!(num_to_string(*x), text);
         assert_eq!(num_to_string(-x), format!("-{text}"));
     }
-    assert_eq!(fewer, 54);
 }
 
 #[test]
 fn a_float_store_keeps_every_number_and_makes_every_nan_the_nan_literal() {
     // A script's float store writes `v === v ? v : NaN`: NaN's sign and payload are whatever
     // the last operation left, which differs between engines and compilers.
-    luna_js(
-        &[
-            "(x) => new Uint32Array(new Float64Array([x === x ? x : NaN]).buffer)[1]",
-            "(x) => new Uint32Array(new Float64Array([x === x ? x : NaN]).buffer)[0]",
-            "(x) => new Uint32Array(new Float32Array([x === x ? x : NaN]).buffer)[0]",
-        ],
-        |js| {
-            let nans = [
-                0xfff8_0000_0000_0000_u64,
-                0x7ff0_0000_0000_0001,
-                0x7ff8_dead_beef_0000,
-            ];
-            let xs = edges().into_iter().chain(nans.map(f64::from_bits));
-            for x in xs {
-                let mut call = |k: usize| js.num(k, &[x]) as u32;
-                let bits = u64::from(call(0)) << 32 | u64::from(call(1));
-                assert_eq!(
-                    store_f64(x).to_bits(),
-                    bits,
-                    "Float64Array of {:#x}",
-                    x.to_bits()
-                );
-                assert_eq!(
-                    store_f32(x as f32).to_bits(),
-                    call(2),
-                    "Float32Array of {x:e}"
-                );
-            }
-            // An f32 NaN of any payload too.
-            for b in [0x7f80_0001_u32, 0xffc0_0000, 0x7fc0_1234] {
-                assert_eq!(store_f32(f32::from_bits(b)).to_bits(), 0x7fc0_0000);
-            }
-        },
+    let nans = [
+        0xfff8_0000_0000_0000_u64,
+        0x7ff0_0000_0000_0001,
+        0x7ff8_dead_beef_0000,
+    ];
+    let xs: Vec<_> = edges()
+        .into_iter()
+        .chain(nans.map(f64::from_bits))
+        .collect();
+    let args: Vec<_> = xs.iter().map(|&x| num(x)).collect();
+    let results = javascript(
+        "(v) => {
+            const x = v === v ? v : NaN;
+            const a = new Uint32Array(new Float64Array([x]).buffer);
+            const b = new Uint32Array(new Float32Array([x]).buffer);
+            return a[1] + ' ' + a[0] + ' ' + b[0];
+        }",
+        &args,
     );
+    for (x, result) in xs.into_iter().zip(results) {
+        let (bits, f32_bits) = result.rsplit_once(' ').expect("three words");
+        assert_eq!(store_f64(x).to_bits(), number(bits).to_bits(), "{x:?}");
+        assert_eq!(
+            store_f32(x as f32).to_bits(),
+            f32_bits.parse::<u32>().unwrap(),
+            "{x:?}"
+        );
+    }
+    for b in [0x7f80_0001_u32, 0xffc0_0000, 0x7fc0_1234] {
+        assert_eq!(store_f32(f32::from_bits(b)).to_bits(), 0x7fc0_0000);
+    }
 }
 
 #[test]
@@ -274,9 +239,9 @@ fn hypot_of_a_zero_an_infinity_or_nan_follows_ecma_262() {
         .iter()
         .map(|&(a, b)| format!("{}, {}", num(a), num(b)))
         .collect();
-    let lines = official(&["(x, y) => Math.hypot(x, y)"], &args);
+    let lines = javascript("(x, y) => Math.hypot(x, y)", &args);
     for (&(a, b), line) in pairs.iter().zip(lines) {
-        let want = number(&line[0]);
+        let want = number(&line);
         assert!(same(hypot(a, b), want), "hypot({a}, {b}): {want}");
     }
 }

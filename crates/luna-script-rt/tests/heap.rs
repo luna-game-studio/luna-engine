@@ -1,16 +1,12 @@
-//! Arrays and maps of compiled code do what the interpreter's (`luna-js`'s) do, on edge
-//! indices and keys: the same results and the same contents after every operation of
-//! generated sequences.
+//! Compares arrays and maps of compiled code with JavaScript on V8 after every operation
+//! of generated sequences.
 
+#![cfg(not(target_arch = "wasm32"))]
+
+mod common;
+
+use common::Js;
 use luna_script_rt::{Heap, JsArray, JsMap, num_to_string};
-
-/// What the script `code` evaluates to, a string.
-fn js(code: &str) -> String {
-    let mut rt = luna_js::Runtime::new();
-    let mut cx = rt.context();
-    let value = cx.eval("test.js", code).unwrap();
-    cx.text(&value)
-}
 
 /// The helpers a script prints with: a number with `-0` told from `0`, `undefined`, an array.
 const PRELUDE: &str = "const s = (x) => x === undefined ? 'undefined' : Object.is(x, -0) ? '-0' \
@@ -94,7 +90,8 @@ impl Rng {
 }
 
 #[test]
-fn array_methods_give_the_interpreter_s_results_at_edge_indices() {
+fn array_methods_give_javascript_s_results_at_edge_indices() {
+    let mut js = Js::new();
     for seed in 0..200 {
         let mut r = Rng(seed);
         let hp = Heap::new();
@@ -160,12 +157,13 @@ fn array_methods_give_the_interpreter_s_results_at_edge_indices() {
             out.push(all(a));
         }
         code += "out.join(';')";
-        assert_eq!(out.join(";"), js(&code), "seed {seed}: {code}");
+        assert_eq!(out.join(";"), js.eval(&code), "seed {seed}: {code}");
     }
 }
 
 #[test]
 fn a_write_past_the_end_of_an_array_of_optional_elements_leaves_undefined_between() {
+    let mut js = Js::new();
     for seed in 0..100 {
         let mut r = Rng(seed);
         let hp = Heap::new();
@@ -198,16 +196,17 @@ fn a_write_past_the_end_of_an_array_of_optional_elements_leaves_undefined_betwee
             out.push(all_opt(a));
         }
         code += "out.join(';')";
-        assert_eq!(out.join(";"), js(&code), "seed {seed}: {code}");
+        assert_eq!(out.join(";"), js.eval(&code), "seed {seed}: {code}");
     }
 }
 
 #[test]
-fn an_array_s_length_is_checked_as_the_interpreter_checks_it() {
+fn an_array_s_length_is_checked_as_javascript_checks_it() {
+    let mut js = Js::new();
     let hp = Heap::new();
     for n in [-1.0, 1.5, f64::NAN, 4294967296.0, f64::INFINITY] {
         let e = JsArray::<f64>::length(3, n).expect_err("no such length");
-        let thrown = js(&format!(
+        let thrown = js.eval(&format!(
             "let m; try {{ new Array({}).fill(0); }} catch (e) {{ m = e.name + ': ' + e.message; }} m",
             lit(n)
         ));
@@ -221,6 +220,7 @@ fn an_array_s_length_is_checked_as_the_interpreter_checks_it() {
 #[test]
 fn a_map_iterates_in_insertion_order_and_skips_entries_deleted_during_iteration() {
     const KEYS: [f64; 7] = [0.0, -0.0, f64::NAN, 1.0, 2.0, 3.0, -1.5];
+    let mut js = Js::new();
     for seed in 0..200 {
         let mut r = Rng(seed);
         let hp = Heap::new();
@@ -272,7 +272,7 @@ fn a_map_iterates_in_insertion_order_and_skips_entries_deleted_during_iteration(
             out.push(s(m.size()));
         }
         code += "out.join(';')";
-        assert_eq!(out.join(";"), js(&code), "seed {seed}: {code}");
+        assert_eq!(out.join(";"), js.eval(&code), "seed {seed}: {code}");
     }
 }
 
@@ -327,7 +327,7 @@ fn an_iteration_keeps_its_place_while_deleted_entries_are_reclaimed() {
         }
     }
     out.push(s(m.size()));
-    assert_eq!(out.join(";"), js(&code));
+    assert_eq!(out.join(";"), Js::new().eval(&code));
 }
 
 #[test]

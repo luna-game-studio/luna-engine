@@ -50,7 +50,7 @@ pub const LUNA_ERR_WRONG_PHASE: LunaStatus = -3;
 pub const LUNA_ERR_DENIED: LunaStatus = -4;
 /// Layout mismatch, access conflict, duplicate id, ordering cycle.
 pub const LUNA_ERR_CONFLICT: LunaStatus = -5;
-/// Capacity, fuel, memory or a bound reached.
+/// Capacity, memory, time or another bound reached.
 pub const LUNA_ERR_LIMIT: LunaStatus = -6;
 /// The operation failed for another reason.
 pub const LUNA_ERR_FAILED: LunaStatus = -7;

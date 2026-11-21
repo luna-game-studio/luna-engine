@@ -7,4 +7,3 @@ __pycache__/
 .luna-cache/
 # What `luna-module build --web` generates for a project's web build.
 linked-modules/
-/crates/luna-jit/tests/standin/Cargo.lock

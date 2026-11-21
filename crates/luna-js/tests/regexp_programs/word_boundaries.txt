@@ -1,7 +1,0 @@
-/\b\B/iu
-flags "iu", captures 1, registers 0
-   0: save_start 0
-   1: word_boundary_i
-   2: not_word_boundary_i
-   3: save_end 0
-   4: match
