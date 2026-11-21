@@ -39,7 +39,7 @@
 - [x] 资源管理模块：运行时资源的 VRAM 缓存，所有消费者共用一个预算，按引用持有，LRU 加时间淘汰；内存里不另存纹素副本（R15）— 地图 #212
 - [x] 示例与引擎 crate 分开：演示游戏和示例模块放在顶层 `examples/`，`crates/` 只放引擎 crate — #395
 - [x] 资产驻留：已加载资产有 RAM 预算，无人引用的资产可卸载，很快又用到的从暖缓存取回，引擎能说出各类资产占多少内存 — 地图 #389
-- [ ] 脚本语言：选一门 AI 熟悉、有知名度的现有语言（TS 在候选内），luna 自建到 Rust 的编译器；解释执行（iOS 热更新）、JIT（开发与热重载）、编译为 Rust（web 进引擎的同一个 wasm，原生为共享库），替代 V8；同一模块内 Rust 与脚本互相调用和扩展，一个工程可有多个自定义模块 — 地图 #396，见 C25、C28
+- [ ] JavaScript 模块：原生 V8 执行，Web 委托浏览器。项目可选择把符合条件的 JavaScript 函数编译为 Rust，链接进游戏二进制或作为原生共享库。同一项目可有多个模块，Rust 与 JavaScript 可在同一模块内双向调用。— 地图 #396，见 C25、C28
 - [ ] 重新设计 luna 描述文件：不一定新建格式，用 agent 熟悉的知名格式（手写数据用 TOML，文档用 Markdown，生成文件和线上传输用 JSON，API 描述从代码声明生成，参考文档的文字写在单独的 Markdown 文件里、结构从声明读取），不保留兼容、不沿用旧语法 — 地图 #406，见 C26
 - [ ] 国际化：引擎文档默认英文、提供中文（地图 #406 的 #438、#439）；游戏本地化功能：按语言的文本表，默认英文、提供中文，运行时切换语言 — 地图 #433，见 C27
 - [ ] 多 App：等资产管理模块完成后再考虑，重点是资产共享（R14）
@@ -447,7 +447,9 @@
 - [x] L8 按语言替换资产，走驻留的重新加载路径 — #455
 - [x] 读屏器听到的、由代码拼出的文字在游戏运行中修改翻译表后也跟着更新（现在只在切换语言或节点变化时更新） — #517
 
-### C28 luna 自己的 JavaScript 引擎（地图 #396）
+### C28 JavaScript 执行与编译（地图 #396）
+
+当前执行路径依 ADR 0057。原生使用 V8，受限模块和调试 eval 按 V8 实例限制执行时长和托管堆。Web 使用浏览器执行可信模块和同步调试 eval。项目可选择 JavaScript → Rust，生成的 Rust 支持共享库和静态链接。自研解释器及其性能工单已迁至 [luna-js](https://github.com/luna-game-studio/luna-js)。以下设计段落记录迁移前的范围。
 
 脚本跑在 luna 自己的 JavaScript 引擎 `luna-js` 上：用 Rust 写，参考 Fabrice Bellard 的官方 QuickJS（固定在 master 的一个提交上）的对象模型、atom、8/16 位字符串、NaN-boxing、引用计数加环回收，移植它的正则、Unicode 和数字转换库；与 QuickJS 不同的地方各有理由：用 luna 自己的解析器（`luna-js` 的 `syntax` 模块，生成语法树，与编译器、脚本宿主共用；原先用 oxc，2026-11-16 起移除，ADR 0055），寄存器字节码带反馈槽和内联缓存，fuel、内存、栈的限额由 luna 计量、原生与 wasm32 一致，`Math` 的超越函数用编译代码同一份 `libm`。目标是完整的 ECMAScript 2025（ECMA-262 第 16 版，含 Annex B、`with`、直接 `eval`、realm、`SharedArrayBuffer`、`Atomics`、尾调用）加 ECMA-402 第 12 版（复用 `luna-i18n` 的 ICU4X）；用固定提交的 test262（按 ES2025 特性过滤）和官方 QuickJS（差分对照）检验。基准原定 ES2026，2026-11-15 改为 ES2025，因为 test262 对 ES2026 的覆盖还不完整（ADR 0054）；ES2026 新增的七项（`Array.fromAsync`、`Error.isError`、`Math.sumPrecise`、`Uint8Array` 的 base64 与 hex、`Iterator.concat`、`JSON.parse` 取源文本、`Map`/`WeakMap` 的 upsert）等基准上移时再做。第一个切片移除 V8，`luna-js` 接管后移除 QuickJS-NG。网页上受信任模块仍用浏览器的引擎，沙箱模块和 `script.eval` 跑在 wasm 模块里的 `luna-js` 上。JIT 先做类型层：把编译器的类型化 IR 在加载时降到 Cranelift（原生）或 WebAssembly（网页），开发和编辑器构建默认开，发布构建按工程设置；iOS 和主机没有 JIT；沙箱代码只解释执行。编译器的输入是各种工具产出的 JavaScript（ADR 0050–0054）。2026-11-16 起 luna 只读 JavaScript：JavaScript 是 luna 首要支持的语言，TypeScript 由作者用自己的工具编译成 JavaScript，luna 只生成声明文件（`.d.ts`），不再解析、转换或调用任何 TypeScript 工具；`script.eval` 只收 JavaScript；混合模块里 Rust 调用的脚本导出在 Rust 一侧声明，枚举也可以是普通的 JavaScript 对象；JavaScript 相关的 crate 最后合并为 `luna-js`（含解析器）、`luna-js2rs`（`luna-tsc` 加 `luna-jit`，类型层在特性 `jit` 后面）、`luna-js-rt`（`luna-js-num` 加 `luna-script-rt`）和 `luna-script`，QuickJS 对照移到 `tools/js-oracle/`（ADR 0055，设计见 `docs/design/js-syntax.md`）。设计见 `docs/design/js-engine.md`，切片见 `docs/design/js-engine-slices/`。2026-11-15 起 53 个切片合并成 13 个工作包来做：一个包一个 issue、一个分支、一次审查、一次合并，包内的每个切片都做完才算完成（设计 §19.4）。
 
@@ -471,7 +473,9 @@
 - [x] 包 11 提速（P1–P3）：内联缓存与反馈；快速路径与分发；无类型脚本的耗时与 V8-v7 门槛 — #507
   - 已合入 map-396：正确性与沙箱规则完成（ES2025 42,344/42,344、120 秒 fuzz 0 差异、快慢路径燃料一致）；速度门槛未达到（kernel/combat/agents 为官方 QuickJS 的 2.39×/3.86×/3.74×，V8-v7 537 对 2118，API 调用 2.85 µs，10 万行系统 23.49 ms），用户 2026-11-17 决定按现状合入，门槛移交包 16（#525）
 - [x] 包 12 类型层（J1–J5）：Cranelift 降级与 `Library::Jit`；类型层上的编辑循环与带它的构建；网页上降到 WebAssembly；T4 的构造进两种降级（在 T4 之后） — #510
-- [ ] 包 13 编译器读 JavaScript（K1、K2）：工具产出的 JavaScript 作为输入与组合的 source map；`luna-js` 上的编译形式（在包 9、T4 和包 15 之后） — #515
+- [ ] 包 13 编译器读 JavaScript（K1、K2）：工具产出的 JavaScript 与组合的 source map 已合入。K2 验证 V8、浏览器和编译 Rust 的数字、调用和递归行为。— #515
+- [x] 自研解释器迁移，恢复原生 V8，接通浏览器调试 eval 和原生静态链接。— #526
+- [ ] 改名 JavaScript → Rust 编译器和生成代码的运行库。— #520
 - [x] 设计：移除 oxc，luna 自己的 JavaScript 解析器，只读 JavaScript，TypeScript 只提供生成的声明文件（测试用固定版本的 `tsc` 检查），JavaScript 相关 crate 合并；游戏项目的布局、外部导入的模块、为模块创建 TypeScript 项目和模块自带的声明文件由之后的游戏项目调研决定；ADR 0055，切片 X1–X3、Y1–Y3 — 已合入 map-396
 - [x] 包 14 语法（X1–X3）：`luna-js` 的 `syntax` 模块（WTF-8 源文本、按真实容量向 `Room` 取内存的 arena、参照官方 QuickJS 的词法与递归下降解析、沿用 oxc 节点名的语法树、一个深度计数器限制嵌套）；作用域分析（参数与函数体分开的环境、类自身的名字绑定、`catch` 参数、Annex B 的块级函数）、全部早期错误、模块记录；`luna-js` 换用它，去掉 oxc、解析前的扫描和孤立代理的转义，`f() = 1` 在非严格代码里运行时抛 `ReferenceError`，ES2025 范围 42,344/42,344（X1、X2 可以马上开始，X3 在包 9 之后、包 11 之前） — #523
 - [x] 包 15 只读 JavaScript（Y1–Y4）：`luna-script` 只加载 `.js`（`.ts` 报加载错误），改写改为对源文本的编辑并生成 luna 自己的 source map、与工具的 map 组合，`script.eval` 只收 JavaScript、去掉 `lang`，MCP 说明改为 JavaScript；编译器经 `luna-js` 的解析器读 JavaScript，去掉读 TypeScript 注解的部分，混合模块的导出用 `luna_abi::script_exports!` 在 Rust 一侧声明，普通对象常量也算枚举；示例、测试夹具和测试改写为 JavaScript，指南以 JavaScript 为先，oxc 从工作区移除（在包 14 与包 9 之后、K2 之前；Y4 按 #522 的决定做游戏项目布局：没有 addons 概念、TS 脚手架、`tooling` 模块不进包） — #524
