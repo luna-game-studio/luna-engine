@@ -1,5 +1,5 @@
 use luna_ecs::{Entity, Registry, Symbol, component};
-use luna_i18n::Text;
+use luna_i18n::{Text, msg};
 use luna_platform_module::{INPUT_GAMEPAD_BUTTON, INPUT_KEY, INPUT_MOUSE_BUTTON, INPUT_PRESSED};
 use luna_scene::Name;
 use luna_ui::events::CAUSE_API;
@@ -183,9 +183,8 @@ fn layout_stack(
             .filter(|child| page_node(registry, child.entity))
         {
             let kid = &mut boxes[panel];
-            let min = child.kid.bound_min();
-            for axis in 0..2 {
-                kid.measure.min[axis] = kid.measure.min[axis].max(min[axis] + insets.min[axis]);
+            for (axis, minimum) in child.kid.bound_min().into_iter().enumerate() {
+                kid.measure.min[axis] = kid.measure.min[axis].max(minimum + insets.min[axis]);
                 kid.measure.desired[axis] = kid.measure.desired[axis]
                     .max(child.kid.measure.desired[axis] + insets.min[axis]);
             }
@@ -243,12 +242,12 @@ pub fn spawn_tab_bar(registry: &mut Registry, parent: Option<Entity>) -> Result<
     let row = spawn_part(registry, bar, scroll, "row", "hbox")?;
     luna_ui::set_size_flags(registry, row, 0, SIZE_EXPAND | SIZE_FILL)?;
     for (name, label, description) in [
-        ("previous", "‹", "Previous tabs"),
-        ("next", "›", "More tabs"),
+        ("previous", "‹", "ui_kit.tabs.previous"),
+        ("next", "›", "ui_kit.tabs.more"),
     ] {
         let arrow = spawn_part(registry, bar, bar, name, "button")?;
         text::set_text(registry, arrow, label);
-        luna_ui::a11y::set_name(registry, arrow, description);
+        luna_ui::a11y::set_name(registry, arrow, msg(description));
         set_visible(registry, arrow, false);
     }
     Ok(bar)
@@ -323,7 +322,7 @@ fn insert_tab(
     registry.set_blob(button, consumes, b"ui_left\nui_right".to_vec());
     let close = spawn_part(registry, bar, tab, "tab_close", "button")?;
     text::set_text(registry, close, "×");
-    luna_ui::a11y::set_name(registry, close, "Close tab");
+    luna_ui::a11y::set_name(registry, close, msg("ui_kit.tabs.close"));
     set_visible(registry, close, false);
     Ok(tab)
 }

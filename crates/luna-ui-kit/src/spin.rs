@@ -79,10 +79,13 @@ pub fn spawn_spin_box(registry: &mut Registry, parent: Option<Entity>) -> Result
     registry.insert(field, (UiInputLog {},));
     let arrows = spawn_part(registry, spin, spin, "arrows", "vbox")?;
     registry.get_mut::<UiBox>(arrows).unwrap().separation = 0;
-    for (name, label, described) in [("up", "+", "Increase"), ("down", "−", "Decrease")] {
+    for (name, label, description) in [
+        ("up", "+", "ui_kit.spin_box.increase"),
+        ("down", "−", "ui_kit.spin_box.decrease"),
+    ] {
         let arrow = spawn_part(registry, spin, arrows, name, "button")?;
         text::set_text(registry, arrow, label);
-        luna_ui::a11y::set_name(registry, arrow, described);
+        luna_ui::a11y::set_name(registry, arrow, luna_i18n::msg(description));
         // A screen reader can still focus or activate a step button.
         registry.get_mut::<UiFocus>(arrow).unwrap().mode = luna_ui::FOCUS_ACCESSIBILITY;
         registry.insert(arrow, (UiInputLog {},));

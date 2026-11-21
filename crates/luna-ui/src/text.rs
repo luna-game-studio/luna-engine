@@ -329,46 +329,66 @@ pub fn set_text(registry: &mut Registry, e: Entity, text: impl Into<Text>) -> bo
 /// luna-ui's table in English, as its build script wrote it.
 const ENGLISH: &str = include_str!(concat!(env!("OUT_DIR"), "/strings/en.strings.json"));
 
-/// Message `key` with `args` in the active language. luna-ui's own messages read in English
-/// where `luna.i18n` is not loaded (it then gives the key back), so a UI without it never shows
-/// their keys.
+pub(crate) static ENGLISH_FALLBACK: luna_app::Slot<HashMap<String, String>> = luna_app::Slot::new();
+
+/// Adds a module's compiled English string table as a fallback for its UI bindings.
+/// Returns false if the UI module is unavailable or the table is not JSON.
+pub fn register_english_fallback(registry: &Registry, json: &str) -> bool {
+    let (Some(mut fallback), Ok(entries)) =
+        (ENGLISH_FALLBACK.write(registry), english_entries(json))
+    else {
+        return false;
+    };
+    fallback.extend(entries);
+    true
+}
+
+fn english_entries(json: &str) -> serde_json::Result<HashMap<String, String>> {
+    let mut out = HashMap::new();
+    let mut todo = vec![(String::new(), serde_json::from_str(json)?)];
+    while let Some((id, v)) = todo.pop() {
+        let serde_json::Value::Object(fields) = v else {
+            continue;
+        };
+        if let Some(serde_json::Value::String(t)) = fields.get("text") {
+            out.insert(id.clone(), t.clone());
+        }
+        let path = |k: String| match id.is_empty() {
+            true => k,
+            false => format!("{id}.{k}"),
+        };
+        todo.extend(fields.into_iter().map(|(k, v)| (path(k), v)));
+    }
+    Ok(out)
+}
+
+/// Message `key` with `args` in the active language. An embedded English table supplies the
+/// text when `luna.i18n` is unavailable or has no message with the key.
 pub(crate) fn message(registry: &Registry, key: &str, args: Args) -> String {
     let resolved = luna_i18n::text(registry, key, args.clone());
     if resolved != key {
         return resolved;
     }
-    english(key, &args).unwrap_or(resolved)
+    english(registry, key, &args).unwrap_or(resolved)
 }
 
-/// luna-ui's English message `key` with `args` inserted as written.
+/// The embedded English message `key` with `args` inserted as written.
 // shortcut: only `{name}` is read (`{{`, `}}` and plural forms are not, and a test keeps them
 // out of luna-ui's English table) and numbers are inserted without grouping (`1500`, not
 // `1,500`); only a UI without luna.i18n reads this, so ask luna.i18n for the formatting if one
 // ever needs it.
-fn english(key: &str, args: &Args) -> Option<String> {
+fn english(registry: &Registry, key: &str, args: &Args) -> Option<String> {
     static TEXTS: std::sync::OnceLock<HashMap<String, String>> = std::sync::OnceLock::new();
-    let texts = TEXTS.get_or_init(|| {
-        let mut out = HashMap::new();
-        let mut todo = vec![(
-            String::new(),
-            serde_json::from_str(ENGLISH).unwrap_or_default(),
-        )];
-        while let Some((id, v)) = todo.pop() {
-            let serde_json::Value::Object(fields) = v else {
-                continue;
-            };
-            if let Some(serde_json::Value::String(t)) = fields.get("text") {
-                out.insert(id.clone(), t.clone());
-            }
-            let path = |k: String| match id.is_empty() {
-                true => k,
-                false => format!("{id}.{k}"),
-            };
-            todo.extend(fields.into_iter().map(|(k, v)| (path(k), v)));
-        }
-        out
-    });
-    let mut rest = texts.get(key)?.as_str();
+    let texts = TEXTS.get_or_init(|| english_entries(ENGLISH).unwrap_or_default());
+    let fallback = if texts.contains_key(key) {
+        None
+    } else {
+        ENGLISH_FALLBACK.read(registry)
+    };
+    let mut rest = texts
+        .get(key)
+        .or_else(|| fallback.as_ref()?.get(key))?
+        .as_str();
     let mut out = String::new();
     while let Some(open) = rest.find('{') {
         let Some(len) = rest[open..].find('}') else {
@@ -381,7 +401,7 @@ fn english(key: &str, args: &Args) -> Option<String> {
             Some(Arg::Number(n)) => out.push_str(&n.to_string()),
             Some(Arg::Str(s)) => out.push_str(s),
             Some(Arg::Message(k)) => {
-                out.push_str(&english(k, &Args::default()).unwrap_or_else(|| k.clone()))
+                out.push_str(&english(registry, k, &Args::default()).unwrap_or_else(|| k.clone()))
             }
             None => out.push_str(written),
         }

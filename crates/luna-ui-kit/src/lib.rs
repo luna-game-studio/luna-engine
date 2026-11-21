@@ -42,9 +42,19 @@ impl Module for UiKitModule {
         luna_app::doc_files!("crates/luna-ui-kit/docs")
     }
 
+    fn strings(&self) -> Vec<luna_app::StringsFile> {
+        luna_i18n::strings!("crates/luna-ui-kit": "strings/en.strings", "strings/zh-CN.strings")
+    }
+
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         api::provide(ctx)?;
         let registry = ctx.registry();
+        let english = include_str!(concat!(env!("OUT_DIR"), "/strings/en.strings.json"));
+        if !luna_ui::text::register_english_fallback(registry, english) {
+            return Err(ModuleError::Failed(
+                "registering the English string table".into(),
+            ));
+        }
         dialog::register(registry);
         foldable::register(registry);
         menu_buttons::register(registry);

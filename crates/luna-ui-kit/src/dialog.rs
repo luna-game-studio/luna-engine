@@ -1,5 +1,5 @@
 use luna_ecs::{Entity, Registry, component};
-use luna_i18n::Text;
+use luna_i18n::{Text, msg};
 use luna_platform_module::{INPUT_PRESSED, INPUT_REPEAT};
 use luna_ui::text;
 use luna_ui::widgets::button::{ACTION_MODE_BUTTON_PRESS, UiPressable};
@@ -136,9 +136,16 @@ fn spawn(
     registry.get_mut::<luna_ui::UiBox>(row).unwrap().separation = 8;
     let spacer = luna_ui::add_spacer(registry, row, false)?;
     mark_part(registry, node, spacer, "button_gap");
-    let ok = add_button(registry, node, row, "ok", "OK", 0)?;
+    let ok = add_button(registry, node, row, "ok", msg("ui_kit.dialog.ok"), 0)?;
     if confirmation {
-        let cancel = add_button(registry, node, row, "cancel", "Cancel", 0)?;
+        let cancel = add_button(
+            registry,
+            node,
+            row,
+            "cancel",
+            msg("ui_kit.dialog.cancel"),
+            0,
+        )?;
         if !cfg!(any(target_os = "windows", target_arch = "wasm32")) {
             move_button_before(registry, cancel, ok)?;
         }
