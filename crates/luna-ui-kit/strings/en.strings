@@ -29,4 +29,3 @@ description = "A screen reader's name for a tab's close button."
 [ui_kit.split.adjust]
 text = "Adjust split"
 description = "A screen reader's name for a split's draggable divider."
-
