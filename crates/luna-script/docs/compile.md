@@ -18,9 +18,10 @@ module keeps running interpreted, and the module means the same in both forms.
    --target=es2020 --sourcemap`. Put each `.js.map` beside its `.js` inside the module's directory,
    or have the tool write the map into the file (`--inlineSourceMap`, `--sourcemap=inline`).
 3. List the module in the project with a `[module <name>]` section: `path`, its manifest from
-   the project root, and `form`, the form of a release build: `compiled`, `jit` (the typed tier
-   compiles it as it loads) or `interpreted`. A debug build runs it as `jit` unless a `[when]`
-   section after it names the form.
+   the project root, and `form`, the form of a release build. Choose `compiled` for its built
+   library or `interpreted` for the script backend. Debug builds default to `interpreted`
+   unless a matching `[when]` section sets the form. Existing `form = jit` is read as
+   `interpreted`.
 4. Run `luna-module build --release` (a game with modules of its own runs `luna::module_tool`
    from its binary). It loads the project headless, so every module writes its contract file,
    which types the scripts; builds each module crate, whose build script calls `luna_tsc::build`,
@@ -30,8 +31,8 @@ module keeps running interpreted, and the module means the same in both forms.
    a `tsconfig.json` to `.luna-cache/types/`. The project's App opens the libraries by module
    name; `luna-module build --web --release` writes instead the crate `luna-project-modules` to
    `linked-modules/`, whose `linked()` the web entry passes to `Project::run`. A compiled module
-   whose library is missing, stale or built for a CPU this one is not runs in the typed tier
-   where the build has it, else interpreted, and `library_error` says why; a module crate of Rust
+   whose library is missing, stale or built for a CPU this one is not runs interpreted, and
+   `library_error` says why. A module crate of Rust
    and JavaScript, whose Rust part runs only from its library, fails to load instead. Outside a
    project, name the library with `luna_script::add_library` before `script.load`.
 5. Call `script.list`: the module's `form` is `compiled`, with how many functions are `compiled`,

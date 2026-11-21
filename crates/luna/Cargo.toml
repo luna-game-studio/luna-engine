@@ -30,11 +30,7 @@ luna-docs-http = { path = "../luna-docs-http" }
 luna-tsc = { path = "../luna-tsc" }
 
 [features]
-default = ["jit"]
 vulkan = ["luna-renderer/vulkan"]
-# Script modules' typed functions compiled at load (the typed tier); a build that never wants
-# it leaves the feature out.
-jit = ["luna-script/jit"]
 # Cooking web packages (`asset pack` of a package whose platform is `web`), which carry Intl's
 # data: luna-js's exporter, about 15 MB of a native binary. The build that cooks turns it on.
 intl-export = ["luna-scene/intl-export"]

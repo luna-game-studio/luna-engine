@@ -438,7 +438,7 @@ impl Host {
         // Either form enters the module, so a call back into it from one of its own calls is
         // refused before the entry runs.
         let r = self.enter(Some(&mut scope), |e| match (compiled, self.library.get()) {
-            (Some((id, captures)), Some(library)) if library.ready(*id) => {
+            (Some((id, captures)), Some(library)) => {
                 // The context's slot, then the input record.
                 let args = [&0u32.to_le_bytes()[..], input].concat();
                 let scope = self.shared.current();
@@ -747,7 +747,7 @@ impl ScriptSystem {
             return;
         }
         if let Some(library) = host.library.get()
-            && let Some((id, captures)) = self.compiled.take_if(|(id, _)| library.ready(*id))
+            && let Some((id, captures)) = self.compiled.take()
         {
             self.run_compiled(library, id, &captures, registry, query);
             self.compiled = Some((id, captures));

@@ -28,8 +28,6 @@ pub struct ScriptModule {
     /// layouts migrate on reload. Kept across reloads.
     owned: Vec<ComponentId>,
     host: Option<Arc<Host>>,
-    /// Where a status that changes at a frame's start waits for the frame's end.
-    later: Option<Arc<crate::Later>>,
     /// What its last load linked of its library: form, library, build, counts and functions.
     report: Value,
 }
@@ -59,7 +57,6 @@ impl ScriptModule {
             backend,
             owned: Vec::new(),
             host: None,
-            later: None,
             report: Value::Null,
         }
     }
@@ -68,11 +65,8 @@ impl ScriptModule {
         let name = &self.manifest.name;
         let failed = |why: String| ModuleError::Failed(format!("script module `{name}`: {why}"));
         let platform = self.manifest.determinism == Determinism::Platform;
-        let tiered = crate::library::tiered(ctx.registry(), self.sandboxed, name);
-        // With the typed tier the module's interpreted runs compute as its code does.
-        let compiled = tiered || crate::library::ships(ctx.registry(), name);
-        // The contract modules the files import, as a library of the module and the typed
-        // tier type it against them.
+        let compiled = crate::library::ships(ctx.registry(), name);
+        // What the library was typed against.
         let mut typed: Vec<luna_tsc::Contract> = Vec::new();
         // The Rust part of a module crate of Rust and TypeScript, whose binding module is
         // made from its library once that is linked.
@@ -96,22 +90,9 @@ impl ScriptModule {
             },
         );
         let mut program = program.map_err(failed)?;
-        // What the typed tier types the module against: the declarations of the running App.
-        let tier = tiered.then(|| luna_tsc::Module {
-            name: name.clone(),
-            files: program.sources.clone(),
-            contracts: typed.clone(),
-            provides: self.provides(),
-        });
         let contract = |import: &str| typed.iter().find(|c| c.module == import).cloned();
-        let (library, plans, report) = crate::library::link(
-            ctx.registry(),
-            name,
-            self.sandboxed,
-            &program,
-            &contract,
-            tier,
-        );
+        let (library, plans, report) =
+            crate::library::link(ctx.registry(), name, self.sandboxed, &program, &contract);
         self.report = report;
         if program.code(&rust).is_some() {
             let binding = library.as_ref().and_then(Linked::binding).ok_or_else(|| {
@@ -177,41 +158,36 @@ impl ScriptModule {
             unreachable!()
         };
         r.map_err(|(_, why)| failed(why))?;
-        let differ = host.library.get().map(|l| l.layout_errors(ctx.registry()));
-        for (form, why) in differ.unwrap_or_default() {
-            interpreted(&mut self.report, form, why);
+        if let Some(why) = host
+            .library
+            .get()
+            .and_then(|l| l.layout_error(ctx.registry()))
+        {
+            interpreted(&mut self.report, why);
         }
         if let Some((errors, readers)) = host.library.get().and_then(|l| l.enum_errors()) {
             let r = &mut self.report;
             r["enum_errors"] = json!(errors);
             let functions = r["functions"].as_array_mut().into_iter().flatten();
-            let linked = |f: &&mut Value| {
-                (f["form"] == "compiled" || f["form"] == "jit")
-                    && readers.iter().any(|key| f["key"] == *key)
-            };
-            let mut lost = Vec::new();
-            for f in functions.filter(linked) {
-                lost.push(f["form"].as_str().unwrap_or_default().to_string());
+            let mut lost = 0;
+            for f in functions
+                .filter(|f| f["form"] == "compiled" && readers.iter().any(|key| f["key"] == *key))
+            {
+                lost += 1;
                 f["form"] = json!("interpreted");
                 f["reason"] = json!(errors[0]);
             }
-            for form in &lost {
-                r[form.as_str()] = json!(r[form.as_str()].as_u64().unwrap_or(1) - 1);
-            }
-            r["interpreted"] = json!(r["interpreted"].as_u64().unwrap_or(0) + lost.len() as u64);
-            let left = ["compiled", "jit"]
-                .into_iter()
-                .find(|f| r[*f].as_u64() > Some(0));
-            r["form"] = json!(left.unwrap_or("interpreted"));
+            let compiled = r["compiled"].as_u64().unwrap_or(0) - lost;
+            r["compiled"] = json!(compiled);
+            r["interpreted"] = json!(r["interpreted"].as_u64().unwrap_or(0) + lost);
+            r["form"] = json!(if compiled > 0 {
+                "compiled"
+            } else {
+                "interpreted"
+            });
         }
         host.set_apis(apis);
         let _ = host.boundary.set(ctx.boundary(owned));
-        // A test that waits for the typed tier's code gets it linked by the end of the load.
-        if crate::testing::jit() == Some(crate::testing::Jit::Wait)
-            && let Some(why) = host.library.get().and_then(|l| l.land())
-        {
-            interpreted(&mut self.report, "jit", &why);
-        }
         #[cfg(not(target_arch = "wasm32"))]
         if let (false, Source::Dir(dir)) = (self.sandboxed, &self.source) {
             let entry = self.entry.clone();
@@ -225,17 +201,6 @@ impl ScriptModule {
         }
         self.host = Some(host);
         Ok(())
-    }
-
-    /// The descriptions of the API tables the manifest says the module provides, from their
-    /// files beside it; a file that does not read or parse is left to `api.provide`'s error.
-    fn provides(&self) -> Vec<Value> {
-        let tables = self.manifest.provides.apis.iter();
-        let described = tables.filter_map(|api| {
-            let text = self.source.read(&format!("api/{}.luna", api.name)).ok()?;
-            Some(luna_app::ApiDesc::parse(&text).ok()?.description().clone())
-        });
-        described.collect()
     }
 
     /// What `script.list` shows of the module, and `script.describe` of its functions.
@@ -253,24 +218,15 @@ impl ScriptModule {
     }
 }
 
-/// Lists the functions of `form` in `report` as interpreted because of `why`: the code of
-/// that form does not run.
-fn interpreted(r: &mut Value, form: &str, why: &str) {
-    let error = if form == "jit" {
-        "jit_error"
-    } else {
-        "library_error"
-    };
-    r[error] = json!(why);
-    let lost = r[form].as_u64().unwrap_or(0);
+/// The module's compiled functions fall back to their source when the layouts differ.
+fn interpreted(r: &mut Value, why: &str) {
+    r["library_error"] = json!(why);
+    let lost = r["compiled"].as_u64().unwrap_or(0);
     r["interpreted"] = json!(r["interpreted"].as_u64().unwrap_or(0) + lost);
-    r[form] = json!(0);
-    let left = ["compiled", "jit"]
-        .into_iter()
-        .find(|f| r[*f].as_u64() > Some(0));
-    r["form"] = json!(left.unwrap_or("interpreted"));
+    r["compiled"] = json!(0);
+    r["form"] = json!("interpreted");
     let functions = r["functions"].as_array_mut().into_iter().flatten();
-    for f in functions.filter(|f| f["form"] == form) {
+    for f in functions.filter(|f| f["form"] == "compiled") {
         f["form"] = json!("interpreted");
         f["reason"] = json!(why);
     }
@@ -282,7 +238,6 @@ impl Module for ScriptModule {
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
-        self.later = crate::later(ctx.registry());
         let r = self.start(ctx);
         let status = self.status(r.as_ref().err().map(|e| e.to_string()));
         crate::record(ctx.registry(), &self.manifest.name, status);
@@ -328,14 +283,5 @@ impl Module for ScriptModule {
     fn begin_frame(&mut self) {
         let Some(h) = &self.host else { return };
         h.refuel();
-        // Code that arrives changes nothing the Registry holds: the frame it lands in is
-        // the machine's. Code that does not arrive is an error, which `script.list` shows.
-        if let Some(why) = h.library.get().and_then(|l| l.land()) {
-            interpreted(&mut self.report, "jit", &why);
-            let status = (self.manifest.name.clone(), self.status(None));
-            if let Some(later) = &self.later {
-                later.lock().unwrap().push(status);
-            }
-        }
     }
 }

@@ -1,12 +1,11 @@
 +++
 id = "op.script.develop"
-summary = "Develop a script module with the typed tier: save a file, the module reloads at the next frame, and its typed functions run compiled code without a build."
-keywords = ["script", "javascript", "reload", "watch", "jit", "typed tier", "save", "hot reload"]
+summary = "Edit a script module while the game runs. Saving a file reloads its module at a frame boundary."
+keywords = ["script", "javascript", "reload", "watch", "save", "hot reload"]
 refs = ["script.list", "script.describe", "module.reload"]
 +++
 
-Edit a script module while the game runs, at the speed of compiled code and without building
-its library.
+Edit a script module while the game runs and reload it from the saved source.
 
 1. Start a module with `luna-module new <js|ts> <name>` (`--addon` puts a module from outside
    in `addons/` instead of `modules/`): it writes the module's manifest, entry, test and docs,
@@ -26,17 +25,10 @@ its library.
    running as it was; `script.list` shows the error with its file, line and column until the
    next save. A tool in watch mode (`tsc --watch`, `esbuild --watch`) writes a file's JavaScript
    and its source map one after the other; the module reloads once both are saved.
-4. In a build with the typed tier (`jit` of `luna-script::ScriptSettings`: on in debug builds
-   unless it is set), the functions `luna-tsc` types completely are compiled in memory at each
-   load. `script.list` counts them as `jit`, and `script.describe` of the module lists every
-   function with its `form`: `jit`, `compiled` (linked from the module's library), `stale` or
-   `interpreted`.
-5. After a save, every typed function is compiled again from the saved source on another
-   thread. Until that code is linked at a frame boundary, a few milliseconds later, the module
-   runs interpreted: no code of the load before runs. Results are the same before and after the
-   switch.
-6. A sandboxed module (`trust` 1) and `script.eval` never use the typed tier, and a sandboxed
-   module is not watched.
+4. `script.list` shows whether the module runs compiled or interpreted. If a library becomes
+   stale after an edit, its script functions run on the script backend until the library is
+   rebuilt. `script.describe` lists the form of each function.
+5. Watching applies to trusted modules loaded from a directory.
 
 ## Example
 

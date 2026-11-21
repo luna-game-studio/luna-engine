@@ -28,8 +28,6 @@ fn edges_dir() -> PathBuf {
 fn edges_with(form: Form, library: Library, before: impl FnOnce(&mut App)) -> Result<App, String> {
     let mut app = App::new();
     app.add_module(ScriptHost).unwrap();
-    let host = app.registry.find_singleton(luna_script::MODULE).unwrap();
-    app.registry.get_mut::<ScriptSettings>(host).unwrap().jit = luna_script::JIT_OFF;
     before(&mut app);
     luna_script::add_library(&mut app, EDGES, library);
     luna_script::set_form(&mut app, EDGES, form).unwrap();

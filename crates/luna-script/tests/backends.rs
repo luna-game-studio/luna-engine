@@ -182,9 +182,6 @@ fn check_script_module_runs_every_example_in_every_form_of_the_build() {
         if cfg!(feature = "v8") {
             forms.push("interpreted on v8");
         }
-        if cfg!(feature = "jit") {
-            forms.push("jit on luna");
-        }
         assert_eq!(runs, forms, "{manifest}");
     }
 }

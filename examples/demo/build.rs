@@ -13,17 +13,13 @@ const CUBE_CELLS: u32 = 8;
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
-    // The typed tier puts a script module's functions into the engine module's function
-    // table as the page compiles them, so the web build's table must be able to grow.
     if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") {
-        println!("cargo::rustc-link-arg-cdylib=--growable-table");
         // The stack luna-js needs, with the engine's own use below a script call on top: the
         // 1 MiB a wasm32 module gets by default.
         println!("cargo::rerun-if-changed=../../crates/luna-js/src/stack.rs");
         let stack = NATIVE_STACK + (1 << 20);
         println!("cargo::rustc-link-arg-cdylib=-zstack-size={stack}");
-        // The compiled form of three script modules, linked into the web build for its page
-        // checks to compare the typed tier with.
+        // The compiled libraries linked into the web build for its browser checks.
         let orbit = "../../crates/luna-script/examples/orbit/orbit.js";
         compile("gate", "gate.js", "src/gate/gate.js", "gate_compiled.rs");
         compile("example.orbit", "orbit.js", orbit, "orbit_compiled.rs");

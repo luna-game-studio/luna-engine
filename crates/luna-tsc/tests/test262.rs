@@ -398,12 +398,10 @@ fn the_test262_subset_passes_in_every_form() {
         results
     };
     let mut interpreted = run(Run::Interpreted);
-    for form in [Run::Library(&built.library), Run::Tier] {
-        let before = luna_script::testing::compiled_calls();
-        assert_eq!(run(form), interpreted, "{}", form.name());
-        let calls = luna_script::testing::compiled_calls() - before;
-        assert_eq!(calls, names.len() as u64, "calls that ran {}", form.name());
-    }
+    let before = luna_script::testing::compiled_calls();
+    assert_eq!(run(Run::Library(&built.library)), interpreted);
+    let calls = luna_script::testing::compiled_calls() - before;
+    assert_eq!(calls, names.len() as u64, "calls that ran compiled");
     let last = interpreted.pop().expect("the wrong value");
     assert!(
         last.contains("Expected SameValue(«0», «0») to be true"),

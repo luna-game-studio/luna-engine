@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 
 use luna_app::{App, ModuleState};
 use luna_ecs::Entity;
-use luna_script::testing::{Jit, with_jit};
 use luna_script::{Library, ScriptHost};
 use serde_json::{Value, json};
 
@@ -41,8 +40,6 @@ pub enum Run<'a> {
     Interpreted,
     /// With this library linked.
     Library(&'a Path),
-    /// With the typed tier's code linked by the end of the load.
-    Tier,
 }
 
 impl Run<'_> {
@@ -50,7 +47,6 @@ impl Run<'_> {
         match self {
             Run::Interpreted => "interpreted",
             Run::Library(_) => "compiled",
-            Run::Tier => "typed tier",
         }
     }
 }
@@ -72,18 +68,8 @@ pub fn app_in(name: &str, source: &str, form: Run) -> App {
         _ => PathBuf::from("no-library-for-the-interpreted-form"),
     };
     luna_script::add_library(&mut app, name, Library::File(lib));
-    let jit = if form == Run::Tier {
-        Jit::Wait
-    } else {
-        Jit::Off
-    };
-    with_jit(jit, || {
-        luna_script::load_files(&mut app, &manifest(name), "main.js", [("main.js", source)])
-            .unwrap_or_else(|e| panic!("loading `{name}`: {e}\n{source}"))
-    });
-    // A tier that compiles nothing leaves the module interpreted: not the form asked for.
-    let failures = luna_script::testing::jit_failures();
-    assert!(failures.is_empty(), "{failures:?}\n{source}");
+    luna_script::load_files(&mut app, &manifest(name), "main.js", [("main.js", source)])
+        .unwrap_or_else(|e| panic!("loading `{name}`: {e}\n{source}"));
     app
 }
 

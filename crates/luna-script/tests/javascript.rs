@@ -1108,44 +1108,6 @@ fn an_enum_from_a_plain_object_is_checked_at_load_like_an_emitted_one() {
     assert!(why.contains("`Mode`") && why.contains("`Run`"), "{listed}");
 }
 
-#[cfg(feature = "jit")]
-#[test]
-fn an_enum_whose_object_is_not_its_constants_keeps_its_readers_out_of_the_typed_tier() {
-    use luna_script::testing::{Jit, with_jit};
-    let name = "t.js.tiered";
-    let accessor = "Object.defineProperty(Object.prototype, \"Run\", \
-                    { get() { return 9; }, set(v) {}, configurable: true });";
-    let top = format!("{accessor}\n{TSC_ENUM}\nfunction run(x) {{ return x + Mode.Run; }}");
-    let main = adder(name, &top, "", "run(0) + Mode.Run");
-    let before = compiled_calls();
-    let (x, ..) = with_jit(Jit::Wait, || stepped(name, &[("main.js", &main)], None, 1));
-    assert_eq!(x, json!(19.0));
-    assert_eq!(compiled_calls(), before, "a reader ran its code");
-    let mut app = app();
-    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
-    with_jit(Jit::Wait, || {
-        luna_script::load_files(&mut app, &manifest, "main.js", [("main.js", main.as_str())])
-    })
-    .unwrap();
-    let listed = listed(&mut app, name);
-    let why = listed["enum_errors"][0].as_str().unwrap_or_default();
-    assert!(why.contains("`Mode`") && why.contains("`Run`"), "{listed}");
-    assert_eq!(
-        (&listed["form"], &listed["jit"]),
-        (&json!("interpreted"), &json!(0)),
-        "{listed}"
-    );
-    // Without the accessor the enum is its constants, and its readers run their code.
-    let top = format!("{TSC_ENUM}\nfunction run(x) {{ return x + Mode.Run; }}");
-    let main = adder("t.js.tiered2", &top, "", "run(0) + Mode.Run");
-    let before = compiled_calls();
-    let (x, ..) = with_jit(Jit::Wait, || {
-        stepped("t.js.tiered2", &[("main.js", &main)], None, 1)
-    });
-    assert_eq!(x, json!(9.0));
-    assert!(compiled_calls() > before, "no reader ran its code");
-}
-
 #[test]
 fn an_enum_its_own_file_imports_from_itself_and_writes_keeps_its_readers_interpreted() {
     let name = "t.js.self";

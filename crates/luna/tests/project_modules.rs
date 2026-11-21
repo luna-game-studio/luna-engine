@@ -45,27 +45,35 @@ fn module_sections_give_each_module_its_path_and_form_per_build() {
     // `[when]` sections that match its tags.
     assert_eq!(
         sections(&["native", "release"]),
-        [combat(Form::Compiled), armor(Form::Compiled), ui(Form::Jit)]
+        [
+            combat(Form::Compiled),
+            armor(Form::Compiled),
+            ui(Form::Interpreted)
+        ]
     );
     assert_eq!(
         sections(&["web", "release"]),
         [
             combat(Form::Interpreted),
             armor(Form::Compiled),
-            ui(Form::Jit)
+            ui(Form::Interpreted)
         ]
     );
-    // A debug build runs each module through the typed tier unless a `[when]` names its form.
+    // A debug build uses the script backend unless a matching condition names a form.
     assert_eq!(
         sections(&["native", "debug"]),
-        [combat(Form::Jit), armor(Form::Compiled), ui(Form::Jit)]
+        [
+            combat(Form::Interpreted),
+            armor(Form::Compiled),
+            ui(Form::Interpreted)
+        ]
     );
     assert_eq!(
         sections(&["web", "debug"]),
         [
             combat(Form::Interpreted),
             armor(Form::Compiled),
-            ui(Form::Jit)
+            ui(Form::Interpreted)
         ]
     );
 }
@@ -79,7 +87,7 @@ fn a_module_section_without_a_path_or_with_an_unknown_form_fails_at_its_line() {
                 form = native\n";
     let err = Project::from_text(text, &["native", "release"]).unwrap_err();
     assert!(
-        err.starts_with("6:1:") && err.contains("compiled, jit or interpreted"),
+        err.starts_with("6:1:") && err.contains("compiled or interpreted"),
         "{err}"
     );
 }
@@ -277,7 +285,7 @@ fn a_compiled_module_of_a_pack_read_from_memory_says_its_library_is_not_linked()
 }
 
 #[test]
-fn a_module_s_form_sets_whether_the_typed_tier_compiles_it() {
+fn a_legacy_jit_form_uses_the_script_backend() {
     let form = |form: &str| {
         let text = format!(
             "[project]\nname = \"Forms\"\nmodules = [luna.script]\n\n\
@@ -292,11 +300,10 @@ fn a_module_s_form_sets_whether_the_typed_tier_compiles_it() {
         listed(&mut app, "example.counter_js")
     };
     let jit = form("jit");
-    assert_eq!(jit["form"], "jit", "{jit}");
-    assert!(jit["jit"].as_u64() > Some(0), "{jit}");
+    assert_eq!(jit["form"], "interpreted", "{jit}");
+    assert!(jit.get("jit").is_none(), "{jit}");
     let interpreted = form("interpreted");
     assert_eq!(interpreted["form"], "interpreted", "{interpreted}");
-    assert_eq!(interpreted["jit"].as_u64().unwrap_or(0), 0, "{interpreted}");
 }
 
 /// The repository's root.

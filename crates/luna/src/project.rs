@@ -424,11 +424,11 @@ impl Project {
     /// manifest names, and natively the file of each script module of a `[module]` section
     /// whose form is `compiled`, or that has Rust beside its script (a module crate, whose Rust
     /// part runs from the library in every form). A compiled module with no library in this
-    /// build is named as missing, with why. Sets each section's form and typed tier: a
-    /// compiled module whose library does not link runs in the typed tier.
+    /// build is named as missing. A compiled module whose library does not link runs on
+    /// the script backend.
     fn name_libraries(&self, app: &mut App, linked: &[LinkedModule]) -> Result<(), String> {
         use luna_scene::Form;
-        use luna_script::{Library, add_library, set_form, set_jit};
+        use luna_script::{Library, add_library, set_form};
         if app.module(luna_script::MODULE).is_none() {
             return Ok(());
         }
@@ -471,7 +471,6 @@ impl Project {
             if has && s.form != Form::Compiled {
                 set_form(app, &s.name, luna_script::Form::Interpreted)?;
             }
-            set_jit(app, &s.name, s.form != Form::Interpreted);
         }
         Ok(())
     }

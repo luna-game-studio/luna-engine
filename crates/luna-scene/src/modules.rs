@@ -3,15 +3,13 @@
 
 use std::path::{Path, PathBuf};
 
-use luna_format::{Document, Line, Op, Value};
+use luna_format::{Document, Op, Value};
 
 /// The form a project's script module takes in one build.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Form {
     /// Its library's functions run compiled, the rest interpreted.
     Compiled,
-    /// The typed tier compiles its typed functions when it loads; no build step.
-    Jit,
     /// Its source runs on the interpreter alone.
     Interpreted,
 }
@@ -21,7 +19,6 @@ impl Form {
     pub fn name(self) -> &'static str {
         match self {
             Form::Compiled => "compiled",
-            Form::Jit => "jit",
             Form::Interpreted => "interpreted",
         }
     }
@@ -72,9 +69,8 @@ pub fn library_dir(root: &Path, profile: &str) -> PathBuf {
 }
 
 /// The `[module]` sections of project `doc`, read with its `[when]` sections for `tags`: `form`
-/// is the form of a release build, `interpreted` when a section names none; a debug build runs
-/// every module as `jit` unless one of its matching `[when]` sections names the form. Errors
-/// start with their `line:col`.
+/// defaults to `interpreted`. A debug build uses that default unless a matching `[when]`
+/// section names a form. Errors start with their `line:col`.
 pub fn module_sections<T: AsRef<str>>(
     doc: &Document,
     tags: &[T],
@@ -87,9 +83,6 @@ pub fn module_sections<T: AsRef<str>>(
     let mut doc = doc.clone();
     for s in doc.sections.iter_mut().filter(|s| s.kind == "module") {
         s.lines.retain(|l| l.key != "form");
-        let mut jit = Line::set("form", Value::Word("jit".into()));
-        jit.span = s.span;
-        s.lines.push(jit);
     }
     read(&doc, tags)
 }
@@ -123,16 +116,15 @@ fn read<T: AsRef<str>>(doc: &Document, tags: &[T]) -> Result<Vec<ModuleSection>,
                 ("form", Op::Set(Value::Word(w) | Value::Str(w))) => {
                     form = match w.as_str() {
                         "compiled" => Form::Compiled,
-                        "jit" => Form::Jit,
-                        "interpreted" => Form::Interpreted,
+                        "jit" | "interpreted" => Form::Interpreted,
                         _ => {
-                            let m = format!("`form` is compiled, jit or interpreted, not `{w}`");
+                            let m = format!("`form` is compiled or interpreted, not `{w}`");
                             return Err(at(line.span, m));
                         }
                     }
                 }
                 ("form", _) => {
-                    let m = "`form` is compiled, jit or interpreted".to_string();
+                    let m = "`form` is compiled or interpreted".to_string();
                     return Err(at(line.span, m));
                 }
                 ("path", _) => {

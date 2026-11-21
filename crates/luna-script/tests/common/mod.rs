@@ -9,13 +9,9 @@ use luna_ecs::{ComponentId, Entity};
 use luna_script::{ScriptHost, ScriptSettings, TRUST_NONE};
 use serde_json::{Value, json};
 
-/// An App with the script host. Its script modules run interpreted or from a library unless
-/// a test turns the typed tier on with `with_jit`, so what runs is the same in every build.
 pub fn app() -> App {
     let mut app = App::new();
     app.add_module(ScriptHost).unwrap();
-    let e = app.registry.find_singleton(luna_script::MODULE).unwrap();
-    app.registry.get_mut::<ScriptSettings>(e).unwrap().jit = luna_script::JIT_OFF;
     app
 }
 

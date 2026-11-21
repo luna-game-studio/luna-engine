@@ -1,5 +1,5 @@
 //! The differential fuzzer: functions generated inside the compiled subset run interpreted
-//! (luna-js), compiled and through the typed tier, and give the same columns, events, results
+//! and from their compiled Rust libraries, and give the same columns, events, results
 //! and faults, bit for bit; no compiled run panics.
 
 mod common;
@@ -150,23 +150,17 @@ fn halve(
     left.first().copied().filter(|&k| faults(&[k]))
 }
 
-/// What batches did: modules built, functions run, faults, and calls that ran the typed
-/// tier's code.
+/// What batches did: modules built, functions run, faults and compiled calls.
 #[derive(Default)]
 struct Tally {
     modules: usize,
     functions: usize,
     faults: usize,
-    tier_calls: u64,
+    compiled_calls: u64,
 }
 
-/// Checks that every function of `batch` that must compile compiled, and runs it in every
-/// form (not interpreted, when not `all`) until no function faults: a faulting function's rows
-/// and calls are left out of the next run. A difference names the function and its seed, found
-/// by running each function alone. The typed tier's run makes as many calls of compiled code
-/// as the library's, and the batches together make many, so it is the tier's code that is
-/// compared. Returns the faults and those calls.
-fn check(batch: &Batch, built: &Built, all: bool) -> Result<(usize, u64), String> {
+/// Checks the compiled and interpreted forms of a batch until no function faults.
+fn check(batch: &Batch, built: &Built) -> Result<(usize, u64), String> {
     for (k, f) in batch.functions.iter().enumerate() {
         let e = built.output.entry(&f.key);
         let form = e.map(|e| (e.form, e.detail.clone()));
@@ -176,37 +170,25 @@ fn check(batch: &Batch, built: &Built, all: bool) -> Result<(usize, u64), String
     }
     let lib = built.library.as_path();
     let mut out: BTreeSet<usize> = BTreeSet::new();
-    let mut tier_calls = 0;
+    let mut compiled_calls = 0;
     loop {
         let only = |k: usize| !out.contains(&k);
         let (compiled, calls) = counted(|| run(batch, Run::Library(lib), &only));
-        let mut others = vec![Run::Tier];
-        others.extend(all.then_some(Run::Interpreted));
-        for form in others {
-            let (other, through) = counted(|| run(batch, form, &only));
-            if form == Run::Tier && through != calls {
-                return Err(format!(
-                    "seed {}: the typed tier's run made {through} calls of compiled code where \
-                     the library's made {calls}\n{}",
-                    batch.seed, batch.source
-                ));
-            }
-            tier_calls += if form == Run::Tier { through } else { 0 };
-            // A thrown error faults with `PANIC: <error>`; a Rust panic names the library.
-            for r in [&compiled, &other] {
-                if r.error.contains("panicked in") {
-                    let k = faulted(batch, &r.error);
-                    let at = k.map_or_else(|| batch.source.clone(), |k| batch.describe(k));
-                    return Err(format!("a compiled run panicked: {}\n{at}", r.error));
-                }
-            }
-            if other != compiled {
-                let forms = [form, Run::Library(lib)];
-                return Err(difference(batch, forms, &out, &other, &compiled));
-            }
+        compiled_calls += calls;
+        let form = Run::Interpreted;
+        let other = run(batch, form, &only);
+        // A thrown error faults with `PANIC: <error>`; a Rust panic names the library.
+        if compiled.error.contains("panicked in") {
+            let k = faulted(batch, &compiled.error);
+            let at = k.map_or_else(|| batch.source.clone(), |k| batch.describe(k));
+            return Err(format!("a compiled run panicked: {}\n{at}", compiled.error));
+        }
+        if other != compiled {
+            let forms = [form, Run::Library(lib)];
+            return Err(difference(batch, forms, &out, &other, &compiled));
         }
         if compiled.state == Some(ModuleState::Enabled) {
-            return Ok((out.len(), tier_calls));
+            return Ok((out.len(), compiled_calls));
         }
         match blame(batch, lib, &out, &compiled.error) {
             Some(k) if out.insert(k) => {}
@@ -230,12 +212,7 @@ fn counted<T>(run: impl FnOnce() -> T) -> (T, u64) {
 /// Generates and builds the modules of `seeds` on another thread while this one checks the
 /// last built (two module names taken in turn, so a build never replaces the library being
 /// run), until the seeds end or `until` passes.
-fn checks(
-    name: &str,
-    seeds: impl Iterator<Item = u64> + Send,
-    all: bool,
-    until: Option<Instant>,
-) -> Tally {
+fn checks(name: &str, seeds: impl Iterator<Item = u64> + Send, until: Option<Instant>) -> Tally {
     let (send, built) = std::sync::mpsc::sync_channel(0);
     std::thread::scope(|s| {
         s.spawn(move || {
@@ -252,10 +229,10 @@ fn checks(
         for (batch, library) in built {
             let library =
                 library.unwrap_or_else(|e| panic!("seed {}: {e}\n{}", batch.seed, batch.source));
-            let (faults, tier_calls) =
-                check(&batch, &library, all).unwrap_or_else(|e| panic!("{e}"));
+            let (faults, compiled_calls) =
+                check(&batch, &library).unwrap_or_else(|e| panic!("{e}"));
             tally.faults += faults;
-            tally.tier_calls += tier_calls;
+            tally.compiled_calls += compiled_calls;
             tally.modules += 1;
             tally.functions += batch.functions.len();
             if until.is_some_and(|u| Instant::now() >= u) {
@@ -308,10 +285,10 @@ const PER_BATCH: usize = 100;
 
 #[test]
 fn the_fuzzer_finds_no_difference_in_any_form() {
-    let tally = checks("t.fz.same", 0..20, true, None);
+    let tally = checks("t.fz.same", 0..20, None);
     assert!(tally.functions >= 2000, "{}", tally.functions);
-    println!("{} calls ran the typed tier's code", tally.tier_calls);
-    assert!(tally.tier_calls >= 2000, "{}", tally.tier_calls);
+    println!("{} calls ran compiled", tally.compiled_calls);
+    assert!(tally.compiled_calls >= 2000, "{}", tally.compiled_calls);
 }
 
 #[test]
@@ -416,9 +393,9 @@ fn the_generator_writes_what_tools_emit_too() {
 #[test]
 fn no_compiled_run_panics() {
     // Every run of the test above checks this too.
-    let tally = checks("t.fz.panic", 1000..1005, false, None);
-    println!("{} calls ran the typed tier's code", tally.tier_calls);
-    assert!(tally.tier_calls >= 500, "{}", tally.tier_calls);
+    let tally = checks("t.fz.panic", 1000..1005, None);
+    println!("{} calls ran compiled", tally.compiled_calls);
+    assert!(tally.compiled_calls >= 500, "{}", tally.compiled_calls);
 }
 
 /// Runs batches from `LUNA_FUZZ_SEED` (or the time) on for `LUNA_FUZZ_SECONDS` (an hour by
@@ -438,7 +415,7 @@ fn a_long_run_finds_no_difference() {
         .and_then(|s| s.parse().ok())
         .unwrap_or(3600);
     let end = Instant::now() + Duration::from_secs(seconds);
-    let t = checks("t.fz.long", seed.., true, Some(end));
+    let t = checks("t.fz.long", seed.., Some(end));
     println!(
         "seeds {seed}..{}: {} modules, {} functions, {} faults, no difference",
         seed + t.modules as u64,

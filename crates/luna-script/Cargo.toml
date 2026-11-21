@@ -13,16 +13,12 @@ contract = []
 module = ["contract"]
 # Trusted script modules use the native V8 backend.
 v8 = ["dep:v8"]
-# The typed tier: at each load of a trusted script module, the functions luna-tsc types
-# completely are compiled in memory and linked as a module library's are.
-jit = ["dep:luna-jit"]
 
 [dependencies]
 luna-abi = { path = "../luna-abi" }
 luna-tsc = { path = "../luna-tsc" }
 # Number::toString, which a compiled handler's numbers are read back through as JSON.
 luna-script-rt = { path = "../luna-script-rt" }
-luna-jit = { path = "../luna-jit", optional = true }
 luna-app = { path = "../luna-app" }
 luna-ecs = { path = "../luna-ecs" }
 # `luna.i18n` in scripts: messages, the language and a switch, resolved by the Rust functions.
