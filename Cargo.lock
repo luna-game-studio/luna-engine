@@ -3016,6 +3016,7 @@ dependencies = [
  "luna-physics-module",
  "luna-scene",
  "luna-test-counter-library",
+ "luna-ui",
  "rayon",
  "serde",
  "serde_json",
