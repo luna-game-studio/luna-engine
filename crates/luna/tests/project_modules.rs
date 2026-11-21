@@ -225,15 +225,21 @@ fn project_run_adds_linked_modules_before_loading_script_modules() {
     assert_eq!(entry["library"], "example.counter_js", "{entry}");
 }
 
+/// A linked Rust module with the counter library's no-op Rust load.
+fn linked_rust_module(manifest: &'static str) -> luna::LinkedModule {
+    let mut module = luna_test_counter_library::linked();
+    module.manifest = manifest;
+    module.entries.compiled = None;
+    module.entries.call = None;
+    module
+}
+
 #[test]
 fn a_linked_rust_module_loads_after_its_provider_even_if_listed_first() {
     let project = Project::from_text("[project]\nname = \"Dependencies\"\n", &[]).unwrap();
-    // This library's Rust load is a no-op. Register it directly as a Rust consumer.
-    let mut consumer = luna_test_counter_library::linked();
-    consumer.manifest =
-        "[module t.consumer]\nversion = \"0.1.0\"\n\n[requires counter version=\"*\"]\n";
-    consumer.entries.compiled = None;
-    consumer.entries.call = None;
+    let consumer = linked_rust_module(
+        "[module t.consumer]\nversion = \"0.1.0\"\n\n[requires counter version=\"*\"]\n",
+    );
     let app = project
         .app_with(&[], &[consumer, luna_example_hot_counter::linked()])
         .unwrap();
@@ -241,6 +247,43 @@ fn a_linked_rust_module_loads_after_its_provider_even_if_listed_first() {
         app.module_state("t.consumer"),
         Some(luna::luna_app::ModuleState::Enabled)
     );
+}
+
+#[test]
+fn a_linked_rust_module_can_require_a_script_module() {
+    let path = project(
+        "linked-script-dependency",
+        &[
+            (
+                "project.luna",
+                "[project]\nname = \"Dependencies\"\nmodules = [luna.script]\n\n\
+                 [module t.consumer]\npath = \"modules/consumer/consumer.luna\"\n\n\
+                 [module t.provider]\npath = \"scripts/provider/provider.luna\"\n",
+            ),
+            (
+                "scripts/provider/provider.luna",
+                "[module t.provider]\nversion = \"0.1.0\"\n\n[requires counter version=\"*\"]\n",
+            ),
+            (
+                "scripts/provider/provider.js",
+                "export function load() {}\n",
+            ),
+        ],
+    );
+    let consumer = linked_rust_module(
+        "[module t.consumer]\nversion = \"0.1.0\"\n\n[requires t.provider version=\"*\"]\n",
+    );
+    let app = Project::open(path)
+        .unwrap()
+        .app_with(&[], &[consumer, luna_example_hot_counter::linked()])
+        .unwrap();
+    for name in ["counter", "t.provider", "t.consumer"] {
+        assert_eq!(
+            app.module_state(name),
+            Some(luna::luna_app::ModuleState::Enabled),
+            "{name}"
+        );
+    }
 }
 
 #[test]
