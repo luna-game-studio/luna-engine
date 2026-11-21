@@ -357,7 +357,7 @@ typedef struct LunaEventHeader2 {
 // Layout mismatch, access conflict, duplicate id, ordering cycle.
 #define LUNA_ERR_CONFLICT -5
 
-// Capacity, fuel, memory or a bound reached.
+// Capacity, memory, time or another bound reached.
 #define LUNA_ERR_LIMIT -6
 
 // The operation failed for another reason.
