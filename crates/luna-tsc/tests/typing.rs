@@ -310,6 +310,39 @@ function depth(n) {{
 }
 
 #[test]
+fn an_independent_recursive_helper_compiles_beside_an_unsettled_cycle() {
+    let module = system(
+        "{ write: [P] }",
+        "      left(3);
+      right(3);
+      const p = chunk.write(P);
+      for (let i = 0; i < chunk.len; i++) {
+        p.setX(i, depth(p.y(i)));
+      }",
+    );
+    let out = compile(&format!(
+        "{module}
+const leftValue = 1;
+const rightValue = 1;
+function left(leftValue) {{
+  if (leftValue > 0) right(leftValue - 1);
+  if (rightValue < 0) throw new Error('right');
+}}
+function right(rightValue) {{
+  if (rightValue > 0) left(rightValue - 1);
+  if (leftValue < 0) throw new Error('left');
+}}
+function depth(n) {{ return n <= 0 ? 0 : 1 + depth(n - 1); }}
+"
+    ));
+    compiled(&out, "main.js#depth");
+    compiled(&out, STEP);
+    for key in ["main.js#left", "main.js#right"] {
+        interpreted(&out, key);
+    }
+}
+
+#[test]
 fn operands_are_evaluated_in_source_order() {
     // `a[l_i] += f()` of an array compiles with arrays; here the same order on a column and a
     // local: the left operand is read before `f` runs, and arguments run left to right.

@@ -493,7 +493,7 @@ pub(crate) struct Ctx<'a> {
     pub(crate) shapes: Vec<Shape>,
     /// Helpers on a cycle of module function calls.
     recursive: HashSet<usize>,
-    unstable_recursion: bool,
+    unstable_recursion: HashSet<usize>,
     /// The module's cells: each one's file, binding, name and the key of the `load` that
     /// declares it.
     pub(crate) cells: Vec<(usize, SymbolId, String, Option<String>)>,
@@ -580,7 +580,7 @@ impl<'a> Ctx<'a> {
             tables,
             shapes: Vec::new(),
             recursive: HashSet::new(),
-            unstable_recursion: false,
+            unstable_recursion: HashSet::new(),
         }
     }
 
@@ -672,27 +672,31 @@ impl<'a> Ctx<'a> {
             sigs: self.seeds.clone(),
             ..State::default()
         };
-        if self.recursive.is_empty() || self.unstable_recursion {
+        if self.recursive.is_empty() {
             return self.rounds(initial, false).0;
         }
-        let (_, mut state, _) = self.rounds(initial.clone(), true);
-        // Check every body again using only complete signatures, captures and enums.
-        state.returns.clear();
-        let (last, _, stable) = self.rounds(state, false);
-        if stable {
-            return last;
+        loop {
+            let (_, mut state, _) = self.rounds(initial.clone(), true);
+            // Check every body again using only complete signatures, captures and enums.
+            state.returns.clear();
+            let (last, _, mut changing) = self.rounds(state, false);
+            if changing.is_empty() {
+                return last;
+            }
+            if changing.iter().any(|f| self.recursive.contains(f)) {
+                changing.retain(|f| self.recursive.contains(f));
+            }
+            self.unstable_recursion.extend(changing);
         }
-        self.unstable_recursion = true;
-        self.rounds(initial, false).0
     }
 
     fn rounds(
         &mut self,
         mut state: State,
         infer_returns: bool,
-    ) -> ((Vec<Typing>, Round), State, bool) {
-        let mut last = None;
-        for _ in 0..self.funs.len() + 4 {
+    ) -> ((Vec<Typing>, Round), State, Vec<usize>) {
+        let limit = self.funs.len() + 4;
+        for pass in 1..=limit {
             let mut round = Round {
                 infer_returns,
                 ..Round::default()
@@ -708,7 +712,9 @@ impl<'a> Ctx<'a> {
             // Every call luna typed types its helper: a caller that runs interpreted still
             // passes the arguments luna gave types.
             for (_, g, params, at) in &round.calls {
-                merge(&mut next.sigs, *g, params, at);
+                if !self.unstable_recursion.contains(g) {
+                    merge(&mut next.sigs, *g, params, at);
+                }
             }
             for (f, r) in results.iter().enumerate() {
                 if let Ok((func, caps)) = r {
@@ -717,12 +723,21 @@ impl<'a> Ctx<'a> {
                 }
             }
             if next == state {
-                return ((results, round), next, true);
+                return ((results, round), next, Vec::new());
+            }
+            if pass == limit {
+                let changing = (0..self.funs.len())
+                    .filter(|f| {
+                        state.sigs.get(f) != next.sigs.get(f)
+                            || state.done.get(f) != next.done.get(f)
+                            || state.returns.get(f) != next.returns.get(f)
+                    })
+                    .collect();
+                return ((results, round), next, changing);
             }
             state = next;
-            last = Some((results, round));
         }
-        (last.expect("one round"), state, false)
+        unreachable!("at least one typing round")
     }
 
     fn typed(&self, results: Vec<Typing>, round: Round) -> Typed {
@@ -751,7 +766,7 @@ impl<'a> Ctx<'a> {
         if fun.kind == FunKind::Load {
             return construct("registers the module, which runs interpreted");
         }
-        if self.unstable_recursion && self.recursive.contains(&f) {
+        if self.unstable_recursion.contains(&f) {
             return construct("its recursive call signatures did not settle");
         }
         let node = fun.node;

@@ -159,7 +159,8 @@ fn runtime_conversions_match_v8_over_number_edges() {
 
     let xs = edges();
     let args: Vec<_> = xs.iter().map(|&x| num(x)).collect();
-    let conversions: [(&str, fn(f64) -> f64); 10] = [
+    type Conversion = fn(f64) -> f64;
+    let conversions: [(&str, Conversion); 10] = [
         ("x => x | 0", |x| f64::from(rt::to_int32(x))),
         ("x => x >>> 0", |x| f64::from(rt::to_uint32(x))),
         ("x => new Int8Array([x])[0]", |x| f64::from(rt::to_int8(x))),
