@@ -1,6 +1,6 @@
 # Customising, writing and assembling widgets
 
-Run these two tests from the workspace to follow the examples. They lay out the widgets in headless Apps, click them through the MCP Bridge, and check the resulting state, events and geometry through MCP and the C interface. The C test builds and runs its example with `cc`.
+Run these test suites from the workspace to follow the examples. They lay out the widgets in headless Apps, click them through the MCP Bridge, and check the resulting state, events and geometry through MCP and the C interface. The C examples build with `cc`.
 
 ```sh
 cargo test -p luna-ui --test custom_surface
@@ -33,6 +33,18 @@ Create an entity carrying `UiKindDef` with a kind symbol and the default compone
 In the Update stage, read `UiEvent` with a cursor. The badge handles `input` from its own node. Argument `i[0]` identifies the platform record, and the payload is that `InputEvent`. The badge increments its counter on mouse release and publishes its own event kind. Match your own source and the input you handle so another widget's event leaves your state alone. Add `UiFocus` for keyboard focus and describe the name, value and actions with `UiA11y` and its blobs. [Input logging](../../crates/luna-ui/docs/component/UiInputLog.md) · [Accessibility](../../crates/luna-ui/docs/component/UiA11y.md).
 
 Use a `UiMeasureDef` to register an API entry that answers a kind's minimum size at runtime. An `UiArrangerDef` registers a symbol and the entries that measure and place children. The node opts in with `UiArranger`. [Measure](../../crates/luna-ui/docs/component/UiMeasureDef.md) · [Arranger](../../crates/luna-ui/docs/component/UiArrangerDef.md).
+
+### Measure and arrange with a C hot module
+
+The badge example declares its callback API in `luna.module`. In `luna_module_load` it calls `provide_api` to register three chunk entries and `use_api` to take a handle to `luna.ui.layout.v1`. Its registration capability spawns `UiMeasureDef` for the badge kind and `UiArrangerDef` for the row. Set `UiKind.kind` on the badge and `UiArranger.arranger` on the parent to those symbols. [C source](../../crates/luna-capi/tests/c/ui_layout.c) · [Manifest](../../crates/luna-capi/tests/fixtures/c-layout/luna.module).
+
+In `luna_module_api_call`, the badge supplies its intrinsic size and the row calls entry 0 of `luna.ui.layout.v1` to read each child's measure. The row sums the minimum widths and assigns consecutive slots. [Child record](../../crates/luna-ui/api/luna.ui.layout.v1.lock.json).
+
+```sh
+cargo test -p luna-capi --test custom_widgets a_c_hot_module_measures_and_arranges_existing_nodes
+```
+
+The test generates `luna_host.h` from the ABI description, compiles the shared library and loads it beside its manifest. It reads the row and child rects with `luna_ui_rect` before loading the module, while it is enabled and after disabling it. [ABI description](../../crates/luna-abi/abi.json) · [Test](../../crates/luna-capi/tests/custom_widgets.rs).
 
 ## Assemble a widget from parts
 
