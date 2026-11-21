@@ -532,37 +532,59 @@ impl Project {
                 find(name).unwrap()(&mut app).map_err(|e| format!("adding `{name}`: {e}"))?;
             }
         }
-        luna_scene::AssetsModule::restore_startup_imports(
+        let deferred_fonts = luna_scene::AssetsModule::prepare_startup_imports(
             &app.registry,
             self.fonts
                 .values()
                 .flat_map(|entry| &entry.fonts)
                 .map(String::as_str),
         );
-        self.languages_and_fonts(&mut app)?;
+        if !self.languages.is_empty() {
+            let tags: Vec<&str> = self.languages.iter().map(String::as_str).collect();
+            luna_i18n::set_languages(&mut app.registry, &tags);
+        }
+        self.load_fonts(&mut app, &deferred_fonts, false)?;
         self.name_libraries(&mut app, &libraries)?;
         self.load_modules(&mut app, natives_to_load)?;
         luna_scene::AssetsModule::finish_startup_scan(&app.registry);
+        if !deferred_fonts.is_empty() {
+            self.load_fonts(&mut app, &deferred_fonts, true)?;
+        }
         self.load_main_scene(&mut app)?;
         Ok(app)
     }
 
-    /// Writes `languages` and `[fonts]` to `luna.i18n`, each font loaded through `luna.assets`
-    /// and so held from the start.
-    fn languages_and_fonts(&self, app: &mut App) -> Result<(), String> {
+    /// Holds the project's fonts from startup. A font with a duplicate id waits for the scan
+    /// to repair it; then its group is written in the project's order.
+    fn load_fonts(
+        &self,
+        app: &mut App,
+        deferred: &BTreeMap<&str, Option<u64>>,
+        repaired: bool,
+    ) -> Result<(), String> {
         let w = &mut app.registry;
-        if !self.languages.is_empty() {
-            let tags: Vec<&str> = self.languages.iter().map(String::as_str).collect();
-            luna_i18n::set_languages(w, &tags);
-        }
         for (key, fonts) in &self.fonts {
+            if repaired
+                && !fonts
+                    .fonts
+                    .iter()
+                    .any(|font| deferred.contains_key(font.as_str()))
+            {
+                continue;
+            }
             let mut entities = Vec::new();
             for font in &fonts.fonts {
+                let override_id = deferred.get(font.as_str()).copied();
+                if override_id.is_some() && !repaired {
+                    continue;
+                }
                 let loaded = match Reference::parse(font) {
-                    Ok(Reference::Asset { path, id, .. }) => match id {
-                        Some(id) => luna_scene::load_asset(w, id.bits(), &path),
-                        None => luna_scene::load_path(w, &path),
-                    },
+                    Ok(Reference::Asset { path, id, .. }) => {
+                        match override_id.unwrap_or_else(|| id.map(|id| id.bits())) {
+                            Some(id) => luna_scene::load_asset(w, id, &path),
+                            None => luna_scene::load_path(w, &path),
+                        }
+                    }
                     _ => Err("not a font reference".into()),
                 };
                 let e = loaded.map_err(|e| format!("loading `{font}` of `[fonts]` {key}: {e}"))?;

@@ -263,6 +263,14 @@ impl Index {
         self.by_id.get(&id).map(String::as_str)
     }
 
+    pub(crate) fn has_duplicate_id(&self, id: u64, data_kinds: &BTreeSet<String>) -> bool {
+        self.files
+            .iter()
+            .filter(|(path, e)| e.id == id && Self::holds_asset(path, e, data_kinds))
+            .nth(1)
+            .is_some()
+    }
+
     /// The id of the asset at `path`: an entity file, or a source through its description.
     pub(crate) fn id(&self, path: &str, data_kinds: &BTreeSet<String>) -> Option<u64> {
         if let Some(entry) = self.files.get(path).filter(|e| !e.kind.is_empty()) {

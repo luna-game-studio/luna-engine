@@ -319,22 +319,24 @@ impl Database {
         })
     }
 
-    /// Restores the descriptions needed by imports that run during project startup.
-    pub(crate) fn restore_startup_imports<'a>(
+    /// Restores the descriptions needed during startup and records references to duplicated ids.
+    pub(crate) fn prepare_startup_imports<'a>(
         &mut self,
         references: impl Iterator<Item = &'a str>,
-    ) {
+    ) -> BTreeMap<&'a str, Option<u64>> {
         let Some(previous) = &self.startup_index else {
-            return;
+            return BTreeMap::new();
         };
         let wanted: Vec<_> = references
-            .filter_map(|r| match Reference::parse(r) {
-                Ok(Reference::Asset { path, id, .. }) => Some((path, id.map(|id| id.bits()))),
-                _ => None,
+            .filter_map(|reference| {
+                let Reference::Asset { path, id, .. } = Reference::parse(reference).ok()? else {
+                    return None;
+                };
+                Some((reference, normalize(&path).ok()?, id.map(|id| id.bits())))
             })
             .collect();
         if wanted.is_empty() {
-            return;
+            return BTreeMap::new();
         }
         let repairs = index::repair_descriptions(
             Path::new(&self.root),
@@ -343,7 +345,7 @@ impl Database {
             &self.data_kinds,
             |path, id| {
                 let extension = crate::import::extension(path);
-                wanted.iter().any(|r| r.0 == path || r.1 == Some(id))
+                wanted.iter().any(|(_, p, i)| p == path || *i == Some(id))
                     && self.importers.iter().any(|i| i.extension == extension)
             },
         );
@@ -354,6 +356,17 @@ impl Database {
                 log::warn!("luna.assets: {repair}");
             }
         }
+        wanted
+            .into_iter()
+            .filter_map(|(reference, path, id)| {
+                let at_path = self.id_of(&path);
+                let actual = id.filter(|&id| self.path_of(id).is_some()).or(at_path)?;
+                let duplicate = self.index.has_duplicate_id(actual, &self.data_kinds);
+                // Follow the path when it named a claimant of the old id.
+                let has_matching_path = at_path == Some(actual) && self.index.get(&path).is_some();
+                duplicate.then_some((reference, id.filter(|_| !has_matching_path)))
+            })
+            .collect()
     }
 
     /// Reclassifies existing files when modules or contracts change their declared kinds.

@@ -3,7 +3,7 @@
 //! modules register by file extension, and the capabilities through which agents list, read,
 //! write, check, move, remove and extract the project's files.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 
@@ -267,14 +267,16 @@ impl AssetsModule {
         self
     }
 
-    /// Restores moved descriptions during startup for the named sources with available importers.
-    pub fn restore_startup_imports<'a>(
+    /// Restores moved descriptions for the named sources with available importers.
+    /// References to duplicated asset ids wait for the final scan. Each maps to an id to use
+    /// afterwards, or to `None` to load it by path.
+    pub fn prepare_startup_imports<'a>(
         registry: &Registry,
         references: impl Iterator<Item = &'a str>,
-    ) {
-        if let Some(db) = database::get(registry) {
-            lock(&db).restore_startup_imports(references);
-        }
+    ) -> BTreeMap<&'a str, Option<u64>> {
+        database::get(registry)
+            .map(|db| lock(&db).prepare_startup_imports(references))
+            .unwrap_or_default()
     }
 
     /// Repairs moved descriptions and duplicate asset ids with all startup data kinds known.

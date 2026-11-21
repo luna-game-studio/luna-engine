@@ -341,6 +341,39 @@ fn languages_and_fonts_are_read_from_the_project_and_given_to_luna_i18n() {
         Some("fonts/moved.ttf"),
         "startup loads the moved font through its restored description"
     );
+
+    std::fs::copy(root.join("fonts/moved.ttf"), root.join("fonts/copy.ttf")).unwrap();
+    std::fs::copy(
+        root.join("fonts/moved.ttf.import"),
+        root.join("fonts/copy.ttf.import"),
+    )
+    .unwrap();
+    std::fs::write(
+        &path,
+        text.replacen(
+            "\"@fonts/cjk.ttf\"",
+            "\"@fonts/copy.ttf\", \"@fonts/moved.ttf\"",
+            1,
+        )
+        .replace("@fonts/cjk.ttf", &format!("@fonts/moved.ttf#{id}")),
+    )
+    .unwrap();
+    let app = Project::open(&path).unwrap().app(&[]).unwrap();
+    let mut paths: Vec<_> = font_records(&app)
+        .iter()
+        .map(|(font, _, _)| {
+            let id = app
+                .registry
+                .get::<luna::luna_scene::AssetId>(*font)
+                .unwrap();
+            luna::luna_scene::asset_path(&app.registry, id.id).unwrap()
+        })
+        .collect();
+    paths.sort();
+    assert_eq!(
+        paths,
+        ["fonts/copy.ttf", "fonts/moved.ttf", "fonts/moved.ttf"]
+    );
 }
 
 #[test]
