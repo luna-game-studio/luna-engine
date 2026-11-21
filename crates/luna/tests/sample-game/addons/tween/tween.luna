@@ -1,5 +1,0 @@
-// A module from outside, in TypeScript: `addons/` is only where the game keeps it.
-[module ext.tween]
-version = "0.1.0"
-script = "js/tween.js"
-contract.components = [ext.tween::Tween]

@@ -162,10 +162,19 @@ pub struct Project {
     /// `[importer."…"]` tables.
     #[serde(skip)]
     model: Option<Item>,
+    /// The platform tags and profile of a module tool's build.
+    #[serde(skip)]
+    module_build: Option<ModuleBuild>,
     /// A tool's App: a module of `module_dirs` or a `[module."…"]` table that does not load is
     /// reported and left out instead of failing the App.
     #[serde(skip)]
     pub(crate) keep_going: bool,
+}
+
+#[derive(Clone, Debug)]
+struct ModuleBuild {
+    tags: Vec<&'static str>,
+    profile: &'static str,
 }
 
 /// The tables a project file has.
@@ -315,26 +324,84 @@ impl Project {
             project.pack_dir = Some(path.parent().unwrap_or(Path::new("")).to_path_buf());
             return Ok(project);
         }
-        if path.file_name().is_none_or(|n| n != "luna.toml") {
-            return Err(format!(
-                "{} is no project file: a project is the file luna.toml in its root directory",
-                path.display()
-            ));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Self::read_source(path, &luna_app::builtin_tags())
         }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = path;
+            Err("the browser reads no TOML; it runs a pack".into())
+        }
+    }
+
+    /// Opens the project for the build's platform and profile so native contract providers
+    /// load with the same tags as the modules the tool builds.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn open_for_module_build(
+        path: &Path,
+        profile: &'static str,
+        web: bool,
+    ) -> Result<Project, String> {
+        let mut tags = if web {
+            vec!["web"]
+        } else {
+            let mut tags = luna_app::builtin_tags();
+            tags.retain(|tag| !matches!(*tag, "debug" | "release"));
+            tags
+        };
+        tags.push(profile);
+        let mut project = Self::read_source(path, &tags)?;
+        project.module_build = Some(ModuleBuild { tags, profile });
+        Ok(project)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn read_source_path(path: &Path) -> Result<(), String> {
+        if path.file_name().is_some_and(|n| n == "luna.toml") {
+            return Ok(());
+        }
+        Err(format!(
+            "{} is no project file: a project is the file luna.toml in its root directory",
+            path.display()
+        ))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn read_source(path: &Path, tags: &[&str]) -> Result<Project, String> {
+        Self::read_source_path(path)?;
         let text = std::fs::read_to_string(path)
             .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        #[cfg(target_arch = "wasm32")]
-        let read: Result<Project, String> = {
-            let _ = text;
-            Err("the browser reads no TOML; it runs a pack".into())
-        };
-        #[cfg(not(target_arch = "wasm32"))]
-        let read = Project::from_text(&text, &luna_app::builtin_tags());
-        let mut project = read.map_err(|e| format!("{}:{e}", path.display()))?;
+        let mut project =
+            Project::from_text(&text, tags).map_err(|e| format!("{}:{e}", path.display()))?;
         // `luna.toml` alone names the current directory's.
         let root = path.parent().filter(|p| !p.as_os_str().is_empty());
         project.root = root.unwrap_or(Path::new(".")).to_path_buf();
         Ok(project)
+    }
+
+    /// The platform, profile and project tags for manifests and contract providers.
+    pub(crate) fn active_tags(&self) -> Vec<&str> {
+        let mut tags = self
+            .module_build
+            .as_ref()
+            .map_or_else(luna_app::builtin_tags, |build| build.tags.clone());
+        tags.extend(self.tags.iter().map(String::as_str));
+        tags
+    }
+
+    /// The module tool builds Web contract providers in a separate cache.
+    pub(crate) fn cache_dir(&self) -> PathBuf {
+        let cache = self.root.join(".luna-cache");
+        if self
+            .module_build
+            .as_ref()
+            .is_some_and(|b| b.tags.contains(&"web"))
+        {
+            cache.join("web")
+        } else {
+            cache
+        }
     }
 
     /// A packaged build's project: the pack's `luna.json`, read for the build's built-in
@@ -367,14 +434,13 @@ impl Project {
         self.app_with(linked, &[])
     }
 
-    /// [`Project::app`] with `natives`, the module crates a web build links in instead of
-    /// loading libraries, dependencies first. Each is added, or named to `luna.script` as the
-    /// library of the script module whose manifest it holds, before the `[module."…"]` tables
-    /// and `module_dirs` load, so their modules may require it. Each script module of a
+    /// [`Project::app`] with `natives`, the module crates linked into the game binary. A
+    /// script module's library is named to `luna.script` before any script loads. Linked
+    /// Rust modules and modules from the project load in dependency order. Each script module of a
     /// `[module."…"]` table runs in its form: natively a `compiled` one's library is
     /// [`luna_scene::library_file`] below [`luna_scene::library_dir`] (beside a packaged
     /// build's pack, in `modules/`), and one that is missing or does not link leaves the module
-    /// interpreted, which `script.list` says; `jit` has the typed tier compile it as it loads.
+    /// interpreted, which `script.list` reports.
     pub fn app_with(&self, linked: &Linked, natives: &[LinkedModule]) -> Result<App, String> {
         let engine = modules();
         let find = |name: &str| {
@@ -400,22 +466,33 @@ impl Project {
         if !self.packs.is_empty() {
             app.set_pack_docs(self.pack_operations());
         }
-        let tags: Vec<&str> = self.tags.iter().map(String::as_str).collect();
-        app.add_tags(&tags);
+        luna_app::set_tags(&mut app.registry, &self.active_tags());
         let root = self.root.to_string_lossy();
         // What the build links in, a contract file of anything else serves no docs.
         let mut statics: Vec<String> = (engine.iter().map(|(n, _)| n.to_string()))
             .chain(linked.iter().map(|(n, _)| n.to_string()))
             .collect();
         let app_tags = app.tags();
-        let linked_names = natives
-            .iter()
-            .map(|n| ModuleManifest::from_json(n.manifest, &app_tags));
-        statics.extend(linked_names.filter_map(Result::ok).map(|m| m.name));
+        let mut libraries = Vec::new();
+        let mut natives_to_load = Vec::new();
+        for &native in natives {
+            let manifest = ModuleManifest::from_json(native.manifest, &app_tags)
+                .map_err(|e| format!("a linked module's manifest: {e}"))?;
+            if !self.packs.is_empty() && manifest.tooling {
+                continue;
+            }
+            statics.push(manifest.name.clone());
+            if native.entries.compiled.is_some() {
+                libraries.push((native, manifest.name));
+            } else {
+                natives_to_load.push((native, manifest));
+            }
+        }
         let assets = luna_scene::AssetsModule::new(root)
             .with_project(self.model())
             .with_packs(self.packs.clone())
-            .with_static_modules(statics);
+            .with_static_modules(statics)
+            .with_contract_dir(self.cache_dir().join("contracts"));
         let added = app
             .add_module(luna_scene::SceneModule)
             .and_then(|()| app.add_module(assets));
@@ -433,12 +510,8 @@ impl Project {
             }
         }
         self.languages_and_fonts(&mut app)?;
-        let (libraries, natives): (Vec<LinkedModule>, Vec<LinkedModule>) =
-            natives.iter().partition(|n| n.entries.compiled.is_some());
-        app.add_linked_modules(&natives)
-            .map_err(|e| format!("adding the linked modules: {e}"))?;
         self.name_libraries(&mut app, &libraries)?;
-        self.load_modules(&mut app)?;
+        self.load_modules(&mut app, natives_to_load)?;
         self.load_main_scene(&mut app)?;
         Ok(app)
     }
@@ -490,19 +563,19 @@ impl Project {
     /// part runs from the library in every form). A compiled module with no library in this
     /// build is named as missing, with why. Sets each section's form and typed tier: a
     /// compiled module whose library does not link runs in the typed tier.
-    fn name_libraries(&self, app: &mut App, linked: &[LinkedModule]) -> Result<(), String> {
+    fn name_libraries(
+        &self,
+        app: &mut App,
+        linked: &[(LinkedModule, String)],
+    ) -> Result<(), String> {
         use luna_scene::Form;
-        use luna_script::{Library, add_library, set_form, set_jit};
+        use luna_script::{Library, add_library, set_form};
         if app.module(luna_script::MODULE).is_none() {
             return Ok(());
         }
         let tags = app.tags();
-        let mut named = Vec::new();
-        for l in linked {
-            let manifest = ModuleManifest::from_json(l.manifest, &tags)
-                .map_err(|e| format!("a linked module library's manifest: {e}"))?;
-            add_library(app, &manifest.name, Library::Linked(*l));
-            named.push(manifest.name);
+        for (library, name) in linked {
+            add_library(app, name, Library::Linked(*library));
         }
         let dir = self.library_dir();
         for s in &self.module_sections {
@@ -520,7 +593,7 @@ impl Project {
                 true => self.root.join(&s.path).join("Cargo.toml").is_file(),
                 false => file.as_ref().is_some_and(|f| f.is_file()),
             };
-            let has = named.contains(&s.name)
+            let has = linked.iter().any(|(_, name)| name == &s.name)
                 || match file {
                     Some(file) if s.form == Form::Compiled || in_crate => {
                         add_library(app, &s.name, Library::File(file));
@@ -535,7 +608,6 @@ impl Project {
             if has && s.form != Form::Compiled {
                 set_form(app, &s.name, luna_script::Form::Interpreted)?;
             }
-            set_jit(app, &s.name, s.form != Form::Interpreted);
         }
         Ok(())
     }
@@ -543,17 +615,20 @@ impl Project {
     /// Where the libraries of the `[module."…"]` tables are: natively below the root's
     /// [`luna_scene::library_dir`] for this build's profile, or a packaged build's `modules/`
     /// beside its pack; none on the web or for a pack read from memory.
-    fn library_dir(&self) -> Option<PathBuf> {
+    pub(crate) fn library_dir(&self) -> Option<PathBuf> {
         if cfg!(target_arch = "wasm32") {
             return None;
         }
-        let profile = if cfg!(debug_assertions) {
-            "debug"
-        } else {
-            "release"
-        };
+        let profile = self.module_build.as_ref().map_or(
+            if cfg!(debug_assertions) {
+                "debug"
+            } else {
+                "release"
+            },
+            |b| b.profile,
+        );
         match (&self.pack_dir, self.packs.is_empty()) {
-            (_, true) => Some(luna_scene::library_dir(&self.root, profile)),
+            (_, true) => Some(self.cache_dir().join("libraries").join(profile)),
             (Some(pack), false) => Some(pack.join("modules")),
             (None, false) => None,
         }
@@ -562,7 +637,7 @@ impl Project {
     /// The path and the manifest of the module of `section`, read for `tags`: `module.json`
     /// of its directory in [`Project::packs`] when there are any, else its `module.toml` below
     /// the root.
-    fn manifest_of<T: AsRef<str>>(
+    pub(crate) fn manifest_of<T: AsRef<str>>(
         &self,
         section: &luna_scene::ModuleSection,
         tags: &[T],
@@ -621,7 +696,9 @@ impl Project {
     fn files_below(&self, dir: &str) -> Vec<String> {
         let dir = dir.trim_end_matches('/');
         if !self.packs.is_empty() {
-            let below = |p: &&str| p.strip_prefix(dir).is_some_and(|r| r.starts_with('/'));
+            let below = |p: &&str| {
+                dir.is_empty() || p.strip_prefix(dir).is_some_and(|r| r.starts_with('/'))
+            };
             let mut found: Vec<String> = (self.packs.iter())
                 .flat_map(|p| {
                     p.entries()
@@ -653,12 +730,25 @@ impl Project {
         out
     }
 
-    /// Loads the manifests of the `[module."…"]` tables and those below `module_dirs` of
-    /// modules no table lists (`module.toml`, or `module.json` in a pack): one whose `script`
-    /// names its entry file through `luna.script`, one whose `library` names its library from
-    /// that library beside it. Manifests are tried again while some load, so one may need
-    /// another found after it.
-    fn load_modules(&self, app: &mut App) -> Result<(), String> {
+    /// Loads the linked and project modules, retrying ones waiting for their dependencies.
+    fn load_modules(
+        &self,
+        app: &mut App,
+        linked: Vec<(LinkedModule, ModuleManifest)>,
+    ) -> Result<(), String> {
+        enum Source {
+            Linked(LinkedModule),
+            Project { path: String, listed: bool },
+        }
+        impl Source {
+            fn error(&self, e: &ModuleError) -> String {
+                match self {
+                    Self::Linked(_) => format!("adding the linked modules: {e}"),
+                    Self::Project { path, .. } => format!("loading the module `{path}`: {e}"),
+                }
+            }
+        }
+
         let tags = app.tags();
         // A manifest that does not read fails the load, or with `keep_going` is reported and
         // left out.
@@ -671,15 +761,17 @@ impl Project {
                 m => m.map(Some),
             }
         }
-        // Each manifest's path, the manifest, and whether a `[module."…"]` table lists it.
-        let mut pending: Vec<(String, ModuleManifest, bool)> = Vec::new();
+        let linked_names: Vec<String> = linked.iter().map(|(_, m)| m.name.clone()).collect();
+        let mut pending: Vec<_> = linked
+            .into_iter()
+            .map(|(module, manifest)| (Source::Linked(module), manifest))
+            .collect();
         for s in &self.module_sections {
-            // A module crate a web build links in is there already.
-            if app.module(&s.name).is_some() {
+            if app.module(&s.name).is_some() || linked_names.contains(&s.name) {
                 continue;
             }
             if let Some((path, manifest)) = read(self.manifest_of(s, &tags), self.keep_going)? {
-                pending.push((path, manifest, true));
+                pending.push((Source::Project { path, listed: true }, manifest));
             }
         }
         let file = match self.packs.is_empty() {
@@ -695,32 +787,71 @@ impl Project {
                 let Some(manifest) = read(self.manifest(&path, &tags), self.keep_going)? else {
                     continue;
                 };
-                if !self.module_sections.iter().any(|s| s.name == manifest.name) {
-                    found.push((path, manifest, false));
+                if !linked_names.contains(&manifest.name)
+                    && !self.module_sections.iter().any(|s| s.name == manifest.name)
+                {
+                    found.push((path, manifest));
                 }
             }
         }
         found.sort_by(|a, b| a.0.cmp(&b.0));
-        pending.extend(found);
+        pending.extend(found.into_iter().map(|(path, m)| {
+            (
+                Source::Project {
+                    path,
+                    listed: false,
+                },
+                m,
+            )
+        }));
         while !pending.is_empty() {
             let mut failed = Vec::new();
             let before = pending.len();
-            for (path, manifest, listed) in pending {
-                if let Err(e) = self.load_module(app, &path, &manifest, listed) {
-                    failed.push((path, manifest, listed, e));
+            for (source, manifest) in pending {
+                let result = match &source {
+                    Source::Linked(module) => app.add_linked_module(*module),
+                    Source::Project { path, listed } => {
+                        self.load_module(app, path, &manifest, *listed)
+                    }
+                };
+                let Err(e) = result else { continue };
+                let retry = match &source {
+                    Source::Linked(_) => matches!(
+                        &e,
+                        ModuleError::MissingDependency { .. } | ModuleError::MissingApi { .. }
+                    ),
+                    // A script that registered but failed to load would report a duplicate.
+                    Source::Project { .. } => app.module(&manifest.name).is_none(),
+                };
+                if retry {
+                    failed.push((source, manifest, e));
+                } else if self.keep_going && matches!(source, Source::Project { .. }) {
+                    eprintln!("{}", source.error(&e));
+                } else {
+                    return Err(source.error(&e));
                 }
             }
-            if failed.len() == before && self.keep_going {
-                for (path, _, _, e) in &failed {
-                    eprintln!("loading the module `{path}`: {e}");
+            if failed.len() == before {
+                let manifests = failed.iter().map(|(_, manifest, _)| manifest);
+                if let Some(cycle) = cycle(manifests) {
+                    return Err(format!(
+                        "the modules require each other in a cycle: {}",
+                        cycle.join(" → ")
+                    ));
+                }
+                for (source, _, e) in &failed {
+                    let why = source.error(e);
+                    if matches!(source, Source::Linked(_)) || !self.keep_going {
+                        return Err(why);
+                    }
+                    eprintln!("{why}");
                 }
                 break;
             }
-            if failed.len() == before {
-                let (path, _, _, e) = &failed[0];
-                return Err(format!("loading the module `{path}`: {e}"));
-            }
-            pending = failed.into_iter().map(|(p, m, l, _)| (p, m, l)).collect();
+            pending = failed
+                .into_iter()
+                .map(|(source, m, _)| (source, m))
+                .collect();
         }
         Ok(())
     }
@@ -747,14 +878,20 @@ impl Project {
             if self.packs.is_empty() {
                 return luna_script::load(app, self.root.join(path));
             }
-            let prefix = format!("{dir}/");
+            let prefix = if dir.is_empty() {
+                String::new()
+            } else {
+                format!("{dir}/")
+            };
             let files: Vec<(String, String)> = self
                 .files_below(dir)
                 .into_iter()
                 .filter_map(|p| Some((p.strip_prefix(&prefix)?.to_string(), self.read(&p)?)))
                 .collect();
             let files = files.iter().map(|(p, t)| (p.as_str(), t.as_str()));
-            let json = self.read(path).unwrap_or_default();
+            let json = self
+                .read(path)
+                .ok_or_else(|| ModuleError::Failed(format!("{path}: no manifest")))?;
             return luna_script::load_files(app, &json, files);
         }
         if listed {
@@ -892,4 +1029,56 @@ fn agent_link() -> luna_agent_link::AgentLink {
 /// modules `linked`.
 pub fn run_project(path: impl AsRef<Path>, linked: &Linked) -> Result<(), String> {
     Project::open(path)?.run(linked, &[])
+}
+
+/// A cycle among the waiting modules, with the first name repeated at the end.
+fn cycle<'a>(modules: impl Iterator<Item = &'a ModuleManifest>) -> Option<Vec<&'a str>> {
+    let modules: Vec<_> = modules.collect();
+    let index: BTreeMap<_, _> = modules
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (m.name.as_str(), i))
+        .collect();
+    let edges: Vec<Vec<usize>> = modules
+        .iter()
+        .map(|m| {
+            m.requires
+                .keys()
+                .filter_map(|name| index.get(name.as_str()).copied())
+                .collect()
+        })
+        .collect();
+    // 0 unvisited, 1 on the search path, 2 done.
+    let mut state = vec![0; modules.len()];
+    for start in 0..modules.len() {
+        if state[start] != 0 {
+            continue;
+        }
+        let mut path = vec![(start, edges[start].iter())];
+        state[start] = 1;
+        while let Some((at, next)) = path.last_mut() {
+            let Some(&to) = next.next() else {
+                state[*at] = 2;
+                path.pop();
+                continue;
+            };
+            match state[to] {
+                0 => {
+                    state[to] = 1;
+                    path.push((to, edges[to].iter()));
+                }
+                1 => {
+                    return Some(
+                        path.iter()
+                            .skip_while(|(i, _)| *i != to)
+                            .map(|(i, _)| modules[*i].name.as_str())
+                            .chain(std::iter::once(modules[to].name.as_str()))
+                            .collect(),
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+    None
 }

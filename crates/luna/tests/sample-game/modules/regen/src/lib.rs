@@ -22,4 +22,4 @@ impl luna_abi::HotModule for RegenModule {
     }
 }
 
-luna_abi::luna_module!(RegenModule, manifest = "regen.luna");
+luna_abi::luna_module!(RegenModule, manifest = "module.toml");

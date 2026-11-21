@@ -45,34 +45,41 @@ fn module_tables_name_a_module_directory_and_its_form_per_build() {
     // `when` tables that match its tags.
     assert_eq!(
         sections(&["native", "release"]),
-        [combat(Form::Compiled), armor(Form::Compiled), ui(Form::Jit)]
+        [
+            combat(Form::Compiled),
+            armor(Form::Compiled),
+            ui(Form::Interpreted)
+        ]
     );
     assert_eq!(
         sections(&["web", "release"]),
         [
             combat(Form::Interpreted),
             armor(Form::Compiled),
-            ui(Form::Jit)
+            ui(Form::Interpreted)
         ]
     );
-    // A debug build runs each module through the typed tier unless a `when` table names its
-    // form.
+    // A debug build defaults to interpreted unless a matching `when` table names a form.
     assert_eq!(
         sections(&["native", "debug"]),
-        [combat(Form::Jit), armor(Form::Compiled), ui(Form::Jit)]
+        [
+            combat(Form::Interpreted),
+            armor(Form::Compiled),
+            ui(Form::Interpreted)
+        ]
     );
     assert_eq!(
         sections(&["web", "debug"]),
         [
             combat(Form::Interpreted),
             armor(Form::Compiled),
-            ui(Form::Jit)
+            ui(Form::Interpreted)
         ]
     );
 }
 
 #[test]
-fn a_module_added_by_a_when_table_loads_in_its_builds_only_and_runs_jit_in_debug() {
+fn a_module_added_by_a_when_table_defaults_to_interpreted_in_its_build() {
     let text = "[project]\nname = \"Cheats\"\n\n\
                 [module.when.debug.\"game.cheats\"]\npath = \"cheats\"\n";
     let sections = |tags: &[&str]| {
@@ -82,7 +89,11 @@ fn a_module_added_by_a_when_table_loads_in_its_builds_only_and_runs_jit_in_debug
     };
     assert_eq!(
         sections(&["native", "debug"]),
-        [("game.cheats".to_string(), "cheats".to_string(), Form::Jit)]
+        [(
+            "game.cheats".to_string(),
+            "cheats".to_string(),
+            Form::Interpreted
+        )]
     );
     assert_eq!(sections(&["native", "release"]), []);
 }
@@ -96,7 +107,7 @@ fn a_module_table_without_a_path_or_with_an_unknown_form_fails_at_its_line() {
                 form = \"native\"\n";
     let err = Project::from_text(text, &["native", "release"]).unwrap_err();
     assert!(
-        err.starts_with("6:8:") && err.contains("compiled, jit or interpreted"),
+        err.starts_with("6:8:") && err.contains("compiled or interpreted"),
         "{err}"
     );
 }
@@ -108,12 +119,12 @@ fn listed(app: &mut luna::App, name: &str) -> serde_json::Value {
     all.find(|&s| s["name"] == name).cloned().expect("listed")
 }
 
-/// A script module's manifest, whose entry is `<last part of its name>.ts`, and an entry that
+/// A script module's manifest, whose entry is `<last part of its name>.js`, and an entry that
 /// registers nothing.
 fn script(name: &str) -> (String, &'static str) {
     let entry = name.rsplit('.').next().unwrap();
     let manifest =
-        format!("[module]\nname = \"{name}\"\nversion = \"0.1.0\"\nscript = \"{entry}.ts\"\n");
+        format!("[module]\nname = \"{name}\"\nversion = \"0.1.0\"\nscript = \"{entry}.js\"\n");
     (manifest, "export function load() {}\n")
 }
 
@@ -139,11 +150,11 @@ fn a_module_in_a_section_is_not_looked_for_in_module_dirs() {
                  [module.\"t.own\"]\npath = \"scripts/own\"\n",
             ),
             ("mods/listed/module.toml", &listed),
-            ("mods/listed/listed.ts", entry),
+            ("mods/listed/listed.js", entry),
             ("mods/other/module.toml", broken),
-            ("mods/other/listed.ts", "syntax error ("),
+            ("mods/other/listed.js", "syntax error ("),
             ("scripts/own/module.toml", &own),
-            ("scripts/own/own.ts", entry),
+            ("scripts/own/own.js", entry),
         ],
     );
     let app = Project::open(&path).unwrap().app(&[]).unwrap();
@@ -163,7 +174,7 @@ fn a_section_whose_manifest_names_another_module_fails_the_load() {
                  [module.\"t.listed\"]\npath = \"scripts/x\"\n",
             ),
             ("scripts/x/module.toml", &other),
-            ("scripts/x/x.ts", entry),
+            ("scripts/x/x.js", entry),
         ],
     );
     let err = Project::open(&path).unwrap().app(&[]).err().unwrap();
@@ -185,7 +196,7 @@ fn module_dirs_still_load_dropped_in_modules_interpreted() {
                  module_dirs = [\"mods\"]\n",
             ),
             ("mods/dropped/module.toml", &dropped),
-            ("mods/dropped/dropped.ts", entry),
+            ("mods/dropped/dropped.js", entry),
         ],
     );
     let mut app = Project::open(&path).unwrap().app(&[]).unwrap();
@@ -202,19 +213,19 @@ const COUNTER_FILES: [(&str, &str); 3] = [
         include_str!("../../luna-script/tests/library/counter/module.toml"),
     ),
     (
-        "scripts/counter/counter.ts",
-        include_str!("../../luna-script/tests/library/counter/counter.ts"),
+        "scripts/counter/counter.js",
+        include_str!("../../luna-script/tests/library/counter/counter.js"),
     ),
     (
-        "scripts/counter/lib/memory.ts",
-        include_str!("../../luna-script/tests/library/counter/lib/memory.ts"),
+        "scripts/counter/lib/memory.js",
+        include_str!("../../luna-script/tests/library/counter/lib/memory.js"),
     ),
 ];
 
 #[test]
 fn project_run_adds_linked_modules_before_loading_script_modules() {
     // `t.user` requires the native module `counter`, which the build links.
-    let user = "[module]\nname = \"t.user\"\nversion = \"0.1.0\"\nscript = \"user.ts\"\n\n\
+    let user = "[module]\nname = \"t.user\"\nversion = \"0.1.0\"\nscript = \"user.js\"\n\n\
                 [requires]\n\"counter\" = \"*\"\n";
     let mut files = vec![
         (
@@ -226,7 +237,7 @@ fn project_run_adds_linked_modules_before_loading_script_modules() {
              [module.\"example.counter_js\".when.debug]\nform = \"compiled\"\n",
         ),
         ("scripts/user/module.toml", user),
-        ("scripts/user/user.ts", "export function load() {}\n"),
+        ("scripts/user/user.js", "export function load() {}\n"),
     ];
     files.extend(COUNTER_FILES);
     let path = project("linked", &files);
@@ -244,7 +255,7 @@ fn project_run_adds_linked_modules_before_loading_script_modules() {
 }
 
 #[test]
-fn a_compiled_module_whose_library_is_missing_runs_in_the_typed_tier_and_says_why() {
+fn a_compiled_module_whose_library_is_missing_runs_interpreted_and_says_why() {
     let mut files = vec![(
         "luna.toml",
         "[project]\nname = \"Missing\"\nmodules = [\"luna.script\"]\n\n\
@@ -256,12 +267,7 @@ fn a_compiled_module_whose_library_is_missing_runs_in_the_typed_tier_and_says_wh
     let path = project("missing", &files);
     let mut app = Project::open(&path).unwrap().app(&[]).unwrap();
     let entry = listed(&mut app, "example.counter_js");
-    // A build that has the typed tier runs it there instead.
-    let form = match luna::luna_script::testing::TIER {
-        true => "jit",
-        false => "interpreted",
-    };
-    assert_eq!(entry["form"], form, "{entry}");
+    assert_eq!(entry["form"], "interpreted", "{entry}");
     let profile = if cfg!(debug_assertions) {
         "debug"
     } else {
@@ -298,7 +304,7 @@ fn a_compiled_module_of_a_pack_read_from_memory_says_its_library_is_not_linked()
     let pack = luna::luna_scene::write_pack(vec![
         packed("project", "luna.json", &project),
         packed("module", "scripts/packed/module.json", &json(&manifest)),
-        packed("raw", "scripts/packed/packed.ts", ts),
+        packed("raw", "scripts/packed/packed.js", ts),
     ]);
     let mut app = Project::from_pack(pack).unwrap().app(&[]).unwrap();
     let listed = listed(&mut app, "t.packed");
@@ -308,7 +314,7 @@ fn a_compiled_module_of_a_pack_read_from_memory_says_its_library_is_not_linked()
 }
 
 #[test]
-fn a_module_s_form_sets_whether_the_typed_tier_compiles_it() {
+fn a_legacy_jit_form_uses_the_script_backend() {
     let form = |form: &str| {
         let text = format!(
             "[project]\nname = \"Forms\"\nmodules = [\"luna.script\"]\n\n\
@@ -323,11 +329,9 @@ fn a_module_s_form_sets_whether_the_typed_tier_compiles_it() {
         listed(&mut app, "example.counter_js")
     };
     let jit = form("jit");
-    assert_eq!(jit["form"], "jit", "{jit}");
-    assert!(jit["jit"].as_u64() > Some(0), "{jit}");
+    assert_eq!(jit["form"], "interpreted", "{jit}");
     let interpreted = form("interpreted");
     assert_eq!(interpreted["form"], "interpreted", "{interpreted}");
-    assert_eq!(interpreted["jit"].as_u64().unwrap_or(0), 0, "{interpreted}");
 }
 
 /// The repository's root.
@@ -452,7 +456,7 @@ fn luna_module_build_refreshes_contracts_generates_crates_and_builds_each_compil
         ok && out.contains("game.combat: 2 compiled, 1 interpreted"),
         "{out}"
     );
-    assert!(out.contains("'combat.ts#load' runs interpreted"), "{out}");
+    assert!(out.contains("'combat.js#load' runs interpreted"), "{out}");
 }
 
 #[test]
@@ -462,11 +466,11 @@ fn luna_module_build_reports_a_manifest_that_does_not_read_and_builds_the_other_
     let text = std::fs::read_to_string(&path).unwrap();
     let text = text.replace("modules = [", "module_dirs = [\"mods\"]\nmodules = [");
     std::fs::write(&path, text).unwrap();
-    let bad = "[module]\nname = \"t.bad\"\nversion = \"0.1.0\"\nscript = \"bad.ts\"\n\
+    let bad = "[module]\nname = \"t.bad\"\nversion = \"0.1.0\"\nscript = \"bad.js\"\n\
                grants.registry_wirte = [\"luna.physics\"]\n";
     std::fs::create_dir_all(root.join("mods/bad")).unwrap();
     std::fs::write(root.join("mods/bad/module.toml"), bad).unwrap();
-    std::fs::write(root.join("mods/bad/bad.ts"), "export function load() {}\n").unwrap();
+    std::fs::write(root.join("mods/bad/bad.js"), "export function load() {}\n").unwrap();
     let (ok, out) = build(&path);
     assert!(ok, "{out}");
     assert!(
@@ -490,7 +494,7 @@ fn a_compiled_script_module_whose_sources_no_longer_read_ships_no_library() {
     assert!(ok, "{out}");
     // After the App loaded it, the script imports a file outside the module's directory.
     let mut app = Project::open(&path).unwrap().app(&[]).unwrap();
-    let ts = root.join("scripts/combat/combat.ts");
+    let ts = root.join("scripts/combat/combat.js");
     let text =
         "import { up } from \"../up\";\n".to_string() + &std::fs::read_to_string(&ts).unwrap();
     std::fs::write(&ts, text).unwrap();
@@ -518,10 +522,10 @@ fn luna_module_build_web_generates_the_linked_list() {
     std::fs::write(mixed.join("Cargo.toml"), "[package]\nname = \"t-mixed\"\n").unwrap();
     std::fs::write(
         mixed.join("module.toml"),
-        "[module]\nname = \"t.mixed\"\nversion = \"0.1.0\"\nscript = \"mixed.ts\"\n",
+        "[module]\nname = \"t.mixed\"\nversion = \"0.1.0\"\nscript = \"mixed.js\"\n",
     )
     .unwrap();
-    std::fs::write(mixed.join("mixed.ts"), "export function load() {}\n").unwrap();
+    std::fs::write(mixed.join("mixed.js"), "export function load() {}\n").unwrap();
 
     let (ok, out) = luna_module(&path, &["build", "--web", "--release"], &[]);
     assert!(ok, "{out}");
@@ -551,6 +555,150 @@ fn luna_module_build_web_generates_the_linked_list() {
     // No native library is built for the web.
     let native = luna::luna_scene::library_dir(root, "release");
     assert!(!native.exists());
+}
+
+#[test]
+fn a_web_build_uses_target_options_without_overwriting_native_contracts_or_libraries() {
+    let path = counter_crate_project("web-release");
+    let root = path.parent().unwrap();
+    let files = [
+        (
+            "luna.toml",
+            "[project]\nname = \"Web\"\ntags = [\"reader\"]\n\n\
+             [project.when.\"web+release\"]\nmodules = [\"luna.script\"]\n\n\
+             [module.counter]\npath = \"native\"\n\n\
+             [module.counter.when.\"web+release\"]\npath = \"modules/counter\"\n\n\
+             [module.\"t.reader\"]\npath = \"reader\"\nform = \"compiled\"\n",
+        ),
+        (
+            "native/module.toml",
+            "[module]\nname = \"counter\"\nversion = \"0.0.1\"\nscript = \"counter.js\"\n",
+        ),
+        ("native/counter.js", "export function load() {}\n"),
+        (
+            "reader/module.toml",
+            "[module]\nname = \"t.reader\"\nversion = \"0.1.0\"\nscript = \"reader.js\"\n\
+             [module.when.\"web+reader\"]\nscript = \"web.js\"\n\
+             [requires]\ncounter = \"^0.1\"\n",
+        ),
+        ("reader/reader.js", "export function load() {}\n"),
+        (
+            "reader/web.js",
+            "import { Counter } from \"counter\";\nexport function load() { void Counter; }\n",
+        ),
+    ];
+    for (file, text) in files {
+        let file = root.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    let manifest = root.join("modules/counter/module.toml");
+    let text = std::fs::read_to_string(&manifest)
+        .unwrap()
+        .replace("version = \"0.1.0\"", "version = \"0.0.1\"")
+        + "\n[module.when.\"web+release\"]\nversion = \"0.1.0\"\n";
+    std::fs::write(manifest, text).unwrap();
+    let native = luna::luna_scene::library_dir(root, "release");
+    std::fs::create_dir_all(&native).unwrap();
+    let library = native.join(luna::luna_scene::library_file("counter"));
+    std::fs::write(&library, "native release library").unwrap();
+    let contract = root.join(".luna-cache/contracts/counter.json");
+    std::fs::create_dir_all(contract.parent().unwrap()).unwrap();
+    let native_contract = r#"{"contract":"counter","components":[]}"#;
+    std::fs::write(&contract, native_contract).unwrap();
+
+    let (ok, out) = luna_module(&path, &["build", "--web", "--release"], &[]);
+    assert!(ok, "{out}");
+    assert_eq!(std::fs::read(&library).unwrap(), b"native release library");
+    assert_eq!(std::fs::read_to_string(contract).unwrap(), native_contract);
+    let web = std::fs::read_to_string(root.join(".luna-cache/web/contracts/counter.json")).unwrap();
+    assert!(web.contains("counter::Counter"), "{web}");
+    let source = std::fs::read_to_string(root.join("linked-modules/src/lib.rs")).unwrap();
+    assert!(
+        source.contains("luna_example_hot_counter::linked()"),
+        "{source}"
+    );
+    let report =
+        std::fs::read_to_string(root.join(".luna-cache/web/modules/t.reader/report.json")).unwrap();
+    assert!(report.contains("web.js"), "{report}");
+}
+
+#[test]
+fn a_native_game_runs_its_linked_module_from_a_pack() {
+    let path = gameplay("native-linked");
+    let root = path.parent().unwrap();
+    let (profile, flags) = profile();
+    let mut args = vec!["build", "--linked"];
+    args.extend(flags);
+    let (ok, out) = luna_module(&path, &args, &[]);
+    assert!(ok && out.contains("game.combat: 2 compiled"), "{out}");
+
+    let packages = root.join("packages");
+    std::fs::create_dir(&packages).unwrap();
+    std::fs::write(
+        packages.join("game.package.toml"),
+        format!(
+            "[package]\nplatform = \"{}\"\nprofile = \"{profile}\"\nlinked_modules = true\n\
+             output = \"out/game.lpk\"\n",
+            std::env::consts::OS,
+        ),
+    )
+    .unwrap();
+
+    let game = root.join("game");
+    std::fs::create_dir_all(game.join("src")).unwrap();
+    let engine = workspace().join("crates/luna");
+    std::fs::write(
+        game.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"linked-script-game\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
+             [dependencies]\nluna = {{ path = {engine:?} }}\nserde_json = \"1\"\n\
+             luna-project-modules = {{ path = \"../linked-modules\" }}\n[workspace]\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        game.join("src/main.rs"),
+        r#"use luna::Project;
+use serde_json::json;
+
+fn main() {
+    let linked = luna_project_modules::linked();
+    let project = Project::open("luna.toml").unwrap();
+    let mut app = project.app_with(&[], &linked).unwrap();
+    let pack = app.invoke("asset.pack", json!({ "package": "game" })).unwrap();
+    assert_eq!(pack["libraries"], json!([]));
+    let project = Project::open("out/game.lpk").unwrap();
+    let mut game = project.app_with(&[], &linked).unwrap();
+    let list = game.invoke("script.list", json!({})).unwrap();
+    let modules = list["scripts"].as_array().unwrap();
+    let combat = modules.iter().find(|m| m["name"] == "game.combat").unwrap();
+    assert_eq!(combat["backend"], "v8", "{combat}");
+    assert_eq!(combat["library"], "game.combat", "{combat}");
+    assert_eq!(combat["form"], "compiled", "{combat}");
+    assert_eq!(combat["compiled"], 2, "{combat}");
+    let calls = luna::luna_script::testing::compiled_calls();
+    game.run_fixed(1);
+    assert!(luna::luna_script::testing::compiled_calls() > calls);
+}
+"#,
+    )
+    .unwrap();
+    let out = std::process::Command::new(std::env::var_os("CARGO").unwrap_or("cargo".into()))
+        .current_dir(root)
+        .args(["run", "--quiet", "--manifest-path"])
+        .arg(game.join("Cargo.toml"))
+        .arg("--target-dir")
+        .arg(workspace().join("target"))
+        .args(flags)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 #[cfg(all(unix, target_arch = "x86_64"))]
@@ -614,7 +762,7 @@ fn armor_project(test: &str, project: &str, files: &[(&str, &str)]) -> PathBuf {
     for dir in ["src", "docs"] {
         copy_dir(&format!("examples/mixed/armor/{dir}"), &armor.join(dir));
     }
-    for file in ["module.toml", "armor.ts", "build.rs"] {
+    for file in ["module.toml", "armor.js", "build.rs"] {
         let from = workspace().join("examples/mixed/armor").join(file);
         std::fs::copy(from, armor.join(file)).unwrap();
     }
@@ -623,8 +771,8 @@ fn armor_project(test: &str, project: &str, files: &[(&str, &str)]) -> PathBuf {
         "[package]\nname = \"luna-example-armor\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
          [lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n\n[features]\nlinked = []\n\n\
          [dependencies]\nluna-abi = {{ path = \"{c}/luna-abi\" }}\n\
-         luna-script-rt = {{ path = \"{c}/luna-script-rt\" }}\n\n\
-         [build-dependencies]\nluna-tsc = {{ path = \"{c}/luna-tsc\" }}\n\n[workspace]\n",
+         luna-js-rt = {{ path = \"{c}/luna-js-rt\" }}\n\n\
+         [build-dependencies]\nluna-js2rs = {{ path = \"{c}/luna-js2rs\" }}\n\n[workspace]\n",
         c = crates.display()
     );
     std::fs::write(armor.join("Cargo.toml"), cargo).unwrap();
@@ -678,15 +826,15 @@ fn a_mixed_module_s_library_is_built_again_after_an_edit_of_its_rust_alone() {
 const WEARER: [(&str, &str); 2] = [
     (
         "scripts/wearer/module.toml",
-        "[module]\nname = \"game.wearer\"\nversion = \"0.1.0\"\nscript = \"wearer.ts\"\n\n\
+        "[module]\nname = \"game.wearer\"\nversion = \"0.1.0\"\nscript = \"wearer.js\"\n\n\
          [requires]\n\"game.armor\" = \"*\"\n",
     ),
     (
-        "scripts/wearer/wearer.ts",
-        "import { system } from \"luna\";\nimport type { Chunk } from \"luna\";\n\
+        "scripts/wearer/wearer.js",
+        "import { system } from \"luna\";\n\
          import { Health } from \"game.armor\";\n\n\
-         export function load(): void {\n  system({\n    name: \"game.wearer.tally\",\n    \
-         query: { read: [Health] },\n    run(chunk: Chunk) {\n      \
+         export function load() {\n  system({\n    name: \"game.wearer.tally\",\n    \
+         query: { read: [Health] },\n    run(chunk) {\n      \
          const health = chunk.read(Health);\n      let total = 0;\n      \
          for (let i = 0; i < chunk.len; i++) total += health.current(i);\n    \
          },\n  });\n}\n",
@@ -723,7 +871,7 @@ fn one_build_of_a_clean_project_compiles_a_module_that_imports_a_module_crate() 
     assert_eq!(out["libraries"].as_array().unwrap().len(), 2, "{out}");
 
     // An edit after the build: the library is stale, and no pack ships it.
-    let ts = root.join("scripts/wearer/wearer.ts");
+    let ts = root.join("scripts/wearer/wearer.js");
     let text = std::fs::read_to_string(&ts).unwrap() + "// healed every frame\n";
     std::fs::write(&ts, text).unwrap();
     let err = pack(&mut app).unwrap_err().to_string();
@@ -749,8 +897,8 @@ fn one_build_of_a_clean_project_compiles_a_module_that_imports_a_module_crate() 
 
 #[test]
 fn luna_module_build_refuses_to_type_a_module_against_one_that_did_not_load() {
-    let broken = "[module]\nname = \"t.broken\"\nversion = \"0.1.0\"\nscript = \"broken.ts\"\n";
-    let user = "[module]\nname = \"t.user\"\nversion = \"0.1.0\"\nscript = \"user.ts\"\n\n\
+    let broken = "[module]\nname = \"t.broken\"\nversion = \"0.1.0\"\nscript = \"broken.js\"\n";
+    let user = "[module]\nname = \"t.user\"\nversion = \"0.1.0\"\nscript = \"user.js\"\n\n\
                 [requires]\n\"t.broken\" = \"*\"\n";
     let path = project(
         "refused",
@@ -763,10 +911,10 @@ fn luna_module_build_refuses_to_type_a_module_against_one_that_did_not_load() {
                  [module.\"t.user\".when.debug]\nform = \"compiled\"\n",
             ),
             ("scripts/broken/module.toml", broken),
-            ("scripts/broken/broken.ts", "syntax error ("),
+            ("scripts/broken/broken.js", "syntax error ("),
             ("scripts/user/module.toml", user),
             (
-                "scripts/user/user.ts",
+                "scripts/user/user.js",
                 "import { Thing } from \"t.broken\";\nexport function load() {}\n",
             ),
             // A contract file an earlier load left, which no longer says what `t.broken` is.
@@ -890,7 +1038,7 @@ impl luna_abi::HotModule for PlateRust {
     }
 }
 
-luna_abi::luna_module!(PlateRust, manifest = \"module.toml\", script = \"plate.ts\");
+luna_abi::luna_module!(PlateRust, manifest = \"module.toml\", script = \"plate.js\");
 ";
 
 #[test]
@@ -903,7 +1051,7 @@ fn one_build_of_a_clean_project_builds_module_crates_that_import_named_modules()
     let path = armor_project("crate-imports", project, &[]);
     let root = path.parent().unwrap();
     // `game.armor` imports an engine module, and `game.plate`, listed first, imports it.
-    let ts = root.join("modules/armor/armor.ts");
+    let ts = root.join("modules/armor/armor.js");
     let text = std::fs::read_to_string(&ts).unwrap().replacen(
         "import {",
         "import { FixedTime } from \"luna.core\";\nvoid FixedTime;\nimport {",
@@ -924,11 +1072,11 @@ fn one_build_of_a_clean_project_builds_module_crates_that_import_named_modules()
         ("Cargo.toml", cargo.as_str()),
         (
             "build.rs",
-            "fn main() {\n    luna_tsc::build(\"module.toml\").unwrap();\n}\n",
+            "fn main() {\n    luna_js2rs::build(\"module.toml\").unwrap();\n}\n",
         ),
         ("src/lib.rs", PLATE_RUST),
         ("module.toml", &manifest.1.replace("wearer", "plate")),
-        ("plate.ts", &script.1.replace("game.wearer", "game.plate")),
+        ("plate.js", &script.1.replace("game.wearer", "game.plate")),
     ];
     for (file, text) in files {
         std::fs::write(plate.join(file), text).unwrap();

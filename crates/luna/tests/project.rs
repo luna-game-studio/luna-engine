@@ -120,7 +120,7 @@ fn an_unknown_module_name_in_a_project_is_an_error_listing_the_linked_ones() {
 #[test]
 fn module_dirs_load_native_and_script_module_manifests() {
     let script_manifest = "[module]\nname = \"test.script\"\nversion = \"0.1.0\"\n\
-                           script = \"main.ts\"\n\n[module.when.tested]\nversion = \"0.2.0\"\n";
+                           script = \"main.js\"\n\n[module.when.tested]\nversion = \"0.2.0\"\n";
     let path = project(
         "module-dirs",
         &[
@@ -130,7 +130,7 @@ fn module_dirs_load_native_and_script_module_manifests() {
                  [project.when.tested]\nmodule_dirs = [\"modules\"]\n",
             ),
             ("modules/script/module.toml", script_manifest),
-            ("modules/script/main.ts", "export function load() {}\n"),
+            ("modules/script/main.js", "export function load() {}\n"),
             (
                 "modules/native/module.toml",
                 &format!("{COUNTER}library = \"counter\"\n"),
@@ -217,9 +217,9 @@ fn a_manifest_with_both_script_and_library_is_an_error_naming_both_keys() {
             ),
             (
                 "mods/x/module.toml",
-                "[module]\nname = \"t.x\"\nversion = \"0.1.0\"\nscript = \"x.ts\"\nlibrary = \"x\"\n",
+                "[module]\nname = \"t.x\"\nversion = \"0.1.0\"\nscript = \"x.js\"\nlibrary = \"x\"\n",
             ),
-            ("mods/x/x.ts", "export function load() {}\n"),
+            ("mods/x/x.js", "export function load() {}\n"),
         ],
     );
     let err = Project::open(&path).unwrap().app(&[]).err().unwrap();

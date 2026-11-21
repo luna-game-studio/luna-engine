@@ -809,10 +809,10 @@ max_size = 1024
 const WHEN_MODULE: &str = r#"[module]
 name = "game.x"
 version = "0.1.0"
-script = "x.ts"
+script = "x.js"
 
 [module.when.web]
-script = "x.web.ts"
+script = "x.web.js"
 
 [module.grants]
 gpu = false

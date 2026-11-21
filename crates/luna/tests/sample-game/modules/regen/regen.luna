@@ -1,5 +1,0 @@
-// The sample game's regeneration, a module crate of Rust: its library is built by
-// `luna-module build`.
-[module game.regen]
-version = "0.1.0"
-contract.components = [game.regen::Regen]

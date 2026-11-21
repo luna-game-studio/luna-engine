@@ -44,10 +44,10 @@ fn sample_game(test: &str) -> PathBuf {
     copy_dir(&workspace().join("crates/luna/tests/sample-game"), &root);
     let cargo = root.join("modules/regen/Cargo.toml");
     let text = std::fs::read_to_string(&cargo).unwrap();
-    let abi = workspace().join("crates/luna-abi");
-    let text = text.replace("../../../../../luna-abi", &abi.display().to_string());
+    let crates = workspace().join("crates");
+    let text = text.replace("../../../../..", &crates.display().to_string());
     std::fs::write(cargo, text).unwrap();
-    root.join("project.luna")
+    root.join("luna.toml")
 }
 
 /// Runs `luna-module` with `args` on the project at `path`: whether it succeeded, and what
@@ -136,10 +136,11 @@ fn the_generated_tsconfig_carries_types_only() {
 /// scene and script modules: the project file.
 fn game(test: &str, project: &str) -> PathBuf {
     let root = fresh(test);
-    let text =
-        format!("[project]\nname = \"Game\"\nmodules = [luna.scene, luna.script]\n{project}");
-    std::fs::write(root.join("project.luna"), text).unwrap();
-    root.join("project.luna")
+    let text = format!(
+        "[project]\nname = \"Game\"\nmodules = [\"luna.scene\", \"luna.script\"]\n{project}"
+    );
+    std::fs::write(root.join("luna.toml"), text).unwrap();
+    root.join("luna.toml")
 }
 
 /// The text of file `path` below `root`.
@@ -159,8 +160,8 @@ fn the_scaffold_writes_a_typescript_module_as_a_project_of_its_own_in_the_soluti
     let root = path.parent().unwrap();
     let (ok, out) = luna_module(&path, &["new", "ts", "game.shop"]);
     assert!(ok, "{out}");
-    let manifest = read(root, "modules/shop/shop.luna");
-    assert!(manifest.contains("[module game.shop]"), "{manifest}");
+    let manifest = read(root, "modules/shop/module.toml");
+    assert!(manifest.contains("name = \"game.shop\""), "{manifest}");
     assert!(manifest.contains("script = \"js/shop.js\""), "{manifest}");
     for file in ["ts/shop.ts", "ts/shop.test.ts", "docs/component/Shop.md"] {
         assert!(root.join("modules/shop").join(file).is_file(), "{file}");
@@ -176,10 +177,7 @@ fn the_scaffold_writes_a_typescript_module_as_a_project_of_its_own_in_the_soluti
         serde_json::json!([{ "path": "modules/shop" }])
     );
     assert!(root.join("tsconfig.base.json").is_file());
-    assert!(
-        read(root, "project.luna")
-            .contains("[module game.shop]\npath = \"modules/shop/shop.luna\"")
-    );
+    assert!(read(root, "luna.toml").contains("[module.\"game.shop\"]\npath = \"modules/shop\""));
     // What it wrote builds and loads as it is.
     let (ok, out) = luna_module(&path, &["build"]);
     assert!(ok, "{out}");
@@ -194,8 +192,8 @@ fn the_scaffold_writes_a_javascript_module_with_a_jsconfig_for_completion_only()
     let root = path.parent().unwrap();
     let (ok, out) = luna_module(&path, &["new", "js", "game.shop"]);
     assert!(ok, "{out}");
-    let manifest = read(root, "modules/shop/shop.luna");
-    assert!(!manifest.contains("script ="), "{manifest}");
+    let manifest = read(root, "modules/shop/module.toml");
+    assert!(manifest.contains("script = \"shop.js\""), "{manifest}");
     for file in ["shop.js", "shop.test.js", "docs/component/Shop.md"] {
         assert!(root.join("modules/shop").join(file).is_file(), "{file}");
     }
@@ -220,11 +218,11 @@ fn the_scaffold_puts_an_imported_module_under_addons_and_lists_it_like_any_other
     let root = path.parent().unwrap();
     let (ok, out) = luna_module(&path, &["new", "ts", "ext.tween", "--addon"]);
     assert!(ok, "{out}");
-    assert!(root.join("addons/tween/tween.luna").is_file());
+    assert!(root.join("addons/tween/module.toml").is_file());
     assert!(!root.join("modules").exists());
-    let project = read(root, "project.luna");
+    let project = read(root, "luna.toml");
     assert!(
-        project.contains("[module ext.tween]\npath = \"addons/tween/tween.luna\""),
+        project.contains("[module.\"ext.tween\"]\npath = \"addons/tween\""),
         "{project}"
     );
     let solution: serde_json::Value = serde_json::from_str(&read(root, "tsconfig.json")).unwrap();
@@ -238,7 +236,7 @@ fn the_scaffold_puts_an_imported_module_under_addons_and_lists_it_like_any_other
 fn the_scaffold_leaves_files_that_exist_as_they_are() {
     let path = game(
         "new-again",
-        "\n[module game.shop]\npath = \"modules/shop/shop.luna\"\n",
+        "\n# The shop as authored.\n[module.\"game.shop\"]\npath = \"modules/shop\"\n",
     );
     let root = path.parent().unwrap();
     std::fs::create_dir_all(root.join("modules/shop/ts")).unwrap();
@@ -246,16 +244,12 @@ fn the_scaffold_leaves_files_that_exist_as_they_are() {
     let solution = "{\n  \"files\": [],\n  \"references\": [{ \"path\": \"modules/other\" }]\n}\n";
     std::fs::write(root.join("tsconfig.json"), solution).unwrap();
     std::fs::write(root.join("tsconfig.base.json"), "{}\n").unwrap();
+    let project = read(root, "luna.toml");
     let (ok, out) = luna_module(&path, &["new", "ts", "game.shop"]);
     assert!(ok, "{out}");
     assert_eq!(read(root, "modules/shop/ts/shop.ts"), "// mine\n");
     assert_eq!(read(root, "tsconfig.base.json"), "{}\n");
-    let project = read(root, "project.luna");
-    assert_eq!(
-        project.matches("[module game.shop]").count(),
-        1,
-        "{project}"
-    );
+    assert_eq!(read(root, "luna.toml"), project);
     // The solution keeps what it had and gains the module's reference once.
     let (ok, out) = luna_module(&path, &["new", "ts", "game.shop"]);
     assert!(ok, "{out}");
@@ -274,12 +268,13 @@ fn js_module(path: &Path, dir: &str, name: &str, requires: &[&str], top: &str) {
     let area = name.rsplit_once('.').unwrap().1;
     let at = path.parent().unwrap().join(dir).join(area);
     std::fs::create_dir_all(&at).unwrap();
-    let mut manifest =
-        format!("[module {name}]\nversion = \"0.1.0\"\ncontract.components = [{name}::Part]\n");
+    let mut manifest = format!(
+        "[module]\nname = \"{name}\"\nversion = \"0.1.0\"\nscript = \"{area}.js\"\n[requires]\n"
+    );
     for r in requires {
-        manifest += &format!("\n[requires {r} version=\"^0.1\"]\n");
+        manifest += &format!("\"{r}\" = \"^0.1\"\n");
     }
-    std::fs::write(at.join(format!("{area}.luna")), manifest).unwrap();
+    std::fs::write(at.join("module.toml"), manifest).unwrap();
     let entry = format!(
         "import {{ component, f32 }} from \"luna\";\n{top}\n\
          export const Part = component(\"{name}::Part\", {{ value: f32 }});\n\
@@ -291,7 +286,7 @@ fn js_module(path: &Path, dir: &str, name: &str, requires: &[&str], top: &str) {
 /// A project section for module `name` in `<dir>/<area>/`.
 fn section(dir: &str, name: &str) -> String {
     let area = name.rsplit_once('.').unwrap().1;
-    format!("\n[module {name}]\npath = \"{dir}/{area}/{area}.luna\"\n")
+    format!("\n[module.\"{name}\"]\npath = \"{dir}/{area}\"\n")
 }
 
 #[test]
@@ -349,7 +344,7 @@ fn a_script_importing_a_module_it_does_not_require_fails_at_load_naming_the_fix(
         panic!("an undeclared import loaded");
     };
     assert!(why.contains("game.combat"), "{why}");
-    assert!(why.contains("[requires game.combat"), "{why}");
+    assert!(why.contains("[requires]"), "{why}");
 }
 
 #[test]
@@ -358,14 +353,14 @@ fn the_scaffold_refuses_a_directory_another_module_has_and_writes_nothing() {
     let root = path.parent().unwrap();
     let (ok, out) = luna_module(&path, &["new", "js", "game.combat"]);
     assert!(ok, "{out}");
-    let project = read(root, "project.luna");
+    let project = read(root, "luna.toml");
     let (ok, out) = luna_module(&path, &["new", "js", "ext.combat"]);
     assert!(!ok, "{out}");
     assert!(
         out.contains("game.combat") && out.contains("modules/combat"),
         "{out}"
     );
-    assert_eq!(read(root, "project.luna"), project);
+    assert_eq!(read(root, "luna.toml"), project);
     // Under addons/, its own directory, it is a module of its own.
     let (ok, out) = luna_module(&path, &["new", "js", "ext.combat", "--addon"]);
     assert!(ok, "{out}");
@@ -376,16 +371,16 @@ fn the_scaffold_refuses_a_directory_holding_any_module_s_manifest() {
     let path = game("new-hand-written", "");
     let root = path.parent().unwrap();
     std::fs::create_dir_all(root.join("modules/player")).unwrap();
-    let hero = "[module game.hero]\nversion = \"0.1.0\"\n";
-    std::fs::write(root.join("modules/player/hero.luna"), hero).unwrap();
-    let project = read(root, "project.luna");
+    let hero = "[module]\nname = \"game.hero\"\nversion = \"0.1.0\"\nscript = \"hero.js\"\n";
+    std::fs::write(root.join("modules/player/module.toml"), hero).unwrap();
+    let project = read(root, "luna.toml");
     let (ok, out) = luna_module(&path, &["new", "js", "game.player"]);
     assert!(!ok, "{out}");
     assert!(
         out.contains("game.hero") && out.contains("modules/player"),
         "{out}"
     );
-    assert_eq!(read(root, "project.luna"), project);
+    assert_eq!(read(root, "luna.toml"), project);
     let files: Vec<_> = std::fs::read_dir(root.join("modules/player"))
         .unwrap()
         .collect();
@@ -506,7 +501,7 @@ fn the_scaffold_refuses_a_solution_it_cannot_edit_and_writes_nothing() {
     let root = path.parent().unwrap();
     let solution = "// The game's TypeScript.\n{ \"files\": [], \"references\": [] }\n";
     std::fs::write(root.join("tsconfig.json"), solution).unwrap();
-    let project = read(root, "project.luna");
+    let project = read(root, "luna.toml");
     let (ok, out) = luna_module(&path, &["new", "ts", "game.shop"]);
     assert!(!ok, "{out}");
     assert!(
@@ -515,6 +510,6 @@ fn the_scaffold_refuses_a_solution_it_cannot_edit_and_writes_nothing() {
     );
     assert!(!root.join("modules").exists());
     assert!(!root.join("tsconfig.base.json").exists());
-    assert_eq!(read(root, "project.luna"), project);
+    assert_eq!(read(root, "luna.toml"), project);
     assert_eq!(read(root, "tsconfig.json"), solution);
 }

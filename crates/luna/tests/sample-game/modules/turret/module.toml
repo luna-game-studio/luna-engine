@@ -1,0 +1,9 @@
+[module]
+name = "game.turret"
+version = "0.1.0"
+script = "js/turret.js"
+grants.registry_write = ["game.combat"]
+
+[requires]
+"game.combat" = "^0.1"
+"game.regen" = "^0.1"

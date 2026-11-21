@@ -1,0 +1,4 @@
+[module]
+name = "ext.tween"
+version = "0.1.0"
+script = "js/tween.js"
