@@ -322,6 +322,16 @@ impl Project {
         Ok(project)
     }
 
+    /// The built-in and project tags the App uses for its files.
+    pub(crate) fn active_tags(&self) -> Vec<&str> {
+        let mut tags = self
+            .module_build
+            .as_ref()
+            .map_or_else(luna_app::builtin_tags, |b| b.tags.clone());
+        tags.extend(self.tags.iter().map(String::as_str));
+        tags
+    }
+
     /// A packaged build's project: the pack's `project.luna`, read for the build's built-in
     /// feature tags, with the pack mounted and no root to read files from.
     pub fn from_pack(bytes: impl AsRef<[u8]> + Send + Sync + 'static) -> Result<Project, String> {
@@ -383,12 +393,7 @@ impl Project {
         if !self.packs.is_empty() {
             app.set_pack_docs(self.pack_operations());
         }
-        let mut tags = self
-            .module_build
-            .as_ref()
-            .map_or_else(luna_app::builtin_tags, |b| b.tags.clone());
-        tags.extend(self.tags.iter().map(String::as_str));
-        luna_app::set_tags(&mut app.registry, &tags);
+        luna_app::set_tags(&mut app.registry, &self.active_tags());
         let root = self.root.to_string_lossy();
         let assets = luna_scene::AssetsModule::new(root)
             .with_project(self.text.clone())

@@ -1173,7 +1173,11 @@ fn counter_crate_project(test: &str) -> PathBuf {
             ("packages/linux.luna", &package),
         ],
     );
-    let counter = path.parent().unwrap().join("modules/counter");
+    write_counter_crate(&path.parent().unwrap().join("modules/counter"));
+    path
+}
+
+fn write_counter_crate(counter: &Path) {
     for dir in ["src", "docs", "api"] {
         copy_dir(&format!("examples/hot-counter/{dir}"), &counter.join(dir));
     }
@@ -1191,7 +1195,6 @@ fn counter_crate_project(test: &str) -> PathBuf {
         c = crates.display()
     );
     std::fs::write(counter.join("Cargo.toml"), cargo).unwrap();
-    path
 }
 
 #[cfg(target_os = "linux")]
@@ -1240,13 +1243,13 @@ fn a_rust_module_crate_built_for_a_cpu_level_this_cpu_lacks_is_refused_before_it
     );
 }
 
-/// The Rust part of the module crate `game.plate`: nothing of its own.
-const PLATE_RUST: &str = "//! The Rust part of `game.plate`: nothing of its own.
+/// The Rust part of a test module crate that registers nothing.
+const NOOP_RUST: &str = "//! A module crate that registers nothing in Rust.
 
 /// The module's Rust part.
-pub struct PlateRust;
+pub struct Library;
 
-impl luna_abi::HotModule for PlateRust {
+impl luna_abi::HotModule for Library {
     fn load(_: luna_abi::Host) -> Result<(), i32> {
         Ok(())
     }
@@ -1259,8 +1262,6 @@ impl luna_abi::HotModule for PlateRust {
         Err(luna_abi::status::NOT_FOUND)
     }
 }
-
-luna_abi::luna_module!(PlateRust, manifest = \"plate.luna\", script = \"plate.js\");
 ";
 
 fn crate_imports_project(test: &str) -> PathBuf {
@@ -1295,7 +1296,12 @@ fn crate_imports_project(test: &str) -> PathBuf {
             "build.rs",
             "fn main() {\n    luna_js2rs::build(\"plate.luna\").unwrap();\n}\n",
         ),
-        ("src/lib.rs", PLATE_RUST),
+        (
+            "src/lib.rs",
+            &format!(
+                "{NOOP_RUST}\nluna_abi::luna_module!(Library, manifest = \"plate.luna\", script = \"plate.js\");\n"
+            ),
+        ),
         (
             "plate.luna",
             &manifest.1.replace("game.wearer", "game.plate"),
@@ -1324,6 +1330,43 @@ fn one_build_of_a_clean_project_builds_module_crates_that_import_named_modules()
 fn a_clean_linked_build_prepares_the_contracts_of_mixed_crates() {
     let path = crate_imports_project("linked-crate-imports");
     let root = path.parent().unwrap();
+    let project = std::fs::read_to_string(&path).unwrap()
+        + "\n[module counter]\npath = \"modules/counter/counter.luna\"\n\n\
+           [module game.foundation]\npath = \"modules/foundation/foundation.luna\"\n";
+    std::fs::write(&path, project).unwrap();
+    let armor = root.join("modules/armor");
+    let script = armor.join("armor.js");
+    let source = "import { Counter } from \"counter\";\nvoid Counter;\n".to_string()
+        + &std::fs::read_to_string(&script).unwrap();
+    std::fs::write(script, source).unwrap();
+    let manifest = armor.join("armor.luna");
+    let source =
+        std::fs::read_to_string(&manifest).unwrap() + "\n[requires counter version=\"*\"]\n";
+    std::fs::write(manifest, source).unwrap();
+
+    let counter = root.join("modules/counter");
+    write_counter_crate(&counter);
+    let manifest = counter.join("counter.luna");
+    let source = std::fs::read_to_string(&manifest).unwrap()
+        + "\n[when native]\nrequires = [{name = game.foundation, version = \"*\"}]\n";
+    std::fs::write(manifest, source).unwrap();
+    let foundation = root.join("modules/foundation");
+    std::fs::create_dir_all(foundation.join("src")).unwrap();
+    let cargo = std::fs::read_to_string(armor.join("Cargo.toml"))
+        .unwrap()
+        .replace("luna-example-armor", "luna-example-foundation");
+    std::fs::write(foundation.join("Cargo.toml"), cargo).unwrap();
+    std::fs::write(
+        foundation.join("foundation.luna"),
+        "[module game.foundation]\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        foundation.join("src/lib.rs"),
+        format!("{NOOP_RUST}\nluna_abi::luna_module!(Library, manifest = \"foundation.luna\");\n"),
+    )
+    .unwrap();
+
     let (profile, flags) = profile();
     let mut args = vec!["build", "--linked", "game.plate"];
     args.extend(flags);
@@ -1340,7 +1383,7 @@ fn a_clean_linked_build_prepares_the_contracts_of_mixed_crates() {
     .unwrap();
     std::fs::write(
         game.join("src/main.rs"),
-        "fn main() { assert_eq!(luna_project_modules::linked().len(), 2); }\n",
+        "fn main() { assert_eq!(luna_project_modules::linked().len(), 4); }\n",
     )
     .unwrap();
     let out = std::process::Command::new(std::env::var_os("CARGO").unwrap_or("cargo".into()))
@@ -1358,10 +1401,9 @@ fn a_clean_linked_build_prepares_the_contracts_of_mixed_crates() {
     );
 
     let libs = luna::luna_scene::library_dir(root, profile);
-    assert!(
-        libs.join(luna::luna_scene::library_file("game.armor"))
-            .is_file()
-    );
+    for name in ["game.armor", "counter", "game.foundation"] {
+        assert!(libs.join(luna::luna_scene::library_file(name)).is_file());
+    }
     assert!(
         !libs
             .join(luna::luna_scene::library_file("game.plate"))

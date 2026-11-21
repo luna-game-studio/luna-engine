@@ -3,6 +3,7 @@
 //! a script's types come from those files. A native build can make shared libraries or use
 //! the crate the web build uses, `luna-project-modules`, to link them into the game.
 
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -105,6 +106,16 @@ impl Target {
         self.script
             .then(|| self.generated(root).join("report.json"))
     }
+
+    fn imports(&self, root: &Path) -> Result<Vec<String>, String> {
+        if !self.script {
+            return Ok(Vec::new());
+        }
+        let manifest = root.join(&self.section.path);
+        let sources =
+            luna_js2rs::sources(&manifest).map_err(|e| format!("`{}`: {e}", self.section.name))?;
+        Ok(sources.imports)
+    }
 }
 
 /// The name of the crate `luna-module` generates for script module `module`.
@@ -128,6 +139,56 @@ fn load(project: &Project, linked: &Linked) -> Result<crate::App, String> {
         write_if_changed(&at, &text)?;
     }
     Ok(app)
+}
+
+struct Pending<'a> {
+    name: &'a str,
+    krate: Option<&'a Target>,
+    imports: Vec<String>,
+    requires: Vec<String>,
+}
+
+/// The modules that must load to supply contracts used by the linked scripts. A script-only
+/// module can require a crate even though it has no shared library to build itself.
+fn contract_providers<'a>(
+    project: &'a Project,
+    targets: &'a [Target],
+) -> Result<Vec<Pending<'a>>, String> {
+    let root = &project.root;
+    let tags = project.active_tags();
+    let mut names = Vec::new();
+    for t in targets {
+        names.extend(t.imports(root)?);
+    }
+    let mut seen = HashSet::new();
+    let mut pending = Vec::new();
+    while let Some(name) = names.pop() {
+        let Some(section) = project.module_sections.iter().find(|s| s.name == name) else {
+            continue;
+        };
+        if !seen.insert(section.name.as_str()) {
+            continue;
+        }
+        let path = root.join(&section.path);
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let manifest = luna_app::ModuleManifest::from_text(&text, &tags)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let requires: Vec<String> = manifest.requires.into_iter().map(|r| r.name).collect();
+        let target = targets.iter().find(|t| t.section.name == name);
+        let imports = match target {
+            Some(t) => t.imports(root)?,
+            None => Vec::new(),
+        };
+        names.extend(imports.iter().chain(&requires).cloned());
+        pending.push(Pending {
+            name: &section.name,
+            krate: target.filter(|t| t.krate),
+            imports,
+            requires,
+        });
+    }
+    Ok(pending)
 }
 
 fn build(
@@ -173,37 +234,27 @@ fn build(
         })
         .collect();
     let chosen = |t: &&Target| only.is_empty() || only.contains(&t.section.name.as_str());
-    let imports = |t: &Target| -> Result<Vec<String>, String> {
-        if !t.script {
-            return Ok(Vec::new());
-        }
-        let manifest = root.join(&t.section.path);
-        let sources =
-            luna_js2rs::sources(&manifest).map_err(|e| format!("`{}`: {e}", t.section.name))?;
-        Ok(sources.imports)
-    };
     // A linked build also needs current generated Rust for every other module it links.
     let compiled: Vec<&Target> = targets
         .iter()
         .filter(|t| !t.krate && (static_link || chosen(t)))
         .collect();
-    // Module crates load from their libraries, so they are built first: then the App that
-    // types the rest has their contracts. The linked crate includes every target's Rust, so
-    // only the modules imported by some linked script need a shared library here.
-    let mut imported = Vec::new();
-    if static_link {
-        for t in &targets {
-            imported.extend(imports(t)?);
-        }
-    }
-    let mut pending: Vec<&Target> = targets
-        .iter()
-        .filter(|t| t.krate)
-        .filter(|t| match static_link {
-            false => chosen(t),
-            true => imported.contains(&t.section.name),
-        })
-        .collect();
+    let mut pending = if static_link {
+        contract_providers(&project, &targets)?
+    } else {
+        targets
+            .iter()
+            .filter(|t| t.krate && chosen(t))
+            .map(|t| {
+                Ok(Pending {
+                    name: &t.section.name,
+                    krate: Some(t),
+                    imports: t.imports(&root)?,
+                    requires: Vec::new(),
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?
+    };
     let rustflags = match (web, project.cpu.as_deref()) {
         (false, Some("x86-64-v3")) if !cfg!(target_arch = "x86_64") => {
             return Err(
@@ -222,28 +273,27 @@ fn build(
         release,
         rustflags,
     };
-    // The App the engine's modules and every module that loads write their contracts in; a
-    // module crate is built once the modules it imports have loaded, and the App loads again
-    // with it.
+    // A crate is built once its dependencies can load. The App loads again with its new
+    // library so it writes the crate's contract for scripts that import it.
     let mut app = load(&project, linked)?;
     while !pending.is_empty() {
-        let mut next = None;
-        for (i, t) in pending.iter().enumerate() {
-            let waits = imports(t)?;
-            let waits = waits
+        let next = pending.iter().position(|p| {
+            !p.imports
                 .iter()
-                .any(|m| pending.iter().any(|p| p.section.name == *m));
-            if !waits {
-                next = Some(i);
-                break;
+                .chain(&p.requires)
+                .any(|m| pending.iter().any(|p| p.name == m))
+        });
+        let ready = pending.remove(next.ok_or_else(|| {
+            let names: Vec<&str> = pending.iter().map(|p| p.name).collect();
+            let names = names.join(", ");
+            if static_link {
+                format!("the modules {names} depend on each other")
+            } else {
+                format!("the module crates {names} import each other")
             }
-        }
-        let names: Vec<&str> = pending.iter().map(|t| t.section.name.as_str()).collect();
-        let t =
-            pending.remove(next.ok_or_else(|| {
-                format!("the module crates {} import each other", names.join(", "))
-            })?);
-        loaded(&app, t, &imports(t)?)?;
+        })?);
+        let Some(t) = ready.krate else { continue };
+        loaded(&app, t, &ready.imports)?;
         let built = native(&cargo, &[t])?;
         install(&cargo, &[t], built)?;
         drop(app);
@@ -252,7 +302,7 @@ fn build(
 
     let contracts = root.join(".luna-cache/contracts");
     for t in &compiled {
-        loaded(&app, t, &imports(t)?)?;
+        loaded(&app, t, &t.imports(&root)?)?;
         let out = t.generated(&root);
         std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
         let manifest = root.join(&t.section.path);
