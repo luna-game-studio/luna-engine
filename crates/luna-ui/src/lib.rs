@@ -144,6 +144,7 @@ pub fn init(registry: &mut Registry) {
     registry.register::<UiStyle>();
     registry.register::<UiKind>();
     registry.register::<UiA11y>();
+    registry.register::<UiA11yRole>();
     registry.register::<UiMeasure>();
     registry.register::<UiRect>();
     registry.register::<UiGlobal>();
@@ -314,6 +315,7 @@ fn own_caches(registry: &Registry) -> Vec<Arc<dyn Any + Send + Sync>> {
         },
         draw::DRAW_STATS.own(registry, None),
         a11y::DESCRIBED.own(registry, None),
+        a11y::ROLE_TABLE.own(registry, Some(Default::default())),
         ALL_QUERIES.own(registry, None),
         widgets::line_edit::FIELDS.own(registry, None),
         kinds::DEFS.own(registry, None),
