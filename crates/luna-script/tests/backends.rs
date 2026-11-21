@@ -212,6 +212,71 @@ fn every_built_backend_runs_the_same_module() {
     }
 }
 
+#[cfg(all(feature = "v8", not(target_arch = "wasm32")))]
+#[test]
+fn v8_drains_jobs_queued_by_a_sync_capability_and_its_json_result() {
+    let mut app = app();
+    with_backend(Backend::V8, || {
+        script(
+            &mut app,
+            "t.jobs",
+            "",
+            r#"
+            import { capability } from "luna";
+            let jobs = 0;
+            export function load() {
+              capability({ id: "t.jobs.queue", effects: "read_only", summary: "Queues jobs." }, () => {
+                Promise.resolve().then(() => { jobs++; });
+                return { toJSON() {
+                  Promise.resolve().then(() => { jobs++; });
+                  return { jobs };
+                }};
+              });
+              capability({ id: "t.jobs.count.get", effects: "read_only", summary: "Counts jobs." },
+                () => ({ jobs }));
+            }
+            "#,
+        )
+        .unwrap();
+    });
+
+    let queued = app.invoke("t.jobs.queue", json!({})).unwrap();
+    assert_eq!(queued, json!({ "jobs": 1 }));
+    let count = app.invoke("t.jobs.count.get", json!({})).unwrap();
+    assert_eq!(count, json!({ "jobs": 2 }));
+}
+
+#[cfg(all(feature = "v8", not(target_arch = "wasm32")))]
+#[test]
+fn v8_reports_an_exception_serializing_a_capability_result() {
+    let mut app = app();
+    with_backend(Backend::V8, || {
+        script(
+            &mut app,
+            "t.serialize",
+            "",
+            r#"
+            import { capability } from "luna";
+            export function load() {
+              capability({ id: "t.serialize.empty.get", effects: "read_only", summary: "Has no JSON result." },
+                () => Symbol("no JSON"));
+              capability({ id: "t.serialize.failed.get", effects: "read_only", summary: "Fails to encode." },
+                () => ({ toJSON() { throw new Error("cannot encode the result"); } }));
+            }
+            "#,
+        )
+        .unwrap();
+    });
+
+    let empty = app.invoke("t.serialize.empty.get", json!({}));
+    let failure = app
+        .invoke("t.serialize.failed.get", json!({}))
+        .unwrap_err()
+        .to_string();
+    assert!(failure.contains("cannot encode the result"), "{failure}");
+    assert_eq!(empty.unwrap(), json!(null));
+}
+
 #[test]
 fn rows_of_small_and_large_chunks_are_written_on_every_backend() {
     let js = r#"

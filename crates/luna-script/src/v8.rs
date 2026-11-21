@@ -102,6 +102,16 @@ thread_local! {
     static SUSPENDED: RefCell<Vec<Suspended>> = const { RefCell::new(Vec::new()) };
 }
 
+fn suspended_scope(shared: usize) -> Option<*mut ()> {
+    SUSPENDED.with_borrow(|stack| {
+        stack
+            .iter()
+            .rev()
+            .find(|s| s.shared == shared)
+            .map(|s| s.scope)
+    })
+}
+
 struct Resume<'s, 'i>(*mut v8::PinScope<'s, 'i>);
 
 impl Drop for Resume<'_, '_> {
@@ -144,10 +154,15 @@ enum Outcome<'s> {
 
 /// `v`, or what its promise settled to after the microtasks ran.
 fn settle<'s>(scope: &mut v8::PinScope<'s, '_>, v: Local<'s, v8::Value>) -> Outcome<'s> {
+    let slot = scope.get_slot::<Slot>().expect("the script module's slot");
+    // A Rust trampoline can re-enter this isolate before the outer JS call has returned.
+    // The outer call drains its queue once it has finished running JS.
+    if suspended_scope(Arc::as_ptr(&slot.shared).addr()).is_none() {
+        scope.perform_microtask_checkpoint();
+    }
     let Ok(p) = Local::<v8::Promise>::try_from(v) else {
         return Outcome::Value(v);
     };
-    scope.perform_microtask_checkpoint();
     match p.state() {
         v8::PromiseState::Fulfilled => Outcome::Value(p.result(scope)),
         v8::PromiseState::Rejected => Outcome::Threw(Some(p.result(scope)), None),
@@ -252,7 +267,11 @@ fn call_entry<'s>(
     if !json || v.is_undefined() {
         return Ok(None);
     }
-    Ok(v8::json::stringify(tc, v).map(|s| s.to_rust_string_lossy(tc)))
+    let encoded = v8::json::stringify(tc, v);
+    settled!(heap, tc, encoded.map(Into::into))?;
+    // V8's embedding API converts an undefined JSON result to the text "undefined".
+    let text = encoded.map(|s| s.to_rust_string_lossy(tc));
+    Ok(text.filter(|s| s != "undefined"))
 }
 
 /// The code of module `name`: the runtime, the contract runtime, or the program's.
@@ -748,14 +767,7 @@ impl V8 {
 
     /// Runs `f` in the module's context, including during a raw callback on this thread.
     fn with<R>(&self, f: impl FnOnce(&mut v8::PinScope) -> Result<R, Fail>) -> Result<R, Fail> {
-        let suspended = SUSPENDED.with_borrow(|stack| {
-            stack
-                .iter()
-                .rev()
-                .find(|s| s.shared == self.shared)
-                .map(|s| s.scope)
-        });
-        if let Some(suspended) = suspended {
+        if let Some(suspended) = suspended_scope(self.shared) {
             // SAFETY: the matching callback waits on this thread and lends its live scope
             // until the host call returns. The isolate remains locked by the outer call.
             let scope = unsafe { &mut *suspended.cast::<v8::PinScope>() };
