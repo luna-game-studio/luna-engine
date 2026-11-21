@@ -205,7 +205,7 @@ fn rust_declarations(app: &mut App, module: &str, rust: &Value) -> String {
             .map(|p| {
                 // A Rust name that JavaScript reserves names no TypeScript parameter.
                 let name = p[0].as_str().unwrap_or_default();
-                let reserved = luna_tsc::rust::RESERVED.contains(&name);
+                let reserved = luna_js2rs::rust::RESERVED.contains(&name);
                 let name = if reserved {
                     format!("{name}_")
                 } else {

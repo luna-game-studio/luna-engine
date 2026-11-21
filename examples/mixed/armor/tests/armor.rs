@@ -223,7 +223,7 @@ fn a_component_declared_by_both_parts_with_different_layouts_is_a_conflict() {
     let out = dir.join("out");
     std::fs::create_dir_all(&out).unwrap();
     let src = crate_dir().join("src");
-    let built = luna_tsc::build_at(&dir.join("armor.luna"), Some(&src), &out, None);
+    let built = luna_js2rs::build_at(&dir.join("armor.luna"), Some(&src), &out, None);
     let why = built.unwrap_err();
     assert!(
         why.starts_with("CONFLICT: component `game.armor::Armor`"),

@@ -54,10 +54,40 @@ fn a_library_built_from_the_module_as_it_is_loaded_runs_every_function_it_compil
 #[test]
 fn a_library_built_by_another_compiler_is_stale() {
     let (manifest, lib) = install("compiler");
-    let mut app = luna_tsc::testing::with_compiler("another compiler", || {
+    let mut app = luna_js2rs::testing::with_compiler("another compiler", || {
         counter(&manifest, Some(Library::File(lib)))
     });
     all_stale(&mut app);
+}
+
+#[test]
+fn a_library_with_an_old_description_reports_that_it_needs_a_rebuild() {
+    unsafe extern "C" fn old_description(out_len: *mut u32) -> *const u8 {
+        static DESCRIPTION: OnceLock<String> = OnceLock::new();
+        let d = DESCRIPTION.get_or_init(|| {
+            let read = luna_test_counter_library::linked()
+                .entries
+                .compiled
+                .unwrap();
+            let mut len = 0;
+            // SAFETY: the linked description is `len` bytes of UTF-8 with static storage.
+            let bytes = unsafe { std::slice::from_raw_parts(read(&mut len), len as usize) };
+            std::str::from_utf8(bytes)
+                .unwrap()
+                .replace("\"luna_js2rs\"", "\"luna_tsc\"")
+        });
+        unsafe { *out_len = d.len() as u32 };
+        d.as_ptr()
+    }
+
+    let (manifest, _) = install("old-description");
+    let mut linked = luna_test_counter_library::linked();
+    linked.entries.compiled = Some(old_description);
+    let mut app = counter(&manifest, Some(Library::Linked(linked)));
+    let listed = listed(&mut app, MODULE);
+    assert_eq!(listed["form"], "interpreted", "{listed}");
+    let why = listed["library_error"].as_str().unwrap_or_default();
+    assert!(why.contains("Rebuild it with luna-js2rs"), "{listed}");
 }
 
 /// `counter.js` with function `scaled` (and its doc comment) moved to the end of the file.
@@ -238,18 +268,18 @@ export function load() {
   });
 }
 "#;
-    let module = luna_tsc::Module {
+    let module = luna_js2rs::Module {
         name: name.into(),
         files: vec![("main.js".into(), code.into())],
         contracts: vec![],
         provides: vec![],
     };
     let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
-    let built = luna_tsc::testing::build(&module, &manifest).unwrap();
+    let built = luna_js2rs::testing::build(&module, &manifest).unwrap();
     for key in ["main.js#pick", "main.js#positive", "main.js#record"] {
         assert_eq!(
             built.output.form(key),
-            Some(luna_tsc::Form::Compiled),
+            Some(luna_js2rs::Form::Compiled),
             "{key}"
         );
     }
@@ -554,7 +584,8 @@ fn a_sandboxed_app_never_opens_the_library() {
 
 /// A description for another module.
 unsafe extern "C" fn other_module(out_len: *mut u32) -> *const u8 {
-    const D: &str = r#"{"luna_tsc": 0, "build": "1", "module": "example.other", "functions": []}"#;
+    const D: &str =
+        r#"{"luna_js2rs": 0, "build": "1", "module": "example.other", "functions": []}"#;
     unsafe { *out_len = D.len() as u32 };
     D.as_ptr()
 }

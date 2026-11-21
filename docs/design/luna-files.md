@@ -782,12 +782,12 @@ grants.registry_write = ["luna.ui"]
 - **`module_dirs`**: every `module.toml` below them (`Project::load_module_dirs`, `luna/src/project.rs:316-347`, which today parses every `.luna` file there to find kind `module`); a manifest with `script` loads through `luna.script`, one with `library` through `App::load_hot_module`, one with neither is an error naming both keys.
 - **`[module."<name>"]`** (#396): the manifest in `path`.
 - **A hot module's sidecar**: `module.toml` in the library's directory (`app.rs:236-249`); the tests install each hot module into its own directory already (`luna-app/tests/common/mod.rs:43-56`).
-- **A mixed module**: `module.toml` beside `Cargo.toml`, which `luna_tsc::build("module.toml")` reads (compiled-scripts §6.1).
+- **A mixed module**: `module.toml` beside `Cargo.toml`, which `luna_js2rs::build("module.toml")` reads (compiled-scripts §6.1).
 - **Static modules** build their manifest in Rust and have no file, as today.
 
 ### 7.4 Linked modules on the web
 
-A linked module (a hot module crate compiled into the binary) carries its manifest as text through `luna_module!` (`luna-abi/src/lib.rs:759-776`), and `App::add_linked_module` parses it at run time (`app.rs:266-271`); the web demo links two (`examples/demo/src/web.rs:11-12`). With no TOML parser in the web module, the crate turns its manifest into JSON when it builds: its `build.rs` calls `luna_data::build::json("module.toml")`, `luna_module!(M, manifest = "module.toml", …)` includes `OUT_DIR/module.toml.json`, and `add_linked_module` reads JSON on every target. A mixed module's `build.rs` already calls `luna_tsc::build`, which does the same. The six example hot module crates gain a two-line `build.rs`.
+A linked module (a hot module crate compiled into the binary) carries its manifest as text through `luna_module!` (`luna-abi/src/lib.rs:759-776`), and `App::add_linked_module` parses it at run time (`app.rs:266-271`); the web demo links two (`examples/demo/src/web.rs:11-12`). With no TOML parser in the web module, the crate turns its manifest into JSON when it builds: its `build.rs` calls `luna_data::build::json("module.toml")`, `luna_module!(M, manifest = "module.toml", …)` includes `OUT_DIR/module.toml.json`, and `add_linked_module` reads JSON on every target. A mixed module's `build.rs` already calls `luna_js2rs::build`, which does the same. The six example hot module crates gain a two-line `build.rs`.
 
 ## 8. Docs
 
@@ -1350,7 +1350,7 @@ Map #433 translates a game's text with string tables (#436); the two keep one wa
   - `crates/luna-logic/docs`, `crates/luna-physics-module/docs`, `crates/luna-platform-module/docs` and `crates/luna-scene/docs/assets`: 2 each.
 
   All 22 were fresh under F6's view, so every `source` was recomputed over the new one. The 7 whose English has no example kept their value. The combat operation's three copies now share one `source`: their English differed only in example code. Each is reported `partial`, as before.
-- **The first docs search** (`examples/demo/tests/docs_cost.rs`, release, `taskset -c 0-11`, `nice -n 0`) takes 5.48 ms, the median of 7 runs from 5.42 to 5.62 ms, within the 10 ms gate. It ran on the Intel Core i5-14490F at a load average of 1.95, beside another agent's `cargo test -p luna-tsc --test differential` and a `cargo build`.
+- **The first docs search** (`examples/demo/tests/docs_cost.rs`, release, `taskset -c 0-11`, `nice -n 0`) takes 5.48 ms, the median of 7 runs from 5.42 to 5.62 ms, within the 10 ms gate. It ran on the Intel Core i5-14490F at a load average of 1.95, beside another agent's `cargo test -p luna-js2rs --test differential` and a `cargo build`.
 - **Left for F7**: the keys of components and channels (`fields.<name>`) and a reference entry's place in its directory's table, and the build script's list (`embed_files`) taking tables by name. Until then the static modules list their table in `doc_files!` by hand. Also left are the Chinese keywords of the four UI components, `check_docs`' CJK keyword check for reference entries, and F15's `a_package_listing_zh_cn_holds_the_module_s_table_as_json`.
 - **Left for F8**: the keys `params.<name>`, `returns`, `errors.<STATUS>`, `title` and `deprecated`. Also left are the capabilities and singletons in the table of the directory their manifest names, and the Chinese keywords of `script.eval`, `docs_http.get`, `resource.stats` and `asset.stats`.
 
@@ -1499,7 +1499,7 @@ export function load(): void {
 
 - `record(name, fields)` lays fields out as `component()` does (C layout over the field kinds); `api(name, { minor }, entries)` describes a table in entry order (ids 0, 1, …), and `api.provide(table, impl)` replaces `api.provide("<name>", impl)` reading `api/<name>.luna` (`luna-script/src/raw.rs:398-421`). The runtime (`luna.js`) builds the description from the call. *Revised 2026-11-14:* JSDoc is a comment for readers of the code and nothing passes it on; the entries' prose is in `docs/api/game.turret.v1/state.md` and `reload.md` (§8.2, §8.6).
 - Order is in the call (entries as an object literal keep insertion order in JavaScript, which the runtime reads; the description lists them as an array with their ids), so no key order of the data model is relied on (§2.2).
-- `luna-tsc` reads the same calls from the source to type `api.provide` and to write compiled descriptions (compiled-scripts §2.2, which read `api/<table>.luna`).
+- `luna-js2rs` reads the same calls from the source to type `api.provide` and to write compiled descriptions (compiled-scripts §2.2, which read `api/<table>.luna`).
 
 ### 9.4 The generated description and its lock
 
@@ -1517,7 +1517,7 @@ export function load(): void {
 }
 ```
 
-- The description is what `provide` receives and what contract files (§10.1), `luna-tsc` and the TypeScript bindings read; nobody writes it by hand. It holds no doc text: the declarations take each entry's summary from the docs store (§8.2), and F8 drops the `doc` lines today's `api/*.luna` descriptions and locks hold.
+- The description is what `provide` receives and what contract files (§10.1), `luna-js2rs` and the TypeScript bindings read; nobody writes it by hand. It holds no doc text: the declarations take each entry's summary from the docs store (§8.2), and F8 drops the `doc` lines today's `api/*.luna` descriptions and locks hold.
 - **The lock** `api/<table>.lock.json` beside the provider (a crate's or a module's directory) is the description at the last release. `luna_app::testing::check_api_locks(make_app, module, dir)` compares every table the module provides with its lock by the append-only rules of today's check (`luna-abi/tests/abi_append_only.rs:54-100`: entries only added, existing entries unchanged, minor raised with additions), and with `LUNA_UPDATE_LOCKS=1` writes the locks instead. Today 27 of the 34 locks are byte copies of their descriptions, kept by hand.
 - `abi.lock.json` stays as it is: `abi.json` is hand-written (its host functions are declared there and `host.rs` is generated from it, `luna-abi/tests/generated.rs`), so its lock is a copy made at release, which decision 11's "(as abi.lock.json)" describes for API locks only by analogy (§17).
 
@@ -1548,7 +1548,7 @@ Every file a tool writes and only tools read is the data model as JSON (decision
 
 - Field defaults are values of the model (`"default": 1`), written by the field writer of the scene files (§4.4), which is why contract files move with the entity files in F2: today they read and write defaults with the scene text's field functions (`contract.rs:14`, `:183-240`).
 - The index blob `CONTRACTS_BLOB` on `luna.assets`' singleton keeps its one-line-per-item form (it is not a file).
-- #396 T6 adds what `luna-tsc` and `luna.script` read from contracts (channels, API descriptions). F9 adds `capabilities`, the module's capability descriptors as `luna_describe` returns them, and `docs`, the docs directory its files were read from: relative to the project root for a hot or script module, under the docs root for a static one (§8.3). Whichever of F2 and T6 lands later carries the other's change.
+- #396 T6 adds what `luna-js2rs` and `luna.script` read from contracts (channels, API descriptions). F9 adds `capabilities`, the module's capability descriptors as `luna_describe` returns them, and `docs`, the docs directory its files were read from: relative to the project root for a hot or script module, under the docs root for a static one (§8.3). Whichever of F2 and T6 lands later carries the other's change.
 - *Revised 2026-11-14:* contract files carry no doc entries and no field docs; F9 had planned to copy the module's entries into them. The capability descriptors are the one text they hold, because nothing else gives a module that is not loaded its capabilities.
 
 ### 10.2 The index
@@ -1719,7 +1719,7 @@ No YAML crate, no JSON5 or JSONC crate, no Markdown writer. `luna-format` leaves
 | `luna-capi` | the manifest JSON's new shape (`requires` and `provides.apis` as maps); its `///` stays the comment cbindgen copies into `luna.h`, and the docs store does not read it | F5 |
 | `luna` | `Project` over `luna.toml` and `luna.json`; `module_dirs` finds `module.toml`; `luna-asset schemas` | F4, F5, F12 |
 | `luna-script` | manifests with `script`; `api()`, `record()`, `api.provide(table, impl)` in `luna.js` and the transform; `dts.rs` takes entry summaries from `docs.get`; declarations from JSON contracts; the script examples' docs as files | F5, F7, F8, F9, F11 |
-| `luna-tsc` (#396) | reads `module.toml` and `api()` declarations; writes `report.json` and the JSON description | F5, F11 |
+| `luna-js2rs` (#396) | reads `module.toml` and `api()` declarations; writes `report.json` and the JSON description | F5, F11 |
 | `luna-renderer`, `luna-ui`, `luna-logic`, `luna-platform-module`, `luna-video`, `luna-text`, `luna-resource`, and the other module crates | manifest builders (`open_to_gpu`, no contract lists or labels); doc files become operations and reference docs in kind directories, which a `build.rs` lists; Chinese keywords move into their docs directories' translation tables; API tables through `api!` | F5, F6–F8, F10 |
 | `luna-mcp` | `lang` on `luna_search` and `luna_read_doc`, `lang` and `stale` in their output, `LUNA_DOCS_LANG` (§8.7.7) | F15 |
 | `luna-docs-http` | pages under `/<lang>/`, locale-less paths sent by `Accept-Language`, `Content-Language`, links between languages, the chrome in two languages, `lang` on the JSON endpoints, the export per language (§8.7.6) | F15 |
@@ -1803,7 +1803,7 @@ The revision of 2026-11-14 on translations applies the human's second decision o
 4. **Blobs have no docs.** `register_blob(name)` carries no text and no blob has an entry today. A `blob/<name>.md` file would document one as a component's file does, checked against the module's `owned.blobs` (§8.2).
 5. **`pulldown-cmark` is not in the local cargo cache**, and builds on this machine run offline: F6 needs it fetched once (or vendored) before it can build.
 6. **JSON number text on the wire** (§17 item 7c): serde_json's `arbitrary_precision` would keep it, but it changes `serde_json::Number` for every crate in the graph (`rmcp` included); left out.
-7. **`luna-tsc` reads the manifest** (`luna_tsc::build("<stem>.luna")` in T2 and T5): if those land before F5, F5 converts their reading; if F5's names reach them first, they read `module.toml` from the start.
+7. **`luna-js2rs` reads the manifest** (`luna_js2rs::build("<stem>.luna")` in T2 and T5): if those land before F5, F5 converts their reading; if F5's names reach them first, they read `module.toml` from the start.
 8. **The front matter amendment's cost**: GitHub shows a `+++` block as text above a rendered operation, where it renders YAML front matter as a table. Accepted by the human; noted for readers of the docs on GitHub.
 9. **The first search's cost with every translation** is unmeasured (TRANSLATIONS §8.5): with every entry translated the index holds about 2.5 times today's terms (§5's simulation: twice the documents, at a mean of 143 terms against 114). F14 measures it against the 10 ms gate after each module group; if it goes over, building the Chinese documents only on the first query that asks for or matches Chinese is the first remedy to weigh. One file per entry also adds about 600 English files for the first search to parse, and every translation of a docs directory is one table (*revised 2026-11-14, translations*). F7 and F8 measure it.
 10. **MCP's `_meta` language (SEP-2792)**, if it lands and clients send it, would be a default between `lang` and `LUNA_DOCS_LANG`; not built while it is a proposal.

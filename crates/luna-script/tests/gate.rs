@@ -12,7 +12,7 @@
 //! the runtime, the code transformed, run and its result parsed.
 //!
 //! The compiled gates build the system gate's module and the counter's `scale` system with
-//! `luna_tsc::testing::build` (in release, as the test binary is) and time them from their
+//! `luna_js2rs::testing::build` (in release, as the test binary is) and time them from their
 //! libraries: the system against the same system in Rust in the same run, `scale` against
 //! itself on V8.
 
@@ -532,17 +532,17 @@ fn the_large_scale_frame_of_eight_systems_at_1m_entities_on_12_threads() {
 
 /// Module `name`'s library, `main.js` its only file, built in this build's profile.
 fn compiled_library(name: &str, js: &str) -> std::path::PathBuf {
-    let module = luna_tsc::Module {
+    let module = luna_js2rs::Module {
         name: name.into(),
         files: vec![("main.js".into(), js.into())],
         contracts: Vec::new(),
         provides: Vec::new(),
     };
     let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
-    let built = luna_tsc::testing::build(&module, &manifest).unwrap();
+    let built = luna_js2rs::testing::build(&module, &manifest).unwrap();
     for e in &built.output.report.functions {
         let load = e.key.ends_with("#load");
-        assert_eq!(e.form == luna_tsc::Form::Compiled, !load, "{e:?}");
+        assert_eq!(e.form == luna_js2rs::Form::Compiled, !load, "{e:?}");
     }
     built.library
 }

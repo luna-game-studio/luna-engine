@@ -78,7 +78,7 @@ pub(crate) fn parse<'a>(
     goal: Goal,
     budget: &mut dyn Budget,
 ) -> Result<Parsed<'a>, String> {
-    let left = luna_script_rt::stack_left();
+    let left = luna_js_rt::stack_left();
     let context = Context {
         max_depth: left.and_then(luna_js_syntax::depth_for_stack),
         ..Context::default()
@@ -730,7 +730,7 @@ pub(crate) fn transform_with(
             at: line_col(text, at),
         })
         .collect();
-    let from_string = luna_tsc::front::code_from_string(program, &parsed.analysis);
+    let from_string = luna_js2rs::front::code_from_string(program, &parsed.analysis);
     let from_string = from_string.map(|(at, why)| {
         let (line, col) = line_col(text, at);
         format!("{why}\n    at {path}:{line}:{col}")

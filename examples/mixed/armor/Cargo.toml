@@ -14,11 +14,11 @@ linked = []
 
 [dependencies]
 luna-abi = { path = "../../../crates/luna-abi" }
-luna-script-rt = { path = "../../../crates/luna-script-rt" }
+luna-js-rt = { path = "../../../crates/luna-js-rt" }
 
 [build-dependencies]
 # Compiles the script part, typed against the Rust part.
-luna-tsc = { path = "../../../crates/luna-tsc" }
+luna-js2rs = { path = "../../../crates/luna-js2rs" }
 
 [dev-dependencies]
 luna-app = { path = "../../../crates/luna-app" }
@@ -27,5 +27,5 @@ luna-script = { path = "../../../crates/luna-script" }
 # A module of Rust and JavaScript at the edges of what crosses between the parts, linked in.
 luna-test-mixed-edges = { path = "tests/edges", features = ["linked"] }
 # Its build-time check of the layouts both parts declare.
-luna-tsc = { path = "../../../crates/luna-tsc" }
+luna-js2rs = { path = "../../../crates/luna-js2rs" }
 serde_json = "1"

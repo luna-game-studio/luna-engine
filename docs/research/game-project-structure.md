@@ -265,7 +265,7 @@ my-game/                          the project root, luna.toml's directory, and t
   build/                          packs, each package's `output`
 ```
 
-- **One root.** `luna.toml`, `Cargo.toml` and the solution `tsconfig.json` sit side by side, so `luna-tsc`'s "nearest directory holding `luna.toml`" (`main:docs/design/luna-files.md` "As built (F4)"), cargo's workspace root and `tsc -b` all start from the same place; `examples/gameplay` already has this shape and `examples/demo` does not (§1.1). Asset paths begin with `assets/`, `modules/<name>/` or `addons/<name>/`; references resolve by id, so the paths are hints (§1.2).
+- **One root.** `luna.toml`, `Cargo.toml` and the solution `tsconfig.json` sit side by side, so `luna-js2rs`'s "nearest directory holding `luna.toml`" (`main:docs/design/luna-files.md` "As built (F4)"), cargo's workspace root and `tsc -b` all start from the same place; `examples/gameplay` already has this shape and `examples/demo` does not (§1.1). Asset paths begin with `assets/`, `modules/<name>/` or `addons/<name>/`; references resolve by id, so the paths are hints (§1.2).
 - **`assets/` is a convention**, as Bevy's default `assets` is (§2.8): the scan covers the whole root, and nothing in luna depends on the name.
 - **The scan skips `node_modules/` and `build/`** as it skips `target/` (one rule in `luna-scene/src/index.rs:416-460`): a TypeScript tool's dependencies are tens of thousands of files that are no assets, and packs are outputs. This is the only change the tree needs from the scan.
 

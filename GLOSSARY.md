@@ -205,7 +205,7 @@ A Script Module run with its Module Library: the functions the compiler could ty
 _Avoid_: AOT module, native script
 
 **Module Library**:
-The one Rust crate of a Script Module: the Rust `luna-tsc` generated from its JavaScript and, in a Mixed Module, hand-written Rust, under one `luna_module!`; a shared library natively, linked into the engine's wasm module on the web.
+The one Rust crate of a Script Module. It uses the Rust `luna-js2rs` generates, its runtime `luna-js-rt` and, in a Mixed Module, hand-written Rust under one `luna_module!`. A native build can use a shared library or link the crate into the game. A web build links it into the engine's wasm module.
 _Avoid_: Script DLL, plugin library
 
 **Mixed Module**:

@@ -240,7 +240,7 @@ fn find(dir: &Path) -> Result<Found, String> {
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         let script = match name.ends_with(".luna") {
-            true => luna_tsc::entry(&dir.join(&name)).ok(),
+            true => luna_js2rs::entry(&dir.join(&name)).ok(),
             false => None,
         };
         if let Some(script) = script.filter(|e| dir.join(e).is_file()) {
@@ -284,7 +284,7 @@ fn find(dir: &Path) -> Result<Found, String> {
 pub fn build_library(
     make_app: impl Fn() -> App,
     dir: impl AsRef<Path>,
-) -> Result<luna_tsc::testing::Built, String> {
+) -> Result<luna_js2rs::testing::Built, String> {
     let dir = dir.as_ref();
     build(&make_app, dir, &find(dir)?)
 }
@@ -295,7 +295,7 @@ pub fn build_library(
 pub fn module(
     make_app: impl Fn() -> App,
     dir: impl AsRef<Path>,
-) -> Result<luna_tsc::Module, String> {
+) -> Result<luna_js2rs::Module, String> {
     let dir = dir.as_ref();
     gather(&make_app, dir, &find(dir)?)
 }
@@ -304,15 +304,15 @@ fn build(
     make_app: &impl Fn() -> App,
     dir: &Path,
     found: &Found,
-) -> Result<luna_tsc::testing::Built, String> {
-    luna_tsc::testing::build(&gather(make_app, dir, found)?, &found.manifest)
+) -> Result<luna_js2rs::testing::Built, String> {
+    luna_js2rs::testing::build(&gather(make_app, dir, found)?, &found.manifest)
 }
 
 fn gather(
     make_app: &impl Fn() -> App,
     dir: &Path,
     found: &Found,
-) -> Result<luna_tsc::Module, String> {
+) -> Result<luna_js2rs::Module, String> {
     let app = make_app();
     let mut imported = Vec::new();
     let source = Source::Dir(dir.to_path_buf());
@@ -329,7 +329,7 @@ fn gather(
         .exports(&found.module)
         .map(|e| e.apis)
         .unwrap_or_default();
-    Ok(luna_tsc::Module {
+    Ok(luna_js2rs::Module {
         name: found.module.clone(),
         files: program.sources.clone(),
         contracts: contracts.collect(),

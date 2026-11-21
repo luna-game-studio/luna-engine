@@ -2528,6 +2528,7 @@ dependencies = [
  "luna-example-hot-counter",
  "luna-format",
  "luna-i18n",
+ "luna-js2rs",
  "luna-logic",
  "luna-physics-module",
  "luna-platform",
@@ -2537,7 +2538,6 @@ dependencies = [
  "luna-scene",
  "luna-script",
  "luna-test-counter-library",
- "luna-tsc",
  "luna-ui",
  "luna-video",
  "serde",
@@ -2635,10 +2635,10 @@ dependencies = [
  "luna-example-gameplay",
  "luna-example-hot-counter",
  "luna-example-hot-jump",
+ "luna-js-rt",
+ "luna-js2rs",
  "luna-physics-module",
- "luna-script-rt",
  "luna-text",
- "luna-tsc",
  "luna-vgeo",
  "png",
  "rayon",
@@ -2672,10 +2672,10 @@ dependencies = [
  "luna-abi",
  "luna-app",
  "luna-ecs",
+ "luna-js-rt",
+ "luna-js2rs",
  "luna-script",
- "luna-script-rt",
  "luna-test-mixed-edges",
- "luna-tsc",
  "serde_json",
 ]
 
@@ -2771,11 +2771,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "luna-js-rt"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "luna-abi",
+ "luna-script-num",
+ "v8",
+]
+
+[[package]]
 name = "luna-js-syntax"
 version = "0.1.0"
 dependencies = [
  "bumpalo",
  "luna-script-num",
+]
+
+[[package]]
+name = "luna-js2rs"
+version = "0.1.0"
+dependencies = [
+ "luna-app",
+ "luna-ecs",
+ "luna-format",
+ "luna-js-syntax",
+ "luna-logic",
+ "luna-physics-module",
+ "luna-scene",
+ "luna-script",
+ "serde_json",
+ "syn 2.0.119",
+ "toml 1.1.4+spec-1.1.0",
 ]
 
 [[package]]
@@ -2961,10 +2988,10 @@ dependencies = [
  "luna-ecs",
  "luna-format",
  "luna-i18n",
+ "luna-js2rs",
  "luna-platform",
  "luna-resource",
  "luna-text",
- "luna-tsc",
  "luna-ui",
  "memmap2",
  "serde",
@@ -2981,13 +3008,13 @@ dependencies = [
  "luna-ecs",
  "luna-format",
  "luna-i18n",
+ "luna-js-rt",
  "luna-js-syntax",
+ "luna-js2rs",
  "luna-logic",
  "luna-physics-module",
  "luna-scene",
- "luna-script-rt",
  "luna-test-counter-library",
- "luna-tsc",
  "rayon",
  "serde",
  "serde_json",
@@ -3003,22 +3030,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "luna-script-rt"
-version = "0.1.0"
-dependencies = [
- "libc",
- "luna-abi",
- "luna-script-num",
- "v8",
-]
-
-[[package]]
 name = "luna-test-counter-library"
 version = "0.1.0"
 dependencies = [
  "luna-abi",
- "luna-script-rt",
- "luna-tsc",
+ "luna-js-rt",
+ "luna-js2rs",
 ]
 
 [[package]]
@@ -3035,8 +3052,8 @@ name = "luna-test-mixed-edges"
 version = "0.1.0"
 dependencies = [
  "luna-abi",
- "luna-script-rt",
- "luna-tsc",
+ "luna-js-rt",
+ "luna-js2rs",
 ]
 
 [[package]]
@@ -3067,23 +3084,6 @@ dependencies = [
  "wasm-bindgen-test",
  "wuff",
  "zeno",
-]
-
-[[package]]
-name = "luna-tsc"
-version = "0.1.0"
-dependencies = [
- "luna-app",
- "luna-ecs",
- "luna-format",
- "luna-js-syntax",
- "luna-logic",
- "luna-physics-module",
- "luna-scene",
- "luna-script",
- "serde_json",
- "syn 2.0.119",
- "toml 1.1.4+spec-1.1.0",
 ]
 
 [[package]]

@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use luna_abi::status;
 use luna_app::Limits;
-use luna_script_rt::Writer;
+use luna_js_rt::Writer;
 use v8::Local;
 
 use crate::backend::{CONTRACT, ChunkCall, Engine, Feed, RUNTIME, thrown};

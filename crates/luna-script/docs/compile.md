@@ -24,7 +24,7 @@ module keeps running interpreted, and the module means the same in both forms.
    `interpreted`.
 4. Run `luna-module build --release` (a game with modules of its own runs `luna::module_tool`
    from its binary). It loads the project headless, so every module writes its contract file,
-   which types the scripts; builds each module crate, whose build script calls `luna_tsc::build`,
+   which types the scripts; builds each module crate, whose build script calls `luna_js2rs::build`,
    once the modules it imports have loaded, and loads the project again; builds each compiled module's library, and refuses a module that
    imports one that did not load; prints each function that stays interpreted with its reason,
    which `luna-module report <module>` prints again; and writes the TypeScript declarations and

@@ -513,7 +513,7 @@ fn cook_in(
                 // Cooking is native: the web build reads no project files.
                 #[cfg(not(target_arch = "wasm32"))]
                 {
-                    let read = luna_tsc::sources(&Path::new(&root).join(&s.path));
+                    let read = luna_js2rs::sources(&Path::new(&root).join(&s.path));
                     own.extend(read.into_iter().flat_map(|r| r.files).map(|(p, _)| p));
                 }
             }
@@ -590,7 +590,7 @@ fn cook_in(
         // A compiled script module's library must be of its files as they are.
         #[cfg(not(target_arch = "wasm32"))]
         if s.form == crate::Form::Compiled
-            && luna_tsc::entry(&manifest).is_ok_and(|e| dir.join(e).is_file())
+            && luna_js2rs::entry(&manifest).is_ok_and(|e| dir.join(e).is_file())
         {
             let contracts = Path::new(&root).join(".luna-cache/contracts");
             library_fits(&s.name, &manifest, &from, &contracts).map_err(|why| {
@@ -973,7 +973,7 @@ fn library_fits(
     if description["module"] != module {
         return Err(format!("was built for module {}", description["module"]));
     }
-    let ours = luna_tsc::fingerprint_at(manifest, Some(contracts))?;
+    let ours = luna_js2rs::fingerprint_at(manifest, Some(contracts))?;
     if description["fingerprint"] != format!("{ours:016x}").as_str() {
         return Err(
             "is stale: it was built from other files or contracts than the module's".into(),
