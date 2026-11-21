@@ -213,3 +213,98 @@ fn dragging_a_split_divider_respects_both_panes_minima_and_emits_its_position() 
         event.kind == kind && event.source == Some(split) && event.f[0] == 177.0
     }));
 }
+
+#[test]
+fn a_foldable_group_keeps_one_section_open_and_exposes_its_expanded_state() {
+    use luna_ui_kit::{UiFoldableGroup, set_foldable_group};
+
+    let mut ui = app();
+    let root = ui.root;
+    let stack = ui.spawn("vbox", root);
+    let first = spawn_foldable(ui.registry(), Some(stack), "First").unwrap();
+    let second = spawn_foldable(ui.registry(), Some(stack), "Second").unwrap();
+    let group = ui.registry().spawn((UiFoldableGroup::default(),));
+    set_foldable_group(ui.registry(), first, Some(group)).unwrap();
+    set_foldable_group(ui.registry(), second, Some(group)).unwrap();
+    let title = part(ui.registry(), first, "title").unwrap();
+    let second_title = part(ui.registry(), second, "title").unwrap();
+    ui.step();
+    assert_eq!(ui.a11y_tree().node(title).is_expanded(), Some(true));
+    assert_eq!(ui.a11y_tree().node(second_title).is_expanded(), Some(false));
+    ui.click(center(&ui, title));
+    assert!(!ui.get::<UiFoldable>(first).folded);
+    ui.click(center(&ui, second_title));
+    assert!(ui.get::<UiFoldable>(first).folded);
+    assert!(!ui.get::<UiFoldable>(second).folded);
+}
+
+#[test]
+fn editing_with_the_wheel_and_holding_an_arrow_steps_the_spin_box() {
+    use luna_ui::widgets::range::{UiRange, set_value};
+    use luna_ui_kit::spawn_spin_box;
+
+    let mut ui = app();
+    let root = ui.root;
+    let spin = spawn_spin_box(ui.registry(), Some(root)).unwrap();
+    luna_ui::set_size(ui.registry(), spin, [140.0, 52.0], false).unwrap();
+    set_value(ui.registry(), spin, 40.0).unwrap();
+    ui.step();
+    let field = part(ui.registry(), spin, "line_edit").unwrap();
+    let at = center(&ui, field);
+    ui.wheel(at, [0.0, 1.0]);
+    assert_eq!(ui.get::<UiRange>(spin).value, 40.0);
+    ui.click(at);
+    ui.wheel(at, [0.0, -2.0]);
+    assert_eq!(ui.get::<UiRange>(spin).value, 38.0);
+
+    let up = part(ui.registry(), spin, "up").unwrap();
+    let at = center(&ui, up);
+    ui.mouse_button(at, luna_platform::MouseButton::Left, true);
+    assert_eq!(ui.get::<UiRange>(spin).value, 39.0);
+    ui.advance(0.65);
+    assert_eq!(ui.get::<UiRange>(spin).value, 40.0);
+    ui.mouse_button(at, luna_platform::MouseButton::Left, false);
+    ui.advance(0.1);
+    assert_eq!(ui.get::<UiRange>(spin).value, 40.0);
+}
+
+#[test]
+fn a_hidden_active_tab_moves_selection_to_the_next_page() {
+    use luna_ui_kit::{UiTab, add_tab_page, current_tab, spawn_tab_container};
+
+    let mut ui = app();
+    let root = ui.root;
+    let container = spawn_tab_container(ui.registry(), Some(root)).unwrap();
+    let first = luna_ui::spawn(ui.registry(), "label", None).unwrap();
+    let second = luna_ui::spawn(ui.registry(), "label", None).unwrap();
+    let tab = add_tab_page(ui.registry(), container, first, "First").unwrap();
+    add_tab_page(ui.registry(), container, second, "Second").unwrap();
+    ui.step();
+    ui.get_mut::<UiTab>(tab).hidden = true;
+    ui.step();
+    assert_eq!(current_tab(ui.registry(), container), 1);
+    assert!(!ui.get::<UiCanvas>(first).visible);
+    assert!(ui.get::<UiCanvas>(second).visible);
+}
+
+#[test]
+fn direct_writes_to_split_offsets_rearrange_both_panes() {
+    use luna_ui_kit::{UiSplitDivider, spawn_split};
+
+    let mut ui = app();
+    let root = ui.root;
+    let split = spawn_split(ui.registry(), Some(root), true).unwrap();
+    luna_ui::set_size(ui.registry(), split, [140.0, 240.0], false).unwrap();
+    let first = ui.spawn("panel", split);
+    let second = ui.spawn("panel", split);
+    for node in [first, second] {
+        ui.place(node).size_flags[1] = luna_ui::SIZE_FILL | luna_ui::SIZE_EXPAND;
+    }
+    ui.step();
+    assert_eq!(ui.size(first)[1], 116.0);
+    let divider = part(ui.registry(), split, "divider").unwrap();
+    ui.get_mut::<UiSplitDivider>(divider).offset = 12.0;
+    ui.step();
+    assert_eq!(ui.size(first)[1], 128.0);
+    assert_eq!(ui.size(second)[1], 104.0);
+}

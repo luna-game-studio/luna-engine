@@ -1,8 +1,8 @@
 use luna_ecs::{Entity, Registry, component};
 use luna_i18n::Text;
-use luna_ui::text;
 use luna_ui::widgets::button::{self, ACTION_MODE_BUTTON_PRESS, UiPressable};
 use luna_ui::{SIZE_EXPAND, SIZE_FILL, UiEvent};
+use luna_ui::{UiA11y, a11y, text};
 
 use crate::{define, instances, part, set_visible, signal, spawn_part};
 
@@ -69,6 +69,36 @@ pub fn set_folded(registry: &mut Registry, node: Entity, folded: bool) -> Result
     change(registry, node, folded, luna_ui::events::CAUSE_API)
 }
 
+/// Joins a group, respecting the member already expanded and the group's minimum open count.
+pub fn set_foldable_group(
+    registry: &mut Registry,
+    node: Entity,
+    group: Option<Entity>,
+) -> Result<(), String> {
+    let mut state = *registry
+        .get::<UiFoldable>(node)
+        .ok_or("the node is no foldable section")?;
+    if let Some(group) = group {
+        let group_state = *registry
+            .get::<UiFoldableGroup>(group)
+            .ok_or("the entity is no foldable group")?;
+        let another_open = instances::<UiFoldable>(registry)
+            .into_iter()
+            .any(|(other, section)| {
+                other != node && section.group == Some(group) && !section.folded
+            });
+        if another_open {
+            state.folded = true;
+        } else if !group_state.allow_folding_all {
+            state.folded = false;
+        }
+    }
+    state.group = group;
+    registry.insert(node, (state,));
+    sync_one(registry, node, state.folded);
+    Ok(())
+}
+
 fn change(registry: &mut Registry, node: Entity, folded: bool, cause: u32) -> Result<(), String> {
     let state = registry
         .get::<UiFoldable>(node)
@@ -122,6 +152,31 @@ fn sync_one(registry: &mut Registry, node: Entity, folded: bool) {
     }
     if let Some(title) = part(registry, node, "title") {
         button::set_pressed_silent(registry, title, !folded);
+        let description = registry.get::<UiA11y>(title).copied().unwrap_or_default();
+        let state = if folded {
+            a11y::STATE_COLLAPSED
+        } else {
+            a11y::STATE_EXPANDED
+        };
+        let actions = a11y::ACTION_CLICK
+            | if folded {
+                a11y::ACTION_EXPAND
+            } else {
+                a11y::ACTION_COLLAPSE
+            };
+        let state = (description.state & !(a11y::STATE_COLLAPSED | a11y::STATE_EXPANDED)) | state;
+        let actions =
+            (description.actions & !(a11y::ACTION_EXPAND | a11y::ACTION_COLLAPSE)) | actions;
+        if (state, actions) != (description.state, description.actions) {
+            registry.insert(
+                title,
+                (UiA11y {
+                    state,
+                    actions,
+                    ..description
+                },),
+            );
+        }
     }
 }
 
@@ -138,11 +193,22 @@ pub(crate) fn input(
     name: u32,
     event: UiEvent,
 ) {
-    if name == registry.intern("title").0
-        && event.kind == registry.intern("pressed").0
-        && registry.get::<UiPressable>(source).is_some()
-        && let Some(state) = registry.get::<UiFoldable>(owner)
-    {
-        let _ = change(registry, owner, !state.folded, event.cause);
+    if name != registry.intern("title").0 || registry.get::<UiPressable>(source).is_none() {
+        return;
     }
+    let Some(state) = registry.get::<UiFoldable>(owner).copied() else {
+        return;
+    };
+    let folded = if event.kind == registry.intern("pressed").0 {
+        !state.folded
+    } else if event.kind == registry.intern("action").0 {
+        match registry.symbol_name(luna_ecs::Symbol(event.i[0] as u32)) {
+            Some("expand") => false,
+            Some("collapse") => true,
+            _ => return,
+        }
+    } else {
+        return;
+    };
+    let _ = change(registry, owner, folded, event.cause);
 }

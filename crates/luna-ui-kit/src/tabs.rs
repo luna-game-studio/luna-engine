@@ -467,7 +467,25 @@ pub(crate) fn sync(registry: &mut Registry) {
                 registry.despawn(tab);
             }
         }
-        sync_bar(registry, bar);
+        let current = registry.get::<UiTabBar>(bar).and_then(|bar| bar.selected);
+        if let Some(hidden) = current.filter(|&node| {
+            registry
+                .get::<UiTab>(node)
+                .is_some_and(|tab| tab.hidden && tab.page.is_some())
+        }) {
+            let tabs = tab_entities(registry, bar);
+            let position = tabs.iter().position(|&tab| tab == hidden);
+            let next = position.and_then(|i| {
+                tabs[i + 1..]
+                    .iter()
+                    .chain(tabs[..i].iter().rev())
+                    .copied()
+                    .find(|&tab| available(registry, tab))
+            });
+            select(registry, bar, next, CAUSE_API);
+        } else {
+            sync_bar(registry, bar);
+        }
     }
     for (container, state) in instances::<UiTabContainer>(registry) {
         let (Some(bar), Some(panel)) = (
