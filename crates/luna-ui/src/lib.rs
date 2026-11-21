@@ -6,6 +6,7 @@
 //! - **windows** (`PreUpdate`): shows and hides window roots (`overlay`).
 //! - **native** (`PreUpdate`): native windows the OS resized take the new size (`overlay`).
 //! - **route** (`PreUpdate`): routes the frame's pointer input to nodes (`input`).
+//! - **requests** (`PostUpdate`): applies draw and event requests sent by systems.
 //! - **layout** (`PostUpdate`): measures and arranges the nodes a change touched and writes
 //!   `UiMeasure`, `UiRect` and `UiGlobal`, then appends the layout events.
 //! - **overlay** (`PostUpdate`, after layout): hides closing popups, places and sizes windows
@@ -34,6 +35,7 @@ mod kinds;
 pub mod layout;
 pub mod overlay;
 mod props;
+mod requests;
 pub mod style;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -53,7 +55,7 @@ pub use components::*;
 pub use events::UiEvent;
 pub use import::{FONT_IMPORTER, FONT_IMPORTER_VERSION, UI_CODEC, UI_IMPORT, UiImportModule};
 pub use input::*;
-pub use kinds::{UiKindDef, spawn, spawn_batch, spawn_root};
+pub use kinds::{UiKindDef, define as define_kind, spawn, spawn_batch, spawn_root};
 pub use layout::arrangers::{
     ALIGN_BEGIN, ALIGN_CENTER, ALIGN_END, UiBox, UiCenter, UiPanelBox, add_spacer,
 };
@@ -69,9 +71,10 @@ pub use layout::place::{
     set_anchors_preset, set_grow_direction_preset, set_offsets_preset, set_position, set_rect,
     set_size, set_size_flags, set_stretch_ratio,
 };
-pub use layout::{MeasureFn, PreOrder, UiLayoutStats};
+pub use layout::{MeasureFn, PreOrder, UiArranger, UiArrangerDef, UiLayoutStats, UiMeasureDef};
 pub use overlay::*;
 pub use props::set_props;
+pub use requests::{UiDrawRequest, UiEmitRequest};
 pub use widgets::line_edit::{
     LineEditDone, LineEditEdit, LineEditMenu, LineEditSelect, UiLineEdit, UiTextEdit, UiTextFields,
     line_edit_api,
@@ -98,7 +101,6 @@ pub use widgets::text_edit::{
     TextEditDone, TextEditRange, TextEditSelect, UiTextArea, UiTextAreas, WORD_SEPARATORS_BLOB,
     text_edit, text_edit_api, text_edit_buffer,
 };
-pub use widgets::video::{FRAMES_BLOB, UiVideo, UiVideoStream};
 pub use widgets::visuals::{
     UiColorRect, UiNinePatch, UiPanel, UiSeparator, UiTextureRect, set_nine_patch_texture,
 };
@@ -107,6 +109,7 @@ pub use widgets::visuals::{
 pub const UI: &str = "luna.ui";
 /// Labels of the systems that lay out and draw the UI; modules that feed them this frame run
 /// before them.
+pub const REQUESTS: &str = "luna.ui.requests";
 pub const LAYOUT: &str = "luna.ui.layout";
 pub const DRAW: &str = "luna.ui.draw";
 
@@ -144,17 +147,20 @@ pub fn init(registry: &mut Registry) {
     registry.register::<UiStyle>();
     registry.register::<UiKind>();
     registry.register::<UiA11y>();
+    registry.register::<UiA11yRole>();
     registry.register::<UiMeasure>();
     registry.register::<UiRect>();
     registry.register::<UiGlobal>();
     registry.register::<UiState>();
     registry.register::<UiSettings>();
+    registry.register::<UiArranger>();
+    registry.register::<UiArrangerDef>();
+    registry.register::<UiMeasureDef>();
     registry.register::<UiBox>();
     registry.register::<UiCenter>();
     registry.register::<UiPanelBox>();
     widgets::visuals::register(registry);
     widgets::subviewport::register(registry);
-    widgets::video::register(registry);
     widgets::range::register(registry);
     widgets::button::register(registry);
     widgets::line_edit::register(registry);
@@ -195,13 +201,14 @@ pub fn init(registry: &mut Registry) {
 impl Module for UiModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(UI, env!("CARGO_PKG_VERSION"))
-            .provides_api(api::ui_api::NAME, 1)
+            .provides_api(api::ui_api::NAME, 2)
+            .provides_api(layout::ui_layout_api::NAME, 0)
             .provides_api(focus_api::NAME, 0)
             .provides_api(widgets::line_edit::line_edit_api::NAME, 0)
             .provides_api(widgets::menu::menu_api::NAME, 0)
             .provides_api(widgets::scroll::scroll_api::NAME, 0)
             .provides_api(widgets::rich_text::rich_text_api::NAME, 1)
-            .provides_api(widgets::text_edit::text_edit_api::NAME, 0)
+            .provides_api(widgets::text_edit::text_edit_api::NAME, 1)
             .provides_api(window_api::NAME, 0)
             .docs_dir("crates/luna-ui/docs")
     }
@@ -227,7 +234,6 @@ impl Module for UiModule {
         let lists = [
             (text::FALLBACKS_BLOB, 8, 0),
             (text::FONT_PAGES_BLOB, 8, 0),
-            (FRAMES_BLOB, 8, 0),
             (style::ITEMS_BLOB, 28, 12),
             (style::OVERRIDES_BLOB, 28, 12),
             (RICH_ASSETS_BLOB, 8, 0),
@@ -238,12 +244,11 @@ impl Module for UiModule {
         self.caches.push(declared);
         luna_scene::register_kind(w, "theme", style::UiTheme::NAME)
             .map_err(|_| ModuleError::Failed("registering the `theme` kind".into()))?;
-        let measures = self
-            .measures
-            .iter()
-            .map(|(k, f)| (w.intern(k).0, *f))
-            .collect();
-        let cache = Arc::new(Mutex::new(layout::Cache::new(w, measures)));
+        for (kind, f) in &self.measures {
+            let kind = w.intern(kind).0;
+            layout::register_measure(w, kind, *f);
+        }
+        let cache = Arc::new(Mutex::new(layout::Cache::new(w)));
         ctx.add_system(Stage::PreUpdate, "luna.ui.screen", screen_from_window);
         ctx.add_system(Stage::PreUpdate, "luna.ui.windows", |w| {
             overlay::sync_windows(w, events::CAUSE_API)
@@ -252,26 +257,49 @@ impl Module for UiModule {
         ctx.add_system(Stage::PreUpdate, "luna.ui.native", move |w| os_sizes.run(w));
         let mut router = input::Router::new(ctx.registry());
         ctx.add_system(Stage::PreUpdate, "luna.ui.route", move |w| router.run(w));
+        let mut requests = requests::Requests::new(ctx.registry());
+        ctx.system(
+            luna_ecs::SystemDesc {
+                before: vec![LAYOUT.into()],
+                ..labelled(REQUESTS)
+            },
+            move |w, _: &mut QueryState<()>| requests.run(w),
+        )?;
         let c = cache.clone();
         ctx.system(labelled(LAYOUT), move |w, _: &mut QueryState<()>| {
             c.lock().unwrap().frame(w)
         })?;
+        let overlay = "luna.ui.overlay";
+        let flush_events = "luna.ui.flush_events";
+        let accessibility = "luna.ui.a11y";
         let c = cache.clone();
-        ctx.add_system(Stage::PostUpdate, "luna.ui.overlay", move |w| {
-            if overlay::after_layout(w) {
-                c.lock().unwrap().frame(w)
-            }
-        });
-        ctx.add_system(Stage::PostUpdate, "luna.ui.flush_events", move |w| {
-            let mut c = cache.lock().unwrap();
-            widgets::text_edit::flush(w, &mut c.events);
-            events::flush(w, &mut c.events)
-        });
+        ctx.system(
+            labelled_after(overlay, LAYOUT),
+            move |w, _: &mut QueryState<()>| {
+                if overlay::after_layout(w) {
+                    c.lock().unwrap().frame(w)
+                }
+            },
+        )?;
+        ctx.system(
+            labelled_after(flush_events, overlay),
+            move |w, _: &mut QueryState<()>| {
+                widgets::text_edit::flush(w);
+                events::flush(w)
+            },
+        )?;
         let mut a11y = a11y::A11y::new(ctx.registry());
-        ctx.add_system(Stage::PostUpdate, "luna.ui.a11y", move |w| a11y.run(w));
+        ctx.system(
+            labelled_after(accessibility, flush_events),
+            move |w, _: &mut QueryState<()>| a11y.run(w),
+        )?;
         let mut draw = draw::Draw::new(ctx.registry());
-        ctx.system(labelled(DRAW), move |w, _: &mut QueryState<()>| draw.run(w))?;
+        ctx.system(
+            labelled_after(DRAW, accessibility),
+            move |w, _: &mut QueryState<()>| draw.run(w),
+        )?;
         api::provide(ctx)?;
+        layout::provide_layout_api(ctx)?;
         input::provide_focus_api(ctx)?;
         widgets::line_edit::provide(ctx)?;
         widgets::menu::provide(ctx)?;
@@ -297,14 +325,29 @@ fn labelled(name: &str) -> luna_ecs::SystemDesc {
     }
 }
 
+fn labelled_after(name: &str, after: &str) -> luna_ecs::SystemDesc {
+    luna_ecs::SystemDesc {
+        after: vec![after.into()],
+        ..labelled(name)
+    }
+}
+
 /// Gives `registry` the module's caches that code holding only the Registry reaches, empty; the
 /// module instance keeps them until it unloads.
 fn own_caches(registry: &Registry) -> Vec<Arc<dyn Any + Send + Sync>> {
     vec![
         text::TEXT.own(registry, None),
+        text::ENGLISH_FALLBACK.own(registry, Some(Default::default())),
+        events::PENDING.own(registry, Some(events::Pending::default())),
         layout::LAYOUT_STATS.own(registry, None),
+        {
+            let extensions = Arc::new(Mutex::new(layout::Extensions::default()));
+            layout::EXTENSIONS.set(registry, &extensions);
+            extensions
+        },
         draw::DRAW_STATS.own(registry, None),
         a11y::DESCRIBED.own(registry, None),
+        a11y::ROLE_TABLE.own(registry, Some(Default::default())),
         ALL_QUERIES.own(registry, None),
         widgets::line_edit::FIELDS.own(registry, None),
         kinds::DEFS.own(registry, None),

@@ -17,7 +17,9 @@ pub mod testing;
 
 #[doc(hidden)]
 pub use api::__declared_entry;
-pub use api::{Api, ApiCall, ApiDesc, ApiFn, ApiRegistry, Thread, provided_api};
+pub use api::{
+    Api, ApiCall, ApiDesc, ApiFn, ApiRegistry, Thread, provided_api, provided_api_revision,
+};
 pub use app::App;
 pub use boundary::{Boundary, READ, SystemAccess, WRITE};
 pub use cache::{ModuleCache, Slot, SlotMut, SlotOwner, SlotRef};

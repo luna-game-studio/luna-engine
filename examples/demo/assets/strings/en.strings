@@ -127,3 +127,63 @@ description = "A section's title in the Views tab: the scene seen by a second ca
 [demo.views.video]
 text = "Video player"
 description = "A section's title in the Views tab."
+
+[demo.kit.title]
+text = "Composed widgets"
+description = "Heading of the composition showcase."
+
+[demo.kit.quantity]
+text = "Quantity"
+description = "The numeric spin box label."
+
+[demo.kit.actions]
+text = "Actions"
+description = "Opens the sample menu."
+
+[demo.kit.primary]
+text = "Primary"
+description = "The first tab or split pane."
+
+[demo.kit.secondary]
+text = "Secondary"
+description = "The second tab or split pane."
+
+[demo.kit.primary_page]
+text = "First tab content"
+description = "Text in the first page."
+
+[demo.kit.secondary_page]
+text = "Second tab content"
+description = "Text in the second page."
+
+[demo.kit.message]
+text = "Show message"
+description = "Opens the accept dialog."
+
+[demo.kit.message_body]
+text = "This dialog has a single action."
+description = "The accept dialog message."
+
+[demo.kit.confirm]
+text = "Confirm"
+description = "Opens the confirmation dialog."
+
+[demo.kit.confirm_body]
+text = "Apply these changes?"
+description = "The confirmation dialog prompt."
+
+[demo.kit.ok]
+text = "OK"
+description = "Confirms or dismisses a dialog."
+
+[demo.kit.cancel]
+text = "Cancel"
+description = "Cancels a dialog."
+
+[demo.kit.advanced]
+text = "Resizable panes"
+description = "The title of the collapsible split showcase."
+
+[demo.kit.level]
+text = "Sample level"
+description = "The name of the custom level control."

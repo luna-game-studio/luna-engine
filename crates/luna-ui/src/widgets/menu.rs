@@ -82,6 +82,13 @@ impl Default for UiMenu {
 }
 
 component! {
+    /// Routes item and submenu shortcuts through a popup menu with a visible window owner.
+    /// This works when the popup is closed. Set `disabled` to block routing through the owner.
+    #[derive(Default)]
+    pub struct UiMenuAccelerators { pub disabled: bool }
+}
+
+component! {
     /// A popup menu's state, written by `luna.ui`. `focused` is the highlighted item (index, -1
     /// none); `active_submenu` the item whose submenu is open; `submenu_over` the submenu item
     /// the timer runs for; `index` this menu's item in its parent menu while open as a submenu.
@@ -203,6 +210,7 @@ component! {
 pub(crate) fn register(registry: &mut Registry) {
     registry.register::<UiMenuRow>();
     registry.register::<UiMenu>();
+    registry.register::<UiMenuAccelerators>();
     registry.register::<UiMenuState>();
     registry.register::<UiMenuItem>();
     registry.register_blob(METADATA_BLOB);
@@ -1716,10 +1724,37 @@ fn keys(registry: &mut Registry, m: Entity, r: &InputEvent, apple: bool) -> bool
             None => {}
         }
     }
-    activate_shortcut(registry, m, &items, r, &ev, apple) || search(registry, m, r)
+    activate_shortcut(registry, m, &items, r, &ev, apple, None) || search(registry, m, r)
 }
 
-/// Tries the focused menu's item shortcuts in row order.
+/// Routes an accelerator when a composition has attached a popup menu to a visible owner.
+pub(crate) fn shortcut(registry: &mut Registry, r: &InputEvent, ev: &Device, apple: bool) -> bool {
+    if r.flags & INPUT_PRESSED == 0 {
+        return false;
+    }
+    for (menu, config) in all::<UiMenuAccelerators>(registry) {
+        if config.disabled || !is_menu(registry, menu) {
+            continue;
+        }
+        let Some(owner) = registry.get::<UiWindow>(menu).and_then(|w| w.owner) else {
+            continue;
+        };
+        if input::shown_in(registry, owner).is_none()
+            || registry
+                .get::<widgets::button::UiPressable>(owner)
+                .is_some_and(|button| button.disabled)
+        {
+            continue;
+        }
+        let items = menu_items(registry, menu);
+        if activate_shortcut(registry, menu, &items, r, ev, apple, Some(&mut vec![menu])) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Tries item shortcuts in row order and follows submenus when routing through the owner.
 fn activate_shortcut(
     registry: &mut Registry,
     m: Entity,
@@ -1727,6 +1762,7 @@ fn activate_shortcut(
     r: &InputEvent,
     ev: &Device,
     apple: bool,
+    mut path: Option<&mut Vec<Entity>>,
 ) -> bool {
     if r.flags & INPUT_PRESSED == 0 {
         return false;
@@ -1754,6 +1790,18 @@ fn activate_shortcut(
         if matches {
             let _ = activate_item(registry, m, index, input::key_cause(r));
             return true;
+        }
+        if let Some(path) = path.as_deref_mut()
+            && let Some(child) = it.submenu.filter(|&child| is_menu(registry, child))
+            && !path.contains(&child)
+        {
+            path.push(child);
+            let items = menu_items(registry, child);
+            let activated = activate_shortcut(registry, child, &items, r, ev, apple, Some(path));
+            path.pop();
+            if activated {
+                return true;
+            }
         }
     }
     false
@@ -1951,38 +1999,48 @@ pub(crate) fn drawing(registry: &Registry, e: Entity) -> Vec<u8> {
 // --- API table ---------------------------------------------------------------------------------
 
 component! {
-    /// Input of `luna.ui.menu.v2` `activate_item` and `set_focused_item`: a popup menu and an
+    /// Input of `luna.ui.menu.v1` `activate_item` and `set_focused_item`: a popup menu and an
     /// item index (-1 clears the highlight).
     #[derive(Default)]
     pub struct MenuIndex { pub menu: Option<Entity>, pub index: i32 }
 }
 
 component! {
-    /// Input of `luna.ui.menu.v2` `show_popup`: the popup menu.
+    /// Input of `luna.ui.menu.v1` `show_popup`: the popup menu.
     #[derive(Default)]
     pub struct MenuNode { pub node: Option<Entity> }
 }
 
 component! {
-    /// Output of the `luna.ui.menu.v2` entries.
+    /// Output of the `luna.ui.menu.v1` entries.
     #[derive(Default)]
     pub struct MenuDone {}
 }
 
+component! {
+    /// Retained ABI input of `luna.ui.menu.v1` `option_select`: an option button and an item index (-1
+    /// none).
+    #[derive(Default)]
+    pub struct OptionSelect { pub node: Option<Entity>, pub index: i32 }
+}
+
 luna_app::api! {
-    /// Typed calls into `luna.ui.menu.v2`: activating and highlighting menu items, popping
+    /// Typed calls into `luna.ui.menu.v1`: activating and highlighting menu items, popping
     /// menus up from any module.
-    pub mod menu_api = "luna.ui.menu.v2", minor 0 {
+    pub mod menu_api = "luna.ui.menu.v1", minor 0 {
         0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
             fn activate_item(MenuIndex) -> MenuDone;
         1 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
             fn set_focused_item(MenuIndex) -> MenuDone;
         2 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
             fn show_popup(MenuNode) -> MenuDone;
+        3 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            #[deprecated(note = "Use the option button in luna.ui_kit.")]
+            fn option_select(OptionSelect) -> MenuDone;
     }
 }
 
-/// Provides `luna.ui.menu.v2`.
+/// Provides `luna.ui.menu.v1`.
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
     ctx.provide(menu_api::table(), entry)
 }
@@ -2033,6 +2091,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
                 _ => NOT_FOUND,
             }
         }
+        3 => return NOT_FOUND,
         _ => return INVALID,
     };
     if done != OK {

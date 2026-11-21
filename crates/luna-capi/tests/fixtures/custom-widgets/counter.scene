@@ -1,0 +1,12 @@
+[scene]
+id = "2c4gpgft43"
+UiKind = { kind = "control" }
+UiPlace = { offsets = [210, 70, 290, 110] }
+"game.js_widget::ClickCount" = { count = 0, event = "prefab.clicked" }
+
+[[entity]]
+name = "activate"
+UiKind = { kind = "button" }
+UiPart = { owner = "&root", part = "activate" }
+UiPlace = { offsets = [0, 0, 80, 40] }
+text = "Prefab assembled"

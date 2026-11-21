@@ -13,7 +13,7 @@ use crate::widgets::button::{CHECK_SWITCH, URI_BLOB, UiCheck, UiLink, UiPressabl
 use crate::widgets::menu::{CHECKABLE_NONE, CHECKABLE_RADIO, UiMenu, UiMenuItem};
 use crate::widgets::range::{UiProgress, UiRange, UiScrollBar, UiSlider, UiTextureProgress};
 use crate::widgets::visuals::{UiColorRect, UiNinePatch, UiPanel, UiTextureRect};
-use crate::widgets::{line_edit, rich_text, subviewport, text_edit, video};
+use crate::widgets::{line_edit, rich_text, subviewport, text_edit};
 use crate::*;
 
 /// Role names (the symbols `UiA11y::role` holds; Godot's `AccessibilityRole` in snake case) and
@@ -117,7 +117,6 @@ pub(crate) const WIDGETS: &[(&[&str], Describe)] = &[
     (&[UiTextureRect::NAME, UiNinePatch::NAME], |w, e, n| {
         (has::<UiTextureRect>(w, e) || has::<UiNinePatch>(w, e)) && set_role(n, Role::Image)
     }),
-    (&[video::UiVideo::NAME], player),
     (&[subviewport::UiSubViewportHost::NAME], host),
 ];
 
@@ -552,24 +551,4 @@ fn rgba8(c: [f32; 4]) -> luna_platform::accesskit::Color {
         blue,
         alpha,
     }
-}
-
-fn say(registry: &Registry, key: &str) -> String {
-    crate::text::message(registry, key, luna_i18n::Args::default())
-}
-
-fn player(registry: &Registry, e: Entity, n: &mut Node) -> bool {
-    let Some(v) = registry.get::<video::UiVideo>(e) else {
-        return false;
-    };
-    n.set_role(Role::Video);
-    n.set_value(say(
-        registry,
-        match (v.playing, v.paused) {
-            (_, true) => "ui.a11y.video.paused",
-            (true, false) => "ui.a11y.video.playing",
-            (false, false) => "ui.a11y.video.stopped",
-        },
-    ));
-    true
 }

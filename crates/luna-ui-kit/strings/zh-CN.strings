@@ -1,0 +1,31 @@
+[ui_kit.dialog.ok]
+text = "确定"
+source = "923910ae231f594f"
+
+[ui_kit.dialog.cancel]
+text = "取消"
+source = "19f374ec0d4e96ff"
+
+[ui_kit.spin_box.increase]
+text = "增大"
+source = "8a720f06d9602e7f"
+
+[ui_kit.spin_box.decrease]
+text = "减小"
+source = "2424879fa07faac7"
+
+[ui_kit.tabs.previous]
+text = "上一组标签"
+source = "0ee48e33d5e227d5"
+
+[ui_kit.tabs.more]
+text = "更多标签"
+source = "675254168e5b2c65"
+
+[ui_kit.tabs.close]
+text = "关闭标签"
+source = "0b7aa335c26b4e8d"
+
+[ui_kit.split.adjust]
+text = "调整分隔条"
+source = "b81503a9eef8cab4"

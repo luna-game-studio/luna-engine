@@ -2538,6 +2538,7 @@ dependencies = [
  "luna-script",
  "luna-test-counter-library",
  "luna-ui",
+ "luna-ui-kit",
  "luna-video",
  "regex",
  "schemars",
@@ -3016,6 +3017,7 @@ dependencies = [
  "luna-physics-module",
  "luna-scene",
  "luna-test-counter-library",
+ "luna-ui",
  "rayon",
  "serde",
  "serde_json",
@@ -3111,8 +3113,24 @@ dependencies = [
  "png",
  "rayon",
  "resvg",
+ "serde",
  "serde_json",
  "web-time",
+]
+
+[[package]]
+name = "luna-ui-kit"
+version = "0.1.0"
+dependencies = [
+ "luna-abi",
+ "luna-app",
+ "luna-data",
+ "luna-ecs",
+ "luna-i18n",
+ "luna-platform",
+ "luna-platform-module",
+ "luna-scene",
+ "luna-ui",
 ]
 
 [[package]]
@@ -3132,7 +3150,10 @@ dependencies = [
  "log",
  "luna-abi",
  "luna-app",
+ "luna-data",
  "luna-ecs",
+ "luna-i18n",
+ "luna-platform-module",
  "luna-resource",
  "luna-scene",
  "luna-ui",

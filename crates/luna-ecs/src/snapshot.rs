@@ -850,12 +850,33 @@ impl Registry {
     /// id pairs in the snapshot's row order. Entity fields are rewritten to the new ids (ids of
     /// entities outside the snapshot become 0); a saved singleton whose name is a live singleton
     /// here loads onto that entity. Components are matched by name and migrated as in
-    /// [`Registry::restore`]; symbols are interned and fields with the symbol hint rewritten to
-    /// this Registry's ids (`u32::MAX` for an id the snapshot has no name for); channel contents
+    /// [`Registry::restore`]. Fields saved and loaded with the symbol hint are rewritten to
+    /// this Registry's ids (`u32::MAX` for an id the snapshot has no name for). Channel contents
     /// are not loaded.
     pub fn load_remapped(&mut self, bytes: &[u8]) -> Result<Vec<(Entity, Entity)>, EcsError> {
         let s = parse(bytes)?;
         let ids = self.map_components(&s.descs);
+        let saved_symbols: Vec<Vec<FieldDesc>> =
+            s.descs
+                .iter()
+                .zip(&ids)
+                .map(|(saved, id)| {
+                    self.components[id.0 as usize]
+                        .fields
+                        .iter()
+                        .filter(|field| field.hint == FieldHint::Symbol)
+                        .filter_map(|field| {
+                            let old = saved.fields.iter().find(|old| {
+                                old.name == field.name && old.hint == FieldHint::Symbol
+                            })?;
+                            Some(FieldDesc {
+                                count: field.count.min(old.count),
+                                ..field.clone()
+                            })
+                        })
+                        .collect()
+                })
+                .collect();
         let symbols: Vec<u32> = s.symbols.iter().map(|n| self.intern(n).0).collect();
         let mut symbol = |old: u32| symbols.get(old as usize).copied().unwrap_or(u32::MAX);
         let named: HashMap<Entity, &str> = s
@@ -877,10 +898,10 @@ impl Registry {
             for t in &s.tables {
                 for (row, e) in t.entities.iter().enumerate() {
                     let mut parts = w.row_parts(&s, t, row, &ids);
-                    for (id, bytes) in &mut parts {
+                    for ((id, bytes), &saved) in parts.iter_mut().zip(&t.ids) {
                         let fields = &w.components[id.0 as usize].fields;
                         remap_entities(fields, bytes, &map);
-                        remap_symbols(fields, bytes, &mut symbol);
+                        remap_symbols(&saved_symbols[saved], bytes, &mut symbol);
                     }
                     w.insert_parts(map[e], &parts);
                 }

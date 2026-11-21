@@ -137,6 +137,54 @@ summary = "把子节点排成 `columns` 列（至少 1）的网格，逐行填�
 keywords = ["网格容器", "网格布局"]
 source = "c9aea6157feac861"
 
+["luna-ui::EventQueue"]
+summary = "要求 UI 按来源和种类合并事件。"
+details = '''
+系统在 Update 阶段发送这条记录。UI 在布局前读取请求，在 PostUpdate 阶段结束时按树顺序为每个来源和种类发出一条事件。原因取自第一条请求。请求不带负载。
+'''
+source = "c1861afa8703c6ad"
+
+["luna-ui::UiDrawRequest"]
+summary = "要求 UI 用 JSON 绘制列表替换节点的自定义绘制。"
+details = '''
+系统在 Update 阶段发送这条记录，负载为 UTF-8 JSON 数组。UI 在 PostUpdate 阶段布局前编码列表。空数组清除节点的绘制。无效列表保留原有绘制。通道保留 8192 条请求和 1 MiB 负载字节。
+
+数组中每个对象都有 `op` 及绘制参数字段。点和尺寸使用 UI 逻辑单位，颜色为 RGBA，矩形为 [x, y, width, height]。角度使用弧度。资源实体可写成十进制字符串或无符号整数。JavaScript 序列化前先将实体转为字符串。
+
+| `op` | 字段 |
+|---|---|
+| `set_transform` | `matrix`，依次为 x 轴、y 轴和原点，共六个数字 |
+| `set_transform_parts` | `offset`、`rotation`、`scale` |
+| `rect` | `rect`、`color`、`filled`、`width`、`aa` |
+| `line` | `from`、`to`、`color`、`width`、`aa` |
+| `dashed_line` | `from`、`to`、`color`、`width`、`dash`、`aligned`、`aa` |
+| `polyline` 和 `multiline` | `points`、`colors`、`width`、`aa` |
+| `polygon` 和 `primitive` | `points`、`colors`，可选 `uvs`、`texture` |
+| `circle` | `center`、`radius`、`color`、`filled`、`width`、`aa` |
+| `arc` | `center`、`radius`、`start`、`end`、`point_count`、`color`、`width`、`aa` |
+| `texture` | `texture`、`position`、`modulate` |
+| `texture_rect` | `texture`、`rect`、`tile`、`modulate`、`transpose` |
+| `texture_rect_region` | `texture`、`rect`、`src`、`modulate`、`transpose`、`clip_uv` |
+| `msdf_texture_rect_region` | `texture`、`rect`、`src`、`modulate`、`outline`、`pixel_range`、`scale` |
+| `lcd_texture_rect_region` | `texture`、`rect`、`src`、`modulate` |
+| `rounded_box` | `rect`、`radii`、`borders`、`fill`、`border`、`draw_center`、`aa` |
+| `shadow` | `rect`、`radii`、`color`、`size` |
+| `nine_patch` | `texture`、`rect`、`src`、`margins`、`modulate`、水平及垂直方向的 `axis` 模式、`draw_center` |
+| `gradient` | `shape`、`rect`、`params`、`from`、`to` |
+| `glyph` | `texture`、`rect`、`src`、`color` |
+| `style_box` | `style_box`、`rect` |
+
+轴向模式为 `stretch`、`tile` 和 `tile_fit`。渐变形状为 `linear`、`radial` 和 `conic`，参数依次为起点和终点、中心和半径、中心和起始角度。颜色列表可为空（白色），可为整个形状指定一种颜色，也可逐点指定颜色，`multiline` 可逐段指定颜色。提供纹理坐标时，每个点对应一对坐标。
+'''
+source = "946077e6d2f8d34b"
+
+["luna-ui::UiEmitRequest"]
+summary = "要求 UI 追加一条可带负载字节的事件。"
+details = '''
+系统在 Update 阶段发送这条记录。UI 在 PostUpdate 阶段布局前读取记录，填入 `seq` 和 `frame`，然后追加带请求负载的 `luna-ui::UiEvent`。来源实体必须存在，种类必须是有名称的符号。通道保留 8192 条请求和 1 MiB 负载字节。
+'''
+source = "428433e6f8bb962d"
+
 ["luna-ui::UiHandledInput"]
 summary = "`luna-ui::UiHandledInput` 通道的一条记录：游戏在 UI 路由 `luna-platform-module::InputEvent` 记录 `seq` 之前已经处理了它。"
 keywords = ["已处理输入", "输入拦截"]
@@ -547,22 +595,6 @@ summary = "布局之后应用的旋转（弧度）、缩放和轴心；从不改
 keywords = ["节点变换", "旋转缩放"]
 source = "5afa05aafc954640"
 
-["luna-ui::UiVideo"]
-summary = "视频播放器（Godot 的 `VideoStreamPlayer`）：播放 `stream`，并显示它在播放位置 `position`（秒）的帧 `texture`。"
-keywords = ["视频播放器", "播放视频", "过场动画"]
-details = '''
-视频播放器（Godot 的 `VideoStreamPlayer`）：播放 `stream`，并显示它在 `position`（秒）的帧 `texture`，按纹理的尺寸显示，设置 `expand` 时铺满整个节点；不设置 `expand` 时，纹理的尺寸是节点的最小尺寸。`speed_scale` 缩放播放的推进。`volume_db`、`audio_track`、`buffering_msec` 和 `bus`（一个符号）为音频模块保存。`luna.ui` 为图像序列写入 `texture`，并写入 `in_tree`、`ran` 和 `at`（它的播放状态）。播放即数据：`playing` 为 true 时从 `position` 开始播放（第一帧不推进），为 false 时停在那里；写入 `position` 即跳转。播到结尾时，播放器停在总长度处并发出 `finished`，设置 `looping` 时则从 0 重新开始。离开它的树会停止并倒回开头；进入一棵树时，如果设置了 `autoplay` 且有流，就开始播放。
-'''
-source = "f2b738105549b11d"
-
-["luna-ui::UiVideoStream"]
-summary = "长 `length` 秒的视频流；有 blob `luna-ui::frames` 时是每秒 `fps` 帧的图像序列。"
-keywords = ["视频流", "图像序列", "序列帧"]
-details = '''
-长 `length` 秒的视频流。有 blob `luna-ui::frames`（以小端序 `u64` 实体位表示存放的纹理实体）时，它是每秒 `fps` 帧的图像序列：`luna.ui` 写入它的 `length` 以及每个播放器显示的帧。解码器模块自己写入 `length` 和播放器的 `texture`。
-'''
-source = "581087ba91c0fa54"
-
 ["luna-ui::UiWindow"]
 summary = "嵌入式窗口（类型为 1 的根节点）：以屏幕逻辑单位计的位置和尺寸、限制（0 = 没有）、`flags`。"
 keywords = ["嵌入式窗口", "子窗口", "窗口大小"]
@@ -637,6 +669,36 @@ details = '''
 '''
 source = "9b7207c0f3b0c305"
 
+["luna.ui.api.v1.draw_set"]
+summary = "编码来源实体 blob 中的 JSON 绘制列表并替换节点的自定义绘制。"
+details = '''
+在 `blob` 中传入 blob id，在 `source` 中传入其实体。blob 包含与 `luna-ui::UiDrawRequest` 通道相同的 UTF-8 JSON 绘制对象数组。空数组清除绘制。格式不正确的列表返回 `INVALID` 并保留原有绘制。节点、blob 或被引用的实体不存在时返回 `NOT_FOUND`。
+'''
+source = "1bce17d68f27b6b1"
+
+["luna.ui.api.v1.event_emit"]
+summary = "向 UI 事件通道追加一条事件并返回序号。"
+details = '''
+传入事件种类的符号、原因和来源。条目、另一实体、数字参数和负载均可省略。要复制负载字节，请在 `payload_blob` 中传入 blob id，在 `payload_node` 中传入其实体。UI 在追加事件时填入 `seq` 和 `frame`。负载最多 1 MiB。来源或负载 blob 不存在时返回 `NOT_FOUND`。种类符号未知或负载超限时返回 `INVALID`。
+'''
+source = "ad1ec162350b5643"
+
+["luna.ui.api.v1.event_queue"]
+summary = "将不带负载的事件入队，在 PostUpdate 阶段结束时发出。"
+details = '''
+每个来源和种类的原因取自首次调用。UI 按树顺序为每一对发出一条事件，来源在刷新前已被销毁时跳过。来源不存在时返回 `NOT_FOUND`。种类符号未知时返回 `INVALID`。
+'''
+source = "937b7d95f4ce146f"
+
+["luna.ui.api.v1.theme_resolve"]
+summary = "依据节点覆盖项、主题类型和继承的主题解析主题条目。"
+details = '''
+传入 `item` 符号，`theme_type` 为 0 时使用节点自己的类型。根据 `data_type` 读取输出。0（颜色）读取 `color`，1（常量）和 3（字号）读取 `value`，2（字体）、4（图标）和 5（样式框）读取 `entity`。未找到条目时使用主题的后备值。
+
+从块系统调用时，系统声明读取 `UiNode`、`UiStyle`、`UiWindow`、`UiSettings`、`UiTheme`、`UiThemeFallbacks` 和 `Hierarchy`，并读取 blob `luna-ui::theme_items`、`luna-ui::theme_overrides` 和 `luna-ui::theme_variations`。
+'''
+source = "8d9677e94ab34c51"
+
 ["luna.ui.api.v1.range_set"]
 summary = "设置数值控件 `node`（任何带 `luna-ui::UiRange` 的 UI 节点）及与它共享范围的控件的值，按范围的规则吸附、取整和限制。"
 keywords = ["设置数值", "范围值", "滑动条数值"]
@@ -663,7 +725,7 @@ summary = "如果 `node` 持有键盘焦点，就把焦点从它那里拿走；`
 keywords = ["释放焦点", "失去焦点"]
 source = "e02b4e6484a5c850"
 
-["luna.ui.line_edit.v2.edit"]
+["luna.ui.line_edit.v1.edit"]
 summary = "让单行文本框进入编辑模式（`edit` 为 1，获取焦点和输入法）或退出编辑模式（0）。"
 keywords = ["编辑模式", "进入编辑", "输入框编辑"]
 details = '''
@@ -671,7 +733,7 @@ details = '''
 '''
 source = "126d7c1d769a7689"
 
-["luna.ui.line_edit.v2.menu_option"]
+["luna.ui.line_edit.v1.menu_option"]
 summary = "执行单行文本框的上下文菜单动作：0 剪切，1 复制，2 粘贴，3 清空，4 全选，5 撤销，6 重做。"
 keywords = ["剪切复制粘贴", "右键菜单", "输入框菜单"]
 details = '''
@@ -679,7 +741,7 @@ details = '''
 '''
 source = "398ef073f5eba525"
 
-["luna.ui.line_edit.v2.select"]
+["luna.ui.line_edit.v1.select"]
 summary = "选中单行文本框的第 `from`..`to` 个字符（0、0 取消选择；`to` 小于 0 表示末尾）。"
 keywords = ["选中文字", "输入框选区"]
 details = '''
@@ -687,7 +749,7 @@ details = '''
 '''
 source = "4ae188a76cbce90d"
 
-["luna.ui.menu.v2.activate_item"]
+["luna.ui.menu.v1.activate_item"]
 summary = "像点击或 `ui_accept` 那样激活弹出菜单 `menu` 的第 `index` 项：菜单隐藏，然后菜单发出 `id_pressed`。"
 keywords = ["激活菜单项", "点击菜单项"]
 details = '''
@@ -695,7 +757,7 @@ details = '''
 '''
 source = "aed98746f647ccdb"
 
-["luna.ui.menu.v2.set_focused_item"]
+["luna.ui.menu.v1.set_focused_item"]
 summary = "高亮弹出菜单 `menu` 的第 `index` 项（-1 清除高亮），不发出事件。"
 keywords = ["高亮菜单项", "菜单焦点"]
 details = '''
@@ -703,7 +765,7 @@ details = '''
 '''
 source = "9f96dabf99668b5d"
 
-["luna.ui.menu.v2.show_popup"]
+["luna.ui.menu.v1.show_popup"]
 summary = "在弹出菜单 `node` 自己的位置显示它，大小由内容决定。"
 keywords = ["弹出菜单", "打开菜单"]
 details = '''
@@ -791,7 +853,7 @@ details = '''
 '''
 source = "67f92d9dd1add10b"
 
-["luna.ui.text_edit.v2.action"]
+["luna.ui.text_edit.v1.action"]
 summary = "在多行文本框上执行一个编辑动作：撤销、重做、历史、选择、下一个匹配项、上方或下方的文本光标、清空。"
 keywords = ["撤销重做", "编辑动作", "多光标"]
 details = '''
@@ -799,7 +861,7 @@ details = '''
 '''
 source = "afb37e442d83c476"
 
-["luna.ui.text_edit.v2.add_caret"]
+["luna.ui.text_edit.v1.add_caret"]
 summary = "在多行文本框的某行某列添加一个文本光标并返回它的下标（那里已有文本光标或选区时为 -1）。"
 keywords = ["添加光标", "多光标编辑"]
 details = '''
@@ -807,7 +869,7 @@ details = '''
 '''
 source = "66dd1b6a93f145f2"
 
-["luna.ui.text_edit.v2.clipboard"]
+["luna.ui.text_edit.v1.clipboard"]
 summary = "像按键那样用每个文本光标在多行文本框 `node` 上执行剪贴板操作 `op`。"
 keywords = ["剪切粘贴", "复制文字", "粘贴主选区"]
 details = '''
@@ -815,7 +877,7 @@ details = '''
 '''
 source = "ace4f08abe8e610c"
 
-["luna.ui.text_edit.v2.remove_text"]
+["luna.ui.text_edit.v1.remove_text"]
 summary = "作为一个可撤销的步骤删除多行文本框中的一段文字；其中的文本光标移到它的起点，其后的文本光标向前移。"
 keywords = ["删除文字", "删除文本范围"]
 details = '''
@@ -823,7 +885,7 @@ details = '''
 '''
 source = "018e1199cd2a2f9f"
 
-["luna.ui.text_edit.v2.select"]
+["luna.ui.text_edit.v1.select"]
 summary = "用多行文本框的一个文本光标从起点选到光标位置（限制在文字之内；两者重合时不选中）。"
 keywords = ["选中文本", "设置选区"]
 details = '''
@@ -958,3 +1020,10 @@ details = '''
 '''
 examples.1.title = "最后一帧的计数器"
 source = "15849c6bfe8d04bf"
+
+["luna-ui::UiMenuAccelerators"]
+summary = "在弹出菜单关闭时处理快捷键。"
+details = '''
+把这个组件加到弹出菜单，并把 `UiWindow.owner` 指向拥有该菜单的可见控件。即使菜单关闭，已启用的菜单项及其子菜单也能处理键盘和手柄快捷键。设置 `disabled` 后，快捷键不再通过拥有菜单的控件路由。`luna.ui_kit` 的菜单按钮和选项按钮会将此组件加到它们的 `popup` 部件。
+'''
+source = "e92095106aa4c13c"

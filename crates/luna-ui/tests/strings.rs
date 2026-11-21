@@ -177,7 +177,7 @@ fn shortcut_key_names_come_from_the_tables() {
 
 const OURS: &[&str] = &["Store game", "abc", "hello", "all of it"];
 
-/// The context menus, shortcut labels, progress percentage and video states.
+/// The context menus, shortcut labels and progress percentage.
 fn every_widget(language: &str) -> UiTestApp {
     use luna_platform::MouseButton::Right;
     let mut ui = ui_in(language);
@@ -209,11 +209,6 @@ fn every_widget(language: &str) -> UiTestApp {
 
     let bar = spawn(w, "progress_bar", Some(root)).unwrap();
     set_value(w, bar, 50.0).unwrap();
-    for (playing, paused) in [(false, false), (true, false), (true, true)] {
-        let v = spawn(w, "video_player", Some(root)).unwrap();
-        let p = w.get_mut::<widgets::video::UiVideo>(v).unwrap();
-        (p.playing, p.paused) = (playing, paused);
-    }
     ui.step();
     ui.step();
     ui
@@ -272,7 +267,7 @@ fn no_built_in_english_shows_or_is_announced_in_chinese() {
         english_said.is_empty(),
         "shown or announced in English: {english_said:?}"
     );
-    for chinese in ["全选", "Ctrl+Shift+Alt+Meta+S", "已停止", "50%"] {
+    for chinese in ["全选", "Ctrl+Shift+Alt+Meta+S", "50%"] {
         assert!(
             said.iter().any(|s| s == chinese),
             "{chinese} is said: {said:?}"
@@ -312,98 +307,4 @@ fn en_xa_reaches_every_built_in_string() {
         unaccented.is_empty(),
         "built-in text outside the tables: {unaccented:?}"
     );
-}
-
-/// The UI harness with `luna.i18n` over a project whose English table names a stopped video
-/// player's state `word`, read again every millisecond; a video player and a label under the
-/// screen root, and a reader's copy of the tree. Returns the harness, the project's root, the
-/// player and the reader's copy.
-fn reader_over_a_table(word: &str) -> (UiTestApp, std::path::PathBuf, Entity, a11y::A11yTree) {
-    let root = std::env::temp_dir().join(format!("luna-strings-{word}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(root.join("strings")).unwrap();
-    write_table(&root, word);
-    luna_i18n::testing::set_system_languages(&["en-US"]);
-    let mut ui = UiTestApp::new();
-    ui.app.add_module(I18nModule::default()).unwrap();
-    ui.app.add_module(luna_scene::SceneModule).unwrap();
-    let assets = luna_scene::AssetsModule::new(root.to_str().unwrap());
-    ui.app.add_module(assets).unwrap();
-    // Set before the first frame, whose watch would otherwise wait the default interval.
-    let s = ui.app.registry.find_singleton(luna_scene::ASSETS).unwrap();
-    ui.get_mut::<luna_scene::AssetSettings>(s).watch_ms = 1;
-    let screen = ui.root;
-    let video = ui.spawn("video_player", screen);
-    let label = ui.spawn("label", screen);
-    text::set_text(ui.registry(), label, "Credits");
-    ui.step();
-    let services = luna_platform_module::services(ui.registry()).unwrap();
-    services.activate_a11y();
-    ui.input(vec![]);
-    let mut mirror = a11y::A11yTree::default();
-    for u in services.take_a11y_updates() {
-        mirror.apply(u);
-    }
-    assert_eq!(mirror.node(video).value(), Some(word));
-    (ui, root, video, mirror)
-}
-
-fn write_table(root: &std::path::Path, word: &str) {
-    let table = format!("[ui.a11y.video.stopped]\ntext = \"{word}\"\n");
-    std::fs::write(root.join("strings/en.strings"), table).unwrap();
-}
-
-/// Two frames after the watch's interval.
-fn two_frames(ui: &mut UiTestApp) {
-    std::thread::sleep(std::time::Duration::from_millis(5));
-    ui.step();
-    ui.step();
-}
-
-#[test]
-fn a_reader_hears_the_words_of_a_table_replaced_while_the_language_stays() {
-    let (mut ui, root, video, mut mirror) = reader_over_a_table("stopped");
-    let services = luna_platform_module::services(ui.registry()).unwrap();
-    write_table(&root, "halted");
-    two_frames(&mut ui);
-    let updates = services.take_a11y_updates();
-    let sent: Vec<a11y::accesskit::NodeId> = updates
-        .iter()
-        .flat_map(|u| u.nodes.iter().map(|n| n.0))
-        .collect();
-    assert_eq!(
-        sent,
-        [a11y::node_id(video)],
-        "only the node whose words changed"
-    );
-    for u in updates {
-        mirror.apply(u);
-    }
-    assert_eq!(mirror.node(video).value(), Some("halted"));
-    assert_eq!(
-        mirror,
-        ui.a11y_tree(),
-        "the reader holds what the UI says now"
-    );
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn a_reader_is_sent_nothing_without_a_table_change_or_a_switch() {
-    let (mut ui, root, _, _) = reader_over_a_table("still");
-    let services = luna_platform_module::services(ui.registry()).unwrap();
-    for _ in 0..4 {
-        std::thread::sleep(std::time::Duration::from_millis(2));
-        ui.step();
-        let stats = ui.app.invoke("ui.stats", serde_json::json!({})).unwrap();
-        assert_eq!(
-            stats["a11y"]["described"], 0,
-            "an unchanged frame describes no node again: {stats:#}"
-        );
-    }
-    assert!(
-        services.take_a11y_updates().is_empty(),
-        "an unchanged frame sends nothing"
-    );
-    std::fs::remove_dir_all(root).unwrap();
 }

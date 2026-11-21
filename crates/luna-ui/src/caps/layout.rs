@@ -29,6 +29,7 @@ fn arranger_json(w: &Registry, a: &Arranger) -> Value {
         Arranger::Flow(f) => json!({"flow": reflected(w, &f.flow), "separation": f.sep}),
         Arranger::Grid(g) => json!({"grid": {"columns": g.columns, "separation": g.sep}}),
         Arranger::Menu(m) => json!({"menu": {"panel": m.panel, "min": m.min}}),
+        Arranger::Registered(s) => json!({"registered": w.symbol_name(luna_ecs::Symbol(*s))}),
         Arranger::Scroll(s) => {
             json!({"scroll": {"modes": s.modes, "margins": s.margins, "scroll": s.scroll}})
         }
@@ -46,7 +47,13 @@ fn explain(app: &mut App, args: Value) -> Result<Value, CapError> {
         .get::<UiNode>(e)
         .is_some_and(|n| n.flags & NODE_TOP_LEVEL != 0);
     let (placed_by, slot, rounding) = match layout::slot_of(w, e) {
-        Some((a, slot)) => (a.name(), Some(rect_json(&slot)), a.rounding()),
+        Some((a, slot)) => {
+            let name = match a {
+                Arranger::Registered(s) => w.symbol_name(luna_ecs::Symbol(s)).unwrap_or(a.name()),
+                _ => a.name(),
+            };
+            (name, Some(rect_json(&slot)), a.rounding())
+        }
         None if parent.is_none() => ("root", None, "the root's logical size"),
         None => (
             "anchors",

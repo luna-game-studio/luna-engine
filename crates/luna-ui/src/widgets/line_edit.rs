@@ -173,43 +173,52 @@ component! {
 }
 
 component! {
-    /// Input of `luna.ui.line_edit.v2` `select`.
+    /// Input of `luna.ui.line_edit.v1` `select`.
     #[derive(Default)]
     pub struct LineEditSelect { pub node: Option<Entity>, pub from: i32, pub to: i32 }
 }
 
 component! {
-    /// Input of `luna.ui.line_edit.v2` `edit`.
+    /// Input of `luna.ui.line_edit.v1` `edit`.
     #[derive(Default)]
     pub struct LineEditEdit { pub node: Option<Entity>, pub edit: u32 }
 }
 
 component! {
-    /// Input of `luna.ui.line_edit.v2` `menu_option`.
+    /// Input of `luna.ui.line_edit.v1` `menu_option`.
     #[derive(Default)]
     pub struct LineEditMenu { pub node: Option<Entity>, pub option: u32 }
 }
 
 component! {
-    /// Output of the `luna.ui.line_edit.v2` entries.
+    /// Output of the `luna.ui.line_edit.v1` entries.
     #[derive(Default)]
     pub struct LineEditDone {}
 }
 
+component! {
+    /// Retained ABI input of `luna.ui.line_edit.v1` `spin_box_apply`.
+    #[derive(Default)]
+    pub struct SpinBoxApply { pub node: Option<Entity> }
+}
+
 luna_app::api! {
-    /// Typed calls into `luna.ui.line_edit.v2`: selection, edit mode, the context menu's
+    /// Typed calls into `luna.ui.line_edit.v1`: selection, edit mode, the context menu's
     /// actions from any module.
-    pub mod line_edit_api = "luna.ui.line_edit.v2", minor 0 {
+    pub mod line_edit_api = "luna.ui.line_edit.v1", minor 0 {
         0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
             fn select(LineEditSelect) -> LineEditDone;
         1 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
             fn edit(LineEditEdit) -> LineEditDone;
         2 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
             fn menu_option(LineEditMenu) -> LineEditDone;
+        3 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            #[deprecated(note = "Use the spin box in luna.ui_kit.")]
+            fn spin_box_apply(SpinBoxApply) -> LineEditDone;
     }
 }
 
-/// Provides `luna.ui.line_edit.v2`.
+/// Provides `luna.ui.line_edit.v1`.
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
     ctx.provide(line_edit_api::table(), entry)
 }
@@ -270,6 +279,7 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
                 None => NOT_FOUND,
             }
         }
+        3 => return NOT_FOUND,
         _ => return INVALID,
     };
     if done != OK {
@@ -566,9 +576,10 @@ fn emit_text(registry: &mut Registry, e: Entity, kind: &str, cause: u32, text: &
     emit(registry, ev, text.as_bytes());
 }
 
-fn toggled(registry: &mut Registry, e: Entity, on: bool, cause: u32) {
+// i0 is edit mode; i1 distinguishes an explicit cancel from submit and focus loss.
+fn toggled(registry: &mut Registry, e: Entity, on: bool, canceled: bool, cause: u32) {
     let mut ev = event(registry, "editing_toggled", cause, e);
-    ev.i[0] = on as i64;
+    ev.i = [i64::from(on), i64::from(canceled)];
     emit(registry, ev, &[]);
 }
 
@@ -657,7 +668,7 @@ fn edit_reported(registry: &mut Registry, e: Entity, cause: u32) {
         return;
     }
     if start_editing(registry, e) {
-        toggled(registry, e, true, cause);
+        toggled(registry, e, true, false, cause);
     }
 }
 
@@ -708,7 +719,7 @@ pub(crate) fn focus_entered(registry: &mut Registry, e: Entity, cause: u32) {
             .is_some_and(|a| a.pressed != 0)
     });
     if !by_arrow && start_editing(registry, e) {
-        toggled(registry, e, true, cause);
+        toggled(registry, e, true, false, cause);
     }
 }
 
@@ -720,7 +731,7 @@ pub(crate) fn focus_exited(registry: &mut Registry, e: Entity, cause: u32) {
     };
     if te.editing {
         unedit(registry, e);
-        toggled(registry, e, false, cause);
+        toggled(registry, e, false, false, cause);
     } else if te.deselect_on_focus_loss && !le.drag_attempt {
         deselect(registry, e);
     }
@@ -1398,7 +1409,7 @@ pub(crate) fn sync(registry: &mut Registry) {
         let te = *registry.get::<UiTextEdit>(e).unwrap();
         if te.editing && !te.editable {
             unedit(registry, e);
-            toggled(registry, e, false, CAUSE_API);
+            toggled(registry, e, false, false, CAUSE_API);
         }
         let Some(b) = load(registry, e) else { continue };
         let empty = b.is_empty() && b.ime().0.is_empty();
@@ -2150,13 +2161,13 @@ pub(crate) fn key(
         emit_text(registry, e, "text_submitted", cause, &text);
         if !le.keep_editing_on_submit && registry.get::<UiTextEdit>(e).is_some_and(|t| t.editing) {
             unedit(registry, e);
-            toggled(registry, e, false, cause);
+            toggled(registry, e, false, false, cause);
         }
         return true;
     }
     if is(registry, "ui_cancel") {
         unedit(registry, e);
-        toggled(registry, e, false, cause);
+        toggled(registry, e, false, true, cause);
         return true;
     }
     if te.shortcut_keys {

@@ -127,3 +127,63 @@ source = "8bcd6475db4784b5"
 [demo.views.video]
 text = "视频播放器"
 source = "e234f243dbf5629b"
+
+[demo.kit.title]
+text = "组合控件"
+source = "d7d1698df1602652"
+
+[demo.kit.quantity]
+text = "数量"
+source = "dcf614a9f29e0ace"
+
+[demo.kit.actions]
+text = "操作"
+source = "aacb3fff18a90d4b"
+
+[demo.kit.primary]
+text = "主面板"
+source = "c1d23887374e430e"
+
+[demo.kit.secondary]
+text = "副面板"
+source = "46e274a86f3c3ad0"
+
+[demo.kit.primary_page]
+text = "第一个标签页的内容"
+source = "ec8b5d6c25ef2d86"
+
+[demo.kit.secondary_page]
+text = "第二个标签页的内容"
+source = "315f0463e38bfc33"
+
+[demo.kit.message]
+text = "显示消息"
+source = "b2686b28c5b7a0e1"
+
+[demo.kit.message_body]
+text = "这个对话框只有一个操作。"
+source = "622340d6d980e0ee"
+
+[demo.kit.confirm]
+text = "确认操作"
+source = "4d4a07e54d92b330"
+
+[demo.kit.confirm_body]
+text = "要应用这些更改吗？"
+source = "206403252072a2ec"
+
+[demo.kit.ok]
+text = "确定"
+source = "923910ae231f594f"
+
+[demo.kit.cancel]
+text = "取消"
+source = "19f374ec0d4e96ff"
+
+[demo.kit.advanced]
+text = "可调整大小的面板"
+source = "2f553566f3793056"
+
+[demo.kit.level]
+text = "示例数值"
+source = "5d9d79c7706a3123"

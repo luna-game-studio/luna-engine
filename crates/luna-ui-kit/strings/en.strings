@@ -1,0 +1,31 @@
+[ui_kit.dialog.ok]
+text = "OK"
+description = "The confirmation button of a kit dialog."
+
+[ui_kit.dialog.cancel]
+text = "Cancel"
+description = "The button that dismisses a confirmation dialog."
+
+[ui_kit.spin_box.increase]
+text = "Increase"
+description = "A screen reader's name for a spin box button that increases the value."
+
+[ui_kit.spin_box.decrease]
+text = "Decrease"
+description = "A screen reader's name for a spin box button that decreases the value."
+
+[ui_kit.tabs.previous]
+text = "Previous tabs"
+description = "A screen reader's name for the tab strip's backward scroll button."
+
+[ui_kit.tabs.more]
+text = "More tabs"
+description = "A screen reader's name for the tab strip's forward scroll button."
+
+[ui_kit.tabs.close]
+text = "Close tab"
+description = "A screen reader's name for a tab's close button."
+
+[ui_kit.split.adjust]
+text = "Adjust split"
+description = "A screen reader's name for a split's draggable divider."

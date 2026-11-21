@@ -63,7 +63,7 @@ component! {
 
 component! {
     /// An internal part of `owner` (a scroll bar of a scroll container), named `part`.
-    pub struct UiPart { pub owner: Option<Entity>, pub part: u32 }
+    pub struct UiPart { pub owner: Option<Entity>, #[symbol] pub part: u32 }
 }
 
 component! {
@@ -184,14 +184,27 @@ component! {
 
 component! {
     /// The widget kind (an interned name).
-    pub struct UiKind { pub kind: u32 }
+    pub struct UiKind { #[symbol] pub kind: u32 }
 }
 
 component! {
-    /// Accessibility overrides: `role` a role name symbol (`a11y::ROLES`; 0 keeps the one the
-    /// node's components give), `live` how changes are spoken (`a11y::LIVE_*`).
+    /// Accessibility overrides for a node. Zero fields use the defaults its components give.
     #[derive(Default)]
-    pub struct UiA11y { pub role: u32, pub live: u8 }
+    pub struct UiA11y {
+        #[symbol] pub role: u32,
+        pub live: u8,
+        pub state: u32,
+        pub actions: u32,
+    }
+}
+
+component! {
+    /// Maps an accessibility role symbol `name` to a standard role symbol `role`.
+    #[derive(Default)]
+    pub struct UiA11yRole {
+        #[symbol] pub name: u32,
+        #[symbol] pub role: u32,
+    }
 }
 
 component! {

@@ -424,10 +424,20 @@ fn every_chinese_character_of_the_tables_is_in_the_packed_font() {
     let (pack, _) = cook_web("demo-web-characters");
     let font = packed_font(&pack, CHINESE_FONT);
     let ui = concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/luna-ui/strings");
+    let kit = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../crates/luna-ui-kit/strings"
+    );
+    let video = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../crates/luna-video/strings"
+    );
     let mut chars: Vec<char> = Vec::new();
     for table in [
         format!("{STRINGS}/zh-CN.strings"),
         format!("{ui}/zh-CN.strings"),
+        format!("{kit}/zh-CN.strings"),
+        format!("{video}/zh-CN.strings"),
     ] {
         let table = std::fs::read_to_string(table).unwrap();
         for (_, m) in messages(&table) {

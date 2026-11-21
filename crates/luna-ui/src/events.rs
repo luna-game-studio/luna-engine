@@ -69,22 +69,35 @@ impl UiEvent {
     }
 }
 
-/// The coalesced events waiting for the end of the frame (part of the module cache):
-/// (node, kind, cause), each pair once, in queue order.
+/// The coalesced events waiting for the end of the frame.
 #[derive(Default)]
 pub(crate) struct Pending {
     list: Vec<(Entity, u32, u32)>,
     queued: std::collections::HashSet<(Entity, u32), luna_ecs::EntityState>,
 }
 
-impl Pending {
-    /// Marks a coalesced event of `kind` from `source`, appended once at the end of the frame.
-    pub fn queue(&mut self, registry: &mut Registry, kind: &str, cause: u32, source: Entity) {
-        let kind = registry.intern(kind).0;
-        if self.queued.insert((source, kind)) {
-            self.list.push((source, kind, cause));
-        }
+pub(crate) static PENDING: luna_app::Slot<Pending> = luna_app::Slot::new();
+pub(crate) const PAYLOAD_BYTES: u32 = 1 << 20;
+
+/// Queues a payload-free event of `kind` from `source` for the end of `PostUpdate`.
+/// The first call per (source, kind) supplies the cause. Returns false if the source is
+/// gone or the UI module is not running.
+pub fn queue(registry: &mut Registry, kind: &str, cause: u32, source: Entity) -> bool {
+    let kind = registry.intern(kind).0;
+    queue_symbol(registry, kind, cause, source)
+}
+
+pub(crate) fn queue_symbol(registry: &Registry, kind: u32, cause: u32, source: Entity) -> bool {
+    let Some(mut pending) = PENDING
+        .write(registry)
+        .filter(|_| registry.contains(source))
+    else {
+        return false;
+    };
+    if pending.queued.insert((source, kind)) {
+        pending.list.push((source, kind, cause));
     }
+    true
 }
 
 /// The `UiEvent` channel (8192 events, 1 MiB of payloads), registered on first use.
@@ -96,7 +109,7 @@ pub fn channel(registry: &mut Registry) -> ChannelId {
         .register_channel(ChannelDesc {
             record: UiEvent::descriptor(),
             capacity: 8192,
-            payload_bytes: 1 << 20,
+            payload_bytes: PAYLOAD_BYTES,
         })
         .expect("the UiEvent record is a valid descriptor")
 }
@@ -141,9 +154,16 @@ pub(crate) fn emit_all(registry: &mut Registry, evs: Vec<UiEvent>) {
 
 /// Appends the coalesced events in tree order (roots, then parents before children). Nodes
 /// outside any root come last.
-pub(crate) fn flush(registry: &mut Registry, pending: &mut Pending) {
+pub(crate) fn flush(registry: &mut Registry) {
+    let Some(mut pending) = PENDING.write(registry) else {
+        return;
+    };
     pending.queued.clear();
-    let mut pending = std::mem::take(&mut pending.list);
+    let events = std::mem::take(&mut pending.list);
+    drop(pending);
+    if events.is_empty() {
+        return;
+    }
     let roots = layout::roots(registry);
     // Each parent's children by sibling position and each parent's path, worked out once.
     let mut positions: luna_ecs::EntityMap<luna_ecs::EntityMap<u32>> = Default::default();
@@ -176,7 +196,7 @@ pub(crate) fn flush(registry: &mut Registry, pending: &mut Pending) {
         }
         path
     };
-    let mut keyed: Vec<_> = pending.drain(..).map(|p| (key(p.0), p)).collect();
+    let mut keyed: Vec<_> = events.into_iter().map(|p| (key(p.0), p)).collect();
     keyed.sort_by(|a, b| a.0.cmp(&b.0));
     for (_, (e, kind, cause)) in keyed {
         if registry.contains(e) {

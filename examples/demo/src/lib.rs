@@ -27,7 +27,7 @@ use luna::luna_platform;
 use luna::luna_renderer::{RendererConfig, RendererModule};
 #[cfg(not(target_arch = "wasm32"))]
 use luna::luna_scene::SOURCE_BLOB;
-use luna::luna_ui::UiVideo;
+use luna::luna_video::UiVideo;
 use luna::{AddLinked, App, ModuleError, Plugin, Project};
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::json;
@@ -108,6 +108,12 @@ fn app_of(project: &Project, renderer: RendererConfig) -> App {
 /// The game's own modules: the `demo` plugin, which natively also imports the sources its
 /// binary carries, so the main scene finds them; in the browser they come from the pack.
 fn add_demo(app: &mut App) -> Result<(), ModuleError> {
+    let kit = luna::luna_ui_kit::UI_KIT;
+    if app.module(kit).is_some() {
+        app.enable_module(kit)?;
+    } else {
+        app.add_module(luna::luna_ui_kit::UiKitModule)?;
+    }
     let demo = Plugin::new("demo").with(CameraModule).with(BodiesModule);
     app.add_plugin(demo.with(UiPanelModule))?;
     #[cfg(not(target_arch = "wasm32"))]

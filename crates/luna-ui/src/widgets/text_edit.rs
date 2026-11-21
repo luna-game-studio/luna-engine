@@ -19,7 +19,7 @@ use luna_text::{
 };
 
 use super::line_edit::{CURSOR_IBEAM, UiTextEdit};
-use crate::events::{CAUSE_API, Pending, emit, event};
+use crate::events::{CAUSE_API, emit, event, queue};
 use crate::text::TEXT_BLOB;
 use crate::*;
 
@@ -168,7 +168,7 @@ impl Default for UiTextArea {
 }
 
 component! {
-    /// Input of `luna.ui.text_edit.v2` `select`.
+    /// Input of `luna.ui.text_edit.v1` `select`.
     #[derive(Default)]
     pub struct TextEditSelect {
         pub node: Option<Entity>,
@@ -181,20 +181,20 @@ component! {
 }
 
 component! {
-    /// Input of `luna.ui.text_edit.v2` `add_caret`.
+    /// Input of `luna.ui.text_edit.v1` `add_caret`.
     #[derive(Default)]
     pub struct TextEditAddCaret { pub node: Option<Entity>, pub line: i32, pub column: i32 }
 }
 
 component! {
-    /// Output of `luna.ui.text_edit.v2` `add_caret`: the new caret's index, -1 when none was
+    /// Output of `luna.ui.text_edit.v1` `add_caret`: the new caret's index, -1 when none was
     /// added.
     #[derive(Default)]
     pub struct TextEditCaretIndex { pub index: i32 }
 }
 
 component! {
-    /// Input of `luna.ui.text_edit.v2` `remove_text`.
+    /// Input of `luna.ui.text_edit.v1` `remove_text`.
     #[derive(Default)]
     pub struct TextEditRange {
         pub node: Option<Entity>,
@@ -206,13 +206,13 @@ component! {
 }
 
 component! {
-    /// Input of `luna.ui.text_edit.v2` `action`.
+    /// Input of `luna.ui.text_edit.v1` `action`.
     #[derive(Default)]
     pub struct TextEditAction { pub node: Option<Entity>, pub action: u32 }
 }
 
 component! {
-    /// Input of `luna.ui.text_edit.v2` `clipboard`: `op` is a `CLIPBOARD_*` operation.
+    /// Input of `luna.ui.text_edit.v1` `clipboard`: `op` is a `CLIPBOARD_*` operation.
     #[derive(Default)]
     pub struct TextEditClipboard { pub node: Option<Entity>, pub op: u32 }
 }
@@ -224,15 +224,39 @@ pub const CLIPBOARD_PASTE: u32 = 2;
 pub const CLIPBOARD_PASTE_PRIMARY: u32 = 3;
 
 component! {
-    /// Output of the `luna.ui.text_edit.v2` entries that return nothing.
+    /// Output of the `luna.ui.text_edit.v1` entries that return nothing.
     #[derive(Default)]
     pub struct TextEditDone {}
 }
 
+component! {
+    /// Retained ABI input of `luna.ui.text_edit.v1` `remove_gutter`.
+    #[derive(Default)]
+    pub struct TextEditGutter { pub node: Option<Entity>, pub gutter: i32 }
+}
+
+component! {
+    /// Retained ABI input of `luna.ui.text_edit.v1` `add_gutter`.
+    #[derive(Default)]
+    pub struct TextEditGutterAt { pub node: Option<Entity>, pub at: i32 }
+}
+
+component! {
+    /// Retained ABI output of `luna.ui.text_edit.v1` `add_gutter`: the new gutter's index.
+    #[derive(Default)]
+    pub struct TextEditGutterIndex { pub index: i32 }
+}
+
+component! {
+    /// Retained ABI input of `luna.ui.text_edit.v1` `merge_gutters`.
+    #[derive(Default)]
+    pub struct TextEditLines { pub node: Option<Entity>, pub from_line: i32, pub to_line: i32 }
+}
+
 luna_app::api! {
-    /// Typed calls into `luna.ui.text_edit.v2`: selections, carets, removing text and the
+    /// Typed calls into `luna.ui.text_edit.v1`: selections, carets, removing text and the
     /// editing actions from any module.
-    pub mod text_edit_api = "luna.ui.text_edit.v2", minor 0 {
+    pub mod text_edit_api = "luna.ui.text_edit.v1", minor 1 {
         0 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
             fn select(TextEditSelect) -> TextEditDone;
         1 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
@@ -241,12 +265,21 @@ luna_app::api! {
             fn remove_text(TextEditRange) -> TextEditDone;
         3 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
             fn action(TextEditAction) -> TextEditDone;
-        4 => #[since(0)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+        4 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND)]
+            #[deprecated(note = "Text edits have no gutters.")]
+            fn add_gutter(TextEditGutterAt) -> TextEditGutterIndex;
+        5 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            #[deprecated(note = "Text edits have no gutters.")]
+            fn remove_gutter(TextEditGutter) -> TextEditDone;
+        6 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
+            #[deprecated(note = "Text edits have no gutters.")]
+            fn merge_gutters(TextEditLines) -> TextEditDone;
+        7 => #[since(1)] #[thread(exclusive)] #[status(OK, NOT_FOUND, INVALID)]
             fn clipboard(TextEditClipboard) -> TextEditDone;
     }
 }
 
-/// Provides `luna.ui.text_edit.v2`.
+/// Provides `luna.ui.text_edit.v1`.
 pub(crate) fn provide(ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
     ctx.provide(text_edit_api::table(), entry)
 }
@@ -304,7 +337,8 @@ fn entry(call: &mut luna_app::ApiCall) -> i32 {
                 return INVALID;
             }
         }
-        4 => {
+        4..=6 => return NOT_FOUND,
+        7 => {
             let (i, w, e) = input!(TextEditClipboard);
             match i.op {
                 CLIPBOARD_CUT => keys::cut(w, e, CAUSE_API),
@@ -733,14 +767,14 @@ pub(crate) fn sync(registry: &mut Registry) {
 }
 
 /// At the end of the frame: queues the text edits' coalesced events.
-pub(crate) fn flush(registry: &mut Registry, pending: &mut Pending) {
+pub(crate) fn flush(registry: &mut Registry) {
     let Some(mut areas) = AREAS.write(registry) else {
         return;
     };
     let queued = std::mem::take(&mut areas.pending);
     drop(areas);
     for (e, kind) in queued {
-        pending.queue(registry, kind, CAUSE_API, e);
+        queue(registry, kind, CAUSE_API, e);
     }
 }
 

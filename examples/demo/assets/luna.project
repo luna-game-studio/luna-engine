@@ -14,6 +14,7 @@ modules = [
     "luna.physics",
     "luna.physics_hair",
     "luna.ui",
+    "luna.ui_kit",
     "luna.ui_import",
     "luna.video",
     "luna.script",

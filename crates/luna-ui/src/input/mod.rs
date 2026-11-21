@@ -56,8 +56,9 @@ pub use handled::{UiHandledInput, handled_channel, set_input_as_handled};
 pub(crate) use hit::local as local_point;
 pub use hit::{
     MOUSE_BEHAVIOR_DISABLED, MOUSE_BEHAVIOR_ENABLED, MOUSE_BEHAVIOR_INHERITED, find_control,
+    shown_in,
 };
-pub(crate) use hit::{find_in as find_in_root, has_point, own as own_hits, shown_in};
+pub(crate) use hit::{find_in as find_in_root, has_point, own as own_hits};
 pub use keys::CONSUMES;
 pub(crate) use keys::{action_matches, device_event, key_cause};
 pub use nav::{
@@ -149,6 +150,26 @@ pub(crate) struct Router {
     tooltip: tooltip::Tooltip,
     /// The OS window the records come from (`NativeWindow` entity bits; 0 the main window).
     source: u64,
+}
+
+/// Tests a routed keyboard or gamepad record against an enabled action's bindings.
+/// With `exact`, a keyboard binding must match the record's modifiers exactly.
+pub fn input_matches(
+    registry: &mut Registry,
+    record: &InputEvent,
+    name: &str,
+    exact: bool,
+) -> bool {
+    let Some(device) = keys::device_event(registry, record) else {
+        return false;
+    };
+    keys::action_matches(
+        registry,
+        name,
+        &device,
+        exact,
+        luna_platform::command_is_meta(),
+    )
 }
 
 fn cause_of(r: &InputEvent) -> u32 {

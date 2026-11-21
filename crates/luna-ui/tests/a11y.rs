@@ -221,6 +221,7 @@ fn a11y_overrides_name_describe_and_recast_a_node() {
         (UiA11y {
             role: region,
             live: a11y::LIVE_POLITE,
+            ..UiA11y::default()
         },),
     );
     ui.step();
@@ -510,20 +511,6 @@ fn the_keyboard_drag_key_is_used_up() {
 // Later widgets.
 
 #[test]
-fn a_video_player_tells_whether_it_plays() {
-    let mut ui = UiTestApp::new();
-    let p = spawn(&mut ui, "video_player", "");
-    let n = node(&mut ui, p);
-    assert_eq!((n.role(), n.value()), (Role::Video, Some("stopped")));
-    ui.get_mut::<UiVideo>(p).playing = true;
-    ui.step();
-    assert_eq!(node(&mut ui, p).value(), Some("playing"));
-    ui.get_mut::<UiVideo>(p).paused = true;
-    ui.step();
-    assert_eq!(node(&mut ui, p).value(), Some("paused"));
-}
-
-#[test]
 fn a_sub_viewport_host_holds_the_root_it_shows() {
     let mut ui = UiTestApp::new();
     let h = spawn(&mut ui, "sub_viewport_container", "");
@@ -580,4 +567,72 @@ fn text_edits_show_their_lines_and_main_caret_and_take_reader_edits() {
     assert!(node(&mut ui, area).is_read_only());
     act(&mut ui, area, "set_value", value("no"));
     assert_eq!(text::text(ui.registry(), area), "a\nb");
+}
+
+#[test]
+fn a_custom_node_announces_its_data_defined_role_state_and_actions() {
+    let mut ui = UiTestApp::new();
+    let e = spawn(&mut ui, "control", "");
+    let w = ui.registry();
+    let name = w.intern("game.quality").0;
+    let check = w.intern("check_box").0;
+    let alias = w.spawn((UiA11yRole { name, role: check },));
+    a11y::set_name(w, e, "Quality");
+    w.insert(
+        e,
+        (UiA11y {
+            role: name,
+            state: a11y::STATE_CHECKED | a11y::STATE_EXPANDED,
+            actions: a11y::ACTION_CLICK | a11y::ACTION_SET_SCROLL_OFFSET,
+            ..UiA11y::default()
+        },),
+    );
+    ui.step();
+    let mut mirror = attach(&mut ui);
+    let n = mirror.node(e);
+    assert_eq!(n.role(), Role::CheckBox);
+    assert_eq!(n.label(), Some("Quality"));
+    assert_eq!(n.toggled(), Some(Toggled::True));
+    assert_eq!(n.is_expanded(), Some(true));
+    assert!(n.supports_action(Action::Click));
+    assert!(n.supports_action(Action::SetScrollOffset));
+
+    let switch = ui.registry().intern("check_button").0;
+    ui.get_mut::<UiA11yRole>(alias).role = switch;
+    ui.get_mut::<UiA11y>(e).state = a11y::STATE_UNCHECKED | a11y::STATE_COLLAPSED;
+    ui.step();
+    for update in services(&mut ui).take_a11y_updates() {
+        mirror.apply(update);
+    }
+    let n = mirror.node(e);
+    assert_eq!(n.role(), Role::Switch);
+    assert_eq!(n.toggled(), Some(Toggled::False));
+    assert_eq!(n.is_expanded(), Some(false));
+
+    ui.events();
+    act(
+        &mut ui,
+        e,
+        "set_scroll_offset",
+        A11yData::Point { x: 3.0, y: 17.0 },
+    );
+    let action = ui.registry().symbol("set_scroll_offset").unwrap().0;
+    let received = ui.events();
+    let (event, payload) = received
+        .iter()
+        .find(|(ev, _)| ev.source == Some(e) && ui.kind_name(ev.kind) == "action")
+        .unwrap();
+    assert_eq!(event.cause, events::CAUSE_ACCESSIBILITY);
+    assert_eq!(event.i[0], i64::from(action));
+    assert_eq!(event.f[..2], [3.0, 17.0]);
+    assert!(payload.is_empty());
+
+    ui.registry().despawn(alias);
+    ui.step();
+    for update in services(&mut ui).take_a11y_updates() {
+        mirror.apply(update);
+    }
+    assert_eq!(mirror.node(e).role(), Role::GenericContainer);
+    ui.step();
+    assert!(services(&mut ui).take_a11y_updates().is_empty());
 }

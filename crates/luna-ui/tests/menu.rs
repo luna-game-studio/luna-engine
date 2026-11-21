@@ -1,6 +1,6 @@
 //! Popup menus, menu buttons and menu bars: item rows, keyboard and pointer navigation,
 //! activation and hiding, submenus with their timer and safe rect, type-to-search,
-//! and the `luna.ui.menu.v2` table.
+//! and the `luna.ui.menu.v1` table.
 
 use luna_app::App;
 use luna_ecs::Entity;
