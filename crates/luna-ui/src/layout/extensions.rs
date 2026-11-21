@@ -1,19 +1,19 @@
 //! Runtime measures and arrangers.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use luna_ecs::{Entity, EntitySet, Registry, component};
 
 use super::MeasureFn;
 use super::arrangers::{Kid, Me};
-use super::providers::{self, Definitions, UiArrangerDef, known};
+use super::providers::{self, Definitions, UiArrangerDef, UiMeasureDef, known};
 use crate::UiRect;
 
 component! {
     /// Selects an arranger registered under this symbol. Zero leaves the built-in arrangement.
     #[derive(Default)]
-    pub struct UiArranger { pub arranger: u32 }
+    pub struct UiArranger { #[symbol] pub arranger: u32 }
 }
 
 /// One child handed to a registered arranger, with its entity and layout inputs.
@@ -32,11 +32,17 @@ pub struct ArrangerFn {
     pub slots: fn(&Registry, Entity, [f32; 2], &Me, &[ArrangerChild]) -> Vec<UiRect>,
 }
 
+#[derive(Clone, Default)]
+pub(super) struct Measures {
+    linked: HashMap<u32, MeasureFn>,
+    provided: HashMap<u32, UiMeasureDef>,
+}
+
 #[derive(Default)]
 pub(crate) struct Extensions {
-    measures: HashMap<u32, MeasureFn>,
+    measures: Arc<Measures>,
     arrangers: HashMap<u32, ArrangerFn>,
-    foreign: Definitions,
+    provided_arrangers: HashMap<u32, UiArrangerDef>,
     changed: bool,
     invalidated: EntitySet,
 }
@@ -55,7 +61,7 @@ fn with<T>(registry: &Registry, f: impl FnOnce(&mut Extensions) -> T) -> Option<
 pub fn register_measure(registry: &Registry, kind: u32, f: MeasureFn) -> bool {
     known(registry, kind)
         && with(registry, |x| {
-            x.measures.insert(kind, f);
+            Arc::make_mut(&mut x.measures).linked.insert(kind, f);
             x.changed = true;
         })
         .is_some()
@@ -64,7 +70,10 @@ pub fn register_measure(registry: &Registry, kind: u32, f: MeasureFn) -> bool {
 /// Removes a linked measure. The next layout uses the built-in measure again.
 pub fn unregister_measure(registry: &Registry, kind: u32) -> bool {
     with(registry, |x| {
-        let removed = x.measures.remove(&kind).is_some();
+        let removed = Arc::make_mut(&mut x.measures)
+            .linked
+            .remove(&kind)
+            .is_some();
         x.changed |= removed;
         removed
     })
@@ -102,30 +111,40 @@ pub fn invalidate(registry: &Registry, node: Entity) -> bool {
         .is_some()
 }
 
-pub(crate) fn measure(
-    registry: &Registry,
-    kind: u32,
-    node: Entity,
-    width: f32,
-) -> Option<([f32; 2], bool)> {
-    let (linked, foreign) = with(registry, |x| {
-        (
-            x.measures.get(&kind).copied(),
-            x.foreign.measures.get(&kind).copied(),
-        )
-    })?;
-    if let Some(f) = linked {
-        let min = (f.min)(registry, node, width);
-        return super::valid_size(min).then_some((min, f.height_for_width));
+/// Layout takes one shared snapshot for the whole pass.
+pub(super) fn measures(registry: &Registry) -> Option<Arc<Measures>> {
+    with(registry, |x| Arc::clone(&x.measures))
+}
+
+impl Measures {
+    pub fn measure(
+        &self,
+        registry: &Registry,
+        kind: u32,
+        node: Entity,
+        width: f32,
+    ) -> Option<([f32; 2], bool)> {
+        if let Some(f) = self.linked.get(&kind) {
+            let min = (f.min)(registry, node, width);
+            return super::valid_size(min).then_some((min, f.height_for_width));
+        }
+        let def = *self.provided.get(&kind)?;
+        providers::measure(registry, def, node, width).map(|min| (min, def.height_for_width))
     }
-    let def = foreign?;
-    providers::measure(registry, def, node, width).map(|min| (min, def.height_for_width))
 }
 
 pub(super) fn update_providers(registry: &Registry, definitions: Definitions, reloaded: bool) {
     with(registry, |x| {
-        x.changed |= x.foreign != definitions || reloaded && !definitions.is_empty();
-        x.foreign = definitions;
+        if x.measures.provided != definitions.measures {
+            Arc::make_mut(&mut x.measures).provided = definitions.measures;
+            x.changed = true;
+        }
+        if x.provided_arrangers != definitions.arrangers {
+            x.provided_arrangers = definitions.arrangers;
+            x.changed = true;
+        }
+        x.changed |=
+            reloaded && (!x.measures.provided.is_empty() || !x.provided_arrangers.is_empty());
     });
 }
 
@@ -171,8 +190,7 @@ pub(super) fn arranger(registry: &Registry, name: u32) -> Option<RegisteredArran
             .copied()
             .map(RegisteredArranger::Linked)
             .or_else(|| {
-                x.foreign
-                    .arrangers
+                x.provided_arrangers
                     .get(&name)
                     .copied()
                     .map(RegisteredArranger::Provider)

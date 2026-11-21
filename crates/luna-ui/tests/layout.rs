@@ -378,8 +378,12 @@ fn runtime_arranger_places_its_parts_and_restores_ordinary_placement_when_remove
         },),
     );
     let name = ui.registry().intern("reverse_row").0;
-    ui.registry()
-        .insert(panel, (UiArranger { arranger: name },));
+    set_props(
+        ui.registry(),
+        panel,
+        &serde_json::json!({"UiArranger": {"arranger": "reverse_row"}}),
+    )
+    .unwrap();
     ui.step();
     assert_eq!(ui.position(part), [0.0, 0.0]);
 

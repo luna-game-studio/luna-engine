@@ -191,7 +191,7 @@ component! {
     /// Accessibility overrides for a node. Zero fields use the defaults its components give.
     #[derive(Default)]
     pub struct UiA11y {
-        pub role: u32,
+        #[symbol] pub role: u32,
         pub live: u8,
         pub state: u32,
         pub actions: u32,
@@ -201,7 +201,10 @@ component! {
 component! {
     /// Maps an accessibility role symbol `name` to a standard role symbol `role`.
     #[derive(Default)]
-    pub struct UiA11yRole { pub name: u32, pub role: u32 }
+    pub struct UiA11yRole {
+        #[symbol] pub name: u32,
+        #[symbol] pub role: u32,
+    }
 }
 
 component! {

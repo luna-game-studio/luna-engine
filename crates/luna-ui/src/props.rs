@@ -31,6 +31,7 @@ fn component_ids(registry: &mut Registry) -> Vec<(&'static str, ComponentId, boo
         c::<UiStyle>(registry, true),
         c::<UiKind>(registry, true),
         c::<UiA11y>(registry, true),
+        c::<UiArranger>(registry, true),
         c::<UiMeasure>(registry, false),
         c::<UiRect>(registry, false),
         c::<UiGlobal>(registry, false),
@@ -45,14 +46,15 @@ fn insert_default(registry: &mut Registry, e: Entity, name: &str) {
         "UiOffsetTransform" => registry.insert(e, (UiOffsetTransform::default(),)),
         "UiModulate" => registry.insert(e, (UiModulate::default(),)),
         "UiA11y" => registry.insert(e, (UiA11y::default(),)),
+        "UiArranger" => registry.insert(e, (UiArranger::default(),)),
         _ => false,
     };
 }
 
 /// Writes `props`, field values per component short name (`{"UiPlace": {"offsets": [0, 0,
 /// 100, 30]}}`), into node `e`; fields not named keep their values. `UiTransform`,
-/// `UiOffsetTransform`, `UiModulate` and `UiA11y` are added with defaults when missing; outputs
-/// (`UiRect`, `UiGlobal`, `UiMeasure`, `UiState`) are refused.
+/// `UiOffsetTransform`, `UiModulate`, `UiA11y` and `UiArranger` are added with defaults when
+/// missing. The UI module owns `UiRect`, `UiGlobal`, `UiMeasure` and `UiState`.
 pub fn set_props(registry: &mut Registry, e: Entity, props: &Value) -> Result<(), String> {
     let Some(props) = props.as_object() else {
         return Err("props must map component names to field objects".into());

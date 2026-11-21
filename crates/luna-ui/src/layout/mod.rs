@@ -190,7 +190,8 @@ pub struct UiLayoutStats {
 /// The content minimum of a node: its built-in measure and its arranger over its children, as
 /// last measured, without the custom minimum.
 pub fn content_min(registry: &Registry, e: Entity) -> [f32; 2] {
-    measure(registry, e).0
+    let measures = extensions::measures(registry);
+    measure(registry, e, measures.as_deref()).0
 }
 
 /// The arranger of `e`'s parent and the slot it gives `e`, when that arranger places `e`.
@@ -201,7 +202,11 @@ pub fn slot_of(registry: &Registry, e: Entity) -> Option<(Arranger, UiRect)> {
     let at = kids.iter().position(|&k| k == e)?;
     let size = registry.get::<UiRect>(pe).map_or([0.0; 2], |r| r.size);
     let me = me_of(registry, pe);
-    let slot = a.sort(registry, pe, size, &me, &kids).get(at)?.0;
+    let inputs: Vec<_> = kids.iter().map(|&k| kid(registry, k)).collect();
+    let slot = a
+        .sort_node(registry, pe, size, &me, &kids, &inputs)
+        .get(at)?
+        .0;
     Some((a, slot))
 }
 
@@ -226,10 +231,8 @@ fn kid_maxes(registry: &Registry, e: Entity) -> luna_ecs::EntityMap<[f32; 2]> {
         Some(a) => {
             let kids = a.children(registry, e);
             let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
-            let sorted = a
-                .sort(registry, e, size, &me, &kids)
-                .into_iter()
-                .map(|(_, m)| m);
+            let inputs: Vec<_> = kids.iter().map(|&k| kid(registry, k)).collect();
+            let sorted = a.sort(size, &me, &inputs).into_iter().map(|(_, m)| m);
             out.extend(kids.into_iter().zip(sorted));
             a.inner_max(&me)
         }
@@ -440,6 +443,7 @@ impl Cache {
             ..UiLayoutStats::default()
         };
         let mut touched = HashMap::new();
+        let measures = self.dirty.then(|| extensions::measures(registry)).flatten();
         for round in 1..=4 {
             if !std::mem::take(&mut self.dirty) {
                 break;
@@ -447,7 +451,7 @@ impl Cache {
             stats.rounds = round;
             let t0 = web_time::Instant::now();
             self.max_pass(registry);
-            self.measure_pass(registry, &mut stats);
+            self.measure_pass(registry, measures.as_deref(), &mut stats);
             let t1 = web_time::Instant::now();
             let rewrap = self.arrange_pass(registry, &env, &mut stats, &mut touched);
             stats.measure_ms += (t1 - t0).as_secs_f32() * 1000.0;
@@ -693,14 +697,19 @@ impl Cache {
         }
     }
 
-    fn measure_pass(&mut self, registry: &mut Registry, stats: &mut UiLayoutStats) {
+    fn measure_pass(
+        &mut self,
+        registry: &mut Registry,
+        measures: Option<&extensions::Measures>,
+        stats: &mut UiLayoutStats,
+    ) {
         for t in 0..self.trees.len() {
             for d in (0..self.trees[t].o.levels()).rev() {
                 let idx = self.dirty_at(t, d, MEASURE);
                 let tree = &self.trees[t];
                 let w: &Registry = registry;
                 let out = par_map(w, &idx, |i| {
-                    let (_, m, hfw) = measure(w, tree.o.entities[i as usize]);
+                    let (_, m, hfw) = measure(w, tree.o.entities[i as usize], measures);
                     (m, hfw)
                 });
                 stats.measured += idx.len() as u32;
@@ -883,7 +892,11 @@ fn measure_of(registry: &Registry, e: Entity) -> UiMeasure {
 
 /// The content minimum and the new `UiMeasure` of `e` from its children's measures, and whether
 /// its height follows its width.
-fn measure(registry: &Registry, e: Entity) -> ([f32; 2], UiMeasure, bool) {
+fn measure(
+    registry: &Registry,
+    e: Entity,
+    measures: Option<&extensions::Measures>,
+) -> ([f32; 2], UiMeasure, bool) {
     let p = place_of(registry, e);
     let old = measure_of(registry, e);
     let mut content = [0.0f32; 2];
@@ -891,7 +904,7 @@ fn measure(registry: &Registry, e: Entity) -> ([f32; 2], UiMeasure, bool) {
     let size = registry.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
     let kind = registry.get::<UiKind>(e).map_or(0, |k| k.kind);
     let mut hfw = false;
-    if let Some((min, wraps)) = extensions::measure(registry, kind, e, size[0]) {
+    if let Some((min, wraps)) = measures.and_then(|m| m.measure(registry, kind, e, size[0])) {
         content = min;
         hfw = wraps;
     } else if let Some(f) = builtin_measure(registry, e) {
@@ -903,7 +916,7 @@ fn measure(registry: &Registry, e: Entity) -> ([f32; 2], UiMeasure, bool) {
     }
     if let Some(a) = Arranger::of(registry, e) {
         let kids = a.children(registry, e);
-        let (m, d) = a.measure(registry, e, size, &kids);
+        let (m, d) = a.measure_node(registry, e, size, &kids);
         content = std::array::from_fn(|i| content[i].max(m[i]));
         desired = d;
     }
@@ -1002,10 +1015,13 @@ fn arrange(
                 rtl,
             };
             let mut out = Vec::with_capacity(kids.len());
-            let slots = a.sort(registry, e, rect.size, &me, &kids);
-            for (i, &ke) in kids.iter().enumerate() {
-                let k = kid(registry, ke);
+            let inputs: Vec<_> = kids.iter().map(|&k| kid(registry, k)).collect();
+            let slots = a.sort_node(registry, e, rect.size, &me, &kids, &inputs);
+            for (i, (&ke, k)) in kids.iter().zip(&inputs).enumerate() {
                 let slot = slots.get(i);
+                if slot.is_none() && !matches!(a, Arranger::Registered(_)) {
+                    continue;
+                }
                 let given = slot.map_or_else(|| a.inner_max(&me), |s| s.1);
                 let max = min_max(k.place.max_size, given);
                 if max != k.measure.max {
@@ -1023,9 +1039,8 @@ fn arrange(
                 out.push((ke, placed));
             }
             if let Arranger::Scroll(sc) = &a {
-                let ks: Vec<_> = kids.iter().map(|&k| kid(registry, k)).collect();
                 out.extend(widgets::scroll::place_parts(
-                    registry, e, sc, rect.size, rtl, &ks,
+                    registry, e, sc, rect.size, rtl, &inputs,
                 ));
             }
             let at = |(k, r): (Entity, UiRect)| (index.get(&k).copied(), r);
