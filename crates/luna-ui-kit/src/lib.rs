@@ -1,9 +1,11 @@
 //! The `luna.ui_kit` module, built from the same basic UI nodes and events games can use.
 
 mod foldable;
+mod menu_buttons;
 mod spin;
 
 pub use foldable::*;
+pub use menu_buttons::*;
 pub use spin::*;
 
 use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
@@ -23,6 +25,7 @@ impl Module for UiKitModule {
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let registry = ctx.registry();
         foldable::register(registry);
+        menu_buttons::register(registry);
         spin::register(registry);
         let mut spin_inputs = spin::SpinInputs::default();
         let mut cursor = events::cursor(registry);
@@ -36,10 +39,12 @@ impl Module for UiKitModule {
                 }) = registry.get::<UiPart>(source).copied()
                 {
                     foldable::input(registry, source, owner, name, event);
+                    menu_buttons::input(registry, source, owner, name, event);
                     spin_inputs.input(registry, source, owner, name, event, &payload);
                 }
             }
             foldable::sync(registry);
+            menu_buttons::sync(registry);
             spin_inputs.sync(registry);
         });
         Ok(())
@@ -97,7 +102,7 @@ fn spawn_part(
 /// Gets a named part of a kit widget, including parts inside other parts.
 pub fn part(registry: &Registry, owner: Entity, name: &str) -> Option<Entity> {
     let name = registry.symbol(name)?.0;
-    let mut pending = luna_ui::tree::children(registry, owner);
+    let mut pending: Vec<_> = registry.children(owner).collect();
     while let Some(node) = pending.pop() {
         if registry
             .get::<UiPart>(node)
@@ -109,7 +114,7 @@ pub fn part(registry: &Registry, owner: Entity, name: &str) -> Option<Entity> {
             .get::<UiPart>(node)
             .is_some_and(|part| part.owner == Some(owner))
         {
-            pending.extend(luna_ui::tree::children(registry, node));
+            pending.extend(registry.children(node));
         }
     }
     None
