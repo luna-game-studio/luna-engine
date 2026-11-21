@@ -9,7 +9,7 @@ use common::*;
 use luna_app::ApiRegistry;
 use luna_script::Library;
 use serde_json::json;
-use std::path::Path;
+use std::sync::OnceLock;
 
 /// The API entry's form, reason and detail, and its output for `input`.
 fn run(
@@ -17,11 +17,11 @@ fn run(
     table: &str,
     code: &str,
     input: &[u32],
-    library: Option<&Path>,
+    library: Option<Library>,
 ) -> (String, String, Vec<u32>) {
     let mut app = app();
     if let Some(library) = library {
-        luna_script::add_library(&mut app, name, Library::File(library.to_path_buf()));
+        luna_script::add_library(&mut app, name, library);
     }
     let extra = format!("provides.apis = {{ \"{table}\" = 0 }}\n");
     script(&mut app, name, &extra, code).unwrap();
@@ -49,12 +49,11 @@ fn run(
         &bytes,
         &mut out,
     );
-    assert!(status >= 0, "{name} {library:?}: status {status}");
+    assert!(status >= 0, "{name}: status {status}");
     (form, reason, vec![u32::from_ne_bytes(out)])
 }
 
-/// The output must agree with and without a library. Returns the entry's form and reason.
-fn compare(name: &str, table: &str, code: &str, input: &[u32]) -> (String, String, Vec<u32>) {
+fn build(name: &str, table: &str, code: &str) -> luna_js2rs::testing::Built {
     let module = luna_js2rs::Module {
         name: name.into(),
         files: vec![("main.js".into(), code.into())],
@@ -63,8 +62,13 @@ fn compare(name: &str, table: &str, code: &str, input: &[u32]) -> (String, Strin
     let manifest = format!(
         "[module]\nname = \"{name}\"\nversion = \"0.1.0\"\nscript = \"main.js\"\nprovides.apis = {{ \"{table}\" = 0 }}\n"
     );
-    let built = luna_js2rs::testing::build(&module, &manifest).unwrap();
-    let linked = run(name, table, code, input, Some(&built.library));
+    luna_js2rs::testing::build(&module, &manifest).unwrap()
+}
+
+/// The output must agree with and without a library. Returns the entry's form and reason.
+fn compare(name: &str, table: &str, code: &str, input: &[u32]) -> (String, String, Vec<u32>) {
+    let built = build(name, table, code);
+    let linked = run(name, table, code, input, Some(Library::File(built.library)));
     let interpreted = run(name, table, code, input, None);
     assert_eq!(
         linked.2, interpreted.2,
@@ -73,8 +77,7 @@ fn compare(name: &str, table: &str, code: &str, input: &[u32]) -> (String, Strin
     linked
 }
 
-const ENTRY: &str =
-    r#"{ f(cx, { a, b }: { a: number; b: number }) { return { r: a * 10 + b }; } }"#;
+const ENTRY: &str = r#"{ f(cx, { a, b }) { return { r: a * 10 + b }; } }"#;
 
 #[test]
 fn a_table_two_api_calls_declare_runs_interpreted() {
@@ -149,17 +152,56 @@ export function load() {{ api.provide(T, {ENTRY}); }}
 
 #[test]
 fn an_entry_compiled_against_another_layout_than_the_runtime_s_runs_interpreted() {
-    // JavaScript puts the field named `1` first, before `b`; luna lays fields out as written.
+    const NAME: &str = "t.ik";
+    const TABLE: &str = "t.ik.v1";
     let code = r#"import { api, record, u32 } from "luna";
-const AB = record("t.ik::AB", { b: u32, 1: u32 });
+const AB = record("t.ik::AB", { a: u32, b: u32 });
 const Out = record("t.ik::Out", { r: u32 });
 const T = api("t.ik.v1", { minor: 0 }, { f: { since: 0, thread: "any", input: AB, output: Out } });
 export function load() {
   api.provide(T, { f(cx, { b }) { return { r: b }; } });
 }
 "#;
-    let (form, reason, out) = compare("t.ik", "t.ik.v1", code, &[2, 1]);
-    assert_eq!(out, [1]);
+    let built = build(NAME, TABLE, code);
+    let file = luna_app::NativeLibrary::open(&built.library).unwrap();
+    let mut description: serde_json::Value =
+        serde_json::from_slice(file.compiled().unwrap()).unwrap();
+    let fields = &mut description["layouts"]["apis"][0]["functions"][0]["input"]["fields"];
+    fields[0]["name"] = json!("b");
+    fields[1]["name"] = json!("a");
+
+    static DESCRIPTION: OnceLock<Vec<u8>> = OnceLock::new();
+    DESCRIPTION
+        .set(serde_json::to_vec(&description).unwrap())
+        .unwrap();
+    unsafe extern "C" fn other_layout(out_len: *mut u32) -> *const u8 {
+        let description = DESCRIPTION.get().unwrap();
+        // SAFETY: the host supplies a writable length and the bytes live as long as the test.
+        unsafe { *out_len = description.len() as u32 };
+        description.as_ptr()
+    }
+    unsafe extern "C" fn wrong_layout_call(
+        _: u32,
+        _: u64,
+        _: *const u8,
+        _: u32,
+        _: *mut u8,
+        _: u32,
+    ) -> i32 {
+        luna_abi::status::INVALID
+    }
+
+    let input = &[1, 2];
+    let good = run(NAME, TABLE, code, input, Some(Library::File(built.library)));
+    assert_eq!(good.0, "compiled");
+    assert_eq!(good.2, [2]);
+    let mut linked = luna_test_counter_library::linked();
+    linked.entries.compiled = Some(other_layout);
+    linked.entries.call = Some(wrong_layout_call);
+    let before = luna_script::testing::compiled_calls();
+    let (form, reason, out) = run(NAME, TABLE, code, input, Some(Library::Linked(linked)));
+    assert_eq!(out, [2]);
+    assert_eq!(luna_script::testing::compiled_calls(), before);
     assert_eq!(form, "interpreted");
     assert!(reason.contains("another layout of `t.ik.v1`"), "{reason}");
 }
