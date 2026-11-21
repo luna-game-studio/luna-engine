@@ -4,7 +4,29 @@
 
 use std::path::PathBuf;
 
-/// A crate in a directory of its own named `test`: manifest `m.luna`, entry `m.js` of
+#[test]
+fn module_toml_names_the_javascript_entry_and_its_imports() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mixed/source");
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
+    let write = |p: &str, t: &str| std::fs::write(dir.join(p), t).unwrap();
+    write(
+        "module.toml",
+        "[module]\nname = 't.source'\nversion = '0.1.0'\nscript = 'lib/entry.js'\n",
+    );
+    write(
+        "lib/entry.js",
+        "import './helper';\nexport function load() {}\n",
+    );
+    write("lib/helper.js", "export const answer = 42;\n");
+    let sources = luna_js2rs::sources(&dir.join("module.toml")).unwrap();
+    assert_eq!(sources.name, "t.source");
+    let files: Vec<&str> = sources.files.iter().map(|(p, _)| p.as_str()).collect();
+    assert_eq!(files, ["lib/entry.js", "lib/helper.js"]);
+}
+
+const MANIFEST: &str = "[module]\nname = 't.mixed'\nversion = '0.1.0'\nscript = 'm.js'\n";
+
+/// A crate in a directory of its own named `test`: manifest `module.toml`, entry `m.js` of
 /// `script`, and `src/script.rs` of `rust`. Builds it and gives the generated Rust, or why the
 /// build failed.
 fn build(test: &str, script: &str, rust: &str) -> Result<String, String> {
@@ -14,11 +36,11 @@ fn build(test: &str, script: &str, rust: &str) -> Result<String, String> {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("src")).unwrap();
     let write = |p: &str, t: &str| std::fs::write(dir.join(p), t).unwrap();
-    write("m.luna", "[module t.mixed]\nversion = \"0.1.0\"\n");
+    write("module.toml", MANIFEST);
     write("m.js", script);
     write("src/script.rs", rust);
     write("src/lib.rs", "pub mod script;\n");
-    luna_js2rs::build_at(&dir.join("m.luna"), Some(&dir.join("src")), &dir, None)?;
+    luna_js2rs::build_at(&dir.join("module.toml"), Some(&dir.join("src")), &dir, None)?;
     Ok(std::fs::read_to_string(dir.join("luna_compiled.rs")).unwrap())
 }
 
@@ -80,12 +102,12 @@ fn an_export_without_a_declaration_has_no_rust_symbol_and_no_warning() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("src")).unwrap();
     let write = |p: &str, t: &str| std::fs::write(dir.join(p), t).unwrap();
-    write("m.luna", "[module t.mixed]\nversion = \"0.1.0\"\n");
+    write("module.toml", MANIFEST);
     write("m.js", SCRIPT);
     write("src/script.rs", "pub fn half(x: f64) -> f64 { x / 2.0 }\n");
     write("src/lib.rs", "pub mod script;\n");
     let lines =
-        luna_js2rs::build_at(&dir.join("m.luna"), Some(&dir.join("src")), &dir, None).unwrap();
+        luna_js2rs::build_at(&dir.join("module.toml"), Some(&dir.join("src")), &dir, None).unwrap();
     // A function without callers runs interpreted, and is said to; nothing says it lacks a
     // Rust symbol.
     let warned: Vec<&String> = (lines.iter())
@@ -131,8 +153,8 @@ fn a_script_entry_outside_the_module_s_directory_is_refused_as_the_load_refuses_
         "lib/../../outside.js",
         outside.to_str().unwrap(),
     ] {
-        let manifest = root.join("m/m.luna");
-        let text = format!("[module t.out]\nversion = \"0.1.0\"\nscript = {script:?}\n");
+        let manifest = root.join("m/module.toml");
+        let text = format!("[module]\nname = 't.out'\nversion = '0.1.0'\nscript = {script:?}\n");
         std::fs::write(&manifest, text).unwrap();
         let why = luna_js2rs::entry(&manifest).unwrap_err();
         assert!(why.contains("module's directory"), "{script}: {why}");

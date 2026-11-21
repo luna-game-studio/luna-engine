@@ -1,6 +1,6 @@
 // What sets the code luna-js2rs emits, hashed: its own sources, those of the crates that code
 // calls and whose layouts the host writes (`luna-js-rt`, `luna-script-num`, `luna-abi`),
-// and the sources that read its inputs (`luna-format`, `luna-js-syntax`). The Rust syntax
+// and the sources that read its inputs (`luna-data`, `luna-js-syntax`). The Rust syntax
 // reader and the math library use versions from the lockfile.
 
 /// The source directories the hash takes, below the engine's `crates/`.
@@ -8,7 +8,7 @@ pub const HASHED: [&str; 6] = [
     "luna-js2rs/src",
     "luna-js-rt/src",
     "luna-abi/src",
-    "luna-format/src",
+    "luna-data/src",
     "luna-js-syntax/src",
     "luna-script-num/src",
 ];

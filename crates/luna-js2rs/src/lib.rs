@@ -17,7 +17,9 @@ mod sema;
 pub mod testing;
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
+use luna_data::{Diagnostic, Item};
 use luna_js_syntax::Arena;
 use luna_js_syntax::module::ModuleRecord;
 use serde_json::Value;
@@ -379,27 +381,53 @@ fn refuse_eval<'a>(
 }
 
 /// Compiles, in the `build.rs` of a module crate of Rust and JavaScript, the JavaScript of the
-/// script module whose manifest is `manifest` (a path from the crate's directory; its entry is
-/// the `.js` file of the same stem), typed against the crate's Rust part as
+/// script module whose `module.toml` is `manifest` (a path from the crate's directory), typed
+/// against the crate's Rust part as
 /// [`rust::read`] reads it from `src/` and, when the environment names a directory of contract
 /// files in `LUNA_CONTRACTS` (as `luna-module build` does) or else those of the project the
 /// crate is in, the contract modules it imports:
 /// writes `luna_compiled.rs` to `OUT_DIR` (`luna_module!(…, script = "<entry>")` includes it)
-/// and `report.json` beside it, prints a `cargo:warning=` per fallback and
+/// and `report.json` and the manifest's JSON form beside it, prints a `cargo:warning=` per fallback and
 /// `cargo:rerun-if-changed=` for every file it read. The module's own declarations type it. A
 /// component both parts declare with different layouts is an error (`CONFLICT`).
 pub fn build(manifest: &str) -> Result<(), String> {
-    use std::path::PathBuf;
     let var =
         |k: &str| std::env::var(k).map_err(|_| format!("`{k}` is not set: run from build.rs"));
     let root = PathBuf::from(var("CARGO_MANIFEST_DIR")?);
     let out = PathBuf::from(var("OUT_DIR")?);
     println!("cargo:rerun-if-env-changed=LUNA_CONTRACTS");
+    println!("cargo:rerun-if-env-changed=LUNA_FEATURE_TAGS");
     let contracts = std::env::var_os("LUNA_CONTRACTS").map(PathBuf::from);
+    let tags: Vec<String> = match std::env::var("LUNA_FEATURE_TAGS") {
+        Ok(tags) => tags.lines().map(str::to_string).collect(),
+        Err(std::env::VarError::NotPresent) => {
+            let web = var("CARGO_CFG_TARGET_ARCH")? == "wasm32";
+            let os = var("CARGO_CFG_TARGET_OS")?;
+            let release = var("PROFILE")? == "release";
+            let mut tags: Vec<_> = platform_tags(web, &os, release)
+                .into_iter()
+                .map(str::to_string)
+                .collect();
+            if let Some(project) = project_file(&root) {
+                println!("cargo:rerun-if-changed={}", project.display());
+                tags.extend(project_tags(project)?);
+            }
+            tags
+        }
+        Err(e) => return Err(format!("`LUNA_FEATURE_TAGS`: {e}")),
+    };
     let src = root.join("src");
-    for line in build_at(&root.join(manifest), Some(&src), &out, contracts.as_deref())? {
+    for line in build_at_for(
+        &root.join(manifest),
+        Some(&src),
+        &out,
+        contracts.as_deref(),
+        &tags,
+    )? {
         println!("{line}");
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    luna_data::build::json(manifest);
     Ok(())
 }
 
@@ -409,22 +437,29 @@ pub fn build(manifest: &str) -> Result<(), String> {
 /// cargo. Files `out` already holds as
 /// they would be written are left as they are.
 pub fn build_at(
-    path: &std::path::Path,
-    src: Option<&std::path::Path>,
-    out: &std::path::Path,
-    contracts: Option<&std::path::Path>,
+    path: &Path,
+    src: Option<&Path>,
+    out: &Path,
+    contracts: Option<&Path>,
+) -> Result<Vec<String>, String> {
+    build_at_for(path, src, out, contracts, &host_tags())
+}
+
+/// [`build_at`] for a project's active feature tags.
+pub fn build_at_for(
+    path: &Path,
+    src: Option<&Path>,
+    out: &Path,
+    contracts: Option<&Path>,
+    tags: &[impl AsRef<str>],
 ) -> Result<Vec<String>, String> {
     let Sources {
         name,
         dir,
-        text,
         files,
         imports,
-    } = sources(path)?;
-    let manifest = path.display().to_string();
-    let read = |p: &std::path::Path| {
-        std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))
-    };
+        ..
+    } = sources_for(path, tags)?;
     let mut lines = vec![format!("cargo:rerun-if-changed={}", path.display())];
     for (file, _) in &files {
         lines.push(format!(
@@ -432,7 +467,7 @@ pub fn build_at(
             dir.join(file).display()
         ));
     }
-    let mut contracts = typed_against(&name, &dir, &imports, contracts, &mut lines)?;
+    let mut contracts = typed_against(&name, &dir, &imports, contracts, tags, &mut lines)?;
     if let Some(src) = src {
         let part = rust::read(&name, src)?;
         for file in &part.files {
@@ -440,19 +475,11 @@ pub fn build_at(
         }
         contracts.push(part.contract);
     }
-    let mut provides = Vec::new();
-    for api in provided(&text).map_err(|why| format!("{manifest}: {why}"))? {
-        let file = dir.join("api").join(format!("{api}.luna"));
-        let table = read(&file)?;
-        let table = description(&table).map_err(|why| format!("{}: {why}", file.display()))?;
-        lines.push(format!("cargo:rerun-if-changed={}", file.display()));
-        provides.push(table);
-    }
     let output = compile(&Module {
         name,
         files,
         contracts,
-        provides,
+        provides: Vec::new(),
     })?;
     lines.extend(output.warnings.iter().map(|w| format!("cargo:warning={w}")));
     // Written only when changed, so a build that watches the files rebuilds only then.
@@ -473,7 +500,7 @@ pub fn build_at(
 pub struct Sources {
     pub name: String,
     /// The manifest's directory.
-    pub dir: std::path::PathBuf,
+    pub dir: PathBuf,
     /// The manifest's text.
     pub text: String,
     /// The entry and every file it reaches by relative imports, by path from `dir`.
@@ -482,56 +509,33 @@ pub struct Sources {
     pub imports: Vec<String>,
 }
 
-/// The entry file of the script module whose manifest is at `path`, relative to the manifest:
-/// the manifest's `script`, which may not leave the manifest's directory, or the `.js` file of
-/// the same stem beside it; as `luna.script` loads it.
-pub fn entry(path: &std::path::Path) -> Result<String, String> {
-    use luna_format::{Op, Value};
-    let manifest = path.display();
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{manifest}: {e}"))?;
-    let doc = luna_format::parse(&text).map_err(|e| format!("{manifest}: {e}"))?;
-    let lines = doc
-        .sections
-        .first()
-        .map(|s| s.lines.as_slice())
-        .unwrap_or_default();
-    let script = lines
-        .iter()
-        .find(|l| l.key == "script")
-        .map(|l| match &l.op {
-            Op::Set(Value::Str(s)) => Ok(s.clone()),
-            _ => Err(format!("{manifest}: `script` takes a path in quotes")),
-        });
-    let stem = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or_default();
-    let Some(script) = script.transpose()? else {
-        return Ok(format!("{stem}.js"));
-    };
-    luna_format::within(&script).ok_or_else(|| {
-        format!(
-            "{manifest}: `script = \"{script}\"` names a file outside the module's directory, \
-             where its entry must be"
-        )
-    })
+/// The JavaScript entry named by `[module].script` in the module's `module.toml`.
+pub fn entry(path: &Path) -> Result<String, String> {
+    entry_for(path, &host_tags())
+}
+
+/// [`entry`] for a project's active feature tags.
+pub fn entry_for(path: &Path, tags: &[impl AsRef<str>]) -> Result<String, String> {
+    let (_, entry) = manifest_fields(path, &read_text(path)?, tags)?;
+    Ok(entry)
 }
 
 /// The sources of the script module whose manifest is at `path`: its [`entry`] and every file
 /// it reaches by relative imports.
-pub fn sources(path: &std::path::Path) -> Result<Sources, String> {
-    use std::path::Path;
+pub fn sources(path: &Path) -> Result<Sources, String> {
+    sources_for(path, &host_tags())
+}
+
+/// [`sources`] for a project's active feature tags.
+pub fn sources_for(path: &Path, tags: &[impl AsRef<str>]) -> Result<Sources, String> {
     let manifest = path.display().to_string();
-    let root = Path::new("");
-    let read = |p: &Path| std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()));
-    let text = read(path)?;
-    let name = text
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("[module ")?.split([' ', ']']).next())
-        .ok_or_else(|| format!("{manifest}: no `[module <name>]` section"))?
-        .to_string();
-    let dir = path.parent().unwrap_or(root).to_path_buf();
-    let entry = entry(path)?;
+    let text = read_text(path)?;
+    let (name, entry) = manifest_fields(path, &text, tags)?;
+    let dir = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .to_path_buf();
     if !dir.join(&entry).is_file() {
         return Err(format!("{manifest}: no `{entry}` beside it"));
     }
@@ -547,7 +551,7 @@ pub fn sources(path: &std::path::Path) -> Result<Sources, String> {
         if files.iter().any(|(p, _)| *p == file) {
             continue;
         }
-        let text = read(&dir.join(&file))?;
+        let text = read_text(&dir.join(&file))?;
         for spec in requests(&file, &text)? {
             let spec = spec.as_str();
             let relative = spec.starts_with("./") || spec.starts_with("../");
@@ -605,30 +609,36 @@ fn requests(path: &str, text: &str) -> Result<Vec<String>, String> {
 }
 
 /// The contracts of `imports`, which module `name` in `dir` imports, from the contract files in
-/// `contracts`, or else those of the project `dir` is in (the nearest `project.luna` at or above
+/// `contracts`, or else those of the project `dir` is in (the nearest `luna.toml` at or above
 /// it: a project nested in another uses its own). Adds the lines for cargo: a rerun when a file
 /// read changes, or the project file or its contracts directory, or, with no project, `dir`,
 /// where one would go. A project whose contract files are not written yet (a fresh clone) types
 /// the module without them, with a warning.
 fn typed_against(
     name: &str,
-    dir: &std::path::Path,
+    dir: &Path,
     imports: &[String],
-    contracts: Option<&std::path::Path>,
+    contracts: Option<&Path>,
+    tags: &[impl AsRef<str>],
     lines: &mut Vec<String>,
 ) -> Result<Vec<Contract>, String> {
-    let rerun = |p: &std::path::Path| format!("cargo:rerun-if-changed={}", p.display());
+    let rerun = |p: &Path| format!("cargo:rerun-if-changed={}", p.display());
     let found;
     let contracts = match contracts {
         Some(c) => c,
         None => {
             let dir = std::path::absolute(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-            let Some(project) = dir.ancestors().find(|d| d.join("project.luna").is_file()) else {
+            let Some(project) = project_file(&dir) else {
                 lines.push(rerun(&dir));
                 return Ok(Vec::new());
             };
-            found = project.join(".luna-cache/contracts");
-            lines.push(rerun(&project.join("project.luna")));
+            let cache = if tags.iter().any(|tag| tag.as_ref() == "web") {
+                ".luna-cache/web/contracts"
+            } else {
+                ".luna-cache/contracts"
+            };
+            found = project.with_file_name(cache);
+            lines.push(rerun(&project));
             lines.push(rerun(&found));
             if !found.is_dir() && !imports.is_empty() {
                 lines.push(format!(
@@ -662,93 +672,124 @@ fn typed_against(
 
 /// The fingerprint of the script module whose manifest is at `path` as [`build_at`] builds it
 /// with `contracts`: what its library holds when it was built from the files as they are.
-pub fn fingerprint_at(
-    path: &std::path::Path,
-    contracts: Option<&std::path::Path>,
+pub fn fingerprint_at(path: &Path, contracts: Option<&Path>) -> Result<u64, String> {
+    fingerprint_at_for(path, contracts, &host_tags())
+}
+
+/// [`fingerprint_at`] for a project's active feature tags.
+pub fn fingerprint_at_for(
+    path: &Path,
+    contracts: Option<&Path>,
+    tags: &[impl AsRef<str>],
 ) -> Result<u64, String> {
-    let s = sources(path)?;
-    let typed = typed_against(&s.name, &s.dir, &s.imports, contracts, &mut Vec::new())?;
+    let s = sources_for(path, tags)?;
+    let typed = typed_against(
+        &s.name,
+        &s.dir,
+        &s.imports,
+        contracts,
+        tags,
+        &mut Vec::new(),
+    )?;
     let files: Vec<(&str, &str)> = (s.files.iter())
         .map(|(p, t)| (p.as_str(), t.as_str()))
         .collect();
     Ok(fingerprint(&s.name, &files, &typed))
 }
 
-/// The API tables manifest `text` says the module provides (`provides.apis`), by name.
-fn provided(text: &str) -> Result<Vec<String>, String> {
-    let doc = luna_format::parse(text).map_err(|e| e.to_string())?;
-    let module = doc.sections.iter().find(|s| s.kind == "module");
-    let lines = module.into_iter().flat_map(|s| &s.lines);
-    let Some(apis) = lines
-        .filter(|l| l.key == "provides.apis")
-        .find_map(|l| match &l.op {
-            luna_format::Op::Set(v) => Some(v),
-            _ => None,
-        })
-    else {
-        return Ok(Vec::new());
-    };
-    let luna_format::Value::List(apis) = apis else {
-        return Err("`provides.apis` is a list of `{name, minor}`".into());
-    };
-    let name = |api: &luna_format::Value| match api {
-        luna_format::Value::Map(m) => {
-            m.iter()
-                .find(|(k, _)| k == "name")
-                .and_then(|(_, v)| match v {
-                    luna_format::Value::Word(n) | luna_format::Value::Str(n) => Some(n.clone()),
-                    _ => None,
-                })
-        }
-        _ => None,
-    };
-    (apis.iter())
-        .map(|api| name(api).ok_or_else(|| "a table of `provides.apis` has no `name`".into()))
-        .collect()
+fn read_text(path: &Path) -> Result<String, String> {
+    std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// An API description file's `text` in the JSON form the host describes a table by: `{api:
-/// {name, minor}, functions: [{name, since, thread, status, input, output}]}`.
-fn description(text: &str) -> Result<Value, String> {
-    use luna_format::Value as V;
-    fn json(v: &V) -> Value {
-        match v {
-            V::Bool(b) => Value::Bool(*b),
-            V::Int(i) => serde_json::json!(i),
-            V::Float { value, .. } | V::Number { value, .. } => serde_json::json!(value),
-            V::Word(s) | V::Str(s) | V::Text(s) | V::Local(s) => Value::String(s.clone()),
-            V::Tuple(l) | V::List(l) => Value::Array(l.iter().map(json).collect()),
-            V::Map(m) => Value::Object(m.iter().map(|(k, v)| (k.clone(), json(v))).collect()),
-            _ => Value::Null,
-        }
+/// The model of a TOML file. Build scripts and tools read it natively.
+pub(crate) fn manifest_model(text: &str) -> Result<Item, String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return luna_data::toml::parse(text).map_err(diagnostic_lines);
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = text;
+        Err("1:1: the web build reads no TOML".into())
     }
-    /// `section`'s name, attributes and `key = value` lines (dotted keys nest).
-    fn object(section: &luna_format::Section) -> Value {
-        let mut o = serde_json::json!({ "name": section.name });
-        for (k, v) in &section.attrs {
-            o[k] = json(v);
-        }
-        for line in &section.lines {
-            let luna_format::Op::Set(v) = &line.op else {
-                continue;
-            };
-            let mut at = &mut o;
-            for key in line.key.split('.') {
-                at = &mut at[key];
-            }
-            *at = json(v);
-        }
-        o
-    }
-    let doc = luna_format::parse(text).map_err(|e| e.to_string())?;
-    let Some(api) = doc.sections.first().filter(|s| s.kind == "api") else {
-        return Err("an API description starts with `[api <table> minor=<n>]`".into());
+}
+
+fn diagnostic_lines(errors: Vec<Diagnostic>) -> String {
+    errors
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn manifest_fields(
+    path: &Path,
+    text: &str,
+    tags: &[impl AsRef<str>],
+) -> Result<(String, String), String> {
+    let manifest = path.display();
+    let located = |message| format!("{manifest}:{message}");
+    let syntax = manifest_model(text).map_err(located)?;
+    let file = luna_data::when::resolve(&syntax, tags).map_err(|e| located(diagnostic_lines(e)))?;
+    let (module, fields) = file
+        .as_table()
+        .and_then(|t| t.get("module"))
+        .and_then(|item| Some((item, item.as_table()?)))
+        .ok_or_else(|| located("1:1: a module manifest has a `[module]` table".into()))?;
+    let field = |key: &str| {
+        let item = fields.get(key);
+        item.and_then(Item::as_str).ok_or_else(|| {
+            let at = item.unwrap_or(module).at;
+            located(Diagnostic::new(at, format!("`[module].{key}` takes a string")).to_string())
+        })
     };
-    let functions = doc.sections.iter().filter(|s| s.kind == "function");
-    Ok(serde_json::json!({
-        "api": object(api),
-        "functions": functions.map(object).collect::<Vec<_>>(),
-    }))
+    let name = field("name")?;
+    let script = field("script")?;
+    let entry = luna_data::within(script).ok_or_else(|| {
+        format!(
+            "{manifest}: `script = {script:?}` names a file outside the module's directory, \
+             where its entry must be"
+        )
+    })?;
+    if entry.ends_with(".ts") {
+        return Err(format!(
+            "{manifest}: `{entry}` is TypeScript: compile it to JavaScript with tsc, esbuild or swc"
+        ));
+    }
+    Ok((name.to_string(), entry))
+}
+
+fn project_file(dir: &Path) -> Option<PathBuf> {
+    dir.ancestors()
+        .map(|d| d.join("luna.toml"))
+        .find(|p| p.is_file())
+}
+
+fn project_tags(path: PathBuf) -> Result<Vec<String>, String> {
+    let text = read_text(&path)?;
+    let file = manifest_model(&text).map_err(|e| format!("{}:{e}", path.display()))?;
+    let tags = file
+        .as_table()
+        .and_then(|t| t.get("project")?.as_table()?.get("tags"));
+    let Some(tags) = tags else {
+        return Ok(Vec::new());
+    };
+    luna_data::from_item(tags).map_err(|e| format!("{}:{}", path.display(), diagnostic_lines(e)))
+}
+
+fn platform_tags(web: bool, os: &str, release: bool) -> Vec<&str> {
+    let mut tags = if web { vec!["web"] } else { vec!["native"] };
+    if !web && ["linux", "macos", "windows"].contains(&os) {
+        tags.push(os);
+    }
+    tags.push(if release { "release" } else { "debug" });
+    tags
+}
+
+fn host_tags() -> Vec<&'static str> {
+    platform_tags(
+        cfg!(target_arch = "wasm32"),
+        std::env::consts::OS,
+        !cfg!(debug_assertions),
+    )
 }
 
 #[cfg(test)]
@@ -758,7 +799,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("luna-js2rs-build-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("lib")).unwrap();
         let write = |p: &str, t: &str| std::fs::write(dir.join(p), t).unwrap();
-        write("m.luna", "[module t.build]\nversion = \"0.1.0\"\n");
+        write(
+            "module.toml",
+            "[module]\nname = 't.build'\nversion = '0.1.0'\nscript = 'm.js'\n",
+        );
         write(
             "m.js",
             "import { twice } from \"./lib/math\";\n\
@@ -770,7 +814,7 @@ mod tests {
              export function twice(x) { return [x].length + one; }\n",
         );
         write("lib/one.js", "export const one = 1;\n");
-        let lines = super::build_at(&dir.join("m.luna"), None, &dir, None).unwrap();
+        let lines = super::build_at(&dir.join("module.toml"), None, &dir, None).unwrap();
         // With no project above it, the directory a project file would be in is watched.
         let watched = format!("cargo:rerun-if-changed={}", dir.display());
         assert!(lines.contains(&watched), "{lines:?}");

@@ -136,7 +136,7 @@ fn the_compiler_s_part_of_a_fingerprint_takes_the_runtime_its_code_calls() {
         "luna-js2rs/src",
         "luna-js-rt/src",
         "luna-abi/src",
-        "luna-format/src",
+        "luna-data/src",
         "luna-js-syntax/src",
         "luna-script-num/src",
     ] {
