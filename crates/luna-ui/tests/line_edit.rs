@@ -510,3 +510,25 @@ fn the_box_the_selection_and_the_caret_are_drawn() {
     // The selection and the caret.
     assert_eq!(prims(&mut app, PrimKind::Box).len(), rects_before + 2);
 }
+
+#[test]
+fn an_edit_can_tell_cancel_from_a_commit_on_focus_loss() {
+    let (mut ui, field) = editing("discard");
+    ui.action("ui_cancel");
+    let finished = ui.events().into_iter().find(|(ev, _)| {
+        ev.source == Some(field) && ui.kind_name(ev.kind) == "editing_toggled"
+    }).unwrap().0;
+    assert_eq!(finished.i, [0, 1]);
+
+    ui.action("ui_text_submit");
+    ui.text("commit");
+    ui.events();
+    let root = ui.root;
+    let button = ui.spawn("button", root);
+    grab_focus(ui.registry(), button).unwrap();
+    ui.step();
+    let finished = ui.events().into_iter().find(|(ev, _)| {
+        ev.source == Some(field) && ui.kind_name(ev.kind) == "editing_toggled"
+    }).unwrap().0;
+    assert_eq!(finished.i, [0, 0]);
+}

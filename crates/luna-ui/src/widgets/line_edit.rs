@@ -566,9 +566,10 @@ fn emit_text(registry: &mut Registry, e: Entity, kind: &str, cause: u32, text: &
     emit(registry, ev, text.as_bytes());
 }
 
-fn toggled(registry: &mut Registry, e: Entity, on: bool, cause: u32) {
+// i0 is edit mode; i1 distinguishes an explicit cancel from submit and focus loss.
+fn toggled(registry: &mut Registry, e: Entity, on: bool, canceled: bool, cause: u32) {
     let mut ev = event(registry, "editing_toggled", cause, e);
-    ev.i[0] = on as i64;
+    ev.i = [i64::from(on), i64::from(canceled)];
     emit(registry, ev, &[]);
 }
 
@@ -657,7 +658,7 @@ fn edit_reported(registry: &mut Registry, e: Entity, cause: u32) {
         return;
     }
     if start_editing(registry, e) {
-        toggled(registry, e, true, cause);
+        toggled(registry, e, true, false, cause);
     }
 }
 
@@ -708,7 +709,7 @@ pub(crate) fn focus_entered(registry: &mut Registry, e: Entity, cause: u32) {
             .is_some_and(|a| a.pressed != 0)
     });
     if !by_arrow && start_editing(registry, e) {
-        toggled(registry, e, true, cause);
+        toggled(registry, e, true, false, cause);
     }
 }
 
@@ -720,7 +721,7 @@ pub(crate) fn focus_exited(registry: &mut Registry, e: Entity, cause: u32) {
     };
     if te.editing {
         unedit(registry, e);
-        toggled(registry, e, false, cause);
+        toggled(registry, e, false, false, cause);
     } else if te.deselect_on_focus_loss && !le.drag_attempt {
         deselect(registry, e);
     }
@@ -1398,7 +1399,7 @@ pub(crate) fn sync(registry: &mut Registry) {
         let te = *registry.get::<UiTextEdit>(e).unwrap();
         if te.editing && !te.editable {
             unedit(registry, e);
-            toggled(registry, e, false, CAUSE_API);
+            toggled(registry, e, false, false, CAUSE_API);
         }
         let Some(b) = load(registry, e) else { continue };
         let empty = b.is_empty() && b.ime().0.is_empty();
@@ -2150,13 +2151,13 @@ pub(crate) fn key(
         emit_text(registry, e, "text_submitted", cause, &text);
         if !le.keep_editing_on_submit && registry.get::<UiTextEdit>(e).is_some_and(|t| t.editing) {
             unedit(registry, e);
-            toggled(registry, e, false, cause);
+            toggled(registry, e, false, false, cause);
         }
         return true;
     }
     if is(registry, "ui_cancel") {
         unedit(registry, e);
-        toggled(registry, e, false, cause);
+        toggled(registry, e, false, true, cause);
         return true;
     }
     if te.shortcut_keys {
