@@ -5,8 +5,8 @@ use luna_ui::events::CAUSE_API;
 use luna_ui::text;
 use luna_ui::widgets::button::{self, ACTION_MODE_BUTTON_PRESS, UiButtonGroup, UiPressable};
 use luna_ui::{
-    CONSUMES, GLOBAL_RTL, SIZE_EXPAND, SIZE_FILL, UiBox, UiDragSource, UiDropTarget, UiEvent,
-    UiGlobal, UiInputLog, UiMeasure, UiPart, UiPlace, UiRect, UiScroll,
+    CONSUMES, GLOBAL_RTL, SIZE_EXPAND, SIZE_FILL, UiBox, UiCanvas, UiDragSource, UiDropTarget,
+    UiEvent, UiGlobal, UiInputLog, UiMeasure, UiPart, UiPlace, UiRect, UiScroll,
 };
 
 use crate::{
@@ -455,38 +455,71 @@ fn sync_bar(registry: &mut Registry, bar: Entity) {
     }
 }
 
+fn page_visible(registry: &Registry, page: Entity) -> bool {
+    registry
+        .get::<UiCanvas>(page)
+        .is_some_and(|canvas| canvas.visible)
+}
+
 pub(crate) fn sync(registry: &mut Registry) {
-    for (bar, _) in instances::<UiTabBar>(registry) {
-        let container = registry.get::<UiPart>(bar).and_then(|part| part.owner);
-        let panel = container.and_then(|container| part(registry, container, "pages"));
-        let tabs = tab_entities(registry, bar);
-        for tab in tabs {
-            if registry
+    for (bar, state) in instances::<UiTabBar>(registry) {
+        let panel = registry
+            .get::<UiPart>(bar)
+            .and_then(|part| part.owner)
+            .and_then(|container| part(registry, container, "pages"));
+        let mut tabs = tab_entities(registry, bar);
+        let old_index = tabs.iter().position(|&tab| Some(tab) == state.selected);
+        tabs.retain(|&tab| {
+            let stale = registry
                 .get::<UiTab>(tab)
                 .and_then(|tab| tab.page)
-                .is_some_and(|page| !registry.contains(page) || registry.parent(page) != panel)
-            {
+                .is_some_and(|page| !registry.contains(page) || registry.parent(page) != panel);
+            if stale {
                 registry.despawn(tab);
             }
+            !stale
+        });
+
+        if let Some((tab, data)) = state
+            .selected
+            .and_then(|tab| Some((tab, *registry.get::<UiTab>(tab)?)))
+            && let Some(page) = data.page
+            && (data.hidden || !page_visible(registry, page))
+            && tab_button(registry, tab, "tab_button")
+                .is_some_and(|button| button::is_pressed(registry, button))
+        {
+            let candidates =
+                old_index.map_or(tabs.as_slice(), |index| &tabs[index.min(tabs.len())..]);
+            let next = candidates
+                .iter()
+                .chain(tabs.iter().rev())
+                .copied()
+                .find(|&other| other != tab && available(registry, other));
+            if data.hidden || state.deselect_enabled || next.is_some() {
+                select(registry, bar, next, CAUSE_API);
+                continue;
+            }
+        } else if panel.is_some()
+            && state.selected.is_none_or(|tab| {
+                tab_button(registry, tab, "tab_button")
+                    .is_some_and(|button| button::is_pressed(registry, button))
+            })
+            && let Some(shown) = tabs.iter().copied().find(|&tab| {
+                Some(tab) != state.selected
+                    && available(registry, tab)
+                    && registry
+                        .get::<UiTab>(tab)
+                        .and_then(|tab| tab.page)
+                        .is_some_and(|page| page_visible(registry, page))
+            })
+        {
+            select(registry, bar, Some(shown), CAUSE_API);
+            continue;
         }
-        let current = registry.get::<UiTabBar>(bar).and_then(|bar| bar.selected);
-        if let Some(hidden) = current.filter(|&node| {
-            registry
-                .get::<UiTab>(node)
-                .is_some_and(|tab| tab.hidden && tab.page.is_some())
-        }) {
-            let tabs = tab_entities(registry, bar);
-            let position = tabs.iter().position(|&tab| tab == hidden);
-            let next = position.and_then(|i| {
-                tabs[i + 1..]
-                    .iter()
-                    .chain(tabs[..i].iter().rev())
-                    .copied()
-                    .find(|&tab| available(registry, tab))
-            });
-            select(registry, bar, next, CAUSE_API);
-        } else {
-            sync_bar(registry, bar);
+        sync_bar(registry, bar);
+        if state.selected.is_some_and(|tab| !tabs.contains(&tab)) {
+            let current = registry.get::<UiTabBar>(bar).and_then(|bar| bar.selected);
+            report_tab(registry, bar, TAB_CHANGED, current, CAUSE_API);
         }
     }
     for (container, state) in instances::<UiTabContainer>(registry) {

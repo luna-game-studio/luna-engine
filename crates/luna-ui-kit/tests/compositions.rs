@@ -373,3 +373,69 @@ fn dropping_a_tab_on_another_bar_moves_its_toggle_group_with_it() {
         Some(moved_button)
     );
 }
+
+#[test]
+fn explicitly_showing_a_page_selects_it_and_hiding_it_hands_selection_over() {
+    use luna_ui_kit::{add_tab_page, current_tab, spawn_tab_container};
+
+    let mut ui = app();
+    let root = ui.root;
+    let container = spawn_tab_container(ui.registry(), Some(root)).unwrap();
+    let first = luna_ui::spawn(ui.registry(), "label", None).unwrap();
+    let second = luna_ui::spawn(ui.registry(), "label", None).unwrap();
+    add_tab_page(ui.registry(), container, first, "First").unwrap();
+    add_tab_page(ui.registry(), container, second, "Second").unwrap();
+    ui.step();
+    ui.get_mut::<UiCanvas>(second).visible = true;
+    ui.step();
+    assert_eq!(current_tab(ui.registry(), container), 1);
+    assert!(!ui.get::<UiCanvas>(first).visible);
+
+    ui.get_mut::<UiCanvas>(second).visible = false;
+    ui.step();
+    assert_eq!(current_tab(ui.registry(), container), 0);
+    assert!(ui.get::<UiCanvas>(first).visible);
+}
+
+#[test]
+fn hiding_then_showing_one_of_three_panes_restores_the_others_sizes() {
+    use luna_ui_kit::{set_split_offset, spawn_split};
+
+    let mut ui = app();
+    let root = ui.root;
+    let split = spawn_split(ui.registry(), Some(root), false).unwrap();
+    luna_ui::set_size(ui.registry(), split, [300.0, 75.0], false).unwrap();
+    let first = ui.spawn("panel", split);
+    let middle = ui.spawn("panel", split);
+    let last = ui.spawn("panel", split);
+    for node in [first, middle, last] {
+        ui.place(node).min_size = [12.0, 15.0];
+    }
+    ui.step();
+    set_split_offset(ui.registry(), split, 0, 90.0).unwrap();
+    set_split_offset(ui.registry(), split, 1, 165.0).unwrap();
+    ui.step();
+    assert_eq!(
+        [ui.size(first)[0], ui.size(middle)[0], ui.size(last)[0]],
+        [90.0, 67.0, 127.0]
+    );
+
+    ui.get_mut::<UiCanvas>(first).visible = false;
+    ui.step();
+    assert_eq!(ui.size(middle)[0], 67.0);
+    assert_eq!(ui.size(last)[0], 225.0);
+
+    ui.get_mut::<UiCanvas>(first).visible = true;
+    ui.step();
+    assert_eq!(
+        [ui.size(first)[0], ui.size(middle)[0], ui.size(last)[0]],
+        [90.0, 67.0, 127.0]
+    );
+
+    ui.registry().move_before(middle, first).unwrap();
+    ui.step();
+    assert_eq!(
+        [ui.size(middle)[0], ui.size(first)[0], ui.size(last)[0]],
+        [67.0, 90.0, 127.0]
+    );
+}
