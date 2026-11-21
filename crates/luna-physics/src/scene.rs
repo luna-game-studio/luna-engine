@@ -91,10 +91,7 @@ impl PhysicsScene {
         for b in &mut self.bodies {
             if !b.shape.is_valid_scale(Vec3A::ONE) {
                 match scale_shape(&b.shape, Vec3A::ONE) {
-                    Ok(shape) => {
-                        b.shape = shape;
-                        b.shape_settings = None;
-                    }
+                    Ok(shape) => b.shape = shape,
                     Err(_) => success = false,
                 }
             }

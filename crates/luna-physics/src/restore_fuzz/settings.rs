@@ -8,8 +8,6 @@ use crate::body::BodyId;
 use crate::constraints::AnyConstraintSettings;
 use crate::constraints::serialize::tests::{TetherSettings, all_settings, restore_tether};
 use crate::layers::{CollisionGroup, GroupFilter, GroupFilterTable};
-use crate::object_stream::read_object;
-use crate::object_stream::tests::jolt_asset;
 use crate::ragdoll::RagdollSettings;
 use crate::scene::PhysicsScene;
 use crate::scene::tests::scene;
@@ -20,6 +18,7 @@ use crate::serialize::{
 use crate::skeleton::{SkeletalAnimation, Skeleton, SkeletonPose};
 use crate::soft_body::{IdToSharedSettingsMap, SharedSettingsToIdMap, SoftBodyCreationSettings};
 use crate::stream::StreamIn;
+use crate::test_util::{jolt_animation, jolt_ragdoll};
 use crate::vehicle::tests::serialize::all_vehicles;
 use crate::vehicle::{VehicleCollisionTesterRay, VehicleConstraint, VehicleConstraintSettings};
 
@@ -82,7 +81,7 @@ fn use_constraint(settings: AnyConstraintSettings) {
     step(&mut w);
 }
 
-pub(super) fn use_vehicle(settings: VehicleConstraintSettings) {
+fn use_vehicle(settings: VehicleConstraintSettings) {
     let mut w = fuzz_world();
     add_floor(&mut w);
     let body = BodyCreationSettings::new(
@@ -99,28 +98,27 @@ pub(super) fn use_vehicle(settings: VehicleConstraintSettings) {
     step(&mut w);
 }
 
-pub(super) fn use_scene(scene: PhysicsScene) {
+fn use_scene(scene: PhysicsScene) {
     let mut w = fuzz_world();
     scene.create_bodies(&mut w);
     step(&mut w);
 }
 
-pub(super) fn use_skeleton(skeleton: Skeleton) {
+fn use_skeleton(skeleton: Skeleton) {
     let mut pose = SkeletonPose::new(Arc::new(skeleton));
     pose.calculate_joint_matrices();
     pose.calculate_joint_states();
 }
 
-pub(super) fn use_animation(animation: SkeletalAnimation) {
-    let ragdoll: RagdollSettings = read_object(&jolt_asset("Human.tof")).unwrap();
-    let mut pose = SkeletonPose::new(ragdoll.skeleton.clone());
+fn use_animation(animation: SkeletalAnimation) {
+    let mut pose = SkeletonPose::new(jolt_ragdoll().skeleton);
     for time in [0.0, 0.3, 100.0] {
         animation.sample(time, &mut pose);
     }
     pose.calculate_joint_matrices();
 }
 
-pub(super) fn use_ragdoll(settings: RagdollSettings) {
+fn use_ragdoll(settings: RagdollSettings) {
     let settings = Arc::new(settings);
     let mut w = fuzz_world();
     add_floor(&mut w);
@@ -197,10 +195,6 @@ fn restore_constraint(data: &[u8]) -> Option<AnyConstraintSettings> {
     AnyConstraintSettings::restore_binary_state(&mut reader(data)).ok()
 }
 
-fn human() -> RagdollSettings {
-    read_object(&jolt_asset("Human.tof")).unwrap()
-}
-
 /// Every settings restore, `cases` corruptions per input.
 fn fuzz_settings(cases: usize) {
     let mut failures = Vec::new();
@@ -258,11 +252,11 @@ fn fuzz_settings(cases: usize) {
     let restore = |d: &[u8]| PhysicsScene::restore_from_binary_state(&mut reader(d)).ok();
     fuzz(f, "scene", &valid, cases, 500, restore, use_scene);
 
-    let human = human();
+    let human = jolt_ragdoll();
     let valid = save(|out| human.skeleton.save_binary_state(out));
     let restore = |d: &[u8]| Skeleton::restore_binary_state(&mut reader(d)).ok();
     fuzz(f, "skeleton", &valid, cases, 600, restore, use_skeleton);
-    let animation: SkeletalAnimation = read_object(&jolt_asset("Human/neutral.tof")).unwrap();
+    let animation = jolt_animation("neutral");
     let valid = save(|out| animation.save_binary_state(out));
     let restore = |d: &[u8]| SkeletalAnimation::restore_binary_state(&mut reader(d)).ok();
     fuzz(f, "animation", &valid, cases, 700, restore, use_animation);

@@ -1,6 +1,34 @@
-//! Test helpers: a seeded random generator and approximate comparisons.
+//! Helpers for physics tests.
 
 use crate::math::{PI, Quat, Vec3A, is_close};
+use crate::ragdoll::RagdollSettings;
+use crate::skeleton::SkeletalAnimation;
+use crate::stream::StreamReader;
+
+/// A sample from Jolt's rig assets.
+pub(crate) fn jolt_asset(path: &str) -> Vec<u8> {
+    let full = format!("{}/tests/assets/jolt/{path}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read(&full).unwrap_or_else(|e| panic!("{full}: {e}"))
+}
+
+pub(crate) fn jolt_ragdoll() -> RagdollSettings {
+    // Binary state uses the build's position precision and object layer width.
+    let path = match (
+        cfg!(feature = "double-precision"),
+        cfg!(feature = "object-layer-u32"),
+    ) {
+        (false, false) => "Human.bin",
+        (false, true) => "Human.layer32.bin",
+        (true, false) => "Human.double.bin",
+        (true, true) => "Human.double.layer32.bin",
+    };
+    RagdollSettings::restore_binary_state(&mut StreamReader::new(&jolt_asset(path))).unwrap()
+}
+
+pub(crate) fn jolt_animation(name: &str) -> SkeletalAnimation {
+    let data = jolt_asset(&format!("Human/{name}.bin"));
+    SkeletalAnimation::restore_binary_state(&mut StreamReader::new(&data)).unwrap()
+}
 
 /// Small deterministic PRNG (SplitMix64) for randomized tests.
 pub struct TestRandom(u64);
