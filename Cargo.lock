@@ -3117,6 +3117,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "luna-ui-kit"
+version = "0.1.0"
+dependencies = [
+ "luna-app",
+ "luna-ecs",
+ "luna-i18n",
+ "luna-platform",
+ "luna-platform-module",
+ "luna-ui",
+]
+
+[[package]]
 name = "luna-vgeo"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,215 @@
+use luna_ecs::Entity;
+use luna_ui::testing::UiTestApp;
+use luna_ui::{UiCanvas, UiRect};
+use luna_ui_kit::{UiFoldable, UiKitModule, part, spawn_foldable};
+
+fn app() -> UiTestApp {
+    let mut ui = UiTestApp::new();
+    ui.app.add_module(UiKitModule).unwrap();
+    ui
+}
+
+fn center(ui: &UiTestApp, node: Entity) -> [f32; 2] {
+    let rect = ui.get::<UiRect>(node);
+    let [_, _, _, _, x, y] = ui.get::<luna_ui::UiGlobal>(node).xform;
+    [x + rect.size[0] / 2.0, y + rect.size[1] / 2.0]
+}
+
+#[test]
+fn clicking_the_title_folds_the_content_and_emits_the_new_state() {
+    let mut ui = app();
+    let root = ui.root;
+    let foldable = spawn_foldable(ui.registry(), Some(root), "Advanced").unwrap();
+    let title = part(ui.registry(), foldable, "title").unwrap();
+    let content = part(ui.registry(), foldable, "content").unwrap();
+    ui.spawn("label", content);
+    ui.step();
+
+    ui.click(center(&ui, title));
+    assert!(ui.get::<UiFoldable>(foldable).folded);
+    assert!(!ui.get::<UiCanvas>(content).visible);
+    let kind = ui.registry().intern("luna.ui_kit.foldable.folded").0;
+    assert!(ui.events().iter().any(|(event, _)| {
+        event.kind == kind && event.source == Some(foldable) && event.i[0] == 1
+    }));
+}
+
+#[test]
+fn a_spin_box_accepts_arithmetic_restores_canceled_text_and_steps_with_arrows() {
+    use luna_ui::widgets::{line_edit, range};
+    use luna_ui_kit::{SPIN_VALUE_CHANGED, spawn_spin_box};
+
+    let mut ui = app();
+    let root = ui.root;
+    let spin = spawn_spin_box(ui.registry(), Some(root)).unwrap();
+    luna_ui::set_size(ui.registry(), spin, [140.0, 48.0], false).unwrap();
+    ui.step();
+    let field = part(ui.registry(), spin, "line_edit").unwrap();
+    ui.click(center(&ui, field));
+    line_edit::select_all(ui.registry(), field);
+    ui.text("3 * 7");
+    assert_eq!(ui.get::<range::UiRange>(spin).value, 0.0);
+    ui.action("ui_text_submit");
+    assert_eq!(ui.get::<range::UiRange>(spin).value, 21.0);
+    assert_eq!(luna_ui::text::text(ui.registry(), field), "21");
+
+    ui.action("ui_text_submit");
+    line_edit::select_all(ui.registry(), field);
+    ui.text("99");
+    ui.action("ui_cancel");
+    assert_eq!(luna_ui::text::text(ui.registry(), field), "21");
+
+    let up = part(ui.registry(), spin, "up").unwrap();
+    ui.click(center(&ui, up));
+    assert_eq!(ui.get::<range::UiRange>(spin).value, 22.0);
+    let kind = ui.registry().intern(SPIN_VALUE_CHANGED).0;
+    assert!(ui.events().iter().any(|(event, _)| {
+        event.kind == kind && event.source == Some(spin) && event.f[0] == 22.0
+    }));
+}
+
+#[test]
+fn the_option_button_picks_by_keyboard_and_shows_the_selected_item() {
+    use luna_ui::widgets::menu;
+    use luna_ui_kit::{
+        OPTION_ITEM_SELECTED, UiOptionButton, button_popup, option_add_item, spawn_option_button,
+    };
+
+    let mut ui = app();
+    let root = ui.root;
+    let option = spawn_option_button(ui.registry(), Some(root)).unwrap();
+    option_add_item(ui.registry(), option, "Fast", 10).unwrap();
+    option_add_item(ui.registry(), option, "Accurate", 42).unwrap();
+    ui.step();
+    let button = part(ui.registry(), option, "button").unwrap();
+    let popup = button_popup(ui.registry(), option).unwrap();
+    assert_eq!(luna_ui::text::text(ui.registry(), button), "Fast");
+    luna_ui::grab_focus(ui.registry(), button).unwrap();
+    ui.action("ui_accept");
+    assert_eq!(menu::focused_item(ui.registry(), popup), Some(0));
+
+    ui.action("ui_down");
+    ui.action("ui_accept");
+    assert!(!luna_ui::is_shown(ui.registry(), popup));
+    assert_eq!(luna_ui::text::text(ui.registry(), button), "Accurate");
+    assert_eq!(ui.get::<UiOptionButton>(option).selected, 1);
+    let kind = ui.registry().intern(OPTION_ITEM_SELECTED).0;
+    assert!(ui.events().iter().any(|(event, _)| {
+        event.source == Some(option) && event.kind == kind && event.i == [1, 42]
+    }));
+}
+
+#[test]
+fn a_menu_button_tracks_its_popup_and_the_popup_despawns_with_it() {
+    use luna_ui::widgets::{button, menu};
+    use luna_ui_kit::{button_popup, spawn_menu_button};
+
+    let mut ui = app();
+    let root = ui.root;
+    let owner = spawn_menu_button(ui.registry(), Some(root), "Actions").unwrap();
+    let popup = button_popup(ui.registry(), owner).unwrap();
+    menu::add_item(ui.registry(), popup, "Save", 123).unwrap();
+    ui.step();
+    let button = part(ui.registry(), owner, "button").unwrap();
+    ui.click(center(&ui, button));
+    assert!(luna_ui::is_shown(ui.registry(), popup));
+    assert!(button::is_pressed(ui.registry(), button));
+    ui.action("ui_cancel");
+    ui.step();
+    assert!(!button::is_pressed(ui.registry(), button));
+
+    assert!(ui.registry().despawn(owner));
+    assert!(!ui.registry().contains(popup));
+}
+
+#[test]
+fn tabs_skip_disabled_choices_and_a_container_shows_only_the_selected_page() {
+    use luna_ui_kit::{
+        TAB_CONTAINER_CHANGED, UiTab, add_tab_page, current_tab, spawn_tab_container,
+    };
+
+    let mut ui = app();
+    let root = ui.root;
+    let container = spawn_tab_container(ui.registry(), Some(root)).unwrap();
+    luna_ui::set_size(ui.registry(), container, [300.0, 120.0], false).unwrap();
+    let first = luna_ui::spawn(ui.registry(), "label", None).unwrap();
+    let middle = luna_ui::spawn(ui.registry(), "label", None).unwrap();
+    let last = luna_ui::spawn(ui.registry(), "label", None).unwrap();
+    let general = add_tab_page(ui.registry(), container, first, "General").unwrap();
+    let disabled = add_tab_page(ui.registry(), container, middle, "Audio").unwrap();
+    add_tab_page(ui.registry(), container, last, "Video").unwrap();
+    ui.get_mut::<UiTab>(disabled).disabled = true;
+    ui.step();
+
+    assert!(ui.get::<UiCanvas>(first).visible);
+    assert!(!ui.get::<UiCanvas>(last).visible);
+    ui.click(center(&ui, general));
+    ui.action("ui_right");
+    assert_eq!(current_tab(ui.registry(), container), 2);
+    assert!(!ui.get::<UiCanvas>(first).visible);
+    assert!(ui.get::<UiCanvas>(last).visible);
+    let kind = ui.registry().intern(TAB_CONTAINER_CHANGED).0;
+    assert!(ui.events().iter().any(|(event, _)| {
+        event.kind == kind && event.source == Some(container) && event.item == Some(last)
+    }));
+}
+
+#[test]
+fn confirmation_dialogs_focus_ok_and_report_confirming_and_cancelling() {
+    use luna_ui_kit::{DIALOG_CANCELED, DIALOG_CONFIRMED, show_dialog, spawn_confirmation_dialog};
+
+    let mut ui = app();
+    let dialog = spawn_confirmation_dialog(ui.registry(), None, "Apply changes?").unwrap();
+    let ok = part(ui.registry(), dialog, "ok").unwrap();
+    assert!(part(ui.registry(), dialog, "cancel").is_some());
+    assert!(!luna_ui::is_shown(ui.registry(), dialog));
+
+    show_dialog(ui.registry(), dialog, [200.0, 80.0]).unwrap();
+    ui.step();
+    assert_eq!(luna_ui::focus_owner(ui.registry(), dialog), Some(ok));
+    ui.action("ui_accept");
+    let events = ui.take(&[DIALOG_CONFIRMED, DIALOG_CANCELED]);
+    assert_eq!(events, [(DIALOG_CONFIRMED.into(), dialog)]);
+    assert!(!luna_ui::is_shown(ui.registry(), dialog));
+
+    show_dialog(ui.registry(), dialog, [200.0, 80.0]).unwrap();
+    ui.step();
+    ui.action("ui_cancel");
+    let events = ui.take(&[DIALOG_CONFIRMED, DIALOG_CANCELED]);
+    assert_eq!(events, [(DIALOG_CANCELED.into(), dialog)]);
+    assert!(!luna_ui::is_shown(ui.registry(), dialog));
+}
+
+#[test]
+fn dragging_a_split_divider_respects_both_panes_minima_and_emits_its_position() {
+    use luna_ui_kit::{SPLIT_DRAGGED, spawn_split};
+
+    let mut ui = app();
+    let root = ui.root;
+    let split = spawn_split(ui.registry(), Some(root), false).unwrap();
+    luna_ui::set_size(ui.registry(), split, [240.0, 100.0], false).unwrap();
+    let left = ui.spawn("panel", split);
+    let right = ui.spawn("panel", split);
+    for pane in [left, right] {
+        ui.place(pane).min_size = [55.0, 30.0];
+        ui.place(pane).size_flags[0] = luna_ui::SIZE_EXPAND | luna_ui::SIZE_FILL;
+    }
+    ui.step();
+    let divider = part(ui.registry(), split, "divider").unwrap();
+    let initial = ui.size(left)[0];
+    assert_eq!(initial, 116.0);
+    let at = center(&ui, divider);
+    ui.mouse_button(at, luna_platform::MouseButton::Left, true);
+    ui.mouse_motion([at[0] + 90.0, at[1]]);
+    ui.mouse_button(
+        [at[0] + 90.0, at[1]],
+        luna_platform::MouseButton::Left,
+        false,
+    );
+    assert_eq!(ui.size(left)[0], 177.0);
+    assert_eq!(ui.size(right)[0], 55.0);
+    let kind = ui.registry().intern(SPLIT_DRAGGED).0;
+    assert!(ui.events().iter().any(|(event, _)| {
+        event.kind == kind && event.source == Some(split) && event.f[0] == 177.0
+    }));
+}

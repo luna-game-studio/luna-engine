@@ -1,0 +1,190 @@
+//! The `luna.ui_kit` module, built from the same basic UI nodes and events games can use.
+
+mod dialog;
+mod foldable;
+mod menu_buttons;
+mod spin;
+mod split;
+mod tabs;
+
+pub use dialog::*;
+pub use foldable::*;
+pub use menu_buttons::*;
+pub use spin::*;
+pub use split::*;
+pub use tabs::*;
+
+use luna_app::{Module, ModuleContext, ModuleError, ModuleManifest};
+use luna_ecs::{Component, Entity, Registry, Stage};
+use luna_ui::{UiCanvas, UiEvent, UiKindDef, UiPart, UiStyle, events};
+
+pub const UI_KIT: &str = "luna.ui_kit";
+
+/// The optional UI widget kit.
+pub struct UiKitModule;
+
+impl Module for UiKitModule {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new(UI_KIT, env!("CARGO_PKG_VERSION")).requires(luna_ui::UI, "*")
+    }
+
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let registry = ctx.registry();
+        dialog::register(registry);
+        foldable::register(registry);
+        menu_buttons::register(registry);
+        spin::register(registry);
+        if !split::register(registry) {
+            return Err(ModuleError::Failed("registering the split arranger".into()));
+        }
+        let mut split_inputs = split::SplitInputs::default();
+        tabs::register(registry);
+        let mut spin_inputs = spin::SpinInputs::default();
+        let mut cursor = events::cursor(registry);
+        ctx.add_system(Stage::Update, "luna.ui_kit.update", move |registry| {
+            let received = events::read(registry, &mut cursor).unwrap_or_default();
+            for (event, payload) in received {
+                let Some(source) = event.source else { continue };
+                dialog::window(registry, source, event);
+                if let Some(UiPart {
+                    owner: Some(owner),
+                    part: name,
+                }) = registry.get::<UiPart>(source).copied()
+                {
+                    dialog::input(registry, source, owner, name, event, &payload);
+                    foldable::input(registry, source, owner, name, event);
+                    menu_buttons::input(registry, source, owner, name, event);
+                    spin_inputs.input(registry, source, owner, name, event, &payload);
+                    split_inputs.input(registry, source, owner, event, &payload);
+                    tabs::input(registry, source, owner, name, event, &payload);
+                }
+            }
+            dialog::sync(registry);
+            foldable::sync(registry);
+            menu_buttons::sync(registry);
+            spin_inputs.sync(registry);
+            split_inputs.sync(registry);
+            tabs::sync(registry);
+        });
+        Ok(())
+    }
+
+    fn unload(&mut self, registry: &mut Registry) {
+        split::unload(registry);
+    }
+}
+
+fn define(registry: &mut Registry, name: &str, theme_type: &str) -> Option<Entity> {
+    let name = registry.intern(name).0;
+    let type_name = registry.intern(theme_type).0;
+    // Definitions remain across module unloads so existing nodes and prefabs keep their kinds.
+    let mut definitions = registry.query::<&UiKindDef>();
+    let mut exists = false;
+    definitions.for_each(registry, |definition| exists |= definition.name == name);
+    (!exists).then(|| {
+        registry.spawn((
+            UiKindDef { name },
+            UiStyle {
+                type_name,
+                ..UiStyle::default()
+            },
+        ))
+    })
+}
+
+fn instances<T: Component>(registry: &mut Registry) -> Vec<(Entity, T)> {
+    let mut query = registry.query::<(Entity, &T)>().with::<luna_ui::UiNode>();
+    let mut nodes = Vec::new();
+    query.for_each(registry, |(node, state)| nodes.push((node, *state)));
+    nodes
+}
+
+fn mark_part(registry: &mut Registry, owner: Entity, child: Entity, name: &str) {
+    let part = registry.intern(name).0;
+    registry.insert(
+        child,
+        (UiPart {
+            owner: Some(owner),
+            part,
+        },),
+    );
+}
+
+fn spawn_part(
+    registry: &mut Registry,
+    owner: Entity,
+    parent: Entity,
+    name: &str,
+    kind: &str,
+) -> Result<Entity, String> {
+    let child = luna_ui::spawn(registry, kind, Some(parent))?;
+    mark_part(registry, owner, child, name);
+    Ok(child)
+}
+
+/// Gets a named part of a kit widget, including parts inside other parts.
+pub fn part(registry: &Registry, owner: Entity, name: &str) -> Option<Entity> {
+    let name = registry.symbol(name)?.0;
+    let mut pending: Vec<_> = registry.children(owner).collect();
+    while let Some(node) = pending.pop() {
+        if registry
+            .get::<UiPart>(node)
+            .is_some_and(|part| part.owner == Some(owner) && part.part == name)
+        {
+            return Some(node);
+        }
+        if registry
+            .get::<UiPart>(node)
+            .is_some_and(|part| part.owner == Some(owner))
+        {
+            pending.extend(registry.children(node));
+        }
+    }
+    None
+}
+
+fn set_visible(registry: &mut Registry, node: Entity, visible: bool) {
+    if registry
+        .get::<UiCanvas>(node)
+        .is_some_and(|canvas| canvas.visible != visible)
+    {
+        registry.get_mut::<UiCanvas>(node).unwrap().visible = visible;
+    }
+}
+
+fn signal(
+    registry: &mut Registry,
+    name: &str,
+    node: Entity,
+    cause: u32,
+    item: Option<Entity>,
+    i: [i64; 2],
+) {
+    let mut event = events::event(registry, name, cause, node);
+    event.item = item;
+    event.i = i;
+    events::emit(registry, event, &[]);
+}
+
+// A UI input log carries the platform record as its payload.
+fn input_record(
+    registry: &Registry,
+    event: UiEvent,
+    payload: &[u8],
+) -> Option<luna_platform_module::InputEvent> {
+    (registry.symbol("input")?.0 == event.kind
+        && payload.len() == std::mem::size_of::<luna_platform_module::InputEvent>())
+    .then(|| luna_platform_module::InputEvent::from_bytes(payload))
+}
+
+fn now(registry: &Registry) -> f64 {
+    registry
+        .find_singleton(luna_ecs::CORE)
+        .and_then(|core| registry.get::<luna_ecs::Time>(core))
+        .map_or(0.0, |time| time.elapsed)
+}
+
+fn role(registry: &mut Registry, node: Entity, name: &str) {
+    let role = registry.intern(name).0;
+    registry.insert(node, (luna_ui::UiA11y { role, live: 0 },));
+}
