@@ -819,7 +819,7 @@ details = '''
 params.app = "目标 App。"
 params.manifest = "JSON 形式的清单。"
 params.manifest_len = "`manifest` 的字节长度。"
-source = "bbb18a529337772c"
+source = "049212175fa9cd46"
 
 [luna_module_disable]
 summary = "禁用一个模块：移除它的系统和能力，保留 Registry 数据。"

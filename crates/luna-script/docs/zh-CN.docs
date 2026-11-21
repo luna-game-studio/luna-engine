@@ -47,7 +47,7 @@ steps = [
     "调用 `script.list`：模块的 `form` 为 `compiled`，并给出 `compiled`、`interpreted` 和 `stale` 的函数各有多少。带 `module` 调用 `script.describe` 会列出每个函数及其形式和原因。`source_map_error` 说明 `.js` 文件的源映射为什么被忽略。",
     "在作者的位置读取故障：工具构建的 `.js` 文件中的错误，在两种形式下都给出源映射对应的作者文件（TypeScript）的文件、行和列。",
 ]
-source = "2c9370b7ca4cd109"
+source = "7393a185285f68c5"
 
 ["op.script.develop"]
 summary = "在游戏运行时编辑脚本模块，保存后在帧边界重载。"
@@ -153,4 +153,4 @@ details = '''
 `path` 是模块的 `luna.module` 清单，`script` 键指向模块目录内的 JavaScript 入口文件。加载模块前，先用自己的工具编译 TypeScript。JavaScript 按原样运行。若工具在 `//# sourceMappingURL=` 注释中留下了源映射，不论是脚本旁的文件还是内联的 `data:` URL，错误都会指出作者的源文件中的位置。模块可以导入 `luna`、模块目录内的相对路径，以及所依赖模块的契约模块。相对导入使用给出的路径或加上 `.js` 的路径。依赖来自 `[requires]` 中列出的模块，或 `uses.apis` 中某个 API 表的提供方。例如，`import { Transform } from "luna.scene"` 导入组件句柄。禁用 `luna.script` 会挂起它的模块。代码加载失败的模块保持已注册、已禁用，`script.list` 会显示错误。原生模块使用 V8，`ScriptSettings.trust` 为 1 时应用执行限额。Web 构建在浏览器的 JavaScript 引擎上运行受信任的模块。`NOT_FOUND` 表示 `luna.script` 未启用。`FAILED` 表示文件无法读取或模块加载失败。
 '''
 examples.1.title = "加载示例 orbit 脚本"
-source = "529df05a42c26230"
+source = "ca042fd885dcc79e"
