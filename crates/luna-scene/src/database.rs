@@ -1533,13 +1533,13 @@ fn save_field_document(
         let (old_path, had_component, had_entry) = field_path(original, &kind, edit);
         let old_path: Vec<&str> = old_path.iter().map(String::as_str).collect();
         let before = document.value_source(&old_path);
-        if let Some(source) = restore {
-            if before != source.after {
-                return Err(CapError::Conflict(format!(
-                    "{path}: {}.{} changed on disk",
-                    edit.entity_name, edit.field
-                )));
-            }
+        if let Some(source) = restore
+            && before != source.after
+        {
+            return Err(CapError::Conflict(format!(
+                "{path}: {}.{} changed on disk",
+                edit.entity_name, edit.field
+            )));
         }
         let remove = restore
             .as_ref()
