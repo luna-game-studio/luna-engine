@@ -28,8 +28,8 @@ export declare class Status extends Error {
 }
 
 /** The transcendental `Math` functions computed from basic arithmetic: the same bits on every
- *  engine and target, and as luna's Rust modules compute them (the Rust `libm`). A module
- *  whose manifest says `determinism = "platform"` gets them as `Math`'s. */
+ *  engine and target, and as luna's Rust modules compute them (the Rust `libm`). Script
+ *  modules use these functions for `Math` by default. */
 export declare const math: {
   readonly sin: (x: number) => number;
   readonly cos: (x: number) => number;

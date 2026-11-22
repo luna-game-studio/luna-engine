@@ -1,7 +1,6 @@
 # A damage zone: a static sensor that hurts what stands in it each time its repeating timer
 # fires, every half second, with a 4 x 2 x 4 box as its shape.
 [scene]
-id = "56b0vwtj4b"
 DamageZone = { damage = 5 }
 Timer = { remaining = 0.5, period = 0.5, flags = ["repeat"] }
 RigidBody = { shape = "&zone_shape", motion_type = "static", layer = 0, sensor = true }

@@ -39,7 +39,6 @@ The manifest is `luna.module`, with the same fields as a hot module's: a `[modul
 name = "game.spin"
 version = "0.1.0"
 script = "spin.js"
-# Transform is an input of luna.scene.
 # Applied when luna.script sandboxes its script modules.
 limits.timeout_ms = 30_000
 limits.memory_mb = 16
@@ -82,7 +81,7 @@ export function load() {
       const s = chunk.read(Spin), t = chunk.write(Transform);
       for (let i = 0; i < chunk.len; i++) {
         const speed = s.speed(i);
-        // A row whose setter does not run stays unmarked, so a spin of 0 wakes no change log.
+        // Skip the write when the entity does not move.
         if (speed === 0) continue;
         const half = speed * chunk.dt * 0.5, sin = Math.sin(half), cos = Math.cos(half);
         const x = t.rotation(i, 0), y = t.rotation(i, 1), z = t.rotation(i, 2), w = t.rotation(i, 3);
@@ -96,7 +95,7 @@ export function load() {
 }
 ```
 
-It writes `luna-scene::Transform`, another module's input, so its manifest asks for `registry_write = ["luna.scene"]`; without it the system's declaration is `DENIED` when it registers.
+The declared `writeMarked` term lets the system write `Transform`, an input of `luna.scene`. The game's trusted script modules can write other modules' inputs without manifest grants.
 
 ## 4. Data: components, channels, singletons, symbols
 
@@ -281,17 +280,9 @@ entry) costs more than reading a column view.
 
 Every backend removes the globals that read time, randomness or the collector before any module code runs: `Math.random`, `Date`, `performance`, `WeakRef`, `FinalizationRegistry`, `setTimeout`, `setInterval`, `SharedArrayBuffer`, `Atomics`, `eval` and `Function`. Using one throws a `ReferenceError` naming the replacement: `luna-ecs::FixedTime` and `Time` for time, `luna-logic::Rng` for randomness. Arithmetic, `Math.sqrt`, `Math.fround`, `Math.abs`, `floor`, `ceil`, `round`, `trunc`, `sign`, `min`, `max`, `imul`, `clz32`, typed-array conversions, `JSON`, strings and `Array.prototype.sort` give the same bits on every engine and target, so f32 component math written with them (`Math.fround` after each operation, as `game.combat` does) matches a Rust module's.
 
-The transcendental `Math` functions (`sin`, `cos`, `exp`, `pow`, …) can differ between JavaScript engines. Set `determinism` in the manifest to use the same implementation on both targets.
+By default, script modules use `luna.math` for transcendental functions such as `Math.sin`, `Math.exp` and `Math.pow`. Those functions port Rust's `libm` to JavaScript arithmetic, so the results agree across engines and targets. Use `Math.pow` for exponentiation. The default rejects `**` and `**=` at load with their source position. It also stores the NaN literal's bits when a component field is NaN.
 
-```toml
-[module]
-name = "example.orbit"
-version = "0.1.0"
-script = "orbit.js"
-determinism = "platform"
-```
-
-Its `Math` functions are then `luna.math`'s (importable as `math` from `luna` by any module): the Rust `libm` the physics module uses, ported to JavaScript arithmetic, so they agree on every engine and with Rust. `**` and `**=` fail the load of a `platform` module with their position, since they are the engine's own `pow`; write `Math.pow`. A module without `platform` is at most `threads`-deterministic. A NaN a `platform` module stores in a component is always the NaN literal's bits; in a module without `platform` it keeps the sign and payload the engine left, unless the module ships compiled.
+An interpreted module with an explicit `determinism = "none"` or `"threads"` uses the engine's own functions and preserves its NaN sign and payload. A module that ships compiled uses `luna.math` and canonical NaNs in both forms (§16).
 
 V8 runs microtasks during the call. The browser runs them after the frame. Use plain functions
 that return synchronously for web callbacks and debug eval.
@@ -389,7 +380,7 @@ shop.js:90:1 'describe' runs interpreted: builds a string with + (strings compil
 
 A function stays compiled where it compiled; the others run at interpreter speed. Two habits keep systems compiled: write `f32` arithmetic with `Math.fround` (it compiles to `f32` with the same bits), and keep per-row work on views and records rather than strings.
 
-**Math.** A module that ships compiled gets `luna.math`'s transcendental functions in every interpreted run, as a `platform` module does, so its two forms agree; its `**` is `Math.pow`, and a NaN it stores is the NaN literal in both forms.
+**Math.** A module that ships compiled gets `luna.math`'s transcendental functions and the NaN literal's bits in both forms. Compiled modules that opt out of the default determinism (§11) rewrite `**` to `Math.pow`.
 
 In `luna.project`, give each module a `[module."<name>"]` table. Its `path` names the directory
 that holds `luna.module`. Choose `compiled` or `interpreted` for `form`. Debug builds default

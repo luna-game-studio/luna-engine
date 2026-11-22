@@ -48,8 +48,8 @@ const PRUNE: &str = r#"(() => {
 /// uses it, or as it starts in a `platform` module, whose `Math` gets it.
 pub(crate) const MATH: &str = include_str!("runtime/math.js");
 
-/// The global code every context runs before the runtime: the pruning, and in a module whose
-/// manifest says `determinism = "platform"` a global telling the runtime so.
+/// The code every context runs before the runtime to prune globals and select deterministic
+/// math.
 pub(crate) fn prelude(platform: bool) -> String {
     let platform = if platform {
         "Object.defineProperty(globalThis, \"__luna_platform\", { value: true, configurable: true });"
