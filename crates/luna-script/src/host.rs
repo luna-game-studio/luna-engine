@@ -210,8 +210,9 @@ impl Host {
         scope: &mut Scope,
         entry: &str,
         test: Option<&str>,
+        args: &str,
     ) -> Result<Option<String>, Fail> {
-        self.enter(Some(scope), |e| e.script_eval(entry, test))
+        self.enter(Some(scope), |e| e.script_eval(entry, test, args))
     }
 
     /// Evaluates the entry module and calls its `load()`.
@@ -454,9 +455,6 @@ pub(crate) struct ScriptSystem {
     floats: Vec<[Vec<usize>; 2]>,
     access: SystemAccess,
     fixed: bool,
-    /// Its chunks run on the pool, on the module's replicas, when there are enough rows.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    parallel: bool,
     /// The rows of small chunk calls batched together: entities, then each term's, aligned
     /// for compiled code's columns.
     batched: Vec<Vec<u64>>,
@@ -709,7 +707,6 @@ impl ScriptSystem {
             floats,
             access: SystemAccess::new(registry, desc),
             fixed: desc.stage == Stage::Fixed,
-            parallel: desc.parallel,
             compiled: None,
         }
     }
@@ -736,6 +733,25 @@ impl ScriptSystem {
         if host.faulted() {
             return;
         }
+        if self.access.reads_all() {
+            let (dt, step) = self.clock(registry);
+            let mut cmds = registry.commands();
+            let mut scope = Scope::Chunk {
+                access: &self.access,
+                registry,
+                cmds: &mut cmds,
+                violation: None,
+            };
+            let r = host.enter(Some(&mut scope), |e| e.run_reader(self.index, dt, step));
+            let Scope::Chunk { violation, .. } = scope else {
+                unreachable!();
+            };
+            match failed(r, violation) {
+                Some(f) => host.fault(f),
+                None => cmds.apply(registry),
+            }
+            return;
+        }
         if let Some(library) = host.library.get()
             && let Some((id, captures)) = self.compiled.take()
         {
@@ -744,7 +760,10 @@ impl ScriptSystem {
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if self.parallel && query.wants_threads(registry) && self.run_parallel(registry, query) {
+        if self.access.parallel()
+            && query.wants_threads(registry)
+            && self.run_parallel(registry, query)
+        {
             return;
         }
         let (dt, step) = self.clock(registry);
@@ -791,7 +810,7 @@ impl ScriptSystem {
         let reader: *const Registry = registry;
         let terms = &self.terms[..];
         #[cfg(not(target_arch = "wasm32"))]
-        if self.parallel && query.wants_threads(registry) {
+        if self.access.parallel() && query.wants_threads(registry) {
             let reader = Reader(reader);
             let failure = Mutex::new(None);
             let stop = AtomicBool::new(false);

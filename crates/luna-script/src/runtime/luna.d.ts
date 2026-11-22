@@ -137,6 +137,7 @@ export interface FieldDesc {
   readonly offset: number;
   readonly kind: string;
   readonly count: number;
+  readonly hint?: FieldHint;
 }
 
 /** A component's or channel record's layout. */
@@ -310,20 +311,26 @@ export interface Chunk {
   blob(e: Entity, b: BlobHandle): Uint8Array | undefined;
   /** Sends a record to a channel in `sends`, merged in chunk order. */
   send<V>(ch: ChannelHandle<V>, record: Partial<V>, payload?: ArrayBuffer | ArrayBufferView): void;
+  /** Queues an invocation after this frame's Last and returns its tag in a trusted sequential system. */
+  invoke<K extends string>(id: K, ...args: InvokeArgs<K>): bigint;
   readonly commands: Commands;
 }
 
 export type Stage =
   | "startup" | "first" | "pre_update" | "fixed" | "update" | "post_update" | "render" | "last";
 
-/** A system's declaration: its query, what else it reads, writes and sends, its order, and
- *  `run`, called once per chunk. */
-export interface SystemDesc {
+interface SystemOrder {
   name: string;
   stage?: Stage;
   labels?: string[];
   before?: string[];
   after?: string[];
+}
+
+/** A system's declaration: its query, what else it reads, writes and sends, its order, and
+ *  `run`, called once per chunk. */
+export interface ChunkSystemDesc extends SystemOrder {
+  readsAll?: false;
   query?: {
     read?: ComponentHandle[];
     write?: ComponentHandle[];
@@ -345,6 +352,22 @@ export interface SystemDesc {
   run(chunk: Chunk): void;
 }
 
+/** A system that runs once at its stage with read access to the entire Registry. */
+export interface ReadAllSystemDesc extends SystemOrder {
+  readsAll: true;
+  run(cx: ReadAllContext): void;
+}
+
+export type SystemDesc = ChunkSystemDesc | ReadAllSystemDesc;
+
+export interface ReadAllContext {
+  readonly registry: RegistryReader;
+  readonly dt: number;
+  readonly step: number;
+  /** Queues an invocation after this frame's Last and returns its tag. Trusted modules only. */
+  invoke<K extends string>(id: K, ...args: InvokeArgs<K>): bigint;
+}
+
 /** Registers a system. Valid only while the module loads. */
 export declare function system(desc: SystemDesc): void;
 
@@ -359,7 +382,7 @@ export interface CapabilityContext {
   api<E>(table: ApiTable<E> | string): E;
   /** Runs capability `id` now and returns its result. Every capability reached by Sandbox
    *  code needs its area in `grants.invoke`. */
-  invoke(id: string, args?: object): any;
+  invoke<K extends string>(id: K, ...args: InvokeArgs<K>): InvokeOutput<K>;
 }
 
 /** What an entry of a provided table may do: read the module's own components (`chunk`), and
@@ -426,24 +449,46 @@ export declare function capability(
   handler: (cx: CapabilityContext, args: any) => unknown,
 ): void;
 
-/** The Registry as `script.eval` code sees it: reads, and writes applied at once. */
-export interface EvalRegistry extends Commands {
+/** The shared read surface of eval and `readsAll` systems. */
+export interface RegistryReader {
   /** Component `h` of entity `e`, or undefined if it has none. */
   get<V>(e: Entity, h: ComponentHandle<V>): V | undefined;
   /** The entities that have every component of `handles`; none given, every entity. */
   query(...handles: ComponentHandle[]): Entity[];
   /** The events of a channel from cursor `since` on; keep `next` for the next read. */
   events<W>(ch: ChannelHandle<any, W>, since?: number): Events<W>;
+  events(ch: string, since?: number): Events<any>;
   /** Entity `e`'s blob `b`, or undefined if it has none. */
-  blob(e: Entity, b: BlobHandle): Uint8Array | undefined;
-  /** The singleton entity `name`, created if new. */
+  blob(e: Entity, b: BlobHandle | string): Uint8Array | undefined;
+  /** The singleton entity `name`. Eval creates it if new. */
   singleton(name: string): Entity;
-  symbol(name: string): number;
   symbolName(id: number): string;
+  /** Full component names of entity `e`. */
+  components(e: Entity): string[];
+  /** The component registered under this full name. */
+  handle(name: string): ComponentHandle;
+}
+
+/** The Registry as `script.eval` code sees it: reads, and writes applied at once. */
+export interface EvalRegistry extends RegistryReader, Commands {
+  symbol(name: string): number;
   /** Sets the given fields of component `h`, which entity `e` must have. */
   set<V>(e: Entity, h: ComponentHandle<V>, values: Partial<V>): void;
   send<V>(ch: ChannelHandle<V>, record: Partial<V>, payload?: ArrayBuffer | ArrayBufferView): void;
 }
+
+/** Registered capabilities. Augmented by the declarations generated from the App. */
+export interface Capabilities {}
+
+type CapabilityType<K extends string, Part extends "input" | "output", Default> =
+  K extends keyof Capabilities
+    ? Capabilities[K] extends Record<Part, infer T> ? T : Default
+    : Default;
+type InvokeInput<K extends string> = CapabilityType<K, "input", object>;
+type InvokeOutput<K extends string> = CapabilityType<K, "output", any>;
+type InvokeArgs<K extends string> = {} extends InvokeInput<K>
+  ? [args?: InvokeInput<K>]
+  : [args: InvokeInput<K>];
 
 /** What `script.eval` code gets as `luna`. It may import `luna` and the contract modules of
  *  the App's enabled, disabled and faulted modules. */
@@ -453,7 +498,7 @@ export interface EvalLuna {
   api<E>(table: ApiTable<E>): E;
   api(table: string): any;
   /** Runs capability `id` now and returns its result. Recursive debug eval returns `DENIED`. */
-  invoke(id: string, args?: object): any;
+  invoke<K extends string>(id: K, ...args: InvokeArgs<K>): InvokeOutput<K>;
   readonly Status: typeof Status;
 }
 
@@ -463,7 +508,7 @@ export interface Test {
   readonly registry: EvalRegistry;
   api<E>(table: ApiTable<E>): E;
   api(table: string): any;
-  invoke(id: string, args?: object): any;
+  invoke<K extends string>(id: K, ...args: InvokeArgs<K>): InvokeOutput<K>;
   /** Runs `n` (1) frames of the App. */
   update(n?: number): void;
   /** Runs `n` (1) fixed steps of the App. */

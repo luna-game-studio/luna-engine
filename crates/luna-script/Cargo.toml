@@ -48,6 +48,7 @@ luna-logic = { path = "../luna-logic" }
 luna-physics-module = { path = "../luna-physics-module" }
 luna-scene = { path = "../luna-scene" }
 luna-ui = { path = "../luna-ui" }
+luna-ui-kit = { path = "../luna-ui-kit" }
 # A module library linked into the test binary, as on the web.
 luna-test-counter-library = { path = "tests/library/counter", features = ["linked"] }
 rayon.workspace = true

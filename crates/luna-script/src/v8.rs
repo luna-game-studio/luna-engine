@@ -1114,6 +1114,18 @@ impl Engine for V8 {
         })
     }
 
+    fn run_reader(&self, system: u32, dt: f64, step: f64) -> Result<(), Fail> {
+        self.with(|scope| {
+            let raw = self.raw(scope);
+            let args = [
+                v8::Integer::new_from_unsigned(scope, system).into(),
+                v8::Number::new(scope, dt).into(),
+                v8::Number::new(scope, step).into(),
+            ];
+            call_entry(scope, &self.heap, raw, "run_reader", &args, false).map(|_| ())
+        })
+    }
+
     fn invoke(&self, index: u32, args: &str) -> Result<String, Fail> {
         let heap = &*self.heap;
         let text = self.with(|scope| {
@@ -1129,7 +1141,12 @@ impl Engine for V8 {
         Ok(text.unwrap_or_else(|| "null".into()))
     }
 
-    fn script_eval(&self, name: &str, test: Option<&str>) -> Result<Option<String>, Fail> {
+    fn script_eval(
+        &self,
+        name: &str,
+        test: Option<&str>,
+        args: &str,
+    ) -> Result<Option<String>, Fail> {
         let heap = &*self.heap;
         self.with(|scope| {
             let namespace = run_module(scope, heap, name)?;
@@ -1152,7 +1169,9 @@ impl Engine for V8 {
                         let (e, m) = (tc.exception(), tc.message());
                         describe(tc, e, m)
                     })?;
-                    (entry(tc, raw, "script_eval")?, vec![eval])
+                    let args = v8::String::new(tc, args)
+                        .ok_or_else(|| (status::LIMIT, "the eval arguments are too long".into()))?;
+                    (entry(tc, raw, "script_eval")?, vec![eval, args.into()])
                 }
             };
             let recv = v8::undefined(tc).into();

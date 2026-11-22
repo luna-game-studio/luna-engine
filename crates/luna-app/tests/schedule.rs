@@ -212,7 +212,7 @@ fn schedule_list_shows_the_resolved_order_with_modules_access_and_the_parallel_s
             "access": {
                 "terms": [{ "component": "luna-app::Hp", "access": "write" }],
                 "with": [], "without": [], "changed": [],
-                "reads": ["luna-app::Hp"], "writes": [],
+                "reads": ["luna-app::Hp"], "reads_all": false, "writes": [],
                 "blob_reads": [], "blob_writes": [],
                 "sends": [], "reads_events": [],
             },

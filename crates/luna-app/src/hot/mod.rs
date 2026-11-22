@@ -384,7 +384,7 @@ fn parse_query(registry: &Registry, v: &Value) -> Result<QueryDesc, String> {
 
 /// The `SystemDesc` of a system declared as JSON (a hot module's `register_system`, C's
 /// `luna_system_register`): `{name, stage, labels, before, after, terms,
-/// with, without, changed, reads, writes, blob_reads, blob_writes, sends, reads_events,
+/// with, without, changed, reads, reads_all, writes, blob_reads, blob_writes, sends, reads_events,
 /// parallel}`, with components, blobs and channels (by record name) named. Blob names are
 /// registered if new.
 pub fn parse_system(registry: &mut Registry, v: &Value) -> Result<SystemDesc, String> {
@@ -412,6 +412,7 @@ pub fn parse_system(registry: &mut Registry, v: &Value) -> Result<SystemDesc, St
             after: texts("after"),
             query: parse_query(registry, v)?,
             reads: components(registry, v, "reads")?,
+            reads_all: v.get("reads_all").and_then(Value::as_bool).unwrap_or(false),
             writes: components(registry, v, "writes")?,
             sends,
             reads_events,
