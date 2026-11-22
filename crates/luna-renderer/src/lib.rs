@@ -87,7 +87,7 @@ pub use ui::{
 pub const RENDERER: &str = "luna.renderer";
 
 component! {
-    /// Draws an outline at the silhouette of a visible instance.
+    /// Draws an outline around the visible pixels of an opaque or cutout mesh.
     pub struct Highlight { #[color(linear)] pub color: [f32; 4] }
 }
 

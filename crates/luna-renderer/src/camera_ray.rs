@@ -7,7 +7,7 @@ use crate::renderer_handle;
 pub const VIEW: &str = "luna.renderer.view.v1";
 
 component! {
-    /// A pixel to pick in the most recently drawn camera's output image.
+    /// Picks a pixel in a camera's visibility buffer. Opaque and cutout meshes write there.
     #[derive(Default)]
     pub struct RenderPick {
         pub point: [f32; 2],

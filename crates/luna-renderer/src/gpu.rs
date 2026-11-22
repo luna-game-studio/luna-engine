@@ -22,7 +22,7 @@ use crate::bindless::{Binder, Bindless, Layout};
 use crate::debug_draw::{DebugDraw, DebugFrame, DebugGpu, LineSet};
 use crate::decals::{DecalGpu, DecalInputs, DecalPass, decals_of};
 use crate::dynamic_meshes::{
-    DynamicBuffers, DynamicFrame, DynamicGpu, DynamicMesh, DynamicMoves, Packed,
+    DYNAMIC_MESH, DynamicBuffers, DynamicFrame, DynamicGpu, DynamicMesh, DynamicMoves, Packed,
 };
 use crate::instances::Instances;
 use crate::lod::{LodProjection, frustum_planes, perspective};
@@ -2282,7 +2282,7 @@ impl Pipelines {
                     vertex: "fullscreen",
                     fragment: Some("highlight"),
                     stages: FS,
-                    kinds: &[sampled(SampleType::Uint), READ, READ],
+                    kinds: &[sampled(SampleType::Uint), READ, READ, READ],
                     target: TextureFormat::Rgba16Float,
                     depth: None,
                     cull: CullMode::None,
@@ -6278,7 +6278,7 @@ impl Gpu {
             self.device.present(n.4)?;
         }
         let list = result?;
-        self.finish_picks(registry)?;
+        self.finish_picks(registry, dynamic.as_ref())?;
         if let Binder::Bindless(b) = &self.binder {
             b.lock().unwrap().end_frame(&mut self.device);
         }
@@ -6629,7 +6629,11 @@ impl Gpu {
         Ok(())
     }
 
-    fn finish_picks(&mut self, registry: &mut Registry) -> Result<()> {
+    fn finish_picks(
+        &mut self,
+        registry: &mut Registry,
+        dynamic: Option<&DynamicFrame>,
+    ) -> Result<()> {
         for state in
             std::iter::once(&mut self.main).chain(self.targets.iter_mut().map(|(_, view)| view))
         {
@@ -6643,22 +6647,26 @@ impl Gpu {
             let view = state.written.as_ref().unwrap();
             let world = Mat4::from_cols_array(&view.world_from_clip);
             let [width, height, _, _] = view.viewport;
-            for ((request, _), row) in state.picks.drain(..).zip(data.chunks_exact(16)) {
+            for (&(request, _), row) in state.picks.iter().zip(data.chunks_exact(16)) {
                 let [x, y, slot, bits] = bytemuck::pod_read_unaligned::<[u32; 4]>(row);
-                let result = self.instances.entity(slot).map_or_else(
-                    crate::RenderPickResult::default,
-                    |entity| {
-                        let depth = f32::from_bits(bits);
-                        let x = (x as f32 + 0.5) / width * 2.0 - 1.0;
-                        let y = 1.0 - (y as f32 + 0.5) / height * 2.0;
-                        let hit = world * Vec4::new(x, y, depth, 1.0);
-                        crate::RenderPickResult {
-                            entity: Some(entity),
-                            depth,
-                            position: (hit.truncate() / hit.w).to_array(),
-                        }
-                    },
-                );
+                let entity = if slot < DYNAMIC_MESH {
+                    self.instances.entity(slot)
+                } else if slot == u32::MAX {
+                    None
+                } else {
+                    dynamic.and_then(|frame| frame.entity(slot))
+                };
+                let result = entity.map_or_else(crate::RenderPickResult::default, |entity| {
+                    let depth = f32::from_bits(bits);
+                    let x = (x as f32 + 0.5) / width * 2.0 - 1.0;
+                    let y = 1.0 - (y as f32 + 0.5) / height * 2.0;
+                    let hit = world * Vec4::new(x, y, depth, 1.0);
+                    crate::RenderPickResult {
+                        entity: Some(entity),
+                        depth,
+                        position: (hit.truncate() / hit.w).to_array(),
+                    }
+                });
                 registry.remove::<crate::RenderPick>(request);
                 registry.insert(request, (result,));
             }
@@ -8419,24 +8427,38 @@ impl Gpu {
             }
         }
 
-        if self.instances.highlighted() && plan.lit() && !matches!(plan.of, ViewOf::Probe) {
+        let dynamic_outline = dynamic
+            .as_ref()
+            .is_some_and(|(frame, _)| frame.highlighted());
+        if (self.instances.highlighted() || dynamic_outline)
+            && plan.lit()
+            && !matches!(plan.of, ViewOf::Probe)
+        {
             let binder = binder.clone();
-            g.add_pass("highlight", PassKind::Render)
+            let pass = g
+                .add_pass("highlight", PassKind::Render)
                 .texture(vis, Access::Sampled(FS))
                 .buffer(visible, Access::StorageRead(FS))
                 .buffer(instances, Access::StorageRead(FS))
-                .color_attachment(hdr, LoadOp::Load, StoreOp::Store)
-                .record(move |ctx| {
-                    let bindings = [
-                        tex(ctx, vis)?,
-                        BindingResource::whole(ctx.buffer(visible)),
-                        BindingResource::whole(ctx.buffer(instances)),
-                    ];
-                    ctx.push(Command::SetRenderPipeline(p.highlight.1));
-                    binder.bind(ctx, p.highlight.0, &bindings)?;
-                    ctx.push(fullscreen());
-                    Ok(())
-                });
+                .color_attachment(hdr, LoadOp::Load, StoreOp::Store);
+            let (pass, dynamic_draws) = if let Some((_, buffers)) = &dynamic {
+                (pass.buffer(buffers[3], Access::StorageRead(FS)), buffers[3])
+            } else {
+                // The shader only reads this binding for a pixel with a dynamic draw ID.
+                (pass, instances)
+            };
+            pass.record(move |ctx| {
+                let bindings = [
+                    tex(ctx, vis)?,
+                    BindingResource::whole(ctx.buffer(visible)),
+                    BindingResource::whole(ctx.buffer(instances)),
+                    BindingResource::whole(ctx.buffer(dynamic_draws)),
+                ];
+                ctx.push(Command::SetRenderPipeline(p.highlight.1));
+                binder.bind(ctx, p.highlight.0, &bindings)?;
+                ctx.push(fullscreen());
+                Ok(())
+            });
         }
         let [.., hdr, _] = slot(g, Slot::PostProcess, &mut targets, imports);
         if let ViewTarget::Probe(face) = plan.target {

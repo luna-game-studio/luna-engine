@@ -19,8 +19,8 @@ const SKY_FACES: u32 = 6u;
 
 const PI: f32 = 3.14159265;
 const NO_TRIANGLE: u32 = 0xffffffffu;
-// What dynamic meshes write into the visibility buffer; no visible cluster id reaches it.
-const DYNAMIC_MESH: u32 = 0xfffffffeu;
+// Visibility words above opaque clusters are reserved for dynamic draw indices.
+const DYNAMIC_MESH: u32 = 0xfe000000u;
 const NO_TEXTURE: u32 = 0xffffffffu;
 // The blended clusters a view lists for the gather, which runs one workgroup for each: as many
 // as the triangles a view blends, since a cluster holds at least one, so the list is never what
@@ -1515,7 +1515,7 @@ fn forward_dynamic_vs(
     let v = 6u * dynamic_indices[index];
     let p = vec3f(dynamic_vertices[v], dynamic_vertices[v + 1u], dynamic_vertices[v + 2u]);
     let n = vec3f(dynamic_vertices[v + 3u], dynamic_vertices[v + 4u], dynamic_vertices[v + 5u]);
-    var row = dynamic_draws[2u * draw];
+    var row = dynamic_draws[6u * draw];
     if row >= view.extra.x {
         row = 0u;
     }
@@ -4318,7 +4318,7 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
                 case 1u: { color = textureLoad(albedo_metal, p, 0).rgb; }
                 case 2u: { color = textureLoad(normal_rough, p, 0).xyz * 0.5 + 0.5; }
                 case 3u, 4u: {
-                    if id == DYNAMIC_MESH {
+                    if id >= DYNAMIC_MESH {
                         color = textureLoad(albedo_metal, p, 0).rgb;
                     } else if view.counts.z == 3u {
                         color = hash_color(visible[id >> 7u].y);
@@ -5384,8 +5384,8 @@ const DYNAMIC_MESHES: &str = r#"
 @group(0) @binding(3) var<storage, read> materials: array<Material>;
 // The vertices of the frame before, packed as that frame packed them.
 @group(0) @binding(4) var<storage, read> dynamic_previous: array<f32>;
-// Two per draw: its material, then how far before its vertices it finds them in the frame before
-// (a signed count of vertices), or NO_PREVIOUS for a mesh that frame did not draw as it is.
+// Six per draw: its material, its signed vertex offset from the previous frame (NO_PREVIOUS
+// if that frame didn't draw it), and its outline color.
 @group(0) @binding(5) var<storage, read> dynamic_draws: array<u32>;
 
 const NO_PREVIOUS: u32 = 0x80000000u;
@@ -5399,6 +5399,7 @@ struct DynamicOut {
     @location(2) @interpolate(flat) material: u32,
     // Where the point was a frame ago: where it is for a mesh with no frame before.
     @location(3) before: vec3f,
+    @location(4) @interpolate(flat) draw: u32,
 }
 
 struct GBuffer {
@@ -5415,14 +5416,14 @@ fn dynamic_vs(@builtin(vertex_index) index: u32, @builtin(instance_index) draw: 
     let v = 6u * vertex;
     let p = vec3f(dynamic_vertices[v], dynamic_vertices[v + 1u], dynamic_vertices[v + 2u]);
     let n = vec3f(dynamic_vertices[v + 3u], dynamic_vertices[v + 4u], dynamic_vertices[v + 5u]);
-    let back = dynamic_draws[2u * draw + 1u];
+    let back = dynamic_draws[6u * draw + 1u];
     var before = p;
     if back != NO_PREVIOUS {
         let w = 6u * u32(i32(vertex) + bitcast<i32>(back));
         before = vec3f(dynamic_previous[w], dynamic_previous[w + 1u], dynamic_previous[w + 2u]);
     }
-    let material = dynamic_draws[2u * draw];
-    return DynamicOut(view.clip_from_world * vec4f(p, 1.0), p, n, material, before);
+    let material = dynamic_draws[6u * draw];
+    return DynamicOut(view.clip_from_world * vec4f(p, 1.0), p, n, material, before, draw);
 }
 
 // A shadow map takes the meshes as they are, whichever way the light comes from.
@@ -5468,7 +5469,7 @@ fn dynamic_fs(in: DynamicOut) -> GBuffer {
         vec4f(m.base_color.rgb, m.metallic),
         vec4f(n, roughness),
         vec4f(m.emissive, f32(shading_mode(m))),
-        DYNAMIC_MESH,
+        DYNAMIC_MESH + in.draw,
     );
 }
 "#;
@@ -5589,7 +5590,7 @@ fn decal_paint(position: vec4f, index: u32) -> Painted {
     // surface, which keeps the roughness that marks it, nor a dynamic mesh, whose material and
     // instance the pixel cannot reach.
     let id = textureLoad(vis, pixel, 0).r;
-    if id == NO_TRIANGLE || id == DYNAMIC_MESH {
+    if id >= DYNAMIC_MESH {
         return none;
     }
     let v = visible[id >> 7u];
@@ -6471,8 +6472,8 @@ fn pick(@builtin(global_invocation_id) id: vec3u) {
     let at = id.x + 1u;
     let point = vec2i(picks[at].xy);
     let triangle = textureLoad(visibility, point, 0).x;
-    var instance = NO_TRIANGLE;
-    if triangle != NO_TRIANGLE && triangle != DYNAMIC_MESH {
+    var instance = triangle;
+    if triangle < DYNAMIC_MESH {
         instance = visible[triangle >> 7u].x;
     }
     picks[at].z = instance;
@@ -6488,14 +6489,23 @@ const HIGHLIGHT: &str = r#"
 @group(0) @binding(0) var visibility: texture_2d<u32>;
 @group(0) @binding(1) var<storage, read> visible: array<vec4u>;
 @group(0) @binding(2) var<storage, read> instances: array<Instance>;
+@group(0) @binding(3) var<storage, read> dynamic_draws: array<u32>;
 
 fn slot_at(point: vec2i) -> u32 {
     if any(point < vec2i(0)) || any(point >= vec2i(textureDimensions(visibility))) {
         return NO_TRIANGLE;
     }
     let triangle = textureLoad(visibility, point, 0).x;
-    if triangle == NO_TRIANGLE || triangle == DYNAMIC_MESH { return NO_TRIANGLE; }
+    if triangle >= DYNAMIC_MESH { return triangle; }
     return visible[triangle >> 7u].x;
+}
+
+fn outline_color(slot: u32) -> vec4f {
+    if slot < DYNAMIC_MESH { return instances[slot].highlight; }
+    let i = 6u * (slot - DYNAMIC_MESH) + 2u;
+    return bitcast<vec4f>(vec4u(
+        dynamic_draws[i], dynamic_draws[i + 1u], dynamic_draws[i + 2u], dynamic_draws[i + 3u],
+    ));
 }
 
 @fragment
@@ -6506,7 +6516,7 @@ fn highlight(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
         for (var x = -1; x <= 1; x++) {
             let slot = slot_at(point + vec2i(x, y));
             if slot != center && slot != NO_TRIANGLE {
-                let color = instances[slot].highlight;
+                let color = outline_color(slot);
                 if color.a > 0.0 {
                     let alpha = clamp(color.a, 0.0, 1.0);
                     return vec4f(color.rgb * alpha, alpha);

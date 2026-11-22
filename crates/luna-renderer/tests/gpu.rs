@@ -332,6 +332,42 @@ fn a_pick_returns_the_visible_entity_and_world_hit_on_the_next_frame() {
 }
 
 #[test]
+fn picking_returns_the_front_dynamic_mesh() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        let (mesh, material) = dynamic_quad(1.5, 0.5, false);
+        let material = Some(app.registry.spawn((material,)));
+        let dynamic = app.registry.spawn((DynamicMesh { material },));
+        set_dynamic_mesh(&mut app.registry, dynamic, &mesh.0, &mesh.1);
+        let point = [SIZE as f32 / 2.0 + 0.5; 2];
+        let request = app.registry.spawn((RenderPick {
+            point,
+            camera: None,
+        },));
+        app.update();
+        let hit = app.registry.get::<RenderPickResult>(request).unwrap();
+        assert_eq!(hit.entity, Some(dynamic), "{backend:?}");
+        assert!((hit.position[2] - 1.5).abs() < 0.01, "{backend:?}: {hit:?}");
+        let image = frame(&mut app);
+        let colored = |pixel: &[u8]| pixel[0] > 170 && pixel[1] < 105 && pixel[2] > 150;
+        assert!(!image.rgba.chunks_exact(4).any(colored));
+        app.registry.insert(
+            dynamic,
+            (Highlight {
+                color: [1.0, 0.0, 1.0, 1.0],
+            },),
+        );
+        app.update();
+        let image = frame(&mut app);
+        assert!(image.rgba.chunks_exact(4).any(colored), "{backend:?}");
+        assert!(!colored(&image.pixel(SIZE / 2, SIZE / 2)), "{backend:?}");
+    }
+}
+
+#[test]
 fn highlight_draws_a_colored_outline_without_painting_the_object_interior() {
     let _gpu = one_at_a_time();
     for backend in backends() {
