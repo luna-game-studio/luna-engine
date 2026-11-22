@@ -248,9 +248,10 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                                 Some((_, bytes)) => bytes,
                                 None => {
                                     let root = crate::database::lock(&db).root.clone();
+                                    let stat = crate::database::stat_of(&root, &path);
                                     let bytes = crate::database::read(&root, &path)?;
                                     let hash = crate::index::fnv1a_128(&bytes);
-                                    file_revision = Some((db, path.clone(), hash));
+                                    file_revision = Some((db, path.clone(), hash, stat));
                                     bytes
                                 }
                             };
@@ -280,8 +281,8 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 }
             };
             let root = scene::load(&mut app.registry, &bytes, parent)?;
-            if let Some((db, path, hash)) = file_revision {
-                crate::database::lock(&db).remember_file(&mut app.registry, &path, Some(root), hash, None);
+            if let Some((db, path, hash, stat)) = file_revision {
+                crate::database::lock(&db).remember_scene(&mut app.registry, &path, root, hash, stat);
             }
             Ok(json!({ "root": root.to_bits() }))
         },

@@ -120,6 +120,59 @@ fn a_project_adds_its_modules_and_loads_its_main_scene() {
 }
 
 #[test]
+fn eval_reports_an_outside_edit_of_the_projects_live_main_scene() {
+    let file = "scenes/main.scene";
+    let scene = "[scene]\nid = \"4nqfxpn5nv\"\n\n[[entity]]\nname = \"original\"\nTransform = {}\n";
+    let path = project(
+        "watch-main",
+        &[
+            (
+                "luna.project",
+                "[project]\nname = \"Main\"\nmain_scene = \"@scenes/main.scene\"\n\
+                 modules = [\"luna.scene\", \"luna.assets\", \"luna.script\"]\n",
+            ),
+            (file, scene),
+        ],
+    );
+    let project = Project::open(&path).unwrap();
+    let mut app = project.app(&[]).unwrap();
+    let assets = app.registry.find_singleton("luna.assets").unwrap();
+    app.registry
+        .get_mut::<luna::luna_scene::AssetSettings>(assets)
+        .unwrap()
+        .watch_ms = 1;
+    let script = app.registry.find_singleton("luna.script").unwrap();
+    app.registry
+        .get_mut::<luna::luna_script::ScriptSettings>(script)
+        .unwrap()
+        .eval = 1;
+    assert_eq!(named(&mut app, "original"), 1);
+
+    std::fs::write(project.root.join(file), scene.replace("original", "changed")).unwrap();
+    for _ in 0..3 {
+        app.update();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    let code = r#"
+        import { fromUtf8 } from "luna";
+        import { ProjectFileChanged } from "luna.core";
+        const events = luna.registry.events(ProjectFileChanged);
+        const changes = [];
+        for (let i = 0; i < events.len; i++) changes.push(JSON.parse(fromUtf8(events.payload(i))));
+        return changes;
+    "#;
+    let reported = app
+        .invoke("script.eval", serde_json::json!({ "code": code }))
+        .unwrap();
+    assert_eq!(
+        reported["value"],
+        serde_json::json!([{ "path": file, "reloaded": null }])
+    );
+    assert_eq!(named(&mut app, "original"), 1);
+    assert_eq!(named(&mut app, "changed"), 0);
+}
+
+#[test]
 fn enabling_luna_ui_adds_luna_i18n() {
     let text = "[project]\nname = \"Ui\"\nmodules = [\"luna.ui\"]\n";
     let project = Project::from_text(text, &luna::luna_app::builtin_tags()).unwrap();

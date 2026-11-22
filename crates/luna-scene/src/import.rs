@@ -1002,27 +1002,28 @@ pub(crate) fn watch(registry: &mut Registry, db: &Shared) {
     // Files change on the wall clock; nothing here runs in the simulation.
     #[allow(clippy::disallowed_methods)]
     let now = Instant::now();
-    let changed = {
+    let (changed, mut scenes) = {
         let mut d = lock(db);
         if d.next_watch.is_some_and(|t| now < t) {
             return;
         }
         d.next_watch = Some(now + Duration::from_millis(ms.into()));
-        let root = d.root.clone();
-        d.watched
+        let root = &d.root;
+        let changed = d.watched
             .iter()
             .filter_map(|(&id, w)| {
                 let files: BTreeMap<_, _> = w
                     .files
                     .iter()
                     .filter_map(|(file, loaded)| {
-                        let observed = stat_of(&root, file);
+                        let observed = stat_of(root, file);
                         (observed != *loaded).then(|| (file.clone(), observed))
                     })
                     .collect();
                 (!files.is_empty()).then(|| (id, w.path.clone(), files))
             })
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        (changed, d.scene_changes(registry))
     };
     for (id, path, files) in changed {
         // A stub's files are read when it loads again.
@@ -1066,6 +1067,7 @@ pub(crate) fn watch(registry: &mut Registry, db: &Shared) {
         } else if found.is_some() || (is_source && !remapped) {
             let d = lock(db);
             for (file, observed) in files {
+                scenes.remove(&file);
                 let loaded = d
                     .watched
                     .get(&id)
@@ -1075,6 +1077,12 @@ pub(crate) fn watch(registry: &mut Registry, db: &Shared) {
                     luna_app::report_file_change(registry, &file, "disk", Some(&path));
                 }
             }
+        }
+    }
+    let d = lock(db);
+    for (file, observed) in scenes {
+        if !d.was_saved(&file, observed) {
+            luna_app::report_file_change(registry, &file, "disk", None);
         }
     }
 }

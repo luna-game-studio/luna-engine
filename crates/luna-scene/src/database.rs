@@ -42,6 +42,8 @@ pub(crate) struct Database {
     pub used: HashMap<u64, Vec<(String, AssetRef)>>,
     /// The files behind each loaded asset, by id, with their size and time when it loaded.
     pub watched: HashMap<u64, Watched>,
+    /// Files read into live scene trees, which keep their own state.
+    scene_files: HashMap<String, Option<FileStat>>,
     /// The file versions known from successful loads and saves, by project-relative path.
     revisions: HashMap<String, FileRevision>,
     /// When the watch system looks at the files next.
@@ -107,17 +109,19 @@ pub(crate) struct Watched {
     /// The asset's path: a source, or an entity file.
     pub path: String,
     /// Each file with its size and modification time then; none for a file that was missing.
-    pub files: Vec<(String, Option<(u64, u64)>)>,
+    pub files: Vec<(String, Option<FileStat>)>,
     /// For an import, the key of the cache entry it loaded under and its description's entries,
     /// which a reload takes while the files are as they were.
     pub cached: Option<(u128, Vec<Item>)>,
 }
 
+pub(crate) type FileStat = (u64, u64);
+
 #[derive(Default)]
 struct FileRevision {
     hash: u128,
     /// Size and modification time of these bytes when saved through this database.
-    written: Option<(u64, u64)>,
+    written: Option<FileStat>,
     trees: BTreeSet<Entity>,
 }
 
@@ -448,7 +452,7 @@ impl Database {
         path: &str,
         tree: Option<Entity>,
         hash: u128,
-        written: Option<(u64, u64)>,
+        written: Option<FileStat>,
     ) {
         let revision = self.revisions.entry(path.to_string()).or_default();
         if written.is_some() || revision.hash != hash {
@@ -464,7 +468,38 @@ impl Database {
         }
     }
 
-    pub(crate) fn was_saved(&self, path: &str, observed: Option<(u64, u64)>) -> bool {
+    pub(crate) fn remember_scene(
+        &mut self,
+        registry: &mut Registry,
+        path: &str,
+        tree: Entity,
+        hash: u128,
+        stat: Option<FileStat>,
+    ) {
+        self.remember_file(registry, path, Some(tree), hash, None);
+        self.scene_files.entry(path.to_string()).or_insert(stat);
+    }
+
+    pub(crate) fn scene_changes(&mut self, registry: &Registry) -> BTreeMap<String, Option<FileStat>> {
+        let mut changed = BTreeMap::new();
+        let revisions = &self.revisions;
+        let root = &self.root;
+        self.scene_files.retain(|path, known| {
+            let live = revisions
+                .get(path)
+                .is_some_and(|r| r.trees.iter().any(|&tree| registry.contains(tree)));
+            if live {
+                let observed = stat_of(root, path);
+                if std::mem::replace(known, observed) != observed {
+                    changed.insert(path.clone(), observed);
+                }
+            }
+            live
+        });
+        changed
+    }
+
+    pub(crate) fn was_saved(&self, path: &str, observed: Option<FileStat>) -> bool {
         observed.is_some()
             && self
                 .revisions
@@ -494,11 +529,15 @@ impl Database {
                 }
             }
         }
+        if let Some(stamp) = self.scene_files.remove(from) {
+            self.scene_files.insert(to.to_string(), stamp);
+        }
         self.refresh(from);
         self.refresh(to);
     }
 
     pub(crate) fn file_removed(&mut self, registry: &mut Registry, path: &str) {
+        self.scene_files.remove(path);
         if let Some(revision) = self.revisions.remove(path) {
             for tree in revision.trees {
                 if registry.contains(tree) {
@@ -1278,7 +1317,7 @@ pub fn mount(
 
 /// Size and modification time of file `path` below `root`; none when it is missing, and in the
 /// browser.
-pub(crate) fn stat_of(root: &str, path: &str) -> Option<(u64, u64)> {
+pub(crate) fn stat_of(root: &str, path: &str) -> Option<FileStat> {
     if cfg!(target_arch = "wasm32") {
         return None;
     }
