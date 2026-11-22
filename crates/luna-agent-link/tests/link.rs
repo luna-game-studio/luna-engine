@@ -235,3 +235,56 @@ fn an_agent_s_script_list_has_interpreted_time_and_the_channel_s_copy_does_not()
     assert_eq!(copy["scripts"][0]["name"], "t.timed");
     assert!(copy["scripts"][0].get("interpreted_ms").is_none(), "{copy}");
 }
+
+#[test]
+fn the_next_agent_invocation_reports_a_scene_reloaded_after_an_outside_edit() {
+    let rt = Runtime::new().unwrap();
+    let link = bind(&rt, 0);
+    let mut app = app_linked_to(link.local_addr().port());
+    let project = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("outside-scene-edit");
+    let path = "scenes/arena.scene";
+    let file = project.join(path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let scene = "[scene]\nid = \"e4k62kd2pa\"\nTransform.translation = [1, 0, 0]\n";
+    std::fs::write(&file, scene).unwrap();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    app.add_module(luna_scene::AssetsModule::new(project.to_str().unwrap()))
+        .unwrap();
+
+    let loaded = luna_scene::load_path(&mut app.registry, path).unwrap();
+    let settings = app.registry.find_singleton(luna_scene::ASSETS).unwrap();
+    app.registry
+        .get_mut::<luna_scene::AssetSettings>(settings)
+        .unwrap()
+        .watch_ms = 1;
+    run_until(&mut app, "the catalog", |_| {
+        has_capability(&link, "agent_link.get")
+    });
+
+    std::fs::write(&file, scene.replace("[1, 0, 0]", "[24, 0, 0]")).unwrap();
+    run_until(&mut app, "the edited transform", |app| {
+        app.registry
+            .get::<luna_scene::Transform>(loaded)
+            .is_some_and(|transform| transform.translation == [24.0, 0.0, 0.0])
+    });
+
+    let bridge = luna_mcp::server::Bridge::new(link);
+    let task = rt.spawn(async move {
+        bridge
+            .call("luna_invoke", json!({"id": "agent_link.get", "args": {}}))
+            .await
+            .unwrap()
+    });
+    run_until(&mut app, "the agent's invocation", |_| task.is_finished());
+    let response = rt.block_on(task).unwrap();
+    assert_eq!(response.structured_content.unwrap()["connected"], true);
+    assert!(
+        response
+            .content
+            .iter()
+            .filter_map(|item| item.as_text())
+            .any(|item| { item.text.contains(path) && item.text.contains("reload") }),
+        "the agent was not told that {path} reloaded: {:?}",
+        response.content
+    );
+}

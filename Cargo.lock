@@ -2564,6 +2564,7 @@ dependencies = [
  "luna-app",
  "luna-ecs",
  "luna-mcp",
+ "luna-scene",
  "luna-script",
  "serde_json",
  "tokio",
