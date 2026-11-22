@@ -1273,10 +1273,11 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             summary: "Reads an asset's file: the model as JSON, its text, kind, references and referrers."
                 .into(),
             description: "Finds the asset by `id` (10 characters) or `path` and returns `{path, \
-                          id, kind, data, text, references, referenced_by}`: `data` is the file \
+                          id, kind, data, text, hash, references, referenced_by}`: `data` is the file \
                           as the data model (JSON, the form `scene.load` and `asset.save` take), \
                           `text` the file as written, comments included (for a source, its \
-                          description `<path>.import`); `references` the assets it \
+                          description `<path>.import`); `hash` the 32-digit hexadecimal hash of \
+                          those file bytes; `references` the assets it \
                           names as `{id, path}` (the path hint as written); `referenced_by` the \
                           project's files that name it. NOT_FOUND for an unknown id or a path \
                           without a file."
@@ -1328,6 +1329,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 "id": id.map(id_text),
                 "kind": kind,
                 "text": text,
+                "hash": format!("{:032x}", index::fnv1a_128(&bytes)),
                 "references": refs,
                 "referenced_by": by,
             });
@@ -1357,7 +1359,10 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           `{path, id}`. INVALID when \
                           the file has errors, listed one per line as `path:line:col: message` \
                           (text) or `pointer: message` (data); FAILED in the browser, which has \
-                          no project files."
+                          no project files. By default the save checks the last loaded or saved \
+                          version when known. Pass `expected_hash` with the `hash` from `asset.get` \
+                          to require that version instead. CONFLICT says the file changed on disk. \
+                          Read it again with `asset.get`, reapply your changes and retry with its hash."
                 .into(),
             keywords: ["asset", "save", "write", "file", "scene", "material", "toml"]
                 .map(String::from)
@@ -1368,6 +1373,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                     "path": { "type": "string" },
                     "data": crate::schema::entity_file_schema(),
                     "text": { "type": "string" },
+                    "expected_hash": { "type": "string", "pattern": database::FILE_HASH_PATTERN },
                 },
                 "required": ["path"],
             }),
@@ -1380,6 +1386,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
         },
         move |app, args| {
             let path = normalize(required(&args, "path")?)?;
+            let expected_hash = database::expected_hash(&args["expected_hash"])?;
             let refuse = |errors: &[Value]| {
                 let lines: Vec<String> = errors.iter().map(line_of).collect();
                 CapError::InvalidArgs(lines.join("\n"))
@@ -1406,7 +1413,9 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                     if let luna_data::Value::Table(t) = &mut file.value {
                         crate::text::canonical(&app.registry, &kind, t);
                     }
-                    let (path, id) = database::save_entity(&d, &path, file)?;
+                    let (path, id) = database::save_entity(
+                        &mut app.registry, &d, &path, file, None, expected_hash,
+                    )?;
                     Ok(json!({ "path": path, "id": id_text(id) }))
                 }
                 (Value::Null, Some(text)) => {
@@ -1415,26 +1424,20 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                     if !errors.is_empty() {
                         return Err(refuse(&errors));
                     }
-                    let root = lock(&d).root.clone();
-                    let old = database::read(&root, &path)
-                        .ok()
-                        .and_then(|b| toml_id(&String::from_utf8_lossy(&b), &kind));
+                    let mut d = lock(&d);
+                    let before = d.read_for_save(&app.registry, &path, None, expected_hash)?;
+                    let old = before.as_deref()
+                        .and_then(|b| toml_id(&String::from_utf8_lossy(b), &kind));
                     // A description's id is its source's.
                     let asset = path.strip_suffix(crate::import::DESCRIPTION).unwrap_or(&path);
-                    let id = database::choose_id(&lock(&d), asset, old, toml_id(text, &kind));
+                    let id = database::choose_id(&d, asset, old, toml_id(text, &kind));
                     let text = match toml_id(text, &kind) == Some(id) {
                         true => text.to_string(),
                         false => with_id(text, &kind, id),
                     };
-                    let rewritten = {
-                        let d = lock(&d);
-                        index::edit_toml_refs(&text, &mut |path, id| d.fill_ref_id(path, id))
-                    };
+                    let rewritten = index::edit_toml_refs(&text, &mut |path, id| d.fill_ref_id(path, id));
                     let text = rewritten.unwrap_or(text);
-                    database::write(&root, &path, text.as_bytes())?;
-                    let mut d = lock(&d);
-                    d.refresh(&path);
-                    d.save_index();
+                    d.finish_save(&mut app.registry, &path, None, before.as_deref(), text.as_bytes())?;
                     Ok(json!({ "path": path, "id": id_text(id) }))
                 }
                 _ => Err(CapError::InvalidArgs(
@@ -1579,7 +1582,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             )],
             ..CapabilityDesc::new("asset.move", Effects::Mutating)
         },
-        move |_app, args| {
+        move |app, args| {
             let from = normalize(required(&args, "from")?)?;
             let to = normalize(required(&args, "to")?)?;
             if cfg!(target_arch = "wasm32") {
@@ -1613,8 +1616,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 std::fs::create_dir_all(target.parent().unwrap())
                     .and_then(|_| std::fs::rename(root.join(f), &target))
                     .map_err(|e| CapError::Failed(format!("moving `{f}` to `{t}`: {e}")))?;
-                d.refresh(f);
-                d.refresh(t);
+                d.file_moved(&mut app.registry, f, t);
             }
             if let Some(id) = id
                 && let Some(p) = d.imported.get_mut(&id)
@@ -1655,7 +1657,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             )],
             ..CapabilityDesc::new("asset.remove", Effects::Destructive)
         },
-        move |_app, args| {
+        move |app, args| {
             let path = normalize(required(&args, "path")?)?;
             if cfg!(target_arch = "wasm32") {
                 return Err(CapError::Failed("no project files in the browser".into()));
@@ -1673,7 +1675,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             for p in &removed {
                 std::fs::remove_file(root.join(p))
                     .map_err(|e| CapError::Failed(format!("removing `{p}`: {e}")))?;
-                d.refresh(p);
+                d.file_removed(&mut app.registry, p);
             }
             if let Some(id) = id {
                 d.imported.remove(&id);
@@ -1917,7 +1919,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 t.remove("id");
             }
             let file = Item::new(luna_data::Value::Table(file));
-            let (path, id) = database::save_entity(&d, &path, file)?;
+            let (path, id) = database::save_entity(&mut app.registry, &d, &path, file, None, None)?;
             let asset = database::load_asset(&mut app.registry, id, &path).map_err(CapError::Failed)?;
             let from = tree(&app.registry, entity);
             let to = tree(&app.registry, asset);
