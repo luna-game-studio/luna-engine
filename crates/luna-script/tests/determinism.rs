@@ -4,7 +4,7 @@
 mod common;
 
 use common::*;
-use luna_app::App;
+use luna_app::{App, Determinism};
 use luna_script::Library;
 use luna_script::testing::{
     backends, build_library, check_script_module, compiled_calls, with_backend,
@@ -158,24 +158,25 @@ export function load() {
 "#;
 
 #[test]
-fn a_platform_module_sees_luna_math_for_math_sin() {
+fn a_script_module_gets_platform_math_by_default() {
     for backend in backends() {
         with_backend(backend, || {
             let mut app = app();
-            script(&mut app, "t.plat", "determinism = \"platform\"\n", PLATFORM).unwrap();
+            script(&mut app, "t.plat", "", PLATFORM).unwrap();
             let r = app.invoke("plat.check", json!({})).unwrap();
             let on = backend.name();
             assert_eq!(r["same"], true, "on {on}: {r}");
             assert_eq!(r["sin"].as_f64(), Some(libm::sin(1e22)), "on {on}");
             assert_eq!(r["pow"].as_f64(), Some(libm::pow(2.5, 7.3)), "on {on}");
+            assert_eq!(
+                app.module("t.plat").unwrap().manifest.determinism,
+                Determinism::Platform
+            );
 
             let mut app = common::app();
-            script(&mut app, "t.plain", "", PLATFORM).unwrap();
+            script(&mut app, "t.plain", "determinism = \"none\"\n", PLATFORM).unwrap();
             let r = app.invoke("plat.check", json!({})).unwrap();
-            assert_eq!(
-                r["same"], false,
-                "on {on}: a module without `platform` keeps Math"
-            );
+            assert_eq!(r["same"], false, "on {on}: an explicit `none` keeps Math");
         });
     }
 }
@@ -233,7 +234,7 @@ fn a_platform_module_may_not_use_the_power_operator() {
     );
     // Elsewhere `**` is the engine's, as any `Math` function is.
     let mut app = common::app();
-    script(&mut app, "t.pow", "", code).unwrap();
+    script(&mut app, "t.pow", "determinism = \"none\"\n", code).unwrap();
 }
 
 /// The FNV-1a hash of the snapshot the orbit example's tree leaves after 300 bodies took 200

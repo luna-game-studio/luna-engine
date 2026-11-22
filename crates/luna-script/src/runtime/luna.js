@@ -9,7 +9,7 @@ delete globalThis.__luna_function;
 
 /** `sin`, `cos`, `pow` and the other transcendental `Math` functions computed from basic
  *  arithmetic: the same bits on every engine and target, and as luna's Rust modules compute
- *  them. A module whose manifest says `determinism = "platform"` gets them as `Math`'s. */
+ *  them. Script modules use these functions for `Math` by default. */
 export const math = {};
 {
   const platform = globalThis.__luna_platform === true;

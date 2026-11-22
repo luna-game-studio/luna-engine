@@ -349,7 +349,6 @@ The zone is a scene file, `damage_zone.scene`; `scene.load` spawns one zone per 
 # A damage zone: a static sensor that hurts what stands in it each time its repeating timer
 # fires, every half second, with a 4 x 2 x 4 box as its shape.
 [scene]
-id = "56b0vwtj4b"
 DamageZone = { damage = 5 }
 Timer = { remaining = 0.5, period = 0.5, flags = ["repeat"] }
 RigidBody = { shape = "&zone_shape", motion_type = "static", layer = 0, sensor = true }
@@ -361,6 +360,8 @@ shape = { kind = "box", half_extents = [2, 1, 2] }
 ```
 
 The `[scene]` table is the zone's root and the `[[entity]]` named `zone_shape` its child holding the shape blob, which the physics codec reads as `{ kind = "box", … }`. `"&zone_shape"` names that child; loading points the field at the new entity. Components and fields go by their short names, enums and flags by their value names (`"static"`, `["repeat"]`), and fields left out take the component's default, so `Transform = {}` adds the component as it comes. The zone holds no `Inside`: that is the module's output, which `game.combat.track` adds to the zone when a body first enters it, and a scene file never holds an output.
+
+Write a project-relative path such as `"@prefabs/crate.scene"` for an asset in another file. When the project knows that asset, `asset.save` and `scene.save` add its ID to the saved reference.
 
 ## 9. State, time and randomness
 
@@ -477,7 +478,7 @@ fn the_script_module_passes_the_damage_zone_behaviour_on_every_backend() {
 
 | Mistake | Why it hurts | Instead |
 |---|---|---|
-| Querying every entity every frame to find "new" ones (`without::<MeshInstance>()` polling) | cost grows with the Registry even when nothing happens | read the change log's `inserted` entries, or the producer's channel |
+| Querying every entity every frame for new or changed data | cost grows with the Registry even when nothing happens | use `changed: [Component]` in a script system's query, or read the producer's event channel for new entities |
 | Writing another module's outputs | overwritten next frame, or rejected with `DENIED` | write its inputs, or call its API or capability |
 | Calling another module's Rust functions or holding its types beyond the contract | breaks on reload and swap; invisible to C and agents | data contract, API tables, capabilities |
 | Keeping gameplay state in statics or a module struct | lost on reload; missing from saves and rollback | components, blobs, singletons |

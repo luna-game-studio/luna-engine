@@ -83,10 +83,10 @@ title = "保存资产"
 summary = "检查数据模型或 TOML 文本形式的实体文件，并把它写入项目文件。"
 keywords = ["保存资产", "写入文件", "保存实体文件"]
 details = '''
-对照 Registry 的组件描述符检查 `data` 或 `text` 之后，用它写入 `path`，即一个 `<name>.scene` 或某个数据类型的 `<name>.<kind>`。`data` 是数据模型形式的文件（一个 JSON 对象，与 `asset.get` 返回的一样）：已存在的文件被编辑成它，保留注释以及未改动部分的排版；新文件以规范排版写出，其中的资产引用指向这些资产当前在项目中的位置。`text` 是 TOML，按原样写入。文件保留它所替换的文件的 id；否则取写入内容中的 id，除非该 id 已被其他文件使用；再否则获得新的 id。导入描述文件（`<source>.import`）或预设（`<name>.preset`）接受 TOML `text`。返回 `{path, id}`。文件有错误时返回 INVALID，错误每行一个，形如 `path:line:col: message`（文本）或 `pointer: message`（数据）；在浏览器中返回 FAILED，因为那里没有项目文件。
+对照 Registry 的组件描述符检查 `data` 或 `text` 之后，用它写入 `path`，即一个 `<name>.scene` 或某个数据类型的 `<name>.<kind>`。`data` 是数据模型形式的文件（一个 JSON 对象，与 `asset.get` 返回的一样）：已存在的文件被编辑成它，保留注释以及未改动部分的排版；新文件以规范排版写出，其中的资产引用指向这些资产当前在项目中的位置。`text` 是 TOML，保留改动处周围的注释和排版。用 `@path` 或 `@path:part` 引用资产。项目已识别该资产时，保存操作会补上它的 id。文件保留它所替换的文件的 id；否则取写入内容中的 id，除非该 id 已被其他文件使用；再否则获得新的 id。导入描述文件（`<source>.import`）或预设（`<name>.preset`）接受 TOML `text`。返回 `{path, id}`。文件有错误时返回 INVALID，错误每行一个，形如 `path:line:col: message`（文本）或 `pointer: message`（数据）；在浏览器中返回 FAILED，因为那里没有项目文件。
 '''
 examples.1.title = "写入一个只有一个实体的场景；它会获得一个 id"
-source = "140f03cc744ef757"
+source = "9b25d19eea6f38ea"
 
 ["asset.stats"]
 title = "资产驻留统计"

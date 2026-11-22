@@ -811,6 +811,55 @@ fn asset_save_with_data_edits_the_file_and_with_text_writes_it_as_given() {
 }
 
 #[test]
+fn asset_save_adds_ids_to_path_only_references() {
+    let prefab = "[scene]\nid = \"q5p7tre7gk\"\n\n[[entity]]\nname = \"lid\"\n";
+    let root = project(
+        "save-path-only",
+        &[
+            ("paint/red.paint", RED_FILE),
+            ("prefabs/crate.scene", prefab),
+        ],
+    );
+    let mut app = app(&root);
+    let text = r#"# A scene.
+[scene]
+Draw.mesh="@paint/red.paint" # leave this comment in place
+Draw.parts = ["@prefabs/crate.scene", "@prefabs/crate.scene:lid"]
+"#;
+    let saved = app
+        .invoke("asset.save", json!({ "path": "a.scene", "text": text }))
+        .unwrap();
+    let id = saved["id"].as_str().unwrap();
+    app.invoke(
+        "asset.save",
+        json!({
+            "path": "b.scene",
+            "data": { "scene": { "Draw": {
+                "mesh": "@paint/red.paint",
+                "parts": ["@prefabs/crate.scene", "@prefabs/crate.scene:lid"],
+            } } },
+        }),
+    )
+    .unwrap();
+
+    let expected = text
+        .replace("[scene]\n", &format!("[scene]\nid = \"{id}\"\n"))
+        .replace("@paint/red.paint", "@paint/red.paint#e4k62kd2pa")
+        .replace("@prefabs/crate.scene", "@prefabs/crate.scene#q5p7tre7gk");
+    assert_eq!(read(&root, "a.scene"), expected);
+    let file = app
+        .invoke("asset.get", json!({ "path": "b.scene" }))
+        .unwrap();
+    assert_eq!(
+        file["data"]["scene"]["Draw"],
+        json!({
+            "mesh": "@paint/red.paint#e4k62kd2pa",
+            "parts": ["@prefabs/crate.scene#q5p7tre7gk", "@prefabs/crate.scene#q5p7tre7gk:lid"],
+        })
+    );
+}
+
+#[test]
 fn asset_save_writes_a_description_s_text_as_given_with_the_id_of_its_source() {
     let root = project("save-description", &[]);
     let mut app = app(&root);

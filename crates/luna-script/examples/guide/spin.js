@@ -18,7 +18,7 @@ export function load() {
       const s = chunk.read(Spin), t = chunk.write(Transform);
       for (let i = 0; i < chunk.len; i++) {
         const speed = s.speed(i);
-        // A row whose setter does not run stays unmarked, so a spin of 0 wakes no change log.
+        // Skip the write when the entity does not move.
         if (speed === 0) continue;
         const half = speed * chunk.dt * 0.5, sin = Math.sin(half), cos = Math.cos(half);
         const x = t.rotation(i, 0), y = t.rotation(i, 1), z = t.rotation(i, 2), w = t.rotation(i, 3);

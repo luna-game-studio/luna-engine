@@ -189,6 +189,18 @@ impl Database {
         self.index.id(path, &self.data_kinds).or_else(imported)
     }
 
+    /// Adds the project's id for a path-only reference and reports whether it added one.
+    pub(crate) fn fill_ref_id(&self, path: &str, id: &mut Option<luna_data::AssetId>) -> bool {
+        if id.is_some() {
+            return false;
+        }
+        *id = normalize(path)
+            .ok()
+            .and_then(|p| self.id_of(&p))
+            .and_then(luna_data::AssetId::from_bits);
+        id.is_some()
+    }
+
     /// Whether the payload asset `id` holds can be read back after it is unloaded, its remap's
     /// while it shows one: a mount holds it, or its source was a file of the project when it
     /// loaded (the files watched are the remap's then).
@@ -1038,21 +1050,20 @@ pub(crate) fn stat_of(root: &str, path: &str) -> Option<(u64, u64)> {
     index::stat(&Path::new(root).join(path))
 }
 
-/// Points the asset references of model `item` (every string that is `@path#id`) at the paths
-/// where the project has their assets now.
+/// Fills missing asset reference ids and points references at the paths where the project
+/// has their assets now.
 fn refresh_model(db: &Database, item: &mut Item) {
     use luna_data::Value;
     match &mut item.value {
         Value::String(s) => {
-            if let Ok(Reference::Asset {
-                path,
-                id: Some(id),
-                part,
-            }) = Reference::parse(s)
-                && let Some(now) = db.path_of(id.bits()).filter(|now| *now != path)
-                && let Ok(r) = Reference::asset(now, Some(id), part.as_deref())
-            {
-                *s = r.to_string();
+            if let Ok(Reference::Asset { path, mut id, part }) = Reference::parse(s) {
+                let added = db.fill_ref_id(&path, &mut id);
+                let now = id.and_then(|id| db.path_of(id.bits())).unwrap_or(&path);
+                if (added || now != path)
+                    && let Ok(r) = Reference::asset(now, id, part.as_deref())
+                {
+                    *s = r.to_string();
+                }
             }
         }
         Value::Array(a) => a.iter_mut().for_each(|x| refresh_model(db, x)),
@@ -1084,7 +1095,7 @@ fn id_of_file(file: &Item) -> Option<u64> {
 /// Writes entity file `file` (the model of a scene or data asset) as `path`, a
 /// `<name>.<kind>` of the project whose kind its kind table must have, and returns the path
 /// and the id it has: the id of the file it replaces, else the model's unless another file has
-/// it, else a new one. References get the paths where the project has their assets now. An
+/// it, else a new one. References get ids and the paths where the project has their assets now. An
 /// existing file is edited: what did not change stays byte for byte, comments included; a new
 /// one is written in the canonical layout.
 pub(crate) fn save_entity(

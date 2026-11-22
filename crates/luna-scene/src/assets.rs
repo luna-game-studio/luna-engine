@@ -921,7 +921,7 @@ fn check_toml(
         return (out, None);
     }
     let d = lock(db);
-    let fixed = index::edit_toml_refs(text, &mut |p, id| refresh(&d, p, id));
+    let fixed = index::edit_toml_refs(text, &mut |p, id| refresh(&d, p, *id));
     let out = errors
         .iter()
         .filter(|e| !e.message.contains("the asset is at"))
@@ -932,10 +932,8 @@ fn check_toml(
 
 /// Points a reference's path hint `p` at where the project has asset `id` now; true when it
 /// moved.
-fn refresh(db: &Database, p: &mut String, id: &str) -> bool {
-    let now = luna_data::AssetId::parse(id)
-        .ok()
-        .and_then(|i| db.path_of(i.bits()));
+fn refresh(db: &Database, p: &mut String, id: Option<luna_data::AssetId>) -> bool {
+    let now = id.and_then(|i| db.path_of(i.bits()));
     match now {
         Some(now) if now != p => {
             *p = now.to_string();
@@ -948,8 +946,8 @@ fn refresh(db: &Database, p: &mut String, id: &str) -> bool {
 /// Every asset reference of a project file's text: id and path hint.
 fn references(text: &str) -> Vec<(u64, String)> {
     let mut out = Vec::new();
-    let mut take = |p: &mut String, id: &mut String| {
-        if let Ok(i) = luna_data::AssetId::parse(id) {
+    let mut take = |p: &mut String, id: &mut Option<luna_data::AssetId>| {
+        if let Some(i) = id {
             out.push((i.bits(), p.clone()));
         }
         false
@@ -981,7 +979,7 @@ fn refresh_project_hints(db: &mut Database, files: &[String]) -> Vec<String> {
             continue;
         };
         let text = String::from_utf8_lossy(&bytes);
-        let fixed = index::edit_toml_refs(&text, &mut |path, id| refresh(db, path, id));
+        let fixed = index::edit_toml_refs(&text, &mut |path, id| refresh(db, path, *id));
         if let Some(text) = fixed
             && database::write(&db.root, p, text.as_bytes()).is_ok()
         {
@@ -1350,7 +1348,9 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           edited into it, keeping its comments and the layout of what did not \
                           change, and a new one is written in the canonical layout, its asset \
                           references pointed at where the project has their assets now. `text` \
-                          is TOML, written as given. The file keeps the id of the file it \
+                          is TOML, with comments and layout kept around edits. Write `@path` \
+                          or `@path:part` to reference an asset. The save adds the id when the \
+                          project knows the asset. The file keeps the id of the file it \
                           replaces, else takes the one written unless another file has it, \
                           else gets a new one. An import description (`<source>.import`) \
                           or a preset (`<name>.preset`) takes TOML `text`. Returns \
@@ -1426,6 +1426,11 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                         true => text.to_string(),
                         false => with_id(text, &kind, id),
                     };
+                    let rewritten = {
+                        let d = lock(&d);
+                        index::edit_toml_refs(&text, &mut |path, id| d.fill_ref_id(path, id))
+                    };
+                    let text = rewritten.unwrap_or(text);
                     database::write(&root, &path, text.as_bytes())?;
                     let mut d = lock(&d);
                     d.refresh(&path);
