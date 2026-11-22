@@ -68,6 +68,10 @@ impl Module for Victim {
         ctx.capability(
             CapabilityDesc::new("victim.get", Effects::ReadOnly),
             |_, _| Ok(json!(LAST_RUNS.get())),
+        )?;
+        ctx.capability(
+            CapabilityDesc::new("victim.inspect", Effects::ReadOnly),
+            |app, args| Ok(json!({ "args": args, "origin": app.invocation_origin() })),
         )
     }
 }
@@ -153,7 +157,7 @@ fn invocations_run_in_queue_order_and_each_gets_its_own_ticket() {
 }
 
 #[test]
-fn an_invocation_echoes_the_callers_tag() {
+fn an_invocation_keeps_the_callers_tag_and_origin_and_defaults_missing_arguments() {
     let mut app = app();
     let queue = app.registry.channel_id(InvokeRequest::NAME).unwrap();
     let tag = u64::MAX - 7;
@@ -162,14 +166,17 @@ fn an_invocation_echoes_the_callers_tag() {
         .send_event(
             queue,
             &tag.to_ne_bytes(),
-            br#"{"id":"victim.get","args":{}}"#,
+            br#"{"id":"victim.inspect","origin":"test.caller"}"#,
         )
         .unwrap();
     assert_ne!(seq, tag);
 
     app.update();
     app.update();
-    assert_eq!(answers(&mut app), vec![(tag, Ok(json!(1)))]);
+    assert_eq!(
+        answers(&mut app),
+        vec![(tag, Ok(json!({ "args": null, "origin": "test.caller" })))]
+    );
 }
 
 #[test]

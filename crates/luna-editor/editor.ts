@@ -119,8 +119,9 @@ interface Change extends SceneField {
     saved?: boolean;
 }
 
-type Operation = { edit: Edit } | { note: string } | { save: Entity } | { undo: true } |
+type FieldOperation = { edit: Edit } | { save: Entity } | { undo: true } |
     { restore: Change; preceding?: Change[] };
+type Operation = FieldOperation | { note: string };
 
 interface Frame {
     panel: Entity;
@@ -143,24 +144,6 @@ interface Frame {
     refresh?: boolean;
     filesChanged?: boolean;
     status?: string;
-}
-
-interface Invocation {
-    id: string;
-    args: object;
-}
-
-interface FrameInvocation extends Invocation {
-    id: "script.eval";
-    args: { code: string; args: Frame };
-}
-
-interface Action extends Invocation {
-    frame?: string;
-    source: string;
-    origin?: string | null;
-    status?: number;
-    inverses?: Invocation[];
 }
 
 interface FrameResult {
@@ -231,16 +214,8 @@ function fieldsOf(registry: RegistryReader, e: Entity) {
     });
 }
 
-function encoded(value: Value): string[] {
-    return (Array.isArray(value) ? value : [value]).map((v) => Object.is(v, -0) ? "-0" : String(v));
-}
-
-function sameValue(a: string[], b: string[]): boolean {
-    return a.length === b.length && a.every((value, i) => value === b[i]);
-}
-
-function sameField(a: SceneField, b: SceneField): boolean {
-    return a.entity === b.entity && a.component === b.component && a.field === b.field;
+function fieldKey(component: string, field: string): string {
+    return component + "." + field;
 }
 
 function fieldLabel(field: FieldDesc): string {
@@ -298,67 +273,216 @@ function fieldText(registry: RegistryReader, field: FieldDesc, value: Value): st
     return Array.isArray(value) ? value.map(format).join(", ") : format(value);
 }
 
-function readField(registry: EvalRegistry, field: FieldDesc, input: string): Value {
-    const hint = field.hint;
-    const hex = input.trim();
-    if (hint && "color" in hint && hex.startsWith("#")) {
-        const channels = hex.slice(1).match(/[0-9a-f]{2}/gi);
-        if (!channels || !/^#[0-9a-f]+$/i.test(hex) || channels.length * 2 !== hex.length - 1 ||
-            (channels.length !== 3 && channels.length !== field.count)) throw new Error(fieldHelp(field));
-        if (field.count === 4 && channels.length === 3) channels.push("ff");
-        return channels.map((channel, i) => {
-            const s = parseInt(channel, 16) / 255;
-            const v = i === 3 || hint.color === "srgb" ? s :
-                (s <= 0.04045 ? s / 12.92 : math.pow((s + 0.055) / 1.055, 2.4));
-            return field.kind === "f32" ? Math.fround(v) : v;
-        });
+function sceneFieldEdits(
+    luna: EvalLuna, args: Pick<Frame, "action" | "history">, getRow: (entity: Entity) => SceneRow | undefined,
+    feedback: {
+        field: (entity: Entity, key: string, field: FieldDesc, value: Value) => void;
+        status: (message: string) => void;
+        saved: (path: string) => void;
+    },
+) {
+    const registry = luna.registry;
+
+    function encoded(value: Value): string[] {
+        return (Array.isArray(value) ? value : [value]).map((v) => Object.is(v, -0) ? "-0" : String(v));
     }
-    const scalar = (text: string): Scalar => {
-        text = text.trim();
-        if (field.kind === "entity") {
-            if (text === "none" || text === "0" || !text) return 0;
-            const candidates = [...registry.query(), ...registry.query(Prefab),
-                ...registry.query(Disabled), ...registry.query(Prefab, Disabled)];
-            const id = text.match(/(?:^| #)(\d+)$/);
-            if (id && candidates.includes(Number(id[1]))) return Number(id[1]);
-            const matches = candidates.filter((e) => nameOf(registry, e) === text);
-            if (matches.length === 1) return matches[0];
-            throw new Error("Enter a unique entity name or its id.");
+
+    function sameValue(a: string[], b: string[]): boolean {
+        return a.length === b.length && a.every((value, i) => value === b[i]);
+    }
+
+    function sameSceneField(a: Change, b: Change): boolean {
+        return a.root === b.root && a.asset === b.asset &&
+            a.entity === b.entity && a.component === b.component && a.field === b.field;
+    }
+
+    function readField(field: FieldDesc, input: string): Value {
+        const hint = field.hint;
+        const hex = input.trim();
+        if (hint && "color" in hint && hex.startsWith("#")) {
+            const channels = hex.slice(1).match(/[0-9a-f]{2}/gi);
+            if (!channels || !/^#[0-9a-f]+$/i.test(hex) || channels.length * 2 !== hex.length - 1 ||
+                (channels.length !== 3 && channels.length !== field.count)) throw new Error(fieldHelp(field));
+            if (field.count === 4 && channels.length === 3) channels.push("ff");
+            return channels.map((channel, i) => {
+                const s = parseInt(channel, 16) / 255;
+                const v = i === 3 || hint.color === "srgb" ? s :
+                    (s <= 0.04045 ? s / 12.92 : math.pow((s + 0.055) / 1.055, 2.4));
+                return field.kind === "f32" ? Math.fround(v) : v;
+            });
         }
-        if (hint && "symbol" in hint) return text;
-        if (field.kind === "bool") {
-            if (text === "true" || text === "false") return text === "true";
-            throw new Error("Enter true or false.");
-        }
-        if (hint && "values" in hint && Object.hasOwn(hint.values, text)) text = String(hint.values[text]);
-        if (hint && "flags" in hint && !/^[+-]?\d+$/.test(text)) {
-            const names = text.split("|").map((name) => name.trim());
-            if (names.some((name) => !Object.hasOwn(hint.flags, name))) {
-                throw new Error("Use " + Object.keys(hint.flags).join(" | ") + " or a numeric mask.");
+        const scalar = (text: string): Scalar => {
+            text = text.trim();
+            if (field.kind === "entity") {
+                if (text === "none" || text === "0" || !text) return 0;
+                const candidates = [...registry.query(), ...registry.query(Prefab),
+                    ...registry.query(Disabled), ...registry.query(Prefab, Disabled)];
+                const id = text.match(/(?:^| #)(\d+)$/);
+                if (id && candidates.includes(Number(id[1]))) return Number(id[1]);
+                const matches = candidates.filter((e) => nameOf(registry, e) === text);
+                if (matches.length === 1) return matches[0];
+                throw new Error("Enter a unique entity name or its id.");
             }
-            text = String(names.reduce((mask, name) => mask | BigInt(hint.flags[name]), 0n));
-        }
-        if (field.kind === "f32" || field.kind === "f64") {
-            if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) throw new Error("Enter a number.");
-            const value = Number(text);
-            const stored = field.kind === "f32" ? Math.fround(value) : value;
-            if (!Number.isFinite(stored)) throw new Error("Number is outside the field's range.");
-            return stored;
-        }
-        if (!/^[+-]?\d+$/.test(text)) {
-            const options = hint && "values" in hint ? Object.keys(hint.values).join(", ") : "";
-            throw new Error(options ? "Use " + options + " or an integer." : "Enter an integer.");
-        }
-        const width = Number(field.kind.slice(1));
-        const value = BigInt(text);
-        const fits = field.kind.startsWith("i") ? BigInt.asIntN(width, value) : BigInt.asUintN(width, value);
-        if (value !== fits) throw new Error("Number is outside the field's range.");
-        return width === 64 ? value : Number(value);
+            if (hint && "symbol" in hint) return text;
+            if (field.kind === "bool") {
+                if (text === "true" || text === "false") return text === "true";
+                throw new Error("Enter true or false.");
+            }
+            if (hint && "values" in hint && Object.hasOwn(hint.values, text)) text = String(hint.values[text]);
+            if (hint && "flags" in hint && !/^[+-]?\d+$/.test(text)) {
+                const names = text.split("|").map((name) => name.trim());
+                if (names.some((name) => !Object.hasOwn(hint.flags, name))) {
+                    throw new Error("Use " + Object.keys(hint.flags).join(" | ") + " or a numeric mask.");
+                }
+                text = String(names.reduce((mask, name) => mask | BigInt(hint.flags[name]), 0n));
+            }
+            if (field.kind === "f32" || field.kind === "f64") {
+                if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) throw new Error("Enter a number.");
+                const value = Number(text);
+                const stored = field.kind === "f32" ? Math.fround(value) : value;
+                if (!Number.isFinite(stored)) throw new Error("Number is outside the field's range.");
+                return stored;
+            }
+            if (!/^[+-]?\d+$/.test(text)) {
+                const options = hint && "values" in hint ? Object.keys(hint.values).join(", ") : "";
+                throw new Error(options ? "Use " + options + " or an integer." : "Enter an integer.");
+            }
+            const width = Number(field.kind.slice(1));
+            const value = BigInt(text);
+            const fits = field.kind.startsWith("i") ? BigInt.asIntN(width, value) : BigInt.asUintN(width, value);
+            if (value !== fits) throw new Error("Number is outside the field's range.");
+            return width === 64 ? value : Number(value);
+        };
+        if (field.count === 1) return scalar(input);
+        const items = input.split(",");
+        if (items.length !== field.count) throw new Error("Enter " + field.count + " comma-separated values.");
+        return items.map(scalar);
+    }
+
+    const result: FrameResult = { added: [], saved: [], history: args.history };
+    const history = args.history ?? [];
+    const save = (root: Entity, asset: string, fields: (SceneField & { source?: FieldSource })[]) => {
+        const { path } = luna.invoke("asset.get", { id: asset }) as SourceFile;
+        const saved = luna.invoke("scene.save", { root, path, fields }) as { sources: FieldSource[] };
+        feedback.saved(path);
+        return saved.sources;
     };
-    if (field.count === 1) return scalar(input);
-    const items = input.split(",");
-    if (items.length !== field.count) throw new Error("Enter " + field.count + " comma-separated values.");
-    return items.map(scalar);
+    const readChange = (change: Change) => {
+        const { entity, component, field: name } = change;
+        const handle = registry.handle(component);
+        const field = handle.desc.fields.find((f) => f.name === name);
+        const values = registry.get(entity, handle) as Record<string, Value> | undefined;
+        if (!field || !values) throw new Error("The edited field " + name + " is no longer available.");
+        const current = values[name];
+        if (!sameValue(encoded(current), change.after)) {
+            throw new Error(name + " changed in the Registry since the editor edit.");
+        }
+        return { handle, field, current };
+    };
+    const restore = (change: Change, preceding: Change[]) => {
+        const { entity, component, field: name } = change;
+        const { handle, field, current } = readChange(change);
+        const decode = (value: string) => {
+            if (field.hint && "symbol" in field.hint) return value;
+            if (field.kind === "bool") return value === "true";
+            if (field.kind === "u64" || field.kind === "i64") return BigInt(value);
+            return Number(value);
+        };
+        const previous = field.count === 1 ? decode(change.before[0]) : change.before.map(decode);
+        registry.set(entity, handle, { [name]: previous });
+        if (change.saved) {
+            try {
+                const [source] = save(change.root, change.asset, [{ entity, component, field: name, source: change.source }]);
+                if (!change.source) {
+                    // A save batch stores the TOML source on its first edit to each field.
+                    for (let i = preceding.length - 1; i >= 0; i--) {
+                        const savedEdit = preceding[i];
+                        if (savedEdit.action > change.action ||
+                            (savedEdit.action === change.action && savedEdit.order >= change.order)) continue;
+                        if (savedEdit.saved && savedEdit.source && sameSceneField(savedEdit, change)) {
+                            savedEdit.source.after = source.after;
+                            result.saved.push(savedEdit);
+                            break;
+                        }
+                    }
+                }
+            } catch (error) {
+                registry.set(entity, handle, { [name]: current });
+                throw error;
+            }
+        }
+        feedback.field(entity, fieldKey(component, name), field, previous);
+        feedback.status("Undid " + name);
+    };
+
+    const apply = (op: FieldOperation, order: number) => {
+        if ("undo" in op || "restore" in op) {
+            const last = history[history.length - 1];
+            const change = "restore" in op ? op.restore : last;
+            if (change) {
+                restore(change, ("restore" in op ? op.preceding : undefined) ?? history);
+                if (last?.action === change.action && last.order === change.order) history.pop();
+            }
+        } else if ("save" in op) {
+            const row = getRow(op.save);
+            const changes = history.filter((change) => !change.saved &&
+                change.root === row?.root && change.asset === row.asset);
+            if (row?.asset && changes.length) {
+                const groups = new Map<string, Change[]>();
+                for (const change of changes) {
+                    const key = JSON.stringify([change.entity, change.component, change.field]);
+                    const group = groups.get(key) ?? [];
+                    group.push(change);
+                    groups.set(key, group);
+                }
+                const unique = [...groups.values()];
+                const fields = unique.map((group) => {
+                    const latest = group[group.length - 1];
+                    readChange(latest);
+                    const { entity, component, field } = latest;
+                    return { entity, component, field };
+                });
+                const sources = save(row.root, row.asset, fields);
+                for (const [i, group] of unique.entries()) {
+                    for (const change of group) {
+                        change.saved = true;
+                        result.saved.push(change);
+                    }
+                    group[0].source = sources[i];
+                }
+            } else {
+                feedback.status("No changes for this scene");
+            }
+        } else {
+            const edit = op.edit;
+            for (const { handle, value } of edit.entity ? fieldsOf(registry, edit.entity) : []) {
+                const field = handle.desc.fields.find((f) => fieldKey(handle.name, f.name) === edit.key);
+                if (!field) continue;
+                const old = value[field.name];
+                const row = getRow(edit.entity);
+                const before = encoded(old);
+                try {
+                    const next = readField(field, edit.input);
+                    const after = encoded(next);
+                    if (!sameValue(before, after)) {
+                        registry.set(edit.entity, handle, { [field.name]: next });
+                        const change: Change = {
+                            entity: edit.entity, root: row?.root ?? 0, asset: row?.asset ?? "",
+                            component: handle.name, field: field.name, before, after, action: args.action!, order,
+                        };
+                        result.added.push(change);
+                        history.push(change);
+                    }
+                    value[field.name] = next;
+                    feedback.status("");
+                } finally {
+                    feedback.field(edit.entity, edit.key, field, value[field.name]);
+                }
+                break;
+            }
+        }
+    };
+    return { apply, result };
 }
 
 function noteEntity(registry: RegistryReader, entity: Entity, source: SourceLocation | null) {
@@ -954,7 +1078,6 @@ const runFrame = (luna: EvalLuna, args: Frame): FrameResult | undefined => {
     if (args.filesChanged && args.select === undefined) showSource(selected);
     const properties = widgets.get("properties_content")!;
     const describe = (e: Entity) => e ? fieldsOf(registry, e) : [];
-    const fieldKey = (component: string, field: string) => component + "." + field;
     const showField = (key: string, field: FieldDesc, value: Value) => {
         const control = widgets.get("field." + key);
         if (!control || registry.get(control, UiTextEdit)?.editing) return;
@@ -1009,97 +1132,19 @@ const runFrame = (luna: EvalLuna, args: Frame): FrameResult | undefined => {
     if (args.hide && registry.get(panel, noteArea)) setNoteArea(emptyNoteArea);
     else if (args.noteArea) setNoteArea(args.noteArea);
     if (args.status !== undefined) label("status", args.status);
-    const result: FrameResult = { added: [], saved: [], history: args.history };
-    const history = args.history ?? [];
-    const save = (root: Entity, asset: string, fields: (SceneField & { source?: FieldSource })[]) => {
-        const path = fileOf(asset).path;
-        const saved = luna.invoke("scene.save", { root, path, fields }) as { sources: FieldSource[] };
-        label("status", "Saved " + path);
-        showSource(selected);
-        return saved.sources;
-    };
-    const readChange = (change: Change) => {
-        const { entity, component, field: name } = change;
-        const handle = registry.handle(component);
-        const field = handle.desc.fields.find((f) => f.name === name);
-        const values = registry.get(entity, handle) as Record<string, Value> | undefined;
-        if (!field || !values) throw new Error("The edited field " + name + " is no longer available.");
-        const current = values[name];
-        if (!sameValue(encoded(current), change.after)) {
-            throw new Error(name + " changed in the Registry since the editor edit.");
-        }
-        return { handle, field, current };
-    };
-    const restore = (change: Change, preceding: Change[]) => {
-        const { entity, component, field: name } = change;
-        const { handle, field, current } = readChange(change);
-        const decode = (value: string) => {
-            if (field.hint && "symbol" in field.hint) return value;
-            if (field.kind === "bool") return value === "true";
-            if (field.kind === "u64" || field.kind === "i64") return BigInt(value);
-            return Number(value);
-        };
-        const previous = field.count === 1 ? decode(change.before[0]) : change.before.map(decode);
-        registry.set(entity, handle, { [name]: previous });
-        if (change.saved) {
-            try {
-                const [source] = save(change.root, change.asset, [{ entity, component, field: name, source: change.source }]);
-                if (preceding.length && !change.source) {
-                    // A batch saved only its last value. Record the intermediate disk value for the next undo.
-                    preceding[0].source!.after = source.after;
-                    result.saved.push(preceding[0]);
-                }
-            } catch (error) {
-                registry.set(entity, handle, { [name]: current });
-                throw error;
-            }
-        }
-        if (entity === selected) showField(fieldKey(component, name), field, previous);
-        label("status", "Undid " + name);
-    };
+    const edits = sceneFieldEdits(luna, args, getRow, {
+        field: (entity, key, field, value) => {
+            if (entity === selected) showField(key, field, value);
+        },
+        status: (message) => label("status", message),
+        saved: (path) => {
+            label("status", "Saved " + path);
+            showSource(selected);
+        },
+    });
     for (const [order, op] of (args.operations ?? []).entries()) {
         try {
-            if ("undo" in op || "restore" in op) {
-                const last = history[history.length - 1];
-                const change = "restore" in op ? op.restore : last;
-                if (change) {
-                    const preceding = "restore" in op && op.preceding ? op.preceding :
-                        history.filter((previous) => previous !== last && sameField(previous, change));
-                    const first = preceding.find((previous) => previous.saved && previous.source);
-                    restore(change, first ? [first] : []);
-                    if (last?.action === change.action && last.order === change.order) history.pop();
-                }
-            } else if ("save" in op) {
-                const row = getRow(op.save);
-                const changes = history.filter((change) => !change.saved &&
-                    change.root === row?.root && change.asset === row.asset);
-                if (row?.asset && changes.length) {
-                    const groups = new Map<string, Change[]>();
-                    for (const change of changes) {
-                        const key = JSON.stringify([change.entity, change.component, change.field]);
-                        const group = groups.get(key) ?? [];
-                        group.push(change);
-                        groups.set(key, group);
-                    }
-                    const unique = [...groups.values()];
-                    const fields = unique.map((group) => {
-                        const latest = group[group.length - 1];
-                        readChange(latest);
-                        const { entity, component, field } = latest;
-                        return { entity, component, field };
-                    });
-                    const sources = save(row.root, row.asset, fields);
-                    for (const [i, group] of unique.entries()) {
-                        for (const change of group) {
-                            change.saved = true;
-                            result.saved.push(change);
-                        }
-                        group[0].source = sources[i];
-                    }
-                } else {
-                    label("status", "No changes for this scene");
-                }
-            } else if ("note" in op) {
+            if ("note" in op) {
                 const area = registry.get(panel, noteArea);
                 if (area && area.mode !== noteMode.ready) throw new Error("Finish selecting the region before saving.");
                 const region = area?.mode === noteMode.ready ?
@@ -1111,32 +1156,7 @@ const runFrame = (luna: EvalLuna, args: Frame): FrameResult | undefined => {
                 label("note_text", "");
                 label("status", "Saved " + id);
             } else {
-                const edit = op.edit;
-                for (const { handle, value } of describe(edit.entity)) {
-                    const field = handle.desc.fields.find((f) => fieldKey(handle.name, f.name) === edit.key);
-                    if (!field) continue;
-                    const old = value[field.name];
-                    const row = getRow(edit.entity);
-                    const before = encoded(old);
-                    try {
-                        const next = readField(registry, field, edit.input);
-                        const after = encoded(next);
-                        if (!sameValue(before, after)) {
-                            registry.set(edit.entity, handle, { [field.name]: next });
-                            const change: Change = {
-                                entity: edit.entity, root: row?.root ?? 0, asset: row?.asset ?? "",
-                                component: handle.name, field: field.name, before, after, action: args.action!, order,
-                            };
-                            result.added.push(change);
-                            history.push(change);
-                        }
-                        value[field.name] = next;
-                        label("status", "");
-                    } finally {
-                        if (edit.entity === selected) showField(edit.key, field, value[field.name]);
-                    }
-                    break;
-                }
+                edits.apply(op, order);
             }
         } catch (error) {
             label("status", (error as Error).message);
@@ -1146,7 +1166,7 @@ const runFrame = (luna: EvalLuna, args: Frame): FrameResult | undefined => {
         registry.set(panel, UiWindow, { force_native: args.forceNative });
         label("pop_out", args.forceNative ? "Dock Panel" : "Pop Out Panel");
     }
-    return result;
+    return edits.result;
 };
 
 // Eval runs in a fresh context. Include the imports and constants the function reads.
@@ -1176,14 +1196,12 @@ ${underPanel.toString()}
 ${assetText.toString()}
 ${sceneRows.toString()}
 ${fieldsOf.toString()}
-${encoded.toString()}
-${sameValue.toString()}
-${sameField.toString()}
+${fieldKey.toString()}
 ${fieldLabel.toString()}
 ${fieldHelp.toString()}
 ${srgbSwatch.toString()}
 ${fieldText.toString()}
-${readField.toString()}
+${sceneFieldEdits.toString()}
 ${noteEntity.toString()}
 ${noteCamera.toString()}
 ${findSource.toString()}
@@ -1205,62 +1223,41 @@ ${gameView.toString()}
 return (${runFrame.toString()})(luna, args);
 `;
 
-export function unload(cx: UnloadContext): void {
-    cx.invoke("script.eval", { code, args: { panel: 0, stop: true } });
+interface Invocation {
+    id: string;
+    args: object;
 }
 
-export function load(): void {
-    const selection = component(selectionName, { entity });
-    component(noteName, { state: hint(u32, { symbol: true }) });
-    component(notesRootName, {}, { flags: ["transient"] });
-    const noteArea = component(noteAreaName, { mode: u8, start: array(f32, 2), end: array(f32, 2) },
-        { flags: ["transient"] });
-    blob(noteText);
-    blob(noteContext);
-    const viewState = component(gameViewName, { surface: entity, highlighted: entity, tool: u8 });
+interface FrameInvocation extends Invocation {
+    id: "script.eval";
+    args: { code: string; args: Frame };
+}
+
+interface Action extends Invocation {
+    frame?: string;
+    source: string;
+    origin?: string | null;
+    status?: number;
+    inverses?: Invocation[];
+}
+
+function editorActionLog(restored: () => void, frameFailed: () => void) {
     const actions: Action[] = [];
     const submittedUndos: { action: number; source: string; inverse: Invocation }[] = [];
     let dispatchingAction = false;
-    let uiSince: number | "restore" = 0;
-    let inputSince: number | "restore" = 0;
-    let fileSince: number | "restore" = 0;
-    let pending: Frame | undefined;
     let history: Change[] = [];
-    let tree = "";
-    let inspected = 0;
-    let inspectedComponents = "";
-    let inspectedValues = "";
-    let projected = "";
-    let catalogVersion: bigint | undefined;
     let restoreRevision = 0n;
 
-    const discardRestoredEdits = (registry: Pick<RegistryReader, "restoreRevision">) => {
+    const syncRestore = (registry: Pick<RegistryReader, "restoreRevision">) => {
         const revision = registry.restoreRevision();
         if (revision === restoreRevision) return;
         restoreRevision = revision;
         history = [];
         submittedUndos.length = 0;
-        pending = undefined;
-        tree = "";
-        inspected = 0;
-        projected = "";
-        catalogVersion = undefined;
-        uiSince = inputSince = fileSince = "restore";
+        restored();
     };
 
-    capability({
-        id: "editor.actions",
-        summary: "Returns a page of editor and game tool invocations in execution order.",
-        description: "Start at `offset` (default 0) and read up to `limit` entries (default 32). Use `next` as the next offset. `total` is the number of invocations, also available with `limit` 0.",
-        effects: "read_only",
-        args: {
-            type: "object",
-            properties: {
-                offset: { type: "integer", minimum: 0 },
-                limit: { type: "integer", minimum: 0, maximum: 64 },
-            },
-        },
-    }, (cx, args) => {
+    const page = (cx: CapabilityContext, args?: { offset?: number; limit?: number }) => {
         const { offset = 0, limit = 32 } = args ?? {};
         if (!Number.isSafeInteger(offset) || offset < 0 ||
             !Number.isInteger(limit) || limit < 0 || limit > 64) {
@@ -1282,7 +1279,7 @@ export function load(): void {
             if (page.length === 1) throw new Status("FAILED", "This action exceeds the invocation result's byte limit.");
             page.pop();
         }
-    });
+    };
 
     const invocation = (value: Partial<Invocation> | undefined): Invocation => {
         if (typeof value?.id !== "string" || !value.id.trim() ||
@@ -1326,7 +1323,7 @@ export function load(): void {
         return entry && entry.action > (history[history.length - 1]?.action ?? -1) ? entry : undefined;
     };
     const undoSubmitted = (cx: CapabilityContext) => {
-        discardRestoredEdits(cx);
+        syncRestore(cx);
         const entry = submittedUndo();
         if (!entry) throw new Status("NOT_FOUND", "No submitted edit is next to undo.");
         const value = runAction(cx, { ...entry.inverse, source: entry.source }, true);
@@ -1334,23 +1331,8 @@ export function load(): void {
         return value;
     };
 
-    capability({
-        id: "editor.action.submit",
-        title: "Submit editor action",
-        summary: "Applies a game tool's capability and records it in the editor action log.",
-        description: "`source` names the submitting tool. `action` and optional `inverse` each carry `id` and `args`. The inverse is available from the editor's Undo button.",
-        effects: "mutating",
-        args: {
-            type: "object",
-            required: ["source", "action"],
-            properties: {
-                source: { type: "string" },
-                action: { type: "object" },
-                inverse: { type: "object" },
-            },
-        },
-    }, (cx, args) => {
-        discardRestoredEdits(cx);
+    const submit = (cx: CapabilityContext, args?: { source?: string; action?: Partial<Invocation>; inverse?: Partial<Invocation> }) => {
+        syncRestore(cx);
         const { source, action, inverse } = args ?? {};
         if (typeof source !== "string" || !source.trim()) {
             throw new Status("INVALID", "Supply the name of the submitting tool.");
@@ -1358,20 +1340,12 @@ export function load(): void {
         const undo = inverse === undefined ? undefined : invocation(inverse);
         const entry: Action = { ...invocation(action), source, inverses: undo ? [undo] : undefined };
         const value = runAction(cx, entry, true);
-        discardRestoredEdits(cx);
+        syncRestore(cx);
         if (undo) {
             submittedUndos.push({ action: actions.length - 1, source, inverse: undo });
         }
         return value;
-    });
-
-    capability({
-        id: "editor.action.undo",
-        title: "Undo submitted editor action",
-        summary: "Applies the inverse of the latest undoable game tool action.",
-        description: "The inspector's Undo button also handles newer inspector edits.",
-        effects: "mutating",
-    }, undoSubmitted);
+    };
 
     const applyFrame = (cx: CapabilityContext, frame: Frame) => {
         if (frame.gestures || frame.operations) frame.action = actions.length;
@@ -1385,7 +1359,7 @@ export function load(): void {
             ({ value } = runAction(cx, action) as { value?: FrameResult });
         } catch (error) {
             console.error("Editor invocation failed", String(error));
-            tree = "";
+            frameFailed();
             throw error;
         }
         if (!value) return;
@@ -1406,15 +1380,7 @@ export function load(): void {
         }
     };
 
-    capability({
-        id: "editor.frame",
-        summary: "Applies the inspector's queued update at the invoke boundary.",
-        effects: "mutating",
-    }, (cx) => {
-        discardRestoredEdits(cx);
-        const frame = pending;
-        pending = undefined;
-        if (!frame) return;
+    const apply = (cx: CapabilityContext, frame: Frame) => {
         const operations = frame.operations;
         if (!submittedUndos.length || !operations?.some((op) => "undo" in op)) {
             applyFrame(cx, frame);
@@ -1442,11 +1408,101 @@ export function load(): void {
             batch.operations.push(op);
         }
         applyFrame(cx, batch);
+    };
+
+    return {
+        page, submit, undoSubmitted, apply, syncRestore,
+        clearFieldEdits() { history = []; },
+    };
+}
+
+export function unload(cx: UnloadContext): void {
+    cx.invoke("script.eval", { code, args: { panel: 0, stop: true } });
+}
+
+export function load(): void {
+    const selection = component(selectionName, { entity });
+    component(noteName, { state: hint(u32, { symbol: true }) });
+    component(notesRootName, {}, { flags: ["transient"] });
+    const noteArea = component(noteAreaName, { mode: u8, start: array(f32, 2), end: array(f32, 2) },
+        { flags: ["transient"] });
+    blob(noteText);
+    blob(noteContext);
+    const viewState = component(gameViewName, { surface: entity, highlighted: entity, tool: u8 });
+    let uiSince: number | "restore" = 0;
+    let inputSince: number | "restore" = 0;
+    let fileSince: number | "restore" = 0;
+    let pending: Frame | undefined;
+    let tree = "";
+    let inspected = 0;
+    let inspectedComponents = "";
+    let inspectedValues = "";
+    let projected = "";
+    let catalogVersion: bigint | undefined;
+
+    const actionLog = editorActionLog(() => {
+        pending = undefined;
+        tree = "";
+        inspected = 0;
+        projected = "";
+        catalogVersion = undefined;
+        uiSince = inputSince = fileSince = "restore";
+    }, () => { tree = ""; });
+
+    capability({
+        id: "editor.actions",
+        summary: "Returns a page of editor and game tool invocations in execution order.",
+        description: "Start at `offset` (default 0) and read up to `limit` entries (default 32). Use `next` as the next offset. `total` is the number of invocations, also available with `limit` 0.",
+        effects: "read_only",
+        args: {
+            type: "object",
+            properties: {
+                offset: { type: "integer", minimum: 0 },
+                limit: { type: "integer", minimum: 0, maximum: 64 },
+            },
+        },
+    }, actionLog.page);
+
+    capability({
+        id: "editor.action.submit",
+        title: "Submit editor action",
+        summary: "Applies a game tool's capability and records it in the editor action log.",
+        description: "`source` names the submitting tool. `action` and optional `inverse` each carry `id` and `args`. The inverse is available from the editor's Undo button.",
+        effects: "mutating",
+        args: {
+            type: "object",
+            required: ["source", "action"],
+            properties: {
+                source: { type: "string" },
+                action: { type: "object" },
+                inverse: { type: "object" },
+            },
+        },
+    }, actionLog.submit);
+
+    capability({
+        id: "editor.action.undo",
+        title: "Undo submitted editor action",
+        summary: "Applies the inverse of the latest undoable game tool action.",
+        description: "The inspector's Undo button also handles newer inspector edits.",
+        effects: "mutating",
+    }, actionLog.undoSubmitted);
+
+    capability({
+        id: "editor.frame",
+        summary: "Applies the inspector's queued update at the invoke boundary.",
+        effects: "mutating",
+    }, (cx) => {
+        actionLog.syncRestore(cx);
+        const frame = pending;
+        pending = undefined;
+        if (!frame) return;
+        actionLog.apply(cx, frame);
     });
 
     system({ name: "luna.editor.update", stage: "update", readsAll: true, run(cx) {
         const registry = cx.registry;
-        discardRestoredEdits(registry);
+        actionLog.syncRestore(registry);
         const panel = registry.query(selection, Name, UiWindow).find((e) => nameOf(registry, e) === panelName);
         const frame: Frame = { panel: panel ?? 0 };
         const input = registry.events(InputEvent, inputSince);
@@ -1469,7 +1525,7 @@ export function load(): void {
         if (!panel || nextTree !== tree) frame.rows = rows;
 
         if (!panel) {
-            history = [];
+            actionLog.clearFieldEdits();
             uiSince = registry.events(UiEvent).next;
         } else {
             const selected = registry.get(panel, selection)!.entity;

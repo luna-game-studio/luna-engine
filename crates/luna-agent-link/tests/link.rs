@@ -252,6 +252,9 @@ fn the_next_agent_invocation_reports_a_scene_reloaded_after_an_outside_edit() {
         .unwrap();
 
     let loaded = luna_scene::load_path(&mut app.registry, path).unwrap();
+    let scene_copy = app.invoke("scene.load", json!({ "path": path })).unwrap();
+    let scene_copy = luna_ecs::Entity::from_bits(scene_copy["root"].as_u64().unwrap()).unwrap();
+    assert_ne!(scene_copy, loaded);
     let settings = app.registry.find_singleton(luna_scene::ASSETS).unwrap();
     app.registry
         .get_mut::<luna_scene::AssetSettings>(settings)
@@ -278,14 +281,20 @@ fn the_next_agent_invocation_reports_a_scene_reloaded_after_an_outside_edit() {
     run_until(&mut app, "the agent's invocation", |_| task.is_finished());
     let response = rt.block_on(task).unwrap();
     assert_eq!(response.structured_content.unwrap()["connected"], true);
-    assert!(
-        response
-            .content
-            .iter()
-            .filter_map(|item| item.as_text())
-            .any(|item| { item.text.contains(path) && item.text.contains("reload") }),
-        "the agent was not told that {path} reloaded: {:?}",
-        response.content
+    let notices: Vec<_> = response
+        .content
+        .iter()
+        .filter_map(|item| item.as_text())
+        .filter(|item| item.text.contains(path))
+        .collect();
+    assert_eq!(notices.len(), 1, "{:?}", response.content);
+    assert!(notices[0].text.contains("reload"), "{}", notices[0].text);
+    assert_eq!(
+        app.registry
+            .get::<luna_scene::Transform>(scene_copy)
+            .unwrap()
+            .translation,
+        [1.0, 0.0, 0.0],
     );
 }
 

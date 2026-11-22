@@ -19,6 +19,49 @@ luna_ecs::component! {
     }
 }
 
+#[derive(Default)]
+struct RequestPayload {
+    id: Value,
+    args: Value,
+    origin: Option<String>,
+    catalog: bool,
+}
+
+impl RequestPayload {
+    const CATALOG: &str = r#"{"catalog":true}"#;
+
+    fn from_value(request: Value) -> Self {
+        let Value::Object(mut fields) = request else {
+            return Self::default();
+        };
+        Self {
+            id: fields.remove("id").unwrap_or_default(),
+            args: fields.remove("args").unwrap_or_default(),
+            origin: match fields.remove("origin") {
+                Some(Value::String(origin)) => Some(origin),
+                _ => None,
+            },
+            catalog: fields.remove("catalog") == Some(Value::Bool(true)),
+        }
+    }
+
+    fn invocation(id: impl Into<Value>, args: Value, origin: Option<&str>) -> String {
+        let mut request = json!({ "id": id.into(), "args": args });
+        if let Some(origin) = origin {
+            request["origin"] = json!(origin);
+        }
+        request.to_string()
+    }
+}
+
+impl InvokeRequest {
+    /// Encodes the capability and arguments with the source of the buffered invocation.
+    pub fn encode_with_origin(request: Value, origin: &str) -> String {
+        let request = RequestPayload::from_value(request);
+        RequestPayload::invocation(request.id, request.args, Some(origin))
+    }
+}
+
 luna_ecs::component! {
     /// The result of the invocation with `tag` and `status` from the status table. The payload is
     /// the JSON output when `status` is 0, else `{"message"}` (`{"unknown", "suggestions"}` for
@@ -80,10 +123,9 @@ fn channel(registry: &Registry, name: &str) -> ChannelId {
         .expect("the core module registers the invoke channels")
 }
 
-fn queue(registry: &mut Registry, payload: &Value) -> Result<u64, CapError> {
+fn queue(registry: &mut Registry, payload: &str) -> Result<u64, CapError> {
     let ch = channel(registry, InvokeRequest::NAME);
     let ticket = registry.channel_cursor(ch).next;
-    let payload = payload.to_string();
     Ok(registry.send_event(ch, &ticket.to_ne_bytes(), payload.as_bytes())?)
 }
 
@@ -91,7 +133,7 @@ fn queue(registry: &mut Registry, payload: &Value) -> Result<u64, CapError> {
 /// its [`InvokeResult`] carries the returned ticket. Fails with `LIMIT` if the arguments exceed
 /// the channel's payload bound.
 pub fn invoke_async(registry: &mut Registry, id: &str, args: Value) -> Result<u64, CapError> {
-    queue(registry, &json!({ "id": id, "args": args }))
+    queue(registry, &RequestPayload::invocation(id, args, None))
 }
 
 /// Queues a capability like [`invoke_async`], attributing it and its nested calls to `origin`.
@@ -103,14 +145,14 @@ pub fn invoke_async_from(
 ) -> Result<u64, CapError> {
     queue(
         registry,
-        &json!({ "id": id, "args": args, "origin": origin }),
+        &RequestPayload::invocation(id, args, Some(origin)),
     )
 }
 
 /// Queues a request for the capability catalog (`{version, capabilities}`), answered like an
 /// invocation.
 pub fn catalog_async(registry: &mut Registry) -> Result<u64, CapError> {
-    queue(registry, &json!({ "catalog": true }))
+    queue(registry, RequestPayload::CATALOG)
 }
 
 /// The caller's tag and result of an `InvokeResult` event.
@@ -212,12 +254,13 @@ impl App {
             }
         };
         for (ticket, tag, payload) in requests {
-            let request: Value = serde_json::from_slice(&payload).unwrap_or(Value::Null);
-            let result = if request["catalog"] == true {
+            let request =
+                RequestPayload::from_value(serde_json::from_slice(&payload).unwrap_or_default());
+            let id = request.id.as_str();
+            let result = if request.catalog {
                 Ok(self.catalog_json())
-            } else if let Some(id) = request["id"].as_str() {
-                let origin = request["origin"].as_str().map(str::to_owned);
-                self.invoke_from(id, request["args"].clone(), origin, false)
+            } else if let Some(id) = id {
+                self.invoke_from(id, request.args, request.origin, false)
             } else {
                 Err(CapError::InvalidArgs(
                     "an invocation needs a capability `id`".into(),
@@ -228,7 +271,7 @@ impl App {
             }
             // Any system reads the channel, a script module's among them.
             let mut result = result;
-            if let Some(id) = request["id"].as_str() {
+            if let Some(id) = id {
                 self.capabilities.for_scripts(id, &mut result);
             }
             post(&mut self.registry, tag, &result);
