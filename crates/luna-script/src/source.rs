@@ -101,6 +101,7 @@ fn outside(path: &str) -> String {
 pub(crate) const CONTRACT_RUNTIME: &str = "luna:contract";
 
 /// A script module's JavaScript: its files and the contract modules they import.
+#[derive(Default)]
 pub(crate) struct Program {
     /// JavaScript by module name: files by their path, contract modules by their module's name.
     code: HashMap<String, String>,

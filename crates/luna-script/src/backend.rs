@@ -19,12 +19,13 @@ use crate::source::Program;
 /// The `luna` module every script imports.
 pub(crate) const RUNTIME: &str = include_str!("runtime/luna.js");
 
-/// Removes what would make a script depend on the clock, randomness or the collector, and
-/// what compiles code from strings. Each name throws a `ReferenceError` naming the way to go.
 /// `Function` is kept for the runtime, which takes it and removes the global before any
 /// script runs.
-const PRUNE: &str = r#"(() => {
-  Object.defineProperty(globalThis, "__luna_function", { value: Function, configurable: true });
+pub(crate) const SAVE_FUNCTION: &str = r#"Object.defineProperty(globalThis, "__luna_function", { value: Function, configurable: true });"#;
+
+/// Removes what would make a script depend on the clock, randomness or the collector, and
+/// what compiles code from strings. Each name throws a `ReferenceError` naming the way to go.
+pub(crate) const PRUNE: &str = r#"(() => {
   const gone = (name, use) => ({
     get() { throw new ReferenceError(`${name} is not available in script modules${use ? "; use " + use : ""}`); },
     configurable: false,
@@ -41,7 +42,7 @@ const PRUNE: &str = r#"(() => {
   }
   delete Math.random;
   Object.defineProperty(Math, "random", gone("Math.random", "the luna-logic::Rng generator"));
-})();"#;
+})"#;
 
 /// `luna.math` (`runtime/math.js`): the body of a function that returns its functions. The
 /// runtime takes it from the raw function `math_source` and compiles it when a script first
@@ -56,7 +57,7 @@ pub(crate) fn prelude(platform: bool) -> String {
     } else {
         ""
     };
-    format!("{PRUNE}\n{platform}")
+    format!("{SAVE_FUNCTION}\n{PRUNE}();\n{platform}")
 }
 
 /// The module contract modules import their handle maker from: the runtime's, handed over once
