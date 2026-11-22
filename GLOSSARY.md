@@ -124,7 +124,7 @@ A Module only tools use (an editor's, a build's), marked `tooling = true` in its
 _Avoid_: Dev dependency, editor-only plugin
 
 **Editor**:
-The Tooling Module people use to look at and change a running game. It changes the game only through what an agent reaches through eval, and every action it takes can be replayed as eval code.
+The Tooling Module people use to look at and change a running game. It changes data it does not own only by invoking the Capabilities an agent invokes, so every change it makes is one an agent could make.
 _Avoid_: Editor-only API, editor data
 
 **Host API**:
