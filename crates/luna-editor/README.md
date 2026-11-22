@@ -1,15 +1,22 @@
 # Editor
 
-Open the native demo with the selection panel over the game window.
+Open the native demo with the scene inspector over the game window.
 
 ```sh
 cargo run -p luna-demo -- --editor
 ```
 
-The demo project enables `ScriptSettings.eval` for the editor. The panel cycles through named
-entities with a `Transform`. The current entity is in `luna-editor::Selection` on the
-`luna.editor.selection` window. The `editor.actions` capability returns the editor's invocation
-log for this load of the module.
+The demo project enables `ScriptSettings.eval` for the editor. Select an entity in the scene
+tree to see the nearest asset's file and the location of its entry. The component panel uses
+the registered field layouts. Hover over a field to see its input format and available names.
+
+Press Enter to apply a field to the running scene. **Save** writes edited fields of the selected
+scene through `scene.save` and keeps the rest of the file. **Undo** applies the latest editor
+edit's inverse invocation. If the edit was saved, Undo also saves that field.
+
+Scripts can read `luna-editor::Selection` on the `luna.editor.selection` window.
+`editor.actions` returns the editor's invocation log for the current load. An entry with
+field edits includes its inverse invocations after the next update reads the results.
 
 ## TypeScript
 
