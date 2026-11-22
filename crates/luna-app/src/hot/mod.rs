@@ -751,6 +751,7 @@ impl HostScope for Scope<'_, '_> {
 
     /// Calls an API entry with the Registry of a chunk (shared) or an invoke (exclusive).
     fn api_call(&mut self, api: u32, entry: u32, input: &[u8], output: &mut [u8]) -> i32 {
+        let tooling = self.is_tooling();
         let (apis, registry) = match self {
             // SAFETY: see `Scope::Chunk::registry`; a read scope's Registry is shared the same way.
             Scope::Chunk { apis, registry, .. } | Scope::Read { apis, registry, .. } => {
@@ -762,15 +763,16 @@ impl HostScope for Scope<'_, '_> {
                 registry,
                 busy: false,
                 ..
-            } => {
-                let registry = if code.loaded().boundary.is_tooling() {
-                    ApiRegistry::Chunk(unsafe { &**registry })
-                } else {
-                    ApiRegistry::Exclusive(unsafe { &mut **registry })
-                };
-                (code.apis(), registry)
-            }
+            } => (
+                code.apis(),
+                ApiRegistry::Exclusive(unsafe { &mut **registry }),
+            ),
             _ => return status::WRONG_PHASE,
+        };
+        let registry = if tooling {
+            ApiRegistry::Chunk(registry.read())
+        } else {
+            registry
         };
         match apis.get(api as usize) {
             Some(a) => a.call_raw(entry, registry, input, output),

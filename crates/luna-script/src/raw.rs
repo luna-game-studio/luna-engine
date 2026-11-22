@@ -735,6 +735,7 @@ impl Scope<'_, '_> {
         input: &[u8],
         output: &mut [u8],
     ) -> Result<f64, Fail> {
+        let tooling = self.is_tooling();
         let taken;
         let apis = match self {
             Scope::Invoke { eval: Some(e), .. } => {
@@ -751,17 +752,16 @@ impl Scope<'_, '_> {
             Scope::Chunk { registry, .. } | Scope::Read { registry, .. } => {
                 ApiRegistry::Chunk(unsafe { &**registry })
             }
-            Scope::Invoke {
-                registry, boundary, ..
-            } if boundary.is_some_and(Boundary::is_tooling) => {
-                // SAFETY: the invoke owns the Registry while the script runs.
-                ApiRegistry::Chunk(unsafe { &**registry })
-            }
             // SAFETY: the invoke owns the Registry while the script runs.
             Scope::Invoke { registry, .. } => ApiRegistry::Exclusive(unsafe { &mut **registry }),
             Scope::Load { .. } | Scope::Replay { .. } => {
                 return Err(phase("an API call during load"));
             }
+        };
+        let registry = if tooling {
+            ApiRegistry::Chunk(registry.read())
+        } else {
+            registry
         };
         let s = api.call_raw(entry, registry, input, output);
         if s >= 0 {
