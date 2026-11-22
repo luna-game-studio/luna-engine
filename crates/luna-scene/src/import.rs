@@ -1008,13 +1008,22 @@ pub(crate) fn watch(registry: &mut Registry, db: &Shared) {
         }
         d.next_watch = Some(now + Duration::from_millis(ms.into()));
         let root = d.root.clone();
-        let changed: Vec<(u64, String)> = (d.watched.iter())
-            .filter(|(_, w)| w.files.iter().any(|(f, s)| stat_of(&root, f) != *s))
-            .map(|(id, w)| (*id, w.path.clone()))
+        let changed: Vec<_> = d
+            .watched
+            .iter()
+            .filter_map(|(&id, w)| {
+                let files: Vec<_> = w
+                    .files
+                    .iter()
+                    .filter(|(file, saved)| stat_of(&root, file) != *saved)
+                    .map(|(file, _)| file.clone())
+                    .collect();
+                (!files.is_empty()).then(|| (id, w.path.clone(), files))
+            })
             .collect();
         (root, changed)
     };
-    for (id, path) in changed {
+    for (id, path, files) in changed {
         // A stub's files are read when it loads again.
         let found = find(registry, id);
         let stub = found
@@ -1050,6 +1059,10 @@ pub(crate) fn watch(registry: &mut Registry, db: &Shared) {
                 for (f, s) in &mut w.files {
                     *s = stat_of(&root, f);
                 }
+            }
+        } else if found.is_some() || (is_source && !remapped) {
+            for file in &files {
+                luna_app::report_file_change(registry, file, "disk", Some(&path));
             }
         }
     }

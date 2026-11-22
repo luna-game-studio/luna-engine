@@ -1,8 +1,8 @@
 //! The engine link: a WebSocket server on 127.0.0.1 that running engines connect to.
-//! JSON-RPC 2.0, one message per text frame. The engine sends `hello` and `catalog_changed`
+//! JSON-RPC 2.0, one message per text frame. The engine sends `hello`, `catalog_changed` and `file_changed`
 //! notifications; the bridge sends `catalog` and `invoke` requests.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -98,6 +98,7 @@ struct Conn {
     id: u64,
     out: mpsc::UnboundedSender<Message>,
     pending: Mutex<HashMap<u64, oneshot::Sender<Result<Value, InvokeError>>>>,
+    file_changes: Mutex<VecDeque<String>>,
     next_request: AtomicU64,
 }
 
@@ -136,13 +137,34 @@ impl EngineLink {
 
     /// Runs a Capability on the current engine and returns its output value.
     pub async fn invoke(&self, id: &str, args: Value) -> Result<Value, InvokeError> {
-        let conn = self
-            .shared
+        let conn = self.connection()?;
+        self.invoke_on(&conn, id, args).await
+    }
+
+    pub(crate) async fn invoke_with_file_changes(
+        &self,
+        id: &str,
+        args: Value,
+    ) -> (Result<Value, InvokeError>, Vec<String>) {
+        let conn = match self.connection() {
+            Ok(conn) => conn,
+            Err(err) => return (Err(err), Vec::new()),
+        };
+        let result = self.invoke_on(&conn, id, args).await;
+        let changes = conn.file_changes.lock().unwrap().drain(..).collect();
+        (result, changes)
+    }
+
+    fn connection(&self) -> Result<Arc<Conn>, InvokeError> {
+        self.shared
             .current
             .lock()
             .unwrap()
             .clone()
-            .ok_or(InvokeError::NoEngine)?;
+            .ok_or(InvokeError::NoEngine)
+    }
+
+    async fn invoke_on(&self, conn: &Conn, id: &str, args: Value) -> Result<Value, InvokeError> {
         let result = conn
             .request(
                 "invoke",
@@ -261,6 +283,7 @@ async fn serve_connection(shared: Arc<Shared>, stream: TcpStream) {
         id: shared.next_conn.fetch_add(1, Ordering::Relaxed),
         out,
         pending: Mutex::new(HashMap::new()),
+        file_changes: Mutex::new(VecDeque::new()),
         next_request: AtomicU64::new(1),
     });
 
@@ -284,6 +307,15 @@ async fn serve_connection(shared: Arc<Shared>, stream: TcpStream) {
             }
             Some("catalog_changed") if shared.is_current(&conn) => {
                 tokio::spawn(refresh_catalog(shared.clone(), conn.clone()));
+            }
+            Some("file_changed") if shared.is_current(&conn) => {
+                if let Some(message) = msg["params"]["message"].as_str() {
+                    let mut changes = conn.file_changes.lock().unwrap();
+                    if changes.len() == 128 {
+                        changes.pop_front();
+                    }
+                    changes.push_back(message.to_string());
+                }
             }
             Some(_) => {}
             None => conn.resolve(&msg),

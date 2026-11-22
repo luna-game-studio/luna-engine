@@ -289,7 +289,8 @@ impl Bridge {
     }
 
     async fn invoke(&self, a: InvokeArgs) -> CallToolResult {
-        match self.link.invoke(&a.id, a.args).await {
+        let (result, changes) = self.link.invoke_with_file_changes(&a.id, a.args).await;
+        let mut response = match result {
             Ok(value) if value.is_object() => CallToolResult::structured(value),
             Ok(value) => CallToolResult::success(vec![ContentBlock::text(value.to_string())]),
             Err(InvokeError::NoEngine) => error(self.no_engine()),
@@ -311,7 +312,11 @@ impl Bridge {
                 ))
             }
             Err(e) => error(format!("{} failed: {e}", a.id)),
-        }
+        };
+        response
+            .content
+            .extend(changes.into_iter().map(ContentBlock::text));
+        response
     }
 
     async fn read_doc(&self, a: ReadDocArgs) -> CallToolResult {

@@ -87,3 +87,8 @@ pub fn hello(catalog_version: u64) -> Value {
 pub fn catalog_changed(version: u64) -> Value {
     json!({"jsonrpc": "2.0", "method": "catalog_changed", "params": {"version": version}})
 }
+
+/// Tells the bridge about a project file it can mention to the agent.
+pub fn file_changed(message: &str) -> Value {
+    json!({"jsonrpc": "2.0", "method": "file_changed", "params": {"message": message}})
+}
