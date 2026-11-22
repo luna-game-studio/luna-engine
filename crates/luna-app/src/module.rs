@@ -515,6 +515,12 @@ impl ModuleContext<'_> {
         self.caps.add_sink(&self.manifest.name, Arc::new(sink));
     }
 
+    /// Calls `sink` after the frame's queued invocations and their result sinks finish.
+    pub fn after_invocations(&mut self, sink: impl Fn(&Registry) + Send + Sync + 'static) {
+        self.caps
+            .add_boundary_sink(&self.manifest.name, Box::new(sink));
+    }
+
     /// Provides the API table `desc` describes (`table()` of an [`crate::api!`] declaration);
     /// `imp` serves every entry. Fails if the manifest's `provides` does not list the table at
     /// this minor or below (`Denied`), or another enabled module provides the name.

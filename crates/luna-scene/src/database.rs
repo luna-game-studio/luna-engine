@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use luna_app::{CapError, ModuleCache};
+use luna_app::{App, CapError, ModuleCache};
 use luna_ecs::{Entity, Prefab, Registry};
 use luna_platform::{AssetError, Assets};
 
@@ -42,8 +42,12 @@ pub(crate) struct Database {
     pub used: HashMap<u64, Vec<(String, AssetRef)>>,
     /// The files behind each loaded asset, by id, with their size and time when it loaded.
     pub watched: HashMap<u64, Watched>,
+    /// Files read into live scene trees, which keep their own state.
+    scene_files: HashMap<String, Option<FileStat>>,
     /// The file versions known from successful loads and saves, by project-relative path.
     revisions: HashMap<String, FileRevision>,
+    /// Size and modification time of files this database wrote, by their physical path.
+    written: HashMap<PathBuf, FileStat>,
     /// When the watch system looks at the files next.
     pub next_watch: Option<std::time::Instant>,
     /// The mounted packs, oldest first: a later one wins for the same id or path, and every
@@ -107,17 +111,17 @@ pub(crate) struct Watched {
     /// The asset's path: a source, or an entity file.
     pub path: String,
     /// Each file with its size and modification time then; none for a file that was missing.
-    pub files: Vec<(String, Option<(u64, u64)>)>,
+    pub files: Vec<(String, Option<FileStat>)>,
     /// For an import, the key of the cache entry it loaded under and its description's entries,
     /// which a reload takes while the files are as they were.
     pub cached: Option<(u128, Vec<Item>)>,
 }
 
+pub(crate) type FileStat = (u64, u64);
+
 #[derive(Default)]
 struct FileRevision {
     hash: u128,
-    /// Whether these bytes came from a save through this database.
-    written: bool,
     trees: BTreeSet<Entity>,
 }
 
@@ -448,10 +452,8 @@ impl Database {
         path: &str,
         tree: Option<Entity>,
         hash: u128,
-        written: bool,
     ) {
         let revision = self.revisions.entry(path.to_string()).or_default();
-        revision.written = written || (revision.written && revision.hash == hash);
         revision.hash = hash;
         if let Some(tree) = tree {
             revision.trees.retain(|&e| registry.contains(e));
@@ -462,7 +464,64 @@ impl Database {
         }
     }
 
+    pub(crate) fn remember_scene(
+        &mut self,
+        registry: &mut Registry,
+        path: &str,
+        tree: Entity,
+        hash: u128,
+        stat: Option<FileStat>,
+    ) {
+        self.remember_file(registry, path, Some(tree), hash);
+        self.scene_files.entry(path.to_string()).or_insert(stat);
+    }
+
+    pub(crate) fn scene_changes(
+        &mut self,
+        registry: &Registry,
+    ) -> BTreeMap<String, Option<FileStat>> {
+        let mut changed = BTreeMap::new();
+        let revisions = &self.revisions;
+        let root = &self.root;
+        self.scene_files.retain(|path, known| {
+            let live = revisions
+                .get(path)
+                .is_some_and(|r| r.trees.iter().any(|&tree| registry.contains(tree)));
+            if live {
+                let observed = stat_of(root, path);
+                if std::mem::replace(known, observed) != observed {
+                    changed.insert(path.clone(), observed);
+                }
+            }
+            live
+        });
+        changed
+    }
+
+    pub(crate) fn was_saved(&mut self, path: &str, observed: Option<FileStat>) -> bool {
+        let file = Path::new(&self.root).join(path);
+        let target = file.canonicalize().ok().or_else(|| resolved_entry(&file));
+        let Some(target) = target else {
+            return false;
+        };
+        let std::collections::hash_map::Entry::Occupied(saved) = self.written.entry(target) else {
+            return false;
+        };
+        if Some(*saved.get()) == observed {
+            return true;
+        }
+        saved.remove();
+        false
+    }
+
     pub(crate) fn file_moved(&mut self, registry: &mut Registry, from: &str, to: &str) {
+        let root = Path::new(&self.root);
+        if let Some(file) = resolved_entry(&root.join(from))
+            && let Some(stamp) = self.written.remove(&file)
+            && let Some(target) = resolved_entry(&root.join(to))
+        {
+            self.written.insert(target, stamp);
+        }
         if let Some(mut revision) = self.revisions.remove(from) {
             revision.trees.retain(|&e| registry.contains(e));
             for &tree in &revision.trees {
@@ -484,11 +543,18 @@ impl Database {
                 }
             }
         }
+        if let Some(stamp) = self.scene_files.remove(from) {
+            self.scene_files.insert(to.to_string(), stamp);
+        }
         self.refresh(from);
         self.refresh(to);
     }
 
     pub(crate) fn file_removed(&mut self, registry: &mut Registry, path: &str) {
+        if let Some(file) = resolved_entry(&Path::new(&self.root).join(path)) {
+            self.written.remove(&file);
+        }
+        self.scene_files.remove(path);
         if let Some(revision) = self.revisions.remove(path) {
             for tree in revision.trees {
                 if registry.contains(tree) {
@@ -540,7 +606,7 @@ impl Database {
 
     pub(crate) fn finish_save(
         &mut self,
-        registry: &mut Registry,
+        app: &mut App,
         path: &str,
         tree: Option<Entity>,
         before: Option<&[u8]>,
@@ -581,20 +647,39 @@ impl Database {
                     return Err(conflict());
                 }
                 check()?;
-                std::fs::rename(&staged, &target).map_err(writing)
+                let file = resolved_entry(&target);
+                let stamp = index::stat(&staged);
+                std::fs::rename(&staged, &target).map_err(writing)?;
+                Ok(file.zip(stamp))
             })();
             if result.is_err() {
                 let _ = std::fs::remove_file(staged);
             }
-            result?;
+            if let Some((file, stamp)) = result? {
+                self.written.insert(file, stamp);
+            }
         } else {
             check()?;
         }
-        self.remember_file(registry, path, tree, fnv1a_128(bytes), written);
+        self.remember_file(&mut app.registry, path, tree, fnv1a_128(bytes));
         self.refresh(path);
         self.save_index();
+        if written {
+            app.report_file_save(path);
+        }
         Ok(())
     }
+}
+
+/// The file name in its resolved parent, including when the file is new or just moved.
+fn resolved_entry(file: &Path) -> Option<PathBuf> {
+    let parent = file.parent()?;
+    let parent = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
+    };
+    Some(parent.canonicalize().ok()?.join(file.file_name()?))
 }
 
 fn changed_on_disk(path: &str, scene: bool) -> CapError {
@@ -1074,7 +1159,7 @@ pub(crate) fn load_file(
             cached: None,
         },
     );
-    d.remember_file(registry, path, Some(root), hash, false);
+    d.remember_file(registry, path, Some(root), hash);
     Ok(root)
 }
 
@@ -1262,7 +1347,7 @@ pub fn mount(
 
 /// Size and modification time of file `path` below `root`; none when it is missing, and in the
 /// browser.
-pub(crate) fn stat_of(root: &str, path: &str) -> Option<(u64, u64)> {
+pub(crate) fn stat_of(root: &str, path: &str) -> Option<FileStat> {
     if cfg!(target_arch = "wasm32") {
         return None;
     }
@@ -1329,7 +1414,7 @@ fn id_of_file(file: &Item) -> Option<u64> {
 /// existing file is edited: what did not change stays byte for byte, comments included; a new
 /// one is written in the canonical layout.
 pub(crate) fn save_entity(
-    registry: &mut Registry,
+    app: &mut App,
     db: &Shared,
     path: &str,
     mut file: Item,
@@ -1340,7 +1425,7 @@ pub(crate) fn save_entity(
     let kind = entity_kind(&path)?;
     index::check_kind(&kind, &file).map_err(|e| CapError::InvalidArgs(format!("{path}:{e}")))?;
     let mut d = lock(db);
-    let before = d.read_for_save(registry, &path, tree, expected_hash)?;
+    let before = d.read_for_save(&app.registry, &path, tree, expected_hash)?;
     let old = before.as_deref().map(String::from_utf8_lossy);
     let old_id = old
         .as_deref()
@@ -1351,7 +1436,7 @@ pub(crate) fn save_entity(
     let luna_data::Value::Table(top) = &mut file.value else {
         unreachable!("checked to be a table")
     };
-    crate::text::edit_asset_fields(registry, &kind, top, |_, item| {
+    crate::text::edit_asset_fields(&app.registry, &kind, top, |_, item| {
         refresh_reference(&d, item, true);
     });
     let kind_table = top.get_mut(&kind).unwrap();
@@ -1371,7 +1456,7 @@ pub(crate) fn save_entity(
     *t = with_id;
     let text = index::write_toml(old.as_deref(), top)
         .map_err(|e| CapError::InvalidArgs(format!("{path}:{e}")))?;
-    d.finish_save(registry, &path, tree, before.as_deref(), text.as_bytes())?;
+    d.finish_save(app, &path, tree, before.as_deref(), text.as_bytes())?;
     Ok((path, id))
 }
 

@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use luna_ecs::Registry;
 use serde_json::{Value, json};
 
 use crate::{App, ModuleError};
@@ -309,6 +310,8 @@ pub type ScriptView = fn(&mut Value);
 /// boundary.
 pub type ResultSink = Arc<dyn Fn(u64, &Result<Value, CapError>) + Send + Sync>;
 
+type BoundarySink = Box<dyn Fn(&Registry) + Send + Sync>;
+
 struct Entry {
     desc: CapabilityDesc,
     handler: CapabilityFn,
@@ -324,6 +327,7 @@ pub struct CapabilityRegistry {
     version: u64,
     /// Each sink of queued results, with the module that added it.
     sinks: Vec<(String, ResultSink)>,
+    boundary_sinks: Vec<(String, BoundarySink)>,
 }
 
 impl CapabilityRegistry {
@@ -425,8 +429,19 @@ impl CapabilityRegistry {
         self.sinks.iter().map(|(_, sink)| sink.clone()).collect()
     }
 
+    pub(crate) fn add_boundary_sink(&mut self, module: &str, sink: BoundarySink) {
+        self.boundary_sinks.push((module.to_string(), sink));
+    }
+
+    pub(crate) fn finish_invocations(&self, registry: &Registry) {
+        for (_, sink) in &self.boundary_sinks {
+            sink(registry);
+        }
+    }
+
     pub(crate) fn remove_module(&mut self, module: &str) {
         self.sinks.retain(|(owner, _)| owner != module);
+        self.boundary_sinks.retain(|(owner, _)| owner != module);
         let before = self.entries.len();
         self.entries.retain(|_, e| e.desc.module != module);
         let entries = &self.entries;
