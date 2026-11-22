@@ -282,8 +282,14 @@ fn a_note_from_the_inspector_keeps_its_context_after_restart() {
             .unwrap()
             .starts_with("iVBORw0KGgo")
     );
-    load_editor(&mut restarted);
-    restarted.disable_module(EDITOR).unwrap();
+    eval(
+        &mut restarted,
+        r#"
+        luna.invoke("script.load", { path: args });
+        luna.invoke("module.disable", { name: "luna.editor" });
+        "#,
+        json!(Path::new(EDITOR_DIR).join("luna.module")),
+    );
     let root = eval(
         &mut restarted,
         "return luna.invoke('scene.load', { path: 'notes.scene' }).root;",

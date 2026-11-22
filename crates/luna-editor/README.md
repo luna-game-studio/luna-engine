@@ -63,8 +63,9 @@ Use `asset.get` with `{ path: "notes/note-1.png", raw: true }` for the PNG bytes
 If no notes have been written, `asset.get` on `notes.scene` returns `NOT_FOUND`.
 
 To resolve a note, use `script.eval` with its project-local id as `args`. The Registry needs the
-editor's `Note` type. In a session without the editor module, call `script.load` with the path to
-its `luna.module`, then call `module.disable` with `{ name: "luna.editor" }` to keep the UI closed.
+editor's `Note` type. In a session without the editor module, use one `script.eval` call to invoke
+`script.load` with the path to its `luna.module` and then invoke `module.disable` with
+`{ name: "luna.editor" }`. This registers the type before any editor frame runs.
 
 ```js
 import { Name } from "luna.scene";

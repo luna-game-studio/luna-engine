@@ -335,7 +335,7 @@ function createNote(luna, text, selected, region, sourceOf) {
     return id;
 }
 function mainCamera(registry, handle) {
-    return registry.query(handle).find((e) => {
+    return registry.query(handle, GlobalTransform).sort((a, b) => a - b).find((e) => {
         const value = registry.get(e, handle);
         return value.active && !value.target;
     });

@@ -453,7 +453,7 @@ function createNote(luna: EvalLuna, text: string, selected: Entity, region: Pixe
 }
 
 function mainCamera(registry: RegistryReader, handle: ComponentHandle<{ active: number; target: Entity }>) {
-    return registry.query(handle).find((e) => {
+    return registry.query(handle, GlobalTransform).sort((a, b) => a - b).find((e) => {
         const value = registry.get(e, handle)!;
         return value.active && !value.target;
     });
