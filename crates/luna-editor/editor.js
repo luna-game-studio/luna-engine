@@ -31,6 +31,10 @@ const runFrame = (luna, args) => {
         add("pop_out", "button", "Pop Out Panel", [12, 96, 260, 140]);
         return;
     }
+    const panel = registry.get(args.panel, Name);
+    if (!panel || registry.symbolName(panel.name) !== panelName ||
+        !registry.get(args.panel, selection))
+        return;
     const label = (name, value) => {
         const widget = registry.query(Name, UiKind).find((e) => registry.symbolName(registry.get(e, Name).name) === prefix + name);
         if (widget)

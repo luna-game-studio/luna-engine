@@ -159,6 +159,39 @@ fn restoring_a_snapshot_from_before_opening_rebuilds_the_editor() {
     assert_eq!(selection(&mut app), named(&app, "crate").unwrap().to_bits());
 }
 
+#[test]
+fn a_queued_pop_out_does_not_change_a_window_replaced_at_the_same_boundary() {
+    let (mut app, _) = fixture("replaced-window");
+    load_editor(&mut app);
+    app.update();
+    app.update();
+    let panel = named(&app, PANEL).unwrap();
+    press(&mut app, POPOUT);
+    luna::luna_app::invoke_async(
+        &mut app.registry,
+        "script.eval",
+        json!({
+            "code": r#"
+                import { Name } from "luna.scene";
+                const Selection = luna.registry.handle("luna-editor::Selection");
+                luna.registry.remove(args, Selection);
+                luna.registry.set(args, Name, { name: luna.registry.symbol("game.window") });
+            "#,
+            "args": panel.to_bits()
+        }),
+    )
+    .unwrap();
+
+    app.update();
+    assert_eq!(named(&app, "game.window"), Some(panel));
+    assert!(
+        !app.registry
+            .get::<luna_ui::UiWindow>(panel)
+            .unwrap()
+            .force_native
+    );
+}
+
 /// The fixture game's reaction to selection, exercised in both Apps at the same point in a frame.
 fn react_to_selection(app: &mut App, target: Entity, scene: Entity) {
     eval(
