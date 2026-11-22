@@ -30,7 +30,7 @@ fn main() {
             "src/heap/luna.module",
             "assets/modules/counter/luna.module",
             "../../crates/luna-script/examples/orbit/luna.module",
-            "../gameplay/scripts/combat/luna.module",
+            "../../fixtures/gameplay/scripts/combat/luna.module",
         ] {
             luna_data::build::json(manifest);
         }

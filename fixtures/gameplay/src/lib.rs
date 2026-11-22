@@ -91,11 +91,11 @@ impl Module for CombatModule {
         ModuleManifest::new("game.combat", env!("CARGO_PKG_VERSION"))
             .requires("luna.physics", "^0.1")
             .requires("luna.logic", "^0.1")
-            .docs_dir("examples/gameplay/docs")
+            .docs_dir("fixtures/gameplay/docs")
     }
 
     fn docs(&self) -> Vec<DocFile> {
-        luna_app::doc_files!("examples/gameplay/docs")
+        luna_app::doc_files!("fixtures/gameplay/docs")
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

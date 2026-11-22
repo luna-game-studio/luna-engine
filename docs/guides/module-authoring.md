@@ -271,7 +271,7 @@ The build script compiles JavaScript against the Rust part. `luna_module!` puts 
 one entry table. The `luna-example-armor` crate provides `game.armor`.
 
 ```text
-examples/mixed/armor/
+fixtures/mixed/armor/
   Cargo.toml     crate-type cdylib + rlib, feature linked, luna-abi, luna-js-rt, build-dependency luna-js2rs
   build.rs       luna_js2rs::build("luna.module"), which also writes the manifest's JSON form
   luna.module    the manifest with script = "armor.js"
@@ -418,7 +418,7 @@ The script system reads the Rust component through the handle and calls the Rust
 
 ```rust
 luna_script::add_library(&mut app, "game.armor", Library::Linked(luna_example_armor::linked()));
-luna_script::load(&mut app, "examples/mixed/armor/luna.module")?;
+luna_script::load(&mut app, "fixtures/mixed/armor/luna.module")?;
 ```
 
   After `add_library`, call `luna_script::set_form(&mut app, "game.armor", Form::Interpreted)` to run its JavaScript in the script engine and its Rust part from the library. The loader reports an error if the Rust part cannot load. `luna_script::declarations` provides `game.armor/rust.d.ts` for editors.

@@ -3,24 +3,42 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>luna demo</title>
+  <meta name="theme-color" content="#0a1620">
+  <title>Relay 09</title>
   <style>
-    html, body { margin: 0; height: 100%; background: #111; color: #ccc; font: 14px sans-serif; }
-    /* !important wins over the inline size winit gives the canvas, so it fills the page. */
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0a1620; color: #edf5f8; font: 15px system-ui, sans-serif; }
     canvas { display: block; width: 100vw !important; height: 100vh !important; outline: none; }
-    #help { position: fixed; left: 8px; bottom: 8px; opacity: 0.7; pointer-events: none; }
+    #status { position: fixed; inset: 0; display: grid; place-items: center; background: #0a1620; }
+    #status[hidden] { display: none; }
+    #status > div { width: min(26rem, calc(100vw - 4rem)); border-top: 3px solid #7dfcd6; padding: 1.4rem 0; }
+    #status h1 { font-size: clamp(2rem, 8vw, 4rem); margin: 0 0 0.55rem; letter-spacing: -0.06em; }
+    #status p { margin: 0; color: #b2c9d1; line-height: 1.5; }
   </style>
 </head>
 <body>
-  <canvas id="luna-canvas" tabindex="0"></canvas>
-  <div id="help">WASD fly · drag to look · wheel to move · ?luna_mcp=&lt;port&gt; picks the bridge port</div>
+  <canvas id="luna-canvas" tabindex="0" aria-label="Relay 09 game"></canvas>
+  <div id="status" role="status"><div><h1>RELAY / 09</h1><p>Loading the station…</p></div></div>
   <script type="module">
-    import init, { start } from "./pkg/luna_demo.js";
-    if (!navigator.gpu) console.error("luna-demo: this browser has no WebGPU (navigator.gpu is missing)");
-    document.getElementById("luna-canvas").focus();
-    // The demo runs from its web pack, fetched before anything loads.
-    const [, pack] = await Promise.all([init(), fetch("./pkg/demo.lpk").then((r) => r.arrayBuffer())]);
-    start(new Uint8Array(pack));
+    const status = document.querySelector("#status");
+    const canvas = document.querySelector("#luna-canvas");
+    const fixture = new URLSearchParams(location.search).get("fixture") === "engine";
+    try {
+      if (!navigator.gpu && !fixture) throw new Error("This browser must support WebGPU.");
+      const { default: init, start } = await import("./pkg/luna_demo.js");
+      const [, pack] = await Promise.all([
+        init(),
+        fetch(fixture ? "./pkg/demo.lpk" : "./pkg/relay.lpk").then((response) => {
+          if (!response.ok) throw new Error("The station pack could not be loaded.");
+          return response.arrayBuffer();
+        })
+      ]);
+      start(new Uint8Array(pack));
+      canvas.focus();
+      status.hidden = true;
+    } catch (error) {
+      status.querySelector("p").textContent = String(error);
+      console.error(error);
+    }
   </script>
 </body>
 </html>

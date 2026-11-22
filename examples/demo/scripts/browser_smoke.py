@@ -834,9 +834,80 @@ class Done(Exception):
     """The checks asked for are done."""
 
 
+def check_relay(bridge, browser):
+    """Plays through the browser's actual canvas and its pointer lock."""
+    def state():
+        code = (
+            'import { RelayStatus } from "relay"; '
+            'return luna.registry.get(luna.registry.singleton("relay"), RelayStatus);'
+        )
+        return run_eval(bridge, code)
+
+    def during(mode):
+        result = state()
+        return result["mode"] == mode, result
+
+    def camera():
+        code = (
+            'import { RelayStatus } from "relay"; import { Transform } from "luna.scene"; '
+            'const round = luna.registry.get(luna.registry.singleton("relay"), RelayStatus); '
+            'return luna.registry.get(round.camera, Transform).rotation;'
+        )
+        return run_eval(bridge, code)
+
+    def has_frame():
+        err, stats = bridge.invoke("render.stats")
+        return not err and stats.get("backend") == "WebGpu" and stats.get("frames", 0) > 2, stats
+
+    stats = wait_for("Relay 09 rendering through WebGPU", 60, has_frame)
+    assert stats["error"] is None, stats["error"]
+    ready = state()
+    assert ready["mode"] == 0 and ready["remaining"] == 12, ready
+    err, listed = bridge.invoke("module.list")
+    assert not err, listed
+    director = next(m for m in listed["modules"] if m["name"] == "relay.director")
+    assert director["state"] == "enabled", director
+    err, found = bridge.invoke("ui.find", {"text": "Deploy"})
+    assert not err and len(found["nodes"]) == 1, found
+    x, y, width, height = found["nodes"][0]["rect"]
+    point = {"x": x + width / 2, "y": y + height / 2}
+    cdp = browser.cdp()
+    for event in ("mousePressed", "mouseReleased"):
+        cdp.call("Input.dispatchMouseEvent", dict(point, type=event, button="left", clickCount=1))
+    wait_for("the round to start", 10, lambda: during(1))
+    wait_for("the canvas to capture the pointer", 10,
+             lambda: (browser.run("eval", "!!document.pointerLockElement") == "true", None))
+    before = camera()
+    cdp.call("Input.dispatchMouseEvent", dict(point, type="mouseMoved"))
+    point["x"] += 38
+    point["y"] += 11
+    cdp.call("Input.dispatchMouseEvent", dict(point, type="mouseMoved"))
+    wait_for("relative mouse motion to turn the camera", 8, lambda: (camera() != before, None))
+    review = wait_for("the automatic killcam", 45, lambda: during(4))
+    assert review["view"] == review["killer"] and review["replay_length"] > 60, review
+    assert browser.run("eval", "!!document.pointerLockElement") == "false"
+    browser.run("press", "Space")
+    def paused():
+        result = state()
+        return not result["playing"], result
+    stop = wait_for("killcam paused", 8, paused)
+    browser.run("press", "Tab")
+    def changed():
+        result = state()
+        return result["view"] != stop["view"], result
+    switched = wait_for("killcam changed camera", 8, changed)
+    assert switched["replay_frame"] == stop["replay_frame"], (stop, switched)
+    browser.run("press", "Enter")
+    reset = wait_for("the next briefing", 8, lambda: during(0))
+    assert reset["health"] == 100 and reset["replay_length"] == 0, reset
+    return {"backend": stats["backend"], "pointer_lock": True, "killer": review["killer"],
+            "paused_frame": stop["replay_frame"], "view": switched["view"]}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(ROOT / "target" / "browser-smoke"))
+    ap.add_argument("--relay", action="store_true", help="exercise the gameplay and killcam")
     ap.add_argument("--skip-build", action="store_true", help="use the existing web/pkg and luna-mcp")
     ap.add_argument("--chrome-args", default=CHROME_ARGS, help="comma-separated Chrome flags")
     ap.add_argument("--headless", action="store_true", help="no browser window even with a display")
@@ -844,7 +915,10 @@ def main():
     args = ap.parse_args()
 
     if not args.skip_build:
-        subprocess.run([str(ROOT / "examples/demo/scripts/build_web.sh")], cwd=ROOT, check=True)
+        build = [str(ROOT / "examples/demo/scripts/build_web.sh")]
+        if not args.relay:
+            build.append("--fixture")
+        subprocess.run(build, cwd=ROOT, check=True)
         subprocess.run(["cargo", "build", "--release", "-p", "luna-mcp"], cwd=ROOT, check=True)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -881,9 +955,14 @@ def main():
             },
         )
         bridge.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-        url = f"http://127.0.0.1:{server.server_address[1]}/?luna_mcp={port}"
+        fixture = "" if args.relay else "fixture=engine&"
+        url = f"http://127.0.0.1:{server.server_address[1]}/?{fixture}luna_mcp={port}"
         report["url"] = url
         browser.run("open", url)
+        if args.relay:
+            report["relay"] = check_relay(bridge, browser)
+            report["ok"] = True
+            raise Done
         if args.script_only:
             wait_for("the page's engine answering through the bridge", 60, lambda: (not bridge.invoke("module.list")[0], None))
             script_checks()

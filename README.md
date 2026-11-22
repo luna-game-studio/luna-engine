@@ -2,7 +2,9 @@
 
 A Rust game engine for native (Vulkan) and the browser (WebGPU): archetype ECS with row-range parallel queries, hot-pluggable modules and plugins, an RHI with Vulkan and WebGPU backends, a render graph driving a GPU-driven visibility-buffer deferred renderer with virtual geometry, MCP access for agents with progressive disclosure and doc query, and a C API.
 
-Documentation: [docs/README.md](docs/README.md).
+Run the Relay 09 FPS example with `cargo run -p luna-demo --features vulkan`. [Play and build instructions](docs/demo.md)
+
+[Engine documentation](docs/README.md)
 
 ```sh
 tools/remote.sh cargo test-all              # all tests on every backend (GPU tests skip without an adapter)

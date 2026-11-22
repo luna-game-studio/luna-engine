@@ -3,6 +3,7 @@
 [package]
 platform = "web"
 profile = "release"
+tags = ["fixture"]
 # Fonts and the video are named by path from code, so no scene references them.
 include_paths = ["fonts/**", "video/**"]
 languages = ["en", "zh-CN"]

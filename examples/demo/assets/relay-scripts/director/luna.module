@@ -1,0 +1,7 @@
+[module]
+name = "relay.director"
+version = "0.1.0"
+script = "director.js"
+
+[requires]
+relay = "*"

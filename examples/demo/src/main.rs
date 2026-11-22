@@ -8,10 +8,10 @@ fn main() -> std::process::ExitCode {
         Some("module") => return luna_demo::module_tool(&args[1..]),
         _ => {}
     }
-    let run = if args.first().is_some_and(|arg| arg == "--editor") {
-        luna_demo::run_editor
-    } else {
-        luna_demo::run
+    let run = match args.first().map(String::as_str) {
+        Some("--editor") => luna_demo::run_editor,
+        Some("--smoke-fixture") => luna_demo::run_fixture,
+        _ => luna_demo::run,
     };
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,

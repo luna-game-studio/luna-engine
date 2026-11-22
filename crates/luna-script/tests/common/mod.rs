@@ -115,7 +115,7 @@ pub fn counter_library(test: &str) -> std::path::PathBuf {
     let (prefix, suffix) = (std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
     let built = target.join(format!("debug/{prefix}luna_example_hot_counter{suffix}"));
     let dir = root.join("target/hot-modules/tests").join(test);
-    let crate_dir = root.join("examples/hot-counter");
+    let crate_dir = root.join("fixtures/hot-counter");
     std::fs::create_dir_all(&dir).unwrap();
     let lib = dir.join(format!("counter.{}", std::env::consts::DLL_EXTENSION));
     std::fs::copy(built, &lib).unwrap();

@@ -4,6 +4,7 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 
 ## Start here
 
+- Play the single-level FPS and switch recorded perspectives in the killcam. [Relay 09](demo.md)
 - [Requirements](requirements.md): what the engine must do (R1–R17).
 - [Checklist](checklist.md): every requirement and Jolt capability with its status, open gaps and their owning tickets, and the final acceptance checks.
 - [Development paradigm](design/paradigm.md): the rules every line of engine, gameplay and extension code follows (a minimal core, everything else a module), how each subsystem maps onto them, and the refactor tickets.

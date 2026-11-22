@@ -8,7 +8,7 @@ use std::time::Duration;
 use luna::{App, Entity, PlatformFrame, Project, Time, luna_app, luna_platform, luna_ui};
 use serde_json::{Value, json};
 
-const GAMES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/games");
+const GAMES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/games");
 
 fn project_path(game: &str) -> std::path::PathBuf {
     Path::new(GAMES).join(game).join("luna.project")
@@ -221,11 +221,11 @@ fn canal_copy(name: &str) -> (Game, PathBuf) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::copy(source.join(file), path).unwrap();
     }
-    let editor = source.join("../../../../crates/luna-editor");
+    let editor = source.join("../../../crates/luna-editor");
     let project = std::fs::read_to_string(source.join("luna.project"))
         .unwrap()
         .replace(
-            "\"../../../../crates/luna-editor\"",
+            "\"../../../crates/luna-editor\"",
             &json!(editor).to_string(),
         );
     let path = root.join("luna.project");

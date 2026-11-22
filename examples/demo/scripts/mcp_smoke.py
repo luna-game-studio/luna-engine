@@ -528,7 +528,7 @@ def main():
         log = open(out / f"{label}.log", "w")
         env = dict(os.environ, LUNA_MCP_PORT=str(port))
         demo = subprocess.Popen(
-            [str(release / "luna-demo")], env=env, stdout=log, stderr=subprocess.STDOUT
+            [str(release / "luna-demo"), "--smoke-fixture"], env=env, stdout=log, stderr=subprocess.STDOUT
         )
 
         deadline = time.time() + 60

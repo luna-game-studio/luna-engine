@@ -67,6 +67,8 @@ pub const INPUT_CLOSE_REQUESTED: u32 = 23;
 /// `click`, `set_value`, ...). `key` names what it carries (`NONE`, `value`: the payload,
 /// `point`: `x`, `y`, `selection`: anchor `x` and focus `y` characters, `custom`: id `x`).
 pub const INPUT_ACCESSIBILITY: u32 = 24;
+/// Unbounded device movement of `dx`, `dy`, independent of pointer position.
+pub const INPUT_POINTER_MOTION: u32 = 25;
 
 /// Modifier bits of `KeyboardState::modifiers` and `InputEvent::flags`.
 pub const MOD_SHIFT: u32 = 1;
@@ -832,6 +834,9 @@ fn record(registry: &mut Registry, e: &PlatformEvent) -> (InputEvent, String) {
         }
         PlatformEvent::PointerMoved { x, y } => {
             (r.kind, r.x, r.y) = (INPUT_POINTER_MOVED, *x, *y);
+        }
+        PlatformEvent::PointerMotion { dx, dy } => {
+            (r.kind, r.dx, r.dy) = (INPUT_POINTER_MOTION, *dx, *dy);
         }
         PlatformEvent::PointerLeft => r.kind = INPUT_POINTER_LEFT,
         PlatformEvent::MouseButton { button, pressed: p } => {

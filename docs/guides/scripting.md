@@ -360,7 +360,7 @@ A game writes the same files from its own App with `luna_script::declarations(&m
 
 ## 15. Gameplay in JavaScript
 
-The gameplay guide's damage zone is written as a script module too: `examples/gameplay/scripts/combat/` registers the Rust module's contract under the same names and runs the same two fixed-stage systems, and the gameplay behaviour test passes with it on every built backend, as it does with the Rust module, the hot module, the C program and an agent ([gameplay.md](gameplay.md) §6).
+The gameplay guide's damage zone is written as a script module too: `fixtures/gameplay/scripts/combat/` registers the Rust module's contract under the same names and runs the same two fixed-stage systems, and the gameplay behaviour test passes with it on every built backend, as it does with the Rust module, the hot module, the C program and an agent ([gameplay.md](gameplay.md) §6).
 
 ## 16. Compiled modules
 

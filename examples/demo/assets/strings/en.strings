@@ -187,3 +187,7 @@ description = "The title of the collapsible split showcase."
 [demo.kit.level]
 text = "Sample level"
 description = "The name of the custom level control."
+
+[relay.title]
+text = "Relay 09"
+description = "The station name shown in the game window and browser title."

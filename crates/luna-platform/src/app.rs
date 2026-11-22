@@ -6,7 +6,7 @@ use web_time::Instant;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::error::{EventLoopError, OsError};
-use winit::event::WindowEvent;
+use winit::event::{DeviceEvent, DeviceId, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{CustomCursor, ImePurpose, Window, WindowAttributes, WindowId, WindowLevel};
 
@@ -30,6 +30,37 @@ pub fn set_title(window: &Window, title: &str) {
     if let Some(document) = web_sys::window().and_then(|w| w.document()) {
         document.set_title(title);
     }
+}
+
+/// Captures the pointer for relative input, or releases it and shows the cursor again.
+/// In the browser the request requires a user gesture and completes asynchronously.
+pub fn capture_pointer(window: &Window, enabled: bool) -> bool {
+    use winit::window::CursorGrabMode;
+
+    if !enabled {
+        let _ = window.set_cursor_grab(CursorGrabMode::None);
+        window.set_cursor_visible(true);
+        return false;
+    }
+    let grabbed = window.set_cursor_grab(CursorGrabMode::Locked);
+    #[cfg(not(target_arch = "wasm32"))]
+    let grabbed = grabbed.or_else(|_| window.set_cursor_grab(CursorGrabMode::Confined));
+    if grabbed.is_ok() {
+        window.set_cursor_visible(false);
+    }
+    grabbed.is_ok()
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn pointer_is_locked(window: &Window) -> bool {
+    use winit::platform::web::WindowExtWebSys;
+
+    window.canvas().is_some_and(|canvas| {
+        canvas
+            .owner_document()
+            .and_then(|doc| doc.pointer_lock_element())
+            .is_some_and(|element| element == **canvas)
+    })
 }
 
 /// A game or engine driven by the platform event loop.
@@ -409,6 +440,19 @@ impl<A: PlatformApp> ApplicationHandler for Runner<A> {
             event_loop.exit();
         }
         self.platform = Some(platform);
+    }
+
+    fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
+        if let Some(platform) = self.platform.as_mut()
+            && let DeviceEvent::MouseMotion { delta: (x, y) } = event
+            && (platform.focused == Some(0) || platform.window.has_focus())
+        {
+            platform.switch_window(0);
+            platform.input.apply(InputEvent::PointerMotion {
+                dx: x as f32,
+                dy: y as f32,
+            });
+        }
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {

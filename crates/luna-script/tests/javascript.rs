@@ -90,7 +90,7 @@ const EXAMPLES: [Example; 5] = [
     ("orbit", "crates/luna-script/examples/orbit", |_| {}),
     ("spin", "crates/luna-script/examples/guide", scene),
     ("turret", "crates/luna-script/examples/turret", physics),
-    ("game.combat", "examples/gameplay/scripts/combat", logic),
+    ("game.combat", "fixtures/gameplay/scripts/combat", logic),
 ];
 
 #[test]

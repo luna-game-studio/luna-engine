@@ -216,9 +216,9 @@ fn install_hot(dir: &str) -> PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     let module = dir.join(format!("combat.{}", std::env::consts::DLL_EXTENSION));
     std::fs::copy(built, &module).unwrap();
-    let manifest = workspace().join("examples/hot-gameplay/luna.module");
+    let manifest = workspace().join("fixtures/hot-gameplay/luna.module");
     std::fs::copy(manifest, dir.join("luna.module")).unwrap();
-    let docs = workspace().join("examples/hot-gameplay/docs");
+    let docs = workspace().join("fixtures/hot-gameplay/docs");
     luna_app::testing::install_docs(&docs, &dir.join("docs"));
     module
 }
@@ -394,13 +394,13 @@ fn the_hot_module_documents_everything_it_registers() {
 fn every_code_block_of_the_gameplay_guide_is_an_excerpt_of_the_examples() {
     let read = |p: &str| std::fs::read_to_string(workspace().join(p)).unwrap();
     let sources = [
-        "examples/gameplay/src/lib.rs",
-        "examples/gameplay/tests/behaviour.rs",
-        "examples/gameplay/damage_zone.scene",
-        "examples/hot-gameplay/src/lib.rs",
-        "examples/hot-gameplay/luna.module",
-        "examples/gameplay/scripts/combat/luna.module",
-        "examples/gameplay/scripts/combat/combat.js",
+        "fixtures/gameplay/src/lib.rs",
+        "fixtures/gameplay/tests/behaviour.rs",
+        "fixtures/gameplay/damage_zone.scene",
+        "fixtures/hot-gameplay/src/lib.rs",
+        "fixtures/hot-gameplay/luna.module",
+        "fixtures/gameplay/scripts/combat/luna.module",
+        "fixtures/gameplay/scripts/combat/combat.js",
         "crates/luna-capi/tests/c/gameplay.c",
     ]
     .map(read);

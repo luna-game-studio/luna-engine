@@ -1,0 +1,826 @@
+[scene]
+id = "5h63q3zcq5"
+
+[[entity]]
+name = "station"
+from = "@relay/station.glb#m41fkw8d5h:scene"
+
+[[entity]]
+name = "shape_0"
+shape = { kind = "box", half_extents = [36.0, 0.3, 28.0] }
+
+[[entity]]
+name = "collider_0"
+RigidBody = { shape = "&shape_0", motion_type = "static", layer = 0 }
+Transform.translation = [0, -0.31, 0]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_1"
+shape = { kind = "box", half_extents = [36.0, 2.8, 0.45] }
+
+[[entity]]
+name = "collider_1"
+RigidBody = { shape = "&shape_1", motion_type = "static", layer = 0 }
+Transform.translation = [0, 2.8, -28]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_2"
+shape = { kind = "box", half_extents = [36.0, 2.4, 0.45] }
+
+[[entity]]
+name = "collider_2"
+RigidBody = { shape = "&shape_2", motion_type = "static", layer = 0 }
+Transform.translation = [0, 2.4, 28]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_3"
+shape = { kind = "box", half_extents = [0.45, 2.8, 28.0] }
+
+[[entity]]
+name = "collider_3"
+RigidBody = { shape = "&shape_3", motion_type = "static", layer = 0 }
+Transform.translation = [-36, 2.8, 0]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_4"
+shape = { kind = "box", half_extents = [0.45, 2.8, 28.0] }
+
+[[entity]]
+name = "collider_4"
+RigidBody = { shape = "&shape_4", motion_type = "static", layer = 0 }
+Transform.translation = [36, 2.8, 0]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_5"
+shape = { kind = "box", half_extents = [6.5, 1.28, 7.0] }
+
+[[entity]]
+name = "collider_5"
+RigidBody = { shape = "&shape_5", motion_type = "static", layer = 0 }
+Transform.translation = [-22, 1.28, -10]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_6"
+shape = { kind = "box", half_extents = [6.6, 0.11, 7.1] }
+
+[[entity]]
+name = "collider_6"
+RigidBody = { shape = "&shape_6", motion_type = "static", layer = 0 }
+Transform.translation = [-22, 2.56, -10]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_7"
+shape = { kind = "box", half_extents = [2.8, 0.1663, 0.525] }
+
+[[entity]]
+name = "collider_7"
+RigidBody = { shape = "&shape_7", motion_type = "static", layer = 0 }
+Transform.translation = [-22, 0.1663, 4]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_8"
+shape = { kind = "box", half_extents = [2.8, 0.3325, 0.525] }
+
+[[entity]]
+name = "collider_8"
+RigidBody = { shape = "&shape_8", motion_type = "static", layer = 0 }
+Transform.translation = [-22, 0.3325, 3]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_9"
+shape = { kind = "box", half_extents = [2.8, 0.4988, 0.525] }
+
+[[entity]]
+name = "collider_9"
+RigidBody = { shape = "&shape_9", motion_type = "static", layer = 0 }
+Transform.translation = [-22, 0.4988, 2]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_10"
+shape = { kind = "box", half_extents = [2.8, 0.665, 0.525] }
+
+[[entity]]
+name = "collider_10"
+RigidBody = { shape = "&shape_10", motion_type = "static", layer = 0 }
+Transform.translation = [-22, 0.665, 1]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_11"
+shape = { kind = "box", half_extents = [2.8, 0.8313, 0.525] }
+
+[[entity]]
+name = "collider_11"
+RigidBody = { shape = "&shape_11", motion_type = "static", layer = 0 }
+Transform.translation = [-22, 0.8313, 0]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_12"
+shape = { kind = "box", half_extents = [2.8, 0.9975, 0.525] }
+
+[[entity]]
+name = "collider_12"
+RigidBody = { shape = "&shape_12", motion_type = "static", layer = 0 }
+Transform.translation = [-22, 0.9975, -1]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_13"
+shape = { kind = "box", half_extents = [2.8, 1.1638, 0.525] }
+
+[[entity]]
+name = "collider_13"
+RigidBody = { shape = "&shape_13", motion_type = "static", layer = 0 }
+Transform.translation = [-22, 1.1638, -2]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_14"
+shape = { kind = "box", half_extents = [2.8, 1.33, 0.525] }
+
+[[entity]]
+name = "collider_14"
+RigidBody = { shape = "&shape_14", motion_type = "static", layer = 0 }
+Transform.translation = [-22, 1.33, -3]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_15"
+shape = { kind = "box", half_extents = [1.15, 0.715, 1.3] }
+
+[[entity]]
+name = "collider_15"
+RigidBody = { shape = "&shape_15", motion_type = "static", layer = 0 }
+Transform.translation = [-25.8, 3.39, -14]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_16"
+shape = { kind = "box", half_extents = [1.15, 0.715, 1.3] }
+
+[[entity]]
+name = "collider_16"
+RigidBody = { shape = "&shape_16", motion_type = "static", layer = 0 }
+Transform.translation = [-25.8, 3.39, -9]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_17"
+shape = { kind = "box", half_extents = [6.5, 1.28, 7.0] }
+
+[[entity]]
+name = "collider_17"
+RigidBody = { shape = "&shape_17", motion_type = "static", layer = 0 }
+Transform.translation = [22, 1.28, -10]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_18"
+shape = { kind = "box", half_extents = [6.6, 0.11, 7.1] }
+
+[[entity]]
+name = "collider_18"
+RigidBody = { shape = "&shape_18", motion_type = "static", layer = 0 }
+Transform.translation = [22, 2.56, -10]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_19"
+shape = { kind = "box", half_extents = [2.8, 0.1663, 0.525] }
+
+[[entity]]
+name = "collider_19"
+RigidBody = { shape = "&shape_19", motion_type = "static", layer = 0 }
+Transform.translation = [22, 0.1663, 4]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_20"
+shape = { kind = "box", half_extents = [2.8, 0.3325, 0.525] }
+
+[[entity]]
+name = "collider_20"
+RigidBody = { shape = "&shape_20", motion_type = "static", layer = 0 }
+Transform.translation = [22, 0.3325, 3]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_21"
+shape = { kind = "box", half_extents = [2.8, 0.4988, 0.525] }
+
+[[entity]]
+name = "collider_21"
+RigidBody = { shape = "&shape_21", motion_type = "static", layer = 0 }
+Transform.translation = [22, 0.4988, 2]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_22"
+shape = { kind = "box", half_extents = [2.8, 0.665, 0.525] }
+
+[[entity]]
+name = "collider_22"
+RigidBody = { shape = "&shape_22", motion_type = "static", layer = 0 }
+Transform.translation = [22, 0.665, 1]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_23"
+shape = { kind = "box", half_extents = [2.8, 0.8313, 0.525] }
+
+[[entity]]
+name = "collider_23"
+RigidBody = { shape = "&shape_23", motion_type = "static", layer = 0 }
+Transform.translation = [22, 0.8313, 0]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_24"
+shape = { kind = "box", half_extents = [2.8, 0.9975, 0.525] }
+
+[[entity]]
+name = "collider_24"
+RigidBody = { shape = "&shape_24", motion_type = "static", layer = 0 }
+Transform.translation = [22, 0.9975, -1]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_25"
+shape = { kind = "box", half_extents = [2.8, 1.1638, 0.525] }
+
+[[entity]]
+name = "collider_25"
+RigidBody = { shape = "&shape_25", motion_type = "static", layer = 0 }
+Transform.translation = [22, 1.1638, -2]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_26"
+shape = { kind = "box", half_extents = [2.8, 1.33, 0.525] }
+
+[[entity]]
+name = "collider_26"
+RigidBody = { shape = "&shape_26", motion_type = "static", layer = 0 }
+Transform.translation = [22, 1.33, -3]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_27"
+shape = { kind = "box", half_extents = [1.15, 0.715, 1.3] }
+
+[[entity]]
+name = "collider_27"
+RigidBody = { shape = "&shape_27", motion_type = "static", layer = 0 }
+Transform.translation = [25.8, 3.39, -14]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_28"
+shape = { kind = "box", half_extents = [1.15, 0.715, 1.3] }
+
+[[entity]]
+name = "collider_28"
+RigidBody = { shape = "&shape_28", motion_type = "static", layer = 0 }
+Transform.translation = [25.8, 3.39, -9]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_29"
+shape = { kind = "box", half_extents = [3.7, 0.485, 3.55] }
+
+[[entity]]
+name = "collider_29"
+RigidBody = { shape = "&shape_29", motion_type = "static", layer = 0 }
+Transform.translation = [0, 0.49, -6]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_30"
+shape = { kind = "box", half_extents = [2.425, 1.925, 2.425] }
+
+[[entity]]
+name = "collider_30"
+RigidBody = { shape = "&shape_30", motion_type = "static", layer = 0 }
+Transform.translation = [0, 2.05, -6]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_31"
+shape = { kind = "box", half_extents = [0.8, 2.6, 0.8] }
+
+[[entity]]
+name = "collider_31"
+RigidBody = { shape = "&shape_31", motion_type = "static", layer = 0 }
+Transform.translation = [-10.0, 2.6, -16.0]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_32"
+shape = { kind = "box", half_extents = [0.8, 2.6, 0.8] }
+
+[[entity]]
+name = "collider_32"
+RigidBody = { shape = "&shape_32", motion_type = "static", layer = 0 }
+Transform.translation = [-10.0, 2.6, 4.0]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_33"
+shape = { kind = "box", half_extents = [0.8, 2.6, 0.8] }
+
+[[entity]]
+name = "collider_33"
+RigidBody = { shape = "&shape_33", motion_type = "static", layer = 0 }
+Transform.translation = [10.0, 2.6, -16.0]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_34"
+shape = { kind = "box", half_extents = [0.8, 2.6, 0.8] }
+
+[[entity]]
+name = "collider_34"
+RigidBody = { shape = "&shape_34", motion_type = "static", layer = 0 }
+Transform.translation = [10.0, 2.6, 4.0]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_35"
+shape = { kind = "box", half_extents = [1.75, 0.9, 1.0] }
+
+[[entity]]
+name = "collider_35"
+RigidBody = { shape = "&shape_35", motion_type = "static", layer = 0 }
+Transform.translation = [-14, 0.9, 12]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_36"
+shape = { kind = "box", half_extents = [1.75, 0.9, 1.0] }
+
+[[entity]]
+name = "collider_36"
+RigidBody = { shape = "&shape_36", motion_type = "static", layer = 0 }
+Transform.translation = [14, 0.9, 12]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_37"
+shape = { kind = "box", half_extents = [1.75, 0.9, 1.0] }
+
+[[entity]]
+name = "collider_37"
+RigidBody = { shape = "&shape_37", motion_type = "static", layer = 0 }
+Transform.translation = [-12, 0.9, -15]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_38"
+shape = { kind = "box", half_extents = [1.75, 0.9, 1.0] }
+
+[[entity]]
+name = "collider_38"
+RigidBody = { shape = "&shape_38", motion_type = "static", layer = 0 }
+Transform.translation = [12, 0.9, -15]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_39"
+shape = { kind = "box", half_extents = [1.75, 0.9, 1.0] }
+
+[[entity]]
+name = "collider_39"
+RigidBody = { shape = "&shape_39", motion_type = "static", layer = 0 }
+Transform.translation = [-30, 0.9, 19]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_40"
+shape = { kind = "box", half_extents = [1.75, 0.9, 1.0] }
+
+[[entity]]
+name = "collider_40"
+RigidBody = { shape = "&shape_40", motion_type = "static", layer = 0 }
+Transform.translation = [30, 0.9, 19]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_41"
+shape = { kind = "box", half_extents = [1.75, 0.9, 1.0] }
+
+[[entity]]
+name = "collider_41"
+RigidBody = { shape = "&shape_41", motion_type = "static", layer = 0 }
+Transform.translation = [-9, 0.9, 19]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_42"
+shape = { kind = "box", half_extents = [1.75, 0.9, 1.0] }
+
+[[entity]]
+name = "collider_42"
+RigidBody = { shape = "&shape_42", motion_type = "static", layer = 0 }
+Transform.translation = [9, 0.9, 19]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_43"
+shape = { kind = "box", half_extents = [1.75, 0.9, 1.0] }
+
+[[entity]]
+name = "collider_43"
+RigidBody = { shape = "&shape_43", motion_type = "static", layer = 0 }
+Transform.translation = [-29, 0.9, -20]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_44"
+shape = { kind = "box", half_extents = [1.75, 0.9, 1.0] }
+
+[[entity]]
+name = "collider_44"
+RigidBody = { shape = "&shape_44", motion_type = "static", layer = 0 }
+Transform.translation = [29, 0.9, -20]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_45"
+shape = { kind = "box", half_extents = [1.75, 0.9, 1.0] }
+
+[[entity]]
+name = "collider_45"
+RigidBody = { shape = "&shape_45", motion_type = "static", layer = 0 }
+Transform.translation = [-15, 0.9, 2]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_46"
+shape = { kind = "box", half_extents = [1.75, 0.9, 1.0] }
+
+[[entity]]
+name = "collider_46"
+RigidBody = { shape = "&shape_46", motion_type = "static", layer = 0 }
+Transform.translation = [15, 0.9, 2]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_47"
+shape = { kind = "box", half_extents = [0.6, 2.65, 0.575] }
+
+[[entity]]
+name = "collider_47"
+RigidBody = { shape = "&shape_47", motion_type = "static", layer = 0 }
+Transform.translation = [-7.5, 2.65, 23]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_48"
+shape = { kind = "box", half_extents = [0.6, 2.65, 0.575] }
+
+[[entity]]
+name = "collider_48"
+RigidBody = { shape = "&shape_48", motion_type = "static", layer = 0 }
+Transform.translation = [7.5, 2.65, 23]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_49"
+shape = { kind = "box", half_extents = [0.25, 2.34, 0.325] }
+
+[[entity]]
+name = "collider_49"
+RigidBody = { shape = "&shape_49", motion_type = "static", layer = 0 }
+Transform.translation = [-28.65, 2.34, -5.5]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_50"
+shape = { kind = "box", half_extents = [0.29, 2.34, 0.31] }
+
+[[entity]]
+name = "collider_50"
+RigidBody = { shape = "&shape_50", motion_type = "static", layer = 0 }
+Transform.translation = [-34.58, 2.34, -5.5]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_51"
+shape = { kind = "box", half_extents = [0.25, 2.34, 0.325] }
+
+[[entity]]
+name = "collider_51"
+RigidBody = { shape = "&shape_51", motion_type = "static", layer = 0 }
+Transform.translation = [-28.65, 2.34, 4.0]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_52"
+shape = { kind = "box", half_extents = [0.29, 2.34, 0.31] }
+
+[[entity]]
+name = "collider_52"
+RigidBody = { shape = "&shape_52", motion_type = "static", layer = 0 }
+Transform.translation = [-34.58, 2.34, 4.0]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_53"
+shape = { kind = "box", half_extents = [0.25, 2.34, 0.325] }
+
+[[entity]]
+name = "collider_53"
+RigidBody = { shape = "&shape_53", motion_type = "static", layer = 0 }
+Transform.translation = [-28.65, 2.34, 13.5]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_54"
+shape = { kind = "box", half_extents = [0.29, 2.34, 0.31] }
+
+[[entity]]
+name = "collider_54"
+RigidBody = { shape = "&shape_54", motion_type = "static", layer = 0 }
+Transform.translation = [-34.58, 2.34, 13.5]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_55"
+shape = { kind = "box", half_extents = [3.225, 0.105, 10.2] }
+
+[[entity]]
+name = "collider_55"
+RigidBody = { shape = "&shape_55", motion_type = "static", layer = 0 }
+Transform.translation = [-31.55, 4.86, 4]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_56"
+shape = { kind = "box", half_extents = [0.515, 0.775, 0.505] }
+
+[[entity]]
+name = "collider_56"
+RigidBody = { shape = "&shape_56", motion_type = "static", layer = 0 }
+Transform.translation = [-34.14, 0.78, -1.0]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_57"
+shape = { kind = "box", half_extents = [0.515, 0.775, 0.505] }
+
+[[entity]]
+name = "collider_57"
+RigidBody = { shape = "&shape_57", motion_type = "static", layer = 0 }
+Transform.translation = [-34.14, 0.78, 0.16]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_58"
+shape = { kind = "box", half_extents = [0.515, 0.775, 0.505] }
+
+[[entity]]
+name = "collider_58"
+RigidBody = { shape = "&shape_58", motion_type = "static", layer = 0 }
+Transform.translation = [-34.14, 0.78, 1.32]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_59"
+shape = { kind = "box", half_extents = [0.515, 0.775, 0.505] }
+
+[[entity]]
+name = "collider_59"
+RigidBody = { shape = "&shape_59", motion_type = "static", layer = 0 }
+Transform.translation = [-34.14, 0.78, 8.5]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_60"
+shape = { kind = "box", half_extents = [0.515, 0.775, 0.505] }
+
+[[entity]]
+name = "collider_60"
+RigidBody = { shape = "&shape_60", motion_type = "static", layer = 0 }
+Transform.translation = [-34.14, 0.78, 9.66]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_61"
+shape = { kind = "box", half_extents = [0.515, 0.775, 0.505] }
+
+[[entity]]
+name = "collider_61"
+RigidBody = { shape = "&shape_61", motion_type = "static", layer = 0 }
+Transform.translation = [-34.14, 0.78, 10.82]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_62"
+shape = { kind = "box", half_extents = [0.25, 2.34, 0.325] }
+
+[[entity]]
+name = "collider_62"
+RigidBody = { shape = "&shape_62", motion_type = "static", layer = 0 }
+Transform.translation = [28.65, 2.34, -5.5]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_63"
+shape = { kind = "box", half_extents = [0.29, 2.34, 0.31] }
+
+[[entity]]
+name = "collider_63"
+RigidBody = { shape = "&shape_63", motion_type = "static", layer = 0 }
+Transform.translation = [34.58, 2.34, -5.5]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_64"
+shape = { kind = "box", half_extents = [0.25, 2.34, 0.325] }
+
+[[entity]]
+name = "collider_64"
+RigidBody = { shape = "&shape_64", motion_type = "static", layer = 0 }
+Transform.translation = [28.65, 2.34, 4.0]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_65"
+shape = { kind = "box", half_extents = [0.29, 2.34, 0.31] }
+
+[[entity]]
+name = "collider_65"
+RigidBody = { shape = "&shape_65", motion_type = "static", layer = 0 }
+Transform.translation = [34.58, 2.34, 4.0]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_66"
+shape = { kind = "box", half_extents = [0.25, 2.34, 0.325] }
+
+[[entity]]
+name = "collider_66"
+RigidBody = { shape = "&shape_66", motion_type = "static", layer = 0 }
+Transform.translation = [28.65, 2.34, 13.5]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_67"
+shape = { kind = "box", half_extents = [0.29, 2.34, 0.31] }
+
+[[entity]]
+name = "collider_67"
+RigidBody = { shape = "&shape_67", motion_type = "static", layer = 0 }
+Transform.translation = [34.58, 2.34, 13.5]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_68"
+shape = { kind = "box", half_extents = [3.225, 0.105, 10.2] }
+
+[[entity]]
+name = "collider_68"
+RigidBody = { shape = "&shape_68", motion_type = "static", layer = 0 }
+Transform.translation = [31.55, 4.86, 4]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_69"
+shape = { kind = "box", half_extents = [0.515, 0.775, 0.505] }
+
+[[entity]]
+name = "collider_69"
+RigidBody = { shape = "&shape_69", motion_type = "static", layer = 0 }
+Transform.translation = [34.14, 0.78, -1.0]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_70"
+shape = { kind = "box", half_extents = [0.515, 0.775, 0.505] }
+
+[[entity]]
+name = "collider_70"
+RigidBody = { shape = "&shape_70", motion_type = "static", layer = 0 }
+Transform.translation = [34.14, 0.78, 0.16]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_71"
+shape = { kind = "box", half_extents = [0.515, 0.775, 0.505] }
+
+[[entity]]
+name = "collider_71"
+RigidBody = { shape = "&shape_71", motion_type = "static", layer = 0 }
+Transform.translation = [34.14, 0.78, 1.32]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_72"
+shape = { kind = "box", half_extents = [0.515, 0.775, 0.505] }
+
+[[entity]]
+name = "collider_72"
+RigidBody = { shape = "&shape_72", motion_type = "static", layer = 0 }
+Transform.translation = [34.14, 0.78, 8.5]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_73"
+shape = { kind = "box", half_extents = [0.515, 0.775, 0.505] }
+
+[[entity]]
+name = "collider_73"
+RigidBody = { shape = "&shape_73", motion_type = "static", layer = 0 }
+Transform.translation = [34.14, 0.78, 9.66]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_74"
+shape = { kind = "box", half_extents = [0.515, 0.775, 0.505] }
+
+[[entity]]
+name = "collider_74"
+RigidBody = { shape = "&shape_74", motion_type = "static", layer = 0 }
+Transform.translation = [34.14, 0.78, 10.82]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_75"
+shape = { kind = "box", half_extents = [15.5, 0.12, 1.325] }
+
+[[entity]]
+name = "collider_75"
+RigidBody = { shape = "&shape_75", motion_type = "static", layer = 0 }
+Transform.translation = [0, 2.56, -15.9]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_76"
+shape = { kind = "box", half_extents = [2.75, 2.365, 2.225] }
+
+[[entity]]
+name = "collider_76"
+RigidBody = { shape = "&shape_76", motion_type = "static", layer = 0 }
+Transform.translation = [-11.5, 2.37, -25.35]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_77"
+shape = { kind = "box", half_extents = [2.75, 2.365, 2.225] }
+
+[[entity]]
+name = "collider_77"
+RigidBody = { shape = "&shape_77", motion_type = "static", layer = 0 }
+Transform.translation = [11.5, 2.37, -25.35]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_78"
+shape = { kind = "box", half_extents = [10.75, 0.31, 12.0] }
+
+[[entity]]
+name = "collider_78"
+RigidBody = { shape = "&shape_78", motion_type = "static", layer = 0 }
+Transform.translation = [47, -0.31, 7]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_79"
+shape = { kind = "box", half_extents = [0.3, 0.51, 11.0] }
+
+[[entity]]
+name = "collider_79"
+RigidBody = { shape = "&shape_79", motion_type = "static", layer = 0 }
+Transform.translation = [38, 0.51, 7]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_80"
+shape = { kind = "box", half_extents = [0.3, 0.51, 11.0] }
+
+[[entity]]
+name = "collider_80"
+RigidBody = { shape = "&shape_80", motion_type = "static", layer = 0 }
+Transform.translation = [56, 0.51, 7]
+MeshInstance = {}
+
+[[entity]]
+name = "shape_81"
+shape = { kind = "box", half_extents = [9.5, 2.8, 0.265] }
+
+[[entity]]
+name = "collider_81"
+RigidBody = { shape = "&shape_81", motion_type = "static", layer = 0 }
+Transform.translation = [47, 2.8, -3.7]
+MeshInstance = {}

@@ -1,19 +1,9 @@
-//! The luna demo: a field of high-poly spheres on a ground slab (those on the diagonal
-//! checker-textured) next to a pyramid of boxes that two thrown balls knock over, all driven by
-//! `luna.physics`, lit by a sun and colored point lights and seen through a fly camera, with the
-//! agent link open. The same project runs natively (`main.rs`) and in the browser from its web
-//! pack, `packages/web.package` cooked (the wasm32 `start` entry in `web.rs`, which also links in
-//! the example modules listed there). `luna-demo asset <command>` is the asset tool with the
-//! demo's modules.
-//!
-//! The game is data: `assets/luna.project` lists its modules, its module directory (the example
-//! counter script module in `assets/modules/counter`), its settings and its first scene,
-//! `assets/demo.scene`, whose meshes and texture are imported assets. Behaviour is the `demo`
-//! plugin: `demo.camera` flies the camera on the gameplay actions, `demo.bodies` draws physics
-//! objects that come without a mesh.
+//! Relay 09 and the engine integration fixtures.
 
 mod bodies;
 mod camera;
+mod relay;
+pub use relay::{Combatant, RelayRules, RelayStatus};
 mod ui;
 #[cfg(target_arch = "wasm32")]
 mod web;
@@ -75,14 +65,32 @@ fn description_id(text: &str) -> String {
     id.expect("a description with an id").to_string()
 }
 
-/// The demo's project file: its directory is the project root.
+/// The project's file in the assets directory.
 #[cfg(not(target_arch = "wasm32"))]
 pub const PROJECT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/luna.project");
 
-/// The demo's project, natively its file.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn relay_app(renderer: RendererConfig) -> Result<App, String> {
+    let renderer = move |app: &mut App| app.add_module(RendererModule::new(renderer));
+    let linked: [(&str, AddLinked); 2] = [("relay", &relay::add), ("luna.renderer", &renderer)];
+    Project::open(PROJECT)?.app(&linked)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn fixture_project(path: &std::path::Path) -> Result<Project, String> {
+    let source = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut tags = luna::luna_app::builtin_tags();
+    tags.push("fixture");
+    let mut project = Project::from_text(&source, &tags)?;
+    project.root = path.parent().ok_or("no project root")?.into();
+    Ok(project)
+}
+
+/// The integration tests' project with the gallery scene.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn project() -> Project {
-    Project::open(PROJECT).unwrap_or_else(|e| panic!("the demo's project: {e}"))
+    fixture_project(std::path::Path::new(PROJECT))
+        .unwrap_or_else(|e| panic!("the fixture project: {e}"))
 }
 
 /// The App the demo's project builds, with `renderer`.
@@ -94,7 +102,7 @@ pub fn app(renderer: RendererConfig) -> App {
 /// The App the project at `root` builds with the demo's modules and `renderer`.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn app_in(renderer: RendererConfig, root: &str) -> App {
-    let project = Project::open(std::path::Path::new(root).join("luna.project"));
+    let project = fixture_project(&std::path::Path::new(root).join("luna.project"));
     app_of(&project.unwrap_or_else(|e| panic!("{e}")), renderer)
 }
 
@@ -159,14 +167,20 @@ fn import_sources(app: &mut App) -> Result<(), String> {
 /// docs server unless the environment turns it off. It blocks until the window closes.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run() -> Result<(), String> {
-    run_with(&add_demo)
+    run_with("relay", &relay::add)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run_fixture() -> Result<(), String> {
+    luna_platform::init_logging();
+    fixture_project(std::path::Path::new(PROJECT))?.run(&[("demo", &add_demo)], &[])
 }
 
 /// Runs the native demo with the selection panel over the game window.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_editor() -> Result<(), String> {
-    run_with(&|app| {
-        add_demo(app)?;
+    run_with("relay", &|app| {
+        relay::add(app)?;
         luna::luna_script::load(
             app,
             concat!(
@@ -179,10 +193,9 @@ pub fn run_editor() -> Result<(), String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn run_with(demo: AddLinked<'_>) -> Result<(), String> {
+fn run_with(module: &str, add: AddLinked<'_>) -> Result<(), String> {
     luna_platform::init_logging();
-    let linked = [("demo", demo)];
-    project().run(&linked, &[])
+    Project::open(PROJECT)?.run(&[(module, add)], &[])
 }
 
 /// Runs the demo's web pack `pack` (`packages/web.package` cooked) with the web build's linked
@@ -190,7 +203,7 @@ fn run_with(demo: AddLinked<'_>) -> Result<(), String> {
 #[cfg(target_arch = "wasm32")]
 pub fn run_pack(pack: Vec<u8>) -> Result<(), String> {
     luna_platform::init_logging();
-    let linked: [(&str, AddLinked); 1] = [("demo", &add_demo)];
+    let linked: [(&str, AddLinked); 2] = [("relay", &relay::add), ("demo", &add_demo)];
     Project::from_pack(pack)?.run(&linked, &web::linked())
 }
 
@@ -198,7 +211,13 @@ pub fn run_pack(pack: Vec<u8>) -> Result<(), String> {
 /// project with the demo's own modules.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn asset_tool(args: &[String]) -> std::process::ExitCode {
-    let linked: [(&str, AddLinked); 1] = [("demo", &add_demo)];
+    let add = |app: &mut App| {
+        if args.windows(2).any(|pair| pair == ["pack", "web"]) {
+            import_sources(app).map_err(ModuleError::Failed)?;
+        }
+        relay::add(app)
+    };
+    let linked: [(&str, AddLinked); 2] = [("relay", &add), ("demo", &add_demo)];
     luna::asset_tool(args, std::path::Path::new(PROJECT), &linked)
 }
 
@@ -207,6 +226,6 @@ pub fn asset_tool(args: &[String]) -> std::process::ExitCode {
 /// its web build links its compiled modules from.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn module_tool(args: &[String]) -> std::process::ExitCode {
-    let linked: [(&str, AddLinked); 1] = [("demo", &add_demo)];
+    let linked: [(&str, AddLinked); 1] = [("relay", &relay::add)];
     luna::module_tool(args, std::path::Path::new(PROJECT), &linked)
 }

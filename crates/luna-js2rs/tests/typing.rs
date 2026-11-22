@@ -921,7 +921,7 @@ fn a_module_is_typed_from_contract_files_without_an_app() {
     drop(app);
 
     let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let manifest = workspace.join("examples/gameplay/scripts/combat/luna.module");
+    let manifest = workspace.join("fixtures/gameplay/scripts/combat/luna.module");
     let out = root.join("out");
     std::fs::create_dir_all(&out).unwrap();
     let contracts = root.join(".luna-cache/contracts");
@@ -971,7 +971,7 @@ fn a_module_built_without_a_contracts_directory_watches_where_its_project_keeps_
     let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("contracts-watched");
     let _ = std::fs::remove_dir_all(&root);
     let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let combat = workspace.join("examples/gameplay/scripts/combat");
+    let combat = workspace.join("fixtures/gameplay/scripts/combat");
     let copy = |dir: &std::path::Path| {
         std::fs::create_dir_all(dir).unwrap();
         for file in ["luna.module", "combat.js"] {

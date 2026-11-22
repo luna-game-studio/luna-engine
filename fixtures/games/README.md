@@ -1,14 +1,6 @@
-# Script game examples
+# Script game test projects
 
-Run a native window from the repository root. The projects load their JavaScript directly.
-
-```sh
-cargo run -p luna-demo --example script_game -- orchard
-cargo run -p luna-demo --example script_game -- rainroot
-cargo run -p luna-demo --example script_game -- canal
-```
-
-Add `--features vulkan` before `--` to enable the Vulkan backend.
+Small projects exercised by the gameplay and editor integration tests.
 
 ## Orchard Sort
 

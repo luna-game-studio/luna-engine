@@ -187,3 +187,7 @@ source = "2f553566f3793056"
 [demo.kit.level]
 text = "示例数值"
 source = "5d9d79c7706a3123"
+
+[relay.title]
+text = "中继站 09"
+source = "7dd7e11aa1e9848f"

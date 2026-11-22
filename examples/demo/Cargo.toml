@@ -3,7 +3,7 @@ name = "luna-demo"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Demo game: a scene file of high-poly spheres and a box pyramid driven by physics, lights and a fly camera, played by the demo.* modules natively and in the browser"
+description = "Relay 09: a single-level FPS and killcam showcase for Luna"
 publish = false
 
 [lib]
@@ -26,10 +26,10 @@ luna-docs-http = { path = "../../crates/luna-docs-http" }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"
 # Linked into the web build (`src/web.rs`).
-luna-example-hot-counter = { path = "../hot-counter" }
-luna-example-hot-jump = { path = "../hot-jump" }
+luna-example-hot-counter = { path = "../../fixtures/hot-counter" }
+luna-example-hot-jump = { path = "../../fixtures/hot-jump" }
 # The mixed module `game.armor`, run with JavaScript interpreted and compiled to Rust.
-luna-example-armor = { path = "../mixed/armor" }
+luna-example-armor = { path = "../../fixtures/mixed/armor" }
 # What the script modules compiled by the build script and linked into the web build use.
 luna-abi = { path = "../../crates/luna-abi" }
 luna-js-rt = { path = "../../crates/luna-js-rt" }
@@ -44,7 +44,7 @@ luna-vgeo = { path = "../../crates/luna-vgeo", features = ["builder"] }
 
 [dev-dependencies]
 luna-vgeo = { path = "../../crates/luna-vgeo" }
-luna-example-gameplay = { path = "../gameplay" }
+luna-example-gameplay = { path = "../../fixtures/gameplay" }
 luna-text = { path = "../../crates/luna-text" }
 png = "0.18"
 rayon.workspace = true

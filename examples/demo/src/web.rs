@@ -391,11 +391,11 @@ const EXAMPLES: [Example; 3] = [
         [
             (
                 "combat.js",
-                include_str!("../../gameplay/scripts/combat/combat.js"),
+                include_str!("../../../fixtures/gameplay/scripts/combat/combat.js"),
             ),
             (
                 "combat.test.js",
-                include_str!("../../gameplay/scripts/combat/combat.test.js"),
+                include_str!("../../../fixtures/gameplay/scripts/combat/combat.test.js"),
             ),
         ],
         true,
@@ -404,10 +404,13 @@ const EXAMPLES: [Example; 3] = [
 
 /// The mixed module `game.armor`'s JavaScript files. Its Rust part is linked in.
 const ARMOR: [(&str, &str); 2] = [
-    ("armor.js", include_str!("../../mixed/armor/armor.js")),
+    (
+        "armor.js",
+        include_str!("../../../fixtures/mixed/armor/armor.js"),
+    ),
     (
         "armor.test.js",
-        include_str!("../../mixed/armor/armor.test.js"),
+        include_str!("../../../fixtures/mixed/armor/armor.test.js"),
     ),
 ];
 

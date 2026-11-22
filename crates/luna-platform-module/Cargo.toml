@@ -30,5 +30,5 @@ luna-abi = { path = "../luna-abi" }
 luna-i18n = { path = "../luna-i18n" }
 luna-scene = { path = "../luna-scene" }
 luna-abi = { path = "../luna-abi" }
-luna-example-hot-counter = { path = "../../examples/hot-counter", features = ["linked"] }
-luna-example-hot-jump = { path = "../../examples/hot-jump", features = ["linked"] }
+luna-example-hot-counter = { path = "../../fixtures/hot-counter", features = ["linked"] }
+luna-example-hot-jump = { path = "../../fixtures/hot-jump", features = ["linked"] }

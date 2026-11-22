@@ -438,3 +438,34 @@ fn the_screen_reader_state_follows_the_services() {
     frame(&mut app, vec![], 16);
     assert_eq!(reader(&app).active, 0);
 }
+
+#[test]
+fn relative_motion_keeps_its_delta_and_leaves_the_cursor_at_its_absolute_position() {
+    use luna_platform_module::{INPUT_POINTER_MOTION, InputEvent as Record};
+
+    let mut app = app();
+    let channel = app.registry.channel_id(Record::NAME).unwrap();
+    let mut cursor = app.registry.channel_cursor(channel);
+    frame(
+        &mut app,
+        vec![
+            InputEvent::PointerMoved { x: 48.0, y: 64.0 },
+            InputEvent::PointerMotion {
+                dx: 800.0,
+                dy: -21.0,
+            },
+        ],
+        17,
+    );
+
+    let pointer = single::<PointerState>(&app);
+    assert_eq!((pointer.x, pointer.y), (48.0, 64.0));
+    let motion = app
+        .registry
+        .read_events(&mut cursor)
+        .unwrap()
+        .map(|e| Record::from_bytes(e.record))
+        .find(|e| e.kind == INPUT_POINTER_MOTION)
+        .unwrap();
+    assert_eq!((motion.dx, motion.dy), (800.0, -21.0));
+}

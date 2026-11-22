@@ -60,7 +60,7 @@ fn cook() -> Vec<u8> {
 fn the_web_package_is_the_examples_package() {
     let demo = include_str!("../assets/packages/web.package");
     let example = include_str!("../../../docs/design/assets-examples/packages/web.package");
-    assert_eq!(demo, example);
+    assert_eq!(demo.replace("tags = [\"fixture\"]\n", ""), example);
 }
 
 #[test]

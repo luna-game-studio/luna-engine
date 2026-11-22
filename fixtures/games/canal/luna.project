@@ -11,7 +11,7 @@ path = "route"
 path = "waypoint-tool"
 
 [module."luna.editor"]
-path = "../../../../crates/luna-editor"
+path = "../../../crates/luna-editor"
 
 [singleton."luna.script"]
 ScriptSettings = { eval = 1 }

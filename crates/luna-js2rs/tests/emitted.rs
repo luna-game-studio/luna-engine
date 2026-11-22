@@ -262,7 +262,7 @@ const EXAMPLES: [Example; 5] = [
     ),
     (
         "game.combat",
-        "examples/gameplay/scripts/combat/luna.module",
+        "fixtures/gameplay/scripts/combat/luna.module",
         logic,
     ),
 ];

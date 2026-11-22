@@ -156,3 +156,78 @@ fn the_panel_draws_in_english_chinese_and_en_xa() {
         "the Chinese heading differs from missing glyphs in {drawn} pixels"
     );
 }
+
+#[test]
+fn relay_draws_the_station_and_the_killcam() {
+    if !has_device() {
+        return;
+    }
+    let mut app = luna_demo::relay_app(config()).unwrap();
+    set_screen_size(&mut app.registry, [WIDTH as f32, HEIGHT as f32], 1.0);
+    let ready = frame(&mut app);
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    write_png(&ready, &dir.join("relay-deploy.png"));
+
+    for code in ["F1", "Escape"] {
+        app.invoke(
+            "platform.input.simulate",
+            serde_json::json!({"events": [{"type": "key", "code": code, "key": code}]}),
+        )
+        .unwrap();
+        frame(&mut app);
+        if code == "F1" {
+            app.run_fixed(90);
+            let mut systems = frame(&mut app);
+            for _ in 0..4 {
+                systems = frame(&mut app);
+            }
+            write_png(&systems, &dir.join("relay-systems.png"));
+            let stats = app.invoke("render.stats", serde_json::json!({})).unwrap();
+            assert!(
+                stats["dynamic_meshes"].as_u64().unwrap_or(0) >= 4,
+                "{stats}"
+            );
+            assert!(stats["strand_draws"].as_u64().unwrap_or(0) > 0, "{stats}");
+        }
+    }
+
+    app.invoke(
+        "platform.input.simulate",
+        serde_json::json!({
+            "events": [{"type": "key", "code": "Enter", "key": "Enter"}]
+        }),
+    )
+    .unwrap();
+    frame(&mut app);
+    app.run_fixed(20);
+    let live = frame(&mut app);
+    write_png(&live, &dir.join("relay-play.png"));
+
+    let relay = app.registry.find_singleton("relay").unwrap();
+    for _ in 0..6 {
+        app.run_fixed(360);
+        frame(&mut app);
+        if app
+            .registry
+            .get::<luna_demo::RelayStatus>(relay)
+            .unwrap()
+            .mode
+            == luna_demo::RelayStatus::REVIEW
+        {
+            break;
+        }
+    }
+    let review = frame(&mut app);
+    write_png(&review, &dir.join("relay-killcam.png"));
+    assert_eq!(
+        app.registry
+            .get::<luna_demo::RelayStatus>(relay)
+            .unwrap()
+            .mode,
+        luna_demo::RelayStatus::REVIEW,
+    );
+    assert!(differ(&panel(&ready), &panel(&live)) > 10000);
+    assert!(differ(&panel(&live), &panel(&review)) > 10000);
+    let stats = app.invoke("render.stats", serde_json::json!({})).unwrap();
+    assert!(stats["error"].is_null(), "{stats}");
+}

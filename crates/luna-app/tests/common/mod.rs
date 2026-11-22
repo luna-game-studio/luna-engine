@@ -46,14 +46,14 @@ pub fn install(test: &str, features: &str) -> PathBuf {
     let dst = dir.join(format!("counter.{}", std::env::consts::DLL_EXTENSION));
     std::fs::copy(build(features), &dst).unwrap();
     manifest(&dst, "");
-    let docs = workspace().join("examples/hot-counter/docs");
+    let docs = workspace().join("fixtures/hot-counter/docs");
     luna_app::testing::install_docs(&docs, &dir.join("docs"));
     dst
 }
 
 /// The counter module's manifest with the tables in `extra` appended.
 pub fn manifest_text(extra: &str) -> String {
-    let base = workspace().join("examples/hot-counter/luna.module");
+    let base = workspace().join("fixtures/hot-counter/luna.module");
     std::fs::read_to_string(base).unwrap() + extra
 }
 
