@@ -77,10 +77,6 @@ function fieldLabel(field) {
     const hint = field.hint;
     if (hint && "unit" in hint)
         return field.name + " (" + hint.unit + ")";
-    if (hint && "color" in hint)
-        return field.name + " (" + hint.color + " " + (field.count === 4 ? "RGBA" : "RGB") + ")";
-    if (field.kind === "entity")
-        return field.name + " (entity)";
     return field.name;
 }
 function fieldHelp(field) {
@@ -90,7 +86,7 @@ function fieldHelp(field) {
     if (hint && "flags" in hint)
         return "Flags separated by | — " + Object.keys(hint.flags).join(", ");
     if (hint && "color" in hint) {
-        return field.count === 4 ? "RGBA channels or #RRGGBBAA" : "RGB channels or #RRGGBB";
+        return hint.color + (field.count === 4 ? " RGBA channels or #RRGGBBAA" : " RGB channels or #RRGGBB");
     }
     if (field.kind === "entity")
         return "Unique entity name, entity id, or none";
@@ -277,7 +273,10 @@ const runFrame = (luna, args) => {
         }
         for (const [i, row] of args.rows.entries()) {
             const path = paths.get(row.asset);
-            add("entity." + row.entity, "button", path ? row.name + "  " + path : row.name, [Math.min(row.depth, 10) * 14, i * 30, 246, i * 30 + 28], tree, [[UiLabel, { h_align: 0, clip_text: true }]]);
+            const caption = path ? row.name + "  " + path : row.name;
+            const widget = add("entity." + row.entity, "button", caption, [Math.min(row.depth, 10) * 14, i * 30, 246, i * 30 + 28], tree, [[UiLabel, { h_align: 0, clip_text: true }]]);
+            if (path)
+                registry.setBlob(widget, blob("luna-ui::tooltip"), utf8(caption));
         }
         registry.set(tree, UiPlace, { min_size: [0, args.rows.length * 30] });
     }
@@ -326,8 +325,8 @@ const runFrame = (luna, args) => {
                 const key = fieldKey(handle.name, field.name);
                 const title = fieldLabel(field);
                 const color = field.hint && "color" in field.hint;
-                add("field_label." + key, "label", title, [6, top, 146, top + 31], properties, [[UiLabel, { clip_text: true }]]);
-                const control = add("field." + key, "line_edit", fieldText(registry, field, value[field.name]), [150, top, color ? 332 : 370, top + 31], properties, [[UiTextEdit, { select_all_on_focus: true }]]);
+                add("field_label." + key, "label", title, [6, top, 176, top + 31], properties, [[UiLabel, { clip_text: true }]]);
+                const control = add("field." + key, "line_edit", fieldText(registry, field, value[field.name]), [180, top, color ? 332 : 370, top + 31], properties, [[UiTextEdit, { select_all_on_focus: true }]]);
                 if (color) {
                     add("swatch." + key, "color_rect", "", [342, top + 4, 369, top + 27], properties, [[UiColorRect, { color: srgbSwatch(field, value[field.name]) }]]);
                 }
