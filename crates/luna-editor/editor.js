@@ -1,6 +1,6 @@
 import { blob, capability, component, entity, fromUtf8, math, system, utf8 } from "luna";
 import { Asset } from "luna.assets";
-import { Disabled, Hierarchy, InvokeResult, Prefab } from "luna.core";
+import { Disabled, Hierarchy, InvokeResult, Prefab, ProjectFileChanged } from "luna.core";
 import { InputEvent } from "luna.platform";
 import { AssetId, Name } from "luna.scene";
 import { UiCanvas, UiColorRect, UiEvent, UiInputLog, UiKind, UiLabel, UiMouse, UiPlace, UiRoot, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
@@ -74,6 +74,15 @@ function fieldsOf(registry, e) {
         const value = registry.get(e, handle);
         return value ? [{ handle, value }] : [];
     });
+}
+function encoded(value) {
+    return (Array.isArray(value) ? value : [value]).map((v) => Object.is(v, -0) ? "-0" : String(v));
+}
+function sameValue(a, b) {
+    return a.length === b.length && a.every((value, i) => value === b[i]);
+}
+function sameField(a, b) {
+    return a.entity === b.entity && a.component === b.component && a.field === b.field;
 }
 function fieldLabel(field) {
     const hint = field.hint;
@@ -309,8 +318,9 @@ const runFrame = (luna, args) => {
     };
     const label = (name, value) => {
         const widget = widgets.get(name);
-        if (widget)
+        if (widget && fromUtf8(registry.blob(widget, text) ?? new Uint8Array()) !== value) {
             registry.setBlob(widget, text, utf8(value));
+        }
     };
     if (!args.panel) {
         add("tree_title", "label", "Scene", [12, 8, 270, 36]);
@@ -329,24 +339,33 @@ const runFrame = (luna, args) => {
         add("undo", "button", "Undo", [392, 464, 488, 502]);
         add("pop_out", "button", "Pop Out Panel", [533, 464, 680, 502]);
     }
-    if (args.rows) {
+    const rows = args.rows ?? (args.filesChanged ? sceneRows(registry) : undefined);
+    if (rows) {
         const tree = widgets.get("tree_content");
         const assets = luna.invoke("asset.list");
         const paths = new Map(assets.map((asset) => [asset.id, asset.path]));
         for (const [name, e] of widgets) {
-            if (name.startsWith("entity."))
+            if (args.rows && name.startsWith("entity."))
                 registry.despawn(e);
         }
-        for (const [i, row] of args.rows.entries()) {
+        for (const [i, row] of rows.entries()) {
             const path = paths.get(row.asset);
             const caption = path ? row.name + "  " + path : row.name;
-            const widget = add("entity." + row.entity, "button", caption, [Math.min(row.depth, 10) * 14, i * 30, 246, i * 30 + 28], tree, [[UiLabel, { h_align: 0, clip_text: true }]]);
-            if (path)
-                registry.setBlob(widget, blob("luna-ui::tooltip"), utf8(caption));
+            const name = "entity." + row.entity;
+            const widget = args.rows ?
+                add(name, "button", caption, [Math.min(row.depth, 10) * 14, i * 30, 246, i * 30 + 28], tree, [[UiLabel, { h_align: 0, clip_text: true }]]) : widgets.get(name);
+            if (widget) {
+                label(name, caption);
+                const tooltip = blob("luna-ui::tooltip");
+                if (fromUtf8(registry.blob(widget, tooltip) ?? new Uint8Array()) !== caption) {
+                    registry.setBlob(widget, tooltip, utf8(caption));
+                }
+            }
         }
-        registry.set(tree, UiPlace, { min_size: [0, args.rows.length * 30] });
+        if (args.rows)
+            registry.set(tree, UiPlace, { min_size: [0, rows.length * 30] });
     }
-    const getRow = (entity) => (args.rows ?? sceneRows(registry)).find((row) => row.entity === entity);
+    const getRow = (entity) => (rows ?? sceneRows(registry)).find((row) => row.entity === entity);
     const fileOf = (asset) => luna.invoke("asset.get", { id: asset });
     const showSource = (row) => {
         let source = "";
@@ -354,7 +373,7 @@ const runFrame = (luna, args) => {
             try {
                 const file = fileOf(row.asset);
                 const entry = file.entries.find((entry) => entry.name_path === row.namePath);
-                source = entry ? file.path + ":" + entry.line + ":" + entry.column : file.path;
+                source = entry ? file.source_path + ":" + entry.line + ":" + entry.column : file.source_path;
             }
             catch (error) {
                 console.error(String(error));
@@ -370,14 +389,24 @@ const runFrame = (luna, args) => {
         showSource(row);
     }
     const selected = registry.get(panel, selection).entity;
+    if (args.filesChanged && args.select === undefined)
+        showSource(getRow(selected));
     const properties = widgets.get("properties_content");
     const describe = (e) => e ? fieldsOf(registry, e) : [];
     const fieldKey = (component, field) => component + "." + field;
     const showField = (key, field, value) => {
+        const control = widgets.get("field." + key);
+        if (!control || registry.get(control, UiTextEdit)?.editing)
+            return;
         label("field." + key, fieldText(registry, field, value));
         const swatch = widgets.get("swatch." + key);
-        if (swatch)
-            registry.set(swatch, UiColorRect, { color: srgbSwatch(field, value) });
+        if (swatch) {
+            const color = srgbSwatch(field, value).map(Math.fround);
+            const previous = registry.get(swatch, UiColorRect)?.color;
+            if (previous && color.some((v, i) => !Object.is(v, previous[i]))) {
+                registry.set(swatch, UiColorRect, { color });
+            }
+        }
     };
     if (args.select !== undefined || args.inspect) {
         for (const e of widgets.values()) {
@@ -407,21 +436,38 @@ const runFrame = (luna, args) => {
         registry.set(properties, UiPlace, { min_size: [0, top] });
         label("status", "");
     }
+    if (args.refresh && args.select === undefined && !args.inspect) {
+        for (const { handle, value } of describe(selected)) {
+            for (const field of handle.desc.fields) {
+                showField(fieldKey(handle.name, field.name), field, value[field.name]);
+            }
+        }
+    }
     const result = { added: [], saved: [], history: args.history };
     const history = args.history ?? [];
-    const save = (root, asset, changes) => {
+    const save = (root, asset, fields) => {
         const path = fileOf(asset).path;
-        const fields = changes.map(({ entity, component, field }) => ({ entity, component, field }));
-        luna.invoke("scene.save", { root, path, fields });
+        const saved = luna.invoke("scene.save", { root, path, fields });
         label("status", "Saved " + path);
         showSource(getRow(selected));
+        return saved.sources;
     };
-    const restore = (change) => {
+    const readChange = (change) => {
         const { entity, component, field: name } = change;
-        const entry = describe(entity).find(({ handle }) => handle.name === component);
-        const field = entry?.handle.desc.fields.find((f) => f.name === name);
-        if (!field || !entry)
-            throw new Error("The edited field is no longer available.");
+        const handle = registry.handle(component);
+        const field = handle.desc.fields.find((f) => f.name === name);
+        const values = registry.get(entity, handle);
+        if (!field || !values)
+            throw new Error("The edited field " + name + " is no longer available.");
+        const current = values[name];
+        if (!sameValue(encoded(current), change.after)) {
+            throw new Error(name + " changed in the Registry since the editor edit.");
+        }
+        return { handle, field, current };
+    };
+    const restore = (change, preceding) => {
+        const { entity, component, field: name } = change;
+        const { handle, field, current } = readChange(change);
         const decode = (value) => {
             if (field.kind === "bool")
                 return value === "true";
@@ -430,13 +476,18 @@ const runFrame = (luna, args) => {
             return Number(value);
         };
         const previous = field.count === 1 ? decode(change.before[0]) : change.before.map(decode);
-        registry.set(entity, entry.handle, { [name]: previous });
+        registry.set(entity, handle, { [name]: previous });
         if (change.saved) {
             try {
-                save(change.root, change.asset, [change]);
+                const [source] = save(change.root, change.asset, [{ entity, component, field: name, source: change.source }]);
+                if (preceding.length && !change.source) {
+                    // A batch saved only its last value. Record the intermediate disk value for the next undo.
+                    preceding[0].source.after = source.after;
+                    result.saved.push(preceding[0]);
+                }
             }
             catch (error) {
-                registry.set(entity, entry.handle, { [name]: entry.value[name] });
+                registry.set(entity, handle, { [name]: current });
                 throw error;
             }
         }
@@ -450,7 +501,10 @@ const runFrame = (luna, args) => {
                 const last = history[history.length - 1];
                 const change = "restore" in op ? op.restore : last;
                 if (change) {
-                    restore(change);
+                    const preceding = "restore" in op && op.preceding ? op.preceding :
+                        history.filter((previous) => previous !== last && sameField(previous, change));
+                    const first = preceding.find((previous) => previous.saved && previous.source);
+                    restore(change, first ? [first] : []);
                     if (last?.action === change.action && last.order === change.order)
                         history.pop();
                 }
@@ -460,10 +514,27 @@ const runFrame = (luna, args) => {
                 const changes = history.filter((change) => !change.saved &&
                     change.root === row?.root && change.asset === row.asset);
                 if (row?.asset && changes.length) {
-                    save(row.root, row.asset, changes);
+                    const groups = new Map();
                     for (const change of changes) {
-                        change.saved = true;
-                        result.saved.push(change);
+                        const key = JSON.stringify([change.entity, change.component, change.field]);
+                        const group = groups.get(key) ?? [];
+                        group.push(change);
+                        groups.set(key, group);
+                    }
+                    const unique = [...groups.values()];
+                    const fields = unique.map((group) => {
+                        const latest = group[group.length - 1];
+                        readChange(latest);
+                        const { entity, component, field } = latest;
+                        return { entity, component, field };
+                    });
+                    const sources = save(row.root, row.asset, fields);
+                    for (const [i, group] of unique.entries()) {
+                        for (const change of group) {
+                            change.saved = true;
+                            result.saved.push(change);
+                        }
+                        group[0].source = sources[i];
                     }
                 }
                 else {
@@ -478,16 +549,15 @@ const runFrame = (luna, args) => {
                         continue;
                     const old = value[field.name];
                     const row = getRow(edit.entity);
-                    const encode = (v) => Object.is(v, -0) ? "-0" : String(v);
-                    const before = Array.isArray(old) ? old.map(encode) : [encode(old)];
+                    const before = encoded(old);
                     try {
                         const next = readField(registry, field, edit.input);
-                        const after = Array.isArray(next) ? next.map(encode) : [encode(next)];
-                        if (before.some((value, i) => value !== after[i])) {
+                        const after = encoded(next);
+                        if (!sameValue(before, after)) {
                             registry.set(edit.entity, handle, { [field.name]: next });
                             const change = {
                                 entity: edit.entity, root: row?.root ?? 0, asset: row?.asset ?? "",
-                                component: handle.name, field: field.name, before, action: args.action, order,
+                                component: handle.name, field: field.name, before, after, action: args.action, order,
                             };
                             result.added.push(change);
                             history.push(change);
@@ -517,7 +587,7 @@ const runFrame = (luna, args) => {
 };
 // Eval runs in a fresh context. Include the imports and constants the function reads.
 const code = `
-import { blob, math, utf8 } from "luna";
+import { blob, fromUtf8, math, utf8 } from "luna";
 import { Asset } from "luna.assets";
 import { Disabled, Hierarchy, Prefab } from "luna.core";
 import { AssetId, Name } from "luna.scene";
@@ -531,6 +601,9 @@ ${underPanel.toString()}
 ${assetText.toString()}
 ${sceneRows.toString()}
 ${fieldsOf.toString()}
+${encoded.toString()}
+${sameValue.toString()}
+${sameField.toString()}
 ${fieldLabel.toString()}
 ${fieldHelp.toString()}
 ${srgbSwatch.toString()}
@@ -547,11 +620,13 @@ export function load() {
     let uiSince = 0;
     let inputSince = 0;
     let resultSince = 0;
+    let fileSince = 0;
     let pending;
     let history = [];
     let tree = "";
     let inspected = 0;
     let inspectedComponents = "";
+    let inspectedValues = "";
     capability({
         id: "editor.actions",
         summary: "Returns the editor's invocations in the order they were made.",
@@ -563,7 +638,20 @@ export function load() {
             const frame = { panel: panel ?? 0 };
             const input = registry.events(InputEvent, inputSince);
             inputSince = input.next;
+            const files = registry.events(ProjectFileChanged, panel ? fileSince : 0);
+            fileSince = files.next;
+            for (let i = 0; panel && i < files.len; i++) {
+                if (registry.symbolName(files.author(i)) !== "luna.editor")
+                    frame.filesChanged = true;
+            }
             const rows = sceneRows(registry);
+            const selectionValues = (entity) => {
+                const components = entity ? fieldsOf(registry, entity) : [];
+                return {
+                    layout: components.map(({ handle }) => handle.name).join(","),
+                    values: JSON.stringify(components.map(({ handle, value }) => handle.desc.fields.map((field) => fieldText(registry, field, value[field.name])))),
+                };
+            };
             const nextTree = JSON.stringify(rows);
             if (!panel || nextTree !== tree)
                 frame.rows = rows;
@@ -590,8 +678,10 @@ export function load() {
                 for (const change of value.saved) {
                     for (const inverse of actions[change.action].inverses ?? []) {
                         const op = inverse.args.args.operations[0];
-                        if ("restore" in op && op.restore.order === change.order)
-                            op.restore.saved = true;
+                        if ("restore" in op && op.restore.order === change.order) {
+                            op.restore.saved = change.saved;
+                            op.restore.source = change.source;
+                        }
                     }
                 }
             }
@@ -608,11 +698,13 @@ export function load() {
                 const handles = pickHandles(registry);
                 if (view && handles)
                     frame.picked = !!registry.get(view.surface, handles.result);
-                const components = selected ? fieldsOf(registry, selected).map(({ handle }) => handle.name).join(",") : "";
+                const current = selectionValues(selected);
                 if (frame.select === undefined && selected !== inspected)
                     frame.select = selected;
-                else if (frame.select === undefined && components !== inspectedComponents)
+                else if (frame.select === undefined && current.layout !== inspectedComponents)
                     frame.inspect = true;
+                else if (frame.select === undefined && current.values !== inspectedValues)
+                    frame.refresh = true;
                 const native = registry.get(panel, UiWindow).force_native;
                 const events = registry.events(UiEvent, uiSince);
                 uiSince = events.next;
@@ -637,9 +729,12 @@ export function load() {
                         continue;
                     const parent = registry.get(source, Hierarchy)?.parent;
                     const widget = nameOf(registry, source);
-                    if (kind === "text_submitted" && selected && parent &&
-                        nameOf(registry, parent) === prefix + "properties_content" && underPanel(registry, parent, panel) &&
-                        widget?.startsWith(prefix + "field.")) {
+                    const inspectorField = parent && nameOf(registry, parent) === prefix + "properties_content" &&
+                        underPanel(registry, parent, panel) && widget?.startsWith(prefix + "field.");
+                    if (kind === "editing_toggled" && inspectorField && !registry.get(source, UiTextEdit)?.editing) {
+                        frame.refresh = true;
+                    }
+                    if (kind === "text_submitted" && selected && inspectorField && widget) {
                         (frame.operations ??= []).push({ edit: { entity: selected,
                                 key: widget.slice((prefix + "field.").length), input: fromUtf8(events.payload(i)) } });
                     }
@@ -671,9 +766,11 @@ export function load() {
                     }
                 }
                 inspected = frame.select ?? selected;
-                inspectedComponents = inspected ? fieldsOf(registry, inspected).map(({ handle }) => handle.name).join(",") : "";
+                const cache = inspected === selected ? current : selectionValues(inspected);
+                inspectedComponents = cache.layout;
+                inspectedValues = cache.values;
                 if (!frame.rows && frame.select === undefined && frame.forceNative === undefined && !frame.hide &&
-                    !frame.inspect && !frame.operations && !frame.pick && !frame.picked)
+                    !frame.inspect && !frame.refresh && !frame.operations && !frame.filesChanged && !frame.pick && !frame.picked)
                     return;
             }
             tree = nextTree;

@@ -128,8 +128,119 @@ fn text(app: &mut App, name: &str) -> String {
 }
 
 const TRANSLATION: &str = "luna.editor.field.luna-scene::Transform.translation";
+const SCALE: &str = "luna.editor.field.luna-scene::Transform.scale";
+const ROTATION: &str = "luna.editor.field.luna-scene::Transform.rotation";
+
+fn inspect_crate(app: &mut App) -> Entity {
+    let target = named(app, "crate").unwrap();
+    load_editor(app);
+    platform_frame(app);
+    platform_frame(app);
+    click(app, &format!("luna.editor.entity.{}", target.to_bits()));
+    platform_frame(app);
+    platform_frame(app);
+    target
+}
+
+#[test]
+fn undo_restores_explicit_defaults_and_absent_keys_as_written() {
+    let (mut app, path) = fixture("undo-source");
+    let target = inspect_crate(&mut app);
+    submit(&mut app, SCALE, "2, 2, 2");
+    submit(&mut app, ROTATION, "0, 1, 0, 0");
+    click(&mut app, "luna.editor.save");
+    platform_frame(&mut app);
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("scale = [2, 2, 2]"), "{saved}");
+    assert!(saved.contains("rotation = [0, 1, 0, 0]"), "{saved}");
+    assert!(saved.contains("# Keep this too."), "{saved}");
+
+    click(&mut app, "luna.editor.undo");
+    platform_frame(&mut app);
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        SCENE.replace("[1.0, 1.0, 1.0]", "[2, 2, 2]")
+    );
+    click(&mut app, "luna.editor.undo");
+    platform_frame(&mut app);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), SCENE);
+    assert_eq!(
+        app.registry.get::<Transform>(target).unwrap().scale,
+        [1.0; 3]
+    );
+}
+
+#[test]
+fn a_third_party_change_to_the_same_field_blocks_editor_save_and_undo() {
+    for saved in [false, true] {
+        let (mut app, path) = fixture(if saved {
+            "conflict-saved"
+        } else {
+            "conflict-live"
+        });
+        let target = inspect_crate(&mut app);
+        submit(&mut app, TRANSLATION, "7, 0, 0");
+        if saved {
+            click(&mut app, "luna.editor.save");
+            platform_frame(&mut app);
+        }
+        let before = std::fs::read(&path).unwrap();
+        eval(
+            &mut app,
+            r#"
+            import { Transform } from "luna.scene";
+            luna.registry.set(args, Transform, { translation: [9, 0, 0] });
+            "#,
+            json!(target.to_bits()),
+        );
+        for button in ["save", "undo"] {
+            click(&mut app, &format!("luna.editor.{button}"));
+            platform_frame(&mut app);
+            let status = text(&mut app, "luna.editor.status");
+            if button == "undo" || !saved {
+                assert!(
+                    status.contains("translation") && status.contains("changed"),
+                    "{status}"
+                );
+            }
+            assert_eq!(
+                app.registry.get::<Transform>(target).unwrap().translation,
+                [9.0, 0.0, 0.0]
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+        }
+    }
+}
+
+#[test]
+fn each_saved_edit_of_the_same_field_has_a_working_inverse() {
+    let (mut app, path) = fixture("same-field-undos");
+    let target = inspect_crate(&mut app);
+    for value in ["4, 0, 0", "7, 0, 0"] {
+        submit(&mut app, TRANSLATION, value);
+    }
+    click(&mut app, "luna.editor.save");
+    platform_frame(&mut app);
+    for x in [4, 1] {
+        click(&mut app, "luna.editor.undo");
+        platform_frame(&mut app);
+        assert_eq!(
+            app.registry.get::<Transform>(target).unwrap().translation,
+            [x as f32, 0.0, 0.0]
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            SCENE.replace("[1, 0, 0]", &format!("[{x}, 0, 0]"))
+        );
+    }
+}
 
 fn submit(app: &mut App, field: &str, value: &str) {
+    queue_submit(app, field, value);
+    platform_frame(app);
+}
+
+fn queue_submit(app: &mut App, field: &str, value: &str) {
     click(app, field);
     app.invoke(
         "platform.input.simulate",
@@ -140,7 +251,6 @@ fn submit(app: &mut App, field: &str, value: &str) {
         ] }),
     )
     .unwrap();
-    platform_frame(app);
 }
 
 #[test]
@@ -166,6 +276,49 @@ fn submitting_a_reflected_field_changes_the_registry_in_that_frame() {
         [7.0, 0.0, 0.0]
     );
     assert_eq!(std::fs::read_to_string(path).unwrap(), SCENE);
+}
+
+#[test]
+fn the_inspector_refreshes_idle_fields_without_replacing_an_active_draft() {
+    let (mut app, _) = fixture("live-refresh");
+    let target = inspect_crate(&mut app);
+    let write = |app: &mut App, x| {
+        eval(
+            app,
+            r#"
+            import { Transform } from "luna.scene";
+            luna.registry.set(args.target, Transform, { translation: [args.x, 0, 0] });
+        "#,
+            json!({ "target": target.to_bits(), "x": x }),
+        );
+    };
+    write(&mut app, 2);
+    platform_frame(&mut app);
+    assert_eq!(text(&mut app, TRANSLATION), "2, 0, 0");
+
+    click(&mut app, TRANSLATION);
+    app.invoke(
+        "platform.input.simulate",
+        json!({ "events": [
+        { "type": "key", "code": "KeyA", "key": "a", "modifiers": { "ctrl": true } },
+        { "type": "text", "text": "7, 0, 0" }
+    ] }),
+    )
+    .unwrap();
+    platform_frame(&mut app);
+    write(&mut app, 3);
+    platform_frame(&mut app);
+    assert_eq!(text(&mut app, TRANSLATION), "7, 0, 0");
+
+    app.invoke(
+        "platform.input.simulate",
+        json!({ "events": [
+        { "type": "key", "code": "Escape", "key": "Escape" }
+    ] }),
+    )
+    .unwrap();
+    platform_frame(&mut app);
+    assert_eq!(text(&mut app, TRANSLATION), "3, 0, 0");
 }
 
 component! {
@@ -261,6 +414,30 @@ fn the_editor_tree_selects_a_child_and_shows_its_nearest_file_location() {
     platform_frame(&mut app);
     assert_eq!(selection(&mut app), child);
     assert_eq!(text(&mut app, "luna.editor.source"), "nested.scene:5:1");
+}
+
+#[test]
+fn moving_a_scene_refreshes_tree_labels_and_the_selected_source_location() {
+    let (mut app, _) = fixture("move-source");
+    let target = inspect_crate(&mut app);
+    app.invoke(
+        "asset.move",
+        json!({ "from": "main.scene", "to": "scenes/moved.scene" }),
+    )
+    .unwrap();
+    platform_frame(&mut app);
+    assert_eq!(
+        text(&mut app, "luna.editor.source"),
+        "scenes/moved.scene:5:1"
+    );
+    assert_eq!(
+        text(
+            &mut app,
+            &format!("luna.editor.entity.{}", target.to_bits())
+        ),
+        "crate  scenes/moved.scene"
+    );
+    assert_eq!(selection(&mut app), target.to_bits());
 }
 
 #[test]
@@ -424,39 +601,54 @@ fn replaying_the_editors_invocations_reproduces_rows_and_scene_file() {
     let (mut edited, edited_path) = fixture("record");
     let (mut replay, replay_path) = fixture("replay");
     let target = named(&edited, "crate").unwrap();
-    let scene = edited.registry.parent(target).unwrap();
     assert_eq!(named(&replay, "crate"), Some(target));
     load_editor(&mut edited);
     load_editor(&mut replay);
     replay.disable_module(EDITOR).unwrap();
 
     let mut replayed = 0;
+    let start = luna::luna_platform::Instant::now();
+    let mut time = luna::Time::new(start);
+    let mut frame = 0;
     let mut replay_frame = |edited: &mut App, replay: &mut App| {
+        frame += 1;
+        time.tick(start + std::time::Duration::from_millis(frame * 10));
+        let run = |app: &mut App| {
+            luna::step(
+                app,
+                luna::PlatformFrame {
+                    events: vec![],
+                    time,
+                },
+            );
+        };
+        run(edited);
         let log = actions(edited);
+        assert!(log.len() - replayed <= 1);
         for action in &log[replayed..] {
-            luna::luna_app::invoke_async(
+            luna::luna_app::invoke_async_from(
                 &mut replay.registry,
                 action["id"].as_str().unwrap(),
                 action["args"].clone(),
+                EDITOR,
             )
             .unwrap();
         }
         replayed = log.len();
-        platform_frame(replay);
+        run(replay);
     };
     for _ in 0..2 {
-        platform_frame(&mut edited);
         replay_frame(&mut edited, &mut replay);
     }
-    click(
-        &mut edited,
-        &format!("luna.editor.entity.{}", target.to_bits()),
-    );
+    for app in [&mut edited, &mut replay] {
+        click(app, &format!("luna.editor.entity.{}", target.to_bits()));
+    }
     for _ in 0..2 {
-        platform_frame(&mut edited);
         replay_frame(&mut edited, &mut replay);
     }
-    submit(&mut edited, TRANSLATION, "7, 0, 0");
+    for app in [&mut edited, &mut replay] {
+        queue_submit(app, TRANSLATION, "7, 0, 0");
+    }
     replay_frame(&mut edited, &mut replay);
 
     for app in [&mut edited, &mut replay] {
@@ -476,15 +668,17 @@ fn replaying_the_editors_invocations_reproduces_rows_and_scene_file() {
     }
     assert_eq!(std::fs::read(&edited_path).unwrap(), SCENE.as_bytes());
 
-    click(&mut edited, "luna.editor.save");
-    platform_frame(&mut edited);
+    for app in [&mut edited, &mut replay] {
+        click(app, "luna.editor.save");
+    }
     replay_frame(&mut edited, &mut replay);
     let saved = SCENE.replace("[1, 0, 0]", "[7, 0, 0]");
     assert_eq!(std::fs::read(&edited_path).unwrap(), saved.as_bytes());
     assert_eq!(std::fs::read(&replay_path).unwrap(), saved.as_bytes());
 
-    click(&mut edited, "luna.editor.undo");
-    platform_frame(&mut edited);
+    for app in [&mut edited, &mut replay] {
+        click(app, "luna.editor.undo");
+    }
     replay_frame(&mut edited, &mut replay);
     let log = actions(&mut edited);
     let inverse = log
@@ -502,8 +696,20 @@ fn replaying_the_editors_invocations_reproduces_rows_and_scene_file() {
         assert_eq!(transform.translation, [1.0, 0.0, 0.0]);
         assert_eq!(transform.scale, [2.0, 3.0, 4.0]);
     }
-    let snapshot = |app: &mut App| app.registry.snapshot_tree(scene).unwrap();
-    assert_eq!(snapshot(&mut edited), snapshot(&mut replay));
+    edited.disable_module(EDITOR).unwrap();
+    for app in [&mut edited, &mut replay] {
+        luna::step(
+            app,
+            luna::PlatformFrame {
+                events: vec![],
+                time,
+            },
+        );
+    }
+    assert!(
+        edited.registry.snapshot(false) == replay.registry.snapshot(false),
+        "complete recorded and replayed Registry snapshots differ"
+    );
     assert_eq!(std::fs::read(&edited_path).unwrap(), SCENE.as_bytes());
     assert_eq!(std::fs::read(&replay_path).unwrap(), SCENE.as_bytes());
 }

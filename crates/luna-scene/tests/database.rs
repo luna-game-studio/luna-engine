@@ -1042,6 +1042,26 @@ fn asset_get_locates_scene_entries_in_the_toml_source() {
 }
 
 #[test]
+fn imported_asset_source_positions_point_to_its_description() {
+    let root = project(
+        "import-entry-path",
+        &[("notes.txt", "data"), ("notes.txt.import", NOTES)],
+    );
+    let mut app = app(&root);
+    let asset = app
+        .invoke("asset.get", json!({ "id": "w84e430t70" }))
+        .unwrap();
+    assert_eq!(asset["path"], "notes.txt");
+    assert_eq!(asset["source_path"], "notes.txt.import");
+    assert_eq!(
+        asset["entries"],
+        json!([{
+            "name_path": "root", "section": "import", "line": 1, "column": 1
+        }])
+    );
+}
+
+#[test]
 fn source_positions_use_the_expanded_hierarchy_of_composed_parts() {
     let path = "composition.scene";
     let source = r#"[scene]

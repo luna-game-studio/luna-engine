@@ -1334,7 +1334,9 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             summary: "Reads an asset's file: the model as JSON, its text, kind, references and referrers."
                 .into(),
             description: "Finds the asset by `id` (10 characters) or `path` and returns `{path, \
-                          id, kind, data, text, hash, entries, references, referenced_by}`: `data` is the file \
+                          id, kind, data, text, hash, entries, references, referenced_by}` and `source_path`. \
+                          The `path` is the asset path. The `source_path` names the document that `text`, \
+                          `hash` and the line and column in `entries` describe. `data` is the file \
                           as the data model (JSON, the form `scene.load` and `asset.save` take), \
                           `text` the file as written, comments included (for a source, its \
                           description `<path>.import`); `hash` the 32-digit hexadecimal hash of \
@@ -1389,6 +1391,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             let by = id.map(|i| referencing(&d, i)).unwrap_or_default();
             let mut out = json!({
                 "path": path,
+                "source_path": file,
                 "id": id.map(id_text),
                 "kind": kind,
                 "text": text,
@@ -1701,6 +1704,11 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             let files = id.map(|id| referencing(&d, id)).unwrap_or_default();
             let rewritten = refresh_project_hints(&mut d, &files);
             d.save_index();
+            drop(d);
+            // The index and all rewritten files are ready before readers hear about the move.
+            for (_, target) in &pairs {
+                luna_app::report_file_change(&mut app.registry, target, "move", None);
+            }
             Ok(json!({ "moved": pairs, "rewritten": rewritten }))
         },
     )?;
