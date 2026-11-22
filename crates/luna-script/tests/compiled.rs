@@ -124,7 +124,7 @@ fn math_module(ships: bool, platform: bool) -> Result<Value, String> {
     let extra = if platform {
         "determinism = \"platform\"\n"
     } else {
-        ""
+        "determinism = \"none\"\n"
     };
     let js = r#"import { capability, math } from "luna";
 function power(a, b) { let c = a ** b; c **= 1; return c; }
@@ -272,11 +272,11 @@ fn outcome(
     run: &dyn Fn(&mut App) -> Value,
 ) -> Outcome {
     let mut app = app();
-    // The module ships compiled in both runs: a library that does not open leaves it
-    // interpreted, as while its build is not done.
+    // A library that does not open leaves the module interpreted. Compiled modules use
+    // luna.math even with `none`, which lets the tests exercise exponentiation rewrites.
     let library = library.unwrap_or(Path::new("no-library-for-the-interpreted-form"));
     luna_script::add_library(&mut app, name, Library::File(library.to_path_buf()));
-    script(&mut app, name, "", code).unwrap();
+    script(&mut app, name, "determinism = \"none\"\n", code).unwrap();
     let r = run(&mut app);
     let e = error(&mut app, name);
     (r, state(&app, name), error_at(&e))
