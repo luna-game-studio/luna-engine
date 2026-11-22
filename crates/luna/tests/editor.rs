@@ -1247,6 +1247,119 @@ fn game_view_picks_and_gizmo_drags_replay_the_registry_and_transform_file_edits(
 }
 
 #[test]
+fn a_queued_game_tool_action_is_logged_before_the_later_inspector_edit() {
+    let (mut app, _) = fixture("submitted-action-order");
+    let target = inspect_crate(&mut app);
+    let start = actions(&mut app).len();
+    let code = r#"
+        import { Transform } from "luna.scene";
+        luna.registry.set(args, Transform, { translation: [5, 0, 0] });
+    "#;
+    luna::luna_app::invoke_async(
+        &mut app.registry,
+        "editor.action.submit",
+        json!({
+            "source": "sample.waypoints",
+            "action": { "id": "script.eval", "args": { "code": code, "args": target.to_bits() } },
+        }),
+    )
+    .unwrap();
+    submit(&mut app, TRANSLATION, "7, 0, 0");
+
+    assert_eq!(
+        app.registry.get::<Transform>(target).unwrap().translation,
+        [7.0, 0.0, 0.0]
+    );
+    let log = actions(&mut app);
+    assert_eq!(log[start]["source"], "sample.waypoints");
+    assert_eq!(log[start + 1]["source"], EDITOR);
+}
+
+#[test]
+fn two_undo_presses_in_one_frame_follow_the_shared_edit_history() {
+    let (mut app, _) = fixture("shared-undo");
+    let target = inspect_crate(&mut app);
+    let code = r#"
+        import { Transform } from "luna.scene";
+        luna.registry.set(args.entity, Transform, { translation: [args.x, 0, 0] });
+    "#;
+    let write = |x| {
+        json!({ "id": "script.eval", "args": {
+        "code": code, "args": { "entity": target.to_bits(), "x": x },
+    } })
+    };
+    app.invoke(
+        "editor.action.submit",
+        json!({ "source": "sample.waypoints", "action": write(5), "inverse": write(1) }),
+    )
+    .unwrap();
+    submit(&mut app, TRANSLATION, "7, 0, 0");
+    assert!(matches!(
+        app.invoke("editor.action.undo", json!({})),
+        Err(luna::luna_app::CapError::NotFound(_))
+    ));
+
+    for _ in 0..2 {
+        press(&mut app, "luna.editor.undo");
+    }
+    platform_frame(&mut app);
+    assert_eq!(
+        app.registry.get::<Transform>(target).unwrap().translation,
+        [1.0, 0.0, 0.0]
+    );
+    assert_eq!(text(&mut app, TRANSLATION), "1, 0, 0");
+}
+
+#[test]
+fn a_failed_editor_action_replays_its_writes_and_adds_no_undo() {
+    let (mut app, _) = fixture("failed-action");
+    let (mut replay, _) = fixture("failed-action-replay");
+    let target = named(&app, "crate").unwrap();
+    load_editor(&mut app);
+    load_editor(&mut replay);
+    let error = app
+        .invoke(
+            "editor.action.submit",
+            json!({
+                "source": "sample.waypoints",
+                "action": { "id": "script.eval", "args": {
+                    "code": r#"
+                        import { Status } from "luna";
+                        import { Transform } from "luna.scene";
+                        luna.registry.set(args, Transform, { translation: [5, 0, 0] });
+                        throw new Status("CONFLICT", "The operation stopped after changing the position.");
+                    "#,
+                    "args": target.to_bits(),
+                } },
+                "inverse": { "id": "script.eval", "args": { "code": "return 0;" } },
+            }),
+        )
+        .unwrap_err();
+    assert!(matches!(error, luna::luna_app::CapError::Conflict(_)));
+    let log = actions(&mut app);
+    assert_eq!(log.len(), 1);
+    let action = &log[0];
+    assert_eq!(action["status"], error.status());
+    assert!(action["inverses"].is_null());
+    assert!(matches!(
+        app.invoke("editor.action.undo", json!({})),
+        Err(luna::luna_app::CapError::NotFound(_))
+    ));
+
+    replay.disable_module(EDITOR).unwrap();
+    let replay_error = replay
+        .invoke(action["id"].as_str().unwrap(), action["args"].clone())
+        .unwrap_err();
+    assert_eq!(replay_error.status(), error.status());
+    for app in [app, replay] {
+        assert_eq!(
+            app.registry.get::<Transform>(target).unwrap().translation,
+            [5.0, 0.0, 0.0]
+        );
+    }
+}
+
+#[test]
 fn a_game_tool_submits_a_replayable_action_and_undoes_it() {
     let files = [
         (

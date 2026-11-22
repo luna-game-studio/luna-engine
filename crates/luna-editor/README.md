@@ -22,9 +22,23 @@ Press Enter to apply a field to the running scene. **Save** writes edited fields
 scene through `scene.save` and keeps the rest of the file. **Undo** applies the latest editor
 edit's inverse invocation. If the edit was saved, Undo also saves that field.
 
-Scripts can read `luna-editor::Selection` on the `luna.editor.selection` window.
-`editor.actions` returns the editor's invocation log for the current load. An entry with
-field edits includes its inverse invocations after the next update reads the results.
+## Game tools
+
+A Tooling Module can read `luna-editor::Selection` on the `luna.editor.selection` window.
+From the tool's capability handler, call `cx.invoke("editor.action.submit", { source, action, inverse })`
+with the tool's name and an `action` shaped as `{ id, args }`. The editor dispatches the Capability
+and returns its result. Give `inverse` the same shape to make a successful action available from
+the editor's **Undo** button. `editor.action.undo` also applies the inverse when a game tool edit
+is next in the shared undo history. [Canal Delivery waypoint tool](../../examples/demo/games/canal/waypoint-tool/waypoint-tool.js)
+
+`editor.actions` returns the current session's invocation log. Each entry includes `source`,
+Capability `id` and `args`, with `inverses` when available. Successful undo also records the
+inverse as an invocation. A dispatched invocation that fails records its numeric `status`, and
+the editor returns the dispatch error to the caller.
+
+On a fresh App, disable the systems that write editor actions and replay the entries' `id` and
+`args` through the dispatcher in execution order. Keep the scene and the replayed Capabilities
+available. Compare any recorded failure status with the result and continue replay.
 
 ## TypeScript
 

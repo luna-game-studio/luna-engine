@@ -48,7 +48,10 @@ return luna.invoke("canal.route.sample", { start, elapsed_seconds: 6 });
 ```
 
 **Save** writes the edit to `canal/main.scene`. Undo also restores the file if the edit was
-saved. The project loads the repository's editor module. [Canal project](canal/luna.project)
+saved. With **River bend** selected, invoke `canal.waypoint.tune` with `{ "travel_seconds": 9 }`
+to change and save the leg directly. Its invocation and inverse are visible in `editor.actions`
+under `canal.waypoint_tool`. The same **Undo** button restores the previous travel time in the
+Registry and file. [Canal project](canal/luna.project) · [Waypoint tool](canal/waypoint-tool/waypoint-tool.js)
 
 ## Tests
 
