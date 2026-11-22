@@ -384,3 +384,11 @@ details = '''
 '''
 examples.1.title = "最后一帧的计数"
 source = "42ec3779f78a50d1"
+
+["luna.renderer.view.v1.ray"]
+summary = "返回穿过相机最近绘制画面中指定像素的世界空间射线。"
+details = '''
+传入已绘制的 `camera` 实体，省略则使用主视图。`point` 以相机输出图像的左上角为原点，单位是像素。像素中心的坐标是半整数。射线使用该帧的投影和视点，从相机出发，`direction` 为单位向量。图像范围外返回 `INVALID`，视图尚未绘制时返回 `NOT_FOUND`。
+'''
+examples.1.title = "获取穿过主视图指定像素的射线"
+source = "cf6085fa2c82966f"

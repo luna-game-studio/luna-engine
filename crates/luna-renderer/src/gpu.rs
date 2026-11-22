@@ -373,6 +373,8 @@ struct ViewState {
     prev_clip_from_world: Option<Mat4>,
     /// What `view` holds; it is written only when it changes.
     written: Option<ViewGpu>,
+    /// Width and height of the output that displays the view, before render scaling.
+    output_size: (u32, u32),
     /// Eye adaptation's state for this view, which only the GPU reads and writes: the adapted
     /// exposure in EV, as the bits of a float; 1 once a frame has been measured; and two words the
     /// frame's log luminance is summed into, empty between frames.
@@ -490,6 +492,7 @@ impl ViewState {
             camera: None,
             prev_clip_from_world: None,
             written: None,
+            output_size: (0, 0),
             exposure,
             // A uniform on the portable path, where a stage's storage buffers are counted, and
             // an element of the buffer array on the bindless one.
@@ -1182,6 +1185,7 @@ impl ViewState {
             self.fx.write(device, bytemuck::bytes_of(&fx))?;
             self.fx_written = Some(fx);
         }
+        self.output_size = output;
         Ok((hzb, clip_from_world, fx))
     }
 
@@ -6479,6 +6483,43 @@ impl Gpu {
         let bytes = self.device.read_buffer(state.exposure.handle, 0, 8)?;
         let [ev, measured] = bytemuck::pod_read_unaligned::<[u32; 2]>(&bytes);
         Ok((measured != 0).then_some(f32::from_bits(ev)))
+    }
+
+    pub(crate) fn camera_ray(
+        &self,
+        camera: Option<Entity>,
+        point: [f32; 2],
+    ) -> std::result::Result<crate::CameraRay, i32> {
+        use luna_abi::status::{INVALID, NOT_FOUND};
+        let state = match camera {
+            None => &self.main,
+            Some(camera) if self.main.camera == Some(camera) => &self.main,
+            Some(camera) => {
+                &self
+                    .targets
+                    .iter()
+                    .find(|&(entity, _)| *entity == camera)
+                    .ok_or(NOT_FOUND)?
+                    .1
+            }
+        };
+        let view = state.written.as_ref().ok_or(NOT_FOUND)?;
+        let (width, height) = (state.output_size.0 as f32, state.output_size.1 as f32);
+        let [x, y] = point;
+        if !(0.0..width).contains(&x) || !(0.0..height).contains(&y) {
+            return Err(INVALID);
+        }
+        let world_from_clip = Mat4::from_cols_array(&view.world_from_clip);
+        let origin = Vec4::from_array(view.eye).truncate();
+        let near =
+            world_from_clip * Vec4::new(x / width * 2.0 - 1.0, 1.0 - y / height * 2.0, 1.0, 1.0);
+        let direction = (near.truncate() / near.w - origin)
+            .try_normalize()
+            .ok_or(NOT_FOUND)?;
+        Ok(crate::CameraRay {
+            origin: origin.to_array(),
+            direction: direction.to_array(),
+        })
     }
 
     /// The contents of `GpuBuffer` entity `e` with `STORAGE` usage, `None` without one. Native

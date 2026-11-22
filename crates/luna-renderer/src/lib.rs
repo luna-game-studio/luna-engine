@@ -17,6 +17,7 @@
 
 mod assets;
 mod bindless;
+mod camera_ray;
 mod caps;
 mod debug_draw;
 mod decals;
@@ -34,6 +35,7 @@ mod strands;
 mod textures;
 mod ui;
 mod views;
+pub use camera_ray::{CameraRay, CameraRayInput, VIEW, view_api};
 
 use std::sync::{Arc, Mutex};
 
@@ -1226,6 +1228,7 @@ impl Module for RendererModule {
             .docs_dir("crates/luna-renderer/docs")
             .open_to_gpu(&["GpuBuffer", "GpuTexture", "GpuReadback", "RenderPass"])
             .provides_api(PROCEDURAL, 0)
+            .provides_api(VIEW, 0)
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
@@ -1288,6 +1291,7 @@ impl Module for RendererModule {
             handle.with(|r| r.frame(registry));
         });
         ctx.provide(procedural_api::table(), procedural::serve)?;
+        ctx.provide(view_api::table(), camera_ray::serve)?;
         caps::register(ctx, &self.handle)
     }
 
