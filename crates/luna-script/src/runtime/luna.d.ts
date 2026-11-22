@@ -25,6 +25,8 @@ export declare class Status extends Error {
   constructor(code: StatusName | number, message?: string);
   readonly status: number;
   readonly code: StatusName;
+  /** Set when invoke refuses to enter the target capability handler. */
+  readonly invocationRefused?: boolean;
 }
 
 /** The transcendental `Math` functions computed from basic arithmetic: the same bits on every
@@ -418,6 +420,8 @@ export interface UnloadContext {
 /** What a capability's handler may do: read the Registry, queue commands, send, call the API
  *  tables the module uses (exclusive entries too) and invoke capabilities. */
 export interface CapabilityContext extends Registry {
+  /** The queued invocation's origin, shared by its nested calls. Null without an origin. */
+  readonly invocationOrigin: string | null;
   /** The wrapper `api.use` made for `table` during load. */
   api<N extends keyof ApiTables>(table: N): ApiTables[N];
   api<E>(table: ApiTable<E> | string): E;

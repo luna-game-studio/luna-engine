@@ -2,10 +2,10 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use luna::{App, Entity, PlatformFrame, Project, Time, luna_platform, luna_ui};
+use luna::{App, Entity, PlatformFrame, Project, Time, luna_app, luna_platform, luna_ui};
 use serde_json::{Value, json};
 
 const GAMES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/games");
@@ -22,7 +22,15 @@ struct Game {
 
 impl Game {
     fn open(game: &str) -> Self {
-        let app = Project::open(project_path(game)).unwrap().app(&[]).unwrap();
+        let mut game = Self::from_project(&project_path(game));
+        for _ in 0..3 {
+            game.frame(0);
+        }
+        game
+    }
+
+    fn from_project(path: &Path) -> Self {
+        let app = Project::open(path).unwrap().app(&[]).unwrap();
         let now = luna_platform::Instant::now();
         let mut game = Self {
             app,
@@ -30,9 +38,6 @@ impl Game {
             time: Time::new(now),
         };
         luna_ui::set_screen_size(&mut game.app.registry, [840.0, 560.0], 1.0);
-        for _ in 0..3 {
-            game.frame(0);
-        }
         game
     }
 
@@ -199,4 +204,182 @@ fn canal_inspector_edits_and_undoes_the_boats_travel_time() {
     game.click("Undo");
     assert_eq!(selected(&mut game.app)["travel_seconds"], 4);
     assert_eq!(sample(&mut game.app), before);
+}
+
+fn canal_copy(name: &str) -> (Game, PathBuf) {
+    let source = Path::new(GAMES).join("canal");
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&root);
+    for file in [
+        "main.scene",
+        "route/luna.module",
+        "route/route.js",
+        "waypoint-tool/luna.module",
+        "waypoint-tool/waypoint-tool.js",
+    ] {
+        let path = root.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::copy(source.join(file), path).unwrap();
+    }
+    let editor = source.join("../../../../crates/luna-editor");
+    let project = std::fs::read_to_string(source.join("luna.project"))
+        .unwrap()
+        .replace(
+            "\"../../../../crates/luna-editor\"",
+            &json!(editor).to_string(),
+        );
+    let path = root.join("luna.project");
+    std::fs::write(&path, project).unwrap();
+    (Game::from_project(&path), root.join("main.scene"))
+}
+
+#[test]
+fn canal_replays_the_selected_waypoint_tool_edit_and_undo() {
+    const TOOL: &str = "canal.waypoint_tool";
+    const EDITOR: &str = "luna.editor";
+    let (mut live, live_scene) = canal_copy("canal-record");
+    let (mut replay, replay_scene) = canal_copy("canal-replay");
+    let before = std::fs::read_to_string(&live_scene).unwrap();
+    let after = before.replace(
+        "next = \"&South dock\", travel_seconds = 4",
+        "next = \"&South dock\", travel_seconds = 9.1",
+    );
+    let update = luna_app::testing::system_id(&replay.app, "luna.editor.update").unwrap();
+    assert!(replay.app.remove_system(update));
+    replay.app.disable_module(TOOL).unwrap();
+    let mut replayed = 0;
+    let mut advance = |live: &mut Game, replay: &mut Game| {
+        live.frame(0);
+        let log = live.app.invoke("editor.actions", json!({})).unwrap();
+        let entries = log["actions"].as_array().unwrap();
+        for entry in &entries[replayed..] {
+            let id = entry["id"].as_str().unwrap();
+            let args = entry["args"].clone();
+            match entry["origin"].as_str() {
+                Some(origin) => {
+                    luna_app::invoke_async_from(&mut replay.app.registry, id, args, origin)
+                }
+                None => luna_app::invoke_async(&mut replay.app.registry, id, args),
+            }
+            .unwrap();
+        }
+        replayed = entries.len();
+        replay.frame(0);
+    };
+    let click = |live: &mut Game, replay: &mut Game, text| {
+        let entity = live.text(text)["entity"].as_u64().unwrap();
+        for game in [live, replay] {
+            game.app
+                .invoke("ui.input.click", json!({ "entity": entity }))
+                .unwrap();
+        }
+    };
+    for _ in 0..3 {
+        advance(&mut live, &mut replay);
+    }
+    click(&mut live, &mut replay, "River bend  main.scene");
+    for _ in 0..2 {
+        advance(&mut live, &mut replay);
+    }
+    let leg = live
+        .app
+        .invoke("canal.waypoint.selected", json!({}))
+        .unwrap();
+    assert_eq!(leg["waypoint"]["from"], "River bend");
+    assert_eq!(leg["waypoint"]["travel_seconds"], 4);
+    assert!(matches!(
+        live.app
+            .invoke("canal.waypoint.tune", json!({ "travel_seconds": "9" })),
+        Err(luna_app::CapError::InvalidArgs(_))
+    ));
+    click(&mut live, &mut replay, "4");
+    for game in [&mut live, &mut replay] {
+        game.app
+            .invoke(
+                "platform.input.simulate",
+                json!({ "events": [
+                    { "type": "key", "code": "KeyA", "key": "a", "modifiers": { "ctrl": true } },
+                    { "type": "text", "text": "8" },
+                    { "type": "key", "code": "Enter", "key": "Enter" },
+                ] }),
+            )
+            .unwrap();
+    }
+    advance(&mut live, &mut replay);
+    assert_eq!(
+        live.app
+            .invoke("canal.waypoint.selected", json!({}))
+            .unwrap()["waypoint"]["travel_seconds"],
+        8
+    );
+    assert!(matches!(
+        live.app
+            .invoke("canal.waypoint.tune", json!({ "travel_seconds": 9 })),
+        Err(luna_app::CapError::Conflict(_))
+    ));
+    assert_eq!(std::fs::read_to_string(&live_scene).unwrap(), before);
+    advance(&mut live, &mut replay);
+    click(&mut live, &mut replay, "Undo");
+    for _ in 0..2 {
+        advance(&mut live, &mut replay);
+    }
+    luna_app::invoke_async_from(
+        &mut live.app.registry,
+        "canal.waypoint.tune",
+        json!({ "travel_seconds": 9.1 }),
+        TOOL,
+    )
+    .unwrap();
+    advance(&mut live, &mut replay);
+    assert_eq!(std::fs::read_to_string(&live_scene).unwrap(), after);
+    let log = live.app.invoke("editor.actions", json!({})).unwrap();
+    let entries = log["actions"].as_array().unwrap();
+    let submitted = entries
+        .iter()
+        .find(|entry| entry["source"] == TOOL && entry["status"].is_null())
+        .unwrap();
+    let refused = entries
+        .iter()
+        .find(|entry| entry["source"] == TOOL && entry["status"].is_number())
+        .unwrap();
+    assert_eq!(refused.get("origin"), Some(&Value::Null));
+    assert_eq!(submitted["id"], "script.eval");
+    assert_eq!(submitted["origin"], TOOL);
+    assert_eq!(
+        submitted["args"]["args"]["entity"],
+        leg["waypoint"]["entity"]
+    );
+    assert_eq!(
+        submitted["args"]["args"]["travel_seconds"].as_f64(),
+        Some(f64::from(9.1_f32))
+    );
+    assert_eq!(
+        submitted["inverses"][0]["args"]["args"]["travel_seconds"],
+        4
+    );
+    live.app.disable_module(TOOL).unwrap();
+    for _ in 0..2 {
+        advance(&mut live, &mut replay);
+    }
+    assert_eq!(std::fs::read_to_string(&replay_scene).unwrap(), after);
+    assert!(live.app.registry.snapshot(false) == replay.app.registry.snapshot(false));
+
+    click(&mut live, &mut replay, "Undo");
+    for _ in 0..2 {
+        advance(&mut live, &mut replay);
+    }
+    for path in [live_scene, replay_scene] {
+        assert_eq!(std::fs::read_to_string(path).unwrap(), before);
+    }
+    assert!(live.app.registry.snapshot(false) == replay.app.registry.snapshot(false));
+    let log = live.app.invoke("editor.actions", json!({})).unwrap();
+    let undo = log["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|entry| entry["source"] == TOOL)
+        .unwrap();
+    assert_eq!(undo["origin"], EDITOR);
+    assert_eq!(undo["args"], submitted["inverses"][0]["args"]);
 }

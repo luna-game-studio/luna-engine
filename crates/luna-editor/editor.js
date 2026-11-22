@@ -1,6 +1,6 @@
-import { array, blob, capability, component, entity, f32, fromUtf8, hint, math, system, u8, u32, utf8 } from "luna";
+import { array, blob, capability, component, entity, f32, fromUtf8, hint, math, Status, system, u8, u32, utf8 } from "luna";
 import { Asset } from "luna.assets";
-import { Catalog, Disabled, InvokeResult, Prefab, ProjectFileChanged } from "luna.core";
+import { Catalog, Disabled, Prefab, ProjectFileChanged } from "luna.core";
 import { ActionSet, GameplayInputBlocked, InputEvent } from "luna.platform";
 import { AssetId, GlobalTransform, Name, PrefabInstance, RenderTransform, Transform } from "luna.scene";
 import { UiCanvas, UiColorRect, UiEvent, UiGlobal, UiInputLog, UiKind, UiLabel, UiMouse, UiPlace, UiRoot, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
@@ -906,6 +906,8 @@ const runFrame = (luna, args) => {
         setNoteArea(emptyNoteArea);
     else if (args.noteArea)
         setNoteArea(args.noteArea);
+    if (args.status !== undefined)
+        label("status", args.status);
     const result = { added: [], saved: [], history: args.history };
     const history = args.history ?? [];
     const save = (root, asset, fields) => {
@@ -1129,9 +1131,10 @@ export function load() {
     blob(noteContext);
     const viewState = component(gameViewName, { surface: entity, highlighted: entity, tool: u8 });
     const actions = [];
+    const submittedUndos = [];
+    let dispatchingAction = false;
     let uiSince = 0;
     let inputSince = 0;
-    let resultSince = 0;
     let fileSince = 0;
     let pending;
     let history = [];
@@ -1143,9 +1146,163 @@ export function load() {
     let catalogVersion;
     capability({
         id: "editor.actions",
-        summary: "Returns the editor's invocations in the order they were made.",
+        summary: "Returns editor and game tool invocations in execution order.",
         effects: "read_only",
     }, () => ({ actions }));
+    const invocation = (value) => {
+        if (typeof value?.id !== "string" || !value.id.trim() ||
+            !value.args || typeof value.args !== "object" || Array.isArray(value.args)) {
+            throw new Status("INVALID", "Supply a capability id and an argument object.");
+        }
+        return { id: value.id, args: value.args };
+    };
+    const runAction = (cx, action) => {
+        if (dispatchingAction)
+            throw new Status("CONFLICT", "An editor action is already running.");
+        dispatchingAction = true;
+        let refused = false;
+        try {
+            action.origin = cx.invocationOrigin;
+            return cx.invoke(action.id, action.args);
+        }
+        catch (error) {
+            if (error instanceof Status) {
+                refused = error.invocationRefused ?? false;
+                action.status = error.status;
+                if (error.code === "PANIC" || error.code === "LIMIT") {
+                    throw new Status("FAILED", error.message);
+                }
+            }
+            throw error;
+        }
+        finally {
+            if (!refused)
+                actions.push(action);
+            dispatchingAction = false;
+        }
+    };
+    const submittedUndo = () => {
+        const entry = submittedUndos[submittedUndos.length - 1];
+        return entry && entry.action > (history[history.length - 1]?.action ?? -1) ? entry : undefined;
+    };
+    const undoSubmitted = (cx) => {
+        const entry = submittedUndo();
+        if (!entry)
+            throw new Status("NOT_FOUND", "No submitted edit is next to undo.");
+        const value = runAction(cx, { ...entry.inverse, source: entry.source });
+        submittedUndos.pop();
+        return value;
+    };
+    capability({
+        id: "editor.action.submit",
+        title: "Submit editor action",
+        summary: "Applies a game tool's capability and records it in the editor action log.",
+        description: "`source` names the submitting tool. `action` and optional `inverse` each carry `id` and `args`. The inverse is available from the editor's Undo button.",
+        effects: "mutating",
+        args: {
+            type: "object",
+            required: ["source", "action"],
+            properties: {
+                source: { type: "string" },
+                action: { type: "object" },
+                inverse: { type: "object" },
+            },
+        },
+    }, (cx, args) => {
+        const { source, action, inverse } = args ?? {};
+        if (typeof source !== "string" || !source.trim()) {
+            throw new Status("INVALID", "Supply the name of the submitting tool.");
+        }
+        const undo = inverse === undefined ? undefined : invocation(inverse);
+        const entry = { ...invocation(action), source };
+        const value = runAction(cx, entry);
+        if (undo) {
+            entry.inverses = [undo];
+            submittedUndos.push({ action: actions.length - 1, source, inverse: undo });
+        }
+        return value;
+    });
+    capability({
+        id: "editor.action.undo",
+        title: "Undo submitted editor action",
+        summary: "Applies the inverse of the latest undoable game tool action.",
+        description: "The inspector's Undo button also handles newer inspector edits.",
+        effects: "mutating",
+    }, undoSubmitted);
+    const applyFrame = (cx, frame) => {
+        if (frame.gestures || frame.operations)
+            frame.action = actions.length;
+        if (frame.operations?.some((op) => "save" in op || "undo" in op))
+            frame.history = history;
+        if (frame.operations?.length === 1 && "undo" in frame.operations[0] && history.length) {
+            frame.operations[0] = { restore: history[history.length - 1] };
+        }
+        const action = { id: "script.eval", args: { code, args: frame }, source: "luna.editor" };
+        let value;
+        try {
+            ({ value } = runAction(cx, action));
+        }
+        catch (error) {
+            console.error("Editor invocation failed", String(error));
+            tree = "";
+            throw error;
+        }
+        if (!value)
+            return;
+        history = value.history ?? history.concat(value.added);
+        for (const change of value.added) {
+            const action = actions[change.action];
+            const inverse = { panel: frame.panel, operations: [{ restore: { ...change } }] };
+            (action.inverses ??= []).push({ id: "script.eval", args: { code, args: inverse } });
+        }
+        for (const change of value.saved) {
+            for (const inverse of actions[change.action].inverses ?? []) {
+                const op = inverse.args.args.operations[0];
+                if ("restore" in op && op.restore.order === change.order) {
+                    op.restore.saved = change.saved;
+                    op.restore.source = change.source;
+                }
+            }
+        }
+    };
+    capability({
+        id: "editor.frame",
+        summary: "Applies the inspector's queued update at the invoke boundary.",
+        effects: "mutating",
+    }, (cx) => {
+        const frame = pending;
+        pending = undefined;
+        if (!frame)
+            return;
+        const operations = frame.operations;
+        if (!submittedUndos.length || !operations?.some((op) => "undo" in op)) {
+            applyFrame(cx, frame);
+            return;
+        }
+        let batch = { ...frame, operations: [] };
+        for (const op of operations) {
+            if ("undo" in op) {
+                if (batch.operations.length || batch.gestures) {
+                    applyFrame(cx, batch);
+                    batch = { panel: frame.panel, operations: [] };
+                }
+                const entry = submittedUndo();
+                if (entry) {
+                    try {
+                        undoSubmitted(cx);
+                        batch.status = "Undid " + entry.source;
+                    }
+                    catch (error) {
+                        batch.status = error.message;
+                    }
+                    batch.refresh = true;
+                    continue;
+                }
+            }
+            batch.operations.push(op);
+        }
+        applyFrame(cx, batch);
+    });
     system({ name: "luna.editor.update", stage: "update", readsAll: true, run(cx) {
             const registry = cx.registry;
             const panel = registry.query(selection, Name, UiWindow).find((e) => nameOf(registry, e) === panelName);
@@ -1169,37 +1326,6 @@ export function load() {
             const nextTree = JSON.stringify(rows);
             if (!panel || nextTree !== tree)
                 frame.rows = rows;
-            const tag = pending && (pending.panel === 0 || panel === pending.panel) ? pending.tag : undefined;
-            const results = registry.events(InvokeResult, panel || tag !== undefined ? resultSince : 0);
-            resultSince = results.next;
-            for (let i = 0; tag !== undefined && i < results.len; i++) {
-                if (results.tag(i) !== tag)
-                    continue;
-                if (results.status(i) < 0) {
-                    console.error("Editor invocation failed", fromUtf8(results.payload(i)));
-                    tree = "";
-                    continue;
-                }
-                const { value } = JSON.parse(fromUtf8(results.payload(i)));
-                if (!value)
-                    continue;
-                history = value.history ?? history.concat(value.added);
-                for (const change of value.added) {
-                    const action = actions[change.action];
-                    const inverse = { panel: pending.panel, operations: [{ restore: { ...change } }] };
-                    (action.inverses ??= []).push({ id: "script.eval", args: { code, args: inverse } });
-                }
-                for (const change of value.saved) {
-                    for (const inverse of actions[change.action].inverses ?? []) {
-                        const op = inverse.args.args.operations[0];
-                        if ("restore" in op && op.restore.order === change.order) {
-                            op.restore.saved = change.saved;
-                            op.restore.source = change.source;
-                        }
-                    }
-                }
-            }
-            pending = undefined;
             if (!panel) {
                 history = [];
                 uiSince = registry.events(UiEvent).next;
@@ -1387,19 +1513,7 @@ export function load() {
                     return;
             }
             tree = nextTree;
-            if (frame.gestures)
-                frame.action = actions.length;
-            if (frame.operations) {
-                frame.action = actions.length;
-                if (frame.operations.some((op) => "save" in op || "undo" in op))
-                    frame.history = history;
-                if (frame.operations.length === 1 && "undo" in frame.operations[0] && history.length) {
-                    const change = history[history.length - 1];
-                    frame.operations[0] = { restore: change };
-                }
-            }
-            const action = { id: "script.eval", args: { code, args: frame } };
-            pending = { tag: cx.invoke(action.id, action.args), panel: frame.panel };
-            actions.push(action);
+            pending = frame;
+            cx.invoke("editor.frame", {});
         } });
 }

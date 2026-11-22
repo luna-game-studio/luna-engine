@@ -199,6 +199,9 @@ pub enum CapError {
     Failed(String),
     /// A bug caught at the boundary: a panic or a trap.
     Panic(String),
+    /// An error from the dispatcher before it could enter the capability handler.
+    #[doc(hidden)]
+    InvocationRefused(Box<CapError>),
 }
 
 impl CapError {
@@ -214,6 +217,7 @@ impl CapError {
             CapError::Limit(_) => LIMIT,
             CapError::Failed(_) => FAILED,
             CapError::Panic(_) => PANIC,
+            CapError::InvocationRefused(error) => error.status(),
         }
     }
 
@@ -237,6 +241,7 @@ impl CapError {
     pub fn message(&self) -> String {
         match self {
             CapError::Unknown { .. } => self.to_string(),
+            CapError::InvocationRefused(error) => error.message(),
             CapError::InvalidArgs(m)
             | CapError::NotFound(m)
             | CapError::WrongPhase(m)
@@ -245,6 +250,13 @@ impl CapError {
             | CapError::Limit(m)
             | CapError::Failed(m)
             | CapError::Panic(m) => m.clone(),
+        }
+    }
+
+    pub(crate) fn without_invocation_context(self) -> Self {
+        match self {
+            Self::InvocationRefused(error) => *error,
+            error => error,
         }
     }
 }
@@ -261,6 +273,7 @@ impl std::fmt::Display for CapError {
                 suggestions.join(", ")
             ),
             CapError::InvalidArgs(m) => write!(f, "invalid arguments: {m}"),
+            CapError::InvocationRefused(error) => error.fmt(f),
             other => f.write_str(&other.message()),
         }
     }

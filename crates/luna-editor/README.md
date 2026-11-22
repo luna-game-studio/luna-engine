@@ -22,9 +22,32 @@ Press Enter to apply a field to the running scene. **Save** writes edited fields
 scene through `scene.save` and keeps the rest of the file. **Undo** applies the latest editor
 edit's inverse invocation. If the edit was saved, Undo also saves that field.
 
-Scripts can read `luna-editor::Selection` on the `luna.editor.selection` window.
-`editor.actions` returns the editor's invocation log for the current load. An entry with
-field edits includes its inverse invocations after the next update reads the results.
+## Game tools
+
+A Tooling Module can read `luna-editor::Selection` on the `luna.editor.selection` window.
+From the tool's capability handler, call `cx.invoke("editor.action.submit", { source, action, inverse })`
+with the tool's name and an `action` shaped as `{ id, args }`. The editor dispatches the Capability
+and returns its result. Give `inverse` the same shape to make a successful action available from
+the editor's **Undo** button. `editor.action.undo` also applies the inverse when a game tool edit
+is next in the shared undo history. [Canal Delivery waypoint tool](../../examples/demo/games/canal/waypoint-tool/waypoint-tool.js)
+
+Queue a submission when the Capability runs in or calls back into a Script Module already
+handling the call, or when submitting `script.eval` from a running eval. Tooling Modules can
+queue `editor.action.submit` with `cx.invoke` in a `readsAll` system. Native callers can queue
+it with `invoke_async`. The dispatcher runs the action at the invoke boundary.
+
+`editor.actions` returns the current session's invocation log. Each entry includes the tool's
+`source`, the dispatcher's `origin`, and the Capability `id` and `args`, with `inverses` when
+available. A successful undo records the inverse as an invocation. A dispatched invocation that
+fails records its numeric `status`, and
+the editor returns the dispatch error to the caller. A target's `PANIC` or `LIMIT` keeps its
+original status in the log and returns `FAILED` from the editor so the session stays available.
+
+On a fresh App, disable the systems that write editor actions and replay the entries' `id` and
+`args` through the dispatcher in execution order. Keep the scene and the replayed Capabilities
+available. Compare any recorded failure status with the result and continue replay.
+Queue entries with `invoke_async_from` using their recorded `origin` to preserve file change
+attribution. Use `invoke_async` for entries whose `origin` is null.
 
 ## Notes for agents
 

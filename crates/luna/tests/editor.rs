@@ -42,7 +42,9 @@ fn fixture_with(name: &str, files: &[(&str, &str)]) -> (App, PathBuf) {
     let scene = root.join("main.scene");
     std::fs::write(&scene, SCENE).unwrap();
     for (path, text) in files {
-        std::fs::write(root.join(path), text).unwrap();
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
     }
     let mut app = Project::open(root.join("luna.project"))
         .unwrap()
@@ -1648,6 +1650,347 @@ fn game_view_picks_and_gizmo_drags_replay_the_registry_and_transform_file_edits(
         app.registry.snapshot(false) == replay.registry.snapshot(false),
         "complete recorded and replayed Registry snapshots differ"
     );
+}
+
+#[test]
+fn a_queued_game_tool_action_is_logged_before_the_later_inspector_edit() {
+    let (mut app, _) = fixture("submitted-action-order");
+    let target = inspect_crate(&mut app);
+    let start = actions(&mut app).len();
+    let code = r#"
+        import { Transform } from "luna.scene";
+        luna.registry.set(args, Transform, { translation: [5, 0, 0] });
+    "#;
+    luna::luna_app::invoke_async(
+        &mut app.registry,
+        "editor.action.submit",
+        json!({
+            "source": "sample.waypoints",
+            "action": { "id": "script.eval", "args": { "code": code, "args": target.to_bits() } },
+        }),
+    )
+    .unwrap();
+    submit(&mut app, TRANSLATION, "7, 0, 0");
+
+    assert_eq!(
+        app.registry.get::<Transform>(target).unwrap().translation,
+        [7.0, 0.0, 0.0]
+    );
+    let log = actions(&mut app);
+    assert_eq!(log[start]["source"], "sample.waypoints");
+    assert_eq!(log[start + 1]["source"], EDITOR);
+}
+
+#[test]
+fn two_undo_presses_in_one_frame_follow_the_shared_edit_history() {
+    let (mut app, _) = fixture("shared-undo");
+    let target = inspect_crate(&mut app);
+    let code = r#"
+        import { Transform } from "luna.scene";
+        luna.registry.set(args.entity, Transform, { translation: [args.x, 0, 0] });
+    "#;
+    let write = |x| {
+        json!({ "id": "script.eval", "args": {
+        "code": code, "args": { "entity": target.to_bits(), "x": x },
+    } })
+    };
+    app.invoke(
+        "editor.action.submit",
+        json!({ "source": "sample.waypoints", "action": write(5), "inverse": write(1) }),
+    )
+    .unwrap();
+    submit(&mut app, TRANSLATION, "7, 0, 0");
+    assert!(matches!(
+        app.invoke("editor.action.undo", json!({})),
+        Err(luna::luna_app::CapError::NotFound(_))
+    ));
+
+    for _ in 0..2 {
+        press(&mut app, "luna.editor.undo");
+    }
+    platform_frame(&mut app);
+    assert_eq!(
+        app.registry.get::<Transform>(target).unwrap().translation,
+        [1.0, 0.0, 0.0]
+    );
+    assert_eq!(text(&mut app, TRANSLATION), "1, 0, 0");
+}
+
+#[test]
+fn a_failed_editor_action_replays_its_writes_and_adds_no_undo() {
+    let (mut app, _) = fixture("failed-action");
+    let (mut replay, _) = fixture("failed-action-replay");
+    let target = named(&app, "crate").unwrap();
+    load_editor(&mut app);
+    load_editor(&mut replay);
+    assert!(matches!(
+        app.invoke("editor.action.submit", Value::Null),
+        Err(luna::luna_app::CapError::InvalidArgs(_))
+    ));
+    assert!(actions(&mut app).is_empty());
+    let error = app
+        .invoke(
+            "editor.action.submit",
+            json!({
+                "source": "sample.waypoints",
+                "action": { "id": "script.eval", "args": {
+                    "code": r#"
+                        import { Status } from "luna";
+                        import { Transform } from "luna.scene";
+                        luna.registry.set(args, Transform, { translation: [5, 0, 0] });
+                        throw new Status("CONFLICT", "The operation stopped after changing the position.");
+                    "#,
+                    "args": target.to_bits(),
+                } },
+                "inverse": { "id": "script.eval", "args": { "code": "return 0;" } },
+            }),
+        )
+        .unwrap_err();
+    assert!(matches!(error, luna::luna_app::CapError::Conflict(_)));
+    let log = actions(&mut app);
+    assert_eq!(log.len(), 1);
+    let action = &log[0];
+    assert_eq!(action["status"], error.status());
+    assert!(action["inverses"].is_null());
+    assert!(matches!(
+        app.invoke("editor.action.undo", json!({})),
+        Err(luna::luna_app::CapError::NotFound(_))
+    ));
+
+    replay.disable_module(EDITOR).unwrap();
+    let replay_error = replay
+        .invoke(action["id"].as_str().unwrap(), action["args"].clone())
+        .unwrap_err();
+    assert_eq!(replay_error.status(), error.status());
+    for app in [app, replay] {
+        assert_eq!(
+            app.registry.get::<Transform>(target).unwrap().translation,
+            [5.0, 0.0, 0.0]
+        );
+    }
+}
+
+#[test]
+fn only_the_invocation_that_runs_is_logged_when_eval_is_recursive() {
+    use luna::luna_app::CapError;
+    let (mut app, _) = fixture("recursive-action");
+    let target = named(&app, "crate").unwrap();
+    load_editor(&mut app);
+    let submit = json!({
+        "source": "sample.waypoints",
+        "action": { "id": "script.eval", "args": {
+            "code": r#"
+                import { Transform } from "luna.scene";
+                luna.registry.set(args, Transform, { translation: [5, 0, 0] });
+                luna.invoke("script.eval", { code: "return 0;" });
+            "#,
+            "args": target.to_bits(),
+        } },
+    });
+    let refusal = app
+        .invoke(
+            "script.eval",
+            json!({ "code": "return luna.invoke('editor.action.submit', args);", "args": submit }),
+        )
+        .unwrap_err();
+    assert!(matches!(refusal, CapError::Denied(_)));
+    assert!(actions(&mut app).is_empty());
+    assert_eq!(
+        app.registry.get::<Transform>(target).unwrap().translation,
+        [1.0, 0.0, 0.0]
+    );
+
+    let executed = app.invoke("editor.action.submit", submit).unwrap_err();
+    assert!(matches!(executed, CapError::Denied(_)));
+    let log = actions(&mut app);
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0]["status"], executed.status());
+    assert_eq!(
+        app.registry.get::<Transform>(target).unwrap().translation,
+        [5.0, 0.0, 0.0]
+    );
+}
+
+#[test]
+fn a_game_tool_queues_its_own_capability_at_the_invoke_boundary() {
+    let (mut app, _) = fixture("queued-tool-capability");
+    let target = named(&app, "crate").unwrap();
+    load_editor(&mut app);
+    let manifest = r#"{
+        "module": { "name": "sample.queued", "version": "0.1.0", "script": "tool.js", "tooling": true },
+        "requires": { "luna.editor": "^0.1" }
+    }"#;
+    let script = r#"
+import { capability, system } from "luna";
+
+export function load() {
+    let queued;
+    capability({ id: "waypoints.set", summary: "Set the waypoint position.", effects: "mutating" },
+        (cx, args) => cx.invoke("script.eval", args));
+    capability({ id: "waypoints.submit", summary: "Submit the tool's action.", effects: "mutating" },
+        (cx, { immediate, args }) => {
+            const action = { source: "sample.queued", action: { id: "waypoints.set", args } };
+            if (immediate) return cx.invoke("editor.action.submit", action);
+            queued = action;
+        });
+    system({ name: "waypoints.submit_queued", stage: "update", readsAll: true, run(cx) {
+        if (!queued) return;
+        cx.invoke("editor.action.submit", queued);
+        queued = undefined;
+    } });
+}
+"#;
+    luna_script::load_files(&mut app, manifest, [("tool.js", script)]).unwrap();
+    let args = json!({
+        "code": r#"
+            import { Transform } from "luna.scene";
+            luna.registry.set(args, Transform, { translation: [5, 0, 0] });
+        "#,
+        "args": target.to_bits(),
+    });
+    assert!(matches!(
+        app.invoke(
+            "waypoints.submit",
+            json!({ "immediate": true, "args": args })
+        ),
+        Err(luna::luna_app::CapError::WrongPhase(_))
+    ));
+    assert!(actions(&mut app).is_empty());
+
+    app.invoke("waypoints.submit", json!({ "args": args }))
+        .unwrap();
+    platform_frame(&mut app);
+    let log = actions(&mut app);
+    let submitted = log
+        .iter()
+        .find(|entry| entry["source"] == "sample.queued")
+        .unwrap();
+    assert_eq!(submitted["id"], "waypoints.set");
+    assert_eq!(submitted["args"], args);
+    assert_eq!(
+        app.registry.get::<Transform>(target).unwrap().translation,
+        [5.0, 0.0, 0.0]
+    );
+}
+
+#[test]
+fn actions_that_panic_or_time_out_preserve_the_editor_and_its_log() {
+    use luna::luna_app::CapError;
+    let (mut app, _) = fixture("panicking-action");
+    load_editor(&mut app);
+    let cases = [
+        (
+            json!({ "code": "throw new Error('Waypoint edit stopped.');" }),
+            CapError::Panic(String::new()).status(),
+        ),
+        (
+            json!({ "code": "while (true) {}", "timeout_ms": 100 }),
+            CapError::Limit(String::new()).status(),
+        ),
+    ];
+    for (index, (args, status)) in cases.into_iter().enumerate() {
+        let result = app.invoke(
+            "editor.action.submit",
+            json!({ "source": "sample.waypoints", "action": { "id": "script.eval", "args": args } }),
+        );
+        assert!(matches!(result, Err(CapError::Failed(_))), "{result:?}");
+        let log = actions(&mut app);
+        assert_eq!(log.len(), index + 1);
+        assert_eq!(log[index]["status"], status);
+    }
+    platform_frame(&mut app);
+    assert!(named(&app, PANEL).is_some());
+}
+
+#[test]
+fn a_game_tool_submits_a_replayable_action_and_undoes_it() {
+    let files = [
+        (
+            "tool/luna.module",
+            r#"
+[module]
+name = "sample.waypoints"
+version = "0.1.0"
+script = "tool.js"
+tooling = true
+
+[requires]
+"luna.editor" = "^0.1"
+"#,
+        ),
+        (
+            "tool/tool.js",
+            r#"
+import { capability } from "luna";
+
+const code = `
+import { Transform } from "luna.scene";
+luna.registry.set(args.entity, Transform, { translation: [args.x, 0, 0] });
+luna.invoke("scene.save", {
+    root: args.root,
+    path: "main.scene",
+    fields: [{ entity: args.entity, component: Transform.name, field: "translation" }],
+});
+`;
+
+export function load() {
+    capability({
+        id: "waypoints.tune",
+        summary: "Set the selected waypoint's position.",
+        effects: "mutating",
+    }, (cx, { entity, root, x, previous }) => cx.invoke("editor.action.submit", {
+        source: "sample.waypoints",
+        action: { id: "script.eval", args: { code, args: { entity, root, x } } },
+        inverse: { id: "script.eval", args: { code, args: { entity, root, x: previous } } },
+    }));
+}
+"#,
+        ),
+    ];
+    let (mut recorded, recorded_path) = fixture_with("submitted-action", &files);
+    let (mut replay, replay_path) = fixture_with("submitted-action-replay", &files);
+    load_editor(&mut recorded);
+    load_editor(&mut replay);
+    for (app, path) in [(&mut recorded, &recorded_path), (&mut replay, &replay_path)] {
+        luna_script::load(app, path.with_file_name("tool/luna.module")).unwrap();
+    }
+    let target = named(&recorded, "crate").unwrap();
+    let root = recorded.registry.parent(target).unwrap();
+    let after = SCENE.replace("[1, 0, 0]", "[7, 0, 0]");
+    recorded
+        .invoke(
+            "waypoints.tune",
+            json!({ "entity": target.to_bits(), "root": root.to_bits(), "x": 7, "previous": 1 }),
+        )
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&recorded_path).unwrap(), after);
+    let log = actions(&mut recorded);
+    let submitted = log.last().unwrap();
+    assert_eq!(submitted["source"], "sample.waypoints");
+    assert_eq!(submitted["id"], "script.eval");
+    assert_eq!(submitted["args"]["args"]["x"], 7);
+    assert_eq!(submitted["inverses"][0]["args"]["args"]["x"], 1);
+
+    replay.disable_module("sample.waypoints").unwrap();
+    replay.disable_module(EDITOR).unwrap();
+    replay
+        .invoke(submitted["id"].as_str().unwrap(), submitted["args"].clone())
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&replay_path).unwrap(), after);
+    assert_eq!(
+        replay.registry.get::<Transform>(target),
+        recorded.registry.get::<Transform>(target),
+    );
+
+    recorded.invoke("editor.action.undo", json!({})).unwrap();
+    assert_eq!(std::fs::read_to_string(&recorded_path).unwrap(), SCENE);
+    let log = actions(&mut recorded);
+    let undo = log.last().unwrap();
+    assert_eq!(undo["args"], submitted["inverses"][0]["args"]);
+    replay
+        .invoke(undo["id"].as_str().unwrap(), undo["args"].clone())
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&replay_path).unwrap(), SCENE);
 }
 
 #[test]

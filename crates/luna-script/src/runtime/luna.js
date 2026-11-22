@@ -626,7 +626,13 @@ function usedTable(table) {
 }
 
 function invoke(id, args) {
-  return JSON.parse(check(raw.invoke_capability(id, JSON.stringify(args ?? {}))));
+  const { value, refused } = JSON.parse(check(raw.invoke_capability(id, JSON.stringify(args ?? {}))));
+  if (refused) {
+    const error = new Status(refused.status, refused.message);
+    error.invocationRefused = true;
+    throw error;
+  }
+  return value;
 }
 
 function queueInvoke(id, args) {
@@ -1112,7 +1118,10 @@ raw.rebind = function (entities, columns, marks) {
   if (running) bindChunk(running, entities, columns, marks);
 };
 
-const cx = Object.freeze({ ...registry, api: usedTable, invoke });
+const cx = Object.freeze({
+  ...registry, api: usedTable, invoke,
+  get invocationOrigin() { return raw.invocation_origin() ?? null; },
+});
 // What the files a module library links import through `luna:contract`.
 handle.glue = Object.freeze({
   compiled, methods, enter, script, enumOf, cx, f64: argsF64, view: argsView, out: outF64, outView,
