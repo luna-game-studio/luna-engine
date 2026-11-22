@@ -249,19 +249,15 @@ Errors include `DENIED` when eval is off or calls itself, `INVALID` for syntax e
                         "count the entities",
                     ),
                     Example::new(
-                        json!({ "code": "import { ScriptSettings } from \"luna.script\";\nreturn luna.registry.get(luna.registry.singleton(\"luna.script\"), ScriptSettings);" }),
-                        "read a component through a contract module",
-                    ),
-                    Example::new(
-                        json!({ "code": "import { ScriptSettings } from \"luna.script\";\nconst e = luna.registry.spawn([[ScriptSettings, { trust: 1 }]]);\nconsole.log(\"spawned\", e);\nreturn luna.registry.get(e, ScriptSettings);" }),
-                        "spawn an entity and read it back",
-                    ),
-                    Example::new(
                         json!({
                             "code": "(luna, args) => { const r = luna.registry; return r.get(r.singleton(args.singleton), r.handle(args.component)); }",
                             "args": { "singleton": "luna.script", "component": "luna-script::ScriptSettings" },
                         }),
                         "read a component named in the arguments",
+                    ),
+                    Example::new(
+                        json!({ "code": "import { ScriptSettings } from \"luna.script\";\nconst e = luna.registry.spawn([[ScriptSettings, { trust: 1 }]]);\nconsole.log(\"spawned\", e);\nreturn luna.registry.get(e, ScriptSettings);" }),
+                        "spawn an entity and read it back",
                     ),
                 ],
                 docs: vec!["script.describe".into(), "op.script.agent".into()],

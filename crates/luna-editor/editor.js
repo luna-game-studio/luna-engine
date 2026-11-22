@@ -1,6 +1,6 @@
-import { array, blob, capability, component, entity, f32, fromUtf8, hint, math, Status, system, u8, u32, utf8 } from "luna";
+import { array, blob, capability, component, entity, f32, fromUtf8, hint, math, singleton, Status, system, u8, u32, utf8 } from "luna";
 import { Asset } from "luna.assets";
-import { Catalog, Disabled, Prefab, ProjectFileChanged } from "luna.core";
+import { Catalog, Disabled, Prefab, ProjectFileChanged, Time } from "luna.core";
 import { ActionSet, GameplayInputBlocked, InputEvent } from "luna.platform";
 import { AssetId, GlobalTransform, Name, PrefabInstance, RenderTransform, Transform } from "luna.scene";
 import { UiCanvas, UiColorRect, UiEvent, UiGlobal, UiInputLog, UiKind, UiLabel, UiMouse, UiPlace, UiRoot, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
@@ -230,6 +230,12 @@ function noteEntity(registry, entity, source) {
         .map((name) => [name, registry.get(entity, registry.handle(name))]));
     return { entity, name: nameOf(registry, entity) || "Entity " + entity, source, components };
 }
+function noteCamera(registry, camera, sourceOf) {
+    const { entity, settings, ...view } = camera;
+    const snapshot = noteEntity(registry, entity, sourceOf(entity));
+    snapshot.components["luna-renderer::Camera"] = settings;
+    return { ...snapshot, ...view };
+}
 function findSource(registry, entity, fileOf) {
     const seen = new Set();
     const resolve = (e) => {
@@ -302,11 +308,8 @@ function createNote(luna, text, selected, region, sourceOf) {
         [noteEntity(registry, selected, sourceOf(selected))] : [];
     if (!region && !entities.length)
         throw new Error("Select an entity or a region for the note.");
-    const handles = pickHandles(registry);
-    if (!handles)
+    if (!pickHandles(registry))
         throw new Error("The renderer is required to capture a note.");
-    const camera = mainCamera(registry, handles.camera);
-    const cameraSnapshot = camera ? noteEntity(registry, camera, sourceOf(camera)) : null;
     const getFile = (path, raw = false) => {
         try {
             return luna.invoke("asset.get", { path, raw });
@@ -340,13 +343,13 @@ function createNote(luna, text, selected, region, sourceOf) {
             index++;
         const id = "note-" + index;
         const project_path = "notes/" + id + ".png";
-        const screenshot = luna.invoke("render.screenshot", { project_path, region, no_replace: true });
+        const { camera, ...screenshot } = luna.invoke("render.screenshot", { project_path, region, no_replace: true });
         captured = project_path;
         const note = registry.spawn([[Name, { name: id }], [registry.handle(noteName), { state: "open" }]]);
         registry.attach(note, root);
         registry.setBlob(note, blob(noteText), utf8(text));
         const context = {
-            entities, camera: cameraSnapshot, screenshot,
+            entities, camera: camera ? noteCamera(registry, camera, sourceOf) : null, screenshot,
             region: { x: region?.x ?? 0, y: region?.y ?? 0, width: screenshot.width, height: screenshot.height },
         };
         const snapshot = JSON.stringify(context, (_key, value) => {
@@ -1101,6 +1104,7 @@ ${srgbSwatch.toString()}
 ${fieldText.toString()}
 ${readField.toString()}
 ${noteEntity.toString()}
+${noteCamera.toString()}
 ${findSource.toString()}
 ${pixelRegion.toString()}
 ${selectedRegion.toString()}
@@ -1144,11 +1148,59 @@ export function load() {
     let inspectedValues = "";
     let projected = "";
     let catalogVersion;
+    let restoreRevision = 0n;
+    const discardRestoredEdits = (registry) => {
+        const revision = registry.restoreRevision();
+        if (revision === restoreRevision)
+            return;
+        restoreRevision = revision;
+        history = [];
+        submittedUndos.length = 0;
+        pending = undefined;
+        tree = "";
+        inspected = 0;
+        projected = "";
+        catalogVersion = undefined;
+        uiSince = inputSince = fileSince = "restore";
+    };
     capability({
         id: "editor.actions",
-        summary: "Returns editor and game tool invocations in execution order.",
+        summary: "Returns a page of editor and game tool invocations in execution order.",
+        description: "Start at `offset` (default 0) and read up to `limit` entries (default 32). Use `next` as the next offset. `total` is the number of invocations, also available with `limit` 0.",
         effects: "read_only",
-    }, () => ({ actions }));
+        args: {
+            type: "object",
+            properties: {
+                offset: { type: "integer", minimum: 0 },
+                limit: { type: "integer", minimum: 0, maximum: 64 },
+            },
+        },
+    }, (cx, args) => {
+        const { offset = 0, limit = 32 } = args ?? {};
+        if (!Number.isSafeInteger(offset) || offset < 0 ||
+            !Number.isInteger(limit) || limit < 0 || limit > 64) {
+            throw new Status("INVALID", "Use a nonnegative offset and a limit from 0 to 64.");
+        }
+        const page = [];
+        let bytes = 0;
+        for (let i = offset; i < actions.length && page.length < limit; i++) {
+            const action = actions[i];
+            bytes += utf8(JSON.stringify(action)).length + 1;
+            if (page.length && bytes > (15 << 20))
+                break;
+            page.push(action);
+        }
+        for (;;) {
+            const end = offset + page.length;
+            const next = limit && end < actions.length ? end : null;
+            const result = { actions: page, total: actions.length, next };
+            if (!page.length || cx.invocationResultFits(result))
+                return result;
+            if (page.length === 1)
+                throw new Status("FAILED", "This action exceeds the invocation result's byte limit.");
+            page.pop();
+        }
+    });
     const invocation = (value) => {
         if (typeof value?.id !== "string" || !value.id.trim() ||
             !value.args || typeof value.args !== "object" || Array.isArray(value.args)) {
@@ -1156,16 +1208,25 @@ export function load() {
         }
         return { id: value.id, args: value.args };
     };
-    const runAction = (cx, action) => {
+    const runAction = (cx, action, checkSize = false) => {
         if (dispatchingAction)
             throw new Status("CONFLICT", "An editor action is already running.");
+        action.frame = (cx.get(singleton("luna.core"), Time)?.frame ?? 0n).toString();
+        action.origin = cx.invocationOrigin;
+        if (checkSize && !cx.invocationResultFits({
+            // Leave space for a failure status and for the page cursors as the log grows.
+            actions: [{ ...action, status: -2147483648 }],
+            total: Number.MAX_SAFE_INTEGER, next: Number.MAX_SAFE_INTEGER,
+        })) {
+            throw new Status("INVALID", "This action and its inverse must fit in one invocation result.");
+        }
         dispatchingAction = true;
         let refused = false;
         try {
-            action.origin = cx.invocationOrigin;
             return cx.invoke(action.id, action.args);
         }
         catch (error) {
+            delete action.inverses;
             if (error instanceof Status) {
                 refused = error.invocationRefused ?? false;
                 action.status = error.status;
@@ -1186,10 +1247,11 @@ export function load() {
         return entry && entry.action > (history[history.length - 1]?.action ?? -1) ? entry : undefined;
     };
     const undoSubmitted = (cx) => {
+        discardRestoredEdits(cx);
         const entry = submittedUndo();
         if (!entry)
             throw new Status("NOT_FOUND", "No submitted edit is next to undo.");
-        const value = runAction(cx, { ...entry.inverse, source: entry.source });
+        const value = runAction(cx, { ...entry.inverse, source: entry.source }, true);
         submittedUndos.pop();
         return value;
     };
@@ -1209,15 +1271,16 @@ export function load() {
             },
         },
     }, (cx, args) => {
+        discardRestoredEdits(cx);
         const { source, action, inverse } = args ?? {};
         if (typeof source !== "string" || !source.trim()) {
             throw new Status("INVALID", "Supply the name of the submitting tool.");
         }
         const undo = inverse === undefined ? undefined : invocation(inverse);
-        const entry = { ...invocation(action), source };
-        const value = runAction(cx, entry);
+        const entry = { ...invocation(action), source, inverses: undo ? [undo] : undefined };
+        const value = runAction(cx, entry, true);
+        discardRestoredEdits(cx);
         if (undo) {
-            entry.inverses = [undo];
             submittedUndos.push({ action: actions.length - 1, source, inverse: undo });
         }
         return value;
@@ -1270,6 +1333,7 @@ export function load() {
         summary: "Applies the inspector's queued update at the invoke boundary.",
         effects: "mutating",
     }, (cx) => {
+        discardRestoredEdits(cx);
         const frame = pending;
         pending = undefined;
         if (!frame)
@@ -1305,6 +1369,7 @@ export function load() {
     });
     system({ name: "luna.editor.update", stage: "update", readsAll: true, run(cx) {
             const registry = cx.registry;
+            discardRestoredEdits(registry);
             const panel = registry.query(selection, Name, UiWindow).find((e) => nameOf(registry, e) === panelName);
             const frame = { panel: panel ?? 0 };
             const input = registry.events(InputEvent, inputSince);

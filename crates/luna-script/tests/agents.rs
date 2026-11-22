@@ -224,6 +224,7 @@ fn records_use_symbol_names_while_chunk_columns_use_ids() {
 fn one_registry_function_runs_in_every_script_context() {
     const EXERCISE: &str = r#"
         function exercise(r) {
+          if (r.restoreRevision() !== 0n) throw new Error("A fresh Registry has no restores.");
           const before = r.get(root, N)?.x ?? 0;
           const made = r.spawn([[N, { x: before }]]);
           r.set(made, N, { y: 8 });
@@ -232,7 +233,7 @@ fn one_registry_function_runs_in_every_script_context() {
           r.send(Signal, { value: before + 1 });
           const spare = r.spawn([]);
           r.despawn(spare);
-          return { made, spare, seen: r.get(root, N)?.x ?? 0, events: r.events(Signal).len };
+          return { made, spare, seen: r.get(root, N)?.x ?? 0, events: r.events(Signal, "restore").len };
         }
     "#;
     let main = r#"
@@ -645,6 +646,42 @@ fn eval_cannot_call_eval() {
     let e = r.unwrap_err();
     assert_eq!(e.status(), status::DENIED, "{e}");
     assert!(e.message().contains("does not invoke `script.eval`"), "{e}");
+}
+
+#[test]
+fn an_unload_eval_runs_before_the_script_host_is_disabled_and_cannot_call_eval() {
+    let mut app = eval_app();
+    script(
+        &mut app,
+        "tool.cleanup",
+        "tooling = true\n",
+        r#"
+        export function unload(cx) {
+            cx.invoke("script.eval", { code: `
+                try {
+                    luna.invoke("script.eval", { code: "return 1" });
+                } catch (error) {
+                    if (error.code === "DENIED") luna.registry.singleton("tool.cleaned");
+                }
+            ` });
+        }
+        "#,
+    )
+    .unwrap();
+
+    eval(
+        &mut app,
+        r#"luna.invoke("module.disable", { name: "luna.script" });"#,
+    )
+    .unwrap();
+    assert_eq!(
+        app.module_state("luna.script"),
+        Some(luna_app::ModuleState::Disabled)
+    );
+    assert!(app.registry.find_singleton("tool.cleaned").is_some());
+
+    app.enable_module("luna.script").unwrap();
+    assert_eq!(eval(&mut app, "return 3").unwrap()["value"], 3);
 }
 
 #[test]

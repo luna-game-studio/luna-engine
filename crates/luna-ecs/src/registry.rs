@@ -25,6 +25,7 @@ pub struct Registry {
     pub(crate) entities: Entities,
     pub(crate) components: Vec<ComponentDesc>,
     pub(crate) layout_revision: u64,
+    pub(crate) restore_revision: u64,
     by_name: HashMap<String, ComponentId>,
     by_type: HashMap<TypeId, ComponentId, BuildHasherDefault<TypeIdHasher>>,
     pub(crate) tables: Vec<Table>,
@@ -44,6 +45,7 @@ pub struct Registry {
     /// Per blob id: the log of entities that changed it, while someone tracks it.
     blob_logs: Vec<Option<ChangeLog>>,
     pub(crate) channels: Vec<Channel>,
+    pub(crate) event_tails_at_restore: Vec<u64>,
     pub(crate) symbols: Symbols,
     channel_by_name: HashMap<String, ChannelId>,
     /// Reused by `insert` and table lookups; empty between calls.
@@ -219,6 +221,7 @@ impl Registry {
             entities: Entities::default(),
             components: Vec::new(),
             layout_revision: 0,
+            restore_revision: 0,
             by_name: HashMap::new(),
             by_type: HashMap::default(),
             tables: Vec::new(),
@@ -232,6 +235,7 @@ impl Registry {
             blobs: Default::default(),
             blob_logs: Vec::new(),
             channels: Vec::new(),
+            event_tails_at_restore: Vec::new(),
             symbols: Symbols::default(),
             channel_by_name: HashMap::new(),
             scratch: InsertBuf::default(),
@@ -355,6 +359,11 @@ impl Registry {
     /// Changes when a component or channel layout is registered or migrated.
     pub fn layout_revision(&self) -> u64 {
         self.layout_revision
+    }
+
+    /// Counts successful exact snapshot restores in this Registry.
+    pub fn restore_revision(&self) -> u64 {
+        self.restore_revision
     }
 
     /// Registers a component by descriptor. Same name + same layout returns the existing id.
@@ -1088,6 +1097,18 @@ impl Registry {
         EventCursor {
             channel: id,
             next: self.channels[id.0 as usize].end(),
+        }
+    }
+
+    /// A cursor after the channel's newest event when the last exact restore finished.
+    pub fn restored_channel_cursor(&self, id: ChannelId) -> EventCursor {
+        EventCursor {
+            channel: id,
+            next: self
+                .event_tails_at_restore
+                .get(id.0 as usize)
+                .copied()
+                .unwrap_or(0),
         }
     }
 

@@ -176,9 +176,12 @@ impl App {
         id: &str,
         args: Value,
         origin: Option<String>,
+        from_unload: bool,
     ) -> Result<Value, CapError> {
         let previous = std::mem::replace(&mut self.invoke_origin, origin);
-        let result = self.invoke(id, args);
+        let result = self
+            .invoke_with_grants(id, args, None, from_unload)
+            .map_err(CapError::without_invocation_context);
         self.invoke_origin = previous;
         result
     }
@@ -214,7 +217,7 @@ impl App {
                 Ok(self.catalog_json())
             } else if let Some(id) = request["id"].as_str() {
                 let origin = request["origin"].as_str().map(str::to_owned);
-                self.invoke_from(id, request["args"].clone(), origin)
+                self.invoke_from(id, request["args"].clone(), origin, false)
             } else {
                 Err(CapError::InvalidArgs(
                     "an invocation needs a capability `id`".into(),

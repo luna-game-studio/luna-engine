@@ -1,7 +1,7 @@
-import { array, blob, capability, component, entity, f32, fromUtf8, hint, math, Status, system, u8, u32, utf8 } from "luna";
+import { array, blob, capability, component, entity, f32, fromUtf8, hint, math, singleton, Status, system, u8, u32, utf8 } from "luna";
 import type { CapabilityContext, ComponentHandle, Entity, EvalLuna, EvalRegistry, FieldDesc, RegistryReader, UnloadContext } from "luna";
 import { Asset } from "luna.assets";
-import { Catalog, Disabled, Prefab, ProjectFileChanged } from "luna.core";
+import { Catalog, Disabled, Prefab, ProjectFileChanged, Time } from "luna.core";
 import { ActionSet, GameplayInputBlocked, InputEvent } from "luna.platform";
 import { AssetId, GlobalTransform, Name, PrefabInstance, RenderTransform, Transform } from "luna.scene";
 import { UiCanvas, UiColorRect, UiEvent, UiGlobal, UiInputLog, UiKind, UiLabel, UiMouse, UiPlace, UiRoot, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
@@ -156,6 +156,7 @@ interface FrameInvocation extends Invocation {
 }
 
 interface Action extends Invocation {
+    frame?: string;
     source: string;
     origin?: string | null;
     status?: number;
@@ -366,6 +367,21 @@ function noteEntity(registry: RegistryReader, entity: Entity, source: SourceLoca
     return { entity, name: nameOf(registry, entity) || "Entity " + entity, source, components };
 }
 
+interface ScreenshotCamera {
+    entity: Entity;
+    settings: object;
+    pose: GlobalTransform;
+    clip_from_world: number[];
+    size: number[];
+}
+
+function noteCamera(registry: RegistryReader, camera: ScreenshotCamera, sourceOf: (e: Entity) => SourceLocation | null) {
+    const { entity, settings, ...view } = camera;
+    const snapshot = noteEntity(registry, entity, sourceOf(entity));
+    snapshot.components["luna-renderer::Camera"] = settings;
+    return { ...snapshot, ...view };
+}
+
 function findSource(registry: RegistryReader, entity: Entity, fileOf: (asset: string) => SourceFile): SourceLocation | null {
     const seen = new Set<Entity>();
     const resolve = (e: Entity): SourceLocation | null => {
@@ -431,10 +447,7 @@ function createNote(luna: EvalLuna, text: string, selected: Entity, region: Pixe
     const entities = selected && registry.components(selected).length ?
         [noteEntity(registry, selected, sourceOf(selected))] : [];
     if (!region && !entities.length) throw new Error("Select an entity or a region for the note.");
-    const handles = pickHandles(registry);
-    if (!handles) throw new Error("The renderer is required to capture a note.");
-    const camera = mainCamera(registry, handles.camera);
-    const cameraSnapshot = camera ? noteEntity(registry, camera, sourceOf(camera)) : null;
+    if (!pickHandles(registry)) throw new Error("The renderer is required to capture a note.");
 
     const getFile = <T>(path: string, raw = false): T | undefined => {
         try {
@@ -464,14 +477,14 @@ function createNote(luna: EvalLuna, text: string, selected: Entity, region: Pixe
         while (names.has("note-" + index) || getFile("notes/note-" + index + ".png", true)) index++;
         const id = "note-" + index;
         const project_path = "notes/" + id + ".png";
-        const screenshot = luna.invoke("render.screenshot", { project_path, region, no_replace: true }) as
-            { path: string; width: number; height: number };
+        const { camera, ...screenshot } = luna.invoke("render.screenshot", { project_path, region, no_replace: true }) as
+            { path: string; width: number; height: number; camera: ScreenshotCamera | null };
         captured = project_path;
         const note = registry.spawn([[Name, { name: id }], [registry.handle(noteName), { state: "open" }]]);
         registry.attach(note, root);
         registry.setBlob(note, blob(noteText), utf8(text));
         const context = {
-            entities, camera: cameraSnapshot, screenshot,
+            entities, camera: camera ? noteCamera(registry, camera, sourceOf) : null, screenshot,
             region: { x: region?.x ?? 0, y: region?.y ?? 0, width: screenshot.width, height: screenshot.height },
         };
         const snapshot = JSON.stringify(context, (_key, value) => {
@@ -1172,6 +1185,7 @@ ${srgbSwatch.toString()}
 ${fieldText.toString()}
 ${readField.toString()}
 ${noteEntity.toString()}
+${noteCamera.toString()}
 ${findSource.toString()}
 ${pixelRegion.toString()}
 ${selectedRegion.toString()}
@@ -1207,9 +1221,9 @@ export function load(): void {
     const actions: Action[] = [];
     const submittedUndos: { action: number; source: string; inverse: Invocation }[] = [];
     let dispatchingAction = false;
-    let uiSince = 0;
-    let inputSince = 0;
-    let fileSince = 0;
+    let uiSince: number | "restore" = 0;
+    let inputSince: number | "restore" = 0;
+    let fileSince: number | "restore" = 0;
     let pending: Frame | undefined;
     let history: Change[] = [];
     let tree = "";
@@ -1218,12 +1232,57 @@ export function load(): void {
     let inspectedValues = "";
     let projected = "";
     let catalogVersion: bigint | undefined;
+    let restoreRevision = 0n;
+
+    const discardRestoredEdits = (registry: Pick<RegistryReader, "restoreRevision">) => {
+        const revision = registry.restoreRevision();
+        if (revision === restoreRevision) return;
+        restoreRevision = revision;
+        history = [];
+        submittedUndos.length = 0;
+        pending = undefined;
+        tree = "";
+        inspected = 0;
+        projected = "";
+        catalogVersion = undefined;
+        uiSince = inputSince = fileSince = "restore";
+    };
 
     capability({
         id: "editor.actions",
-        summary: "Returns editor and game tool invocations in execution order.",
+        summary: "Returns a page of editor and game tool invocations in execution order.",
+        description: "Start at `offset` (default 0) and read up to `limit` entries (default 32). Use `next` as the next offset. `total` is the number of invocations, also available with `limit` 0.",
         effects: "read_only",
-    }, () => ({ actions }));
+        args: {
+            type: "object",
+            properties: {
+                offset: { type: "integer", minimum: 0 },
+                limit: { type: "integer", minimum: 0, maximum: 64 },
+            },
+        },
+    }, (cx, args) => {
+        const { offset = 0, limit = 32 } = args ?? {};
+        if (!Number.isSafeInteger(offset) || offset < 0 ||
+            !Number.isInteger(limit) || limit < 0 || limit > 64) {
+            throw new Status("INVALID", "Use a nonnegative offset and a limit from 0 to 64.");
+        }
+        const page: Action[] = [];
+        let bytes = 0;
+        for (let i = offset; i < actions.length && page.length < limit; i++) {
+            const action = actions[i];
+            bytes += utf8(JSON.stringify(action)).length + 1;
+            if (page.length && bytes > (15 << 20)) break;
+            page.push(action);
+        }
+        for (;;) {
+            const end = offset + page.length;
+            const next = limit && end < actions.length ? end : null;
+            const result = { actions: page, total: actions.length, next };
+            if (!page.length || cx.invocationResultFits(result)) return result;
+            if (page.length === 1) throw new Status("FAILED", "This action exceeds the invocation result's byte limit.");
+            page.pop();
+        }
+    });
 
     const invocation = (value: Partial<Invocation> | undefined): Invocation => {
         if (typeof value?.id !== "string" || !value.id.trim() ||
@@ -1232,14 +1291,23 @@ export function load(): void {
         }
         return { id: value.id, args: value.args };
     };
-    const runAction = (cx: CapabilityContext, action: Action) => {
+    const runAction = (cx: CapabilityContext, action: Action, checkSize = false) => {
         if (dispatchingAction) throw new Status("CONFLICT", "An editor action is already running.");
+        action.frame = (cx.get(singleton("luna.core"), Time)?.frame ?? 0n).toString();
+        action.origin = cx.invocationOrigin;
+        if (checkSize && !cx.invocationResultFits({
+            // Leave space for a failure status and for the page cursors as the log grows.
+            actions: [{ ...action, status: -2147483648 }],
+            total: Number.MAX_SAFE_INTEGER, next: Number.MAX_SAFE_INTEGER,
+        })) {
+            throw new Status("INVALID", "This action and its inverse must fit in one invocation result.");
+        }
         dispatchingAction = true;
         let refused = false;
         try {
-            action.origin = cx.invocationOrigin;
             return cx.invoke(action.id, action.args);
         } catch (error) {
+            delete action.inverses;
             if (error instanceof Status) {
                 refused = error.invocationRefused ?? false;
                 action.status = error.status;
@@ -1258,9 +1326,10 @@ export function load(): void {
         return entry && entry.action > (history[history.length - 1]?.action ?? -1) ? entry : undefined;
     };
     const undoSubmitted = (cx: CapabilityContext) => {
+        discardRestoredEdits(cx);
         const entry = submittedUndo();
         if (!entry) throw new Status("NOT_FOUND", "No submitted edit is next to undo.");
-        const value = runAction(cx, { ...entry.inverse, source: entry.source });
+        const value = runAction(cx, { ...entry.inverse, source: entry.source }, true);
         submittedUndos.pop();
         return value;
     };
@@ -1281,15 +1350,16 @@ export function load(): void {
             },
         },
     }, (cx, args) => {
+        discardRestoredEdits(cx);
         const { source, action, inverse } = args ?? {};
         if (typeof source !== "string" || !source.trim()) {
             throw new Status("INVALID", "Supply the name of the submitting tool.");
         }
         const undo = inverse === undefined ? undefined : invocation(inverse);
-        const entry: Action = { ...invocation(action), source };
-        const value = runAction(cx, entry);
+        const entry: Action = { ...invocation(action), source, inverses: undo ? [undo] : undefined };
+        const value = runAction(cx, entry, true);
+        discardRestoredEdits(cx);
         if (undo) {
-            entry.inverses = [undo];
             submittedUndos.push({ action: actions.length - 1, source, inverse: undo });
         }
         return value;
@@ -1341,6 +1411,7 @@ export function load(): void {
         summary: "Applies the inspector's queued update at the invoke boundary.",
         effects: "mutating",
     }, (cx) => {
+        discardRestoredEdits(cx);
         const frame = pending;
         pending = undefined;
         if (!frame) return;
@@ -1375,6 +1446,7 @@ export function load(): void {
 
     system({ name: "luna.editor.update", stage: "update", readsAll: true, run(cx) {
         const registry = cx.registry;
+        discardRestoredEdits(registry);
         const panel = registry.query(selection, Name, UiWindow).find((e) => nameOf(registry, e) === panelName);
         const frame: Frame = { panel: panel ?? 0 };
         const input = registry.events(InputEvent, inputSince);

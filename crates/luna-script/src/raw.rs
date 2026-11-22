@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use luna_abi::status;
 use luna_app::{
     Api, ApiDesc, ApiRegistry, App, Boundary, CapError, CapabilityDesc, InvokeRequest,
-    ModuleContext, READ, SystemAccess, WRITE,
+    InvokeResult, ModuleContext, READ, SystemAccess, WRITE,
 };
 use luna_ecs::{
     BlobId, ChannelId, Commands, Component, ComponentFlags, ComponentId, DeclaredAccess, EcsError,
@@ -951,8 +951,8 @@ impl Scope<'_, '_> {
         Ok(self.reader())
     }
 
-    /// The events of `channel` from `since` on, if the call may read them.
-    pub(crate) fn read_events(&mut self, channel: u32, since: f64) -> Result<Events, Fail> {
+    /// The events of `channel` from `since` on, or from the last exact restore.
+    pub(crate) fn read_events(&mut self, channel: u32, since: Option<f64>) -> Result<Events, Fail> {
         if let Scope::Chunk { access, .. } = self
             && !access.reads_all()
         {
@@ -964,7 +964,9 @@ impl Scope<'_, '_> {
             });
             self.checked(r)?;
         }
-        if !(since >= 0.0 && since.fract() == 0.0) {
+        if let Some(since) = since
+            && !(since >= 0.0 && since.fract() == 0.0)
+        {
             return Err(invalid(format!("{since} is not an event cursor")));
         }
         let registry = self.reader();
@@ -974,9 +976,12 @@ impl Scope<'_, '_> {
             .ok_or_else(|| (status::NOT_FOUND, format!("no channel {channel}")))?
             .record
             .size;
-        let mut cursor = EventCursor {
-            channel: ch,
-            next: since as u64,
+        let mut cursor = match since {
+            Some(since) => EventCursor {
+                channel: ch,
+                next: since as u64,
+            },
+            None => registry.restored_channel_cursor(ch),
         };
         let events = match registry.read_events(&mut cursor) {
             Ok(events) => events,
@@ -1562,6 +1567,8 @@ pub(crate) enum Raw {
     I18nLanguage,
     I18nLanguages,
     I18nSetLanguage,
+    RestoreRevision,
+    InvocationResultFits,
 }
 
 /// A raw function as an engine binds it: `raw.<name>(args)` in the runtime.
@@ -1722,7 +1729,7 @@ pub(crate) const RAW: &[RawFn] = &[
     f("step", Raw::Step, &[Num, Num]),
     f("violation", Raw::Violation, &[Text]),
     f("read_component", Raw::ReadComponent, &[Num, Num, Bytes]),
-    f("read_events", Raw::ReadEvents, &[Num, Num]),
+    f("read_events", Raw::ReadEvents, &[Num, Num, Num]),
     f("read_blob", Raw::ReadBlob, &[Num, Num]),
     f("components", Raw::Components, &[Num]),
     f("describe_handle", Raw::DescribeHandle, &[Text, Num]),
@@ -1755,6 +1762,8 @@ pub(crate) const RAW: &[RawFn] = &[
     f("i18n_language", Raw::I18nLanguage, &[]),
     f("i18n_languages", Raw::I18nLanguages, &[]),
     f("i18n_set_language", Raw::I18nSetLanguage, &[Text]),
+    f("restore_revision", Raw::RestoreRevision, &[]),
+    f("invocation_result_fits", Raw::InvocationResultFits, &[Text]),
 ];
 
 impl Shared {
@@ -1906,7 +1915,10 @@ impl Shared {
                 let (e, id, out) = (e.num(), id.u32(), out.get_mut());
                 Ret::Num(self.num(|sc| sc.read_component(e, id, out)))
             }
-            Raw::ReadEvents => self.ret(|sc| sc.read_events(a[0].u32(), a[1].num()), Ret::Events),
+            Raw::ReadEvents => self.ret(
+                |sc| sc.read_events(a[0].u32(), (a[2].num() == 0.0).then(|| a[1].num())),
+                Ret::Events,
+            ),
             Raw::ReadBlob => self.ret(|sc| sc.read_blob(a[0].num(), a[1].u32()), Ret::Bytes),
             Raw::Spawn => {
                 let ids = match &a[0] {
@@ -2045,6 +2057,20 @@ impl Shared {
                 Ret::Text,
             ),
             Raw::I18nSetLanguage => self.ret(|sc| sc.i18n_set_language(a[0].text()), Ret::Text),
+            Raw::RestoreRevision => self.ret(
+                |sc| Ok(sc.reader().restore_revision().to_string()),
+                Ret::Text,
+            ),
+            Raw::InvocationResultFits => num(&|sc| {
+                let registry = sc.reader();
+                let limit = registry
+                    .channel_id(InvokeResult::NAME)
+                    .and_then(|id| registry.channel_desc(id))
+                    .ok_or_else(|| phase("invocationResultFits()"))?
+                    .payload_bytes as usize;
+                let result = parse(a[0].text())?;
+                Ok(f64::from(u8::from(result.to_string().len() <= limit)))
+            }),
         }
     }
 

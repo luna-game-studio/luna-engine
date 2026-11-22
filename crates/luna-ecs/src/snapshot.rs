@@ -843,6 +843,10 @@ impl Registry {
             }
         }
         self.drop_change_logs();
+        self.event_tails_at_restore.clear();
+        self.event_tails_at_restore
+            .extend(self.channels.iter().map(|channel| channel.end()));
+        self.restore_revision = self.restore_revision.wrapping_add(1);
         Ok(())
     }
 

@@ -1279,6 +1279,31 @@ fn a_scene_opened_by_path_keeps_its_file_revision_after_another_load() {
     assert_eq!(read(&root, path), edited);
 }
 
+#[cfg(unix)]
+#[test]
+fn saving_a_stale_scene_through_a_new_symlink_preserves_the_disk_edit() {
+    let path = "crate.scene";
+    let alias = "alias.scene";
+    let root = project("stale-scene-symlink", &[(path, COMMENTED)]);
+    let mut app = app(&root);
+    let tree = crate_tree(&mut app);
+    let edited = COMMENTED.replace("[1, 0, 0]", "[24, 0, 0]");
+    std::fs::write(root.join(path), &edited).unwrap();
+    std::os::unix::fs::symlink(path, root.join(alias)).unwrap();
+
+    let saved = app.invoke(
+        "scene.save",
+        json!({ "root": tree.to_bits(), "path": alias }),
+    );
+    assert_eq!(read(&root, path), edited);
+    assert_eq!(saved.unwrap_err().status(), status::CONFLICT);
+    assert!(root.join(alias).is_symlink());
+
+    save_to(&mut app, tree, "copy.scene");
+    assert!(root.join("copy.scene").is_file());
+    assert_eq!(read(&root, path), edited);
+}
+
 #[test]
 fn a_stale_expected_hash_refuses_asset_saves_and_a_fresh_hash_allows_them() {
     let path = "crate.scene";

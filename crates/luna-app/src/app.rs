@@ -91,7 +91,7 @@ pub struct App {
     _invoke_tags: Arc<AtomicU64>,
     /// The allowed areas of each sandboxed caller in the current capability call stack.
     sandbox_invocations: Vec<Vec<String>>,
-    eval_running: bool,
+    eval_depth: u8,
 }
 
 impl Default for App {
@@ -161,7 +161,7 @@ impl App {
             invoke_origin: None,
             _invoke_tags: crate::invoke::tags(),
             sandbox_invocations: Vec::new(),
-            eval_running: false,
+            eval_depth: 0,
         };
         app.apis.publish(&app.registry);
         crate::invoke::TAGS.set(&app.registry, &app._invoke_tags);
@@ -827,7 +827,7 @@ impl App {
         if !cleanup.is_empty() {
             let module = rec.manifest.name.clone();
             for (id, args) in cleanup {
-                if let Err(why) = self.invoke_from(&id, args, Some(module.clone())) {
+                if let Err(why) = self.invoke_from(&id, args, Some(module.clone()), true) {
                     eprintln!("module `{module}` unload invoking `{id}` failed: {why}");
                 }
             }
@@ -952,7 +952,7 @@ impl App {
         areas: Option<&[String]>,
     ) -> Result<Value, CapError> {
         let invoke = |app: &mut App| {
-            let mut result = app.invoke_with_grants(id, args, areas);
+            let mut result = app.invoke_with_grants(id, args, areas, false);
             app.capabilities.for_scripts(id, &mut result);
             result
         };
@@ -970,15 +970,16 @@ impl App {
     /// Runs the capability `id` with JSON arguments. A handler that panics faults its module
     /// and returns [`CapError::Panic`]; an error it returns does not.
     pub fn invoke(&mut self, id: &str, args: Value) -> Result<Value, CapError> {
-        self.invoke_with_grants(id, args, None)
+        self.invoke_with_grants(id, args, None, false)
             .map_err(CapError::without_invocation_context)
     }
 
-    fn invoke_with_grants(
+    pub(crate) fn invoke_with_grants(
         &mut self,
         id: &str,
         args: Value,
         areas: Option<&[String]>,
+        from_unload: bool,
     ) -> Result<Value, CapError> {
         let target = self.capabilities.handler(id);
         let canonical = target.as_ref().map_or(id, |(d, _)| d.id.as_str());
@@ -990,7 +991,8 @@ impl App {
                     "a sandboxed module may not invoke `script.eval`".into(),
                 ));
             }
-            if self.eval_running {
+            // Run an unload's cleanup while its dependencies still serve capabilities.
+            if self.eval_depth != 0 && !(from_unload && self.eval_depth == 1) {
                 return Err(denied("script.eval does not invoke `script.eval`".into()));
             }
         }
@@ -1021,10 +1023,10 @@ impl App {
         if let Some(areas) = areas {
             self.sandbox_invocations.push(areas.to_vec());
         }
-        let was_evaluating = self.eval_running;
-        self.eval_running |= is_eval;
+        let eval_depth = self.eval_depth;
+        self.eval_depth += u8::from(is_eval);
         let r = catch_unwind(AssertUnwindSafe(|| handler(self, args)));
-        self.eval_running = was_evaluating;
+        self.eval_depth = eval_depth;
         self.sandbox_invocations.truncate(sandbox_depth);
         if !outer {
             self.registry.end_run();

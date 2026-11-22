@@ -1647,7 +1647,7 @@ impl HostScope for Call<'_> {
     }
 
     fn read_events(&mut self, channel: u32, since: u64) -> Result<(Vec<u8>, u64), i32> {
-        let e = self.on(|sc| sc.read_events(channel, since as f64))?;
+        let e = self.on(|sc| sc.read_events(channel, Some(since as f64)))?;
         let number = |b: &[u8]| f64::from_ne_bytes(b.try_into().expect("eight bytes"));
         let offset = |k: usize| {
             let b = &e.offsets[4 * k..4 * k + 4];

@@ -455,15 +455,40 @@ impl Database {
         tree: Option<Entity>,
         hash: u128,
     ) {
-        let revision = self.revisions.entry(path.to_string()).or_default();
-        revision.hash = hash;
+        let target = self.revision_path(path);
+        let paths = std::iter::once(path).chain(target.as_deref().filter(|&p| p != path));
+        for path in paths.clone() {
+            let revision = self.revisions.entry(path.to_string()).or_default();
+            revision.hash = hash;
+            if let Some(tree) = tree {
+                revision.trees.retain(|&e| registry.contains(e));
+                revision.trees.insert(tree);
+            }
+        }
         if let Some(tree) = tree {
-            revision.trees.retain(|&e| registry.contains(e));
-            revision.trees.insert(tree);
             revise_tree(registry, tree, |r| {
-                r.insert(path.to_string(), hash);
+                r.extend(paths.map(|p| (p.to_string(), hash)));
             });
         }
+    }
+
+    fn canonical_file(&self, path: &str) -> Option<PathBuf> {
+        let file = Assets::new(&self.root).resolve(path).ok()?;
+        Path::new(&file).canonicalize().ok()
+    }
+
+    /// Keeps the real file's name in revision records even when it was opened through an alias.
+    fn revision_path(&self, path: &str) -> Option<String> {
+        let root = if self.root.is_empty() {
+            "."
+        } else {
+            &self.root
+        };
+        let root = Path::new(root).canonicalize().ok()?;
+        let file = self.canonical_file(path)?;
+        let relative = file.strip_prefix(root).ok()?;
+        let names: Option<Vec<_>> = relative.iter().map(|part| part.to_str()).collect();
+        Some(names?.join("/"))
     }
 
     pub(crate) fn remember_scene(
@@ -578,8 +603,22 @@ impl Database {
         expected_hash: Option<u128>,
     ) -> Result<Option<Vec<u8>>, CapError> {
         let before = self.read_existing(path)?;
-        let revision = self.revisions.get(path);
-        let tree_hash = tree.and_then(|e| tree_revisions(registry, e).get(path).copied());
+        let target = before.as_ref().and_then(|_| self.revision_path(path));
+        let paths = target.as_deref().into_iter().chain(std::iter::once(path));
+        let revision = paths.clone().find_map(|p| self.revisions.get(p));
+        let tree_hash = tree.and_then(|e| {
+            let revisions = tree_revisions(registry, e);
+            paths
+                .clone()
+                .find_map(|p| revisions.get(p).copied())
+                .or_else(|| {
+                    // Older snapshots may have recorded only the alias they were loaded through.
+                    let file = self.canonical_file(path)?;
+                    revisions.iter().find_map(|(p, &h)| {
+                        (self.canonical_file(p).as_ref() == Some(&file)).then_some(h)
+                    })
+                })
+        });
         let missing_tree_hash = tree_hash.is_none()
             && tree.is_some_and(|e| revision.is_some_and(|r| r.trees.contains(&e)));
         let base = tree_hash
