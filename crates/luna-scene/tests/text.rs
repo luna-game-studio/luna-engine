@@ -226,6 +226,11 @@ fn a_scene_file_reads_into_the_same_tree_as_its_json_form() {
         ],
     });
     let from_json = load_json(&mut app, sent.clone()).unwrap();
+    assert_eq!(
+        luna_scene::save(&app.registry, from_file).unwrap(),
+        luna_scene::save(&app.registry, from_json).unwrap(),
+        "the file's save revision does not become part of the binary scene",
+    );
     for root in [from_file, from_json] {
         let w = &app.registry;
         let slab = w.children(root).next().unwrap();

@@ -1077,6 +1077,40 @@ fn a_changed_source_is_reimported_by_the_watch_system() {
     assert_eq!(runs(&app), 2, "nothing changed since");
 }
 
+#[test]
+fn an_import_description_save_refuses_an_external_edit_until_the_watch_reads_it() {
+    let source = "a.txt";
+    let path = "a.txt.import";
+    let original = description("w84e430t70", "");
+    let root = project(
+        "save-import-description",
+        &[(source, "hello"), (path, &original)],
+    );
+    let mut app = app(&root);
+    import(&mut app, source).unwrap();
+
+    let edited = format!("# A comment added outside the engine.\n{original}");
+    write(&root, &[(path, &edited)]);
+    let result = app.invoke("asset.save", json!({ "path": path, "text": original }));
+    assert_eq!(std::fs::read_to_string(root.join(path)).unwrap(), edited);
+    assert_eq!(result.unwrap_err().status(), status::CONFLICT);
+
+    let assets = app.registry.find_singleton(ASSETS).unwrap();
+    app.registry
+        .get_mut::<AssetSettings>(assets)
+        .unwrap()
+        .watch_ms = 1;
+    app.update();
+    app.invoke("asset.save", json!({ "path": path, "text": edited }))
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(root.join(path)).unwrap(), edited);
+    assert_eq!(
+        runs(&app),
+        1,
+        "the comment left the imported asset up to date"
+    );
+}
+
 /// What the watch system costs the frame while it is off. Gated in release builds:
 /// `taskset -c 0-11 cargo test --release -p luna-scene --test assets -- --ignored --nocapture`.
 #[test]
