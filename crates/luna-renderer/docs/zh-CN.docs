@@ -405,7 +405,7 @@ examples.1.title = "把世界原点投影到主视图"
 source = "0c9b4ef4a57fca4d"
 
 ["luna-renderer::RenderPick"]
-summary = "从相机的可见性缓冲区拾取像素。不透明网格和遮罩网格会写入该缓冲区。"
+summary = "请求渲染视图中指定像素处的可见实体。"
 details = '''
 `camera` 可设为参与渲染的相机，留空则使用主视图。`point` 以视图输出图像的左上角为原点，单位是像素。像素中心的坐标是半整数。原生构建会在下一帧处理请求，在同一实体上写入 `luna-renderer::RenderPickResult`。
 '''
@@ -420,7 +420,7 @@ details = '''
 source = "2b459b2c72816d59"
 
 ["luna-renderer::Highlight"]
-summary = "沿不透明网格或遮罩网格的可见像素绘制描边。"
+summary = "沿可见网格实例的轮廓绘制彩色描边。"
 details = '''
 把这个组件加到网格实体上。渲染器在光照视图中沿该网格的可见轮廓描边。`color` 使用线性 RGBA。透明度为 0 时隐藏描边。这个组件是临时数据。
 '''

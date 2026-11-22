@@ -131,10 +131,9 @@ params.args = "作为 args 传给代码段的 JSON。默认为 null。"
 params.timeout_ms = "原生 V8 的执行时限，单位为毫秒。"
 params.memory_mb = "源码解析预算和原生 V8 的堆限制，单位为 MiB。"
 examples.1.title = "统计实体数量"
-examples.2.title = "通过契约模块读取组件"
+examples.2.title = "读取参数指定的组件"
 examples.3.title = "生成一个实体并读回"
-examples.4.title = "读取参数指定的组件"
-source = "77127d2aada5739c"
+source = "1cd13eb7683817b0"
 
 ["script.list"]
 title = "列出脚本模块"
