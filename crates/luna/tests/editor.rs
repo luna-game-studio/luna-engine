@@ -74,6 +74,34 @@ fn eval(app: &mut App, code: &str, args: Value) -> Value {
         .clone()
 }
 
+#[test]
+fn script_eval_reads_the_symbols_of_a_file_backed_asset() {
+    let (mut app, _) = fixture_with(
+        "asset-symbols",
+        &[("other.scene", "[scene]\nid = \"6jcsb9g1a3\"\n")],
+    );
+    let asset = luna::luna_scene::load_path(&mut app.registry, "other.scene").unwrap();
+    assert_eq!(
+        app.registry
+            .get::<luna::luna_scene::Asset>(asset)
+            .unwrap()
+            .importer,
+        u32::MAX
+    );
+    assert_eq!(
+        eval(
+            &mut app,
+            r#"
+            import { Asset } from "luna.assets";
+            const { kind, importer } = luna.registry.get(args, Asset);
+            return [kind, importer];
+            "#,
+            json!(asset.to_bits()),
+        ),
+        json!(["scene", ""]),
+    );
+}
+
 fn selection(app: &mut App) -> u64 {
     eval(
         app,
@@ -516,7 +544,7 @@ fn a_queued_pop_out_does_not_change_a_window_replaced_at_the_same_boundary() {
                 import { Name } from "luna.scene";
                 const Selection = luna.registry.handle("luna-editor::Selection");
                 luna.registry.remove(args, Selection);
-                luna.registry.set(args, Name, { name: luna.registry.symbol("game.window") });
+                luna.registry.set(args, Name, { name: "game.window" });
             "#,
             "args": panel.to_bits()
         }),
@@ -543,12 +571,12 @@ fn a_button_with_the_same_name_in_another_window_does_not_control_the_editor() {
         import { Name } from "luna.scene";
         import { UiKind, UiPlace, UiWindow } from "luna.ui";
         const window = luna.registry.spawn([
-            [UiKind, { kind: luna.registry.symbol("window") }],
+            [UiKind, { kind: "window" }],
             [UiWindow, { position: [400, 72], size: [272, 152] }],
         ]);
         const button = luna.registry.spawn([
-            [Name, { name: luna.registry.symbol(args) }],
-            [UiKind, { kind: luna.registry.symbol("button") }],
+            [Name, { name: args }],
+            [UiKind, { kind: "button" }],
             [UiPlace, { offsets: [12, 96, 260, 140] }],
         ]);
         luna.registry.attach(button, window);

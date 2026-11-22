@@ -103,7 +103,7 @@ export function load() {
   system({ name: "grow.write", query: { write: [X] }, blobWrites: [big], run(chunk) {
     const x = chunk.write(X);
     for (let i = 0; i < chunk.len; i++) {
-      if (i === chunk.len >> 1) chunk.commands.setBlob(chunk.entity(i), big, new Uint8Array(64 << 20));
+      if (i === chunk.len >> 1) chunk.setBlob(chunk.entity(i), big, new Uint8Array(64 << 20));
       x.setX(i, x.x(i) + 1);
     }
   }});
@@ -143,7 +143,7 @@ export function load() {
       }
     } });
   capability({ id: "check_u.blob.set", effects: "mutating", summary: "Gives an entity a 5-byte blob.",
-    args: { entity: "entity" } }, (cx, { entity }) => { cx.commands.setBlob(entity, b, new Uint8Array(5)); return {}; });
+    args: { entity: "entity" } }, (cx, { entity }) => { cx.setBlob(entity, b, new Uint8Array(5)); return {}; });
 }
 "#;
 

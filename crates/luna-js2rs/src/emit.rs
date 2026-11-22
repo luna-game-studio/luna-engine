@@ -291,6 +291,7 @@ fn uses_cx(e: &Expr) -> bool {
         | E::Script { .. }
         | E::Rust { .. }
         | E::Get { .. }
+        | E::HasTag { .. }
         | E::Api { .. }
         | E::Spawn { .. } => true,
         E::Num(_)
@@ -781,6 +782,7 @@ impl Em<'_, '_> {
                         entity,
                         handle,
                         record,
+                        fields,
                     } => {
                         let mut ops = [
                             (uses_cx(entity), self.num(entity)),
@@ -788,7 +790,13 @@ impl Em<'_, '_> {
                         ];
                         let lets = self.hoist(&mut ops);
                         let [(_, e), (_, r)] = ops;
-                        format!("{lets}cx.insert({site}, {e}, cap.{handle}, rt::bytes(&{r}))")
+                        if let Some(fields) = fields {
+                            format!(
+                                "{lets}cx.set({site}, {e}, cap.{handle}, &{fields:?}, rt::bytes(&{r}))"
+                            )
+                        } else {
+                            format!("{lets}cx.insert({site}, {e}, cap.{handle}, rt::bytes(&{r}))")
+                        }
                     }
                     Cmd::Remove { entity, handle } => {
                         let mut ops = [(uses_cx(entity), self.num(entity))];
@@ -1137,6 +1145,12 @@ impl Em<'_, '_> {
                     lets,
                     format!("cx.read::<{rust}>({site}, {e}, cap.{handle})?"),
                 )
+            }
+            E::HasTag { site, entity, tag } => {
+                let mut ops = [(uses_cx(entity), self.num(entity))];
+                let lets = self.hoist(&mut ops);
+                let [(_, e)] = ops;
+                block(lets, format!("cx.has_tag({site}, {e}, {tag:?})?"))
             }
             E::Api {
                 site,

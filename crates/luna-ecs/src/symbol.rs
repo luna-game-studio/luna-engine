@@ -6,6 +6,10 @@ use crate::{Entity, Registry};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Symbol(pub u32);
 
+impl Symbol {
+    pub(crate) const PROVISIONAL: u32 = 1 << 31;
+}
+
 /// The bytes a Registry keeps for one name of its symbol table or of its blobs: the name twice
 /// (in id order and by name) and its entries.
 pub fn name_size(name: &str) -> usize {
@@ -35,6 +39,10 @@ impl Registry {
         }
         let parent = name.rsplit_once('.').map(|(p, _)| self.intern(p));
         let t = &mut self.symbols;
+        assert!(
+            t.names.len() < Symbol::PROVISIONAL as usize,
+            "symbol table is full"
+        );
         let s = Symbol(t.names.len() as u32);
         t.names.push(name.to_string());
         t.parents.push(parent);

@@ -44,7 +44,7 @@ function load() {
     if (!(count >= 1 && count <= 1e4)) throw new Status("INVALID", "`count` must be 1 to 10000");
     const entities = [];
     for (let i = 0; i < count; i++) {
-      entities.push(cx.commands.spawn([[Counter, { value: 0 }], [Scaled, { value: 0 }]]));
+      entities.push(cx.spawn([[Counter, { value: 0 }], [Scaled, { value: 0 }]]));
     }
     return { entities };
   });
@@ -55,7 +55,7 @@ function load() {
     args: { gain: "integer" },
     examples: [{ args: { gain: 3 }, note: "triple the scaled values" }]
   }, (cx, { gain }) => {
-    cx.commands.insert(input, Gain, { value: gain });
+    cx.insert(input, Gain, { value: gain });
     return { gain };
   });
   capability({
@@ -65,7 +65,7 @@ function load() {
     examples: [{ args: {}, note: "read the gain" }]
   }, (cx) => {
     var _a, _b;
-    return { gain: (_b = (_a = cx.registry.get(input, Gain)) == null ? void 0 : _a.value) != null ? _b : 1 };
+    return { gain: (_b = (_a = cx.get(input, Gain)) == null ? void 0 : _a.value) != null ? _b : 1 };
   });
 }
 export {

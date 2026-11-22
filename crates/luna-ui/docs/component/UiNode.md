@@ -7,13 +7,12 @@ summary = "Marks a UI node and holds its `flags` (1 top level, 2 part); its link
 
 ```eval
 import { UiKind, UiNode, UiRoot } from "luna.ui";
-import { Hierarchy } from "luna.core";
 const screen = luna.registry.query(UiRoot, UiNode)[0];
-const box = luna.registry.spawn([[UiKind, { kind: luna.registry.symbol("vbox") }]]);
-const label = luna.registry.spawn([[UiKind, { kind: luna.registry.symbol("label") }]]);
+const box = luna.registry.spawn([[UiKind, { kind: "vbox" }]]);
+const label = luna.registry.spawn([[UiKind, { kind: "label" }]]);
 luna.registry.attach(box, screen);
 luna.registry.attach(label, box);
-const button = luna.registry.spawn([[UiKind, { kind: luna.registry.symbol("button") }]]);
+const button = luna.registry.spawn([[UiKind, { kind: "button" }]]);
 luna.registry.attach(button, box, label);
-return luna.registry.get(box, Hierarchy).first_child === button;
+return luna.registry.children(box)[0] === button;
 ```

@@ -158,10 +158,10 @@ fn every_send_and_insert_starts_from_the_defaults() {
                 const e = chunk.entity(i);
                 if (v.value(i) === 0) {
                   chunk.send(Seen, { a: 7, b: [8, 9], who: e });
-                  chunk.commands.insert(e, C, { a: 7, b: [8, 9] });
+                  chunk.insert(e, C, { a: 7, b: [8, 9] });
                 } else {
                   chunk.send(Seen, {});
-                  chunk.commands.insert(e, C, {});
+                  chunk.insert(e, C, {});
                 }
               }
             }});
@@ -223,12 +223,12 @@ fn commands_spawn_insert_remove_despawn() {
             for (let i = 0; i < chunk.len; i++) {
               const e = chunk.entity(i);
               switch (r.value(i)) {
-                case 0: chunk.commands.despawn(e); break;
-                case 1: chunk.commands.insert(e, C, { value: 7 }); break;
-                case 2: chunk.commands.remove(e, D); break;
+                case 0: chunk.despawn(e); break;
+                case 1: chunk.insert(e, C, { value: 7 }); break;
+                case 2: chunk.remove(e, D); break;
                 case 3: {
-                  const made = chunk.commands.spawn([[C, {}], [D, { value: 9 }]]);
-                  chunk.commands.insert(e, Made, { e: made });
+                  const made = chunk.spawn([[C, {}], [D, { value: 9 }]]);
+                  chunk.insert(e, Made, { e: made });
                 }
               }
             }

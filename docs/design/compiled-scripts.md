@@ -54,8 +54,8 @@ Anything not listed runs interpreted, reported. The subset grows by slice; nothi
 | Construct | Compiles from | Notes |
 |---|---|---|
 | numbers, booleans, `const`/`let` locals, `if`, `for`, `while`, `do`, `break`, `continue`, `return`, `?:`, `&&`, `\|\|`, `??`, optional chaining on luna results | T2 | numbers are f64 with refinements (§2.2) |
-| views (`chunk.read`/`write`), `chunk.len`/`dt`/`step`/`entity`, `chunk.get`, `cx.registry.get`, `chunk.events` and its accessors, `chunk.blob` | T2 | columns as typed slices; rows in range by construction |
-| `commands.*`, `chunk.send`, `cx.send` with record literals | T2 | encoded by the layout |
+| views (`chunk.read`/`write`), `chunk.len`/`dt`/`step`/`entity`, `chunk.get`, `cx.get`, `chunk.events` and its accessors, `chunk.blob` | T2 | columns as typed slices; rows in range by construction |
+| `spawn`, `insert` and `send` with numeric records, `set` with a numeric field literal | T2 | encoded by the layout |
 | API calls through `api.use` wrappers; API entries and capability handlers whose input and output are records of scalars | T2 | typed by the API description and the capability's `args` |
 | `Math.*` (all of it, transcendentals through `libm`), `Number.isInteger` and the Number constants | T2 | §3.2 |
 | helpers: module functions called with scalars and records that are not mutated | T2 | monomorphic; §2.2 |
@@ -98,7 +98,7 @@ With T4, every callback and helper of luna's example modules (`counter`, `orbit`
 
 **What annotations do.** They are erased, as today. An annotation that disagrees with luna's type is a warning (`shop.ts:47:13: 'h' is annotated string, luna says Health | undefined`), since it is almost always a bug; it never changes the type.
 
-**Unsound constructs.** `any`, `as`, `!` and an index the typer cannot prove keep the function interpreted, unless luna's declarations prove the claim: `cx.commands!` in an entry its API description marks `exclusive`, where `commands` always exists (turret's `reload`), compiles with no check.
+**Unsound constructs.** `any`, `as`, `!` and an index the typer cannot prove keep the function interpreted, unless luna's declarations prove the claim.
 
 ### 2.3 Rejected in every form
 
@@ -255,13 +255,13 @@ fn f2(cx: &mut rt::Call, chunk: &rt::Chunk, cap: &Captures2) -> Result<(), rt::F
 - **Names.** A local is `l_` and its name escaped (`_` as `__`, `$` as `_S`); a field or capture is its escaped name, with `_` after a Rust keyword. Escaping keeps distinct names distinct (`v$` and `vS` are `l_v_S` and `l_vS`), and no name the emitted code makes up starts with `l_`, so a TypeScript local named `t0`, `f0_clamp`, `Some` or `cap` shadows nothing.
 - **Narrowing.** `if (x === undefined) <leaves>` and `x == null` narrow an optional value to defined after the `if`. `if (!x) <leaves>` does so for an optional record; for an optional number or boolean it also tests that the value is truthy (`x.filter(…)` in Rust), since `!0`, `!NaN` and `!false` hold.
 - **The context's borrows.** Every host call and helper call takes `cx` mutably, so a call whose operand calls one too (`lerp(a, b, clamp(t, 0, 1))`, `chunk.send(Hit, { at: clamp(s, 0, 1) })`, `f(chunk.get(e, P)?.x ?? 0)`) binds each of its operands to a temporary first, in source order, which keeps the evaluation order.
-- **Entity arguments** of host calls (`chunk.get`, `cx.registry.get`, `insert`, `remove`, `despawn`, `attach`, `detach`) are checked as the interpreted call checks them, a whole number above 0 and below 2^53, and anything else fails the call with `INVALID "<x> is not an entity"` (`e + 0.5`, `NaN`, `-1`, `0`); only a store into an entity field wraps the number as a typed array does.
-- **Records as results.** A handler that returns a component or an API record (`return cx.registry.get(e, Pose)` after narrowing) writes it field by field as the description's `record` describes it: an entity as its number, `f32` widened, as the interpreter reads them. One with an array or a 64-bit field runs interpreted (`construct`): the boundary has no arrays, and the interpreter's BigInt does not become JSON.
+- **Entity arguments** of host calls (`chunk.get`, `cx.get`, `insert`, `remove`, `despawn`, `attach`, `detach`) are checked as the interpreted call checks them, a whole number above 0 and below 2^53, and anything else fails the call with `INVALID "<x> is not an entity"` (`e + 0.5`, `NaN`, `-1`, `0`); only a store into an entity field wraps the number as a typed array does.
+- **Records as results.** A handler that returns a component or an API record (`return cx.get(e, Pose)` after narrowing) writes it field by field as the description's `record` describes it: an entity as its number, `f32` widened, as the interpreter reads them. One with an array or a 64-bit field runs interpreted (`construct`): the boundary has no arrays, and the interpreter's BigInt does not become JSON.
 - **Recursion stays interpreted.** A helper that calls itself, directly or through other functions, runs interpreted (`construct`, "calls itself"): compiled, its recursion would use the native stack, which nothing bounds, and a deep one would abort the process (on a pool thread too) where QuickJS-NG faults the module with `RangeError: Maximum call stack size exceeded`. A depth counter in `rt::Call` was not taken: it would fault at a count of calls, where QuickJS-NG's limit is bytes of the C stack, so the two forms would disagree for every depth between the two limits. Cycles are found among the calls typing records; their helpers are refused and the module is typed again until no cycle is left. A compiled caller that enters such a recursion faults with the same status and message, but the frame the error names first can be a call earlier or later, since QuickJS-NG's limit counts the compiled caller's native frames too.
 - **Not compiled yet** (reason `construct`, each a later slice): `chunk.events` and `chunk.blob` (no example module uses them; T4 with arrays), strings outside a `throw`'s message (so a `console` log keeps its function interpreted), `switch`, `try`, `for … of`, closures, arrays and spread. An API call's output is a copy in compiled code where the wrapper hands every call of an entry the same object, so a function calls each entry at most once and calls no module function besides; inputs are object literals. Optional chaining reads one field of an optional record.
 - **API entries compile.** The description gains the kind `api_entry` (`params: ["cx"]`, `result: "void"`): the host passes the context's slot and the input record's bytes and takes the output record's bytes. The transform tags them as methods (`__luna_methods`); `api.provide` hands the tags to `raw.provide_api`, and `Host::serve` runs a linked entry from the library. `api.use`'s wrappers are captured by their handle, which `luna.js` keeps per wrapper. `HostScope` gains `api_call`, `attach` and `detach` for compiled calls.
 - **Helpers** are typed by every call luna typed, from a compiled caller or not (a caller interpreted for another reason still passes the types luna gave its arguments), joined: numbers to `num`, an `exclusive` entry's context with a `chunk` entry's to the `chunk` one. A helper no typed call reaches runs interpreted (`construct`). A helper that takes or returns a record has no checked entry (records do not cross T1's entries) and is reached from compiled code only. A trampoline target is called with one signature: the description names an interpreted function once, so a second call with other argument types keeps its caller interpreted.
-- **`as` and `!`.** `as any` and `as unknown` are `unsound`; `as T` that agrees with luna's type, and `as const`, change nothing. `!` is `unsound` unless luna proves it: `cx.commands!` in an `exclusive` entry, or a value luna knows is never undefined.
+- **`as` and `!`.** `as any` and `as unknown` are `unsound`; `as T` that agrees with luna's type, and `as const`, change nothing. `!` is `unsound` unless luna proves it the value is present.
 - **`eval` and `Function`** of the globals (a module's own binding of that name is not) fail the build and the load with `file:line:column`, in every program `Program::build` reads: modules, test files and `script.eval`'s code, compiled or not. That is acceptable because the runtime prunes both globals on every backend before any module code runs, so such a call could never succeed in any program: the refusal only moves the error from the call to the load, with the call's position, before a `script.eval` snippet has run half its effects. The one program that loaded before and does not now names them only on a path that never runs.
 - **Ships compiled** is "a library is named for the module" (`add_library`, or the check below) until the project's `form` (§7.1). `**=` becomes `Math.pow` for a variable or a property of one; any other target is a load error in such a module.
 - **`check_script_module`** runs every interpreted check and test with `luna.math` (on every backend), builds the library, runs `check_module`, `check_docs` and `check_capabilities` with it on QuickJS-NG, and runs each test on QuickJS-NG in both forms, comparing its result (the message and the first position), the hash of the Registry's snapshot with its channels (the events) without the host's own blobs, and the module's state. The library is linked through a thread-local the check sets, not the `LIBRARIES` blob, since `make_app` loads the module. `turret` gained `turret.test.ts` (its `aim`, `state` and `reload` through the API), so its comparison compares something.
@@ -297,7 +297,7 @@ A linked function that interpreted code may call (a helper, an export, an API en
 function turret(cx, e) {
   const r = __luna_enter(4, cx, e);   // the compiled body, or __luna_miss
   if (r !== __luna_miss) return r;
-  const t = cx.registry.get(e, Turret);
+  const t = cx.get(e, Turret);
   if (!t) throw new Status("NOT_FOUND", `entity ${e} is not a turret`);
   return t;
 }
@@ -428,7 +428,7 @@ Appended, `since: 6`:
 
 | Host function | Valid during | Purpose |
 |---|---|---|
-| `spawn_entity(run, ids, count, data, data_len, out_entity: *mut u64)` | run_chunk / invoke | deferred spawn that returns the reserved entity, as `commands.spawn` does; `data_len` other than the components' sizes is `INVALID` |
+| `spawn_entity(run, ids, count, data, data_len, out_entity: *mut u64)` | run_chunk / invoke | deferred spawn that returns the reserved entity, as `chunk.spawn` or `cx.spawn` does; `data_len` other than the components' sizes is `INVALID` |
 | `chunk_time(run, out_dt: *mut f64, out_step: *mut u64)` | run_chunk | `chunk.dt` and `chunk.step`: `FixedTime` in the fixed stage, else `Time` and the frame count |
 | `closure(run, out_ptr: *mut *const u8, out_len: *mut u32)` | run_chunk / invoke | the capture record of the callback this call runs |
 | `cells(run, out_ptr: *mut *mut u8)` | run_chunk / invoke | the module's cell block |

@@ -45,7 +45,7 @@ export function load() {
           p.setX(i, x - 2);
           m.setN(i, m.n(i) + 1);
           chunk.send(Wrapped, { who: chunk.entity(i), x });
-          if (m.n(i) % 4 === 0) chunk.commands.spawn([[Born, { x }]]);
+          if (m.n(i) % 4 === 0) chunk.spawn([[Born, { x }]]);
         }
       }
     }});
@@ -260,7 +260,7 @@ fn a_throw_in_a_parallel_chunk_faults_the_module_and_applies_none_of_its_command
                 writes: [Born], run(chunk) {
                   const c = chunk.read(C);
                   for (let i = 0; i < chunk.len; i++) {
-                    chunk.commands.spawn([[Born, { v: 1 }]]);
+                    chunk.spawn([[Born, { v: 1 }]]);
                     if (c.v(i) === 7) throw new Error("row seven");
                   }
                 }});

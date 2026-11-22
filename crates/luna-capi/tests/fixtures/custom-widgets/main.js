@@ -12,11 +12,11 @@ const ClickCount = component("game.js_widget::ClickCount", {
 
 export function load() {
   const ui = api.use("luna.ui.api.v1");
-  const badge = symbol("game.js_widget.badge");
+  const badge = "game.js_widget.badge";
   const input = symbol("input"), pressed = symbol("pressed");
-  const button = symbol("button"), control = symbol("control"), activate = symbol("activate");
-  const custom = symbol("js.clicked"), composed = symbol("js.assembled.clicked");
-  const changed = symbol("js.count_changed"), fontSize = symbol("font_size");
+  const button = "button", control = "control", activate = "activate";
+  const custom = "js.clicked", composed = "js.assembled.clicked";
+  const changed = "js.count_changed", fontSize = symbol("font_size");
   const text = blob("luna-ui::text");
   const themes = ["theme_items", "theme_overrides", "theme_variations"].map(n => blob("luna-ui::" + n));
   let cursor = 0;
@@ -48,7 +48,7 @@ export function load() {
         const state = node && chunk.get(node, ClickCount);
         if (!state) continue;
         const count = state.count + 1;
-        chunk.commands.insert(node, ClickCount, { count, event: state.event });
+        chunk.insert(node, ClickCount, { count, event: state.event });
         const cause = events.cause(i);
         chunk.send(UiEmitRequest, { kind: state.event, cause, source: node,
           item: source === node ? 0 : source, i: [count, 0] }, utf8("click"));
@@ -68,22 +68,21 @@ export function load() {
   capability({ id: "custom_js.build", summary: "Builds the JavaScript widgets.", effects: "mutating",
     args: { parent: "integer" } },
     (cx, { parent }) => {
-      const cmds = cx.commands;
-      cmds.spawn([[UiKindDef, { name: badge }], [UiInputLog], [ClickCount, { event: custom }]]);
-      const drawn = cmds.spawn([[UiKind, { kind: badge }], [UiPlace, { offsets: [110, 10, 190, 50] }]]);
-      cmds.attach(drawn, parent);
-      cmds.setBlob(drawn, text, utf8("Script custom"));
-      const root = cmds.spawn([
+      cx.spawn([[UiKindDef, { name: symbol(badge) }], [UiInputLog], [ClickCount, { event: custom }]]);
+      const drawn = cx.spawn([[UiKind, { kind: badge }], [UiPlace, { offsets: [110, 10, 190, 50] }]]);
+      cx.attach(drawn, parent);
+      cx.setBlob(drawn, text, utf8("Script custom"));
+      const root = cx.spawn([
         [UiKind, { kind: control }], [UiPlace, { offsets: [110, 70, 190, 110] }],
         [ClickCount, { event: composed }],
       ]);
-      cmds.attach(root, parent);
-      const part = cmds.spawn([
+      cx.attach(root, parent);
+      const part = cx.spawn([
         [UiKind, { kind: button }], [UiPlace, { offsets: [0, 0, 80, 40] }],
         [UiPart, { owner: root, part: activate }],
       ]);
-      cmds.attach(part, root);
-      cmds.setBlob(part, text, utf8("Script assembled"));
+      cx.attach(part, root);
+      cx.setBlob(part, text, utf8("Script assembled"));
       return { drawn, root, part };
     });
 }

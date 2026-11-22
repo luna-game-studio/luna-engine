@@ -117,6 +117,9 @@ impl<'c, 'a> Fx<'c, 'a> {
             return construct(format!("calls `.{p}` of the events of `{}`", layout.name));
         };
         let f = layout.fields[field].clone();
+        if f.symbol {
+            return construct(format!("reads a Symbol name from `{}`", layout.name));
+        }
         let elem = match (f.count, args) {
             (1, [_]) => 0,
             (n, [_, k]) if n > 1 => self.element(k, f.count)?,

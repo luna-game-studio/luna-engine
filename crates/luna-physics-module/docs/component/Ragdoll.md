@@ -10,10 +10,9 @@ A ragdoll of `luna.physics`; its parts are entities with `RagdollPart`. The enti
 ```eval
 import { Ragdoll, RagdollPart, RagdollState } from "luna.physics";
 import { Transform } from "luna.scene";
-import { Hierarchy } from "luna.core";
 return luna.registry.query(Ragdoll).map((e) => {
   const parts = [];
-  for (let c = luna.registry.get(e, Hierarchy)?.first_child; c; c = luna.registry.get(c, Hierarchy).next_sibling) {
+  for (const c of luna.registry.children(e)) {
     const p = luna.registry.get(c, RagdollPart);
     if (p) parts.push({ entity: c, joint: p.joint, at: luna.registry.get(c, Transform)?.translation });
   }

@@ -139,7 +139,7 @@ fn eval_reports_the_imported_file_that_changed_and_the_module_that_reloaded() {
         const changes = [];
         for (let i = 0; i < events.len; i++) {
           const body = JSON.parse(fromUtf8(events.payload(i)));
-          changes.push({ ...body, author: luna.registry.symbolName(events.author(i)) });
+          changes.push({ ...body, author: events.author(i) });
         }
         return changes;
     "#;
