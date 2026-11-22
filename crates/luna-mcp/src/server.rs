@@ -22,7 +22,8 @@ luna_search first to find capability ids, components, functions and operation gu
 before the first luna_invoke of a capability id to get its input schema and examples. Use luna_read_doc to \
 read a doc entry (`doc:<id>`) from a search hit. To read or change many things at once, script the engine: \
 luna_invoke `script.describe` for the TypeScript declarations of a module, component or API table, then \
-`script.eval` with JavaScript code (guide: `doc:op.script.agent`). Every tool needs a connected engine.";
+`script.eval` with JavaScript code (guide: `doc:op.script.agent`). When a luna_invoke reply reports \
+file changes, read those files again before editing from an older copy. Every tool needs a connected engine.";
 
 /// The kinds of doc entries, as the engine's `docs.search` takes them.
 const KINDS: [&str; 10] = [
@@ -289,7 +290,8 @@ impl Bridge {
     }
 
     async fn invoke(&self, a: InvokeArgs) -> CallToolResult {
-        match self.link.invoke(&a.id, a.args).await {
+        let (result, changes) = self.link.invoke_with_file_changes(&a.id, a.args).await;
+        let mut response = match result {
             Ok(value) if value.is_object() => CallToolResult::structured(value),
             Ok(value) => CallToolResult::success(vec![ContentBlock::text(value.to_string())]),
             Err(InvokeError::NoEngine) => error(self.no_engine()),
@@ -311,7 +313,11 @@ impl Bridge {
                 ))
             }
             Err(e) => error(format!("{} failed: {e}", a.id)),
-        }
+        };
+        response
+            .content
+            .extend(changes.into_iter().map(ContentBlock::text));
+        response
     }
 
     async fn read_doc(&self, a: ReadDocArgs) -> CallToolResult {
