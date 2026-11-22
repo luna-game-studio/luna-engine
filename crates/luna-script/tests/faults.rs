@@ -179,11 +179,20 @@ fn a_sandboxed_module_has_a_bounded_v8_stack() {
 #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
 #[test]
 fn a_loaded_script_checks_the_stack_of_each_calling_thread() {
+    if std::env::var_os("LUNA_TEST_CHILD").is_none() {
+        let (passed, text) = in_child("a_loaded_script_checks_the_stack_of_each_calling_thread");
+        assert!(passed, "{text}");
+        return;
+    }
+
     let mut app = runaway(sandboxed_app(), "", "void chunk.len;");
     let run_on = |mut app: App, kib: usize| {
         std::thread::Builder::new()
             .stack_size(kib << 10)
             .spawn(move || {
+                if kib == 384 {
+                    assert!(luna_js_rt::stack_size().unwrap() < 512 << 10);
+                }
                 app.update();
                 app
             })
@@ -772,14 +781,90 @@ fn the_names_a_sandboxed_module_adds_to_the_registry_stay_within_1_mib() {
 /// Runs `test` of this binary alone in a process of its own with `LUNA_TEST_CHILD` set: what
 /// it printed, and whether it passed (an abort fails it without taking this process along).
 fn in_child(test: &str) -> (bool, String) {
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
         .args(["--exact", test, "--nocapture"])
-        .env("LUNA_TEST_CHILD", "1")
-        .output()
-        .unwrap();
+        .env("LUNA_TEST_CHILD", "1");
+    // glibc can reuse the startup thread's larger stack for a smaller request.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    command.env("GLIBC_TUNABLES", "glibc.pthread.stack_cache_size=0");
+    let out = command.output().unwrap();
     let text =
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
     (out.status.success(), text)
+}
+
+#[test]
+fn the_first_eval_and_a_script_module_can_start_on_different_threads() {
+    if std::env::var_os("LUNA_TEST_CHILD").is_none() {
+        let (passed, text) =
+            in_child("the_first_eval_and_a_script_module_can_start_on_different_threads");
+        assert!(passed, "{text}");
+        return;
+    }
+
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut app = eval_app();
+            start.wait();
+            let out = app
+                .invoke("script.eval", json!({ "code": "return 1" }))
+                .unwrap();
+            assert_eq!(out["value"], 1);
+        });
+        let mut app = app();
+        start.wait();
+        script(&mut app, "t.start", "", "export function load() {}").unwrap();
+        assert_eq!(state(&app, "t.start"), Some(luna_app::ModuleState::Enabled));
+    });
+}
+
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+#[test]
+fn a_first_eval_with_little_stack_left_leaves_v8_ready_for_the_next_call() {
+    if std::env::var_os("LUNA_TEST_CHILD").is_none() {
+        let (passed, text) =
+            in_child("a_first_eval_with_little_stack_left_leaves_v8_ready_for_the_next_call");
+        assert!(passed, "{text}");
+        return;
+    }
+
+    #[inline(never)]
+    fn use_stack<T>(f: impl FnOnce() -> T) -> T {
+        let mut bytes = [0; 4096];
+        let bytes = std::hint::black_box(&mut bytes);
+        let result = if luna_js_rt::stack_left().unwrap() > 160 << 10 {
+            use_stack(f)
+        } else {
+            f()
+        };
+        std::hint::black_box(bytes);
+        result
+    }
+
+    let worker = std::thread::Builder::new()
+        .stack_size(768 << 10)
+        .spawn(|| {
+            let mut app = eval_app();
+            let first = use_stack(|| app.invoke("script.eval", json!({ "code": "return 1" })));
+            match first {
+                Ok(result) => assert_eq!(result["value"], 1),
+                Err(error) => assert!(
+                    error.message().contains("Maximum call stack size exceeded"),
+                    "{error}"
+                ),
+            }
+
+            let next = app
+                .invoke("script.eval", json!({ "code": "return 2" }))
+                .unwrap();
+            assert_eq!(next["value"], 2);
+            script(&mut app, "t.start", "", "export function load() {}").unwrap();
+            assert_eq!(state(&app, "t.start"), Some(ModuleState::Enabled));
+        })
+        .unwrap();
+    worker.join().unwrap();
 }
 
 /// In the child: an eval of 1,000 nested brackets on a thread of 640 KiB, which has too

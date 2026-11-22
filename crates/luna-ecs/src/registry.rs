@@ -24,6 +24,7 @@ static NEXT_REGISTRY_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomi
 pub struct Registry {
     pub(crate) entities: Entities,
     pub(crate) components: Vec<ComponentDesc>,
+    pub(crate) layout_revision: u64,
     by_name: HashMap<String, ComponentId>,
     by_type: HashMap<TypeId, ComponentId, BuildHasherDefault<TypeIdHasher>>,
     pub(crate) tables: Vec<Table>,
@@ -217,6 +218,7 @@ impl Registry {
         let mut w = Registry {
             entities: Entities::default(),
             components: Vec::new(),
+            layout_revision: 0,
             by_name: HashMap::new(),
             by_type: HashMap::default(),
             tables: Vec::new(),
@@ -350,6 +352,11 @@ impl Registry {
 
     // ---- components ----
 
+    /// Changes when a component or channel layout is registered or migrated.
+    pub fn layout_revision(&self) -> u64 {
+        self.layout_revision
+    }
+
     /// Registers a component by descriptor. Same name + same layout returns the existing id.
     pub fn register_dynamic(&mut self, desc: ComponentDesc) -> Result<ComponentId, EcsError> {
         if let Some(&id) = self.by_name.get(&desc.name) {
@@ -363,6 +370,7 @@ impl Registry {
         let id = ComponentId(self.components.len() as u32);
         self.by_name.insert(desc.name.clone(), id);
         self.components.push(desc);
+        self.layout_revision = self.layout_revision.wrapping_add(1);
         Ok(id)
     }
 
@@ -1026,6 +1034,7 @@ impl Registry {
         let id = ChannelId(self.channels.len() as u32);
         self.channel_by_name.insert(desc.record.name.clone(), id);
         self.channels.push(Channel::new(desc));
+        self.layout_revision = self.layout_revision.wrapping_add(1);
         Ok(id)
     }
 

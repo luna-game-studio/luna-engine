@@ -34,12 +34,7 @@ pub(crate) struct ModuleRecord {
 }
 
 impl ModuleRecord {
-    pub(crate) fn exports(
-        &self,
-        apis: &ApiBroker,
-        caps: &CapabilityRegistry,
-        docs: &DocStore,
-    ) -> ModuleExports {
+    fn owned_contract(&self) -> Contract {
         let mut owned = self.owned.clone();
         if self.manifest.name == CORE {
             // What every Registry registers before any module loads belongs to the core.
@@ -57,9 +52,18 @@ impl ModuleRecord {
                 }
             }
         }
+        owned
+    }
+
+    pub(crate) fn exports(
+        &self,
+        apis: &ApiBroker,
+        caps: &CapabilityRegistry,
+        docs: &DocStore,
+    ) -> ModuleExports {
         ModuleExports {
             manifest: self.manifest.clone(),
-            owned,
+            owned: self.owned_contract(),
             apis: apis.descriptions(&self.manifest.name),
             strings: self.module.strings(),
             capabilities: caps.of_module(&self.manifest.name).cloned().collect(),
@@ -884,6 +888,12 @@ impl App {
     pub fn exports(&self, name: &str) -> Option<ModuleExports> {
         let rec = &self.modules[self.index(name).ok()?];
         Some(rec.exports(&self.apis, &self.capabilities, &self.docs))
+    }
+
+    /// The types a module owns and the API tables it currently provides.
+    pub fn contract_exports(&self, name: &str) -> Option<(Contract, Vec<Api>)> {
+        let rec = &self.modules[self.index(name).ok()?];
+        Some((rec.owned_contract(), self.apis.tables_of(name)))
     }
 
     /// The enabled provider of API table `name`, for calls from outside any module (C).

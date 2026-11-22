@@ -926,6 +926,7 @@ impl Registry {
             return Err(EcsError::LayoutMismatch(desc.name));
         }
         let old = std::mem::replace(&mut self.components[id.0 as usize], desc.clone());
+        self.layout_revision = self.layout_revision.wrapping_add(1);
         log_dropped(&old, &desc);
         let tick = self.write_tick();
         let default = desc.default_bytes();
