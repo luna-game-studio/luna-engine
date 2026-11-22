@@ -770,6 +770,23 @@ pub(crate) fn write(root: &str, path: &str, bytes: &[u8]) -> Result<(), CapError
         .map_err(|e| CapError::Failed(format!("writing `{path}`: {e}")))
 }
 
+/// Writes a file below the native project's asset root, creating its directories.
+pub fn write_project_file(registry: &Registry, path: &str, bytes: &[u8]) -> Result<(), CapError> {
+    let path = normalize(path)?;
+    let db = get(registry).ok_or_else(|| CapError::Failed("luna.assets is not loaded".into()))?;
+    let root = {
+        let db = lock(&db);
+        if !db.has_files() {
+            return Err(CapError::Failed(
+                "the project has no writable asset directory".into(),
+            ));
+        }
+        db.root.clone()
+    };
+    write_whole(&Path::new(&root).join(&path), bytes)
+        .map_err(|e| CapError::Failed(format!("writing `{path}`: {e}")))
+}
+
 /// The asset entity with id `id`, if loaded or imported.
 pub fn find(registry: &Registry, id: u64) -> Option<Entity> {
     let db = get(registry)?;
