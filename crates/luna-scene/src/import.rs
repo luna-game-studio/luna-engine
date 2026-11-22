@@ -919,7 +919,7 @@ fn plan(
                 let mut d = lock(db);
                 d.watched.insert(id, watched);
                 if let Some(hash) = description_hash {
-                    d.remember_file(registry, &file, None, hash, None);
+                    d.remember_file(registry, &file, None, hash);
                 }
             }
             let asset = Asset {
@@ -1065,7 +1065,7 @@ pub(crate) fn watch(registry: &mut Registry, db: &Shared) {
                 }
             }
         } else if found.is_some() || (is_source && !remapped) {
-            let d = lock(db);
+            let mut d = lock(db);
             for (file, observed) in files {
                 scenes.remove(&file);
                 let loaded = d
@@ -1079,7 +1079,7 @@ pub(crate) fn watch(registry: &mut Registry, db: &Shared) {
             }
         }
     }
-    let d = lock(db);
+    let mut d = lock(db);
     for (file, observed) in scenes {
         if !d.was_saved(&file, observed) {
             luna_app::report_file_change(registry, &file, "disk", None);

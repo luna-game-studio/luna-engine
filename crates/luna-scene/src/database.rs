@@ -46,6 +46,8 @@ pub(crate) struct Database {
     scene_files: HashMap<String, Option<FileStat>>,
     /// The file versions known from successful loads and saves, by project-relative path.
     revisions: HashMap<String, FileRevision>,
+    /// Size and modification time of files this database wrote, by their physical path.
+    written: HashMap<PathBuf, FileStat>,
     /// When the watch system looks at the files next.
     pub next_watch: Option<std::time::Instant>,
     /// The mounted packs, oldest first: a later one wins for the same id or path, and every
@@ -120,8 +122,6 @@ pub(crate) type FileStat = (u64, u64);
 #[derive(Default)]
 struct FileRevision {
     hash: u128,
-    /// Size and modification time of these bytes when saved through this database.
-    written: Option<FileStat>,
     trees: BTreeSet<Entity>,
 }
 
@@ -452,12 +452,8 @@ impl Database {
         path: &str,
         tree: Option<Entity>,
         hash: u128,
-        written: Option<FileStat>,
     ) {
         let revision = self.revisions.entry(path.to_string()).or_default();
-        if written.is_some() || revision.hash != hash {
-            revision.written = written;
-        }
         revision.hash = hash;
         if let Some(tree) = tree {
             revision.trees.retain(|&e| registry.contains(e));
@@ -476,7 +472,7 @@ impl Database {
         hash: u128,
         stat: Option<FileStat>,
     ) {
-        self.remember_file(registry, path, Some(tree), hash, None);
+        self.remember_file(registry, path, Some(tree), hash);
         self.scene_files.entry(path.to_string()).or_insert(stat);
     }
 
@@ -499,15 +495,30 @@ impl Database {
         changed
     }
 
-    pub(crate) fn was_saved(&self, path: &str, observed: Option<FileStat>) -> bool {
-        observed.is_some()
-            && self
-                .revisions
-                .get(path)
-                .is_some_and(|r| r.written == observed)
+    pub(crate) fn was_saved(&mut self, path: &str, observed: Option<FileStat>) -> bool {
+        let file = Path::new(&self.root).join(path);
+        let target = file.canonicalize().ok().or_else(|| resolved_entry(&file));
+        let Some(target) = target else {
+            return false;
+        };
+        let std::collections::hash_map::Entry::Occupied(saved) = self.written.entry(target) else {
+            return false;
+        };
+        if Some(*saved.get()) == observed {
+            return true;
+        }
+        saved.remove();
+        false
     }
 
     pub(crate) fn file_moved(&mut self, registry: &mut Registry, from: &str, to: &str) {
+        let root = Path::new(&self.root);
+        if let Some(file) = resolved_entry(&root.join(from))
+            && let Some(stamp) = self.written.remove(&file)
+            && let Some(target) = resolved_entry(&root.join(to))
+        {
+            self.written.insert(target, stamp);
+        }
         if let Some(mut revision) = self.revisions.remove(from) {
             revision.trees.retain(|&e| registry.contains(e));
             for &tree in &revision.trees {
@@ -537,6 +548,9 @@ impl Database {
     }
 
     pub(crate) fn file_removed(&mut self, registry: &mut Registry, path: &str) {
+        if let Some(file) = resolved_entry(&Path::new(&self.root).join(path)) {
+            self.written.remove(&file);
+        }
         self.scene_files.remove(path);
         if let Some(revision) = self.revisions.remove(path) {
             for tree in revision.trees {
@@ -604,7 +618,7 @@ impl Database {
                 Err(conflict())
             }
         };
-        let stamp = if written {
+        if written {
             let file = PathBuf::from(Assets::new(&self.root).resolve(path).map_err(read_error)?);
             let writing = |e| CapError::Failed(format!("writing `{path}`: {e}"));
             let target = if file.is_symlink() {
@@ -630,19 +644,21 @@ impl Database {
                     return Err(conflict());
                 }
                 check()?;
+                let file = resolved_entry(&target);
                 let stamp = index::stat(&staged);
                 std::fs::rename(&staged, &target).map_err(writing)?;
-                Ok(stamp)
+                Ok(file.zip(stamp))
             })();
             if result.is_err() {
                 let _ = std::fs::remove_file(staged);
             }
-            result?
+            if let Some((file, stamp)) = result? {
+                self.written.insert(file, stamp);
+            }
         } else {
             check()?;
-            None
-        };
-        self.remember_file(&mut app.registry, path, tree, fnv1a_128(bytes), stamp);
+        }
+        self.remember_file(&mut app.registry, path, tree, fnv1a_128(bytes));
         self.refresh(path);
         self.save_index();
         if written {
@@ -650,6 +666,13 @@ impl Database {
         }
         Ok(())
     }
+}
+
+/// The file name in its resolved parent, including when the file is new or just moved.
+fn resolved_entry(file: &Path) -> Option<PathBuf> {
+    let parent = file.parent()?;
+    let parent = if parent.as_os_str().is_empty() { Path::new(".") } else { parent };
+    Some(parent.canonicalize().ok()?.join(file.file_name()?))
 }
 
 fn changed_on_disk(path: &str, scene: bool) -> CapError {
@@ -1129,7 +1152,7 @@ pub(crate) fn load_file(
             cached: None,
         },
     );
-    d.remember_file(registry, path, Some(root), hash, None);
+    d.remember_file(registry, path, Some(root), hash);
     Ok(root)
 }
 

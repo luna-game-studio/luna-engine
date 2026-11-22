@@ -464,6 +464,62 @@ fn the_agent_sees_which_editor_module_saved_a_file() {
     assert_eq!(&text[1..], ["arena.scene changed by test.editor."]);
 }
 
+#[cfg(unix)]
+#[test]
+fn an_agent_save_through_a_symlink_is_not_reported_as_a_disk_edit_of_its_target() {
+    let rt = Runtime::new().unwrap();
+    let link = bind(&rt, 0);
+    let mut app = app_linked_to(link.local_addr().port());
+    let project = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("agent-save-symlink");
+    let _ = std::fs::remove_dir_all(&project);
+    std::fs::create_dir_all(&project).unwrap();
+    let scene = "[scene]\nid = \"e4k62kd2pa\"\nTransform.translation = [1, 0, 0]\n";
+    std::fs::write(project.join("arena.scene"), scene).unwrap();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    app.add_module(luna_scene::AssetsModule::new(project.to_str().unwrap()))
+        .unwrap();
+    let loaded = luna_scene::load_path(&mut app.registry, "arena.scene").unwrap();
+    let settings = app.registry.find_singleton(luna_scene::ASSETS).unwrap();
+    app.registry
+        .get_mut::<luna_scene::AssetSettings>(settings)
+        .unwrap()
+        .watch_ms = 1;
+    run_until(&mut app, "the catalog", |_| has_capability(&link, "asset.save"));
+    let alias = project.join("alias.scene");
+    std::os::unix::fs::symlink("arena.scene", &alias).unwrap();
+
+    let bridge = std::sync::Arc::new(luna_mcp::server::Bridge::new(link));
+    let call = |app: &mut App, id: &str, args: Value| {
+        let bridge = bridge.clone();
+        let request = json!({ "id": id, "args": args });
+        let task = rt.spawn(async move { bridge.call("luna_invoke", request).await.unwrap() });
+        run_until(app, id, |_| task.is_finished());
+        let reply = rt.block_on(task).unwrap();
+        assert_ne!(reply.is_error, Some(true), "{:?}", reply.content);
+        reply
+    };
+    let tree_at = |app: &App, x: f32| {
+        app.registry.get::<luna_scene::Transform>(loaded).unwrap().translation == [x, 0.0, 0.0]
+    };
+    let save = call(&mut app, "asset.save", json!({
+        "path": "alias.scene",
+        "data": { "scene": { "Transform": { "translation": [31, 0, 0] } } }
+    }));
+    assert_eq!(save.structured_content.unwrap()["path"], "alias.scene");
+    assert!(alias.is_symlink());
+    run_until(&mut app, "the saved target to reload", |app| tree_at(app, 31.0));
+    let reply = call(&mut app, "agent_link.get", json!({}));
+    assert_eq!(reply.content.len(), 1, "{:?}", reply.content);
+
+    std::fs::write(&alias, scene.replace("[1, 0, 0]", "[56, 0, 0]")).unwrap();
+    run_until(&mut app, "the outside edit to reload", |app| tree_at(app, 56.0));
+    let reply = call(&mut app, "agent_link.get", json!({}));
+    assert_eq!(
+        reply.content[1].as_text().unwrap().text,
+        "arena.scene changed on disk. The file was reloaded."
+    );
+}
+
 #[test]
 fn the_reply_reports_file_changes_from_its_frame_and_how_many_older_notices_were_lost() {
     struct SeveralChanges;
