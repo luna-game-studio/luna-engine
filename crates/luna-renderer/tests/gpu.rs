@@ -541,6 +541,83 @@ fn gpu_cluster_cut_matches_the_cpu_select_cut_oracle() {
 }
 
 #[test]
+fn a_screenshot_keeps_the_camera_that_drew_its_pixels() {
+    let _gpu = one_at_a_time();
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("screenshot-camera.png");
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        let first = camera_of(&mut app);
+        let position = [0.4, -0.5, -0.6];
+        let projection = view_api::project(
+            &app.api(VIEW).unwrap(),
+            &app.registry,
+            &CameraProjectionInput {
+                camera: None,
+                position,
+            },
+        )
+        .unwrap();
+        frame(&mut app)
+            .crop(16, 16, 64, 64)
+            .write_png(&path)
+            .unwrap();
+        let pixels = std::fs::read(&path).unwrap();
+
+        let camera = app.registry.get_mut::<Camera>(first).unwrap();
+        camera.active = 0;
+        camera.fov_y = 0.5;
+        let second = app.registry.spawn((
+            Transform::from_translation([5.0, 0.0, 3.0]),
+            Camera::default(),
+        ));
+        let capture = |app: &mut App| {
+            app.invoke(
+                "render.screenshot",
+                json!({
+                    "path": path,
+                    "region": { "x": 16, "y": 16, "width": 64, "height": 64 },
+                }),
+            )
+            .unwrap()
+        };
+        let shot = capture(&mut app);
+        assert_eq!(std::fs::read(&path).unwrap(), pixels, "{backend:?}");
+        let camera = &shot["camera"];
+        assert_eq!(camera["entity"], first.to_bits(), "{backend:?}");
+        assert_eq!(camera["pose"]["translation"], json!([0.0, 0.0, 3.0]));
+        assert_eq!(camera["pose"]["z_axis"], json!([0.0, 0.0, 1.0]));
+        assert_eq!(camera["settings"]["active"], 1);
+        assert_eq!(camera["settings"]["fov_y"], json!(FOV));
+        assert_eq!(camera["settings"]["near"], json!(NEAR));
+        assert_eq!(camera["size"], json!([SIZE, SIZE]));
+        let matrix = serde_json::from_value(camera["clip_from_world"].clone()).unwrap();
+        let clip = glam::Mat4::from_cols_array(&matrix) * Vec3::from_array(position).extend(1.0);
+        assert_eq!(
+            [
+                (1.0 + clip.x / clip.w) * 0.5 * SIZE as f32,
+                (1.0 - clip.y / clip.w) * 0.5 * SIZE as f32,
+            ],
+            projection.point,
+        );
+
+        app.update();
+        let shot = capture(&mut app);
+        assert_eq!(shot["camera"]["entity"], second.to_bits(), "{backend:?}");
+        assert_ne!(std::fs::read(&path).unwrap(), pixels, "{backend:?}");
+
+        app.registry.despawn(second);
+        app.update();
+        assert_eq!(
+            capture(&mut app).get("camera"),
+            Some(&serde_json::Value::Null)
+        );
+        std::fs::remove_file(&path).unwrap();
+    }
+}
+
+#[test]
 fn a_far_camera_draws_fewer_triangles_than_a_near_one() {
     let _gpu = one_at_a_time();
     for backend in backends() {

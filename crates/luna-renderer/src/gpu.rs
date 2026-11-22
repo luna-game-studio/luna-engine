@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec2, Vec3, Vec4};
+use glam::{Affine3A, Mat4, Vec2, Vec3, Vec4};
 use luna_ecs::{ChangeFeed, ChangeLogKey, Entity, Poll, QueryState, Registry, Symbol};
 use luna_platform::log;
 use luna_platform_module::NativeWindow;
@@ -37,8 +37,8 @@ use crate::textures::{
 use crate::ui::{SlotTexture, UiFrame, UiGpu, UiImports, UiUploadStats, draw_lists};
 use crate::views::{LightGpu, NO_LAYER, ProbeGpu, SceneLights, crowded};
 use crate::{
-    Camera, DebugView, Fog, GpuTexture, MESH_BLOB, Material, MaterialSlots, Mesh, MeshInstance,
-    PIXELS_BLOB, PostFx, Probe, RENDERER, RenderSettings, RendererConfig, Texture,
+    Camera, DebugView, Fog, GpuTexture, Image, MESH_BLOB, Material, MaterialSlots, Mesh,
+    MeshInstance, PIXELS_BLOB, PostFx, Probe, RENDERER, RenderSettings, RendererConfig, Texture,
 };
 use luna_scene::GlobalTransform;
 
@@ -2436,6 +2436,14 @@ impl Output {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct FrameCamera {
+    pub entity: Entity,
+    pub pose: GlobalTransform,
+    pub settings: Camera,
+    pub clip_from_world: Mat4,
+}
+
 /// The cascade maps, kept between frames so a still scene does not redraw what has not moved.
 #[derive(Clone, Copy)]
 struct ShadowMaps {
@@ -4207,6 +4215,8 @@ pub(crate) struct Gpu {
     /// Linear, repeating, mipmapped: how material textures are sampled.
     sampler: SamplerHandle,
     output: Option<Output>,
+    /// The camera that drew the pixels in the frame output.
+    output_camera: Option<FrameCamera>,
     /// The main view, into `output`.
     main: ViewState,
     /// Views of cameras with a target texture, by camera entity.
@@ -4379,6 +4389,7 @@ impl Gpu {
             array_slack_since: None,
             sampler,
             output: None,
+            output_camera: None,
             main,
             targets: vec![],
             atlas,
@@ -6271,6 +6282,21 @@ impl Gpu {
         let compiled = graph.compile();
         let graph_build_us = build.elapsed().as_secs_f32() * 1e6;
         let result = compiled.and_then(|g| g.execute(&mut self.device, &mut self.pool));
+        // The output now holds these pixels even if presenting or picking fails.
+        if result.is_ok()
+            && let Some(output) = &mut self.output
+        {
+            output.written = true;
+            self.output_camera = cam_entity.map(|entity| FrameCamera {
+                entity,
+                pose: GlobalTransform::from_affine(Affine3A::from_rotation_translation(
+                    cam_rotation,
+                    eye,
+                )),
+                settings: cam,
+                clip_from_world: clip,
+            });
+        }
         if let Some((_, _, surface)) = target {
             self.device.present(surface)?;
         }
@@ -6286,9 +6312,6 @@ impl Gpu {
         self.last_commands = list.commands;
         self.read_counters_async();
         self.slots.finish(&mut self.device, registry, &slots);
-        if let Some(o) = &mut self.output {
-            o.written = true;
-        }
         for (plan, clip) in views.iter().zip(clips) {
             let (state, camera) = match plan.of {
                 ViewOf::Main => (&mut self.main, cam_entity),
@@ -6711,8 +6734,8 @@ impl Gpu {
         Some(self.device.read_buffer(handle, 0, size))
     }
 
-    /// The last frame as tightly packed sRGB RGBA8 rows. Native only (blocking readback).
-    pub fn read_output(&mut self) -> Result<(u32, u32, Vec<u8>)> {
+    /// The last frame as tightly packed sRGB RGBA8 rows and its camera. Native only.
+    pub fn read_output(&mut self) -> Result<(Image, Option<FrameCamera>)> {
         let output = self
             .output
             .filter(|o| o.written)
@@ -6761,12 +6784,19 @@ impl Gpu {
             .and_then(|_| self.device.read_buffer(readback, 0, desc.size));
         self.device.destroy(readback)?;
         let bytes = result?;
-        let pixels = bytes
+        let rgba = bytes
             .chunks(row as usize)
             .flat_map(|r| &r[..width as usize * 4])
             .copied()
             .collect();
-        Ok((width, height, pixels))
+        Ok((
+            Image {
+                width,
+                height,
+                rgba,
+            },
+            self.output_camera,
+        ))
     }
 
     /// One frame's graph: the scene buffers once, then each view's passes, the main view

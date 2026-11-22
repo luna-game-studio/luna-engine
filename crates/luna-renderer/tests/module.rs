@@ -1,10 +1,11 @@
 //! The renderer module on the null backend: capabilities and lifecycle, no GPU needed.
 
-use luna_app::App;
 use luna_app::testing::check_capabilities;
+use luna_app::{App, ProjectFileChanged};
+use luna_ecs::{Component, Symbol};
 use luna_renderer::*;
 use luna_scene::{SceneModule, Transform, Visibility};
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn config() -> RendererConfig {
     sized_config(32, 24)
@@ -118,32 +119,53 @@ fn screenshot_can_capture_a_region_of_the_rendered_frame() {
 }
 
 #[test]
-fn screenshot_writes_under_the_asset_root() {
+fn a_project_screenshot_announces_the_png_it_writes() {
     let mut app = scene();
     let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("screenshot-project");
+    let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     app.add_module(luna_scene::AssetsModule::new(root.to_str().unwrap()))
         .unwrap();
-    let file = root.join("captures/frame.png");
-    let _ = std::fs::remove_file(&file);
-    let unused = root.join("unused.png");
-    let _ = std::fs::remove_file(&unused);
+    let channel = app.registry.channel_id(ProjectFileChanged::NAME).unwrap();
+    let mut cursor = app.registry.channel_cursor(channel);
+    let project_path = "captures/frame.png";
+    let direct_path = root.join("direct.png");
     assert!(
         app.invoke(
             "render.screenshot",
-            json!({ "path": unused, "project_path": "captures/frame.png" }),
+            json!({ "path": direct_path, "project_path": project_path }),
         )
         .is_err()
     );
-    assert!(!unused.exists());
-    let shot = app
-        .invoke(
-            "render.screenshot",
-            json!({ "project_path": "captures/frame.png" }),
-        )
+    assert!(!direct_path.exists());
+    app.invoke("render.screenshot", json!({ "path": direct_path }))
         .unwrap();
-    assert_eq!(shot["path"], "captures/frame.png");
-    assert_eq!(&std::fs::read(file).unwrap()[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(app.registry.read_events(&mut cursor).unwrap().len(), 0);
+
+    let args = json!({ "project_path": project_path, "no_replace": true });
+    let shot = app.invoke("render.screenshot", args.clone()).unwrap();
+    assert_eq!(shot["path"], project_path);
+    assert_eq!(
+        &std::fs::read(root.join(project_path)).unwrap()[..8],
+        b"\x89PNG\r\n\x1a\n",
+    );
+    {
+        let mut changes = app.registry.read_events(&mut cursor).unwrap();
+        assert_eq!(changes.len(), 1);
+        let change = changes.next().unwrap();
+        let author = Symbol(u32::from_ne_bytes(change.record.try_into().unwrap()));
+        assert_eq!(app.registry.symbol_name(author), Some("engine"));
+        assert_eq!(
+            serde_json::from_slice::<Value>(change.payload).unwrap(),
+            json!({ "path": project_path, "reloaded": null }),
+        );
+    }
+
+    assert!(matches!(
+        app.invoke("render.screenshot", args),
+        Err(luna_app::CapError::Conflict(_))
+    ));
+    assert_eq!(app.registry.read_events(&mut cursor).unwrap().len(), 0);
     let _ = std::fs::remove_dir_all(root);
 }
 

@@ -1040,13 +1040,12 @@ impl Renderer {
 
     /// Reads the last frame back. Native only (blocking readback).
     pub fn read_frame(&mut self) -> Result<Image, String> {
+        self.read_frame_with_camera().map(|(image, _)| image)
+    }
+
+    fn read_frame_with_camera(&mut self) -> Result<(Image, Option<gpu::FrameCamera>), String> {
         let gpu = self.gpu.as_mut().ok_or("the device is not ready yet")?;
-        let (width, height, rgba) = gpu.read_output().map_err(|e| e.to_string())?;
-        Ok(Image {
-            width,
-            height,
-            rgba,
-        })
+        gpu.read_output().map_err(|e| e.to_string())
     }
 
     /// What `GpuBuffer` entity `e` holds on the GPU now, after the frames rendered so far.

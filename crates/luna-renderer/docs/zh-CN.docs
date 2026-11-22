@@ -364,17 +364,17 @@ source = "806b2489402d5e3f"
 
 ["render.screenshot"]
 title = "截图"
-summary = "把最后一帧写成 PNG 文件并返回其路径（仅原生平台）。"
+summary = "把最后一帧写成 PNG 文件，并返回路径、图像尺寸和相机（仅原生平台）。"
 keywords = ["截图", "截屏", "保存画面"]
 details = '''
-捕获最终通道产生的内容，包括调试视图。传入 `region` 可截取帧的一部分，超出右边缘和下边缘的区域会裁掉。使用 `project_path` 时，以资源根目录为基准，自动创建缺少的目录。同时传入 `no_replace` 和 `project_path` 时，如果文件已存在，则返回 CONFLICT。
+捕获最终通道产生的内容，包括调试视图。传入 `region` 可截取帧的一部分，超出右边缘和下边缘的区域会裁掉。该帧没有相机实体时，`camera` 为 null。否则它给出相机的 `entity`、`settings` 中的 `Camera` 组件值，以及用 `x_axis`、`y_axis`、`z_axis` 和 `translation` 表示的世界空间位姿 `pose`。位姿和渲染时一样忽略缩放。`clip_from_world` 是该帧从世界空间变换到裁剪空间的列主序 4 x 4 矩阵。`size` 给出完整输出的像素尺寸 `[width, height]`，裁切 PNG 时也一样。使用 `project_path` 时，以资源根目录为基准，自动创建缺少的目录。成功写入项目文件后会报告文件变更。同时传入 `no_replace` 和 `project_path` 时，如果文件已存在，则返回 CONFLICT。
 '''
 params.path = "要写入的 PNG 文件；默认为临时目录中的 luna-screenshot.png"
 params.project_path = "相对于项目根目录的 PNG 路径，用于取代 path"
 params.no_replace = "要求 project_path 是新文件"
 params.region = "以画面左上角为原点的像素矩形"
 examples.1.title = "写到临时目录"
-source = "c5e5b04a6cb37a88"
+source = "a60f6447b26ea69b"
 
 ["render.stats"]
 title = "渲染器统计"
