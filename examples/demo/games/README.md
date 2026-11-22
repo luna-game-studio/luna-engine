@@ -51,7 +51,8 @@ return luna.invoke("canal.route.sample", { start, elapsed_seconds: 6 });
 saved. With **River bend** selected, invoke `canal.waypoint.tune` with `{ "travel_seconds": 9 }`
 to change and save the leg directly. Its invocation and inverse are visible in `editor.actions`
 under `canal.waypoint_tool`. The same **Undo** button restores the previous travel time in the
-Registry and file. [Canal project](canal/luna.project) · [Waypoint tool](canal/waypoint-tool/waypoint-tool.js)
+Registry and file. Save or undo a pending inspector change to the field before using the tool.
+[Canal project](canal/luna.project) · [Waypoint tool](canal/waypoint-tool/waypoint-tool.js)
 
 ## Tests
 

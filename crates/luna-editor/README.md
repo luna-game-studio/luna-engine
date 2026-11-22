@@ -31,14 +31,84 @@ and returns its result. Give `inverse` the same shape to make a successful actio
 the editor's **Undo** button. `editor.action.undo` also applies the inverse when a game tool edit
 is next in the shared undo history. [Canal Delivery waypoint tool](../../examples/demo/games/canal/waypoint-tool/waypoint-tool.js)
 
+To submit a Capability from the same Tooling Module, queue `editor.action.submit` with
+`cx.invoke` in a `readsAll` system. The dispatcher then runs the action at the invoke
+boundary after the system returns. Native callers can queue it with `invoke_async`.
+
 `editor.actions` returns the current session's invocation log. Each entry includes `source`,
 Capability `id` and `args`, with `inverses` when available. Successful undo also records the
 inverse as an invocation. A dispatched invocation that fails records its numeric `status`, and
-the editor returns the dispatch error to the caller.
+the editor returns the dispatch error to the caller. A target's `PANIC` or `LIMIT` keeps its
+original status in the log and returns `FAILED` from the editor so the session stays available.
 
 On a fresh App, disable the systems that write editor actions and replay the entries' `id` and
 `args` through the dispatcher in execution order. Keep the scene and the replayed Capabilities
 available. Compare any recorded failure status with the result and continue replay.
+The tool supplies `source`. If the replay consumes file change authors, preserve the actual
+dispatcher origin when queueing each call.
+
+## Notes for agents
+
+Select an entity in the scene tree or click it in the game view. Write in **Note for Agent**
+and press Enter to save a note with a crop around the entity's projected origin. If the entity
+has no visible projection, the note captures the full frame.
+
+For an exact crop, click **Note Region**, then drag a rectangle in the game view. The note
+captures that rectangle when you submit the text and includes the currently selected entity,
+if any. The note records the camera and component values at the time of capture. An entity
+created at runtime can have no source file. The crop uses the displayed frame, including
+visible overlays.
+
+Notes live in `notes.scene`. Each entry has a project-local name such as `note-1`, a `Note`
+component with an `open` or `resolved` state, and two UTF-8 blobs. `luna-editor::note_text`
+holds the text. `luna-editor::note_context` holds JSON with `entities`, `camera`, `region`
+in frame pixels and `screenshot` with its project path and dimensions. The captured entity
+ids describe the original session. Each source location uses one-based lines and columns.
+Component values that JSON cannot represent exactly, including 64-bit integers, use strings.
+The accompanying screenshot is `notes/<note id>.png`.
+
+Agents can list both open and resolved notes through `script.eval`, including when the editor
+module is absent. Read the project file and decode its context.
+
+```js
+const { data } = luna.invoke("asset.get", { path: "notes.scene" });
+return (data.entity ?? []).map(entry => ({
+    id: entry.name,
+    state: (entry["luna-editor::Note"] ?? entry.Note).state,
+    text: entry["luna-editor::note_text"] ?? entry.note_text,
+    ...JSON.parse(entry["luna-editor::note_context"] ?? entry.note_context),
+}));
+```
+
+Use `asset.get` with `{ path: "notes/note-1.png", raw: true }` for the PNG bytes as base64.
+If no notes have been written, `asset.get` on `notes.scene` returns `NOT_FOUND`.
+
+To resolve a note, use `script.eval` with its project-local id as `args`. The Registry needs the
+editor's `Note` type. In a session without the editor module, invoke `script.load` with the
+path to its `luna.module`. Invoke `module.disable` with `{ name: "luna.editor" }` to close the
+UI and retain the type. In a headless App, call both before stepping the first frame.
+
+```js
+import { Name } from "luna.scene";
+const r = luna.registry;
+const Note = r.handle("luna-editor::Note");
+const path = "notes.scene";
+const { hash } = luna.invoke("asset.get", { path });
+const { root } = luna.invoke("scene.load", { path });
+try {
+    const note = r.children(root).find(e => r.get(e, Note) && r.get(e, Name)?.name === args);
+    if (!note) throw new Error("No note " + args);
+    r.set(note, Note, { state: "resolved" });
+    return luna.invoke("scene.save", { root, path, expected_hash: hash });
+} finally {
+    r.despawn(root);
+}
+```
+
+If the project returns CONFLICT during capture or resolution, submit the note or run the script
+again against the latest version. Resolved entries and their PNGs stay in the project. To remove
+a note, load the current tree as above, despawn the note, and save with `scene.save`. Remove the
+PNG with `asset.remove` once the scene save succeeds.
 
 ## TypeScript
 

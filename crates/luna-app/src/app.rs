@@ -991,9 +991,7 @@ impl App {
                 ));
             }
             if self.eval_running {
-                return Err(denied(
-                    "script.eval does not invoke `script.eval`".into(),
-                ));
+                return Err(denied("script.eval does not invoke `script.eval`".into()));
             }
         }
         let area = canonical.split('.').next().unwrap_or(canonical);

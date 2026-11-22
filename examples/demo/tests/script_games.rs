@@ -236,6 +236,7 @@ fn canal_copy(name: &str) -> (Game, PathBuf) {
 #[test]
 fn canal_replays_the_selected_waypoint_tool_edit_and_undo() {
     const TOOL: &str = "canal.waypoint_tool";
+    const EDITOR: &str = "luna.editor";
     let (mut live, live_scene) = canal_copy("canal-record");
     let (mut replay, replay_scene) = canal_copy("canal-replay");
     let before = std::fs::read_to_string(&live_scene).unwrap();
@@ -247,16 +248,21 @@ fn canal_replays_the_selected_waypoint_tool_edit_and_undo() {
     assert!(replay.app.remove_system(update));
     replay.app.disable_module(TOOL).unwrap();
     let mut replayed = 0;
-    let mut advance = |live: &mut Game, replay: &mut Game| {
+    let mut advance = |live: &mut Game, replay: &mut Game, tool_origin: &str| {
         live.frame(0);
         let log = live.app.invoke("editor.actions", json!({})).unwrap();
         let entries = log["actions"].as_array().unwrap();
         for entry in &entries[replayed..] {
+            let origin = if entry["source"] == TOOL {
+                tool_origin
+            } else {
+                EDITOR
+            };
             luna_app::invoke_async_from(
                 &mut replay.app.registry,
                 entry["id"].as_str().unwrap(),
                 entry["args"].clone(),
-                entry["source"].as_str().unwrap(),
+                origin,
             )
             .unwrap();
         }
@@ -272,11 +278,11 @@ fn canal_replays_the_selected_waypoint_tool_edit_and_undo() {
         }
     };
     for _ in 0..3 {
-        advance(&mut live, &mut replay);
+        advance(&mut live, &mut replay, EDITOR);
     }
     click(&mut live, &mut replay, "River bend  main.scene");
     for _ in 0..2 {
-        advance(&mut live, &mut replay);
+        advance(&mut live, &mut replay, EDITOR);
     }
     let leg = live
         .app
@@ -302,9 +308,11 @@ fn canal_replays_the_selected_waypoint_tool_edit_and_undo() {
             )
             .unwrap();
     }
-    advance(&mut live, &mut replay);
+    advance(&mut live, &mut replay, EDITOR);
     assert_eq!(
-        live.app.invoke("canal.waypoint.selected", json!({})).unwrap()["waypoint"]["travel_seconds"],
+        live.app
+            .invoke("canal.waypoint.selected", json!({}))
+            .unwrap()["waypoint"]["travel_seconds"],
         8
     );
     assert!(matches!(
@@ -313,10 +321,10 @@ fn canal_replays_the_selected_waypoint_tool_edit_and_undo() {
         Err(luna_app::CapError::Conflict(_))
     ));
     assert_eq!(std::fs::read_to_string(&live_scene).unwrap(), before);
-    advance(&mut live, &mut replay);
+    advance(&mut live, &mut replay, "engine");
     click(&mut live, &mut replay, "Undo");
     for _ in 0..2 {
-        advance(&mut live, &mut replay);
+        advance(&mut live, &mut replay, EDITOR);
     }
     luna_app::invoke_async_from(
         &mut live.app.registry,
@@ -325,7 +333,7 @@ fn canal_replays_the_selected_waypoint_tool_edit_and_undo() {
         TOOL,
     )
     .unwrap();
-    advance(&mut live, &mut replay);
+    advance(&mut live, &mut replay, TOOL);
     assert_eq!(std::fs::read_to_string(&live_scene).unwrap(), after);
     let log = live.app.invoke("editor.actions", json!({})).unwrap();
     let entries = log["actions"].as_array().unwrap();
@@ -345,14 +353,14 @@ fn canal_replays_the_selected_waypoint_tool_edit_and_undo() {
     );
     live.app.disable_module(TOOL).unwrap();
     for _ in 0..2 {
-        advance(&mut live, &mut replay);
+        advance(&mut live, &mut replay, EDITOR);
     }
     assert_eq!(std::fs::read_to_string(&replay_scene).unwrap(), after);
     assert!(live.app.registry.snapshot(false) == replay.app.registry.snapshot(false));
 
     click(&mut live, &mut replay, "Undo");
     for _ in 0..2 {
-        advance(&mut live, &mut replay);
+        advance(&mut live, &mut replay, EDITOR);
     }
     for path in [live_scene, replay_scene] {
         assert_eq!(std::fs::read_to_string(path).unwrap(), before);

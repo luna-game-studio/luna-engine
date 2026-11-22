@@ -35,15 +35,78 @@ fn describe_frame(handle: &RendererHandle) -> Result<Value, CapError> {
     renderer(handle, |r| r.describe_frame())?.map_err(CapError::Failed)
 }
 
-fn screenshot(handle: &RendererHandle, args: Value) -> Result<Value, CapError> {
-    let path = match args.get("path") {
-        None => std::env::temp_dir().join("luna-screenshot.png"),
-        Some(Value::String(p)) if !p.is_empty() => p.into(),
-        Some(_) => return Err(CapError::InvalidArgs("`path` must be a file path".into())),
+fn screenshot(handle: &RendererHandle, app: &App, args: Value) -> Result<Value, CapError> {
+    let file_path = |key| {
+        args.get(key)
+            .map(|path| {
+                path.as_str()
+                    .filter(|p| !p.is_empty())
+                    .ok_or_else(|| CapError::InvalidArgs(format!("`{key}` must be a file path")))
+            })
+            .transpose()
     };
-    let image = renderer(handle, |r| r.read_frame())?.map_err(CapError::Failed)?;
-    image.write_png(&path).map_err(CapError::Failed)?;
-    Ok(json!({ "path": path.display().to_string(), "width": image.width, "height": image.height }))
+    let path = file_path("path")?;
+    let project_path = file_path("project_path")?;
+    let no_replace = match &args["no_replace"] {
+        Value::Null => false,
+        Value::Bool(value) => *value,
+        _ => {
+            return Err(CapError::InvalidArgs(
+                "`no_replace` must be a boolean".into(),
+            ));
+        }
+    };
+    if path.is_some() && project_path.is_some() {
+        return Err(CapError::InvalidArgs(
+            "pass only one of `path` and `project_path`".into(),
+        ));
+    }
+    if no_replace && project_path.is_none() {
+        return Err(CapError::InvalidArgs(
+            "`no_replace` needs `project_path`".into(),
+        ));
+    }
+    let region = args
+        .get("region")
+        .map(|rect| -> Result<_, CapError> {
+            let pixels = |key| {
+                rect.get(key)
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or_else(|| {
+                        CapError::InvalidArgs(format!("`region.{key}` must be an unsigned integer"))
+                    })
+            };
+            Ok((
+                pixels("x")?,
+                pixels("y")?,
+                pixels("width")?,
+                pixels("height")?,
+            ))
+        })
+        .transpose()?;
+    let mut image = renderer(handle, |r| r.read_frame())?.map_err(CapError::Failed)?;
+    if let Some((x, y, width, height)) = region {
+        if width == 0 || height == 0 || x >= image.width || y >= image.height {
+            return Err(CapError::InvalidArgs(
+                "`region` must cover at least one pixel in the frame".into(),
+            ));
+        }
+        image = image.crop(x, y, width, height);
+    }
+    let path = if let Some(project_path) = project_path {
+        let mut png = Vec::new();
+        image.encode_png(&mut png).map_err(CapError::Failed)?;
+        luna_scene::write_project_file(&app.registry, project_path, &png, no_replace)?;
+        project_path.to_owned()
+    } else {
+        let path = path
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::env::temp_dir().join("luna-screenshot.png"));
+        image.write_png(&path).map_err(CapError::Failed)?;
+        path.display().to_string()
+    };
+    Ok(json!({ "path": path, "width": image.width, "height": image.height }))
 }
 
 pub(crate) fn register(
@@ -167,7 +230,22 @@ pub(crate) fn register(
         CapabilityDesc {
             input_schema: json!({
                 "type": "object",
-                "properties": { "path": { "type": "string", "description": "PNG file to write; default: luna-screenshot.png in the temp directory" } },
+                "properties": {
+                    "path": { "type": "string", "description": "PNG file to write; default: luna-screenshot.png in the temp directory" },
+                    "project_path": { "type": "string", "description": "PNG path relative to the project root, in place of path" },
+                    "no_replace": { "type": "boolean", "description": "Require a new file for project_path" },
+                    "region": {
+                        "type": "object",
+                        "description": "Capture rectangle in frame pixels from its top left",
+                        "properties": {
+                            "x": { "type": "integer", "minimum": 0 },
+                            "y": { "type": "integer", "minimum": 0 },
+                            "width": { "type": "integer", "minimum": 1 },
+                            "height": { "type": "integer", "minimum": 1 },
+                        },
+                        "required": ["x", "y", "width", "height"],
+                    },
+                },
             }),
             examples: vec![Example::new(json!({}), "Write to the temp directory")],
             ..desc(
@@ -175,12 +253,15 @@ pub(crate) fn register(
                 Effects::ReadOnly,
                 "Screenshot",
                 "Writes the last frame as a PNG file and returns its path (native only).",
-                "Captures what the final pass produced, including debug views.",
+                "Captures what the final pass produced, including debug views. Pass `region` to \
+                 crop to part of the frame, clipped to the right and bottom edges. \
+                 `project_path` is relative to the asset root and creates missing directories. \
+                 Set `no_replace` with `project_path` to return CONFLICT if that file already exists.",
             )
         },
         {
             let h = handle.clone();
-            move |_: &mut App, args| screenshot(&h, args)
+            move |app: &mut App, args| screenshot(&h, app, args)
         },
     )
 }

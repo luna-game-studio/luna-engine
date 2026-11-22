@@ -32,7 +32,7 @@ if (registry.get(entity, Waypoint)?.travel_seconds !== previous) {
 const path = "main.scene";
 const { data, hash } = luna.invoke("asset.get", { path });
 const name = registry.get(entity, Name)?.name;
-const row = data.entity.find((entry) => entry.name === name);
+const row = Array.isArray(data.entity) && data.entity.find((entry) => entry.name === name);
 const saved = row?.[Waypoint.name] ?? row?.Waypoint;
 if (saved?.travel_seconds !== previous) {
   throw new Status("CONFLICT", "The waypoint's travel time differs from the scene file. Save or undo the field in the inspector first.");
