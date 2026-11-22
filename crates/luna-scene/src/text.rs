@@ -1735,7 +1735,8 @@ pub(crate) struct FieldEdit {
     pub component_key: String,
     pub component_name: String,
     pub field: String,
-    pub value: Option<Item>,
+    pub value: Item,
+    pub implicit: bool,
 }
 
 /// The model values of the selected fields, using the same names and references as a full save.
@@ -1744,12 +1745,15 @@ pub(crate) fn write_scene_fields(
     root: Entity,
     fields: &[(Entity, &str, &str)],
 ) -> Result<Vec<FieldEdit>, String> {
-    let mut selected = fields.iter().map(|&field| (field, None)).collect();
+    let mut selected: SceneFields<'_> = fields.iter().map(|&field| (field, None)).collect();
+    if selected.len() != fields.len() {
+        return Err("each field may appear only once".into());
+    }
     write_scene_inner(registry, root, &Codecs::new(), &mut selected)?;
-    selected
-        .into_iter()
-        .map(|((entity, component, field), edit)| {
-            edit.ok_or_else(|| {
+    fields
+        .iter()
+        .map(|key @ (entity, component, field)| {
+            selected.remove(key).flatten().ok_or_else(|| {
                 format!("{entity:?} has no savable field {component}.{field} in the tree")
             })
         })
@@ -2067,7 +2071,8 @@ fn write_scene_inner(
                         component_key: components.display(&desc.name).to_string(),
                         component_name: desc.name.clone(),
                         field: f.name.clone(),
-                        value: (!same).then(v),
+                        value: v(),
+                        implicit: same,
                     });
                 } else if !same {
                     fields.insert(f.name.clone(), v());

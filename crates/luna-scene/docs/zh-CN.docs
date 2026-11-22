@@ -126,6 +126,8 @@ details = '''
 
 带 `binary` 时返回字节数组形式的二进制场景，其中也保留输出字段。带 `path` 时把树写入项目（`luna.assets`）的 `<name>.scene` 或某个数据类型的 `<name>.<kind>`，并返回 `{path, id}`。编辑现有文件会保留它的 id、注释和未改动部分的排版。新文件取根实体的 `luna-scene::AssetId`，若该 id 已被其他文件使用，则取新的 id。同时传入 `path` 与 `fields` 时，仅把运行中指定字段的值写入现有文件。每项使用 `{entity, component, field}`，组件使用全名。
 
+`sources` 按请求字段的顺序返回每项的原始 TOML 值 `before` 和写入的 TOML 值 `after`，null 表示该字段不存在。`had_component` 和 `had_entry` 表示文件中是否已有该组件和实体条目。把返回的项作为字段的 `source` 传入，可恢复原文或移除原来缺失的字段。文件中的当前值必须与 `after` 一致。
+
 实体不存在时返回 NOT_FOUND。在浏览器中返回 FAILED，因为那里没有项目文件。保存到文件时，如果知道这棵树加载或上次保存时的版本，就校验该版本。把 `asset.get` 返回的 `hash` 传给 `expected_hash`，可以额外校验该版本。CONFLICT 表示磁盘上的文件已更改。用 `scene.load` 加载一棵新树，或等 `luna.assets.watch` 重载受监视的资产，再重新应用改动。之前传入哈希时，重试应使用最新的哈希。
 '''
 examples.1.title = "保存实体 0 及其子树"
