@@ -3,8 +3,8 @@
 
 use luna_abi::status;
 use luna_ecs::{
-    ChannelId, Component, ComponentFlags, ComponentId, DeclaredAccess, Registry, SystemDesc,
-    Touched,
+    BlobId, ChannelId, Component, ComponentFlags, ComponentId, DeclaredAccess, Registry,
+    SystemDesc, Touched,
 };
 
 use crate::module::Foreign;
@@ -17,12 +17,24 @@ pub struct Boundary {
     /// output components.
     pub(crate) owned: Vec<ComponentId>,
     foreign: Option<Foreign>,
+    tooling: bool,
 }
 
 impl Boundary {
+    /// Whether the module may change data only through invocations.
+    pub fn is_tooling(&self) -> bool {
+        self.tooling
+    }
+
     /// Why the module may not write component `id`, as the end of a sentence starting "writes".
     pub fn write_denied(&self, registry: &Registry, id: ComponentId) -> Option<String> {
         let d = registry.component_desc(id)?;
+        if self.tooling {
+            return Some(format!(
+                "`{}`, which a tooling module may write only through an invocation",
+                d.name
+            ));
+        }
         if d.flags.contains(ComponentFlags::MANAGED)
             || (d.flags.contains(ComponentFlags::OUTPUT) && !self.owned.contains(&id))
         {
@@ -45,6 +57,14 @@ impl Boundary {
         ))
     }
 
+    /// Why the module may not write blob `id`.
+    pub fn blob_write_denied(&self, registry: &Registry, id: BlobId) -> Option<String> {
+        self.tooling.then(|| {
+            let name = registry.blob_name(id).unwrap_or("unknown blob");
+            format!("`{name}`, which a tooling module may write only through an invocation")
+        })
+    }
+
     /// Why the module may not send to `channel`, as the end of a sentence starting "sends to".
     pub fn send_denied(&self, registry: &Registry, channel: ChannelId) -> Option<String> {
         let name = &registry.channel_desc(channel)?.record.name;
@@ -53,10 +73,15 @@ impl Boundary {
                 "`{name}`, whose sends are blocked during this call"
             ));
         }
-        self.send_denied_by_grants(channel, name)
+        self.send_denied_by_manifest(channel, name)
     }
 
-    fn send_denied_by_grants(&self, channel: ChannelId, name: &str) -> Option<String> {
+    fn send_denied_by_manifest(&self, channel: ChannelId, name: &str) -> Option<String> {
+        if self.tooling && name != crate::InvokeRequest::NAME {
+            return Some(format!(
+                "`{name}`, which a tooling module may send to only through an invocation"
+            ));
+        }
         let foreign = self.foreign.as_ref()?;
         if name == crate::InvokeRequest::NAME {
             return Some(format!("`{name}`, which is reserved for trusted callers"));
@@ -91,12 +116,17 @@ impl ModuleContext<'_> {
         Boundary {
             owned: owned.to_vec(),
             foreign,
+            tooling: self.manifest.tooling,
         }
     }
 
-    /// Fails with `Denied` when the loading module, having created `owned`, may not register
-    /// `desc`: a write to another module's component its grants do not open, a send to another
-    /// module's channel, or a write to a managed component or an output it did not create.
+    /// The access the module's system sees during its chunks.
+    pub fn system_access(&self, desc: &SystemDesc) -> SystemAccess {
+        SystemAccess::with(self.registry, desc, false, self.manifest.tooling)
+    }
+
+    /// Checks whether the loading module, having created `owned`, may declare the writes and
+    /// sends in `desc`. Returns `Denied` when its manifest or the component's flags refuse them.
     pub fn check_declaration(
         &self,
         desc: &SystemDesc,
@@ -111,6 +141,13 @@ impl ModuleContext<'_> {
             .filter(|(_, touched)| *touched != Touched::Read)
             .map(|(id, _)| id);
         let write = writes.find_map(|id| b.write_denied(registry, id));
+        let blob = || {
+            declared
+                .blobs
+                .iter()
+                .filter(|(_, touched)| *touched != Touched::Read)
+                .find_map(|(id, _)| b.blob_write_denied(registry, *id))
+        };
         let send = || {
             declared
                 .channels
@@ -118,10 +155,11 @@ impl ModuleContext<'_> {
                 .filter(|(_, touched)| *touched == Touched::Write)
                 .find_map(|(ch, _)| {
                     let name = &registry.channel_desc(*ch)?.record.name;
-                    b.send_denied_by_grants(*ch, name)
+                    b.send_denied_by_manifest(*ch, name)
                 })
         };
         let why = write
+            .or_else(blob)
             .map(|why| format!("writes {why}"))
             .or_else(|| send().map(|why| format!("sends to {why}")));
         match why {
@@ -141,6 +179,7 @@ pub const WRITE: u8 = 2;
 pub struct SystemAccess {
     reads_all: bool,
     parallel: bool,
+    tooling: bool,
     /// Size and access bits of every registered component, by id.
     pub(crate) components: Vec<(u32, u8)>,
     /// Record size, payload bound and access bits (`WRITE` is sending) of every channel, by id.
@@ -153,14 +192,19 @@ impl SystemAccess {
     /// Grants what `desc` declares. A component the query writes is never readable from a
     /// chunk: other rows of it may be written meanwhile.
     pub fn new(registry: &Registry, desc: &SystemDesc) -> SystemAccess {
-        Self::with(registry, desc, false)
+        Self::with(registry, desc, false, false)
     }
 
-    /// Grants what `desc` declares, or everything if `all`.
-    pub(crate) fn with(registry: &Registry, desc: &SystemDesc, all: bool) -> SystemAccess {
-        let base = if all {
+    /// Grants what `desc` declares, or all access allowed by the module's tooling limit if `all`.
+    pub(crate) fn with(
+        registry: &Registry,
+        desc: &SystemDesc,
+        all: bool,
+        tooling: bool,
+    ) -> SystemAccess {
+        let base = if all && !tooling {
             READ | WRITE
-        } else if desc.reads_all {
+        } else if all || desc.reads_all {
             READ
         } else {
             0
@@ -168,10 +212,18 @@ impl SystemAccess {
         let mut l = SystemAccess {
             reads_all: desc.reads_all,
             parallel: desc.parallel,
+            tooling,
             components: registry.components().map(|(_, d)| (d.size, base)).collect(),
             channels: (0..)
                 .map_while(|i| registry.channel_desc(ChannelId(i)))
-                .map(|d| (d.record.size, d.payload_bytes, base))
+                .map(|d| {
+                    let bits = if all && tooling && d.record.name == crate::InvokeRequest::NAME {
+                        READ | WRITE
+                    } else {
+                        base
+                    };
+                    (d.record.size, d.payload_bytes, bits)
+                })
                 .collect(),
             blobs: vec![base; registry.blob_names().count()],
         };
@@ -214,6 +266,11 @@ impl SystemAccess {
     /// True if the system may read every registered type, including registrations since load.
     pub fn reads_all(&self) -> bool {
         self.reads_all
+    }
+
+    /// Whether commands other than sends to the invoke request channel are denied.
+    pub fn is_tooling(&self) -> bool {
+        self.tooling
     }
 
     /// Whether the declaration lets chunks run in parallel.

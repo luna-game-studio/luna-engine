@@ -708,6 +708,42 @@ fn a_counter_left_in_another_layout_migrates_when_the_module_loads() {
     migrates_from_wide(Form::Loaded("migrate_loaded"));
 }
 
+#[test]
+fn a_tooling_counter_keeps_existing_component_rows_in_both_module_forms() {
+    let _serial = serial();
+    let mut wide = App::new();
+    wide.load_hot_module(install("tooling_prior_layout", "wide"))
+        .unwrap();
+    let prior = wide.registry.component_desc(counter_id(&wide)).unwrap();
+    let path = install("tooling_load", "");
+    let manifest = common::manifest_text("").replacen("[module]", "[module]\ntooling = true", 1);
+    common::write_manifest(&path, &manifest);
+    let linked = luna_app::LinkedModule {
+        manifest: common::json(&manifest).leak(),
+        ..luna_example_hot_counter::linked()
+    };
+
+    for form in [Form::Loaded("tooling_load"), Form::Linked] {
+        let mut app = App::new();
+        let id = app.registry.register_dynamic(prior.clone()).unwrap();
+        let row = app
+            .registry
+            .spawn_raw(&[(id, &7u64.to_ne_bytes())])
+            .unwrap();
+        let original = app.registry.snapshot_tree(row).unwrap();
+        let loaded = match form {
+            Form::Loaded(_) => app.load_hot_module(&path),
+            Form::Linked => app.add_linked_module(linked),
+        };
+        assert_eq!(
+            app.registry.snapshot_tree(row).unwrap(),
+            original,
+            "{form:?}"
+        );
+        assert!(loaded.is_err(), "{form:?}");
+    }
+}
+
 /// The linked counter runs the behaviour the tests above check on the loaded one.
 #[test]
 fn the_hot_counter_behaves_the_same_linked_and_loaded() {
