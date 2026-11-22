@@ -923,6 +923,11 @@ impl Project {
     ) -> Result<String, ModuleError> {
         let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
         let name = &manifest.name;
+        if manifest.tooling && !self.packs.is_empty() {
+            return Err(ModuleError::Denied(format!(
+                "a pack cannot load tooling module `{name}`"
+            )));
+        }
         if manifest.script.is_some() && manifest.library.is_some() {
             return Err(ModuleError::Failed(format!(
                 "the manifest of `{name}` names both `script`, a script module's entry file, and \

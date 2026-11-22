@@ -1,12 +1,9 @@
 //! Connects a running App to the MCP bridge so agents can read its capability catalog and invoke
 //! capabilities.
 //!
-//! [`AgentLink`] is an ordinary module. Its `First` system reads the bridge's requests and queues
-//! them at the invoke boundary (`luna_app::invoke_async`), which hands it each result as the
-//! host sees it (`ModuleContext::on_queued_result`) to send; its `Last` system tells the bridge
-//! when the catalog changed. So
-//! capabilities never run concurrently with the schedule, and any host that calls
-//! `App::update` (the platform runner, `luna_app_update` from C) serves agents.
+//! [`AgentLink`]'s `First` system reads the bridge's requests and queues them at the invoke
+//! boundary. The link collects their results as they run. At the end of the boundary it
+//! sends project file changes before replying. Any host that calls `App::update` serves agents.
 
 // Without `module`, code only the module runs is unused.
 #![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
@@ -24,15 +21,16 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use luna_app::{
-    CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError, ModuleManifest,
-    catalog_async, catalog_version, invoke_async,
+    AGENT_LINK_ORIGIN, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext,
+    ModuleError, ModuleManifest, ProjectFileChanged, catalog_async, catalog_version,
+    invoke_async_from,
 };
-use luna_ecs::{Registry, Stage};
+use luna_ecs::{Component, Event as RegistryEvent, EventCursor, Registry, Stage, Symbol};
 use serde_json::{Value, json};
 
 use protocol::Request;
 
-pub const MODULE: &str = "luna.agent_link";
+pub const MODULE: &str = AGENT_LINK_ORIGIN;
 pub const DEFAULT_PORT: u16 = 7710;
 
 /// The module that keeps a WebSocket link to the bridge at `ws://127.0.0.1:<port>` while enabled,
@@ -73,6 +71,8 @@ struct Conn {
     /// Queued requests by ticket: the connection and JSON-RPC id to answer, and whether the
     /// catalog was asked for (an invocation's output is wrapped as `{value}`).
     pending: HashMap<u64, (u64, Value, bool)>,
+    changes: EventCursor,
+    replies: Vec<String>,
 }
 
 #[cfg(feature = "module")]
@@ -88,6 +88,8 @@ impl Module for AgentLink {
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let url = format!("ws://127.0.0.1:{}", self.port);
+        let registry = ctx.registry();
+        let changes = registry.channel_id(ProjectFileChanged::NAME).unwrap();
         let link = Arc::new(Link {
             transport: transport::Transport::open(url.clone()),
             url,
@@ -95,6 +97,8 @@ impl Module for AgentLink {
                 current: None,
                 sent_version: 0,
                 pending: HashMap::new(),
+                changes: registry.channel_cursor(changes),
+                replies: Vec::new(),
             }),
         });
         let l = link.clone();
@@ -123,9 +127,7 @@ impl Module for AgentLink {
         ctx.add_system(Stage::First, "luna.agent_link.receive", move |w| {
             receive(&l, w)
         });
-        ctx.add_system(Stage::Last, "luna.agent_link.reply", move |w| {
-            reply(&link, w)
-        });
+        ctx.after_invocations(move |registry| reply(&link, registry));
         Ok(())
     }
 }
@@ -139,12 +141,15 @@ fn receive(link: &Link, registry: &mut Registry) {
                 conn.current = Some(c);
                 conn.sent_version = catalog_version(registry);
                 conn.pending.clear();
+                conn.replies.clear();
                 let hello = protocol::hello(conn.sent_version);
                 link.transport.send(c, hello.to_string());
             }
             Event::Disconnected(c) => {
                 if conn.current == Some(c) {
                     conn.current = None;
+                    conn.pending.clear();
+                    conn.replies.clear();
                 }
             }
             Event::Message(c, text) => {
@@ -161,7 +166,9 @@ fn receive(link: &Link, registry: &mut Registry) {
                     let catalog = r == Request::Catalog;
                     let ticket = match r {
                         Request::Catalog => catalog_async(registry),
-                        Request::Invoke { id, args } => invoke_async(registry, &id, args),
+                        Request::Invoke { id, args } => {
+                            invoke_async_from(registry, &id, args, MODULE)
+                        }
                     };
                     ticket
                         .map(|t| (t, catalog))
@@ -195,19 +202,51 @@ fn answer(link: &Link, ticket: u64, result: &Result<Value, CapError>) {
         Ok(v) => Ok(json!({ "value": v })),
         Err(e) => Err(protocol::rpc_error(e)),
     };
-    link.transport
-        .send(c, protocol::reply(&id, result).to_string());
+    conn.replies.push(protocol::reply(&id, result).to_string());
 }
 
-/// Announces a changed catalog.
-fn reply(link: &Link, registry: &mut Registry) {
+/// Sends project changes before the replies to this frame's invocations.
+fn reply(link: &Link, registry: &Registry) {
     let mut conn = link.conn.lock().unwrap();
+    let Some(c) = conn.current else {
+        return;
+    };
+    let events = match registry.read_events(&mut conn.changes) {
+        Ok(events) => events,
+        Err(missed) => {
+            link.transport
+                .send(c, protocol::file_changes_lost(missed.lost).to_string());
+            registry
+                .read_events(&mut conn.changes)
+                .expect("the cursor is at the oldest event")
+        }
+    };
+    for message in events.filter_map(|event| change_message(registry, event)) {
+        link.transport
+            .send(c, protocol::file_changed(&message).to_string());
+    }
+    for message in conn.replies.drain(..) {
+        link.transport.send(c, message);
+    }
     let version = catalog_version(registry);
-    if let Some(c) = conn.current
-        && conn.sent_version != version
-    {
+    if conn.sent_version != version {
         conn.sent_version = version;
         link.transport
             .send(c, protocol::catalog_changed(version).to_string());
     }
+}
+
+fn change_message(registry: &Registry, event: RegistryEvent<'_>) -> Option<String> {
+    let body = serde_json::from_slice::<Value>(event.payload).ok()?;
+    let path = body["path"].as_str()?;
+    let author = u32::from_ne_bytes(event.record.try_into().ok()?);
+    let changed = match registry.symbol_name(Symbol(author))? {
+        "disk" => format!("{path} changed on disk."),
+        name => format!("{path} changed by {name}."),
+    };
+    Some(match body["reloaded"].as_str() {
+        Some(target) if path == target => format!("{changed} The file was reloaded."),
+        Some(target) => format!("{changed} Reloaded {target}."),
+        None => changed,
+    })
 }

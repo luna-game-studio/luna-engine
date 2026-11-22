@@ -333,7 +333,27 @@ impl Scope<'_, '_> {
         }
     }
 
+    fn is_tooling(&self) -> bool {
+        match self {
+            Scope::Load { ctx, .. } => ctx.manifest().tooling,
+            Scope::Chunk { access, .. } => access.is_tooling(),
+            Scope::Invoke { boundary, .. } => boundary.is_some_and(Boundary::is_tooling),
+            Scope::Read { .. } | Scope::Replay { .. } => false,
+        }
+    }
+
     pub(crate) fn cmds(&mut self, what: &str) -> Result<&mut Commands, Fail> {
+        if self.is_tooling() {
+            return Err(self.deny((
+                status::DENIED,
+                format!("a tooling module can use {what} only through an invocation"),
+            )));
+        }
+        self.command_buffer(what)
+    }
+
+    /// The command buffer after a send has checked its channel.
+    fn command_buffer(&mut self, what: &str) -> Result<&mut Commands, Fail> {
         match self {
             Scope::Chunk { access, .. } if access.reads_all() => Err(phase(what)),
             Scope::Chunk { cmds, .. } | Scope::Invoke { cmds, .. } => Ok(cmds),
@@ -420,6 +440,7 @@ impl Scope<'_, '_> {
             return Err(phase("component()"));
         };
         let d = luna_app::reflect::parse_descriptor(&parse(json)?).map_err(|e| invalid(e.0))?;
+        let tooling = ctx.manifest().tooling;
         let registry = ctx.registry();
         let existing = registry.component_id_by_name(&d.name);
         // A component the Rust part registered is the TypeScript's too when its layout is:
@@ -440,10 +461,11 @@ impl Scope<'_, '_> {
             }
             return Ok(f64::from(id.0));
         }
-        let id = match (existing, pending) {
+        let migrate = existing.filter(|id| !tooling && owned.contains(id));
+        let id = match (migrate, pending) {
             // The module's own component migrates its rows by field name to a new layout, once
             // both parts declared theirs.
-            (Some(id), Some(pending)) if owned.contains(&id) => {
+            (Some(id), Some(pending)) => {
                 pending.retain(|p| p.name != d.name);
                 let same = registry
                     .component_desc(id)
@@ -453,7 +475,7 @@ impl Scope<'_, '_> {
                 }
                 Ok(id)
             }
-            (Some(id), None) if owned.contains(&id) => registry.migrate_component(d),
+            (Some(_), None) => registry.migrate_component(d),
             _ => registry.register_dynamic(d),
         }
         .map_err(ecs)?;
@@ -484,7 +506,9 @@ impl Scope<'_, '_> {
     }
 
     pub(crate) fn blob_id(&mut self, name: &str) -> Result<f64, Fail> {
-        if let Scope::Chunk { .. } | Scope::Read { .. } = self {
+        if matches!(self, Scope::Chunk { .. } | Scope::Read { .. })
+            || (self.is_tooling() && !matches!(self, Scope::Load { .. }))
+        {
             let id = self.reader().blob_id(name);
             let id = id.ok_or_else(|| (status::NOT_FOUND, format!("no blob named `{name}`")))?;
             return Ok(f64::from(id.0));
@@ -493,17 +517,24 @@ impl Scope<'_, '_> {
     }
 
     pub(crate) fn singleton(&mut self, name: &str) -> Result<f64, Fail> {
-        let e = match self {
-            Scope::Chunk { .. } | Scope::Read { .. } => self
-                .reader()
+        let e = if self.is_tooling() || matches!(self, Scope::Chunk { .. } | Scope::Read { .. }) {
+            self.reader()
                 .find_singleton(name)
-                .ok_or_else(|| (status::NOT_FOUND, format!("no singleton named `{name}`")))?,
-            _ => self.registry("singleton()")?.singleton(name),
+                .ok_or_else(|| (status::NOT_FOUND, format!("no singleton named `{name}`")))?
+        } else {
+            self.registry("singleton()")?.singleton(name)
         };
         Ok(e.to_bits() as f64)
     }
 
     pub(crate) fn symbol_intern(&mut self, name: &str) -> Result<f64, Fail> {
+        if self.is_tooling() {
+            let symbol = self
+                .reader()
+                .symbol(name)
+                .ok_or_else(|| (status::NOT_FOUND, format!("no symbol named `{name}`")))?;
+            return Ok(f64::from(symbol.0));
+        }
         Ok(f64::from(self.registry("symbol()")?.intern(name).0))
     }
 
@@ -574,7 +605,10 @@ impl Scope<'_, '_> {
             registry.component_id::<FixedTime>(),
         ];
         desc.reads.extend(clocks.into_iter().flatten());
-        let mut system = crate::host::ScriptSystem::new(host.clone(), index, registry, &desc);
+        let access = ctx.system_access(&desc);
+        let registry = ctx.registry();
+        let mut system =
+            crate::host::ScriptSystem::new(host.clone(), index, registry, &desc, access);
         system.compiled = compiled;
         ctx.system(desc, move |w, q: &mut luna_ecs::QueryState| {
             system.run(w, q)
@@ -703,6 +737,7 @@ impl Scope<'_, '_> {
         input: &[u8],
         output: &mut [u8],
     ) -> Result<f64, Fail> {
+        let tooling = self.is_tooling();
         let taken;
         let apis = match self {
             Scope::Invoke { eval: Some(e), .. } => {
@@ -724,6 +759,11 @@ impl Scope<'_, '_> {
             Scope::Load { .. } | Scope::Replay { .. } => {
                 return Err(phase("an API call during load"));
             }
+        };
+        let registry = if tooling {
+            ApiRegistry::Chunk(registry.read())
+        } else {
+            registry
         };
         let s = api.call_raw(entry, registry, input, output);
         if s >= 0 {
@@ -1060,11 +1100,16 @@ impl Scope<'_, '_> {
                 "send: a record of {size} bytes and at most {max} payload bytes"
             )));
         }
-        self.cmds("send")?.send_event(ch, record, payload);
+        self.command_buffer("send")?.send_event(ch, record, payload);
         Ok(0.0)
     }
 
-    fn queue_invoke(&mut self, payload: &str, sandboxed: bool) -> Result<String, Fail> {
+    fn queue_invoke(
+        &mut self,
+        payload: &str,
+        sandboxed: bool,
+        module: &str,
+    ) -> Result<String, Fail> {
         let Scope::Chunk { access, .. } = self else {
             return Err(phase("cx.invoke()"));
         };
@@ -1088,6 +1133,13 @@ impl Scope<'_, '_> {
         let (_, max) = access
             .channel(ch.0, WRITE)
             .map_err(|code| (code, "this system cannot queue invocations".into()))?;
+        let request = parse(payload)?;
+        let payload = json!({
+            "id": request["id"],
+            "args": request["args"],
+            "origin": module,
+        })
+        .to_string();
         if payload.len() > max as usize {
             return Err((
                 status::LIMIT,
@@ -1119,7 +1171,7 @@ impl Scope<'_, '_> {
         }
         // The first send checks the declaration and the record's size for all of them.
         self.events_send(channel, &records[..size], &[])?;
-        let cmds = self.cmds("send")?;
+        let cmds = self.command_buffer("send")?;
         for r in 1..n {
             cmds.send_event(ChannelId(channel), &records[r * size..(r + 1) * size], &[]);
         }
@@ -1590,7 +1642,7 @@ impl Shared {
                 self.ret(r, Ret::Text)
             }
             Raw::QueueInvoke => self.ret(
-                |sc| sc.queue_invoke(a[0].text(), self.invoke.is_some()),
+                |sc| sc.queue_invoke(a[0].text(), self.invoke.is_some(), &self.module),
                 Ret::Text,
             ),
             Raw::Step => num(&|sc| sc.step(a[0].u32() == 1, a[1].u32())),
