@@ -12,10 +12,11 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex, Once, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -52,21 +53,6 @@ const NO_STRINGS: &str = r#"
   }
 })();
 "#;
-
-/// Starts V8 once per process. The platform is the unprotected one: the engine's threads
-/// (the test harness, the job pool) may exist before V8 starts, and a protected platform would
-/// fault them.
-pub(crate) fn platform() {
-    static START: Once = Once::new();
-    START.call_once(|| {
-        v8::V8::set_flags_from_string(&format!("--stack-size={STACK_KIB}"));
-        let platform = v8::new_unprotected_default_platform(0, false).make_shared();
-        v8::V8::initialize_platform(platform);
-        v8::V8::initialize();
-        // Snapshot creation can extend V8's read-only heap before other isolates share it.
-        let _ = V8::startup_snapshot();
-    });
-}
 
 fn check_stack() -> Result<(), Fail> {
     if luna_js_rt::stack_size().is_some_and(|size| size < THREAD_STACK) {
@@ -319,7 +305,6 @@ pub(crate) fn eval(
     args: &str,
 ) -> Result<Option<String>, Fail> {
     check_stack()?;
-    platform();
     let shared = Arc::new(Shared::new(crate::eval::ID, None, true, true));
     let reusable = limits.memory_mb == crate::eval::MEMORY_MB;
     let cached = if reusable {
@@ -466,13 +451,13 @@ fn describe(
     if fail.0 == status::PANIC
         && !stack.contains("\n    at ")
         && let Some(m) = m
+        && let Some(line) = m.get_line_number(scope)
+        && let Some(col) = m.get_start_column().checked_add(1)
     {
         let file = m.get_script_resource_name(scope);
         let file = file
             .map(|f| f.to_rust_string_lossy(scope))
             .unwrap_or_default();
-        let line = m.get_line_number(scope).unwrap_or(0);
-        let col = m.get_start_column() + 1;
         fail.1 = format!("{}\n    at {file}:{line}:{col}", fail.1);
     }
     fail
@@ -1099,7 +1084,6 @@ impl V8 {
         sandbox: Option<&Limits>,
     ) -> Result<V8, String> {
         check_stack().map_err(|(_, why)| why)?;
-        platform();
         let memory_mb = sandbox.map_or(HEAP_MB, |limits| limits.memory_mb.max(1));
         let timeout_ms = sandbox.map_or(0, |limits| limits.timeout_ms.max(1));
         let bound: Box<[Bound]> = RAW
@@ -1157,48 +1141,68 @@ impl V8 {
         )
     }
 
-    fn isolate_params() -> Result<v8::CreateParams, String> {
+    pub(crate) fn isolate_params() -> Result<v8::CreateParams, String> {
         let bytes = Self::startup_snapshot()?;
         Ok(Self::snapshot_params().snapshot_blob(bytes.into()))
     }
 
-    /// The eval runtime has no App state. Its callbacks find the active call in the isolate slot.
+    /// Initializes V8 and creates its shared snapshot before handing out any isolate parameters.
     fn startup_snapshot() -> Result<&'static [u8], String> {
         static SNAPSHOT: OnceLock<Result<Box<[u8]>, String>> = OnceLock::new();
         SNAPSHOT
             .get_or_init(|| {
-                let mut isolate =
-                    v8::Isolate::snapshot_creator(None, Some(Self::snapshot_params()));
-                isolate.set_microtasks_policy(v8::MicrotasksPolicy::Explicit);
-                let heap = Heap::new(&isolate, HEAP_MB, 0);
-                isolate.set_slot(Slot::new(Arc::default(), Arc::default()));
-                {
-                    v8::scope!(let hs, &mut isolate);
-                    let plain = v8::Context::new(hs, Default::default());
-                    // All isolates share the same read-only heap snapshot.
-                    hs.set_default_context(plain);
-                    let context = v8::Context::new(hs, Default::default());
-                    let scope = &mut v8::ContextScope::new(hs, context);
-                    let raw = Self::setup(scope, &heap, None, context, SAVE_FUNCTION)
-                        .map_err(|(_, why)| why)?;
-                    scope.add_context_data(context, raw);
-                    let prune = script(scope, PRUNE).map_err(|(_, why)| why)?;
-                    scope.add_context_data(context, prune);
-                    for name in SNAPSHOT_MODULES {
-                        let slot = scope.get_slot::<Slot>().expect("the eval runtime's slot");
-                        let module = Local::new(scope, &slot.modules[name]);
-                        scope.add_context_data(context, module);
-                    }
-                    assert_eq!(scope.add_context(context), EVAL_SNAPSHOT);
-                    scope.remove_slot::<Slot>();
-                }
-                let data = isolate
-                    .create_blob(v8::FunctionCodeHandling::Keep)
-                    .ok_or("cannot snapshot the eval runtime")?;
-                Ok(data.to_vec().into_boxed_slice())
+                // A caller may have already spent the thread's V8 stack budget.
+                thread::Builder::new()
+                    .name("luna-v8-startup".into())
+                    .stack_size(2 * THREAD_STACK)
+                    .spawn(Self::initialize)
+                    .map_err(|e| format!("cannot start the V8 initialization thread: {e}"))?
+                    .join()
+                    .map_err(|_| "the V8 initialization thread panicked".to_string())?
             })
             .as_deref()
             .map_err(Clone::clone)
+    }
+
+    fn initialize() -> Result<Box<[u8]>, String> {
+        v8::V8::set_flags_from_string(&format!("--stack-size={STACK_KIB}"));
+        // Other engine threads may already exist when V8 starts.
+        let platform = v8::new_unprotected_default_platform(0, false).make_shared();
+        v8::V8::initialize_platform(platform);
+        v8::V8::initialize();
+
+        let mut isolate = v8::Isolate::snapshot_creator(None, Some(Self::snapshot_params()));
+        isolate.set_microtasks_policy(v8::MicrotasksPolicy::Explicit);
+        let heap = Heap::new(&isolate, HEAP_MB, 0);
+        isolate.set_slot(Slot::new(Arc::default(), Arc::default()));
+        let setup = {
+            v8::scope!(let hs, &mut isolate);
+            let plain = v8::Context::new(hs, Default::default());
+            hs.set_default_context(plain);
+            let setup = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
+                let context = v8::Context::new(hs, Default::default());
+                let scope = &mut v8::ContextScope::new(hs, context);
+                let raw = Self::setup(scope, &heap, None, context, SAVE_FUNCTION)
+                    .map_err(|(_, why)| why)?;
+                scope.add_context_data(context, raw);
+                let prune = script(scope, PRUNE).map_err(|(_, why)| why)?;
+                scope.add_context_data(context, prune);
+                for name in SNAPSHOT_MODULES {
+                    let slot = scope.get_slot::<Slot>().expect("the eval runtime's slot");
+                    let module = Local::new(scope, &slot.modules[name]);
+                    scope.add_context_data(context, module);
+                }
+                assert_eq!(scope.add_context(context), EVAL_SNAPSHOT);
+                Ok(())
+            }));
+            hs.remove_slot::<Slot>();
+            setup.unwrap_or_else(|_| Err("V8 panicked while initializing the eval context".into()))
+        };
+        // V8 requires consuming the snapshot creator even when the eval context failed.
+        let data = isolate.create_blob(v8::FunctionCodeHandling::Keep);
+        setup?;
+        let data = data.ok_or("cannot snapshot the eval runtime")?;
+        Ok(data.to_vec().into_boxed_slice())
     }
 
     fn restore<'s>(

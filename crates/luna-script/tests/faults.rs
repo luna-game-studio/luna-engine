@@ -808,6 +808,53 @@ fn the_first_eval_and_a_script_module_can_start_on_different_threads() {
     });
 }
 
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+#[test]
+fn a_first_eval_with_little_stack_left_leaves_v8_ready_for_the_next_call() {
+    if std::env::var_os("LUNA_TEST_CHILD").is_none() {
+        let (passed, text) =
+            in_child("a_first_eval_with_little_stack_left_leaves_v8_ready_for_the_next_call");
+        assert!(passed, "{text}");
+        return;
+    }
+
+    #[inline(never)]
+    fn use_stack<T>(f: impl FnOnce() -> T) -> T {
+        let mut bytes = [0; 4096];
+        let bytes = std::hint::black_box(&mut bytes);
+        let result = if luna_js_rt::stack_left().unwrap() > 160 << 10 {
+            use_stack(f)
+        } else {
+            f()
+        };
+        std::hint::black_box(bytes);
+        result
+    }
+
+    let worker = std::thread::Builder::new()
+        .stack_size(768 << 10)
+        .spawn(|| {
+            let mut app = eval_app();
+            let first = use_stack(|| app.invoke("script.eval", json!({ "code": "return 1" })));
+            match first {
+                Ok(result) => assert_eq!(result["value"], 1),
+                Err(error) => assert!(
+                    error.message().contains("Maximum call stack size exceeded"),
+                    "{error}"
+                ),
+            }
+
+            let next = app
+                .invoke("script.eval", json!({ "code": "return 2" }))
+                .unwrap();
+            assert_eq!(next["value"], 2);
+            script(&mut app, "t.start", "", "export function load() {}").unwrap();
+            assert_eq!(state(&app, "t.start"), Some(ModuleState::Enabled));
+        })
+        .unwrap();
+    worker.join().unwrap();
+}
+
 /// In the child: an eval of 1,000 nested brackets on a thread of 640 KiB, which has too
 /// little stack left for that compile.
 #[test]

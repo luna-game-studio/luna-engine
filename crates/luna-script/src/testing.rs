@@ -372,8 +372,8 @@ fn compare_forms(
 /// Runs generated JavaScript in the unit tests of the source transforms.
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) fn eval_text(code: &str) -> String {
-    crate::v8::platform();
-    let isolate = &mut v8::Isolate::new(Default::default());
+    let params = crate::v8::V8::isolate_params().expect("the V8 startup snapshot");
+    let isolate = &mut v8::Isolate::new(params);
     v8::scope!(let scope, isolate);
     let context = v8::Context::new(scope, Default::default());
     let scope = &mut v8::ContextScope::new(scope, context);
