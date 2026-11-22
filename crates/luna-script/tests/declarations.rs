@@ -304,7 +304,16 @@ fn the_generated_declarations_compile_with_tsc() {
     app.add_module(luna_physics_module::PhysicsModule::default())
         .unwrap();
     app.add_module(luna_ui::UiModule::default()).unwrap();
+    app.add_module(luna_ui_kit::UiKitModule).unwrap();
     luna_ui::define_kind(&mut app.registry, "test-widget", "Control").unwrap();
+    let ui = app.invoke("ui.kinds.list", json!({})).unwrap();
+    assert!(
+        ui["events"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("luna.ui_kit.dialog.confirmed")),
+        "{ui}"
+    );
     let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("declarations-tsc");
     let _ = std::fs::remove_dir_all(&dir);
     let files = luna_script::declarations(&mut app);
@@ -341,6 +350,7 @@ fn the_generated_declarations_compile_with_tsc() {
           luna.invoke("scene.save", args);
         export const kind: UiKind = "test-widget";
         export const event: UiEventKind = "pressed";
+        export const confirm: UiEventKind = "luna.ui_kit.dialog.confirmed";
         export const hint = (layout: LayoutDesc) => layout.fields[0].hint;
 
         system({ name: "test.read", readsAll: true, run(cx) {

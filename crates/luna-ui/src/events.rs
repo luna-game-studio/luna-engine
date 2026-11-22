@@ -26,8 +26,7 @@ pub const CAUSE_AGENT: u32 = 5;
 pub const CAUSES: [&str; 6] = ["pointer", "key", "text", "api", "accessibility", "agent"];
 
 /// The event kinds emitted by the UI's built-in controls and systems.
-#[cfg(feature = "module")]
-pub(crate) const KINDS: &[&str] = &[
+pub(crate) const BUILTIN_KINDS: &[&str] = &[
     "about_to_popup",
     "action",
     "button_down",
@@ -83,6 +82,15 @@ pub(crate) const KINDS: &[&str] = &[
     "window_mouse_entered",
     "window_mouse_exited",
 ];
+
+pub(crate) static KINDS: luna_app::Slot<std::collections::BTreeSet<String>> = luna_app::Slot::new();
+
+/// Declares the kinds a module emits on `UiEvent`, while `luna.ui` is enabled.
+pub fn register_kinds(registry: &Registry, kinds: &[&str]) {
+    if let Some(mut registered) = KINDS.write(registry) {
+        registered.extend(kinds.iter().map(|&name| name.to_string()));
+    }
+}
 
 luna_ecs::component! {
     /// One UI event. `kind` is an interned name (`pressed`, `resized`, ...), `source` the node

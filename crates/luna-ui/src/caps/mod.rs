@@ -73,7 +73,7 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "ui.kinds.list",
                 Effects::ReadOnly,
                 "List UI kinds",
-                "Lists registered widget kinds and the standard UI event kinds.",
+                "Lists registered widget kinds and UI event kinds.",
                 "Returns widget kind names in `kinds` and UI event names in `events`.",
             )
         },
@@ -81,7 +81,9 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             let mut kinds = kinds::names(&mut app.registry);
             kinds.sort_unstable();
             kinds.dedup();
-            Ok(json!({ "kinds": kinds, "events": events::KINDS }))
+            let events = events::KINDS.read(&app.registry);
+            let events: Vec<_> = events.iter().flat_map(|names| names.iter()).collect();
+            Ok(json!({ "kinds": kinds, "events": events }))
         },
     )?;
     input::register(ctx)?;

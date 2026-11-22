@@ -140,6 +140,7 @@ pub const WRITE: u8 = 2;
 /// registrations and the system's declaration. Ids registered after it are unknown.
 pub struct SystemAccess {
     reads_all: bool,
+    parallel: bool,
     /// Size and access bits of every registered component, by id.
     pub(crate) components: Vec<(u32, u8)>,
     /// Record size, payload bound and access bits (`WRITE` is sending) of every channel, by id.
@@ -166,6 +167,7 @@ impl SystemAccess {
         };
         let mut l = SystemAccess {
             reads_all: desc.reads_all,
+            parallel: desc.parallel,
             components: registry.components().map(|(_, d)| (d.size, base)).collect(),
             channels: (0..)
                 .map_while(|i| registry.channel_desc(ChannelId(i)))
@@ -212,6 +214,11 @@ impl SystemAccess {
     /// True if the system may read every registered type, including registrations since load.
     pub fn reads_all(&self) -> bool {
         self.reads_all
+    }
+
+    /// Whether the declaration lets chunks run in parallel.
+    pub fn parallel(&self) -> bool {
+        self.parallel
     }
 
     /// `NOT_FOUND` for an unregistered id, `DENIED` without the access `need`.

@@ -109,7 +109,7 @@ title = "运行脚本"
 summary = "在新上下文中对引擎运行 JavaScript，返回它的值和控制台输出行。"
 keywords = ["执行脚本", "运行代码", "脚本调试"]
 details = '''
-将 `luna.script` 单例上 `luna-script::ScriptSettings` 的 `eval` 设为 1 后才能使用此能力，否则返回 `DENIED`。`code` 是 JavaScript 函数体，或通过 `fn.toString()` 序列化的函数。序列化的函数接收 `(luna, args)`。函数体直接使用这两个绑定，并用 `return` 给出值。`args` 是随请求传入的 JSON 值，默认为 null。代码在帧与帧之间的新上下文中运行，可以使用脚本模块的全局对象。原生 eval 在 V8 上运行，可以用 `await` 等待在这次调用内完成的工作。Web eval 在浏览器的脚本域中同步运行。
+将 `luna.script` 单例上 `luna-script::ScriptSettings` 的 `eval` 设为 1 后才能使用此能力，否则返回 `DENIED`。`code` 是 JavaScript 函数体、`fn.toString()` 得到的箭头函数或函数表达式。给命名函数加上括号即可将其用作表达式。序列化的函数接收 `(luna, args)`。函数体直接使用这两个绑定，并用 `return` 给出值。`args` 是随请求传入的 JSON 值，默认为 null。代码在帧与帧之间的新上下文中运行，可以使用脚本模块的全局对象。原生 eval 在 V8 上运行，可以用 `await` 等待在这次调用内完成的工作。Web eval 在浏览器的脚本域中同步运行。
 
 它可以导入 `luna` 以及 App 中任何模块的契约模块（已启用、已禁用或已故障的都可以，这样 agent 可以在重新启用模块之前修复它的数据），契约模块以模块命名（`import { Transform } from "luna.scene"`），并得到 `luna`：
 
@@ -125,7 +125,7 @@ Eval 可写入模块的输入和输出组件，并向任意通道发送。用 `a
 
 Eval 关闭或调用自身时返回 `DENIED`。语法错误、未知的导入或无效的宿主调用参数返回 `INVALID`。达到时限或内存限额时返回 `LIMIT`。代码抛出异常时返回 `PANIC`。
 '''
-params.code = "JavaScript 函数体或序列化的函数。原生 eval 支持 await。"
+params.code = "JavaScript 函数体或函数表达式。原生 eval 支持 await。"
 params.args = "作为 args 传给代码段的 JSON。默认为 null。"
 params.timeout_ms = "原生 V8 的执行时限，单位为毫秒。"
 params.memory_mb = "源码解析预算和原生 V8 的堆限制，单位为 MiB。"
@@ -133,7 +133,7 @@ examples.1.title = "统计实体数量"
 examples.2.title = "通过契约模块读取组件"
 examples.3.title = "生成一个实体并读回"
 examples.4.title = "读取参数指定的组件"
-source = "11c09be8ba24dfd3"
+source = "77127d2aada5739c"
 
 ["script.list"]
 title = "列出脚本模块"

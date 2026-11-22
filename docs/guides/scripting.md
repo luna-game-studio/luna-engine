@@ -125,7 +125,7 @@ For example, `cx.registry.handle("luna-scene::Transform")` looks up the componen
 name even when the module has no dependency on `luna.scene`. `schedule.list` reports these reads
 under `access.reads_all`.
 
-A trusted system can queue a capability with `cx.invoke(id, args)`. The returned `bigint` is
+A trusted sequential system can queue a capability with `cx.invoke(id, args)`. The returned `bigint` is
 its tag. The capability runs after `Last` and posts the tag, status and result payload to
 `luna-app::InvokeResult`. Read results in a later frame and match `events.tag(i)` to the tag.
 
@@ -460,7 +460,7 @@ settings from `tsconfig.base.json`. JavaScript modules have a `jsconfig.json` fo
 
 `luna-module build` writes editor and compiler declarations to `.luna-cache/types/`. They include
 `lib.luna.d.ts` for available globals and `capabilities.d.ts` for the installed capabilities'
-inputs and outputs and the UI's kind names. Write an eval snippet as a TypeScript function
+inputs and outputs and the UI's kind names. Write an eval snippet as a TypeScript arrow function
 `(luna: EvalLuna, args: MyArgs) => …`. After compiling it, send `fn.toString()` as `code`
 along with its `args` to `script.eval`.
 

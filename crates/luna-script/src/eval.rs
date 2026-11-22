@@ -74,7 +74,6 @@ fn wrap(path: &str, code: &str, room: usize) -> Result<crate::edit::Edited, Stri
     if parsed.program.directives.is_empty() {
         let serialized = match parsed.program.body.as_slice() {
             [Statement::ExpressionStatement(s)] if is_function(&s.expression) => Some(s.span.start),
-            [Statement::FunctionDeclaration(f)] if !f.generator => Some(f.span.start),
             _ => None,
         };
         if let Some(at) = serialized {

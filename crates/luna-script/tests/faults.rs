@@ -586,6 +586,34 @@ fn a_sandboxed_system_cannot_queue_an_invocation() {
     assert_eq!(state(&app, "luna.scene"), Some(ModuleState::Enabled));
 }
 
+#[test]
+fn a_parallel_system_cannot_queue_an_invocation() {
+    let mut app = app();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    script(
+        &mut app,
+        "t.queue",
+        "",
+        r#"
+        import { component, system, u32 } from "luna";
+        const Row = component("t.queue::Row", { value: u32 });
+        export function load() {
+          system({ name: "t.queue.parallel", parallel: true, query: { read: [Row] }, run(cx) {
+            cx.invoke("module.disable", { name: "luna.scene" });
+          }});
+        }
+        "#,
+    )
+    .unwrap();
+    let part = [(id(&app, "t.queue::Row"), &0u32.to_ne_bytes()[..])];
+    for _ in 0..40_000 {
+        app.registry.spawn_raw(&part).unwrap();
+    }
+    app.update();
+    assert_eq!(state(&app, "luna.scene"), Some(ModuleState::Enabled));
+    assert_eq!(state(&app, "t.queue"), Some(ModuleState::Faulted));
+}
+
 /// The value of a function made from a string, or the name of the exception.
 fn made_from_a_string(mut app: App) -> serde_json::Value {
     let js = r#"

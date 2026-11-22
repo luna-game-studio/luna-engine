@@ -124,6 +124,7 @@ fn eval_runs_a_serialized_function_with_luna_and_args() {
     for code in [
         "(luna, { cap }) => luna.invoke(cap).symbols.length",
         "function (luna, { cap }) { return luna.invoke(cap).symbols.length; }",
+        "(function count(luna, { cap }) { return luna.invoke(cap).symbols.length; })",
     ] {
         let n = app.registry.symbols().count();
         assert_eq!(
@@ -136,6 +137,13 @@ fn eval_runs_a_serialized_function_with_luna_and_args() {
             n
         );
     }
+}
+
+#[test]
+fn eval_leaves_a_named_function_declaration_uncalled() {
+    let mut app = eval_app();
+    let out = eval(&mut app, "function helper() { throw new Error('called'); }").unwrap();
+    assert_eq!(out["value"], Value::Null);
 }
 
 #[test]

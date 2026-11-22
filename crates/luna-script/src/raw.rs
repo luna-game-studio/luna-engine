@@ -557,6 +557,7 @@ impl Scope<'_, '_> {
             None => compiled(host, ctx.registry(), &mut v)?,
         };
         if host.shared.invoke.is_none()
+            && !desc.parallel
             && index != u32::MAX
             && let Some(ch) = ctx.registry().channel_id(InvokeRequest::NAME)
             && !desc.sends.contains(&ch)
@@ -1068,6 +1069,9 @@ impl Scope<'_, '_> {
             return Err(phase("cx.invoke()"));
         };
         let access = *access;
+        if access.parallel() {
+            return Err(phase("cx.invoke() in a parallel system"));
+        }
         let registry = self.reader();
         let ch = registry.channel_id(InvokeRequest::NAME).ok_or_else(|| {
             (

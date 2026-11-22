@@ -79,9 +79,9 @@ source = "42af87f83b9003e3"
 summary = "排队中的一次调用，带有调用方选定的 `tag`。"
 keywords = ["调用请求", "能力调用", "队列"]
 details = '''
-排队中的一次调用，带有调用方选定的 `tag`。负载是 JSON `{"id": capability, "args": {..}}`，请求能力目录时是 `{"catalog": true}`。受信任的脚本系统可以用 `cx.invoke(id, args)` 获得 tag 并排队。帧结束后，宿主把它写入 `InvokeResult.tag`。
+排队中的一次调用，带有调用方选定的 `tag`。负载是 JSON `{"id": capability, "args": {..}}`，请求能力目录时是 `{"catalog": true}`。顺序执行的受信任脚本系统可以用 `cx.invoke(id, args)` 获得 tag 并排队。帧结束后，宿主把它写入 `InvokeResult.tag`。
 '''
-source = "32b8fcdfffdc2beb"
+source = "75d5757add113381"
 
 ["luna-app::InvokeResult"]
 summary = "调用的结果，包括请求的 `tag` 和取自状态码表的 `status`。"

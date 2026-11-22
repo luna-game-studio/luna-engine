@@ -311,7 +311,7 @@ export interface Chunk {
   blob(e: Entity, b: BlobHandle): Uint8Array | undefined;
   /** Sends a record to a channel in `sends`, merged in chunk order. */
   send<V>(ch: ChannelHandle<V>, record: Partial<V>, payload?: ArrayBuffer | ArrayBufferView): void;
-  /** Queues an invocation after this frame's Last and returns its tag. Trusted modules only. */
+  /** Queues an invocation after this frame's Last and returns its tag in a trusted sequential system. */
   invoke<K extends string>(id: K, ...args: InvokeArgs<K>): bigint;
   readonly commands: Commands;
 }

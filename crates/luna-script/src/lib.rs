@@ -201,7 +201,7 @@ impl Module for ScriptHost {
                 summary: "Runs JavaScript against the engine in a fresh context and returns its \
                           value and console lines."
                     .into(),
-                description: r#"Refused (`DENIED`) until `eval` of `luna-script::ScriptSettings` on the `luna.script` singleton is 1. `code` is a JavaScript function body or a function serialized with `fn.toString()`. A serialized function receives `(luna, args)`. A body uses those bindings directly and gives its value with `return`. `args` is a JSON value supplied with the request and defaults to null. Code runs between frames in a fresh context with the globals of script modules. Native eval runs on V8 and may `await` work that settles within the call. Web eval runs synchronously in the browser's script realm.
+                description: r#"Refused (`DENIED`) until `eval` of `luna-script::ScriptSettings` on the `luna.script` singleton is 1. `code` is a JavaScript function body, an arrow function from `fn.toString()` or a function expression. Wrap a named function in parentheses to use it as an expression. A serialized function receives `(luna, args)`. A body uses those bindings directly and gives its value with `return`. `args` is a JSON value supplied with the request and defaults to null. Code runs between frames in a fresh context with the globals of script modules. Native eval runs on V8 and may `await` work that settles within the call. Web eval runs synchronously in the browser's script realm.
 
 It may import `luna` and the contract module of any of the App's modules (enabled, disabled or faulted, so an agent can repair a module's data before enabling it again), named after the module (`import { Transform } from "luna.scene"`), and gets `luna`:
 
@@ -229,7 +229,7 @@ Errors include `DENIED` when eval is off or calls itself, `INVALID` for syntax e
                 input_schema: json!({
                     "type": "object",
                     "properties": {
-                        "code": { "type": "string", "description": "A JavaScript function body or a serialized function. Native eval supports await." },
+                        "code": { "type": "string", "description": "A JavaScript function body or a function expression. Native eval supports await." },
                         "args": { "description": "JSON passed to the snippet as args. Defaults to null." },
                         "timeout_ms": { "type": "integer", "minimum": 1, "default": 60_000,
                                         "description": "Native V8 execution deadline in milliseconds." },
