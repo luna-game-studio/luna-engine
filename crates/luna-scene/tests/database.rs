@@ -1517,6 +1517,23 @@ fn agents_list_read_and_write_the_examples_project() {
 }
 
 #[test]
+fn asset_get_can_read_the_bytes_of_a_capture_without_an_import_description() {
+    let root = project("raw-capture", &[]);
+    let path = "notes/example.png";
+    std::fs::create_dir(root.join("notes")).unwrap();
+    let png_header = b"\x89PNG\r\n\x1a\n";
+    std::fs::write(root.join(path), png_header).unwrap();
+    let mut app = app(&root);
+    let raw = app
+        .invoke("asset.get", json!({ "path": path, "raw": true }))
+        .unwrap();
+    assert_eq!(raw["path"], path);
+    assert_eq!(raw["bytes"], png_header.len());
+    assert_eq!(raw["data"]["base64"], "iVBORw0KGgo=");
+    assert_eq!(raw["hash"].as_str().unwrap().len(), 32);
+}
+
+#[test]
 fn asset_get_returns_the_model_and_the_file_text_with_its_comments() {
     let mut app = examples();
     let got = app
