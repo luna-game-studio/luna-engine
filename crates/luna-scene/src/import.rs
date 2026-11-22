@@ -788,8 +788,11 @@ fn plan(
         let d = lock(db);
         (source_root(&d, path)?, d.has_files())
     };
+    let mut description_hash = None;
+    let mut description_stat = stat_of(&root, &file);
     let desc = match read(&root, &file) {
         Ok(b) => {
+            description_hash = Some(fnv1a_128(&b));
             let registry: &Registry = registry;
             let ids = |p: &str| database::id_by_path(registry, p);
             let tags = luna_app::tags(registry);
@@ -857,6 +860,8 @@ fn plan(
             new.insert("import", Item::new(Model::Table(kind)));
             let text = index::write_toml(None, &new).map_err(CapError::Failed)?;
             database::write(&root, &file, text.as_bytes())?;
+            description_hash = Some(fnv1a_128(text.as_bytes()));
+            description_stat = stat_of(&root, &file);
         }
         if has_files && d.index.id(path, &d.data_kinds) != Some(id) {
             d.refresh(&file);
@@ -897,13 +902,24 @@ fn plan(
             let key = cache_key(&bytes, &importer, row, &dep, keep);
             // A cook leaves the record alone: the asset stays loaded under its own key.
             if wanted == Wanted::Asset {
-                let files = files.iter().map(|f| (f.clone(), stat_of(&root, f)));
+                let files = files.iter().map(|f| {
+                    let stat = if f == &file {
+                        description_stat
+                    } else {
+                        stat_of(&root, f)
+                    };
+                    (f.clone(), stat)
+                });
                 let watched = Watched {
                     path: path.to_string(),
                     files: files.collect(),
                     cached: Some((key, entries.clone())),
                 };
-                lock(db).watched.insert(id, watched);
+                let mut d = lock(db);
+                d.watched.insert(id, watched);
+                if let Some(hash) = description_hash {
+                    d.remember_file(registry, &file, None, hash, false);
+                }
             }
             let asset = Asset {
                 kind: registry.intern("import").0,
