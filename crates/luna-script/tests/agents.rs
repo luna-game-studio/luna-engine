@@ -119,6 +119,25 @@ fn eval_passes_json_arguments_to_the_same_code() {
 }
 
 #[test]
+fn a_symbol_field_round_trips_as_text_through_script_eval() {
+    let mut app = eval_app();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    let value = eval(
+        &mut app,
+        r#"
+        import { Name } from "luna.scene";
+        const registry = luna.registry;
+        const entity = registry.spawn([[Name, { name: "north gate" }]]);
+        const before = registry.get(entity, Name).name;
+        registry.set(entity, Name, { name: "south gate" });
+        return [before, registry.get(entity, Name).name];
+        "#,
+    )
+    .unwrap();
+    assert_eq!(value["value"], json!(["north gate", "south gate"]));
+}
+
+#[test]
 fn eval_runs_a_serialized_function_with_luna_and_args() {
     let mut app = eval_app();
     for code in [

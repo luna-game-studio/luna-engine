@@ -290,7 +290,7 @@ function cached(f) {
 function handle(desc, id) {
   const h = { name: desc.name, id, desc, fields: desc.fields.map((f) => ({ ...f, set: setter(f.name) })) };
   // The record `get` reads into: the host copies the row in, no buffer is made per call.
-  h.scratch = slot(desc);
+  h.scratch = slot(desc, true);
   // The record sends, spawns and inserts write into, from the defaults on.
   h.encode = encoder(desc, 1);
   // A chunk's sends to it without payload, batched: `rows` records in `encode.buffer`.
@@ -323,8 +323,14 @@ function encoder(desc, rows) {
     + `if (v) { ${desc.fields.map(field).join(" ")} } return B; };`;
   const Words = words ? Uint32Array : Uint8Array;
   const names = ["W", "T", "B", ...desc.fields.map((_, k) => "s" + k)];
-  const encode = compile(...names, body)(new Words(buffer), new Words(template), buffer,
-    ...desc.fields.map((f) => w[setter(f.name)]));
+  const stores = desc.fields.map((f) => {
+    const store = w[setter(f.name)];
+    if (!f.hint?.symbol) return store;
+    const id = (value) => typeof value === "string" ? symbol(value) : value;
+    return f.count === 1 ? (row, value) => store(row, id(value))
+      : (row, index, value) => store(row, index, id(value));
+  });
+  const encode = compile(...names, body)(new Words(buffer), new Words(template), buffer, ...stores);
   if (desc.default) new Uint8Array(template).set(new Uint8Array(encode(desc.default), 0, n));
   encode.buffer = buffer;
   return encode;
@@ -333,13 +339,23 @@ function encoder(desc, rows) {
 /** One record of layout `desc` in a buffer of its own, for API calls: `put(values)` zeroes it
  *  and writes the given fields, `take(into)` reads every field into `into` (array fields into
  *  the arrays already there). */
-function slot(desc) {
+function slot(desc, symbolNames = false) {
   const buffer = new ArrayBuffer(desc.size), bytes = new Uint8Array(buffer);
   const [w, bindW] = makeView(desc, WRITE, desc.name, true);
   const [r, bindR] = makeView(desc, READ, desc.name);
   bindW(buffer);
   bindR(buffer);
-  const fields = desc.fields.map((f) => ({ name: f.name, count: f.count, get: r[f.name], set: w[setter(f.name)] }));
+  const fields = desc.fields.map((f) => {
+    let get = r[f.name];
+    if (symbolNames && f.hint?.symbol) {
+      const stored = get;
+      get = (row, index) => {
+        const id = stored(row, index), text = raw.symbol_name(id);
+        return text === CODES.NOT_FOUND ? id : check(text);
+      };
+    }
+    return { name: f.name, count: f.count, get, set: w[setter(f.name)] };
+  });
   const put = (values) => {
     bytes.fill(0);
     if (!values) return;
