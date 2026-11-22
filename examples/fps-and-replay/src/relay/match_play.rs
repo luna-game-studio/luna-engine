@@ -15,7 +15,7 @@ pub const HZ: usize = 60;
 const HISTORY: usize = HZ * 6;
 const AFTERMATH: usize = HZ;
 const MAGAZINE: u32 = RelayStatus::MAGAZINE;
-const RELOAD: u32 = 66;
+pub const RELOAD: u32 = 66;
 const RANGE: f32 = 55.0;
 pub const BOSS_HEALTH: u32 = 320;
 
@@ -29,6 +29,14 @@ pub enum Kind {
 }
 
 impl Kind {
+    pub const ALL: [Self; 5] = [
+        Self::Operator,
+        Self::Sentinel,
+        Self::Skimmer,
+        Self::Lancer,
+        Self::Warden,
+    ];
+
     pub fn of(index: usize) -> Self {
         match index {
             0 => Self::Operator,
@@ -55,6 +63,16 @@ impl Kind {
             return kind.model().into();
         }
         format!("{} {:02}", kind.model(), (index - 1) % 4 + 1)
+    }
+
+    pub fn view_model(self) -> &'static str {
+        match self {
+            Self::Operator => "Emitter",
+            Self::Sentinel => "SentinelEmitter",
+            Self::Skimmer => "SkimmerEmitter",
+            Self::Lancer => "LancerEmitter",
+            Self::Warden => "BossEmitter",
+        }
     }
 
     pub fn max_health(self) -> u32 {

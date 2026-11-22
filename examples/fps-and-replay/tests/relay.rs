@@ -160,6 +160,31 @@ fn arena_moves_jumps_and_reloads_through_platform_actions() {
 }
 
 #[test]
+fn the_operator_can_walk_up_to_the_west_coolant_gallery() {
+    let mut game = Game::open();
+    game.tap("Enter");
+    game.key("KeyW", true);
+    while game.camera().translation[2] > 14.6 {
+        game.frame();
+        assert!(game.status().elapsed < 90);
+    }
+    game.key("KeyW", false);
+    game.key("KeyA", true);
+    for _ in 0..235 {
+        if game.camera().translation[0] <= -22.0 {
+            break;
+        }
+        game.frame();
+    }
+    game.key("KeyA", false);
+    let [x, y, z] = game.camera().translation;
+    assert!(
+        game.status().mode == RelayStatus::PLAY && x <= -22.0 && y > 4.2,
+        "operator at {x:.2}, {y:.2}, {z:.2}"
+    );
+}
+
+#[test]
 fn disabling_all_three_squads_wakes_the_warden_and_defeating_it_clears_the_round() {
     use fps_and_replay::Combatant;
     use luna::Entity;

@@ -1,6 +1,6 @@
 # FPS and Replay
 
-FPS and Replay is Luna's native and WebGPU game example. Deploy into Relay 09, a 72 × 56 m coolant station, clear twelve drones across the yard, gantries and service passages, and fight the Warden at the north vault. Sentinels fire short bursts, Skimmers flank, and Lancers telegraph their aimed shots. The Warden switches to a faster pattern at half health. Its ground ring marks the pulse radius.
+FPS and Replay is Luna's native and WebGPU game example. Deploy into Relay 09, a 72 × 56 m coolant station built around a reactor tower. Fight across the yard and raised gantries, or climb the west coolant gallery and east cargo mezzanine for sightlines over the station. Sentinels fire short bursts, Skimmers flank, and Lancers telegraph their aimed shots. Clear the twelve drones and engage the Warden at the north vault. It switches to a faster pattern at half health. Its ground ring marks the pulse radius.
 
 ## Play
 
@@ -42,11 +42,11 @@ Open [FPS and Replay on localhost](http://localhost:8080) in a WebGPU browser. U
 | ECS and fixed steps | The `relay` module steers virtual characters before physics sync-in and resolves line of sight, damage and the recording after sync-out. `RelayStatus` and `Combatant` expose the round and live actor state through the Registry. |
 | Scene, assets, and rendering | Blender GLBs become prefab parts and virtual geometry. The main scene pairs the station prefab with authored collision shapes. Cascaded shadows, colored station lights, fog, bloom and additive shot effects run through the Vulkan or WebGPU render graph. |
 | Physics and video | The battlefield has character collisions, steps, cover and crates that move when hit. The **Systems** button visits the adjacent deck with constrained rigid bodies, cloth and rope, a vehicle, a ragdoll, GPU strands and an Ogg Theora monitor. |
-| UI and localization | Luna UI draws the briefing, radar, combat HUD and replay timeline. The project supplies English and Simplified Chinese window titles, with packed fonts. |
+| UI and localization | Luna UI draws the briefing, station map, segmented shield and magazine gauges, and the killcam timeline with a final-hit marker and one-second ticks. The project supplies English and Simplified Chinese window titles, with packed fonts. |
 | Scripting and tooling | The JavaScript director applies damage and shield recovery settings at deployment. Save changes to the director in a debug run and redeploy to see new values. Open the editor with `--editor` or inspect the running game with `luna-mcp`. |
 | Replay | The bounded fixed-step recording contains every actor's historical position, aim, health and presentation state, plus beams, impacts and cargo poses. Presentation entities show the selected frame while the physics simulation is paused. |
 
-Art sources are under [examples/fps-and-replay/art](../examples/fps-and-replay/art). Open `relay.blend` to inspect the station and equipment. The Blender generator rebuilds the blend file, GLBs, import descriptions and the collision scene together.
+Art sources are under [examples/fps-and-replay/art](../examples/fps-and-replay/art). Open `relay.blend` to inspect the station, the five pilot models and their first-person emitters. The Blender generator rebuilds the blend file, textured GLBs, import descriptions and the collision scene together.
 
 ```sh
 blender --background --factory-startup --python-exit-code 1 --python examples/fps-and-replay/art/build_relay.py

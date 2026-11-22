@@ -2,24 +2,28 @@ use luna::luna_ecs::EventCursor;
 use luna::luna_i18n::Text;
 use luna::luna_scene::load_path;
 use luna::luna_ui::{
-    self as ui, MOUSE_IGNORE, UiCanvas, UiColorRect, UiMouse, UiPlace, events, style, text,
+    self as ui, MOUSE_IGNORE, UiCanvas, UiColorRect, UiMouse, UiOffsetTransform, UiPlace, events,
+    style, text,
     widgets::{button::UiPressable, range},
 };
 use luna::{Entity, Registry};
 
 use super::RelayStatus;
-use super::match_play::{BOSS, BOSS_HEALTH, HZ, Kind, Match, OPPONENTS, ROSTER};
+use super::match_play::{BOSS, BOSS_HEALTH, HZ, Kind, Match, OPPONENTS, RELOAD, ROSTER};
 
 const TITLE: &str = "FPS and Replay";
 
-const PANEL: [f32; 4] = [0.038, 0.064, 0.09, 0.94];
-const INSET: [f32; 4] = [0.09, 0.14, 0.18, 0.94];
-const RULE: [f32; 4] = [0.24, 0.37, 0.41, 0.85];
-const WHITE: [f32; 4] = [0.96, 0.98, 0.99, 1.0];
-const MUTED: [f32; 4] = [0.70, 0.79, 0.81, 1.0];
-const MINT: [f32; 4] = [0.49, 0.99, 0.84, 1.0];
-const AMBER: [f32; 4] = [1.0, 0.69, 0.37, 1.0];
-const RED: [f32; 4] = [1.0, 0.41, 0.36, 1.0];
+const PANEL: [f32; 4] = [0.025, 0.047, 0.069, 0.96];
+const INSET: [f32; 4] = [0.059, 0.103, 0.133, 0.96];
+const RULE: [f32; 4] = [0.23, 0.37, 0.42, 0.90];
+const WHITE: [f32; 4] = [0.94, 0.98, 1.0, 1.0];
+const MUTED: [f32; 4] = [0.68, 0.81, 0.86, 1.0];
+const MINT: [f32; 4] = [0.45, 0.98, 0.87, 1.0];
+const AMBER: [f32; 4] = [1.0, 0.73, 0.40, 1.0];
+const RED: [f32; 4] = [1.0, 0.37, 0.31, 1.0];
+const SHIELD_SEGMENTS: usize = 12;
+const AMMO_SEGMENTS: usize = RelayStatus::MAGAZINE as usize;
+const REPLAY_TICKS: usize = 8;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Command {
@@ -41,10 +45,12 @@ pub struct Hud {
     radar: Entity,
     markers: [Entity; ROSTER],
     health: Entity,
-    health_fill: Entity,
+    shield_segments: [Entity; SHIELD_SEGMENTS],
     ammo: Entity,
+    ammo_segments: [Entity; AMMO_SEGMENTS],
     weapon_label: Entity,
     mission: Entity,
+    objective_segments: [Entity; OPPONENTS],
     timer: Entity,
     crosshair: Entity,
     hit: Entity,
@@ -52,6 +58,7 @@ pub struct Hud {
     warning: Entity,
     eliminated: Entity,
     overlay: Entity,
+    board: Entity,
     kicker: Entity,
     title: Entity,
     briefing: Entity,
@@ -66,6 +73,7 @@ pub struct Hud {
     review_title: Entity,
     review_seek: Entity,
     review_time: Entity,
+    ticks: [Entity; REPLAY_TICKS],
     marker: Entity,
     toggle: Entity,
     redeploy: Entity,
@@ -77,6 +85,7 @@ pub struct Hud {
 
 struct Layout {
     font: Entity,
+    display: Entity,
     controls: Controls,
 }
 
@@ -90,102 +99,123 @@ struct Controls {
 impl Hud {
     pub fn new(world: &mut Registry) -> Result<Self, String> {
         let font = load_path(world, "fonts/Inter_Regular.woff2")?;
+        let display = load_path(world, "fonts/BarlowCondensed-Bold.ttf")?;
         let root = ui::screen_root(world).ok_or("FPS and Replay needs a screen root")?;
         let layout = Layout {
             font,
+            display,
             controls: Controls::new(world),
         };
 
         let live = layout.area(world, root, [0., 0., 1., 1.], [0.; 4]);
-        let top = panel(world, live, [0.5, 0., 0.5, 0.], [-151., 24., 151., 87.]);
-        rule(world, top, [0., 0., 1., 0.], [0., 0., 0., 2.], MINT);
-        let mission = layout.label(
+        let top = panel(world, live, [0.5, 0., 0.5, 0.], [-150., 22., 150., 101.]);
+        rule(world, top, [0., 0., 1., 0.], [0., 0., 0., 1.], RULE);
+        rule(world, top, [0.5, 0., 0.5, 0.], [-30., 0., 30., 3.], MINT);
+        layout.label(
+            world,
+            top,
+            "RELAY 09",
+            11.,
+            MINT,
+            [0., 0., 0.5, 0.],
+            [16., 8., 0., 24.],
+            left(),
+        );
+        let mission = layout.headline(
             world,
             top,
             "",
-            16.,
+            26.,
             WHITE,
             [0., 0., 1., 0.],
-            [10., 6., -10., 31.],
-            center(),
+            [16., 25., -12., 59.],
+            left(),
         );
         let timer = layout.label(
             world,
             top,
             "00:00",
-            15.,
+            12.,
             MUTED,
-            [0., 0., 1., 0.],
-            [10., 31., -10., 54.],
-            center(),
+            [0.5, 0., 1., 0.],
+            [0., 8., -16., 24.],
+            right(),
         );
+        let objective_segments = meter(world, top, [16., -15., -16., -10.]);
 
-        let shield = panel(world, live, [0., 1., 0., 1.], [24., -110., 230., -24.]);
+        let shield = panel(world, live, [0., 1., 0., 1.], [24., -128., 250., -24.]);
         rule(world, shield, [0., 0., 0., 1.], [0., 0., 3., 0.], MINT);
+        rule(world, shield, [0., 0., 1., 0.], [3., 0., 0., 1.], RULE);
         layout.label(
             world,
             shield,
             "SHIELD",
-            13.,
-            MUTED,
+            12.,
+            MINT,
             [0.; 4],
-            [15., 6., 135., 29.],
+            [16., 7., 135., 29.],
             left(),
         );
-        let health = layout.label(
+        let health = layout.headline(
             world,
             shield,
             "",
-            34.,
+            48.,
             WHITE,
             [0.; 4],
-            [14., 24., 130., 61.],
+            [15., 20., 114., 76.],
             left(),
         );
-        rule(
+        layout.label(
             world,
             shield,
-            [0., 1., 1., 1.],
-            [15., -16., -15., -11.],
-            INSET,
+            &format!("/ {}", Kind::Operator.max_health()),
+            15.,
+            MUTED,
+            [0.; 4],
+            [103., 37., 194., 64.],
+            left(),
         );
-        let bar = layout.area(world, shield, [0., 1., 1., 1.], [15., -16., -15., -11.]);
-        let health_fill = rule(world, bar, [0., 0., 1., 1.], [0.; 4], MINT);
+        let shield_segments = meter(world, shield, [16., -22., -16., -13.]);
 
-        let magazine = panel(world, live, [1., 1., 1., 1.], [-230., -110., -24., -24.]);
+        let magazine = panel(world, live, [1., 1., 1., 1.], [-250., -128., -24., -24.]);
         rule(world, magazine, [1., 0., 1., 1.], [-3., 0., 0., 0.], AMBER);
+        rule(world, magazine, [0., 0., 1., 0.], [0., 0., -3., 1.], RULE);
         let weapon_label = layout.label(
             world,
             magazine,
             "PULSE EMITTER",
-            13.,
-            MUTED,
+            12.,
+            AMBER,
             [0., 0., 1., 0.],
-            [15., 6., -15., 29.],
+            [15., 7., -15., 29.],
             right(),
         );
-        let ammo = layout.label(
+        let ammo = layout.headline(
             world,
             magazine,
             "",
-            34.,
+            44.,
             WHITE,
             [0., 0., 1., 0.],
-            [12., 24., -15., 62.],
+            [12., 20., -16., 77.],
             right(),
         );
         layout.label(
             world,
             magazine,
-            "R   RELOAD",
-            12.,
+            "R · RELOAD",
+            11.,
             MUTED,
-            [0., 1., 1., 1.],
-            [12., -24., -15., -6.],
-            right(),
+            [0.; 4],
+            [16., 40., 93., 61.],
+            left(),
         );
+        let ammo_segments = meter(world, magazine, [16., -22., -16., -13.]);
 
-        let radar = panel(world, live, [1., 0., 1., 0.], [-170., 24., -24., 170.]);
+        let radar = panel(world, live, [1., 0., 1., 0.], [-197., 22., -24., 191.]);
+        rule(world, radar, [0., 0., 1., 0.], [0., 0., 0., 1.], RULE);
+        rule(world, radar, [1., 0., 1., 0.], [-25., 0., 0., 3.], MINT);
         layout.label(
             world,
             radar,
@@ -193,32 +223,36 @@ impl Hud {
             11.,
             MUTED,
             [0., 0., 1., 0.],
-            [0., 0., 0., 20.],
+            [0., 2., 0., 22.],
             center(),
         );
-        let map = layout.area(world, radar, [0., 0., 1., 1.], [13., 21., -13., -22.]);
+        let map = layout.area(world, radar, [0., 0., 1., 1.], [15., 23., -15., -24.]);
         rule(world, map, [0., 0., 1., 1.], [0.; 4], INSET);
-        for edge in [0.25, 0.5, 0.75] {
+        for edge in [0.0, 0.25, 0.5, 0.75, 0.995] {
             rule(world, map, [edge, 0., edge, 1.], [0., 0., 1., 0.], RULE);
             rule(world, map, [0., edge, 1., edge], [0., 0., 0., 1.], RULE);
         }
         for [x0, y0, x1, y1] in [
-            [0.407, 0.32, 0.593, 0.43],
-            [0.094, 0.18, 0.28, 0.45],
-            [0.72, 0.18, 0.906, 0.45],
+            [0.448, 0.333, 0.552, 0.456],
+            [0.103, 0.196, 0.286, 0.446],
+            [0.714, 0.196, 0.897, 0.446],
+            [0.063, 0.695, 0.201, 0.859],
+            [0.799, 0.695, 0.937, 0.859],
+            [0.284, 0.197, 0.716, 0.227],
+            [0.41, 0.03, 0.59, 0.085],
         ] {
             rule(
                 world,
                 map,
                 [x0, y0, x1, y1],
                 [0.; 4],
-                [0.37, 0.54, 0.6, 0.60],
+                [0.36, 0.58, 0.65, 0.66],
             );
         }
         layout.label(
             world,
             radar,
-            "STATION",
+            "STATION MAP",
             11.,
             MUTED,
             [0., 1., 1., 1.],
@@ -227,7 +261,14 @@ impl Hud {
         );
         let markers = std::array::from_fn(|i| {
             let [r, g, b] = Kind::of(i).color();
-            rule(world, map, [0.5; 4], [-2., -2., 3., 3.], [r, g, b, 1.])
+            let size = if i == 0 || i == BOSS { 3. } else { 2. };
+            rule(
+                world,
+                map,
+                [0.5; 4],
+                [-size, -size, size, size],
+                [r, g, b, 1.],
+            )
         });
         let warning = layout.label(
             world,
@@ -236,7 +277,7 @@ impl Hud {
             17.,
             AMBER,
             [0., 0., 1., 0.],
-            [0., 94., 0., 124.],
+            [0., 107., 0., 139.],
             center(),
         );
         let eliminated = layout.label(
@@ -251,6 +292,7 @@ impl Hud {
         );
 
         let crosshair = layout.area(world, root, [0.5; 4], [-16., -16., 16., 16.]);
+        world.insert(crosshair, (UiOffsetTransform::default(),));
         for (w, h, x, y) in [
             (7., 2., 0., 15.),
             (7., 2., 25., 15.),
@@ -293,37 +335,41 @@ impl Hud {
             overlay,
             [0., 0., 1., 1.],
             [0.; 4],
-            [0.025, 0.045, 0.063, 0.27],
+            [0.012, 0.027, 0.043, 0.17],
         );
-        let board = panel(world, overlay, [0., 0.5, 0., 0.5], [30., -172., 472., 172.]);
-        rule(world, board, [0., 0., 1., 0.], [0., 0., 0., 3.], MINT);
+        let board = panel(world, overlay, [0., 0.5, 0., 0.5], [36., -184., 548., 184.]);
+        rule(world, board, [0., 0., 1., 0.], [0., 0., 0., 1.], RULE);
+        rule(world, board, [0., 0., 0., 0.], [0., 0., 92., 3.], MINT);
+        rule(world, board, [0., 0., 0., 1.], [0., 0., 1., 0.], RULE);
+        rule(world, board, [0., 1., 1., 1.], [0., -1., 0., 0.], RULE);
         let kicker = layout.label(
             world,
             board,
-            "STATION DEFENSE",
-            15.,
+            "RELAY 09  ·  COOLANT STATION",
+            13.,
             MINT,
             [0.; 4],
-            [25., 23., 410., 44.],
+            [28., 22., 392., 44.],
             left(),
         );
-        let title = layout.label(
+        let title = layout.headline(
             world,
             board,
             TITLE,
-            51.,
+            77.,
             WHITE,
-            [0.; 4],
-            [22., 51., 418., 117.],
+            [0., 0., 1., 0.],
+            [25., 43., -23., 132.],
             left(),
         );
         rule(
             world,
             board,
             [0., 0., 1., 0.],
-            [25., 131., -25., 132.],
-            RULE,
+            [26., 143., -26., 208.],
+            INSET,
         );
+        rule(world, board, [0., 0., 0., 0.], [26., 143., 28., 208.], MINT);
         let briefing = layout.label(
             world,
             board,
@@ -331,7 +377,7 @@ impl Hud {
             16.,
             WHITE,
             [0., 0., 1., 0.],
-            [25., 145., -19., 172.],
+            [41., 151., -30., 175.],
             left(),
         );
         let briefing_2 = layout.label(
@@ -341,7 +387,7 @@ impl Hud {
             14.,
             MUTED,
             [0., 0., 1., 0.],
-            [25., 174., -19., 198.],
+            [41., 177., -30., 201.],
             left(),
         );
         let primary = layout.button(
@@ -349,43 +395,50 @@ impl Hud {
             board,
             "Deploy",
             true,
-            [0.; 4],
-            [25., 213., 227., 258.],
+            [0., 0., 0.56, 0.],
+            [26., 229., -5., 281.],
         );
         let restart = layout.button(
             world,
             board,
             "Restart",
             false,
-            [0.; 4],
-            [240., 213., 417., 258.],
+            [0.56, 0., 1., 0.],
+            [5., 229., -26., 281.],
         );
         let systems_button = layout.button(
             world,
             board,
-            "Systems",
+            "Systems [F1]",
             false,
-            [0.; 4],
-            [240., 213., 417., 258.],
+            [0.56, 0., 1., 0.],
+            [5., 229., -26., 281.],
+        );
+        rule(
+            world,
+            board,
+            [0., 0., 1., 0.],
+            [26., 298., -26., 299.],
+            RULE,
         );
         layout.label(
             world,
             board,
-            "WASD MOVE    SHIFT SPRINT    SPACE JUMP",
+            "WASD Move   ·   Shift Sprint   ·   Space Jump",
             12.,
             MUTED,
             [0., 0., 1., 0.],
-            [25., 271., -12., 295.],
+            [26., 309., -19., 329.],
             left(),
         );
         layout.label(
             world,
             board,
-            "MOUSE / ARROWS AIM    LMB / F FIRE    R RELOAD",
+            "Mouse Aim   ·   LMB / F Fire   ·   R Reload",
             12.,
             MUTED,
             [0., 0., 1., 0.],
-            [25., 298., -12., 322.],
+            [26., 332., -19., 352.],
             left(),
         );
 
@@ -464,31 +517,33 @@ impl Hud {
         player.paused = true;
 
         let review = layout.area(world, root, [0., 0., 1., 1.], [0.; 4]);
-        let cap = panel(world, review, [0., 0., 0., 0.], [24., 24., 386., 109.]);
-        rule(world, cap, [0., 0., 1., 0.], [0., 0., 0., 3.], AMBER);
+        let cap = panel(world, review, [0., 0., 0., 0.], [24., 22., 365., 114.]);
+        rule(world, cap, [0., 0., 1., 0.], [0., 0., 0., 1.], RULE);
+        rule(world, cap, [0., 0., 0., 1.], [0., 0., 3., 0.], AMBER);
         layout.label(
             world,
             cap,
-            "ELIMINATION REPLAY",
-            13.,
+            "KILLCAM",
+            12.,
             AMBER,
             [0.; 4],
-            [16., 12., 334., 33.],
+            [19., 11., 325., 32.],
             left(),
         );
-        let review_title = layout.label(
+        let review_title = layout.headline(
             world,
             cap,
             "",
-            31.,
+            42.,
             WHITE,
             [0.; 4],
-            [14., 33., 347., 78.],
+            [18., 28., 328., 83.],
             left(),
         );
 
-        let strip = panel(world, review, [0., 1., 1., 1.], [24., -217., -24., -24.]);
-        rule(world, strip, [0., 0., 1., 0.], [0., 0., 0., 2.], AMBER);
+        let strip = panel(world, review, [0., 1., 1., 1.], [24., -241., -24., -22.]);
+        rule(world, strip, [0., 0., 1., 0.], [0., 0., 0., 1.], RULE);
+        rule(world, strip, [0., 0., 0., 0.], [0., 0., 96., 3.], AMBER);
         let review_time = layout.label(
             world,
             strip,
@@ -496,44 +551,75 @@ impl Hud {
             14.,
             WHITE,
             [0., 0., 0.5, 0.],
-            [15., 6., -6., 29.],
+            [18., 8., -6., 32.],
             left(),
         );
         layout.label(
             world,
             strip,
-            "TAB  NEXT VIEW     SPACE  PLAY / PAUSE     ← →  SEEK",
+            "Tab Next view   ·   Space Play/Pause   ·   ← → Seek",
             11.,
             MUTED,
             [0.5, 0., 1., 0.],
-            [0., 7., -15., 29.],
+            [0., 8., -18., 32.],
             right(),
         );
-        let slider_area = layout.area(world, strip, [0., 0., 1., 0.], [18., 30., -18., 59.]);
+        let slider_area = layout.area(world, strip, [0., 0., 1., 0.], [23., 34., -23., 66.]);
         let review_seek = node(world, slider_area, "hslider", [0., 0., 1., 1.], [0.; 4]);
+        world.get_mut::<UiMouse>(review_seek).unwrap().cursor = 2;
         if let Some(slider) = world.get_mut::<range::UiRange>(review_seek) {
             slider.max = 1.0;
             slider.step = 0.0001;
         }
+        let rail_style = |world: &mut Registry, color| {
+            style::ThemeValue::StyleBox(Some(world.spawn((style::UiStyleBoxFlat {
+                bg_color: color,
+                corner_radii: [2; 4],
+                content_margins: [0., 3., 0., 3.],
+                ..style::UiStyleBoxFlat::default()
+            },))))
+        };
+        let rail = rail_style(world, RULE);
+        let fill = rail_style(world, MINT);
+        style::set_overrides(
+            world,
+            review_seek,
+            [
+                ("slider", rail),
+                ("grabber_area", fill),
+                ("grabber_area_highlight", fill),
+            ],
+        )
+        .expect("valid replay timeline styling");
+        let ticks =
+            std::array::from_fn(|_| rule(world, slider_area, [0.; 4], [-0.5, 1., 0.5, 10.], MUTED));
         let marker = rule(
             world,
             slider_area,
             [0.5, 0., 0.5, 1.],
-            [-1., 1., 1., -3.],
+            [-1., 0., 1., -1.],
             AMBER,
         );
         let views = std::array::from_fn(|i| {
             let column = i % 7;
             let x0 = column as f32 / 7.0;
             let x1 = (column + 1) as f32 / 7.0;
-            let y = 61. + (i / 7) as f32 * 40.;
+            let y = 68. + (i / 7) as f32 * 47.;
             let button = layout.button(
                 world,
                 strip,
                 &Kind::callsign(i),
                 false,
                 [x0, 0., x1, 0.],
-                [12., y, -12., y + 34.],
+                [7., y, -7., y + 41.],
+            );
+            let [r, g, b] = Kind::of(i).color();
+            rule(
+                world,
+                button,
+                [0., 1., 1., 1.],
+                [4., -3., -4., -2.],
+                [r, g, b, 0.85],
             );
             let p = world.get_mut::<UiPressable>(button).unwrap();
             p.toggle_mode = true;
@@ -545,7 +631,7 @@ impl Hud {
             "Pause",
             false,
             [0., 1., 0., 1.],
-            [12., -48., 152., -9.],
+            [12., -51., 160., -9.],
         );
         let redeploy = layout.button(
             world,
@@ -553,7 +639,7 @@ impl Hud {
             "Redeploy",
             true,
             [1., 1., 1., 1.],
-            [-194., -48., -12., -9.],
+            [-194., -51., -12., -9.],
         );
         Ok(Self {
             root,
@@ -561,10 +647,12 @@ impl Hud {
             radar,
             markers,
             health,
-            health_fill,
+            shield_segments,
             ammo,
+            ammo_segments,
             weapon_label,
             mission,
+            objective_segments,
             timer,
             crosshair,
             hit,
@@ -572,6 +660,7 @@ impl Hud {
             warning,
             eliminated,
             overlay,
+            board,
             kicker,
             title,
             briefing,
@@ -586,6 +675,7 @@ impl Hud {
             review_title,
             review_seek,
             review_time,
+            ticks,
             marker,
             toggle,
             redeploy,
@@ -651,6 +741,9 @@ impl Hud {
         let player = frame.pilots[0];
         let pilot = frame.pilots[if replay { game.selected } else { 0 }];
         let render_live = playing || down;
+        let width = world
+            .get::<ui::UiRoot>(self.root)
+            .map_or(1280., |r| r.size[0]);
         show(world, self.live, render_live);
         show(world, self.review, replay);
         show(world, self.overlay, !render_live && !replay && !systems);
@@ -663,6 +756,10 @@ impl Hud {
             self.crosshair,
             (playing || replay) && pilot.health > 0,
         );
+        world
+            .get_mut::<UiOffsetTransform>(self.crosshair)
+            .unwrap()
+            .scale = [1.0 + pilot.recoil as f32 * 0.040; 2];
         show(world, self.hit, (playing || replay) && pilot.hit > 0);
         show(
             world,
@@ -681,9 +778,15 @@ impl Hud {
                 if frame.boss_active {
                     format!("WARDEN    {} / {BOSS_HEALTH}", frame.pilots[BOSS].health)
                 } else {
-                    format!("HOSTILES    {left:02} / {OPPONENTS}")
+                    format!("DRONES    {left:02} / {OPPONENTS}")
                 },
             );
+            let (remaining, accent) = if frame.boss_active {
+                (frame.pilots[BOSS].health as f32 / BOSS_HEALTH as f32, AMBER)
+            } else {
+                (left as f32 / OPPONENTS as f32, MINT)
+            };
+            fill_meter(world, self.objective_segments, remaining, accent);
             let secs = frame.elapsed / HZ;
             set(
                 world,
@@ -692,11 +795,12 @@ impl Hud {
             );
             set(world, self.health, format!("{:03}", player.health));
             let shield = player.health as f32 / Kind::Operator.max_health() as f32;
-            world.get_mut::<UiPlace>(self.health_fill).unwrap().anchors[2] = shield;
-            world
-                .get_mut::<UiColorRect>(self.health_fill)
-                .unwrap()
-                .color = if shield > 0.3 { MINT } else { RED };
+            fill_meter(
+                world,
+                self.shield_segments,
+                shield,
+                if shield > 0.3 { MINT } else { RED },
+            );
             set(
                 world,
                 self.ammo,
@@ -711,6 +815,12 @@ impl Hud {
                     "PULSE EMITTER"
                 },
             );
+            let magazine = if frame.reload > 0 {
+                1. - frame.reload as f32 / RELOAD as f32
+            } else {
+                frame.ammo as f32 / RelayStatus::MAGAZINE as f32
+            };
+            fill_meter(world, self.ammo_segments, magazine, AMBER);
             set(
                 world,
                 self.warning,
@@ -738,7 +848,7 @@ impl Hud {
                     .map(|i| format!("DISABLED   {}", Kind::callsign(i)))
                     .unwrap_or_default(),
             );
-            show(world, self.radar, !down);
+            show(world, self.radar, !down && width >= 730.);
             for (i, marker) in self.markers.iter().copied().enumerate() {
                 let p = frame.pilots[i];
                 let x = (p.position.x / 72.0 + 0.5).clamp(0.017, 0.983);
@@ -785,15 +895,23 @@ impl Hud {
             let _ = range::set_value_silent(world, self.review_seek, game.index as f64 / last);
             let death = game.death_at as f32 / last as f32;
             world.get_mut::<UiPlace>(self.marker).unwrap().anchors = [death, 0., death, 1.];
+            for (i, tick) in self.ticks.iter().copied().enumerate() {
+                let second = i as isize - (REPLAY_TICKS as isize - 2);
+                let frame = game.death_at as isize + second * HZ as isize;
+                let x = frame as f32 / last as f32;
+                show(world, tick, second != 0 && (0.0..=1.0).contains(&x));
+                world.get_mut::<UiPlace>(tick).unwrap().anchors = [x, 0., x, 0.];
+            }
             for (i, view) in self.views.iter().copied().enumerate() {
                 if let Some(press) = world.get_mut::<UiPressable>(view) {
                     press.pressed = game.selected == i;
                 }
             }
+            keep_labels_in_bounds(world, self.views, width);
         } else {
             let (kicker, title, line1, line2, action) = match mode {
                 RelayStatus::PAUSED => (
-                    "STATION DEFENSE",
+                    "RELAY 09  ·  COOLANT STATION",
                     "PAUSED",
                     "Your operation is on hold.",
                     "Press Esc or Enter to resume.",
@@ -807,10 +925,10 @@ impl Hud {
                     "New round",
                 ),
                 _ => (
-                    "STATION DEFENSE",
+                    "RELAY 09  ·  COOLANT STATION",
                     TITLE,
                     "Clear the three drone squads.",
-                    "Then disable the Warden beyond the reactor.",
+                    "Disable the Warden beyond the reactor.",
                     "Deploy [Enter]",
                 ),
             };
@@ -821,15 +939,54 @@ impl Hud {
             set(world, self.primary, action);
             show(world, self.restart, mode == RelayStatus::PAUSED);
             show(world, self.systems_button, mode == RelayStatus::READY);
+            let gutter = if width >= 760. { 36. } else { 20. };
+            let board_width = (width - gutter * 2.).clamp(275., 512.);
+            let place = world.get_mut::<UiPlace>(self.board).unwrap();
+            place.offsets[0] = gutter;
+            place.offsets[2] = gutter + board_width;
+            if let Some(settings) = world
+                .get::<text::UiLabel>(self.title)
+                .and_then(|label| label.settings)
+            {
+                world
+                    .get_mut::<text::UiLabelSettings>(settings)
+                    .unwrap()
+                    .font_size = (board_width * 0.153).clamp(42., 77.);
+            }
         }
-        keep_labels_in_bounds(world, self.views);
     }
 }
 
-fn keep_labels_in_bounds(world: &mut Registry, views: [Entity; ROSTER]) {
-    let width = ui::screen_root(world)
-        .and_then(|e| world.get::<ui::UiRoot>(e))
-        .map_or(1280., |r| r.size[0]);
+fn meter<const N: usize>(world: &mut Registry, parent: Entity, offsets: [f32; 4]) -> [Entity; N] {
+    let track = node(world, parent, "control", [0., 1., 1., 1.], offsets);
+    std::array::from_fn(|i| {
+        let left = i as f32 / N as f32;
+        let right = (i + 1) as f32 / N as f32;
+        let cell = rule(
+            world,
+            track,
+            [left, 0., right, 1.],
+            [0., 0., -2., 0.],
+            INSET,
+        );
+        rule(world, cell, [0., 0., 1., 1.], [0.; 4], MINT)
+    })
+}
+
+fn fill_meter<const N: usize>(
+    world: &mut Registry,
+    meter: [Entity; N],
+    amount: f32,
+    color: [f32; 4],
+) {
+    for (i, segment) in meter.into_iter().enumerate() {
+        let fill = (amount * N as f32 - i as f32).clamp(0., 1.);
+        world.get_mut::<UiPlace>(segment).unwrap().anchors[2] = fill;
+        world.get_mut::<UiColorRect>(segment).unwrap().color = color;
+    }
+}
+
+fn keep_labels_in_bounds(world: &mut Registry, views: [Entity; ROSTER], width: f32) {
     for (i, view) in views.into_iter().enumerate() {
         let compact = width < 800.;
         let text = if compact {
@@ -952,6 +1109,31 @@ impl Layout {
         e
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn headline(
+        &self,
+        world: &mut Registry,
+        parent: Entity,
+        caption: &str,
+        size: f32,
+        color: [f32; 4],
+        anchors: [f32; 4],
+        offsets: [f32; 4],
+        align: u8,
+    ) -> Entity {
+        let entity = self.label(world, parent, caption, size, color, anchors, offsets, align);
+        let settings = world
+            .get::<text::UiLabel>(entity)
+            .unwrap()
+            .settings
+            .unwrap();
+        world
+            .get_mut::<text::UiLabelSettings>(settings)
+            .unwrap()
+            .font = Some(self.display);
+        entity
+    }
+
     fn button(
         &self,
         world: &mut Registry,
@@ -998,7 +1180,7 @@ impl Controls {
                 bg_color: background,
                 border_color: border,
                 border_widths: [1; 4],
-                corner_radii: [2; 4],
+                corner_radii: [4; 4],
                 content_margins: [4.0; 4],
                 draw_center: filled,
                 ..style::UiStyleBoxFlat::default()

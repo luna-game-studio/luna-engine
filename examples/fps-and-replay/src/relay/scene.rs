@@ -1,7 +1,7 @@
 use glam::{EulerRot, Quat, Vec3};
 use luna::luna_renderer::{
-    BloomSettings, Camera, DirectionalLight, Fog, Material, MeshInstance, PointLight,
-    RenderSettings, Sky,
+    AmbientOcclusionSettings, AntialiasingSettings, BloomSettings, Camera, DirectionalLight, Fog,
+    Material, MeshInstance, PointLight, RenderSettings, Sky,
 };
 use luna::luna_scene::{Name, Transform, load_path};
 use luna::{Entity, Registry};
@@ -9,7 +9,7 @@ use luna_physics_module::character::{Character, CharacterInput};
 use luna_physics_module::{MotionType, RigidBody, ShapeDesc, Velocity, spawn_body, spawn_shape};
 
 use super::RelayStatus;
-use super::match_play::{BOSS, BOSS_HEALTH, Frame, Kind, Match, ROSTER, transform};
+use super::match_play::{BOSS, BOSS_HEALTH, Frame, Kind, Match, RELOAD, ROSTER, transform};
 
 #[derive(Clone, Copy)]
 struct Drawing {
@@ -38,9 +38,9 @@ pub struct Scene {
     pub cargo_bodies: [Entity; 3],
     pilots: [Drawing; ROSTER],
     cargo: [Drawing; 3],
-    weapon: Drawing,
-    warden_weapon: Drawing,
+    weapons: [Drawing; Kind::ALL.len()],
     beams: [Drawing; ROSTER],
+    flashes: [Drawing; ROSTER],
     impacts: [Drawing; ROSTER],
     pulse: Drawing,
 }
@@ -57,19 +57,11 @@ impl Scene {
                 meshes.insert(name.to_string(), *mesh);
             }
         }
-        for name in [
-            "Operator",
-            "Sentinel",
-            "Skimmer",
-            "Lancer",
-            "Warden",
-            "Cargo",
-            "Emitter",
-            "BossEmitter",
-            "Beam",
-            "Impact",
-            "Ring",
-        ] {
+        for name in Kind::ALL
+            .into_iter()
+            .flat_map(|kind| [kind.model(), kind.view_model()])
+            .chain(["Cargo", "Beam", "Impact", "Ring"])
+        {
             if !meshes.contains_key(name) {
                 return Err(format!("relay equipment has no {name} mesh"));
             }
@@ -154,9 +146,8 @@ impl Scene {
                 ..Camera::default()
             },
         ));
-        let weapon = Drawing::new(world, meshes["Emitter"]);
-        let warden_weapon = Drawing::new(world, meshes["BossEmitter"]);
-        for drawing in [weapon, warden_weapon] {
+        let weapons = Kind::ALL.map(|kind| Drawing::new(world, meshes[kind.view_model()]));
+        for drawing in weapons {
             world
                 .attach(drawing.entity, camera, None)
                 .map_err(|e| e.to_string())?;
@@ -174,15 +165,19 @@ impl Scene {
                 },
             )
         });
-        let impacts = std::array::from_fn(|i| {
-            Drawing::new(
-                world,
-                MeshInstance {
-                    material: beams[i].mesh.material,
-                    ..meshes["Impact"]
-                },
-            )
-        });
+        let beam_points = |world: &mut Registry| {
+            std::array::from_fn(|i: usize| {
+                Drawing::new(
+                    world,
+                    MeshInstance {
+                        material: beams[i].mesh.material,
+                        ..meshes["Impact"]
+                    },
+                )
+            })
+        };
+        let flashes = beam_points(world);
+        let impacts = beam_points(world);
         let pulse_material = effect(world, Kind::Warden.color(), 0.85);
         let pulse = Drawing::new(
             world,
@@ -197,9 +192,9 @@ impl Scene {
             cargo_bodies: cargo_bodies.try_into().unwrap(),
             pilots,
             cargo,
-            weapon,
-            warden_weapon,
+            weapons,
             beams,
+            flashes,
             impacts,
             pulse,
         })
@@ -225,8 +220,8 @@ impl Scene {
             }
         } else if spectator {
             Transform {
-                translation: [-13., 7.1, 14.],
-                rotation: Quat::from_euler(EulerRot::YXZ, -0.47, -0.25, 0.0).to_array(),
+                translation: [-12.8, 9., 7.5],
+                rotation: Quat::from_euler(EulerRot::YXZ, -0.47, -0.24, 0.0).to_array(),
                 ..Transform::default()
             }
         } else {
@@ -238,7 +233,7 @@ impl Scene {
         };
         world.insert(self.camera, (camera,));
 
-        let crank = record.reload as f32 / 66.0;
+        let crank = record.reload as f32 / RELOAD as f32;
         let reload_angle = if view == 0 {
             (std::f32::consts::PI * crank).sin()
         } else {
@@ -247,8 +242,8 @@ impl Scene {
         let gun = Transform {
             translation: [
                 0.27,
-                -0.268 - reload_angle * 0.18 - bob,
-                -0.62 + recoil * 0.085,
+                -0.294 - reload_angle * 0.18 - bob,
+                -0.65 + recoil * 0.085,
             ],
             rotation: Quat::from_euler(
                 EulerRot::XYZ,
@@ -260,10 +255,12 @@ impl Scene {
             scale: [0.63; 3],
         };
         let weapon_visible = !spectator && pilot.health > 0;
-        self.weapon
-            .show(world, (weapon_visible && view != BOSS).then_some(gun));
-        self.warden_weapon
-            .show(world, (weapon_visible && view == BOSS).then_some(gun));
+        for (kind, weapon) in Kind::ALL.into_iter().zip(self.weapons) {
+            weapon.show(
+                world,
+                (weapon_visible && Kind::of(view) == kind).then_some(gun),
+            );
+        }
 
         for (i, pilot) in record.pilots.iter().copied().enumerate() {
             let dead = pilot.health == 0;
@@ -276,8 +273,8 @@ impl Scene {
             pose.rotation = rotation.to_array();
             self.pilots[i].show(world, (i != view || spectator).then_some(pose));
 
+            let muzzle = pilot.look() * Vec3::new(0.25, -0.23, -0.42);
             let beam = record.beams[i].map(|b| {
-                let muzzle = pilot.look() * Vec3::new(0.25, -0.23, -0.42);
                 line(
                     b.start + muzzle,
                     b.end,
@@ -289,6 +286,15 @@ impl Scene {
                 line(at, at + (pilot.look() * Vec3::NEG_Z) * 32.0, 0.012)
             });
             self.beams[i].show(world, beam.or(guide));
+            let flash = record.beams[i].filter(|b| b.life >= 5).map(|b| {
+                let size = (b.life - 4) as f32 * 0.035;
+                Transform {
+                    scale: [size, size, size * 1.8],
+                    rotation: pilot.look().to_array(),
+                    ..transform(b.start + muzzle)
+                }
+            });
+            self.flashes[i].show(world, flash);
 
             let impact = record.beams[i]
                 .filter(|beam| beam.impact)
@@ -345,43 +351,46 @@ fn effect(world: &mut Registry, color: [f32; 3], gain: f32) -> Entity {
 fn lights(world: &mut Registry) {
     world.spawn((
         Sky {
-            zenith: [0.075, 0.12, 0.21],
-            horizon: [0.36, 0.50, 0.61],
-            atmosphere: 0.28,
-            sun_disc: 0.018,
-            cloud_coverage: 0.22,
+            zenith: [0.017, 0.036, 0.105],
+            horizon: [0.30, 0.27, 0.33],
+            atmosphere: 0.32,
+            sun_disc: 0.024,
+            cloud_coverage: 0.33,
             ..Sky::default()
         },
         Fog {
-            density: 0.012,
-            color: [0.24, 0.40, 0.54],
+            density: 0.019,
+            color: [0.17, 0.24, 0.34],
             height: 0.0,
-            height_falloff: 0.18,
-            start_distance: 14.0,
-            max_opacity: 0.50,
+            height_falloff: 0.15,
+            start_distance: 17.0,
+            max_opacity: 0.62,
             shadows: false,
             ..Fog::default()
         },
     ));
     world.spawn((
         Transform {
-            rotation: Quat::from_euler(EulerRot::YXZ, -0.72, -0.80, 0.0).to_array(),
+            rotation: Quat::from_euler(EulerRot::YXZ, 0.94, -0.49, 0.0).to_array(),
             ..Transform::default()
         },
         DirectionalLight {
-            color: [0.74, 0.86, 1.0],
-            illuminance: 3.4,
-            shadow_distance: 70.0,
-            shadow_strength: 0.76,
+            color: [1.0, 0.76, 0.55],
+            illuminance: 2.8,
+            shadow_distance: 84.0,
+            shadow_strength: 0.86,
             ..DirectionalLight::default()
         },
     ));
     for (at, color, intensity, range) in [
-        ([0., 4.4, -6.], [0.15, 1.0, 0.79], 128.0, 17.0),
-        ([-20., 4.5, -7.], [0.17, 0.86, 1.0], 74.0, 16.0),
-        ([20., 4.5, -7.], [1.0, 0.49, 0.12], 94.0, 16.0),
-        ([0., 3.9, -24.], [1.0, 0.32, 0.12], 126.0, 19.0),
-        ([0., 4.9, 21.], [0.32, 1.0, 0.74], 61.0, 17.0),
+        ([0., 5.1, -2.6], [0.18, 0.96, 1.0], 92.0, 15.0),
+        ([0., 9.1, -6.], [0.1, 1.0, 0.78], 150.0, 16.0),
+        ([-20., 4.4, -7.], [0.29, 0.70, 1.0], 84.0, 16.0),
+        ([20., 4.4, -7.], [1.0, 0.55, 0.25], 118.0, 16.0),
+        ([-26.6, 5.3, 16.5], [0.20, 0.91, 1.0], 102.0, 15.0),
+        ([26.6, 5.3, 16.5], [1.0, 0.54, 0.24], 110.0, 14.0),
+        ([0., 4.0, -23.], [1.0, 0.26, 0.13], 162.0, 18.0),
+        ([0., 5.9, 20.], [0.58, 0.77, 1.0], 95.0, 17.0),
     ] {
         world.spawn((
             transform(Vec3::from_array(at)),
@@ -399,13 +408,22 @@ fn lights(world: &mut Registry) {
         settings,
         (
             BloomSettings {
-                bloom_intensity: 0.18,
+                bloom_intensity: 0.27,
                 ..BloomSettings::default()
             },
             RenderSettings {
-                shadow_map_size: 1024,
+                shadow_map_size: 2048,
                 shadow_cascades: 3,
                 ..RenderSettings::default()
+            },
+            AntialiasingSettings {
+                antialiasing: 1,
+                ..AntialiasingSettings::default()
+            },
+            AmbientOcclusionSettings {
+                ambient_occlusion: 0.47,
+                ao_radius: 0.65,
+                ..AmbientOcclusionSettings::default()
             },
         ),
     );
