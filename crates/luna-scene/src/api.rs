@@ -381,7 +381,7 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 }
                 let db = project(app)?;
                 let (path, id) = crate::database::save_fields(
-                    &mut app.registry, &db, path, root, expected_hash, &fields,
+                    app, &db, path, root, expected_hash, &fields,
                 )?;
                 return Ok(json!({ "path": path, "id": AssetId { id }.to_string() }));
             }

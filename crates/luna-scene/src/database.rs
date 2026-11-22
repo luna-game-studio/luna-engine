@@ -1462,7 +1462,7 @@ pub(crate) fn save_entity(
 
 /// Writes selected fields into an existing document, under the tree's usual revision check.
 pub(crate) fn save_fields(
-    registry: &mut Registry,
+    app: &mut App,
     db: &Shared,
     path: &str,
     tree: Entity,
@@ -1471,18 +1471,19 @@ pub(crate) fn save_fields(
 ) -> Result<(String, u64), CapError> {
     let path = normalize(path)?;
     let kind = entity_kind(&path)?;
-    let edits =
-        crate::text::write_scene_fields(registry, tree, fields).map_err(CapError::InvalidArgs)?;
+    let edits = crate::text::write_scene_fields(&app.registry, tree, fields)
+        .map_err(CapError::InvalidArgs)?;
     let mut d = lock(db);
     let before = d
-        .read_for_save(registry, &path, Some(tree), expected_hash)?
+        .read_for_save(&app.registry, &path, Some(tree), expected_hash)?
         .ok_or_else(|| CapError::NotFound(path.clone()))?;
     let text = String::from_utf8_lossy(&before);
     let invalid = |why| CapError::InvalidArgs(format!("{path}: {why}"));
     let mut file = parse_toml(&text).map_err(|errors| invalid(errors[0].to_string()))?;
     index::check_kind(&kind, &file).map_err(|e| invalid(e.to_string()))?;
     let id = id_of_file(&file).ok_or_else(|| invalid("the file has no asset id".into()))?;
-    if registry
+    if app
+        .registry
         .get::<AssetId>(tree)
         .is_some_and(|asset| asset.id != id)
     {
@@ -1547,13 +1548,7 @@ pub(crate) fn save_fields(
         }
     }
     let updated = index::write_toml(Some(&text), top).map_err(invalid)?;
-    d.finish_save(
-        registry,
-        &path,
-        Some(tree),
-        Some(&before),
-        updated.as_bytes(),
-    )?;
+    d.finish_save(app, &path, Some(tree), Some(&before), updated.as_bytes())?;
     Ok((path, id))
 }
 

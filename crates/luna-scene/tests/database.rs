@@ -1041,6 +1041,37 @@ fn asset_get_locates_scene_entries_in_the_toml_source() {
     );
 }
 
+#[test]
+fn source_positions_use_the_expanded_hierarchy_of_composed_parts() {
+    let path = "composition.scene";
+    let source = r#"[scene]
+id = "q5p7tre7gk"
+from = "@base.scene#4nqfxpn5nv"
+
+[[entity]]
+name = "group"
+[[entity]]
+name = "crate"
+parent = "group"
+from = "@crate.scene#123456789a"
+[[entity]]
+name = "crate/lid"
+[[entity]]
+name = "grip"
+parent = "crate/lid"
+[[entity]]
+name = "root/stand"
+"#;
+    let root = project("composition-source-lines", &[(path, source)]);
+    let mut app = app(&root);
+    let asset = app.invoke("asset.get", json!({ "path": path })).unwrap();
+    let entries = asset["entries"].as_array().unwrap();
+    assert_eq!(entries[3]["name_path"], "group/crate/lid");
+    assert_eq!(entries[3]["line"], 11);
+    assert_eq!(entries[4]["name_path"], "group/crate/lid/grip");
+    assert_eq!(entries[5]["name_path"], "stand");
+}
+
 /// Loads `crate.scene` of the project at `root` as a new tree.
 fn crate_tree(app: &mut App) -> Entity {
     let out = app

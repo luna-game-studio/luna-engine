@@ -1,8 +1,8 @@
-import { blob, capability, component, entity, fromUtf8, system, utf8 } from "luna";
+import { blob, capability, component, entity, fromUtf8, math, system, utf8 } from "luna";
 import { Asset } from "luna.assets";
-import { Hierarchy, InvokeResult } from "luna.core";
+import { Disabled, Hierarchy, InvokeResult, Prefab } from "luna.core";
 import { AssetId, Name } from "luna.scene";
-import { UiCanvas, UiEvent, UiKind, UiLabel, UiPlace, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
+import { UiCanvas, UiColorRect, UiEvent, UiKind, UiLabel, UiPlace, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
 const panelName = "luna.editor.selection";
 const selectionName = "luna-editor::Selection";
 const prefix = "luna.editor.";
@@ -83,6 +83,28 @@ function fieldLabel(field) {
         return field.name + " (entity)";
     return field.name;
 }
+function fieldHelp(field) {
+    const hint = field.hint;
+    if (hint && "values" in hint)
+        return "Choices — " + Object.keys(hint.values).join(", ");
+    if (hint && "flags" in hint)
+        return "Flags separated by | — " + Object.keys(hint.flags).join(", ");
+    if (hint && "color" in hint) {
+        return field.count === 4 ? "RGBA channels or #RRGGBBAA" : "RGB channels or #RRGGBB";
+    }
+    if (field.kind === "entity")
+        return "Unique entity name, entity id, or none";
+    return fieldLabel(field);
+}
+function srgbSwatch(field, value) {
+    const [r, g, b, a = 1] = value;
+    const hint = field.hint;
+    if (hint && "color" in hint && hint.color === "linear") {
+        const encode = (c) => c <= 0.0031308 ? 12.92 * c : 1.055 * math.pow(c, 1 / 2.4) - 0.055;
+        return [encode(r), encode(g), encode(b), a];
+    }
+    return [r, g, b, a];
+}
 function fieldText(registry, field, value) {
     const hint = field.hint;
     const format = (v) => {
@@ -117,12 +139,28 @@ function fieldText(registry, field, value) {
 }
 function readField(registry, field, input) {
     const hint = field.hint;
+    const hex = input.trim();
+    if (hint && "color" in hint && hex.startsWith("#")) {
+        const channels = hex.slice(1).match(/[0-9a-f]{2}/gi);
+        if (!channels || !/^#[0-9a-f]+$/i.test(hex) || channels.length * 2 !== hex.length - 1 ||
+            (channels.length !== 3 && channels.length !== field.count))
+            throw new Error(fieldHelp(field));
+        if (field.count === 4 && channels.length === 3)
+            channels.push("ff");
+        return channels.map((channel, i) => {
+            const s = parseInt(channel, 16) / 255;
+            const v = i === 3 || hint.color === "srgb" ? s :
+                (s <= 0.04045 ? s / 12.92 : math.pow((s + 0.055) / 1.055, 2.4));
+            return field.kind === "f32" ? Math.fround(v) : v;
+        });
+    }
     const scalar = (text) => {
         text = text.trim();
         if (field.kind === "entity") {
             if (text === "none" || text === "0" || !text)
                 return 0;
-            const candidates = registry.query();
+            const candidates = [...registry.query(), ...registry.query(Prefab),
+                ...registry.query(Disabled), ...registry.query(Prefab, Disabled)];
             const id = text.match(/(?:^| #)(\d+)$/);
             if (id && candidates.includes(Number(id[1])))
                 return Number(id[1]);
@@ -269,6 +307,12 @@ const runFrame = (luna, args) => {
     const properties = widgets.get("properties_content");
     const describe = (e) => e ? fieldsOf(registry, e) : [];
     const fieldKey = (component, field) => component + "." + field;
+    const showField = (key, field, value) => {
+        label("field." + key, fieldText(registry, field, value));
+        const swatch = widgets.get("swatch." + key);
+        if (swatch)
+            registry.set(swatch, UiColorRect, { color: srgbSwatch(field, value) });
+    };
     if (args.select !== undefined || args.inspect) {
         for (const e of widgets.values()) {
             if (registry.get(e, Hierarchy)?.parent === properties)
@@ -281,9 +325,16 @@ const runFrame = (luna, args) => {
             for (const field of handle.desc.fields) {
                 const key = fieldKey(handle.name, field.name);
                 const title = fieldLabel(field);
+                const color = field.hint && "color" in field.hint;
                 add("field_label." + key, "label", title, [6, top, 146, top + 31], properties, [[UiLabel, { clip_text: true }]]);
-                const control = add("field." + key, "line_edit", fieldText(registry, field, value[field.name]), [150, top, 370, top + 31], properties, [[UiTextEdit, { select_all_on_focus: true }]]);
+                const control = add("field." + key, "line_edit", fieldText(registry, field, value[field.name]), [150, top, color ? 332 : 370, top + 31], properties, [[UiTextEdit, { select_all_on_focus: true }]]);
+                if (color) {
+                    add("swatch." + key, "color_rect", "", [342, top + 4, 369, top + 27], properties, [[UiColorRect, { color: srgbSwatch(field, value[field.name]) }]]);
+                }
                 registry.setBlob(control, blob("luna-ui::a11y_name"), utf8(title));
+                const help = utf8(fieldHelp(field));
+                registry.setBlob(control, blob("luna-ui::tooltip"), help);
+                registry.setBlob(control, blob("luna-ui::a11y_description"), help);
                 top += 34;
             }
         }
@@ -324,20 +375,19 @@ const runFrame = (luna, args) => {
             }
         }
         if (entity === selected)
-            label("field." + fieldKey(component, name), fieldText(registry, field, previous));
+            showField(fieldKey(component, name), field, previous);
         label("status", "Undid " + name);
     };
     for (const [order, op] of (args.operations ?? []).entries()) {
         try {
-            if ("undo" in op) {
-                const change = history[history.length - 1];
+            if ("undo" in op || "restore" in op) {
+                const last = history[history.length - 1];
+                const change = "restore" in op ? op.restore : last;
                 if (change) {
                     restore(change);
-                    history.pop();
+                    if (last?.action === change.action && last.order === change.order)
+                        history.pop();
                 }
-            }
-            else if ("restore" in op) {
-                restore(op.restore);
             }
             else if ("save" in op) {
                 const row = getRow(op.save);
@@ -381,7 +431,7 @@ const runFrame = (luna, args) => {
                     }
                     finally {
                         if (edit.entity === selected)
-                            label("field." + edit.key, fieldText(registry, field, value[field.name]));
+                            showField(edit.key, field, value[field.name]);
                     }
                     break;
                 }
@@ -401,11 +451,11 @@ const runFrame = (luna, args) => {
 };
 // Eval runs in a fresh context. Include the imports and constants the function reads.
 const code = `
-import { blob, utf8 } from "luna";
+import { blob, math, utf8 } from "luna";
 import { Asset } from "luna.assets";
-import { Hierarchy } from "luna.core";
+import { Disabled, Hierarchy, Prefab } from "luna.core";
 import { AssetId, Name } from "luna.scene";
-import { UiCanvas, UiKind, UiLabel, UiPlace, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
+import { UiCanvas, UiColorRect, UiKind, UiLabel, UiPlace, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
 const panelName = ${JSON.stringify(panelName)};
 const selectionName = ${JSON.stringify(selectionName)};
 const prefix = ${JSON.stringify(prefix)};
@@ -415,6 +465,8 @@ ${assetText.toString()}
 ${sceneRows.toString()}
 ${fieldsOf.toString()}
 ${fieldLabel.toString()}
+${fieldHelp.toString()}
+${srgbSwatch.toString()}
 ${fieldText.toString()}
 ${readField.toString()}
 return (${runFrame.toString()})(luna, args);
@@ -544,6 +596,10 @@ export function load() {
                 frame.action = actions.length;
                 if (frame.operations.some((op) => "save" in op || "undo" in op))
                     frame.history = history;
+                if (frame.operations.length === 1 && "undo" in frame.operations[0] && history.length) {
+                    const change = history[history.length - 1];
+                    frame.operations[0] = { restore: change };
+                }
             }
             const action = { id: "script.eval", args: { code, args: frame } };
             pending = { tag: cx.invoke(action.id, action.args), panel: frame.panel };

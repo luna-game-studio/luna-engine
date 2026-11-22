@@ -998,12 +998,18 @@ fn source_entries(model: &Item, kind: &str) -> Vec<Value> {
         .iter()
         .map(|&(name, parent, _)| (name, parent))
         .collect();
-    for (name, parent, at) in rows {
-        let mut names = vec![name];
-        let mut next = parent;
-        while !next.is_empty() && next != "root" && !names.contains(&next) {
-            names.push(next);
-            next = parents.get(next).copied().unwrap_or("root");
+    for (name, _, at) in rows {
+        let mut names = Vec::new();
+        let mut visited = BTreeSet::new();
+        let mut next = name;
+        while !next.is_empty() && next != "root" && visited.insert(next) {
+            if let Some((instance, part)) = next.split_once('/') {
+                names.push(part);
+                next = instance;
+            } else {
+                names.push(next);
+                next = parents.get(next).copied().unwrap_or("root");
+            }
         }
         names.reverse();
         entries.push(entry(&names.join("/"), "entity", at));

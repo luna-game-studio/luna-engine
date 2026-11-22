@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use luna::luna_ecs::{Entity, Symbol};
+use luna::luna_ecs::{Entity, Symbol, component};
 use luna::luna_scene::{Name, Transform};
 use luna::{App, Project, luna_script, luna_ui};
 use serde_json::{Value, json};
@@ -166,6 +166,69 @@ fn submitting_a_reflected_field_changes_the_registry_in_that_frame() {
         [7.0, 0.0, 0.0]
     );
     assert_eq!(std::fs::read_to_string(path).unwrap(), SCENE);
+}
+
+component! {
+    #[derive(Default)]
+    pub struct Appearance {
+        #[values(hidden = 0, shown = 1)] pub mode: u32,
+        #[flags(active = 1, highlighted = 2)] pub layers: u32,
+        #[color(srgb)] pub tint: [f32; 4],
+        pub target: Option<Entity>,
+    }
+}
+
+#[test]
+fn reflected_hints_expose_choices_a_swatch_and_a_named_entity_reference() {
+    let (mut app, _) = fixture("field-hints");
+    let target = named(&app, "crate").unwrap();
+    app.registry.register::<Appearance>();
+    app.registry.insert(target, (Appearance::default(),));
+    load_editor(&mut app);
+    for _ in 0..2 {
+        platform_frame(&mut app);
+    }
+    click(
+        &mut app,
+        &format!("luna.editor.entity.{}", target.to_bits()),
+    );
+    for _ in 0..2 {
+        platform_frame(&mut app);
+    }
+
+    let mode = "luna.editor.field.luna::Appearance.mode";
+    let layers = "luna.editor.field.luna::Appearance.layers";
+    let tint = "luna.editor.field.luna::Appearance.tint";
+    let reference = "luna.editor.field.luna::Appearance.target";
+    let mode_node = named(&app, mode).unwrap();
+    let tooltip = app.registry.blob_id(luna_ui::TOOLTIP_BLOB).unwrap();
+    let choices = app.registry.blob(mode_node, tooltip).unwrap();
+    assert_eq!(
+        std::str::from_utf8(choices).unwrap(),
+        "Choices — hidden, shown"
+    );
+
+    submit(&mut app, mode, "shown");
+    submit(&mut app, layers, "active | highlighted");
+    submit(&mut app, tint, "#804020ff");
+    submit(&mut app, reference, "crate");
+    let row = *app.registry.get::<Appearance>(target).unwrap();
+    assert_eq!(row.mode, 1);
+    assert_eq!(row.layers, 3);
+    assert_eq!(row.tint, [128.0 / 255.0, 64.0 / 255.0, 32.0 / 255.0, 1.0]);
+    assert_eq!(row.target, Some(target));
+    assert_eq!(
+        text(&mut app, reference),
+        format!("crate #{}", target.to_bits())
+    );
+    let swatch = named(&app, "luna.editor.swatch.luna::Appearance.tint").unwrap();
+    assert_eq!(
+        app.registry
+            .get::<luna_ui::UiColorRect>(swatch)
+            .unwrap()
+            .color,
+        row.tint
+    );
 }
 
 #[test]
@@ -423,6 +486,15 @@ fn replaying_the_editors_invocations_reproduces_rows_and_scene_file() {
     click(&mut edited, "luna.editor.undo");
     platform_frame(&mut edited);
     replay_frame(&mut edited, &mut replay);
+    let log = actions(&mut edited);
+    let inverse = log
+        .iter()
+        .find_map(|entry| entry["inverses"].as_array())
+        .unwrap();
+    assert_eq!(
+        log.last().unwrap()["args"]["args"]["operations"][0],
+        inverse[0]["args"]["args"]["operations"][0],
+    );
     for app in [&mut edited, &mut replay] {
         assert_eq!(selection(app), target.to_bits());
         assert_eq!(text(app, TRANSLATION), "1, 0, 0");
