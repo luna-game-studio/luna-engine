@@ -352,8 +352,8 @@ fn picking_returns_the_front_dynamic_mesh() {
         assert_eq!(hit.entity, Some(dynamic), "{backend:?}");
         assert!((hit.position[2] - 1.5).abs() < 0.01, "{backend:?}: {hit:?}");
         let image = frame(&mut app);
-        let colored = |pixel: &[u8]| pixel[0] > 170 && pixel[1] < 105 && pixel[2] > 150;
-        assert!(!image.rgba.chunks_exact(4).any(colored));
+        let colored = |pixel: &[u8; 4]| pixel[0] > 170 && pixel[1] < 105 && pixel[2] > 150;
+        assert!(!image.rgba.as_chunks::<4>().0.iter().any(colored));
         app.registry.insert(
             dynamic,
             (Highlight {
@@ -362,7 +362,10 @@ fn picking_returns_the_front_dynamic_mesh() {
         );
         app.update();
         let image = frame(&mut app);
-        assert!(image.rgba.chunks_exact(4).any(colored), "{backend:?}");
+        assert!(
+            image.rgba.as_chunks::<4>().0.iter().any(colored),
+            "{backend:?}"
+        );
         assert!(!colored(&image.pixel(SIZE / 2, SIZE / 2)), "{backend:?}");
     }
 }
@@ -379,10 +382,12 @@ fn highlight_draws_a_colored_outline_without_painting_the_object_interior() {
             .query::<(luna_ecs::Entity, &MeshInstance)>()
             .for_each(&mut app.registry, |(entity, _)| instance = Some(entity));
         let instance = instance.unwrap();
-        let colored = |pixel: &[u8]| pixel[0] > 170 && pixel[1] < 105 && pixel[2] > 150;
+        let colored = |pixel: &[u8; 4]| pixel[0] > 170 && pixel[1] < 105 && pixel[2] > 150;
         let count = |img: &Image| {
             img.rgba
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .filter(|pixel| colored(pixel))
                 .count()
         };
