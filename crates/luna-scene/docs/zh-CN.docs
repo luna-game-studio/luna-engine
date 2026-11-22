@@ -122,7 +122,7 @@ title = "保存场景"
 summary = "把一个实体及其后代写成实体文件，或写入项目文件。"
 keywords = ["保存场景", "导出场景", "实体文件", "存档"]
 details = '''
-以 JSON 实体文件（`scene.load` 接受的形式）返回 `root` 的树：实体按先序排列，使用它们的 `luna-scene::Name` 或生成的唯一名称；取默认值的字段、输出字段、`Hierarchy` 和 `Name` 都省略；指向树外的引用，若指向某个资产或资产的某个具名部件，就写成 `@path#id`（路径是该资产当前在项目中的位置），否则省略。资产的实例写成 `from` 以及与该资产不同的部分：它的部件的条目、`without`、缺失部件的 `removed`，以及新增实体的 `parent`。带 `binary` 时返回字节数组形式的二进制场景，它也保留输出字段。带 `path` 时改为把树写入项目（`luna.assets`）中的那个 `<name>.scene`（或某个数据类型的 `<name>.<kind>`），并返回 `{path, id}`：已存在的文件会被编辑，所以保留它的 id、注释以及未改动部分的排版；新文件取根实体的 `luna-scene::AssetId`，若该 id 已被其他文件使用，则取新的 id。实体不存在时返回 NOT_FOUND；在浏览器中返回 FAILED，因为那里没有项目文件。
+以 JSON 实体文件（`scene.load` 接受的形式）返回 `root` 的树：实体按先序排列，使用它们的 `luna-scene::Name` 或生成的唯一名称；取默认值的字段、输出字段、`Hierarchy` 和 `Name` 都省略；指向树外的引用，若指向某个资产或资产的某个具名部件，就写成 `@path#id`（路径是该资产当前在项目中的位置），否则省略。资产的实例写成 `from` 以及与该资产不同的部分：它的部件的条目、`without`、缺失部件的 `removed`，以及新增实体的 `parent`。带 `binary` 时返回字节数组形式的二进制场景，它也保留输出字段。带 `path` 时改为把树写入项目（`luna.assets`）中的那个 `<name>.scene`（或某个数据类型的 `<name>.<kind>`），并返回 `{path, id}`：已存在的文件会被编辑，所以保留它的 id、注释以及未改动部分的排版；新文件取根实体的 `luna-scene::AssetId`，若该 id 已被其他文件使用，则取新的 id。实体不存在时返回 NOT_FOUND；在浏览器中返回 FAILED，因为那里没有项目文件。保存到文件时，如果知道这棵树加载或上次保存时的版本，就校验该版本。把 `asset.get` 返回的 `hash` 传给 `expected_hash`，可以额外校验该版本。CONFLICT 表示磁盘上的文件已更改。用 `scene.load` 加载一棵新树，或等 `luna.assets.watch` 重载受监视的资产，再重新应用改动。之前传入哈希时，重试应使用最新的哈希。
 '''
 examples.1.title = "保存实体 0 及其子树"
-source = "a391c8bc2b053334"
+source = "fea6490228a9ca53"

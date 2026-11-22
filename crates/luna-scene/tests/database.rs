@@ -965,6 +965,120 @@ fn save_to(app: &mut App, root: Entity, path: &str) -> Value {
 }
 
 #[test]
+fn a_registry_save_refuses_a_disk_edit_until_the_watch_loads_it() {
+    let path = "crate.scene";
+    let root = project("save-before-watch", &[(path, COMMENTED)]);
+    let mut app = app(&root);
+    let tree = luna_scene::load_path(&mut app.registry, path).unwrap();
+    let edited = COMMENTED.replace("[1, 0, 0]", "[24, 0, 0]");
+    std::fs::write(root.join(path), &edited).unwrap();
+
+    let result = app.invoke(
+        "scene.save",
+        json!({ "root": tree.to_bits(), "path": path }),
+    );
+    assert_eq!(
+        read(&root, path),
+        edited,
+        "the disk edit must survive the save"
+    );
+    let error = result.unwrap_err();
+    assert_eq!(error.status(), status::CONFLICT);
+    let error = error.to_string();
+    assert!(error.contains("changed on disk"), "{error}");
+    assert!(error.contains("reload"), "{error}");
+
+    let settings = app.registry.find_singleton(ASSETS).unwrap();
+    app.registry
+        .get_mut::<luna_scene::AssetSettings>(settings)
+        .unwrap()
+        .watch_ms = 1;
+    app.update();
+    assert_eq!(
+        app.registry
+            .get::<luna_scene::Transform>(tree)
+            .unwrap()
+            .translation,
+        [24.0, 0.0, 0.0],
+    );
+    save_to(&mut app, tree, path);
+    let saved = app.invoke("asset.get", json!({ "path": path })).unwrap();
+    assert_eq!(
+        saved["data"]["scene"]["Transform"]["translation"],
+        json!([24, 0, 0]),
+    );
+}
+
+#[test]
+fn a_scene_opened_by_path_keeps_its_file_revision_after_another_load() {
+    let path = "crate.scene";
+    let root = project("stale-scene-tree", &[(path, COMMENTED)]);
+    let mut app = app(&root);
+    let old = crate_tree(&mut app);
+    let edited = COMMENTED.replace("[1, 0, 0]", "[24, 0, 0]");
+    std::fs::write(root.join(path), &edited).unwrap();
+    let fresh = crate_tree(&mut app);
+
+    let result = app.invoke("scene.save", json!({ "root": old.to_bits(), "path": path }));
+    assert_eq!(read(&root, path), edited);
+    assert_eq!(result.unwrap_err().status(), status::CONFLICT);
+
+    save_to(&mut app, fresh, path);
+    assert_eq!(read(&root, path), edited);
+}
+
+#[test]
+fn a_stale_expected_hash_refuses_asset_saves_and_a_fresh_hash_allows_them() {
+    let path = "crate.scene";
+    let root = project("asset-save-with-hash", &[(path, COMMENTED)]);
+    let mut app = app(&root);
+    luna_scene::load_path(&mut app.registry, path).unwrap();
+    let old = app.invoke("asset.get", json!({ "path": path })).unwrap();
+    let edited = COMMENTED.replace("[1, 0, 0]", "[24, 0, 0]");
+    std::fs::write(root.join(path), &edited).unwrap();
+
+    let old_hash = old["hash"]
+        .as_str()
+        .expect("asset.get supplies a file hash");
+    for form in ["data", "text"] {
+        let mut args = json!({ "path": path });
+        args[form] = old[form].clone();
+        for expected_hash in [None, Some(old_hash)] {
+            if let Some(hash) = expected_hash {
+                args["expected_hash"] = json!(hash);
+            }
+            let result = app.invoke("asset.save", args.clone());
+            assert_eq!(read(&root, path), edited);
+            assert_eq!(result.unwrap_err().status(), status::CONFLICT);
+        }
+    }
+
+    let current = app.invoke("asset.get", json!({ "path": path })).unwrap();
+    assert_ne!(current["hash"], old_hash);
+    let updated = edited.replace("[24, 0, 0]", "[51, 0, 0]");
+    app.invoke(
+        "asset.save",
+        json!({ "path": path, "text": updated, "expected_hash": current["hash"] }),
+    )
+    .unwrap();
+    assert_eq!(read(&root, path), updated);
+}
+
+#[test]
+fn scene_save_checks_the_expected_hash_even_from_a_fresh_tree() {
+    let path = "crate.scene";
+    let root = project("scene-save-with-hash", &[(path, COMMENTED)]);
+    let mut app = app(&root);
+    let tree = crate_tree(&mut app);
+    let result = app.invoke(
+        "scene.save",
+        json!({ "root": tree.to_bits(), "path": path, "expected_hash": "00000000000000000000000000000000" }),
+    );
+    assert_eq!(result.unwrap_err().status(), status::CONFLICT);
+    assert_eq!(read(&root, path), COMMENTED);
+}
+
+#[test]
 fn a_save_of_an_unchanged_tree_gives_back_the_file_byte_for_byte() {
     let root = project("unchanged", &[("crate.scene", COMMENTED)]);
     let mut app = app(&root);
