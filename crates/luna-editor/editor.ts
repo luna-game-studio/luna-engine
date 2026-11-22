@@ -1003,13 +1003,20 @@ export function load(): void {
     const runAction = (cx: CapabilityContext, action: Action) => {
         if (dispatchingAction) throw new Status("CONFLICT", "An editor action is already running.");
         dispatchingAction = true;
+        let refused = false;
         try {
             return cx.invoke(action.id, action.args);
         } catch (error) {
-            if (error instanceof Status) action.status = error.status;
+            if (error instanceof Status) {
+                refused = error.invocationRefused ?? false;
+                action.status = error.status;
+                if (error.code === "PANIC" || error.code === "LIMIT") {
+                    throw new Status("FAILED", error.message);
+                }
+            }
             throw error;
         } finally {
-            actions.push(action);
+            if (!refused) actions.push(action);
             dispatchingAction = false;
         }
     };

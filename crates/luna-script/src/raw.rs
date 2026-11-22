@@ -834,12 +834,14 @@ impl Scope<'_, '_> {
         // pointer of this scope stays valid through the nested invocation.
         let app = unsafe { app.as_mut() }.ok_or_else(|| phase("cx.invoke() in an API entry"))?;
         let args = parse(args)?;
-        let result = match areas {
-            Some(areas) => app.invoke_for_sandboxed_script(id, args, areas),
-            None => app.invoke_for_scripts(id, args),
-        }
-        .map_err(cap)?;
-        Ok(result.to_string())
+        let response = match app.invoke_from_script(id, args, areas) {
+            Ok(value) => json!({ "value": value }),
+            Err(CapError::InvocationRefused(error)) => {
+                json!({ "refused": { "status": error.status(), "message": error.message() } })
+            }
+            Err(error) => return Err(cap(error)),
+        };
+        Ok(response.to_string())
     }
 
     /// Runs `n` frames of a test's App, or with `fixed` `n` fixed steps.

@@ -25,6 +25,8 @@ export declare class Status extends Error {
   constructor(code: StatusName | number, message?: string);
   readonly status: number;
   readonly code: StatusName;
+  /** Set when invoke refuses to enter the target capability handler. */
+  readonly invocationRefused?: boolean;
 }
 
 /** The transcendental `Math` functions computed from basic arithmetic: the same bits on every

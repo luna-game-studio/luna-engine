@@ -23,16 +23,26 @@ return {
 const saveLeg = `
 import { Status } from "luna";
 import { Waypoint } from "canal.route";
+import { Name } from "luna.scene";
 const registry = luna.registry;
 const { entity, travel_seconds, previous } = args;
 if (registry.get(entity, Waypoint)?.travel_seconds !== previous) {
   throw new Status("CONFLICT", "The waypoint's travel time changed since this edit.");
 }
+const path = "main.scene";
+const { data, hash } = luna.invoke("asset.get", { path });
+const name = registry.get(entity, Name)?.name;
+const row = data.entity.find((entry) => entry.name === name);
+const saved = row?.[Waypoint.name] ?? row?.Waypoint;
+if (saved?.travel_seconds !== previous) {
+  throw new Status("CONFLICT", "The waypoint's travel time differs from the scene file. Save or undo the field in the inspector first.");
+}
 registry.set(entity, Waypoint, { travel_seconds });
 try {
   return luna.invoke("scene.save", {
     root: registry.parent(entity),
-    path: "main.scene",
+    path,
+    expected_hash: hash,
     fields: [{ entity, component: Waypoint.name, field: "travel_seconds" }],
   });
 } catch (error) {

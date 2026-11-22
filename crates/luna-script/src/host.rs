@@ -271,7 +271,9 @@ impl Host {
         };
         // SAFETY: as above; the scope is done with the App once the call returned.
         let app = unsafe { &mut *app };
+        let mut entered = false;
         let r = self.enter(Some(&mut scope), |e| {
+            entered = true;
             let library = self.library.get().zip(compiled);
             let p = self.shared.current();
             // SAFETY: the scope set for this call, which waits for the library.
@@ -284,7 +286,7 @@ impl Host {
             }
             e.invoke(index, &args.to_string())
         });
-        self.answer(r, cmds, app)
+        self.answer(r, cmds, app, entered)
     }
 
     /// Runs capability `capability` of the module's Rust part with `args` on `app`'s Registry,
@@ -314,14 +316,16 @@ impl Host {
         };
         // SAFETY: as in `invoke`.
         let app = unsafe { &mut *app };
+        let mut entered = false;
         let r = self.enter(Some(&mut scope), |_| {
+            entered = true;
             let library = self
                 .library
                 .get()
                 .expect("a module with a Rust part has its library");
             library.invoke(self, self.shared.current(), capability, &args.to_string())
         });
-        self.answer(r, cmds, app)
+        self.answer(r, cmds, app, entered)
     }
 
     /// What an invoke's result `r` answers: its JSON, with its commands applied, or its error,
@@ -331,6 +335,7 @@ impl Host {
         r: Result<String, Fail>,
         cmds: luna_ecs::Commands,
         app: &mut App,
+        entered: bool,
     ) -> Result<Json, CapError> {
         match r {
             Ok(text) => {
@@ -339,6 +344,9 @@ impl Host {
                     CapError::Failed(format!("the capability returned invalid JSON: {e}"))
                 })
             }
+            Err((code, why)) if !entered => Err(CapError::InvocationRefused(Box::new(
+                CapError::from_status(code, why),
+            ))),
             Err((code, why)) if code != status::PANIC && code != status::LIMIT => {
                 Err(CapError::from_status(code, why))
             }

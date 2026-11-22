@@ -289,6 +289,35 @@ fn canal_replays_the_selected_waypoint_tool_edit_and_undo() {
             .invoke("canal.waypoint.tune", json!({ "travel_seconds": "9" })),
         Err(luna_app::CapError::InvalidArgs(_))
     ));
+    click(&mut live, &mut replay, "4");
+    for game in [&mut live, &mut replay] {
+        game.app
+            .invoke(
+                "platform.input.simulate",
+                json!({ "events": [
+                    { "type": "key", "code": "KeyA", "key": "a", "modifiers": { "ctrl": true } },
+                    { "type": "text", "text": "8" },
+                    { "type": "key", "code": "Enter", "key": "Enter" },
+                ] }),
+            )
+            .unwrap();
+    }
+    advance(&mut live, &mut replay);
+    assert_eq!(
+        live.app.invoke("canal.waypoint.selected", json!({})).unwrap()["waypoint"]["travel_seconds"],
+        8
+    );
+    assert!(matches!(
+        live.app
+            .invoke("canal.waypoint.tune", json!({ "travel_seconds": 9 })),
+        Err(luna_app::CapError::Conflict(_))
+    ));
+    assert_eq!(std::fs::read_to_string(&live_scene).unwrap(), before);
+    advance(&mut live, &mut replay);
+    click(&mut live, &mut replay, "Undo");
+    for _ in 0..2 {
+        advance(&mut live, &mut replay);
+    }
     luna_app::invoke_async_from(
         &mut live.app.registry,
         "canal.waypoint.tune",
@@ -302,7 +331,7 @@ fn canal_replays_the_selected_waypoint_tool_edit_and_undo() {
     let entries = log["actions"].as_array().unwrap();
     let submitted = entries
         .iter()
-        .find(|entry| entry["source"] == TOOL)
+        .find(|entry| entry["source"] == TOOL && entry["status"].is_null())
         .unwrap();
     assert_eq!(submitted["id"], "script.eval");
     assert_eq!(

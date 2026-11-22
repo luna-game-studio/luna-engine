@@ -626,7 +626,13 @@ function usedTable(table) {
 }
 
 function invoke(id, args) {
-  return JSON.parse(check(raw.invoke_capability(id, JSON.stringify(args ?? {}))));
+  const { value, refused } = JSON.parse(check(raw.invoke_capability(id, JSON.stringify(args ?? {}))));
+  if (refused) {
+    const error = new Status(refused.status, refused.message);
+    error.invocationRefused = true;
+    throw error;
+  }
+  return value;
 }
 
 function queueInvoke(id, args) {

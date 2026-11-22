@@ -927,9 +927,8 @@ impl App {
     /// [`App::invoke`] for a script: the result without what only the host may see (see
     /// [`ModuleContext::script_view`](crate::ModuleContext::script_view)).
     pub fn invoke_for_scripts(&mut self, id: &str, args: Value) -> Result<Value, CapError> {
-        let mut result = self.invoke(id, args);
-        self.capabilities.for_scripts(id, &mut result);
-        result
+        self.invoke_from_script(id, args, None)
+            .map_err(CapError::without_invocation_context)
     }
 
     /// A sandboxed script's call. Its granted areas apply to every capability on the stack.
@@ -940,14 +939,30 @@ impl App {
         args: Value,
         areas: &[String],
     ) -> Result<Value, CapError> {
+        self.invoke_from_script(id, args, Some(areas))
+            .map_err(CapError::without_invocation_context)
+    }
+
+    /// Keeps information about a refusal before entering the handler for the script host.
+    #[doc(hidden)]
+    pub fn invoke_from_script(
+        &mut self,
+        id: &str,
+        args: Value,
+        areas: Option<&[String]>,
+    ) -> Result<Value, CapError> {
+        let invoke = |app: &mut App| {
+            let mut result = app.invoke_with_grants(id, args, areas);
+            app.capabilities.for_scripts(id, &mut result);
+            result
+        };
+        if areas.is_none() {
+            return invoke(self);
+        }
         let previous = self
             .registry
             .replace_blocked_event_channel(Some(self.requests.channel));
-        let result = catch_unwind(AssertUnwindSafe(|| {
-            let mut result = self.invoke_with_grants(id, args, Some(areas));
-            self.capabilities.for_scripts(id, &mut result);
-            result
-        }));
+        let result = catch_unwind(AssertUnwindSafe(|| invoke(self)));
         self.registry.replace_blocked_event_channel(previous);
         result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     }
@@ -956,6 +971,7 @@ impl App {
     /// and returns [`CapError::Panic`]; an error it returns does not.
     pub fn invoke(&mut self, id: &str, args: Value) -> Result<Value, CapError> {
         self.invoke_with_grants(id, args, None)
+            .map_err(CapError::without_invocation_context)
     }
 
     fn invoke_with_grants(
@@ -967,14 +983,15 @@ impl App {
         let target = self.capabilities.handler(id);
         let canonical = target.as_ref().map_or(id, |(d, _)| d.id.as_str());
         let is_eval = canonical == "script.eval";
+        let denied = |reason| CapError::InvocationRefused(Box::new(CapError::Denied(reason)));
         if is_eval {
             if areas.is_some() || !self.sandbox_invocations.is_empty() {
-                return Err(CapError::Denied(
+                return Err(denied(
                     "a sandboxed module may not invoke `script.eval`".into(),
                 ));
             }
             if self.eval_running {
-                return Err(CapError::Denied(
+                return Err(denied(
                     "script.eval does not invoke `script.eval`".into(),
                 ));
             }
@@ -986,7 +1003,7 @@ impl App {
             .map(Vec::as_slice)
             .chain(areas);
         if grants.any(|granted| !granted.iter().any(|a| a == area)) {
-            return Err(CapError::Denied(format!(
+            return Err(denied(format!(
                 "invokes `{canonical}`, whose area `{area}` a sandboxed caller's grants.invoke does not list"
             )));
         }

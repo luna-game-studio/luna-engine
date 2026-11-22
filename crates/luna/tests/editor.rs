@@ -1365,6 +1365,119 @@ fn a_failed_editor_action_replays_its_writes_and_adds_no_undo() {
 }
 
 #[test]
+fn only_the_invocation_that_runs_is_logged_when_eval_is_recursive() {
+    use luna::luna_app::CapError;
+    let (mut app, _) = fixture("recursive-action");
+    let target = named(&app, "crate").unwrap();
+    load_editor(&mut app);
+    let submit = json!({
+        "source": "sample.waypoints",
+        "action": { "id": "script.eval", "args": {
+            "code": r#"
+                import { Transform } from "luna.scene";
+                luna.registry.set(args, Transform, { translation: [5, 0, 0] });
+                luna.invoke("script.eval", { code: "return 0;" });
+            "#,
+            "args": target.to_bits(),
+        } },
+    });
+    let refusal = app
+        .invoke(
+            "script.eval",
+            json!({ "code": "return luna.invoke('editor.action.submit', args);", "args": submit }),
+        )
+        .unwrap_err();
+    assert!(matches!(refusal, CapError::Denied(_)));
+    assert!(actions(&mut app).is_empty());
+    assert_eq!(
+        app.registry.get::<Transform>(target).unwrap().translation,
+        [1.0, 0.0, 0.0]
+    );
+
+    let executed = app.invoke("editor.action.submit", submit).unwrap_err();
+    assert!(matches!(executed, CapError::Denied(_)));
+    let log = actions(&mut app);
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0]["status"], executed.status());
+    assert_eq!(
+        app.registry.get::<Transform>(target).unwrap().translation,
+        [5.0, 0.0, 0.0]
+    );
+}
+
+#[test]
+fn a_game_tool_queues_its_own_capability_at_the_invoke_boundary() {
+    let (mut app, _) = fixture("queued-tool-capability");
+    let target = named(&app, "crate").unwrap();
+    load_editor(&mut app);
+    let manifest = r#"{
+        "module": { "name": "sample.queued", "version": "0.1.0", "script": "tool.js", "tooling": true },
+        "requires": { "luna.editor": "^0.1" }
+    }"#;
+    let script = r#"
+import { capability, system } from "luna";
+
+export function load() {
+    let queued;
+    capability({ id: "waypoints.set", summary: "Set the waypoint position.", effects: "mutating" },
+        (cx, args) => cx.invoke("script.eval", args));
+    capability({ id: "waypoints.submit", summary: "Submit the tool's action.", effects: "mutating" },
+        (cx, { immediate, args }) => {
+            const action = { source: "sample.queued", action: { id: "waypoints.set", args } };
+            if (immediate) return cx.invoke("editor.action.submit", action);
+            queued = action;
+        });
+    system({ name: "waypoints.submit_queued", stage: "update", readsAll: true, run(cx) {
+        if (!queued) return;
+        cx.invoke("editor.action.submit", queued);
+        queued = undefined;
+    } });
+}
+"#;
+    luna_script::load_files(&mut app, manifest, [("tool.js", script)]).unwrap();
+    let args = json!({
+        "code": r#"
+            import { Transform } from "luna.scene";
+            luna.registry.set(args, Transform, { translation: [5, 0, 0] });
+        "#,
+        "args": target.to_bits(),
+    });
+    assert!(matches!(
+        app.invoke("waypoints.submit", json!({ "immediate": true, "args": args })),
+        Err(luna::luna_app::CapError::WrongPhase(_))
+    ));
+    assert!(actions(&mut app).is_empty());
+
+    app.invoke("waypoints.submit", json!({ "args": args })).unwrap();
+    platform_frame(&mut app);
+    let log = actions(&mut app);
+    let submitted = log.iter().find(|entry| entry["source"] == "sample.queued").unwrap();
+    assert_eq!(submitted["id"], "waypoints.set");
+    assert_eq!(submitted["args"], args);
+    assert_eq!(app.registry.get::<Transform>(target).unwrap().translation, [5.0, 0.0, 0.0]);
+}
+
+#[test]
+fn a_panicking_action_preserves_the_editor_and_its_log() {
+    use luna::luna_app::CapError;
+    let (mut app, _) = fixture("panicking-action");
+    load_editor(&mut app);
+    let args = json!({ "code": "throw new Error('Waypoint edit stopped.');" });
+    let expected = app.invoke("script.eval", args.clone()).unwrap_err();
+    assert!(matches!(expected, CapError::Panic(_)));
+    let result = app.invoke(
+        "editor.action.submit",
+        json!({ "source": "sample.waypoints", "action": { "id": "script.eval", "args": args } }),
+    );
+    assert!(matches!(result, Err(CapError::Failed(_))), "{result:?}");
+    let log = actions(&mut app);
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0]["status"], expected.status());
+    platform_frame(&mut app);
+    assert!(named(&app, PANEL).is_some());
+}
+
+#[test]
 fn a_game_tool_submits_a_replayable_action_and_undoes_it() {
     let files = [
         (
