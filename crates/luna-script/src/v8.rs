@@ -39,6 +39,7 @@ const THREAD_STACK: usize = (STACK_KIB << 10) + HOST_STACK;
 const PENDING: &str = "a promise was still pending when the call returned";
 const EVAL_CONTEXTS_BEFORE_GC: u32 = 12;
 const SNAPSHOT_MODULES: [&str; 2] = ["luna", CONTRACT_RUNTIME];
+const EVAL_SNAPSHOT: usize = 0;
 
 // The prelude has already saved Function for the runtime's layout and math code.
 const NO_STRINGS: &str = r#"
@@ -62,6 +63,8 @@ pub(crate) fn platform() {
         let platform = v8::new_unprotected_default_platform(0, false).make_shared();
         v8::V8::initialize_platform(platform);
         v8::V8::initialize();
+        // Snapshot creation can extend V8's read-only heap before other isolates share it.
+        let _ = V8::startup_snapshot();
     });
 }
 
@@ -328,8 +331,7 @@ pub(crate) fn eval(
         Some(eval) => eval,
         None => {
             let failed = |why| (status::FAILED, why);
-            let bytes = V8::startup_snapshot().map_err(failed)?;
-            let params = V8::snapshot_params().snapshot_blob(bytes.into());
+            let params = V8::isolate_params().map_err(failed)?;
             let vm = open_isolate(params, limits.memory_mb, limits.timeout_ms).map_err(failed)?;
             EvalIsolate { vm, contexts: 0 }
         }
@@ -344,7 +346,13 @@ pub(crate) fn eval(
         locker.set_slot(Slot::new(program.clone(), shared.clone()));
         let result = {
             v8::scope!(let hs, &mut *locker);
-            let context = v8::Context::new(hs, Default::default());
+            let context = v8::Context::from_snapshot(hs, EVAL_SNAPSHOT, Default::default())
+                .ok_or_else(|| {
+                    (
+                        status::FAILED,
+                        "cannot restore the eval context".to_string(),
+                    )
+                })?;
             let scope = &mut v8::ContextScope::new(hs, context);
             V8::restore(scope, &eval.vm.heap).and_then(|raw| {
                 eval.vm.heap.run(|| {
@@ -1101,7 +1109,7 @@ impl V8 {
                 f,
             })
             .collect();
-        let vm = open_isolate(v8::CreateParams::default(), memory_mb, timeout_ms)?;
+        let vm = open_isolate(Self::isolate_params()?, memory_mb, timeout_ms)?;
         let shared_key = Arc::as_ptr(&shared).addr();
         let mut prelude = crate::backend::prelude(program.platform);
         if !shared.strings {
@@ -1149,6 +1157,11 @@ impl V8 {
         )
     }
 
+    fn isolate_params() -> Result<v8::CreateParams, String> {
+        let bytes = Self::startup_snapshot()?;
+        Ok(Self::snapshot_params().snapshot_blob(bytes.into()))
+    }
+
     /// The eval runtime has no App state. Its callbacks find the active call in the isolate slot.
     fn startup_snapshot() -> Result<&'static [u8], String> {
         static SNAPSHOT: OnceLock<Result<Box<[u8]>, String>> = OnceLock::new();
@@ -1161,6 +1174,9 @@ impl V8 {
                 isolate.set_slot(Slot::new(Arc::default(), Arc::default()));
                 {
                     v8::scope!(let hs, &mut isolate);
+                    let plain = v8::Context::new(hs, Default::default());
+                    // All isolates share the same read-only heap snapshot.
+                    hs.set_default_context(plain);
                     let context = v8::Context::new(hs, Default::default());
                     let scope = &mut v8::ContextScope::new(hs, context);
                     let raw = Self::setup(scope, &heap, None, context, SAVE_FUNCTION)
@@ -1173,7 +1189,7 @@ impl V8 {
                         let module = Local::new(scope, &slot.modules[name]);
                         scope.add_context_data(context, module);
                     }
-                    scope.set_default_context(context);
+                    assert_eq!(scope.add_context(context), EVAL_SNAPSHOT);
                     scope.remove_slot::<Slot>();
                 }
                 let data = isolate

@@ -782,6 +782,32 @@ fn in_child(test: &str) -> (bool, String) {
     (out.status.success(), text)
 }
 
+#[test]
+fn the_first_eval_and_a_script_module_can_start_on_different_threads() {
+    if std::env::var_os("LUNA_TEST_CHILD").is_none() {
+        let (passed, text) =
+            in_child("the_first_eval_and_a_script_module_can_start_on_different_threads");
+        assert!(passed, "{text}");
+        return;
+    }
+
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut app = eval_app();
+            start.wait();
+            let out = app
+                .invoke("script.eval", json!({ "code": "return 1" }))
+                .unwrap();
+            assert_eq!(out["value"], 1);
+        });
+        let mut app = app();
+        start.wait();
+        script(&mut app, "t.start", "", "export function load() {}").unwrap();
+        assert_eq!(state(&app, "t.start"), Some(luna_app::ModuleState::Enabled));
+    });
+}
+
 /// In the child: an eval of 1,000 nested brackets on a thread of 640 KiB, which has too
 /// little stack left for that compile.
 #[test]
