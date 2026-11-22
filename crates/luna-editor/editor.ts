@@ -1,4 +1,4 @@
-import { blob, capability, component, entity, fromUtf8, math, system, u8, utf8 } from "luna";
+import { blob, capability, component, entity, fromUtf8, math, Status, system, u8, utf8 } from "luna";
 import type { ComponentHandle, Entity, EvalLuna, EvalRegistry, FieldDesc, RegistryReader, UnloadContext } from "luna";
 import { Asset } from "luna.assets";
 import { Catalog, Disabled, InvokeResult, Prefab, ProjectFileChanged } from "luna.core";
@@ -118,11 +118,17 @@ interface Frame {
 }
 
 interface Invocation {
+    id: string;
+    args: object;
+}
+
+interface FrameInvocation extends Invocation {
     id: "script.eval";
     args: { code: string; args: Frame };
 }
 
 interface Action extends Invocation {
+    source: string;
     inverses?: Invocation[];
 }
 
@@ -964,6 +970,8 @@ export function load(): void {
     const selection = component(selectionName, { entity });
     const viewState = component(gameViewName, { surface: entity, highlighted: entity, tool: u8 });
     const actions: Action[] = [];
+    const submittedUndos: { action: number; source: string; inverse: Invocation }[] = [];
+    let dispatchingAction = false;
     let uiSince = 0;
     let inputSince = 0;
     let resultSince = 0;
@@ -982,6 +990,70 @@ export function load(): void {
         summary: "Returns the editor's invocations in the order they were made.",
         effects: "read_only",
     }, () => ({ actions }));
+
+    const invocation = (value: Partial<Invocation> | undefined): Invocation => {
+        if (typeof value?.id !== "string" || !value.id.trim() ||
+            !value.args || typeof value.args !== "object" || Array.isArray(value.args)) {
+            throw new Status("INVALID", "Supply a capability id and an argument object.");
+        }
+        return { id: value.id, args: value.args };
+    };
+    const runAction = (cx: Pick<UnloadContext, "invoke">, action: Action) => {
+        if (dispatchingAction) throw new Status("CONFLICT", "An editor action is already running.");
+        dispatchingAction = true;
+        try {
+            const value = cx.invoke(action.id, action.args);
+            actions.push(action);
+            return value;
+        } finally {
+            dispatchingAction = false;
+        }
+    };
+    const submittedUndo = () => {
+        const entry = submittedUndos[submittedUndos.length - 1];
+        return entry && entry.action > (history[history.length - 1]?.action ?? -1) ? entry : undefined;
+    };
+
+    capability({
+        id: "editor.action.submit",
+        title: "Submit editor action",
+        summary: "Applies a game tool's capability and records it in the editor action log.",
+        description: "`source` names the submitting tool. `action` and optional `inverse` each carry `id` and `args`. The inverse is available from the editor's Undo button.",
+        effects: "mutating",
+        args: {
+            type: "object",
+            required: ["source", "action"],
+            properties: {
+                source: { type: "string" },
+                action: { type: "object" },
+                inverse: { type: "object" },
+            },
+        },
+    }, (cx, { source, action, inverse }) => {
+        if (typeof source !== "string" || !source.trim()) {
+            throw new Status("INVALID", "Supply the name of the submitting tool.");
+        }
+        const undo = inverse === undefined ? undefined : invocation(inverse);
+        const entry: Action = { ...invocation(action), source };
+        if (undo) entry.inverses = [undo];
+        const value = runAction(cx, entry);
+        if (undo) submittedUndos.push({ action: actions.length - 1, source, inverse: undo });
+        return value;
+    });
+
+    capability({
+        id: "editor.action.undo",
+        title: "Undo submitted editor action",
+        summary: "Applies the inverse of the latest undoable game tool action.",
+        description: "When a newer inspector edit is pending, undo it first with the inspector's Undo button.",
+        effects: "mutating",
+    }, (cx) => {
+        const entry = submittedUndo();
+        if (!entry) throw new Status("NOT_FOUND", "No submitted edit is next to undo.");
+        const value = runAction(cx, { ...entry.inverse, source: entry.source });
+        submittedUndos.pop();
+        return value;
+    });
 
     system({ name: "luna.editor.update", stage: "update", readsAll: true, run(cx) {
         const registry = cx.registry;
@@ -1026,7 +1098,7 @@ export function load(): void {
             }
             for (const change of value.saved) {
                 for (const inverse of actions[change.action].inverses ?? []) {
-                    const op = inverse.args.args.operations![0];
+                    const op = (inverse as FrameInvocation).args.args.operations![0];
                     if ("restore" in op && op.restore.order === change.order) {
                         op.restore.saved = change.saved;
                         op.restore.source = change.source;
@@ -1164,6 +1236,10 @@ export function load(): void {
                 !frame.picked && !frame.show && !frame.inputChanged && !frame.gestures && !frame.project) return;
         }
 
+        if (frame.operations?.length === 1 && "undo" in frame.operations[0] && submittedUndo()) {
+            cx.invoke("editor.action.undo", {});
+            return;
+        }
         tree = nextTree;
         if (frame.gestures) frame.action = actions.length;
         if (frame.operations) {
@@ -1174,7 +1250,7 @@ export function load(): void {
                 frame.operations[0] = { restore: change };
             }
         }
-        const action: Action = { id: "script.eval", args: { code, args: frame } };
+        const action: Action & FrameInvocation = { id: "script.eval", args: { code, args: frame }, source: "luna.editor" };
         pending = { tag: cx.invoke(action.id, action.args), panel: frame.panel };
         actions.push(action);
     } });
