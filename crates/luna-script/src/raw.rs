@@ -86,6 +86,11 @@ pub(crate) enum Scope<'a, 'c> {
         registry: *const Registry,
         owned: &'a [ComponentId],
     },
+    /// A trusted unload can submit cleanup calls to the App's dispatcher.
+    Unload {
+        registry: &'a Registry,
+        requests: &'a mut Vec<(String, Json)>,
+    },
     /// A replica's evaluation and load: each registration returns what the module's own load
     /// got for the same call in the same order and registers nothing; other calls read `registry`.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -326,6 +331,7 @@ impl Scope<'_, '_> {
     pub(crate) fn reader(&mut self) -> &Registry {
         match self {
             Scope::Load { ctx, .. } => ctx.registry(),
+            Scope::Unload { registry, .. } => registry,
             // SAFETY: see `Scope::Chunk::registry`; an API entry's Registry is shared the same way,
             // and an invoke owns the Registry.
             Scope::Chunk { registry, .. } | Scope::Read { registry, .. } => unsafe { &**registry },
@@ -341,7 +347,10 @@ impl Scope<'_, '_> {
             Scope::Load { ctx, .. } => Ok(ctx.registry()),
             // SAFETY: the invoke owns the Registry while the script runs.
             Scope::Invoke { registry, .. } => Ok(unsafe { &mut **registry }),
-            Scope::Chunk { .. } | Scope::Read { .. } | Scope::Replay { .. } => Err(phase(what)),
+            Scope::Chunk { .. }
+            | Scope::Read { .. }
+            | Scope::Replay { .. }
+            | Scope::Unload { .. } => Err(phase(what)),
         }
     }
 
@@ -350,7 +359,7 @@ impl Scope<'_, '_> {
             Scope::Load { ctx, .. } => ctx.manifest().tooling,
             Scope::Chunk { access, .. } => access.is_tooling(),
             Scope::Invoke { boundary, .. } => boundary.is_some_and(Boundary::is_tooling),
-            Scope::Read { .. } | Scope::Replay { .. } => false,
+            Scope::Read { .. } | Scope::Replay { .. } | Scope::Unload { .. } => false,
         }
     }
 
@@ -369,7 +378,10 @@ impl Scope<'_, '_> {
         match self {
             Scope::Chunk { access, .. } if access.reads_all() => Err(phase(what)),
             Scope::Chunk { cmds, .. } | Scope::Invoke { cmds, .. } => Ok(cmds),
-            Scope::Load { .. } | Scope::Read { .. } | Scope::Replay { .. } => Err(phase(what)),
+            Scope::Load { .. }
+            | Scope::Read { .. }
+            | Scope::Replay { .. }
+            | Scope::Unload { .. } => Err(phase(what)),
         }
     }
 
@@ -407,9 +419,10 @@ impl Scope<'_, '_> {
                 }
                 Ok(d.size as usize)
             }
-            Scope::Load { .. } | Scope::Read { .. } | Scope::Replay { .. } => {
-                Err(phase("a command"))
-            }
+            Scope::Load { .. }
+            | Scope::Read { .. }
+            | Scope::Replay { .. }
+            | Scope::Unload { .. } => Err(phase("a command")),
         }
     }
 
@@ -784,8 +797,8 @@ impl Scope<'_, '_> {
             }
             // SAFETY: the invoke owns the Registry while the script runs.
             Scope::Invoke { registry, .. } => ApiRegistry::Exclusive(unsafe { &mut **registry }),
-            Scope::Load { .. } | Scope::Replay { .. } => {
-                return Err(phase("an API call during load"));
+            Scope::Load { .. } | Scope::Replay { .. } | Scope::Unload { .. } => {
+                return Err(phase("an API call during load or unload"));
             }
         };
         let registry = if tooling {
@@ -1175,7 +1188,10 @@ impl Scope<'_, '_> {
                     None => Ok((d.record.size, d.payload_bytes)),
                 }
             }
-            Scope::Load { .. } | Scope::Read { .. } | Scope::Replay { .. } => Err(phase("send")),
+            Scope::Load { .. }
+            | Scope::Read { .. }
+            | Scope::Replay { .. }
+            | Scope::Unload { .. } => Err(phase("send")),
         };
         let (size, max) = self.checked(bounds)?;
         if size as usize != record.len() || payload.len() > max as usize {
@@ -1193,6 +1209,20 @@ impl Scope<'_, '_> {
         sandboxed: bool,
         module: &str,
     ) -> Result<String, Fail> {
+        if let Scope::Unload { registry, requests } = self {
+            if sandboxed || registry.blocked_event_channel().is_some() {
+                return Err((
+                    status::DENIED,
+                    "an unload invocation requires a trusted caller".into(),
+                ));
+            }
+            let request = parse(payload)?;
+            let id = request["id"]
+                .as_str()
+                .ok_or_else(|| invalid("cx.invoke() needs a capability id"))?;
+            requests.push((id.to_owned(), request["args"].clone()));
+            return Ok("0".into());
+        }
         let Scope::Chunk { access, .. } = self else {
             return Err(phase("cx.invoke()"));
         };
@@ -1448,7 +1478,9 @@ impl Scope<'_, '_> {
                 let registry = unsafe { &**registry };
                 return luna_i18n::request_language(registry, cmds, tag).map_err(lang);
             }
-            Scope::Read { .. } | Scope::Replay { .. } => return Err(phase("i18n.setLanguage()")),
+            Scope::Read { .. } | Scope::Replay { .. } | Scope::Unload { .. } => {
+                return Err(phase("i18n.setLanguage()"));
+            }
         }
         luna_i18n::reached(self.reader(), tag).map_err(lang)
     }

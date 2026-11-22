@@ -821,8 +821,17 @@ impl App {
         let rec = &mut self.modules[i];
         self.docs.disable(&rec.manifest.name);
         self.docs.drop_served_by(&rec.manifest.name);
+        let cleanup = rec.module.unload_invocations(&self.registry);
         rec.module.unload(&mut self.registry);
         rec.state = state;
+        if !cleanup.is_empty() {
+            let module = rec.manifest.name.clone();
+            for (id, args) in cleanup {
+                if let Err(why) = self.invoke_from(&id, args, Some(module.clone())) {
+                    eprintln!("module `{module}` unload invoking `{id}` failed: {why}");
+                }
+            }
+        }
     }
 
     fn plugin_modules(&self, plugin: &str) -> Result<Vec<String>, ModuleError> {

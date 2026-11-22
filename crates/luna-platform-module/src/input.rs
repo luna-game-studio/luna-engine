@@ -3,7 +3,9 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use luna_ecs::{ChannelDesc, ChannelId, Component, Entity, QueryState, Registry, component};
+use luna_ecs::{
+    ChannelDesc, ChannelId, Component, Entity, QueryState, Registry, Symbol, component,
+};
 use luna_platform::{ActionState, Actions, Ime, Input, MouseButton, Services, key_name, log};
 use serde::Serialize;
 
@@ -183,6 +185,12 @@ component! {
 }
 
 component! {
+    /// While any active entity holds this tag, blocks action sets other than `ui`.
+    #[derive(Default)]
+    pub struct GameplayInputBlocked {}
+}
+
+component! {
     /// A named input action, driven by the bindings in its `BINDINGS` blob and updated in
     /// `First`. `presses` and `releases` count every press and release so far.
     pub struct Action {
@@ -290,11 +298,24 @@ pub fn action(registry: &mut Registry, name: &str) -> Option<Entity> {
     found
 }
 
-fn set_enabled(registry: &Registry, e: Entity) -> bool {
+fn gameplay_blocked(registry: &Registry) -> bool {
+    registry
+        .component_id::<GameplayInputBlocked>()
+        .is_some_and(|id| {
+            registry
+                .entities_with(vec![id])
+                .is_ok_and(|mut rows| rows.next().is_some())
+        })
+}
+
+fn set_enabled(registry: &Registry, e: Entity, gameplay_blocked: bool) -> bool {
     registry
         .parent(e)
         .and_then(|p| registry.get::<ActionSet>(p))
-        .is_none_or(|s| s.enabled != 0)
+        .is_none_or(|s| {
+            s.enabled != 0
+                && (!gameplay_blocked || registry.symbol_name(Symbol(s.name)) == Some("ui"))
+        })
 }
 
 /// Holds action `e` pressed with `strength` (clamped to 0..1) for `owner` until
@@ -305,7 +326,7 @@ pub fn press_action(registry: &mut Registry, e: Entity, strength: f32, owner: Op
     registry.insert(e, (ActionHold { owner, strength },));
     let Some(&a) = registry
         .get::<Action>(e)
-        .filter(|_| set_enabled(registry, e))
+        .filter(|_| set_enabled(registry, e, gameplay_blocked(registry)))
     else {
         return;
     };
@@ -418,6 +439,7 @@ pub(crate) fn register(registry: &mut Registry) -> ChannelId {
     registry.register::<PointerCursor>();
     registry.register::<ScreenReader>();
     registry.register::<ActionSet>();
+    registry.register::<GameplayInputBlocked>();
     registry.register::<Action>();
     registry.register::<StepInput>();
     registry.register::<ActionHold>();
@@ -610,8 +632,9 @@ impl Cache {
         self.actions.for_each(registry, |(e, a)| rows.push((e, *a)));
         let blob = registry.register_blob(BINDINGS);
         let mut missing = Vec::new();
+        let gameplay_blocked = gameplay_blocked(registry);
         for &(e, a) in &rows {
-            let enabled = set_enabled(registry, e);
+            let enabled = set_enabled(registry, e, gameplay_blocked);
             let was = a.pressed != 0;
             let hold = registry.get::<ActionHold>(e).copied();
             if hold.is_some_and(|h| h.owner.is_some_and(|o| !registry.contains(o))) {

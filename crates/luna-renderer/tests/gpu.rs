@@ -291,6 +291,124 @@ fn stats(app: &mut App) -> serde_json::Value {
 }
 
 #[test]
+fn a_pick_returns_the_visible_entity_and_world_hit_on_the_next_frame() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        let mut instance = None;
+        app.registry
+            .query::<(luna_ecs::Entity, &MeshInstance)>()
+            .for_each(&mut app.registry, |(entity, _)| instance = Some(entity));
+        let center = SIZE as f32 / 2.0 + 0.5;
+        let request = app.registry.spawn((RenderPick {
+            point: [center; 2],
+            camera: None,
+        },));
+        let background = app.registry.spawn((RenderPick {
+            point: [0.5, 0.5],
+            camera: None,
+        },));
+        assert!(app.registry.get::<RenderPickResult>(request).is_none());
+        app.update();
+        let hit = app.registry.get::<RenderPickResult>(request).unwrap();
+        assert_eq!(hit.entity, instance, "{backend:?}");
+        assert!(hit.depth > 0.0 && hit.depth <= 1.0, "{backend:?}");
+        let [x, y, z] = hit.position;
+        assert!(
+            x.abs() < 0.1 && y.abs() < 0.1 && (0.9..=1.1).contains(&z),
+            "{backend:?}: {hit:?}"
+        );
+        assert!(
+            app.registry
+                .get::<RenderPickResult>(background)
+                .unwrap()
+                .entity
+                .is_none(),
+            "{backend:?}"
+        );
+    }
+}
+
+#[test]
+fn picking_returns_the_front_dynamic_mesh() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        let (mesh, material) = dynamic_quad(1.5, 0.5, false);
+        let material = Some(app.registry.spawn((material,)));
+        let dynamic = app.registry.spawn((DynamicMesh { material },));
+        set_dynamic_mesh(&mut app.registry, dynamic, &mesh.0, &mesh.1);
+        let point = [SIZE as f32 / 2.0 + 0.5; 2];
+        let request = app.registry.spawn((RenderPick {
+            point,
+            camera: None,
+        },));
+        app.update();
+        let hit = app.registry.get::<RenderPickResult>(request).unwrap();
+        assert_eq!(hit.entity, Some(dynamic), "{backend:?}");
+        assert!((hit.position[2] - 1.5).abs() < 0.01, "{backend:?}: {hit:?}");
+        let image = frame(&mut app);
+        let colored = |pixel: &[u8; 4]| pixel[0] > 170 && pixel[1] < 105 && pixel[2] > 150;
+        assert!(!image.rgba.as_chunks::<4>().0.iter().any(colored));
+        app.registry.insert(
+            dynamic,
+            (Highlight {
+                color: [1.0, 0.0, 1.0, 1.0],
+            },),
+        );
+        app.update();
+        let image = frame(&mut app);
+        assert!(
+            image.rgba.as_chunks::<4>().0.iter().any(colored),
+            "{backend:?}"
+        );
+        assert!(!colored(&image.pixel(SIZE / 2, SIZE / 2)), "{backend:?}");
+    }
+}
+
+#[test]
+fn highlight_draws_a_colored_outline_without_painting_the_object_interior() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        let mut instance = None;
+        app.registry
+            .query::<(luna_ecs::Entity, &MeshInstance)>()
+            .for_each(&mut app.registry, |(entity, _)| instance = Some(entity));
+        let instance = instance.unwrap();
+        let colored = |pixel: &[u8; 4]| pixel[0] > 170 && pixel[1] < 105 && pixel[2] > 150;
+        let count = |img: &Image| {
+            img.rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|pixel| colored(pixel))
+                .count()
+        };
+        let before = count(&frame(&mut app));
+        app.registry.insert(
+            instance,
+            (Highlight {
+                color: [1.0, 0.0, 1.0, 1.0],
+            },),
+        );
+        app.update();
+        let drawn = frame(&mut app);
+        assert!(count(&drawn) > before + 8, "{backend:?}");
+        assert!(!colored(&drawn.pixel(SIZE / 2, SIZE / 2)), "{backend:?}");
+        app.registry.remove::<Highlight>(instance);
+        app.update();
+        assert!(count(&frame(&mut app)) <= before + 1, "{backend:?}");
+    }
+}
+
+#[test]
 fn render_stats_report_the_cull_counts_of_a_recent_frame_without_waiting_for_the_gpu() {
     let _gpu = one_at_a_time();
     for backend in backends() {

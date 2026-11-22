@@ -1,16 +1,51 @@
-import { blob, capability, component, entity, fromUtf8, math, system, utf8 } from "luna";
-import type { ComponentHandle, Entity, EvalLuna, EvalRegistry, FieldDesc, RegistryReader } from "luna";
+import { blob, capability, component, entity, fromUtf8, math, system, u8, utf8 } from "luna";
+import type { ComponentHandle, Entity, EvalLuna, EvalRegistry, FieldDesc, RegistryReader, UnloadContext } from "luna";
 import { Asset } from "luna.assets";
-import { Disabled, InvokeResult, Prefab, ProjectFileChanged } from "luna.core";
-import { AssetId, Name } from "luna.scene";
-import { UiCanvas, UiColorRect, UiEvent, UiKind, UiLabel, UiPlace, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
+import { Catalog, Disabled, InvokeResult, Prefab, ProjectFileChanged } from "luna.core";
+import { ActionSet, GameplayInputBlocked, InputEvent } from "luna.platform";
+import { AssetId, GlobalTransform, Name, RenderTransform, Transform } from "luna.scene";
+import { UiCanvas, UiColorRect, UiEvent, UiGlobal, UiInputLog, UiKind, UiLabel, UiMouse, UiPlace, UiRoot, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
 
 const panelName = "luna.editor.selection";
 const selectionName = "luna-editor::Selection";
+const gameViewName = "luna-editor::GameView";
 const prefix = "luna.editor.";
+const inputKey = 1;
+const inputPointerMoved = 9;
+const inputMouseButton = 11;
+const inputPressed = 16;
+const inputRepeat = 32;
+const inputFocusLost = 21;
+const tools = ["move", "rotate", "scale"];
+const transformFields = ["translation", "rotation", "scale"] as const;
 
 interface Selection {
     entity: Entity;
+}
+
+interface GameView {
+    surface: Entity;
+    highlighted: Entity;
+    tool: number;
+}
+
+type Gesture = { type: "begin"; tool: number; point: number[] } |
+    { type: "move"; point: number[] } | { type: "end" };
+
+interface Drag {
+    entity: Entity;
+    tool: number;
+    start: number[];
+    pivot: number[];
+    base: number[];
+    x?: number[];
+    y?: number[];
+    axis?: number[];
+}
+
+interface ViewApi {
+    ray(input: { point: number[] }): { origin: number[]; direction: number[] };
+    project(input: { position: number[] }): { point: number[] };
 }
 
 interface SceneRow {
@@ -67,10 +102,17 @@ interface Frame {
     select?: Entity;
     forceNative?: boolean;
     hide?: boolean;
+    show?: boolean;
+    stop?: boolean;
+    inputChanged?: boolean;
     operations?: Operation[];
     history?: Change[];
     action?: number;
     inspect?: boolean;
+    pick?: number[];
+    picked?: boolean;
+    gestures?: Gesture[];
+    project?: boolean;
     refresh?: boolean;
     filesChanged?: boolean;
 }
@@ -285,17 +327,314 @@ function readField(registry: EvalRegistry, field: FieldDesc, input: string): Val
     return items.map(scalar);
 }
 
+function pickHandles(registry: RegistryReader) {
+    try {
+        return {
+            request: registry.handle("luna-renderer::RenderPick") as ComponentHandle<{ point: number[] }>,
+            result: registry.handle("luna-renderer::RenderPickResult") as ComponentHandle<{ entity: Entity }>,
+            highlight: registry.handle("luna-renderer::Highlight") as ComponentHandle<{ color: number[] }>,
+            camera: registry.handle("luna-renderer::Camera") as ComponentHandle<{ active: number; target: Entity }>,
+        };
+    } catch {
+        return undefined;
+    }
+}
+
+function captureActions(registry: EvalRegistry, active: boolean) {
+    const owner = registry.singleton("luna.editor");
+    const capture = blob("luna-editor::action_sets");
+    const saved = registry.blob(owner, capture);
+    const sets = new Map<Entity, number>(saved?.byteLength ? JSON.parse(fromUtf8(saved)) : []);
+    const blocked = !!registry.get(owner, GameplayInputBlocked);
+    if (active && !blocked) registry.insert(owner, GameplayInputBlocked);
+    if (!active && blocked) registry.remove(owner, GameplayInputBlocked);
+    if (active) {
+        const ui = registry.symbol("ui");
+        let changed = false;
+        for (const e of registry.query(ActionSet)) {
+            const set = registry.get(e, ActionSet)!;
+            if (set.name !== ui && set.enabled) {
+                sets.set(e, set.enabled);
+                registry.set(e, ActionSet, { enabled: 0 });
+                changed = true;
+            }
+        }
+        if (changed) registry.setBlob(owner, capture, utf8(JSON.stringify([...sets])));
+    } else if (saved?.byteLength) {
+        for (const [e, enabled] of sets) {
+            if (registry.get(e, ActionSet)?.enabled === 0) registry.set(e, ActionSet, { enabled });
+        }
+        registry.setBlob(owner, capture);
+    }
+}
+
+function pose(registry: RegistryReader, entity: Entity) {
+    return registry.get(entity, RenderTransform) ?? registry.get(entity, GlobalTransform);
+}
+
+function dot(a: number[], b: number[]): number {
+    return a.reduce((sum, value, i) => sum + value * b[i], 0);
+}
+
+function cross([x, y, z]: number[], [a, b, c]: number[]): number[] {
+    return [y * c - z * b, z * a - x * c, x * b - y * a];
+}
+
+function beginDrag(registry: EvalRegistry, api: ViewApi, entity: Entity, gesture: Gesture & { type: "begin" },
+    size: number[]): Drag | undefined {
+    const transform = registry.get(entity, Transform);
+    const position = pose(registry, entity)?.translation;
+    if (!transform || !position) return;
+    const { tool, point } = gesture;
+    const base = transform[transformFields[tool - 1]];
+    try {
+        const pivot = api.project({ position }).point;
+        const drag: Drag = { entity, tool, start: point, pivot, base };
+        if (tool === 3) return drag;
+
+        const normal = [...api.ray({ point: size.map((n) => n / 2) }).direction];
+        const parent = registry.parent(entity);
+        const parentPose = parent ? registry.get(parent, GlobalTransform) : undefined;
+        const cofactors = parentPose ? [
+            cross(parentPose.y_axis, parentPose.z_axis),
+            cross(parentPose.z_axis, parentPose.x_axis),
+            cross(parentPose.x_axis, parentPose.y_axis),
+        ] : undefined;
+        const determinant = parentPose && cofactors ? dot(parentPose.x_axis, cofactors[0]) : 1;
+        if (!Number.isFinite(determinant) || Math.abs(determinant) < 1e-10) return;
+        const toParent = (vector: number[]) =>
+            cofactors?.map((column) => dot(vector, column) / determinant) ?? vector;
+        if (tool === 2) {
+            const axis = toParent(normal);
+            const length = math.hypot(...axis);
+            // A reflected parent flips the handedness of an angular displacement.
+            drag.axis = axis.map((value) => Math.sign(determinant) * value / length);
+            return drag;
+        }
+
+        const intersection = (pixel: number[]) => {
+            const { origin, direction } = api.ray({ point: pixel });
+            const denominator = dot(normal, direction);
+            const distance = dot(normal, position.map((value, i) => value - origin[i])) / denominator;
+            return origin.map((value, i) => value + distance * direction[i]);
+        };
+        const at = intersection(point);
+        for (const axis of [0, 1]) {
+            const sample = [...point];
+            const step = point[axis] + 1 < size[axis] ? 1 : -1;
+            sample[axis] += step;
+            const vector = toParent(intersection(sample).map((value, i) => (value - at[i]) / step));
+            if (!vector.every(Number.isFinite)) return;
+            if (axis === 0) drag.x = vector;
+            else drag.y = vector;
+        }
+        return drag;
+    } catch {
+        return undefined;
+    }
+}
+
+function draggedValue(drag: Drag, point: number[]): number[] | undefined {
+    if (drag.tool === 1) {
+        const [dx, dy] = point.map((value, i) => value - drag.start[i]);
+        return drag.base.map((value, i) => value + dx * drag.x![i] + dy * drag.y![i]);
+    }
+    const [x0, y0] = drag.start.map((value, i) => value - drag.pivot[i]);
+    const [x1, y1] = point.map((value, i) => value - drag.pivot[i]);
+    if (drag.tool === 3) {
+        const radius = Math.max(1, math.hypot(x0, y0));
+        const ratio = Math.max(0.01, math.hypot(x1, y1) / radius);
+        return drag.base.map((value) => value * ratio);
+    }
+    if (math.hypot(x1, y1) < 1) return;
+    const angle = (math.atan2(y1, x1) - math.atan2(y0, x0)) / 2;
+    const axis = drag.axis!.map((value) => value * math.sin(angle));
+    const w = math.cos(angle);
+    const v = drag.base.slice(0, 3);
+    const oldW = drag.base[3];
+    const xyz = cross(axis, v).map((value, i) => value + w * v[i] + oldW * axis[i]);
+    return [...xyz, w * oldW - dot(axis, v)];
+}
+
+function drawGizmo(registry: EvalRegistry, api: ViewApi | undefined, surface: Entity, selected: Entity, screen: UiRoot) {
+    const nodes = new Map(registry.children(surface)
+        .map((e) => [nameOf(registry, e), e]));
+    const position = selected && registry.get(selected, Transform) ? pose(registry, selected)?.translation : undefined;
+    let point: number[] | undefined;
+    if (api && position) {
+        try {
+            const logical = api.project({ position }).point.map((value) => value / screen.scale);
+            if (logical.every((value, axis) => value >= 0 && value < screen.size[axis])) point = logical;
+        } catch {
+            // A point beyond the view has no gizmo.
+        }
+    }
+    const place = (key: string, offsets: [number, number, number, number], label?: string) => {
+        const name = prefix + "gizmo." + key;
+        const node = nodes.get(name);
+        if (node) {
+            const visible = registry.get(node, UiCanvas)?.visible;
+            if (visible !== !!point) registry.set(node, UiCanvas, { visible: !!point });
+            if (point && registry.get(node, UiPlace)?.offsets.some((v, i) => v !== Math.fround(offsets[i]))) {
+                registry.set(node, UiPlace, { offsets });
+            }
+        } else if (point) {
+            const parts: [ComponentHandle, object?][] = [
+                [Name, { name }],
+                [UiKind, { kind: label ? "button" : "color_rect" }],
+                [UiPlace, { offsets }],
+                [UiCanvas, { visible: true }],
+            ];
+            if (label) parts.push([UiInputLog]);
+            else parts.push([UiColorRect, { color: [1, 0.68, 0.2, 1] }], [UiMouse, { filter: 2 }]);
+            const e = registry.spawn(parts);
+            registry.attach(e, surface);
+            if (label) registry.setBlob(e, blob("luna-ui::text"), utf8(label));
+        }
+    };
+    const [x, y] = point ?? [0, 0];
+    place("pivot.horizontal", [x - 10, y - 1, x + 10, y + 1]);
+    place("pivot.vertical", [x - 1, y - 10, x + 1, y + 10]);
+    const left = Math.max(0, Math.min(x - 111, screen.size[0] - 222));
+    const top = y + 64 <= screen.size[1] ? y + 22 : Math.max(0, y - 64);
+    for (const [i, key] of tools.entries()) {
+        const x = left + i * 76;
+        place(key, [x, top, x + 70, top + 42], key[0].toUpperCase() + key.slice(1));
+    }
+}
+
+function viewApi(luna: EvalLuna): ViewApi | undefined {
+    try {
+        return luna.api("luna.renderer.view.v1") as ViewApi;
+    } catch {
+        return undefined;
+    }
+}
+
+function gizmo(registry: EvalRegistry, api: ViewApi | undefined, surface: Entity, selected: Entity, args: Frame): number {
+    const parent = registry.parent(surface);
+    const screen = parent ? registry.get(parent, UiRoot) : undefined;
+    if (!screen) return 0;
+    if (args.project || args.select !== undefined || args.show || args.hide) {
+        drawGizmo(registry, api, surface, selected, screen);
+    }
+    const storage = blob("luna-editor::drag");
+    const data = registry.blob(surface, storage);
+    let drag: Drag | undefined = data?.byteLength ? JSON.parse(fromUtf8(data)) : undefined;
+    if (drag && (drag.entity !== selected || !api)) drag = undefined;
+    const edits: Operation[] = [];
+    for (const gesture of args.gestures ?? []) {
+        if (gesture.type === "end") {
+            drag = undefined;
+        } else if (gesture.type === "begin") {
+            drag = selected && api ?
+                beginDrag(registry, api, selected, gesture, screen.size.map((n) => n * screen.scale)) : undefined;
+        } else if (drag) {
+            const value = draggedValue(drag, gesture.point)?.map(Math.fround);
+            if (value?.every(Number.isFinite)) {
+                edits.push({ edit: { entity: drag.entity,
+                    key: Transform.name + "." + transformFields[drag.tool - 1], input: value.join(", ") } });
+            }
+        }
+    }
+    if (edits.length) args.operations = [...edits, ...(args.operations ?? [])];
+    if (drag !== undefined && (!data?.byteLength || args.gestures?.some((gesture) => gesture.type === "begin"))) {
+        registry.setBlob(surface, storage, utf8(JSON.stringify(drag)));
+    } else if (!drag && data?.byteLength) {
+        registry.setBlob(surface, storage);
+    }
+    return drag?.tool ?? 0;
+}
+
+function gameView(luna: EvalLuna, panel: Entity, selected: Entity, args: Frame) {
+    const registry = luna.registry;
+    const active = panel !== 0 && !args.hide && (args.show || registry.get(panel, UiCanvas)?.visible !== false);
+    captureActions(registry, active);
+    const state = registry.handle(gameViewName) as ComponentHandle<GameView>;
+    const owner = registry.singleton("luna.editor");
+    let view = registry.get(owner, state);
+    if (!view) {
+        view = { surface: 0, highlighted: 0, tool: 0 };
+        registry.insert(owner, state, view);
+    }
+    const handles = pickHandles(registry);
+    if (!handles) return;
+    const api = active ? viewApi(luna) : undefined;
+    if (api && (!view.surface || !registry.get(view.surface, UiPlace))) {
+        const screen = registry.query(UiRoot)
+            .filter((e) => registry.get(e, UiRoot)!.kind === 0)
+            .sort((a, b) => registry.get(a, UiRoot)!.layer - registry.get(b, UiRoot)!.layer || a - b)[0];
+        if (!screen) return;
+        const surface = registry.spawn([
+            [Name, { name: prefix + "game_view" }],
+            [UiKind, { kind: "control" }],
+            [UiPlace, { anchors: [0, 0, 1, 1], offsets: [0, 0, 0, 0] }],
+            [UiCanvas, { visible: true }],
+            [UiMouse, { filter: 0 }],
+            [UiInputLog],
+        ]);
+        registry.attach(surface, screen);
+        view = { surface, highlighted: view.highlighted, tool: 0 };
+        registry.set(owner, state, view);
+    }
+    if (!view.surface || !registry.get(view.surface, UiPlace)) return;
+    if (api && args.picked) {
+        const hit = registry.get(view.surface, handles.result);
+        if (hit) {
+            args.select ??= hit.entity;
+            registry.remove(view.surface, handles.result);
+        }
+    }
+    if (api && args.pick) registry.insert(view.surface, handles.request, { point: args.pick });
+    if (!api) {
+        if (registry.get(view.surface, handles.request)) registry.remove(view.surface, handles.request);
+        if (registry.get(view.surface, handles.result)) registry.remove(view.surface, handles.result);
+    }
+    if (registry.get(view.surface, UiCanvas)?.visible !== !!api) {
+        registry.set(view.surface, UiCanvas, { visible: !!api });
+    }
+    const nextSelected = api ? args.select ?? selected : 0;
+    const tool = gizmo(registry, api, view.surface, nextSelected, args);
+    if (tool !== view.tool) registry.set(owner, state, { tool });
+    if (view.highlighted !== nextSelected ||
+        (nextSelected && !registry.get(nextSelected, handles.highlight))) {
+        const color = [1, Math.fround(0.6), Math.fround(0.1), 1];
+        const previous = view.highlighted && registry.get(view.highlighted, handles.highlight);
+        if (previous && previous.color.every((v, i) => v === color[i])) {
+            registry.remove(view.highlighted, handles.highlight);
+        }
+        const available = nextSelected && registry.components(nextSelected).length > 0;
+        const highlight = available && !registry.get(nextSelected, handles.highlight) ? nextSelected : 0;
+        if (highlight) registry.insert(highlight, handles.highlight, { color });
+        registry.set(owner, state, { highlighted: highlight });
+    }
+}
+
 const runFrame = (luna: EvalLuna, args: Frame): FrameResult | undefined => {
     const registry = luna.registry;
     const selection = registry.handle(selectionName) as ComponentHandle<Selection>;
     const text = blob("luna-ui::text");
-    const panel = args.panel || registry.spawn([
+    const panel = args.stop ? registry.query(selection, Name, UiWindow)
+        .find((e) => nameOf(registry, e) === panelName) ?? 0 : args.panel || registry.spawn([
             [Name, { name: panelName }],
             [UiKind, { kind: "window" }],
             [UiWindow, { position: [32, 52], size: [696, 514] }],
             [selection, { entity: 0 }],
     ]);
-    if (nameOf(registry, panel) !== panelName || !registry.get(panel, selection)) return;
+    if (args.stop && !panel && !registry.query(registry.handle(gameViewName)).length) return;
+    if (args.stop) args.hide = true;
+    const selectedBefore = panel ? registry.get(panel, selection) : undefined;
+    if (!selectedBefore || nameOf(registry, panel) !== panelName) {
+        if (args.hide) gameView(luna, 0, 0, args);
+        return;
+    }
+    gameView(luna, panel, selectedBefore.entity, args);
+    if (args.show || args.hide) {
+        const canvas = { visible: !args.hide };
+        if (registry.get(panel, UiCanvas)) registry.set(panel, UiCanvas, canvas);
+        else registry.insert(panel, UiCanvas, canvas);
+    }
+    if (args.stop) return;
 
     const widgets = new Map<string, Entity>();
     for (const e of registry.query(Name, UiKind)) {
@@ -339,6 +678,7 @@ const runFrame = (luna: EvalLuna, args: Frame): FrameResult | undefined => {
         add("status", "label", "", [288, 426, 680, 453], panel, [[UiLabel, { clip_text: true }]]);
         add("previous", "button", "Previous", [12, 464, 95, 502]);
         add("next", "button", "Next", [100, 464, 177, 502]);
+        add("play", "button", "Play [F8]", [182, 464, 278, 502]);
         add("save", "button", "Save", [288, 464, 384, 502]);
         add("undo", "button", "Undo", [392, 464, 488, 502]);
         add("pop_out", "button", "Pop Out Panel", [533, 464, 680, 502]);
@@ -385,8 +725,9 @@ const runFrame = (luna: EvalLuna, args: Frame): FrameResult | undefined => {
     };
     if (args.select !== undefined) {
         const row = getRow(args.select);
-        registry.set(panel, selection, { entity: row?.entity ?? 0 });
-        label("current", row?.name ?? "No entity selected");
+        const entity = row?.entity ?? (args.select && registry.components(args.select).length ? args.select : 0);
+        registry.set(panel, selection, { entity });
+        label("current", entity ? row?.name ?? nameOf(registry, entity) ?? "Entity " + entity : "No entity selected");
         showSource(row);
     }
     const selected = registry.get(panel, selection)!.entity;
@@ -571,7 +912,6 @@ const runFrame = (luna: EvalLuna, args: Frame): FrameResult | undefined => {
         registry.set(panel, UiWindow, { force_native: args.forceNative });
         label("pop_out", args.forceNative ? "Dock Panel" : "Pop Out Panel");
     }
-    if (args.hide) registry.set(panel, UiCanvas, { visible: false });
     return result;
 };
 
@@ -580,11 +920,15 @@ const code = `
 import { blob, fromUtf8, math, utf8 } from "luna";
 import { Asset } from "luna.assets";
 import { Disabled, Prefab } from "luna.core";
-import { AssetId, Name } from "luna.scene";
-import { UiCanvas, UiColorRect, UiKind, UiLabel, UiPlace, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
+import { ActionSet, GameplayInputBlocked } from "luna.platform";
+import { AssetId, GlobalTransform, Name, RenderTransform, Transform } from "luna.scene";
+import { UiCanvas, UiColorRect, UiInputLog, UiKind, UiLabel, UiMouse, UiPlace, UiRoot, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
 const panelName = ${JSON.stringify(panelName)};
 const selectionName = ${JSON.stringify(selectionName)};
+const gameViewName = ${JSON.stringify(gameViewName)};
 const prefix = ${JSON.stringify(prefix)};
+const tools = ${JSON.stringify(tools)};
+const transformFields = ${JSON.stringify(transformFields)};
 ${nameOf.toString()}
 ${underPanel.toString()}
 ${assetText.toString()}
@@ -598,13 +942,30 @@ ${fieldHelp.toString()}
 ${srgbSwatch.toString()}
 ${fieldText.toString()}
 ${readField.toString()}
+${pickHandles.toString()}
+${pose.toString()}
+${dot.toString()}
+${cross.toString()}
+${beginDrag.toString()}
+${draggedValue.toString()}
+${drawGizmo.toString()}
+${viewApi.toString()}
+${gizmo.toString()}
+${captureActions.toString()}
+${gameView.toString()}
 return (${runFrame.toString()})(luna, args);
 `;
 
+export function unload(cx: UnloadContext): void {
+    cx.invoke("script.eval", { code, args: { panel: 0, stop: true } });
+}
+
 export function load(): void {
     const selection = component(selectionName, { entity });
+    const viewState = component(gameViewName, { surface: entity, highlighted: entity, tool: u8 });
     const actions: Action[] = [];
     let uiSince = 0;
+    let inputSince = 0;
     let resultSince = 0;
     let fileSince = 0;
     let pending: { tag: bigint; panel: Entity } | undefined;
@@ -613,6 +974,8 @@ export function load(): void {
     let inspected = 0;
     let inspectedComponents = "";
     let inspectedValues = "";
+    let projected = "";
+    let catalogVersion: bigint | undefined;
 
     capability({
         id: "editor.actions",
@@ -624,6 +987,8 @@ export function load(): void {
         const registry = cx.registry;
         const panel = registry.query(selection, Name, UiWindow).find((e) => nameOf(registry, e) === panelName);
         const frame: Frame = { panel: panel ?? 0 };
+        const input = registry.events(InputEvent, inputSince);
+        inputSince = input.next;
         const files = registry.events(ProjectFileChanged, panel ? fileSince : 0);
         fileSince = files.next;
         for (let i = 0; panel && i < files.len; i++) {
@@ -676,7 +1041,41 @@ export function load(): void {
             uiSince = registry.events(UiEvent).next;
         } else {
             const selected = registry.get(panel, selection)!.entity;
-            if (selected && (frame.rows || !rows.some((row) => row.entity === selected))) frame.select = selected;
+            if (selected && (frame.rows || !registry.components(selected).length)) frame.select = selected;
+            const owner = registry.query(viewState)[0];
+            const view = owner ? registry.get(owner, viewState) : undefined;
+            const handles = pickHandles(registry);
+            const version = registry.get(registry.singleton("luna.core"), Catalog)?.version;
+            if (handles && version !== catalogVersion) frame.project = true;
+            catalogVersion = version;
+            const visible = registry.get(panel, UiCanvas)?.visible !== false;
+            if (visible && view?.surface && handles) frame.picked = !!registry.get(view.surface, handles.result);
+            if (visible && view?.highlighted && view.highlighted === selected && handles &&
+                !registry.get(selected, handles.highlight)) frame.select = selected;
+            const parent = view?.surface ? registry.parent(view.surface) : undefined;
+            const screen = parent ? registry.get(parent, UiRoot) : undefined;
+            const camera = handles && registry.query(handles.camera)
+                .find((e) => {
+                    const camera = registry.get(e, handles.camera)!;
+                    return camera.active && !camera.target;
+                });
+            const projection = visible && selected && camera && screen ?
+                JSON.stringify([screen.size, screen.scale, camera, pose(registry, camera), registry.get(camera, handles!.camera),
+                    selected, registry.get(selected, Transform) !== undefined, pose(registry, selected)]) : "";
+            if (projection !== projected) frame.project = true;
+            projected = projection;
+            for (let i = 0; i < input.len; i++) {
+                if (input.kind(i) === inputKey && input.code(i) !== 0xffffffff &&
+                    (input.flags(i) & (inputPressed | inputRepeat)) === inputPressed &&
+                    registry.symbolName(input.code(i)) === "F8") {
+                    if (visible) frame.hide = true;
+                    else frame.show = true;
+                }
+            }
+            frame.inputChanged = visible && registry.query(ActionSet).some((e) => {
+                const set = registry.get(e, ActionSet)!;
+                return set.enabled !== 0 && (set.name === 0xffffffff || registry.symbolName(set.name) !== "ui");
+            });
             const current = selectionValues(selected);
             if (frame.select === undefined && selected !== inspected) frame.select = selected;
             else if (frame.select === undefined && current.layout !== inspectedComponents) frame.inspect = true;
@@ -684,9 +1083,34 @@ export function load(): void {
             const native = registry.get(panel, UiWindow)!.force_native;
             const events = registry.events(UiEvent, uiSince);
             uiSince = events.next;
+            let tool = view?.tool ?? 0;
             for (let i = 0; i < events.len; i++) {
                 const source = events.source(i);
                 const kind = registry.symbolName(events.kind(i));
+                const onSurface = view && source === view.surface;
+                const onHandle = view && source && registry.parent(source) === view.surface;
+                if (visible && screen && (onSurface || onHandle) && kind === "input" && input.len) {
+                    const at = Number(events.i(i, 1)) - input.seq(0);
+                    if (at < 0 || at >= input.len) continue;
+                    if (tool && input.kind(at) === inputPointerMoved) {
+                        (frame.gestures ??= []).push({ type: "move", point: [input.x(at), input.y(at)] });
+                    } else if (input.kind(at) === inputMouseButton && registry.symbolName(input.code(at)) === "Left") {
+                        if (input.flags(at) & inputPressed) {
+                            const origin = registry.get(source, UiGlobal)?.xform ?? [1, 0, 0, 1, 0, 0];
+                            const point = [0, 1].map((axis) => (events.f(i, axis) + origin[4 + axis]) * screen.scale);
+                            const handle = onHandle ? tools.indexOf(nameOf(registry, source)?.slice((prefix + "gizmo.").length) ?? "") + 1 : 0;
+                            if (handle) {
+                                tool = handle;
+                                (frame.gestures ??= []).push({ type: "begin", tool, point });
+                            } else if (onSurface) {
+                                frame.pick = point;
+                            }
+                        } else if (tool) {
+                            (frame.gestures ??= []).push({ type: "end" });
+                            tool = 0;
+                        }
+                    }
+                }
                 if (kind === "close_requested" && source === panel) {
                     if (frame.forceNative ?? native) frame.forceNative = false;
                     else frame.hide = true;
@@ -709,6 +1133,7 @@ export function load(): void {
                     if (row) frame.select = row.entity;
                 }
                 if (parent !== panel) continue;
+                if (widget === prefix + "play") frame.hide = true;
                 if (widget === prefix + "save") (frame.operations ??= []).push({ save: frame.select ?? selected });
                 if (widget === prefix + "undo") (frame.operations ??= []).push({ undo: true });
                 if (widget === prefix + "pop_out") {
@@ -724,15 +1149,23 @@ export function load(): void {
                     frame.select = entities[next];
                 }
             }
+            for (let i = 0; tool && i < input.len; i++) {
+                if (input.kind(i) === inputFocusLost) {
+                    (frame.gestures ??= []).push({ type: "end" });
+                    break;
+                }
+            }
             inspected = frame.select ?? selected;
             const cache = inspected === selected ? current : selectionValues(inspected);
             inspectedComponents = cache.layout;
             inspectedValues = cache.values;
             if (!frame.rows && frame.select === undefined && frame.forceNative === undefined && !frame.hide &&
-                !frame.inspect && !frame.refresh && !frame.operations && !frame.filesChanged) return;
+                !frame.inspect && !frame.refresh && !frame.operations && !frame.filesChanged && !frame.pick &&
+                !frame.picked && !frame.show && !frame.inputChanged && !frame.gestures && !frame.project) return;
         }
 
         tree = nextTree;
+        if (frame.gestures) frame.action = actions.length;
         if (frame.operations) {
             frame.action = actions.length;
             if (frame.operations.some((op) => "save" in op || "undo" in op)) frame.history = history;

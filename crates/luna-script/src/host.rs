@@ -223,15 +223,21 @@ impl Host {
         self.enter(Some(scope), |e| e.load())
     }
 
-    /// Calls the module's `unload()`, if it has one; it may not reach the host.
-    pub(crate) fn unload(&self) {
+    /// Collects the module's cleanup invocations before dropping its isolate.
+    pub(crate) fn unload(&self, registry: &Registry) -> Vec<(String, Json)> {
         self.replicas.lock().unwrap().clear();
         if self.faulted() {
-            return;
+            return Vec::new();
         }
-        if let Err((_, why)) = self.enter(None, |e| e.unload()) {
+        let mut requests = Vec::new();
+        let mut scope = Scope::Unload {
+            registry,
+            requests: &mut requests,
+        };
+        if let Err((_, why)) = self.enter(Some(&mut scope), |e| e.unload()) {
             eprintln!("script module `{}`: unload failed: {why}", self.name);
         }
+        requests
     }
 
     /// Runs capability `index` with `args` on `app`'s Registry, from the library when it
