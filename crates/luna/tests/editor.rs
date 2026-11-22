@@ -25,12 +25,19 @@ ScriptSettings = { eval = 1 }
 "#;
 
 fn fixture(name: &str) -> (App, PathBuf) {
+    fixture_with(name, &[])
+}
+
+fn fixture_with(name: &str, files: &[(&str, &str)]) -> (App, PathBuf) {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("editor-{name}"));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("luna.project"), PROJECT).unwrap();
     let scene = root.join("main.scene");
     std::fs::write(&scene, SCENE).unwrap();
+    for (path, text) in files {
+        std::fs::write(root.join(path), text).unwrap();
+    }
     let mut app = Project::open(root.join("luna.project"))
         .unwrap()
         .app(&[])
@@ -101,6 +108,49 @@ fn platform_frame(app: &mut App) {
             time: luna::Time::new(luna::luna_platform::Instant::now()),
         },
     );
+}
+
+fn click(app: &mut App, name: &str) {
+    let node = named(app, name).unwrap_or_else(|| panic!("missing control {name}"));
+    app.invoke("ui.input.click", json!({ "entity": node.to_bits() }))
+        .unwrap();
+}
+
+fn text(app: &mut App, name: &str) -> String {
+    let node = named(app, name).unwrap_or_else(|| panic!("missing control {name}"));
+    luna_ui::text::text(&mut app.registry, node)
+}
+
+#[test]
+fn the_editor_tree_selects_a_child_and_shows_its_nearest_file_location() {
+    let (mut app, _) = fixture_with(
+        "tree",
+        &[(
+            "nested.scene",
+            "# Nested scene.\n[scene]\nid = \"123456789a\"\n\n[[entity]]\nname = \"handle\"\n",
+        )],
+    );
+    let parent = named(&app, "crate").unwrap().to_bits();
+    app.invoke(
+        "scene.load",
+        json!({ "path": "nested.scene", "parent": parent }),
+    )
+    .unwrap();
+    let child = named(&app, "handle").unwrap().to_bits();
+    load_editor(&mut app);
+    platform_frame(&mut app);
+    platform_frame(&mut app);
+
+    assert_eq!(
+        text(&mut app, &format!("luna.editor.entity.{parent}")),
+        "crate  main.scene"
+    );
+    let row = format!("luna.editor.entity.{child}");
+    assert_eq!(text(&mut app, &row), "handle  nested.scene");
+    click(&mut app, &row);
+    platform_frame(&mut app);
+    assert_eq!(selection(&mut app), child);
+    assert_eq!(text(&mut app, "luna.editor.source"), "nested.scene:5:1");
 }
 
 #[test]
