@@ -82,6 +82,7 @@ export function luna_realm_call(id, what, index, text) {
         break;
       case "load": if (r.ns) v = raw.load(r.ns); break;
       case "unload": if (r.ns) v = raw.unload(r.ns); break;
+      case "run_reader": v = raw.run_reader(index, ...r.w.JSON.parse(text)); break;
       case "invoke": v = raw.invoke(index, text); break;
       case "call_script": {
         // The library's call of interpreted function `index`: arguments and result in hex.
@@ -102,12 +103,12 @@ export function luna_realm_call(id, what, index, text) {
 }
 
 /** Runs a debugging eval or a script module test; keeps its JSON result or exception. */
-export function luna_realm_eval(id, entry, test) {
+export function luna_realm_eval(id, entry, test, args) {
   const r = realms[id];
   try {
     const ns = require(r, entry);
     const out = test === undefined
-      ? r.raw.script_eval(ns.default, true)
+      ? r.raw.script_eval(ns.default, args, true)
       : r.raw.script_test(ns, test, true);
     if (typeof out !== "string") {
       if (out instanceof r.w.Promise) out.catch(() => {});

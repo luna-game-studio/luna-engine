@@ -127,6 +127,8 @@ pub struct SystemDesc {
     pub query: QueryDesc,
     /// Components (singleton ones included) read beyond the query.
     pub reads: Vec<ComponentId>,
+    /// Reads every component, blob and event channel, including types registered later.
+    pub reads_all: bool,
     /// Components written, inserted or removed beyond the query; writing implies reading.
     pub writes: Vec<ComponentId>,
     pub blob_reads: Vec<BlobId>,
@@ -149,6 +151,7 @@ impl SystemDesc {
             after: Vec::new(),
             query: QueryDesc::default(),
             reads: Vec::new(),
+            reads_all: false,
             writes: Vec::new(),
             blob_reads: Vec::new(),
             blob_writes: Vec::new(),
@@ -216,6 +219,7 @@ impl DeclaredAccess {
 /// A running system's declared access, checked by the Registry in debug builds.
 pub(crate) struct Guard {
     system: String,
+    reads_all: bool,
     components: Vec<u8>,
     blobs: Vec<u8>,
     channels: Vec<u8>,
@@ -254,6 +258,7 @@ impl Guard {
     fn new(desc: &SystemDesc) -> Guard {
         let mut g = Guard {
             system: desc.name.clone(),
+            reads_all: desc.reads_all,
             components: Vec::new(),
             blobs: Vec::new(),
             channels: Vec::new(),
@@ -287,7 +292,10 @@ impl Guard {
             Need::ReadEvents(id) => (&self.channels, id.0, READ),
             Need::Send(id) => (&self.channels, id.0, WRITE),
         };
-        if table.get(id as usize).is_some_and(|g| g & bit != 0) || self.violation.get().is_some() {
+        if (bit == READ && self.reads_all)
+            || table.get(id as usize).is_some_and(|g| g & bit != 0)
+            || self.violation.get().is_some()
+        {
             return;
         }
         let what = match need {

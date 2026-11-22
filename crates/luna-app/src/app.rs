@@ -1,5 +1,6 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
+use std::sync::{Arc, atomic::AtomicU64};
 
 use luna_ecs::{ChannelId, Component, EventCursor, Registry, Schedule, SystemId};
 use serde_json::Value;
@@ -82,6 +83,7 @@ pub struct App {
     pub(crate) docs: DocStore,
     /// Where the invoke boundary stopped reading queued invocations.
     pub(crate) requests: EventCursor,
+    _invoke_tags: Arc<AtomicU64>,
     /// The allowed areas of each sandboxed caller in the current capability call stack.
     sandbox_invocations: Vec<Vec<String>>,
     eval_running: bool,
@@ -151,10 +153,12 @@ impl App {
                 channel: ChannelId(0),
                 next: 0,
             },
+            _invoke_tags: crate::invoke::tags(),
             sandbox_invocations: Vec::new(),
             eval_running: false,
         };
         app.apis.publish(&app.registry);
+        crate::invoke::TAGS.set(&app.registry, &app._invoke_tags);
         app.add_module(CoreModule)
             .expect("the core module always loads");
         let requests = app.registry.channel_id(crate::InvokeRequest::NAME).unwrap();

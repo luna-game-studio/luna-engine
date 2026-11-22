@@ -463,9 +463,10 @@ export function system(d) {
     with: names(q.with, "with"), without: names(q.without, "without"), changed: names(q.changed, "changed"),
     reads: names(d.reads, "reads"), writes: names(d.writes, "writes"),
     blob_reads: (d.blobReads || []).map((b) => b.name), blob_writes: (d.blobWrites || []).map((b) => b.name),
-    sends: names(d.sends, "sends"), reads_events: names(d.readsEvents, "readsEvents"), parallel: !!d.parallel,
+    sends: names(d.sends, "sends"), reads_events: names(d.readsEvents, "readsEvents"),
+    parallel: !!d.parallel, reads_all: d.readsAll === true,
   };
-  tagged(json, d.run);
+  if (!json.reads_all) tagged(json, d.run);
   const index = systems.length;
   check(raw.register_system(JSON.stringify(json), index));
   const sends = new Set((d.sends || []).map((h) => h.id));
@@ -608,6 +609,12 @@ function invoke(id, args) {
   return JSON.parse(check(raw.invoke_capability(id, JSON.stringify(args ?? {}))));
 }
 
+function queueInvoke(id, args) {
+  if (typeof id !== "string") throw new Status("INVALID", "cx.invoke() needs a capability id");
+  flushSends();
+  return BigInt(check(raw.queue_invoke(JSON.stringify({ id, args: args ?? {} }))));
+}
+
 // ---- chunks, commands and calls ----
 
 const commands = Object.freeze({
@@ -735,6 +742,11 @@ function events(ch, since) {
 
 /** Entity `e`'s blob `b` as bytes, or undefined if it has none. */
 function blobOf(e, b) {
+  if (typeof b === "string") {
+    const id = raw.find_blob(b);
+    if (id === CODES.NOT_FOUND) return undefined;
+    b = { id: check(id) };
+  }
   if (!b || typeof b.id !== "number") throw new Status("INVALID", "blob needs a blob handle");
   const r = raw.read_blob(e, b.id);
   if (r === CODES.NOT_FOUND) return undefined;
@@ -764,6 +776,7 @@ function makeChunk(sys) {
     events,
     blob: blobOf,
     send(ch, record, payload) { chunkSend(sys, ch, record, payload); },
+    invoke: queueInvoke,
     commands,
     _bind(buffer) { ents = buffer ? entities(buffer) : null; },
   };
@@ -1083,19 +1096,39 @@ globalThis.console = Object.freeze(console);
 
 // ---- script.eval ----
 
-/** The Registry as `script.eval` code sees it: reads, and writes applied at once. */
-const evalRegistry = Object.freeze({
+/** Registry reads for eval and systems that declare `readsAll`. */
+const registryReader = Object.freeze({
   get,
   /** The entities that have every component of `handles`. */
   query(...handles) {
     const r = raw.query(handles.map((h) => isHandle(h, "query").id));
     return Array.from(new Float64Array(check(r)));
   },
-  events,
+  events(ch, since) {
+    return events(typeof ch === "string" ? reflectedHandle(ch, true) : ch, since);
+  },
   blob: blobOf,
   singleton,
-  symbol,
+  components(e) { return JSON.parse(check(raw.components(e))); },
+  handle(name) { return reflectedHandle(name, false); },
   symbolName,
+});
+
+function reflectedHandle(name, channel) {
+  const [id, desc] = JSON.parse(check(raw.describe_handle(name, channel ? 1 : 0)));
+  return handle(desc, id);
+}
+
+raw.run_reader = function (index, dt, step) {
+  const value = systems[index].run(Object.freeze({ registry: registryReader, dt, step, invoke: queueInvoke }));
+  // The host accepts settled promises and discards the callback's return value.
+  if (value && typeof value.then === "function") return value.then(() => undefined);
+};
+
+/** The Registry as `script.eval` code sees it: reads, and writes applied at once. */
+const evalRegistry = Object.freeze({
+  ...registryReader,
+  symbol,
   ...commands,
   /** Sets fields of component `h` of entity `e`, which must have it. */
   set(e, h, values) {
@@ -1114,14 +1147,14 @@ function scriptResult(value, finish, sync) {
   return (async () => finish(await value))();
 }
 
-/** Runs `fn`, the eval's code, with `luna`; returns the JSON of `{ value, logs }`. */
-raw.script_eval = function (fn, sync) {
+/** Runs `fn`, the eval's code, with `luna` and `args`; returns the JSON of `{ value, logs }`. */
+raw.script_eval = function (fn, args, sync) {
   const logs = [];
   const log = (prefix) => (...a) => { if (logs.length < MAX_LOGS) logs.push(prefix + line(a)); };
   globalThis.console = Object.freeze({
     log: log(""), info: log(""), debug: log(""), warn: log("warn: "), error: log("error: "),
   });
-  const value = fn(Object.freeze({ registry: evalRegistry, api: anyApi(), invoke, Status }));
+  const value = fn(Object.freeze({ registry: evalRegistry, api: anyApi(), invoke, Status }), JSON.parse(args));
   const finish = (value) => JSON.stringify({ value: value === undefined ? null : value, logs }, bigints);
   return scriptResult(value, finish, sync);
 };

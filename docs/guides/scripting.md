@@ -118,6 +118,16 @@ Names follow `<module>::<Type>`; no file lists them again. A script can register
 
 `run(chunk)` is called once per chunk of rows, never per entity. A chunk has `len`, `entity(i)`, `dt` and `step` (`FixedTime` in the fixed stage, else `Time` and the frame count), `read(C)` and `write(C)` for the query's terms, `get(e, C)` for a component in `reads`, `events(ch, since)` for a channel in `readsEvents`, `blob(e, b)`, `send(ch, record)` for a channel in `sends`, and `commands` (`spawn`, `insert`, `remove`, `despawn`, `attach`, `detach`, `setBlob`), applied after the system's last chunk. Anything the declaration does not list is `DENIED` and faults the module, even if the script catches the thrown status.
 
+Declare `readsAll: true` for a system that runs once at its stage with the whole Registry
+available to read. Its `run(cx)` uses `cx.registry` with the same reads as `script.eval`.
+For example, `cx.registry.handle("luna-scene::Transform")` looks up the component by its full
+name even when the module has no dependency on `luna.scene`. `schedule.list` reports these reads
+under `access.reads_all`.
+
+A trusted sequential system can queue a capability with `cx.invoke(id, args)`. The returned `bigint` is
+its tag. The capability runs after `Last` and posts the tag, status and result payload to
+`luna-app::InvokeResult`. Read results in a later frame and match `events.tag(i)` to the tag.
+
 **Views.** `chunk.read(C)` and `chunk.write(C)` return a view over the column, read in place: `field(i)` and `setField(i, v)` per field, `field(i, k)` and `setField(i, k, v)` for array fields. A `write` term marks every row, a `writeMarked` term only the rows whose setter ran. A view is valid until `run` returns; one kept past it throws. Views of a component the file declares are turned into plain typed-array indexing by the transform (`s.speed(i)` becomes an indexed load), so a loop over them runs at typed-array speed.
 
 A system that sends one event per row:
@@ -439,8 +449,13 @@ in `luna.project`. TypeScript modules each have their own `tsconfig.json`, with 
 source and `js/` as the output. The root `tsconfig.json` references them and they share
 settings from `tsconfig.base.json`. JavaScript modules have a `jsconfig.json` for completion.
 
-`luna-module build` writes editor and compiler declarations to `.luna-cache/types/`, including
-`lib.luna.d.ts` for the globals available to scripts. Run `tsc -b` or `tsc -b --watch` from the
-project root to build its TypeScript modules. Packs carry the JavaScript and its source maps.
+`luna-module build` writes editor and compiler declarations to `.luna-cache/types/`. They include
+`lib.luna.d.ts` for available globals and `capabilities.d.ts` for the installed capabilities'
+inputs and outputs and the UI's kind names. Write an eval snippet as a TypeScript arrow function
+`(luna: EvalLuna, args: MyArgs) => …`. After compiling it, send `fn.toString()` as `code`
+along with its `args` to `script.eval`.
+
+Run `tsc -b` or `tsc -b --watch` from the project root to build its TypeScript modules. Packs
+carry the JavaScript and its source maps.
 A module needed only by tools can set `tooling = true` in `luna.module`. The pack excludes it
 and refuses a shipped module that requires it.

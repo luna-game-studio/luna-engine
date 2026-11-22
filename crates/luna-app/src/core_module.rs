@@ -108,6 +108,7 @@ fn schedule_list(app: &mut App, _: Value) -> Result<Value, CapError> {
                         "without": names(&d.query.without, component),
                         "changed": names(&d.query.changed, component),
                         "reads": names(&d.reads, component),
+                        "reads_all": d.reads_all,
                         "writes": names(&d.writes, component),
                         "blob_reads": names(&d.blob_reads, blob),
                         "blob_writes": names(&d.blob_writes, blob),
@@ -328,7 +329,8 @@ impl Module for CoreModule {
                               `access` lists the query (`terms`, `with`, `without`, `changed`) and, beyond it, the \
                               components the system reads and writes (`reads`, `writes`), the blobs it reads and \
                               writes (`blob_reads`, `blob_writes`), the channels it sends to (`sends`) and the \
-                              channels whose events it reads (`reads_events`); debug builds fault a module whose \
+                              channels whose events it reads (`reads_events`). `reads_all` covers every component, \
+                              blob and event channel. Debug builds fault a module whose \
                               system touches anything else. \
                               `exclusive` systems get the whole Registry and are not checked. `parallel` is the \
                               system's switch: on, its rows run in ranges on the thread pool."
