@@ -307,7 +307,10 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                           project (`luna.assets`) instead and returns `{path, id}`: a file that \
                           exists is edited, so it keeps its id, its comments and the layout of \
                           what did not change; a new file gets the root's `luna-scene::AssetId` \
-                          unless another file has it, else a new id. NOT_FOUND for a missing \
+                          unless another file has it, else a new id. With `path` and `fields`, \
+                          edits only the named fields of an existing file from the live tree. \
+                          Give each as `{entity, component, field}` with its full component name. \
+                          NOT_FOUND for a missing \
                           entity; FAILED in the browser, which has no project files. A file save \
                           checks the version loaded or last saved for the tree when known. Pass \
                           `expected_hash` with the `hash` from `asset.get` to require that version \
@@ -327,6 +330,19 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                     "path": { "type": "string" },
                     "binary": { "type": "boolean" },
                     "expected_hash": { "type": "string", "pattern": crate::database::FILE_HASH_PATTERN },
+                    "fields": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "entity": entity_prop,
+                                "component": { "type": "string" },
+                                "field": { "type": "string" },
+                            },
+                            "required": ["entity", "component", "field"],
+                        },
+                    },
                 },
                 "required": ["root"],
             }),
@@ -345,6 +361,29 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 return Err(CapError::InvalidArgs(
                     "`expected_hash` needs a save to `path`".into(),
                 ));
+            }
+            if let Some(selected) = args.get("fields") {
+                let path = args["path"]
+                    .as_str()
+                    .filter(|_| !binary)
+                    .ok_or_else(|| CapError::InvalidArgs("`fields` needs a save to `path`".into()))?;
+                let selected = selected.as_array().filter(|items| !items.is_empty())
+                    .ok_or_else(|| CapError::InvalidArgs("`fields` must be a non-empty array".into()))?;
+                let mut fields = Vec::with_capacity(selected.len());
+                for field in selected {
+                    let entity = required(field, "entity")?;
+                    let (Some(component), Some(field)) =
+                        (field["component"].as_str(), field["field"].as_str())
+                    else {
+                        return Err(CapError::InvalidArgs("give each field a component and field name".into()));
+                    };
+                    fields.push((entity, component, field));
+                }
+                let db = project(app)?;
+                let (path, id) = crate::database::save_fields(
+                    app, &db, path, root, expected_hash, &fields,
+                )?;
+                return Ok(json!({ "path": path, "id": AssetId { id }.to_string() }));
             }
             if binary {
                 return Ok(json!(scene::save(&app.registry, root)?));

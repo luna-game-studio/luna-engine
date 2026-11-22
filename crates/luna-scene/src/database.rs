@@ -11,7 +11,7 @@ use luna_app::{App, CapError, ModuleCache};
 use luna_ecs::{Entity, Prefab, Registry};
 use luna_platform::{AssetError, Assets};
 
-use luna_data::{Diagnostic, Item, Reference};
+use luna_data::{Diagnostic, Item, Reference, Table, Value};
 
 use crate::asset_ref::AssetRef;
 use crate::assets::{ASSETS, Asset, REMAPS_BLOB};
@@ -1457,6 +1457,98 @@ pub(crate) fn save_entity(
     let text = index::write_toml(old.as_deref(), top)
         .map_err(|e| CapError::InvalidArgs(format!("{path}:{e}")))?;
     d.finish_save(app, &path, tree, before.as_deref(), text.as_bytes())?;
+    Ok((path, id))
+}
+
+/// Writes selected fields into an existing document, under the tree's usual revision check.
+pub(crate) fn save_fields(
+    app: &mut App,
+    db: &Shared,
+    path: &str,
+    tree: Entity,
+    expected_hash: Option<u128>,
+    fields: &[(Entity, &str, &str)],
+) -> Result<(String, u64), CapError> {
+    let path = normalize(path)?;
+    let kind = entity_kind(&path)?;
+    let edits = crate::text::write_scene_fields(&app.registry, tree, fields)
+        .map_err(CapError::InvalidArgs)?;
+    let mut d = lock(db);
+    let before = d
+        .read_for_save(&app.registry, &path, Some(tree), expected_hash)?
+        .ok_or_else(|| CapError::NotFound(path.clone()))?;
+    let text = String::from_utf8_lossy(&before);
+    let invalid = |why| CapError::InvalidArgs(format!("{path}: {why}"));
+    let mut file = parse_toml(&text).map_err(|errors| invalid(errors[0].to_string()))?;
+    index::check_kind(&kind, &file).map_err(|e| invalid(e.to_string()))?;
+    let id = id_of_file(&file).ok_or_else(|| invalid("the file has no asset id".into()))?;
+    if app
+        .registry
+        .get::<AssetId>(tree)
+        .is_some_and(|asset| asset.id != id)
+    {
+        return Err(invalid("the tree originated from another asset".into()));
+    }
+    let Value::Table(ref mut top) = file.value else {
+        unreachable!("checked to be an entity file");
+    };
+    for edit in edits {
+        let entry = &edit.entity_name;
+        let row = if entry == "root" {
+            top.get_mut(&kind).unwrap()
+        } else {
+            if top.get("entity").is_none() {
+                top.insert("entity", Item::new(Value::Array(Vec::new())));
+            }
+            let Value::Array(rows) = &mut top.get_mut("entity").unwrap().value else {
+                return Err(invalid("entity must be an array of tables".into()));
+            };
+            let is_entry = |row: &Item| {
+                row.as_table()
+                    .and_then(|t| t.get("name"))
+                    .and_then(Item::as_str)
+                    .is_some_and(|name| name == entry)
+            };
+            let i = match rows.iter().position(is_entry) {
+                Some(i) => i,
+                None if entry.contains('/') => {
+                    if edit.value.is_none() {
+                        continue;
+                    }
+                    let mut table = Table::new();
+                    table.insert("name", Item::new(Value::String(entry.clone())));
+                    rows.push(Item::new(Value::Table(table)));
+                    rows.len() - 1
+                }
+                None => return Err(invalid(format!("no source entry for {entry}"))),
+            };
+            &mut rows[i]
+        };
+        let Value::Table(row) = &mut row.value else {
+            return Err(invalid(format!("{entry} is not a table")));
+        };
+        let key = if row.get(&edit.component_name).is_some() {
+            &edit.component_name
+        } else {
+            &edit.component_key
+        };
+        if row.get(key).is_none() {
+            if edit.value.is_none() {
+                continue;
+            }
+            row.insert(key, Item::new(Value::Table(Table::new())));
+        }
+        let Value::Table(fields) = &mut row.get_mut(key).unwrap().value else {
+            return Err(invalid(format!("{entry}.{key} is not a component table")));
+        };
+        if let Some(value) = edit.value {
+            fields.insert(edit.field, value);
+        } else {
+            fields.remove(&edit.field);
+        }
+    }
+    let updated = index::write_toml(Some(&text), top).map_err(invalid)?;
+    d.finish_save(app, &path, Some(tree), Some(&before), updated.as_bytes())?;
     Ok((path, id))
 }
 
