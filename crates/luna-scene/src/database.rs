@@ -12,6 +12,8 @@ use luna_ecs::{Entity, Prefab, Registry};
 use luna_platform::{AssetError, Assets};
 
 use luna_data::{Diagnostic, Item, Reference};
+#[cfg(not(target_arch = "wasm32"))]
+use luna_data::{Table, Value};
 
 use crate::asset_ref::AssetRef;
 use crate::assets::{ASSETS, Asset, REMAPS_BLOB};
@@ -1475,6 +1477,234 @@ pub(crate) fn save_entity(
         .map_err(|e| CapError::InvalidArgs(format!("{path}:{e}")))?;
     d.finish_save(app, &path, tree, before.as_deref(), text.as_bytes())?;
     Ok((path, id))
+}
+
+/// The field value as written before and after a patch.
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
+pub(crate) struct FieldSource {
+    pub before: Option<String>,
+    pub after: Option<String>,
+    pub had_component: bool,
+    pub had_entry: bool,
+}
+
+/// The selected fields and the source values they should restore, in the same order.
+pub(crate) struct FieldsToSave<'a> {
+    pub fields: Vec<(Entity, &'a str, &'a str)>,
+    pub restore: Vec<Option<FieldSource>>,
+}
+
+type FieldSaveResult = Result<(String, u64, Vec<FieldSource>), CapError>;
+
+/// Writes selected fields into an existing document, under the tree's usual revision check.
+pub(crate) fn save_fields(
+    app: &mut App,
+    db: &Shared,
+    path: &str,
+    tree: Entity,
+    expected_hash: Option<u128>,
+    request: FieldsToSave<'_>,
+) -> FieldSaveResult {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let edits = crate::text::write_scene_fields(&app.registry, tree, &request.fields)
+            .map_err(CapError::InvalidArgs)?;
+        save_field_document(app, db, path, tree, expected_hash, edits, request.restore)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (
+            app,
+            db,
+            path,
+            tree,
+            expected_hash,
+            request.fields,
+            request.restore,
+        );
+        Err(CapError::Failed("no project files in the browser".into()))
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn save_field_document(
+    app: &mut App,
+    db: &Shared,
+    path: &str,
+    tree: Entity,
+    expected_hash: Option<u128>,
+    edits: Vec<crate::text::FieldEdit>,
+    restore: Vec<Option<FieldSource>>,
+) -> FieldSaveResult {
+    let path = normalize(path)?;
+    let kind = entity_kind(&path)?;
+    let before = lock(db)
+        .read_for_save(&app.registry, &path, Some(tree), expected_hash)?
+        .ok_or_else(|| CapError::NotFound(path.clone()))?;
+    let text = String::from_utf8_lossy(&before);
+    let invalid = |why| CapError::InvalidArgs(format!("{path}: {why}"));
+    let file = parse_toml(&text).map_err(|errors| invalid(errors[0].to_string()))?;
+    index::check_kind(&kind, &file).map_err(|e| invalid(e.to_string()))?;
+    let id = id_of_file(&file).ok_or_else(|| invalid("the file has no asset id".into()))?;
+    if app
+        .registry
+        .get::<AssetId>(tree)
+        .is_some_and(|asset| asset.id != id)
+    {
+        return Err(invalid("the tree originated from another asset".into()));
+    }
+    let original = file.as_table().expect("checked to be an entity file");
+    let mut top = original.clone();
+    let mut document = luna_data::Edit::open(&text, luna_data::toml::Width::F32)
+        .map_err(|errors| invalid(errors[0].to_string()))?;
+    let mut sources = Vec::with_capacity(edits.len());
+    for (edit, restore) in edits.iter().zip(&restore) {
+        let (old_path, had_component, had_entry) = field_path(original, &kind, edit);
+        let old_path: Vec<&str> = old_path.iter().map(String::as_str).collect();
+        let before = document.value_source(&old_path);
+        if let Some(source) = restore
+            && before != source.after
+        {
+            return Err(CapError::Conflict(format!(
+                "{path}: {}.{} changed on disk",
+                edit.entity_name, edit.field
+            )));
+        }
+        let remove = restore
+            .as_ref()
+            .is_some_and(|source| source.before.is_none());
+        let write = !remove && (restore.is_some() || !edit.implicit || before.is_some());
+        if write || before.is_some() {
+            patch_field(&mut top, &kind, edit, restore.as_ref(), write).map_err(invalid)?;
+        }
+        sources.push(FieldSource {
+            before,
+            after: None,
+            had_component,
+            had_entry,
+        });
+    }
+    document.apply(&top);
+    for ((source, edit), restore) in sources.iter_mut().zip(&edits).zip(&restore) {
+        let (field, _, _) = field_path(&top, &kind, edit);
+        let field: Vec<&str> = field.iter().map(String::as_str).collect();
+        if let Some(atom) = restore.as_ref().and_then(|source| source.before.as_deref()) {
+            document
+                .restore_value_source(&field, atom)
+                .map_err(invalid)?;
+        }
+        source.after = document.value_source(&field);
+    }
+    let updated = document.text();
+    if restore.iter().any(Option::is_some) {
+        let model = parse_toml(&updated).map_err(|errors| invalid(errors[0].to_string()))?;
+        read_doc(&mut app.registry, &model).map_err(|errors| invalid(errors[0].to_string()))?;
+    }
+    lock(db).finish_save(app, &path, Some(tree), Some(&before), updated.as_bytes())?;
+    Ok((path, id, sources))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn field_path(top: &Table, kind: &str, edit: &crate::text::FieldEdit) -> (Vec<String>, bool, bool) {
+    let mut path = Vec::new();
+    let row = if edit.entity_name == "root" {
+        path.push(kind.to_string());
+        top.get(kind).and_then(Item::as_table)
+    } else {
+        path.push("entity".into());
+        let (i, row) = match top.get("entity").map(|item| &item.value) {
+            Some(Value::Array(rows)) => entry_index(rows, &edit.entity_name)
+                .map_or((rows.len(), None), |i| (i, rows[i].as_table())),
+            _ => (0, None),
+        };
+        path.push(i.to_string());
+        row
+    };
+    let key = row
+        .and_then(|row| row.get(&edit.component_name))
+        .map_or(&edit.component_key, |_| &edit.component_name);
+    path.extend([key.clone(), edit.field.clone()]);
+    (
+        path,
+        row.is_some_and(|row| row.get(key).is_some()),
+        row.is_some(),
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn entry_index(rows: &[Item], name: &str) -> Option<usize> {
+    rows.iter().position(|row| {
+        row.as_table()
+            .and_then(|row| row.get("name"))
+            .and_then(Item::as_str)
+            == Some(name)
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn patch_field(
+    top: &mut Table,
+    kind: &str,
+    edit: &crate::text::FieldEdit,
+    restore: Option<&FieldSource>,
+    write: bool,
+) -> Result<(), String> {
+    let (path, _, _) = field_path(top, kind, edit);
+    let key = &path[path.len() - 2];
+    let mut entry_index = None;
+    let row = if edit.entity_name == "root" {
+        top.get_mut(kind).unwrap()
+    } else {
+        if top.get("entity").is_none() {
+            top.insert("entity", Item::new(Value::Array(Vec::new())));
+        }
+        let Value::Array(rows) = &mut top.get_mut("entity").unwrap().value else {
+            return Err("entity must be an array of tables".into());
+        };
+        let i: usize = path[1].parse().unwrap();
+        if i == rows.len() {
+            if !edit.entity_name.contains('/') {
+                return Err(format!("no source entry for {}", edit.entity_name));
+            }
+            let mut row = Table::new();
+            row.insert("name", Item::new(Value::String(edit.entity_name.clone())));
+            rows.push(Item::new(Value::Table(row)));
+        }
+        entry_index = Some(i);
+        &mut rows[i]
+    };
+    let Value::Table(row) = &mut row.value else {
+        return Err(format!("{} is not a table", edit.entity_name));
+    };
+    if row.get(key).is_none() {
+        row.insert(key, Item::new(Value::Table(Table::new())));
+    }
+    let Value::Table(fields) = &mut row.get_mut(key).unwrap().value else {
+        return Err(format!(
+            "{}.{key} is not a component table",
+            edit.entity_name
+        ));
+    };
+    if write {
+        // An undo with a written source restores its exact value after the model edit.
+        fields.insert(edit.field.clone(), edit.value.clone());
+    } else {
+        fields.remove(&edit.field);
+        if fields.is_empty() && restore.is_some_and(|source| !source.had_component) {
+            row.remove(key);
+        }
+        if row.len() == 1
+            && restore.is_some_and(|source| !source.had_entry)
+            && let Some(i) = entry_index
+            && let Value::Array(rows) = &mut top.get_mut("entity").unwrap().value
+        {
+            rows.remove(i);
+            if rows.is_empty() {
+                top.remove("entity");
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The kind of entity file `path` from its name, `<name>.<kind>`; INVALID for another

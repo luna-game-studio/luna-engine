@@ -23,10 +23,10 @@ title = "获取资产"
 summary = "读取资产的文件：JSON 形式的模型、它的文本、类型、引用和引用方。"
 keywords = ["读取资产", "资产内容", "资产引用", "引用方"]
 details = '''
-按 `id`（10 个字符）或 `path` 找到资产，返回 `{path, id, kind, data, text, hash, references, referenced_by}`。`data` 是数据模型形式的文件（JSON，即 `scene.load` 和 `asset.save` 接受的形式），`text` 是文件写下的原文，包括注释（对源文件而言是它的描述文件 `<path>.import`）。`hash` 是文件原始字节的哈希，由 32 个十六进制数字组成。`references` 是它引用的资产，形如 `{id, path}`（路径提示按原样）。`referenced_by` 是项目中引用它的文件。id 未知或路径上没有文件时返回 NOT_FOUND。
+按 `id`（10 个字符）或 `path` 找到资产，返回 `{path, id, kind, data, text, hash, entries, references, referenced_by}` 和 `source_path`。`path` 是资产的路径，`source_path` 则指向 `text`、`hash` 和 `entries` 中行列号对应的文档。`data` 是数据模型形式的文件（JSON，即 `scene.load` 和 `asset.save` 接受的形式），`text` 是文件写下的原文，包括注释（对源文件而言是它的描述文件 `<path>.import`）。`hash` 是文件原始字节的哈希，由 32 个十六进制数字组成。`entries` 给出文件中各实体的 `name_path`、TOML 节名 `section`，以及从 1 开始的行 `line` 和列 `column`。名称路径相对于资产根实体，根实体自身记为 `root`。`references` 是它引用的资产，形如 `{id, path}`（路径提示按原样）。`referenced_by` 是项目中引用它的文件。id 未知或路径上没有文件时返回 NOT_FOUND。
 '''
 examples.1.title = "读取红色材质"
-source = "4f500e3669ed6c9a"
+source = "d047eb26eb19c603"
 
 ["asset.import"]
 title = "导入资产"
