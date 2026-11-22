@@ -6525,6 +6525,7 @@ fn highlight(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
         }
     }
     discard;
+    return vec4f(0.0);
 }
 "#;
 
