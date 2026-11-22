@@ -966,6 +966,51 @@ fn references(text: &str) -> Vec<(u64, String)> {
     out
 }
 
+fn source_entries(model: &Item, kind: &str) -> Vec<Value> {
+    let Some(top) = model.as_table() else {
+        return Vec::new();
+    };
+    let entry = |name_path: &str, section: &str, at: Pos| {
+        json!({
+            "name_path": name_path,
+            "section": section,
+            "line": at.line,
+            "column": at.col,
+        })
+    };
+    let mut entries = Vec::new();
+    if let Some(root) = top.get(kind).filter(|item| item.as_table().is_some()) {
+        entries.push(entry("root", kind, root.at));
+    }
+    let Some(luna_data::Value::Array(rows)) = top.get("entity").map(|item| &item.value) else {
+        return entries;
+    };
+    let rows: Vec<_> = rows
+        .iter()
+        .filter_map(|item| {
+            let row = item.as_table()?;
+            let name = row.get("name")?.as_str()?;
+            let parent = row.get("parent").and_then(Item::as_str).unwrap_or("root");
+            Some((name, parent, item.at))
+        })
+        .collect();
+    let parents: BTreeMap<_, _> = rows
+        .iter()
+        .map(|&(name, parent, _)| (name, parent))
+        .collect();
+    for (name, parent, at) in rows {
+        let mut names = vec![name];
+        let mut next = parent;
+        while !next.is_empty() && next != "root" && !names.contains(&next) {
+            names.push(next);
+            next = parents.get(next).copied().unwrap_or("root");
+        }
+        names.reverse();
+        entries.push(entry(&names.join("/"), "entity", at));
+    }
+    entries
+}
+
 /// The files of the project whose references name asset `id`.
 fn referencing(db: &Database, id: u64) -> Vec<String> {
     let needle = format!("#{}", id_text(id));
@@ -1283,11 +1328,13 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             summary: "Reads an asset's file: the model as JSON, its text, kind, references and referrers."
                 .into(),
             description: "Finds the asset by `id` (10 characters) or `path` and returns `{path, \
-                          id, kind, data, text, hash, references, referenced_by}`: `data` is the file \
+                          id, kind, data, text, hash, entries, references, referenced_by}`: `data` is the file \
                           as the data model (JSON, the form `scene.load` and `asset.save` take), \
                           `text` the file as written, comments included (for a source, its \
                           description `<path>.import`); `hash` the 32-digit hexadecimal hash of \
-                          those file bytes; `references` the assets it \
+                          those file bytes. `entries` gives each written entity's `name_path` \
+                          relative to the asset root (`root` for the root itself), the TOML \
+                          `section`, and its one-based `line` and `column`. `references` lists the assets it \
                           names as `{id, path}` (the path hint as written); `referenced_by` the \
                           project's files that name it. NOT_FOUND for an unknown id or a path \
                           without a file."
@@ -1340,6 +1387,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 "kind": kind,
                 "text": text,
                 "hash": format!("{:032x}", index::fnv1a_128(&bytes)),
+                "entries": source_entries(&model, &kind),
                 "references": refs,
                 "referenced_by": by,
             });

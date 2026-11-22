@@ -1025,6 +1025,22 @@ Transform.scale = [0.3, 0.05, 0.3] # flat
 # The end.
 "#;
 
+#[test]
+fn asset_get_locates_scene_entries_in_the_toml_source() {
+    let path = "crate.scene";
+    let root = project("entry-source-lines", &[(path, COMMENTED)]);
+    let mut app = app(&root);
+    let asset = app.invoke("asset.get", json!({ "path": path })).unwrap();
+    assert_eq!(
+        asset["entries"],
+        json!([
+            { "name_path": "root", "section": "scene", "line": 2, "column": 1 },
+            { "name_path": "lid", "section": "entity", "line": 7, "column": 1 },
+            { "name_path": "lid/label", "section": "entity", "line": 12, "column": 1 }
+        ])
+    );
+}
+
 /// Loads `crate.scene` of the project at `root` as a new tree.
 fn crate_tree(app: &mut App) -> Entity {
     let out = app
