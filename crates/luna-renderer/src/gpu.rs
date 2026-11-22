@@ -6647,7 +6647,8 @@ impl Gpu {
             let view = state.written.as_ref().unwrap();
             let world = Mat4::from_cols_array(&view.world_from_clip);
             let [width, height, _, _] = view.viewport;
-            for (&(request, _), row) in state.picks.iter().zip(data.chunks_exact(16)) {
+            let (rows, _) = data.as_chunks::<16>();
+            for (&(request, _), row) in state.picks.iter().zip(rows) {
                 let [x, y, slot, bits] = bytemuck::pod_read_unaligned::<[u32; 4]>(row);
                 let entity = if slot < DYNAMIC_MESH {
                     self.instances.entity(slot)
