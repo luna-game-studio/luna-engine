@@ -856,16 +856,21 @@ fn stale(db: &Database, item: &mut Item, ptr: &str, fix: bool, out: &mut Vec<Dia
     }
 }
 
-/// The diagnostics of entity file `file` as file `path` (its kind from the name when it has
-/// one): the kind table against the name, every error against the Registry's descriptors,
-/// then each reference whose path hint is not where the project has the asset. With `fix`,
-/// the hints are rewritten in `file` instead of reported.
+/// How an asset check uses stale path hints. Saves handle references during the edit.
+enum PathHints {
+    Report,
+    Rewrite,
+    Ignore,
+}
+
+/// Checks the kind table against the name, then the file against the Registry's descriptors.
+/// For asset checks, stale path hints are either reported or rewritten.
 fn check_model(
     registry: &mut Registry,
     db: &Shared,
     path: Option<&str>,
     file: &mut Item,
-    fix: bool,
+    hints: PathHints,
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let kind = path.and_then(index::kind_of_name);
@@ -893,10 +898,13 @@ fn check_model(
         }
         _ => {}
     }
-    let mut hints = Vec::new();
-    stale(&lock(db), file, "", fix, &mut hints);
-    if !fix {
-        out.extend(hints);
+    if !matches!(hints, PathHints::Ignore) {
+        let mut stale_hints = Vec::new();
+        let fix = matches!(hints, PathHints::Rewrite);
+        stale(&lock(db), file, "", fix, &mut stale_hints);
+        if !fix {
+            out.extend(stale_hints);
+        }
     }
     out
 }
@@ -915,13 +923,13 @@ fn check_toml(
         Err(errors) => return (errors.iter().map(|e| located(path, e)).collect(), None),
     };
     let named = (path != "text").then_some(path);
-    let errors = check_model(registry, db, named, &mut file, false);
+    let errors = check_model(registry, db, named, &mut file, PathHints::Report);
     let out = errors.iter().map(|e| located(path, e)).collect();
     if !fix {
         return (out, None);
     }
     let d = lock(db);
-    let fixed = index::edit_toml_refs(text, &mut |p, id| refresh(&d, p, *id));
+    let fixed = index::edit_toml_refs(text, &mut |p, id| refresh(&d, p, id));
     let out = errors
         .iter()
         .filter(|e| !e.message.contains("the asset is at"))
@@ -932,8 +940,10 @@ fn check_toml(
 
 /// Points a reference's path hint `p` at where the project has asset `id` now; true when it
 /// moved.
-fn refresh(db: &Database, p: &mut String, id: Option<luna_data::AssetId>) -> bool {
-    let now = id.and_then(|i| db.path_of(i.bits()));
+fn refresh(db: &Database, p: &mut String, id: &str) -> bool {
+    let now = luna_data::AssetId::parse(id)
+        .ok()
+        .and_then(|i| db.path_of(i.bits()));
     match now {
         Some(now) if now != p => {
             *p = now.to_string();
@@ -946,8 +956,8 @@ fn refresh(db: &Database, p: &mut String, id: Option<luna_data::AssetId>) -> boo
 /// Every asset reference of a project file's text: id and path hint.
 fn references(text: &str) -> Vec<(u64, String)> {
     let mut out = Vec::new();
-    let mut take = |p: &mut String, id: &mut Option<luna_data::AssetId>| {
-        if let Some(i) = id {
+    let mut take = |p: &mut String, id: &mut String| {
+        if let Ok(i) = luna_data::AssetId::parse(id) {
             out.push((i.bits(), p.clone()));
         }
         false
@@ -979,7 +989,7 @@ fn refresh_project_hints(db: &mut Database, files: &[String]) -> Vec<String> {
             continue;
         };
         let text = String::from_utf8_lossy(&bytes);
-        let fixed = index::edit_toml_refs(&text, &mut |path, id| refresh(db, path, *id));
+        let fixed = index::edit_toml_refs(&text, &mut |path, id| refresh(db, path, id));
         if let Some(text) = fixed
             && database::write(&db.root, p, text.as_bytes()).is_ok()
         {
@@ -1387,11 +1397,14 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
         move |app, args| {
             let path = normalize(required(&args, "path")?)?;
             let expected_hash = database::expected_hash(&args["expected_hash"])?;
-            let refuse = |errors: &[Value]| {
-                let lines: Vec<String> = errors.iter().map(line_of).collect();
+            let refuse = |errors: &[Diagnostic]| {
+                let lines: Vec<String> = errors.iter().map(|e| line_of(&located(&path, e))).collect();
                 CapError::InvalidArgs(lines.join("\n"))
             };
-            let hint = |e: &&Value| !e["message"].as_str().unwrap_or("").contains("the asset is at");
+            let validate = |registry: &mut Registry, file: &mut Item| {
+                let errors = check_model(registry, &d, Some(&path), file, PathHints::Ignore);
+                if errors.is_empty() { Ok(()) } else { Err(refuse(&errors)) }
+            };
             // Descriptions and presets take text: their entries and settings are read against
             // an importer, which a check without one cannot do.
             let settings = matches!(index::kind_of_name(&path), Some("import" | "preset"));
@@ -1405,11 +1418,8 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 ))),
                 (Value::Object(_), None) => {
                     let mut file = luna_data::json::from_value(&args["data"])
-                        .map_err(|e| refuse(&e.iter().map(|e| located(&path, e)).collect::<Vec<_>>()))?;
-                    let errors = check_model(&mut app.registry, &d, Some(&path), &mut file, true);
-                    if !errors.is_empty() {
-                        return Err(refuse(&errors.iter().map(|e| located(&path, e)).collect::<Vec<_>>()));
-                    }
+                        .map_err(|e| refuse(&e))?;
+                    validate(&mut app.registry, &mut file)?;
                     if let luna_data::Value::Table(t) = &mut file.value {
                         crate::text::canonical(&app.registry, &kind, t);
                     }
@@ -1419,11 +1429,8 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                     Ok(json!({ "path": path, "id": id_text(id) }))
                 }
                 (Value::Null, Some(text)) => {
-                    let (errors, _) = check_toml(&mut app.registry, &d, &path, text, false);
-                    let errors: Vec<Value> = errors.iter().filter(hint).cloned().collect();
-                    if !errors.is_empty() {
-                        return Err(refuse(&errors));
-                    }
+                    let mut file = database::parse_toml(text).map_err(|e| refuse(&e))?;
+                    validate(&mut app.registry, &mut file)?;
                     let mut d = lock(&d);
                     let before = d.read_for_save(&app.registry, &path, None, expected_hash)?;
                     let old = before.as_deref()
@@ -1435,8 +1442,21 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                         true => text.to_string(),
                         false => with_id(text, &kind, id),
                     };
-                    let rewritten = index::edit_toml_refs(&text, &mut |path, id| d.fill_ref_id(path, id));
-                    let text = rewritten.unwrap_or(text);
+                    let luna_data::Value::Table(top) = &mut file.value else {
+                        unreachable!("checked to be a table")
+                    };
+                    let mut edits = Vec::new();
+                    crate::text::edit_asset_fields(&app.registry, &kind, top, |at, item| {
+                        if database::refresh_reference(&d, item, false) {
+                            edits.push((at.to_vec(), item.clone()));
+                        }
+                    });
+                    let text = if edits.is_empty() {
+                        text
+                    } else {
+                        index::set_values(&text, &edits)
+                            .ok_or_else(|| CapError::Failed(format!("cannot write asset references in `{path}`")))?
+                    };
                     d.finish_save(&mut app.registry, &path, None, before.as_deref(), text.as_bytes())?;
                     Ok(json!({ "path": path, "id": id_text(id) }))
                 }
@@ -1508,7 +1528,8 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                         return Ok(out);
                     }
                 };
-                let errors = check_model(&mut app.registry, &d, path.as_deref(), &mut file, fix);
+                let hints = if fix { PathHints::Rewrite } else { PathHints::Report };
+                let errors = check_model(&mut app.registry, &d, path.as_deref(), &mut file, hints);
                 out["errors"] = json!(errors.iter().map(|e| located(at, e)).collect::<Vec<_>>());
                 if fix {
                     out["data"] = file.to_json();

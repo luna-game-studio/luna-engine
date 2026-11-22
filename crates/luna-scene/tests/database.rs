@@ -813,49 +813,74 @@ fn asset_save_with_data_edits_the_file_and_with_text_writes_it_as_given() {
 #[test]
 fn asset_save_adds_ids_to_path_only_references() {
     let prefab = "[scene]\nid = \"q5p7tre7gk\"\n\n[[entity]]\nname = \"lid\"\n";
+    let text = r#"# A scene.
+[scene]
+Draw.mesh="@paint/red.paint" # material
+Draw.parts = [
+    "@prefabs/crate.scene", # whole prefab
+    "@prefabs/crate.scene:lid", # a single part
+]
+"#;
     let root = project(
         "save-path-only",
         &[
             ("paint/red.paint", RED_FILE),
             ("prefabs/crate.scene", prefab),
+            ("b.scene", text),
         ],
     );
     let mut app = app(&root);
-    let text = r#"# A scene.
-[scene]
-Draw.mesh="@paint/red.paint" # leave this comment in place
-Draw.parts = ["@prefabs/crate.scene", "@prefabs/crate.scene:lid"]
-"#;
-    let saved = app
+    let saved_text = app
         .invoke("asset.save", json!({ "path": "a.scene", "text": text }))
         .unwrap();
-    let id = saved["id"].as_str().unwrap();
-    app.invoke(
-        "asset.save",
-        json!({
-            "path": "b.scene",
-            "data": { "scene": { "Draw": {
-                "mesh": "@paint/red.paint",
-                "parts": ["@prefabs/crate.scene", "@prefabs/crate.scene:lid"],
-            } } },
-        }),
-    )
-    .unwrap();
+    let data = luna_data::toml::parse(text).unwrap().to_json();
+    let saved_data = app
+        .invoke("asset.save", json!({ "path": "b.scene", "data": data }))
+        .unwrap();
 
-    let expected = text
-        .replace("[scene]\n", &format!("[scene]\nid = \"{id}\"\n"))
+    let references = text
         .replace("@paint/red.paint", "@paint/red.paint#e4k62kd2pa")
         .replace("@prefabs/crate.scene", "@prefabs/crate.scene#q5p7tre7gk");
-    assert_eq!(read(&root, "a.scene"), expected);
-    let file = app
-        .invoke("asset.get", json!({ "path": "b.scene" }))
-        .unwrap();
+    for (path, saved) in [("a.scene", saved_text), ("b.scene", saved_data)] {
+        let id = saved["id"].as_str().unwrap();
+        let expected = references.replace("[scene]\n", &format!("[scene]\nid = \"{id}\"\n"));
+        assert_eq!(read(&root, path), expected, "{path}");
+    }
+}
+
+#[test]
+fn asset_save_keeps_path_like_symbols_and_blobs_as_text() {
+    component! {
+        #[derive(Default)]
+        pub struct Legend { #[symbol] pub text: u32 }
+    }
+    let root = project("save-literal-path", &[("paint/red.paint", RED_FILE)]);
+    let mut app = app(&root);
+    app.registry.register::<Legend>();
+    app.registry.register_blob("game::note");
+    let text = r#"[scene]
+Legend = { text = "@paint/red.paint" }
+note = "@paint/red.paint"
+"#;
+    let data = luna_data::toml::parse(text).unwrap().to_json();
+    let mut got = Vec::new();
+    for args in [
+        json!({ "path": "text.scene", "text": text }),
+        json!({ "path": "data.scene", "data": data }),
+    ] {
+        app.invoke("asset.save", args.clone()).unwrap();
+        let file = app
+            .invoke("asset.get", json!({ "path": args["path"] }))
+            .unwrap();
+        let scene = &file["data"]["scene"];
+        got.push([scene["Legend"]["text"].clone(), scene["note"].clone()]);
+    }
     assert_eq!(
-        file["data"]["scene"]["Draw"],
-        json!({
-            "mesh": "@paint/red.paint#e4k62kd2pa",
-            "parts": ["@prefabs/crate.scene#q5p7tre7gk", "@prefabs/crate.scene#q5p7tre7gk:lid"],
-        })
+        got,
+        [
+            [json!("@paint/red.paint"), json!("@paint/red.paint")],
+            [json!("@paint/red.paint"), json!("@paint/red.paint")],
+        ]
     );
 }
 

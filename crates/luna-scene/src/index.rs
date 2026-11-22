@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
-use luna_data::{AssetId, Diagnostic, Item, Pos, Reference, Table, Value as Model};
+use luna_data::{Diagnostic, Item, Pos, Reference, Table, Value as Model};
 use serde_json::json;
 
 use crate::import::{DESCRIPTION, description_path};
@@ -142,7 +142,7 @@ pub(crate) fn write_toml(_: Option<&str>, _: &Table) -> Result<String, String> {
 /// Sets the values at the key paths of `edits` in TOML text `text`, each an edit that keeps the
 /// rest of the file byte for byte.
 #[cfg(not(target_arch = "wasm32"))]
-fn set_values(text: &str, edits: &[(Vec<String>, Item)]) -> Option<String> {
+pub(crate) fn set_values(text: &str, edits: &[(Vec<String>, Item)]) -> Option<String> {
     let mut edit = luna_data::Edit::open(text, luna_data::toml::Width::F32).ok()?;
     for (path, item) in edits {
         let path: Vec<&str> = path.iter().map(String::as_str).collect();
@@ -152,7 +152,7 @@ fn set_values(text: &str, edits: &[(Vec<String>, Item)]) -> Option<String> {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn set_values(_: &str, _: &[(Vec<String>, Item)]) -> Option<String> {
+pub(crate) fn set_values(_: &str, _: &[(Vec<String>, Item)]) -> Option<String> {
     None
 }
 
@@ -162,17 +162,17 @@ pub(crate) fn set_id(text: &str, kind: &str, id: &str) -> Option<String> {
     set_values(text, &[(vec![kind.to_string(), "id".into()], id)])
 }
 
-/// Rewrites the asset references of TOML text `text` that `f` changes. The callback gets each
-/// reference's path and optional id. Edits change the string or the array holding it.
+/// Rewrites the asset references (`@path#id`) of TOML text `text` that `f` changes (it gets
+/// each one's path and id text), as edits of those strings: a string, or the array holding it.
 /// None when nothing changed or the text does not parse.
 pub(crate) fn edit_toml_refs(
     text: &str,
-    f: &mut dyn FnMut(&mut String, &mut Option<AssetId>) -> bool,
+    f: &mut dyn FnMut(&mut String, &mut String) -> bool,
 ) -> Option<String> {
     fn walk(
         item: &Item,
         path: &mut Vec<String>,
-        f: &mut dyn FnMut(&mut String, &mut Option<AssetId>) -> bool,
+        f: &mut dyn FnMut(&mut String, &mut String) -> bool,
         out: &mut Vec<(Vec<String>, Item)>,
     ) {
         match &item.value {
@@ -199,23 +199,22 @@ pub(crate) fn edit_toml_refs(
         }
     }
     /// Rewrites the references in a value; true when one changed.
-    fn rewrite(
-        item: &mut Item,
-        f: &mut dyn FnMut(&mut String, &mut Option<AssetId>) -> bool,
-    ) -> bool {
+    fn rewrite(item: &mut Item, f: &mut dyn FnMut(&mut String, &mut String) -> bool) -> bool {
         match &mut item.value {
             Model::String(s) => {
                 let Ok(Reference::Asset {
                     mut path,
-                    mut id,
+                    id: Some(id),
                     part,
                 }) = Reference::parse(s)
                 else {
                     return false;
                 };
-                if !f(&mut path, &mut id) {
+                let mut id_text = id.to_string();
+                if !f(&mut path, &mut id_text) {
                     return false;
                 }
+                let id = luna_data::AssetId::parse(&id_text).ok();
                 match Reference::asset(&path, id, part.as_deref()) {
                     Ok(r) => {
                         *s = r.to_string();
@@ -631,7 +630,7 @@ fn repair_ids(
         }
     }
     for (id, paths) in by_id.into_iter().filter(|(_, p)| p.len() > 1) {
-        let old_id = AssetId::from_bits(id).unwrap();
+        let old_id = luna_data::AssetId::from_bits(id).unwrap().to_string();
         let keeper = &paths[0];
         for other in &paths[1..] {
             let taken = |bits: u64| index.files.values().any(|e| e.id == bits);
@@ -658,8 +657,8 @@ fn repair_ids(
                 .collect();
             for p in paths {
                 let changed = edit_file(root, &p, |path, rid| {
-                    if *rid == Some(old_id) && *path == hint {
-                        *rid = Some(new);
+                    if *rid == old_id && *path == hint {
+                        *rid = new.to_string();
                         true
                     } else {
                         false
@@ -698,7 +697,7 @@ pub(crate) fn refresh(root: &Path, path: &str, index: &mut Index, data_kinds: &B
 pub(crate) fn edit_file(
     root: &Path,
     path: &str,
-    mut f: impl FnMut(&mut String, &mut Option<AssetId>) -> bool,
+    mut f: impl FnMut(&mut String, &mut String) -> bool,
 ) -> bool {
     let Ok(text) = std::fs::read_to_string(root.join(path)) else {
         return false;

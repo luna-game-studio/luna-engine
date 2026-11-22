@@ -226,18 +226,6 @@ impl Database {
         self.index.id(path, &self.data_kinds).or_else(imported)
     }
 
-    /// Adds the project's id for a path-only reference and reports whether it added one.
-    pub(crate) fn fill_ref_id(&self, path: &str, id: &mut Option<luna_data::AssetId>) -> bool {
-        if id.is_some() {
-            return false;
-        }
-        *id = normalize(path)
-            .ok()
-            .and_then(|p| self.id_of(&p))
-            .and_then(luna_data::AssetId::from_bits);
-        id.is_some()
-    }
-
     /// Whether the payload asset `id` holds can be read back after it is unloaded, its remap's
     /// while it shows one: a mount holds it, or its source was a file of the project when it
     /// loaded (the files watched are the remap's then).
@@ -1281,30 +1269,41 @@ pub(crate) fn stat_of(root: &str, path: &str) -> Option<(u64, u64)> {
     index::stat(&Path::new(root).join(path))
 }
 
-/// Fills missing asset reference ids and points references at the paths where the project
-/// has their assets now.
-fn refresh_model(db: &Database, item: &mut Item) {
+/// Fills ids in an asset reference or array of references. Model saves also refresh path
+/// hints. Returns whether the value changed.
+pub(crate) fn refresh_reference(db: &Database, item: &mut Item, refresh_path: bool) -> bool {
     use luna_data::Value;
     match &mut item.value {
-        Value::String(s) => {
-            if let Ok(Reference::Asset { path, mut id, part }) = Reference::parse(s) {
-                let added = db.fill_ref_id(&path, &mut id);
-                let now = id.and_then(|id| db.path_of(id.bits())).unwrap_or(&path);
-                if (added || now != path)
-                    && let Ok(r) = Reference::asset(now, id, part.as_deref())
-                {
-                    *s = r.to_string();
-                }
+        Value::String(text) => {
+            let Ok(Reference::Asset { path, id, part }) = Reference::parse(text) else {
+                return false;
+            };
+            let Some(resolved) = id.or_else(|| {
+                normalize(&path)
+                    .ok()
+                    .and_then(|p| db.id_of(&p))
+                    .and_then(luna_data::AssetId::from_bits)
+            }) else {
+                return false;
+            };
+            let now = if refresh_path {
+                db.path_of(resolved.bits()).unwrap_or(&path)
+            } else {
+                &path
+            };
+            if id == Some(resolved) && now == path {
+                return false;
             }
+            let Ok(reference) = Reference::asset(now, Some(resolved), part.as_deref()) else {
+                return false;
+            };
+            *text = reference.to_string();
+            true
         }
-        Value::Array(a) => a.iter_mut().for_each(|x| refresh_model(db, x)),
-        Value::Table(t) => {
-            let keys: Vec<String> = t.iter().map(|(k, _)| k.name.clone()).collect();
-            for k in keys {
-                refresh_model(db, t.get_mut(&k).unwrap());
-            }
-        }
-        _ => {}
+        Value::Array(items) => items.iter_mut().fold(false, |changed, item| {
+            refresh_reference(db, item, refresh_path) | changed
+        }),
+        _ => false,
     }
 }
 
@@ -1348,11 +1347,13 @@ pub(crate) fn save_entity(
         .and_then(|t| parse_toml(t).ok())
         .as_ref()
         .and_then(id_of_file);
-    refresh_model(&d, &mut file);
     let id = choose_id(&d, &path, old_id, id_of_file(&file));
     let luna_data::Value::Table(top) = &mut file.value else {
         unreachable!("checked to be a table")
     };
+    crate::text::edit_asset_fields(registry, &kind, top, |_, item| {
+        refresh_reference(&d, item, true);
+    });
     let kind_table = top.get_mut(&kind).unwrap();
     let luna_data::Value::Table(t) = &mut kind_table.value else {
         unreachable!("checked to be a table")
