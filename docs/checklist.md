@@ -25,7 +25,7 @@
 - [x] Vulkan 全面 bindless（R5.5）— #28 #30
 - [x] 虚拟几何体（R5.4）— #14 #20 #24 #26
 - [x] 后期特效与它的管理（参考 Flax 的特效清单、虚幻的 Post Process Volume 混合模型）：Bloom、曝光、色调映射模式、调色、暗角，由体积按优先级/混合半径/混合权重/逐项覆盖折叠成每个视图的设置块（R5、R6.1）— 地图 #228
-- [~] 要实现的渲染类技术种类对标 Flax 与 Unreal（R17）— 地图 #238 #244 #249 #253 #257 #266 #286 已关闭，#260 #277 #279 #283 未关闭；勾选的含义与各行状态见 C22，缺口见 D 节
+- [~] 要实现的渲染类技术种类对标 Flax 与 Unreal（R17）— 地图 #238 #244 #249 #253 #257 #260 #266 #277 #279 #283 #286 都已关闭；未勾选是因为 C22 里还有几行待核对（多为第二个视图里的测试），各行状态见 C22，缺口见 D 节
 - [x] 面向 Agent：每个功能都有 MCP 能力，渐进式暴露，可查文档（R6）— #15 #22 #48 #51
 - [x] 尽可能提供 C 接口，为脚本语言做准备（R7）— #16 #21 #51
 - [x] 参考 Jolt 实现物理，采用相同的优化和性能策略（R9.1）— #36 #38 #39 #50
@@ -477,8 +477,9 @@ ADR 0057 记录了 #526 的最终执行方式。较早的包记录自研解释�
 - [x] 包 7 Unicode 与正则（R1–R4）：移植 `libunicode`（大小写映射、规范化、表）和 `libregexp`（解析、编译、匹配），`RegExp` 与 `String` 的正则方法，字符串属性、`v` 标志的集合与 Annex B 的正则 — #486
 - [x] 包 8 模块、realm 与符合度收尾（M1、M2、M4）：模块记录、链接、顶层 `await`、attributes、JSON 模块、`import()`；realm、`eval`、`with` 与动态函数；符合度扫尾到 ES2025 范围的 99.0%（i5-14490F 上 ES2025 范围 42,302/42,344，99.90%；全部 43,433/43,522） — #490
 - [x] ES2025 范围的剩余修复：eval 文本里的孤立代理、类名在类内的绑定、参数里的 eval 与函数体分开的作用域、`caller` 按官方 QuickJS（宽松函数读到 `undefined`）、测试运行器读 `\r` 换行的元数据；ES2025 范围只剩 oxc 拒绝的 7 个 `f() = 1`（i5-14490F 上 42,337/42,344，99.98%；全部 43,468/43,522） — #521
-- [ ] 包 9 嵌入与切换（H2、H3、H4、Q1、Q2）：嵌入 API 与上下文模板；`luna.script` 的 `Backend::Luna`（原生与网页模块）；`luna-js` 成为默认、编译器的参照随之迁移；移除 QuickJS-NG — #495
+- [-] 包 9 嵌入与切换（H2、H3、H4、Q1、Q2）：嵌入 API 与上下文模板；`luna.script` 的 `Backend::Luna`（原生与网页模块）；`luna-js` 成为默认、编译器的参照随之迁移；移除 QuickJS-NG — #495
   - 已建 H2、H3、H4、Q1、Q2（分支 `t495`）：`luna-js` 已是默认引擎，QuickJS-NG 已移除；但五个完成门槛未达到，所以本项不勾，须在 map-396 合入 main 之前还上：10 万行双列系统 108 ms（门槛 25 ms）；从 chunk 调用 API 6.16 µs（门槛 0.74 µs）；kernel/combat/agents 形状是官方 QuickJS 的 12.6×/7.7×/10.5×（门槛 1.25×）；原生体积 +4.14 MB（门槛 2.0 MB，其中 oxc 约 0.93 MB）；网页模块 +2.45 MB（门槛 1.6 MB）。速度归包 11（#507），体积归即将开始的去掉 oxc 的自研解析器工作和包 11
+  - 不再追：#495 于 2026-11-21 按“被取代”关闭。用户要求把 JS 引擎拆到独立仓库、可信原生脚本恢复 V8，引擎侧的迁移由 #526 完成（已勾），独立解释器的性能在 luna-game-studio/luna-js#1 跟进
 - [x] 包 10 Intl（I1–I7）：locale 与协商、`Intl.Locale`；`NumberFormat` 与 `PluralRules`；`Collator`、`Segmenter`；`DateTimeFormat`；`ListFormat`、`DisplayNames`、`RelativeTimeFormat`、`DurationFormat`；构建里的 Intl 数据与 `luna.script` 里的 Intl；Intl 符合度扫尾 — #500
   - 已建 I6 与 I7 的其余部分（分支 `t500b`）：Web 构建的 Intl 数据由 cooker 按包的语言加 `en` 写入包内 blob，Web 模块增长 562 KB（gzip），`en` 与 `zh-CN` 合计 894 KB（gzip），在 1.5 MB 门限内；`luna.script` 的默认 locale 跟随 `luna.i18n` 的当前语言；`intl402` 1145/1178（97.20%），其余 33 个列入 `known_failures.toml`（`data` 或 `icu4x`）。待合并后勾选
 - [x] 包 11 提速（P1–P3）：内联缓存与反馈；快速路径与分发；无类型脚本的耗时与 V8-v7 门槛 — #507
