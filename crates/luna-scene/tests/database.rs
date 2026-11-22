@@ -1106,6 +1106,28 @@ fn save_to(app: &mut App, root: Entity, path: &str) -> Value {
 }
 
 #[test]
+fn creating_a_scene_never_replaces_another_apps_file() {
+    let project = project("save-no-replace", &[]);
+    let mut first = app(&project);
+    let mut second = app(&project);
+    let tree = load(&mut first, COMMENTED).unwrap();
+    let other = load(&mut second, &COMMENTED.replace("[1, 0, 0]", "[2, 0, 0]")).unwrap();
+    let save = |app: &mut App, root: Entity| {
+        app.invoke(
+            "scene.save",
+            json!({ "root": root.to_bits(), "path": "new.scene", "no_replace": true }),
+        )
+    };
+    save(&mut first, tree).unwrap();
+    let original = read(&project, "new.scene");
+    assert_eq!(
+        save(&mut second, other).unwrap_err().status(),
+        status::CONFLICT
+    );
+    assert_eq!(read(&project, "new.scene"), original);
+}
+
+#[test]
 fn a_registry_save_refuses_a_disk_edit_until_the_watch_loads_it() {
     let path = "crate.scene";
     let root = project("save-before-watch", &[(path, COMMENTED)]);
@@ -1514,6 +1536,23 @@ fn agents_list_read_and_write_the_examples_project() {
         .unwrap();
     let text = warehouse["text"].as_str().unwrap();
     assert!(text.contains("@paint/red.material#e4k62kd2pa"), "{text}");
+}
+
+#[test]
+fn asset_get_can_read_the_bytes_of_a_capture_without_an_import_description() {
+    let root = project("raw-capture", &[]);
+    let path = "notes/example.png";
+    std::fs::create_dir(root.join("notes")).unwrap();
+    let png_header = b"\x89PNG\r\n\x1a\n";
+    std::fs::write(root.join(path), png_header).unwrap();
+    let mut app = app(&root);
+    let raw = app
+        .invoke("asset.get", json!({ "path": path, "raw": true }))
+        .unwrap();
+    assert_eq!(raw["path"], path);
+    assert_eq!(raw["bytes"], png_header.len());
+    assert_eq!(raw["data"]["base64"], "iVBORw0KGgo=");
+    assert_eq!(raw["hash"].as_str().unwrap().len(), 32);
 }
 
 #[test]

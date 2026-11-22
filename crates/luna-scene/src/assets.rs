@@ -1344,7 +1344,9 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           relative to the asset root (`root` for the root itself), the TOML \
                           `section`, and its one-based `line` and `column`. `references` lists the assets it \
                           names as `{id, path}` (the path hint as written); `referenced_by` the \
-                          project's files that name it. NOT_FOUND for an unknown id or a path \
+                          project's files that name it. With `raw`, reads the original file \
+                          bytes and returns `{path, bytes, hash, data: {base64}}`. Require an \
+                          explicit `path` with `raw`. NOT_FOUND for an unknown id or a path \
                           without a file."
                 .into(),
             keywords: ["asset", "get", "read", "file", "text", "references"]
@@ -1352,7 +1354,11 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 .to_vec(),
             input_schema: json!({
                 "type": "object",
-                "properties": { "id": { "type": "string" }, "path": { "type": "string" } },
+                "properties": {
+                    "id": { "type": "string" },
+                    "path": { "type": "string" },
+                    "raw": { "type": "boolean", "description": "Read the original file as base64" },
+                },
             }),
             idempotent: true,
             examples: vec![Example::new(
@@ -1363,8 +1369,9 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
         },
         move |_app, args| {
             let d = lock(&d);
+            let raw = args["raw"].as_bool() == Some(true);
             let path = match (string(&args, "id")?, string(&args, "path")?) {
-                (Some(id), None) => {
+                (Some(id), None) if !raw => {
                     let id = id_arg(id)?;
                     d.path_of(id)
                         .ok_or_else(|| {
@@ -1373,8 +1380,18 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                         .to_string()
                 }
                 (None, Some(path)) => normalize(path)?,
+                _ if raw => return Err(CapError::InvalidArgs("give `path` with `raw`".into())),
                 _ => return Err(CapError::InvalidArgs("give `id` or `path`".into())),
             };
+            if raw {
+                let bytes = database::read(&d.root, &path)?;
+                return Ok(json!({
+                    "path": path,
+                    "bytes": bytes.len(),
+                    "hash": format!("{:032x}", index::fnv1a_128(&bytes)),
+                    "data": crate::text::base64_item(&bytes).to_json(),
+                }));
+            }
             let file = file_of(&d, &path)?;
             let bytes = database::read(&d.root, &file)?;
             let text = String::from_utf8_lossy(&bytes).into_owned();
@@ -1481,7 +1498,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                         crate::text::canonical(&app.registry, &kind, t);
                     }
                     let (path, id) = database::save_entity(
-                        app, &d, &path, file, None, expected_hash,
+                        app, &d, &path, file, None, expected_hash, false,
                     )?;
                     Ok(json!({ "path": path, "id": id_text(id) }))
                 }
@@ -1514,7 +1531,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                         index::set_values(&text, &edits)
                             .ok_or_else(|| CapError::Failed(format!("cannot write asset references in `{path}`")))?
                     };
-                    d.finish_save(app, &path, None, before.as_deref(), text.as_bytes())?;
+                    d.finish_save(app, &path, None, before.as_deref(), text.as_bytes(), false)?;
                     Ok(json!({ "path": path, "id": id_text(id) }))
                 }
                 _ => Err(CapError::InvalidArgs(
@@ -2002,7 +2019,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 t.remove("id");
             }
             let file = Item::new(luna_data::Value::Table(file));
-            let (path, id) = database::save_entity(app, &d, &path, file, None, None)?;
+            let (path, id) = database::save_entity(app, &d, &path, file, None, None, false)?;
             let asset = database::load_asset(&mut app.registry, id, &path).map_err(CapError::Failed)?;
             let from = tree(&app.registry, entity);
             let to = tree(&app.registry, asset);
