@@ -24,6 +24,15 @@ details = '''
 '''
 source = "d467854e4f2d10c4"
 
+["luna-platform-module::GameplayInputBlocked"]
+summary = "只要有活动实体带有此标记，就阻止除 `ui` 之外的动作集合。"
+keywords = ["输入捕获", "游戏动作"]
+details = '''
+在实体上添加此标记会阻止输入处理触发游戏动作集合，包括标记存在期间新增或启用的集合。原始输入通道、`ui` 动作集合及各个 `ActionSet.enabled` 值仍然可用。所有活动实体都移除此标记后，已启用的游戏动作集合继续处理输入。
+'''
+examples.1.title = "在工具手势期间阻止游戏输入"
+source = "bfb3478d770f2955"
+
 ["luna-platform-module::GamepadState"]
 summary = "`luna.platform` 单例上的手柄 0 到 3：每个手柄一个 `connected` 位，每个手柄按住的按钮（第 `GamepadButton as u32` 位）。"
 keywords = ["手柄", "游戏手柄", "摇杆", "按钮状态"]

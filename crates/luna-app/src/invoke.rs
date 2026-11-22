@@ -166,6 +166,18 @@ fn post(registry: &mut Registry, tag: u64, result: &Result<Value, CapError>) {
 }
 
 impl App {
+    pub(crate) fn invoke_from(
+        &mut self,
+        id: &str,
+        args: Value,
+        origin: Option<String>,
+    ) -> Result<Value, CapError> {
+        let previous = std::mem::replace(&mut self.invoke_origin, origin);
+        let result = self.invoke(id, args);
+        self.invoke_origin = previous;
+        result
+    }
+
     /// Writes the catalog version to the `luna.core` singleton when it changed.
     pub(crate) fn publish_catalog_version(&mut self) {
         let version = self.catalog_version();
@@ -197,10 +209,7 @@ impl App {
                 Ok(self.catalog_json())
             } else if let Some(id) = request["id"].as_str() {
                 let origin = request["origin"].as_str().map(str::to_owned);
-                let previous = std::mem::replace(&mut self.invoke_origin, origin);
-                let result = self.invoke(id, request["args"].clone());
-                self.invoke_origin = previous;
-                result
+                self.invoke_from(id, request["args"].clone(), origin)
             } else {
                 Err(CapError::InvalidArgs(
                     "an invocation needs a capability `id`".into(),
