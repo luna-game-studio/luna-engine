@@ -1,8 +1,7 @@
-# The example orbit script module's manifest. `platform`: its transcendental `Math` functions
-# are luna.math's, so its bodies move the same on every backend and target.
+# The example orbit script module's manifest. By default `Math` uses luna.math, so its
+# bodies move the same on every backend and target.
 [module]
 name = "example.orbit"
 version = "0.1.0"
 script = "orbit.js"
-determinism = "platform"
 docs = "docs"

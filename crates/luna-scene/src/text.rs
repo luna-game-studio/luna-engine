@@ -107,6 +107,19 @@ fn resolve<'a, I: Iterator<Item = &'a str>>(
     }
 }
 
+fn resolve_component<'a>(
+    registry: &'a Registry,
+    contracts: &Contracts<'a>,
+    name: &str,
+) -> Result<&'a str, String> {
+    resolve(name, "component", || {
+        registry
+            .components()
+            .map(|(_, d)| d.name.as_str())
+            .chain(contracts.components())
+    })
+}
+
 /// Short names where they are unique among a set of full names.
 struct Names {
     by_short: BTreeMap<String, Vec<String>>,
@@ -798,12 +811,7 @@ impl<'a> Reader<'a> {
         if let Some(&i) = self.resolved.get(name) {
             return Ok(i);
         }
-        let (registry, contracts) = (self.registry, &self.contracts);
-        let all = || {
-            let loaded = registry.components().map(|(_, d)| d.name.as_str());
-            loaded.chain(contracts.components())
-        };
-        let full = resolve(name, "component", all)?;
+        let full = resolve_component(self.registry, &self.contracts, name)?;
         let i = match self.comps.iter().position(|(_, d)| d.name == full) {
             Some(i) => i,
             None => {
@@ -1590,6 +1598,113 @@ fn each(t: &mut Table, mut f: impl FnMut(&str, &mut Item)) {
     let keys: Vec<String> = t.iter().map(|(k, _)| k.name.clone()).collect();
     for k in keys {
         f(&k, t.get_mut(&k).unwrap());
+    }
+}
+
+/// Visits entity fields and structural asset references, with their paths in the file.
+pub(crate) fn edit_asset_fields(
+    registry: &Registry,
+    kind: &str,
+    file: &mut Table,
+    mut edit: impl FnMut(&[String], &mut Item),
+) {
+    let contracts = Contracts::of(registry);
+    let mut scratch = None;
+    let mut reference_fields = BTreeMap::<String, Vec<String>>::new();
+    let mut row = |path: &[String], table: &mut Table, structural: &[&str]| {
+        let mut at = path.to_vec();
+        for &key in structural {
+            if let Some(item) = table.get_mut(key) {
+                at.push(key.to_string());
+                edit(&at, item);
+                at.pop();
+            }
+        }
+        each(table, |name, item| {
+            let Value::Table(fields) = &mut item.value else {
+                return;
+            };
+            if !is_component(name) {
+                return;
+            }
+            let refs = reference_fields.entry(name.to_string()).or_insert_with(|| {
+                let Ok(full) = resolve_component(registry, &contracts, name) else {
+                    return Vec::new();
+                };
+                let fields = |desc: &ComponentDesc| {
+                    desc.fields
+                        .iter()
+                        .filter(|f| f.kind == ScalarKind::Entity)
+                        .map(|f| f.name.clone())
+                        .collect()
+                };
+                if let Some(desc) = registry
+                    .component_id_by_name(full)
+                    .and_then(|id| registry.component_desc(id))
+                {
+                    fields(desc)
+                } else {
+                    contracts
+                        .descriptor(full, scratch.get_or_insert_with(Registry::new))
+                        .map_or_else(|_| Vec::new(), |desc| fields(&desc))
+                }
+            });
+            at.push(name.to_string());
+            for field in refs {
+                if let Some(item) = fields.get_mut(field) {
+                    at.push(field.clone());
+                    edit(&at, item);
+                    at.pop();
+                }
+            }
+            at.pop();
+        });
+    };
+    fn settings(
+        table: &mut Table,
+        path: &mut Vec<String>,
+        structural: &[&str],
+        row: &mut impl FnMut(&[String], &mut Table, &[&str]),
+    ) {
+        row(path, table, structural);
+        if let Some(Item {
+            value: Value::Table(when),
+            ..
+        }) = table.get_mut("when")
+        {
+            path.push("when".into());
+            each(when, |tag, value| {
+                if let Value::Table(table) = &mut value.value {
+                    path.push(tag.to_string());
+                    settings(table, path, structural, row);
+                    path.pop();
+                }
+            });
+            path.pop();
+        }
+    }
+    if let Some(Item {
+        value: Value::Table(root),
+        ..
+    }) = file.get_mut(kind)
+    {
+        let mut path = vec![kind.to_string()];
+        match kind {
+            "import" => settings(root, &mut path, &["preset"], &mut row),
+            "preset" => settings(root, &mut path, &[], &mut row),
+            _ => row(&path, root, &["from"]),
+        }
+    }
+    if let Some(Item {
+        value: Value::Array(entries),
+        ..
+    }) = file.get_mut("entity")
+    {
+        for (i, entry) in entries.iter_mut().enumerate() {
+            if let Value::Table(table) = &mut entry.value {
+                row(&["entity".into(), i.to_string()], table, &["from", "use"]);
+            }
+        }
     }
 }
 

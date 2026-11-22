@@ -2,7 +2,8 @@
 //! `[requires]` table from module name to version range, read from TOML natively and from its
 //! JSON form everywhere.
 
-use luna_app::{ModuleManifest, builtin_tags};
+use luna_app::{Determinism, ModuleManifest, builtin_tags};
+use serde_json::json;
 
 const TURRET: &str = "\
 # The turret's manifest.
@@ -26,6 +27,7 @@ fn requires_provides_and_uses_are_tables_keyed_by_name() {
     assert_eq!(m.name, "game.turret");
     assert_eq!(m.script.as_deref(), Some("turret.ts"));
     assert_eq!(m.library, None);
+    assert_eq!(m.determinism, Determinism::Platform);
     assert_eq!(m.requires["luna.scene"], "*");
     assert_eq!(m.requires["luna.physics"], "^0.1");
     assert_eq!(m.provides.apis["game.turret.v1"], 2);
@@ -79,10 +81,21 @@ fn a_when_table_in_a_manifest_applies_for_its_tags() {
                 [module.when.web]\nlimits.memory_mb = 16\n\n[requires.when.debug]\n\"a.b\" = \"*\"\n";
     let native = ModuleManifest::from_text(text, &["native", "release"]).unwrap();
     assert_eq!(native.limits.memory_mb, 64);
+    assert_eq!(native.determinism, Determinism::None);
     assert!(native.requires.is_empty());
     let web = ModuleManifest::from_text(text, &["web", "debug"]).unwrap();
     assert_eq!(web.limits.memory_mb, 16);
     assert_eq!(web.requires["a.b"], "*");
+}
+
+#[test]
+fn the_manifest_schema_leaves_determinism_optional() {
+    let schema =
+        ModuleManifest::file_schema(schemars::generate::SchemaSettings::draft07().into_generator());
+    let schema = serde_json::to_value(schema).unwrap();
+    let module = &schema["definitions"]["ModuleManifest"];
+    assert_eq!(module["required"], json!(["name", "version"]));
+    assert!(module["properties"]["determinism"].get("default").is_none());
 }
 
 #[test]
