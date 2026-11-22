@@ -113,6 +113,39 @@ fn a_saved_file_reloads_its_module_at_the_frame_boundary_after_two_looks_see_it_
 }
 
 #[test]
+fn eval_reports_the_imported_file_that_changed_and_the_module_that_reloaded() {
+    let (mut app, manifest) = watched("watch-report");
+    enable_eval(&mut app);
+    let file = manifest.parent().unwrap().join("lib/memory.js");
+    let before = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, before.replace("gains.push(gain)", "gains.push(gain * 8)")).unwrap();
+
+    reloaded(&mut app);
+    app.invoke("counter_js.gain.set", json!({ "gain": 3 })).unwrap();
+    assert_eq!(
+        app.invoke("counter_js.gains", json!({})).unwrap(),
+        json!({ "gains": [24] })
+    );
+    reloaded(&mut app);
+    let code = r#"
+        import { fromUtf8 } from "luna";
+        import { ProjectFileChanged } from "luna.core";
+        const events = luna.registry.events(ProjectFileChanged);
+        const changes = [];
+        for (let i = 0; i < events.len; i++) {
+          const body = JSON.parse(fromUtf8(events.payload(i)));
+          changes.push({ ...body, author: luna.registry.symbolName(events.author(i)) });
+        }
+        return changes;
+    "#;
+    let reported = app.invoke("script.eval", json!({ "code": code })).unwrap();
+    assert_eq!(
+        reported["value"],
+        json!([{"path": file.display().to_string(), "author": "disk", "reloaded": MODULE}])
+    );
+}
+
+#[test]
 fn a_save_that_does_not_parse_leaves_the_module_running_and_script_list_names_the_error() {
     let (mut app, manifest) = watched("watch-broken");
     let path = manifest.with_file_name("counter.js");
