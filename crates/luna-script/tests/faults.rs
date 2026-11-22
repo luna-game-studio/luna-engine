@@ -400,7 +400,7 @@ fn an_undeclared_command_is_denied_and_faults() {
         const B = component("t.cmdsneak::B", { value: u32 });
         export function load() {
           system({ name: "t.cmdsneak.run", query: { read: [A] }, run(chunk) {
-            for (let i = 0; i < chunk.len; i++) chunk.commands.insert(chunk.entity(i), B, {});
+            for (let i = 0; i < chunk.len; i++) chunk.insert(chunk.entity(i), B, {});
           }});
         }
         "#,
@@ -433,7 +433,7 @@ import { capability, component, singleton, u32 } from "luna";
 const X = component("t.own::X", { value: u32 });
 export function load() {
   capability({ id: "inserter.x.set", effects: "mutating", summary: "Writes X." },
-    (cx) => { cx.commands.insert(singleton("t.inserter"), X, { value: 1 }); });
+    (cx) => { cx.insert(singleton("t.inserter"), X, { value: 1 }); });
 }
 "#;
 
@@ -776,6 +776,94 @@ fn the_names_a_sandboxed_module_adds_to_the_registry_stay_within_1_mib() {
         let added = app.registry.names_size() - before;
         assert!(added <= 1 << 20, "{call}: {added} bytes");
     }
+}
+
+#[test]
+fn deferred_symbol_names_share_their_prefix_charge_and_refund_discarded_writes() {
+    let mut app = sandboxed_app();
+    script(
+        &mut app,
+        "t.names",
+        "",
+        r#"
+        import { capability, component, hint, Status, symbol, u32 } from "luna";
+        const Named = component("t.names::Named", { name: hint(u32, { symbol: true }) });
+        capability({ id: "names.write", effects: "mutating",
+          args: { prefix: "string", discard: "boolean", count: "integer" } },
+          (r, { prefix, discard, count }) => {
+            for (let i = 0; i < count; i++) r.spawn([[Named, { name: prefix + "." + i }]]);
+            if (discard) throw new Status("INVALID", "discard");
+            for (let i = 0; i < count; i++) symbol(prefix + "." + i);
+            return count;
+          });
+        "#,
+    )
+    .unwrap();
+    let write = |app: &mut App, prefix: &str, discard, count| {
+        app.invoke(
+            "names.write",
+            json!({ "prefix": prefix, "discard": discard, "count": count }),
+        )
+    };
+    let a = "a".repeat(900);
+    let before = app.registry.names_size();
+    let out = write(&mut app, &a, true, 400);
+    assert_eq!(out.unwrap_err().status(), status::INVALID);
+    assert_eq!(app.registry.names_size(), before);
+
+    let b = "b".repeat(900);
+    let out = write(&mut app, &b, false, 400);
+    assert_eq!(out.unwrap(), 400);
+    assert!(app.registry.symbol(&format!("{b}.399")).is_some());
+    let added = app.registry.names_size() - before;
+    let expected = luna_ecs::name_size(&b)
+        + (0..400)
+            .map(|i| luna_ecs::name_size(&format!("{b}.{i}")))
+            .sum::<usize>();
+    assert_eq!(added, expected);
+    let c = "c".repeat(900);
+    assert_eq!(
+        write(&mut app, &c, false, 180).unwrap_err().status(),
+        status::LIMIT
+    );
+    assert!(app.registry.symbol(&c).is_none());
+}
+
+#[test]
+fn parallel_chunks_share_the_charge_for_a_new_symbol() {
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap();
+    pool.install(|| {
+        let mut app = sandboxed_app();
+        script(
+            &mut app,
+            "t.names",
+            "",
+            r#"
+            import { component, hint, system, u32 } from "luna";
+            const Row = component("t.names::Row", { value: u32 });
+            const Named = component("t.names::Named", { name: hint(u32, { symbol: true }) });
+            const name = "shared." + "a.".repeat(400) + "last";
+            export function load() {
+              system({ name: "t.names.parallel", parallel: true, query: { read: [Row] }, writes: [Named], run(r) {
+                r.insert(r.entity(0), Named, { name });
+              }});
+            }
+            "#,
+        )
+        .unwrap();
+        let row = id(&app, "t.names::Row");
+        for _ in 0..40_000 {
+            app.registry.spawn_raw(&[(row, &0u32.to_ne_bytes())]).unwrap();
+        }
+        app.update();
+        assert_eq!(state(&app, "t.names"), Some(ModuleState::Enabled), "{}", error(&mut app, "t.names"));
+        assert_eq!(luna_script::testing::replicas("t.names"), 4);
+        let name = format!("shared.{}last", "a.".repeat(400));
+        assert!(app.registry.symbol(&name).is_some());
+    });
 }
 
 /// Runs `test` of this binary alone in a process of its own with `LUNA_TEST_CHILD` set: what

@@ -10,12 +10,11 @@ A named input action, driven by the bindings in its `BINDINGS` blob and updated 
 ```eval
 import { blob } from "luna";
 import { Action, ActionSet } from "luna.platform";
-import { Hierarchy } from "luna.core";
 const bindings = blob("luna-platform-module::bindings");
 const actions = {};
 for (const e of luna.registry.query(Action)) {
   const a = luna.registry.get(e, Action);
-  const parent = luna.registry.get(e, Hierarchy)?.parent;
+  const parent = luna.registry.parent(e);
   const set = parent ? luna.registry.get(parent, ActionSet) : undefined;
   actions[luna.registry.symbolName(a.name)] = {
     set: set && luna.registry.symbolName(set.name),
