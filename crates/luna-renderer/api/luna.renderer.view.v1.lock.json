@@ -1,0 +1,56 @@
+{
+  "api": {
+    "minor": 0,
+    "name": "luna.renderer.view.v1"
+  },
+  "functions": [
+    {
+      "input": {
+        "align": 8,
+        "fields": [
+          {
+            "count": 1,
+            "kind": "entity",
+            "name": "camera",
+            "offset": 0
+          },
+          {
+            "count": 2,
+            "kind": "f32",
+            "name": "point",
+            "offset": 8
+          }
+        ],
+        "name": "luna-renderer::CameraRayInput",
+        "size": 16
+      },
+      "name": "ray",
+      "output": {
+        "align": 4,
+        "fields": [
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "origin",
+            "offset": 0
+          },
+          {
+            "count": 3,
+            "kind": "f32",
+            "name": "direction",
+            "offset": 12
+          }
+        ],
+        "name": "luna-renderer::CameraRay",
+        "size": 24
+      },
+      "since": 0,
+      "status": [
+        "OK",
+        "INVALID",
+        "NOT_FOUND"
+      ],
+      "thread": "chunk"
+    }
+  ]
+}

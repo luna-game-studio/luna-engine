@@ -100,6 +100,65 @@ fn mesh_of(app: &mut App) -> luna_ecs::Entity {
 }
 
 #[test]
+fn a_chunk_api_ray_uses_the_camera_and_the_rendered_target() {
+    let app = scene();
+    let api = app.api("luna.renderer.view.v1").unwrap();
+    let cast = |point: [f32; 2]| {
+        let mut input = [0; 16];
+        input[8..12].copy_from_slice(&point[0].to_ne_bytes());
+        input[12..16].copy_from_slice(&point[1].to_ne_bytes());
+        let mut output = [0; 24];
+        let status = api.call_raw(
+            0,
+            luna_app::ApiRegistry::Chunk(&app.registry),
+            &input,
+            &mut output,
+        );
+        assert_eq!(status, 0);
+        std::array::from_fn::<_, 6, _>(|i| {
+            f32::from_ne_bytes(output[i * 4..i * 4 + 4].try_into().unwrap())
+        })
+    };
+    let center = cast([16.0, 12.0]);
+    assert_eq!(&center[..3], &[0.0, 0.0, 3.0]);
+    assert!(center[5] < -0.999, "{center:?}");
+    let corner = cast([1.0, 1.0]);
+    assert!(
+        corner[3] < -0.1 && corner[4] > 0.1 && corner[5] < 0.0,
+        "{corner:?}"
+    );
+}
+
+#[test]
+fn a_world_point_projects_to_the_rendered_view_in_pixels() {
+    let app = scene();
+    let api = app.api(VIEW).unwrap();
+    let project = |position: [f32; 3]| {
+        let mut input = [0; 24];
+        for (i, value) in position.into_iter().enumerate() {
+            input[8 + i * 4..12 + i * 4].copy_from_slice(&value.to_ne_bytes());
+        }
+        let mut output = [0; 8];
+        let status = api.call_raw(
+            1,
+            luna_app::ApiRegistry::Chunk(&app.registry),
+            &input,
+            &mut output,
+        );
+        let point = std::array::from_fn::<_, 2, _>(|i| {
+            f32::from_ne_bytes(output[i * 4..i * 4 + 4].try_into().unwrap())
+        });
+        (status, point)
+    };
+    assert_eq!(project([0.0; 3]), (0, [16.0, 12.0]));
+    let (status, point) = project([0.0, 1.0, 0.0]);
+    assert_eq!(status, 0);
+    assert_eq!(point[0], 16.0);
+    assert!(point[1] < 6.0, "{point:?}");
+    assert_eq!(project([0.0, 0.0, 4.0]).0, luna_abi::status::NOT_FOUND);
+}
+
+#[test]
 fn adding_a_mesh_uploads_only_that_mesh() {
     let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
     let mut app = first_frame(32, 24);

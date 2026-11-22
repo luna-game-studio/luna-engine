@@ -91,6 +91,13 @@ pub fn check_capabilities(make_app: impl Fn() -> App, module: &str) -> Result<()
 /// their access.
 pub const MAX_EXCLUSIVE_SYSTEMS: usize = 2;
 
+/// The id of a scheduled system, for tests replaying its effects through the App.
+pub fn system_id(app: &App, name: &str) -> Option<luna_ecs::SystemId> {
+    app.schedule
+        .systems()
+        .find_map(|(id, desc)| (desc.name == name).then_some(id))
+}
+
 /// Checks that `module` keeps the module contract: its name is `<owner>.<area>`, its version
 /// is semver, it loaded in the App from `make_app`, and at most [`MAX_EXCLUSIVE_SYSTEMS`]
 /// systems skip declaring their access.
