@@ -6,8 +6,6 @@ How to add anything to luna-engine: an engine feature, a game feature, a tool, a
 
 ## 1. One contract
 
-Every module, whatever language or build, has:
-
 | Part | What it is | Paradigm |
 |---|---|---|
 | Manifest | name, semver version, host ABI, entry script or library, `requires`, provided and used APIs, `grants`, `limits`, `determinism`, docs and components opened to the GPU grant. The host reads it before running code. | §10.1 |
@@ -16,7 +14,7 @@ Every module, whatever language or build, has:
 | Cache | private derived state (GPU objects, a side world, lookup tables) kept in the module instance and rebuilt from the Registry on load; code that holds only the Registry reaches it through a `luna_app::Slot` or `ModuleCache` static keyed by the Registry | §3.3 |
 | State blobs | optional bytes the module writes to its singleton on unload to continue exactly on load | §3.3 |
 | API tables | versioned function tables it provides or uses for per-frame calls | §10.3 |
-| Capabilities | JSON operations for agents and tools; at least one, plus one per mutating API entry | §15 |
+| Capabilities | optional JSON operations for agents and tools, for work eval cannot do | §15 |
 | Grants | what sandboxed code may touch beyond its own data | §10.4 |
 | Lifecycle | resolve, load, run, unload, reload; faults suspend dependents | §10.6 |
 
@@ -41,7 +39,7 @@ A **Plugin** is only a named bundle of modules enabled together (a game, a game 
 | 7 | Modules meet only through data contracts, API tables and capabilities. A module crate depends on another module crate only through its `contract` feature. | `crates/luna/tests/paradigm.rs` (`cargo metadata` check) |
 | 8 | Structural changes go through `Commands`; parallelism is row ranges inside a system. | API shape; determinism tests |
 | 9 | Simulation runs in the `Fixed` stage, uses `FixedTime` and the Registry's `Rng`, never the wall clock. | `clippy.toml` disallowed methods in simulation crates; `determinism.rs` |
-| 10 | Every feature ships capabilities named `<area>.<verb>` or `<area>.<group>.<verb>` with runnable examples. | `check_capabilities` (`check_capability_ids`) |
+| 10 | Each capability is named `<area>.<verb>` or `<area>.<group>.<verb>` and has runnable examples. | `check_capabilities` (`check_capability_ids`) |
 | 11 | Host and API surfaces are versioned by addition only. | `abi_append_only.rs`, `check_api_locks`, `header.rs` |
 
 ## 3. A static module (Rust)
@@ -262,7 +260,7 @@ export function load() {
 - `luna_script::load(&mut app, "luna.module")` or `script.load` adds the module. The runner discovers it under the project's `module_dirs`. Use `module.reload` to reload its code live.
 - Native script modules run on V8. Set `ScriptSettings.trust = 1` to apply the manifest's time and heap limits to native modules. The web build runs trusted modules in the browser's JavaScript engine.
 - Declarations are literal values (contracts, system descriptors, tables, capabilities) and callbacks touch data only through views and API wrappers (scripting §12).
-- **Determinism.** Time, randomness and the collector are gone from a script's globals (`Date`, `Math.random`, … throw). The transcendental `Math` functions differ between engines; a manifest with `determinism = "platform"` gets `luna.math`'s for `Math` (the Rust `libm`, the same bits everywhere) and its `**` and `**=` fail the load (use `Math.pow`).
+- **Determinism.** Use `FixedTime` and the Registry's `Rng` in scripts. Script modules use the same `Math` functions across engines by default. Use `Math.pow` for exponentiation. [Scripting guide](scripting.md#11-determinism)
 - **No async callbacks on the web.** The browser runs promises only after the frame, so there a `load`, `run`, capability or API entry that returns a promise faults the module. Write callbacks as plain functions.
 - A script system with `parallel: true` runs its chunks on the job pool natively, each worker thread on its own replica of the script module: its own context with its own module-level variables. So a parallel `run` writes nothing at module level (a counter or cache there would differ per thread and per thread count); what it keeps goes into components. A replica runs the module's `load` again and must register the same things in the same order, so `load` depends on nothing but its own source. On the web, parallel systems run serially.
 
@@ -497,7 +495,7 @@ Requests to enable, disable or reload modules are applied after the frame, at th
 
 - Test through a headless App: spawn entities, `app.update()` (one fixed step per update when no platform writes `Time`), read components and channels.
 - `luna_app::testing::check_module(|| make_app(), "game.spin")`: name and semver version, enabled after `make_app`, at most two exclusive systems.
-- Put `*.test.js` files beside the manifest or entry. Each `test_*` export gets `t` with `registry`, `invoke`, `api`, `update(n)`, `fixed(n)`, `assert` and `equal`. `luna_script::testing::check_script_module(make_app, dir)` runs module, docs, capability and script tests on the build's JavaScript engine and reports the source location of a failure. It compares the interpreted and compiled results, including snapshot hashes, events and faults. The `orbit.test.js` example pins a snapshot hash for `determinism = "platform"`. [Script tests](scripting.md#13-tests)
+- Put `*.test.js` files beside the manifest or entry. Each `test_*` export gets `t` with `registry`, `invoke`, `api`, `update(n)`, `fixed(n)`, `assert` and `equal`. `luna_script::testing::check_script_module(make_app, dir)` runs module, docs, capability and script tests on the build's JavaScript engine and reports the source location of a failure. It compares the interpreted and compiled results, including snapshot hashes, events and faults. The `orbit.test.js` example pins a snapshot hash across engines. [Script tests](scripting.md#13-tests)
 - `check_capabilities(|| make_app(), "game.spin")`: ids, schemas and every example run against a fresh App.
 - Run tests in debug: the access guard faults a system that touches undeclared data.
 - Reload: `reload_keeps_system_order`-style tests that disable and enable your module and compare `schedule.list`.

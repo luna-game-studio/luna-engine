@@ -1,6 +1,5 @@
-//! The demo scene's file: it is the design's example scene with the demo's asset ids, it reads
-//! into the Registry and a save gives it back with its comments, and it reads fast. The speed
-//! gates are release tests, run pinned:
+//! The design's example scene loads into the Registry, saves with asset ids and comments, and
+//! reads fast. Run the release speed gates on a pinned core.
 //! `taskset -c 2 cargo test --release -p luna-demo --test scene_text -- --ignored --nocapture`.
 
 use std::time::Instant;
@@ -12,6 +11,19 @@ use luna_demo::Looks;
 use serde_json::json;
 
 const SCENE: &str = include_str!("../assets/demo.scene");
+const SCENE_ASSETS: [(&str, &str); 3] = [
+    ("sphere.lvgm", "kna1gt9a62"),
+    ("cube.lvgm", "14xjzccnr6"),
+    ("checker.png", "7n6g68cgg2"),
+];
+
+fn saved_scene() -> String {
+    let mut text = SCENE.to_string();
+    for (path, id) in SCENE_ASSETS {
+        text = text.replace(&format!("\"@{path}\""), &format!("\"@{path}#{id}\""));
+    }
+    text
+}
 
 fn demo() -> App {
     luna_demo::app(RendererConfig {
@@ -89,12 +101,10 @@ fn the_demo_scene_and_its_descriptions_are_the_examples() {
 #[test]
 fn the_demo_assets_have_the_ids_of_their_descriptions() {
     let app = demo();
-    for (path, id) in [
-        ("sphere.lvgm", "kna1gt9a62"),
-        ("cube.lvgm", "14xjzccnr6"),
-        ("checker.png", "7n6g68cgg2"),
-        ("fonts/Inter_Regular.woff2", "dft8zxpkbx"),
-    ] {
+    for (path, id) in SCENE_ASSETS
+        .into_iter()
+        .chain([("fonts/Inter_Regular.woff2", "dft8zxpkbx")])
+    {
         let asset = luna::luna_scene::find_path(&app.registry, path).unwrap();
         let held = app
             .registry
@@ -105,7 +115,7 @@ fn the_demo_assets_have_the_ids_of_their_descriptions() {
 }
 
 #[test]
-fn text_to_binary_to_text_gives_the_same_text() {
+fn saving_the_demo_scene_adds_ids_and_keeps_its_comments() {
     let (mut app, dir) = demo_in("same");
     let root = root(&mut app);
     let args = json!({ "root": root.to_bits(), "path": "demo.scene" });
@@ -113,8 +123,9 @@ fn text_to_binary_to_text_gives_the_same_text() {
     assert_eq!(out, json!({ "path": "demo.scene", "id": "4nqfxpn5nv" }));
     let saved = std::fs::read_to_string(dir.join("demo.scene")).unwrap();
     assert_eq!(
-        saved, SCENE,
-        "a save as an edit keeps the file, comments and all"
+        saved,
+        saved_scene(),
+        "a save adds ids and keeps the rest of the file"
     );
 }
 
@@ -159,7 +170,7 @@ fn a_registry_save_of_the_demo_scene_as_an_edit_stays_within_its_gate() {
     });
     assert_eq!(
         std::fs::read_to_string(dir.join("demo.scene")).unwrap(),
-        SCENE
+        saved_scene()
     );
     println!("a Registry save of the demo scene as an edit takes {best:.1} us");
     assert!(

@@ -61,7 +61,7 @@ impl Edit {
         }
     }
 
-    /// Sets the value at `path`: a key at each step, or an entry's index in an array of tables.
+    /// Sets the value at `path`, following keys or array indices to its table.
     /// A new key goes at the end of its table.
     pub fn set(&mut self, path: &[&str], item: &Item) -> Result<(), String> {
         let (last, parents) = path.split_last().ok_or("an empty path")?;
@@ -131,7 +131,7 @@ impl Edit {
 fn walk<'a>(mut item: &'a mut TItem, path: &[&str]) -> Result<&'a mut TItem, String> {
     for step in path {
         item = match step.parse::<usize>() {
-            Ok(i) if item.is_array_of_tables() => item.get_mut(i),
+            Ok(i) if item.is_array_of_tables() || item.is_array() => item.get_mut(i),
             _ => item.get_mut(*step),
         }
         .ok_or_else(|| format!("the file has no `{}`", path.join(".")))?;
@@ -216,6 +216,21 @@ fn edit(old: &mut TItem, key: &str, new: &Item, at: At, w: Width) {
     if let Some(v) = old.as_value()
         && same(v, &new.value, w)
     {
+        return;
+    }
+    if let (Some(a), Value::Array(n)) = (old.as_array_mut(), &new.value)
+        && a.len() == n.len()
+        && a.iter().all(TValue::is_str)
+        && n.iter().all(|item| item.as_str().is_some())
+    {
+        for (old, item) in a.iter_mut().zip(n) {
+            let text = item.as_str().unwrap();
+            if old.as_str() != Some(text) {
+                let mut value = TValue::from(text);
+                *value.decor_mut() = old.decor().clone();
+                *old = value;
+            }
+        }
         return;
     }
     let mut fresh = fresh(key, new, at, w);

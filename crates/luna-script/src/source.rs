@@ -117,8 +117,7 @@ pub(crate) struct Program {
     pub(crate) maps_read: Vec<String>,
     /// The module's files as written, by path, in the order they were read.
     pub(crate) sources: Vec<(String, String)>,
-    /// `Math`'s transcendental functions are `luna.math`'s: its module's manifest says
-    /// `determinism = "platform"`, or the module ships compiled.
+    /// `Math` uses `luna.math` when the module has platform determinism or ships compiled.
     pub(crate) platform: bool,
     /// The module ships compiled: `**` is `Math.pow`.
     compiled: bool,

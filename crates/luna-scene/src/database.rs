@@ -1269,31 +1269,41 @@ pub(crate) fn stat_of(root: &str, path: &str) -> Option<(u64, u64)> {
     index::stat(&Path::new(root).join(path))
 }
 
-/// Points the asset references of model `item` (every string that is `@path#id`) at the paths
-/// where the project has their assets now.
-fn refresh_model(db: &Database, item: &mut Item) {
+/// Fills ids in an asset reference or array of references. Model saves also refresh path
+/// hints. Returns whether the value changed.
+pub(crate) fn refresh_reference(db: &Database, item: &mut Item, refresh_path: bool) -> bool {
     use luna_data::Value;
     match &mut item.value {
-        Value::String(s) => {
-            if let Ok(Reference::Asset {
-                path,
-                id: Some(id),
-                part,
-            }) = Reference::parse(s)
-                && let Some(now) = db.path_of(id.bits()).filter(|now| *now != path)
-                && let Ok(r) = Reference::asset(now, Some(id), part.as_deref())
-            {
-                *s = r.to_string();
+        Value::String(text) => {
+            let Ok(Reference::Asset { path, id, part }) = Reference::parse(text) else {
+                return false;
+            };
+            let Some(resolved) = id.or_else(|| {
+                normalize(&path)
+                    .ok()
+                    .and_then(|p| db.id_of(&p))
+                    .and_then(luna_data::AssetId::from_bits)
+            }) else {
+                return false;
+            };
+            let now = if refresh_path {
+                db.path_of(resolved.bits()).unwrap_or(&path)
+            } else {
+                &path
+            };
+            if id == Some(resolved) && now == path {
+                return false;
             }
+            let Ok(reference) = Reference::asset(now, Some(resolved), part.as_deref()) else {
+                return false;
+            };
+            *text = reference.to_string();
+            true
         }
-        Value::Array(a) => a.iter_mut().for_each(|x| refresh_model(db, x)),
-        Value::Table(t) => {
-            let keys: Vec<String> = t.iter().map(|(k, _)| k.name.clone()).collect();
-            for k in keys {
-                refresh_model(db, t.get_mut(&k).unwrap());
-            }
-        }
-        _ => {}
+        Value::Array(items) => items.iter_mut().fold(false, |changed, item| {
+            refresh_reference(db, item, refresh_path) | changed
+        }),
+        _ => false,
     }
 }
 
@@ -1315,7 +1325,7 @@ fn id_of_file(file: &Item) -> Option<u64> {
 /// Writes entity file `file` (the model of a scene or data asset) as `path`, a
 /// `<name>.<kind>` of the project whose kind its kind table must have, and returns the path
 /// and the id it has: the id of the file it replaces, else the model's unless another file has
-/// it, else a new one. References get the paths where the project has their assets now. An
+/// it, else a new one. References get ids and the paths where the project has their assets now. An
 /// existing file is edited: what did not change stays byte for byte, comments included; a new
 /// one is written in the canonical layout.
 pub(crate) fn save_entity(
@@ -1337,11 +1347,13 @@ pub(crate) fn save_entity(
         .and_then(|t| parse_toml(t).ok())
         .as_ref()
         .and_then(id_of_file);
-    refresh_model(&d, &mut file);
     let id = choose_id(&d, &path, old_id, id_of_file(&file));
     let luna_data::Value::Table(top) = &mut file.value else {
         unreachable!("checked to be a table")
     };
+    crate::text::edit_asset_fields(registry, &kind, top, |_, item| {
+        refresh_reference(&d, item, true);
+    });
     let kind_table = top.get_mut(&kind).unwrap();
     let luna_data::Value::Table(t) = &mut kind_table.value else {
         unreachable!("checked to be a table")
