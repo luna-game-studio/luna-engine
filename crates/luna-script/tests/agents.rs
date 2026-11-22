@@ -323,6 +323,58 @@ fn eval_spawns_reads_back_and_returns_json() {
 }
 
 #[test]
+fn eval_imports_the_current_layout_after_a_component_migrates() {
+    let mut app = eval_app();
+    data_module(&mut app, "t.data");
+    let entity = spawn(&mut app, &[("t.data::N", &7u32.to_ne_bytes())]);
+    let code = r#"
+        import { N } from "t.data";
+        return luna.registry.get(args.entity, N);
+    "#;
+    let args = json!({ "args": { "entity": entity.to_bits() } });
+    let first = eval_with(&mut app, code, args.clone()).unwrap();
+    assert_eq!(first["value"], json!({ "value": 7 }));
+
+    let descriptor = json!({
+        "name": "t.data::N", "align": 4, "size": 8,
+        "fields": [
+            { "name": "extra", "kind": "u32", "offset": 0, "count": 1 },
+            { "name": "value", "kind": "u32", "offset": 4, "count": 1 }
+        ]
+    });
+    let descriptor = luna_app::reflect::parse_descriptor(&descriptor).unwrap();
+    app.registry.migrate_component(descriptor).unwrap();
+
+    let next = eval_with(&mut app, code, args).unwrap();
+    assert_eq!(next["value"], json!({ "value": 7, "extra": 0 }));
+}
+
+#[test]
+fn eval_imports_named_exports_and_full_contract_namespaces() {
+    let mut app = eval_app();
+    data_module(&mut app, "t.data");
+    let named = eval(
+        &mut app,
+        r#"
+        import { N as Input } from "t.data";
+        import { Out } from "t.data";
+        return [Input.name, Out.name];
+    "#,
+    )
+    .unwrap();
+    assert_eq!(named["value"], json!(["t.data::N", "t.data::Out"]));
+    let namespace = eval(
+        &mut app,
+        r#"
+        import * as Data from "t.data";
+        return Object.keys(Data);
+    "#,
+    )
+    .unwrap();
+    assert_eq!(namespace["value"], json!(["Man", "N", "Out"]));
+}
+
+#[test]
 fn eval_calls_an_api_table_and_a_capability() {
     let mut app = eval_app();
     app.add_module(Math).unwrap();
@@ -522,6 +574,68 @@ fn script_eval_runs_javascript() {
 }
 
 #[test]
+fn each_eval_starts_with_fresh_globals_and_prototypes() {
+    let mut app = eval_app();
+    let code = r#"
+        if (args.write) {
+            globalThis.marker = 1;
+            Object.prototype.marker = 2;
+        }
+        return [globalThis.marker ?? null, ({}).marker ?? null];
+    "#;
+    let first = eval_with(&mut app, code, json!({ "args": { "write": true } })).unwrap();
+    assert_eq!(first["value"], json!([1, 2]));
+    let second = eval_with(&mut app, code, json!({ "args": { "write": false } })).unwrap();
+    assert_eq!(second["value"], json!([null, null]));
+}
+
+#[test]
+fn eval_disables_clocks_and_shared_memory_globals() {
+    let mut app = eval_app();
+    let code = r#"
+        return args.map(name => {
+            try { return typeof globalThis[name]; }
+            catch (e) { return e.name; }
+        });
+    "#;
+    let names = [
+        "Date",
+        "Temporal",
+        "performance",
+        "Atomics",
+        "SharedArrayBuffer",
+    ];
+    let out = eval_with(&mut app, code, json!({ "args": names })).unwrap();
+    assert_eq!(out["value"], json!(vec!["ReferenceError"; names.len()]));
+}
+
+#[test]
+fn a_failed_eval_leaves_no_microtasks_for_the_next_eval() {
+    let mut app = eval_app();
+    data_module(&mut app, "t.data");
+    let entity = spawn(&mut app, &[("t.data::N", &[0; 4])]);
+    let code = r#"
+        import { N } from "t.data";
+        throw {
+            name: "Error",
+            get message() {
+                Promise.resolve().then(() => luna.registry.set(args.entity, N, { value: 9 }));
+                return "thrown";
+            }
+        };
+    "#;
+    let failure = eval_with(
+        &mut app,
+        code,
+        json!({ "args": { "entity": entity.to_bits() } }),
+    )
+    .unwrap_err();
+    assert_eq!(failure.status(), status::PANIC, "{failure}");
+    assert_eq!(eval(&mut app, "return 1").unwrap()["value"], 1);
+    assert_eq!(u32_of(&app, entity, "t.data::N"), Some(0));
+}
+
+#[test]
 fn script_eval_with_typescript_syntax_is_a_syntax_error() {
     let mut app = eval_app();
     let r = eval(&mut app, "\nlet a: number = 1;\nreturn a;").unwrap_err();
@@ -598,6 +712,17 @@ fn an_eval_workload_that_exceeds_its_heap_returns_limit() {
     let r = eval_with(&mut app, code, json!({ "memory_mb": 8 })).unwrap_err();
     assert_eq!(r.status(), status::LIMIT, "{r}");
     assert!(r.message().contains("out of memory"), "{r}");
+    assert_eq!(eval(&mut app, "return 3").unwrap()["value"], 3);
+}
+
+#[test]
+fn an_eval_recovers_after_exceeding_its_default_heap_limit() {
+    let mut app = eval_app();
+    assert_eq!(eval(&mut app, "return 1").unwrap()["value"], 1);
+    let code = "return Array.from({ length: 128 }, (_, page) => Array(128000).fill(page + 0.5));";
+    let r = eval(&mut app, code).unwrap_err();
+    assert_eq!(r.status(), status::LIMIT, "{r}");
+    assert!(r.message().contains("64 MiB"), "{r}");
     assert_eq!(eval(&mut app, "return 3").unwrap()["value"], 3);
 }
 
