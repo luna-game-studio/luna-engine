@@ -183,7 +183,9 @@ export interface ChannelHandle<V = any, W = any> extends ComponentHandle<V, W> {
 /** Events read from a channel: the record's accessors by event index (`value(i)`), and each
  *  event's header. */
 export type Events<V> = {
-  [P in keyof V & string]: V[P] extends readonly (infer T)[]
+  [P in keyof V & string]: string extends keyof V
+    ? (i: number, k?: number) => V[P]
+    : V[P] extends readonly (infer T)[]
     ? (i: number, k: number) => T
     : (i: number) => V[P];
 } & {
@@ -298,7 +300,8 @@ export declare function fromUtf8(bytes: Uint8Array): string;
 
 /** Entity and event operations shared by scripts. Registry writes apply after a system's last
  *  chunk, after a successful capability or exclusive API call, or at once in eval and tests.
- *  Record fields marked as Symbols use names. */
+ *  Record fields marked as Symbols use names. An unset or unresolved Symbol reads as "".
+ */
 export interface Registry {
   /** Component `h` of entity `e`, or undefined if it has none. */
   get<V>(e: Entity, h: ComponentHandle<V>): V | undefined;

@@ -64,6 +64,27 @@ fn at(hay: &str, needle: &str) -> usize {
 }
 
 #[test]
+fn a_tag_name_with_a_lone_surrogate_runs_interpreted() {
+    let check = |tag: &str| {
+        compile(&system(
+            "{ write: [U] }",
+            &format!(
+                r#"
+                const u = chunk.write(U);
+                for (let i = 0; i < chunk.len; i++) {{
+                  if (chunk.hasTag(chunk.entity(i), "{tag}")) u.setA(i, 1);
+                }}"#,
+            ),
+        ))
+    };
+    let rust = compiled(&check(r"\uD83D\uDE00"), STEP);
+    assert!(rust.contains("has_tag"), "{rust}");
+    let (reason, text) = interpreted(&check(r"\uD800"), STEP);
+    assert_eq!(reason, Reason::Construct, "{text}");
+    assert!(text.contains("lone surrogate"), "{text}");
+}
+
+#[test]
 fn a_loop_index_below_chunk_len_is_an_integer_and_its_row_reads_have_no_bounds_check() {
     let out = compile(&system(
         "{ write: [P] }",

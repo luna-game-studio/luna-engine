@@ -24,8 +24,8 @@ fn deferred_records_intern_names_and_patch_only_the_named_fields() {
         .unwrap();
     let mut cursor = world.channel_cursor(channel);
     let mut cmds = world.commands();
-    let north = cmds.intern_when_applied("gate.north");
-    let south = cmds.intern_when_applied("gate.south");
+    let north = cmds.intern_when_applied("gate.north", None);
+    let south = cmds.intern_when_applied("gate.south", None);
     let row: Vec<u8> = [north.0, south.0, 99]
         .into_iter()
         .flat_map(u32::to_ne_bytes)

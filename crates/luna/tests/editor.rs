@@ -74,6 +74,34 @@ fn eval(app: &mut App, code: &str, args: Value) -> Value {
         .clone()
 }
 
+#[test]
+fn script_eval_reads_the_symbols_of_a_file_backed_asset() {
+    let (mut app, _) = fixture_with(
+        "asset-symbols",
+        &[("other.scene", "[scene]\nid = \"6jcsb9g1a3\"\n")],
+    );
+    let asset = luna::luna_scene::load_path(&mut app.registry, "other.scene").unwrap();
+    assert_eq!(
+        app.registry
+            .get::<luna::luna_scene::Asset>(asset)
+            .unwrap()
+            .importer,
+        u32::MAX
+    );
+    assert_eq!(
+        eval(
+            &mut app,
+            r#"
+            import { Asset } from "luna.assets";
+            const { kind, importer } = luna.registry.get(args, Asset);
+            return [kind, importer];
+            "#,
+            json!(asset.to_bits()),
+        ),
+        json!(["scene", ""]),
+    );
+}
+
 fn selection(app: &mut App) -> u64 {
     eval(
         app,

@@ -233,13 +233,13 @@ export function load() {
     },
   });
   capability({ id: "turret.fire", effects: "mutating", summary: "Fires a turret now.",
-    args: { turret: "entity" } }, (cx, args) => { /* exclusive class: cx.registry, cx.api */ });
+    args: { turret: "entity" } }, (cx, args) => { /* exclusive class: cx.get, cx.set, cx.api */ });
 }
 ```
 
 ### 5.3 Data: components, channels, blobs, singletons, symbols
 
-- **Field types** are the descriptor kinds: `u8 u16 u32 i8 i16 i32 f32 f64 bool entity u64 i64`, each optionally an array (`array(f32, 3)`). Numbers are JS numbers; `u64` and `i64` are `BigInt`; `entity` is a number, exact because entity bits stay below 2^53 (paradigm §4).
+- **Field types** are the descriptor kinds: `u8 u16 u32 i8 i16 i32 f32 f64 bool entity u64 i64`, each optionally an array (`array(f32, 3)`). Numbers are JS numbers; `u64` and `i64` are `BigInt`; `entity` is a number, exact because entity bits stay below 2^53 (paradigm §4). Symbol fields use names in component records and events, with an empty string for an unset or unresolved Symbol. Chunk columns use their numeric ids.
 - **Layout.** `component()` lays fields out in declaration order with C alignment rules and builds the descriptor (name, size, align, fields, `default`, `flags`: `output`, `transient`, `rollback`) registered through the same JSON path as `register_component`. Names follow paradigm §17 (`<module>::<Type>`), and the module's manifest `contract` lists them.
 - `component()` returns a **handle**: the descriptor, the id once registered and the generated view class. Registering a name another module owns with a different layout is `CONFLICT`; the owner's own changed layout migrates by field name on reload (paradigm §10.7).
 - `channel(name, fields, { capacity, payloadBytes })` registers a channel; `blob(name)` a blob name; `singleton(name)` resolves a singleton entity at load (creating it) or in a chunk (finding it); `symbol(name)` interns, `symbolName(id)` resolves.

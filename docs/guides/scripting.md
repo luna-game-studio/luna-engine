@@ -112,7 +112,7 @@ Names follow `<module>::<Type>`; no file lists them again. A script can register
 
 `singleton(name)` creates or finds the module's singleton entity (created in `load` and in capabilities, found in a chunk). `blob(name)` names a blob. `utf8` and `fromUtf8` turn text into blob bytes and back.
 
-Fields declared with `hint(u32, { symbol: true })` use strings in component records and events. A new name is interned with the write. Chunk columns and numeric API records use IDs. Use `symbol(name)` during load to intern an ID for a column, and `symbolName(id)` to read its name. A Symbol field's stored default is an ID, where 0 is the empty name.
+Fields declared with `hint(u32, { symbol: true })` use strings in component records and events. A new name is interned with the write. An unset or unresolved Symbol reads as an empty string. Chunk columns and numeric API records use IDs. Use `symbol(name)` during load to intern an ID for a column, and `symbolName(id)` to read its name. A Symbol field's stored default is an ID, where 0 is the empty name.
 
 ## 5. Systems and chunks
 

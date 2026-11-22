@@ -11,6 +11,12 @@ use crate::{
 /// Reads a bundle from its recorded bytes, remaps its entity fields and inserts it.
 type InsertFn = unsafe fn(&mut Registry, Entity, *const MaybeUninit<u8>, &[Entity]);
 type EditFn = Box<dyn FnOnce(&mut Registry, Entity) + Send>;
+type BeforeIntern = Box<dyn FnOnce(&Registry) + Send>;
+
+struct PendingSymbol {
+    index: u32,
+    before_intern: Option<BeforeIntern>,
+}
 
 /// One recorded command. Byte ranges (`at`, `len`) point into the buffer's `bytes`.
 enum Op {
@@ -73,7 +79,7 @@ pub struct Commands {
     ops: Vec<Op>,
     bytes: Vec<MaybeUninit<u8>>,
     parts: Vec<(ComponentId, u32)>,
-    symbols: HashMap<String, u32>,
+    symbols: HashMap<String, PendingSymbol>,
     edits: Vec<EditFn>,
     /// `None` in a parallel buffer, which hands out provisional ids instead.
     alloc: Option<Arc<Allocator>>,
@@ -135,16 +141,28 @@ impl Commands {
     pub fn pending_symbol(&self, name: &str) -> Option<Symbol> {
         self.symbols
             .get(name)
-            .map(|&index| Symbol(Symbol::PROVISIONAL | index))
+            .map(|p| Symbol(Symbol::PROVISIONAL | p.index))
     }
 
     /// A provisional symbol for use in this buffer's raw records. When applied, the names
     /// are interned in recording order and their real ids replace the provisional ones.
-    pub fn intern_when_applied(&mut self, name: &str) -> Symbol {
+    /// `before_intern` runs once for this buffer before the name is interned. If the buffer
+    /// is discarded, the callback is dropped with it.
+    pub fn intern_when_applied(
+        &mut self,
+        name: &str,
+        before_intern: Option<BeforeIntern>,
+    ) -> Symbol {
         let index = self.symbols.len() as u32;
         assert!(index < Symbol::PROVISIONAL, "too many provisional symbols");
-        let index = self.symbols.entry(name.to_string()).or_insert(index);
-        Symbol(Symbol::PROVISIONAL | *index)
+        let pending = self
+            .symbols
+            .entry(name.to_string())
+            .or_insert(PendingSymbol {
+                index,
+                before_intern,
+            });
+        Symbol(Symbol::PROVISIONAL | pending.index)
     }
 
     pub fn insert<B: Bundle>(&mut self, e: Entity, bundle: B) {
@@ -308,11 +326,20 @@ impl Commands {
 
     /// Applies and drains the ops.
     fn run(&mut self, registry: &mut Registry, ids: &[Entity]) {
+        if self.ops.is_empty() {
+            self.symbols.clear();
+            return;
+        }
         let mut names: Vec<_> = self.symbols.drain().collect();
-        names.sort_unstable_by_key(|&(_, index)| index);
+        names.sort_unstable_by_key(|(_, p)| p.index);
         let symbols: Vec<_> = names
-            .iter()
-            .map(|(name, _)| registry.intern(name))
+            .into_iter()
+            .map(|(name, pending)| {
+                if let Some(before_intern) = pending.before_intern {
+                    before_intern(registry);
+                }
+                registry.intern(&name)
+            })
             .collect();
         let real = |e: Entity| real_id(e, ids);
         let base = self.bytes.as_mut_ptr();

@@ -359,6 +359,9 @@ fn the_generated_declarations_compile_with_tsc() {
           const r1: string | undefined = r0;
           const column: number = chunk.read(Name).name(0);
           const event: string = r.events(Sig).names(0, 1);
+          const reflected = r.events("test::Sig");
+          reflected.name(0);
+          reflected.names(0, 1);
           r.send(Sig, { names: [r1 ?? "", event] });
           r.set(1, Name, { name: "named" });
           // @ts-expect-error numeric IDs belong to chunk columns

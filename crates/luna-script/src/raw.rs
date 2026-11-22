@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::marker::PhantomData;
-use std::sync::atomic::{AtomicPtr, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use luna_abi::status;
@@ -161,7 +161,7 @@ pub(crate) struct Shared {
     pub(crate) rust: Mutex<Vec<u32>>,
     /// For a sandboxed module, the bytes the names it may still add to the Registry may take,
     /// shared with its replicas.
-    names: Option<Arc<AtomicUsize>>,
+    names: Option<Arc<Mutex<NameBudget>>>,
     /// Whether the module may compile strings with a function constructor.
     pub(crate) strings: bool,
     /// The `luna.i18n` language the module's load saw, which its replicas' loads see.
@@ -180,7 +180,7 @@ impl Shared {
             module: module.to_string(),
             invoke,
             strings,
-            names: sandboxed.then(|| Arc::new(AtomicUsize::new(NAME_BYTES))),
+            names: sandboxed.then(|| Arc::new(Mutex::new(NameBudget::new()))),
             ..Shared::default()
         }
     }
@@ -208,36 +208,27 @@ impl Shared {
         }
     }
 
-    /// The bytes the names the module added since the last call take, for its engine to
-    /// charge.
-    /// Lets `name` into the Registry that `sc` changes, where it adds `size` of that Registry:
-    /// refused past [`MAX_NAME`] bytes, and for a sandboxed module past what is left of its
-    /// [`NAME_BYTES`]. What it adds is kept for the engine to charge.
-    fn name(
-        &self,
-        sc: &mut Scope,
-        name: &str,
-        size: impl FnOnce(&Registry) -> usize,
-    ) -> Result<(), Fail> {
+    /// Charges a blob name that will be registered by this call.
+    fn blob_name(&self, sc: &mut Scope, name: &str) -> Result<(), Fail> {
         valid_name(name)?;
-        if !matches!(sc, Scope::Load { .. } | Scope::Invoke { .. }) {
-            return Ok(());
+        if let Some(budget) = &self.names
+            && matches!(sc, Scope::Load { .. } | Scope::Invoke { .. })
+            && sc.reader().blob_id(name).is_none()
+        {
+            budget.lock().unwrap().take(luna_ecs::name_size(name))?;
         }
-        self.charge_names(size(sc.reader()))
+        Ok(())
     }
 
-    fn charge_names(&self, size: usize) -> Result<(), Fail> {
-        if let Some(left) = &self.names {
-            let room = left.try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
-                left.checked_sub(size)
-            });
-            if room.is_err() {
-                let why = format!(
-                    "the names the module added to the Registry would take more than {} KiB",
-                    NAME_BYTES / 1024
-                );
-                return Err((status::LIMIT, why));
-            }
+    /// Charges a symbol that the next operation interns immediately.
+    fn intern_name(&self, sc: &mut Scope, name: &str) -> Result<(), Fail> {
+        valid_name(name)?;
+        if let Some(budget) = &self.names
+            && matches!(sc, Scope::Load { .. } | Scope::Invoke { .. })
+            && !sc.is_tooling()
+        {
+            let registry = sc.reader();
+            NameReservation::new(budget, registry, name)?.commit(registry);
         }
         Ok(())
     }
@@ -247,13 +238,19 @@ impl Shared {
         if let Some(symbol) = sc.reader().symbol(name) {
             return Ok(f64::from(symbol.0));
         }
-        let size = sc.reader().intern_size(name);
-        let cmds = sc.cmds("writing a symbol name")?;
-        if let Some(symbol) = cmds.pending_symbol(name) {
+        let what = "writing a symbol name";
+        if let Some(symbol) = sc.cmds(what)?.pending_symbol(name) {
             return Ok(f64::from(symbol.0));
         }
-        self.charge_names(size)?;
-        Ok(f64::from(cmds.intern_when_applied(name).0))
+        let before_intern = if let Some(budget) = &self.names {
+            let reservation = NameReservation::new(budget, sc.reader(), name)?;
+            Some(Box::new(move |registry: &Registry| reservation.commit(registry)) as Box<_>)
+        } else {
+            None
+        };
+        Ok(f64::from(
+            sc.cmds(what)?.intern_when_applied(name, before_intern).0,
+        ))
     }
 
     /// The state of a replica of the same module: the same module name, grants and tables.
@@ -1549,6 +1546,101 @@ fn valid_name(name: &str) -> Result<(), Fail> {
 /// [`luna_ecs::name_size`]: the Registry keeps them for good.
 pub(crate) const NAME_BYTES: usize = 1 << 20;
 
+struct NameBudget {
+    left: usize,
+    pending: HashMap<String, usize>,
+}
+
+impl NameBudget {
+    fn new() -> Self {
+        Self {
+            left: NAME_BYTES,
+            pending: HashMap::new(),
+        }
+    }
+
+    fn take(&mut self, size: usize) -> Result<(), Fail> {
+        self.left = self.left.checked_sub(size).ok_or_else(|| {
+            (
+                status::LIMIT,
+                format!(
+                    "the names the module added to the Registry would take more than {} KiB",
+                    NAME_BYTES / 1024
+                ),
+            )
+        })?;
+        Ok(())
+    }
+}
+
+/// Counts newly required names once across deferred writes, even when they share a prefix
+/// or run in separate chunks. Applying deducts the bytes actually added. Dropping a buffer
+/// releases its pending names.
+struct NameReservation {
+    budget: Arc<Mutex<NameBudget>>,
+    name: String,
+    count: usize,
+}
+
+fn parts_of_name(name: &str) -> impl Iterator<Item = &str> + Clone {
+    std::iter::successors(Some(name), |n| n.rsplit_once('.').map(|(p, _)| p))
+}
+
+impl NameReservation {
+    fn new(budget: &Arc<Mutex<NameBudget>>, registry: &Registry, name: &str) -> Result<Self, Fail> {
+        let names = parts_of_name(name).take_while(|n| registry.symbol(n).is_none());
+        let mut state = budget.lock().unwrap();
+        let size = names
+            .clone()
+            .filter(|n| !state.pending.contains_key(*n))
+            .map(luna_ecs::name_size)
+            .sum();
+        state.take(size)?;
+        let mut count = 0;
+        for name in names {
+            if let Some(users) = state.pending.get_mut(name) {
+                *users += 1;
+            } else {
+                state.pending.insert(name.to_owned(), 1);
+            }
+            count += 1;
+        }
+        Ok(Self {
+            budget: budget.clone(),
+            name: name.to_owned(),
+            count,
+        })
+    }
+
+    fn commit(mut self, registry: &Registry) {
+        let mut state = self.budget.lock().unwrap();
+        for name in parts_of_name(&self.name).take(self.count) {
+            if state.pending.remove(name).is_some() && registry.symbol(name).is_some() {
+                state.left += luna_ecs::name_size(name);
+            }
+        }
+        self.count = 0;
+    }
+}
+
+impl Drop for NameReservation {
+    fn drop(&mut self) {
+        if self.count == 0 {
+            return;
+        }
+        let mut state = self.budget.lock().unwrap();
+        for name in parts_of_name(&self.name).take(self.count) {
+            if let Some(users) = state.pending.get_mut(name) {
+                *users -= 1;
+                if *users == 0 {
+                    state.pending.remove(name);
+                    state.left += luna_ecs::name_size(name);
+                }
+            }
+        }
+    }
+}
+
 const fn f(name: &'static str, raw: Raw, args: &'static [Kind]) -> RawFn {
     RawFn {
         name,
@@ -1708,8 +1800,7 @@ impl Shared {
             Raw::RegisterChannel => num(&|sc| sc.register_channel(a[0].text())),
             Raw::BlobId => num(&|sc| {
                 let name = a[0].text();
-                let new = |r: &Registry| r.blob_id(name).map_or(luna_ecs::name_size(name), |_| 0);
-                self.name(sc, name, new)?;
+                self.blob_name(sc, name)?;
                 sc.blob_id(name)
             }),
             Raw::FindBlob => num(&|sc| {
@@ -1720,11 +1811,11 @@ impl Shared {
                     .ok_or_else(|| (status::NOT_FOUND, format!("no blob named `{name}`")))
             }),
             Raw::Singleton => num(&|sc| {
-                self.name(sc, a[0].text(), |r| r.intern_size(a[0].text()))?;
+                self.intern_name(sc, a[0].text())?;
                 sc.singleton(a[0].text())
             }),
             Raw::SymbolIntern => num(&|sc| {
-                self.name(sc, a[0].text(), |r| r.intern_size(a[0].text()))?;
+                self.intern_name(sc, a[0].text())?;
                 sc.symbol_intern(a[0].text())
             }),
             Raw::RecordSymbol => num(&|sc| self.record_symbol(sc, a[0].text())),

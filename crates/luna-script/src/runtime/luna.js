@@ -423,7 +423,10 @@ function recordSymbol(name) {
   return check(raw.record_symbol(name));
 }
 
-const readSymbol = (get) => (row, index) => symbolName(get(row, index));
+const readSymbol = (get) => (row, index) => {
+  const text = raw.symbol_name(get(row, index));
+  return text === CODES.NOT_FOUND ? "" : check(text);
+};
 
 /** The UTF-8 bytes of `text`, for a blob (the engine has no `TextEncoder`). */
 export function utf8(text) {

@@ -4187,8 +4187,11 @@ impl<'c, 'a> Fx<'c, 'a> {
         let Expression::StringLiteral(tag) = strip(tag) else {
             return construct("calls hasTag with a computed tag name");
         };
+        let Some(tag) = tag.value_str() else {
+            return construct("calls hasTag with a tag name containing a lone surrogate");
+        };
         let entity = Box::new(self.number(entity)?);
-        let tag = tag.value_str().unwrap_or_default().to_string();
+        let tag = tag.to_string();
         let site = self.site(span.start);
         Ok(Expr::new(Ty::Bool, E::HasTag { site, entity, tag }))
     }
