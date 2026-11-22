@@ -40,7 +40,11 @@ impl Game {
     }
 
     fn frame_with(&mut self, events: Vec<InputEvent>) {
-        self.now += Duration::from_micros(16_667);
+        self.frame_after(16_667, events);
+    }
+
+    fn frame_after(&mut self, micros: u64, events: Vec<InputEvent>) {
+        self.now += Duration::from_micros(micros);
         self.time.tick(self.now);
         luna::step(
             &mut self.app,
@@ -157,6 +161,28 @@ fn arena_moves_jumps_and_reloads_through_platform_actions() {
         game.frame();
     }
     assert_eq!(game.status().ammo, RelayStatus::MAGAZINE);
+}
+
+#[test]
+fn at_a_144_hz_display_the_view_moves_and_turns_every_frame() {
+    let mut game = Game::open();
+    game.tap("Enter");
+    game.key("KeyW", true);
+    game.key("ArrowRight", true);
+    let mut last = game.camera();
+    for frame in 0..48 {
+        game.frame_after(6_944, vec![]);
+        let camera = game.camera();
+        let moved = glam::Vec3::from_array(camera.translation)
+            .distance(glam::Vec3::from_array(last.translation));
+        // 7 m/s over one 144 Hz frame is 0.049 m; a whole 60 Hz step at once is 0.117 m.
+        assert!(
+            moved > 0.01 && moved < 0.09,
+            "frame {frame} moved the view {moved:.3} m"
+        );
+        assert_ne!(camera.rotation, last.rotation, "frame {frame} kept the aim");
+        last = camera;
+    }
 }
 
 #[test]

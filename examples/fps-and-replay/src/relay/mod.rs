@@ -250,7 +250,6 @@ impl Module for RelayModule {
 #[derive(Default)]
 pub struct Input {
     pub movement: Vec2,
-    pub look: Vec2,
     pub sprint: bool,
     pub fire: bool,
     pub fire_edge: bool,
@@ -299,7 +298,6 @@ impl State {
             }
             RelayStatus::PLAY if command == Command::Pause => {
                 self.game.mode = RelayStatus::PAUSED;
-                self.input.look = Vec2::ZERO;
                 self.capture(world, false);
             }
             RelayStatus::PAUSED => match command {
@@ -441,10 +439,13 @@ impl State {
                 .and_then(|e| world.get::<luna::luna_ecs::Time>(e))
                 .map_or(1.0 / 60.0, |time| time.delta as f32)
                 .min(0.05);
-            self.input.look += Vec2::new(axis(turn_right, turn_left), axis(down, up)) * (2.7 * dt);
+            let mut look = Vec2::new(axis(turn_right, turn_left), axis(down, up)) * (2.7 * dt);
             if self.input.captured && relative.is_finite() {
-                self.input.look += relative.clamp_length_max(450.0) * 0.0022;
+                // Radians per count of raw mouse motion: 1.8 degrees per millimetre of a
+                // 800 DPI mouse, in the range shooters default to.
+                look += relative.clamp_length_max(450.0) * 0.001;
             }
+            self.game.turn(look);
             self.input.sprint = sprint.pressed != 0;
             self.input.jump |= jump.just_pressed != 0;
             self.input.fire = fire.pressed != 0;

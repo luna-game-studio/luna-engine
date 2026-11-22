@@ -239,6 +239,8 @@ pub struct Match {
     after: usize,
     trigger_armed: bool,
     movement: f32,
+    // The operator's position one fixed step earlier, which the view glides from.
+    pub previous: Vec3,
 }
 
 impl Default for Match {
@@ -256,6 +258,7 @@ impl Default for Match {
             after: 0,
             trigger_armed: false,
             movement: 0.0,
+            previous: Frame::default().pilots[0].position,
         }
     }
 }
@@ -267,6 +270,14 @@ impl Match {
         } else {
             &self.live
         }
+    }
+
+    /// Turns the operator by `look` (yaw and pitch in radians) as soon as the input arrives, so
+    /// aiming follows the display's frame rate rather than the fixed step.
+    pub fn turn(&mut self, look: Vec2) {
+        let pilot = &mut self.live.pilots[0];
+        pilot.yaw = (pilot.yaw - look.x).rem_euclid(std::f32::consts::TAU);
+        pilot.pitch = (pilot.pitch - look.y).clamp(-1.46, 1.46);
     }
 
     pub fn live_step(&self) -> bool {
@@ -311,7 +322,6 @@ impl Match {
 
     pub fn prepare(&mut self, world: &mut Registry, scene: &Scene, input: &mut Input, dt: f32) {
         if !self.live_step() {
-            input.look = Vec2::ZERO;
             input.jump = false;
             return;
         }
@@ -322,8 +332,6 @@ impl Match {
             let (velocity, jump) = if pilot.health == 0 || (i == BOSS && !self.live.boss_active) {
                 (Vec3::ZERO, 0.0)
             } else if i == 0 {
-                pilot.yaw = (pilot.yaw - input.look.x).rem_euclid(std::f32::consts::TAU);
-                pilot.pitch = (pilot.pitch - input.look.y).clamp(-1.46, 1.46);
                 let speed = if input.sprint { 10.0 } else { 7.0 };
                 let move_by = Vec3::new(input.movement.x, 0.0, -input.movement.y);
                 let velocity =
@@ -343,7 +351,6 @@ impl Match {
                 },),
             );
         }
-        input.look = Vec2::ZERO;
         input.jump = false;
     }
 
@@ -366,6 +373,7 @@ impl Match {
         } else {
             0.0
         };
+        self.previous = self.live.pilots[0].position;
         for (i, entity) in scene.bodies.iter().copied().enumerate() {
             let pilot = &mut self.live.pilots[i];
             if pilot.health > 0

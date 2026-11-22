@@ -207,9 +207,17 @@ impl Scene {
         let spectator =
             systems || game.mode == RelayStatus::READY || game.mode == RelayStatus::CLEAR;
         let view = if review { game.selected } else { 0 };
-        let pilot = record.pilots[view];
         let bob = if view == 0 { record.camera_bob } else { 0.0 };
+        let mut pilot = record.pilots[view];
         let recoil = pilot.recoil as f32 / 7.0;
+        if game.mode == RelayStatus::PLAY && view == 0 {
+            // Glide between the last two fixed steps so movement is smooth above 60 Hz.
+            let alpha = world
+                .find_singleton(luna::luna_app::CORE)
+                .and_then(|e| world.get::<luna::luna_ecs::FixedTime>(e))
+                .map_or(1.0, |t| t.alpha.clamp(0.0, 1.0) as f32);
+            pilot.position = game.previous.lerp(pilot.position, alpha);
+        }
         let eye = pilot.eye(view) + Vec3::Y * bob;
         let look = pilot.look();
         let camera = if systems {
