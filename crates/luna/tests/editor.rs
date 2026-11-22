@@ -1317,6 +1317,11 @@ fn a_failed_editor_action_replays_its_writes_and_adds_no_undo() {
     let target = named(&app, "crate").unwrap();
     load_editor(&mut app);
     load_editor(&mut replay);
+    assert!(matches!(
+        app.invoke("editor.action.submit", Value::Null),
+        Err(luna::luna_app::CapError::InvalidArgs(_))
+    ));
+    assert!(actions(&mut app).is_empty());
     let error = app
         .invoke(
             "editor.action.submit",

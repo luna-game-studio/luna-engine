@@ -58,8 +58,9 @@ export function load() {
     summary: "Change and save the selected leg's travel time with editor history.",
     effects: "mutating",
     args: { travel_seconds: "number" },
-  }, (cx, { travel_seconds }) => {
-    const next = Math.fround(travel_seconds);
+  }, (cx, args) => {
+    const seconds = args?.travel_seconds;
+    const next = typeof seconds === "number" ? Math.fround(seconds) : NaN;
     if (!Number.isFinite(next) || next <= 0) {
       throw new Status("INVALID", "Travel seconds must be finite and positive.");
     }

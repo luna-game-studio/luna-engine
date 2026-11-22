@@ -284,6 +284,11 @@ fn canal_replays_the_selected_waypoint_tool_edit_and_undo() {
         .unwrap();
     assert_eq!(leg["waypoint"]["from"], "River bend");
     assert_eq!(leg["waypoint"]["travel_seconds"], 4);
+    assert!(matches!(
+        live.app
+            .invoke("canal.waypoint.tune", json!({ "travel_seconds": "9" })),
+        Err(luna_app::CapError::InvalidArgs(_))
+    ));
     luna_app::invoke_async_from(
         &mut live.app.registry,
         "canal.waypoint.tune",

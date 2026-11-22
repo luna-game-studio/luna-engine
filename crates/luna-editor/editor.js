@@ -965,7 +965,8 @@ export function load() {
                 inverse: { type: "object" },
             },
         },
-    }, (cx, { source, action, inverse }) => {
+    }, (cx, args) => {
+        const { source, action, inverse } = args ?? {};
         if (typeof source !== "string" || !source.trim()) {
             throw new Status("INVALID", "Supply the name of the submitting tool.");
         }
