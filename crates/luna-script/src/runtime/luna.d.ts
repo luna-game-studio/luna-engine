@@ -2,6 +2,17 @@
 // scripts. The engine never type-checks. A test keeps them and `luna.js` exporting the same
 // values.
 
+declare global {
+  interface Console {
+    error(...args: unknown[]): void;
+    warn(...args: unknown[]): void;
+    log(...args: unknown[]): void;
+    info(...args: unknown[]): void;
+    debug(...args: unknown[]): void;
+  }
+  var console: Console;
+}
+
 /** An entity id: exact as a number, since entity bits stay below 2^53. */
 export type Entity = number;
 
@@ -260,7 +271,8 @@ export interface BlobHandle {
 /** The blob name `name`, registered if new. */
 export declare function blob(name: string): BlobHandle;
 
-/** The singleton entity `name`: created during load and in capabilities, found in a chunk. */
+/** The singleton entity `name`: found or created during load and in capabilities, found in a
+ *  chunk or a tooling module. */
 export declare function singleton(name: string): Entity;
 
 /** The symbol id of `name`, interned if new. */

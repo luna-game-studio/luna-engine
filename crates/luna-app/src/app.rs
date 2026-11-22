@@ -373,6 +373,16 @@ impl App {
             .collect();
         for (i, rec) in pending.iter().enumerate() {
             let name = &rec.manifest.name;
+            if rec.manifest.tooling && rec.manifest.build == Build::Static {
+                return Err(ModuleError::Denied(format!(
+                    "static module `{name}` cannot be a tooling module"
+                )));
+            }
+            if cfg!(target_arch = "wasm32") && rec.manifest.tooling {
+                return Err(ModuleError::Denied(format!(
+                    "tooling module `{name}` requires a native App"
+                )));
+            }
             if self.index(name).is_ok() || pending[..i].iter().any(|p| p.manifest.name == *name) {
                 return Err(ModuleError::Duplicate(name.clone()));
             }
