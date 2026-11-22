@@ -201,11 +201,12 @@ impl Module for ScriptHost {
                 summary: "Runs JavaScript against the engine in a fresh context and returns its \
                           value and console lines."
                     .into(),
-                description: r#"Refused (`DENIED`) until `eval` of `luna-script::ScriptSettings` on the `luna.script` singleton is 1. `code` is the JavaScript body of a function. Use `return` to give its value. Code runs between frames in a fresh context with the globals of script modules. Native eval runs on V8 and may `await` work that settles within the call. Web eval runs synchronously in the browser's script realm.
+                description: r#"Refused (`DENIED`) until `eval` of `luna-script::ScriptSettings` on the `luna.script` singleton is 1. `code` is a JavaScript function body or a function serialized with `fn.toString()`. A serialized function receives `(luna, args)`. A body uses those bindings directly and gives its value with `return`. `args` is a JSON value supplied with the request and defaults to null. Code runs between frames in a fresh context with the globals of script modules. Native eval runs on V8 and may `await` work that settles within the call. Web eval runs synchronously in the browser's script realm.
 
 It may import `luna` and the contract module of any of the App's modules (enabled, disabled or faulted, so an agent can repair a module's data before enabling it again), named after the module (`import { Transform } from "luna.scene"`), and gets `luna`:
 
-- `luna.registry`: `get(e, C)` (the fields, or undefined), `query(C, ...)` (entities with all of them; none given, every entity), `events(ch, since)`, `blob(e, b)`, `singleton(name)`, `symbol(name)`, `symbolName(id)`, and writes applied at once: `spawn([[C, values], ...])`, `insert(e, C, values)`, `set(e, C, values)` (the given fields of a component the entity has), `remove`, `despawn`, `attach`, `detach`, `setBlob`, `send(ch, record)`.
+- `luna.registry` reads with `get(e, C)` (the fields, or undefined), `query(C, ...)` (entities with every named component), `events(ch, since)`, `blob(e, b)`, `singleton(name)`, `symbol(name)` and `symbolName(id)`. `components(e)` lists the entity's full component names. `handle(name)` gives the registered component's handle and layout. Read channels and blobs by handle or full name.
+- Registry writes apply at once. Use `spawn([[C, values], ...])`, `insert(e, C, values)`, `set(e, C, values)` (the given fields of a component the entity has), `remove`, `despawn`, `attach`, `detach`, `setBlob` and `send(ch, record)`.
 - `luna.api(table)`: a wrapper over any API table an enabled module provides (its name or a contract module's constant), exclusive entries included: `luna.api("luna.physics.query.v1").raycast({ ... })`.
 - `luna.invoke(id, args)`: runs a capability and returns its result. Every area is available, including `module` and `ecs`. Recursive calls to `script.eval` return `DENIED`.
 - `luna.Status`: the error type of a failed host call.
@@ -228,7 +229,8 @@ Errors include `DENIED` when eval is off or calls itself, `INVALID` for syntax e
                 input_schema: json!({
                     "type": "object",
                     "properties": {
-                        "code": { "type": "string", "description": "The body of a JavaScript function. Native eval supports await." },
+                        "code": { "type": "string", "description": "A JavaScript function body or a serialized function. Native eval supports await." },
+                        "args": { "description": "JSON passed to the snippet as args. Defaults to null." },
                         "timeout_ms": { "type": "integer", "minimum": 1, "default": 60_000,
                                         "description": "Native V8 execution deadline in milliseconds." },
                         "memory_mb": { "type": "integer", "minimum": 1, "default": 64,
@@ -239,6 +241,7 @@ Errors include `DENIED` when eval is off or calls itself, `INVALID` for syntax e
                 output_schema: Some(json!({
                     "type": "object",
                     "properties": { "value": {}, "logs": { "type": "array", "items": { "type": "string" } } },
+                    "required": ["value", "logs"],
                 })),
                 examples: vec![
                     Example::new(
@@ -252,6 +255,13 @@ Errors include `DENIED` when eval is off or calls itself, `INVALID` for syntax e
                     Example::new(
                         json!({ "code": "import { ScriptSettings } from \"luna.script\";\nconst e = luna.registry.spawn([[ScriptSettings, { trust: 1 }]]);\nconsole.log(\"spawned\", e);\nreturn luna.registry.get(e, ScriptSettings);" }),
                         "spawn an entity and read it back",
+                    ),
+                    Example::new(
+                        json!({
+                            "code": "(luna, args) => { const r = luna.registry; return r.get(r.singleton(args.singleton), r.handle(args.component)); }",
+                            "args": { "singleton": "luna.script", "component": "luna-script::ScriptSettings" },
+                        }),
+                        "read a component named in the arguments",
                     ),
                 ],
                 docs: vec!["script.describe".into(), "op.script.agent".into()],

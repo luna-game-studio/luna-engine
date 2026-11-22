@@ -13,15 +13,17 @@ step. The App enables this debugger with `ScriptSettings.eval = 1`.
    declarations, doc summaries and eval examples; without arguments it gives the `luna` runtime
    (`EvalLuna` is what your code gets as `luna`). The declarations are the reference for names and
    types; the code you run is JavaScript.
-3. Call `script.eval` with JavaScript code: import handles from the contract modules
-   (`import { Transform } from "luna.scene"`), read and write through `luna.registry`, call tables
-   with `luna.api(name)` and capabilities in every area with `luna.invoke(id, args)`.
-   Use `return` for what you want to see. Writes apply at once. Frames run between evals.
+3. Call `script.eval` with JavaScript `code` and JSON `args`. You can import handles from contract
+   modules (`import { Transform } from "luna.scene"`) or look them up by full name with
+   `luna.registry.handle(name)`. Use `luna.registry.components(e)` to list the component names of
+   an entity. Call tables with `luna.api(name)` and capabilities in every area with
+   `luna.invoke(id, args)`. Use `return` to return a value. Writes apply at once. Frames run
+   between evals.
 4. On an error, the message names the status and the line of your code; `console.log` lines come
    back in `logs`.
 
 ## Example
 
 ```invoke
-[{"id": "script.describe", "args": {"component": "luna-script::ScriptSettings"}}, {"id": "script.eval", "args": {"code": "return luna.registry.query().length;"}}]
+[{"id": "script.describe", "args": {"component": "luna-script::ScriptSettings"}}, {"id": "script.eval", "args": {"code": "(luna, args) => { const r = luna.registry; const e = r.singleton(args.name); return { components: r.components(e), settings: r.get(e, r.handle(args.component)) }; }", "args": {"name": "luna.script", "component": "luna-script::ScriptSettings"}}}]
 ```

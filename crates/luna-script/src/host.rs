@@ -210,8 +210,9 @@ impl Host {
         scope: &mut Scope,
         entry: &str,
         test: Option<&str>,
+        args: &str,
     ) -> Result<Option<String>, Fail> {
-        self.enter(Some(scope), |e| e.script_eval(entry, test))
+        self.enter(Some(scope), |e| e.script_eval(entry, test, args))
     }
 
     /// Evaluates the entry module and calls its `load()`.
@@ -734,6 +735,25 @@ impl ScriptSystem {
     pub(crate) fn run(&mut self, registry: &mut Registry, query: &mut QueryState) {
         let host = Arc::clone(&self.host);
         if host.faulted() {
+            return;
+        }
+        if self.access.reads_all() {
+            let (dt, step) = self.clock(registry);
+            let mut cmds = registry.commands();
+            let mut scope = Scope::Chunk {
+                access: &self.access,
+                registry,
+                cmds: &mut cmds,
+                violation: None,
+            };
+            let r = host.enter(Some(&mut scope), |e| e.run_reader(self.index, dt, step));
+            let Scope::Chunk { violation, .. } = scope else {
+                unreachable!();
+            };
+            match failed(r, violation) {
+                Some(f) => host.fault(f),
+                None => cmds.apply(registry),
+            }
             return;
         }
         if let Some(library) = host.library.get()

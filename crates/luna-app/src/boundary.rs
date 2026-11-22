@@ -139,6 +139,7 @@ pub const WRITE: u8 = 2;
 /// What a system's chunks may read, write and send to, built once per system from the Registry's
 /// registrations and the system's declaration. Ids registered after it are unknown.
 pub struct SystemAccess {
+    reads_all: bool,
     /// Size and access bits of every registered component, by id.
     pub(crate) components: Vec<(u32, u8)>,
     /// Record size, payload bound and access bits (`WRITE` is sending) of every channel, by id.
@@ -156,8 +157,15 @@ impl SystemAccess {
 
     /// Grants what `desc` declares, or everything if `all`.
     pub(crate) fn with(registry: &Registry, desc: &SystemDesc, all: bool) -> SystemAccess {
-        let base = if all { READ | WRITE } else { 0 };
+        let base = if all {
+            READ | WRITE
+        } else if desc.reads_all {
+            READ
+        } else {
+            0
+        };
         let mut l = SystemAccess {
+            reads_all: desc.reads_all,
             components: registry.components().map(|(_, d)| (d.size, base)).collect(),
             channels: (0..)
                 .map_while(|i| registry.channel_desc(ChannelId(i)))
@@ -199,6 +207,11 @@ impl SystemAccess {
             }
         }
         l
+    }
+
+    /// True if the system may read every registered type, including registrations since load.
+    pub fn reads_all(&self) -> bool {
+        self.reads_all
     }
 
     /// `NOT_FOUND` for an unregistered id, `DENIED` without the access `need`.

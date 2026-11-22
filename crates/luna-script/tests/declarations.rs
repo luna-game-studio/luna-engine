@@ -89,7 +89,6 @@ fn describe_returns_the_declarations_of_luna_physics_query() {
     app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(luna_physics_module::PhysicsModule::default())
         .unwrap();
-
     let d = app
         .invoke("script.describe", json!({ "api": "luna.physics.query.v1" }))
         .unwrap();
@@ -304,6 +303,8 @@ fn the_generated_declarations_compile_with_tsc() {
     app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(luna_physics_module::PhysicsModule::default())
         .unwrap();
+    app.add_module(luna_ui::UiModule::default()).unwrap();
+    luna_ui::define_kind(&mut app.registry, "test-widget", "Control").unwrap();
     let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("declarations-tsc");
     let _ = std::fs::remove_dir_all(&dir);
     let files = luna_script::declarations(&mut app);
@@ -329,6 +330,35 @@ fn the_generated_declarations_compile_with_tsc() {
         (out.status.success(), said.into_owned())
     };
     let (passed, said) = check(&declared);
+    assert!(passed, "{said}");
+    assert!(declared.iter().any(|file| file == "capabilities.d.ts"));
+    let script = r#"
+        import type { EvalLuna, LayoutDesc, UiKind, UiEventKind } from "luna";
+        import type { Capabilities } from "capabilities";
+        import { system } from "luna";
+
+        export const save = (luna: EvalLuna, args: Capabilities["scene.save"]["input"]) =>
+          luna.invoke("scene.save", args);
+        export const kind: UiKind = "test-widget";
+        export const event: UiEventKind = "pressed";
+        export const hint = (layout: LayoutDesc) => layout.fields[0].hint;
+
+        system({ name: "test.read", readsAll: true, run(cx) {
+          const tag: bigint = cx.invoke("script.eval", { code: save.toString(), args: { root: 1 } });
+          cx.registry.query(cx.registry.handle("luna-scene::Transform"));
+        }});
+
+        export function errors(luna: EvalLuna) {
+          // @ts-expect-error root is an entity id
+          luna.invoke("scene.save", { root: "object" });
+          // @ts-expect-error root is required
+          luna.invoke("scene.save");
+          // @ts-expect-error an undefined widget kind
+          const bad: UiKind = "unused-widget";
+        }
+    "#;
+    std::fs::write(dir.join("editor.ts"), script).unwrap();
+    let (passed, said) = check(&["editor.ts".into(), "lib.luna.d.ts".into()]);
     assert!(passed, "{said}");
     // A script that reads time or randomness is reported: scripts have neither.
     let script = "import { Transform } from \"luna.scene\";\n\

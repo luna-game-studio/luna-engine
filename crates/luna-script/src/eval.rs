@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use luna_app::{App, CapError, Limits};
-use luna_js_syntax::ast::Statement;
+use luna_js_syntax::ast::{ExportDefaultDeclarationKind, Expression, Statement};
 use luna_js_syntax::{Arena, Goal};
 use serde_json::Value;
 
@@ -23,26 +23,69 @@ fn invalid(why: impl Into<String>) -> CapError {
     CapError::InvalidArgs(why.into())
 }
 
-/// `code` as the body of the default export, a function of `luna`, with the map of
-/// its positions back to `code`. Its import declarations move after the function, where a
-/// module may have them, and their text is blanked in place, to a `;`. Code that does not parse is an
-/// error with its position in `code`; so is code whose parse takes more than `room` bytes.
+fn is_function(expr: &Expression<'_>) -> bool {
+    match expr {
+        Expression::ArrowFunctionExpression(_) => true,
+        Expression::FunctionExpression(f) => !f.generator,
+        Expression::ParenthesizedExpression(e) => is_function(&e.expression),
+        _ => false,
+    }
+}
+
+/// Exports a serialized function or wraps a function body. Imports move outside the wrapper.
+/// The edit map gives errors their positions in the original code.
 fn wrap(path: &str, code: &str, room: usize) -> Result<crate::edit::Edited, String> {
     let source = crate::transform::source(path, code)?;
     let arena = Arena::new();
     let goal = Goal::ModuleWithReturn;
     let mut room = crate::transform::Room { left: room };
-    let parsed = crate::transform::parse(&arena, &source, path, goal, &mut room)?;
+    let mut edits = crate::edit::Edits::default();
+    let parsed = match crate::transform::parse(&arena, &source, path, goal, &mut room) {
+        Err(why)
+            if why.starts_with("SyntaxError:")
+                && (code.trim_start().starts_with("function")
+                    || code.trim_start().starts_with("async")) =>
+        {
+            // An anonymous function is a syntax error until it has `export default`.
+            edits.insert(0, "export default ");
+            let wrapped = edits.apply(code);
+            let function = {
+                let source = crate::transform::source(path, &wrapped.code)?;
+                let arena = Arena::new();
+                let parsed =
+                    crate::transform::parse(&arena, &source, path, Goal::Module, &mut room);
+                match parsed {
+                    Ok(p) => matches!(p.program.body.as_slice(),
+                        [Statement::ExportDefaultDeclaration(d)]
+                            if matches!(&d.declaration, ExportDefaultDeclarationKind::FunctionDeclaration(f) if !f.generator)),
+                    Err(limit) if limit.contains(crate::transform::PAST_CAP) => return Err(limit),
+                    Err(_) => false,
+                }
+            };
+            return if function { Ok(wrapped) } else { Err(why) };
+        }
+        parsed => parsed?,
+    };
     if parsed.program.hashbang.is_some() {
         return Err(format!(
             "SyntaxError: a hashbang (`#!`) is not allowed in eval code\n    at {path}:1:1"
         ));
     }
-    let mut edits = crate::edit::Edits::default();
+    if parsed.program.directives.is_empty() {
+        let serialized = match parsed.program.body.as_slice() {
+            [Statement::ExpressionStatement(s)] if is_function(&s.expression) => Some(s.span.start),
+            [Statement::FunctionDeclaration(f)] if !f.generator => Some(f.span.start),
+            _ => None,
+        };
+        if let Some(at) = serialized {
+            edits.insert(at, "export default ");
+            return Ok(edits.apply(code));
+        }
+    }
     let function = if cfg!(target_arch = "wasm32") {
-        "export default function (luna) {"
+        "export default function (luna, args) {{"
     } else {
-        "export default async function (luna) {"
+        "export default async function (luna, args) {{"
     };
     edits.insert(0, function);
     let mut imports = String::new();
@@ -61,7 +104,7 @@ fn wrap(path: &str, code: &str, room: usize) -> Result<crate::edit::Edited, Stri
             edits.replace(d.span.start, d.span.end, blank.collect::<String>());
         }
     }
-    edits.insert(code.len() as u32, format!("\n}}\n{imports}"));
+    edits.insert(code.len() as u32, format!("\n}}}}\n{imports}"));
     Ok(edits.apply(code))
 }
 
@@ -84,6 +127,7 @@ fn call(
     host: &Host,
     entry: &str,
     test: Option<&str>,
+    args: &str,
 ) -> Result<Option<String>, Fail> {
     let mut cmds = app.registry.commands();
     let app: *mut App = app;
@@ -99,7 +143,7 @@ fn call(
             test: test.is_some(),
         }),
     };
-    let r = host.eval(&mut scope, entry, test);
+    let r = host.eval(&mut scope, entry, test, args);
     drop(scope);
     // SAFETY: the scope is done with the App.
     let app = unsafe { &mut *app };
@@ -126,13 +170,13 @@ pub(crate) fn test(
     let program = Arc::new(program);
     let backend = crate::backend::choose(false).map_err(|e| e.to_string())?;
     let host = Host::new(ID, program, backend, None, None, true)?;
-    match call(app, &host, file, Some(test)) {
+    match call(app, &host, file, Some(test), "null") {
         Ok(text) => Ok(text.unwrap_or_else(|| "null".into())),
         Err((_, why)) => Err(why),
     }
 }
 
-/// Runs `script.eval { code, timeout_ms?, memory_mb? }` and returns `{ value, logs }`.
+/// Runs `script.eval { code, args?, timeout_ms?, memory_mb? }` and returns `{ value, logs }`.
 pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
     if crate::settings(&app.registry).eval != 1 {
         return Err(CapError::Denied(
@@ -177,7 +221,7 @@ pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
     let host = Host::new(ID, Arc::new(program), backend, Some(&limits), None, true)
         .map_err(CapError::Failed)?;
 
-    match call(app, &host, &entry, None) {
+    match call(app, &host, &entry, None, &args["args"].to_string()) {
         Ok(Some(text)) => serde_json::from_str(&text)
             .map_err(|e| CapError::Failed(format!("the eval's result is not JSON: {e}"))),
         Ok(None) => Err(CapError::Failed("the eval returned no result".into())),

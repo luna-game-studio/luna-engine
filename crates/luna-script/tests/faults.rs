@@ -522,7 +522,7 @@ fn a_sandboxed_capability_cannot_send_invoke_requests() {
         import { InvokeRequest } from "luna.core";
         export function load() {
           capability({ id: "queue.disable", effects: "mutating", summary: "Queues a module disable." },
-            (cx) => cx.send(InvokeRequest, { ticket: 0n },
+            (cx) => cx.send(InvokeRequest, { tag: 0n },
               utf8('{"id":"module.disable","args":{"name":"luna.scene"}}')));
         }
         "#,
@@ -560,6 +560,30 @@ fn a_sandboxed_system_cannot_declare_sending_invoke_requests() {
         denied.to_string().contains("luna-app::InvokeRequest"),
         "{denied}"
     );
+}
+
+#[test]
+fn a_sandboxed_system_cannot_queue_an_invocation() {
+    let mut app = sandboxed_app();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    script(
+        &mut app,
+        "t.queue",
+        INVOKE_CHANNEL_GRANT,
+        r#"
+        import { system } from "luna";
+        export function load() {
+          system({ name: "t.queue.run", readsAll: true, run(cx) {
+            try { cx.invoke("module.disable", { name: "luna.scene" }); }
+            catch (_) {}
+          }});
+        }
+        "#,
+    )
+    .unwrap();
+    app.update();
+    assert_eq!(state(&app, "t.queue"), Some(ModuleState::Faulted));
+    assert_eq!(state(&app, "luna.scene"), Some(ModuleState::Enabled));
 }
 
 /// The value of a function made from a string, or the name of the exception.

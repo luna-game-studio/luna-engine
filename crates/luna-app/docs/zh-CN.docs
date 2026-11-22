@@ -76,21 +76,21 @@ keywords = ["能力目录", "目录版本"]
 source = "42af87f83b9003e3"
 
 ["luna-app::InvokeRequest"]
-summary = "排队中的一次调用；`ticket` 是它在通道中的序号。"
+summary = "排队中的一次调用，带有调用方选定的 `tag`。"
 keywords = ["调用请求", "能力调用", "队列"]
 details = '''
-排队中的一次调用；`ticket` 是它在通道中的序号。负载是 JSON `{"id": capability, "args": {..}}`，请求能力目录时是 `{"catalog": true}`。
+排队中的一次调用，带有调用方选定的 `tag`。负载是 JSON `{"id": capability, "args": {..}}`，请求能力目录时是 `{"catalog": true}`。受信任的脚本系统可以用 `cx.invoke(id, args)` 获得 tag 并排队。帧结束后，宿主把它写入 `InvokeResult.tag`。
 '''
-source = "025532da7157c34f"
+source = "32b8fcdfffdc2beb"
 
 ["luna-app::InvokeResult"]
-summary = "带 `ticket` 的那次调用的结果：`status` 取自状态码表。"
+summary = "调用的结果，包括请求的 `tag` 和取自状态码表的 `status`。"
 keywords = ["调用结果", "状态码"]
 details = '''
-带 `ticket` 的那次调用的结果：`status` 取自状态码表。`status` 为 0 时负载是 JSON 输出，否则是 `{"message"}`（未知能力时为 `{"unknown", "suggestions"}`）。任何系统都能读这个通道，脚本模块的系统也不例外，所以输出是脚本可以看到的部分：不含能力只留给宿主的内容（`script.list` 的 `interpreted_ms`）。宿主自己的读取方（例如 agent link）在 invoke 边界得到完整结果。
+调用的结果，包括请求的 `tag` 和取自状态码表的 `status`。`status` 为 0 时负载是 JSON 输出，否则是 `{"message"}`（未知能力时为 `{"unknown", "suggestions"}`）。任何系统都能读这个通道，脚本模块的系统也不例外，所以输出是脚本可以看到的部分，不含能力只留给宿主的内容（`script.list` 的 `interpreted_ms`）。宿主自己的读取方（例如 agent link）在调用边界得到完整结果。
 '''
-examples.1.title = "从游标读取通道的事件；保留 `next` 供下次读取"
-source = "601db0bd339a5980"
+examples.1.title = "读取调用结果并保存 `next` 供下次读取"
+source = "f6f009ec103de02b"
 
 ["luna.core"]
 summary = "`luna.core` 的单例。"
@@ -241,7 +241,7 @@ title = "列出调度"
 summary = "按运行顺序列出每个阶段的系统，以及它们的模块、排序标签、约束、声明的访问和并行开关。"
 keywords = ["调度", "系统顺序", "阶段", "并行"]
 details = '''
-各阶段按列出的顺序运行；`fixed` 每帧运行 0..n 次，每次一个固定步，由 `luna.core` 单例上的 `luna-ecs::FixedTime` 决定。在一个阶段内，系统按 `before` / `after`（同一模块的排序标签或系统）的稳定拓扑顺序运行，顺序相同时先加载的模块在前，其次是先注册的系统。在 `fixed` 中，没有约束的系统位于排序标签 `fixed.gameplay` 处：在 `before` 它的系统之后，在 `after` 它的系统之前。`access` 列出查询（`terms`、`with`、`without`、`changed`），以及查询之外系统读取和写入的组件（`reads`、`writes`）、读取和写入的 blob（`blob_reads`、`blob_writes`）、发送到的通道（`sends`）和读取其事件的通道（`reads_events`）；在调试构建中，系统访问了其他任何内容，它的模块就会故障。`exclusive` 系统获得整个 Registry，不受检查。`parallel` 是系统的开关：打开时，它的行分段在线程池上运行。
+各阶段按列出的顺序运行。`fixed` 每帧运行 0..n 次，每次一个固定步，由 `luna.core` 单例上的 `luna-ecs::FixedTime` 决定。在一个阶段内，系统按 `before` / `after`（同一模块的排序标签或系统）的稳定拓扑顺序运行，顺序相同时先加载的模块在前，其次是先注册的系统。在 `fixed` 中，没有约束的系统位于排序标签 `fixed.gameplay` 处，在 `before` 它的系统之后，在 `after` 它的系统之前。`access` 列出查询（`terms`、`with`、`without`、`changed`），以及查询之外系统读取和写入的组件（`reads`、`writes`）、读取和写入的 blob（`blob_reads`、`blob_writes`）、发送到的通道（`sends`）和读取其事件的通道（`reads_events`）。`reads_all` 覆盖所有组件、blob 和事件通道。在调试构建中，系统访问了其他内容，它的模块就会故障。`exclusive` 系统获得整个 Registry，不受检查。`parallel` 打开时，系统的行分段在线程池上运行。
 '''
 examples.1.title = "显示哪些系统按什么顺序运行"
-source = "009f0e2a145d667b"
+source = "f3f4a803e1e4740f"

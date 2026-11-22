@@ -153,6 +153,26 @@ fn invocations_run_in_queue_order_and_each_gets_its_own_ticket() {
 }
 
 #[test]
+fn an_invocation_echoes_the_callers_tag() {
+    let mut app = app();
+    let queue = app.registry.channel_id(InvokeRequest::NAME).unwrap();
+    let tag = u64::MAX - 7;
+    let seq = app
+        .registry
+        .send_event(
+            queue,
+            &tag.to_ne_bytes(),
+            br#"{"id":"victim.get","args":{}}"#,
+        )
+        .unwrap();
+    assert_ne!(seq, tag);
+
+    app.update();
+    app.update();
+    assert_eq!(answers(&mut app), vec![(tag, Ok(json!(1)))]);
+}
+
+#[test]
 fn a_failing_invocation_posts_its_error() {
     let mut app = app();
     ask(&mut app, "victim.gte", json!({}));

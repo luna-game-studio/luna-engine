@@ -4,7 +4,7 @@ mod draw;
 mod input;
 mod layout;
 
-use luna_app::{App, CapError, CapabilityDesc, Effects, ModuleContext, ModuleError};
+use luna_app::{App, CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError};
 use luna_ecs::Entity;
 use serde_json::{Value, json};
 
@@ -57,6 +57,33 @@ fn entity_schema(what: &str) -> Value {
 const ROOT: u64 = 1 << 32;
 
 pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+    ctx.capability(
+        CapabilityDesc {
+            output_schema: Some(json!({
+                "type": "object",
+                "properties": {
+                    "kinds": { "type": "array", "items": { "type": "string" } },
+                    "events": { "type": "array", "items": { "type": "string" } },
+                },
+                "required": ["kinds", "events"],
+            })),
+            idempotent: true,
+            examples: vec![Example::new(json!({}), "List the widget and event kinds")],
+            ..desc(
+                "ui.kinds.list",
+                Effects::ReadOnly,
+                "List UI kinds",
+                "Lists registered widget kinds and the standard UI event kinds.",
+                "Returns widget kind names in `kinds` and UI event names in `events`.",
+            )
+        },
+        |app, _| {
+            let mut kinds = kinds::names(&mut app.registry);
+            kinds.sort_unstable();
+            kinds.dedup();
+            Ok(json!({ "kinds": kinds, "events": events::KINDS }))
+        },
+    )?;
     input::register(ctx)?;
     layout::register(ctx)?;
     draw::register(ctx)

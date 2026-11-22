@@ -9,12 +9,12 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use luna_abi::status;
 use luna_app::{
-    Api, ApiDesc, ApiRegistry, App, Boundary, CapError, CapabilityDesc, ModuleContext, READ,
-    SystemAccess, WRITE,
+    Api, ApiDesc, ApiRegistry, App, Boundary, CapError, CapabilityDesc, InvokeRequest,
+    ModuleContext, READ, SystemAccess, WRITE,
 };
 use luna_ecs::{
-    BlobId, ChannelId, Commands, ComponentFlags, ComponentId, EcsError, Entity, EventCursor,
-    FixedTime, Registry, Symbol, Time,
+    BlobId, ChannelId, Commands, Component, ComponentFlags, ComponentId, EcsError, Entity,
+    EventCursor, FixedTime, Registry, Symbol, Time,
 };
 use serde_json::{Value as Json, json};
 
@@ -335,6 +335,7 @@ impl Scope<'_, '_> {
 
     pub(crate) fn cmds(&mut self, what: &str) -> Result<&mut Commands, Fail> {
         match self {
+            Scope::Chunk { access, .. } if access.reads_all() => Err(phase(what)),
             Scope::Chunk { cmds, .. } | Scope::Invoke { cmds, .. } => Ok(cmds),
             Scope::Load { .. } | Scope::Read { .. } | Scope::Replay { .. } => Err(phase(what)),
         }
@@ -537,11 +538,32 @@ impl Scope<'_, '_> {
             return Err(phase("system()"));
         };
         let mut v = parse(json)?;
+        let mut desc = luna_app::parse_system(ctx.registry(), &v).map_err(invalid)?;
+        if desc.reads_all
+            && (desc.query != luna_ecs::QueryDesc::default()
+                || !desc.writes.is_empty()
+                || !desc.blob_writes.is_empty()
+                || !desc.sends.is_empty()
+                || desc.parallel
+                || rust.is_some())
+        {
+            return Err(invalid(
+                "readsAll systems have no query, writes, sends or parallel chunks",
+            ));
+        }
         let compiled = match rust {
             Some(r) => Some(r),
+            None if desc.reads_all => None,
             None => compiled(host, ctx.registry(), &mut v)?,
         };
-        let mut desc = luna_app::parse_system(ctx.registry(), &v).map_err(invalid)?;
+        if host.shared.invoke.is_none()
+            && index != u32::MAX
+            && let Some(ch) = ctx.registry().channel_id(InvokeRequest::NAME)
+            && !desc.sends.contains(&ch)
+        {
+            // Trusted system callbacks can queue an invocation through their command buffer.
+            desc.sends.push(ch);
+        }
         ctx.check_declaration(&desc, owned)
             .map_err(|e| (status::DENIED, e.to_string()))?;
         // The chunk's `dt` and `step` come from the clocks on the `luna.core` singleton.
@@ -770,7 +792,7 @@ impl Scope<'_, '_> {
     pub(crate) fn read_component(&mut self, e: f64, id: u32, out: &mut [u8]) -> Result<f64, Fail> {
         let e = entity(e)?;
         match self {
-            Scope::Chunk { access, .. } => {
+            Scope::Chunk { access, .. } if !access.reads_all() => {
                 access.component(id, READ).map_err(|s| {
                     let fail = (
                         s,
@@ -813,7 +835,9 @@ impl Scope<'_, '_> {
 
     /// The events of `channel` from `since` on, if the call may read them.
     pub(crate) fn read_events(&mut self, channel: u32, since: f64) -> Result<Events, Fail> {
-        if let Scope::Chunk { access, .. } = self {
+        if let Scope::Chunk { access, .. } = self
+            && !access.reads_all()
+        {
             let r = access.channel(channel, READ).map_err(|s| {
                 (
                     s,
@@ -871,7 +895,9 @@ impl Scope<'_, '_> {
     /// A copy of entity `e`'s blob, if the call may read it.
     pub(crate) fn read_blob(&mut self, e: f64, blob: u32) -> Result<Vec<u8>, Fail> {
         let e = entity(e)?;
-        if let Scope::Chunk { access, .. } = self {
+        if let Scope::Chunk { access, .. } = self
+            && !access.reads_all()
+        {
             let r = access.blob(blob, READ).map_err(|s| {
                 (
                     s,
@@ -913,18 +939,51 @@ impl Scope<'_, '_> {
 
     /// The entities that have every component of `ids`, as entity bits.
     fn query(&mut self, ids: &[u32]) -> Result<Vec<f64>, Fail> {
-        let registry = self.registry("luna.registry.query()")?;
+        let registry = self.read_all_registry("registry.query()")?;
         let with = ids.iter().map(|&id| ComponentId(id)).collect();
-        let desc = luna_ecs::QueryDesc {
-            with,
-            ..Default::default()
+        let rows = registry.entities_with(with).map_err(ecs)?;
+        Ok(rows.map(|e| e.to_bits() as f64).collect())
+    }
+
+    fn read_all_registry(&mut self, what: &str) -> Result<&Registry, Fail> {
+        match self {
+            Scope::Chunk { access, .. } if access.reads_all() => Ok(self.reader()),
+            Scope::Invoke { eval: Some(_), .. } => Ok(self.reader()),
+            _ => Err(phase(what)),
+        }
+    }
+
+    fn components(&mut self, e: f64) -> Result<String, Fail> {
+        let e = entity(e)?;
+        let registry = self.read_all_registry("registry.components()")?;
+        let names: Vec<_> = registry
+            .component_ids(e)
+            .iter()
+            .filter_map(|&id| registry.component_desc(id).map(|d| &d.name))
+            .collect();
+        Ok(json!(names).to_string())
+    }
+
+    fn describe_handle(&mut self, name: &str, channel: bool) -> Result<String, Fail> {
+        let registry = self.read_all_registry(if channel {
+            "registry.events()"
+        } else {
+            "registry.handle()"
+        })?;
+        let found = if channel {
+            registry
+                .channel_id(name)
+                .and_then(|id| registry.channel_desc(id).map(|d| (id.0, &d.record)))
+        } else {
+            registry
+                .component_id_by_name(name)
+                .and_then(|id| registry.component_desc(id).map(|d| (id.0, d)))
         };
-        let mut q = registry.query_dynamic(desc).map_err(ecs)?;
-        let mut out = Vec::new();
-        q.for_each_chunk_raw(registry, |c| {
-            out.extend(c.entities[..c.len].iter().map(|e| e.to_bits() as f64))
-        });
-        Ok(out)
+        let (id, desc) = found.ok_or_else(|| {
+            let kind = if channel { "channel" } else { "component" };
+            (status::NOT_FOUND, format!("no {kind} named `{name}`"))
+        })?;
+        Ok(json!([id, luna_app::reflect::describe(desc)]).to_string())
     }
 
     pub(crate) fn insert(&mut self, e: f64, id: u32, bytes: &[u8]) -> Result<f64, Fail> {
@@ -1002,6 +1061,41 @@ impl Scope<'_, '_> {
         }
         self.cmds("send")?.send_event(ch, record, payload);
         Ok(0.0)
+    }
+
+    fn queue_invoke(&mut self, payload: &str, sandboxed: bool) -> Result<String, Fail> {
+        let Scope::Chunk { access, .. } = self else {
+            return Err(phase("cx.invoke()"));
+        };
+        let access = *access;
+        let registry = self.reader();
+        let ch = registry.channel_id(InvokeRequest::NAME).ok_or_else(|| {
+            (
+                status::NOT_FOUND,
+                "the invoke request channel is missing".into(),
+            )
+        })?;
+        if sandboxed || registry.blocked_event_channel() == Some(ch) {
+            return Err(self.deny((
+                status::DENIED,
+                format!("`{}` is reserved for trusted callers", InvokeRequest::NAME),
+            )));
+        }
+        let (_, max) = access
+            .channel(ch.0, WRITE)
+            .map_err(|code| (code, "this system cannot queue invocations".into()))?;
+        if payload.len() > max as usize {
+            return Err((
+                status::LIMIT,
+                format!("invoke arguments exceed {max} bytes"),
+            ));
+        }
+        let tag = luna_app::next_invoke_tag(registry).map_err(cap)?;
+        let Scope::Chunk { cmds, .. } = self else {
+            unreachable!();
+        };
+        cmds.send_event(ch, &tag.to_ne_bytes(), payload.as_bytes());
+        Ok(tag.to_string())
     }
 
     /// Sends the first `count` records of `records`, back to back, to `channel` without payload.
@@ -1242,6 +1336,7 @@ pub(crate) enum Raw {
     RegisterComponent,
     RegisterChannel,
     BlobId,
+    FindBlob,
     Singleton,
     SymbolIntern,
     SymbolName,
@@ -1251,11 +1346,14 @@ pub(crate) enum Raw {
     UseApi,
     ApiCall,
     InvokeCapability,
+    QueueInvoke,
     Step,
     Violation,
     ReadComponent,
     ReadEvents,
     ReadBlob,
+    Components,
+    DescribeHandle,
     Spawn,
     Insert,
     Remove,
@@ -1316,6 +1414,7 @@ pub(crate) const RAW: &[RawFn] = &[
     f("register_component", Raw::RegisterComponent, &[Text]),
     f("register_channel", Raw::RegisterChannel, &[Text]),
     f("blob_id", Raw::BlobId, &[Text]),
+    f("find_blob", Raw::FindBlob, &[Text]),
     f("singleton", Raw::Singleton, &[Text]),
     f("symbol_intern", Raw::SymbolIntern, &[Text]),
     f("symbol_name", Raw::SymbolName, &[Num]),
@@ -1325,11 +1424,14 @@ pub(crate) const RAW: &[RawFn] = &[
     f("use_api", Raw::UseApi, &[Text]),
     f("api_call", Raw::ApiCall, &[Num, Num, Bytes, Bytes]),
     f("invoke_capability", Raw::InvokeCapability, &[Text, Text]),
+    f("queue_invoke", Raw::QueueInvoke, &[Text]),
     f("step", Raw::Step, &[Num, Num]),
     f("violation", Raw::Violation, &[Text]),
     f("read_component", Raw::ReadComponent, &[Num, Num, Bytes]),
     f("read_events", Raw::ReadEvents, &[Num, Num]),
     f("read_blob", Raw::ReadBlob, &[Num, Num]),
+    f("components", Raw::Components, &[Num]),
+    f("describe_handle", Raw::DescribeHandle, &[Text, Num]),
     f("spawn", Raw::Spawn, &[Ids, Bytes]),
     f("insert", Raw::Insert, &[Num, Num, Bytes]),
     f("remove", Raw::Remove, &[Num, Num]),
@@ -1434,12 +1536,24 @@ impl Shared {
                 Ret::Undefined
             }
             Raw::RegisterComponent => num(&|sc| sc.register_component(a[0].text())),
+            Raw::Components => self.ret(|sc| sc.components(a[0].num()), Ret::Text),
+            Raw::DescribeHandle => self.ret(
+                |sc| sc.describe_handle(a[0].text(), a[1].u32() != 0),
+                Ret::Text,
+            ),
             Raw::RegisterChannel => num(&|sc| sc.register_channel(a[0].text())),
             Raw::BlobId => num(&|sc| {
                 let name = a[0].text();
                 let new = |r: &Registry| r.blob_id(name).map_or(luna_ecs::name_size(name), |_| 0);
                 self.name(sc, name, new)?;
                 sc.blob_id(name)
+            }),
+            Raw::FindBlob => num(&|sc| {
+                let name = a[0].text();
+                sc.read_all_registry("registry.blob()")?
+                    .blob_id(name)
+                    .map(|b| f64::from(b.0))
+                    .ok_or_else(|| (status::NOT_FOUND, format!("no blob named `{name}`")))
             }),
             Raw::Singleton => num(&|sc| {
                 self.name(sc, a[0].text(), |r| r.intern_size(a[0].text()))?;
@@ -1471,6 +1585,10 @@ impl Shared {
                     |sc: &mut Scope| sc.invoke(self.invoke.as_deref(), a[0].text(), a[1].text());
                 self.ret(r, Ret::Text)
             }
+            Raw::QueueInvoke => self.ret(
+                |sc| sc.queue_invoke(a[0].text(), self.invoke.is_some()),
+                Ret::Text,
+            ),
             Raw::Step => num(&|sc| sc.step(a[0].u32() == 1, a[1].u32())),
             Raw::Violation => {
                 let why = a[0].text().to_string();

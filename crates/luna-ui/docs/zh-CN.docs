@@ -1027,3 +1027,11 @@ details = '''
 把这个组件加到弹出菜单，并把 `UiWindow.owner` 指向拥有该菜单的可见控件。即使菜单关闭，已启用的菜单项及其子菜单也能处理键盘和手柄快捷键。设置 `disabled` 后，快捷键不再通过拥有菜单的控件路由。`luna.ui_kit` 的菜单按钮和选项按钮会将此组件加到它们的 `popup` 部件。
 '''
 source = "e92095106aa4c13c"
+
+["ui.kinds.list"]
+title = "列出 UI 类型"
+summary = "列出已注册的控件类型和标准 UI 事件类型。"
+keywords = ["控件类型", "事件类型"]
+details = "在 `kinds` 中返回控件类型名称，在 `events` 中返回 UI 事件名称。"
+examples.1.title = "列出控件和事件类型"
+source = "644edef8d7803d56"

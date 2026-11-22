@@ -196,6 +196,8 @@ pub(crate) trait Engine: Send + Sync {
     /// Runs system `system`'s `run` over the chunk calls `feed` makes, with the clock `dt`,
     /// `step`.
     fn run_chunks(&self, system: u32, dt: f64, step: f64, feed: &mut Feed) -> Result<(), Fail>;
+    /// Runs a system once with its Registry reader.
+    fn run_reader(&self, system: u32, dt: f64, step: f64) -> Result<(), Fail>;
     /// Runs capability `index` with `args` (JSON); returns its result as JSON.
     fn invoke(&self, index: u32, args: &str) -> Result<String, Fail>;
     /// Runs entry `entry` of provided table `index` over the call's buffers.
@@ -208,10 +210,15 @@ pub(crate) trait Engine: Send + Sync {
         exclusive: bool,
     ) -> Result<(), Fail>;
     /// Runs `script.eval`'s code: evaluates module `entry` and hands its default export to the
-    /// runtime's `script_eval`; returns the JSON of `{ value, logs }`. With `test`, `entry` is a
+    /// runtime's `script_eval` with JSON `args`; returns the JSON of `{ value, logs }`. With `test`, `entry` is a
     /// script module's test file and the runtime's `script_test` runs its export `test` (or,
     /// for "", lists its tests).
-    fn script_eval(&self, entry: &str, test: Option<&str>) -> Result<Option<String>, Fail>;
+    fn script_eval(
+        &self,
+        entry: &str,
+        test: Option<&str>,
+        args: &str,
+    ) -> Result<Option<String>, Fail>;
     /// Calls interpreted function `function`, which the module's library calls by id, with
     /// `args` encoded by its parameters, nested in the call in progress; returns its encoded
     /// result.

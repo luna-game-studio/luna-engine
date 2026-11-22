@@ -103,6 +103,185 @@ fn eval_is_denied_until_script_settings_enable_it() {
 }
 
 #[test]
+fn eval_passes_json_arguments_to_the_same_code() {
+    let mut app = eval_app();
+    let code = "return [args.count + 2, args.text];";
+    let first = json!({ "args": { "count": 1, "text": "line\n\"); throw 'outside';" } });
+    let second = json!({ "args": { "count": 5, "text": "second" } });
+    assert_eq!(
+        eval_with(&mut app, code, first).unwrap()["value"],
+        json!([3, "line\n\"); throw 'outside';"])
+    );
+    assert_eq!(
+        eval_with(&mut app, code, second).unwrap()["value"],
+        json!([7, "second"])
+    );
+}
+
+#[test]
+fn eval_runs_a_serialized_function_with_luna_and_args() {
+    let mut app = eval_app();
+    for code in [
+        "(luna, { cap }) => luna.invoke(cap).symbols.length",
+        "function (luna, { cap }) { return luna.invoke(cap).symbols.length; }",
+    ] {
+        let n = app.registry.symbols().count();
+        assert_eq!(
+            eval_with(
+                &mut app,
+                code,
+                json!({ "args": { "cap": "ecs.symbol.list" } })
+            )
+            .unwrap()["value"],
+            n
+        );
+    }
+}
+
+#[test]
+fn eval_reflects_the_components_of_an_existing_entity_by_name() {
+    let mut app = eval_app();
+    data_module(&mut app, "t.foreign");
+    let e = spawn(
+        &mut app,
+        &[
+            ("t.foreign::N", &7u32.to_ne_bytes()),
+            ("t.foreign::Out", &9u32.to_ne_bytes()),
+        ],
+    );
+    let code = r#"
+        const { registry: r } = luna;
+        const names = r.components(args.entity).sort();
+        const handle = r.handle(args.component);
+        return { names, value: r.get(args.entity, handle).value, field: handle.desc.fields[0].name };
+    "#;
+    let out = eval_with(
+        &mut app,
+        code,
+        json!({
+            "args": { "entity": e.to_bits(), "component": "t.foreign::N" }
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        out["value"],
+        json!({
+            "names": ["t.foreign::N", "t.foreign::Out"], "value": 7, "field": "value",
+        })
+    );
+}
+
+#[test]
+fn a_reads_all_system_runs_once_and_reads_data_registered_after_it() {
+    let mut app = eval_app();
+    script(
+        &mut app,
+        "t.reader",
+        "",
+        r#"
+        import { capability, system } from "luna";
+        let runs = 0, result;
+        export function load() {
+          system({ name: "t.reader.run", readsAll: true, run(cx) {
+            runs++;
+            const r = cx.registry;
+            const handle = r.handle("t.data::N");
+            const [e] = r.query(handle);
+            const events = r.events("t.data::Signal");
+            result = [
+              r.components(e).includes(handle.name), r.get(e, handle).value,
+              r.blob(e, "t.data.bytes")[0], events.code(0),
+              r.singleton("luna.core") > 0,
+            ];
+          }});
+          capability({ id: "reader.get", effects: "read_only" }, () => ({ runs, result }));
+        }
+    "#,
+    )
+    .unwrap();
+    script(
+        &mut app,
+        "t.data",
+        "",
+        r#"
+        import { component, channel, blob, system, u32 } from "luna";
+        const N = component("t.data::N", { value: u32 });
+        const Signal = channel("t.data::Signal", { code: u32 });
+        const Bytes = blob("t.data.bytes");
+        export function load() {
+          system({ name: "t.data.write", stage: "pre_update", writes: [N],
+            blobWrites: [Bytes], sends: [Signal], run(cx) {
+              const e = cx.commands.spawn([[N, { value: 7 }]]);
+              cx.commands.setBlob(e, Bytes, new Uint8Array([42]));
+              cx.send(Signal, { code: 3 });
+            }
+          });
+        }
+    "#,
+    )
+    .unwrap();
+
+    app.update();
+    assert_eq!(
+        app.invoke("reader.get", json!({})).unwrap(),
+        json!({ "runs": 1, "result": [true, 7, 42, 3, true] })
+    );
+    let schedule = app.invoke("schedule.list", json!({})).unwrap();
+    let reader = schedule["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|stage| stage["systems"].as_array().unwrap())
+        .find(|system| system["name"] == "t.reader.run")
+        .unwrap();
+    assert_eq!(reader["access"]["reads_all"], true);
+    assert_eq!(reader["exclusive"], false);
+}
+
+#[test]
+fn scripts_receive_their_tagged_invocations_at_the_next_frame() {
+    let mut app = eval_app();
+    script(
+        &mut app,
+        "t.reader",
+        "",
+        r#"
+        import { capability, system, fromUtf8 } from "luna";
+        const tags = [], values = [];
+        let done = false;
+        export function load() {
+          system({ name: "t.reader.ask", readsAll: true, run(cx) {
+            if (done) return;
+            done = true;
+            tags.push(cx.invoke("script.eval", { code: "return args + 1", args: 5 }));
+          }});
+          system({ name: "t.reader.chunk", run(cx) {
+            if (tags.length !== 1) return;
+            tags.push(cx.invoke("script.eval", { code: "return args + 1", args: 8 }));
+          }});
+          system({ name: "t.reader.collect", stage: "first", readsAll: true, run(cx) {
+            const events = cx.registry.events("luna-app::InvokeResult");
+            for (let i = 0; i < events.len; i++) {
+              if (!tags.includes(events.tag(i))) continue;
+              if (events.status(i) !== 0) throw new Error(fromUtf8(events.payload(i)));
+              values.push(JSON.parse(fromUtf8(events.payload(i))).value);
+            }
+          }});
+          capability({ id: "reader.values", effects: "read_only" }, () => values);
+        }
+    "#,
+    )
+    .unwrap();
+    app.update();
+    assert_eq!(app.invoke("reader.values", json!({})).unwrap(), json!([]));
+    app.update();
+    assert_eq!(
+        app.invoke("reader.values", json!({})).unwrap(),
+        json!([6, 9])
+    );
+}
+
+#[test]
 fn eval_spawns_reads_back_and_returns_json() {
     let mut app = eval_app();
     app.add_module(luna_scene::SceneModule).unwrap();
