@@ -386,3 +386,42 @@ details = '''
 '''
 examples.1.title = "最后一帧的计数"
 source = "42ec3779f78a50d1"
+
+["luna.renderer.view.v1.ray"]
+summary = "返回穿过相机最近绘制画面中指定像素的世界空间射线。"
+details = '''
+传入已绘制的 `camera` 实体，省略则使用主视图。`point` 以相机输出图像的左上角为原点，单位是像素。像素中心的坐标是半整数。射线使用该帧的投影和视点，从相机出发，`direction` 为单位向量。图像范围外返回 `INVALID`，视图尚未绘制时返回 `NOT_FOUND`。
+'''
+examples.1.title = "获取穿过主视图指定像素的射线"
+source = "cf6085fa2c82966f"
+
+["luna.renderer.view.v1.project"]
+summary = "把世界坐标中的点投影到相机最近绘制的画面。"
+details = '''
+传入已绘制的 `camera` 实体，省略则使用主视图。返回的 `point` 以图像左上角为原点，单位是像素。位于图像两侧之外的点会投影到边界之外。点在近裁剪面之后或视图尚未绘制时返回 `NOT_FOUND`。坐标不是有限数值时返回 `INVALID`。
+'''
+examples.1.title = "把世界原点投影到主视图"
+source = "0c9b4ef4a57fca4d"
+
+["luna-renderer::RenderPick"]
+summary = "从相机的可见性缓冲区拾取像素。不透明网格和遮罩网格会写入该缓冲区。"
+details = '''
+`camera` 可设为参与渲染的相机，留空则使用主视图。`point` 以视图输出图像的左上角为原点，单位是像素。像素中心的坐标是半整数。原生构建会在下一帧处理请求，在同一实体上写入 `luna-renderer::RenderPickResult`。
+'''
+examples.1.title = "拾取主视图指定像素"
+source = "9cf2075210362a4d"
+
+["luna-renderer::RenderPickResult"]
+summary = "拾取像素处的可见实体、反向深度和世界坐标。"
+details = '''
+原生构建处理下一帧后，从请求实体读取该组件。若像素位于背景或相机图像之外，`entity` 为空。命中时，`depth` 是存储的反向深度，`position` 是用该像素的深度反投影所得的世界坐标。
+'''
+source = "2b459b2c72816d59"
+
+["luna-renderer::Highlight"]
+summary = "沿不透明网格或遮罩网格的可见像素绘制描边。"
+details = '''
+把这个组件加到网格实体上。渲染器在光照视图中沿该网格的可见轮廓描边。`color` 使用线性 RGBA。透明度为 0 时隐藏描边。这个组件是临时数据。
+'''
+examples.1.title = "描边拾取像素处的网格"
+source = "116cfbf94d135d00"

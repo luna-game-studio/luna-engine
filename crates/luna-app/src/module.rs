@@ -382,6 +382,11 @@ pub trait Module: Send + 'static {
     }
     /// Runs after the module's systems and capabilities are removed. Registry data stays.
     fn unload(&mut self, _registry: &mut Registry) {}
+    /// Collects cleanup calls for the App's invoke dispatcher before it unloads the module's
+    /// dependencies. The module's own registrations have already been removed.
+    fn unload_invocations(&mut self, _registry: &Registry) -> Vec<(String, serde_json::Value)> {
+        Vec::new()
+    }
     /// True once the module's code failed while running (a panic or an error status). The App
     /// then unloads it and reports it as [`ModuleState::Faulted`].
     fn faulted(&self) -> bool {

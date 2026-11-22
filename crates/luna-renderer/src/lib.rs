@@ -17,6 +17,7 @@
 
 mod assets;
 mod bindless;
+mod camera_ray;
 mod caps;
 mod debug_draw;
 mod decals;
@@ -34,6 +35,10 @@ mod strands;
 mod textures;
 mod ui;
 mod views;
+pub use camera_ray::{
+    CameraProjection, CameraProjectionInput, CameraRay, CameraRayInput, RenderPick,
+    RenderPickResult, VIEW, view_api,
+};
 
 use std::sync::{Arc, Mutex};
 
@@ -83,6 +88,12 @@ pub use ui::{
 
 /// Name of the renderer module.
 pub const RENDERER: &str = "luna.renderer";
+
+component! {
+    /// Draws an outline around the visible pixels of an opaque or cutout mesh.
+    pub struct Highlight { #[color(linear)] pub color: [f32; 4] }
+    flags: TRANSIENT
+}
 
 component! {
     /// A perspective camera looking down its local -Z with vertical field of view `fov_y`
@@ -1230,6 +1241,7 @@ impl Module for RendererModule {
             .docs_dir("crates/luna-renderer/docs")
             .open_to_gpu(&["GpuBuffer", "GpuTexture", "GpuReadback", "RenderPass"])
             .provides_api(PROCEDURAL, 0)
+            .provides_api(VIEW, 1)
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
@@ -1246,6 +1258,9 @@ impl Module for RendererModule {
         )
         .map_err(|_| ModuleError::Failed("registering the `material` kind".into()))?;
         registry.register::<Camera>();
+        registry.register::<RenderPick>();
+        registry.register::<RenderPickResult>();
+        registry.register::<Highlight>();
         registry.register::<MeshInstance>();
         registry.register::<DirectionalLight>();
         registry.register::<PointLight>();
@@ -1292,6 +1307,7 @@ impl Module for RendererModule {
             handle.with(|r| r.frame(registry));
         });
         ctx.provide(procedural_api::table(), procedural::serve)?;
+        ctx.provide(view_api::table(), camera_ray::serve)?;
         caps::register(ctx, &self.handle)
     }
 

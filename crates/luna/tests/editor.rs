@@ -840,6 +840,10 @@ fn replaying_the_editors_invocations_reproduces_rows_and_scene_file() {
         assert_eq!(transform.translation, [1.0, 0.0, 0.0]);
         assert_eq!(transform.scale, [2.0, 3.0, 4.0]);
     }
+    for app in [&mut edited, &mut replay] {
+        click(app, "luna.editor.play");
+    }
+    replay_frame(&mut edited, &mut replay);
     edited.disable_module(EDITOR).unwrap();
     for app in [&mut edited, &mut replay] {
         luna::step(
@@ -856,6 +860,504 @@ fn replaying_the_editors_invocations_reproduces_rows_and_scene_file() {
     );
     assert_eq!(std::fs::read(&edited_path).unwrap(), SCENE.as_bytes());
     assert_eq!(std::fs::read(&replay_path).unwrap(), SCENE.as_bytes());
+}
+
+const VIEW_SCENE: &str = r#"# Keep this comment.
+[scene]
+id = "4nqfxpn5nv"
+
+[[entity]]
+name = "camera"
+Transform = { translation = [0, 0, 5] }
+Camera = { active = 1 }
+
+[[entity]]
+name = "crate"
+Transform = { translation = [3, 0, 0], rotation = [0, 0, 0, 1], scale = [1, 1, 1] } # Keep this too.
+"#;
+
+fn rendered_fixture(name: &str) -> (App, PathBuf) {
+    use luna::luna_renderer::{Backend, RendererConfig, RendererModule, Target};
+    let (app, path) = fixture(name);
+    let project_path = path.with_file_name("luna.project");
+    drop(app);
+    std::fs::write(
+        &project_path,
+        PROJECT.replace(
+            "\"luna.ui\", \"luna.script\"",
+            "\"luna.ui\", \"luna.script\", \"luna.renderer\"",
+        ),
+    )
+    .unwrap();
+    std::fs::write(&path, VIEW_SCENE).unwrap();
+    let renderer = |app: &mut App| {
+        app.add_module(RendererModule::new(RendererConfig {
+            target: Target::Offscreen {
+                width: 1280,
+                height: 720,
+            },
+            backend: if cfg!(feature = "vulkan") {
+                Backend::Vulkan
+            } else {
+                Backend::WebGpu
+            },
+            ..RendererConfig::default()
+        }))
+    };
+    let mut app = Project::open(project_path)
+        .unwrap()
+        .app(&[("luna.renderer", &renderer)])
+        .unwrap();
+    luna_ui::set_screen_size(&mut app.registry, [1024.0, 576.0], 1.25);
+    let target = named(&app, "crate").unwrap();
+    eval(
+        &mut app,
+        r#"
+        import { MeshInstance } from "luna.renderer";
+        const mesh = luna.api("luna.renderer.procedural.v1").sphere({ subdivisions: 4 }).mesh;
+        luna.registry.insert(args, MeshInstance, { mesh });
+        "#,
+        json!(target.to_bits()),
+    );
+    (app, path)
+}
+
+fn input(app: &mut App, events: Value) {
+    app.invoke("platform.input.simulate", json!({ "events": events }))
+        .unwrap();
+    platform_frame(app);
+}
+
+#[test]
+fn editor_input_stays_out_of_game_actions_and_releases_on_play_and_unload() {
+    use luna::luna_platform_module::{Action, ActionSet, action, set_actions};
+    let (mut app, _) = fixture("game-actions");
+    set_actions(
+        &mut app.registry,
+        &json!({ "actions": { "shoot": { "bindings": ["mouse:Left"] } } }),
+    )
+    .unwrap();
+    set_actions(
+        &mut app.registry,
+        &json!({
+            "set": "special", "actions": { "swap": { "bindings": ["mouse:Left"] } }
+        }),
+    )
+    .unwrap();
+    let shoot = action(&mut app.registry, "shoot").unwrap();
+    let accept = action(&mut app.registry, "ui_accept").unwrap();
+    let swap = action(&mut app.registry, "swap").unwrap();
+    let gameplay = app.registry.parent(shoot).unwrap();
+    let special = app.registry.parent(swap).unwrap();
+    let ui = app.registry.parent(accept).unwrap();
+    app.registry.get_mut::<ActionSet>(gameplay).unwrap().enabled = 2;
+    app.registry.get_mut::<ActionSet>(special).unwrap().enabled = 0;
+    let enabled = |app: &App, set| app.registry.get::<ActionSet>(set).unwrap().enabled;
+
+    load_editor(&mut app);
+    for _ in 0..3 {
+        platform_frame(&mut app);
+    }
+    assert_eq!(enabled(&app, gameplay), 0);
+    assert_eq!(enabled(&app, ui), 1);
+    click(&mut app, NEXT);
+    platform_frame(&mut app);
+    assert_ne!(selection(&mut app), 0, "the click still reached the panel");
+    assert_eq!(app.registry.get::<Action>(shoot).unwrap().presses, 0);
+
+    set_actions(
+        &mut app.registry,
+        &json!({ "set": "late", "actions": { "dodge": { "bindings": ["mouse:Left"] } } }),
+    )
+    .unwrap();
+    let dodge = action(&mut app.registry, "dodge").unwrap();
+    let late = app.registry.parent(dodge).unwrap();
+    app.registry.get_mut::<ActionSet>(gameplay).unwrap().enabled = 2;
+    click(&mut app, NEXT);
+    platform_frame(&mut app);
+    assert_eq!(app.registry.get::<Action>(dodge).unwrap().presses, 0);
+    assert_eq!(app.registry.get::<Action>(shoot).unwrap().presses, 0);
+
+    let play = json!([{ "type": "key", "code": "F8", "key": "F8" }]);
+    input(&mut app, play.clone());
+    assert_eq!(enabled(&app, gameplay), 2);
+    assert_eq!(enabled(&app, special), 0);
+    assert_eq!(enabled(&app, late), 1);
+    input(
+        &mut app,
+        json!([
+            { "type": "pointer_moved", "x": 150, "y": 120 },
+            { "type": "mouse_button", "button": "Left", "pressed": true },
+            { "type": "mouse_button", "button": "Left", "pressed": false }
+        ]),
+    );
+    assert_eq!(app.registry.get::<Action>(shoot).unwrap().presses, 1);
+
+    input(&mut app, play);
+    assert_eq!(enabled(&app, gameplay), 0);
+    app.disable_module(EDITOR).unwrap();
+    platform_frame(&mut app);
+    assert_eq!(enabled(&app, gameplay), 2);
+    assert_eq!(enabled(&app, special), 0);
+}
+
+#[test]
+fn disabling_the_script_host_right_after_opening_releases_the_game() {
+    use luna::luna_platform_module::{ActionSet, action};
+    let (mut app, _) = fixture("early-editor-unload");
+    let jump = action(&mut app.registry, "jump").unwrap();
+    let gameplay = app.registry.parent(jump).unwrap();
+    load_editor(&mut app);
+    platform_frame(&mut app);
+    assert_eq!(app.registry.get::<ActionSet>(gameplay).unwrap().enabled, 0);
+
+    let panel = named(&app, PANEL).unwrap();
+    app.invoke("module.disable", json!({ "name": "luna.script" }))
+        .unwrap();
+    assert_eq!(app.registry.get::<ActionSet>(gameplay).unwrap().enabled, 1);
+    assert!(
+        !app.registry
+            .get::<luna_ui::UiCanvas>(panel)
+            .unwrap()
+            .visible
+    );
+}
+
+#[test]
+fn game_view_click_matches_the_agents_pixel_pick_and_shows_its_source() {
+    use luna::luna_renderer::{Highlight, RenderPickResult};
+    let (mut app, _) = rendered_fixture("game-pick");
+    load_editor(&mut app);
+    for _ in 0..3 {
+        platform_frame(&mut app);
+    }
+
+    let point = [1035, 360];
+    let request = eval(
+        &mut app,
+        r#"
+        import { RenderPick } from "luna.renderer";
+        return luna.registry.spawn([[RenderPick, { point: args }]]);
+        "#,
+        json!(point),
+    );
+    input(
+        &mut app,
+        json!([
+            { "type": "pointer_moved", "x": point[0], "y": point[1] },
+            { "type": "mouse_button", "button": "Left", "pressed": true },
+            { "type": "mouse_button", "button": "Left", "pressed": false }
+        ]),
+    );
+    let request = Entity::from_bits(request.as_u64().unwrap()).unwrap();
+    let hit = app
+        .registry
+        .get::<RenderPickResult>(request)
+        .unwrap()
+        .entity;
+    let target = named(&app, "crate").unwrap();
+    assert_eq!(hit, Some(target), "pixel used by both callers");
+    for _ in 0..2 {
+        platform_frame(&mut app);
+    }
+
+    assert_eq!(selection(&mut app), target.to_bits());
+    assert_eq!(text(&mut app, "luna.editor.current"), "crate");
+    let source = text(&mut app, "luna.editor.source");
+    assert!(source.starts_with("main.scene:10:"), "{source}");
+    assert!(app.registry.get::<Highlight>(target).is_some());
+
+    input(
+        &mut app,
+        json!([
+            { "type": "pointer_moved", "x": 1250, "y": 680 },
+            { "type": "mouse_button", "button": "Left", "pressed": true },
+            { "type": "mouse_button", "button": "Left", "pressed": false }
+        ]),
+    );
+    for _ in 0..2 {
+        platform_frame(&mut app);
+    }
+    assert_eq!(selection(&mut app), 0);
+    assert!(app.registry.get::<Highlight>(target).is_none());
+}
+
+fn gizmo_point(app: &App, tool: &str) -> [f32; 2] {
+    let name = format!("luna.editor.gizmo.{tool}");
+    let handle = named(app, &name).unwrap_or_else(|| panic!("{tool} gizmo is missing"));
+    let rect = app.registry.get::<luna_ui::UiRect>(handle).unwrap();
+    let global = app.registry.get::<luna_ui::UiGlobal>(handle).unwrap();
+    assert!(global.flags & luna_ui::GLOBAL_VISIBLE_IN_TREE != 0);
+    std::array::from_fn(|i| (global.xform[4 + i] + rect.size[i] / 2.0) * 1.25)
+}
+
+fn pointer(at: [f32; 2]) -> Value {
+    json!({ "type": "pointer_moved", "x": at[0], "y": at[1] })
+}
+
+fn left(pressed: bool) -> Value {
+    json!({ "type": "mouse_button", "button": "Left", "pressed": pressed })
+}
+
+#[test]
+fn editing_and_leaving_play_work_without_the_renderer() {
+    use luna::luna_platform_module::{ActionSet, action};
+    use luna::luna_renderer::Highlight;
+    let (mut app, _) = rendered_fixture("disabled-renderer");
+    let target = named(&app, "crate").unwrap();
+    let jump = action(&mut app.registry, "jump").unwrap();
+    let gameplay = app.registry.parent(jump).unwrap();
+    load_editor(&mut app);
+    for _ in 0..3 {
+        platform_frame(&mut app);
+    }
+    input(
+        &mut app,
+        json!([pointer([1035.0, 360.0]), left(true), left(false)]),
+    );
+    for _ in 0..3 {
+        platform_frame(&mut app);
+    }
+    assert_eq!(selection(&mut app), target.to_bits());
+    assert!(app.registry.get::<Highlight>(target).is_some());
+
+    app.invoke("module.disable", json!({ "name": "luna.renderer" }))
+        .unwrap();
+    platform_frame(&mut app);
+    submit(&mut app, TRANSLATION, "4, 0, 0");
+    assert_eq!(
+        app.registry.get::<Transform>(target).unwrap().translation,
+        [4.0, 0.0, 0.0]
+    );
+    input(
+        &mut app,
+        json!([{ "type": "key", "code": "F8", "key": "F8" }]),
+    );
+    assert_eq!(app.registry.get::<ActionSet>(gameplay).unwrap().enabled, 1);
+    assert!(app.registry.get::<Highlight>(target).is_none());
+    assert!(
+        !app.registry
+            .get::<luna_ui::UiCanvas>(named(&app, PANEL).unwrap())
+            .unwrap()
+            .visible
+    );
+}
+
+#[test]
+fn rotating_under_a_mirrored_parent_keeps_the_screen_direction() {
+    use luna::luna_scene::GlobalTransform;
+    let (mut app, _) = rendered_fixture("mirrored-parent");
+    let target = named(&app, "crate").unwrap();
+    eval(
+        &mut app,
+        r#"
+        import { Transform } from "luna.scene";
+        const registry = luna.registry;
+        const parent = registry.spawn([[Transform, { translation: [6, 0, 0], scale: [-1, 1, 1] }]]);
+        registry.attach(parent, registry.parent(args));
+        registry.attach(args, parent);
+        "#,
+        json!(target.to_bits()),
+    );
+    load_editor(&mut app);
+    for _ in 0..3 {
+        platform_frame(&mut app);
+    }
+    input(
+        &mut app,
+        json!([pointer([1035.0, 360.0]), left(true), left(false)]),
+    );
+    for _ in 0..3 {
+        platform_frame(&mut app);
+    }
+    assert_eq!(selection(&mut app), target.to_bits());
+    let [x, y] = gizmo_point(&app, "rotate");
+    input(
+        &mut app,
+        json!([
+            pointer([x, y]),
+            left(true),
+            pointer([x + 50.0, y]),
+            left(false)
+        ]),
+    );
+    platform_frame(&mut app);
+    let axis = app.registry.get::<GlobalTransform>(target).unwrap().y_axis;
+    assert!(axis[0] < -0.2, "{axis:?}");
+}
+
+#[test]
+fn game_view_picks_and_gizmo_drags_replay_the_registry_and_transform_file_edits() {
+    use luna::luna_platform_module::{ActionSet, action};
+    use luna::luna_renderer::Highlight;
+    let (mut app, path) = rendered_fixture("game-gizmo");
+    let (mut replay, replay_path) = rendered_fixture("game-gizmo-replay");
+    let target = named(&app, "crate").unwrap();
+    load_editor(&mut app);
+    load_editor(&mut replay);
+    let live_update = luna::luna_app::testing::system_id(&replay, "luna.editor.update").unwrap();
+    assert!(replay.remove_system(live_update));
+    assert_eq!(named(&replay, "crate"), Some(target));
+
+    let start = luna::luna_platform::Instant::now();
+    let mut time = luna::Time::new(start);
+    let mut frame = 0;
+    let mut replayed = 0;
+    let mut advance = |app: &mut App, replay: &mut App, events: Value| {
+        frame += 1;
+        time.tick(start + std::time::Duration::from_millis(frame * 16));
+        for app in [&mut *app, &mut *replay] {
+            if !events.is_null() {
+                app.invoke("platform.input.simulate", json!({ "events": events }))
+                    .unwrap();
+            }
+        }
+        let step = |app: &mut App| {
+            luna::step(
+                app,
+                luna::PlatformFrame {
+                    events: vec![],
+                    time,
+                },
+            );
+        };
+        step(app);
+        let log = actions(app);
+        assert!(log.len() - replayed <= 1);
+        for action in &log[replayed..] {
+            luna::luna_app::invoke_async_from(
+                &mut replay.registry,
+                action["id"].as_str().unwrap(),
+                action["args"].clone(),
+                EDITOR,
+            )
+            .unwrap();
+        }
+        replayed = log.len();
+        step(replay);
+    };
+    for _ in 0..3 {
+        advance(&mut app, &mut replay, Value::Null);
+    }
+    advance(
+        &mut app,
+        &mut replay,
+        json!([pointer([1035.0, 360.0]), left(true), left(false)]),
+    );
+    for _ in 0..3 {
+        advance(&mut app, &mut replay, Value::Null);
+    }
+    assert_eq!(selection(&mut app), target.to_bits());
+    assert_eq!(selection(&mut replay), target.to_bits());
+    assert!(
+        replay
+            .registry
+            .get::<luna::luna_renderer::Highlight>(target)
+            .is_some()
+    );
+
+    let transform = |app: &App| *app.registry.get::<Transform>(target).unwrap();
+    let before = transform(&app);
+    let [x, y] = gizmo_point(&app, "move");
+    advance(&mut app, &mut replay, json!([pointer([x, y]), left(true)]));
+    advance(
+        &mut app,
+        &mut replay,
+        json!([pointer([x + 40.0, y]), left(false)]),
+    );
+    let moved = transform(&app);
+    assert!((3.29..3.32).contains(&moved.translation[0]), "{moved:?}");
+    assert!((moved.translation[1]).abs() < 0.001);
+    assert!(moved.translation[2].abs() < 0.001);
+    assert_eq!(moved.rotation, before.rotation);
+    assert_eq!(moved.scale, before.scale);
+    for app in [&mut app, &mut replay] {
+        click(app, "luna.editor.save");
+    }
+    advance(&mut app, &mut replay, Value::Null);
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let translation = regex::Regex::new(r"translation = \[3\.[^\]]+\]").unwrap();
+    assert_ne!(saved, VIEW_SCENE);
+    assert_eq!(
+        translation.replace(&saved, "translation = [3, 0, 0]"),
+        VIEW_SCENE
+    );
+    assert_eq!(std::fs::read_to_string(&replay_path).unwrap(), saved);
+
+    let [x, y] = gizmo_point(&app, "rotate");
+    advance(
+        &mut app,
+        &mut replay,
+        json!([
+            pointer([x, y]),
+            left(true),
+            pointer([x + 50.0, y]),
+            left(false)
+        ]),
+    );
+    let rotated = transform(&app);
+    assert!(rotated.rotation[2].abs() > 0.15, "{rotated:?}");
+    assert_eq!(rotated.translation, moved.translation);
+    assert_eq!(rotated.scale, moved.scale);
+
+    let [x, y] = gizmo_point(&app, "scale");
+    advance(
+        &mut app,
+        &mut replay,
+        json!([
+            pointer([x, y]),
+            left(true),
+            pointer([x + 60.0, y]),
+            left(false)
+        ]),
+    );
+    let scaled = transform(&app);
+    assert!(scaled.scale.iter().all(|&s| s > 1.25), "{scaled:?}");
+    assert_eq!(scaled.translation, rotated.translation);
+    assert_eq!(scaled.rotation, rotated.rotation);
+    assert_eq!(transform(&replay), scaled);
+
+    for app in [&mut app, &mut replay] {
+        click(app, "luna.editor.save");
+    }
+    advance(&mut app, &mut replay, Value::Null);
+    let saved_all = std::fs::read_to_string(&path).unwrap();
+    assert_ne!(saved_all, saved);
+    assert_eq!(std::fs::read_to_string(&replay_path).unwrap(), saved_all);
+    let source_values = regex::Regex::new(r"rotation = \[[^\]]+\], scale = \[[^\]]+\]").unwrap();
+    assert_eq!(
+        source_values.replace(&saved_all, "rotation = [0, 0, 0, 1], scale = [1, 1, 1]"),
+        saved
+    );
+
+    for app in [&mut app, &mut replay] {
+        let jump = action(&mut app.registry, "jump").unwrap();
+        let gameplay = app.registry.parent(jump).unwrap();
+        let panel = named(app, PANEL).unwrap();
+        assert!(app.registry.get::<Highlight>(target).is_some());
+        assert_eq!(app.registry.get::<ActionSet>(gameplay).unwrap().enabled, 0);
+        app.invoke("module.disable", json!({ "name": EDITOR }))
+            .unwrap();
+        assert!(app.registry.get::<Highlight>(target).is_none());
+        assert!(
+            !app.registry
+                .get::<luna_ui::UiCanvas>(panel)
+                .unwrap()
+                .visible
+        );
+        assert_eq!(app.registry.get::<ActionSet>(gameplay).unwrap().enabled, 1);
+        luna::step(
+            app,
+            luna::PlatformFrame {
+                events: vec![],
+                time,
+            },
+        );
+    }
+    assert!(
+        app.registry.snapshot(false) == replay.registry.snapshot(false),
+        "complete recorded and replayed Registry snapshots differ"
+    );
 }
 
 #[test]
