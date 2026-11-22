@@ -569,12 +569,36 @@ impl Scope<'_, '_> {
     }
 
     fn push(&mut self, op: Op) -> i32 {
+        if !matches!(op, Op::Send(..))
+            && let Err(s) = self.check_structural_write()
+        {
+            return s;
+        }
         match self.ops() {
             Ok(ops) => {
                 ops.push(op);
                 status::OK
             }
             Err(s) => s,
+        }
+    }
+
+    fn check_structural_write(&mut self) -> Result<(), i32> {
+        if self.is_tooling() {
+            return Err(self.fail((
+                status::DENIED,
+                "a tooling module can use commands only through an invocation".into(),
+            )));
+        }
+        Ok(())
+    }
+
+    fn is_tooling(&self) -> bool {
+        match self {
+            Scope::Load { ctx, .. } => ctx.manifest().tooling,
+            Scope::Chunk { layouts, .. } => layouts.is_tooling(),
+            Scope::Invoke { code, .. } => code.loaded().boundary.is_tooling(),
+            Scope::Read { .. } => false,
         }
     }
 
@@ -659,10 +683,11 @@ impl HostScope for Scope<'_, '_> {
             let desc = parse_system(ctx.registry(), &v).map_err(invalid)?;
             ctx.check_declaration(&desc, owned)
                 .map_err(|e| (status::DENIED, e.to_string()))?;
+            let layouts = ctx.system_access(&desc);
             let registry = ctx.registry();
             let mut sys = HotSystem {
                 terms: Terms::new(registry, &desc.query),
-                layouts: SystemAccess::new(registry, &desc),
+                layouts,
                 code,
                 system,
                 parallel: desc.parallel,
@@ -737,10 +762,14 @@ impl HostScope for Scope<'_, '_> {
                 registry,
                 busy: false,
                 ..
-            } => (
-                code.apis(),
-                ApiRegistry::Exclusive(unsafe { &mut **registry }),
-            ),
+            } => {
+                let registry = if code.loaded().boundary.is_tooling() {
+                    ApiRegistry::Chunk(unsafe { &**registry })
+                } else {
+                    ApiRegistry::Exclusive(unsafe { &mut **registry })
+                };
+                (code.apis(), registry)
+            }
             _ => return status::WRONG_PHASE,
         };
         match apis.get(api as usize) {
@@ -775,6 +804,7 @@ impl HostScope for Scope<'_, '_> {
     }
 
     fn spawn_entity(&mut self, ids: &[u32], data: &[u8]) -> Result<u64, i32> {
+        self.check_structural_write()?;
         let parts = self.parts(ids, data)?;
         let mut c = self.reader()?.commands();
         let e = c.spawn_empty();
@@ -966,6 +996,13 @@ impl HostScope for Scope<'_, '_> {
 
     fn blob_id(&mut self, name: &[u8]) -> Result<u32, i32> {
         let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
+        if self.is_tooling() && !matches!(self, Scope::Load { .. }) {
+            return self
+                .reader()?
+                .blob_id(name)
+                .map(|id| id.0)
+                .ok_or(status::NOT_FOUND);
+        }
         Ok(self.registry()?.register_blob(name).0)
     }
 
@@ -1019,7 +1056,10 @@ impl HostScope for Scope<'_, '_> {
         };
         let known = self.lookup(
             |l| l.blob(blob, WRITE),
-            |w, _| {
+            |w, code| {
+                if let Some(why) = code.loaded().boundary.blob_write_denied(w, BlobId(blob)) {
+                    return Err((status::DENIED, format!("writes {why}")));
+                }
                 let name = w.blob_name(BlobId(blob));
                 name.map(|_| ()).ok_or((status::NOT_FOUND, String::new()))
             },
@@ -1031,12 +1071,25 @@ impl HostScope for Scope<'_, '_> {
     }
 
     fn singleton(&mut self, name: &[u8]) -> Result<u64, i32> {
+        if self.is_tooling() {
+            return self.find_singleton(name);
+        }
         let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
         Ok(self.registry()?.singleton(name).to_bits())
     }
 
     fn symbol_intern(&mut self, name: &[u8]) -> Result<u32, i32> {
         let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
+        if self.is_tooling() {
+            let registry = match self {
+                Scope::Load { ctx, .. } => ctx.registry(),
+                _ => self.reader()?,
+            };
+            return registry
+                .symbol(name)
+                .map(|symbol| symbol.0)
+                .ok_or(status::NOT_FOUND);
+        }
         Ok(self.registry()?.intern(name).0)
     }
 
@@ -1099,7 +1152,8 @@ impl HostScope for Scope<'_, '_> {
             query: desc.clone(),
             ..SystemDesc::new("", Stage::Update)
         };
-        let mut layouts = SystemAccess::with(registry, &all, true);
+        let mut layouts =
+            SystemAccess::with(registry, &all, true, code.loaded().boundary.is_tooling());
         for (i, c) in layouts.components.iter_mut().enumerate() {
             if code.write_denied(registry, ComponentId(i as u32)).is_some() {
                 c.1 &= !WRITE;

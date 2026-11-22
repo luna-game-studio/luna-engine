@@ -671,7 +671,13 @@ fn calls(
 }
 
 impl ScriptSystem {
-    pub(crate) fn new(host: Arc<Host>, index: u32, registry: &Registry, desc: &SystemDesc) -> Self {
+    pub(crate) fn new(
+        host: Arc<Host>,
+        index: u32,
+        registry: &Registry,
+        desc: &SystemDesc,
+        access: SystemAccess,
+    ) -> Self {
         let size = |id: ComponentId| registry.component_desc(id).map_or(0, |d| d.size as usize);
         let terms = desc.query.terms.iter().map(|t| match *t {
             Access::Entity => (size_of::<Entity>(), true),
@@ -705,7 +711,7 @@ impl ScriptSystem {
             batched: sizes.map(|size| vec![0; ROWS * size / 8]).collect(),
             terms,
             floats,
-            access: SystemAccess::new(registry, desc),
+            access,
             fixed: desc.stage == Stage::Fixed,
             compiled: None,
         }

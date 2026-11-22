@@ -1,0 +1,10 @@
+[module]
+name = "luna.editor"
+version = "0.1.0"
+script = "editor.js"
+tooling = true
+
+[requires]
+"luna.core" = "^0.1"
+"luna.scene" = "^0.1"
+"luna.ui" = "^0.1"
