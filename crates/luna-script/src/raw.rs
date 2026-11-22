@@ -1104,7 +1104,12 @@ impl Scope<'_, '_> {
         Ok(0.0)
     }
 
-    fn queue_invoke(&mut self, payload: &str, sandboxed: bool) -> Result<String, Fail> {
+    fn queue_invoke(
+        &mut self,
+        payload: &str,
+        sandboxed: bool,
+        module: &str,
+    ) -> Result<String, Fail> {
         let Scope::Chunk { access, .. } = self else {
             return Err(phase("cx.invoke()"));
         };
@@ -1128,6 +1133,13 @@ impl Scope<'_, '_> {
         let (_, max) = access
             .channel(ch.0, WRITE)
             .map_err(|code| (code, "this system cannot queue invocations".into()))?;
+        let request = parse(payload)?;
+        let payload = json!({
+            "id": request["id"],
+            "args": request["args"],
+            "origin": module,
+        })
+        .to_string();
         if payload.len() > max as usize {
             return Err((
                 status::LIMIT,
@@ -1630,7 +1642,7 @@ impl Shared {
                 self.ret(r, Ret::Text)
             }
             Raw::QueueInvoke => self.ret(
-                |sc| sc.queue_invoke(a[0].text(), self.invoke.is_some()),
+                |sc| sc.queue_invoke(a[0].text(), self.invoke.is_some(), &self.module),
                 Ret::Text,
             ),
             Raw::Step => num(&|sc| sc.step(a[0].u32() == 1, a[1].u32())),
