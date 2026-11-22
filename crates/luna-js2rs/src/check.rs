@@ -2649,7 +2649,10 @@ impl<'c, 'a> Fx<'c, 'a> {
                     return self.send(c);
                 }
                 V::Obj(o @ (Obj::Chunk | Obj::Cx(_)))
-                    if matches!(p, "insert" | "remove" | "despawn" | "attach" | "detach") =>
+                    if matches!(
+                        p,
+                        "set" | "insert" | "remove" | "despawn" | "attach" | "detach"
+                    ) =>
                 {
                     if matches!(o, Obj::Cx(CxKind::Api { exclusive: false })) {
                         return why(
@@ -2808,6 +2811,26 @@ impl<'c, 'a> Fx<'c, 'a> {
         let args = self.args(c)?;
         let site = self.site(c.span.start);
         let cmd = match (op, args.as_slice()) {
+            ("set", [e, h, values]) => {
+                let entity = self.number(e)?;
+                let (layout, handle) = self.component(h)?;
+                numeric_record(&layout)?;
+                let shape = self.layout_shape(&layout);
+                let Expression::ObjectExpression(values) = strip(values) else {
+                    return construct("sets component fields from a computed record");
+                };
+                let record = self.record(values, shape, Base::Zero)?;
+                let E::Record { fields, .. } = &record.e else {
+                    unreachable!("an object literal is a record")
+                };
+                let fields = fields.iter().map(|(index, _)| *index).collect();
+                Cmd::Insert {
+                    entity,
+                    handle,
+                    record,
+                    fields: Some(fields),
+                }
+            }
             ("insert", [e, h, rest @ ..]) if rest.len() <= 1 => {
                 let entity = self.number(e)?;
                 let (layout, handle) = self.component(h)?;
@@ -2828,6 +2851,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                     entity,
                     handle,
                     record,
+                    fields: None,
                 }
             }
             ("remove", [e, h]) => {

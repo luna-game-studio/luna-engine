@@ -473,6 +473,29 @@ impl Call {
             .map_err(|s| Fault::host(site, s))
     }
 
+    /// Updates the listed fields of the component.
+    pub fn set(
+        &mut self,
+        site: u32,
+        entity: f64,
+        component: u32,
+        fields: &[u32],
+        record: &[u8],
+    ) -> Result<(), Fault> {
+        let mut args = Vec::with_capacity(16 + fields.len() * 4 + record.len());
+        args.extend(entity.to_le_bytes());
+        args.extend(component.to_le_bytes());
+        args.extend((fields.len() as u32).to_le_bytes());
+        for field in fields {
+            args.extend(field.to_le_bytes());
+        }
+        args.extend(record);
+        self.host
+            .call_script(luna_abi::SCRIPT_SET, &args, &mut [])
+            .map(drop)
+            .map_err(|status| Fault::host(site, status))
+    }
+
     /// `commands.remove(entity, C)`.
     pub fn remove(&mut self, site: u32, entity: f64, component: u32) -> Result<(), Fault> {
         let e = Entity::checked(site, entity)?;

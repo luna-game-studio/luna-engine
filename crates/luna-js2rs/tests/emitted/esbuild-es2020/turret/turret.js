@@ -63,7 +63,7 @@ function load() {
     },
     reload(cx, { turret: e, cooldown }) {
       const t = turret(cx, e);
-      cx.insert(e, Turret, { ...t, cooldown });
+      cx.set(e, Turret, { cooldown });
       return { shots: t.shots };
     }
   });

@@ -1095,7 +1095,13 @@ impl Scope<'_, '_> {
         Ok(0.0)
     }
 
-    fn set(&mut self, e: f64, id: u32, fields: &[u32], bytes: &[u8]) -> Result<f64, Fail> {
+    pub(crate) fn set(
+        &mut self,
+        e: f64,
+        id: u32,
+        fields: &[u32],
+        bytes: &[u8],
+    ) -> Result<f64, Fail> {
         let e = entity(e)?;
         let size = self.writable(id);
         if self.checked(size)? != bytes.len() {

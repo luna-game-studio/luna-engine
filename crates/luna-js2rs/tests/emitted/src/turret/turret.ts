@@ -72,7 +72,7 @@ export function load(): void {
     },
     reload(cx: ApiContext, { turret: e, cooldown }: { turret: Entity; cooldown: number }) {
       const t = turret(cx, e);
-      cx.insert(e, Turret, { ...t, cooldown });
+      cx.set(e, Turret, { cooldown });
       return { shots: t.shots };
     },
   });

@@ -422,6 +422,8 @@ pub enum Cmd {
         entity: Expr,
         handle: String,
         record: Expr,
+        /// A partial update when provided, with the destination field indices.
+        fields: Option<Vec<usize>>,
     },
     Remove {
         entity: Expr,

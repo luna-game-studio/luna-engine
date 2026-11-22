@@ -55,7 +55,7 @@ Anything not listed runs interpreted, reported. The subset grows by slice; nothi
 |---|---|---|
 | numbers, booleans, `const`/`let` locals, `if`, `for`, `while`, `do`, `break`, `continue`, `return`, `?:`, `&&`, `\|\|`, `??`, optional chaining on luna results | T2 | numbers are f64 with refinements (§2.2) |
 | views (`chunk.read`/`write`), `chunk.len`/`dt`/`step`/`entity`, `chunk.get`, `cx.get`, `chunk.events` and its accessors, `chunk.blob` | T2 | columns as typed slices; rows in range by construction |
-| `spawn`, `insert` and `send` with numeric records | T2 | encoded by the layout |
+| `spawn`, `insert` and `send` with numeric records, `set` with a numeric field literal | T2 | encoded by the layout |
 | API calls through `api.use` wrappers; API entries and capability handlers whose input and output are records of scalars | T2 | typed by the API description and the capability's `args` |
 | `Math.*` (all of it, transcendentals through `libm`), `Number.isInteger` and the Number constants | T2 | §3.2 |
 | helpers: module functions called with scalars and records that are not mutated | T2 | monomorphic; §2.2 |

@@ -53,6 +53,11 @@ pub const SCRIPT_COMPILED: u32 = u32::MAX;
 /// 0 or 1. Its arguments hold the entity as a little-endian f64 followed by the UTF-8 tag name.
 pub const SCRIPT_HAS_TAG: u32 = u32::MAX - 1;
 
+/// The function `call_script` takes for a compiled partial component update. Its arguments
+/// are the entity (f64), component id and field count (u32), the field indices (u32), all
+/// little-endian, then the component record in native layout.
+pub const SCRIPT_SET: u32 = u32::MAX - 2;
+
 /// The status table shared by host functions, the C API, capability errors and the agent link:
 /// `0` is ok, negative is an error. Functions that return a size return it as a non-negative
 /// value.

@@ -782,6 +782,7 @@ impl Em<'_, '_> {
                         entity,
                         handle,
                         record,
+                        fields,
                     } => {
                         let mut ops = [
                             (uses_cx(entity), self.num(entity)),
@@ -789,7 +790,13 @@ impl Em<'_, '_> {
                         ];
                         let lets = self.hoist(&mut ops);
                         let [(_, e), (_, r)] = ops;
-                        format!("{lets}cx.insert({site}, {e}, cap.{handle}, rt::bytes(&{r}))")
+                        if let Some(fields) = fields {
+                            format!(
+                                "{lets}cx.set({site}, {e}, cap.{handle}, &{fields:?}, rt::bytes(&{r}))"
+                            )
+                        } else {
+                            format!("{lets}cx.insert({site}, {e}, cap.{handle}, rt::bytes(&{r}))")
+                        }
                     }
                     Cmd::Remove { entity, handle } => {
                         let mut ops = [(uses_cx(entity), self.num(entity))];

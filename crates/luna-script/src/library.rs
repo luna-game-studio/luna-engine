@@ -1761,6 +1761,28 @@ impl HostScope for Call<'_> {
     }
 
     fn call_script(&mut self, function: u32, args: &[u8], out: &mut [u8]) -> i32 {
+        if function == luna_abi::SCRIPT_SET {
+            let Some((header, args)) = args.split_first_chunk::<16>() else {
+                return status::INVALID;
+            };
+            let entity = f64::from_le_bytes(header[..8].try_into().unwrap());
+            let id = u32::from_le_bytes(header[8..12].try_into().unwrap());
+            let count = u32::from_le_bytes(header[12..].try_into().unwrap());
+            let Some((fields, record)) = (count as usize)
+                .checked_mul(4)
+                .and_then(|n| args.split_at_checked(n))
+            else {
+                return status::INVALID;
+            };
+            let fields: Vec<_> = fields
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .copied()
+                .map(u32::from_le_bytes)
+                .collect();
+            return self.done(|sc| sc.set(entity, id, &fields, record));
+        }
         if function == luna_abi::SCRIPT_HAS_TAG {
             let Some((entity, tag)) = args.split_first_chunk::<8>() else {
                 return status::INVALID;
