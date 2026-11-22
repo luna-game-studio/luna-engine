@@ -1,6 +1,6 @@
 import { blob, capability, component, entity, fromUtf8, system, utf8 } from "luna";
 import type { ComponentHandle, Entity, EvalLuna } from "luna";
-import { InvokeResult } from "luna.core";
+import { Hierarchy, InvokeResult } from "luna.core";
 import { Name, Transform } from "luna.scene";
 import { UiCanvas, UiEvent, UiKind, UiPlace, UiWindow } from "luna.ui";
 
@@ -57,7 +57,8 @@ const runFrame = (luna: EvalLuna, args: Frame): void => {
 
     const label = (name: string, value: string) => {
         const widget = registry.query(Name, UiKind).find((e) =>
-            registry.symbolName(registry.get(e, Name)!.name) === prefix + name);
+            registry.symbolName(registry.get(e, Name)!.name) === prefix + name &&
+            registry.get(e, Hierarchy)?.parent === args.panel);
         if (widget) registry.setBlob(widget, text, utf8(value));
     };
     if (args.select !== undefined) {
@@ -75,6 +76,7 @@ const runFrame = (luna: EvalLuna, args: Frame): void => {
 // Eval runs in a fresh context. Include the imports and constants the function reads.
 const code = `
 import { blob, utf8 } from "luna";
+import { Hierarchy } from "luna.core";
 import { Name } from "luna.scene";
 import { UiCanvas, UiKind, UiPlace, UiWindow } from "luna.ui";
 const panelName = ${JSON.stringify(panelName)};
@@ -130,7 +132,8 @@ export function load(): void {
                     if (frame.forceNative ?? native) frame.forceNative = false;
                     else frame.hide = true;
                 }
-                if (kind !== "pressed" || !source) continue;
+                if (kind !== "pressed" || !source ||
+                    registry.get(source, Hierarchy)?.parent !== panel) continue;
                 const widget = nameOf(source);
                 if (widget === prefix + "pop_out") {
                     frame.forceNative = !(frame.forceNative ?? native);

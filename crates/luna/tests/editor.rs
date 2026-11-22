@@ -75,10 +75,14 @@ fn selection(app: &mut App) -> u64 {
 }
 
 fn press(app: &mut App, name: &str) {
+    press_node(app, named(app, name).unwrap());
+}
+
+fn press_node(app: &mut App, node: Entity) {
     eval(
         app,
         r#"luna.api("luna.ui.api.v1").button_press({ node: args });"#,
-        json!(named(app, name).unwrap().to_bits()),
+        json!(node.to_bits()),
     );
 }
 
@@ -192,6 +196,69 @@ fn a_queued_pop_out_does_not_change_a_window_replaced_at_the_same_boundary() {
     );
 }
 
+#[test]
+fn a_button_with_the_same_name_in_another_window_does_not_control_the_editor() {
+    let (mut app, _) = fixture("foreign-button");
+    let foreign = eval(
+        &mut app,
+        r#"
+        import { blob, utf8 } from "luna";
+        import { Name } from "luna.scene";
+        import { UiKind, UiPlace, UiWindow } from "luna.ui";
+        const window = luna.registry.spawn([
+            [UiKind, { kind: luna.registry.symbol("window") }],
+            [UiWindow, { position: [400, 72], size: [272, 152] }],
+        ]);
+        const button = luna.registry.spawn([
+            [Name, { name: luna.registry.symbol(args) }],
+            [UiKind, { kind: luna.registry.symbol("button") }],
+            [UiPlace, { offsets: [12, 96, 260, 140] }],
+        ]);
+        luna.registry.attach(button, window);
+        luna.registry.setBlob(button, blob("luna-ui::text"), utf8("Game button"));
+        return button;
+        "#,
+        json!(POPOUT),
+    );
+    let foreign = Entity::from_bits(foreign.as_u64().unwrap()).unwrap();
+    load_editor(&mut app);
+    app.update();
+    app.update();
+
+    let panel = named(&app, PANEL).unwrap();
+    let pop_out = app.registry.symbol(POPOUT).unwrap();
+    let control = app
+        .registry
+        .children(panel)
+        .find(|&e| {
+            app.registry
+                .get::<Name>(e)
+                .is_some_and(|name| name.name == pop_out.0)
+        })
+        .unwrap();
+    let before = actions(&mut app).len();
+    press_node(&mut app, foreign);
+    app.update();
+    assert_eq!(actions(&mut app).len(), before);
+
+    press_node(&mut app, control);
+    app.update();
+    assert!(
+        app.registry
+            .get::<luna_ui::UiWindow>(panel)
+            .unwrap()
+            .force_native
+    );
+    assert_eq!(
+        luna_ui::text::text(&mut app.registry, control),
+        "Dock Panel"
+    );
+    assert_eq!(
+        luna_ui::text::text(&mut app.registry, foreign),
+        "Game button"
+    );
+}
+
 /// The fixture game's reaction to selection, exercised in both Apps at the same point in a frame.
 fn react_to_selection(app: &mut App, target: Entity, scene: Entity) {
     eval(
@@ -234,12 +301,15 @@ fn replaying_the_editors_invocations_reproduces_rows_and_scene_file() {
     assert_eq!(log[0]["id"], "script.eval");
     assert_eq!(log[0]["args"]["code"], log[1]["args"]["code"]);
     for action in [Some(&log[0]), None, Some(&log[1]), None] {
-        replay.update();
         if let Some(action) = action {
-            replay
-                .invoke(action["id"].as_str().unwrap(), action["args"].clone())
-                .unwrap();
+            luna::luna_app::invoke_async(
+                &mut replay.registry,
+                action["id"].as_str().unwrap(),
+                action["args"].clone(),
+            )
+            .unwrap();
         }
+        replay.update();
         react_to_selection(&mut replay, target, scene);
     }
 
@@ -251,12 +321,15 @@ fn replaying_the_editors_invocations_reproduces_rows_and_scene_file() {
             .translation,
         [3.0, 0.0, 0.0]
     );
-    for root in [scene, named(&edited, PANEL).unwrap()] {
-        assert_eq!(
-            edited.registry.snapshot_tree(root).unwrap(),
-            replay.registry.snapshot_tree(root).unwrap()
-        );
+    // Publish the same catalog state in both Apps before comparing Registry data.
+    edited.disable_module(EDITOR).unwrap();
+    for app in [&mut edited, &mut replay] {
+        app.update();
+        assert_eq!(selection(app), target.to_bits());
     }
+    let recorded = edited.registry.snapshot(false);
+    let replayed = replay.registry.snapshot(false);
+    assert!(recorded == replayed, "Registry snapshots differ");
     let saved = std::fs::read_to_string(edited_path).unwrap();
     assert!(saved.contains("# Keep this comment."), "{saved}");
     assert_ne!(saved, SCENE);
@@ -316,6 +389,7 @@ fn editor_typescript_matches_committed_javascript() {
         result => assert!(result.unwrap().status.success(), "node --version failed"),
     }
 
+    let tsc = luna_js2rs::testing::tsc().unwrap_or_else(|why| panic!("{why}"));
     let (mut app, scene) = fixture("types");
     let root = scene.parent().unwrap();
     let types = root.join("types");
@@ -333,11 +407,11 @@ fn editor_typescript_matches_committed_javascript() {
     let source = Path::new(EDITOR_DIR);
     std::fs::copy(source.join("editor.ts"), root.join("editor.ts")).unwrap();
 
-    let compiled = Command::new("tsc")
+    let compiled = Command::new(tsc)
         .current_dir(root)
         .args(["--project", "tsconfig.json"])
         .output()
-        .expect("install the official TypeScript compiler (tsc) on PATH");
+        .expect("run the TypeScript compiler");
     assert!(
         compiled.status.success(),
         "{}{}",

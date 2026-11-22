@@ -649,6 +649,7 @@ impl HostScope for Scope<'_, '_> {
         // shortcut: a module owns the components named `<module>::*`; use the registry of
         // first registrations once modules record what they own.
         let owner = format!("{}::", ctx.module_name());
+        let tooling = ctx.manifest().tooling;
         let r = parse(json)
             .and_then(|v| crate::reflect::parse_descriptor(&v).map_err(|e| e.0))
             .map_err(invalid)
@@ -656,7 +657,7 @@ impl HostScope for Scope<'_, '_> {
                 let registry = ctx.registry();
                 let new = registry.component_id_by_name(&d.name).is_none();
                 // The owner may change a layout; its rows migrate by field name.
-                let id = if d.name.starts_with(&owner) {
+                let id = if !tooling && d.name.starts_with(&owner) {
                     registry.migrate_component(d)
                 } else {
                     registry.register_dynamic(d)

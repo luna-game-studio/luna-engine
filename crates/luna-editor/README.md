@@ -13,7 +13,8 @@ log for this load of the module.
 
 ## TypeScript
 
-Run the TypeScript check with Node and the official TypeScript compiler (`tsc` 5.9.3) on `PATH`.
+Install the repository's pinned TypeScript compiler with `tools/fetch-js-sources.sh`.
+Run the check with Node on `PATH`.
 
 ```sh
 cargo test -p luna --test editor editor_typescript_matches_committed_javascript -- --nocapture

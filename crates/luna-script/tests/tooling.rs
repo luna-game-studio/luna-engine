@@ -6,6 +6,42 @@ use luna_app::{App, CapError, Module, ModuleContext, ModuleError, ModuleManifest
 use serde_json::json;
 
 #[test]
+fn reloading_a_tooling_script_cannot_migrate_existing_component_rows() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("tooling-reload");
+    std::fs::create_dir_all(&dir).unwrap();
+    let manifest = common::write_manifest(
+        &dir,
+        "[module]\nname = \"tool.reload\"\nversion = \"0.1.0\"\ntooling = true\n",
+        "main.js",
+    );
+    let script = dir.join("main.js");
+    let source = r#"
+        import { component, u32 } from "luna";
+        component("tool.reload::Value", { value: u32 });
+    "#;
+    std::fs::write(&script, source).unwrap();
+    let mut app = common::app();
+    luna_script::load(&mut app, manifest).unwrap();
+    let value = app
+        .registry
+        .component_id_by_name("tool.reload::Value")
+        .unwrap();
+    let row = app
+        .registry
+        .spawn_raw(&[(value, &7u32.to_ne_bytes())])
+        .unwrap();
+    let original = app.registry.snapshot_tree(row).unwrap();
+
+    app.reload_module("tool.reload").unwrap();
+    assert_eq!(app.registry.snapshot_tree(row).unwrap(), original);
+
+    std::fs::write(&script, source.replace("u32", "f64")).unwrap();
+    let reloaded = app.reload_module("tool.reload");
+    assert_eq!(app.registry.snapshot_tree(row).unwrap(), original);
+    assert!(reloaded.is_err());
+}
+
+#[test]
 fn a_static_tooling_module_is_refused_before_its_load() {
     struct Tool;
     impl Module for Tool {

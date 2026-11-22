@@ -440,6 +440,7 @@ impl Scope<'_, '_> {
             return Err(phase("component()"));
         };
         let d = luna_app::reflect::parse_descriptor(&parse(json)?).map_err(|e| invalid(e.0))?;
+        let tooling = ctx.manifest().tooling;
         let registry = ctx.registry();
         let existing = registry.component_id_by_name(&d.name);
         // A component the Rust part registered is the TypeScript's too when its layout is:
@@ -460,10 +461,11 @@ impl Scope<'_, '_> {
             }
             return Ok(f64::from(id.0));
         }
-        let id = match (existing, pending) {
+        let migrate = existing.filter(|id| !tooling && owned.contains(id));
+        let id = match (migrate, pending) {
             // The module's own component migrates its rows by field name to a new layout, once
             // both parts declared theirs.
-            (Some(id), Some(pending)) if owned.contains(&id) => {
+            (Some(id), Some(pending)) => {
                 pending.retain(|p| p.name != d.name);
                 let same = registry
                     .component_desc(id)
@@ -473,7 +475,7 @@ impl Scope<'_, '_> {
                 }
                 Ok(id)
             }
-            (Some(id), None) if owned.contains(&id) => registry.migrate_component(d),
+            (Some(_), None) => registry.migrate_component(d),
             _ => registry.register_dynamic(d),
         }
         .map_err(ecs)?;
