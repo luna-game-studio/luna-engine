@@ -31,14 +31,15 @@ and returns its result. Give `inverse` the same shape to make a successful actio
 the editor's **Undo** button. `editor.action.undo` also applies the inverse when a game tool edit
 is next in the shared undo history. [Canal Delivery waypoint tool](../../examples/demo/games/canal/waypoint-tool/waypoint-tool.js)
 
-To submit a Capability from the same Tooling Module, queue `editor.action.submit` with
-`cx.invoke` in a `readsAll` system. The dispatcher then runs the action at the invoke
-boundary after the system returns. Native callers can queue it with `invoke_async`.
+Queue a submission when the Capability runs in or calls back into a Script Module already
+handling the call, or when submitting `script.eval` from a running eval. Tooling Modules can
+queue `editor.action.submit` with `cx.invoke` in a `readsAll` system. Native callers can queue
+it with `invoke_async`. The dispatcher runs the action at the invoke boundary.
 
 `editor.actions` returns the current session's invocation log. Each entry includes the tool's
 `source`, the dispatcher's `origin`, and the Capability `id` and `args`, with `inverses` when
-available. Successful undo also records the
-inverse as an invocation. A dispatched invocation that fails records its numeric `status`, and
+available. A successful undo records the inverse as an invocation. A dispatched invocation that
+fails records its numeric `status`, and
 the editor returns the dispatch error to the caller. A target's `PANIC` or `LIMIT` keeps its
 original status in the log and returns `FAILED` from the editor so the session stays available.
 
