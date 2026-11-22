@@ -1064,7 +1064,12 @@ impl Scope<'_, '_> {
         Ok(0.0)
     }
 
-    fn queue_invoke(&mut self, payload: &str, sandboxed: bool, module: &str) -> Result<String, Fail> {
+    fn queue_invoke(
+        &mut self,
+        payload: &str,
+        sandboxed: bool,
+        module: &str,
+    ) -> Result<String, Fail> {
         let Scope::Chunk { access, .. } = self else {
             return Err(phase("cx.invoke()"));
         };

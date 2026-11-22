@@ -3,9 +3,8 @@
 //!
 //! [`AgentLink`] is an ordinary module. Its `First` system reads the bridge's requests and queues
 //! them at the invoke boundary (`luna_app::invoke_async`), which hands it each result as the
-//! host sees it (`ModuleContext::on_queued_result`) to send; its `Last` system tells the bridge
-//! when the catalog or a project file changed. So
-//! capabilities never run concurrently with the schedule, and any host that calls
+//! host sees it (`ModuleContext::on_queued_result`); its `Last` system sends project file changes
+//! and the replies they precede. Capabilities never run concurrently with the schedule, and any host that calls
 //! `App::update` (the platform runner, `luna_app_update` from C) serves agents.
 
 // Without `module`, code only the module runs is unused.
@@ -75,6 +74,7 @@ struct Conn {
     /// catalog was asked for (an invocation's output is wrapped as `{value}`).
     pending: HashMap<u64, (u64, Value, bool)>,
     changes: EventCursor,
+    replies: Vec<String>,
 }
 
 #[cfg(feature = "module")]
@@ -100,6 +100,7 @@ impl Module for AgentLink {
                 sent_version: 0,
                 pending: HashMap::new(),
                 changes: registry.channel_cursor(changes),
+                replies: Vec::new(),
             }),
         });
         let l = link.clone();
@@ -144,12 +145,15 @@ fn receive(link: &Link, registry: &mut Registry) {
                 conn.current = Some(c);
                 conn.sent_version = catalog_version(registry);
                 conn.pending.clear();
+                conn.replies.clear();
                 let hello = protocol::hello(conn.sent_version);
                 link.transport.send(c, hello.to_string());
             }
             Event::Disconnected(c) => {
                 if conn.current == Some(c) {
                     conn.current = None;
+                    conn.pending.clear();
+                    conn.replies.clear();
                 }
             }
             Event::Message(c, text) => {
@@ -202,28 +206,34 @@ fn answer(link: &Link, ticket: u64, result: &Result<Value, CapError>) {
         Ok(v) => Ok(json!({ "value": v })),
         Err(e) => Err(protocol::rpc_error(e)),
     };
-    link.transport
-        .send(c, protocol::reply(&id, result).to_string());
+    conn.replies.push(protocol::reply(&id, result).to_string());
 }
 
-/// Announces a changed catalog and project files.
+/// Sends project changes before replies from the preceding invoke boundary.
 fn reply(link: &Link, registry: &mut Registry) {
     let mut conn = link.conn.lock().unwrap();
-    let events = loop {
-        if let Ok(events) = registry.read_events(&mut conn.changes) {
-            break events;
+    let Some(c) = conn.current else {
+        return;
+    };
+    let events = match registry.read_events(&mut conn.changes) {
+        Ok(events) => events,
+        Err(missed) => {
+            link.transport
+                .send(c, protocol::file_changes_lost(missed.lost).to_string());
+            registry
+                .read_events(&mut conn.changes)
+                .expect("the cursor is at the oldest event")
         }
     };
-    if let Some(c) = conn.current {
-        for message in events.filter_map(|event| change_message(registry, event)) {
-            link.transport
-                .send(c, protocol::file_changed(&message).to_string());
-        }
+    for message in events.filter_map(|event| change_message(registry, event)) {
+        link.transport
+            .send(c, protocol::file_changed(&message).to_string());
+    }
+    for message in conn.replies.drain(..) {
+        link.transport.send(c, message);
     }
     let version = catalog_version(registry);
-    if let Some(c) = conn.current
-        && conn.sent_version != version
-    {
+    if conn.sent_version != version {
         conn.sent_version = version;
         link.transport
             .send(c, protocol::catalog_changed(version).to_string());

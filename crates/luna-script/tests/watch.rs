@@ -118,10 +118,15 @@ fn eval_reports_the_imported_file_that_changed_and_the_module_that_reloaded() {
     enable_eval(&mut app);
     let file = manifest.parent().unwrap().join("lib/memory.js");
     let before = std::fs::read_to_string(&file).unwrap();
-    std::fs::write(&file, before.replace("gains.push(gain)", "gains.push(gain * 8)")).unwrap();
+    std::fs::write(
+        &file,
+        before.replace("gains.push(gain)", "gains.push(gain * 8)"),
+    )
+    .unwrap();
 
     reloaded(&mut app);
-    app.invoke("counter_js.gain.set", json!({ "gain": 3 })).unwrap();
+    app.invoke("counter_js.gain.set", json!({ "gain": 3 }))
+        .unwrap();
     assert_eq!(
         app.invoke("counter_js.gains", json!({})).unwrap(),
         json!({ "gains": [24] })

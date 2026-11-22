@@ -305,11 +305,19 @@ fn the_agent_sees_outside_edits_after_its_own_saves_without_notices_for_its_save
         .unwrap();
     app.add_module(luna_script::ScriptHost).unwrap();
     let settings = app.registry.find_singleton(luna_script::MODULE).unwrap();
-    app.registry.get_mut::<luna_script::ScriptSettings>(settings).unwrap().eval = 1;
+    app.registry
+        .get_mut::<luna_script::ScriptSettings>(settings)
+        .unwrap()
+        .eval = 1;
     let loaded = luna_scene::load_path(&mut app.registry, path).unwrap();
     let settings = app.registry.find_singleton(luna_scene::ASSETS).unwrap();
-    app.registry.get_mut::<luna_scene::AssetSettings>(settings).unwrap().watch_ms = 1;
-    run_until(&mut app, "the catalog", |_| has_capability(&link, "script.eval"));
+    app.registry
+        .get_mut::<luna_scene::AssetSettings>(settings)
+        .unwrap()
+        .watch_ms = 1;
+    run_until(&mut app, "the catalog", |_| {
+        has_capability(&link, "script.eval")
+    });
 
     let bridge = std::sync::Arc::new(luna_mcp::server::Bridge::new(link));
     let call = |app: &mut App, id: &str, args: Value| {
@@ -322,35 +330,72 @@ fn the_agent_sees_outside_edits_after_its_own_saves_without_notices_for_its_save
         reply
     };
 
-    app.registry.get_mut::<luna_scene::Transform>(loaded).unwrap().translation = [8.0, 0.0, 0.0];
-    let saved = call(&mut app, "scene.save", json!({"path": path, "root": loaded.to_bits()}));
-    assert_eq!(saved.structured_content.unwrap(), json!({"path": path, "id": "e4k62kd2pa"}));
+    app.registry
+        .get_mut::<luna_scene::Transform>(loaded)
+        .unwrap()
+        .translation = [8.0, 0.0, 0.0];
+    let saved = call(
+        &mut app,
+        "scene.save",
+        json!({"path": path, "root": loaded.to_bits()}),
+    );
+    assert_eq!(
+        saved.structured_content.unwrap(),
+        json!({"path": path, "id": "e4k62kd2pa"})
+    );
     assert_eq!(saved.content.len(), 1, "{:?}", saved.content);
-    assert!(std::fs::read_to_string(&file).unwrap().contains("[8, 0, 0]"));
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("[8, 0, 0]")
+    );
 
-    let nested = call(&mut app, "script.eval", json!({
-        "code": "return luna.invoke('asset.save', args);",
-        "args": { "path": path, "data": { "scene": { "Transform": { "translation": [17, 0, 0] } } } }
-    }));
+    let nested = call(
+        &mut app,
+        "script.eval",
+        json!({
+            "code": "return luna.invoke('asset.save', args);",
+            "args": { "path": path, "data": { "scene": { "Transform": { "translation": [17, 0, 0] } } } }
+        }),
+    );
     assert_eq!(nested.structured_content.unwrap()["value"]["path"], path);
     assert_eq!(nested.content.len(), 1, "{:?}", nested.content);
     let tree_at = |app: &App, x: f32| {
-        app.registry.get::<luna_scene::Transform>(loaded).unwrap().translation == [x, 0.0, 0.0]
+        app.registry
+            .get::<luna_scene::Transform>(loaded)
+            .unwrap()
+            .translation
+            == [x, 0.0, 0.0]
     };
-    run_until(&mut app, "the agent's saved asset to load", |app| tree_at(app, 17.0));
+    run_until(&mut app, "the agent's saved asset to load", |app| {
+        tree_at(app, 17.0)
+    });
 
-    let read = call(&mut app, "script.eval", json!({
-        "code": "return luna.registry.events('luna-app::ProjectFileChanged').len;"
-    }));
+    let read = call(
+        &mut app,
+        "script.eval",
+        json!({
+            "code": "return luna.registry.events('luna-app::ProjectFileChanged').len;"
+        }),
+    );
     assert_eq!(read.structured_content.unwrap()["value"], 0);
     assert_eq!(read.content.len(), 1, "{:?}", read.content);
 
     std::fs::write(&file, scene.replace("[1, 0, 0]", "[51, 0, 0]")).unwrap();
-    run_until(&mut app, "the outside edit to load", |app| tree_at(app, 51.0));
+    run_until(&mut app, "the outside edit to load", |app| {
+        tree_at(app, 51.0)
+    });
     let outside = call(&mut app, "agent_link.get", json!({}));
-    let text: Vec<_> = outside.content.iter().filter_map(|block| block.as_text())
-        .map(|block| block.text.as_str()).collect();
-    assert_eq!(&text[1..], ["arena.scene changed on disk. The file was reloaded."]);
+    let text: Vec<_> = outside
+        .content
+        .iter()
+        .filter_map(|block| block.as_text())
+        .map(|block| block.text.as_str())
+        .collect();
+    assert_eq!(
+        &text[1..],
+        ["arena.scene changed on disk. The file was reloaded."]
+    );
 }
 
 #[test]
@@ -370,8 +415,13 @@ fn the_agent_sees_which_editor_module_saved_a_file() {
     app.add_module(luna_script::ScriptHost).unwrap();
     let loaded = luna_scene::load_path(&mut app.registry, path).unwrap();
     let settings = app.registry.find_singleton(luna_scene::ASSETS).unwrap();
-    app.registry.get_mut::<luna_scene::AssetSettings>(settings).unwrap().watch_ms = 1;
-    run_until(&mut app, "the catalog", |_| has_capability(&link, "agent_link.get"));
+    app.registry
+        .get_mut::<luna_scene::AssetSettings>(settings)
+        .unwrap()
+        .watch_ms = 1;
+    run_until(&mut app, "the catalog", |_| {
+        has_capability(&link, "agent_link.get")
+    });
 
     let manifest = r#"{"module": {"name": "test.editor", "version": "0.1.0", "script": "main.js", "tooling": true}}"#;
     let editor = r#"
@@ -389,16 +439,94 @@ fn the_agent_sees_which_editor_module_saved_a_file() {
     "#;
     luna_script::load_files(&mut app, manifest, [("main.js", editor)]).unwrap();
     run_until(&mut app, "the editor's saved asset to load", |app| {
-        app.registry.get::<luna_scene::Transform>(loaded).unwrap().translation == [31.0, 0.0, 0.0]
+        app.registry
+            .get::<luna_scene::Transform>(loaded)
+            .unwrap()
+            .translation
+            == [31.0, 0.0, 0.0]
     });
 
     let bridge = luna_mcp::server::Bridge::new(link);
     let task = rt.spawn(async move {
-        bridge.call("luna_invoke", json!({"id": "agent_link.get", "args": {}})).await.unwrap()
+        bridge
+            .call("luna_invoke", json!({"id": "agent_link.get", "args": {}}))
+            .await
+            .unwrap()
     });
     run_until(&mut app, "the agent's invocation", |_| task.is_finished());
     let response = rt.block_on(task).unwrap();
-    let text: Vec<_> = response.content.iter().filter_map(|block| block.as_text())
-        .map(|block| block.text.as_str()).collect();
+    let text: Vec<_> = response
+        .content
+        .iter()
+        .filter_map(|block| block.as_text())
+        .map(|block| block.text.as_str())
+        .collect();
     assert_eq!(&text[1..], ["arena.scene changed by test.editor."]);
+}
+
+#[test]
+fn the_reply_reports_file_changes_from_its_frame_and_how_many_older_notices_were_lost() {
+    struct SeveralChanges;
+    impl Module for SeveralChanges {
+        fn manifest(&self) -> ModuleManifest {
+            ModuleManifest::new("test.changes", "0.1.0")
+        }
+
+        fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+            ctx.capability(
+                CapabilityDesc::new("test.changes", Effects::Mutating),
+                |app, _| {
+                    for n in 0..130 {
+                        let path = format!("scenes/{n}.scene");
+                        luna_app::report_file_change(&mut app.registry, &path, "disk", Some(&path));
+                    }
+                    Ok(json!("saved"))
+                },
+            )
+        }
+    }
+
+    let rt = Runtime::new().unwrap();
+    let link = bind(&rt, 0);
+    let mut app = app_linked_to(link.local_addr().port());
+    app.add_module(SeveralChanges).unwrap();
+    run_until(&mut app, "the catalog", |_| {
+        has_capability(&link, "test.changes")
+    });
+
+    luna_app::report_file_change(
+        &mut app.registry,
+        "earlier.scene",
+        "disk",
+        Some("earlier.scene"),
+    );
+    app.update();
+
+    let bridge = luna_mcp::server::Bridge::new(link);
+    let task = rt.spawn(async move {
+        bridge
+            .call("luna_invoke", json!({"id": "test.changes", "args": {}}))
+            .await
+            .unwrap()
+    });
+    run_until(&mut app, "the agent's invocation", |_| task.is_finished());
+    let response = rt.block_on(task).unwrap();
+    let text: Vec<_> = response
+        .content
+        .iter()
+        .filter_map(|block| block.as_text())
+        .map(|block| block.text.as_str())
+        .collect();
+    assert_eq!(text.first().copied(), Some("\"saved\""));
+    assert_eq!(
+        text.get(1).copied(),
+        Some("3 earlier project file change notices were dropped.")
+    );
+    assert_eq!(text.len(), 130);
+    for (message, n) in text[2..].iter().zip(2..130) {
+        assert_eq!(
+            *message,
+            format!("scenes/{n}.scene changed on disk. The file was reloaded.")
+        );
+    }
 }

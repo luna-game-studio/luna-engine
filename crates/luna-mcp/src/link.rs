@@ -97,9 +97,49 @@ struct Shared {
 struct Conn {
     id: u64,
     out: mpsc::UnboundedSender<Message>,
-    pending: Mutex<HashMap<u64, oneshot::Sender<Result<Value, InvokeError>>>>,
-    file_changes: Mutex<VecDeque<String>>,
+    pending: Mutex<HashMap<u64, Pending>>,
     next_request: AtomicU64,
+}
+
+type Reply = (Result<Value, InvokeError>, FileChanges);
+
+struct Pending {
+    tx: oneshot::Sender<Reply>,
+    file_changes: bool,
+}
+
+#[derive(Default)]
+struct FileChanges {
+    messages: VecDeque<String>,
+    lost: u64,
+}
+
+impl FileChanges {
+    fn push(&mut self, params: &Value) {
+        self.lost = self
+            .lost
+            .saturating_add(params["lost"].as_u64().unwrap_or(0));
+        if let Some(message) = params["message"].as_str() {
+            if self.messages.len() == 128 {
+                self.messages.pop_front();
+                self.lost = self.lost.saturating_add(1);
+            }
+            self.messages.push_back(message.to_string());
+        }
+    }
+
+    fn into_messages(self) -> Vec<String> {
+        (self.lost > 0)
+            .then(|| {
+                format!(
+                    "{} earlier project file change notices were dropped.",
+                    self.lost
+                )
+            })
+            .into_iter()
+            .chain(self.messages)
+            .collect()
+    }
 }
 
 impl EngineLink {
@@ -138,7 +178,7 @@ impl EngineLink {
     /// Runs a Capability on the current engine and returns its output value.
     pub async fn invoke(&self, id: &str, args: Value) -> Result<Value, InvokeError> {
         let conn = self.connection()?;
-        self.invoke_on(&conn, id, args).await
+        self.invoke_on(&conn, id, args, false).await.0
     }
 
     pub(crate) async fn invoke_with_file_changes(
@@ -150,9 +190,8 @@ impl EngineLink {
             Ok(conn) => conn,
             Err(err) => return (Err(err), Vec::new()),
         };
-        let result = self.invoke_on(&conn, id, args).await;
-        let changes = conn.file_changes.lock().unwrap().drain(..).collect();
-        (result, changes)
+        let (result, changes) = self.invoke_on(&conn, id, args, true).await;
+        (result, changes.into_messages())
     }
 
     fn connection(&self) -> Result<Arc<Conn>, InvokeError> {
@@ -164,15 +203,17 @@ impl EngineLink {
             .ok_or(InvokeError::NoEngine)
     }
 
-    async fn invoke_on(&self, conn: &Conn, id: &str, args: Value) -> Result<Value, InvokeError> {
-        let result = conn
+    async fn invoke_on(&self, conn: &Conn, id: &str, args: Value, file_changes: bool) -> Reply {
+        let (result, changes) = conn
             .request(
                 "invoke",
                 json!({"id": id, "args": args}),
                 self.shared.invoke_timeout,
+                file_changes,
             )
-            .await?;
-        Ok(result.get("value").cloned().unwrap_or(Value::Null))
+            .await;
+        let output = result.map(|r| r.get("value").cloned().unwrap_or(Value::Null));
+        (output, changes)
     }
 }
 
@@ -192,30 +233,34 @@ impl Conn {
         method: &str,
         params: Value,
         timeout: Duration,
-    ) -> Result<Value, InvokeError> {
+        file_changes: bool,
+    ) -> Reply {
         let id = self.next_request.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
-        self.pending.lock().unwrap().insert(id, tx);
+        self.pending
+            .lock()
+            .unwrap()
+            .insert(id, Pending { tx, file_changes });
         let msg = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
         if self.out.send(Message::text(msg.to_string())).is_err() {
             self.pending.lock().unwrap().remove(&id);
-            return Err(InvokeError::Disconnected);
+            return (Err(InvokeError::Disconnected), FileChanges::default());
         }
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err(InvokeError::Disconnected),
+            Ok(Err(_)) => (Err(InvokeError::Disconnected), FileChanges::default()),
             Err(_) => {
                 self.pending.lock().unwrap().remove(&id);
-                Err(InvokeError::Timeout(timeout))
+                (Err(InvokeError::Timeout(timeout)), FileChanges::default())
             }
         }
     }
 
-    fn resolve(&self, msg: &Value) {
+    fn resolve(&self, msg: &Value, changes: &mut FileChanges) {
         let Some(id) = msg.get("id").and_then(Value::as_u64) else {
             return;
         };
-        let Some(tx) = self.pending.lock().unwrap().remove(&id) else {
+        let Some(Pending { tx, file_changes }) = self.pending.lock().unwrap().remove(&id) else {
             return;
         };
         let result = match msg.get("error") {
@@ -230,7 +275,16 @@ impl Conn {
             }),
             None => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
         };
-        let _ = tx.send(result);
+        let notices = if file_changes {
+            std::mem::take(changes)
+        } else {
+            FileChanges::default()
+        };
+        if let Err((_, notices)) = tx.send((result, notices))
+            && file_changes
+        {
+            *changes = notices;
+        }
     }
 }
 
@@ -283,9 +337,9 @@ async fn serve_connection(shared: Arc<Shared>, stream: TcpStream) {
         id: shared.next_conn.fetch_add(1, Ordering::Relaxed),
         out,
         pending: Mutex::new(HashMap::new()),
-        file_changes: Mutex::new(VecDeque::new()),
         next_request: AtomicU64::new(1),
     });
+    let mut file_changes = FileChanges::default();
 
     while let Some(Ok(frame)) = incoming.next().await {
         let text = match frame {
@@ -309,16 +363,10 @@ async fn serve_connection(shared: Arc<Shared>, stream: TcpStream) {
                 tokio::spawn(refresh_catalog(shared.clone(), conn.clone()));
             }
             Some("file_changed") if shared.is_current(&conn) => {
-                if let Some(message) = msg["params"]["message"].as_str() {
-                    let mut changes = conn.file_changes.lock().unwrap();
-                    if changes.len() == 128 {
-                        changes.pop_front();
-                    }
-                    changes.push_back(message.to_string());
-                }
+                file_changes.push(&msg["params"]);
             }
             Some(_) => {}
-            None => conn.resolve(&msg),
+            None => conn.resolve(&msg, &mut file_changes),
         }
     }
 
@@ -340,10 +388,10 @@ struct RawCatalog {
 }
 
 async fn refresh_catalog(shared: Arc<Shared>, conn: Arc<Conn>) {
-    let raw = match conn
-        .request("catalog", json!({}), shared.invoke_timeout)
-        .await
-    {
+    let (raw, _) = conn
+        .request("catalog", json!({}), shared.invoke_timeout, false)
+        .await;
+    let raw = match raw {
         Ok(raw) => raw,
         Err(e) => return eprintln!("luna-mcp: catalog request failed: {e}"),
     };

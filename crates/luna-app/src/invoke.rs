@@ -13,7 +13,7 @@ use crate::{App, CORE, CapError};
 
 luna_ecs::component! {
     /// A queued invocation with a caller-chosen `tag`. The payload is the
-    /// JSON `{"id": capability, "args": {..}}`, or `{"catalog": true}` for the catalog.
+    /// JSON `{"id": capability, "args": {..}}` with an optional `origin`, or `{"catalog": true}`.
     pub struct InvokeRequest {
         pub tag: u64,
     }
@@ -101,7 +101,10 @@ pub fn invoke_async_from(
     args: Value,
     origin: &str,
 ) -> Result<u64, CapError> {
-    queue(registry, &json!({ "id": id, "args": args, "origin": origin }))
+    queue(
+        registry,
+        &json!({ "id": id, "args": args, "origin": origin }),
+    )
 }
 
 /// Queues a request for the capability catalog (`{version, capabilities}`), answered like an

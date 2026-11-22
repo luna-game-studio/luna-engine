@@ -92,3 +92,7 @@ pub fn catalog_changed(version: u64) -> Value {
 pub fn file_changed(message: &str) -> Value {
     json!({"jsonrpc": "2.0", "method": "file_changed", "params": {"message": message}})
 }
+
+pub fn file_changes_lost(lost: u64) -> Value {
+    json!({"jsonrpc": "2.0", "method": "file_changed", "params": {"lost": lost}})
+}

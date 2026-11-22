@@ -1009,8 +1009,7 @@ pub(crate) fn watch(registry: &mut Registry, db: &Shared) {
         }
         d.next_watch = Some(now + Duration::from_millis(ms.into()));
         let root = d.root.clone();
-        d
-            .watched
+        d.watched
             .iter()
             .filter_map(|(&id, w)| {
                 let files: BTreeMap<_, _> = w
@@ -1067,9 +1066,10 @@ pub(crate) fn watch(registry: &mut Registry, db: &Shared) {
         } else if found.is_some() || (is_source && !remapped) {
             let d = lock(db);
             for (file, observed) in files {
-                let loaded = d.watched.get(&id).and_then(|w| {
-                    w.files.iter().find(|(candidate, _)| *candidate == file)
-                });
+                let loaded = d
+                    .watched
+                    .get(&id)
+                    .and_then(|w| w.files.iter().find(|(candidate, _)| *candidate == file));
                 let stamp = loaded.map_or(observed, |(_, stamp)| *stamp);
                 if !d.was_saved(&file, stamp) {
                     luna_app::report_file_change(registry, &file, "disk", Some(&path));

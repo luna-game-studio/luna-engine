@@ -465,7 +465,11 @@ impl Database {
     }
 
     pub(crate) fn was_saved(&self, path: &str, observed: Option<(u64, u64)>) -> bool {
-        observed.is_some() && self.revisions.get(path).is_some_and(|r| r.written == observed)
+        observed.is_some()
+            && self
+                .revisions
+                .get(path)
+                .is_some_and(|r| r.written == observed)
     }
 
     pub(crate) fn file_moved(&mut self, registry: &mut Registry, from: &str, to: &str) {
