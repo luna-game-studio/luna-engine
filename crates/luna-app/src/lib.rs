@@ -35,8 +35,8 @@ pub use docs::{DocEntry, DocError, DocExample, DocField, DocFile, NotLoadedDocs,
 pub use file_change::{ProjectFileChanged, report_file_change};
 pub use hot::{HostScope, NativeLibrary, clock, host_table, parse_system, with_handle};
 pub use invoke::{
-    Catalog, InvokeRequest, InvokeResult, catalog_async, catalog_version, invoke_async,
-    invoke_result, next_invoke_tag,
+    AGENT_LINK_ORIGIN, Catalog, InvokeRequest, InvokeResult, catalog_async, catalog_version,
+    invoke_async, invoke_async_from, invoke_result, next_invoke_tag,
 };
 pub use luna_abi::LinkedModule;
 #[doc(hidden)]

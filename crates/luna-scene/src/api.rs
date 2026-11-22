@@ -358,7 +358,7 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 Value::String(path) => {
                     let db = project(app)?;
                     let (path, id) = crate::database::save_entity(
-                        &mut app.registry, &db, path, file, Some(root), expected_hash,
+                        app, &db, path, file, Some(root), expected_hash,
                     )?;
                     Ok(json!({ "path": path, "id": AssetId { id }.to_string() }))
                 }

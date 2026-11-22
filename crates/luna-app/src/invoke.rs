@@ -38,6 +38,9 @@ luna_ecs::component! {
 
 const BOUNDS: (u32, u32) = (4096, 16 << 20);
 
+/// The origin stamped on requests from the MCP bridge.
+pub const AGENT_LINK_ORIGIN: &str = "luna.agent_link";
+
 pub(crate) static TAGS: crate::ModuleCache<AtomicU64> = crate::ModuleCache::new();
 
 pub(crate) fn tags() -> Arc<AtomicU64> {
@@ -89,6 +92,16 @@ fn queue(registry: &mut Registry, payload: &Value) -> Result<u64, CapError> {
 /// the channel's payload bound.
 pub fn invoke_async(registry: &mut Registry, id: &str, args: Value) -> Result<u64, CapError> {
     queue(registry, &json!({ "id": id, "args": args }))
+}
+
+/// Queues a capability like [`invoke_async`], attributing it and its nested calls to `origin`.
+pub fn invoke_async_from(
+    registry: &mut Registry,
+    id: &str,
+    args: Value,
+    origin: &str,
+) -> Result<u64, CapError> {
+    queue(registry, &json!({ "id": id, "args": args, "origin": origin }))
 }
 
 /// Queues a request for the capability catalog (`{version, capabilities}`), answered like an
@@ -180,7 +193,11 @@ impl App {
             let result = if request["catalog"] == true {
                 Ok(self.catalog_json())
             } else if let Some(id) = request["id"].as_str() {
-                self.invoke(id, request["args"].clone())
+                let origin = request["origin"].as_str().map(str::to_owned);
+                let previous = std::mem::replace(&mut self.invoke_origin, origin);
+                let result = self.invoke(id, request["args"].clone());
+                self.invoke_origin = previous;
+                result
             } else {
                 Err(CapError::InvalidArgs(
                     "an invocation needs a capability `id`".into(),

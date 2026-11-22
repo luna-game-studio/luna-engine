@@ -24,15 +24,16 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use luna_app::{
-    CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError, ModuleManifest,
-    ProjectFileChanged, catalog_async, catalog_version, invoke_async,
+    AGENT_LINK_ORIGIN, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext,
+    ModuleError, ModuleManifest, ProjectFileChanged, catalog_async, catalog_version,
+    invoke_async_from,
 };
 use luna_ecs::{Component, Event as RegistryEvent, EventCursor, Registry, Stage, Symbol};
 use serde_json::{Value, json};
 
 use protocol::Request;
 
-pub const MODULE: &str = "luna.agent_link";
+pub const MODULE: &str = AGENT_LINK_ORIGIN;
 pub const DEFAULT_PORT: u16 = 7710;
 
 /// The module that keeps a WebSocket link to the bridge at `ws://127.0.0.1:<port>` while enabled,
@@ -165,7 +166,9 @@ fn receive(link: &Link, registry: &mut Registry) {
                     let catalog = r == Request::Catalog;
                     let ticket = match r {
                         Request::Catalog => catalog_async(registry),
-                        Request::Invoke { id, args } => invoke_async(registry, &id, args),
+                        Request::Invoke { id, args } => {
+                            invoke_async_from(registry, &id, args, MODULE)
+                        }
                     };
                     ticket
                         .map(|t| (t, catalog))

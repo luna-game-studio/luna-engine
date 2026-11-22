@@ -83,6 +83,7 @@ pub struct App {
     pub(crate) docs: DocStore,
     /// Where the invoke boundary stopped reading queued invocations.
     pub(crate) requests: EventCursor,
+    pub(crate) invoke_origin: Option<String>,
     _invoke_tags: Arc<AtomicU64>,
     /// The allowed areas of each sandboxed caller in the current capability call stack.
     sandbox_invocations: Vec<Vec<String>>,
@@ -153,6 +154,7 @@ impl App {
                 channel: ChannelId(0),
                 next: 0,
             },
+            invoke_origin: None,
             _invoke_tags: crate::invoke::tags(),
             sandbox_invocations: Vec::new(),
             eval_running: false,

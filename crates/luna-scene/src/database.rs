@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use luna_app::{CapError, ModuleCache};
+use luna_app::{App, CapError, ModuleCache};
 use luna_ecs::{Entity, Prefab, Registry};
 use luna_platform::{AssetError, Assets};
 
@@ -546,7 +546,7 @@ impl Database {
 
     pub(crate) fn finish_save(
         &mut self,
-        registry: &mut Registry,
+        app: &mut App,
         path: &str,
         tree: Option<Entity>,
         before: Option<&[u8]>,
@@ -599,9 +599,12 @@ impl Database {
             check()?;
             None
         };
-        self.remember_file(registry, path, tree, fnv1a_128(bytes), stamp);
+        self.remember_file(&mut app.registry, path, tree, fnv1a_128(bytes), stamp);
         self.refresh(path);
         self.save_index();
+        if written {
+            app.report_file_save(path);
+        }
         Ok(())
     }
 }
@@ -1338,7 +1341,7 @@ fn id_of_file(file: &Item) -> Option<u64> {
 /// existing file is edited: what did not change stays byte for byte, comments included; a new
 /// one is written in the canonical layout.
 pub(crate) fn save_entity(
-    registry: &mut Registry,
+    app: &mut App,
     db: &Shared,
     path: &str,
     mut file: Item,
@@ -1349,7 +1352,7 @@ pub(crate) fn save_entity(
     let kind = entity_kind(&path)?;
     index::check_kind(&kind, &file).map_err(|e| CapError::InvalidArgs(format!("{path}:{e}")))?;
     let mut d = lock(db);
-    let before = d.read_for_save(registry, &path, tree, expected_hash)?;
+    let before = d.read_for_save(&app.registry, &path, tree, expected_hash)?;
     let old = before.as_deref().map(String::from_utf8_lossy);
     let old_id = old
         .as_deref()
@@ -1360,7 +1363,7 @@ pub(crate) fn save_entity(
     let luna_data::Value::Table(top) = &mut file.value else {
         unreachable!("checked to be a table")
     };
-    crate::text::edit_asset_fields(registry, &kind, top, |_, item| {
+    crate::text::edit_asset_fields(&app.registry, &kind, top, |_, item| {
         refresh_reference(&d, item, true);
     });
     let kind_table = top.get_mut(&kind).unwrap();
@@ -1380,7 +1383,7 @@ pub(crate) fn save_entity(
     *t = with_id;
     let text = index::write_toml(old.as_deref(), top)
         .map_err(|e| CapError::InvalidArgs(format!("{path}:{e}")))?;
-    d.finish_save(registry, &path, tree, before.as_deref(), text.as_bytes())?;
+    d.finish_save(app, &path, tree, before.as_deref(), text.as_bytes())?;
     Ok((path, id))
 }
 

@@ -31,3 +31,13 @@ pub fn report_file_change(
     let payload = json!({ "path": path, "reloaded": reloaded }).to_string();
     let _ = registry.send_event(channel, &author.0.to_ne_bytes(), payload.as_bytes());
 }
+
+impl crate::App {
+    /// Reports a successful write to disk under its invoking module's name.
+    pub fn report_file_save(&mut self, path: &str) {
+        let author = self.invoke_origin.as_deref().unwrap_or("engine");
+        if author != crate::invoke::AGENT_LINK_ORIGIN {
+            report_file_change(&mut self.registry, path, author, None);
+        }
+    }
+}

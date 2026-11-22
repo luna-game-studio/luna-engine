@@ -352,3 +352,53 @@ fn the_agent_sees_outside_edits_after_its_own_saves_without_notices_for_its_save
         .map(|block| block.text.as_str()).collect();
     assert_eq!(&text[1..], ["arena.scene changed on disk. The file was reloaded."]);
 }
+
+#[test]
+fn the_agent_sees_which_editor_module_saved_a_file() {
+    let rt = Runtime::new().unwrap();
+    let link = bind(&rt, 0);
+    let mut app = app_linked_to(link.local_addr().port());
+    let project = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("editor-scene-save");
+    std::fs::create_dir_all(&project).unwrap();
+    let path = "arena.scene";
+    let file = project.join(path);
+    let scene = "[scene]\nid = \"e4k62kd2pa\"\nTransform.translation = [1, 0, 0]\n";
+    std::fs::write(&file, scene).unwrap();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    app.add_module(luna_scene::AssetsModule::new(project.to_str().unwrap()))
+        .unwrap();
+    app.add_module(luna_script::ScriptHost).unwrap();
+    let loaded = luna_scene::load_path(&mut app.registry, path).unwrap();
+    let settings = app.registry.find_singleton(luna_scene::ASSETS).unwrap();
+    app.registry.get_mut::<luna_scene::AssetSettings>(settings).unwrap().watch_ms = 1;
+    run_until(&mut app, "the catalog", |_| has_capability(&link, "agent_link.get"));
+
+    let manifest = r#"{"module": {"name": "test.editor", "version": "0.1.0", "script": "main.js", "tooling": true}}"#;
+    let editor = r#"
+        import { system } from "luna";
+        let saved = false;
+        export function load() {
+          system({ name: "test.editor.save", readsAll: true, run(cx) {
+            if (saved) return;
+            saved = true;
+            cx.invoke("asset.save", {
+              path: "arena.scene", data: { scene: { Transform: { translation: [31, 0, 0] } } }
+            });
+          }});
+        }
+    "#;
+    luna_script::load_files(&mut app, manifest, [("main.js", editor)]).unwrap();
+    run_until(&mut app, "the editor's saved asset to load", |app| {
+        app.registry.get::<luna_scene::Transform>(loaded).unwrap().translation == [31.0, 0.0, 0.0]
+    });
+
+    let bridge = luna_mcp::server::Bridge::new(link);
+    let task = rt.spawn(async move {
+        bridge.call("luna_invoke", json!({"id": "agent_link.get", "args": {}})).await.unwrap()
+    });
+    run_until(&mut app, "the agent's invocation", |_| task.is_finished());
+    let response = rt.block_on(task).unwrap();
+    let text: Vec<_> = response.content.iter().filter_map(|block| block.as_text())
+        .map(|block| block.text.as_str()).collect();
+    assert_eq!(&text[1..], ["arena.scene changed by test.editor."]);
+}
