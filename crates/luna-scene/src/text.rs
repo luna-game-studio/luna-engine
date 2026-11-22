@@ -1725,11 +1725,19 @@ pub(crate) fn edit_asset_fields(
 /// written as an entity of the file with `parent`. The root as an instance makes the file a
 /// variant.
 pub fn write_scene(registry: &Registry, root: Entity, codecs: &Codecs) -> Result<Table, String> {
-    write_scene_inner(registry, root, codecs, &mut BTreeMap::new())
+    write_scene_inner(
+        registry,
+        root,
+        codecs,
+        #[cfg(not(target_arch = "wasm32"))]
+        &mut BTreeMap::new(),
+    )
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 type SceneFields<'a> = BTreeMap<(Entity, &'a str, &'a str), Option<FieldEdit>>;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct FieldEdit {
     pub entity_name: String,
     pub component_key: String,
@@ -1740,6 +1748,7 @@ pub(crate) struct FieldEdit {
 }
 
 /// The model values of the selected fields, using the same names and references as a full save.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn write_scene_fields(
     registry: &Registry,
     root: Entity,
@@ -1764,8 +1773,9 @@ fn write_scene_inner(
     registry: &Registry,
     root: Entity,
     codecs: &Codecs,
-    selected: &mut SceneFields<'_>,
+    #[cfg(not(target_arch = "wasm32"))] selected: &mut SceneFields<'_>,
 ) -> Result<Table, String> {
+    #[cfg(not(target_arch = "wasm32"))]
     let fields_only = !selected.is_empty();
     let scene = save(registry, root).map_err(|e| e.to_string())?;
     let originals: Vec<Entity> = std::iter::once(root)
@@ -1986,6 +1996,7 @@ fn write_scene_inner(
     let mut kind_table = Table::new();
     let mut entries = Vec::new();
     for (i, &e) in tree.iter().enumerate() {
+        #[cfg(not(target_arch = "wasm32"))]
         if fields_only
             && !selected
                 .keys()
@@ -2015,6 +2026,7 @@ fn write_scene_inner(
             None => Vec::new(),
         };
         for (id, desc) in &written {
+            #[cfg(not(target_arch = "wasm32"))]
             if fields_only
                 && !selected
                     .keys()
@@ -2038,12 +2050,14 @@ fn write_scene_inner(
             let default = desc.default_bytes();
             let mut fields = Table::new();
             for f in &desc.fields {
+                #[cfg(not(target_arch = "wasm32"))]
                 let edit = selected
                     .iter_mut()
                     .find(|((entity, component, field), _)| {
                         *entity == originals[i] && *component == desc.name && *field == f.name
                     })
                     .map(|(_, edit)| edit);
+                #[cfg(not(target_arch = "wasm32"))]
                 if fields_only && edit.is_none() {
                     continue;
                 }
@@ -2065,6 +2079,7 @@ fn write_scene_inner(
                     }
                     None => row(e)[span.clone()] == default[span.clone()] && mine.is_empty(),
                 };
+                #[cfg(not(target_arch = "wasm32"))]
                 if let Some(edit) = edit {
                     *edit = Some(FieldEdit {
                         entity_name: local[&e].clone(),
@@ -2074,7 +2089,9 @@ fn write_scene_inner(
                         value: v(),
                         implicit: same,
                     });
-                } else if !same {
+                    continue;
+                }
+                if !same {
                     fields.insert(f.name.clone(), v());
                 }
             }
@@ -2082,6 +2099,7 @@ fn write_scene_inner(
                 keys.push((components.display(&desc.name).to_string(), fields));
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if fields_only {
             continue;
         }

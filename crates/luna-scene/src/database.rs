@@ -11,7 +11,9 @@ use luna_app::{App, CapError, ModuleCache};
 use luna_ecs::{Entity, Prefab, Registry};
 use luna_platform::{AssetError, Assets};
 
-use luna_data::{Diagnostic, Item, Reference, Table, Value};
+use luna_data::{Diagnostic, Item, Reference};
+#[cfg(not(target_arch = "wasm32"))]
+use luna_data::{Table, Value};
 
 use crate::asset_ref::AssetRef;
 use crate::assets::{ASSETS, Asset, REMAPS_BLOB};
@@ -1486,13 +1488,23 @@ pub(crate) fn save_fields(
     expected_hash: Option<u128>,
     request: FieldsToSave<'_>,
 ) -> FieldSaveResult {
-    let edits = crate::text::write_scene_fields(&app.registry, tree, &request.fields)
-        .map_err(CapError::InvalidArgs)?;
     #[cfg(not(target_arch = "wasm32"))]
-    return save_field_document(app, db, path, tree, expected_hash, edits, request.restore);
+    {
+        let edits = crate::text::write_scene_fields(&app.registry, tree, &request.fields)
+            .map_err(CapError::InvalidArgs)?;
+        save_field_document(app, db, path, tree, expected_hash, edits, request.restore)
+    }
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = (app, db, path, tree, expected_hash, edits, request.restore);
+        let _ = (
+            app,
+            db,
+            path,
+            tree,
+            expected_hash,
+            request.fields,
+            request.restore,
+        );
         Err(CapError::Failed("no project files in the browser".into()))
     }
 }
