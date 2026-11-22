@@ -3,7 +3,7 @@
 //! when the importing script module loads, from the Registry's descriptors and the providers'
 //! descriptions, so they always match the running modules.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use luna_app::ModuleExports;
 use luna_app::reflect::describe;
@@ -24,10 +24,21 @@ pub(crate) use luna_js2rs::{api_name, data_name};
 
 impl ContractModule {
     pub(crate) fn new(registry: &Registry, exports: &ModuleExports) -> ContractModule {
+        Self::selected(registry, exports, None)
+    }
+
+    pub(crate) fn selected(
+        registry: &Registry,
+        exports: &ModuleExports,
+        names: Option<&BTreeSet<String>>,
+    ) -> ContractModule {
         // shortcut: a second export with the same name is left out; prefix names if modules
         // start registering the same short name twice.
         let mut used = HashSet::new();
-        let mut fresh = |name: String| used.insert(name.clone()).then_some(name);
+        let mut fresh = |name: String| {
+            (used.insert(name.clone()) && names.is_none_or(|names| names.contains(&name)))
+                .then_some(name)
+        };
         // In the order of their names, as contract files list them.
         let (mut components, mut channels) = (
             exports.owned.components.clone(),
@@ -35,7 +46,7 @@ impl ContractModule {
         );
         components.sort();
         channels.sort();
-        let mut apis = exports.apis.clone();
+        let mut apis: Vec<_> = exports.apis.iter().collect();
         apis.sort_by(|a, b| a["api"]["name"].as_str().cmp(&b["api"]["name"].as_str()));
         let components = components.iter().filter_map(|n| {
             let id = registry.component_id_by_name(n)?;
@@ -51,7 +62,7 @@ impl ContractModule {
         });
         let channels = channels.collect();
         let module = &exports.manifest.name;
-        let apis = apis.iter().filter_map(|d| {
+        let apis = apis.into_iter().filter_map(|d| {
             let table = d["api"]["name"].as_str()?;
             Some((fresh(api_name(module, table))?, d.clone()))
         });

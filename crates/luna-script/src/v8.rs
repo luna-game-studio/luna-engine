@@ -13,20 +13,20 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex, Once};
+use std::sync::{Arc, Mutex, Once, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use luna_abi::status;
 use luna_app::Limits;
 use luna_js_rt::Writer;
-use v8::Local;
+use v8::{Local, MapFnTo};
 
-use crate::backend::{CONTRACT, ChunkCall, Engine, Feed, RUNTIME, thrown};
+use crate::backend::{CONTRACT, ChunkCall, Engine, Feed, PRUNE, RUNTIME, SAVE_FUNCTION, thrown};
 use crate::library::Type;
-use crate::raw::{Arg, Buf, Fail, Kind, RAW, Raw, RawFn, Ret, Shared};
+use crate::raw::{Arg, Buf, Fail, Kind, RAW, Raw, RawFn, Ret, Scope, Shared};
 use crate::source::{CONTRACT_RUNTIME, Program};
 
 /// The heap of a trusted script module's isolate.
@@ -37,6 +37,8 @@ const STACK_KIB: usize = 448;
 const HOST_STACK: usize = 64 << 10;
 const THREAD_STACK: usize = (STACK_KIB << 10) + HOST_STACK;
 const PENDING: &str = "a promise was still pending when the call returned";
+const EVAL_CONTEXTS_BEFORE_GC: u32 = 12;
+const SNAPSHOT_MODULES: [&str; 2] = ["luna", CONTRACT_RUNTIME];
 
 // The prelude has already saved Function for the runtime's layout and math code.
 const NO_STRINGS: &str = r#"
@@ -93,16 +95,37 @@ struct Slot {
     names: HashMap<i32, Vec<String>>,
 }
 
+impl Slot {
+    fn new(program: Arc<Program>, shared: Arc<Shared>) -> Self {
+        Self {
+            shared,
+            program,
+            modules: HashMap::new(),
+            names: HashMap::new(),
+        }
+    }
+}
+
 /// The heap limit's state: set when the isolate reached it.
 struct Heap {
     memory_mb: u32,
     out: AtomicBool,
-    timeout: Option<Duration>,
+    timeout_ms: AtomicU64,
     timed_out: AtomicBool,
     handle: v8::IsolateHandle,
 }
 
 impl Heap {
+    fn new(isolate: &v8::Isolate, memory_mb: u32, timeout_ms: u64) -> Self {
+        Self {
+            memory_mb,
+            out: AtomicBool::new(false),
+            timeout_ms: AtomicU64::new(timeout_ms),
+            timed_out: AtomicBool::new(false),
+            handle: isolate.thread_safe_handle(),
+        }
+    }
+
     fn failure(&self) -> Option<Fail> {
         if self.out.load(Ordering::Acquire) {
             Some((
@@ -113,7 +136,7 @@ impl Heap {
                 ),
             ))
         } else if self.timed_out.load(Ordering::Acquire) {
-            let ms = self.timeout.expect("a deadline was reached").as_millis();
+            let ms = self.timeout_ms.load(Ordering::Relaxed);
             Some((status::LIMIT, format!("exceeded its time limit of {ms} ms")))
         } else {
             None
@@ -125,9 +148,10 @@ impl Heap {
         if let Some(failure) = self.failure() {
             return Err(failure);
         }
-        let result = match self.timeout {
-            None => f(),
-            Some(timeout) => thread::scope(|scope| {
+        let result = match self.timeout_ms.load(Ordering::Relaxed) {
+            0 => f(),
+            ms => thread::scope(|scope| {
+                let timeout = Duration::from_millis(ms);
                 let start = Instant::now();
                 let (cancel, wait) = mpsc::channel::<()>();
                 thread::Builder::new()
@@ -160,6 +184,33 @@ impl Heap {
         }
         result
     }
+}
+
+struct Isolate {
+    // Drop the isolate before it loses the state of its heap limit callback.
+    handle: v8::SharedIsolate,
+    heap: Box<Heap>,
+}
+
+fn open_isolate(
+    params: v8::CreateParams,
+    memory_mb: u32,
+    timeout_ms: u64,
+) -> Result<Isolate, String> {
+    let params = params
+        .heap_limits(0, crate::source::room(memory_mb))
+        .allow_atomics_wait(false);
+    let mut isolate = v8::Isolate::new(params);
+    isolate.set_microtasks_policy(v8::MicrotasksPolicy::Explicit);
+    let heap = Box::new(Heap::new(&isolate, memory_mb, timeout_ms));
+    let data = &*heap as *const Heap as *mut c_void;
+    isolate.add_near_heap_limit_callback(near_heap_limit, data);
+    // SAFETY: the isolate is empty and its heap callback's state can be shared.
+    let isolate = unsafe { isolate.try_into_shared() }.map_err(|e| e.to_string())?;
+    Ok(Isolate {
+        handle: isolate,
+        heap,
+    })
 }
 
 unsafe extern "C" fn near_heap_limit(data: *mut c_void, current: usize, _: usize) -> usize {
@@ -247,12 +298,82 @@ impl Drop for Leave<'_, '_, '_> {
     }
 }
 
+/// Deserializes a new context for every call. A default-sized isolate can be kept on this thread.
+struct EvalIsolate {
+    vm: Isolate,
+    contexts: u32,
+}
+
+thread_local! {
+    static EVAL_ISOLATE: RefCell<Option<EvalIsolate>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn eval(
+    program: &Arc<Program>,
+    invocation: &mut Scope,
+    limits: &Limits,
+    name: &str,
+    args: &str,
+) -> Result<Option<String>, Fail> {
+    check_stack()?;
+    platform();
+    let shared = Arc::new(Shared::new(crate::eval::ID, None, true, true));
+    let reusable = limits.memory_mb == crate::eval::MEMORY_MB;
+    let cached = if reusable {
+        EVAL_ISOLATE.with(RefCell::take)
+    } else {
+        None
+    };
+    let mut eval = match cached {
+        Some(eval) => eval,
+        None => {
+            let failed = |why| (status::FAILED, why);
+            let bytes = V8::startup_snapshot().map_err(failed)?;
+            let params = V8::snapshot_params().snapshot_blob(bytes.into());
+            let vm = open_isolate(params, limits.memory_mb, limits.timeout_ms).map_err(failed)?;
+            EvalIsolate { vm, contexts: 0 }
+        }
+    };
+    eval.contexts += 1;
+    eval.vm
+        .heap
+        .timeout_ms
+        .store(limits.timeout_ms, Ordering::Relaxed);
+    let result = {
+        let mut locker = eval.vm.handle.lock();
+        locker.set_slot(Slot::new(program.clone(), shared.clone()));
+        let result = {
+            v8::scope!(let hs, &mut *locker);
+            let context = v8::Context::new(hs, Default::default());
+            let scope = &mut v8::ContextScope::new(hs, context);
+            V8::restore(scope, &eval.vm.heap).and_then(|raw| {
+                eval.vm.heap.run(|| {
+                    shared.enter(invocation, || {
+                        run_eval(scope, &eval.vm.heap, raw, name, None, args)
+                    })
+                })
+            })
+        };
+        locker.remove_slot::<Slot>();
+        if reusable && result.is_ok() && eval.contexts == EVAL_CONTEXTS_BEFORE_GC {
+            // Start incremental marking before enough retired contexts build up to force a pause.
+            locker.memory_pressure_notification(v8::MemoryPressureLevel::Moderate);
+            eval.contexts = 0;
+        }
+        result
+    };
+    // A failed call can leave microtasks queued or V8's heap limit raised while it unwinds.
+    if reusable && result.is_ok() && eval.vm.heap.failure().is_none() {
+        EVAL_ISOLATE.set(Some(eval));
+    }
+    result.map_err(|(code, why)| (code, program.remap(why)))
+}
+
 /// A script module's V8 isolate and context.
 pub(crate) struct V8 {
     // Dropped first: its handles are released before the isolate goes.
     kept: Mutex<Kept>,
-    isolate: v8::SharedIsolate,
-    heap: Box<Heap>,
+    vm: Isolate,
     /// The raw functions' data, which their callbacks point at.
     _bound: Box<[Bound]>,
     program: Arc<Program>,
@@ -402,6 +523,32 @@ fn code<'p>(program: &'p Program, name: &str) -> Option<&'p str> {
     }
 }
 
+fn script<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    source: &str,
+) -> Result<Local<'s, v8::Value>, Fail> {
+    v8::tc_scope!(let tc, scope);
+    let code = v8::String::new(tc, source).expect("the prelude");
+    v8::Script::compile(tc, code, None)
+        .and_then(|s| s.run(tc))
+        .ok_or_else(|| {
+            let (e, m) = (tc.exception(), tc.message());
+            describe(tc, e, m)
+        })
+}
+
+fn remember(scope: &mut v8::PinScope, name: &str, module: Local<v8::Module>) {
+    let global = v8::Global::new(scope, module);
+    let slot = scope
+        .get_slot_mut::<Slot>()
+        .expect("the script module's slot");
+    slot.names
+        .entry(module.get_identity_hash().get())
+        .or_default()
+        .push(name.to_string());
+    slot.modules.insert(name.to_string(), global);
+}
+
 /// Compiles module `name` and every module it imports, once each.
 fn compile<'s>(scope: &mut v8::PinScope<'s, '_>, name: &str) -> Option<Local<'s, v8::Module>> {
     let slot = scope.get_slot::<Slot>()?;
@@ -426,13 +573,7 @@ fn compile<'s>(scope: &mut v8::PinScope<'s, '_>, name: &str) -> Option<Local<'s,
     );
     let mut source = v8::script_compiler::Source::new(text, Some(&origin));
     let m = v8::script_compiler::compile_module(scope, &mut source)?;
-    let global = v8::Global::new(scope, m);
-    let slot = scope.get_slot_mut::<Slot>()?;
-    slot.names
-        .entry(m.get_identity_hash().get())
-        .or_default()
-        .push(name.to_string());
-    slot.modules.insert(name.to_string(), global);
+    remember(scope, name, m);
     let requests = m.get_module_requests();
     for i in 0..requests.length() {
         let r = requests.get(scope, i)?;
@@ -492,6 +633,44 @@ fn run_module(
     Ok(v8::Global::new(tc, ns))
 }
 
+fn run_eval(
+    scope: &mut v8::PinScope,
+    heap: &Heap,
+    raw: Local<v8::Object>,
+    name: &str,
+    test: Option<&str>,
+    args: &str,
+) -> Result<Option<String>, Fail> {
+    let namespace = run_module(scope, heap, name)?;
+    let namespace = Local::new(scope, &namespace);
+    v8::tc_scope!(let tc, &mut *scope);
+    let (f, args) = match test {
+        Some(test) => {
+            let test = v8::String::new(tc, test)
+                .ok_or_else(|| (status::INVALID, "the test name is too long".into()))?;
+            (
+                entry(tc, raw, "script_test")?,
+                [namespace.into(), test.into()],
+            )
+        }
+        None => {
+            let key = v8::String::new(tc, "default").expect("a short key");
+            let eval = namespace.get(tc, key.into()).ok_or_else(|| {
+                let (e, m) = (tc.exception(), tc.message());
+                describe(tc, e, m)
+            })?;
+            let args = v8::String::new(tc, args)
+                .ok_or_else(|| (status::LIMIT, "the eval arguments are too long".into()))?;
+            (entry(tc, raw, "script_eval")?, [eval, args.into()])
+        }
+    };
+    let recv = v8::undefined(tc).into();
+    let result = f.call(tc, recv, &args);
+    let result = settled!(heap, tc, result)?;
+    let text = Local::<v8::String>::try_from(result).ok();
+    Ok(text.map(|s| s.to_rust_string_lossy(tc)))
+}
+
 /// The bytes of an `ArrayBuffer` argument.
 fn bytes<'a>(v: Local<v8::Value>) -> Buf<'a> {
     let Ok(b) = Local::<v8::ArrayBuffer>::try_from(v) else {
@@ -527,17 +706,39 @@ fn default_locale(
 }
 
 /// The callback of every raw function: its data is the function's [`Bound`].
-fn raw_call(
-    scope: &mut v8::PinScope,
-    args: v8::FunctionCallbackArguments,
-    mut rv: v8::ReturnValue,
-) {
+fn raw_call(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, rv: v8::ReturnValue) {
     let Ok(data) = Local::<v8::External>::try_from(args.data()) else {
         return;
     };
     // SAFETY: the engine keeps its `Bound`s as long as its isolate.
-    let Bound { shared, f } = unsafe { &*(data.value() as *const Bound) };
-    let (shared, f) = (*shared, *f);
+    let (shared, f) = unsafe {
+        let bound = &*(data.value() as *const Bound);
+        (&*bound.shared, bound.f)
+    };
+    raw_dispatch(scope, args, rv, shared, f);
+}
+
+fn eval_raw_call(
+    scope: &mut v8::PinScope,
+    args: v8::FunctionCallbackArguments,
+    rv: v8::ReturnValue,
+) {
+    let index = Local::<v8::Uint32>::try_from(args.data()).expect("the raw function index");
+    let shared = scope
+        .get_slot::<Slot>()
+        .expect("the eval's slot")
+        .shared
+        .clone();
+    raw_dispatch(scope, args, rv, &shared, &RAW[index.value() as usize]);
+}
+
+fn raw_dispatch(
+    scope: &mut v8::PinScope,
+    args: v8::FunctionCallbackArguments,
+    mut rv: v8::ReturnValue,
+    shared: &Shared,
+    f: &RawFn,
+) {
     let mut a = [Arg::Num(0.0), Arg::Num(0.0), Arg::Num(0.0), Arg::Num(0.0)];
     for (k, kind) in f.args.iter().enumerate() {
         let v = args.get(k as i32);
@@ -558,8 +759,6 @@ fn raw_call(
             }
         };
     }
-    // SAFETY: as for `Bound`.
-    let shared = unsafe { &*shared };
     let a = &mut a[..f.args.len()];
     let r = if f.calls_out {
         suspend(scope, shared, || shared.raw(f.raw, a))
@@ -894,20 +1093,7 @@ impl V8 {
         check_stack().map_err(|(_, why)| why)?;
         platform();
         let memory_mb = sandbox.map_or(HEAP_MB, |limits| limits.memory_mb.max(1));
-        let params = v8::CreateParams::default()
-            .heap_limits(0, crate::source::room(memory_mb))
-            .allow_atomics_wait(false);
-        let mut isolate = v8::Isolate::new(params);
-        isolate.set_microtasks_policy(v8::MicrotasksPolicy::Explicit);
-        let heap = Box::new(Heap {
-            memory_mb,
-            out: AtomicBool::new(false),
-            timeout: sandbox.map(|limits| Duration::from_millis(limits.timeout_ms.max(1))),
-            timed_out: AtomicBool::new(false),
-            handle: isolate.thread_safe_handle(),
-        });
-        let data = &*heap as *const Heap as *mut c_void;
-        isolate.add_near_heap_limit_callback(near_heap_limit, data);
+        let timeout_ms = sandbox.map_or(0, |limits| limits.timeout_ms.max(1));
         let bound: Box<[Bound]> = RAW
             .iter()
             .map(|f| Bound {
@@ -915,31 +1101,30 @@ impl V8 {
                 f,
             })
             .collect();
+        let vm = open_isolate(v8::CreateParams::default(), memory_mb, timeout_ms)?;
         let shared_key = Arc::as_ptr(&shared).addr();
         let mut prelude = crate::backend::prelude(program.platform);
         if !shared.strings {
             prelude.push_str(NO_STRINGS);
         }
-        isolate.set_slot(Slot {
-            shared,
-            program: program.clone(),
-            modules: HashMap::new(),
-            names: HashMap::new(),
-        });
-        // SAFETY: the slot holds only `Send` values, and no Global was opened.
-        let isolate = unsafe { isolate.try_into_shared() }.map_err(|e| e.to_string())?;
         let kept = {
-            let mut locker = isolate.lock();
+            let mut locker = vm.handle.lock();
+            let heap = &vm.heap;
+            locker.set_slot(Slot::new(program.clone(), shared));
             v8::scope!(let hs, &mut *locker);
             let context = v8::Context::new(hs, Default::default());
             let scope = &mut v8::ContextScope::new(hs, context);
-            let kept = Self::setup(scope, &heap, &bound, context, &prelude);
-            heap.failure().map_or(kept, Err).map_err(|(_, why)| why)?
+            let raw = Self::setup(scope, heap, Some(&bound), context, &prelude);
+            let raw = heap.failure().map_or(raw, Err).map_err(|(_, why)| why)?;
+            Kept {
+                context: v8::Global::new(scope, context),
+                raw: v8::Global::new(scope, raw),
+                exports: None,
+            }
         };
         Ok(V8 {
             kept: Mutex::new(kept),
-            isolate,
-            heap,
+            vm,
             _bound: bound,
             program,
             shared: shared_key,
@@ -947,14 +1132,99 @@ impl V8 {
         })
     }
 
-    /// Prunes the globals, binds the raw functions and evaluates the runtime.
-    fn setup(
-        scope: &mut v8::PinScope,
+    fn snapshot_params() -> v8::CreateParams {
+        v8::CreateParams::default().external_references(
+            vec![
+                v8::ExternalReference {
+                    function: default_locale.map_fn_to(),
+                },
+                v8::ExternalReference {
+                    function: eval_raw_call.map_fn_to(),
+                },
+                v8::ExternalReference {
+                    function: call_scalar.map_fn_to(),
+                },
+            ]
+            .into(),
+        )
+    }
+
+    /// The eval runtime has no App state. Its callbacks find the active call in the isolate slot.
+    fn startup_snapshot() -> Result<&'static [u8], String> {
+        static SNAPSHOT: OnceLock<Result<Box<[u8]>, String>> = OnceLock::new();
+        SNAPSHOT
+            .get_or_init(|| {
+                let mut isolate =
+                    v8::Isolate::snapshot_creator(None, Some(Self::snapshot_params()));
+                isolate.set_microtasks_policy(v8::MicrotasksPolicy::Explicit);
+                let heap = Heap::new(&isolate, HEAP_MB, 0);
+                isolate.set_slot(Slot::new(Arc::default(), Arc::default()));
+                {
+                    v8::scope!(let hs, &mut isolate);
+                    let context = v8::Context::new(hs, Default::default());
+                    let scope = &mut v8::ContextScope::new(hs, context);
+                    let raw = Self::setup(scope, &heap, None, context, SAVE_FUNCTION)
+                        .map_err(|(_, why)| why)?;
+                    scope.add_context_data(context, raw);
+                    let prune = script(scope, PRUNE).map_err(|(_, why)| why)?;
+                    scope.add_context_data(context, prune);
+                    for name in SNAPSHOT_MODULES {
+                        let slot = scope.get_slot::<Slot>().expect("the eval runtime's slot");
+                        let module = Local::new(scope, &slot.modules[name]);
+                        scope.add_context_data(context, module);
+                    }
+                    scope.set_default_context(context);
+                    scope.remove_slot::<Slot>();
+                }
+                let data = isolate
+                    .create_blob(v8::FunctionCodeHandling::Keep)
+                    .ok_or("cannot snapshot the eval runtime")?;
+                Ok(data.to_vec().into_boxed_slice())
+            })
+            .as_deref()
+            .map_err(Clone::clone)
+    }
+
+    fn restore<'s>(
+        scope: &mut v8::PinScope<'s, '_>,
         heap: &Heap,
-        bound: &[Bound],
+    ) -> Result<Local<'s, v8::Object>, Fail> {
+        let failed = |e| {
+            (
+                status::FAILED,
+                format!("cannot restore the eval runtime: {e}"),
+            )
+        };
+        let raw = scope
+            .get_context_data_from_snapshot_once::<v8::Object>(0)
+            .map_err(failed)?;
+        // V8 still needs its builtins during deserialization, so prune them after it finishes.
+        let prune = scope
+            .get_context_data_from_snapshot_once::<v8::Function>(1)
+            .map_err(failed)?;
+        {
+            v8::tc_scope!(let tc, &mut *scope);
+            let recv = v8::undefined(tc).into();
+            let r = prune.call(tc, recv, &[]);
+            settled!(heap, tc, r)?;
+        }
+        for (i, name) in SNAPSHOT_MODULES.into_iter().enumerate() {
+            let module = scope
+                .get_context_data_from_snapshot_once::<v8::Module>(i + 2)
+                .map_err(failed)?;
+            remember(scope, name, module);
+        }
+        Ok(raw)
+    }
+
+    /// Installs Intl, runs the prelude and evaluates the runtime with the raw functions bound.
+    fn setup<'s>(
+        scope: &mut v8::PinScope<'s, '_>,
+        heap: &Heap,
+        bound: Option<&[Bound]>,
         context: Local<v8::Context>,
         prelude: &str,
-    ) -> Result<Kept, Fail> {
+    ) -> Result<Local<'s, v8::Object>, Fail> {
         {
             v8::tc_scope!(let tc, &mut *scope);
             let source = include_str!("runtime/v8-intl.js");
@@ -967,15 +1237,7 @@ impl V8 {
             let r = init.call(tc, recv, &[locale.into()]);
             settled!(heap, tc, r)?;
         }
-        {
-            v8::tc_scope!(let tc, &mut *scope);
-            let code = v8::String::new(tc, prelude).expect("the prelude");
-            let r = v8::Script::compile(tc, code, None).and_then(|s| s.run(tc));
-            if r.is_none() {
-                let (e, m) = (tc.exception(), tc.message());
-                return Err(describe(tc, e, m));
-            }
-        }
+        script(scope, prelude)?;
         let raw = v8::Object::new(scope);
         let statuses = v8::Object::new(scope);
         for (code, name) in status::ALL {
@@ -983,22 +1245,45 @@ impl V8 {
             set(scope, statuses, name, code);
         }
         set(scope, raw, "statuses", statuses.into());
-        for b in bound {
-            let (f, data) = (b.f, b as *const Bound as *mut c_void);
-            let data = v8::External::new(scope, data);
-            let fast: Option<&'static [v8::fast_api::CFunction]> = match f.raw {
-                Raw::ReadComponent => Some(&[FAST_READ_COMPONENT]),
-                Raw::EventsSend => Some(&[FAST_EVENTS_SEND]),
-                _ => None,
-            };
-            let func = match fast {
-                Some(fast) => {
-                    let t = v8::FunctionTemplate::builder(raw_call).data(data.into());
-                    t.build_fast(scope, fast).get_function(scope)
+        Self::bind(scope, raw, bound)?;
+        let global = context.global(scope);
+        set(scope, global, "__luna_raw", raw.into());
+        run_module(scope, heap, "luna")?;
+        let key = v8::String::new(scope, "handle").expect("a short key");
+        let handle = raw.get(scope, key.into());
+        let handle = handle.unwrap_or_else(|| v8::undefined(scope).into());
+        set(scope, global, "__luna_handle", handle);
+        run_module(scope, heap, CONTRACT_RUNTIME)?;
+        Ok(raw)
+    }
+
+    fn bind(
+        scope: &mut v8::PinScope,
+        raw: Local<v8::Object>,
+        bound: Option<&[Bound]>,
+    ) -> Result<(), Fail> {
+        for (index, f) in RAW.iter().enumerate() {
+            let func = if let Some(bound) = bound {
+                let data = v8::External::new(scope, &bound[index] as *const Bound as *mut c_void);
+                let fast: Option<&'static [v8::fast_api::CFunction]> = match f.raw {
+                    Raw::ReadComponent => Some(&[FAST_READ_COMPONENT]),
+                    Raw::EventsSend => Some(&[FAST_EVENTS_SEND]),
+                    _ => None,
+                };
+                match fast {
+                    Some(fast) => {
+                        let t = v8::FunctionTemplate::builder(raw_call).data(data.into());
+                        t.build_fast(scope, fast).get_function(scope)
+                    }
+                    None => v8::Function::builder(raw_call)
+                        .data(data.into())
+                        .build(scope),
                 }
-                None => v8::Function::builder(raw_call)
+            } else {
+                let data = v8::Integer::new_from_unsigned(scope, index as u32);
+                v8::Function::builder(eval_raw_call)
                     .data(data.into())
-                    .build(scope),
+                    .build(scope)
             };
             let func = func.ok_or_else(|| (status::FAILED, format!("cannot bind `{}`", f.name)))?;
             set(scope, raw, f.name, func.into());
@@ -1010,26 +1295,14 @@ impl V8 {
             )
         })?;
         set(scope, raw, "call_scalar", scalar.into());
-        let global = context.global(scope);
-        set(scope, global, "__luna_raw", raw.into());
-        run_module(scope, heap, "luna")?;
-        let key = v8::String::new(scope, "handle").expect("a short key");
-        let handle = raw.get(scope, key.into());
-        let handle = handle.unwrap_or_else(|| v8::undefined(scope).into());
-        set(scope, global, "__luna_handle", handle);
-        run_module(scope, heap, CONTRACT_RUNTIME)?;
-        Ok(Kept {
-            context: v8::Global::new(scope, context),
-            raw: v8::Global::new(scope, raw),
-            exports: None,
-        })
+        Ok(())
     }
 
     /// Runs `f` in the module's context, including during a raw callback on this thread.
     fn with<R>(&self, f: impl FnOnce(&mut v8::PinScope) -> Result<R, Fail>) -> Result<R, Fail> {
         check_stack()?;
         if let Some(suspended) = suspended_scope(self.shared) {
-            if let Some(failure) = self.heap.failure() {
+            if let Some(failure) = self.vm.heap.failure() {
                 return Err(failure);
             }
             // SAFETY: the matching callback waits on this thread and lends its live scope
@@ -1040,14 +1313,14 @@ impl V8 {
             v8::scope!(let scope, &mut *entered.0);
             return f(scope);
         }
-        let mut locker = self.isolate.lock();
+        let mut locker = self.vm.handle.lock();
         v8::scope!(let hs, &mut *locker);
         let context = Local::new(
             hs,
             &self.kept.lock().unwrap_or_else(|e| e.into_inner()).context,
         );
         let scope = &mut v8::ContextScope::new(hs, context);
-        self.heap.run(|| f(scope))
+        self.vm.heap.run(|| f(scope))
     }
 
     fn raw<'s>(&self, scope: &v8::PinScope<'s, '_>) -> Local<'s, v8::Object> {
@@ -1059,7 +1332,7 @@ impl V8 {
 
     /// Calls the runtime's entry point `name` with the entry module's namespace.
     fn with_exports(&self, name: &str) -> Result<(), Fail> {
-        let heap = &*self.heap;
+        let heap = &*self.vm.heap;
         self.with(|scope| {
             let exports = self
                 .kept
@@ -1079,7 +1352,7 @@ impl V8 {
 
 impl Engine for V8 {
     fn evaluate(&self, entry: &str) -> Result<(), Fail> {
-        let heap = &*self.heap;
+        let heap = &*self.vm.heap;
         self.with(|scope| {
             let raw = self.raw(scope);
             call_entry(scope, heap, raw, "begin_eval", &[], false)?;
@@ -1100,7 +1373,7 @@ impl Engine for V8 {
     }
 
     fn run_chunks(&self, system: u32, dt: f64, step: f64, feed: &mut Feed) -> Result<(), Fail> {
-        let heap = &*self.heap;
+        let heap = &*self.vm.heap;
         self.with(|scope| {
             let raw = self.raw(scope);
             let call = Call {
@@ -1122,12 +1395,12 @@ impl Engine for V8 {
                 v8::Number::new(scope, dt).into(),
                 v8::Number::new(scope, step).into(),
             ];
-            call_entry(scope, &self.heap, raw, "run_reader", &args, false).map(|_| ())
+            call_entry(scope, &self.vm.heap, raw, "run_reader", &args, false).map(|_| ())
         })
     }
 
     fn invoke(&self, index: u32, args: &str) -> Result<String, Fail> {
-        let heap = &*self.heap;
+        let heap = &*self.vm.heap;
         let text = self.with(|scope| {
             let raw = self.raw(scope);
             let args = [
@@ -1147,39 +1420,7 @@ impl Engine for V8 {
         test: Option<&str>,
         args: &str,
     ) -> Result<Option<String>, Fail> {
-        let heap = &*self.heap;
-        self.with(|scope| {
-            let namespace = run_module(scope, heap, name)?;
-            let namespace = Local::new(scope, &namespace);
-            let raw = self.raw(scope);
-            v8::tc_scope!(let tc, &mut *scope);
-            let (f, args) = match test {
-                Some(test) => {
-                    let test = v8::String::new(tc, test)
-                        .ok_or_else(|| (status::INVALID, "the test name is too long".into()))?;
-                    (
-                        entry(tc, raw, "script_test")?,
-                        vec![namespace.into(), test.into()],
-                    )
-                }
-                None => {
-                    let key = v8::String::new(tc, "default").expect("a short key");
-                    let eval = namespace.get(tc, key.into());
-                    let eval = eval.ok_or_else(|| {
-                        let (e, m) = (tc.exception(), tc.message());
-                        describe(tc, e, m)
-                    })?;
-                    let args = v8::String::new(tc, args)
-                        .ok_or_else(|| (status::LIMIT, "the eval arguments are too long".into()))?;
-                    (entry(tc, raw, "script_eval")?, vec![eval, args.into()])
-                }
-            };
-            let recv = v8::undefined(tc).into();
-            let result = f.call(tc, recv, &args);
-            let result = settled!(heap, tc, result)?;
-            let text = Local::<v8::String>::try_from(result).ok();
-            Ok(text.map(|s| s.to_rust_string_lossy(tc)))
-        })
+        self.with(|scope| run_eval(scope, &self.vm.heap, self.raw(scope), name, test, args))
     }
 
     fn call_script(&self, function: u32, args: &[u8]) -> Result<Vec<u8>, Fail> {
@@ -1206,7 +1447,7 @@ impl Engine for V8 {
             let recv = v8::undefined(scope).into();
             v8::tc_scope!(let tc, &mut *scope);
             let result = call.call(tc, recv, &[function, args]);
-            let result = settled!(&self.heap, tc, result)?;
+            let result = settled!(&self.vm.heap, tc, result)?;
             Ok(bytes(result).get().to_vec())
         })
     }
@@ -1219,7 +1460,7 @@ impl Engine for V8 {
         output: &mut [u8],
         exclusive: bool,
     ) -> Result<(), Fail> {
-        let heap = &*self.heap;
+        let heap = &*self.vm.heap;
         self.with(|scope| {
             let raw = self.raw(scope);
             let i = buffer(scope, input.to_vec());
