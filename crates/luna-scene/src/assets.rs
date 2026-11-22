@@ -1414,7 +1414,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                         crate::text::canonical(&app.registry, &kind, t);
                     }
                     let (path, id) = database::save_entity(
-                        &app.registry, &d, &path, file, None, expected_hash,
+                        &mut app.registry, &d, &path, file, None, expected_hash,
                     )?;
                     Ok(json!({ "path": path, "id": id_text(id) }))
                 }
@@ -1425,7 +1425,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                         return Err(refuse(&errors));
                     }
                     let mut d = lock(&d);
-                    let before = d.read_for_save(&path, None, expected_hash)?;
+                    let before = d.read_for_save(&app.registry, &path, None, expected_hash)?;
                     let old = before.as_deref()
                         .and_then(|b| toml_id(&String::from_utf8_lossy(b), &kind));
                     // A description's id is its source's.
@@ -1435,7 +1435,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                         true => text.to_string(),
                         false => with_id(text, &kind, id),
                     };
-                    d.finish_save(&app.registry, &path, None, before.as_deref(), text.as_bytes())?;
+                    d.finish_save(&mut app.registry, &path, None, before.as_deref(), text.as_bytes())?;
                     Ok(json!({ "path": path, "id": id_text(id) }))
                 }
                 _ => Err(CapError::InvalidArgs(
@@ -1580,7 +1580,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             )],
             ..CapabilityDesc::new("asset.move", Effects::Mutating)
         },
-        move |_app, args| {
+        move |app, args| {
             let from = normalize(required(&args, "from")?)?;
             let to = normalize(required(&args, "to")?)?;
             if cfg!(target_arch = "wasm32") {
@@ -1614,8 +1614,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 std::fs::create_dir_all(target.parent().unwrap())
                     .and_then(|_| std::fs::rename(root.join(f), &target))
                     .map_err(|e| CapError::Failed(format!("moving `{f}` to `{t}`: {e}")))?;
-                d.refresh(f);
-                d.refresh(t);
+                d.file_moved(&mut app.registry, f, t);
             }
             if let Some(id) = id
                 && let Some(p) = d.imported.get_mut(&id)
@@ -1656,7 +1655,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             )],
             ..CapabilityDesc::new("asset.remove", Effects::Destructive)
         },
-        move |_app, args| {
+        move |app, args| {
             let path = normalize(required(&args, "path")?)?;
             if cfg!(target_arch = "wasm32") {
                 return Err(CapError::Failed("no project files in the browser".into()));
@@ -1674,7 +1673,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             for p in &removed {
                 std::fs::remove_file(root.join(p))
                     .map_err(|e| CapError::Failed(format!("removing `{p}`: {e}")))?;
-                d.refresh(p);
+                d.file_removed(&mut app.registry, p);
             }
             if let Some(id) = id {
                 d.imported.remove(&id);
@@ -1918,7 +1917,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 t.remove("id");
             }
             let file = Item::new(luna_data::Value::Table(file));
-            let (path, id) = database::save_entity(&app.registry, &d, &path, file, None, None)?;
+            let (path, id) = database::save_entity(&mut app.registry, &d, &path, file, None, None)?;
             let asset = database::load_asset(&mut app.registry, id, &path).map_err(CapError::Failed)?;
             let from = tree(&app.registry, entity);
             let to = tree(&app.registry, asset);

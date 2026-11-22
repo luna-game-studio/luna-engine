@@ -118,8 +118,33 @@ struct FileRevision {
     hash: u128,
     /// Whether these bytes came from a save through this database.
     written: bool,
-    /// Each tree can be at a different revision of its file.
-    trees: HashMap<Entity, u128>,
+    trees: BTreeSet<Entity>,
+}
+
+/// The file versions of a tree, restored with the tree by a Registry snapshot.
+pub(crate) const TREE_REVISIONS_BLOB: &str = "luna-scene::tree_revisions";
+
+fn tree_revisions(registry: &Registry, tree: Entity) -> BTreeMap<String, u128> {
+    registry
+        .blob_id(TREE_REVISIONS_BLOB)
+        .and_then(|id| registry.blob(tree, id))
+        .and_then(|bytes| serde_json::from_slice(bytes).ok())
+        .unwrap_or_default()
+}
+
+fn revise_tree(
+    registry: &mut Registry,
+    tree: Entity,
+    revise: impl FnOnce(&mut BTreeMap<String, u128>),
+) {
+    let mut revisions = tree_revisions(registry, tree);
+    revise(&mut revisions);
+    let blob = registry.register_blob(TREE_REVISIONS_BLOB);
+    if revisions.is_empty() {
+        registry.remove_blob(tree, blob);
+    } else {
+        registry.set_blob(tree, blob, serde_json::to_vec(&revisions).unwrap());
+    }
 }
 
 pub(crate) type Shared = Arc<Mutex<Database>>;
@@ -419,7 +444,7 @@ impl Database {
 
     pub(crate) fn remember_file(
         &mut self,
-        registry: &Registry,
+        registry: &mut Registry,
         path: &str,
         tree: Option<Entity>,
         hash: u128,
@@ -429,26 +454,72 @@ impl Database {
         revision.written = written || (revision.written && revision.hash == hash);
         revision.hash = hash;
         if let Some(tree) = tree {
-            revision.trees.retain(|&e, _| registry.contains(e));
-            revision.trees.insert(tree, hash);
+            revision.trees.retain(|&e| registry.contains(e));
+            revision.trees.insert(tree);
+            revise_tree(registry, tree, |r| {
+                r.insert(path.to_string(), hash);
+            });
         }
+    }
+
+    pub(crate) fn file_moved(&mut self, registry: &mut Registry, from: &str, to: &str) {
+        if let Some(mut revision) = self.revisions.remove(from) {
+            revision.trees.retain(|&e| registry.contains(e));
+            for &tree in &revision.trees {
+                revise_tree(registry, tree, |r| {
+                    if let Some(hash) = r.remove(from) {
+                        r.insert(to.to_string(), hash);
+                    }
+                });
+            }
+            self.revisions.insert(to.to_string(), revision);
+        }
+        for watched in self.watched.values_mut() {
+            if watched.path == from {
+                watched.path = to.to_string();
+            }
+            for (path, _) in &mut watched.files {
+                if path == from {
+                    *path = to.to_string();
+                }
+            }
+        }
+        self.refresh(from);
+        self.refresh(to);
+    }
+
+    pub(crate) fn file_removed(&mut self, registry: &mut Registry, path: &str) {
+        if let Some(revision) = self.revisions.remove(path) {
+            for tree in revision.trees {
+                if registry.contains(tree) {
+                    revise_tree(registry, tree, |r| {
+                        r.remove(path);
+                    });
+                }
+            }
+        }
+        self.refresh(path);
     }
 
     /// The disk document a save may edit. Use the tree's own revision when it has one.
     pub(crate) fn read_for_save(
         &self,
+        registry: &Registry,
         path: &str,
         tree: Option<Entity>,
         expected_hash: Option<u128>,
     ) -> Result<Option<Vec<u8>>, CapError> {
         let before = self.read_existing(path)?;
         let revision = self.revisions.get(path);
-        let tree_hash = revision.and_then(|r| r.trees.get(&tree?).copied());
+        let tree_hash = tree.and_then(|e| tree_revisions(registry, e).get(path).copied());
+        let missing_tree_hash = tree_hash.is_none()
+            && tree.is_some_and(|e| revision.is_some_and(|r| r.trees.contains(&e)));
         let base = tree_hash
             .or(expected_hash)
             .or_else(|| revision.map(|r| r.hash));
         let actual = before.as_deref().map(fnv1a_128);
-        if base.is_some_and(|h| actual != Some(h))
+        if missing_tree_hash
+            || base.is_some_and(|h| actual != Some(h))
             || expected_hash.is_some_and(|h| actual != Some(h))
         {
             return Err(changed_on_disk(path, tree.is_some()));
@@ -469,7 +540,7 @@ impl Database {
 
     pub(crate) fn finish_save(
         &mut self,
-        registry: &Registry,
+        registry: &mut Registry,
         path: &str,
         tree: Option<Entity>,
         before: Option<&[u8]>,
@@ -1248,7 +1319,7 @@ fn id_of_file(file: &Item) -> Option<u64> {
 /// existing file is edited: what did not change stays byte for byte, comments included; a new
 /// one is written in the canonical layout.
 pub(crate) fn save_entity(
-    registry: &Registry,
+    registry: &mut Registry,
     db: &Shared,
     path: &str,
     mut file: Item,
@@ -1259,7 +1330,7 @@ pub(crate) fn save_entity(
     let kind = entity_kind(&path)?;
     index::check_kind(&kind, &file).map_err(|e| CapError::InvalidArgs(format!("{path}:{e}")))?;
     let mut d = lock(db);
-    let before = d.read_for_save(&path, tree, expected_hash)?;
+    let before = d.read_for_save(registry, &path, tree, expected_hash)?;
     let old = before.as_deref().map(String::from_utf8_lossy);
     let old_id = old
         .as_deref()

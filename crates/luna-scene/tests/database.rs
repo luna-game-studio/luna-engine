@@ -1010,6 +1010,95 @@ fn a_registry_save_refuses_a_disk_edit_until_the_watch_loads_it() {
 }
 
 #[test]
+fn a_registry_snapshot_from_before_a_disk_edit_cannot_overwrite_it() {
+    let path = "crate.scene";
+    let root = project("save-after-snapshot-restore", &[(path, COMMENTED)]);
+    let mut app = app(&root);
+    let tree = luna_scene::load_path(&mut app.registry, path).unwrap();
+    let saved = app.invoke("ecs.snapshot.save", json!({})).unwrap();
+
+    let edited = COMMENTED.replace("[1, 0, 0]", "[24, 0, 0]");
+    std::fs::write(root.join(path), &edited).unwrap();
+    let settings = app.registry.find_singleton(ASSETS).unwrap();
+    app.registry
+        .get_mut::<luna_scene::AssetSettings>(settings)
+        .unwrap()
+        .watch_ms = 1;
+    app.update();
+    assert_eq!(
+        app.registry
+            .get::<luna_scene::Transform>(tree)
+            .unwrap()
+            .translation,
+        [24.0, 0.0, 0.0]
+    );
+    app.invoke("ecs.snapshot.restore", saved).unwrap();
+    assert_eq!(
+        app.registry
+            .get::<luna_scene::Transform>(tree)
+            .unwrap()
+            .translation,
+        [1.0, 0.0, 0.0]
+    );
+
+    let result = app.invoke(
+        "scene.save",
+        json!({ "root": tree.to_bits(), "path": path }),
+    );
+    assert_eq!(read(&root, path), edited);
+    assert_eq!(result.unwrap_err().status(), status::CONFLICT);
+}
+
+#[test]
+fn a_moved_scene_keeps_its_revision_and_watches_the_new_path() {
+    let from = "crate.scene";
+    let to = "scenes/moved.scene";
+    let root = project("save-after-move", &[(from, COMMENTED)]);
+    let mut app = app(&root);
+    let tree = luna_scene::load_path(&mut app.registry, from).unwrap();
+    app.invoke("asset.move", json!({ "from": from, "to": to }))
+        .unwrap();
+
+    let edited = COMMENTED.replace("[1, 0, 0]", "[24, 0, 0]");
+    std::fs::write(root.join(to), &edited).unwrap();
+    let result = app.invoke("scene.save", json!({ "root": tree.to_bits(), "path": to }));
+    assert_eq!(read(&root, to), edited);
+    assert_eq!(result.unwrap_err().status(), status::CONFLICT);
+
+    let settings = app.registry.find_singleton(ASSETS).unwrap();
+    app.registry
+        .get_mut::<luna_scene::AssetSettings>(settings)
+        .unwrap()
+        .watch_ms = 1;
+    app.update();
+    assert_eq!(
+        app.registry
+            .get::<luna_scene::Transform>(tree)
+            .unwrap()
+            .translation,
+        [24.0, 0.0, 0.0]
+    );
+    save_to(&mut app, tree, to);
+}
+
+#[test]
+fn a_registry_tree_can_be_saved_again_after_asset_remove() {
+    let path = "crate.scene";
+    let root = project("save-after-remove", &[(path, COMMENTED)]);
+    let mut app = app(&root);
+    let tree = crate_tree(&mut app);
+    app.invoke("asset.remove", json!({ "path": path })).unwrap();
+    assert!(!root.join(path).exists());
+
+    save_to(&mut app, tree, path);
+    let saved = app.invoke("asset.get", json!({ "path": path })).unwrap();
+    assert_eq!(
+        saved["data"]["scene"]["Transform"]["translation"],
+        json!([1, 0, 0])
+    );
+}
+
+#[test]
 fn a_scene_opened_by_path_keeps_its_file_revision_after_another_load() {
     let path = "crate.scene";
     let root = project("stale-scene-tree", &[(path, COMMENTED)]);

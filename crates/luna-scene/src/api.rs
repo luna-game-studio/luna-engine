@@ -281,7 +281,7 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             };
             let root = scene::load(&mut app.registry, &bytes, parent)?;
             if let Some((db, path, hash)) = file_revision {
-                crate::database::lock(&db).remember_file(&app.registry, &path, Some(root), hash, false);
+                crate::database::lock(&db).remember_file(&mut app.registry, &path, Some(root), hash, false);
             }
             Ok(json!({ "root": root.to_bits() }))
         },
@@ -358,7 +358,7 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 Value::String(path) => {
                     let db = project(app)?;
                     let (path, id) = crate::database::save_entity(
-                        &app.registry, &db, path, file, Some(root), expected_hash,
+                        &mut app.registry, &db, path, file, Some(root), expected_hash,
                     )?;
                     Ok(json!({ "path": path, "id": AssetId { id }.to_string() }))
                 }
