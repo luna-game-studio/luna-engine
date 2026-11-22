@@ -1025,6 +1025,73 @@ Transform.scale = [0.3, 0.05, 0.3] # flat
 # The end.
 "#;
 
+#[test]
+fn asset_get_locates_scene_entries_in_the_toml_source() {
+    let path = "crate.scene";
+    let root = project("entry-source-lines", &[(path, COMMENTED)]);
+    let mut app = app(&root);
+    let asset = app.invoke("asset.get", json!({ "path": path })).unwrap();
+    assert_eq!(
+        asset["entries"],
+        json!([
+            { "name_path": "root", "section": "scene", "line": 2, "column": 1 },
+            { "name_path": "lid", "section": "entity", "line": 7, "column": 1 },
+            { "name_path": "lid/label", "section": "entity", "line": 12, "column": 1 }
+        ])
+    );
+}
+
+#[test]
+fn imported_asset_source_positions_point_to_its_description() {
+    let root = project(
+        "import-entry-path",
+        &[("notes.txt", "data"), ("notes.txt.import", NOTES)],
+    );
+    let mut app = app(&root);
+    let asset = app
+        .invoke("asset.get", json!({ "id": "w84e430t70" }))
+        .unwrap();
+    assert_eq!(asset["path"], "notes.txt");
+    assert_eq!(asset["source_path"], "notes.txt.import");
+    assert_eq!(
+        asset["entries"],
+        json!([{
+            "name_path": "root", "section": "import", "line": 1, "column": 1
+        }])
+    );
+}
+
+#[test]
+fn source_positions_use_the_expanded_hierarchy_of_composed_parts() {
+    let path = "composition.scene";
+    let source = r#"[scene]
+id = "q5p7tre7gk"
+from = "@base.scene#4nqfxpn5nv"
+
+[[entity]]
+name = "group"
+[[entity]]
+name = "crate"
+parent = "group"
+from = "@crate.scene#123456789a"
+[[entity]]
+name = "crate/lid"
+[[entity]]
+name = "grip"
+parent = "crate/lid"
+[[entity]]
+name = "root/stand"
+"#;
+    let root = project("composition-source-lines", &[(path, source)]);
+    let mut app = app(&root);
+    let asset = app.invoke("asset.get", json!({ "path": path })).unwrap();
+    let entries = asset["entries"].as_array().unwrap();
+    assert_eq!(entries[3]["name_path"], "group/crate/lid");
+    assert_eq!(entries[3]["line"], 11);
+    assert_eq!(entries[4]["name_path"], "group/crate/lid/grip");
+    assert_eq!(entries[5]["name_path"], "stand");
+}
+
 /// Loads `crate.scene` of the project at `root` as a new tree.
 fn crate_tree(app: &mut App) -> Entity {
     let out = app
@@ -1239,6 +1306,43 @@ fn scene_save_checks_the_expected_hash_even_from_a_fresh_tree() {
     );
     assert_eq!(result.unwrap_err().status(), status::CONFLICT);
     assert_eq!(read(&root, path), COMMENTED);
+}
+
+#[test]
+fn saving_selected_fields_preserves_untouched_source_and_checks_its_revision() {
+    let path = "crate.scene";
+    let source = COMMENTED.replace(
+        "Transform.scale = [0.3, 0.05, 0.3]",
+        "Transform.scale = [1.0, 1.0, 1.0]",
+    );
+    let project = project("save-selected-fields", &[(path, &source)]);
+    let mut app = app(&project);
+    let tree = crate_tree(&mut app);
+    let label = app.registry.descendants(tree).last().unwrap();
+    app.registry
+        .get_mut::<luna_scene::Transform>(label)
+        .unwrap()
+        .scale = [2.0; 3];
+    app.registry
+        .get_mut::<luna_scene::Transform>(tree)
+        .unwrap()
+        .translation = [7.0, 0.0, 0.0];
+    let args = json!({
+        "root": tree.to_bits(),
+        "path": path,
+        "fields": [{ "entity": tree.to_bits(), "component": "luna-scene::Transform", "field": "translation" }]
+    });
+    app.invoke("scene.save", args.clone()).unwrap();
+    let saved = source.replace("[1, 0, 0]", "[7, 0, 0]");
+    assert_eq!(read(&project, path), saved);
+
+    let external = format!("{saved}\n# Written by another tool.\n");
+    std::fs::write(project.join(path), &external).unwrap();
+    assert_eq!(
+        app.invoke("scene.save", args).unwrap_err().status(),
+        status::CONFLICT
+    );
+    assert_eq!(read(&project, path), external);
 }
 
 #[test]
