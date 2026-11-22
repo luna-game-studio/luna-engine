@@ -21,7 +21,9 @@ pub fn build(name: &str, source: &str) -> Result<luna_js2rs::testing::Built, Str
 }
 
 pub fn manifest(name: &str) -> String {
-    format!("[module]\nname = {name:?}\nversion = '0.1.0'\nscript = 'main.js'\n")
+    format!(
+        "[module]\nname = {name:?}\nversion = '0.1.0'\nscript = 'main.js'\ndeterminism = 'none'\n"
+    )
 }
 
 /// The engine the interpreted form of a module runs on, as `script.list` names it.
@@ -66,7 +68,10 @@ pub fn app_in(name: &str, source: &str, form: Run) -> App {
         _ => PathBuf::from("no-library-for-the-interpreted-form"),
     };
     luna_script::add_library(&mut app, name, Library::File(lib));
-    let manifest = json!({ "module": { "name": name, "version": "0.1.0", "script": "main.js" } });
+    // The differential inputs include JavaScript's exponentiation operator.
+    let manifest = json!({ "module": {
+        "name": name, "version": "0.1.0", "script": "main.js", "determinism": "none"
+    } });
     luna_script::load_files(&mut app, &manifest.to_string(), [("main.js", source)])
         .unwrap_or_else(|e| panic!("loading `{name}`: {e}\n{source}"));
     app
