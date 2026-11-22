@@ -956,13 +956,13 @@ goal = '''
 一棵已布局的 UI 树，agent 可以检查它并点击其中的节点。
 '''
 steps = [
-    '在 `script.eval` 中生成一个带 `luna-ui::UiKind`（类型的符号，`luna.registry.symbol("button")`）的实体，并用 `luna.registry.attach` 把它挂到某个节点下；下一帧把它变成该类型的节点，并带上该类型的组件。',
+    '在 `script.eval` 中生成一个带 `luna-ui::UiKind`（类型名称，例如 `"button"`）的实体，并用 `luna.registry.attach` 把它挂到某个节点下；下一帧把它变成该类型的节点，并带上该类型的组件。',
     "用 `luna.registry.set` 修改它的 `luna-ui::*` 组件（`UiPlace`、`UiCanvas`……）上的属性；用 `luna.registry.attach` 和 `luna.registry.detach` 移动节点。",
-    "从 `luna.registry.query(UiRoot, UiNode)` 出发沿 `Hierarchy` 遍历来读取这棵树，并从 `luna-ui::UiRect` 读取布局后的矩形；`ui.layout.explain` 说明节点为什么得到它的尺寸。",
+    "从 `luna.registry.query(UiRoot, UiNode)` 出发用 `luna.registry.children` 遍历来读取这棵树，并从 `luna-ui::UiRect` 读取布局后的矩形；`ui.layout.explain` 说明节点为什么得到它的尺寸。",
     "用 `ui.input.click` 点击，并用 `luna.registry.events(UiEvent, since)` 读取产生的事件。",
 ]
 examples.1.title = "屏幕上的一个按钮；下一帧把它变成节点并完成布局"
-source = "462066ca456dc605"
+source = "bc07cbbfa8c2b85e"
 
 ["ui.find"]
 title = "查找界面文字"

@@ -190,7 +190,7 @@ fn channel_options_take_a_default() {
     let channel = &d[start..start + d[start..].find(";\n").unwrap()];
     assert!(
         channel.contains(
-            "opts?: { capacity?: number; payloadBytes?: number; default?: Partial<Values<F>> }"
+            "opts?: { capacity?: number; payloadBytes?: number; default?: Partial<StoredValues<F>> }"
         ),
         "{channel}"
     );
@@ -342,9 +342,10 @@ fn the_generated_declarations_compile_with_tsc() {
     assert!(passed, "{said}");
     assert!(declared.iter().any(|file| file == "capabilities.d.ts"));
     let script = r#"
-        import type { EvalLuna, LayoutDesc, UiKind, UiEventKind } from "luna";
+        import type { Chunk, EvalLuna, LayoutDesc, Registry, UiKind, UiEventKind } from "luna";
         import type { Capabilities } from "capabilities";
-        import { system } from "luna";
+        import { array, channel, hint as fieldHint, system, u32 } from "luna";
+        import { Name } from "luna.scene";
 
         export const save = (luna: EvalLuna, args: Capabilities["scene.save"]["input"]) =>
           luna.invoke("scene.save", args);
@@ -352,6 +353,17 @@ fn the_generated_declarations_compile_with_tsc() {
         export const event: UiEventKind = "pressed";
         export const confirm: UiEventKind = "luna.ui_kit.dialog.confirmed";
         export const hint = (layout: LayoutDesc) => layout.fields[0].hint;
+        const Sig = channel("test::Sig", { names: fieldHint(array(u32, 2), { symbol: true }) });
+        export function symbols(r: Registry, chunk: Chunk) {
+          const r0 = r.get(1, Name)?.name;
+          const r1: string | undefined = r0;
+          const column: number = chunk.read(Name).name(0);
+          const event: string = r.events(Sig).names(0, 1);
+          r.send(Sig, { names: [r1 ?? "", event] });
+          r.set(1, Name, { name: "named" });
+          // @ts-expect-error numeric IDs belong to chunk columns
+          r.insert(1, Name, { name: column });
+        }
 
         system({ name: "test.read", readsAll: true, run(cx) {
           const tag: bigint = cx.invoke("script.eval", { code: save.toString(), args: { root: 1 } });

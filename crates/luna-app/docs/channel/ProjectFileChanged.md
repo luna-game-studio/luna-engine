@@ -16,7 +16,7 @@ const events = luna.registry.events(ProjectFileChanged, since);
 const changes = [];
 for (let i = 0; i < events.len; i++) {
   const body = JSON.parse(fromUtf8(events.payload(i)));
-  changes.push({ ...body, author: luna.registry.symbolName(events.author(i)) });
+  changes.push({ ...body, author: events.author(i) });
 }
 return { changes, next: events.next };
 ```

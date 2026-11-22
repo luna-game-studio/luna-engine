@@ -13,9 +13,10 @@ use luna_app::{
     ModuleContext, READ, SystemAccess, WRITE,
 };
 use luna_ecs::{
-    BlobId, ChannelId, Commands, Component, ComponentFlags, ComponentId, EcsError, Entity,
-    EventCursor, FixedTime, Registry, Symbol, Time,
+    BlobId, ChannelId, Commands, Component, ComponentFlags, ComponentId, DeclaredAccess, EcsError,
+    Entity, EventCursor, FixedTime, Hierarchy, Registry, Symbol, Time, Touched,
 };
+use luna_logic::{TAGS_BLOB, Tags};
 use serde_json::{Value as Json, json};
 
 use crate::host::Host;
@@ -218,14 +219,14 @@ impl Shared {
         name: &str,
         size: impl FnOnce(&Registry) -> usize,
     ) -> Result<(), Fail> {
-        if name.len() > MAX_NAME {
-            let why = format!("a name is at most {MAX_NAME} bytes, and is {}", name.len());
-            return Err((status::INVALID, why));
-        }
+        valid_name(name)?;
         if !matches!(sc, Scope::Load { .. } | Scope::Invoke { .. }) {
             return Ok(());
         }
-        let size = size(sc.reader());
+        self.charge_names(size(sc.reader()))
+    }
+
+    fn charge_names(&self, size: usize) -> Result<(), Fail> {
         if let Some(left) = &self.names {
             let room = left.try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
                 left.checked_sub(size)
@@ -239,6 +240,20 @@ impl Shared {
             }
         }
         Ok(())
+    }
+
+    fn record_symbol(&self, sc: &mut Scope, name: &str) -> Result<f64, Fail> {
+        valid_name(name)?;
+        if let Some(symbol) = sc.reader().symbol(name) {
+            return Ok(f64::from(symbol.0));
+        }
+        let size = sc.reader().intern_size(name);
+        let cmds = sc.cmds("writing a symbol name")?;
+        if let Some(symbol) = cmds.pending_symbol(name) {
+            return Ok(f64::from(symbol.0));
+        }
+        self.charge_names(size)?;
+        Ok(f64::from(cmds.intern_when_applied(name).0))
     }
 
     /// The state of a replica of the same module: the same module name, grants and tables.
@@ -600,6 +615,22 @@ impl Scope<'_, '_> {
             .map_err(|e| (status::DENIED, e.to_string()))?;
         // The chunk's `dt` and `step` come from the clocks on the `luna.core` singleton.
         let registry = ctx.registry();
+        if let (Some(tags), Some(blob)) =
+            (registry.component_id::<Tags>(), registry.blob_id(TAGS_BLOB))
+        {
+            for (id, mode) in DeclaredAccess::of(&desc).components {
+                if id == tags {
+                    let blobs = if mode == Touched::Read {
+                        &mut desc.blob_reads
+                    } else {
+                        &mut desc.blob_writes
+                    };
+                    if !blobs.contains(&blob) {
+                        blobs.push(blob);
+                    }
+                }
+            }
+        }
         let clocks = [
             registry.component_id::<Time>(),
             registry.component_id::<FixedTime>(),
@@ -829,32 +860,38 @@ impl Scope<'_, '_> {
         Ok(0.0)
     }
 
-    /// Copies entity `e`'s component `id` into `out`, the runtime's record of its layout.
-    pub(crate) fn read_component(&mut self, e: f64, id: u32, out: &mut [u8]) -> Result<f64, Fail> {
-        let e = entity(e)?;
+    fn readable(&mut self, id: ComponentId) -> Result<(), Fail> {
         match self {
             Scope::Chunk { access, .. } if !access.reads_all() => {
-                access.component(id, READ).map_err(|s| {
+                access.component(id.0, READ).map_err(|s| {
                     let fail = (
                         s,
-                        format!("the system does not declare reading component {id}"),
+                        format!("the system does not declare reading component {}", id.0),
                     );
                     self.deny(fail)
                 })?;
             }
-            Scope::Read { owned, .. } if !owned.contains(&ComponentId(id)) => {
+            Scope::Read { owned, .. } if !owned.contains(&id) => {
                 return Err((
                     status::DENIED,
                     format!(
                         "a chunk API entry reads only components its module created, not \
-                         component {id}"
+                         component {}",
+                        id.0
                     ),
                 ));
             }
             _ => {}
         }
-        let registry = self.reader();
+        Ok(())
+    }
+
+    /// Copies entity `e`'s component `id` into `out`, the runtime's record of its layout.
+    pub(crate) fn read_component(&mut self, e: f64, id: u32, out: &mut [u8]) -> Result<f64, Fail> {
+        let e = entity(e)?;
         let id = ComponentId(id);
+        self.readable(id)?;
+        let registry = self.reader();
         let size = registry
             .component_desc(id)
             .ok_or_else(|| (status::NOT_FOUND, format!("no component {}", id.0)))?
@@ -872,6 +909,26 @@ impl Scope<'_, '_> {
         // SAFETY: the entity has the component, whose row holds `size` bytes.
         out.copy_from_slice(unsafe { std::slice::from_raw_parts(p, size) });
         Ok(0.0)
+    }
+
+    pub(crate) fn has_tag(&mut self, e: f64, name: &str) -> Result<f64, Fail> {
+        let e = entity(e)?;
+        let Some(id) = self.reader().component_id::<Tags>() else {
+            return Ok(0.0);
+        };
+        self.readable(id)?;
+        let registry = self.reader();
+        Ok(f64::from(u8::from(
+            registry
+                .symbol(name)
+                .is_some_and(|tag| luna_logic::has_tag(registry, e, tag)),
+        )))
+    }
+
+    fn hierarchy(&mut self) -> Result<&Registry, Fail> {
+        let id = self.reader().component_id::<Hierarchy>().unwrap();
+        self.readable(id)?;
+        Ok(self.reader())
     }
 
     /// The events of `channel` from `since` on, if the call may read them.
@@ -1006,11 +1063,11 @@ impl Scope<'_, '_> {
     }
 
     fn describe_handle(&mut self, name: &str, channel: bool) -> Result<String, Fail> {
-        let registry = self.read_all_registry(if channel {
-            "registry.events()"
+        let registry = if channel {
+            self.reader()
         } else {
-            "registry.handle()"
-        })?;
+            self.read_all_registry("registry.handle()")?
+        };
         let found = if channel {
             registry
                 .channel_id(name)
@@ -1035,6 +1092,29 @@ impl Scope<'_, '_> {
         }
         self.cmds("insert")?
             .insert_raw(e, &[(ComponentId(id), bytes)]);
+        Ok(0.0)
+    }
+
+    fn set(&mut self, e: f64, id: u32, fields: &[u32], bytes: &[u8]) -> Result<f64, Fail> {
+        let e = entity(e)?;
+        let size = self.writable(id);
+        if self.checked(size)? != bytes.len() {
+            return Err(invalid("set: the bytes are not the component's size"));
+        }
+        let immediate = matches!(self, Scope::Invoke { eval: Some(_), .. });
+        let id = ComponentId(id);
+        let registry = self.reader();
+        let desc = registry.component_desc(id).unwrap();
+        if fields.iter().any(|&i| i as usize >= desc.fields.len()) {
+            return Err(invalid("set: a field is outside the component"));
+        }
+        if immediate && registry.get_raw(e, id).is_none() {
+            return Err((
+                status::NOT_FOUND,
+                format!("entity {} has no component {}", e.to_bits(), desc.name),
+            ));
+        }
+        self.cmds("set")?.set_raw(e, id, bytes, fields);
         Ok(0.0)
     }
 
@@ -1395,6 +1475,7 @@ pub(crate) enum Raw {
     FindBlob,
     Singleton,
     SymbolIntern,
+    RecordSymbol,
     SymbolName,
     RegisterSystem,
     RegisterCapability,
@@ -1412,11 +1493,17 @@ pub(crate) enum Raw {
     DescribeHandle,
     Spawn,
     Insert,
+    Set,
     Remove,
     Query,
     Despawn,
     Attach,
     Detach,
+    HasTag,
+    AddTag,
+    RemoveTag,
+    Children,
+    Parent,
     SetBlob,
     EventsSend,
     SendEvents,
@@ -1443,6 +1530,14 @@ pub(crate) struct RawFn {
 
 /// The longest name `symbol()`, `singleton()` and `blob()` take, in bytes.
 const MAX_NAME: usize = 1024;
+
+fn valid_name(name: &str) -> Result<(), Fail> {
+    if name.len() > MAX_NAME {
+        let why = format!("a name is at most {MAX_NAME} bytes, and is {}", name.len());
+        return Err(invalid(why));
+    }
+    Ok(())
+}
 
 /// What the names a sandboxed module adds to the Registry may take of it, by
 /// [`luna_ecs::name_size`]: the Registry keeps them for good.
@@ -1473,6 +1568,7 @@ pub(crate) const RAW: &[RawFn] = &[
     f("find_blob", Raw::FindBlob, &[Text]),
     f("singleton", Raw::Singleton, &[Text]),
     f("symbol_intern", Raw::SymbolIntern, &[Text]),
+    f("record_symbol", Raw::RecordSymbol, &[Text]),
     f("symbol_name", Raw::SymbolName, &[Num]),
     f("register_system", Raw::RegisterSystem, &[Text, Num]),
     f("register_capability", Raw::RegisterCapability, &[Text, Num]),
@@ -1490,11 +1586,17 @@ pub(crate) const RAW: &[RawFn] = &[
     f("describe_handle", Raw::DescribeHandle, &[Text, Num]),
     f("spawn", Raw::Spawn, &[Ids, Bytes]),
     f("insert", Raw::Insert, &[Num, Num, Bytes]),
+    f("set", Raw::Set, &[Num, Num, Ids, Bytes]),
     f("remove", Raw::Remove, &[Num, Num]),
     f("query", Raw::Query, &[Ids]),
     f("despawn", Raw::Despawn, &[Num]),
     f("attach", Raw::Attach, &[Num, Num, Num]),
     f("detach", Raw::Detach, &[Num]),
+    f("has_tag", Raw::HasTag, &[Num, Text]),
+    f("add_tag", Raw::AddTag, &[Num, Text]),
+    f("remove_tag", Raw::RemoveTag, &[Num, Text]),
+    f("children", Raw::Children, &[Num]),
+    f("parent", Raw::Parent, &[Num]),
     f("set_blob", Raw::SetBlob, &[Num, Num, Bytes]),
     f("events_send", Raw::EventsSend, &[Num, Bytes, Bytes]),
     f("send_events", Raw::SendEvents, &[Num, Bytes, Num]),
@@ -1619,6 +1721,7 @@ impl Shared {
                 self.name(sc, a[0].text(), |r| r.intern_size(a[0].text()))?;
                 sc.symbol_intern(a[0].text())
             }),
+            Raw::RecordSymbol => num(&|sc| self.record_symbol(sc, a[0].text())),
             Raw::SymbolName => self.ret(|sc| sc.symbol_name(a[0].u32()), Ret::Text),
             Raw::RegisterSystem => num(&|sc| sc.register_system(a[0].text(), a[1].u32())),
             Raw::RegisterCapability => num(&|sc| sc.register_capability(a[0].text(), a[1].u32())),
@@ -1668,6 +1771,12 @@ impl Shared {
                 num(&|sc| sc.spawn(ids, a[1].bytes()))
             }
             Raw::Insert => num(&|sc| sc.insert(a[0].num(), a[1].u32(), a[2].bytes())),
+            Raw::Set => {
+                let Arg::Ids(fields) = &a[2] else {
+                    return Ret::Num(f64::from(status::INVALID));
+                };
+                num(&|sc| sc.set(a[0].num(), a[1].u32(), fields, a[3].bytes()))
+            }
             Raw::Remove => num(&|sc| sc.remove(a[0].num(), a[1].u32())),
             Raw::Query => {
                 let ids = match &a[0] {
@@ -1694,6 +1803,51 @@ impl Shared {
                 let e = entity(a[0].num())?;
                 sc.cmds("detach")?.detach(e);
                 Ok(0.0)
+            }),
+            Raw::HasTag => num(&|sc| sc.has_tag(a[0].num(), a[1].text())),
+            Raw::AddTag | Raw::RemoveTag => num(&|sc| {
+                let e = entity(a[0].num())?;
+                let id = sc
+                    .reader()
+                    .component_id::<Tags>()
+                    .ok_or_else(|| (status::NOT_FOUND, "luna.logic is not loaded".into()))?;
+                let size = sc.writable(id.0);
+                sc.checked(size)?;
+                let name = a[1].text();
+                let add = matches!(raw, Raw::AddTag);
+                if add {
+                    self.record_symbol(sc, name)?;
+                }
+                let name = name.to_string();
+                sc.cmds(if add { "addTag" } else { "removeTag" })?
+                    .edit(e, move |registry, e| {
+                        if let Some(tag) = registry.symbol(&name) {
+                            if add {
+                                luna_logic::add_tag(registry, e, tag);
+                            } else {
+                                luna_logic::remove_tag(registry, e, tag);
+                            }
+                        }
+                    });
+                Ok(0.0)
+            }),
+            Raw::Children => self.ret(
+                |sc| {
+                    let e = entity(a[0].num())?;
+                    Ok(sc
+                        .hierarchy()?
+                        .children(e)
+                        .flat_map(|e| (e.to_bits() as f64).to_ne_bytes())
+                        .collect())
+                },
+                Ret::Bytes,
+            ),
+            Raw::Parent => num(&|sc| {
+                let e = entity(a[0].num())?;
+                Ok(sc
+                    .hierarchy()?
+                    .parent(e)
+                    .map_or(0.0, |p| p.to_bits() as f64))
             }),
             Raw::SetBlob => num(&|sc| sc.set_blob(a[0].num(), a[1].u32(), a[2].bytes())),
             Raw::EventsSend => num(&|sc| sc.events_send(a[0].u32(), a[1].bytes(), a[2].bytes())),

@@ -913,11 +913,17 @@ fn innermost(why: &str, module: &str) -> String {
     }
 }
 
-/// A layout as the description gives it: the descriptor without hints and defaults.
+/// A layout as the compiler sees it, including whether a field holds a Symbol.
 pub(crate) fn layout(d: &Value) -> Value {
     let fields = d["fields"].as_array().into_iter().flatten();
     let fields: Vec<Value> = fields
-        .map(|f| json!({ "name": f["name"], "offset": f["offset"], "kind": f["kind"], "count": f["count"] }))
+        .map(|f| {
+            let mut field = json!({ "name": f["name"], "offset": f["offset"], "kind": f["kind"], "count": f["count"] });
+            if f["hint"]["symbol"] == true {
+                field["hint"] = json!({ "symbol": true });
+            }
+            field
+        })
         .collect();
     json!({ "name": d["name"], "size": d["size"], "align": d["align"], "fields": fields })
 }
@@ -1755,6 +1761,17 @@ impl HostScope for Call<'_> {
     }
 
     fn call_script(&mut self, function: u32, args: &[u8], out: &mut [u8]) -> i32 {
+        if function == luna_abi::SCRIPT_HAS_TAG {
+            let Some((entity, tag)) = args.split_first_chunk::<8>() else {
+                return status::INVALID;
+            };
+            let Ok(tag) = std::str::from_utf8(tag) else {
+                return status::INVALID;
+            };
+            return self
+                .on(|sc| sc.has_tag(f64::from_le_bytes(*entity), tag))
+                .map_or_else(|status| status, |found| found as i32);
+        }
         if function == luna_abi::SCRIPT_COMPILED {
             // The library's script functions are linked and run with the Registry's
             // layouts: they are the module's as loaded.

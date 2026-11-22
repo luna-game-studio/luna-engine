@@ -293,12 +293,18 @@ pub enum E {
         args: Vec<Expr>,
         site: u32,
     },
-    /// Component `handle` of `entity` (`chunk.get`, `cx.registry.get`): an optional record.
+    /// Component `handle` of `entity` (`chunk.get`, `cx.get`): an optional record.
     Get {
         site: u32,
         entity: Box<Expr>,
         handle: String,
         shape: usize,
+    },
+    /// Whether an entity holds the tag named `tag`.
+    HasTag {
+        site: u32,
+        entity: Box<Expr>,
+        tag: String,
     },
     /// Entry `entry` of the API table behind captured wrapper `api`, with its input record.
     Api {
@@ -307,7 +313,7 @@ pub enum E {
         entry: u32,
         input: Box<Expr>,
     },
-    /// `commands.spawn([[H, values], …])`: the reserved entity.
+    /// `spawn([[H, values], …])` reserves an entity.
     Spawn {
         site: u32,
         parts: Vec<(String, Expr)>,

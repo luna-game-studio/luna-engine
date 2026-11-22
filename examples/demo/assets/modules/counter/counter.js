@@ -56,7 +56,7 @@ export function load() {
     if (!(count >= 1 && count <= 10000)) throw new Status("INVALID", "`count` must be 1 to 10000");
     const entities = [];
     for (let i = 0; i < count; i++) {
-      entities.push(cx.commands.spawn([[Counter, { value: 0 }], [Scaled, { value: 0 }]]));
+      entities.push(cx.spawn([[Counter, { value: 0 }], [Scaled, { value: 0 }]]));
     }
     return { entities };
   });
@@ -67,7 +67,7 @@ export function load() {
     args: { gain: "integer" },
     examples: [{ args: { gain: 3 }, note: "triple the scaled values" }],
   }, (cx, { gain }) => {
-    cx.commands.insert(input, Gain, { value: gain });
+    cx.insert(input, Gain, { value: gain });
     return { gain };
   });
 
@@ -75,5 +75,5 @@ export function load() {
     id: "counter_js.gain.get", effects: "read_only",
     summary: "Reads the gain on the `example.counter_js` singleton (1 until it is set).",
     examples: [{ args: {}, note: "read the gain" }],
-  }, (cx) => ({ gain: cx.registry.get(input, Gain)?.value ?? 1 }));
+  }, (cx) => ({ gain: cx.get(input, Gain)?.value ?? 1 }));
 }

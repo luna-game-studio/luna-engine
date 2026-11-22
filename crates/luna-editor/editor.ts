@@ -1,6 +1,6 @@
 import { blob, capability, component, entity, fromUtf8, system, utf8 } from "luna";
 import type { ComponentHandle, Entity, EvalLuna } from "luna";
-import { Hierarchy, InvokeResult } from "luna.core";
+import { InvokeResult } from "luna.core";
 import { Name, Transform } from "luna.scene";
 import { UiCanvas, UiEvent, UiKind, UiPlace, UiWindow } from "luna.ui";
 
@@ -30,15 +30,15 @@ const runFrame = (luna: EvalLuna, args: Frame): void => {
     const text = blob("luna-ui::text");
     if (!args.panel) {
         const panel = registry.spawn([
-            [Name, { name: registry.symbol(panelName) }],
-            [UiKind, { kind: registry.symbol("window") }],
+            [Name, { name: panelName }],
+            [UiKind, { kind: "window" }],
             [UiWindow, { position: [32, 72], size: [272, 152] }],
             [selection, { entity: 0 }],
         ]);
         const add = (name: string, kind: "label" | "button", label: string, offsets: number[]) => {
             const widget = registry.spawn([
-                [Name, { name: registry.symbol(prefix + name) }],
-                [UiKind, { kind: registry.symbol(kind) }],
+                [Name, { name: prefix + name }],
+                [UiKind, { kind }],
                 [UiPlace, { offsets }],
             ]);
             registry.attach(widget, panel);
@@ -52,19 +52,19 @@ const runFrame = (luna: EvalLuna, args: Frame): void => {
     }
 
     const panel = registry.get(args.panel, Name);
-    if (!panel || registry.symbolName(panel.name) !== panelName ||
+    if (!panel || panel.name !== panelName ||
         !registry.get(args.panel, selection)) return;
 
     const label = (name: string, value: string) => {
         const widget = registry.query(Name, UiKind).find((e) =>
-            registry.symbolName(registry.get(e, Name)!.name) === prefix + name &&
-            registry.get(e, Hierarchy)?.parent === args.panel);
+            registry.get(e, Name)!.name === prefix + name &&
+            registry.parent(e) === args.panel);
         if (widget) registry.setBlob(widget, text, utf8(value));
     };
     if (args.select !== undefined) {
         const name = args.select ? registry.get(args.select, Name) : undefined;
         registry.set(args.panel, selection, { entity: name ? args.select : 0 });
-        label("current", name ? registry.symbolName(name.name) : "No entity selected");
+        label("current", name ? name.name : "No entity selected");
     }
     if (args.forceNative !== undefined) {
         registry.set(args.panel, UiWindow, { force_native: args.forceNative });
@@ -76,7 +76,6 @@ const runFrame = (luna: EvalLuna, args: Frame): void => {
 // Eval runs in a fresh context. Include the imports and constants the function reads.
 const code = `
 import { blob, utf8 } from "luna";
-import { Hierarchy } from "luna.core";
 import { Name } from "luna.scene";
 import { UiCanvas, UiKind, UiPlace, UiWindow } from "luna.ui";
 const panelName = ${JSON.stringify(panelName)};
@@ -102,7 +101,7 @@ export function load(): void {
         const registry = cx.registry;
         const nameOf = (e: Entity) => {
             const name = registry.get(e, Name);
-            return name ? registry.symbolName(name.name) : undefined;
+            return name ? name.name : undefined;
         };
         const panel = registry.query(selection, Name, UiWindow).find((e) => nameOf(e) === panelName);
         const frame: Frame = { panel: panel ?? 0 };
@@ -133,7 +132,7 @@ export function load(): void {
                     else frame.hide = true;
                 }
                 if (kind !== "pressed" || !source ||
-                    registry.get(source, Hierarchy)?.parent !== panel) continue;
+                    registry.parent(source) !== panel) continue;
                 const widget = nameOf(source);
                 if (widget === prefix + "pop_out") {
                     frame.forceNative = !(frame.forceNative ?? native);

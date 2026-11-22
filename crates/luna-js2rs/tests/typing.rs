@@ -388,7 +388,7 @@ fn a_record_written_after_it_is_stored_in_a_map_is_written_in_the_map() {
         seen.set(e, r);
         r.x = r.x + 1;
       }
-      for (const [k, v] of seen) chunk.commands.insert(k, P, v);",
+      for (const [k, v] of seen) chunk.insert(k, P, v);",
     ));
     let rust = compiled(&out, STEP);
     // The record is one object of the call's heap, which the map and the local both name.
@@ -699,7 +699,7 @@ export function load() {
   capability({ id: "t.typing.at", effects: "read_only", summary: "An element.",
     args: { e: "entity", i: "number" } },
     (cx, { e, i }) => {
-    const p = cx.registry.get(e, Path);
+    const p = cx.get(e, Path);
     if (!p) return { at: -1, n: 0 };
     return { at: p.at[i] ?? -2, n: p.at.length };
   });

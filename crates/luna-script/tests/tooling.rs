@@ -103,10 +103,10 @@ fn a_tooling_capability_can_invoke_eval_but_cannot_write_directly() {
           const Notice = channel("tool.probe::Notice", { value: u32 });
           capability({ id: "probe.write", effects: "mutating", summary: "Tests a write." },
             (cx, { kind, entity }) => {
-              if (kind === "component") cx.commands.insert(entity, Value, { value: 8 });
-              if (kind === "blob") cx.commands.setBlob(entity, Bytes, new Uint8Array([1]));
+              if (kind === "component") cx.insert(entity, Value, { value: 8 });
+              if (kind === "blob") cx.setBlob(entity, Bytes, new Uint8Array([1]));
               if (kind === "channel") cx.send(Notice, { value: 8 });
-              if (kind === "spawn") cx.commands.spawn([]);
+              if (kind === "spawn") cx.spawn([]);
               if (kind === "singleton") return singleton("tool.probe.missing");
             });
           capability({ id: "probe.eval", effects: "mutating", summary: "Writes through eval." },
@@ -151,7 +151,7 @@ fn a_tooling_chunk_cannot_despawn_even_without_a_component_write() {
         import { singleton, system } from "luna";
         export function load() {
           const victim = singleton("tool.probe.victim");
-          system({ name: "tool.probe.update", run(cx) { cx.commands.despawn(victim); } });
+          system({ name: "tool.probe.update", run(cx) { cx.despawn(victim); } });
         }
         "#,
     )

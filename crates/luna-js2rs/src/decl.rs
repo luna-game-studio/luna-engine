@@ -304,6 +304,7 @@ pub struct Field {
     pub offset: u32,
     pub kind: Kind,
     pub count: u32,
+    pub symbol: bool,
 }
 
 /// A record layout: a component, a channel's record or an API entry's input or output.
@@ -326,6 +327,7 @@ impl Layout {
                 offset: f["offset"].as_u64()? as u32,
                 kind: Kind::parse(f["kind"].as_str()?)?,
                 count: f["count"].as_u64().unwrap_or(1) as u32,
+                symbol: f["hint"]["symbol"] == true,
             })
         });
         Some(Layout {
@@ -351,6 +353,7 @@ impl Layout {
                 offset,
                 kind: *kind,
                 count: *count,
+                symbol: false,
             });
             offset += size * count;
         }
@@ -363,12 +366,18 @@ impl Layout {
         }
     }
 
-    /// The descriptor the library's description holds: without hints and defaults.
+    /// The descriptor the library uses to check field layouts and Symbol semantics.
     pub fn json(&self) -> Value {
         let fields: Vec<Value> = self
             .fields
             .iter()
-            .map(|f| json!({ "name": f.name, "offset": f.offset, "kind": f.kind.name(), "count": f.count }))
+            .map(|f| {
+                let mut field = json!({ "name": f.name, "offset": f.offset, "kind": f.kind.name(), "count": f.count });
+                if f.symbol {
+                    field["hint"] = json!({ "symbol": true });
+                }
+                field
+            })
             .collect();
         json!({ "name": self.name, "size": self.size, "align": self.align, "fields": fields })
     }

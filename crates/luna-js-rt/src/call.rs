@@ -331,7 +331,7 @@ impl Call {
         Fault::throw(site, kind, message)
     }
 
-    /// Component `component` of `entity`, as `chunk.get` and `cx.registry.get` read it: `None`
+    /// Component `component` of `entity`, as `chunk.get` and `cx.get` read it: `None`
     /// when the entity has none.
     pub fn read<T: Copy>(
         &mut self,
@@ -535,6 +535,15 @@ impl Call {
         self.host
             .send_event(channel, record, &[])
             .map_err(|s| Fault::host(site, s))
+    }
+
+    /// Whether `entity` holds the tag named `tag`.
+    pub fn has_tag(&mut self, site: u32, entity: f64, tag: &str) -> Result<bool, Fault> {
+        let args = [&entity.to_le_bytes()[..], tag.as_bytes()].concat();
+        self.host
+            .call_script(luna_abi::SCRIPT_HAS_TAG, &args, &mut [])
+            .map(|result| result == 1)
+            .map_err(|status| Fault::host(site, status))
     }
 
     /// A call of interpreted function `function` whose result is not used, through the

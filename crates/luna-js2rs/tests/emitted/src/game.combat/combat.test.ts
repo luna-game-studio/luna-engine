@@ -21,18 +21,17 @@ function zone(t: Test, damage: number): Entity {
 
 /** Loads a floating body at `x` with 100 health, tagged `combat.damageable` if `tagged`. */
 function creature(t: Test, x: number, tagged: boolean): Entity {
-  const ids = new Array(15).fill(0);
-  if (tagged) ids[0] = t.registry.symbol("combat.damageable");
   const scene = {
     scene: {
       Health: { current: 100, max: 100 },
-      Tags: { count: tagged ? 1 : 0, ids },
       RigidBody: { shape: "&body_shape", gravity_factor: 0, allow_sleeping: false },
       Transform: { translation: [x, 0, 0] },
     },
     entity: [{ name: "body_shape", shape: { kind: "sphere", radius: 0.5 } }],
   };
-  return t.invoke("scene.load", { scene }).root;
+  const root = t.invoke("scene.load", { scene }).root;
+  if (tagged) t.registry.addTag(root, "combat.damageable");
+  return root;
 }
 
 export function test_a_zone_hurts_only_the_damageable_body_inside_it(t: Test): void {

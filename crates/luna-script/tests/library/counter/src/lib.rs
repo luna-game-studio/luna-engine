@@ -358,7 +358,7 @@ fn gain_set(cx: &mut Call, cap: &Captures, gain: f64) -> Result<f64, Fault> {
     }
     // remember(gain);
     cx.call_script(site::GAIN_SET_REMEMBER, REMEMBER, &gain.to_le_bytes())?;
-    // cx.commands.insert(input, Gain, { value: gain });
+    // cx.insert(input, Gain, { value: gain });
     let value = rt::to_uint32(gain).to_ne_bytes();
     cx.insert(site::GAIN_SET_INSERT, cap.input, cap.gain, &value)?;
     // return { gain };
@@ -367,7 +367,7 @@ fn gain_set(cx: &mut Call, cap: &Captures, gain: f64) -> Result<f64, Fault> {
 
 /// counter.js `load/capability[counter_js.gain.get]`; returns `{ gain }`.
 fn gain_get(cx: &mut Call, cap: &Captures) -> Result<f64, Fault> {
-    // ({ gain: cx.registry.get(input, Gain)?.value ?? 1 })
+    // ({ gain: cx.get(input, Gain)?.value ?? 1 })
     match cx.read::<u32>(site::GAIN_GET_READ, cap.input, cap.gain)? {
         Some(g) => Ok(f64::from(g)),
         None => Ok(1.0),
@@ -407,7 +407,7 @@ fn spawn_counter(cx: &mut Call) -> Result<f64, Fault> {
     let mut r = cx.closure(site::SPAWN_COUNTER)?;
     let fail = |s| Fault::host(site::SPAWN_COUNTER, s);
     let (counter, scaled) = (r.id().map_err(fail)?, r.id().map_err(fail)?);
-    // return cx.commands.spawn([[Counter, { value: 0 }], [Scaled, { value: 0 }]]);
+    // return cx.spawn([[Counter, { value: 0 }], [Scaled, { value: 0 }]]);
     let zero = 0u32.to_ne_bytes();
     cx.spawn(
         site::SPAWN_COUNTER_SPAWN,

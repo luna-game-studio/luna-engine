@@ -391,7 +391,7 @@ fn an_undeclared_command_is_denied_and_faults() {
         const B = component("t.cmdsneak::B", { value: u32 });
         export function load() {
           system({ name: "t.cmdsneak.run", query: { read: [A] }, run(chunk) {
-            for (let i = 0; i < chunk.len; i++) chunk.commands.insert(chunk.entity(i), B, {});
+            for (let i = 0; i < chunk.len; i++) chunk.insert(chunk.entity(i), B, {});
           }});
         }
         "#,
@@ -424,7 +424,7 @@ import { capability, component, singleton, u32 } from "luna";
 const X = component("t.own::X", { value: u32 });
 export function load() {
   capability({ id: "inserter.x.set", effects: "mutating", summary: "Writes X." },
-    (cx) => { cx.commands.insert(singleton("t.inserter"), X, { value: 1 }); });
+    (cx) => { cx.insert(singleton("t.inserter"), X, { value: 1 }); });
 }
 "#;
 
