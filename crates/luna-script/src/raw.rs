@@ -1262,12 +1262,7 @@ impl Scope<'_, '_> {
             .channel(ch.0, WRITE)
             .map_err(|code| (code, "this system cannot queue invocations".into()))?;
         let request = parse(payload)?;
-        let payload = json!({
-            "id": request["id"],
-            "args": request["args"],
-            "origin": module,
-        })
-        .to_string();
+        let payload = InvokeRequest::encode_with_origin(request, module);
         if payload.len() > max as usize {
             return Err((
                 status::LIMIT,

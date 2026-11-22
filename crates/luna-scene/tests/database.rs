@@ -1393,6 +1393,48 @@ fn saving_selected_fields_preserves_untouched_source_and_checks_its_revision() {
 }
 
 #[test]
+fn restoring_a_saved_field_preserves_a_scene_with_an_asset_reference() {
+    let path = "crate.scene";
+    let source = format!(
+        "# A crate.\n[scene]\nid = \"q5p7tre7gk\"\n\
+         Transform.translation = [1.0, 0.0, 0.0] # Original spelling.\n\
+         Draw.mesh = \"@red.paint#{RED}\"\n"
+    );
+    let paint_file = format!("[paint]\nid = \"{RED}\"\nPaint = {{ tint = [1, 0, 0] }}\n");
+    let project = project(
+        "restore-field-with-asset",
+        &[(path, &source), ("red.paint", &paint_file)],
+    );
+    let mut app = app(&project);
+    let paint = luna_scene::load_path(&mut app.registry, "red.paint").unwrap();
+    let tree = crate_tree(&mut app);
+    assert_eq!(app.registry.get::<Draw>(tree).unwrap().mesh, Some(paint));
+
+    let set_translation = |app: &mut App, translation| {
+        app.registry
+            .get_mut::<luna_scene::Transform>(tree)
+            .unwrap()
+            .translation = translation;
+    };
+    let mut args = json!({
+        "root": tree.to_bits(),
+        "path": path,
+        "fields": [{ "entity": tree.to_bits(), "component": "luna-scene::Transform", "field": "translation" }]
+    });
+    set_translation(&mut app, [7.0, 0.0, 0.0]);
+    let saved = app.invoke("scene.save", args.clone()).unwrap();
+    assert_eq!(
+        read(&project, path),
+        source.replace("[1.0, 0.0, 0.0]", "[7, 0, 0]")
+    );
+
+    set_translation(&mut app, [1.0, 0.0, 0.0]);
+    args["fields"][0]["source"] = saved["sources"][0].clone();
+    app.invoke("scene.save", args).unwrap();
+    assert_eq!(read(&project, path), source);
+}
+
+#[test]
 fn a_save_of_an_unchanged_tree_gives_back_the_file_byte_for_byte() {
     let root = project("unchanged", &[("crate.scene", COMMENTED)]);
     let mut app = app(&root);

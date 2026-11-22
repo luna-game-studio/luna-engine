@@ -702,22 +702,39 @@ fn a_third_party_change_to_the_same_field_blocks_editor_save_and_undo() {
 fn each_saved_edit_of_the_same_field_has_a_working_inverse() {
     let (mut app, path) = fixture("same-field-undos");
     let target = inspect_crate(&mut app);
-    for value in ["4, 0, 0", "7, 0, 0"] {
-        submit(&mut app, TRANSLATION, value);
+    let expected_source = |x| SCENE.replace("[1, 0, 0]", &format!("[{x}, 0, 0]"));
+    let batches: [&[i32]; 2] = [&[3], &[4, 7]];
+    for batch in batches {
+        for x in batch {
+            submit(&mut app, TRANSLATION, &format!("{x}, 0, 0"));
+        }
+        click(&mut app, "luna.editor.save");
+        platform_frame(&mut app);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            expected_source(*batch.last().unwrap())
+        );
     }
-    click(&mut app, "luna.editor.save");
-    platform_frame(&mut app);
-    for x in [4, 1] {
+    for x in [4, 3, 1] {
         click(&mut app, "luna.editor.undo");
         platform_frame(&mut app);
         assert_eq!(
             app.registry.get::<Transform>(target).unwrap().translation,
             [x as f32, 0.0, 0.0]
         );
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            SCENE.replace("[1, 0, 0]", &format!("[{x}, 0, 0]"))
-        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), expected_source(x));
+        if x == 4 {
+            let log = actions(&mut app);
+            let source = log
+                .iter()
+                .filter_map(|action| action["inverses"].as_array())
+                .flatten()
+                .map(|inverse| &inverse["args"]["args"]["operations"][0]["restore"])
+                .find(|change| change["after"] == json!(["4", "0", "0"]))
+                .unwrap();
+            assert_eq!(source["source"]["before"], "[3, 0, 0]");
+            assert_eq!(source["source"]["after"], "[4, 0, 0]");
+        }
     }
 }
 
@@ -2177,6 +2194,7 @@ export function load() {
         .unwrap();
     assert_eq!(submitted["id"], "waypoints.set");
     assert_eq!(submitted["args"], args);
+    assert_eq!(submitted["origin"], "sample.queued");
     assert_eq!(
         app.registry.get::<Transform>(target).unwrap().translation,
         [5.0, 0.0, 0.0]

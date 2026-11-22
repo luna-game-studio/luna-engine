@@ -470,7 +470,7 @@ impl Module for AssetsModule {
         })?;
         let d = db.clone();
         ctx.add_system(Stage::Last, WATCH, move |registry| {
-            crate::import::watch(registry, &d);
+            database::watch(registry, &d);
             // The browser has no files to write schemas to.
             #[cfg(not(target_arch = "wasm32"))]
             if lock(&d).schemas_stale
@@ -1506,8 +1506,8 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                     let mut file = database::parse_toml(text).map_err(|e| refuse(&e))?;
                     validate(&mut app.registry, &mut file)?;
                     let mut d = lock(&d);
-                    let before = d.read_for_save(&app.registry, &path, None, expected_hash)?;
-                    let old = before.as_deref()
+                    let save = d.prepare_save(&app.registry, &path, None, expected_hash, false)?;
+                    let old = save.before()
                         .and_then(|b| toml_id(&String::from_utf8_lossy(b), &kind));
                     // A description's id is its source's.
                     let asset = path.strip_suffix(crate::import::DESCRIPTION).unwrap_or(&path);
@@ -1531,7 +1531,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                         index::set_values(&text, &edits)
                             .ok_or_else(|| CapError::Failed(format!("cannot write asset references in `{path}`")))?
                     };
-                    d.finish_save(app, &path, None, before.as_deref(), text.as_bytes(), false)?;
+                    d.finish_save(app, save, text.as_bytes())?;
                     Ok(json!({ "path": path, "id": id_text(id) }))
                 }
                 _ => Err(CapError::InvalidArgs(

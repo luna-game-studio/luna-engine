@@ -6,21 +6,15 @@
 //! everything it depends on, the entries apply after every import or cache hit, and the watch
 //! system imports again what changed.
 
-use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
-
 use luna_app::{ApiRegistry, CapError};
 use luna_data::{Diagnostic, Item, Pos, Table, Value as Model};
 use luna_ecs::{Entity, Registry, SNAPSHOT_FORMAT};
 
 use crate::asset_ref::AssetRef;
-use crate::assets::{
-    ASSETS, Asset, AssetSettings, DEPS_BLOB, IMPORT_ERROR_BLOB, Import, KEEP_CHARS_BLOB,
-    SOURCE_BLOB,
-};
+use crate::assets::{Asset, DEPS_BLOB, IMPORT_ERROR_BLOB, Import, KEEP_CHARS_BLOB, SOURCE_BLOB};
 use crate::database::{
-    self, Database, Importer, Shared, Watched, find, held, load_asset, load_file, load_path, lock,
-    normalize, read, stat_of,
+    self, Database, Importer, Shared, Watched, find, held, load_asset, load_path, lock, normalize,
+    read, stat_of,
 };
 use crate::index::{self, fnv1a_128};
 use crate::scene::{AssetId, Name, load_into, resolve_refs, root_of, save, spawn_tree};
@@ -985,107 +979,6 @@ fn plan(
         });
     scratch.drop(registry);
     result
-}
-
-/// The system `luna.assets.watch`: every `AssetSettings.watch_ms` milliseconds (natively; 0
-/// turns it off), it looks at the size and time of the files behind the loaded assets and
-/// imports again, or reads again in place, each asset whose files changed; a stub waits until
-/// it loads again.
-pub(crate) fn watch(registry: &mut Registry, db: &Shared) {
-    let settings = registry.find_singleton(ASSETS);
-    let ms = settings
-        .and_then(|s| registry.get::<AssetSettings>(s))
-        .map_or(0, |s| s.watch_ms);
-    if ms == 0 || cfg!(target_arch = "wasm32") {
-        return;
-    }
-    // Files change on the wall clock; nothing here runs in the simulation.
-    #[allow(clippy::disallowed_methods)]
-    let now = Instant::now();
-    let (changed, mut scenes) = {
-        let mut d = lock(db);
-        if d.next_watch.is_some_and(|t| now < t) {
-            return;
-        }
-        d.next_watch = Some(now + Duration::from_millis(ms.into()));
-        let root = &d.root;
-        let changed = d
-            .watched
-            .iter()
-            .filter_map(|(&id, w)| {
-                let files: BTreeMap<_, _> = w
-                    .files
-                    .iter()
-                    .filter_map(|(file, loaded)| {
-                        let observed = stat_of(root, file);
-                        (observed != *loaded).then(|| (file.clone(), observed))
-                    })
-                    .collect();
-                (!files.is_empty()).then(|| (id, w.path.clone(), files))
-            })
-            .collect::<Vec<_>>();
-        (changed, d.scene_changes(registry))
-    };
-    for (id, path, files) in changed {
-        // A stub's files are read when it loads again.
-        let found = find(registry, id);
-        let stub = found
-            .and_then(|e| registry.get::<Asset>(e))
-            .map(|a| a.state);
-        if stub == Some(Asset::UNLOADED) {
-            continue;
-        }
-        let (remapped, is_source) = {
-            let d = lock(db);
-            (d.remapped.contains_key(&id), d.is_source(&path))
-        };
-        let done = match (is_source, found) {
-            // Its files are its remap's: it shows that payload again.
-            (_, Some(e)) if remapped => database::reload_remap(registry, db, id, e),
-            (_, None) if remapped => {
-                lock(db).watched.remove(&id);
-                Ok(())
-            }
-            (true, _) => import(registry, db, &path, None, None, false)
-                .map(|_| ())
-                .map_err(|e| e.to_string()),
-            (false, Some(e)) => load_file(registry, db, &path, Some(e)).map(|_| ()),
-            (false, None) => {
-                lock(db).watched.remove(&id);
-                Ok(())
-            }
-        };
-        if let Err(e) = done {
-            log::error!("luna.assets: `{path}` changed and did not load again: {e}");
-            // Tried once per change, not every interval.
-            if let Some(w) = lock(db).watched.get_mut(&id) {
-                for (file, loaded) in &mut w.files {
-                    if let Some(observed) = files.get(file) {
-                        *loaded = *observed;
-                    }
-                }
-            }
-        } else if found.is_some() || (is_source && !remapped) {
-            let mut d = lock(db);
-            for (file, observed) in files {
-                scenes.remove(&file);
-                let loaded = d
-                    .watched
-                    .get(&id)
-                    .and_then(|w| w.files.iter().find(|(candidate, _)| *candidate == file));
-                let stamp = loaded.map_or(observed, |(_, stamp)| *stamp);
-                if !d.was_saved(&file, stamp) {
-                    luna_app::report_file_change(registry, &file, "disk", Some(&path));
-                }
-            }
-        }
-    }
-    let mut d = lock(db);
-    for (file, observed) in scenes {
-        if !d.was_saved(&file, observed) {
-            luna_app::report_file_change(registry, &file, "disk", None);
-        }
-    }
 }
 
 #[cfg(test)]
