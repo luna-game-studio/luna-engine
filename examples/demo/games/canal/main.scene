@@ -1,0 +1,16 @@
+[scene]
+id = "4nqfxpn5nv"
+
+[[entity]]
+name = "North dock"
+Transform = { translation = [0, 0, 0] }
+Waypoint = { next = "&River bend", travel_seconds = 4 }
+
+[[entity]]
+name = "River bend"
+Transform = { translation = [1, 0, 0] }
+Waypoint = { next = "&South dock", travel_seconds = 4 }
+
+[[entity]]
+name = "South dock"
+Transform = { translation = [2, 0, 0] }

@@ -40,6 +40,8 @@ Debug builds also serve the docs of the loaded modules at `http://127.0.0.1:<por
 
 `Backend::Auto` picks the Vulkan backend when built with `vulkan` and a device exists, then wgpu, then the null backend. `render.stats` reports which one runs. The agent link connects to `ws://127.0.0.1:7710`; set `LUNA_MCP_PORT=<port>` to use another bridge port. The demo keeps running without a bridge and reconnects when one appears.
 
+The native examples also include Orchard Sort, Rainroot and Canal Delivery. [Script game examples](../examples/demo/games/README.md)
+
 ## Web
 
 ```sh
