@@ -1725,6 +1725,44 @@ pub(crate) fn edit_asset_fields(
 /// written as an entity of the file with `parent`. The root as an instance makes the file a
 /// variant.
 pub fn write_scene(registry: &Registry, root: Entity, codecs: &Codecs) -> Result<Table, String> {
+    write_scene_inner(registry, root, codecs, &mut BTreeMap::new())
+}
+
+type SceneFields<'a> = BTreeMap<(Entity, &'a str, &'a str), Option<FieldEdit>>;
+
+pub(crate) struct FieldEdit {
+    pub entity_name: String,
+    pub component_key: String,
+    pub component_name: String,
+    pub field: String,
+    pub value: Option<Item>,
+}
+
+/// The model values of the selected fields, using the same names and references as a full save.
+pub(crate) fn write_scene_fields(
+    registry: &Registry,
+    root: Entity,
+    fields: &[(Entity, &str, &str)],
+) -> Result<Vec<FieldEdit>, String> {
+    let mut selected = fields.iter().map(|&field| (field, None)).collect();
+    write_scene_inner(registry, root, &Codecs::new(), &mut selected)?;
+    selected
+        .into_iter()
+        .map(|((entity, component, field), edit)| {
+            edit.ok_or_else(|| {
+                format!("{entity:?} has no savable field {component}.{field} in the tree")
+            })
+        })
+        .collect()
+}
+
+fn write_scene_inner(
+    registry: &Registry,
+    root: Entity,
+    codecs: &Codecs,
+    selected: &mut SceneFields<'_>,
+) -> Result<Table, String> {
+    let fields_only = !selected.is_empty();
     let scene = save(registry, root).map_err(|e| e.to_string())?;
     let originals: Vec<Entity> = std::iter::once(root)
         .chain(registry.descendants(root))
@@ -1944,6 +1982,13 @@ pub fn write_scene(registry: &Registry, root: Entity, codecs: &Codecs) -> Result
     let mut kind_table = Table::new();
     let mut entries = Vec::new();
     for (i, &e) in tree.iter().enumerate() {
+        if fields_only
+            && !selected
+                .keys()
+                .any(|(entity, _, _)| *entity == originals[i])
+        {
+            continue;
+        }
         let b = base.get(&e).copied();
         let part = parts.contains_key(&e);
         let mut t = Table::new();
@@ -1966,6 +2011,13 @@ pub fn write_scene(registry: &Registry, root: Entity, codecs: &Codecs) -> Result
             None => Vec::new(),
         };
         for (id, desc) in &written {
+            if fields_only
+                && !selected
+                    .keys()
+                    .any(|(entity, name, _)| *entity == originals[i] && *name == desc.name)
+            {
+                continue;
+            }
             let theirs = b.filter(|&b| holds(b, *id, true));
             if !holds(e, *id, b.is_some()) {
                 if theirs.is_some() {
@@ -1982,6 +2034,15 @@ pub fn write_scene(registry: &Registry, root: Entity, codecs: &Codecs) -> Result
             let default = desc.default_bytes();
             let mut fields = Table::new();
             for f in &desc.fields {
+                let edit = selected
+                    .iter_mut()
+                    .find(|((entity, component, field), _)| {
+                        *entity == originals[i] && *component == desc.name && *field == f.name
+                    })
+                    .map(|(_, edit)| edit);
+                if fields_only && edit.is_none() {
+                    continue;
+                }
                 let span = f.offset as usize..(f.offset + f.kind.size() * f.count) as usize;
                 let on = |refs: &'_ [AssetRef]| -> Vec<AssetRef> {
                     let mine = refs
@@ -2000,13 +2061,24 @@ pub fn write_scene(registry: &Registry, root: Entity, codecs: &Codecs) -> Result
                     }
                     None => row(e)[span.clone()] == default[span.clone()] && mine.is_empty(),
                 };
-                if !same {
+                if let Some(edit) = edit {
+                    *edit = Some(FieldEdit {
+                        entity_name: local[&e].clone(),
+                        component_key: components.display(&desc.name).to_string(),
+                        component_name: desc.name.clone(),
+                        field: f.name.clone(),
+                        value: (!same).then(v),
+                    });
+                } else if !same {
                     fields.insert(f.name.clone(), v());
                 }
             }
             if !fields.is_empty() || theirs.is_none() {
                 keys.push((components.display(&desc.name).to_string(), fields));
             }
+        }
+        if fields_only {
+            continue;
         }
         let mut blob_keys = Vec::new();
         let mine = blobs(e);

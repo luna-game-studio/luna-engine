@@ -1,9 +1,9 @@
 import { blob, capability, component, entity, fromUtf8, system, utf8 } from "luna";
-import type { ComponentHandle, Entity, EvalLuna, RegistryReader } from "luna";
+import type { ComponentHandle, Entity, EvalLuna, EvalRegistry, FieldDesc, RegistryReader } from "luna";
 import { Asset } from "luna.assets";
 import { Hierarchy, InvokeResult } from "luna.core";
 import { AssetId, Name } from "luna.scene";
-import { UiCanvas, UiEvent, UiKind, UiLabel, UiPlace, UiScroll, UiWindow } from "luna.ui";
+import { UiCanvas, UiEvent, UiKind, UiLabel, UiPlace, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
 
 const panelName = "luna.editor.selection";
 const selectionName = "luna-editor::Selection";
@@ -27,17 +27,54 @@ interface SourceFile {
     entries: { name_path: string; line: number; column: number }[];
 }
 
+interface Edit {
+    entity: Entity;
+    key: string;
+    input: string;
+}
+
+interface SceneField {
+    entity: Entity;
+    component: string;
+    field: string;
+}
+
+interface Change extends SceneField {
+    root: Entity;
+    asset: string;
+    before: string[];
+    action: number;
+    order: number;
+    saved?: boolean;
+}
+
+type Operation = { edit: Edit } | { save: Entity } | { undo: true } | { restore: Change };
+
 interface Frame {
     panel: Entity;
     rows?: SceneRow[];
     select?: Entity;
     forceNative?: boolean;
     hide?: boolean;
+    operations?: Operation[];
+    history?: Change[];
+    action?: number;
+    inspect?: boolean;
 }
 
-interface Action {
+interface Invocation {
     id: "script.eval";
     args: { code: string; args: Frame };
+}
+
+interface Action extends Invocation {
+    inverses?: Invocation[];
+}
+
+interface FrameResult {
+    added: Change[];
+    saved: Change[];
+    history?: Change[];
 }
 
 function nameOf(registry: RegistryReader, e: Entity): string | undefined {
@@ -95,7 +132,107 @@ function sceneRows(registry: RegistryReader): SceneRow[] {
     return rows;
 }
 
-const runFrame = (luna: EvalLuna, args: Frame): void => {
+type Scalar = number | boolean | bigint;
+type Value = Scalar | Scalar[];
+
+function fieldsOf(registry: RegistryReader, e: Entity) {
+    return registry.components(e).sort().flatMap((name) => {
+        if (name === Name.name || name === AssetId.name || name === Asset.name ||
+            name === "luna-scene::PrefabInstance") return [];
+        const handle = registry.handle(name);
+        if (handle.desc.flags?.some((f) => f === "output" || f === "managed" || f === "transient")) return [];
+        const value = registry.get(e, handle) as Record<string, Value> | undefined;
+        return value ? [{ handle, value }] : [];
+    });
+}
+
+function fieldLabel(field: FieldDesc): string {
+    const hint = field.hint;
+    if (hint && "unit" in hint) return field.name + " (" + hint.unit + ")";
+    if (hint && "color" in hint) return field.name + " (" + hint.color + " " + (field.count === 4 ? "RGBA" : "RGB") + ")";
+    if (field.kind === "entity") return field.name + " (entity)";
+    return field.name;
+}
+
+function fieldText(registry: RegistryReader, field: FieldDesc, value: Value): string {
+    const hint = field.hint;
+    const format = (v: Scalar): string => {
+        if (field.kind === "entity") {
+            if (!v) return "none";
+            const name = nameOf(registry, Number(v));
+            return name ? name + " #" + v : String(v);
+        }
+        if (hint && "symbol" in hint) return registry.symbolName(Number(v));
+        if (hint && "values" in hint) {
+            return Object.keys(hint.values).find((key) => BigInt(hint.values[key]) === BigInt(v)) ?? String(v);
+        }
+        if (hint && "flags" in hint) {
+            const bits = BigInt(v);
+            const names = Object.keys(hint.flags).filter((key) => (bits & BigInt(hint.flags[key])) !== 0n);
+            const known = names.reduce((mask, key) => mask | BigInt(hint.flags[key]), 0n);
+            if (known === bits && names.length) return names.join(" | ");
+        }
+        if (field.kind === "f32" && typeof v === "number" && Number.isFinite(v)) {
+            for (let digits = 1; digits < 9; digits++) {
+                const text = v.toPrecision(digits);
+                if (Math.fround(Number(text)) === v) return String(Number(text));
+            }
+        }
+        return String(v);
+    };
+    return Array.isArray(value) ? value.map(format).join(", ") : format(value);
+}
+
+function readField(registry: EvalRegistry, field: FieldDesc, input: string): Value {
+    const hint = field.hint;
+    const scalar = (text: string): Scalar => {
+        text = text.trim();
+        if (field.kind === "entity") {
+            if (text === "none" || text === "0" || !text) return 0;
+            const candidates = registry.query();
+            const id = text.match(/(?:^| #)(\d+)$/);
+            if (id && candidates.includes(Number(id[1]))) return Number(id[1]);
+            const matches = candidates.filter((e) => nameOf(registry, e) === text);
+            if (matches.length === 1) return matches[0];
+            throw new Error("Enter a unique entity name or its id.");
+        }
+        if (hint && "symbol" in hint) return text ? registry.symbol(text) : 0;
+        if (field.kind === "bool") {
+            if (text === "true" || text === "false") return text === "true";
+            throw new Error("Enter true or false.");
+        }
+        if (hint && "values" in hint && Object.hasOwn(hint.values, text)) text = String(hint.values[text]);
+        if (hint && "flags" in hint && !/^[+-]?\d+$/.test(text)) {
+            const names = text.split("|").map((name) => name.trim());
+            if (names.some((name) => !Object.hasOwn(hint.flags, name))) {
+                throw new Error("Use " + Object.keys(hint.flags).join(" | ") + " or a numeric mask.");
+            }
+            text = String(names.reduce((mask, name) => mask | BigInt(hint.flags[name]), 0n));
+        }
+        if (field.kind === "f32" || field.kind === "f64") {
+            if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) throw new Error("Enter a number.");
+            const value = Number(text);
+            const stored = field.kind === "f32" ? Math.fround(value) : value;
+            if (!Number.isFinite(stored)) throw new Error("Number is outside the field's range.");
+            return stored;
+        }
+        if (!/^[+-]?\d+$/.test(text)) {
+            const options = hint && "values" in hint ? Object.keys(hint.values).join(", ") : "";
+            throw new Error(options ? "Use " + options + " or an integer." : "Enter an integer.");
+        }
+        const width = Number(field.kind.slice(1));
+        const value = BigInt(text);
+        const fits = field.kind.startsWith("i") ? BigInt.asIntN(width, value) : BigInt.asUintN(width, value);
+        if (value !== fits) throw new Error("Number is outside the field's range.");
+        return width === 64 ? value : Number(value);
+    };
+    if (field.count === 1) return scalar(input);
+    const items = input.split(",");
+    if (items.length !== field.count) throw new Error("Enter " + field.count + " comma-separated values.");
+    return items.map(scalar);
+}
+
+const runFrame = (luna: EvalLuna, args: Frame): FrameResult | undefined => {
     const registry = luna.registry;
     const selection = registry.handle(selectionName) as ComponentHandle<Selection>;
     const text = blob("luna-ui::text");
@@ -127,7 +264,10 @@ const runFrame = (luna: EvalLuna, args: Frame): void => {
         widgets.set(name, widget);
         return widget;
     };
-    const label = (name: string, value: string) => registry.setBlob(widgets.get(name)!, text, utf8(value));
+    const label = (name: string, value: string) => {
+        const widget = widgets.get(name);
+        if (widget) registry.setBlob(widget, text, utf8(value));
+    };
 
     if (!args.panel) {
         add("tree_title", "label", "Scene", [12, 8, 270, 36]);
@@ -137,8 +277,15 @@ const runFrame = (luna: EvalLuna, args: Frame): void => {
         registry.set(tree, UiPlace, { size_flags: [3, 0] });
         add("current", "label", "No entity selected", [288, 8, 680, 36]);
         add("source", "label", "", [288, 36, 680, 64], panel, [[UiLabel, { clip_text: true }]]);
+        const scrollFields = add("properties", "scroll_container", "", [288, 66, 680, 418], panel,
+            [[UiScroll, { horizontal_mode: 0, vertical_mode: 4, follow_focus: true }]]);
+        const fields = add("properties_content", "control", "", [0, 0, 0, 0], scrollFields);
+        registry.set(fields, UiPlace, { size_flags: [3, 0] });
+        add("status", "label", "", [288, 426, 680, 453], panel, [[UiLabel, { clip_text: true }]]);
         add("previous", "button", "Previous", [12, 464, 95, 502]);
         add("next", "button", "Next", [100, 464, 177, 502]);
+        add("save", "button", "Save", [288, 464, 384, 502]);
+        add("undo", "button", "Undo", [392, 464, 488, 502]);
         add("pop_out", "button", "Pop Out Panel", [533, 464, 680, 502]);
     }
     if (args.rows) {
@@ -156,14 +303,13 @@ const runFrame = (luna: EvalLuna, args: Frame): void => {
         }
         registry.set(tree, UiPlace, { min_size: [0, args.rows.length * 30] });
     }
-    if (args.select !== undefined) {
-        const row = (args.rows ?? sceneRows(registry)).find((row) => row.entity === args.select);
-        registry.set(panel, selection, { entity: row?.entity ?? 0 });
-        label("current", row?.name ?? "No entity selected");
+    const getRow = (entity: Entity) => (args.rows ?? sceneRows(registry)).find((row) => row.entity === entity);
+    const fileOf = (asset: string) => luna.invoke("asset.get", { id: asset }) as SourceFile;
+    const showSource = (row: SceneRow | undefined) => {
         let source = "";
         if (row?.asset) {
             try {
-                const file = luna.invoke("asset.get", { id: row.asset }) as SourceFile;
+                const file = fileOf(row.asset);
                 const entry = file.entries.find((entry) => entry.name_path === row.namePath);
                 source = entry ? file.path + ":" + entry.line + ":" + entry.column : file.path;
             } catch (error) {
@@ -171,12 +317,134 @@ const runFrame = (luna: EvalLuna, args: Frame): void => {
             }
         }
         label("source", source);
+    };
+    if (args.select !== undefined) {
+        const row = getRow(args.select);
+        registry.set(panel, selection, { entity: row?.entity ?? 0 });
+        label("current", row?.name ?? "No entity selected");
+        showSource(row);
+    }
+    const selected = registry.get(panel, selection)!.entity;
+    const properties = widgets.get("properties_content")!;
+    const describe = (e: Entity) => e ? fieldsOf(registry, e) : [];
+    const fieldKey = (component: string, field: string) => component + "." + field;
+    if (args.select !== undefined || args.inspect) {
+        for (const e of widgets.values()) {
+            if (registry.get(e, Hierarchy)?.parent === properties) registry.despawn(e);
+        }
+        let top = 0;
+        for (const { handle, value } of describe(selected)) {
+            add("component." + handle.name, "label", handle.name.split("::").pop()!,
+                [0, top, 370, top + 27], properties, [[UiLabel, { clip_text: true }]]);
+            top += 29;
+            for (const field of handle.desc.fields) {
+                const key = fieldKey(handle.name, field.name);
+                const title = fieldLabel(field);
+                add("field_label." + key, "label", title, [6, top, 146, top + 31], properties,
+                    [[UiLabel, { clip_text: true }]]);
+                const control = add("field." + key, "line_edit", fieldText(registry, field, value[field.name]),
+                    [150, top, 370, top + 31], properties, [[UiTextEdit, { select_all_on_focus: true }]]);
+                registry.setBlob(control, blob("luna-ui::a11y_name"), utf8(title));
+                top += 34;
+            }
+        }
+        registry.set(properties, UiPlace, { min_size: [0, top] });
+        label("status", "");
+    }
+    const result: FrameResult = { added: [], saved: [], history: args.history };
+    const history = args.history ?? [];
+    const save = (root: Entity, asset: string, changes: Change[]) => {
+        const path = fileOf(asset).path;
+        const fields = changes.map(({ entity, component, field }) => ({ entity, component, field }));
+        luna.invoke("scene.save", { root, path, fields } as { root: Entity; path: string; fields: SceneField[] });
+        label("status", "Saved " + path);
+        showSource(getRow(selected));
+    };
+    const restore = (change: Change) => {
+        const { entity, component, field: name } = change;
+        const entry = describe(entity).find(({ handle }) => handle.name === component);
+        const field = entry?.handle.desc.fields.find((f) => f.name === name);
+        if (!field || !entry) throw new Error("The edited field is no longer available.");
+        const decode = (value: string) => {
+            if (field.kind === "bool") return value === "true";
+            if (field.kind === "u64" || field.kind === "i64") return BigInt(value);
+            return Number(value);
+        };
+        const previous = field.count === 1 ? decode(change.before[0]) : change.before.map(decode);
+        registry.set(entity, entry.handle, { [name]: previous });
+        if (change.saved) {
+            try {
+                save(change.root, change.asset, [change]);
+            } catch (error) {
+                registry.set(entity, entry.handle, { [name]: entry.value[name] });
+                throw error;
+            }
+        }
+        if (entity === selected) label("field." + fieldKey(component, name), fieldText(registry, field, previous));
+        label("status", "Undid " + name);
+    };
+    for (const [order, op] of (args.operations ?? []).entries()) {
+        try {
+            if ("undo" in op) {
+                const change = history[history.length - 1];
+                if (change) {
+                    restore(change);
+                    history.pop();
+                }
+            } else if ("restore" in op) {
+                restore(op.restore);
+            } else if ("save" in op) {
+                const row = getRow(op.save);
+                const changes = history.filter((change) => !change.saved &&
+                    change.root === row?.root && change.asset === row.asset);
+                if (row?.asset && changes.length) {
+                    save(row.root, row.asset, changes);
+                    for (const change of changes) {
+                        change.saved = true;
+                        result.saved.push(change);
+                    }
+                } else {
+                    label("status", "No changes for this scene");
+                }
+            } else {
+                const edit = op.edit;
+                for (const { handle, value } of describe(edit.entity)) {
+                    const field = handle.desc.fields.find((f) => fieldKey(handle.name, f.name) === edit.key);
+                    if (!field) continue;
+                    const old = value[field.name];
+                    const row = getRow(edit.entity);
+                    const encode = (v: Scalar) => Object.is(v, -0) ? "-0" : String(v);
+                    const before = Array.isArray(old) ? old.map(encode) : [encode(old)];
+                    try {
+                        const next = readField(registry, field, edit.input);
+                        const after = Array.isArray(next) ? next.map(encode) : [encode(next)];
+                        if (before.some((value, i) => value !== after[i])) {
+                            registry.set(edit.entity, handle, { [field.name]: next });
+                            const change: Change = {
+                                entity: edit.entity, root: row?.root ?? 0, asset: row?.asset ?? "",
+                                component: handle.name, field: field.name, before, action: args.action!, order,
+                            };
+                            result.added.push(change);
+                            history.push(change);
+                        }
+                        value[field.name] = next;
+                        label("status", "");
+                    } finally {
+                        if (edit.entity === selected) label("field." + edit.key, fieldText(registry, field, value[field.name]));
+                    }
+                    break;
+                }
+            }
+        } catch (error) {
+            label("status", (error as Error).message);
+        }
     }
     if (args.forceNative !== undefined) {
         registry.set(panel, UiWindow, { force_native: args.forceNative });
         label("pop_out", args.forceNative ? "Dock Panel" : "Pop Out Panel");
     }
     if (args.hide) registry.set(panel, UiCanvas, { visible: false });
+    return result;
 };
 
 // Eval runs in a fresh context. Include the imports and constants the function reads.
@@ -185,7 +453,7 @@ import { blob, utf8 } from "luna";
 import { Asset } from "luna.assets";
 import { Hierarchy } from "luna.core";
 import { AssetId, Name } from "luna.scene";
-import { UiCanvas, UiKind, UiLabel, UiPlace, UiScroll, UiWindow } from "luna.ui";
+import { UiCanvas, UiKind, UiLabel, UiPlace, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
 const panelName = ${JSON.stringify(panelName)};
 const selectionName = ${JSON.stringify(selectionName)};
 const prefix = ${JSON.stringify(prefix)};
@@ -193,6 +461,10 @@ ${nameOf.toString()}
 ${underPanel.toString()}
 ${assetText.toString()}
 ${sceneRows.toString()}
+${fieldsOf.toString()}
+${fieldLabel.toString()}
+${fieldText.toString()}
+${readField.toString()}
 return (${runFrame.toString()})(luna, args);
 `;
 
@@ -201,8 +473,11 @@ export function load(): void {
     const actions: Action[] = [];
     let uiSince = 0;
     let resultSince = 0;
-    let pending: { tag: bigint; opensPanel: boolean } | undefined;
+    let pending: { tag: bigint; panel: Entity } | undefined;
+    let history: Change[] = [];
     let tree = "";
+    let inspected = 0;
+    let inspectedComponents = "";
 
     capability({
         id: "editor.actions",
@@ -218,22 +493,42 @@ export function load(): void {
         const nextTree = JSON.stringify(rows);
         if (!panel || nextTree !== tree) frame.rows = rows;
 
-        const tag = panel || pending?.opensPanel ? pending?.tag : undefined;
+        const tag = pending && (pending.panel === 0 || panel === pending.panel) ? pending.tag : undefined;
         const results = registry.events(InvokeResult, panel || tag !== undefined ? resultSince : 0);
         resultSince = results.next;
         for (let i = 0; tag !== undefined && i < results.len; i++) {
-            if (results.tag(i) === tag && results.status(i) < 0) {
+            if (results.tag(i) !== tag) continue;
+            if (results.status(i) < 0) {
                 console.error("Editor invocation failed", fromUtf8(results.payload(i)));
                 tree = "";
+                continue;
+            }
+            const { value } = JSON.parse(fromUtf8(results.payload(i))) as { value?: FrameResult };
+            if (!value) continue;
+            history = value.history ?? history.concat(value.added);
+            for (const change of value.added) {
+                const action = actions[change.action];
+                const inverse = { panel: pending!.panel, operations: [{ restore: { ...change } }] };
+                (action.inverses ??= []).push({ id: "script.eval", args: { code, args: inverse } });
+            }
+            for (const change of value.saved) {
+                for (const inverse of actions[change.action].inverses ?? []) {
+                    const op = inverse.args.args.operations![0];
+                    if ("restore" in op && op.restore.order === change.order) op.restore.saved = true;
+                }
             }
         }
         pending = undefined;
 
         if (!panel) {
+            history = [];
             uiSince = registry.events(UiEvent).next;
         } else {
             const selected = registry.get(panel, selection)!.entity;
             if (selected && (frame.rows || !rows.some((row) => row.entity === selected))) frame.select = selected;
+            const components = selected ? fieldsOf(registry, selected).map(({ handle }) => handle.name).join(",") : "";
+            if (frame.select === undefined && selected !== inspected) frame.select = selected;
+            else if (frame.select === undefined && components !== inspectedComponents) frame.inspect = true;
             const native = registry.get(panel, UiWindow)!.force_native;
             const events = registry.events(UiEvent, uiSince);
             uiSince = events.next;
@@ -244,14 +539,23 @@ export function load(): void {
                     if (frame.forceNative ?? native) frame.forceNative = false;
                     else frame.hide = true;
                 }
-                if (kind !== "pressed" || !source) continue;
+                if (!source) continue;
                 const parent: Entity | undefined = registry.get(source, Hierarchy)?.parent;
                 const widget = nameOf(registry, source);
+                if (kind === "text_submitted" && selected && parent &&
+                    nameOf(registry, parent) === prefix + "properties_content" && underPanel(registry, parent, panel) &&
+                    widget?.startsWith(prefix + "field.")) {
+                    (frame.operations ??= []).push({ edit: { entity: selected,
+                        key: widget.slice((prefix + "field.").length), input: fromUtf8(events.payload(i)) } });
+                }
+                if (kind !== "pressed") continue;
                 if (parent && nameOf(registry, parent) === prefix + "tree_content" && underPanel(registry, parent, panel)) {
                     const row = rows.find((row) => widget === prefix + "entity." + row.entity);
                     if (row) frame.select = row.entity;
                 }
                 if (parent !== panel) continue;
+                if (widget === prefix + "save") (frame.operations ??= []).push({ save: frame.select ?? selected });
+                if (widget === prefix + "undo") (frame.operations ??= []).push({ undo: true });
                 if (widget === prefix + "pop_out") {
                     frame.forceNative = !(frame.forceNative ?? native);
                 }
@@ -265,12 +569,19 @@ export function load(): void {
                     frame.select = entities[next];
                 }
             }
-            if (!frame.rows && frame.select === undefined && frame.forceNative === undefined && !frame.hide) return;
+            inspected = frame.select ?? selected;
+            inspectedComponents = inspected ? fieldsOf(registry, inspected).map(({ handle }) => handle.name).join(",") : "";
+            if (!frame.rows && frame.select === undefined && frame.forceNative === undefined && !frame.hide &&
+                !frame.inspect && !frame.operations) return;
         }
 
         tree = nextTree;
+        if (frame.operations) {
+            frame.action = actions.length;
+            if (frame.operations.some((op) => "save" in op || "undo" in op)) frame.history = history;
+        }
         const action: Action = { id: "script.eval", args: { code, args: frame } };
-        pending = { tag: cx.invoke(action.id, action.args), opensPanel: !panel };
+        pending = { tag: cx.invoke(action.id, action.args), panel: frame.panel };
         actions.push(action);
     } });
 }

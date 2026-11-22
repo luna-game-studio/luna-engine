@@ -1258,6 +1258,43 @@ fn scene_save_checks_the_expected_hash_even_from_a_fresh_tree() {
 }
 
 #[test]
+fn saving_selected_fields_preserves_untouched_source_and_checks_its_revision() {
+    let path = "crate.scene";
+    let source = COMMENTED.replace(
+        "Transform.scale = [0.3, 0.05, 0.3]",
+        "Transform.scale = [1.0, 1.0, 1.0]",
+    );
+    let project = project("save-selected-fields", &[(path, &source)]);
+    let mut app = app(&project);
+    let tree = crate_tree(&mut app);
+    let label = app.registry.descendants(tree).last().unwrap();
+    app.registry
+        .get_mut::<luna_scene::Transform>(label)
+        .unwrap()
+        .scale = [2.0; 3];
+    app.registry
+        .get_mut::<luna_scene::Transform>(tree)
+        .unwrap()
+        .translation = [7.0, 0.0, 0.0];
+    let args = json!({
+        "root": tree.to_bits(),
+        "path": path,
+        "fields": [{ "entity": tree.to_bits(), "component": "luna-scene::Transform", "field": "translation" }]
+    });
+    app.invoke("scene.save", args.clone()).unwrap();
+    let saved = source.replace("[1, 0, 0]", "[7, 0, 0]");
+    assert_eq!(read(&project, path), saved);
+
+    let external = format!("{saved}\n# Written by another tool.\n");
+    std::fs::write(project.join(path), &external).unwrap();
+    assert_eq!(
+        app.invoke("scene.save", args).unwrap_err().status(),
+        status::CONFLICT
+    );
+    assert_eq!(read(&project, path), external);
+}
+
+#[test]
 fn a_save_of_an_unchanged_tree_gives_back_the_file_byte_for_byte() {
     let root = project("unchanged", &[("crate.scene", COMMENTED)]);
     let mut app = app(&root);
