@@ -7,5 +7,6 @@ tooling = true
 [requires]
 "luna.assets" = "^0.1"
 "luna.core" = "^0.1"
+"luna.platform" = "^0.1"
 "luna.scene" = "^0.1"
 "luna.ui" = "^0.1"

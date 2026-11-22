@@ -2,15 +2,22 @@ import { blob, capability, component, entity, fromUtf8, math, system, utf8 } fro
 import type { ComponentHandle, Entity, EvalLuna, EvalRegistry, FieldDesc, RegistryReader } from "luna";
 import { Asset } from "luna.assets";
 import { Disabled, Hierarchy, InvokeResult, Prefab } from "luna.core";
+import { InputEvent } from "luna.platform";
 import { AssetId, Name } from "luna.scene";
-import { UiCanvas, UiColorRect, UiEvent, UiKind, UiLabel, UiPlace, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
+import { UiCanvas, UiColorRect, UiEvent, UiInputLog, UiKind, UiLabel, UiMouse, UiPlace, UiRoot, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
 
 const panelName = "luna.editor.selection";
 const selectionName = "luna-editor::Selection";
+const gameViewName = "luna-editor::GameView";
 const prefix = "luna.editor.";
 
 interface Selection {
     entity: Entity;
+}
+
+interface GameView {
+    surface: Entity;
+    highlighted: Entity;
 }
 
 interface SceneRow {
@@ -60,6 +67,8 @@ interface Frame {
     history?: Change[];
     action?: number;
     inspect?: boolean;
+    pick?: number[];
+    picked?: boolean;
 }
 
 interface Invocation {
@@ -265,6 +274,64 @@ function readField(registry: EvalRegistry, field: FieldDesc, input: string): Val
     return items.map(scalar);
 }
 
+function pickHandles(registry: RegistryReader) {
+    try {
+        return {
+            request: registry.handle("luna-renderer::RenderPick") as ComponentHandle<{ point: number[] }>,
+            result: registry.handle("luna-renderer::RenderPickResult") as ComponentHandle<{ entity: Entity }>,
+            highlight: registry.handle("luna-renderer::Highlight") as ComponentHandle<{ color: number[] }>,
+        };
+    } catch {
+        return undefined;
+    }
+}
+
+function gameView(luna: EvalLuna, panel: Entity, args: Frame) {
+    const registry = luna.registry;
+    const handles = pickHandles(registry);
+    if (!handles) return;
+    const state = registry.handle(gameViewName) as ComponentHandle<GameView>;
+    let view = registry.get(panel, state);
+    if (!view) {
+        const screen = registry.query(UiRoot)
+            .filter((e) => registry.get(e, UiRoot)!.kind === 0)
+            .sort((a, b) => registry.get(a, UiRoot)!.layer - registry.get(b, UiRoot)!.layer || a - b)[0];
+        if (!screen) return;
+        const surface = registry.spawn([
+            [Name, { name: registry.symbol(prefix + "game_view") }],
+            [UiKind, { kind: registry.symbol("control") }],
+            [UiPlace, { anchors: [0, 0, 1, 1], offsets: [0, 0, 0, 0] }],
+            [UiMouse, { filter: 0 }],
+            [UiInputLog],
+        ]);
+        registry.attach(surface, screen);
+        view = { surface, highlighted: 0 };
+        registry.insert(panel, state, view);
+    }
+    if (args.picked) {
+        const hit = registry.get(view.surface, handles.result);
+        if (hit) {
+            args.select ??= hit.entity;
+            registry.remove(view.surface, handles.result);
+        }
+    }
+    if (args.pick) registry.insert(view.surface, handles.request, { point: args.pick });
+    if (args.hide) registry.set(view.surface, UiCanvas, { visible: false });
+    if (args.select !== undefined || args.hide) {
+        const selected = args.hide ? 0 : args.select ?? 0;
+        if (view.highlighted === selected) return;
+        const color = [1, Math.fround(0.6), Math.fround(0.1), 1];
+        const previous = view.highlighted && registry.get(view.highlighted, handles.highlight);
+        if (previous && previous.color.every((v, i) => v === color[i])) {
+            registry.remove(view.highlighted, handles.highlight);
+        }
+        const available = selected && registry.components(selected).length > 0;
+        const highlight = available && !registry.get(selected, handles.highlight) ? selected : 0;
+        if (highlight) registry.insert(highlight, handles.highlight, { color });
+        registry.set(panel, state, { highlighted: highlight });
+    }
+}
+
 const runFrame = (luna: EvalLuna, args: Frame): FrameResult | undefined => {
     const registry = luna.registry;
     const selection = registry.handle(selectionName) as ComponentHandle<Selection>;
@@ -276,6 +343,7 @@ const runFrame = (luna: EvalLuna, args: Frame): FrameResult | undefined => {
             [selection, { entity: 0 }],
     ]);
     if (nameOf(registry, panel) !== panelName || !registry.get(panel, selection)) return;
+    gameView(luna, panel, args);
 
     const widgets = new Map<string, Entity>();
     for (const e of registry.query(Name, UiKind)) {
@@ -355,8 +423,9 @@ const runFrame = (luna: EvalLuna, args: Frame): FrameResult | undefined => {
     };
     if (args.select !== undefined) {
         const row = getRow(args.select);
-        registry.set(panel, selection, { entity: row?.entity ?? 0 });
-        label("current", row?.name ?? "No entity selected");
+        const entity = row?.entity ?? (args.select && registry.components(args.select).length ? args.select : 0);
+        registry.set(panel, selection, { entity });
+        label("current", entity ? row?.name ?? nameOf(registry, entity) ?? "Entity " + entity : "No entity selected");
         showSource(row);
     }
     const selected = registry.get(panel, selection)!.entity;
@@ -500,9 +569,10 @@ import { blob, math, utf8 } from "luna";
 import { Asset } from "luna.assets";
 import { Disabled, Hierarchy, Prefab } from "luna.core";
 import { AssetId, Name } from "luna.scene";
-import { UiCanvas, UiColorRect, UiKind, UiLabel, UiPlace, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
+import { UiCanvas, UiColorRect, UiInputLog, UiKind, UiLabel, UiMouse, UiPlace, UiRoot, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
 const panelName = ${JSON.stringify(panelName)};
 const selectionName = ${JSON.stringify(selectionName)};
+const gameViewName = ${JSON.stringify(gameViewName)};
 const prefix = ${JSON.stringify(prefix)};
 ${nameOf.toString()}
 ${underPanel.toString()}
@@ -514,13 +584,17 @@ ${fieldHelp.toString()}
 ${srgbSwatch.toString()}
 ${fieldText.toString()}
 ${readField.toString()}
+${pickHandles.toString()}
+${gameView.toString()}
 return (${runFrame.toString()})(luna, args);
 `;
 
 export function load(): void {
     const selection = component(selectionName, { entity });
+    const viewState = component(gameViewName, { surface: entity, highlighted: entity });
     const actions: Action[] = [];
     let uiSince = 0;
+    let inputSince = 0;
     let resultSince = 0;
     let pending: { tag: bigint; panel: Entity } | undefined;
     let history: Change[] = [];
@@ -538,6 +612,8 @@ export function load(): void {
         const registry = cx.registry;
         const panel = registry.query(selection, Name, UiWindow).find((e) => nameOf(registry, e) === panelName);
         const frame: Frame = { panel: panel ?? 0 };
+        const input = registry.events(InputEvent, inputSince);
+        inputSince = input.next;
         const rows = sceneRows(registry);
         const nextTree = JSON.stringify(rows);
         if (!panel || nextTree !== tree) frame.rows = rows;
@@ -574,7 +650,10 @@ export function load(): void {
             uiSince = registry.events(UiEvent).next;
         } else {
             const selected = registry.get(panel, selection)!.entity;
-            if (selected && (frame.rows || !rows.some((row) => row.entity === selected))) frame.select = selected;
+            if (selected && (frame.rows || !registry.components(selected).length)) frame.select = selected;
+            const view = registry.get(panel, viewState);
+            const handles = pickHandles(registry);
+            if (view && handles) frame.picked = !!registry.get(view.surface, handles.result);
             const components = selected ? fieldsOf(registry, selected).map(({ handle }) => handle.name).join(",") : "";
             if (frame.select === undefined && selected !== inspected) frame.select = selected;
             else if (frame.select === undefined && components !== inspectedComponents) frame.inspect = true;
@@ -584,6 +663,14 @@ export function load(): void {
             for (let i = 0; i < events.len; i++) {
                 const source = events.source(i);
                 const kind = registry.symbolName(events.kind(i));
+                if (view && source === view.surface && kind === "input" && input.len) {
+                    const at = Number(events.i(i, 1)) - input.seq(0);
+                    if (at >= 0 && at < input.len && input.kind(at) === 11 &&
+                        registry.symbolName(input.code(at)) === "Left" && (input.flags(at) & 16)) {
+                        const scale = registry.get(registry.get(source, Hierarchy)!.parent, UiRoot)?.scale || 1;
+                        frame.pick = [events.f(i, 0) * scale, events.f(i, 1) * scale];
+                    }
+                }
                 if (kind === "close_requested" && source === panel) {
                     if (frame.forceNative ?? native) frame.forceNative = false;
                     else frame.hide = true;
@@ -621,7 +708,7 @@ export function load(): void {
             inspected = frame.select ?? selected;
             inspectedComponents = inspected ? fieldsOf(registry, inspected).map(({ handle }) => handle.name).join(",") : "";
             if (!frame.rows && frame.select === undefined && frame.forceNative === undefined && !frame.hide &&
-                !frame.inspect && !frame.operations) return;
+                !frame.inspect && !frame.operations && !frame.pick && !frame.picked) return;
         }
 
         tree = nextTree;

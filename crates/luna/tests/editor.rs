@@ -508,6 +508,131 @@ fn replaying_the_editors_invocations_reproduces_rows_and_scene_file() {
     assert_eq!(std::fs::read(&replay_path).unwrap(), SCENE.as_bytes());
 }
 
+const VIEW_SCENE: &str = r#"# Keep this comment.
+[scene]
+id = "4nqfxpn5nv"
+
+[[entity]]
+name = "camera"
+Transform = { translation = [0, 0, 5] }
+Camera = { active = 1 }
+
+[[entity]]
+name = "crate"
+Transform = { translation = [3, 0, 0], rotation = [0, 0, 0, 1], scale = [1, 1, 1] } # Keep this too.
+"#;
+
+fn rendered_fixture(name: &str) -> (App, PathBuf) {
+    use luna::luna_renderer::{Backend, RendererConfig, RendererModule, Target};
+    let (app, path) = fixture(name);
+    let project_path = path.with_file_name("luna.project");
+    drop(app);
+    std::fs::write(
+        &project_path,
+        PROJECT.replace(
+            "\"luna.ui\", \"luna.script\"",
+            "\"luna.ui\", \"luna.script\", \"luna.renderer\"",
+        ),
+    )
+    .unwrap();
+    std::fs::write(&path, VIEW_SCENE).unwrap();
+    let renderer = |app: &mut App| {
+        app.add_module(RendererModule::new(RendererConfig {
+            target: Target::Offscreen {
+                width: 1280,
+                height: 720,
+            },
+            backend: if cfg!(feature = "vulkan") {
+                Backend::Vulkan
+            } else {
+                Backend::WebGpu
+            },
+            ..RendererConfig::default()
+        }))
+    };
+    let mut app = Project::open(project_path)
+        .unwrap()
+        .app(&[("luna.renderer", &renderer)])
+        .unwrap();
+    luna_ui::set_screen_size(&mut app.registry, [1024.0, 576.0], 1.25);
+    let target = named(&app, "crate").unwrap();
+    eval(
+        &mut app,
+        r#"
+        import { MeshInstance } from "luna.renderer";
+        const mesh = luna.api("luna.renderer.procedural.v1").sphere({ subdivisions: 4 }).mesh;
+        luna.registry.insert(args, MeshInstance, { mesh });
+        "#,
+        json!(target.to_bits()),
+    );
+    (app, path)
+}
+
+fn input(app: &mut App, events: Value) {
+    app.invoke("platform.input.simulate", json!({ "events": events }))
+        .unwrap();
+    platform_frame(app);
+}
+
+#[test]
+fn game_view_click_matches_the_agents_pixel_pick_and_shows_its_source() {
+    use luna::luna_renderer::{Highlight, RenderPickResult};
+    let (mut app, _) = rendered_fixture("game-pick");
+    load_editor(&mut app);
+    for _ in 0..3 {
+        platform_frame(&mut app);
+    }
+
+    let point = [1035, 360];
+    let request = eval(
+        &mut app,
+        r#"
+        import { RenderPick } from "luna.renderer";
+        return luna.registry.spawn([[RenderPick, { point: args }]]);
+        "#,
+        json!(point),
+    );
+    input(
+        &mut app,
+        json!([
+            { "type": "pointer_moved", "x": point[0], "y": point[1] },
+            { "type": "mouse_button", "button": "Left", "pressed": true },
+            { "type": "mouse_button", "button": "Left", "pressed": false }
+        ]),
+    );
+    let request = Entity::from_bits(request.as_u64().unwrap()).unwrap();
+    let hit = app
+        .registry
+        .get::<RenderPickResult>(request)
+        .unwrap()
+        .entity;
+    let target = named(&app, "crate").unwrap();
+    assert_eq!(hit, Some(target), "pixel used by both callers");
+    for _ in 0..2 {
+        platform_frame(&mut app);
+    }
+
+    assert_eq!(selection(&mut app), target.to_bits());
+    assert_eq!(text(&mut app, "luna.editor.current"), "crate");
+    let source = text(&mut app, "luna.editor.source");
+    assert!(source.starts_with("main.scene:10:"), "{source}");
+    assert!(app.registry.get::<Highlight>(target).is_some());
+
+    input(
+        &mut app,
+        json!([
+            { "type": "pointer_moved", "x": 1250, "y": 680 },
+            { "type": "mouse_button", "button": "Left", "pressed": true },
+            { "type": "mouse_button", "button": "Left", "pressed": false }
+        ]),
+    );
+    for _ in 0..2 {
+        platform_frame(&mut app);
+    }
+    assert_eq!(selection(&mut app), 0);
+    assert!(app.registry.get::<Highlight>(target).is_none());
+}
+
 #[test]
 fn a_pack_refuses_a_tooling_script_module() {
     use luna::luna_scene::{PackEntry, write_pack};
