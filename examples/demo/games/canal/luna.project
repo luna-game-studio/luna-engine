@@ -1,0 +1,17 @@
+[project]
+name = "Canal Delivery"
+version = "0.1.0"
+main_scene = "@main.scene#4nqfxpn5nv"
+modules = ["luna.platform", "luna.renderer", "luna.ui", "luna.script"]
+
+[module."canal.route"]
+path = "route"
+
+[module."canal.waypoint_tool"]
+path = "waypoint-tool"
+
+[module."luna.editor"]
+path = "../../../../crates/luna-editor"
+
+[singleton."luna.script"]
+ScriptSettings = { eval = 1 }

@@ -1,0 +1,7 @@
+[module]
+name = "canal.route"
+version = "0.1.0"
+script = "route.js"
+
+[requires]
+"luna.scene" = "^0.1"
