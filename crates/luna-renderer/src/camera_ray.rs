@@ -43,34 +43,57 @@ component! {
     }
 }
 
+component! {
+    /// A world-space point to project into a camera's output image.
+    pub struct CameraProjectionInput {
+        pub camera: Option<Entity>,
+        pub position: [f32; 3],
+    }
+}
+
+component! {
+    /// The projected point in pixels from the top-left edge of the output image.
+    #[derive(Default)]
+    pub struct CameraProjection {
+        pub point: [f32; 2],
+    }
+}
+
 luna_app::api! {
     /// Reads camera information from the most recently rendered view.
-    pub mod view_api = "luna.renderer.view.v1", minor 0 {
+    pub mod view_api = "luna.renderer.view.v1", minor 1 {
         0 => #[since(0)] #[thread(chunk)] #[status(OK, INVALID, NOT_FOUND)]
             fn ray(CameraRayInput) -> CameraRay;
+        1 => #[since(1)] #[thread(chunk)] #[status(OK, INVALID, NOT_FOUND)]
+            fn project(CameraProjectionInput) -> CameraProjection;
     }
 }
 
 pub(crate) fn serve(call: &mut ApiCall) -> i32 {
-    let Ok(input) = call.input::<CameraRayInput>() else {
-        return status::INVALID;
-    };
-    let ray = renderer_handle(call.registry.read())
+    renderer_handle(call.registry.read())
         .and_then(|handle| {
             handle.with(|renderer| {
-                if renderer.error.is_some() {
-                    return Err(status::NOT_FOUND);
+                let Some(gpu) = renderer.gpu.as_ref().filter(|_| renderer.error.is_none()) else {
+                    return status::NOT_FOUND;
+                };
+                if call.entry == 1 {
+                    let Ok(input) = call.input::<CameraProjectionInput>() else {
+                        return status::INVALID;
+                    };
+                    match gpu.camera_project(input.camera, input.position) {
+                        Ok(projection) => call.output(&projection),
+                        Err(why) => why,
+                    }
+                } else {
+                    let Ok(input) = call.input::<CameraRayInput>() else {
+                        return status::INVALID;
+                    };
+                    match gpu.camera_ray(input.camera, input.point) {
+                        Ok(ray) => call.output(&ray),
+                        Err(why) => why,
+                    }
                 }
-                renderer
-                    .gpu
-                    .as_ref()
-                    .ok_or(status::NOT_FOUND)?
-                    .camera_ray(input.camera, input.point)
             })
         })
-        .unwrap_or(Err(status::NOT_FOUND));
-    match ray {
-        Ok(ray) => call.output(&ray),
-        Err(why) => why,
-    }
+        .unwrap_or(status::NOT_FOUND)
 }

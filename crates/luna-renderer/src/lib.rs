@@ -35,7 +35,10 @@ mod strands;
 mod textures;
 mod ui;
 mod views;
-pub use camera_ray::{CameraRay, CameraRayInput, RenderPick, RenderPickResult, VIEW, view_api};
+pub use camera_ray::{
+    CameraProjection, CameraProjectionInput, CameraRay, CameraRayInput, RenderPick,
+    RenderPickResult, VIEW, view_api,
+};
 
 use std::sync::{Arc, Mutex};
 
@@ -89,6 +92,7 @@ pub const RENDERER: &str = "luna.renderer";
 component! {
     /// Draws an outline around the visible pixels of an opaque or cutout mesh.
     pub struct Highlight { #[color(linear)] pub color: [f32; 4] }
+    flags: TRANSIENT
 }
 
 component! {
@@ -1233,7 +1237,7 @@ impl Module for RendererModule {
             .docs_dir("crates/luna-renderer/docs")
             .open_to_gpu(&["GpuBuffer", "GpuTexture", "GpuReadback", "RenderPass"])
             .provides_api(PROCEDURAL, 0)
-            .provides_api(VIEW, 0)
+            .provides_api(VIEW, 1)
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {

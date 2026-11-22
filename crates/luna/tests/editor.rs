@@ -844,6 +844,21 @@ fn editor_input_stays_out_of_game_actions_and_releases_on_play_and_unload() {
 }
 
 #[test]
+fn unloading_the_editor_right_after_opening_releases_the_game() {
+    use luna::luna_platform_module::{ActionSet, action};
+    let (mut app, _) = fixture("early-editor-unload");
+    let jump = action(&mut app.registry, "jump").unwrap();
+    let gameplay = app.registry.parent(jump).unwrap();
+    load_editor(&mut app);
+    platform_frame(&mut app);
+    assert_eq!(app.registry.get::<ActionSet>(gameplay).unwrap().enabled, 0);
+
+    app.disable_module(EDITOR).unwrap();
+    platform_frame(&mut app);
+    assert_eq!(app.registry.get::<ActionSet>(gameplay).unwrap().enabled, 1);
+}
+
+#[test]
 fn game_view_click_matches_the_agents_pixel_pick_and_shows_its_source() {
     use luna::luna_renderer::{Highlight, RenderPickResult};
     let (mut app, _) = rendered_fixture("game-pick");
@@ -900,6 +915,184 @@ fn game_view_click_matches_the_agents_pixel_pick_and_shows_its_source() {
     }
     assert_eq!(selection(&mut app), 0);
     assert!(app.registry.get::<Highlight>(target).is_none());
+}
+
+fn gizmo_point(app: &App, tool: &str) -> [f32; 2] {
+    let name = format!("luna.editor.gizmo.{tool}");
+    let handle = named(app, &name).unwrap_or_else(|| panic!("{tool} gizmo is missing"));
+    let rect = app.registry.get::<luna_ui::UiRect>(handle).unwrap();
+    let global = app.registry.get::<luna_ui::UiGlobal>(handle).unwrap();
+    assert!(global.flags & luna_ui::GLOBAL_VISIBLE_IN_TREE != 0);
+    std::array::from_fn(|i| (global.xform[4 + i] + rect.size[i] / 2.0) * 1.25)
+}
+
+fn pointer(at: [f32; 2]) -> Value {
+    json!({ "type": "pointer_moved", "x": at[0], "y": at[1] })
+}
+
+fn left(pressed: bool) -> Value {
+    json!({ "type": "mouse_button", "button": "Left", "pressed": pressed })
+}
+
+#[test]
+fn game_view_picks_and_gizmo_drags_replay_the_registry_and_transform_file_edits() {
+    let (mut app, path) = rendered_fixture("game-gizmo");
+    let (mut replay, replay_path) = rendered_fixture("game-gizmo-replay");
+    let target = named(&app, "crate").unwrap();
+    load_editor(&mut app);
+    load_editor(&mut replay);
+    replay.disable_module(EDITOR).unwrap();
+    assert_eq!(named(&replay, "crate"), Some(target));
+
+    let start = luna::luna_platform::Instant::now();
+    let mut time = luna::Time::new(start);
+    let mut frame = 0;
+    let mut replayed = 0;
+    let mut advance = |app: &mut App, replay: &mut App, events: Value| {
+        frame += 1;
+        time.tick(start + std::time::Duration::from_millis(frame * 16));
+        for app in [&mut *app, &mut *replay] {
+            if !events.is_null() {
+                app.invoke("platform.input.simulate", json!({ "events": events }))
+                    .unwrap();
+            }
+        }
+        let step = |app: &mut App| {
+            luna::step(
+                app,
+                luna::PlatformFrame {
+                    events: vec![],
+                    time,
+                },
+            );
+        };
+        step(app);
+        let log = actions(app);
+        assert!(log.len() - replayed <= 1);
+        for action in &log[replayed..] {
+            luna::luna_app::invoke_async_from(
+                &mut replay.registry,
+                action["id"].as_str().unwrap(),
+                action["args"].clone(),
+                EDITOR,
+            )
+            .unwrap();
+        }
+        replayed = log.len();
+        step(replay);
+    };
+    for _ in 0..3 {
+        advance(&mut app, &mut replay, Value::Null);
+    }
+    advance(
+        &mut app,
+        &mut replay,
+        json!([pointer([1035.0, 360.0]), left(true), left(false)]),
+    );
+    for _ in 0..3 {
+        advance(&mut app, &mut replay, Value::Null);
+    }
+    assert_eq!(selection(&mut app), target.to_bits());
+    assert_eq!(selection(&mut replay), target.to_bits());
+    assert!(
+        replay
+            .registry
+            .get::<luna::luna_renderer::Highlight>(target)
+            .is_some()
+    );
+
+    let transform = |app: &App| *app.registry.get::<Transform>(target).unwrap();
+    let before = transform(&app);
+    let [x, y] = gizmo_point(&app, "move");
+    advance(&mut app, &mut replay, json!([pointer([x, y]), left(true)]));
+    advance(
+        &mut app,
+        &mut replay,
+        json!([pointer([x + 40.0, y]), left(false)]),
+    );
+    let moved = transform(&app);
+    assert!((3.29..3.32).contains(&moved.translation[0]), "{moved:?}");
+    assert!((moved.translation[1]).abs() < 0.001);
+    assert!(moved.translation[2].abs() < 0.001);
+    assert_eq!(moved.rotation, before.rotation);
+    assert_eq!(moved.scale, before.scale);
+    for app in [&mut app, &mut replay] {
+        click(app, "luna.editor.save");
+    }
+    advance(&mut app, &mut replay, Value::Null);
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let translation = regex::Regex::new(r"translation = \[3\.[^\]]+\]").unwrap();
+    assert_ne!(saved, VIEW_SCENE);
+    assert_eq!(
+        translation.replace(&saved, "translation = [3, 0, 0]"),
+        VIEW_SCENE
+    );
+    assert_eq!(std::fs::read_to_string(&replay_path).unwrap(), saved);
+
+    let [x, y] = gizmo_point(&app, "rotate");
+    advance(
+        &mut app,
+        &mut replay,
+        json!([
+            pointer([x, y]),
+            left(true),
+            pointer([x + 50.0, y]),
+            left(false)
+        ]),
+    );
+    let rotated = transform(&app);
+    assert!(rotated.rotation[2].abs() > 0.15, "{rotated:?}");
+    assert_eq!(rotated.translation, moved.translation);
+    assert_eq!(rotated.scale, moved.scale);
+
+    let [x, y] = gizmo_point(&app, "scale");
+    advance(
+        &mut app,
+        &mut replay,
+        json!([
+            pointer([x, y]),
+            left(true),
+            pointer([x + 60.0, y]),
+            left(false)
+        ]),
+    );
+    let scaled = transform(&app);
+    assert!(scaled.scale.iter().all(|&s| s > 1.25), "{scaled:?}");
+    assert_eq!(scaled.translation, rotated.translation);
+    assert_eq!(scaled.rotation, rotated.rotation);
+    assert_eq!(transform(&replay), scaled);
+
+    for app in [&mut app, &mut replay] {
+        click(app, "luna.editor.save");
+    }
+    advance(&mut app, &mut replay, Value::Null);
+    let saved_all = std::fs::read_to_string(&path).unwrap();
+    assert_ne!(saved_all, saved);
+    assert_eq!(std::fs::read_to_string(&replay_path).unwrap(), saved_all);
+    let source_values = regex::Regex::new(r"rotation = \[[^\]]+\], scale = \[[^\]]+\]").unwrap();
+    assert_eq!(
+        source_values.replace(&saved_all, "rotation = [0, 0, 0, 1], scale = [1, 1, 1]"),
+        saved
+    );
+
+    for app in [&mut app, &mut replay] {
+        click(app, "luna.editor.play");
+    }
+    advance(&mut app, &mut replay, Value::Null);
+    app.disable_module(EDITOR).unwrap();
+    for app in [&mut app, &mut replay] {
+        luna::step(
+            app,
+            luna::PlatformFrame {
+                events: vec![],
+                time,
+            },
+        );
+    }
+    assert!(
+        app.registry.snapshot(false) == replay.registry.snapshot(false),
+        "complete recorded and replayed Registry snapshots differ"
+    );
 }
 
 #[test]

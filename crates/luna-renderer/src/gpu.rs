@@ -6539,24 +6539,25 @@ impl Gpu {
         Ok((measured != 0).then_some(f32::from_bits(ev)))
     }
 
+    fn camera_view(&self, camera: Option<Entity>) -> Option<&ViewState> {
+        match camera {
+            None => Some(&self.main),
+            Some(camera) if self.main.camera == Some(camera) => Some(&self.main),
+            Some(camera) => self
+                .targets
+                .iter()
+                .find(|(entity, _)| *entity == camera)
+                .map(|(_, view)| view),
+        }
+    }
+
     pub(crate) fn camera_ray(
         &self,
         camera: Option<Entity>,
         point: [f32; 2],
     ) -> std::result::Result<crate::CameraRay, i32> {
         use luna_abi::status::{INVALID, NOT_FOUND};
-        let state = match camera {
-            None => &self.main,
-            Some(camera) if self.main.camera == Some(camera) => &self.main,
-            Some(camera) => {
-                &self
-                    .targets
-                    .iter()
-                    .find(|&(entity, _)| *entity == camera)
-                    .ok_or(NOT_FOUND)?
-                    .1
-            }
-        };
+        let state = self.camera_view(camera).ok_or(NOT_FOUND)?;
         let view = state.written.as_ref().ok_or(NOT_FOUND)?;
         let (width, height) = (state.output_size.0 as f32, state.output_size.1 as f32);
         let [x, y] = point;
@@ -6574,6 +6575,34 @@ impl Gpu {
             origin: origin.to_array(),
             direction: direction.to_array(),
         })
+    }
+
+    pub(crate) fn camera_project(
+        &self,
+        camera: Option<Entity>,
+        position: [f32; 3],
+    ) -> std::result::Result<crate::CameraProjection, i32> {
+        use luna_abi::status::{INVALID, NOT_FOUND};
+        let position = Vec3::from_array(position);
+        if !position.is_finite() {
+            return Err(INVALID);
+        }
+        let state = self.camera_view(camera).ok_or(NOT_FOUND)?;
+        let view = state.written.as_ref().ok_or(NOT_FOUND)?;
+        let clip = Mat4::from_cols_array(&view.clip_from_world) * position.extend(1.0);
+        if clip.w <= 0.0 || clip.z > clip.w {
+            return Err(NOT_FOUND);
+        }
+        let ndc = clip.truncate() / clip.w;
+        let (width, height) = state.output_size;
+        let point = [
+            (ndc.x + 1.0) * 0.5 * width as f32,
+            (1.0 - ndc.y) * 0.5 * height as f32,
+        ];
+        if !point.into_iter().all(f32::is_finite) {
+            return Err(INVALID);
+        }
+        Ok(crate::CameraProjection { point })
     }
 
     fn prepare_picks(&mut self, registry: &mut Registry, main: Option<Entity>) -> Result<()> {

@@ -4,7 +4,7 @@ summary = "Draws a colored outline around the silhouette of a visible mesh insta
 see_also = ["luna-renderer::MeshInstance", "luna-renderer::RenderPickResult"]
 +++
 
-Put this component on the mesh instance. The renderer draws an outline around its visible silhouette in lit views. `color` is linear RGBA. An alpha of zero hides the outline.
+Put this component on the mesh instance. The renderer draws an outline around its visible silhouette in lit views. `color` is linear RGBA. An alpha of zero hides the outline. This component is transient.
 
 ## Example: Outline the mesh at a picked pixel
 
