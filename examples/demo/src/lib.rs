@@ -159,8 +159,29 @@ fn import_sources(app: &mut App) -> Result<(), String> {
 /// docs server unless the environment turns it off. It blocks until the window closes.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run() -> Result<(), String> {
+    run_with(&add_demo)
+}
+
+/// Runs the native demo with the selection panel over the game window.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run_editor() -> Result<(), String> {
+    run_with(&|app| {
+        add_demo(app)?;
+        luna::luna_script::load(
+            app,
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../crates/luna-editor/luna.module"
+            ),
+        )
+        .map(drop)
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn run_with(demo: AddLinked<'_>) -> Result<(), String> {
     luna_platform::init_logging();
-    let linked: [(&str, AddLinked); 1] = [("demo", &add_demo)];
+    let linked = [("demo", demo)];
     project().run(&linked, &[])
 }
 
