@@ -1367,10 +1367,10 @@ fn the_repository_holds_typescript_only_where_a_tool_s_output_is_tested() {
         .output()
         .unwrap();
     assert!(tracked.status.success());
-    // luna's declarations, the declarations it generates as a test expects them, the sources
-    // of tool output tests read, and the sample game a test builds with `tsc -b`.
+    // Declarations, sources checked against tool output, and the sample game built with tsc.
     let kept = |file: &&str| {
         [
+            "crates/luna-editor/editor.ts",
             "crates/luna-script/src/runtime/luna.d.ts",
             "crates/luna-script/src/runtime/lib.luna.d.ts",
             "crates/luna-script/tests/fixtures/emitted/src/main.ts",
