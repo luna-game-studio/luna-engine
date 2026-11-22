@@ -1,0 +1,7 @@
+[module]
+name = "game.rainwater"
+version = "0.1.0"
+script = "main.js"
+
+[requires]
+"luna.ui" = "^0.1"
