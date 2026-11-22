@@ -1316,6 +1316,76 @@ fn disabling_the_script_host_right_after_opening_releases_the_game() {
 }
 
 #[test]
+fn disabling_the_editor_from_eval_releases_the_game_and_hides_the_panel() {
+    use luna::luna_platform_module::{ActionSet, GameplayInputBlocked, action};
+    use luna::luna_renderer::Highlight;
+    let (mut app, _) = rendered_fixture("eval-editor-unload");
+    let target = named(&app, "crate").unwrap();
+    load_editor(&mut app);
+    for _ in 0..3 {
+        platform_frame(&mut app);
+    }
+    input(
+        &mut app,
+        json!([pointer([1035.0, 360.0]), left(true), left(false)]),
+    );
+    for _ in 0..3 {
+        platform_frame(&mut app);
+    }
+    assert_eq!(selection(&mut app), target.to_bits());
+    let panel = named(&app, PANEL).unwrap();
+    let owner = app.registry.find_singleton(EDITOR).unwrap();
+    let jump = action(&mut app.registry, "jump").unwrap();
+    let gameplay = app.registry.parent(jump).unwrap();
+    assert_eq!(app.registry.get::<ActionSet>(gameplay).unwrap().enabled, 0);
+    assert!(app.registry.get::<GameplayInputBlocked>(owner).is_some());
+    assert!(app.registry.get::<Highlight>(target).is_some());
+
+    assert_eq!(
+        eval(
+            &mut app,
+            r#"return luna.invoke("module.disable", { name: "luna.editor" }).state;"#,
+            Value::Null,
+        ),
+        json!("disabled"),
+    );
+
+    assert_eq!(app.registry.get::<ActionSet>(gameplay).unwrap().enabled, 1);
+    assert!(app.registry.get::<GameplayInputBlocked>(owner).is_none());
+    assert!(app.registry.get::<Highlight>(target).is_none());
+    assert!(
+        !app.registry
+            .get::<luna_ui::UiCanvas>(panel)
+            .unwrap()
+            .visible
+    );
+}
+
+#[test]
+fn disabling_the_editor_before_its_queued_first_frame_keeps_the_game_running() {
+    use luna::luna_platform_module::{ActionSet, action};
+    let (mut app, _) = fixture("queued-editor-unload");
+    let jump = action(&mut app.registry, "jump").unwrap();
+    let gameplay = app.registry.parent(jump).unwrap();
+    load_editor(&mut app);
+
+    luna_app::invoke_async(
+        &mut app.registry,
+        "module.disable",
+        json!({ "name": EDITOR }),
+    )
+    .unwrap();
+    platform_frame(&mut app);
+
+    assert_eq!(
+        app.module_state(EDITOR),
+        Some(luna_app::ModuleState::Disabled)
+    );
+    assert_eq!(app.registry.get::<ActionSet>(gameplay).unwrap().enabled, 1);
+    assert!(named(&app, PANEL).is_none());
+}
+
+#[test]
 fn game_view_click_matches_the_agents_pixel_pick_and_shows_its_source() {
     use luna::luna_renderer::{Highlight, RenderPickResult};
     let (mut app, _) = rendered_fixture("game-pick");

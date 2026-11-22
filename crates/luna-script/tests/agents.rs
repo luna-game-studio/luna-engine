@@ -648,6 +648,42 @@ fn eval_cannot_call_eval() {
 }
 
 #[test]
+fn an_unload_eval_runs_before_the_script_host_is_disabled_and_cannot_call_eval() {
+    let mut app = eval_app();
+    script(
+        &mut app,
+        "tool.cleanup",
+        "tooling = true\n",
+        r#"
+        export function unload(cx) {
+            cx.invoke("script.eval", { code: `
+                try {
+                    luna.invoke("script.eval", { code: "return 1" });
+                } catch (error) {
+                    if (error.code === "DENIED") luna.registry.singleton("tool.cleaned");
+                }
+            ` });
+        }
+        "#,
+    )
+    .unwrap();
+
+    eval(
+        &mut app,
+        r#"luna.invoke("module.disable", { name: "luna.script" });"#,
+    )
+    .unwrap();
+    assert_eq!(
+        app.module_state("luna.script"),
+        Some(luna_app::ModuleState::Disabled)
+    );
+    assert!(app.registry.find_singleton("tool.cleaned").is_some());
+
+    app.enable_module("luna.script").unwrap();
+    assert_eq!(eval(&mut app, "return 3").unwrap()["value"], 3);
+}
+
+#[test]
 fn eval_enables_a_disabled_module() {
     let mut app = eval_app();
     app.add_module(Math).unwrap();
