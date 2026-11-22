@@ -843,6 +843,7 @@ impl Registry {
             }
         }
         self.drop_change_logs();
+        self.restore_revision = self.restore_revision.wrapping_add(1);
         Ok(())
     }
 

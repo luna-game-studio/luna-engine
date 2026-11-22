@@ -36,18 +36,23 @@ handling the call, or when submitting `script.eval` from a running eval. Tooling
 queue `editor.action.submit` with `cx.invoke` in a `readsAll` system. Native callers can queue
 it with `invoke_async`. The dispatcher runs the action at the invoke boundary.
 
-`editor.actions` returns the current session's invocation log. Each entry includes the tool's
-`source`, the dispatcher's `origin`, and the Capability `id` and `args`, with `inverses` when
-available. A successful undo records the inverse as an invocation. A dispatched invocation that
-fails records its numeric `status`, and
-the editor returns the dispatch error to the caller. A target's `PANIC` or `LIMIT` keeps its
-original status in the log and returns `FAILED` from the editor so the session stays available.
+`editor.actions` returns one page of the current session's invocation log. Start with `offset`
+0 and use the returned `next` as the next offset until it is null. `limit` defaults to 32 and
+accepts up to 64 entries. Large entries can shorten a page to fit the invoke result. Pass
+`limit` 0 to read the invocation count in `total`. Each entry includes the tool's `source`,
+the dispatcher's `origin`, the runner's `frame` as a decimal string, and the Capability `id`
+and `args`, with `inverses` when available. A successful undo records the inverse as another
+invocation. A dispatched invocation that fails records its numeric `status` and returns the
+dispatch error. For a target's `PANIC` or `LIMIT`, the log holds the original status and the
+editor returns `FAILED` so the session stays available.
 
-On a fresh App, disable the systems that write editor actions and replay the entries' `id` and
-`args` through the dispatcher in execution order. Keep the scene and the replayed Capabilities
-available. Compare any recorded failure status with the result and continue replay.
-Queue entries with `invoke_async_from` using their recorded `origin` to preserve file change
-attribution. Use `invoke_async` for entries whose `origin` is null.
+On a fresh App, load the same scene and stop the systems that write editor actions. Keep the
+replayed Capabilities available. Queue each frame's entries in recorded order before stepping
+that frame, so the renderer can process pick requests before their results are consumed.
+Pass the recorded `id`, `args`, and `origin` to `invoke_async_from`. Use `invoke_async` for a
+null `origin`. Compare any recorded failure status with the result and continue replay.
+Take a copy of the log before disabling the editor. To compare the Registry after the editor's
+cleanup, end the replay session at the same point.
 
 ## Notes for agents
 

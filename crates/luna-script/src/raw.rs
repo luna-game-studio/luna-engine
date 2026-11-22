@@ -1562,6 +1562,7 @@ pub(crate) enum Raw {
     I18nLanguage,
     I18nLanguages,
     I18nSetLanguage,
+    RestoreRevision,
 }
 
 /// A raw function as an engine binds it: `raw.<name>(args)` in the runtime.
@@ -1755,6 +1756,7 @@ pub(crate) const RAW: &[RawFn] = &[
     f("i18n_language", Raw::I18nLanguage, &[]),
     f("i18n_languages", Raw::I18nLanguages, &[]),
     f("i18n_set_language", Raw::I18nSetLanguage, &[Text]),
+    f("restore_revision", Raw::RestoreRevision, &[]),
 ];
 
 impl Shared {
@@ -2045,6 +2047,10 @@ impl Shared {
                 Ret::Text,
             ),
             Raw::I18nSetLanguage => self.ret(|sc| sc.i18n_set_language(a[0].text()), Ret::Text),
+            Raw::RestoreRevision => self.ret(
+                |sc| Ok(sc.reader().restore_revision().to_string()),
+                Ret::Text,
+            ),
         }
     }
 

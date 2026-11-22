@@ -321,6 +321,8 @@ export interface Registry {
   /** Events from cursor `since` (0 by default), with `next` as the cursor for the next read. */
   events<V>(ch: ChannelHandle<V>, since?: number): Events<V>;
   events(ch: string, since?: number): Events<any>;
+  /** Counts successful exact snapshot restores since the Registry was created. */
+  restoreRevision(): bigint;
   /** Whether the entity holds this exact tag, including tags stored outside its inline slots. */
   hasTag(e: Entity, tag: string): boolean;
   /** Adds this tag to the entity. */
@@ -492,7 +494,7 @@ export declare function capability(
 ): void;
 
 /** The shared read surface of eval and `readsAll` systems. */
-export interface RegistryReader extends Pick<Registry, "get" | "events" | "hasTag" | "children" | "parent"> {
+export interface RegistryReader extends Pick<Registry, "get" | "events" | "restoreRevision" | "hasTag" | "children" | "parent"> {
   /** The entities that have every component of `handles`; none given, every entity. */
   query(...handles: ComponentHandle[]): Entity[];
   /** Entity `e`'s blob `b`, or undefined if it has none. */

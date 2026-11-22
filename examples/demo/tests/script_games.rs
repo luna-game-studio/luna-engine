@@ -233,6 +233,16 @@ fn canal_copy(name: &str) -> (Game, PathBuf) {
     (Game::from_project(&path), root.join("main.scene"))
 }
 
+fn queue_recorded_action(app: &mut App, entry: &Value) {
+    let id = entry["id"].as_str().unwrap();
+    let args = entry["args"].clone();
+    match entry["origin"].as_str() {
+        Some(origin) => luna_app::invoke_async_from(&mut app.registry, id, args, origin),
+        None => luna_app::invoke_async(&mut app.registry, id, args),
+    }
+    .unwrap();
+}
+
 #[test]
 fn canal_replays_the_selected_waypoint_tool_edit_and_undo() {
     const TOOL: &str = "canal.waypoint_tool";
@@ -250,20 +260,16 @@ fn canal_replays_the_selected_waypoint_tool_edit_and_undo() {
     let mut replayed = 0;
     let mut advance = |live: &mut Game, replay: &mut Game| {
         live.frame(0);
-        let log = live.app.invoke("editor.actions", json!({})).unwrap();
-        let entries = log["actions"].as_array().unwrap();
-        for entry in &entries[replayed..] {
-            let id = entry["id"].as_str().unwrap();
-            let args = entry["args"].clone();
-            match entry["origin"].as_str() {
-                Some(origin) => {
-                    luna_app::invoke_async_from(&mut replay.app.registry, id, args, origin)
-                }
-                None => luna_app::invoke_async(&mut replay.app.registry, id, args),
-            }
+        let log = live
+            .app
+            .invoke("editor.actions", json!({ "offset": replayed }))
             .unwrap();
+        assert!(log["next"].is_null());
+        let entries = log["actions"].as_array().unwrap();
+        for entry in entries {
+            queue_recorded_action(&mut replay.app, entry);
         }
-        replayed = entries.len();
+        replayed += entries.len();
         replay.frame(0);
     };
     let click = |live: &mut Game, replay: &mut Game, text| {
@@ -382,4 +388,75 @@ fn canal_replays_the_selected_waypoint_tool_edit_and_undo() {
         .unwrap();
     assert_eq!(undo["origin"], EDITOR);
     assert_eq!(undo["args"], submitted["inverses"][0]["args"]);
+}
+
+#[test]
+fn canal_replays_the_waypoint_tool_and_public_undo_from_the_log_alone() {
+    const TOOL: &str = "canal.waypoint_tool";
+    const EDITOR: &str = "luna.editor";
+    let (mut live, live_scene) = canal_copy("canal-log-record");
+    let (mut replay, replay_scene) = canal_copy("canal-log-replay");
+    let before = std::fs::read_to_string(&live_scene).unwrap();
+    let after = before.replace(
+        "next = \"&South dock\", travel_seconds = 4",
+        "next = \"&South dock\", travel_seconds = 9.1",
+    );
+    for game in [&mut live, &mut replay] {
+        for _ in 0..3 {
+            game.frame(0);
+        }
+        game.click("River bend  main.scene");
+    }
+    let update = luna_app::testing::system_id(&replay.app, "luna.editor.update").unwrap();
+    assert!(replay.app.remove_system(update));
+    replay.app.disable_module(TOOL).unwrap();
+    let mut offset = live
+        .app
+        .invoke("editor.actions", json!({ "limit": 0 }))
+        .unwrap()["total"]
+        .as_u64()
+        .unwrap();
+
+    for (id, args, expected, origin) in [
+        (
+            "canal.waypoint.tune",
+            json!({ "travel_seconds": 9.1 }),
+            after,
+            TOOL,
+        ),
+        ("editor.action.undo", json!({}), before, EDITOR),
+    ] {
+        luna_app::invoke_async_from(&mut live.app.registry, id, args, origin).unwrap();
+        for frame in 0..3 {
+            live.frame(0);
+            if frame == 0 && id == "canal.waypoint.tune" {
+                live.app.disable_module(TOOL).unwrap();
+            }
+        }
+        let log = live
+            .app
+            .invoke("editor.actions", json!({ "offset": offset }))
+            .unwrap();
+        assert!(log["next"].is_null());
+        let entries = log["actions"].as_array().unwrap();
+        offset += entries.len() as u64;
+        let mut entries = entries.iter().peekable();
+        while replay.time.frame < live.time.frame {
+            let current = (replay.time.frame + 1).to_string();
+            while entries
+                .peek()
+                .is_some_and(|entry| entry["frame"] == current)
+            {
+                queue_recorded_action(&mut replay.app, entries.next().unwrap());
+            }
+            replay.frame(0);
+        }
+        assert!(
+            entries.next().is_none(),
+            "the log names each frame it ran in"
+        );
+        assert_eq!(std::fs::read_to_string(&live_scene).unwrap(), expected);
+        assert_eq!(std::fs::read_to_string(&replay_scene).unwrap(), expected);
+        assert!(live.app.registry.snapshot(false) == replay.app.registry.snapshot(false));
+    }
 }

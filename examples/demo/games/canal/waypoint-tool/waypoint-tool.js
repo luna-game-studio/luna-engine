@@ -59,8 +59,8 @@ export function load() {
   }, (cx) => {
     const { value: waypoint } = cx.invoke("script.eval", { code: readSelection });
     if (!waypoint) return { waypoint: null };
-    const { actions } = cx.invoke("editor.actions", {});
-    return { waypoint, editor_invocations: actions.length };
+    const { total } = cx.invoke("editor.actions", { limit: 0 });
+    return { waypoint, editor_invocations: total };
   });
 
   capability({

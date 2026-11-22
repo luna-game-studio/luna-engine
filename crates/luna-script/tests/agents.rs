@@ -224,6 +224,7 @@ fn records_use_symbol_names_while_chunk_columns_use_ids() {
 fn one_registry_function_runs_in_every_script_context() {
     const EXERCISE: &str = r#"
         function exercise(r) {
+          if (r.restoreRevision() !== 0n) throw new Error("A fresh Registry has no restores.");
           const before = r.get(root, N)?.x ?? 0;
           const made = r.spawn([[N, { x: before }]]);
           r.set(made, N, { y: 8 });

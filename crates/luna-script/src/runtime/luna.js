@@ -646,6 +646,7 @@ function queueInvoke(id, args) {
 const registryReads = {
   get,
   events,
+  restoreRevision() { return BigInt(check(raw.restore_revision())); },
   hasTag(e, tag) { return !!check(raw.has_tag(e, tagName(tag))); },
   children(e) { return Array.from(new Float64Array(check(raw.children(e)))); },
   parent(e) { return check(raw.parent(e)) || undefined; },

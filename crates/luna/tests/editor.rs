@@ -130,10 +130,19 @@ fn press_node(app: &mut App, node: Entity) {
 }
 
 fn actions(app: &mut App) -> Vec<Value> {
-    app.invoke("editor.actions", json!({})).unwrap()["actions"]
-        .as_array()
-        .unwrap()
-        .clone()
+    let mut all = Vec::new();
+    loop {
+        let page = app
+            .invoke(
+                "editor.actions",
+                json!({ "offset": all.len(), "limit": 64 }),
+            )
+            .unwrap();
+        all.extend(page["actions"].as_array().unwrap().iter().cloned());
+        if page["next"].is_null() {
+            return all;
+        }
+    }
 }
 
 fn platform_frame(app: &mut App) {
@@ -311,6 +320,63 @@ fn a_note_from_the_inspector_keeps_its_context_after_restart() {
         "resolved"
     );
     assert!(named(&restarted, PANEL).is_none());
+}
+
+#[test]
+fn a_note_records_the_camera_that_drew_its_screenshot_and_reports_the_png_save() {
+    let (mut app, _) = rendered_fixture("note-previous-camera");
+    luna_ui::set_screen_size(&mut app.registry, [1280.0, 720.0], 1.0);
+    let original = named(&app, "camera").unwrap().to_bits();
+    let second = eval(
+        &mut app,
+        r#"
+        import { Camera } from "luna.renderer";
+        import { Transform } from "luna.scene";
+        return luna.registry.spawn([[Camera, { active: 0 }], [Transform, { translation: [0, 0, 5] }]]);
+        "#,
+        Value::Null,
+    );
+    let old_lens = app
+        .registry
+        .get::<luna::luna_renderer::Camera>(Entity::from_bits(original).unwrap())
+        .unwrap()
+        .fov_y;
+    inspect_crate(&mut app);
+    luna_app::invoke_async(
+        &mut app.registry,
+        "script.eval",
+        json!({
+            "code": r#"
+                import { Camera } from "luna.renderer";
+                luna.registry.set(args[0], Camera, { active: 0, fov_y: 0.5 });
+                luna.registry.set(args[1], Camera, { active: 1 });
+            "#,
+            "args": [original, second],
+        }),
+    )
+    .unwrap();
+    submit(&mut app, NOTE_TEXT, "A note on the camera's frame");
+    let notes = eval(&mut app, READ_NOTES, Value::Null);
+    let note = &notes[0];
+    assert_eq!(note["camera"]["entity"], original);
+    assert_eq!(note["camera"]["pose"]["translation"], json!([0, 0, 5]));
+    assert_eq!(
+        note["camera"]["components"]["luna-renderer::Camera"]["fov_y"].as_f64(),
+        Some(f64::from(old_lens))
+    );
+    let authors = eval(
+        &mut app,
+        r#"
+        import { fromUtf8 } from "luna";
+        import { ProjectFileChanged } from "luna.core";
+        const events = luna.registry.events(ProjectFileChanged);
+        return Array.from({ length: events.len }, (_, i) => i)
+            .filter(i => JSON.parse(fromUtf8(events.payload(i))).path === args)
+            .map(i => events.author(i));
+        "#,
+        note["screenshot"]["path"].clone(),
+    );
+    assert_eq!(authors, json!([EDITOR]));
 }
 
 #[test]
@@ -1784,6 +1850,98 @@ fn two_undo_presses_in_one_frame_follow_the_shared_edit_history() {
         [1.0, 0.0, 0.0]
     );
     assert_eq!(text(&mut app, TRANSLATION), "1, 0, 0");
+}
+
+#[test]
+fn restoring_a_snapshot_discards_inverses_for_submitted_actions() {
+    let (mut app, _) = fixture("restored-submitted-undo");
+    let target = inspect_crate(&mut app);
+    let snapshot = app.invoke("ecs.snapshot.save", json!({})).unwrap();
+    let code = r#"
+        import { Transform } from "luna.scene";
+        luna.registry.set(args.entity, Transform, { translation: [args.x, 0, 0] });
+    "#;
+    let args = |x| json!({ "entity": target.to_bits(), "x": x });
+    let write = |x| json!({ "id": "script.eval", "args": { "code": code, "args": args(x) } });
+    let submit = |app: &mut App, x, before| {
+        app.invoke(
+            "editor.action.submit",
+            json!({ "source": "sample.waypoints", "action": write(x), "inverse": write(before) }),
+        )
+        .unwrap();
+    };
+    eval(&mut app, code, args(3));
+    submit(&mut app, 5, 3);
+
+    app.invoke("ecs.snapshot.restore", snapshot).unwrap();
+    assert!(named(&app, PANEL).is_some());
+    assert!(matches!(
+        app.invoke("editor.action.undo", json!({})),
+        Err(luna_app::CapError::NotFound(_))
+    ));
+    let translation = |app: &App| app.registry.get::<Transform>(target).unwrap().translation;
+    assert_eq!(translation(&app), [1.0, 0.0, 0.0]);
+
+    submit(&mut app, 7, 1);
+    assert_eq!(translation(&app), [7.0, 0.0, 0.0]);
+    app.invoke("editor.action.undo", json!({})).unwrap();
+    assert_eq!(translation(&app), [1.0, 0.0, 0.0]);
+}
+
+#[test]
+fn the_editor_action_log_splits_large_results_at_the_invoke_boundary() {
+    use luna::luna_ecs::Component;
+    use luna_app::{InvokeResult, invoke_async, invoke_result};
+    let (mut app, _) = fixture("action-log-pages");
+    load_editor(&mut app);
+    let update = luna_app::testing::system_id(&app, "luna.editor.update").unwrap();
+    assert!(app.remove_system(update));
+    const TOTAL: usize = 36;
+    let large = "x".repeat(512 << 10);
+    for index in 0..TOTAL {
+        app.invoke(
+            "editor.action.submit",
+            json!({
+                "source": "sample.waypoints",
+                "action": {
+                    "id": "module.list",
+                    "args": { "padding": large, "index": index },
+                },
+            }),
+        )
+        .unwrap();
+    }
+    let channel = app.registry.channel_id(InvokeResult::NAME).unwrap();
+    let mut cursor = app.registry.channel_cursor(channel);
+    let ticket = invoke_async(&mut app.registry, "editor.actions", json!({ "limit": 64 })).unwrap();
+    platform_frame(&mut app);
+    let page = app
+        .registry
+        .read_events(&mut cursor)
+        .unwrap()
+        .map(|event| invoke_result(&event))
+        .find_map(|(tag, result)| (tag == ticket).then_some(result))
+        .unwrap()
+        .unwrap();
+    assert_eq!(page["total"], TOTAL);
+    let next = page["next"].as_u64().unwrap() as usize;
+    assert!((1..TOTAL).contains(&next));
+    let first = page["actions"].as_array().unwrap();
+    assert_eq!(first.len(), next);
+    assert_eq!(first[0]["args"]["index"], 0);
+    assert_eq!(first[next - 1]["args"]["index"], next - 1);
+    let page = app
+        .invoke("editor.actions", json!({ "offset": next, "limit": 64 }))
+        .unwrap();
+    assert_eq!(page["actions"][0]["args"]["index"], next);
+    assert_eq!(
+        page["actions"][TOTAL - next - 1]["args"]["index"],
+        TOTAL - 1
+    );
+    assert!(page["next"].is_null());
+    let count = app.invoke("editor.actions", json!({ "limit": 0 })).unwrap();
+    assert_eq!(count["total"], TOTAL);
+    assert_eq!(count["actions"], json!([]));
 }
 
 #[test]
