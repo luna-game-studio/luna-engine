@@ -293,6 +293,24 @@ fn a_gltf_material_treats_alpha_as_its_alpha_mode_says() {
 }
 
 #[test]
+fn a_gltf_emissive_strength_scales_its_emissive_factor() {
+    let (mut app, root) = app("emissive-strength");
+    let gltf = r#"{"asset":{"version":"2.0"},"extensionsUsed":["KHR_materials_emissive_strength"],
+        "materials":[
+            {"name":"lamp","emissiveFactor":[1.0,0.5,0.25],
+             "extensions":{"KHR_materials_emissive_strength":{"emissiveStrength":4.0}}},
+            {"name":"plain","emissiveFactor":[1.0,0.5,0.25]}]}"#;
+    std::fs::write(root.join("models/lamps.gltf"), gltf).unwrap();
+    let asset = entity(&import(&mut app, "models/lamps.gltf")["asset"]);
+    let emissive = |name: &str| {
+        let e = part(&app, asset, &format!("materials/{name}"));
+        app.registry.get::<Material>(e).unwrap().emissive
+    };
+    assert_eq!(emissive("lamp"), [4.0, 2.0, 1.0]);
+    assert_eq!(emissive("plain"), [1.0, 0.5, 0.25]);
+}
+
+#[test]
 fn a_glb_with_embedded_buffers_imports_like_the_gltf() {
     let (mut app, _) = app("glb");
     let gltf = entity(&import(&mut app, "models/ship.gltf")["asset"]);
