@@ -288,3 +288,67 @@ fn the_next_agent_invocation_reports_a_scene_reloaded_after_an_outside_edit() {
         response.content
     );
 }
+
+#[test]
+fn the_agent_sees_outside_edits_after_its_own_saves_without_notices_for_its_saves() {
+    let rt = Runtime::new().unwrap();
+    let link = bind(&rt, 0);
+    let mut app = app_linked_to(link.local_addr().port());
+    let project = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("agent-scene-saves");
+    std::fs::create_dir_all(&project).unwrap();
+    let path = "arena.scene";
+    let file = project.join(path);
+    let scene = "[scene]\nid = \"e4k62kd2pa\"\nTransform.translation = [1, 0, 0]\n";
+    std::fs::write(&file, scene).unwrap();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    app.add_module(luna_scene::AssetsModule::new(project.to_str().unwrap()))
+        .unwrap();
+    app.add_module(luna_script::ScriptHost).unwrap();
+    let settings = app.registry.find_singleton(luna_script::MODULE).unwrap();
+    app.registry.get_mut::<luna_script::ScriptSettings>(settings).unwrap().eval = 1;
+    let loaded = luna_scene::load_path(&mut app.registry, path).unwrap();
+    let settings = app.registry.find_singleton(luna_scene::ASSETS).unwrap();
+    app.registry.get_mut::<luna_scene::AssetSettings>(settings).unwrap().watch_ms = 1;
+    run_until(&mut app, "the catalog", |_| has_capability(&link, "script.eval"));
+
+    let bridge = std::sync::Arc::new(luna_mcp::server::Bridge::new(link));
+    let call = |app: &mut App, id: &str, args: Value| {
+        let bridge = bridge.clone();
+        let request = json!({"id": id, "args": args});
+        let task = rt.spawn(async move { bridge.call("luna_invoke", request).await.unwrap() });
+        run_until(app, id, |_| task.is_finished());
+        let reply = rt.block_on(task).unwrap();
+        assert_ne!(reply.is_error, Some(true), "{:?}", reply.content);
+        reply
+    };
+
+    app.registry.get_mut::<luna_scene::Transform>(loaded).unwrap().translation = [8.0, 0.0, 0.0];
+    let saved = call(&mut app, "scene.save", json!({"path": path, "root": loaded.to_bits()}));
+    assert_eq!(saved.structured_content.unwrap(), json!({"path": path, "id": "e4k62kd2pa"}));
+    assert_eq!(saved.content.len(), 1, "{:?}", saved.content);
+    assert!(std::fs::read_to_string(&file).unwrap().contains("[8, 0, 0]"));
+
+    let nested = call(&mut app, "script.eval", json!({
+        "code": "return luna.invoke('asset.save', args);",
+        "args": { "path": path, "data": { "scene": { "Transform": { "translation": [17, 0, 0] } } } }
+    }));
+    assert_eq!(nested.structured_content.unwrap()["value"]["path"], path);
+    assert_eq!(nested.content.len(), 1, "{:?}", nested.content);
+    let tree_at = |app: &App, x: f32| {
+        app.registry.get::<luna_scene::Transform>(loaded).unwrap().translation == [x, 0.0, 0.0]
+    };
+    run_until(&mut app, "the agent's saved asset to load", |app| tree_at(app, 17.0));
+
+    let read = call(&mut app, "script.eval", json!({
+        "code": "return luna.registry.events('luna-app::ProjectFileChanged').len;"
+    }));
+    assert_eq!(read.structured_content.unwrap()["value"], 0);
+    assert_eq!(read.content.len(), 1, "{:?}", read.content);
+
+    std::fs::write(&file, scene.replace("[1, 0, 0]", "[51, 0, 0]")).unwrap();
+    run_until(&mut app, "the outside edit to load", |app| tree_at(app, 51.0));
+    let outside = call(&mut app, "agent_link.get", json!({}));
+    let text: Vec<_> = outside.content.iter().filter_map(|block| block.as_text())
+        .map(|block| block.text.as_str()).collect();
+    assert_eq!(&text[1..], ["arena.scene changed on disk. The file was reloaded."]);
+}

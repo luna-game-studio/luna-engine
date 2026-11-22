@@ -281,7 +281,7 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             };
             let root = scene::load(&mut app.registry, &bytes, parent)?;
             if let Some((db, path, hash)) = file_revision {
-                crate::database::lock(&db).remember_file(&mut app.registry, &path, Some(root), hash, false);
+                crate::database::lock(&db).remember_file(&mut app.registry, &path, Some(root), hash, None);
             }
             Ok(json!({ "root": root.to_bits() }))
         },

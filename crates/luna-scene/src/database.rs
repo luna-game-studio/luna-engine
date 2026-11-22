@@ -116,8 +116,8 @@ pub(crate) struct Watched {
 #[derive(Default)]
 struct FileRevision {
     hash: u128,
-    /// Whether these bytes came from a save through this database.
-    written: bool,
+    /// Size and modification time of these bytes when saved through this database.
+    written: Option<(u64, u64)>,
     trees: BTreeSet<Entity>,
 }
 
@@ -448,10 +448,12 @@ impl Database {
         path: &str,
         tree: Option<Entity>,
         hash: u128,
-        written: bool,
+        written: Option<(u64, u64)>,
     ) {
         let revision = self.revisions.entry(path.to_string()).or_default();
-        revision.written = written || (revision.written && revision.hash == hash);
+        if written.is_some() || revision.hash != hash {
+            revision.written = written;
+        }
         revision.hash = hash;
         if let Some(tree) = tree {
             revision.trees.retain(|&e| registry.contains(e));
@@ -460,6 +462,10 @@ impl Database {
                 r.insert(path.to_string(), hash);
             });
         }
+    }
+
+    pub(crate) fn was_saved(&self, path: &str, observed: Option<(u64, u64)>) -> bool {
+        observed.is_some() && self.revisions.get(path).is_some_and(|r| r.written == observed)
     }
 
     pub(crate) fn file_moved(&mut self, registry: &mut Registry, from: &str, to: &str) {
@@ -555,7 +561,7 @@ impl Database {
                 Err(conflict())
             }
         };
-        if written {
+        let stamp = if written {
             let file = PathBuf::from(Assets::new(&self.root).resolve(path).map_err(read_error)?);
             let writing = |e| CapError::Failed(format!("writing `{path}`: {e}"));
             let target = if file.is_symlink() {
@@ -581,16 +587,19 @@ impl Database {
                     return Err(conflict());
                 }
                 check()?;
-                std::fs::rename(&staged, &target).map_err(writing)
+                let stamp = index::stat(&staged);
+                std::fs::rename(&staged, &target).map_err(writing)?;
+                Ok(stamp)
             })();
             if result.is_err() {
                 let _ = std::fs::remove_file(staged);
             }
-            result?;
+            result?
         } else {
             check()?;
-        }
-        self.remember_file(registry, path, tree, fnv1a_128(bytes), written);
+            None
+        };
+        self.remember_file(registry, path, tree, fnv1a_128(bytes), stamp);
         self.refresh(path);
         self.save_index();
         Ok(())
@@ -1074,7 +1083,7 @@ pub(crate) fn load_file(
             cached: None,
         },
     );
-    d.remember_file(registry, path, Some(root), hash, false);
+    d.remember_file(registry, path, Some(root), hash, None);
     Ok(root)
 }
 
