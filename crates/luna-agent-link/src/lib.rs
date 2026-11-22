@@ -1,11 +1,9 @@
 //! Connects a running App to the MCP bridge so agents can read its capability catalog and invoke
 //! capabilities.
 //!
-//! [`AgentLink`] is an ordinary module. Its `First` system reads the bridge's requests and queues
-//! them at the invoke boundary (`luna_app::invoke_async`), which hands it each result as the
-//! host sees it (`ModuleContext::on_queued_result`); its `Last` system sends project file changes
-//! and the replies they precede. Capabilities never run concurrently with the schedule, and any host that calls
-//! `App::update` (the platform runner, `luna_app_update` from C) serves agents.
+//! [`AgentLink`]'s `First` system reads the bridge's requests and queues them at the invoke
+//! boundary. The link collects their results as they run. At the end of the boundary it
+//! sends project file changes before replying. Any host that calls `App::update` serves agents.
 
 // Without `module`, code only the module runs is unused.
 #![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
@@ -129,9 +127,7 @@ impl Module for AgentLink {
         ctx.add_system(Stage::First, "luna.agent_link.receive", move |w| {
             receive(&l, w)
         });
-        ctx.add_system(Stage::Last, "luna.agent_link.reply", move |w| {
-            reply(&link, w)
-        });
+        ctx.after_invocations(move |registry| reply(&link, registry));
         Ok(())
     }
 }
@@ -209,8 +205,8 @@ fn answer(link: &Link, ticket: u64, result: &Result<Value, CapError>) {
     conn.replies.push(protocol::reply(&id, result).to_string());
 }
 
-/// Sends project changes before replies from the preceding invoke boundary.
-fn reply(link: &Link, registry: &mut Registry) {
+/// Sends project changes before the replies to this frame's invocations.
+fn reply(link: &Link, registry: &Registry) {
     let mut conn = link.conn.lock().unwrap();
     let Some(c) = conn.current else {
         return;

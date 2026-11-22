@@ -476,7 +476,10 @@ impl Database {
         self.scene_files.entry(path.to_string()).or_insert(stat);
     }
 
-    pub(crate) fn scene_changes(&mut self, registry: &Registry) -> BTreeMap<String, Option<FileStat>> {
+    pub(crate) fn scene_changes(
+        &mut self,
+        registry: &Registry,
+    ) -> BTreeMap<String, Option<FileStat>> {
         let mut changed = BTreeMap::new();
         let revisions = &self.revisions;
         let root = &self.root;
@@ -671,7 +674,11 @@ impl Database {
 /// The file name in its resolved parent, including when the file is new or just moved.
 fn resolved_entry(file: &Path) -> Option<PathBuf> {
     let parent = file.parent()?;
-    let parent = if parent.as_os_str().is_empty() { Path::new(".") } else { parent };
+    let parent = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
+    };
     Some(parent.canonicalize().ok()?.join(file.file_name()?))
 }
 

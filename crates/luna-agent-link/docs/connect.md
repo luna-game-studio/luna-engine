@@ -12,8 +12,8 @@ An agent's `luna_search`, `luna_describe`, `luna_invoke` and `luna_read_doc` rea
    C; a web build reads `?luna_mcp=<port>`); every `App::update` then serves the bridge.
 3. Check the connection with `agent_link.get`.
 
-Replies to `luna_invoke` include any messages about files a native watch reloaded or another
-module saved. Read the named files again before editing from an older copy.
+Replies to `luna_invoke` include notices for file changes detected by native watches and for
+saves by other modules. Read the named files again before editing from an older copy.
 
 ## Example
 

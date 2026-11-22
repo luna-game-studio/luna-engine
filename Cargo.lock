@@ -2564,6 +2564,7 @@ dependencies = [
  "luna-app",
  "luna-ecs",
  "luna-mcp",
+ "luna-platform-module",
  "luna-scene",
  "luna-script",
  "serde_json",

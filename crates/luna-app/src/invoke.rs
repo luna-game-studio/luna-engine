@@ -216,5 +216,6 @@ impl App {
             }
             post(&mut self.registry, tag, &result);
         }
+        self.capabilities.finish_invocations(&self.registry);
     }
 }

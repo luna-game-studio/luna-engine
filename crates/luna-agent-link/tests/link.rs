@@ -484,7 +484,9 @@ fn an_agent_save_through_a_symlink_is_not_reported_as_a_disk_edit_of_its_target(
         .get_mut::<luna_scene::AssetSettings>(settings)
         .unwrap()
         .watch_ms = 1;
-    run_until(&mut app, "the catalog", |_| has_capability(&link, "asset.save"));
+    run_until(&mut app, "the catalog", |_| {
+        has_capability(&link, "asset.save")
+    });
     let alias = project.join("alias.scene");
     std::os::unix::fs::symlink("arena.scene", &alias).unwrap();
 
@@ -499,20 +501,32 @@ fn an_agent_save_through_a_symlink_is_not_reported_as_a_disk_edit_of_its_target(
         reply
     };
     let tree_at = |app: &App, x: f32| {
-        app.registry.get::<luna_scene::Transform>(loaded).unwrap().translation == [x, 0.0, 0.0]
+        app.registry
+            .get::<luna_scene::Transform>(loaded)
+            .unwrap()
+            .translation
+            == [x, 0.0, 0.0]
     };
-    let save = call(&mut app, "asset.save", json!({
-        "path": "alias.scene",
-        "data": { "scene": { "Transform": { "translation": [31, 0, 0] } } }
-    }));
+    let save = call(
+        &mut app,
+        "asset.save",
+        json!({
+            "path": "alias.scene",
+            "data": { "scene": { "Transform": { "translation": [31, 0, 0] } } }
+        }),
+    );
     assert_eq!(save.structured_content.unwrap()["path"], "alias.scene");
     assert!(alias.is_symlink());
-    run_until(&mut app, "the saved target to reload", |app| tree_at(app, 31.0));
+    run_until(&mut app, "the saved target to reload", |app| {
+        tree_at(app, 31.0)
+    });
     let reply = call(&mut app, "agent_link.get", json!({}));
     assert_eq!(reply.content.len(), 1, "{:?}", reply.content);
 
     std::fs::write(&alias, scene.replace("[1, 0, 0]", "[56, 0, 0]")).unwrap();
-    run_until(&mut app, "the outside edit to reload", |app| tree_at(app, 56.0));
+    run_until(&mut app, "the outside edit to reload", |app| {
+        tree_at(app, 56.0)
+    });
     let reply = call(&mut app, "agent_link.get", json!({}));
     assert_eq!(
         reply.content[1].as_text().unwrap().text,
@@ -585,4 +599,36 @@ fn the_reply_reports_file_changes_from_its_frame_and_how_many_older_notices_were
             format!("scenes/{n}.scene changed on disk. The file was reloaded.")
         );
     }
+}
+
+#[test]
+fn the_platform_exit_reply_reaches_the_agent_in_the_last_frame() {
+    let rt = Runtime::new().unwrap();
+    let link = bind(&rt, 0);
+    let mut app = app_linked_to(link.local_addr().port());
+    app.add_module(luna_platform_module::PlatformModule)
+        .unwrap();
+    run_until(&mut app, "the catalog", |_| {
+        has_capability(&link, "platform.exit")
+    });
+
+    let bridge = luna_mcp::server::Bridge::new(link);
+    let task = rt.spawn(async move {
+        bridge
+            .call("luna_invoke", json!({ "id": "platform.exit", "args": {} }))
+            .await
+            .unwrap()
+    });
+    run_until(&mut app, "the exit request", |app| {
+        luna_platform_module::exit_requested(&app.registry)
+    });
+    drop(app);
+    let last = rt.block_on(async {
+        tokio::time::timeout(Duration::from_secs(3), task)
+            .await
+            .unwrap()
+            .unwrap()
+    });
+    assert_ne!(last.is_error, Some(true), "{:?}", last.content);
+    assert_eq!(last.structured_content.unwrap(), json!({ "exiting": true }));
 }

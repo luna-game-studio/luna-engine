@@ -1009,7 +1009,8 @@ pub(crate) fn watch(registry: &mut Registry, db: &Shared) {
         }
         d.next_watch = Some(now + Duration::from_millis(ms.into()));
         let root = &d.root;
-        let changed = d.watched
+        let changed = d
+            .watched
             .iter()
             .filter_map(|(&id, w)| {
                 let files: BTreeMap<_, _> = w

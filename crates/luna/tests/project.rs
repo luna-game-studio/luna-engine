@@ -148,7 +148,11 @@ fn eval_reports_an_outside_edit_of_the_projects_live_main_scene() {
         .eval = 1;
     assert_eq!(named(&mut app, "original"), 1);
 
-    std::fs::write(project.root.join(file), scene.replace("original", "changed")).unwrap();
+    std::fs::write(
+        project.root.join(file),
+        scene.replace("original", "changed"),
+    )
+    .unwrap();
     for _ in 0..3 {
         app.update();
         std::thread::sleep(std::time::Duration::from_millis(3));
