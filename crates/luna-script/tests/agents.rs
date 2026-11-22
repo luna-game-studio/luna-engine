@@ -233,7 +233,7 @@ fn one_registry_function_runs_in_every_script_context() {
           r.send(Signal, { value: before + 1 });
           const spare = r.spawn([]);
           r.despawn(spare);
-          return { made, spare, seen: r.get(root, N)?.x ?? 0, events: r.events(Signal).len };
+          return { made, spare, seen: r.get(root, N)?.x ?? 0, events: r.events(Signal, "restore").len };
         }
     "#;
     let main = r#"

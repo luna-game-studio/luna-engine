@@ -1221,9 +1221,9 @@ export function load(): void {
     const actions: Action[] = [];
     const submittedUndos: { action: number; source: string; inverse: Invocation }[] = [];
     let dispatchingAction = false;
-    let uiSince = 0;
-    let inputSince = 0;
-    let fileSince = 0;
+    let uiSince: number | "restore" = 0;
+    let inputSince: number | "restore" = 0;
+    let fileSince: number | "restore" = 0;
     let pending: Frame | undefined;
     let history: Change[] = [];
     let tree = "";
@@ -1234,7 +1234,7 @@ export function load(): void {
     let catalogVersion: bigint | undefined;
     let restoreRevision = 0n;
 
-    const discardRestoredEdits = (registry: Pick<RegistryReader, "restoreRevision" | "events">) => {
+    const discardRestoredEdits = (registry: Pick<RegistryReader, "restoreRevision">) => {
         const revision = registry.restoreRevision();
         if (revision === restoreRevision) return;
         restoreRevision = revision;
@@ -1245,9 +1245,7 @@ export function load(): void {
         inspected = 0;
         projected = "";
         catalogVersion = undefined;
-        uiSince = registry.events(UiEvent).next;
-        inputSince = registry.events(InputEvent).next;
-        fileSince = registry.events(ProjectFileChanged).next;
+        uiSince = inputSince = fileSince = "restore";
     };
 
     capability({
@@ -1262,7 +1260,7 @@ export function load(): void {
                 limit: { type: "integer", minimum: 0, maximum: 64 },
             },
         },
-    }, (_, args) => {
+    }, (cx, args) => {
         const { offset = 0, limit = 32 } = args ?? {};
         if (!Number.isSafeInteger(offset) || offset < 0 ||
             !Number.isInteger(limit) || limit < 0 || limit > 64) {
@@ -1273,16 +1271,17 @@ export function load(): void {
         for (let i = offset; i < actions.length && page.length < limit; i++) {
             const action = actions[i];
             bytes += utf8(JSON.stringify(action)).length + 1;
-            // Leave room for the result's envelope inside the invoke channel's 16 MiB payload.
-            if (bytes > (15 << 20)) {
-                if (!page.length) throw new Status("FAILED", "This action exceeds the log page's byte limit.");
-                break;
-            }
+            if (page.length && bytes > (15 << 20)) break;
             page.push(action);
         }
-        const end = offset + page.length;
-        const next = limit && end < actions.length ? end : null;
-        return { actions: page, total: actions.length, next };
+        for (;;) {
+            const end = offset + page.length;
+            const next = limit && end < actions.length ? end : null;
+            const result = { actions: page, total: actions.length, next };
+            if (!page.length || cx.invocationResultFits(result)) return result;
+            if (page.length === 1) throw new Status("FAILED", "This action exceeds the invocation result's byte limit.");
+            page.pop();
+        }
     });
 
     const invocation = (value: Partial<Invocation> | undefined): Invocation => {
@@ -1292,15 +1291,23 @@ export function load(): void {
         }
         return { id: value.id, args: value.args };
     };
-    const runAction = (cx: CapabilityContext, action: Action) => {
+    const runAction = (cx: CapabilityContext, action: Action, checkSize = false) => {
         if (dispatchingAction) throw new Status("CONFLICT", "An editor action is already running.");
+        action.frame = (cx.get(singleton("luna.core"), Time)?.frame ?? 0n).toString();
+        action.origin = cx.invocationOrigin;
+        if (checkSize && !cx.invocationResultFits({
+            // Leave space for a failure status and for the page cursors as the log grows.
+            actions: [{ ...action, status: -2147483648 }],
+            total: Number.MAX_SAFE_INTEGER, next: Number.MAX_SAFE_INTEGER,
+        })) {
+            throw new Status("INVALID", "This action and its inverse must fit in one invocation result.");
+        }
         dispatchingAction = true;
         let refused = false;
         try {
-            action.frame = (cx.get(singleton("luna.core"), Time)?.frame ?? 0n).toString();
-            action.origin = cx.invocationOrigin;
             return cx.invoke(action.id, action.args);
         } catch (error) {
+            delete action.inverses;
             if (error instanceof Status) {
                 refused = error.invocationRefused ?? false;
                 action.status = error.status;
@@ -1322,7 +1329,7 @@ export function load(): void {
         discardRestoredEdits(cx);
         const entry = submittedUndo();
         if (!entry) throw new Status("NOT_FOUND", "No submitted edit is next to undo.");
-        const value = runAction(cx, { ...entry.inverse, source: entry.source });
+        const value = runAction(cx, { ...entry.inverse, source: entry.source }, true);
         submittedUndos.pop();
         return value;
     };
@@ -1349,11 +1356,10 @@ export function load(): void {
             throw new Status("INVALID", "Supply the name of the submitting tool.");
         }
         const undo = inverse === undefined ? undefined : invocation(inverse);
-        const entry: Action = { ...invocation(action), source };
-        const value = runAction(cx, entry);
+        const entry: Action = { ...invocation(action), source, inverses: undo ? [undo] : undefined };
+        const value = runAction(cx, entry, true);
         discardRestoredEdits(cx);
         if (undo) {
-            entry.inverses = [undo];
             submittedUndos.push({ action: actions.length - 1, source, inverse: undo });
         }
         return value;

@@ -45,6 +45,7 @@ pub struct Registry {
     /// Per blob id: the log of entities that changed it, while someone tracks it.
     blob_logs: Vec<Option<ChangeLog>>,
     pub(crate) channels: Vec<Channel>,
+    pub(crate) event_tails_at_restore: Vec<u64>,
     pub(crate) symbols: Symbols,
     channel_by_name: HashMap<String, ChannelId>,
     /// Reused by `insert` and table lookups; empty between calls.
@@ -234,6 +235,7 @@ impl Registry {
             blobs: Default::default(),
             blob_logs: Vec::new(),
             channels: Vec::new(),
+            event_tails_at_restore: Vec::new(),
             symbols: Symbols::default(),
             channel_by_name: HashMap::new(),
             scratch: InsertBuf::default(),
@@ -1095,6 +1097,18 @@ impl Registry {
         EventCursor {
             channel: id,
             next: self.channels[id.0 as usize].end(),
+        }
+    }
+
+    /// A cursor after the channel's newest event when the last exact restore finished.
+    pub fn restored_channel_cursor(&self, id: ChannelId) -> EventCursor {
+        EventCursor {
+            channel: id,
+            next: self
+                .event_tails_at_restore
+                .get(id.0 as usize)
+                .copied()
+                .unwrap_or(0),
         }
     }
 

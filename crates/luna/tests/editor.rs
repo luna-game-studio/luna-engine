@@ -145,6 +145,21 @@ fn actions(app: &mut App) -> Vec<Value> {
     }
 }
 
+fn invoke_at_boundary(app: &mut App, id: &str, args: Value) -> Result<Value, luna_app::CapError> {
+    use luna::luna_ecs::Component;
+    use luna_app::{InvokeResult, invoke_async, invoke_result};
+    let channel = app.registry.channel_id(InvokeResult::NAME).unwrap();
+    let mut cursor = app.registry.channel_cursor(channel);
+    let ticket = invoke_async(&mut app.registry, id, args).unwrap();
+    platform_frame(app);
+    app.registry
+        .read_events(&mut cursor)
+        .unwrap()
+        .map(|event| invoke_result(&event))
+        .find_map(|(tag, result)| (tag == ticket).then_some(result))
+        .unwrap()
+}
+
 fn platform_frame(app: &mut App) {
     luna::step(
         app,
@@ -996,6 +1011,32 @@ fn restoring_a_snapshot_from_before_opening_rebuilds_the_editor() {
     press(&mut app, NEXT);
     app.update();
     assert_eq!(selection(&mut app), named(&app, "crate").unwrap().to_bits());
+}
+
+#[test]
+fn restoring_a_snapshot_keeps_fresh_editor_input_and_skips_saved_events() {
+    for channels in [true, false] {
+        let (mut app, _) = fixture(&format!("restored-editor-input-{channels}"));
+        load_editor(&mut app);
+        platform_frame(&mut app);
+        platform_frame(&mut app);
+        let panel = named(&app, PANEL).unwrap();
+        let target = named(&app, "crate").unwrap();
+        press(&mut app, POPOUT);
+        let snapshot = app
+            .invoke("ecs.snapshot.save", json!({ "channels": channels }))
+            .unwrap();
+        app.invoke("ecs.snapshot.restore", snapshot).unwrap();
+        press(&mut app, NEXT);
+        platform_frame(&mut app);
+        assert_eq!(selection(&mut app), target.to_bits());
+        assert!(
+            !app.registry
+                .get::<luna_ui::UiWindow>(panel)
+                .unwrap()
+                .force_native
+        );
+    }
 }
 
 #[test]
@@ -1890,8 +1931,6 @@ fn restoring_a_snapshot_discards_inverses_for_submitted_actions() {
 
 #[test]
 fn the_editor_action_log_splits_large_results_at_the_invoke_boundary() {
-    use luna::luna_ecs::Component;
-    use luna_app::{InvokeResult, invoke_async, invoke_result};
     let (mut app, _) = fixture("action-log-pages");
     load_editor(&mut app);
     let update = luna_app::testing::system_id(&app, "luna.editor.update").unwrap();
@@ -1911,18 +1950,7 @@ fn the_editor_action_log_splits_large_results_at_the_invoke_boundary() {
         )
         .unwrap();
     }
-    let channel = app.registry.channel_id(InvokeResult::NAME).unwrap();
-    let mut cursor = app.registry.channel_cursor(channel);
-    let ticket = invoke_async(&mut app.registry, "editor.actions", json!({ "limit": 64 })).unwrap();
-    platform_frame(&mut app);
-    let page = app
-        .registry
-        .read_events(&mut cursor)
-        .unwrap()
-        .map(|event| invoke_result(&event))
-        .find_map(|(tag, result)| (tag == ticket).then_some(result))
-        .unwrap()
-        .unwrap();
+    let page = invoke_at_boundary(&mut app, "editor.actions", json!({ "limit": 64 })).unwrap();
     assert_eq!(page["total"], TOTAL);
     let next = page["next"].as_u64().unwrap() as usize;
     assert!((1..TOTAL).contains(&next));
@@ -1942,6 +1970,60 @@ fn the_editor_action_log_splits_large_results_at_the_invoke_boundary() {
     let count = app.invoke("editor.actions", json!({ "limit": 0 })).unwrap();
     assert_eq!(count["total"], TOTAL);
     assert_eq!(count["actions"], json!([]));
+}
+
+#[test]
+fn the_editor_action_log_returns_a_single_entry_that_fits_the_invoke_channel() {
+    let (mut app, _) = fixture("large-single-action");
+    load_editor(&mut app);
+    let update = luna_app::testing::system_id(&app, "luna.editor.update").unwrap();
+    assert!(app.remove_system(update));
+    let padding = "x".repeat((15 << 20) + (512 << 10));
+    invoke_at_boundary(
+        &mut app,
+        "editor.action.submit",
+        json!({
+            "source": "sample.waypoints",
+            "action": { "id": "module.list", "args": { "padding": padding } },
+        }),
+    )
+    .unwrap();
+    let log = invoke_at_boundary(&mut app, "editor.actions", json!({})).unwrap();
+    assert_eq!(log["total"], 1);
+    assert_eq!(
+        log["actions"][0]["args"]["padding"].as_str().unwrap().len(),
+        padding.len()
+    );
+}
+
+#[test]
+fn the_editor_rejects_actions_that_cannot_be_logged_before_they_write() {
+    let (mut app, _) = fixture("oversize-action");
+    load_editor(&mut app);
+    let target = named(&app, "crate").unwrap();
+    let error = app.invoke(
+        "editor.action.submit",
+        json!({
+            "source": "sample.waypoints",
+            "action": {
+                "id": "script.eval",
+                "args": {
+                    "code": r#"
+                    import { Transform } from "luna.scene";
+                    luna.registry.set(args, Transform, { translation: [5, 0, 0] });
+                "#,
+                    "args": target.to_bits(),
+                },
+            },
+            "inverse": { "id": "module.list", "args": { "padding": "x".repeat(16 << 20) } },
+        }),
+    );
+    assert!(matches!(error, Err(luna_app::CapError::InvalidArgs(_))));
+    assert_eq!(
+        app.registry.get::<Transform>(target).unwrap().translation,
+        [1.0, 0.0, 0.0]
+    );
+    assert!(actions(&mut app).is_empty());
 }
 
 #[test]

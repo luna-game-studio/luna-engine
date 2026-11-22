@@ -403,7 +403,7 @@ fn eval_spawning_a_20_widget_panel_on_v8() {
           import { UiKind } from "luna.ui";
           const r = luna.registry;
           function widget(kind, parent) {
-            const e = r.spawn([[UiKind, { kind: r.symbol(kind) }]]);
+            const e = r.spawn([[UiKind, { kind }]]);
             r.attach(e, parent);
             return e;
           }

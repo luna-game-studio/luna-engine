@@ -779,7 +779,8 @@ function get(e, h) {
 function events(ch, since) {
   if (typeof ch === "string") ch = reflectedHandle(ch, true);
   isHandle(ch, "events");
-  const r = raw.read_events(ch.id, since ?? 0);
+  const restore = since === "restore";
+  const r = raw.read_events(ch.id, restore ? 0 : since ?? 0, restore ? 1 : 0);
   check(r);
   const [next, size, headers, records, payloads, offsets] = r;
   const head = new Float64Array(headers), at = new Uint32Array(offsets);
@@ -1122,6 +1123,9 @@ raw.rebind = function (entities, columns, marks) {
 const cx = Object.freeze({
   ...registry, api: usedTable, invoke,
   get invocationOrigin() { return raw.invocation_origin() ?? null; },
+  invocationResultFits(result) {
+    return !!check(raw.invocation_result_fits(JSON.stringify(result, bigints) ?? "null"));
+  },
 });
 // What the files a module library links import through `luna:contract`.
 handle.glue = Object.freeze({

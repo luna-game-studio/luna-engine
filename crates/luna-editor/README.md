@@ -38,7 +38,8 @@ it with `invoke_async`. The dispatcher runs the action at the invoke boundary.
 
 `editor.actions` returns one page of the current session's invocation log. Start with `offset`
 0 and use the returned `next` as the next offset until it is null. `limit` defaults to 32 and
-accepts up to 64 entries. Large entries can shorten a page to fit the invoke result. Pass
+accepts up to 64 entries. Large entries can shorten a page to fit the invoke result. A tool
+submission whose action and inverse cannot fit a one-entry page returns `INVALID`. Pass
 `limit` 0 to read the invocation count in `total`. Each entry includes the tool's `source`,
 the dispatcher's `origin`, the runner's `frame` as a decimal string, and the Capability `id`
 and `args`, with `inverses` when available. A successful undo records the inverse as another
