@@ -1426,6 +1426,7 @@ struct Pipelines {
     raster_all: Render,
     resolve: Compute,
     pick: Compute,
+    highlight: Render,
     lighting: Compute,
     /// Lighting whose sun the scene's own shadow map can block.
     lighting_scene_shadowed: Compute,
@@ -2272,6 +2273,22 @@ impl Pipelines {
                     READ,
                     WRITE,
                 ],
+            )?,
+            highlight: render(
+                device,
+                v,
+                RenderDesc {
+                    shader: shaders::highlight,
+                    vertex: "fullscreen",
+                    fragment: Some("highlight"),
+                    stages: FS,
+                    kinds: &[sampled(SampleType::Uint), READ, READ],
+                    target: TextureFormat::Rgba16Float,
+                    depth: None,
+                    cull: CullMode::None,
+                    blend: BlendMode::PremultipliedAlpha,
+                    fragment_from: None,
+                },
             )?,
             lighting: compute(
                 device,
@@ -8402,6 +8419,25 @@ impl Gpu {
             }
         }
 
+        if self.instances.highlighted() && plan.lit() && !matches!(plan.of, ViewOf::Probe) {
+            let binder = binder.clone();
+            g.add_pass("highlight", PassKind::Render)
+                .texture(vis, Access::Sampled(FS))
+                .buffer(visible, Access::StorageRead(FS))
+                .buffer(instances, Access::StorageRead(FS))
+                .color_attachment(hdr, LoadOp::Load, StoreOp::Store)
+                .record(move |ctx| {
+                    let bindings = [
+                        tex(ctx, vis)?,
+                        BindingResource::whole(ctx.buffer(visible)),
+                        BindingResource::whole(ctx.buffer(instances)),
+                    ];
+                    ctx.push(Command::SetRenderPipeline(p.highlight.1));
+                    binder.bind(ctx, p.highlight.0, &bindings)?;
+                    ctx.push(fullscreen());
+                    Ok(())
+                });
+        }
         let [.., hdr, _] = slot(g, Slot::PostProcess, &mut targets, imports);
         if let ViewTarget::Probe(face) = plan.target {
             capture_passes(g, binder, p.probe_prefilter, probe_faces, hdr, face);

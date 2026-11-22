@@ -332,6 +332,42 @@ fn a_pick_returns_the_visible_entity_and_world_hit_on_the_next_frame() {
 }
 
 #[test]
+fn highlight_draws_a_colored_outline_without_painting_the_object_interior() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        let mut instance = None;
+        app.registry
+            .query::<(luna_ecs::Entity, &MeshInstance)>()
+            .for_each(&mut app.registry, |(entity, _)| instance = Some(entity));
+        let instance = instance.unwrap();
+        let colored = |pixel: &[u8]| pixel[0] > 170 && pixel[1] < 105 && pixel[2] > 150;
+        let count = |img: &Image| {
+            img.rgba
+                .chunks_exact(4)
+                .filter(|pixel| colored(pixel))
+                .count()
+        };
+        let before = count(&frame(&mut app));
+        app.registry.insert(
+            instance,
+            (Highlight {
+                color: [1.0, 0.0, 1.0, 1.0],
+            },),
+        );
+        app.update();
+        let drawn = frame(&mut app);
+        assert!(count(&drawn) > before + 8, "{backend:?}");
+        assert!(!colored(&drawn.pixel(SIZE / 2, SIZE / 2)), "{backend:?}");
+        app.registry.remove::<Highlight>(instance);
+        app.update();
+        assert!(count(&frame(&mut app)) <= before + 1, "{backend:?}");
+    }
+}
+
+#[test]
 fn render_stats_report_the_cull_counts_of_a_recent_frame_without_waiting_for_the_gpu() {
     let _gpu = one_at_a_time();
     for backend in backends() {

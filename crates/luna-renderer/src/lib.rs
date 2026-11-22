@@ -87,6 +87,11 @@ pub use ui::{
 pub const RENDERER: &str = "luna.renderer";
 
 component! {
+    /// Draws an outline at the silhouette of a visible instance.
+    pub struct Highlight { #[color(linear)] pub color: [f32; 4] }
+}
+
+component! {
     /// A perspective camera looking down its local -Z with vertical field of view `fov_y`
     /// (radians); views wider than 16:9 keep the horizontal field of view of 16:9 instead.
     /// Nonzero `active` marks a camera that renders: without `target` it is the main camera
@@ -1247,6 +1252,7 @@ impl Module for RendererModule {
         registry.register::<Camera>();
         registry.register::<RenderPick>();
         registry.register::<RenderPickResult>();
+        registry.register::<Highlight>();
         registry.register::<MeshInstance>();
         registry.register::<DirectionalLight>();
         registry.register::<PointLight>();

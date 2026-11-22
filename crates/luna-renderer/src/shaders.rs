@@ -213,6 +213,7 @@ struct Instance {
     mesh: u32,
     // TAKES_NO_DECAL when no decal paints the instance
     flags: u32,
+    highlight: vec4f,
 }
 
 const TAKES_NO_DECAL: u32 = 1u;
@@ -6483,6 +6484,44 @@ pub(crate) fn pick(v: Variant) -> Shader {
     variant(v, &[PRELUDE, PICK])
 }
 
+const HIGHLIGHT: &str = r#"
+@group(0) @binding(0) var visibility: texture_2d<u32>;
+@group(0) @binding(1) var<storage, read> visible: array<vec4u>;
+@group(0) @binding(2) var<storage, read> instances: array<Instance>;
+
+fn slot_at(point: vec2i) -> u32 {
+    if any(point < vec2i(0)) || any(point >= vec2i(textureDimensions(visibility))) {
+        return NO_TRIANGLE;
+    }
+    let triangle = textureLoad(visibility, point, 0).x;
+    if triangle == NO_TRIANGLE || triangle == DYNAMIC_MESH { return NO_TRIANGLE; }
+    return visible[triangle >> 7u].x;
+}
+
+@fragment
+fn highlight(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
+    let point = vec2i(pixel.xy);
+    let center = slot_at(point);
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let slot = slot_at(point + vec2i(x, y));
+            if slot != center && slot != NO_TRIANGLE {
+                let color = instances[slot].highlight;
+                if color.a > 0.0 {
+                    let alpha = clamp(color.a, 0.0, 1.0);
+                    return vec4f(color.rgb * alpha, alpha);
+                }
+            }
+        }
+    }
+    discard;
+}
+"#;
+
+pub(crate) fn highlight(v: Variant) -> Shader {
+    variant(v, &[PRELUDE, FULLSCREEN, HIGHLIGHT])
+}
+
 /// A shader that walks lights: its parts, then the light grid at `grid` and the binding after it.
 fn lit(v: Variant, parts: &[&str], grid: usize) -> Shader {
     let grid = light_grid(grid);
@@ -6645,6 +6684,7 @@ pub(crate) fn all(v: Variant) -> Vec<(&'static str, Shader)> {
         ("raster", raster(v)),
         ("resolve", resolve(v)),
         ("pick", pick(v)),
+        ("highlight", highlight(v)),
         ("lighting", lighting(v)),
         ("ao", ao(v)),
         ("ao_blur", ao_blur(v)),
