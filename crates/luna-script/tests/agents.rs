@@ -119,6 +119,224 @@ fn eval_passes_json_arguments_to_the_same_code() {
 }
 
 #[test]
+fn a_symbol_field_round_trips_as_text_through_script_eval() {
+    let mut app = eval_app();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    let value = eval(
+        &mut app,
+        r#"
+        import { Name } from "luna.scene";
+        const registry = luna.registry;
+        const entity = registry.spawn([[Name, { name: "north gate" }]]);
+        const before = registry.get(entity, Name).name;
+        registry.set(entity, Name, { name: "south gate" });
+        return [before, registry.get(entity, Name).name];
+        "#,
+    )
+    .unwrap();
+    assert_eq!(value["value"], json!(["north gate", "south gate"]));
+}
+
+#[test]
+fn the_registry_reads_hierarchy_and_edits_inline_and_spilled_tags() {
+    let mut app = eval_app();
+    app.add_module(luna_logic::LogicModule).unwrap();
+    let out = eval(
+        &mut app,
+        r#"
+        const r = luna.registry;
+        const root = r.spawn([]), a = r.spawn([]), b = r.spawn([]);
+        r.attach(a, root);
+        r.attach(b, root, a);
+        for (let i = 0; i < 17; i++) r.addTag(a, "status." + i);
+        const tags = ["status.0", "status.16", "status"].map(tag => r.hasTag(a, tag));
+        r.removeTag(a, "status.0");
+        r.removeTag(a, "not present");
+        return {
+          order: r.children(root)[0] === b && r.children(root)[1] === a,
+          parent: r.parent(a) === root,
+          noParent: r.parent(root) === undefined,
+          noChildren: r.children(a).length === 0,
+          tags, after: [r.hasTag(a, "status.0"), r.hasTag(a, "status.16")],
+        };
+        "#,
+    )
+    .unwrap();
+    assert_eq!(
+        out["value"],
+        json!({ "order": true, "parent": true, "noParent": true, "noChildren": true,
+                "tags": [true, true, false], "after": [false, true] })
+    );
+}
+
+#[test]
+fn records_use_symbol_names_while_chunk_columns_use_ids() {
+    let mut app = eval_app();
+    script(
+        &mut app,
+        "t.names",
+        "",
+        r#"
+        import { array, capability, channel, component, hint, singleton, system, u32 } from "luna";
+        const Named = component("t.names::Named", { names: hint(array(u32, 2), { symbol: true }) });
+        const Signal = channel("t.names::Signal", { name: hint(u32, { symbol: true }) });
+        const e = singleton("t.names");
+        export function load() {
+          let observed;
+          system({ name: "t.names.record", query: { read: [Named] }, writes: [Named], sends: [Signal],
+            run(r) {
+              observed = [typeof r.read(Named).names(0, 0), r.get(e, Named).names];
+              r.set(e, Named, { names: ["south gate", "storage room"] });
+              r.send(Signal, { name: "gate opened" });
+            },
+          });
+          capability({ id: "names.set", effects: "mutating", args: { name: "string" } },
+            (r, { name }) => r.insert(e, Named, { names: [name, ""] }));
+          capability({ id: "names.get", effects: "read_only" }, (r) => {
+            const ev = r.events(Signal);
+            return { current: r.get(e, Named).names, observed, event: ev.name(0) };
+          });
+        }
+        "#,
+    )
+    .unwrap();
+
+    app.invoke("names.set", json!({ "name": "north gate" }))
+        .unwrap();
+    app.update();
+    assert_eq!(
+        app.invoke("names.get", json!({})).unwrap(),
+        json!({
+            "current": ["south gate", "storage room"],
+            "observed": ["number", ["north gate", ""]],
+            "event": "gate opened"
+        })
+    );
+    let out = eval(
+        &mut app,
+        r#"return luna.registry.events("t.names::Signal").name(0);"#,
+    )
+    .unwrap();
+    assert_eq!(out["value"], "gate opened");
+}
+
+#[test]
+fn one_registry_function_runs_in_every_script_context() {
+    const EXERCISE: &str = r#"
+        function exercise(r) {
+          const before = r.get(root, N)?.x ?? 0;
+          const made = r.spawn([[N, { x: before }]]);
+          r.set(made, N, { y: 8 });
+          r.insert(root, N, { x: before + 1 });
+          r.set(root, N, { y: 9 });
+          r.send(Signal, { value: before + 1 });
+          const spare = r.spawn([]);
+          r.despawn(spare);
+          return { made, spare, seen: r.get(root, N)?.x ?? 0, events: r.events(Signal).len };
+        }
+    "#;
+    let main = r#"
+        import { api, capability, channel, component, entity, record, singleton, system, u32 } from "luna";
+        export const N = component("t.shared::N", { x: u32, y: u32 });
+        export const Signal = channel("t.shared::Signal", { value: u32 });
+        const Empty = record("t.shared.v1::Empty", {});
+        const Out = record("t.shared.v1::Out", { made: entity, spare: entity, seen: u32, events: u32 });
+        const Table = api("t.shared.v1", { minor: 0 }, {
+          run: { since: 0, thread: "exclusive", input: Empty, output: Out },
+        });
+        const root = singleton("t.shared");
+
+        EXERCISE
+
+        export function load() {
+          let duringSystem;
+          system({ name: "t.shared.update", stage: "first", writes: [N], readsEvents: [Signal], sends: [Signal],
+            run(r) { duringSystem = exercise(r); } });
+          api.provide(Table, { run: exercise });
+          capability({ id: "shared.run", effects: "mutating" }, exercise);
+          capability({ id: "shared.system", effects: "read_only" }, () => duringSystem);
+        }
+        "#.replace("EXERCISE", EXERCISE);
+    let tests = r#"
+            import { N, Signal } from "t.shared";
+            export function test_immediate(t) {
+              const r = t.registry;
+              const root = r.singleton("t.shared");
+              EXERCISE
+              const out = exercise(r);
+              t.equal([out.seen, out.events], [1, 1]);
+              t.equal(r.get(root, N), { x: 1, y: 9 });
+              t.equal(r.get(out.made, N), { x: 0, y: 8 });
+              t.equal(r.events(Signal).value(0), 1);
+              t.assert(!r.query().includes(out.spare));
+            }
+            "#
+    .replace("EXERCISE", EXERCISE);
+    let make_app = || {
+        let mut app = eval_app();
+        script(
+            &mut app,
+            "t.shared",
+            "provides.apis = { \"t.shared.v1\" = 0 }\n",
+            &main,
+        )
+        .unwrap();
+        app
+    };
+    let mut app = make_app();
+
+    // The same function writes both existing and newly spawned components. Its readback
+    // sees either the old state or the applied state according to the call's phase.
+    app.update();
+    let system = app.invoke("shared.system", json!({})).unwrap();
+    assert_eq!(
+        (system["seen"].as_u64(), system["events"].as_u64()),
+        (Some(0), Some(0))
+    );
+    let cap = app.invoke("shared.run", json!({})).unwrap();
+    assert_eq!(
+        (cap["seen"].as_u64(), cap["events"].as_u64()),
+        (Some(1), Some(1))
+    );
+    let out = eval_with(
+        &mut app,
+        &r#"
+        import { N, Signal } from "t.shared";
+        const r = luna.registry;
+        const root = r.singleton("t.shared");
+        EXERCISE
+        const api = luna.api("t.shared.v1").run({});
+        const immediate = exercise(r);
+        return {
+          state: r.get(root, N),
+          made: [...args.made, api.made, immediate.made].map(e => r.get(e, N)),
+          api: [api.seen, api.events],
+          eval: [immediate.seen, immediate.events],
+          values: Array.from({ length: r.events(Signal).len }, (_, i) => r.events(Signal).value(i)),
+          despawned: [...args.spares, api.spare, immediate.spare].every(e => !r.query().includes(e)),
+        };
+        "#.replace("EXERCISE", EXERCISE),
+        json!({ "args": { "made": [system["made"], cap["made"]], "spares": [system["spare"], cap["spare"]] } }),
+    )
+    .unwrap();
+    assert_eq!(
+        out["value"],
+        json!({
+          "state": { "x": 4, "y": 9 },
+          "made": [{ "x": 0, "y": 8 }, { "x": 1, "y": 8 }, { "x": 2, "y": 8 }, { "x": 3, "y": 8 }],
+          "api": [2, 2], "eval": [4, 4], "values": [1, 2, 3, 4], "despawned": true
+        })
+    );
+    let ran = luna_script::testing::run_script_tests(
+        make_app,
+        "t.shared",
+        [("main.test.js", tests.as_str())],
+    )
+    .unwrap();
+    assert_eq!(ran, luna_script::testing::backends().len());
+}
+
+#[test]
 fn eval_runs_a_serialized_function_with_luna_and_args() {
     let mut app = eval_app();
     for code in [
@@ -219,8 +437,8 @@ fn a_reads_all_system_runs_once_and_reads_data_registered_after_it() {
         export function load() {
           system({ name: "t.data.write", stage: "pre_update", writes: [N],
             blobWrites: [Bytes], sends: [Signal], run(cx) {
-              const e = cx.commands.spawn([[N, { value: 7 }]]);
-              cx.commands.setBlob(e, Bytes, new Uint8Array([42]));
+              const e = cx.spawn([[N, { value: 7 }]]);
+              cx.setBlob(e, Bytes, new Uint8Array([42]));
               cx.send(Signal, { code: 3 });
             }
           });

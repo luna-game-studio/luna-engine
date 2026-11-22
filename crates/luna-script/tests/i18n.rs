@@ -50,10 +50,10 @@ const MANIFEST: &str = "[module]\nname = \"game.hud\"\nversion = \"0.1.0\"\nscri
                         [requires]\n\"luna.i18n\" = \"*\"\n";
 
 const SCRIPT: &str = r#"
-import { blob, capability, component, f64, i18n, system, u32, utf8 } from "luna";
+import { blob, capability, component, f64, hint, i18n, system, u32, utf8 } from "luna";
 import { I18nSettings, LanguageChanged } from "luna.i18n";
 
-const Seen = component("game.hud::Seen", { next: f64, count: u32, to: u32 });
+const Seen = component("game.hud::Seen", { next: f64, count: u32, to: hint(u32, { symbol: true }) });
 const Menu = component("game.hud::Menu", { pick: u32, reached: u32, refused: u32 });
 const LINE = blob("game.hud::line");
 const SPECIAL = { "NaN": NaN, "Infinity": Infinity, "-Infinity": -Infinity, "-0": -0 };
@@ -76,17 +76,15 @@ export function load() {
       }
     } });
   // The HUD line is built in code, so it is built again on each LanguageChanged.
-  system({ name: "game.hud.rebuild", query: { write: [Seen] }, readsEvents: [LanguageChanged],
+  system({ name: "game.hud.rebuild", query: { read: [Seen] }, writes: [Seen], readsEvents: [LanguageChanged],
     blobWrites: [LINE], run(chunk) {
-      const s = chunk.write(Seen);
+      const s = chunk.read(Seen);
       for (let i = 0; i < chunk.len; i++) {
         const ev = chunk.events(LanguageChanged, s.next(i));
-        for (let k = 0; k < ev.len; k++) s.setTo(i, ev.to(k));
-        if (ev.len > 0) {
-          chunk.commands.setBlob(chunk.entity(i), LINE, utf8(i18n.text("game.hud.keys", { count: 3 })));
-        }
-        s.setCount(i, s.count(i) + ev.len);
-        s.setNext(i, ev.next);
+        if (ev.len === 0) continue;
+        const e = chunk.entity(i);
+        chunk.setBlob(e, LINE, utf8(i18n.text("game.hud.keys", { count: 3 })));
+        chunk.set(e, Seen, { to: ev.to(ev.len - 1), count: s.count(i) + ev.len, next: ev.next });
       }
     } });
 }

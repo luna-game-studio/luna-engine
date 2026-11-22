@@ -72,26 +72,26 @@ export function load() {
 
   capability({ id: "t.emit.boost", summary: "Boost.", args: { e: "entity", by: "number", hard: "boolean" } },
     (cx, { e, by, hard }) => {
-      const body = cx.registry.get(e, Body);
+      const body = cx.get(e, Body);
       if (!body) throw new Status("NOT_FOUND", `no body on ${e}`);
       if (by < 0) throw new RangeError(`boost ${by} below 0 (${hard})`);
-      cx.commands.insert(e, Body, { speed: clampSpeed(body.speed + by, LIMIT), live: hard });
+      cx.insert(e, Body, { speed: clampSpeed(body.speed + by, LIMIT), live: hard });
       return { speed: body.speed + by, hard };
     });
 
   capability({ id: "t.emit.adopt", summary: "Adopt.", args: { parent: "entity" } },
     (cx, { parent }) => {
-      const e = cx.commands.spawn([[Body, { speed: 2, pos: [1, 2, 3] }]]);
-      cx.commands.attach(e, parent);
-      cx.commands.detach(parent);
-      cx.commands.remove(parent, Body);
-      cx.commands.despawn(parent);
+      const e = cx.spawn([[Body, { speed: 2, pos: [1, 2, 3] }]]);
+      cx.attach(e, parent);
+      cx.detach(parent);
+      cx.remove(parent, Body);
+      cx.despawn(parent);
       return { e };
     });
 
   api.provide(EmitV1, {
     speed(cx, { e }) {
-      return { v: cx.registry.get(e, Body)?.speed ?? -1 };
+      return { v: cx.get(e, Body)?.speed ?? -1 };
     },
   });
 }

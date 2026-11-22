@@ -1,4 +1,54 @@
-use luna_ecs::{Registry, Symbol};
+use luna_ecs::{ChannelDesc, Component, Registry, Symbol, component};
+
+component! {
+    struct Names {
+        #[symbol] names: [u32; 2],
+        value: u32,
+    }
+}
+
+#[test]
+fn deferred_records_intern_names_and_patch_only_the_named_fields() {
+    let mut world = Registry::new();
+    let named = world.register::<Names>();
+    let e = world.spawn((Names {
+        names: [0, 0],
+        value: 7,
+    },));
+    let channel = world
+        .register_channel(ChannelDesc {
+            record: Names::descriptor(),
+            capacity: 4,
+            payload_bytes: 0,
+        })
+        .unwrap();
+    let mut cursor = world.channel_cursor(channel);
+    let mut cmds = world.commands();
+    let north = cmds.intern_when_applied("gate.north", None);
+    let south = cmds.intern_when_applied("gate.south", None);
+    let row: Vec<u8> = [north.0, south.0, 99]
+        .into_iter()
+        .flat_map(u32::to_ne_bytes)
+        .collect();
+    cmds.set_raw(e, named, &row, &[0]);
+    cmds.send_event(channel, &row, &[]);
+    assert_eq!(world.symbol("gate.north"), None);
+    cmds.apply(&mut world);
+
+    let names = world.get::<Names>(e).unwrap();
+    assert_eq!(names.value, 7);
+    assert_eq!(
+        names.names.map(|id| world.symbol_name(Symbol(id)).unwrap()),
+        ["gate.north", "gate.south"]
+    );
+    assert!(names.names[0] < names.names[1]);
+    let event = world.read_events(&mut cursor).unwrap().next().unwrap();
+    let expected: Vec<u8> = [names.names[0], names.names[1], 99]
+        .into_iter()
+        .flat_map(u32::to_ne_bytes)
+        .collect();
+    assert_eq!(event.record, expected);
+}
 
 #[test]
 fn symbols_are_numbered_in_first_interned_order_and_interning_again_returns_the_same_id() {

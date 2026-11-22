@@ -108,14 +108,14 @@ export function load() {
   }, (cx, { gain }) => {
     if (!(gain >= 0 && gain <= 0xffffffff)) throw new Status("INVALID", `gain ${gain} is not a u32`);
     remember(gain);
-    cx.commands.insert(input, Gain, { value: gain });
+    cx.insert(input, Gain, { value: gain });
     return { gain };
   });
 
   capability({
     id: "counter_js.gain.get", effects: "read_only",
     summary: "Reads the gain on the `example.counter_js` singleton (1 until it is set).",
-  }, (cx) => ({ gain: cx.registry.get(input, Gain)?.value ?? 1 }));
+  }, (cx) => ({ gain: cx.get(input, Gain)?.value ?? 1 }));
 
   capability({
     id: "counter_js.gains", effects: "read_only",
@@ -166,7 +166,7 @@ export function scaled(e, value, gain) {
 
 /** Spawns a counter at 0; returns its entity. */
 function spawnCounter(cx) {
-  return cx.commands.spawn([[Counter, { value: 0 }], [Scaled, { value: 0 }]]);
+  return cx.spawn([[Counter, { value: 0 }], [Scaled, { value: 0 }]]);
 }
 
 /** `a + b`, read after `relay(a)` has entered `scaled` with arguments of its own. */

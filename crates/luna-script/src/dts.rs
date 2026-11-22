@@ -41,8 +41,12 @@ fn scalar(kind: &str) -> &'static str {
 }
 
 /// A field's value type: a scalar or a tuple of `count` of them.
-fn value(f: &Value) -> String {
-    let t = scalar(f["kind"].as_str().unwrap_or_default());
+fn value(f: &Value, symbol_names: bool) -> String {
+    let t = if symbol_names && f["hint"]["symbol"] == true {
+        "string"
+    } else {
+        scalar(f["kind"].as_str().unwrap_or_default())
+    };
     match f["count"].as_u64().unwrap_or(1) {
         1 => t.to_string(),
         n => format!("[{}]", vec![t; n as usize].join(", ")),
@@ -56,7 +60,13 @@ fn fields(desc: &Value) -> impl Iterator<Item = &Value> {
 /// A layout's records as an object type on one line: `{ hp: number; pos: [number, number] }`.
 fn record(desc: &Value) -> String {
     let fs: Vec<String> = fields(desc)
-        .map(|f| format!("{}: {}", f["name"].as_str().unwrap_or_default(), value(f)))
+        .map(|f| {
+            format!(
+                "{}: {}",
+                f["name"].as_str().unwrap_or_default(),
+                value(f, false)
+            )
+        })
         .collect();
     if fs.is_empty() {
         "{}".into()
@@ -72,7 +82,7 @@ fn interface(name: &str, desc: &Value) -> String {
         s += &format!(
             "  {}: {};\n",
             f["name"].as_str().unwrap_or_default(),
-            value(f)
+            value(f, true)
         );
     }
     s + "}\n"

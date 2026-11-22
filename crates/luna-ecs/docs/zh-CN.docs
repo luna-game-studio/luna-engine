@@ -18,8 +18,8 @@ details = '''
 实体在层级中的链接。只有 `Registry::attach`、`Registry::detach`、`Registry::move_before` 和销毁实体会改变它们，查询不能写入它们。
 '''
 examples.1.title = "让一个实体成为另一个实体的最后一个子实体，再把它移出来"
-examples.2.title = "沿 Hierarchy 遍历，按顺序列出实体的子实体"
-source = "077f9fa2dfc5830a"
+examples.2.title = "按同级顺序列出实体的子实体"
+source = "80454ed6fca9b50e"
 
 ["luna-ecs::Prefab"]
 summary = "标记预制体中的实体：查询会跳过它，除非查询中写明了 `Prefab`。"

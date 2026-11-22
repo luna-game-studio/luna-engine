@@ -21,7 +21,7 @@ each hit is recorded.
    repeating `luna-logic::Timer` (its period is the hit interval), and a child with the zone's shape
    blob.
 2. Give each target a `Health`, a body and the `combat.damageable` tag in its `luna-logic::Tags`
-   (the symbol `luna.registry.symbol("combat.damageable")` returns in `script.eval`).
+   (call `luna.registry.addTag(entity, "combat.damageable")` in `script.eval`).
 3. Step the simulation: targets inside lose `damage` health each time the timer fires, and
    `luna-example-gameplay::HitEvent` records each hit (read it with
    `luna.registry.events(HitEvent, since)` in `script.eval`).

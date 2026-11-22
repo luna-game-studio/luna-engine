@@ -15,12 +15,12 @@ refs = [
 
 A laid-out UI tree an agent can inspect and click.
 
-1. In `script.eval`, spawn an entity with `luna-ui::UiKind` (the kind's symbol,
-   `luna.registry.symbol("button")`) and attach it under a node with `luna.registry.attach`; the
+1. In `script.eval`, spawn an entity with `luna-ui::UiKind` (the kind's name,
+   `"button"`) and attach it under a node with `luna.registry.attach`; the
    next frame makes it a node of that kind with its components.
 2. Change props with `luna.registry.set` on its `luna-ui::*` components (`UiPlace`, `UiCanvas`,
    ...); move nodes with `luna.registry.attach` and `luna.registry.detach`.
-3. Read the tree by walking `Hierarchy` from `luna.registry.query(UiRoot, UiNode)` and the laid-out
+3. Read the tree with `luna.registry.children` from `luna.registry.query(UiRoot, UiNode)` and the laid-out
    rects from `luna-ui::UiRect`; `ui.layout.explain` says why a node got its size.
 4. Click with `ui.input.click` and read the resulting events with
    `luna.registry.events(UiEvent, since)`.
@@ -31,7 +31,7 @@ A laid-out UI tree an agent can inspect and click.
 import { UiKind, UiNode, UiPlace, UiRoot } from "luna.ui";
 const screen = luna.registry.query(UiRoot, UiNode)[0];
 const button = luna.registry.spawn([
-  [UiKind, { kind: luna.registry.symbol("button") }],
+  [UiKind, { kind: "button" }],
   [UiPlace, { offsets: [10, 10, 130, 40] }],
 ]);
 luna.registry.attach(button, screen);

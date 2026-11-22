@@ -658,13 +658,13 @@ impl Body<'_> {
         }
     }
 
-    /// `chunk.get(e, G)` or `cx.registry.get(e, G)`.
+    /// `chunk.get(e, G)` or `cx.get(e, G)`.
     fn get_call(&mut self) -> Option<String> {
         let g = self.get?;
         let e = self.entity();
         let name = layout_const(&self.layouts[g]);
         Some(match self.kind {
-            Role::Capability => format!("cx.registry.get({e}, {name})"),
+            Role::Capability => format!("cx.get({e}, {name})"),
             _ => format!("chunk.get({e}, {name})"),
         })
     }
@@ -1641,8 +1641,8 @@ impl Body<'_> {
         let g = self.get.expect("a layout to get");
         let name = layout_const(&self.layouts[g]);
         let cmds = match self.kind {
-            Role::Capability => "cx.commands",
-            _ => "chunk.commands",
+            Role::Capability => "cx",
+            _ => "chunk",
         };
         let e = self.entity();
         // A system despawns or detaches only what its declaration lets it touch.
@@ -2050,7 +2050,7 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
                     Some(g) => {
                         let gl = &layouts[g];
                         let whole = gl.fields.iter().all(|f| f.count == 1);
-                        let get = format!("cx.registry.get(e, {})", layout_const(gl));
+                        let get = format!("cx.get(e, {})", layout_const(gl));
                         if whole {
                             body.line(&format!("const found = {get};"));
                             body.line(

@@ -1,7 +1,7 @@
 import { blob, capability, component, entity, fromUtf8, math, system, utf8 } from "luna";
 import type { ComponentHandle, Entity, EvalLuna, EvalRegistry, FieldDesc, RegistryReader } from "luna";
 import { Asset } from "luna.assets";
-import { Disabled, Hierarchy, InvokeResult, Prefab, ProjectFileChanged } from "luna.core";
+import { Disabled, InvokeResult, Prefab, ProjectFileChanged } from "luna.core";
 import { AssetId, Name } from "luna.scene";
 import { UiCanvas, UiColorRect, UiEvent, UiKind, UiLabel, UiPlace, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
 
@@ -91,13 +91,12 @@ interface FrameResult {
 }
 
 function nameOf(registry: RegistryReader, e: Entity): string | undefined {
-    const name = registry.get(e, Name);
-    return name ? registry.symbolName(name.name) : undefined;
+    return registry.get(e, Name)?.name;
 }
 
 function underPanel(registry: RegistryReader, e: Entity, panel: Entity): boolean {
-    for (let parent = registry.get(e, Hierarchy)?.parent; parent;
-        parent = registry.get(parent, Hierarchy)?.parent) {
+    for (let parent = registry.parent(e); parent;
+        parent = registry.parent(parent)) {
         if (parent === panel) return true;
     }
     return false;
@@ -116,12 +115,12 @@ function assetText(id: bigint): string {
 function sceneRows(registry: RegistryReader): SceneRow[] {
     const roots = new Set(registry.query(AssetId).filter((e) => {
         const asset = registry.get(e, Asset);
-        return !asset || registry.symbolName(asset.kind) === "scene";
+        return !asset || asset.kind === "scene";
     }));
     const rows: SceneRow[] = [];
     for (const root of [...roots].sort((a, b) => a - b)) {
-        let parent = registry.get(root, Hierarchy)?.parent;
-        while (parent && !roots.has(parent)) parent = registry.get(parent, Hierarchy)?.parent;
+        let parent = registry.parent(root);
+        while (parent && !roots.has(parent)) parent = registry.parent(parent);
         if (parent) continue;
         const stack = [{ entity: root, depth: 0, root, asset: "", namePath: "" }];
         while (stack.length) {
@@ -136,16 +135,13 @@ function sceneRows(registry: RegistryReader): SceneRow[] {
                 row.namePath = row.namePath === "root" ? name : row.namePath + "/" + name;
             }
             rows.push({ ...row, name });
-            const children: Entity[] = [];
-            for (let child = registry.get(row.entity, Hierarchy)?.first_child;
-                child; child = registry.get(child, Hierarchy)?.next_sibling) children.push(child);
-            for (const entity of children.reverse()) stack.push({ ...row, entity, depth: row.depth + 1 });
+            for (const entity of registry.children(row.entity).reverse()) stack.push({ ...row, entity, depth: row.depth + 1 });
         }
     }
     return rows;
 }
 
-type Scalar = number | boolean | bigint;
+type Scalar = number | boolean | bigint | string;
 type Value = Scalar | Scalar[];
 
 function fieldsOf(registry: RegistryReader, e: Entity) {
@@ -206,7 +202,6 @@ function fieldText(registry: RegistryReader, field: FieldDesc, value: Value): st
             const name = nameOf(registry, Number(v));
             return name ? name + " #" + v : String(v);
         }
-        if (hint && "symbol" in hint) return registry.symbolName(Number(v));
         if (hint && "values" in hint) {
             return Object.keys(hint.values).find((key) => BigInt(hint.values[key]) === BigInt(v)) ?? String(v);
         }
@@ -254,7 +249,7 @@ function readField(registry: EvalRegistry, field: FieldDesc, input: string): Val
             if (matches.length === 1) return matches[0];
             throw new Error("Enter a unique entity name or its id.");
         }
-        if (hint && "symbol" in hint) return text ? registry.symbol(text) : 0;
+        if (hint && "symbol" in hint) return text;
         if (field.kind === "bool") {
             if (text === "true" || text === "false") return text === "true";
             throw new Error("Enter true or false.");
@@ -295,8 +290,8 @@ const runFrame = (luna: EvalLuna, args: Frame): FrameResult | undefined => {
     const selection = registry.handle(selectionName) as ComponentHandle<Selection>;
     const text = blob("luna-ui::text");
     const panel = args.panel || registry.spawn([
-            [Name, { name: registry.symbol(panelName) }],
-            [UiKind, { kind: registry.symbol("window") }],
+            [Name, { name: panelName }],
+            [UiKind, { kind: "window" }],
             [UiWindow, { position: [32, 52], size: [696, 514] }],
             [selection, { entity: 0 }],
     ]);
@@ -312,8 +307,8 @@ const runFrame = (luna: EvalLuna, args: Frame): FrameResult | undefined => {
     const add = (name: string, kind: string, label: string, offsets: number[],
         parent = panel, parts: [ComponentHandle, object][] = []) => {
         const widget = registry.spawn([
-            [Name, { name: registry.symbol(prefix + name) }],
-            [UiKind, { kind: registry.symbol(kind) }],
+            [Name, { name: prefix + name }],
+            [UiKind, { kind }],
             [UiPlace, { offsets }],
             ...parts,
         ]);
@@ -414,7 +409,7 @@ const runFrame = (luna: EvalLuna, args: Frame): FrameResult | undefined => {
     };
     if (args.select !== undefined || args.inspect) {
         for (const e of widgets.values()) {
-            if (registry.get(e, Hierarchy)?.parent === properties) registry.despawn(e);
+            if (registry.parent(e) === properties) registry.despawn(e);
         }
         let top = 0;
         for (const { handle, value } of describe(selected)) {
@@ -475,6 +470,7 @@ const runFrame = (luna: EvalLuna, args: Frame): FrameResult | undefined => {
         const { entity, component, field: name } = change;
         const { handle, field, current } = readChange(change);
         const decode = (value: string) => {
+            if (field.hint && "symbol" in field.hint) return value;
             if (field.kind === "bool") return value === "true";
             if (field.kind === "u64" || field.kind === "i64") return BigInt(value);
             return Number(value);
@@ -583,7 +579,7 @@ const runFrame = (luna: EvalLuna, args: Frame): FrameResult | undefined => {
 const code = `
 import { blob, fromUtf8, math, utf8 } from "luna";
 import { Asset } from "luna.assets";
-import { Disabled, Hierarchy, Prefab } from "luna.core";
+import { Disabled, Prefab } from "luna.core";
 import { AssetId, Name } from "luna.scene";
 import { UiCanvas, UiColorRect, UiKind, UiLabel, UiPlace, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
 const panelName = ${JSON.stringify(panelName)};
@@ -631,7 +627,7 @@ export function load(): void {
         const files = registry.events(ProjectFileChanged, panel ? fileSince : 0);
         fileSince = files.next;
         for (let i = 0; panel && i < files.len; i++) {
-            if (registry.symbolName(files.author(i)) !== "luna.editor") frame.filesChanged = true;
+            if (files.author(i) !== "luna.editor") frame.filesChanged = true;
         }
         const rows = sceneRows(registry);
         const selectionValues = (entity: Entity) => {
@@ -696,7 +692,7 @@ export function load(): void {
                     else frame.hide = true;
                 }
                 if (!source) continue;
-                const parent: Entity | undefined = registry.get(source, Hierarchy)?.parent;
+                const parent: Entity | undefined = registry.parent(source);
                 const widget = nameOf(registry, source);
                 const inspectorField = parent && nameOf(registry, parent) === prefix + "properties_content" &&
                     underPanel(registry, parent, panel) && widget?.startsWith(prefix + "field.");

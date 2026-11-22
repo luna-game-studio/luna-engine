@@ -30,7 +30,7 @@ provides.apis = { "layout_test.callbacks.v1" = 0 }
 "luna.ui" = "*"
 "#,
         r#"
-import { api, array, bool, capability, entity, f32, record, symbol, u32 } from "luna";
+import { api, array, bool, capability, entity, f32, record, u32 } from "luna";
 import { UiArranger, UiArrangerDef, UiKind, UiMeasureDef } from "luna.ui";
 
 const V2 = array(f32, 2);
@@ -67,13 +67,13 @@ export function load() {
         id: "layout_test.bind", effects: "mutating", summary: "Assigns the script's layout.",
         args: { parent: "entity", child: "entity" },
     }, (cx, { parent, child }) => {
-        const kind = symbol("layout_test.measured");
-        const arranger = symbol("layout_test.row");
-        const table = symbol(callbacks.name);
-        cx.commands.spawn([[UiMeasureDef, { kind, api: table, entry: 0, height_for_width: false }]]);
-        cx.commands.spawn([[UiArrangerDef, { arranger, api: table, measure: 1, slot: 2 }]]);
-        cx.commands.insert(parent, UiArranger, { arranger });
-        cx.commands.insert(child, UiKind, { kind });
+        const kind = "layout_test.measured";
+        const arranger = "layout_test.row";
+        const table = callbacks.name;
+        cx.spawn([[UiMeasureDef, { kind, api: table, entry: 0, height_for_width: false }]]);
+        cx.spawn([[UiArrangerDef, { arranger, api: table, measure: 1, slot: 2 }]]);
+        cx.insert(parent, UiArranger, { arranger });
+        cx.insert(child, UiKind, { kind });
     });
 }
 "#,
