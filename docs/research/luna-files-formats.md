@@ -167,7 +167,7 @@ One data model for every candidate (derived; the design ticket decides the detai
 | Feature tags | a `when.<tag>` table inside the section it overrides: `[importer."luna.render_import.image".when.web]` |
 | Comments | `#` in TOML and YAML, `//` in JSONC |
 
-### 4.1 Project (`examples/demo/assets/project.luna`)
+### 4.1 Project (`examples/fps-and-replay/assets/project.luna`)
 
 TOML:
 

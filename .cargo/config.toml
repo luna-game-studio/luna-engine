@@ -1,5 +1,5 @@
 # The whole workspace with every crate's Vulkan feature on, so each GPU test runs once, on the
 # WebGPU paths and on Vulkan. A plain `cargo test --workspace` leaves the Vulkan backend out.
 [alias]
-test-all = "test --workspace --features luna-rhi/vulkan,luna-renderer/vulkan,luna-ui/vulkan,luna-physics-hair/vulkan,luna/vulkan,luna-demo/vulkan"
-clippy-all = "clippy --workspace --all-targets --features luna-rhi/vulkan,luna-renderer/vulkan,luna-ui/vulkan,luna-physics-hair/vulkan,luna/vulkan,luna-demo/vulkan"
+test-all = "test --workspace --features luna-rhi/vulkan,luna-renderer/vulkan,luna-ui/vulkan,luna-physics-hair/vulkan,luna/vulkan,fps-and-replay/vulkan"
+clippy-all = "clippy --workspace --all-targets --features luna-rhi/vulkan,luna-renderer/vulkan,luna-ui/vulkan,luna-physics-hair/vulkan,luna/vulkan,fps-and-replay/vulkan"

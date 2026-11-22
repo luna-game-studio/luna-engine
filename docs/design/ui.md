@@ -772,7 +772,7 @@ Ids follow `docs/design/mcp.md` (`ui.<verb>` or `ui.<group>.<verb>`); keywords i
 
 **As built (S9), the move to `script.eval`.** `ui.tree.get`, `ui.get`, `ui.set`, `ui.spawn`, `ui.parent.set` and `ui.event.read` are deprecated: eval reads and writes the node's components with `luna.registry`, walks the tree through `luna-ecs::Hierarchy` from `query(UiRoot, UiNode)`, reads `UiEvent` with `luna.registry.events`, and spawns a node as an entity with `UiKind` (the kind's symbol) attached under its parent, which becomes a node of that kind at the next frame. `ui.screenshot`, `ui.input.click`, `ui.layout.explain` and `ui.stats` stay (`docs/design/scripting.md` §8.5).
 
-**As built (S10).** The six deprecated `ui.*` capabilities are gone, with their doc entries; their eval examples are on `luna-ui::UiRoot` (the tree walk), `UiRect` (reading a node), `UiCanvas` (setting fields), `UiKind` (spawning), `UiNode` (attaching) and `UiEvent` (the event log), and `op.ui.build` is written as eval. The table above is history. C `luna_ui_spawn` keeps its `props_json` and calls `luna_ui::spawn` and `luna_ui::set_props(registry, node, props)` (fields per component short name; optional components added with defaults; outputs refused), which hold what the capability did. The demo's panel test drives the panel through `script.eval` (`examples/demo/tests/ui_panel.rs`). Tests: `props_refuse_outputs_and_tree_links_but_take_node_flags` (`tests/caps.rs`), `attaching_places_the_node_before_a_sibling_and_keeps_the_others_in_order` (`tests/tree.rs`), `a_roots_draw_list_and_its_batches_are_registry_data` (`tests/draw.rs`).
+**As built (S10).** The six deprecated `ui.*` capabilities are gone, with their doc entries; their eval examples are on `luna-ui::UiRoot` (the tree walk), `UiRect` (reading a node), `UiCanvas` (setting fields), `UiKind` (spawning), `UiNode` (attaching) and `UiEvent` (the event log), and `op.ui.build` is written as eval. The table above is history. C `luna_ui_spawn` keeps its `props_json` and calls `luna_ui::spawn` and `luna_ui::set_props(registry, node, props)` (fields per component short name; optional components added with defaults; outputs refused), which hold what the capability did. The demo's panel test drives the panel through `script.eval` (`examples/fps-and-replay/tests/ui_panel.rs`). Tests: `props_refuse_outputs_and_tree_links_but_take_node_flags` (`tests/caps.rs`), `attaching_places_the_node_before_a_sibling_and_keeps_the_others_in_order` (`tests/tree.rs`), `a_roots_draw_list_and_its_batches_are_registry_data` (`tests/draw.rs`).
 
 ### 11.2 C API
 
@@ -847,7 +847,7 @@ The test asserts the met budgets at their values and the cold build and resize a
 
 What is left: the cold build is now spread over many phases of 1–5 ms (measuring 9 000 texts ~8 ms, painting ~11 ms of which ~4 ms is serial pool insertion, spawning, the line edit sync, style resolution, the walk); the next step down is keeping a node's measured lines for its first paint and smaller per-node draw state (a label's relocation record is ~1.5 KB).
 
-The **demo panel** is the `demo.ui` module of luna-demo (`examples/demo/src/ui.rs`).
+The **demo panel** is the `demo.ui` module of fps-and-replay (`examples/fps-and-replay/src/ui.rs`).
 It uses a panel container along the right edge and a scroll container over an `hflow`.
 Sections stack in a narrow panel and sit side by side in a wider one. The `DemoUi`
 singleton component names the widgets for tools. Native and web load the same basic
@@ -908,7 +908,7 @@ Slice ids follow INV §16, re-cut for luna: U2a, U3a, U3b, U3c, U8a, U8b and U41
 | U37 | Graph connections, selection, frames | connections and AA curves, drag-to-connect with event order, hover, keyboard connecting, box selection, frames with autoshrink, minimap, deterministic arrange | U36, U11 | luna-ui (widgets/graph*.rs) | none; INV §11.3 tables | event-order tests |
 | U38 | Colour editor | colour maths, modes, picker shapes, swatches and recents, hex field, eyedropper, colour button with popup | U16, U21, U12, U3 | luna-ui (widgets/color*.rs) | `test_color_picker.cpp:48-59` | oracles; goldens per shape |
 | U39 | File dialog | filesystem access over luna-platform IO, listing, filters, sorting, modes, validation, history, favourites, options, shortcuts; optional native mode via rfd | U22, U23, U25, U0 | luna-ui (widgets/file_dialog.rs), luna-platform | none; INV §6.10 | scenario tests on a temp directory |
-| U41 | UI demo, benchmark, browser smoke | UI panel in luna-demo (native and web) driven over MCP, `ui_bench` scene and budgets (§12), `browser_smoke.py` UI checks | U15, U16, U17, U21 | luna-demo, tools, luna-ui (benches/) | — | budgets met; browser smoke ok |
+| U41 | UI demo, benchmark, browser smoke | UI panel in fps-and-replay (native and web) driven over MCP, `ui_bench` scene and budgets (§12), `browser_smoke.py` UI checks | U15, U16, U17, U21 | fps-and-replay, tools, luna-ui (benches/) | — | budgets met; browser smoke ok |
 
 ### 13.1 Critical path and parallel batches
 

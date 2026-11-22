@@ -37,7 +37,7 @@ fn build_and_install() -> PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     let dst = dir.join(format!("jump.{}", std::env::consts::DLL_EXTENSION));
     std::fs::copy(built, &dst).unwrap();
-    let manifest = workspace.join("examples/hot-jump/luna.module");
+    let manifest = workspace.join("fixtures/hot-jump/luna.module");
     std::fs::copy(manifest, dir.join("luna.module")).unwrap();
     dst
 }

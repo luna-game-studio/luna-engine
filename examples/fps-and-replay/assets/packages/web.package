@@ -1,0 +1,15 @@
+# The demo's web build: one pack the page fetches, cooked with the tags `web` and `release`.
+# The main scene and everything it references are always in it.
+[package]
+platform = "web"
+profile = "release"
+tags = ["fixture"]
+# Fonts and the video are named by path from code, so no scene references them.
+include_paths = ["fonts/**", "video/**"]
+languages = ["en", "zh-CN"]
+docs = ["en", "zh-CN"]
+output = "../web/pkg/demo.lpk"
+
+# The web build's image defaults, in place of the project's.
+[importer."luna.render_import.image"]
+ImageImport = { max_size = 1024 }

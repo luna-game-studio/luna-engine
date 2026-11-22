@@ -57,7 +57,7 @@ The rest of F6's and F15's translation tests keep their names. The tests whose f
 
 `crates/luna-i18n/tests/tables.rs`: `a_table_named_zh_or_zh_cn_is_refused_naming_zh_hans` (*since #457* `a_table_named_zh_or_zh_hans_is_refused_naming_zh_cn`). L1's `a_posix_tag_is_refused_naming_its_bcp47_form` keeps its name, and its file name's message becomes `strings/zh_CN.strings: write the language as zh-CN`. `set_language("zh_CN")` keeps L1's message.
 
-`examples/demo/tests/demo.rs`: `延迟渲染` still reaches `op.render.deferred` through its translation, now read from `crates/luna-renderer/docs/zh-CN.docs`.
+`examples/fps-and-replay/tests/demo.rs`: `延迟渲染` still reaches `op.render.deferred` through its translation, now read from `crates/luna-renderer/docs/zh-CN.docs`.
 
 ## Contents
 
@@ -93,14 +93,14 @@ No prose is written.
 - `luna-i18n` (`src/table.rs`, `tests/tables.rs`)
 - the modules with F6's translations: their `docs()` lists, their `zh-CN.docs` (new) and their `*.zh-Hans.md` (deleted)
 - `docs/guides/gameplay.md`: the gameplay module's `docs()` lists its table, and the paragraph on its docs describes the table instead of `damage_zone.zh-Hans.md`
-- `examples/demo/tests/demo.rs`
+- `examples/fps-and-replay/tests/demo.rs`
 
 ## Done when
 
 - Every test above passes, and `check_docs` passes for every module.
 - No translation file is left: `git ls-files '*.zh-Hans.md'` prints nothing.
 - F6's 22 translations are served from the tables with the summaries and keywords they had, and are reported `partial` as before.
-- The golden query `延迟渲染` passes, and the first docs search stays within 10 ms (`examples/demo/tests/docs_cost.rs`, Intel Core i5-14490F), with the measurement recorded on the ticket.
+- The golden query `延迟渲染` passes, and the first docs search stays within 10 ms (`examples/fps-and-replay/tests/docs_cost.rs`, Intel Core i5-14490F), with the measurement recorded on the ticket.
 - `cargo test --workspace`, clippy and fmt are clean.
 
 ## Depends on

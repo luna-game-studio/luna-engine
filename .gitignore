@@ -1,9 +1,9 @@
 /.pi
 /target
 /.claude/
-/examples/demo/web/pkg
+/examples/fps-and-replay/web/pkg
 __pycache__/
-/examples/demo/web/docs
+/examples/fps-and-replay/web/docs
 .luna-cache/
 # What `luna-module build --web` generates for a project's web build.
 linked-modules/

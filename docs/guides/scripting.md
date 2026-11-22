@@ -360,7 +360,7 @@ A game writes the same files from its own App with `luna_script::declarations(&m
 
 ## 15. Gameplay in JavaScript
 
-The gameplay guide's damage zone is written as a script module too: `examples/gameplay/scripts/combat/` registers the Rust module's contract under the same names and runs the same two fixed-stage systems, and the gameplay behaviour test passes with it on every built backend, as it does with the Rust module, the hot module, the C program and an agent ([gameplay.md](gameplay.md) §6).
+The gameplay guide's damage zone is written as a script module too: `fixtures/gameplay/scripts/combat/` registers the Rust module's contract under the same names and runs the same two fixed-stage systems, and the gameplay behaviour test passes with it on every built backend, as it does with the Rust module, the hot module, the C program and an agent ([gameplay.md](gameplay.md) §6).
 
 ## 16. Compiled modules
 
@@ -405,7 +405,7 @@ form = "interpreted"
 ```
 
 `luna-module build --release` builds shared libraries. A game with modules of its own can
-run the same tool from its binary through `luna::module_tool`, as in `luna-demo module build`.
+run the same tool from its binary through `luna::module_tool`, as in `fps-and-replay module build`.
 The tool loads the project headless, writes JSON contract files and builds providers before
 modules that import them. A script-only module builds from a generated crate under
 `.luna-cache/modules/`. A mixed module builds from its own crate. Libraries go to

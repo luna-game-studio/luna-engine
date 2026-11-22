@@ -53,7 +53,7 @@ Today luna-ui translates a label by looking its exact English text up in catalog
 
 ### 2.2 A message
 
-The demo's English table, `examples/demo/assets/strings/en.strings` (excerpt; the texts are today's literals in `examples/demo/src/ui.rs`, the line of each in §13):
+The demo's English table, `examples/fps-and-replay/assets/strings/en.strings` (excerpt; the texts are today's literals in `examples/fps-and-replay/src/ui.rs`, the line of each in §13):
 
 ```toml
 # The demo's text in English, the source of every other language.
@@ -103,7 +103,7 @@ text = "简体中文"
 description = "Simplified Chinese in its own words, in the language menu. Every language keeps it."
 ```
 
-`examples/demo/assets/strings/zh-CN.strings` (the `source` values are each message's real hash, §2.5):
+`examples/fps-and-replay/assets/strings/zh-CN.strings` (the `source` values are each message's real hash, §2.5):
 
 ```toml
 # 演示的简体中文文本。
@@ -643,7 +643,7 @@ zh-CN = ["@fonts/NotoSansSC-Regular.ttf"]
 
 - `platform.title.set` takes `{ "title": "luna demo" }` as today, or `{ "key": "demo.title", "args": {…} }` (`luna-platform-module/src/lib.rs:219-231`, the descriptor at `:997-1015`); `platform.get` returns the shown title (`:206-217`).
 - Rust: `luna_platform_module::set_title(&mut Registry, impl Into<luna_i18n::Text>)`. A message title is resolved again on `LanguageChanged`.
-- In the browser `luna_platform::set_title` already sets `document.title` (`luna-platform/src/app.rs:24-32`), so the page title follows. The page's `<title>` in `examples/demo/web/index.html:6` shows until the module starts, and its help line (`:16`) is the page's, outside the game, and stays English.
+- In the browser `luna_platform::set_title` already sets `document.title` (`luna-platform/src/app.rs:24-32`), so the page title follows. The page's `<title>` in `examples/fps-and-replay/web/index.html:6` shows until the module starts, and its help line (`:16`) is the page's, outside the game, and stays English.
 
 ## 10. Checks
 
@@ -727,9 +727,9 @@ output = "../web/pkg/demo.lpk"
 
 ## 13. The demo
 
-The demo is the first game in two languages (decision 11). Its 99 sites (TEXT §8) become `demo.*` messages in `examples/demo/assets/strings/`; it starts in the player's language and gets a language menu.
+The demo is the first game in two languages (decision 11). Its 99 sites (TEXT §8) become `demo.*` messages in `examples/fps-and-replay/assets/strings/`; it starts in the player's language and gets a language menu.
 
-| Site (`examples/demo/src/ui.rs`) | Today | Becomes |
+| Site (`examples/fps-and-replay/src/ui.rs`) | Today | Becomes |
 |---|---|---|
 | panel title `:196` | `add_text(…, "luna UI")` | `msg("demo.panel.title")` |
 | 8 tab pages `:209-223` | `page(registry, tabs, "Controls")`, which writes `NAME_BLOB` | the page's `UiText.key` (`demo.tab.controls`, …) |
@@ -746,22 +746,22 @@ The demo is the first game in two languages (decision 11). Its 99 sites (TEXT §
 
 - **The language menu**: an option button under the panel title (`demo.language.label`, `Language` / `语言`) listing each listed language by its own name (`demo.language.en` = `English`, `demo.language.zh-CN` = `简体中文`, kept in every table), writing `I18nSettings` when chosen.
 - **The Chinese wording** of all 93 texts and luna-ui's drawn strings was written for this design's measurement (193 distinct hanzi for the demo, 273 with luna-ui's, §14); the tables take it.
-- **The font**: `examples/demo/assets/fonts/NotoSansSC-Regular.ttf` (SIL OFL, with its licence file as Inter's): Noto Sans SC's Regular instance cut once, outside the repository, to GB 2312 and the base set, 2,174,412 bytes as TrueType (978,768 as WOFF2, which the importer also reads; §19 weighs the smaller cut). The packs cut it again to about 110 KB (§14). `[fonts] zh-CN` names it.
+- **The font**: `examples/fps-and-replay/assets/fonts/NotoSansSC-Regular.ttf` (SIL OFL, with its licence file as Inter's): Noto Sans SC's Regular instance cut once, outside the repository, to GB 2312 and the base set, 2,174,412 bytes as TrueType (978,768 as WOFF2, which the importer also reads; §19 weighs the smaller cut). The packs cut it again to about 110 KB (§14). `[fonts] zh-CN` names it.
 - **Screenshots**: the demo's tests take the panel in English, in Chinese and in `en-XA`, attached to the ticket of the slice that ships them.
 
 ### 13.1 As built (L7)
 
-`examples/demo` (#454), where the text above is less precise or differs:
+`examples/fps-and-replay` (#454), where the text above is less precise or differs:
 
 - **94 messages**: TEXT's 93 texts with the per-word flow buttons as one message (`demo.containers.flow`), plus the language menu's label (`demo.language`) and its two names, and the window title. `text` is reserved as an id part (§5.7), so the Text tab is `demo.tab.texts`, its sections `demo.texts.*`, and the rich texts `demo.rich_text` and `demo.rich_table` (the table and effects, whose words are translated and whose tags and numbers are kept). A section title is the parent of its section's messages where that reads well (`demo.containers` holds `demo.containers.flow`). Every English message has a `description`. Words a site shares with another (`Scene`, `Lights`, `Physics`) are a message per site, so a translator can word each for its place. The Chinese wording is written here, keeping §2.2's.
 - **Shown as written**: the recent file `scene.json`, what the player types into the text fields and editors, the file dialog's file names, and the colour picker's hex code. In Chinese, only the two language names read as in English.
 - **The language menu** is a row under the heading: the label and an option button with an item per language of the App's list (the project's, which `Project::app` writes after the modules load, so the system `demo.ui.language` fills the menu and fills it again whenever the list changes), each bound to `demo.language.<tag>`, and the active language by its tag when the list lacks it (`en-XA`). Choosing one calls `set_language` with that tag. The system (`Update`) reads the menu's `item_selected`, selects the active language in the menu, and on any `LanguageChanged`, and on its first run (a switch before it is not in the channel it starts reading), rebuilds the flow's buttons from `text`, so a switch by an agent or a script shows there too. `DemoUi` gains `language` and `flow`, documented with their Chinese; `demo.ui` requires `luna.platform`, whose title it sets.
 - **The title** is `set_title(msg("demo.title"))` when `demo.ui` loads. The runner attaches the window's `PlatformHost` after the modules load, in place of the headless one `luna.platform` made, so a title set while loading was lost on the window and the page (the tests' Apps, which keep the headless host, showed it). `luna_platform_module::attach` now carries the replaced host's title and message over and shows the title, when `set_title` gave the replaced host one; a host replaced before any title was set leaves the new one's (on the web, the page's own `<title>`) as it is.
 - **In the browser** (headless Chrome, which gives the page no WebGPU adapter, so the renderer runs on its null backend and no frame is drawn): a page whose `navigator.languages` is `["zh-CN"]` starts in Chinese with the page title `luna 演示`, one with `["en-US"]` in English with `luna demo`; `i18n.language.set` over the MCP bridge switches `document.title` and the panel's text (`ui.find`) between the two and to `en-XA`.
-- **The font** is `examples/demo/assets/fonts/NotoSansCJKsc-Regular-subset.woff2`, named for its family, with `LICENSE.NotoSansCJK.txt` (Noto CJK's notice, `Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.`, and the OFL 1.1) and its import description. No network was used, so it is made from the system's Noto Sans CJK SC (Noto CJK 2.004, face 2 of the collection in Debian's `fonts-noto-cjk` 1:20240730+repack1-1build1, CFF outlines) by `examples/demo/scripts/cut_chinese_font.py`: fontTools 4.65.0 cuts it to GB 2312, the cook's base set and every character of the demo's and luna-ui's tables, with the default layout features less `locl` (other regions' forms, which nearly doubled the glyphs) and the vertical ones, then converts the outlines to TrueType (`Cu2QuPen`, one unit), since `skera` cuts TrueType only (§19): 7,596 glyphs, 984,344 bytes as WOFF2. The script reads the tables, so it runs again whenever a table gains a character GB 2312 lacks, which the coverage test enforces. In development the font is imported once into the import cache; the web pack cuts it to the characters asked for, lacking one: the base set's tatweel, which no message holds.
+- **The font** is `examples/fps-and-replay/assets/fonts/NotoSansCJKsc-Regular-subset.woff2`, named for its family, with `LICENSE.NotoSansCJK.txt` (Noto CJK's notice, `Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.`, and the OFL 1.1) and its import description. No network was used, so it is made from the system's Noto Sans CJK SC (Noto CJK 2.004, face 2 of the collection in Debian's `fonts-noto-cjk` 1:20240730+repack1-1build1, CFF outlines) by `examples/fps-and-replay/scripts/cut_chinese_font.py`: fontTools 4.65.0 cuts it to GB 2312, the cook's base set and every character of the demo's and luna-ui's tables, with the default layout features less `locl` (other regions' forms, which nearly doubled the glyphs) and the vertical ones, then converts the outlines to TrueType (`Cu2QuPen`, one unit), since `skera` cuts TrueType only (§19): 7,596 glyphs, 984,344 bytes as WOFF2. The script reads the tables, so it runs again whenever a table gains a character GB 2312 lacks, which the coverage test enforces. In development the font is imported once into the import cache; the web pack cuts it to the characters asked for, lacking one: the base set's tatweel, which no message holds.
 - **L5's cut gate** (`crates/luna-scene/tests/speed.rs`) cuts the demo's font to the demo's and luna-ui's tables in both languages (577 characters, 313 hanzi): 30.6 ms a cut (the median of five runs' medians, 27.6 to 43.3 ms, at a load average of 14 to 25 from other agents' builds), nearly all of it decoding the WOFF2, and 105,460 bytes cut; gated at 61.2 ms and 210,920 bytes.
 - **The panel in a longer language**: `en-XA`'s words make the panel's content wider than its 340 units; the panel grows leftward (`grow` begin), so it stays on the screen.
-- **Tests**: `examples/demo/tests/i18n.rs` holds the slice's eight and those the review added (a switch before the first frame, the menu's list and unlisted language, the panel inside the window in `en-XA`, the module's requirement); `examples/demo/tests/gpu.rs`'s `the_panel_draws_in_english_chinese_and_en_xa` writes the three screenshots as `demo-panel-<language>.png` beside the tests' output, and fails when the Chinese heading draws as the same panel without its Chinese face draws it (missing-glyph boxes). The demo's docs test now requires an empty translation report.
+- **Tests**: `examples/fps-and-replay/tests/i18n.rs` holds the slice's eight and those the review added (a switch before the first frame, the menu's list and unlisted language, the panel inside the window in `en-XA`, the module's requirement); `examples/fps-and-replay/tests/gpu.rs`'s `the_panel_draws_in_english_chinese_and_en_xa` writes the three screenshots as `demo-panel-<language>.png` beside the tests' output, and fails when the Chinese heading draws as the same panel without its Chinese face draws it (missing-glyph boxes). The demo's docs test now requires an empty translation report.
 
 ## 14. Measurements and gates
 
@@ -817,8 +817,8 @@ Cutting fonts, measured with fontTools 4.65.0 (`pyftsubset`'s library, every lay
 
 | What | Number | How | Kind |
 |---|---|---|---|
-| growth of the demo's web module | +215,299 bytes uncompressed (+0.68%: 32,060,237 against 31,844,938), +52,623 bytes after `gzip -9`; gate 430,598 bytes. Builds of the branch with nearly the same code measured +135,197 and +141,428 (gzip +45,551 and +45,211): without LTO the code is split into several units, and where generic code and function names land moves the total by tens of KB | as L1's: `cargo build --release -p luna-demo --lib --target wasm32-unknown-unknown` (opt-level 3, no LTO, no `wasm-opt`, the name section kept), then `wasm-bindgen --target web`, on the branch before its first change and at its end; load average 8 to 12 from other agents' builds (sizes do not depend on load) | measured |
-| the same, by part (the build at the end) | code +149,515: `luna_ui` 46.5 KB, `core` and `alloc` 53.5 KB (generic code built for the new types), `luna_ecs` 12.3 KB, `luna_i18n` 10.2 KB, `serde_json` 9.4 KB, `icu_plurals`, `fixed_decimal` and `icu_decimal` 8.0 KB (formatting the UI now calls, which the module dropped while nothing called `text`), `luna_app` 4.0 KB, `hashbrown` 3.9 KB; read-only data +18,048 (among it about 3 KB of new text: `UiText`'s doc entry, `ui.find`'s schema and descriptions); function names +47,430. The build of +135,197 had code +108,308 (`luna_ecs` −21.7 KB, `luna_demo` +13.3 KB) and names +11,408: the same code, placed otherwise | the raw module's sections, code attributed by each function's crate in the name section | measured |
+| growth of the demo's web module | +215,299 bytes uncompressed (+0.68%: 32,060,237 against 31,844,938), +52,623 bytes after `gzip -9`; gate 430,598 bytes. Builds of the branch with nearly the same code measured +135,197 and +141,428 (gzip +45,551 and +45,211): without LTO the code is split into several units, and where generic code and function names land moves the total by tens of KB | as L1's: `cargo build --release -p fps-and-replay --lib --target wasm32-unknown-unknown` (opt-level 3, no LTO, no `wasm-opt`, the name section kept), then `wasm-bindgen --target web`, on the branch before its first change and at its end; load average 8 to 12 from other agents' builds (sizes do not depend on load) | measured |
+| the same, by part (the build at the end) | code +149,515: `luna_ui` 46.5 KB, `core` and `alloc` 53.5 KB (generic code built for the new types), `luna_ecs` 12.3 KB, `luna_i18n` 10.2 KB, `serde_json` 9.4 KB, `icu_plurals`, `fixed_decimal` and `icu_decimal` 8.0 KB (formatting the UI now calls, which the module dropped while nothing called `text`), `luna_app` 4.0 KB, `hashbrown` 3.9 KB; read-only data +18,048 (among it about 3 KB of new text: `UiText`'s doc entry, `ui.find`'s schema and descriptions); function names +47,430. The build of +135,197 had code +108,308 (`luna_ecs` −21.7 KB, `fps_and_replay` +13.3 KB) and names +11,408: the same code, placed otherwise | the raw module's sections, code attributed by each function's crate in the name section | measured |
 | a switch of a panel built as the demo's, every text bound | first switch: medians 8.4–10.8 ms over four runs, gate 18.4 ms (twice 9.2); later switches: medians 4.3–5.5 ms, gate 10.7 ms (twice 5.3); TEXT §9.3's catalogs took 9.7–14.6 and 5.5–7.1 ms | `cargo test --release -p luna-ui --test i18n_speed -- --ignored` under `nice -n 10`: the demo panel's code with message keys and English and Chinese tables, Noto Sans CJK SC (face 2 of the system's collection) packed for Han, the null renderer; per run the first switch to `zh-CN` and nine each way, each one frame timed, five runs, medians; no other test running, load average 1.2–1.5 on its 16 threads | measured |
 
 **As built (L4)**, measured on the i5-14490F:
@@ -833,7 +833,7 @@ Cutting fonts, measured with fontTools 4.65.0 (`pyftsubset`'s library, every lay
 
 | What | Number | How | Kind |
 |---|---|---|---|
-| growth of the demo's web module | +151,646 bytes uncompressed (+0.47%: 32,338,238 against 32,186,592), +14,988 bytes after `gzip -9` | as L2's: `cargo build --release -p luna-demo --lib --target wasm32-unknown-unknown`, then `wasm-bindgen --target web`, on the branch before its first change and at its end | measured |
+| growth of the demo's web module | +151,646 bytes uncompressed (+0.47%: 32,338,238 against 32,186,592), +14,988 bytes after `gzip -9` | as L2's: `cargo build --release -p fps-and-replay --lib --target wasm32-unknown-unknown`, then `wasm-bindgen --target web`, on the branch before its first change and at its end | measured |
 | the same, by part | read-only data +24,320: the two tables as JSON (English 16,712 bytes, embedded once though both the module and the English fallback include it; Chinese 8,307); code +119,357, of which `luna_ui` +97,284 is nearly all `style::default_theme::fill` (+97,198), a function this slice did not change: without LTO the crate's split into codegen units moved what is inlined there, the spread L2 recorded; `luna_app` +13,965 (its generic module caches built again for luna_ui's types, placed otherwise as well), `serde_json` +8,900 (another copy of the JSON reader, for the English fallback's `from_str`); function names +7,962 | the raw module's sections, code attributed by each function's crate in the name section | measured |
 | the switch gates after L3 | L2's case: first switch medians 9.75–12.15 ms over three runs (gate 18.4 ms), later switches 4.75–5.72 ms (gate 10.7 ms); the reordering case: first 11.47–13.51 ms (gate 27.6 ms), later 7.16–9.25 ms (gate 14.2 ms). The panel's confirmation dialog, file dialog, colour picker, progress bars and graph edit now switch their built-in text too, so a switch shapes more than in L2 and L4 (8.4–10.8 and 4.3–5.5 ms, 10.8–13.8 and 7.06–7.96 ms) | `cargo test --release -p luna-ui --test i18n_speed -- --ignored --test-threads=1` under `nice -n 10`, three runs back to back with no other test running; load average 1.3–1.6 | measured |
 
@@ -877,7 +877,7 @@ None of these reaches the web module except the ICU crates of `luna-i18n` (§14)
 | `luna-platform-module` | `platform.title.set` takes a key; `set_title` taking `Text`; the title resolved again on `LanguageChanged` (`src/lib.rs:219-231`, `:997-1015`) | L6 |
 | `luna-script` | raw functions `i18n_*` (`src/raw.rs:1065`); `i18n` in `runtime/luna.js` and `runtime/luna.d.ts`; script modules' `strings/` read by the host | L6 |
 | `luna` | `Project.languages` and `[fonts]` (`src/project.rs:90-117`, `:120-160`), written to `luna.i18n` by `Project::app` (`:206`); `modules()` gains `luna.i18n`, and `luna.ui` adds it when missing as `luna.physics` adds `luna.scene` (`:57-71`); `luna-asset check` runs `i18n.check` (`src/tool.rs:80-130`) | L1, L4, L6 |
-| `examples/demo` | `src/ui.rs` on keys, the language menu, `assets/strings/`, the font, the project's `languages` and `[fonts]`, the web package's `languages`, the title | L7 |
+| `examples/fps-and-replay` | `src/ui.rs` on keys, the language menu, `assets/strings/`, the font, the project's `languages` and `[fonts]`, the web package's `languages`, the title | L7 |
 
 ## 17. Precisions and departures from #436
 

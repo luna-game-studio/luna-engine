@@ -1,0 +1,193 @@
+# 演示程序的简体中文文本。
+
+[demo.title]
+text = "luna 演示"
+source = "cbda0f37ea42067b"
+
+[demo.panel.title]
+text = "luna 界面"
+source = "ffd3b6f219ac4780"
+
+[demo.language]
+text = "语言"
+source = "9876cf69ab80d9b1"
+
+[demo.language.en]
+text = "English"
+source = "269e1e7f18ddac20"
+
+[demo.language.zh-CN]
+text = "简体中文"
+source = "8749e34f06eb9522"
+
+# 侧面板的选项卡。
+
+[demo.controls.buttons]
+text = "按钮"
+source = "a306cbe20a314545"
+
+[demo.controls.press]
+text = "按我"
+source = "cd55f4b1f7082eb8"
+
+[demo.controls.check_box]
+text = "复选框"
+source = "2638bb1053e5bd07"
+
+[demo.controls.check_button]
+text = "开关按钮"
+source = "2c2e77b8f75f0557"
+
+[demo.controls.link]
+text = "一个链接按钮"
+source = "6e87701cb4c6fb91"
+
+[demo.controls.low]
+text = "低"
+source = "062c06eb127ccd86"
+
+[demo.controls.mid]
+text = "中"
+source = "106d20eb18bef426"
+
+[demo.controls.high]
+text = "高"
+source = "1ea67ff403a4e6cf"
+
+[demo.controls.ranges]
+text = "范围"
+source = "37a5fd57fefb82c7"
+
+[demo.controls.fields]
+text = "文本框"
+source = "b4740cb3b883f498"
+
+[demo.controls.type_here]
+text = "在此输入"
+source = "603dccc670c7da3c"
+
+[demo.static.widgets]
+text = "静态控件"
+source = "dbe44f5b8ec957ea"
+
+[demo.static.labels]
+text = "文本标签"
+source = "70cdfacfca77d50e"
+
+[demo.static.wrapped]
+text = "文本标签按得到的宽度给文字换行，并带有描边和阴影。"
+source = "8928a5dd063d1822"
+
+[demo.static.cut]
+text = "一行放不下的文本标签会以省略号结尾，而不会超出它的范围。"
+source = "6e78fe286cb3761c"
+
+[demo.containers]
+text = "容器"
+source = "5f32f493c4192799"
+
+[demo.containers.grid_button]
+text = "网格 {index}"
+source = "49c735f7b85dc061"
+
+[demo.containers.flow]
+text = "流式布局 会把 子控件 排到 更多的 行 上"
+source = "478a06699e8ab2c0"
+
+# “布局”选项卡。
+
+[demo.layout.scroll]
+text = "滚动容器"
+source = "584ec5cd90b98831"
+
+[demo.layout.row]
+text = "可滚动长列表的第 {index} 行"
+source = "25648794f4217125"
+
+[demo.texts.rich]
+text = "富文本"
+source = "a3d53f6067302473"
+
+[demo.rich_text]
+text = "[b]luna[/b] 自己绘制[color=#7fd4ff]富文本[/color]：[img width=32]checker.png[/img] 一张图片，以及[font=fonts/Inter_Regular.woff2]一种导入的字体[/font]。"
+source = "ea2493eb87673605"
+
+[demo.rich_table]
+text = "[table=2][cell bg=#334466 border=#8888ff]刚体[/cell][cell bg=#334466 border=#8888ff]质量[/cell][cell]球体[/cell][cell]1.0[/cell][cell]箱子[/cell][cell]2.5[/cell][/table]\n[wave amp=40 freq=4]波动[/wave] [rainbow]彩虹[/rainbow] [u]下划线[/u] [s]删除线[/s]"
+source = "09c75ff9b1b61383"
+
+[demo.texts.text_edit]
+text = "多行文本框"
+source = "9fc005a86b3c509b"
+
+[demo.views.sub_viewport]
+text = "子视口：第二台相机"
+source = "8bcd6475db4784b5"
+
+[demo.views.video]
+text = "视频播放器"
+source = "e234f243dbf5629b"
+
+[demo.kit.title]
+text = "组合控件"
+source = "d7d1698df1602652"
+
+[demo.kit.quantity]
+text = "数量"
+source = "dcf614a9f29e0ace"
+
+[demo.kit.actions]
+text = "操作"
+source = "aacb3fff18a90d4b"
+
+[demo.kit.primary]
+text = "主面板"
+source = "c1d23887374e430e"
+
+[demo.kit.secondary]
+text = "副面板"
+source = "46e274a86f3c3ad0"
+
+[demo.kit.primary_page]
+text = "第一个标签页的内容"
+source = "ec8b5d6c25ef2d86"
+
+[demo.kit.secondary_page]
+text = "第二个标签页的内容"
+source = "315f0463e38bfc33"
+
+[demo.kit.message]
+text = "显示消息"
+source = "b2686b28c5b7a0e1"
+
+[demo.kit.message_body]
+text = "这个对话框只有一个操作。"
+source = "622340d6d980e0ee"
+
+[demo.kit.confirm]
+text = "确认操作"
+source = "4d4a07e54d92b330"
+
+[demo.kit.confirm_body]
+text = "要应用这些更改吗？"
+source = "206403252072a2ec"
+
+[demo.kit.ok]
+text = "确定"
+source = "923910ae231f594f"
+
+[demo.kit.cancel]
+text = "取消"
+source = "19f374ec0d4e96ff"
+
+[demo.kit.advanced]
+text = "可调整大小的面板"
+source = "2f553566f3793056"
+
+[demo.kit.level]
+text = "示例数值"
+source = "5d9d79c7706a3123"
+
+[relay.title]
+text = "FPS and Replay"
+source = "adc9c9853b0ceea8"

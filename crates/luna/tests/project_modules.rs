@@ -404,10 +404,10 @@ fn gameplay(test: &str) -> PathBuf {
     );
     let root = path.parent().unwrap();
     copy_dir(
-        "examples/gameplay/scripts/combat",
+        "fixtures/gameplay/scripts/combat",
         &root.join("scripts/combat"),
     );
-    copy_dir("examples/gameplay/docs", &root.join("docs"));
+    copy_dir("fixtures/gameplay/docs", &root.join("docs"));
     path
 }
 
@@ -797,8 +797,8 @@ form = "compiled"
     let path = armor_project("tagged-linked", config, &files);
     let root = path.parent().unwrap();
     let combat = root.join("scripts/ship");
-    copy_dir("examples/gameplay/scripts/combat", &combat);
-    copy_dir("examples/gameplay/docs", &root.join("docs"));
+    copy_dir("fixtures/gameplay/scripts/combat", &combat);
+    copy_dir("fixtures/gameplay/docs", &root.join("docs"));
     for (dir, entry, default) in [
         (combat, "combat.js", "fallback.js"),
         (root.join("modules/armor"), "armor.js", "fallback.js"),
@@ -969,10 +969,10 @@ fn armor_project(test: &str, project: &str, files: &[(&str, &str)]) -> PathBuf {
     let root = path.parent().unwrap();
     let armor = root.join("modules/armor");
     for dir in ["src", "docs"] {
-        copy_dir(&format!("examples/mixed/armor/{dir}"), &armor.join(dir));
+        copy_dir(&format!("fixtures/mixed/armor/{dir}"), &armor.join(dir));
     }
     for file in ["luna.module", "armor.js", "build.rs"] {
-        let from = workspace().join("examples/mixed/armor").join(file);
+        let from = workspace().join("fixtures/mixed/armor").join(file);
         std::fs::copy(from, armor.join(file)).unwrap();
     }
     let crates = workspace().join("crates");
@@ -1239,10 +1239,10 @@ fn counter_crate_project(test: &str) -> PathBuf {
     );
     let counter = path.parent().unwrap().join("modules/counter");
     for dir in ["src", "docs", "api"] {
-        copy_dir(&format!("examples/hot-counter/{dir}"), &counter.join(dir));
+        copy_dir(&format!("fixtures/hot-counter/{dir}"), &counter.join(dir));
     }
     for file in ["luna.module", "build.rs"] {
-        let from = workspace().join("examples/hot-counter").join(file);
+        let from = workspace().join("fixtures/hot-counter").join(file);
         std::fs::copy(from, counter.join(file)).unwrap();
     }
     let crates = workspace().join("crates");

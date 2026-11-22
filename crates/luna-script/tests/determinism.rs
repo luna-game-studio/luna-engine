@@ -249,7 +249,7 @@ fn orbit_snapshot_hash() -> String {
     format!("{:016x}", tree.iter().fold(0xcbf29ce484222325, fnv))
 }
 
-/// The hash `examples/demo/scripts/browser_smoke.py` checks in the browser.
+/// The hash `examples/fps-and-replay/scripts/browser_smoke.py` checks in the browser.
 const ORBIT_SNAPSHOT: &str = "a3a1ebf4e222f6d8";
 
 #[test]

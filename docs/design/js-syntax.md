@@ -350,11 +350,11 @@ The watcher reloads a module when one of its `.js` files or their maps changes, 
 
 ### 17.2 The repository goes JavaScript-first (Y3)
 
-The repository has 27 tracked `.ts` files outside `research/` (two of them luna's declarations), and about 150 names of `.ts` files in some 30 Rust files, most of them TypeScript sources written inline in tests (`crates/luna/tests/project_modules.rs`, `examples/demo/src/web.rs`, `crates/luna-scene/tests/contract.rs`, `luna-js2rs`'s and `luna-script`'s tests, the `armor` example's).
+The repository has 27 tracked `.ts` files outside `research/` (two of them luna's declarations), and about 150 names of `.ts` files in some 30 Rust files, most of them TypeScript sources written inline in tests (`crates/luna/tests/project_modules.rs`, `examples/fps-and-replay/src/web.rs`, `crates/luna-scene/tests/contract.rs`, `luna-js2rs`'s and `luna-script`'s tests, the `armor` example's).
 
 | Files | Become |
 |---|---|
-| the examples: `examples/demo/assets/modules/counter`, `examples/demo/scripts/advanced_scene.ts`, `examples/gameplay/scripts/combat`, `examples/mixed/armor` (and `tests/edges`), `crates/luna-script/examples/{guide,orbit,turret}` | JavaScript, each with its `.test.js`; the types they had go, with JSDoc only where a doc comment said something |
+| the examples: `examples/fps-and-replay/assets/modules/counter`, `examples/fps-and-replay/scripts/advanced_scene.ts`, `examples/gameplay/scripts/combat`, `examples/mixed/armor` (and `tests/edges`), `crates/luna-script/examples/{guide,orbit,turret}` | JavaScript, each with its `.test.js`; the types they had go, with JSDoc only where a doc comment said something |
 | fixtures: `crates/luna-script/tests/fixtures/mathbits`, `crates/luna-script/tests/library/counter` | JavaScript |
 | inline sources in Rust tests | JavaScript; a test about TypeScript becomes a test of §15.1's error |
 | `crates/luna-js2rs/tests/emitted/src/{ops,enums,computed,bundle}` | stay TypeScript: they are the sources of tool output the tests read |

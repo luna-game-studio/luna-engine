@@ -217,6 +217,11 @@ pub enum InputEvent {
         x: f32,
         y: f32,
     },
+    /// Relative device motion, independent of the cursor position and confinement.
+    PointerMotion {
+        dx: f32,
+        dy: f32,
+    },
     PointerLeft,
     MouseButton {
         button: MouseButton,
@@ -464,7 +469,8 @@ impl Input {
                     self.touches.remove(id);
                 }
             },
-            InputEvent::MagnifyGesture { .. }
+            InputEvent::PointerMotion { .. }
+            | InputEvent::MagnifyGesture { .. }
             | InputEvent::PanGesture { .. }
             | InputEvent::FilesDropped { .. }
             | InputEvent::Accessibility { .. }

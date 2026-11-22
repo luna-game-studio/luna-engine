@@ -1,0 +1,7 @@
+[package]
+platform = "web"
+profile = "release"
+include_paths = ["relay/**", "fonts/**", "video/**"]
+languages = ["en", "zh-CN"]
+docs = ["en", "zh-CN"]
+output = "../web/pkg/fps-and-replay.lpk"

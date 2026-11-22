@@ -211,6 +211,6 @@ fn a_hot_module_declares_its_table_with_luna_abi_api_over_layout_records() {
             ],
         })
     );
-    let locks = common::workspace().join("examples/hot-counter/api");
+    let locks = common::workspace().join("fixtures/hot-counter/api");
     luna_app::testing::check_api_locks(make, "counter", &locks).unwrap();
 }

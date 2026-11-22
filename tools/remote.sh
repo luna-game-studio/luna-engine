@@ -45,7 +45,7 @@ flock -n 9 || {
 rsync -rlpcz --mkpath --delete \
     --exclude=/target --exclude=/.git --filter='-p .luna-cache' \
     --exclude=/.claude --exclude=/.pi \
-    --exclude=/examples/demo/web/pkg --exclude=/examples/demo/web/docs \
+    --exclude=/examples/fps-and-replay/web/pkg --exclude=/examples/fps-and-replay/web/docs \
     ./ "$host:$dir/"
 
 if [ $# -eq 0 ]; then

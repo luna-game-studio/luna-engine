@@ -705,7 +705,7 @@ fn a_compiled_100k_row_two_column_system_takes_at_most_twice_rust_and_0_3_ms() {
     assert!(compiled <= 0.3, "{compiled:.3} ms per frame");
 }
 
-/// The counter's `scale` system (`examples/demo/assets/modules/counter/counter.js`) in the update
+/// The counter's `scale` system (`examples/fps-and-replay/assets/modules/counter/counter.js`) in the update
 /// stage, alone.
 const SCALE: &str = r#"
 import { component, singleton, system, u32 } from "luna";

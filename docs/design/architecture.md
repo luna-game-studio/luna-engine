@@ -5,7 +5,7 @@ Resolves the map ticket "Engine layering and crate layout"; reshaped by the deve
 ## Layers
 
 ```
-                 games / examples (luna-demo native + web)
+                 games / examples (fps-and-replay native + web)
    ┌───────────────────────────────────────────────────────────────┐
    │ modules: one contract, any build (static, native)             │
    │   engine features  luna.renderer  luna.physics  luna.ui       │
@@ -31,7 +31,7 @@ Engine features, gameplay and extensions are not tiers: they are modules under t
 
 ## Crates
 
-The engine's crates live under `crates/`; the demo game and the example modules (`luna-demo` and the `luna-example-*` crates) live under `examples/`, one folder each. `tools/jolt-reference` (C++ probes that print the Jolt values luna-physics and luna-physics-hair pin in tests) is not a crate. 
+The engine crates live under `crates/`. The FPS and Replay game lives under `examples/fps-and-replay/`. The automated tests load their example modules from `fixtures/`. The Jolt reference probes in `tools/jolt-reference` print the C++ results used by the physics tests.
 | Crate | Kind | Role | Depends on | wasm32 |
 |---|---|---|---|---|
 | `luna-ecs` | core | Registry, entities, component registry, archetype tables, queries, row-range parallel-for, commands, change ticks and logs, blobs, event channels, symbols, singleton entities, the hierarchy with linked despawn, sequential schedule with `SystemDesc` and the fixed-step group, snapshots | rayon | yes (serial) |
@@ -55,7 +55,7 @@ The engine's crates live under `crates/`; the demo game and the example modules 
 | `luna-platform-module` | module | `luna.platform`: publishes the runner's frame in `First` (`Time`, `luna-ecs::Time`, the `Window`, `KeyboardState`, `PointerState` and `GamepadState` singletons, the `InputEvent` channel, `Action` entities) and each action's `StepInput` in `Fixed`, platform services and input as `platform.*` capabilities | luna-ecs, luna-app, luna-platform | yes |
 | `luna` | runner | re-exports, the default plugin, `run` / `step`: hands each frame to `luna.platform` and runs `App::update` (the schedule, then the invoke boundary); it calls no module's functions (paradigm §9.7) | luna-ecs, luna-app, luna-platform, luna-platform-module, luna-agent-link, luna-renderer, luna-ui | yes |
 | `luna-example-hot-counter` | example module | hot module (cdylib) used by the hot-reload tests; features `v2` and `wide` change its code and component layout | luna-abi | yes |
-| `luna-demo` | game | demo scene (physics bodies, joints, characters, vehicle, cloth, ragdoll, hair, lights, fly camera) as a native binary and a wasm cdylib; see `docs/demo.md` | luna, luna-physics-module, luna-vgeo (builder at build time) | yes |
+| `fps-and-replay` | game | demo scene (physics bodies, joints, characters, vehicle, cloth, ragdoll, hair, lights, fly camera) as a native binary and a wasm cdylib; see `docs/demo.md` | luna, luna-physics-module, luna-vgeo (builder at build time) | yes |
 
 ## Rules
 

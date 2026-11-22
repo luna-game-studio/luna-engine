@@ -3,7 +3,7 @@
 Open the native demo with the scene inspector over the game window.
 
 ```sh
-cargo run -p luna-demo -- --editor
+cargo run -p fps-and-replay -- --editor
 ```
 
 The demo project enables `ScriptSettings.eval` for the editor. Select an entity in the scene
@@ -29,7 +29,7 @@ From the tool's capability handler, call `cx.invoke("editor.action.submit", { so
 with the tool's name and an `action` shaped as `{ id, args }`. The editor dispatches the Capability
 and returns its result. Give `inverse` the same shape to make a successful action available from
 the editor's **Undo** button. `editor.action.undo` also applies the inverse when a game tool edit
-is next in the shared undo history. [Canal Delivery waypoint tool](../../examples/demo/games/canal/waypoint-tool/waypoint-tool.js)
+is next in the shared undo history. [Canal Delivery waypoint tool](../../fixtures/games/canal/waypoint-tool/waypoint-tool.js)
 
 Queue a submission when the Capability runs in or calls back into a Script Module already
 handling the call, or when submitting `script.eval` from a running eval. Tooling Modules can

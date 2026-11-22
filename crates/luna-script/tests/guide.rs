@@ -51,9 +51,12 @@ fn every_code_block_of_the_scripting_guide_is_an_excerpt_of_the_examples() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut paths = Vec::new();
     files(&root.join("crates/luna-script/examples"), &mut paths);
-    files(&root.join("examples/demo/assets/modules"), &mut paths);
-    files(&root.join("examples/gameplay/scripts"), &mut paths);
-    files(&root.join("examples/mixed/armor"), &mut paths);
+    files(
+        &root.join("examples/fps-and-replay/assets/modules"),
+        &mut paths,
+    );
+    files(&root.join("fixtures/gameplay/scripts"), &mut paths);
+    files(&root.join("fixtures/mixed/armor"), &mut paths);
     paths.push(root.join("crates/luna-script/tests/guide.rs"));
     let sources: Vec<String> = paths
         .iter()

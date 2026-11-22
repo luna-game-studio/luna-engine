@@ -41,7 +41,7 @@ fn build() -> PathBuf {
     ));
     let dst = dir.join(format!("raycast.{}", std::env::consts::DLL_EXTENSION));
     std::fs::copy(built, &dst).unwrap();
-    let source = workspace.join("examples/hot-raycast");
+    let source = workspace.join("fixtures/hot-raycast");
     std::fs::copy(source.join("luna.module"), dir.join("luna.module")).unwrap();
     luna_app::testing::install_docs(&source.join("docs"), &dir.join("docs"));
     dst

@@ -43,7 +43,7 @@ Notes: researched 2026-11-16 and 17. luna is read at `t-proj` (a branch of `map-
 - **The project is `luna.project`; its directory is the project root**, and every asset path is relative to it (`main:docs/design/luna-files.md` §6; `GLOSSARY.md` "Project"). `[project]` holds `modules` (engine modules and plugins linked into the binary, in load order) and `module_dirs`; one `[module."<name>"]` table per module of the game's own holds `path` (the module's directory) and `form` (`interpreted`, `compiled` or `jit`, with `when` overrides per build) (`main:docs/design/luna-files.md` §6 and "As built (F4)"; `docs/design/compiled-scripts.md` §7.7).
 - **Two ways a module reaches a project.** A `[module."…"]` table names it; or it lies below a `module_dirs` directory, every `luna.module` there loading, sorted and retried until dependencies resolve, for "modules dropped in (mods)" that run interpreted (`docs/design/compiled-scripts.md` §7.1; `main:docs/design/luna-files.md` §7.3; ADR 0043 Consequences: "`module_dirs` is still scanned for dropped-in modules, which run interpreted").
 - **The scan lists every file below the root except `.luna-cache/`, `target/` and dot-directories**, and reads and hashes each file whose size or time changed (`main:crates/luna-scene/src/index.rs:416-460`). A `.toml` file is luna's only when its name is `luna.project`, `luna.module` or `<stem>.<kind>` (`main:docs/design/luna-files.md` §3.1). Derived: a `node_modules/` directory of a TypeScript tool under the root would be walked, read and hashed on the first scan, since nothing skips it.
-- **The two example games differ in where the root is.** `examples/demo` keeps `luna.project` in `assets/`, below the Rust crate (`main:examples/demo/assets/luna.project`, its own modules in `assets/modules/`); `examples/gameplay` keeps `luna.project` beside `Cargo.toml` and its script module in `scripts/combat/` (`main:examples/gameplay/luna.project`). Neither layout is prescribed by a design.
+- **The two example games differ in where the root is.** `examples/fps-and-replay` keeps `luna.project` in `assets/`, below the Rust crate (`main:examples/fps-and-replay/assets/luna.project`, its own modules in `assets/modules/`); `examples/gameplay` keeps `luna.project` beside `Cargo.toml` and its script module in `scripts/combat/` (`main:examples/gameplay/luna.project`). Neither layout is prescribed by a design.
 
 ### 1.2 A module is one directory
 
@@ -265,7 +265,7 @@ my-game/                          the project root, luna.project's directory, an
   build/                          packs, each package's `output`
 ```
 
-- **One root.** `luna.project`, `Cargo.toml` and the solution `tsconfig.json` sit side by side, so `luna-js2rs`'s "nearest directory holding `luna.project`" (`main:docs/design/luna-files.md` "As built (F4)"), cargo's workspace root and `tsc -b` all start from the same place; `examples/gameplay` already has this shape and `examples/demo` does not (§1.1). Asset paths begin with `assets/`, `modules/<name>/` or `addons/<name>/`; references resolve by id, so the paths are hints (§1.2).
+- **One root.** `luna.project`, `Cargo.toml` and the solution `tsconfig.json` sit side by side, so `luna-js2rs`'s "nearest directory holding `luna.project`" (`main:docs/design/luna-files.md` "As built (F4)"), cargo's workspace root and `tsc -b` all start from the same place; `examples/gameplay` already has this shape and `examples/fps-and-replay` does not (§1.1). Asset paths begin with `assets/`, `modules/<name>/` or `addons/<name>/`; references resolve by id, so the paths are hints (§1.2).
 - **`assets/` is a convention**, as Bevy's default `assets` is (§2.8): the scan covers the whole root, and nothing in luna depends on the name.
 - **The scan skips `node_modules/` and `build/`** as it skips `target/` (one rule in `luna-scene/src/index.rs:416-460`): a TypeScript tool's dependencies are tens of thousands of files that are no assets, and packs are outputs. This is the only change the tree needs from the scan.
 
@@ -373,7 +373,7 @@ A registry client would do what §5.5's add and update steps do, from a name and
 - Cook: ship `.js` only from module directories (and maps where the design decides).
 - Declarations: the generated `tsconfig.json` loses `noEmit` and `allowImportingTsExtensions`; every tool that loads the project writes `.luna-cache/types/`.
 - Scaffold: the game, JavaScript module and TypeScript module of §5.9, and the add step of §5.5.
-- Examples: `examples/demo` moves `luna.project` to its crate root, and the examples follow §5.1, JavaScript first (`t-noxc:docs/design/js-syntax.md` §17.2).
+- Examples: `examples/fps-and-replay` moves `luna.project` to its crate root, and the examples follow §5.1, JavaScript first (`t-noxc:docs/design/js-syntax.md` §17.2).
 
 ## 6. Open questions for the user
 

@@ -18,12 +18,12 @@ const GATE_BYTES: usize = 210_920;
 /// a cut decodes first.
 const FONT: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../examples/demo/assets/fonts/NotoSansCJKsc-Regular-subset.woff2"
+    "/../../examples/fps-and-replay/assets/fonts/NotoSansCJKsc-Regular-subset.woff2"
 );
 /// The text a package of the demo carries: its own tables and luna-ui's, in both languages.
 const TEXT: [&str; 4] = [
-    include_str!("../../../examples/demo/assets/strings/en.strings"),
-    include_str!("../../../examples/demo/assets/strings/zh-CN.strings"),
+    include_str!("../../../examples/fps-and-replay/assets/strings/en.strings"),
+    include_str!("../../../examples/fps-and-replay/assets/strings/zh-CN.strings"),
     include_str!("../../luna-ui/strings/en.strings"),
     include_str!("../../luna-ui/strings/zh-CN.strings"),
 ];

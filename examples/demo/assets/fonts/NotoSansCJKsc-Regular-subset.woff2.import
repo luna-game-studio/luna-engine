@@ -1,8 +1,0 @@
-# The Chinese face `[fonts] zh-CN` names: Noto Sans CJK SC Regular (Noto CJK 2.004, from Debian's
-# fonts-noto-cjk 1:20240730+repack1-1build1) cut to GB 2312 and the tables' characters, its
-# outlines converted to TrueType. Made by `python3 examples/demo/scripts/cut_chinese_font.py
-# /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc`, run again whenever a table gains a
-# character.
-[import]
-id = "kzxwez5rts"
-importer = "luna.ui_import.font"

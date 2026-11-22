@@ -24,7 +24,11 @@ mod web;
 mod web_text;
 
 pub use actions::{Action, ActionState, Actions, Binding, DEFAULT_DEADZONE, KeyMods, UI_DEADZONE};
-pub use app::{CANVAS_ID, DEFAULT_TITLE, Platform, PlatformApp, PlatformError, run, set_title};
+#[cfg(target_arch = "wasm32")]
+pub use app::pointer_is_locked;
+pub use app::{
+    CANVAS_ID, DEFAULT_TITLE, Platform, PlatformApp, PlatformError, capture_pointer, run, set_title,
+};
 pub use assets::{AssetError, AssetRequest, AssetResult, Assets};
 pub use input::{
     A11yData, Buttons, Gamepad, GamepadAxis, GamepadButton, Ime, Input, InputEvent, KeyInput,

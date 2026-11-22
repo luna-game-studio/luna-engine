@@ -42,7 +42,7 @@ Research ticket of the map "simpler script module authoring" (#204, ticket #205)
 
 ## 1. Today's ceremony
 
-The counter (`examples/demo/assets/modules/counter/`) is the smallest complete example. What it writes by hand, and where it writes it again:
+The counter (`examples/fps-and-replay/assets/modules/counter/`) is the smallest complete example. What it writes by hand, and where it writes it again:
 
 | Item | Written in `counter.ts` | Written again |
 |---|---|---|
@@ -476,7 +476,7 @@ Each rewrite is in `research/script-authoring/examples/`.
 
 ### 6.1 Counter
 
-Today: `counter.ts`, 80 lines (`examples/demo/assets/modules/counter/counter.ts`). The registrations:
+Today: `counter.ts`, 80 lines (`examples/fps-and-replay/assets/modules/counter/counter.ts`). The registrations:
 
 ```ts
 export const Counter = component("example.counter_js::Counter", { value: u32 });

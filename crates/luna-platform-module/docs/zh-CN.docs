@@ -46,8 +46,10 @@ summary = "`luna-platform-module::InputEvent` 通道的一条记录，在 `First
 keywords = ["输入事件", "按键事件", "鼠标事件"]
 details = '''
 `luna-platform-module::InputEvent` 通道的一条记录，在 `First` 中按输入发生的顺序发送。`kind` 是一个 `INPUT_*` 值；其他字段的含义由各个类型说明。`code` 和 `key` 是符号（不用时为 `NONE`）。`cause` 是一个 `INPUT_CAUSE_*` 值；`buttons` 是事件之后按住的鼠标按钮（`PointerState::buttons` 的位）。
+
+`INPUT_POINTER_MOTION` 的 `dx` 和 `dy` 是设备的相对位移。该事件保留 `PointerState` 的位置。
 '''
-source = "583f670a47816f49"
+source = "dcf568b8c2f1e3d0"
 
 ["luna-platform-module::KeyboardState"]
 summary = "`luna.platform` 单例上按住的物理按键：`keys[..count]` 是按键码符号（`KeyW`、`Space`），按符号顺序排列；`modifiers` 是 `MOD_*` 位。"
