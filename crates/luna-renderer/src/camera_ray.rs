@@ -7,6 +7,25 @@ use crate::renderer_handle;
 pub const VIEW: &str = "luna.renderer.view.v1";
 
 component! {
+    /// A pixel to pick in the most recently drawn camera's output image.
+    #[derive(Default)]
+    pub struct RenderPick {
+        pub point: [f32; 2],
+        pub camera: Option<Entity>,
+    }
+}
+
+component! {
+    /// The rendered entity, reverse-Z depth and world position at the requested pixel.
+    #[derive(Default)]
+    pub struct RenderPickResult {
+        pub entity: Option<Entity>,
+        pub depth: f32,
+        pub position: [f32; 3],
+    }
+}
+
+component! {
     /// A point in the camera's output image, in pixels from its top-left edge.
     #[derive(Default)]
     pub struct CameraRayInput {

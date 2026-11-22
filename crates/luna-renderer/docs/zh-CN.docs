@@ -392,3 +392,18 @@ details = '''
 '''
 examples.1.title = "获取穿过主视图指定像素的射线"
 source = "cf6085fa2c82966f"
+
+["luna-renderer::RenderPick"]
+summary = "请求获取渲染视图指定像素处的可见实体。"
+details = '''
+`camera` 可设为参与渲染的相机，留空则使用主视图。`point` 以视图输出图像的左上角为原点，单位是像素。像素中心的坐标是半整数。原生构建会在下一帧处理请求，在同一实体上写入 `luna-renderer::RenderPickResult`。
+'''
+examples.1.title = "拾取主视图指定像素"
+source = "9cf2075210362a4d"
+
+["luna-renderer::RenderPickResult"]
+summary = "拾取像素处的可见实体、反向深度和世界坐标。"
+details = '''
+原生构建处理下一帧后，从请求实体读取该组件。若像素位于背景或相机图像之外，`entity` 为空。命中时，`depth` 是存储的反向深度，`position` 是用该像素的深度反投影所得的世界坐标。
+'''
+source = "2b459b2c72816d59"

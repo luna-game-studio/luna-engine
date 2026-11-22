@@ -6457,6 +6457,32 @@ pub(crate) fn resolve(v: Variant) -> Shader {
     shader.source += &material_fetch(v, 12);
     shader
 }
+
+const PICK: &str = r#"
+@group(0) @binding(0) var visibility: texture_2d<u32>;
+@group(0) @binding(1) var depth: texture_depth_2d;
+@group(0) @binding(2) var<storage, read> visible: array<vec4u>;
+@group(0) @binding(3) var<storage, read_write> picks: array<vec4u>;
+
+@compute @workgroup_size(32)
+fn pick(@builtin(global_invocation_id) id: vec3u) {
+    if id.x >= picks[0].x { return; }
+    let at = id.x + 1u;
+    let point = vec2i(picks[at].xy);
+    let triangle = textureLoad(visibility, point, 0).x;
+    var instance = NO_TRIANGLE;
+    if triangle != NO_TRIANGLE && triangle != DYNAMIC_MESH {
+        instance = visible[triangle >> 7u].x;
+    }
+    picks[at].z = instance;
+    picks[at].w = bitcast<u32>(textureLoad(depth, point, 0));
+}
+"#;
+
+pub(crate) fn pick(v: Variant) -> Shader {
+    variant(v, &[PRELUDE, PICK])
+}
+
 /// A shader that walks lights: its parts, then the light grid at `grid` and the binding after it.
 fn lit(v: Variant, parts: &[&str], grid: usize) -> Shader {
     let grid = light_grid(grid);
@@ -6618,6 +6644,7 @@ pub(crate) fn all(v: Variant) -> Vec<(&'static str, Shader)> {
         ("hzb_from_mip", hzb_from_mip(v)),
         ("raster", raster(v)),
         ("resolve", resolve(v)),
+        ("pick", pick(v)),
         ("lighting", lighting(v)),
         ("ao", ao(v)),
         ("ao_blur", ao_blur(v)),

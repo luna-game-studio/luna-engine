@@ -375,6 +375,8 @@ struct ViewState {
     written: Option<ViewGpu>,
     /// Width and height of the output that displays the view, before render scaling.
     output_size: (u32, u32),
+    pick_buffer: Option<GpuBuffer>,
+    picks: Vec<(Entity, [u32; 2])>,
     /// Eye adaptation's state for this view, which only the GPU reads and writes: the adapted
     /// exposure in EV, as the bits of a float; 1 once a frame has been measured; and two words the
     /// frame's log luminance is summed into, empty between frames.
@@ -493,6 +495,8 @@ impl ViewState {
             prev_clip_from_world: None,
             written: None,
             output_size: (0, 0),
+            pick_buffer: None,
+            picks: Vec::new(),
             exposure,
             // A uniform on the portable path, where a stage's storage buffers are counted, and
             // an element of the buffer array on the bindless one.
@@ -820,6 +824,9 @@ impl ViewState {
         }
         if let Some(reflections) = self.reflections.take() {
             reflections.destroy(device)?;
+        }
+        if let Some(pick_buffer) = self.pick_buffer.take() {
+            pick_buffer.destroy(device)?;
         }
         for b in [
             self.view,
@@ -1199,6 +1206,21 @@ impl ViewState {
         self.camera = camera;
         self.prev_clip_from_world = Some(clip);
     }
+
+    fn queue_pick(&mut self, entity: Entity, [x, y]: [f32; 2]) -> bool {
+        let Some(view) = self.written.as_ref() else {
+            return false;
+        };
+        let (out_width, out_height) = (self.output_size.0 as f32, self.output_size.1 as f32);
+        if !(0.0..out_width).contains(&x) || !(0.0..out_height).contains(&y) {
+            return false;
+        }
+        let [width, height, _, _] = view.viewport;
+        let x = ((x / out_width * width) as u32).min(width as u32 - 1);
+        let y = ((y / out_height * height) as u32).min(height as u32 - 1);
+        self.picks.push((entity, [x, y]));
+        true
+    }
 }
 
 /// What moved among the shadow casters in a frame, for which shadow maps have to be drawn again.
@@ -1403,6 +1425,7 @@ struct Pipelines {
     /// Every triangle drawn, with back-face culling off.
     raster_all: Render,
     resolve: Compute,
+    pick: Compute,
     lighting: Compute,
     /// Lighting whose sun the scene's own shadow map can block.
     lighting_scene_shadowed: Compute,
@@ -2236,6 +2259,18 @@ impl Pipelines {
                         dimension: ViewDimension::D2Array,
                     },
                     BindingKind::Sampler(SamplerKind::Filtering),
+                ],
+            )?,
+            pick: compute(
+                device,
+                v,
+                shaders::pick,
+                "pick",
+                &[
+                    sampled(SampleType::Uint),
+                    sampled(SampleType::Depth),
+                    READ,
+                    WRITE,
                 ],
             )?,
             lighting: compute(
@@ -6150,6 +6185,7 @@ impl Gpu {
         });
         clips.push(clip);
         self.sync_grading_luts(registry, &mut views)?;
+        self.prepare_picks(registry, cam_entity)?;
 
         let lists = draw_lists(registry);
         if self.ui.is_none() && !lists.is_empty() {
@@ -6225,6 +6261,7 @@ impl Gpu {
             self.device.present(n.4)?;
         }
         let list = result?;
+        self.finish_picks(registry)?;
         if let Binder::Bindless(b) = &self.binder {
             b.lock().unwrap().end_frame(&mut self.device);
         }
@@ -6520,6 +6557,96 @@ impl Gpu {
             origin: origin.to_array(),
             direction: direction.to_array(),
         })
+    }
+
+    fn prepare_picks(&mut self, registry: &mut Registry, main: Option<Entity>) -> Result<()> {
+        if cfg!(target_arch = "wasm32") {
+            return Ok(());
+        }
+        for view in
+            std::iter::once(&mut self.main).chain(self.targets.iter_mut().map(|(_, view)| view))
+        {
+            view.picks.clear();
+        }
+        let mut requests = Vec::new();
+        registry
+            .query::<(Entity, &crate::RenderPick)>()
+            .for_each(registry, |(entity, request)| {
+                requests.push((entity, *request))
+            });
+        for (entity, request) in requests {
+            let view = match request.camera {
+                None => Some(&mut self.main),
+                camera if camera == main => Some(&mut self.main),
+                Some(camera) => self
+                    .targets
+                    .iter_mut()
+                    .find(|(e, _)| *e == camera)
+                    .map(|(_, view)| view),
+            };
+            if !view.is_some_and(|view| view.queue_pick(entity, request.point)) {
+                registry.remove::<crate::RenderPick>(entity);
+                registry.insert(entity, (crate::RenderPickResult::default(),));
+            }
+        }
+        for view in
+            std::iter::once(&mut self.main).chain(self.targets.iter_mut().map(|(_, view)| view))
+        {
+            if view.picks.is_empty() {
+                continue;
+            }
+            let mut data = vec![[view.picks.len() as u32, 0, 0, 0]];
+            data.extend(view.picks.iter().map(|(_, [x, y])| [*x, *y, u32::MAX, 0]));
+            if view.pick_buffer.is_none() {
+                view.pick_buffer = Some(GpuBuffer::new(
+                    &mut self.device,
+                    16 * data.len() as u64,
+                    BufferUsage::STORAGE | BufferUsage::COPY_SRC,
+                )?);
+            }
+            view.pick_buffer
+                .as_mut()
+                .unwrap()
+                .write(&mut self.device, bytemuck::cast_slice(&data))?;
+        }
+        Ok(())
+    }
+
+    fn finish_picks(&mut self, registry: &mut Registry) -> Result<()> {
+        for state in
+            std::iter::once(&mut self.main).chain(self.targets.iter_mut().map(|(_, view)| view))
+        {
+            if state.picks.is_empty() {
+                continue;
+            }
+            let buffer = state.pick_buffer.unwrap().handle;
+            let data = self
+                .device
+                .read_buffer(buffer, 16, 16 * state.picks.len() as u64)?;
+            let view = state.written.as_ref().unwrap();
+            let world = Mat4::from_cols_array(&view.world_from_clip);
+            let [width, height, _, _] = view.viewport;
+            for ((request, _), row) in state.picks.drain(..).zip(data.chunks_exact(16)) {
+                let [x, y, slot, bits] = bytemuck::pod_read_unaligned::<[u32; 4]>(row);
+                let result = self.instances.entity(slot).map_or_else(
+                    crate::RenderPickResult::default,
+                    |entity| {
+                        let depth = f32::from_bits(bits);
+                        let x = (x as f32 + 0.5) / width * 2.0 - 1.0;
+                        let y = 1.0 - (y as f32 + 0.5) / height * 2.0;
+                        let hit = world * Vec4::new(x, y, depth, 1.0);
+                        crate::RenderPickResult {
+                            entity: Some(entity),
+                            depth,
+                            position: (hit.truncate() / hit.w).to_array(),
+                        }
+                    },
+                );
+                registry.remove::<crate::RenderPick>(request);
+                registry.insert(request, (result,));
+            }
+        }
+        Ok(())
     }
 
     /// The contents of `GpuBuffer` entity `e` with `STORAGE` usage, `None` without one. Native
@@ -7318,6 +7445,32 @@ impl Gpu {
         if let Some((dynamic, buffers)) = &dynamic {
             let gbuffer = [albedo, normal, emissive];
             dynamic.add_pass(g, binder, view, materials, *buffers, gbuffer, vis, depth);
+        }
+        if !state.picks.is_empty() {
+            let output = state.pick_buffer.unwrap().import(g, "pick_results");
+            let groups = (state.picks.len() as u32).div_ceil(32);
+            let binder = binder.clone();
+            g.add_pass("pick", PassKind::Compute)
+                .texture(vis, Access::Sampled(CS))
+                .texture(depth, Access::Sampled(CS))
+                .buffer(visible, Access::StorageRead(CS))
+                .buffer(output, Access::StorageWrite(CS))
+                .record(move |ctx| {
+                    let bindings = [
+                        tex(ctx, vis)?,
+                        tex(ctx, depth)?,
+                        BindingResource::whole(ctx.buffer(visible)),
+                        BindingResource::whole(ctx.buffer(output)),
+                    ];
+                    ctx.push(Command::SetComputePipeline(p.pick.1));
+                    binder.bind(ctx, p.pick.0, &bindings)?;
+                    ctx.push(Command::Dispatch {
+                        x: groups,
+                        y: 1,
+                        z: 1,
+                    });
+                    Ok(())
+                });
         }
         if let Some(pass) = self.decal_pass.as_ref().filter(|_| self.decal_draws > 0) {
             let inputs = DecalInputs {

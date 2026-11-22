@@ -35,7 +35,7 @@ mod strands;
 mod textures;
 mod ui;
 mod views;
-pub use camera_ray::{CameraRay, CameraRayInput, VIEW, view_api};
+pub use camera_ray::{CameraRay, CameraRayInput, RenderPick, RenderPickResult, VIEW, view_api};
 
 use std::sync::{Arc, Mutex};
 
@@ -1245,6 +1245,8 @@ impl Module for RendererModule {
         )
         .map_err(|_| ModuleError::Failed("registering the `material` kind".into()))?;
         registry.register::<Camera>();
+        registry.register::<RenderPick>();
+        registry.register::<RenderPickResult>();
         registry.register::<MeshInstance>();
         registry.register::<DirectionalLight>();
         registry.register::<PointLight>();

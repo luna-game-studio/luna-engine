@@ -56,6 +56,10 @@ pub(crate) struct Instances {
 }
 
 impl Instances {
+    pub(crate) fn entity(&self, slot: u32) -> Option<Entity> {
+        self.entities.get(slot as usize).copied().flatten()
+    }
+
     /// Slots in use or freed; the GPU instance cull covers all of them.
     pub fn slot_count(&self) -> u32 {
         self.shadow.len() as u32

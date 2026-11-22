@@ -291,6 +291,47 @@ fn stats(app: &mut App) -> serde_json::Value {
 }
 
 #[test]
+fn a_pick_returns_the_visible_entity_and_world_hit_on_the_next_frame() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        let mut instance = None;
+        app.registry
+            .query::<(luna_ecs::Entity, &MeshInstance)>()
+            .for_each(&mut app.registry, |(entity, _)| instance = Some(entity));
+        let center = SIZE as f32 / 2.0 + 0.5;
+        let request = app.registry.spawn((RenderPick {
+            point: [center; 2],
+            camera: None,
+        },));
+        let background = app.registry.spawn((RenderPick {
+            point: [0.5, 0.5],
+            camera: None,
+        },));
+        assert!(app.registry.get::<RenderPickResult>(request).is_none());
+        app.update();
+        let hit = app.registry.get::<RenderPickResult>(request).unwrap();
+        assert_eq!(hit.entity, instance, "{backend:?}");
+        assert!(hit.depth > 0.0 && hit.depth <= 1.0, "{backend:?}");
+        let [x, y, z] = hit.position;
+        assert!(
+            x.abs() < 0.1 && y.abs() < 0.1 && (0.9..=1.1).contains(&z),
+            "{backend:?}: {hit:?}"
+        );
+        assert!(
+            app.registry
+                .get::<RenderPickResult>(background)
+                .unwrap()
+                .entity
+                .is_none(),
+            "{backend:?}"
+        );
+    }
+}
+
+#[test]
 fn render_stats_report_the_cull_counts_of_a_recent_frame_without_waiting_for_the_gpu() {
     let _gpu = one_at_a_time();
     for backend in backends() {
