@@ -2,6 +2,8 @@
 //! contract module, generated from the Registry's descriptors, the providers' API descriptions
 //! and the modules' docs.
 
+use std::fmt::Write;
+
 use luna_app::App;
 use serde_json::{Value, json};
 
@@ -39,8 +41,12 @@ fn scalar(kind: &str) -> &'static str {
 }
 
 /// A field's value type: a scalar or a tuple of `count` of them.
-fn value(f: &Value) -> String {
-    let t = scalar(f["kind"].as_str().unwrap_or_default());
+fn value(f: &Value, symbol_names: bool) -> String {
+    let t = if symbol_names && f["hint"]["symbol"] == true {
+        "string"
+    } else {
+        scalar(f["kind"].as_str().unwrap_or_default())
+    };
     match f["count"].as_u64().unwrap_or(1) {
         1 => t.to_string(),
         n => format!("[{}]", vec![t; n as usize].join(", ")),
@@ -54,7 +60,13 @@ fn fields(desc: &Value) -> impl Iterator<Item = &Value> {
 /// A layout's records as an object type on one line: `{ hp: number; pos: [number, number] }`.
 fn record(desc: &Value) -> String {
     let fs: Vec<String> = fields(desc)
-        .map(|f| format!("{}: {}", f["name"].as_str().unwrap_or_default(), value(f)))
+        .map(|f| {
+            format!(
+                "{}: {}",
+                f["name"].as_str().unwrap_or_default(),
+                value(f, false)
+            )
+        })
         .collect();
     if fs.is_empty() {
         "{}".into()
@@ -70,7 +82,7 @@ fn interface(name: &str, desc: &Value) -> String {
         s += &format!(
             "  {}: {};\n",
             f["name"].as_str().unwrap_or_default(),
-            value(f)
+            value(f, true)
         );
     }
     s + "}\n"
@@ -252,6 +264,112 @@ fn rust_declarations(app: &mut App, module: &str, rust: &Value) -> String {
     s
 }
 
+/// Quotes member names and literal values in TypeScript's JSON notation.
+fn literal_type(v: &Value) -> String {
+    if v.is_object() || v.is_array() {
+        "unknown".into()
+    } else {
+        v.to_string()
+    }
+}
+
+fn union(types: impl Iterator<Item = String>) -> String {
+    let types: Vec<_> = types.collect();
+    if types.is_empty() {
+        "never".into()
+    } else {
+        types.join(" | ")
+    }
+}
+
+/// The TypeScript shape described by the capability catalog's JSON schemas.
+fn schema_type(schema: &Value) -> String {
+    if let Some(value) = schema.get("const") {
+        return literal_type(value);
+    }
+    if let Some(items) = schema["enum"].as_array() {
+        return union(items.iter().map(literal_type));
+    }
+    if let Some(items) = schema["oneOf"]
+        .as_array()
+        .or_else(|| schema["anyOf"].as_array())
+    {
+        return union(items.iter().map(schema_type));
+    }
+    if let Some(types) = schema["type"].as_array() {
+        return union(types.iter().map(|kind| {
+            let mut schema = schema.clone();
+            schema["type"] = kind.clone();
+            schema_type(&schema)
+        }));
+    }
+    match schema["type"].as_str() {
+        Some("string") => "string".into(),
+        Some("integer" | "number") => "number".into(),
+        Some("null") => "null".into(),
+        Some("boolean") => "boolean".into(),
+        Some("array") => format!("Array<{}>", schema_type(&schema["items"])),
+        Some("object") => {
+            let properties = schema["properties"].as_object().into_iter().flatten();
+            let required = schema["required"].as_array().map_or(&[][..], Vec::as_slice);
+            let mut fields = String::new();
+            for (name, value) in properties {
+                let key = Value::from(name.clone());
+                let optional = if required.contains(&key) { "" } else { "?" };
+                write!(fields, " {key}{optional}: {};", schema_type(value)).unwrap();
+            }
+            if fields.is_empty() {
+                let extra = &schema["additionalProperties"];
+                let t = if *extra == false {
+                    "never".into()
+                } else {
+                    schema_type(extra)
+                };
+                format!("Record<string, {t}>")
+            } else {
+                format!("{{{fields} }}")
+            }
+        }
+        _ if *schema == false => "never".into(),
+        _ => "unknown".into(),
+    }
+}
+
+fn capability_declarations(app: &mut App) -> String {
+    let kinds = if app
+        .capabilities()
+        .get("ui.kinds.list")
+        .is_some_and(|d| d.module == "luna.ui")
+    {
+        app.invoke("ui.kinds.list", json!({})).unwrap_or_default()
+    } else {
+        Value::Null
+    };
+    let mut s =
+        String::from("// Generated from the running App.\nexport interface Capabilities {\n");
+    for (_, d) in app.capabilities().iter() {
+        let input = schema_type(&d.input_schema);
+        let output = d
+            .output_schema
+            .as_ref()
+            .map_or_else(|| "unknown".into(), schema_type);
+        s += &doc(&d.summary, "  ");
+        for id in std::iter::once(&d.id).chain(&d.aliases) {
+            let key = Value::from(id.clone());
+            writeln!(s, "  {key}: {{ input: {input}; output: {output} }};").unwrap();
+        }
+    }
+    s += "}\n\n\
+          type RegisteredCapabilities = Capabilities;\n\
+          declare module \"luna\" {\n  interface Capabilities extends RegisteredCapabilities {}\n}\n";
+    for (name, key) in [("UiKind", "kinds"), ("UiEventKind", "events")] {
+        let values = kinds[key].as_array().into_iter().flatten();
+        let values = union(values.filter(|v| v.is_string()).map(literal_type));
+        writeln!(s, "export type {name} = {values};").unwrap();
+    }
+    s
+}
+
 /// `luna.d.ts` and `<module>.d.ts` for every enabled module of `app`, `<module>/rust.d.ts`
 /// for the Rust part of each module crate of Rust and TypeScript, natively `lib.luna.d.ts`
 /// ([`LIB_LUNA_D_TS`]), and a `tsconfig.json` beside them that sets `"noLib": true`, lists
@@ -260,7 +378,12 @@ fn rust_declarations(app: &mut App, module: &str, rust: &Value) -> String {
 /// the game's `tsconfig.base.json`) and its `tsc` writes the module's JavaScript, and a
 /// JavaScript module's `jsconfig.json` extends it for an editor's completion.
 pub fn declarations(app: &mut App) -> Vec<(String, String)> {
-    let mut files = vec![("luna.d.ts".to_string(), LUNA_D_TS.to_string())];
+    let runtime =
+        format!("{LUNA_D_TS}\nexport type {{ UiKind, UiEventKind }} from \"./capabilities\";\n");
+    let mut files = vec![
+        ("luna.d.ts".to_string(), runtime),
+        ("capabilities.d.ts".into(), capability_declarations(app)),
+    ];
     let modules = app.modules().into_iter();
     let enabled = modules.filter(|m| {
         matches!(

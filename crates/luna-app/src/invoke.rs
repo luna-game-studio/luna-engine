@@ -1,25 +1,30 @@
 //! The invoke boundary: capability invocations queued during a frame, run after `Last`, with
 //! their results posted to a channel read in the next frame.
 
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
+
 use luna_ecs::{ChannelDesc, ChannelId, Component, Event, Registry};
 use serde_json::{Value, json};
 
 use crate::{App, CORE, CapError};
 
 luna_ecs::component! {
-    /// A queued invocation; `ticket` is its sequence number in the channel. The payload is the
-    /// JSON `{"id": capability, "args": {..}}`, or `{"catalog": true}` for the catalog.
+    /// A queued invocation with a caller-chosen `tag`. The payload is the
+    /// JSON `{"id": capability, "args": {..}}` with an optional `origin`, or `{"catalog": true}`.
     pub struct InvokeRequest {
-        pub ticket: u64,
+        pub tag: u64,
     }
 }
 
 luna_ecs::component! {
-    /// The result of the invocation with `ticket`: `status` from the status table. The payload is
+    /// The result of the invocation with `tag` and `status` from the status table. The payload is
     /// the JSON output when `status` is 0, else `{"message"}` (`{"unknown", "suggestions"}` for
     /// an unknown capability).
     pub struct InvokeResult {
-        pub ticket: u64,
+        pub tag: u64,
         pub status: i32,
     }
 }
@@ -32,6 +37,27 @@ luna_ecs::component! {
 }
 
 const BOUNDS: (u32, u32) = (4096, 16 << 20);
+
+/// The origin stamped on requests from the MCP bridge.
+pub const AGENT_LINK_ORIGIN: &str = "luna.agent_link";
+
+pub(crate) static TAGS: crate::ModuleCache<AtomicU64> = crate::ModuleCache::new();
+
+pub(crate) fn tags() -> Arc<AtomicU64> {
+    // Start above the sequence numbers used as tags by immediate queue sends.
+    Arc::new(AtomicU64::new(1 << 63))
+}
+
+/// Reserves a tag for a buffered invocation, whose queue sequence is assigned on delivery.
+pub fn next_invoke_tag(registry: &Registry) -> Result<u64, CapError> {
+    let tags = TAGS
+        .get(registry)
+        .ok_or_else(|| CapError::WrongPhase("there is no App for this Registry".into()))?;
+    tags.try_update(Ordering::Relaxed, Ordering::Relaxed, |tag| {
+        tag.checked_add(1)
+    })
+    .map_err(|_| CapError::Limit("invoke tags exhausted".into()))
+}
 
 pub(crate) fn register(registry: &mut Registry) -> Result<(), luna_ecs::EcsError> {
     for record in [InvokeRequest::descriptor(), InvokeResult::descriptor()] {
@@ -68,21 +94,34 @@ pub fn invoke_async(registry: &mut Registry, id: &str, args: Value) -> Result<u6
     queue(registry, &json!({ "id": id, "args": args }))
 }
 
+/// Queues a capability like [`invoke_async`], attributing it and its nested calls to `origin`.
+pub fn invoke_async_from(
+    registry: &mut Registry,
+    id: &str,
+    args: Value,
+    origin: &str,
+) -> Result<u64, CapError> {
+    queue(
+        registry,
+        &json!({ "id": id, "args": args, "origin": origin }),
+    )
+}
+
 /// Queues a request for the capability catalog (`{version, capabilities}`), answered like an
 /// invocation.
 pub fn catalog_async(registry: &mut Registry) -> Result<u64, CapError> {
     queue(registry, &json!({ "catalog": true }))
 }
 
-/// The ticket and result of an `InvokeResult` event.
+/// The caller's tag and result of an `InvokeResult` event.
 pub fn invoke_result(event: &Event) -> (u64, Result<Value, CapError>) {
     let r = event.record;
     let at = std::mem::offset_of!(InvokeResult, status);
-    let ticket = u64::from_ne_bytes(r[..8].try_into().unwrap());
+    let tag = u64::from_ne_bytes(r[..8].try_into().unwrap());
     let status = i32::from_ne_bytes(r[at..at + 4].try_into().unwrap());
     let payload: Value = serde_json::from_slice(event.payload).unwrap_or(Value::Null);
     if status == luna_abi::status::OK {
-        return (ticket, Ok(payload));
+        return (tag, Ok(payload));
     }
     let text = |key: &str| payload[key].as_str().unwrap_or("").to_string();
     let error = match payload.get("unknown") {
@@ -92,7 +131,7 @@ pub fn invoke_result(event: &Event) -> (u64, Result<Value, CapError>) {
         },
         None => CapError::from_status(status, text("message")),
     };
-    (ticket, Err(error))
+    (tag, Err(error))
 }
 
 /// The catalog version the `luna.core` singleton holds; 0 before the first frame.
@@ -102,7 +141,7 @@ pub fn catalog_version(registry: &Registry) -> u64 {
         .map_or(0, |c| c.version)
 }
 
-fn post(registry: &mut Registry, ticket: u64, result: &Result<Value, CapError>) {
+fn post(registry: &mut Registry, tag: u64, result: &Result<Value, CapError>) {
     let (status, payload) = match result {
         Ok(v) => (luna_abi::status::OK, v.clone()),
         Err(CapError::Unknown { id, suggestions }) => (
@@ -113,7 +152,7 @@ fn post(registry: &mut Registry, ticket: u64, result: &Result<Value, CapError>) 
     };
     let mut record = [0u8; size_of::<InvokeResult>()];
     let at = std::mem::offset_of!(InvokeResult, status);
-    record[..8].copy_from_slice(&ticket.to_ne_bytes());
+    record[..8].copy_from_slice(&tag.to_ne_bytes());
     record[at..at + 4].copy_from_slice(&status.to_ne_bytes());
     let ch = channel(registry, InvokeResult::NAME);
     if let Err(e) = registry.send_event(ch, &record, payload.to_string().as_bytes()) {
@@ -127,6 +166,26 @@ fn post(registry: &mut Registry, ticket: u64, result: &Result<Value, CapError>) 
 }
 
 impl App {
+    /// The origin of the current queued invocation, inherited by its nested calls.
+    pub fn invocation_origin(&self) -> Option<&str> {
+        self.invoke_origin.as_deref()
+    }
+
+    pub(crate) fn invoke_from(
+        &mut self,
+        id: &str,
+        args: Value,
+        origin: Option<String>,
+        from_unload: bool,
+    ) -> Result<Value, CapError> {
+        let previous = std::mem::replace(&mut self.invoke_origin, origin);
+        let result = self
+            .invoke_with_grants(id, args, None, from_unload)
+            .map_err(CapError::without_invocation_context);
+        self.invoke_origin = previous;
+        result
+    }
+
     /// Writes the catalog version to the `luna.core` singleton when it changed.
     pub(crate) fn publish_catalog_version(&mut self) {
         let version = self.catalog_version();
@@ -139,18 +198,26 @@ impl App {
     /// Runs the invocations queued since the last boundary, in queue order, and posts their
     /// results. A module enabled or disabled by one takes effect before the next one runs.
     pub(crate) fn run_invocations(&mut self) {
-        let requests: Vec<(u64, Vec<u8>)> = loop {
+        let requests: Vec<_> = loop {
             match self.registry.read_events(&mut self.requests) {
-                Ok(events) => break events.map(|e| (e.seq, e.payload.to_vec())).collect(),
+                Ok(events) => {
+                    break events
+                        .map(|e| {
+                            let tag = u64::from_ne_bytes(e.record.try_into().unwrap());
+                            (e.seq, tag, e.payload.to_vec())
+                        })
+                        .collect();
+                }
                 Err(m) => eprintln!("{} queued invocations were dropped unrun", m.lost),
             }
         };
-        for (ticket, payload) in requests {
+        for (ticket, tag, payload) in requests {
             let request: Value = serde_json::from_slice(&payload).unwrap_or(Value::Null);
             let result = if request["catalog"] == true {
                 Ok(self.catalog_json())
             } else if let Some(id) = request["id"].as_str() {
-                self.invoke(id, request["args"].clone())
+                let origin = request["origin"].as_str().map(str::to_owned);
+                self.invoke_from(id, request["args"].clone(), origin, false)
             } else {
                 Err(CapError::InvalidArgs(
                     "an invocation needs a capability `id`".into(),
@@ -164,7 +231,8 @@ impl App {
             if let Some(id) = request["id"].as_str() {
                 self.capabilities.for_scripts(id, &mut result);
             }
-            post(&mut self.registry, ticket, &result);
+            post(&mut self.registry, tag, &result);
         }
+        self.capabilities.finish_invocations(&self.registry);
     }
 }

@@ -3,14 +3,17 @@
 //! [`find`], [`find_path`], [`load_asset`] and [`load_path`].
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::Path;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use luna_app::{CapError, ModuleCache};
+use luna_app::{App, CapError, ModuleCache};
 use luna_ecs::{Entity, Prefab, Registry};
 use luna_platform::{AssetError, Assets};
 
 use luna_data::{Diagnostic, Item, Reference};
+#[cfg(not(target_arch = "wasm32"))]
+use luna_data::{Table, Value};
 
 use crate::asset_ref::AssetRef;
 use crate::assets::{ASSETS, Asset, REMAPS_BLOB};
@@ -41,6 +44,12 @@ pub(crate) struct Database {
     pub used: HashMap<u64, Vec<(String, AssetRef)>>,
     /// The files behind each loaded asset, by id, with their size and time when it loaded.
     pub watched: HashMap<u64, Watched>,
+    /// Files read into live scene trees, which keep their own state.
+    scene_files: HashMap<String, Option<FileStat>>,
+    /// The file versions known from successful loads and saves, by project-relative path.
+    revisions: HashMap<String, FileRevision>,
+    /// Size and modification time of files this database wrote, by their physical path.
+    written: HashMap<PathBuf, FileStat>,
     /// When the watch system looks at the files next.
     pub next_watch: Option<std::time::Instant>,
     /// The mounted packs, oldest first: a later one wins for the same id or path, and every
@@ -104,10 +113,44 @@ pub(crate) struct Watched {
     /// The asset's path: a source, or an entity file.
     pub path: String,
     /// Each file with its size and modification time then; none for a file that was missing.
-    pub files: Vec<(String, Option<(u64, u64)>)>,
+    pub files: Vec<(String, Option<FileStat>)>,
     /// For an import, the key of the cache entry it loaded under and its description's entries,
     /// which a reload takes while the files are as they were.
     pub cached: Option<(u128, Vec<Item>)>,
+}
+
+pub(crate) type FileStat = (u64, u64);
+
+#[derive(Default)]
+struct FileRevision {
+    hash: u128,
+    trees: BTreeSet<Entity>,
+}
+
+/// The file versions of a tree, restored with the tree by a Registry snapshot.
+pub(crate) const TREE_REVISIONS_BLOB: &str = "luna-scene::tree_revisions";
+
+fn tree_revisions(registry: &Registry, tree: Entity) -> BTreeMap<String, u128> {
+    registry
+        .blob_id(TREE_REVISIONS_BLOB)
+        .and_then(|id| registry.blob(tree, id))
+        .and_then(|bytes| serde_json::from_slice(bytes).ok())
+        .unwrap_or_default()
+}
+
+fn revise_tree(
+    registry: &mut Registry,
+    tree: Entity,
+    revise: impl FnOnce(&mut BTreeMap<String, u128>),
+) {
+    let mut revisions = tree_revisions(registry, tree);
+    revise(&mut revisions);
+    let blob = registry.register_blob(TREE_REVISIONS_BLOB);
+    if revisions.is_empty() {
+        registry.remove_blob(tree, blob);
+    } else {
+        registry.set_blob(tree, blob, serde_json::to_vec(&revisions).unwrap());
+    }
 }
 
 pub(crate) type Shared = Arc<Mutex<Database>>;
@@ -404,18 +447,364 @@ impl Database {
         );
         self.revision += 1;
     }
+
+    pub(crate) fn remember_file(
+        &mut self,
+        registry: &mut Registry,
+        path: &str,
+        tree: Option<Entity>,
+        hash: u128,
+    ) {
+        let target = self.revision_path(path);
+        let paths = std::iter::once(path).chain(target.as_deref().filter(|&p| p != path));
+        for path in paths.clone() {
+            let revision = self.revisions.entry(path.to_string()).or_default();
+            revision.hash = hash;
+            if let Some(tree) = tree {
+                revision.trees.retain(|&e| registry.contains(e));
+                revision.trees.insert(tree);
+            }
+        }
+        if let Some(tree) = tree {
+            revise_tree(registry, tree, |r| {
+                r.extend(paths.map(|p| (p.to_string(), hash)));
+            });
+        }
+    }
+
+    fn canonical_file(&self, path: &str) -> Option<PathBuf> {
+        let file = Assets::new(&self.root).resolve(path).ok()?;
+        Path::new(&file).canonicalize().ok()
+    }
+
+    /// Keeps the real file's name in revision records even when it was opened through an alias.
+    fn revision_path(&self, path: &str) -> Option<String> {
+        let root = if self.root.is_empty() {
+            "."
+        } else {
+            &self.root
+        };
+        let root = Path::new(root).canonicalize().ok()?;
+        let file = self.canonical_file(path)?;
+        let relative = file.strip_prefix(root).ok()?;
+        let names: Option<Vec<_>> = relative.iter().map(|part| part.to_str()).collect();
+        Some(names?.join("/"))
+    }
+
+    pub(crate) fn remember_scene(
+        &mut self,
+        registry: &mut Registry,
+        path: &str,
+        tree: Entity,
+        hash: u128,
+        stat: Option<FileStat>,
+    ) {
+        self.remember_file(registry, path, Some(tree), hash);
+        self.scene_files.entry(path.to_string()).or_insert(stat);
+    }
+
+    pub(crate) fn scene_changes(
+        &mut self,
+        registry: &Registry,
+    ) -> BTreeMap<String, Option<FileStat>> {
+        let mut changed = BTreeMap::new();
+        let revisions = &self.revisions;
+        let root = &self.root;
+        self.scene_files.retain(|path, known| {
+            let live = revisions
+                .get(path)
+                .is_some_and(|r| r.trees.iter().any(|&tree| registry.contains(tree)));
+            if live {
+                let observed = stat_of(root, path);
+                if std::mem::replace(known, observed) != observed {
+                    changed.insert(path.clone(), observed);
+                }
+            }
+            live
+        });
+        changed
+    }
+
+    pub(crate) fn was_saved(&mut self, path: &str, observed: Option<FileStat>) -> bool {
+        let file = Path::new(&self.root).join(path);
+        let target = file.canonicalize().ok().or_else(|| resolved_entry(&file));
+        let Some(target) = target else {
+            return false;
+        };
+        let std::collections::hash_map::Entry::Occupied(saved) = self.written.entry(target) else {
+            return false;
+        };
+        if Some(*saved.get()) == observed {
+            return true;
+        }
+        saved.remove();
+        false
+    }
+
+    pub(crate) fn file_moved(&mut self, registry: &mut Registry, from: &str, to: &str) {
+        let root = Path::new(&self.root);
+        if let Some(file) = resolved_entry(&root.join(from))
+            && let Some(stamp) = self.written.remove(&file)
+            && let Some(target) = resolved_entry(&root.join(to))
+        {
+            self.written.insert(target, stamp);
+        }
+        if let Some(mut revision) = self.revisions.remove(from) {
+            revision.trees.retain(|&e| registry.contains(e));
+            for &tree in &revision.trees {
+                revise_tree(registry, tree, |r| {
+                    if let Some(hash) = r.remove(from) {
+                        r.insert(to.to_string(), hash);
+                    }
+                });
+            }
+            self.revisions.insert(to.to_string(), revision);
+        }
+        for watched in self.watched.values_mut() {
+            if watched.path == from {
+                watched.path = to.to_string();
+            }
+            for (path, _) in &mut watched.files {
+                if path == from {
+                    *path = to.to_string();
+                }
+            }
+        }
+        if let Some(stamp) = self.scene_files.remove(from) {
+            self.scene_files.insert(to.to_string(), stamp);
+        }
+        self.refresh(from);
+        self.refresh(to);
+    }
+
+    pub(crate) fn file_removed(&mut self, registry: &mut Registry, path: &str) {
+        if let Some(file) = resolved_entry(&Path::new(&self.root).join(path)) {
+            self.written.remove(&file);
+        }
+        self.scene_files.remove(path);
+        if let Some(revision) = self.revisions.remove(path) {
+            for tree in revision.trees {
+                if registry.contains(tree) {
+                    revise_tree(registry, tree, |r| {
+                        r.remove(path);
+                    });
+                }
+            }
+        }
+        self.refresh(path);
+    }
+
+    /// The disk document a save may edit. Use the tree's own revision when it has one.
+    pub(crate) fn read_for_save(
+        &self,
+        registry: &Registry,
+        path: &str,
+        tree: Option<Entity>,
+        expected_hash: Option<u128>,
+    ) -> Result<Option<Vec<u8>>, CapError> {
+        let before = self.read_existing(path)?;
+        let target = before.as_ref().and_then(|_| self.revision_path(path));
+        let paths = target.as_deref().into_iter().chain(std::iter::once(path));
+        let revision = paths.clone().find_map(|p| self.revisions.get(p));
+        let tree_hash = tree.and_then(|e| {
+            let revisions = tree_revisions(registry, e);
+            paths
+                .clone()
+                .find_map(|p| revisions.get(p).copied())
+                .or_else(|| {
+                    // Older snapshots may have recorded only the alias they were loaded through.
+                    let file = self.canonical_file(path)?;
+                    revisions.iter().find_map(|(p, &h)| {
+                        (self.canonical_file(p).as_ref() == Some(&file)).then_some(h)
+                    })
+                })
+        });
+        let missing_tree_hash = tree_hash.is_none()
+            && tree.is_some_and(|e| revision.is_some_and(|r| r.trees.contains(&e)));
+        let base = tree_hash
+            .or(expected_hash)
+            .or_else(|| revision.map(|r| r.hash));
+        let actual = before.as_deref().map(fnv1a_128);
+        if missing_tree_hash
+            || base.is_some_and(|h| actual != Some(h))
+            || expected_hash.is_some_and(|h| actual != Some(h))
+        {
+            return Err(changed_on_disk(path, tree.is_some()));
+        }
+        Ok(before)
+    }
+
+    fn read_existing(&self, path: &str) -> Result<Option<Vec<u8>>, CapError> {
+        if cfg!(target_arch = "wasm32") {
+            return Err(CapError::Failed("no project files in the browser".into()));
+        }
+        match read(&self.root, path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(CapError::NotFound(_)) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
+    pub(crate) fn finish_save(
+        &mut self,
+        app: &mut App,
+        path: &str,
+        tree: Option<Entity>,
+        before: Option<&[u8]>,
+        bytes: &[u8],
+        no_replace: bool,
+    ) -> Result<(), CapError> {
+        // Keep the lock on a separate file so revision reads and renames work on every native OS.
+        #[cfg(not(target_arch = "wasm32"))]
+        let _commit_lock = {
+            let file = Path::new(&self.root).join(".luna-cache/save.lock");
+            let locking = |e| CapError::Failed(format!("locking project files for `{path}`: {e}"));
+            std::fs::create_dir_all(file.parent().unwrap()).map_err(locking)?;
+            let lock = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(file)
+                .map_err(locking)?;
+            lock.lock().map_err(locking)?;
+            lock
+        };
+        let written = before != Some(bytes);
+        let conflict = || changed_on_disk(path, tree.is_some());
+        let check = || {
+            if self.read_existing(path)?.as_deref() == before {
+                Ok(())
+            } else {
+                Err(conflict())
+            }
+        };
+        if written {
+            let file = PathBuf::from(Assets::new(&self.root).resolve(path).map_err(read_error)?);
+            let writing = |e| CapError::Failed(format!("writing `{path}`: {e}"));
+            let target = if file.is_symlink() {
+                file.canonicalize().map_err(writing)?
+            } else {
+                file.clone()
+            };
+            let permissions = if before.is_some() {
+                let original = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&target)
+                    .map_err(writing)?;
+                Some(original.metadata().map_err(writing)?.permissions())
+            } else {
+                None
+            };
+            let staged = write_temporary(&target, bytes).map_err(writing)?;
+            let result = (|| {
+                if let Some(permissions) = permissions {
+                    std::fs::set_permissions(&staged, permissions).map_err(writing)?;
+                }
+                if target != file && file.canonicalize().ok().as_ref() != Some(&target) {
+                    return Err(conflict());
+                }
+                check()?;
+                let file = resolved_entry(&target);
+                let stamp = index::stat(&staged);
+                if no_replace {
+                    publish_new(&staged, &target).map_err(|e| {
+                        if e.kind() == std::io::ErrorKind::AlreadyExists {
+                            conflict()
+                        } else {
+                            writing(e)
+                        }
+                    })?;
+                } else {
+                    std::fs::rename(&staged, &target).map_err(writing)?;
+                }
+                Ok(file.zip(stamp))
+            })();
+            if result.is_err() {
+                let _ = std::fs::remove_file(staged);
+            }
+            if let Some((file, stamp)) = result? {
+                self.written.insert(file, stamp);
+            }
+        } else {
+            check()?;
+        }
+        self.remember_file(&mut app.registry, path, tree, fnv1a_128(bytes));
+        self.refresh(path);
+        self.save_index();
+        if written {
+            app.report_file_save(path);
+        }
+        Ok(())
+    }
+}
+
+/// The file name in its resolved parent, including when the file is new or just moved.
+fn resolved_entry(file: &Path) -> Option<PathBuf> {
+    let parent = file.parent()?;
+    let parent = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
+    };
+    Some(parent.canonicalize().ok()?.join(file.file_name()?))
+}
+
+fn changed_on_disk(path: &str, scene: bool) -> CapError {
+    let reload = if scene {
+        "Use `scene.load` to reload the tree or wait for `luna.assets.watch` to reload a watched asset, then reapply your changes. If you supplied `expected_hash`, read the new `hash` with `asset.get`."
+    } else {
+        "Read the file again with `asset.get`, reapply your changes, and pass its `hash` as `expected_hash`."
+    };
+    CapError::Conflict(format!("`{path}` changed on disk. {reload}"))
+}
+
+pub(crate) const FILE_HASH_PATTERN: &str = "^[0-9a-fA-F]{32}$";
+
+pub(crate) fn expected_hash(value: &serde_json::Value) -> Result<Option<u128>, CapError> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    value
+        .as_str()
+        .filter(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .and_then(|s| u128::from_str_radix(s, 16).ok())
+        .map(Some)
+        .ok_or_else(|| {
+            CapError::InvalidArgs("`expected_hash` must be a 32-digit hex string".into())
+        })
 }
 
 /// Writes `file` under a temporary name in its directory and renames it into place, so a crash
 /// never leaves half of it; makes the directory.
 pub(crate) fn write_whole(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let temp = write_temporary(file, bytes)?;
+    std::fs::rename(&temp, file)
+}
+
+/// Publishes the complete staged bytes only if the destination name is free.
+fn publish_new(staged: &Path, file: &Path) -> std::io::Result<()> {
+    let result = std::fs::hard_link(staged, file);
+    let _ = std::fs::remove_file(staged);
+    result
+}
+
+fn write_temporary(file: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     let temp = file.with_file_name(format!("{name}.{}.{n}.tmp", std::process::id()));
     std::fs::create_dir_all(file.parent().unwrap())?;
-    std::fs::write(&temp, bytes)?;
-    std::fs::rename(&temp, file)
+    let mut staged = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)?;
+    let result = staged.write_all(bytes);
+    drop(staged);
+    result.inspect_err(|_| {
+        let _ = std::fs::remove_file(&temp);
+    })?;
+    Ok(temp)
 }
 
 /// `path` as one path of the project: `/`-separated, without `.` segments; INVALID when it
@@ -454,6 +843,40 @@ pub(crate) fn write(root: &str, path: &str, bytes: &[u8]) -> Result<(), CapError
     std::fs::create_dir_all(file.parent().unwrap_or(Path::new(".")))
         .and_then(|_| std::fs::write(file, bytes))
         .map_err(|e| CapError::Failed(format!("writing `{path}`: {e}")))
+}
+
+/// Writes a file below the native project's asset root, creating its directories.
+pub fn write_project_file(
+    registry: &Registry,
+    path: &str,
+    bytes: &[u8],
+    no_replace: bool,
+) -> Result<(), CapError> {
+    let path = normalize(path)?;
+    let db = get(registry).ok_or_else(|| CapError::Failed("luna.assets is not loaded".into()))?;
+    let root = {
+        let db = lock(&db);
+        if !db.has_files() {
+            return Err(CapError::Failed(
+                "the project has no writable asset directory".into(),
+            ));
+        }
+        db.root.clone()
+    };
+    let file = Path::new(&root).join(&path);
+    let writing = |e| CapError::Failed(format!("writing `{path}`: {e}"));
+    if no_replace {
+        let staged = write_temporary(&file, bytes).map_err(writing)?;
+        publish_new(&staged, &file).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                CapError::Conflict(format!("`{path}` already exists"))
+            } else {
+                writing(e)
+            }
+        })
+    } else {
+        write_whole(&file, bytes).map_err(writing)
+    }
 }
 
 /// The asset entity with id `id`, if loaded or imported.
@@ -788,6 +1211,7 @@ pub(crate) fn load_file(
     into: Option<Entity>,
 ) -> Result<Entity, String> {
     let root_dir = lock(db).root.clone();
+    let stat = stat_of(&root_dir, path);
     let bytes = read(&root_dir, path).map_err(|e| e.to_string())?;
     let (kind, file) = read_entity_file(path, &String::from_utf8_lossy(&bytes))?;
     let scene = read_doc(registry, &file).map_err(|errors| {
@@ -832,19 +1256,20 @@ pub(crate) fn load_file(
             registry.insert(e, (Prefab {},));
         }
     }
-    let file = (path.to_string(), stat_of(&root_dir, path));
-    lock(db).watched.insert(
+    if into.is_none() {
+        resolve_new(registry, db, id, root, &loaded, path)?;
+    }
+    let mut d = lock(db);
+    d.watched.insert(
         id,
         Watched {
             path: path.to_string(),
-            files: vec![file],
+            files: vec![(path.to_string(), stat)],
             cached: None,
         },
     );
-    if into.is_some() {
-        return Ok(root);
-    }
-    resolve_new(registry, db, id, root, &loaded, path)
+    d.remember_file(registry, path, Some(root), hash);
+    Ok(root)
 }
 
 /// Loads a mounted asset entry as that asset, as [`load_file`] loads a file: spawned with its
@@ -1031,38 +1456,48 @@ pub fn mount(
 
 /// Size and modification time of file `path` below `root`; none when it is missing, and in the
 /// browser.
-pub(crate) fn stat_of(root: &str, path: &str) -> Option<(u64, u64)> {
+pub(crate) fn stat_of(root: &str, path: &str) -> Option<FileStat> {
     if cfg!(target_arch = "wasm32") {
         return None;
     }
     index::stat(&Path::new(root).join(path))
 }
 
-/// Points the asset references of model `item` (every string that is `@path#id`) at the paths
-/// where the project has their assets now.
-fn refresh_model(db: &Database, item: &mut Item) {
+/// Fills ids in an asset reference or array of references. Model saves also refresh path
+/// hints. Returns whether the value changed.
+pub(crate) fn refresh_reference(db: &Database, item: &mut Item, refresh_path: bool) -> bool {
     use luna_data::Value;
     match &mut item.value {
-        Value::String(s) => {
-            if let Ok(Reference::Asset {
-                path,
-                id: Some(id),
-                part,
-            }) = Reference::parse(s)
-                && let Some(now) = db.path_of(id.bits()).filter(|now| *now != path)
-                && let Ok(r) = Reference::asset(now, Some(id), part.as_deref())
-            {
-                *s = r.to_string();
+        Value::String(text) => {
+            let Ok(Reference::Asset { path, id, part }) = Reference::parse(text) else {
+                return false;
+            };
+            let Some(resolved) = id.or_else(|| {
+                normalize(&path)
+                    .ok()
+                    .and_then(|p| db.id_of(&p))
+                    .and_then(luna_data::AssetId::from_bits)
+            }) else {
+                return false;
+            };
+            let now = if refresh_path {
+                db.path_of(resolved.bits()).unwrap_or(&path)
+            } else {
+                &path
+            };
+            if id == Some(resolved) && now == path {
+                return false;
             }
+            let Ok(reference) = Reference::asset(now, Some(resolved), part.as_deref()) else {
+                return false;
+            };
+            *text = reference.to_string();
+            true
         }
-        Value::Array(a) => a.iter_mut().for_each(|x| refresh_model(db, x)),
-        Value::Table(t) => {
-            let keys: Vec<String> = t.iter().map(|(k, _)| k.name.clone()).collect();
-            for k in keys {
-                refresh_model(db, t.get_mut(&k).unwrap());
-            }
-        }
-        _ => {}
+        Value::Array(items) => items.iter_mut().fold(false, |changed, item| {
+            refresh_reference(db, item, refresh_path) | changed
+        }),
+        _ => false,
     }
 }
 
@@ -1084,34 +1519,39 @@ fn id_of_file(file: &Item) -> Option<u64> {
 /// Writes entity file `file` (the model of a scene or data asset) as `path`, a
 /// `<name>.<kind>` of the project whose kind its kind table must have, and returns the path
 /// and the id it has: the id of the file it replaces, else the model's unless another file has
-/// it, else a new one. References get the paths where the project has their assets now. An
+/// it, else a new one. References get ids and the paths where the project has their assets now. An
 /// existing file is edited: what did not change stays byte for byte, comments included; a new
 /// one is written in the canonical layout.
 pub(crate) fn save_entity(
+    app: &mut App,
     db: &Shared,
     path: &str,
     mut file: Item,
+    tree: Option<Entity>,
+    expected_hash: Option<u128>,
+    no_replace: bool,
 ) -> Result<(String, u64), CapError> {
     let path = normalize(path)?;
     let kind = entity_kind(&path)?;
     index::check_kind(&kind, &file).map_err(|e| CapError::InvalidArgs(format!("{path}:{e}")))?;
-    let root = lock(db).root.clone();
-    let old = read(&root, &path)
-        .ok()
-        .map(|b| String::from_utf8_lossy(&b).into_owned());
+    let mut d = lock(db);
+    let before = d.read_for_save(&app.registry, &path, tree, expected_hash)?;
+    if no_replace && before.is_some() {
+        return Err(CapError::Conflict(format!("`{path}` already exists")));
+    }
+    let old = before.as_deref().map(String::from_utf8_lossy);
     let old_id = old
         .as_deref()
         .and_then(|t| parse_toml(t).ok())
         .as_ref()
         .and_then(id_of_file);
-    let id = {
-        let d = lock(db);
-        refresh_model(&d, &mut file);
-        choose_id(&d, &path, old_id, id_of_file(&file))
-    };
+    let id = choose_id(&d, &path, old_id, id_of_file(&file));
     let luna_data::Value::Table(top) = &mut file.value else {
         unreachable!("checked to be a table")
     };
+    crate::text::edit_asset_fields(&app.registry, &kind, top, |_, item| {
+        refresh_reference(&d, item, true);
+    });
     let kind_table = top.get_mut(&kind).unwrap();
     let luna_data::Value::Table(t) = &mut kind_table.value else {
         unreachable!("checked to be a table")
@@ -1129,11 +1569,250 @@ pub(crate) fn save_entity(
     *t = with_id;
     let text = index::write_toml(old.as_deref(), top)
         .map_err(|e| CapError::InvalidArgs(format!("{path}:{e}")))?;
-    write(&root, &path, text.as_bytes())?;
-    let mut d = lock(db);
-    d.refresh(&path);
-    d.save_index();
+    d.finish_save(
+        app,
+        &path,
+        tree,
+        before.as_deref(),
+        text.as_bytes(),
+        no_replace,
+    )?;
     Ok((path, id))
+}
+
+/// The field value as written before and after a patch.
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
+pub(crate) struct FieldSource {
+    pub before: Option<String>,
+    pub after: Option<String>,
+    pub had_component: bool,
+    pub had_entry: bool,
+}
+
+/// The selected fields and the source values they should restore, in the same order.
+pub(crate) struct FieldsToSave<'a> {
+    pub fields: Vec<(Entity, &'a str, &'a str)>,
+    pub restore: Vec<Option<FieldSource>>,
+}
+
+type FieldSaveResult = Result<(String, u64, Vec<FieldSource>), CapError>;
+
+/// Writes selected fields into an existing document, under the tree's usual revision check.
+pub(crate) fn save_fields(
+    app: &mut App,
+    db: &Shared,
+    path: &str,
+    tree: Entity,
+    expected_hash: Option<u128>,
+    request: FieldsToSave<'_>,
+) -> FieldSaveResult {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let edits = crate::text::write_scene_fields(&app.registry, tree, &request.fields)
+            .map_err(CapError::InvalidArgs)?;
+        save_field_document(app, db, path, tree, expected_hash, edits, request.restore)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (
+            app,
+            db,
+            path,
+            tree,
+            expected_hash,
+            request.fields,
+            request.restore,
+        );
+        Err(CapError::Failed("no project files in the browser".into()))
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn save_field_document(
+    app: &mut App,
+    db: &Shared,
+    path: &str,
+    tree: Entity,
+    expected_hash: Option<u128>,
+    edits: Vec<crate::text::FieldEdit>,
+    restore: Vec<Option<FieldSource>>,
+) -> FieldSaveResult {
+    let path = normalize(path)?;
+    let kind = entity_kind(&path)?;
+    let before = lock(db)
+        .read_for_save(&app.registry, &path, Some(tree), expected_hash)?
+        .ok_or_else(|| CapError::NotFound(path.clone()))?;
+    let text = String::from_utf8_lossy(&before);
+    let invalid = |why| CapError::InvalidArgs(format!("{path}: {why}"));
+    let file = parse_toml(&text).map_err(|errors| invalid(errors[0].to_string()))?;
+    index::check_kind(&kind, &file).map_err(|e| invalid(e.to_string()))?;
+    let id = id_of_file(&file).ok_or_else(|| invalid("the file has no asset id".into()))?;
+    if app
+        .registry
+        .get::<AssetId>(tree)
+        .is_some_and(|asset| asset.id != id)
+    {
+        return Err(invalid("the tree originated from another asset".into()));
+    }
+    let original = file.as_table().expect("checked to be an entity file");
+    let mut top = original.clone();
+    let mut document = luna_data::Edit::open(&text, luna_data::toml::Width::F32)
+        .map_err(|errors| invalid(errors[0].to_string()))?;
+    let mut sources = Vec::with_capacity(edits.len());
+    for (edit, restore) in edits.iter().zip(&restore) {
+        let (old_path, had_component, had_entry) = field_path(original, &kind, edit);
+        let old_path: Vec<&str> = old_path.iter().map(String::as_str).collect();
+        let before = document.value_source(&old_path);
+        if let Some(source) = restore
+            && before != source.after
+        {
+            return Err(CapError::Conflict(format!(
+                "{path}: {}.{} changed on disk",
+                edit.entity_name, edit.field
+            )));
+        }
+        let remove = restore
+            .as_ref()
+            .is_some_and(|source| source.before.is_none());
+        let write = !remove && (restore.is_some() || !edit.implicit || before.is_some());
+        if write || before.is_some() {
+            patch_field(&mut top, &kind, edit, restore.as_ref(), write).map_err(invalid)?;
+        }
+        sources.push(FieldSource {
+            before,
+            after: None,
+            had_component,
+            had_entry,
+        });
+    }
+    document.apply(&top);
+    for ((source, edit), restore) in sources.iter_mut().zip(&edits).zip(&restore) {
+        let (field, _, _) = field_path(&top, &kind, edit);
+        let field: Vec<&str> = field.iter().map(String::as_str).collect();
+        if let Some(atom) = restore.as_ref().and_then(|source| source.before.as_deref()) {
+            document
+                .restore_value_source(&field, atom)
+                .map_err(invalid)?;
+        }
+        source.after = document.value_source(&field);
+    }
+    let updated = document.text();
+    if restore.iter().any(Option::is_some) {
+        let model = parse_toml(&updated).map_err(|errors| invalid(errors[0].to_string()))?;
+        read_doc(&mut app.registry, &model).map_err(|errors| invalid(errors[0].to_string()))?;
+    }
+    lock(db).finish_save(
+        app,
+        &path,
+        Some(tree),
+        Some(&before),
+        updated.as_bytes(),
+        false,
+    )?;
+    Ok((path, id, sources))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn field_path(top: &Table, kind: &str, edit: &crate::text::FieldEdit) -> (Vec<String>, bool, bool) {
+    let mut path = Vec::new();
+    let row = if edit.entity_name == "root" {
+        path.push(kind.to_string());
+        top.get(kind).and_then(Item::as_table)
+    } else {
+        path.push("entity".into());
+        let (i, row) = match top.get("entity").map(|item| &item.value) {
+            Some(Value::Array(rows)) => entry_index(rows, &edit.entity_name)
+                .map_or((rows.len(), None), |i| (i, rows[i].as_table())),
+            _ => (0, None),
+        };
+        path.push(i.to_string());
+        row
+    };
+    let key = row
+        .and_then(|row| row.get(&edit.component_name))
+        .map_or(&edit.component_key, |_| &edit.component_name);
+    path.extend([key.clone(), edit.field.clone()]);
+    (
+        path,
+        row.is_some_and(|row| row.get(key).is_some()),
+        row.is_some(),
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn entry_index(rows: &[Item], name: &str) -> Option<usize> {
+    rows.iter().position(|row| {
+        row.as_table()
+            .and_then(|row| row.get("name"))
+            .and_then(Item::as_str)
+            == Some(name)
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn patch_field(
+    top: &mut Table,
+    kind: &str,
+    edit: &crate::text::FieldEdit,
+    restore: Option<&FieldSource>,
+    write: bool,
+) -> Result<(), String> {
+    let (path, _, _) = field_path(top, kind, edit);
+    let key = &path[path.len() - 2];
+    let mut entry_index = None;
+    let row = if edit.entity_name == "root" {
+        top.get_mut(kind).unwrap()
+    } else {
+        if top.get("entity").is_none() {
+            top.insert("entity", Item::new(Value::Array(Vec::new())));
+        }
+        let Value::Array(rows) = &mut top.get_mut("entity").unwrap().value else {
+            return Err("entity must be an array of tables".into());
+        };
+        let i: usize = path[1].parse().unwrap();
+        if i == rows.len() {
+            if !edit.entity_name.contains('/') {
+                return Err(format!("no source entry for {}", edit.entity_name));
+            }
+            let mut row = Table::new();
+            row.insert("name", Item::new(Value::String(edit.entity_name.clone())));
+            rows.push(Item::new(Value::Table(row)));
+        }
+        entry_index = Some(i);
+        &mut rows[i]
+    };
+    let Value::Table(row) = &mut row.value else {
+        return Err(format!("{} is not a table", edit.entity_name));
+    };
+    if row.get(key).is_none() {
+        row.insert(key, Item::new(Value::Table(Table::new())));
+    }
+    let Value::Table(fields) = &mut row.get_mut(key).unwrap().value else {
+        return Err(format!(
+            "{}.{key} is not a component table",
+            edit.entity_name
+        ));
+    };
+    if write {
+        // An undo with a written source restores its exact value after the model edit.
+        fields.insert(edit.field.clone(), edit.value.clone());
+    } else {
+        fields.remove(&edit.field);
+        if fields.is_empty() && restore.is_some_and(|source| !source.had_component) {
+            row.remove(key);
+        }
+        if row.len() == 1
+            && restore.is_some_and(|source| !source.had_entry)
+            && let Some(i) = entry_index
+            && let Value::Array(rows) = &mut top.get_mut("entity").unwrap().value
+        {
+            rows.remove(i);
+            if rows.is_empty() {
+                top.remove("entity");
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The kind of entity file `path` from its name, `<name>.<kind>`; INVALID for another

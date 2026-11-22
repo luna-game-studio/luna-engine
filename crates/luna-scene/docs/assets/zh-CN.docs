@@ -23,10 +23,11 @@ title = "获取资产"
 summary = "读取资产的文件：JSON 形式的模型、它的文本、类型、引用和引用方。"
 keywords = ["读取资产", "资产内容", "资产引用", "引用方"]
 details = '''
-按 `id`（10 个字符）或 `path` 找到资产，返回 `{path, id, kind, data, text, references, referenced_by}`：`data` 是数据模型形式的文件（JSON，即 `scene.load` 和 `asset.save` 接受的形式），`text` 是文件写下的原文，包括注释（对源文件而言是它的描述文件 `<path>.import`）；`references` 是它引用的资产，形如 `{id, path}`（路径提示按原样）；`referenced_by` 是项目中引用它的文件。id 未知或路径上没有文件时返回 NOT_FOUND。
+按 `id`（10 个字符）或 `path` 找到资产，返回 `{path, id, kind, data, text, hash, entries, references, referenced_by}` 和 `source_path`。`path` 是资产的路径，`source_path` 则指向 `text`、`hash` 和 `entries` 中行列号对应的文档。`data` 是数据模型形式的文件（JSON，即 `scene.load` 和 `asset.save` 接受的形式），`text` 是文件写下的原文，包括注释（对源文件而言是它的描述文件 `<path>.import`）。`hash` 是文件原始字节的哈希，由 32 个十六进制数字组成。`entries` 给出文件中各实体的 `name_path`、TOML 节名 `section`，以及从 1 开始的行 `line` 和列 `column`。名称路径相对于资产根实体，根实体自身记为 `root`。`references` 是它引用的资产，形如 `{id, path}`（路径提示按原样）。`referenced_by` 是项目中引用它的文件。使用 `raw` 时读取原文件字节，返回 `{path, bytes, hash, data: {base64}}`。传入 `raw` 时必须提供 `path`。id 未知或路径上没有文件时返回 NOT_FOUND。
 '''
+params.raw = "以 base64 读取原文件"
 examples.1.title = "读取红色材质"
-source = "af05d30085031350"
+source = "304a9783cbc97d89"
 
 ["asset.import"]
 title = "导入资产"
@@ -83,10 +84,10 @@ title = "保存资产"
 summary = "检查数据模型或 TOML 文本形式的实体文件，并把它写入项目文件。"
 keywords = ["保存资产", "写入文件", "保存实体文件"]
 details = '''
-对照 Registry 的组件描述符检查 `data` 或 `text` 之后，用它写入 `path`，即一个 `<name>.scene` 或某个数据类型的 `<name>.<kind>`。`data` 是数据模型形式的文件（一个 JSON 对象，与 `asset.get` 返回的一样）：已存在的文件被编辑成它，保留注释以及未改动部分的排版；新文件以规范排版写出，其中的资产引用指向这些资产当前在项目中的位置。`text` 是 TOML，按原样写入。文件保留它所替换的文件的 id；否则取写入内容中的 id，除非该 id 已被其他文件使用；再否则获得新的 id。导入描述文件（`<source>.import`）或预设（`<name>.preset`）接受 TOML `text`。返回 `{path, id}`。文件有错误时返回 INVALID，错误每行一个，形如 `path:line:col: message`（文本）或 `pointer: message`（数据）；在浏览器中返回 FAILED，因为那里没有项目文件。
+对照 Registry 的组件描述符检查 `data` 或 `text` 之后，用它写入 `path`，即一个 `<name>.scene` 或某个数据类型的 `<name>.<kind>`。`data` 是数据模型形式的文件（一个 JSON 对象，与 `asset.get` 返回的一样）：已存在的文件被编辑成它，保留注释以及未改动部分的排版；新文件以规范排版写出，其中的资产引用指向这些资产当前在项目中的位置。`text` 是 TOML，保留改动处周围的注释和排版。用 `@path` 或 `@path:part` 引用资产。项目已识别该资产时，保存操作会补上它的 id。文件保留它所替换的文件的 id；否则取写入内容中的 id，除非该 id 已被其他文件使用；再否则获得新的 id。导入描述文件（`<source>.import`）或预设（`<name>.preset`）接受 TOML `text`。返回 `{path, id}`。文件有错误时返回 INVALID，错误每行一个，形如 `path:line:col: message`（文本）或 `pointer: message`（数据）；在浏览器中返回 FAILED，因为那里没有项目文件。默认校验最近一次加载或保存的版本（如果知道该版本）。把 `asset.get` 返回的 `hash` 传给 `expected_hash`，就会校验指定的版本。CONFLICT 表示磁盘上的文件已更改。用 `asset.get` 再读一次，重新应用你的改动，然后用新的哈希重试。
 '''
 examples.1.title = "写入一个只有一个实体的场景；它会获得一个 id"
-source = "140f03cc744ef757"
+source = "ddf4d95a105fb41a"
 
 ["asset.stats"]
 title = "资产驻留统计"

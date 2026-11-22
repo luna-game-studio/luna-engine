@@ -19,12 +19,13 @@ use crate::source::Program;
 /// The `luna` module every script imports.
 pub(crate) const RUNTIME: &str = include_str!("runtime/luna.js");
 
-/// Removes what would make a script depend on the clock, randomness or the collector, and
-/// what compiles code from strings. Each name throws a `ReferenceError` naming the way to go.
 /// `Function` is kept for the runtime, which takes it and removes the global before any
 /// script runs.
-const PRUNE: &str = r#"(() => {
-  Object.defineProperty(globalThis, "__luna_function", { value: Function, configurable: true });
+pub(crate) const SAVE_FUNCTION: &str = r#"Object.defineProperty(globalThis, "__luna_function", { value: Function, configurable: true });"#;
+
+/// Removes what would make a script depend on the clock, randomness or the collector, and
+/// what compiles code from strings. Each name throws a `ReferenceError` naming the way to go.
+pub(crate) const PRUNE: &str = r#"(() => {
   const gone = (name, use) => ({
     get() { throw new ReferenceError(`${name} is not available in script modules${use ? "; use " + use : ""}`); },
     configurable: false,
@@ -41,22 +42,22 @@ const PRUNE: &str = r#"(() => {
   }
   delete Math.random;
   Object.defineProperty(Math, "random", gone("Math.random", "the luna-logic::Rng generator"));
-})();"#;
+})"#;
 
 /// `luna.math` (`runtime/math.js`): the body of a function that returns its functions. The
 /// runtime takes it from the raw function `math_source` and compiles it when a script first
 /// uses it, or as it starts in a `platform` module, whose `Math` gets it.
 pub(crate) const MATH: &str = include_str!("runtime/math.js");
 
-/// The global code every context runs before the runtime: the pruning, and in a module whose
-/// manifest says `determinism = "platform"` a global telling the runtime so.
+/// The code every context runs before the runtime to prune globals and select deterministic
+/// math.
 pub(crate) fn prelude(platform: bool) -> String {
     let platform = if platform {
         "Object.defineProperty(globalThis, \"__luna_platform\", { value: true, configurable: true });"
     } else {
         ""
     };
-    format!("{PRUNE}\n{platform}")
+    format!("{SAVE_FUNCTION}\n{PRUNE}();\n{platform}")
 }
 
 /// The module contract modules import their handle maker from: the runtime's, handed over once
@@ -196,6 +197,8 @@ pub(crate) trait Engine: Send + Sync {
     /// Runs system `system`'s `run` over the chunk calls `feed` makes, with the clock `dt`,
     /// `step`.
     fn run_chunks(&self, system: u32, dt: f64, step: f64, feed: &mut Feed) -> Result<(), Fail>;
+    /// Runs a system once with its Registry reader.
+    fn run_reader(&self, system: u32, dt: f64, step: f64) -> Result<(), Fail>;
     /// Runs capability `index` with `args` (JSON); returns its result as JSON.
     fn invoke(&self, index: u32, args: &str) -> Result<String, Fail>;
     /// Runs entry `entry` of provided table `index` over the call's buffers.
@@ -208,10 +211,15 @@ pub(crate) trait Engine: Send + Sync {
         exclusive: bool,
     ) -> Result<(), Fail>;
     /// Runs `script.eval`'s code: evaluates module `entry` and hands its default export to the
-    /// runtime's `script_eval`; returns the JSON of `{ value, logs }`. With `test`, `entry` is a
+    /// runtime's `script_eval` with JSON `args`; returns the JSON of `{ value, logs }`. With `test`, `entry` is a
     /// script module's test file and the runtime's `script_test` runs its export `test` (or,
     /// for "", lists its tests).
-    fn script_eval(&self, entry: &str, test: Option<&str>) -> Result<Option<String>, Fail>;
+    fn script_eval(
+        &self,
+        entry: &str,
+        test: Option<&str>,
+        args: &str,
+    ) -> Result<Option<String>, Fail>;
     /// Calls interpreted function `function`, which the module's library calls by id, with
     /// `args` encoded by its parameters, nested in the call in progress; returns its encoded
     /// result.

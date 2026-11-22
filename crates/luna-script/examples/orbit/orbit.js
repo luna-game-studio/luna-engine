@@ -1,9 +1,6 @@
-// An example `platform`-deterministic script module: bodies orbiting the module's singleton,
-// stepped by a fixed-step system with transcendental `Math` functions (pow, sin, cos, atan2,
-// hypot, exp, log1p, tanh, cbrt). Its manifest says `determinism = "platform"`, so these are
-// luna.math's and the bodies move the same on every backend and target; without it they would
-// drift apart between the compiled form and the browser. A capability spawns bodies
-// as children of the singleton.
+// Bodies orbit the module's singleton. The fixed-step system uses luna.math by default,
+// so the bodies move the same on every backend and target. A capability spawns them as
+// children of the singleton.
 
 import { capability, component, f64, singleton, system, Status } from "luna";
 
@@ -43,10 +40,10 @@ export function load() {
     if (!(count >= 1 && count <= 10000)) throw new Status("INVALID", "`count` must be 1 to 10000");
     const entities = [];
     for (let i = 0; i < count; i++) {
-      const e = cx.commands.spawn([[Body, {
+      const e = cx.spawn([[Body, {
         angle: i * 0.37, radius: 1 + i * 0.05, speed: 0.5 + (i % 7) * 0.1, energy: 1,
       }]]);
-      cx.commands.attach(e, center);
+      cx.attach(e, center);
       entities.push(e);
     }
     return { entities };

@@ -89,7 +89,6 @@ fn describe_returns_the_declarations_of_luna_physics_query() {
     app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(luna_physics_module::PhysicsModule::default())
         .unwrap();
-
     let d = app
         .invoke("script.describe", json!({ "api": "luna.physics.query.v1" }))
         .unwrap();
@@ -191,7 +190,7 @@ fn channel_options_take_a_default() {
     let channel = &d[start..start + d[start..].find(";\n").unwrap()];
     assert!(
         channel.contains(
-            "opts?: { capacity?: number; payloadBytes?: number; default?: Partial<Values<F>> }"
+            "opts?: { capacity?: number; payloadBytes?: number; default?: Partial<StoredValues<F>> }"
         ),
         "{channel}"
     );
@@ -304,6 +303,17 @@ fn the_generated_declarations_compile_with_tsc() {
     app.add_module(luna_scene::SceneModule).unwrap();
     app.add_module(luna_physics_module::PhysicsModule::default())
         .unwrap();
+    app.add_module(luna_ui::UiModule::default()).unwrap();
+    app.add_module(luna_ui_kit::UiKitModule).unwrap();
+    luna_ui::define_kind(&mut app.registry, "test-widget", "Control").unwrap();
+    let ui = app.invoke("ui.kinds.list", json!({})).unwrap();
+    assert!(
+        ui["events"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("luna.ui_kit.dialog.confirmed")),
+        "{ui}"
+    );
     let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("declarations-tsc");
     let _ = std::fs::remove_dir_all(&dir);
     let files = luna_script::declarations(&mut app);
@@ -329,6 +339,51 @@ fn the_generated_declarations_compile_with_tsc() {
         (out.status.success(), said.into_owned())
     };
     let (passed, said) = check(&declared);
+    assert!(passed, "{said}");
+    assert!(declared.iter().any(|file| file == "capabilities.d.ts"));
+    let script = r#"
+        import type { Chunk, EvalLuna, LayoutDesc, Registry, UiKind, UiEventKind } from "luna";
+        import type { Capabilities } from "capabilities";
+        import { array, channel, hint as fieldHint, system, u32 } from "luna";
+        import { Name } from "luna.scene";
+
+        export const save = (luna: EvalLuna, args: Capabilities["scene.save"]["input"]) =>
+          luna.invoke("scene.save", args);
+        export const kind: UiKind = "test-widget";
+        export const event: UiEventKind = "pressed";
+        export const confirm: UiEventKind = "luna.ui_kit.dialog.confirmed";
+        export const hint = (layout: LayoutDesc) => layout.fields[0].hint;
+        const Sig = channel("test::Sig", { names: fieldHint(array(u32, 2), { symbol: true }) });
+        export function symbols(r: Registry, chunk: Chunk) {
+          const r0 = r.get(1, Name)?.name;
+          const r1: string | undefined = r0;
+          const column: number = chunk.read(Name).name(0);
+          const event: string = r.events(Sig).names(0, 1);
+          const reflected = r.events("test::Sig");
+          reflected.name(0);
+          reflected.names(0, 1);
+          r.send(Sig, { names: [r1 ?? "", event] });
+          r.set(1, Name, { name: "named" });
+          // @ts-expect-error numeric IDs belong to chunk columns
+          r.insert(1, Name, { name: column });
+        }
+
+        system({ name: "test.read", readsAll: true, run(cx) {
+          const tag: bigint = cx.invoke("script.eval", { code: save.toString(), args: { root: 1 } });
+          cx.registry.query(cx.registry.handle("luna-scene::Transform"));
+        }});
+
+        export function errors(luna: EvalLuna) {
+          // @ts-expect-error root is an entity id
+          luna.invoke("scene.save", { root: "object" });
+          // @ts-expect-error root is required
+          luna.invoke("scene.save");
+          // @ts-expect-error an undefined widget kind
+          const bad: UiKind = "unused-widget";
+        }
+    "#;
+    std::fs::write(dir.join("editor.ts"), script).unwrap();
+    let (passed, said) = check(&["editor.ts".into(), "lib.luna.d.ts".into()]);
     assert!(passed, "{said}");
     // A script that reads time or randomness is reported: scripts have neither.
     let script = "import { Transform } from \"luna.scene\";\n\

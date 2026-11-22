@@ -17,6 +17,7 @@
 
 mod assets;
 mod bindless;
+mod camera_ray;
 mod caps;
 mod debug_draw;
 mod decals;
@@ -34,6 +35,10 @@ mod strands;
 mod textures;
 mod ui;
 mod views;
+pub use camera_ray::{
+    CameraProjection, CameraProjectionInput, CameraRay, CameraRayInput, RenderPick,
+    RenderPickResult, VIEW, view_api,
+};
 
 use std::sync::{Arc, Mutex};
 
@@ -83,6 +88,12 @@ pub use ui::{
 
 /// Name of the renderer module.
 pub const RENDERER: &str = "luna.renderer";
+
+component! {
+    /// Draws an outline around the visible pixels of an opaque or cutout mesh.
+    pub struct Highlight { #[color(linear)] pub color: [f32; 4] }
+    flags: TRANSIENT
+}
 
 component! {
     /// A perspective camera looking down its local -Z with vertical field of view `fov_y`
@@ -816,7 +827,11 @@ impl Image {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn write_png(&self, path: &std::path::Path) -> Result<(), String> {
         let file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), self.width, self.height);
+        self.encode_png(std::io::BufWriter::new(file))
+    }
+
+    pub(crate) fn encode_png(&self, out: impl std::io::Write) -> Result<(), String> {
+        let mut encoder = png::Encoder::new(out, self.width, self.height);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
@@ -1025,13 +1040,12 @@ impl Renderer {
 
     /// Reads the last frame back. Native only (blocking readback).
     pub fn read_frame(&mut self) -> Result<Image, String> {
+        self.read_frame_with_camera().map(|(image, _)| image)
+    }
+
+    fn read_frame_with_camera(&mut self) -> Result<(Image, Option<gpu::FrameCamera>), String> {
         let gpu = self.gpu.as_mut().ok_or("the device is not ready yet")?;
-        let (width, height, rgba) = gpu.read_output().map_err(|e| e.to_string())?;
-        Ok(Image {
-            width,
-            height,
-            rgba,
-        })
+        gpu.read_output().map_err(|e| e.to_string())
     }
 
     /// What `GpuBuffer` entity `e` holds on the GPU now, after the frames rendered so far.
@@ -1226,6 +1240,7 @@ impl Module for RendererModule {
             .docs_dir("crates/luna-renderer/docs")
             .open_to_gpu(&["GpuBuffer", "GpuTexture", "GpuReadback", "RenderPass"])
             .provides_api(PROCEDURAL, 0)
+            .provides_api(VIEW, 1)
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
@@ -1242,6 +1257,9 @@ impl Module for RendererModule {
         )
         .map_err(|_| ModuleError::Failed("registering the `material` kind".into()))?;
         registry.register::<Camera>();
+        registry.register::<RenderPick>();
+        registry.register::<RenderPickResult>();
+        registry.register::<Highlight>();
         registry.register::<MeshInstance>();
         registry.register::<DirectionalLight>();
         registry.register::<PointLight>();
@@ -1288,6 +1306,7 @@ impl Module for RendererModule {
             handle.with(|r| r.frame(registry));
         });
         ctx.provide(procedural_api::table(), procedural::serve)?;
+        ctx.provide(view_api::table(), camera_ray::serve)?;
         caps::register(ctx, &self.handle)
     }
 

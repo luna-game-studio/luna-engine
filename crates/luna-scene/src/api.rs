@@ -234,6 +234,7 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         },
         move |app, args| {
             let parent = entity(&args, "parent")?;
+            let mut file_revision = None;
             let bytes = match (&args["scene"], &args["path"]) {
                 (Value::Null, Value::String(path)) => {
                     let db = project(app)?;
@@ -247,7 +248,11 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                                 Some((_, bytes)) => bytes,
                                 None => {
                                     let root = crate::database::lock(&db).root.clone();
-                                    crate::database::read(&root, &path)?
+                                    let stat = crate::database::stat_of(&root, &path);
+                                    let bytes = crate::database::read(&root, &path)?;
+                                    let hash = crate::index::fnv1a_128(&bytes);
+                                    file_revision = Some((db, path.clone(), hash, stat));
+                                    bytes
                                 }
                             };
                             let text = String::from_utf8_lossy(&bytes);
@@ -276,6 +281,9 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 }
             };
             let root = scene::load(&mut app.registry, &bytes, parent)?;
+            if let Some((db, path, hash, stat)) = file_revision {
+                crate::database::lock(&db).remember_scene(&mut app.registry, &path, root, hash, stat);
+            }
             Ok(json!({ "root": root.to_bits() }))
         },
     )?;
@@ -299,8 +307,23 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                           project (`luna.assets`) instead and returns `{path, id}`: a file that \
                           exists is edited, so it keeps its id, its comments and the layout of \
                           what did not change; a new file gets the root's `luna-scene::AssetId` \
-                          unless another file has it, else a new id. NOT_FOUND for a missing \
-                          entity; FAILED in the browser, which has no project files."
+                          unless another file has it, else a new id. With `path` and `fields`, \
+                          edits only the named fields of an existing file from the live tree. \
+                          Give each as `{entity, component, field}` with its full component name. \
+                          Includes `sources` in the same order as the requested fields. Each \
+                          item gives the prior and written TOML value as `before` and `after` \
+                          (null means absent), and `had_component` and `had_entry` tell whether \
+                          the containing component and entity were present. Pass that item as \
+                          a field's `source` to put back its prior text or absence. The written \
+                          value must still match `after`. \
+                          NOT_FOUND for a missing \
+                          entity; FAILED in the browser, which has no project files. A file save \
+                          checks the version loaded or last saved for the tree when known. Pass \
+                          `expected_hash` with the `hash` from `asset.get` to require that version \
+                          as well. With a full save to a `path`, `no_replace` requires a new file. \
+                          CONFLICT says the file changed on disk or already exists. Load a fresh tree with \
+                          `scene.load` or wait for `luna.assets.watch` to reload a watched asset, \
+                          then reapply your changes and use a fresh hash if you supplied one."
                 .into(),
             keywords: [
                 "scene", "prefab", "save", "export", "entity", "toml", "file",
@@ -313,6 +336,31 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                     "root": entity_prop,
                     "path": { "type": "string" },
                     "binary": { "type": "boolean" },
+                    "expected_hash": { "type": "string", "pattern": crate::database::FILE_HASH_PATTERN },
+                    "no_replace": { "type": "boolean", "description": "Require a new file for this path" },
+                    "fields": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "entity": entity_prop,
+                                "component": { "type": "string" },
+                                "field": { "type": "string" },
+                                "source": {
+                                    "type": "object",
+                                    "properties": {
+                                        "before": { "type": ["string", "null"] },
+                                        "after": { "type": ["string", "null"] },
+                                        "had_component": { "type": "boolean" },
+                                        "had_entry": { "type": "boolean" },
+                                    },
+                                    "required": ["before", "after", "had_component", "had_entry"],
+                                },
+                            },
+                            "required": ["entity", "component", "field"],
+                        },
+                    },
                 },
                 "required": ["root"],
             }),
@@ -325,7 +373,52 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         },
         move |app, args| {
             let root = required(&args, "root")?;
-            if args["binary"].as_bool() == Some(true) {
+            let binary = args["binary"].as_bool() == Some(true);
+            let expected_hash = crate::database::expected_hash(&args["expected_hash"])?;
+            let no_replace = match &args["no_replace"] {
+                Value::Null => false,
+                Value::Bool(value) => *value,
+                _ => return Err(CapError::InvalidArgs("`no_replace` must be a boolean".into())),
+            };
+            if expected_hash.is_some() && (binary || !args["path"].is_string()) {
+                return Err(CapError::InvalidArgs(
+                    "`expected_hash` needs a save to `path`".into(),
+                ));
+            }
+            if no_replace && (binary || !args["path"].is_string() || args.get("fields").is_some() || expected_hash.is_some()) {
+                return Err(CapError::InvalidArgs(
+                    "`no_replace` needs a full save to `path` without `expected_hash`".into(),
+                ));
+            }
+            if let Some(selected) = args.get("fields") {
+                let path = args["path"]
+                    .as_str()
+                    .filter(|_| !binary)
+                    .ok_or_else(|| CapError::InvalidArgs("`fields` needs a save to `path`".into()))?;
+                let selected = selected.as_array().filter(|items| !items.is_empty())
+                    .ok_or_else(|| CapError::InvalidArgs("`fields` must be a non-empty array".into()))?;
+                let mut fields = Vec::with_capacity(selected.len());
+                let mut restore = Vec::with_capacity(selected.len());
+                for field in selected {
+                    let entity = required(field, "entity")?;
+                    let (Some(component), Some(name)) =
+                        (field["component"].as_str(), field["field"].as_str())
+                    else {
+                        return Err(CapError::InvalidArgs("give each field a component and field name".into()));
+                    };
+                    fields.push((entity, component, name));
+                    restore.push(field.get("source").map(|v| {
+                        serde_json::from_value(v.clone())
+                            .map_err(|e| CapError::InvalidArgs(format!("field source: {e}")))
+                    }).transpose()?);
+                }
+                let db = project(app)?;
+                let (path, id, sources) = crate::database::save_fields(
+                    app, &db, path, root, expected_hash, crate::database::FieldsToSave { fields, restore },
+                )?;
+                return Ok(json!({ "path": path, "id": AssetId { id }.to_string(), "sources": sources }));
+            }
+            if binary {
                 return Ok(json!(scene::save(&app.registry, root)?));
             }
             if !app.registry.contains(root) {
@@ -337,7 +430,9 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             match &args["path"] {
                 Value::String(path) => {
                     let db = project(app)?;
-                    let (path, id) = crate::database::save_entity(&db, path, file)?;
+                    let (path, id) = crate::database::save_entity(
+                        app, &db, path, file, Some(root), expected_hash, no_replace,
+                    )?;
                     Ok(json!({ "path": path, "id": AssetId { id }.to_string() }))
                 }
                 _ => Ok(file.to_json()),

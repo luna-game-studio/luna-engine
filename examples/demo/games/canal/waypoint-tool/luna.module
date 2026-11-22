@@ -1,0 +1,10 @@
+[module]
+name = "canal.waypoint_tool"
+version = "0.1.0"
+script = "waypoint-tool.js"
+tooling = true
+
+[requires]
+"canal.route" = "^0.1"
+"luna.editor" = "^0.1"
+"luna.scene" = "^0.1"

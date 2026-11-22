@@ -5,7 +5,7 @@
 //! new source reads; if it does not, the module keeps running and `script.list` shows why
 //! until the next save.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
@@ -28,9 +28,8 @@ pub(crate) struct Watch {
     /// When it looks at the files next.
     next: Option<Instant>,
     modules: HashMap<String, Watched>,
-    /// The modules whose reload the last look queued: they unload and load at that frame's
-    /// end, and stay watched whatever the load ends with.
-    reloading: HashSet<String>,
+    /// The changed files of each module with a reload queued at this frame's end.
+    reloading: HashMap<String, Vec<PathBuf>>,
 }
 
 /// A file's size and modification time; none while it cannot be read.
@@ -85,12 +84,16 @@ pub(crate) fn serve(registry: &Registry, watch: &std::sync::Arc<Mutex<Watch>>) {
 /// Module `name` loaded from `module`'s directory with the files `files`: the watch looks at
 /// them from now on. A file it saw change keeps the stamp it saw, so a save made while the
 /// module loaded is seen next time.
-pub(crate) fn loaded(registry: &Registry, name: &str, mut module: Watched, files: &[String]) {
+pub(crate) fn loaded(registry: &mut Registry, name: &str, mut module: Watched, files: &[String]) {
     let Some(watch) = WATCHES.get(registry) else {
         return;
     };
     let mut watch = watch.lock().unwrap();
-    watch.reloading.remove(name);
+    if let Some(changed) = watch.reloading.remove(name) {
+        for file in changed {
+            luna_app::report_file_change(registry, &file.to_string_lossy(), "disk", Some(name));
+        }
+    }
     let seen = watch.modules.remove(name).map_or(Vec::new(), |m| m.files);
     let stamped = |file: &String| {
         let known = seen.iter().find(|(f, _)| f == file);
@@ -107,7 +110,7 @@ pub(crate) fn unloading(registry: &Registry, name: &str) {
         return;
     };
     let mut watch = watch.lock().unwrap();
-    if !watch.reloading.contains(name) {
+    if !watch.reloading.contains_key(name) {
         watch.modules.remove(name);
     }
 }
@@ -153,12 +156,15 @@ pub(crate) fn poll(registry: &mut Registry, watch: &Mutex<Watch>) {
             continue;
         }
         m.settling = None;
-        for ((_, loaded), now) in m.files.iter_mut().zip(now) {
-            *loaded = now;
+        let mut files = Vec::new();
+        for ((file, loaded), observed) in m.files.iter_mut().zip(now) {
+            if std::mem::replace(loaded, observed) != observed {
+                files.push(m.dir.join(file));
+            }
         }
-        changed.push(name.clone());
+        changed.push((name.clone(), files));
     }
-    for name in changed {
+    for (name, files) in changed {
         let queued = watch.modules[&name].check(&name).and_then(|()| {
             let args = json!({ "name": name });
             let queued = luna_app::invoke_async(registry, "module.reload", args);
@@ -166,7 +172,7 @@ pub(crate) fn poll(registry: &mut Registry, watch: &Mutex<Watch>) {
         });
         match queued {
             Ok(_) => {
-                watch.reloading.insert(name);
+                watch.reloading.insert(name, files);
             }
             Err(why) => {
                 crate::record_error(registry, &name, format!("script module `{name}`: {why}"))

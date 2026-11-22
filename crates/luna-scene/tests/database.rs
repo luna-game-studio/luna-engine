@@ -811,6 +811,80 @@ fn asset_save_with_data_edits_the_file_and_with_text_writes_it_as_given() {
 }
 
 #[test]
+fn asset_save_adds_ids_to_path_only_references() {
+    let prefab = "[scene]\nid = \"q5p7tre7gk\"\n\n[[entity]]\nname = \"lid\"\n";
+    let text = r#"# A scene.
+[scene]
+Draw.mesh="@paint/red.paint" # material
+Draw.parts = [
+    "@prefabs/crate.scene", # whole prefab
+    "@prefabs/crate.scene:lid", # a single part
+]
+"#;
+    let root = project(
+        "save-path-only",
+        &[
+            ("paint/red.paint", RED_FILE),
+            ("prefabs/crate.scene", prefab),
+            ("b.scene", text),
+        ],
+    );
+    let mut app = app(&root);
+    let saved_text = app
+        .invoke("asset.save", json!({ "path": "a.scene", "text": text }))
+        .unwrap();
+    let data = luna_data::toml::parse(text).unwrap().to_json();
+    let saved_data = app
+        .invoke("asset.save", json!({ "path": "b.scene", "data": data }))
+        .unwrap();
+
+    let references = text
+        .replace("@paint/red.paint", "@paint/red.paint#e4k62kd2pa")
+        .replace("@prefabs/crate.scene", "@prefabs/crate.scene#q5p7tre7gk");
+    for (path, saved) in [("a.scene", saved_text), ("b.scene", saved_data)] {
+        let id = saved["id"].as_str().unwrap();
+        let expected = references.replace("[scene]\n", &format!("[scene]\nid = \"{id}\"\n"));
+        assert_eq!(read(&root, path), expected, "{path}");
+    }
+}
+
+#[test]
+fn asset_save_keeps_path_like_symbols_and_blobs_as_text() {
+    component! {
+        #[derive(Default)]
+        pub struct Legend { #[symbol] pub text: u32 }
+    }
+    let root = project("save-literal-path", &[("paint/red.paint", RED_FILE)]);
+    let mut app = app(&root);
+    app.registry.register::<Legend>();
+    app.registry.register_blob("game::note");
+    let text = r#"[scene]
+Legend = { text = "@paint/red.paint" }
+note = "@paint/red.paint"
+"#;
+    let data = luna_data::toml::parse(text).unwrap().to_json();
+    let mut got = Vec::new();
+    for args in [
+        json!({ "path": "text.scene", "text": text }),
+        json!({ "path": "data.scene", "data": data }),
+    ] {
+        app.invoke("asset.save", args.clone()).unwrap();
+        let file = app
+            .invoke("asset.get", json!({ "path": args["path"] }))
+            .unwrap();
+        let scene = &file["data"]["scene"];
+        got.push([scene["Legend"]["text"].clone(), scene["note"].clone()]);
+    }
+    assert_eq!(
+        got,
+        [
+            [json!("@paint/red.paint"), json!("@paint/red.paint")],
+            [json!("@paint/red.paint"), json!("@paint/red.paint")],
+        ]
+    );
+}
+
+#[test]
 fn asset_save_writes_a_description_s_text_as_given_with_the_id_of_its_source() {
     let root = project("save-description", &[]);
     let mut app = app(&root);
@@ -951,6 +1025,73 @@ Transform.scale = [0.3, 0.05, 0.3] # flat
 # The end.
 "#;
 
+#[test]
+fn asset_get_locates_scene_entries_in_the_toml_source() {
+    let path = "crate.scene";
+    let root = project("entry-source-lines", &[(path, COMMENTED)]);
+    let mut app = app(&root);
+    let asset = app.invoke("asset.get", json!({ "path": path })).unwrap();
+    assert_eq!(
+        asset["entries"],
+        json!([
+            { "name_path": "root", "section": "scene", "line": 2, "column": 1 },
+            { "name_path": "lid", "section": "entity", "line": 7, "column": 1 },
+            { "name_path": "lid/label", "section": "entity", "line": 12, "column": 1 }
+        ])
+    );
+}
+
+#[test]
+fn imported_asset_source_positions_point_to_its_description() {
+    let root = project(
+        "import-entry-path",
+        &[("notes.txt", "data"), ("notes.txt.import", NOTES)],
+    );
+    let mut app = app(&root);
+    let asset = app
+        .invoke("asset.get", json!({ "id": "w84e430t70" }))
+        .unwrap();
+    assert_eq!(asset["path"], "notes.txt");
+    assert_eq!(asset["source_path"], "notes.txt.import");
+    assert_eq!(
+        asset["entries"],
+        json!([{
+            "name_path": "root", "section": "import", "line": 1, "column": 1
+        }])
+    );
+}
+
+#[test]
+fn source_positions_use_the_expanded_hierarchy_of_composed_parts() {
+    let path = "composition.scene";
+    let source = r#"[scene]
+id = "q5p7tre7gk"
+from = "@base.scene#4nqfxpn5nv"
+
+[[entity]]
+name = "group"
+[[entity]]
+name = "crate"
+parent = "group"
+from = "@crate.scene#123456789a"
+[[entity]]
+name = "crate/lid"
+[[entity]]
+name = "grip"
+parent = "crate/lid"
+[[entity]]
+name = "root/stand"
+"#;
+    let root = project("composition-source-lines", &[(path, source)]);
+    let mut app = app(&root);
+    let asset = app.invoke("asset.get", json!({ "path": path })).unwrap();
+    let entries = asset["entries"].as_array().unwrap();
+    assert_eq!(entries[3]["name_path"], "group/crate/lid");
+    assert_eq!(entries[3]["line"], 11);
+    assert_eq!(entries[4]["name_path"], "group/crate/lid/grip");
+    assert_eq!(entries[5]["name_path"], "stand");
+}
+
 /// Loads `crate.scene` of the project at `root` as a new tree.
 fn crate_tree(app: &mut App) -> Entity {
     let out = app
@@ -962,6 +1103,293 @@ fn crate_tree(app: &mut App) -> Entity {
 fn save_to(app: &mut App, root: Entity, path: &str) -> Value {
     let args = json!({ "root": root.to_bits(), "path": path });
     app.invoke("scene.save", args).unwrap()
+}
+
+#[test]
+fn creating_a_scene_never_replaces_another_apps_file() {
+    let project = project("save-no-replace", &[]);
+    let mut first = app(&project);
+    let mut second = app(&project);
+    let tree = load(&mut first, COMMENTED).unwrap();
+    let other = load(&mut second, &COMMENTED.replace("[1, 0, 0]", "[2, 0, 0]")).unwrap();
+    let save = |app: &mut App, root: Entity| {
+        app.invoke(
+            "scene.save",
+            json!({ "root": root.to_bits(), "path": "new.scene", "no_replace": true }),
+        )
+    };
+    save(&mut first, tree).unwrap();
+    let original = read(&project, "new.scene");
+    assert_eq!(
+        save(&mut second, other).unwrap_err().status(),
+        status::CONFLICT
+    );
+    assert_eq!(read(&project, "new.scene"), original);
+}
+
+#[test]
+fn a_registry_save_refuses_a_disk_edit_until_the_watch_loads_it() {
+    let path = "crate.scene";
+    let root = project("save-before-watch", &[(path, COMMENTED)]);
+    let mut app = app(&root);
+    let tree = luna_scene::load_path(&mut app.registry, path).unwrap();
+    let edited = COMMENTED.replace("[1, 0, 0]", "[24, 0, 0]");
+    std::fs::write(root.join(path), &edited).unwrap();
+
+    let result = app.invoke(
+        "scene.save",
+        json!({ "root": tree.to_bits(), "path": path }),
+    );
+    assert_eq!(
+        read(&root, path),
+        edited,
+        "the disk edit must survive the save"
+    );
+    let error = result.unwrap_err();
+    assert_eq!(error.status(), status::CONFLICT);
+    let error = error.to_string();
+    assert!(error.contains("changed on disk"), "{error}");
+    assert!(error.contains("reload"), "{error}");
+
+    let settings = app.registry.find_singleton(ASSETS).unwrap();
+    app.registry
+        .get_mut::<luna_scene::AssetSettings>(settings)
+        .unwrap()
+        .watch_ms = 1;
+    app.update();
+    assert_eq!(
+        app.registry
+            .get::<luna_scene::Transform>(tree)
+            .unwrap()
+            .translation,
+        [24.0, 0.0, 0.0],
+    );
+    save_to(&mut app, tree, path);
+    let saved = app.invoke("asset.get", json!({ "path": path })).unwrap();
+    assert_eq!(
+        saved["data"]["scene"]["Transform"]["translation"],
+        json!([24, 0, 0]),
+    );
+}
+
+#[test]
+fn a_registry_snapshot_from_before_a_disk_edit_cannot_overwrite_it() {
+    let path = "crate.scene";
+    let root = project("save-after-snapshot-restore", &[(path, COMMENTED)]);
+    let mut app = app(&root);
+    let tree = luna_scene::load_path(&mut app.registry, path).unwrap();
+    let saved = app.invoke("ecs.snapshot.save", json!({})).unwrap();
+
+    let edited = COMMENTED.replace("[1, 0, 0]", "[24, 0, 0]");
+    std::fs::write(root.join(path), &edited).unwrap();
+    let settings = app.registry.find_singleton(ASSETS).unwrap();
+    app.registry
+        .get_mut::<luna_scene::AssetSettings>(settings)
+        .unwrap()
+        .watch_ms = 1;
+    app.update();
+    assert_eq!(
+        app.registry
+            .get::<luna_scene::Transform>(tree)
+            .unwrap()
+            .translation,
+        [24.0, 0.0, 0.0]
+    );
+    app.invoke("ecs.snapshot.restore", saved).unwrap();
+    assert_eq!(
+        app.registry
+            .get::<luna_scene::Transform>(tree)
+            .unwrap()
+            .translation,
+        [1.0, 0.0, 0.0]
+    );
+
+    let result = app.invoke(
+        "scene.save",
+        json!({ "root": tree.to_bits(), "path": path }),
+    );
+    assert_eq!(read(&root, path), edited);
+    assert_eq!(result.unwrap_err().status(), status::CONFLICT);
+}
+
+#[test]
+fn a_moved_scene_keeps_its_revision_and_watches_the_new_path() {
+    let from = "crate.scene";
+    let to = "scenes/moved.scene";
+    let root = project("save-after-move", &[(from, COMMENTED)]);
+    let mut app = app(&root);
+    let tree = luna_scene::load_path(&mut app.registry, from).unwrap();
+    app.invoke("asset.move", json!({ "from": from, "to": to }))
+        .unwrap();
+
+    let edited = COMMENTED.replace("[1, 0, 0]", "[24, 0, 0]");
+    std::fs::write(root.join(to), &edited).unwrap();
+    let result = app.invoke("scene.save", json!({ "root": tree.to_bits(), "path": to }));
+    assert_eq!(read(&root, to), edited);
+    assert_eq!(result.unwrap_err().status(), status::CONFLICT);
+
+    let settings = app.registry.find_singleton(ASSETS).unwrap();
+    app.registry
+        .get_mut::<luna_scene::AssetSettings>(settings)
+        .unwrap()
+        .watch_ms = 1;
+    app.update();
+    assert_eq!(
+        app.registry
+            .get::<luna_scene::Transform>(tree)
+            .unwrap()
+            .translation,
+        [24.0, 0.0, 0.0]
+    );
+    save_to(&mut app, tree, to);
+}
+
+#[test]
+fn a_registry_tree_can_be_saved_again_after_asset_remove() {
+    let path = "crate.scene";
+    let root = project("save-after-remove", &[(path, COMMENTED)]);
+    let mut app = app(&root);
+    let tree = crate_tree(&mut app);
+    app.invoke("asset.remove", json!({ "path": path })).unwrap();
+    assert!(!root.join(path).exists());
+
+    save_to(&mut app, tree, path);
+    let saved = app.invoke("asset.get", json!({ "path": path })).unwrap();
+    assert_eq!(
+        saved["data"]["scene"]["Transform"]["translation"],
+        json!([1, 0, 0])
+    );
+}
+
+#[test]
+fn a_scene_opened_by_path_keeps_its_file_revision_after_another_load() {
+    let path = "crate.scene";
+    let root = project("stale-scene-tree", &[(path, COMMENTED)]);
+    let mut app = app(&root);
+    let old = crate_tree(&mut app);
+    let edited = COMMENTED.replace("[1, 0, 0]", "[24, 0, 0]");
+    std::fs::write(root.join(path), &edited).unwrap();
+    let fresh = crate_tree(&mut app);
+
+    let result = app.invoke("scene.save", json!({ "root": old.to_bits(), "path": path }));
+    assert_eq!(read(&root, path), edited);
+    assert_eq!(result.unwrap_err().status(), status::CONFLICT);
+
+    save_to(&mut app, fresh, path);
+    assert_eq!(read(&root, path), edited);
+}
+
+#[cfg(unix)]
+#[test]
+fn saving_a_stale_scene_through_a_new_symlink_preserves_the_disk_edit() {
+    let path = "crate.scene";
+    let alias = "alias.scene";
+    let root = project("stale-scene-symlink", &[(path, COMMENTED)]);
+    let mut app = app(&root);
+    let tree = crate_tree(&mut app);
+    let edited = COMMENTED.replace("[1, 0, 0]", "[24, 0, 0]");
+    std::fs::write(root.join(path), &edited).unwrap();
+    std::os::unix::fs::symlink(path, root.join(alias)).unwrap();
+
+    let saved = app.invoke(
+        "scene.save",
+        json!({ "root": tree.to_bits(), "path": alias }),
+    );
+    assert_eq!(read(&root, path), edited);
+    assert_eq!(saved.unwrap_err().status(), status::CONFLICT);
+    assert!(root.join(alias).is_symlink());
+
+    save_to(&mut app, tree, "copy.scene");
+    assert!(root.join("copy.scene").is_file());
+    assert_eq!(read(&root, path), edited);
+}
+
+#[test]
+fn a_stale_expected_hash_refuses_asset_saves_and_a_fresh_hash_allows_them() {
+    let path = "crate.scene";
+    let root = project("asset-save-with-hash", &[(path, COMMENTED)]);
+    let mut app = app(&root);
+    luna_scene::load_path(&mut app.registry, path).unwrap();
+    let old = app.invoke("asset.get", json!({ "path": path })).unwrap();
+    let edited = COMMENTED.replace("[1, 0, 0]", "[24, 0, 0]");
+    std::fs::write(root.join(path), &edited).unwrap();
+
+    let old_hash = old["hash"]
+        .as_str()
+        .expect("asset.get supplies a file hash");
+    for form in ["data", "text"] {
+        let mut args = json!({ "path": path });
+        args[form] = old[form].clone();
+        for expected_hash in [None, Some(old_hash)] {
+            if let Some(hash) = expected_hash {
+                args["expected_hash"] = json!(hash);
+            }
+            let result = app.invoke("asset.save", args.clone());
+            assert_eq!(read(&root, path), edited);
+            assert_eq!(result.unwrap_err().status(), status::CONFLICT);
+        }
+    }
+
+    let current = app.invoke("asset.get", json!({ "path": path })).unwrap();
+    assert_ne!(current["hash"], old_hash);
+    let updated = edited.replace("[24, 0, 0]", "[51, 0, 0]");
+    app.invoke(
+        "asset.save",
+        json!({ "path": path, "text": updated, "expected_hash": current["hash"] }),
+    )
+    .unwrap();
+    assert_eq!(read(&root, path), updated);
+}
+
+#[test]
+fn scene_save_checks_the_expected_hash_even_from_a_fresh_tree() {
+    let path = "crate.scene";
+    let root = project("scene-save-with-hash", &[(path, COMMENTED)]);
+    let mut app = app(&root);
+    let tree = crate_tree(&mut app);
+    let result = app.invoke(
+        "scene.save",
+        json!({ "root": tree.to_bits(), "path": path, "expected_hash": "00000000000000000000000000000000" }),
+    );
+    assert_eq!(result.unwrap_err().status(), status::CONFLICT);
+    assert_eq!(read(&root, path), COMMENTED);
+}
+
+#[test]
+fn saving_selected_fields_preserves_untouched_source_and_checks_its_revision() {
+    let path = "crate.scene";
+    let source = COMMENTED.replace(
+        "Transform.scale = [0.3, 0.05, 0.3]",
+        "Transform.scale = [1.0, 1.0, 1.0]",
+    );
+    let project = project("save-selected-fields", &[(path, &source)]);
+    let mut app = app(&project);
+    let tree = crate_tree(&mut app);
+    let label = app.registry.descendants(tree).last().unwrap();
+    app.registry
+        .get_mut::<luna_scene::Transform>(label)
+        .unwrap()
+        .scale = [2.0; 3];
+    app.registry
+        .get_mut::<luna_scene::Transform>(tree)
+        .unwrap()
+        .translation = [7.0, 0.0, 0.0];
+    let args = json!({
+        "root": tree.to_bits(),
+        "path": path,
+        "fields": [{ "entity": tree.to_bits(), "component": "luna-scene::Transform", "field": "translation" }]
+    });
+    app.invoke("scene.save", args.clone()).unwrap();
+    let saved = source.replace("[1, 0, 0]", "[7, 0, 0]");
+    assert_eq!(read(&project, path), saved);
+
+    let external = format!("{saved}\n# Written by another tool.\n");
+    std::fs::write(project.join(path), &external).unwrap();
+    assert_eq!(
+        app.invoke("scene.save", args).unwrap_err().status(),
+        status::CONFLICT
+    );
+    assert_eq!(read(&project, path), external);
 }
 
 #[test]
@@ -1133,6 +1561,23 @@ fn agents_list_read_and_write_the_examples_project() {
         .unwrap();
     let text = warehouse["text"].as_str().unwrap();
     assert!(text.contains("@paint/red.material#e4k62kd2pa"), "{text}");
+}
+
+#[test]
+fn asset_get_can_read_the_bytes_of_a_capture_without_an_import_description() {
+    let root = project("raw-capture", &[]);
+    let path = "notes/example.png";
+    std::fs::create_dir(root.join("notes")).unwrap();
+    let png_header = b"\x89PNG\r\n\x1a\n";
+    std::fs::write(root.join(path), png_header).unwrap();
+    let mut app = app(&root);
+    let raw = app
+        .invoke("asset.get", json!({ "path": path, "raw": true }))
+        .unwrap();
+    assert_eq!(raw["path"], path);
+    assert_eq!(raw["bytes"], png_header.len());
+    assert_eq!(raw["data"]["base64"], "iVBORw0KGgo=");
+    assert_eq!(raw["hash"].as_str().unwrap().len(), 32);
 }
 
 #[test]

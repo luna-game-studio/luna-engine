@@ -1,0 +1,10 @@
+[project]
+name = "Orchard Sort"
+version = "0.1.0"
+modules = ["luna.platform", "luna.renderer", "luna.ui", "luna.script"]
+
+[module."game.orchard.sort"]
+path = "sort"
+
+[singleton."luna.script"]
+ScriptSettings = { watch_ms = 100 }

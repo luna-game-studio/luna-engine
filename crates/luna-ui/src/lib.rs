@@ -339,6 +339,15 @@ fn own_caches(registry: &Registry) -> Vec<Arc<dyn Any + Send + Sync>> {
         text::TEXT.own(registry, None),
         text::ENGLISH_FALLBACK.own(registry, Some(Default::default())),
         events::PENDING.own(registry, Some(events::Pending::default())),
+        events::KINDS.own(
+            registry,
+            Some(
+                events::BUILTIN_KINDS
+                    .iter()
+                    .map(|&name| name.to_string())
+                    .collect(),
+            ),
+        ),
         layout::LAYOUT_STATS.own(registry, None),
         {
             let extensions = Arc::new(Mutex::new(layout::Extensions::default()));

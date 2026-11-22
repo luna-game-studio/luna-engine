@@ -142,7 +142,7 @@ pub(crate) fn write_toml(_: Option<&str>, _: &Table) -> Result<String, String> {
 /// Sets the values at the key paths of `edits` in TOML text `text`, each an edit that keeps the
 /// rest of the file byte for byte.
 #[cfg(not(target_arch = "wasm32"))]
-fn set_values(text: &str, edits: &[(Vec<String>, Item)]) -> Option<String> {
+pub(crate) fn set_values(text: &str, edits: &[(Vec<String>, Item)]) -> Option<String> {
     let mut edit = luna_data::Edit::open(text, luna_data::toml::Width::F32).ok()?;
     for (path, item) in edits {
         let path: Vec<&str> = path.iter().map(String::as_str).collect();
@@ -152,7 +152,7 @@ fn set_values(text: &str, edits: &[(Vec<String>, Item)]) -> Option<String> {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn set_values(_: &str, _: &[(Vec<String>, Item)]) -> Option<String> {
+pub(crate) fn set_values(_: &str, _: &[(Vec<String>, Item)]) -> Option<String> {
     None
 }
 

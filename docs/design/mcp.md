@@ -69,9 +69,11 @@ JSON-RPC 2.0, one message per WebSocket text frame. The engine connects to `ws:/
 | bridge → engine | request `catalog` | `{}` | `{version: u64, capabilities: [CapabilityDesc]}` |
 | bridge → engine | request `invoke` | `{id, args}` | `{value}` (the capability output) or a JSON-RPC error |
 | engine → bridge | notification `catalog_changed` | `{version}` | — |
+| engine → bridge | notification `file_changed` | `{message}` or `{lost}` | — |
 
 - On `hello` the connection becomes the current engine. The newest `hello` wins: the older link is sent a Close frame. The bridge then requests `catalog`.
 - On `catalog_changed` (from the current engine) the bridge requests `catalog` again. Module load, unload, reload, enable and disable send it.
+- The bridge saves `file_changed` notices from its current engine for the next `luna_invoke` reply. It keeps the most recent 128 notices and reports the number of older notices dropped by the engine's event channel or by the bridge.
 - `invoke` errors are `{code, message, data?}`. Codes: `-32602` arguments rejected (message is the deserializer's text, e.g. ``missing field `entity` ``), `-32601` unknown capability, any other code for a failure inside the capability.
 - The engine queues `invoke` requests and runs them between frames on the thread that owns the Registry. The bridge waits 30 s, then reports a timeout; it keeps serving other calls meanwhile.
 - When the current engine disconnects, the catalog is cleared and in-flight invocations fail with "disconnected".
@@ -79,7 +81,7 @@ JSON-RPC 2.0, one message per WebSocket text frame. The engine connects to `ws:/
 ### Engine side (`luna-agent-link`)
 
 - A static module `luna.agent_link` (`AgentLink { port }`, `Default` = 7710 or the page's `?luna_mcp=`). Enabling it opens the link; disabling it closes it. It registers `agent_link.get` (`{connected, url}`).
-- The link is served from the module's own systems through the invoke boundary (`paradigm.md` §10.5), so any host that calls `App::update` serves agents (the platform runner, `luna_app_update` from C after `luna_agent_link_add_module(app, port)`). `luna.agent_link.receive` (`First`) drains the transport, sends `hello` on a new connection and queues each `catalog` request with `luna_app::catalog_async` and each `invoke` with `luna_app::invoke_async`, remembering the ticket with its connection and JSON-RPC id. The host runs them after `Last`. `luna.agent_link.reply` (`Last` of the next frame) reads the `InvokeResult` channel, answers the remembered tickets (`catalog` with the catalog, `invoke` with `{value}` or the error) and sends `catalog_changed` when the `luna-app::Catalog` version on the `luna.core` singleton differs from what the bridge last heard. A request is answered one frame after it arrives. `protocol::request` reads a request (an unknown method or a missing capability id is answered at once with its error), `protocol::reply` wraps a result.
+- Any host that calls `App::update` serves agents. `luna.agent_link.receive` (`First`) drains the transport and sends `hello` on a new connection. It queues `catalog` with `luna_app::catalog_async` and `invoke` with `luna_app::invoke_async_from`, remembering each ticket with its connection and JSON-RPC id. The host runs the requests after `Last` and gives each result to the link through `ModuleContext::on_queued_result`. At the end of that boundary, the link reads `luna-app::ProjectFileChanged` and sends those notices before sending the queued replies. It sends `catalog_changed` when the version on the `luna.core` singleton changes. An unknown method or a missing capability id receives an immediate error.
 - `invoke` error mapping follows the one status table (`luna_abi::status`, paradigm §15.3) through `protocol::rpc_error`: `INVALID` (`CapError::InvalidArgs`) → `-32602`, an unknown capability (`CapError::Unknown`) → `-32601`, `PANIC` → `-32603`, every other status (`NOT_FOUND`, `WRONG_PHASE`, `DENIED`, `CONFLICT`, `LIMIT`, `FAILED`) → `-32000`; each error carries the handler's message and the status name as `data.status`. An unknown method is `-32601` with status `NOT_FOUND`, a request without a capability id `-32602` with `INVALID`.
 - Every (re)connect sends `hello`. Replies are tagged with the connection they answer and dropped if that connection has closed, so a newer connection never sees them.
 - Native: a background thread runs a blocking `tungstenite` client and exchanges messages with the module's systems over channels; it reconnects with backoff from 100 ms doubling to 5 s and stops when the module is disabled. Web: the browser `WebSocket`, whose callbacks push into a queue the `First` system drains; it reconnects with the same backoff through `setTimeout`.
@@ -133,6 +135,7 @@ Annotations: `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: fa
 ```
 
 - Result: the capability output. An object output is `structuredContent`; any other value is a text block.
+- Additional text blocks describe changes detected by native file watches and saves by the editor or engine. An agent can read the same changes through `luna-app::ProjectFileChanged` in eval. Saves invoked through the MCP link are omitted, including saves nested in eval.
 - `isError` results: no engine connected; unknown id (with the three closest ids); arguments rejected (the engine's message plus the capability's `input_schema`); timeout; disconnect; capability failure.
 
 ### `luna_read_doc`
@@ -179,7 +182,7 @@ The message is: `no engine connected; open the game page or start the native eng
 
 ### Server instructions
 
-Under 1,000 characters: search first, describe before the first invoke of an id, read doc entries with `luna_read_doc`, script the engine with `script.describe` and `script.eval` for work of many steps; every tool needs a connected engine.
+The instructions cover search, the first invoke of an id, reading doc entries, scripting the engine and checking files named in change notices. Every tool needs a connected engine.
 
 ## Docs
 

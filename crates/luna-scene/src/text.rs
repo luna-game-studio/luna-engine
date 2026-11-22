@@ -107,6 +107,19 @@ fn resolve<'a, I: Iterator<Item = &'a str>>(
     }
 }
 
+fn resolve_component<'a>(
+    registry: &'a Registry,
+    contracts: &Contracts<'a>,
+    name: &str,
+) -> Result<&'a str, String> {
+    resolve(name, "component", || {
+        registry
+            .components()
+            .map(|(_, d)| d.name.as_str())
+            .chain(contracts.components())
+    })
+}
+
 /// Short names where they are unique among a set of full names.
 struct Names {
     by_short: BTreeMap<String, Vec<String>>,
@@ -798,12 +811,7 @@ impl<'a> Reader<'a> {
         if let Some(&i) = self.resolved.get(name) {
             return Ok(i);
         }
-        let (registry, contracts) = (self.registry, &self.contracts);
-        let all = || {
-            let loaded = registry.components().map(|(_, d)| d.name.as_str());
-            loaded.chain(contracts.components())
-        };
-        let full = resolve(name, "component", all)?;
+        let full = resolve_component(self.registry, &self.contracts, name)?;
         let i = match self.comps.iter().position(|(_, d)| d.name == full) {
             Some(i) => i,
             None => {
@@ -1593,6 +1601,113 @@ fn each(t: &mut Table, mut f: impl FnMut(&str, &mut Item)) {
     }
 }
 
+/// Visits entity fields and structural asset references, with their paths in the file.
+pub(crate) fn edit_asset_fields(
+    registry: &Registry,
+    kind: &str,
+    file: &mut Table,
+    mut edit: impl FnMut(&[String], &mut Item),
+) {
+    let contracts = Contracts::of(registry);
+    let mut scratch = None;
+    let mut reference_fields = BTreeMap::<String, Vec<String>>::new();
+    let mut row = |path: &[String], table: &mut Table, structural: &[&str]| {
+        let mut at = path.to_vec();
+        for &key in structural {
+            if let Some(item) = table.get_mut(key) {
+                at.push(key.to_string());
+                edit(&at, item);
+                at.pop();
+            }
+        }
+        each(table, |name, item| {
+            let Value::Table(fields) = &mut item.value else {
+                return;
+            };
+            if !is_component(name) {
+                return;
+            }
+            let refs = reference_fields.entry(name.to_string()).or_insert_with(|| {
+                let Ok(full) = resolve_component(registry, &contracts, name) else {
+                    return Vec::new();
+                };
+                let fields = |desc: &ComponentDesc| {
+                    desc.fields
+                        .iter()
+                        .filter(|f| f.kind == ScalarKind::Entity)
+                        .map(|f| f.name.clone())
+                        .collect()
+                };
+                if let Some(desc) = registry
+                    .component_id_by_name(full)
+                    .and_then(|id| registry.component_desc(id))
+                {
+                    fields(desc)
+                } else {
+                    contracts
+                        .descriptor(full, scratch.get_or_insert_with(Registry::new))
+                        .map_or_else(|_| Vec::new(), |desc| fields(&desc))
+                }
+            });
+            at.push(name.to_string());
+            for field in refs {
+                if let Some(item) = fields.get_mut(field) {
+                    at.push(field.clone());
+                    edit(&at, item);
+                    at.pop();
+                }
+            }
+            at.pop();
+        });
+    };
+    fn settings(
+        table: &mut Table,
+        path: &mut Vec<String>,
+        structural: &[&str],
+        row: &mut impl FnMut(&[String], &mut Table, &[&str]),
+    ) {
+        row(path, table, structural);
+        if let Some(Item {
+            value: Value::Table(when),
+            ..
+        }) = table.get_mut("when")
+        {
+            path.push("when".into());
+            each(when, |tag, value| {
+                if let Value::Table(table) = &mut value.value {
+                    path.push(tag.to_string());
+                    settings(table, path, structural, row);
+                    path.pop();
+                }
+            });
+            path.pop();
+        }
+    }
+    if let Some(Item {
+        value: Value::Table(root),
+        ..
+    }) = file.get_mut(kind)
+    {
+        let mut path = vec![kind.to_string()];
+        match kind {
+            "import" => settings(root, &mut path, &["preset"], &mut row),
+            "preset" => settings(root, &mut path, &[], &mut row),
+            _ => row(&path, root, &["from"]),
+        }
+    }
+    if let Some(Item {
+        value: Value::Array(entries),
+        ..
+    }) = file.get_mut("entity")
+    {
+        for (i, entry) in entries.iter_mut().enumerate() {
+            if let Value::Table(table) = &mut entry.value {
+                row(&["entity".into(), i.to_string()], table, &["from", "use"]);
+            }
+        }
+    }
+}
+
 /// The entity file of the tree of `root` as the model, in the canonical order: the kind table
 /// first (its kind the data kind whose component the root holds, else `scene`, with the root's
 /// [`AssetId`] as `id`), then the other entities in pre-order as `entity` with their [`Name`]s
@@ -1610,6 +1725,58 @@ fn each(t: &mut Table, mut f: impl FnMut(&str, &mut Item)) {
 /// written as an entity of the file with `parent`. The root as an instance makes the file a
 /// variant.
 pub fn write_scene(registry: &Registry, root: Entity, codecs: &Codecs) -> Result<Table, String> {
+    write_scene_inner(
+        registry,
+        root,
+        codecs,
+        #[cfg(not(target_arch = "wasm32"))]
+        &mut BTreeMap::new(),
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+type SceneFields<'a> = BTreeMap<(Entity, &'a str, &'a str), Option<FieldEdit>>;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct FieldEdit {
+    pub entity_name: String,
+    pub component_key: String,
+    pub component_name: String,
+    pub field: String,
+    pub value: Item,
+    pub implicit: bool,
+}
+
+/// The model values of the selected fields, using the same names and references as a full save.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn write_scene_fields(
+    registry: &Registry,
+    root: Entity,
+    fields: &[(Entity, &str, &str)],
+) -> Result<Vec<FieldEdit>, String> {
+    let mut selected: SceneFields<'_> = fields.iter().map(|&field| (field, None)).collect();
+    if selected.len() != fields.len() {
+        return Err("each field may appear only once".into());
+    }
+    write_scene_inner(registry, root, &Codecs::new(), &mut selected)?;
+    fields
+        .iter()
+        .map(|key @ (entity, component, field)| {
+            selected.remove(key).flatten().ok_or_else(|| {
+                format!("{entity:?} has no savable field {component}.{field} in the tree")
+            })
+        })
+        .collect()
+}
+
+fn write_scene_inner(
+    registry: &Registry,
+    root: Entity,
+    codecs: &Codecs,
+    #[cfg(not(target_arch = "wasm32"))] selected: &mut SceneFields<'_>,
+) -> Result<Table, String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let fields_only = !selected.is_empty();
     let scene = save(registry, root).map_err(|e| e.to_string())?;
     let originals: Vec<Entity> = std::iter::once(root)
         .chain(registry.descendants(root))
@@ -1829,6 +1996,14 @@ pub fn write_scene(registry: &Registry, root: Entity, codecs: &Codecs) -> Result
     let mut kind_table = Table::new();
     let mut entries = Vec::new();
     for (i, &e) in tree.iter().enumerate() {
+        #[cfg(not(target_arch = "wasm32"))]
+        if fields_only
+            && !selected
+                .keys()
+                .any(|(entity, _, _)| *entity == originals[i])
+        {
+            continue;
+        }
         let b = base.get(&e).copied();
         let part = parts.contains_key(&e);
         let mut t = Table::new();
@@ -1851,6 +2026,14 @@ pub fn write_scene(registry: &Registry, root: Entity, codecs: &Codecs) -> Result
             None => Vec::new(),
         };
         for (id, desc) in &written {
+            #[cfg(not(target_arch = "wasm32"))]
+            if fields_only
+                && !selected
+                    .keys()
+                    .any(|(entity, name, _)| *entity == originals[i] && *name == desc.name)
+            {
+                continue;
+            }
             let theirs = b.filter(|&b| holds(b, *id, true));
             if !holds(e, *id, b.is_some()) {
                 if theirs.is_some() {
@@ -1867,6 +2050,17 @@ pub fn write_scene(registry: &Registry, root: Entity, codecs: &Codecs) -> Result
             let default = desc.default_bytes();
             let mut fields = Table::new();
             for f in &desc.fields {
+                #[cfg(not(target_arch = "wasm32"))]
+                let edit = selected
+                    .iter_mut()
+                    .find(|((entity, component, field), _)| {
+                        *entity == originals[i] && *component == desc.name && *field == f.name
+                    })
+                    .map(|(_, edit)| edit);
+                #[cfg(not(target_arch = "wasm32"))]
+                if fields_only && edit.is_none() {
+                    continue;
+                }
                 let span = f.offset as usize..(f.offset + f.kind.size() * f.count) as usize;
                 let on = |refs: &'_ [AssetRef]| -> Vec<AssetRef> {
                     let mine = refs
@@ -1885,6 +2079,18 @@ pub fn write_scene(registry: &Registry, root: Entity, codecs: &Codecs) -> Result
                     }
                     None => row(e)[span.clone()] == default[span.clone()] && mine.is_empty(),
                 };
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(edit) = edit {
+                    *edit = Some(FieldEdit {
+                        entity_name: local[&e].clone(),
+                        component_key: components.display(&desc.name).to_string(),
+                        component_name: desc.name.clone(),
+                        field: f.name.clone(),
+                        value: v(),
+                        implicit: same,
+                    });
+                    continue;
+                }
                 if !same {
                     fields.insert(f.name.clone(), v());
                 }
@@ -1892,6 +2098,10 @@ pub fn write_scene(registry: &Registry, root: Entity, codecs: &Codecs) -> Result
             if !fields.is_empty() || theirs.is_none() {
                 keys.push((components.display(&desc.name).to_string(), fields));
             }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if fields_only {
+            continue;
         }
         let mut blob_keys = Vec::new();
         let mine = blobs(e);

@@ -8,6 +8,7 @@
 //! the frame has no dynamic mesh pass.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec3, Vec4};
@@ -23,6 +24,9 @@ use crate::gpu::{
     Compute, GpuBuffer, Render, Variants, caster_pipelines, compute, forward_pipeline,
 };
 use crate::shaders;
+
+/// The upper visibility words, reserved above opaque cluster IDs (see the WGSL prelude).
+pub(crate) const DYNAMIC_MESH: u32 = 0xfe00_0000;
 
 /// Blob of a [`DynamicMesh`]: its vertices in world space, 24 bytes each (little-endian `f32`
 /// position x, y, z, then normal x, y, z), as [`DynamicVertex`] lays them out.
@@ -79,6 +83,7 @@ struct PackedDraw {
     first_vertex: u32,
     vertices: u32,
     material: Option<Entity>,
+    highlight: [f32; 4],
 }
 
 /// Every drawable mesh of `meshes` packed into one vertex and one index array (indices rebased
@@ -115,6 +120,9 @@ impl Packed {
                 first_vertex: base,
                 vertices: n,
                 material: m.material,
+                highlight: registry
+                    .get::<crate::Highlight>(e)
+                    .map_or([0.0; 4], |highlight| highlight.color),
             });
             p.vertices
                 .extend_from_slice(&vertices[..n as usize * size_of::<DynamicVertex>()]);
@@ -213,7 +221,7 @@ pub(crate) struct DynamicGpu {
     /// are written over the frame before last's and nothing is copied.
     previous: GpuBuffer,
     indices: GpuBuffer,
-    /// Two words per draw: its material and where its vertices lie in `previous`.
+    /// Six words per draw: its material, its vertex offset in `previous` and its outline color.
     draws: GpuBuffer,
     /// How many meshes the forward pass draws, as a float in the first word, then from the
     /// fifth on the middle of each in the order it draws them, four words each.
@@ -236,6 +244,8 @@ pub(crate) struct DynamicFrame {
     buffers: [GpuBuffer; 5],
     draws: Vec<[u32; 3]>,
     blended: Vec<[u32; 3]>,
+    entities: Arc<Vec<Entity>>,
+    highlighted: bool,
 }
 
 /// A frame's dynamic mesh buffers in its graph: the vertices, the indices, the vertices of the
@@ -350,7 +360,9 @@ impl DynamicGpu {
         (eye, forward): (Vec3, Vec3),
     ) -> Result<DynamicFrame> {
         std::mem::swap(&mut self.vertices, &mut self.previous);
-        let mut items = Vec::with_capacity(2 * packed.draws.len());
+        let mut items = Vec::with_capacity(packed.draws.len());
+        let mut entities = Vec::with_capacity(packed.draws.len());
+        let mut highlighted = false;
         let mut draws = vec![];
         let mut blended = vec![];
         let mut placed = HashMap::with_capacity(packed.draws.len());
@@ -364,10 +376,13 @@ impl DynamicGpu {
                 }
                 _ => NO_PREVIOUS,
             };
-            let draw = [d.first_index, d.indices, items.len() as u32 / 2];
-            items.extend([material, back]);
+            let draw = [d.first_index, d.indices, items.len() as u32];
+            let [r, g, b, a] = d.highlight.map(f32::to_bits);
+            items.push([material, back, r, g, b, a]);
+            entities.push(d.entity);
             placed.insert(d.entity, (d.first_vertex, d.vertices));
             if !blends {
+                highlighted |= d.highlight[3] > 0.0;
                 draws.push(draw);
                 continue;
             }
@@ -402,6 +417,8 @@ impl DynamicGpu {
             ],
             draws,
             blended: blended.into_iter().map(|b| b.1).collect(),
+            entities: Arc::new(entities),
+            highlighted,
         })
     }
 
@@ -422,6 +439,16 @@ impl DynamicFrame {
     /// Whether the forward pass draws any of the meshes.
     pub fn blends(&self) -> bool {
         !self.blended.is_empty()
+    }
+
+    pub fn entity(&self, visibility: u32) -> Option<Entity> {
+        self.entities
+            .get((visibility - DYNAMIC_MESH) as usize)
+            .copied()
+    }
+
+    pub fn highlighted(&self) -> bool {
+        self.highlighted
     }
 
     /// The frame's buffers in `g`, imported once for every pass that draws the meshes.

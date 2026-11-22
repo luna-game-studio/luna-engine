@@ -28,9 +28,9 @@ source = "8e530fe1ef556950"
 summary = "实体的局部名称，一个在兄弟实体之间唯一的符号。"
 keywords = ["实体名称", "名字", "命名"]
 details = '''
-实体的局部名称，一个在兄弟实体之间唯一的符号，所以一条名称路径能找到资产下面的部件（场景文件的实体字段中的 `@rock.lvgm#7n6g68cgg2:lid`）。保存和加载场景时保留它；反射把它显示为字符串。
+实体的局部名称，在兄弟实体之间唯一的符号。在场景文件的实体字段中，`@rock.lvgm:lid` 用这个名称找到资产根实体下面的盖子。保存和加载场景时会保留这个名称。反射将它显示为字符串。
 '''
-source = "755a8ed288f280b0"
+source = "7a2b858c204710e9"
 
 ["luna-scene::PrefabInstance"]
 summary = "位于预制体副本的根实体上：它所复制的预制体。"
@@ -122,7 +122,14 @@ title = "保存场景"
 summary = "把一个实体及其后代写成实体文件，或写入项目文件。"
 keywords = ["保存场景", "导出场景", "实体文件", "存档"]
 details = '''
-以 JSON 实体文件（`scene.load` 接受的形式）返回 `root` 的树：实体按先序排列，使用它们的 `luna-scene::Name` 或生成的唯一名称；取默认值的字段、输出字段、`Hierarchy` 和 `Name` 都省略；指向树外的引用，若指向某个资产或资产的某个具名部件，就写成 `@path#id`（路径是该资产当前在项目中的位置），否则省略。资产的实例写成 `from` 以及与该资产不同的部分：它的部件的条目、`without`、缺失部件的 `removed`，以及新增实体的 `parent`。带 `binary` 时返回字节数组形式的二进制场景，它也保留输出字段。带 `path` 时改为把树写入项目（`luna.assets`）中的那个 `<name>.scene`（或某个数据类型的 `<name>.<kind>`），并返回 `{path, id}`：已存在的文件会被编辑，所以保留它的 id、注释以及未改动部分的排版；新文件取根实体的 `luna-scene::AssetId`，若该 id 已被其他文件使用，则取新的 id。实体不存在时返回 NOT_FOUND；在浏览器中返回 FAILED，因为那里没有项目文件。
+以 JSON 实体文件（`scene.load` 接受的形式）返回 `root` 的树。实体按先序排列，使用它们的 `luna-scene::Name` 或生成的唯一名称。取默认值的字段、输出字段、`Hierarchy` 和 `Name` 都省略。指向树外的引用，若指向某个资产或资产的某个具名部件，就写成 `@path#id`。路径是该资产当前在项目中的位置。否则省略该引用。资产的实例写成 `from` 和与该资产不同的部分，包括部件条目、`without`、缺失部件的 `removed`，以及新增实体的 `parent`。
+
+带 `binary` 时返回字节数组形式的二进制场景，其中也保留输出字段。带 `path` 时把树写入项目（`luna.assets`）的 `<name>.scene` 或某个数据类型的 `<name>.<kind>`，并返回 `{path, id}`。编辑现有文件会保留它的 id、注释和未改动部分的排版。新文件取根实体的 `luna-scene::AssetId`，若该 id 已被其他文件使用，则取新的 id。同时传入 `path` 与 `fields` 时，仅把运行中指定字段的值写入现有文件。每项使用 `{entity, component, field}`，组件使用全名。
+
+`sources` 按请求字段的顺序返回每项的原始 TOML 值 `before` 和写入的 TOML 值 `after`，null 表示该字段不存在。`had_component` 和 `had_entry` 表示文件中是否已有该组件和实体条目。把返回的项作为字段的 `source` 传入，可恢复原文或移除原来缺失的字段。文件中的当前值必须与 `after` 一致。
+
+实体不存在时返回 NOT_FOUND。在浏览器中返回 FAILED，因为那里没有项目文件。保存到文件时，如果知道这棵树加载或上次保存时的版本，就校验该版本。把 `asset.get` 返回的 `hash` 传给 `expected_hash`，可以额外校验该版本。完整保存到 `path` 时，`no_replace` 要求目标是新文件。CONFLICT 表示磁盘上的文件已更改或已存在。用 `scene.load` 加载一棵新树，或等 `luna.assets.watch` 重载受监视的资产，再重新应用改动。之前传入哈希时，重试应使用最新的哈希。
 '''
+params.no_replace = "要求目标路径是新文件"
 examples.1.title = "保存实体 0 及其子树"
-source = "a391c8bc2b053334"
+source = "38cfcdbf1b7a8ac2"

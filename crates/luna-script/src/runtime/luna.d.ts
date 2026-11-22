@@ -2,6 +2,17 @@
 // scripts. The engine never type-checks. A test keeps them and `luna.js` exporting the same
 // values.
 
+declare global {
+  interface Console {
+    error(...args: unknown[]): void;
+    warn(...args: unknown[]): void;
+    log(...args: unknown[]): void;
+    info(...args: unknown[]): void;
+    debug(...args: unknown[]): void;
+  }
+  var console: Console;
+}
+
 /** An entity id: exact as a number, since entity bits stay below 2^53. */
 export type Entity = number;
 
@@ -14,11 +25,13 @@ export declare class Status extends Error {
   constructor(code: StatusName | number, message?: string);
   readonly status: number;
   readonly code: StatusName;
+  /** Set when invoke refuses to enter the target capability handler. */
+  readonly invocationRefused?: boolean;
 }
 
 /** The transcendental `Math` functions computed from basic arithmetic: the same bits on every
- *  engine and target, and as luna's Rust modules compute them (the Rust `libm`). A module
- *  whose manifest says `determinism = "platform"` gets them as `Math`'s. */
+ *  engine and target, and as luna's Rust modules compute them (the Rust `libm`). Script
+ *  modules use these functions for `Math` by default. */
 export declare const math: {
   readonly sin: (x: number) => number;
   readonly cos: (x: number) => number;
@@ -97,10 +110,10 @@ export type FieldHint =
   | { symbol: true };
 
 /** `t` with a hint saying what its values mean. */
-export declare function hint<K extends string, N extends number>(
+export declare function hint<K extends string, N extends number, H extends FieldHint>(
   t: FieldType<K, N>,
-  hint: FieldHint,
-): FieldType<K, N>;
+  hint: H,
+): FieldType<K, N> & { readonly hint: H };
 
 /** `count` values of `t` in one field. */
 export declare function array<K extends string, N extends number>(
@@ -111,13 +124,18 @@ export declare function array<K extends string, N extends number>(
 /** The JS type of one scalar of `kind`. */
 export type Scalar<K> = K extends "u64" | "i64" ? bigint : K extends "bool" ? boolean : number;
 
-/** The value of a field of type `T`: a scalar, or an array of them. */
-export type FieldValue<T> = T extends FieldType<infer K, infer N>
-  ? N extends 1 ? Scalar<K> : Scalar<K>[]
+/** The value of a field of type `T`, optionally using Symbol names. */
+export type FieldValue<T, Names extends boolean = true> = T extends FieldType<infer K, infer N>
+  ? FieldElements<N, Names extends true
+    ? T extends { readonly hint: { readonly symbol: true } } ? string : Scalar<K>
+    : Scalar<K>>
   : never;
+
+type FieldElements<N, V> = N extends 1 ? V : V[];
 
 /** Field values by name, as one-row records (`get`, `send`, `spawn`) read and write them. */
 export type Values<F> = { [P in keyof F]: FieldValue<F[P]> };
+type StoredValues<F> = { [P in keyof F]: FieldValue<F[P], false> };
 
 /** A view of a column: `field(i)` and `setField(i, v)` per field, `field(i, k)` and
  *  `setField(i, k, v)` for array fields. Valid until the call that handed it out returns. */
@@ -137,6 +155,7 @@ export interface FieldDesc {
   readonly offset: number;
   readonly kind: string;
   readonly count: number;
+  readonly hint?: FieldHint;
 }
 
 /** A component's or channel record's layout. */
@@ -165,7 +184,13 @@ export interface ChannelHandle<V = any, W = any> extends ComponentHandle<V, W> {
 
 /** Events read from a channel: the record's accessors by event index (`value(i)`), and each
  *  event's header. */
-export type Events<W> = W & {
+export type Events<V> = {
+  [P in keyof V & string]: string extends keyof V
+    ? (i: number, k?: number) => V[P]
+    : V[P] extends readonly (infer T)[]
+    ? (i: number, k: number) => T
+    : (i: number) => V[P];
+} & {
   /** Events read. */
   readonly len: number;
   /** The cursor after the last event read. */
@@ -194,8 +219,8 @@ export interface ApiTable<E = any> {
 export interface ApiTables {}
 
 export interface ComponentOptions<F> {
-  /** Values of fields that are not given (spawn, insert). */
-  default?: Partial<Values<F>>;
+  /** Stored values of fields that are not given (spawn, insert). Symbol defaults are ids. */
+  default?: Partial<StoredValues<F>>;
   /** `output`, `transient`, `rollback`. */
   flags?: readonly ("output" | "transient" | "rollback")[];
 }
@@ -213,7 +238,7 @@ export declare function component<F extends Record<string, FieldType>>(
 export declare function channel<F extends Record<string, FieldType>>(
   name: string,
   fields: F,
-  opts?: { capacity?: number; payloadBytes?: number; default?: Partial<Values<F>> },
+  opts?: { capacity?: number; payloadBytes?: number; default?: Partial<StoredValues<F>> },
 ): ChannelHandle<Values<F>, View<F>>;
 
 /** An API entry's input or output record, laid out as `component()` lays out its fields; `V`
@@ -227,7 +252,7 @@ export interface RecordDesc<V = any> extends LayoutDesc {
 export declare function record<F extends Record<string, FieldType>>(
   name: string,
   fields: F,
-): RecordDesc<Values<F>>;
+): RecordDesc<StoredValues<F>>;
 
 /** An entry of a table `api()` declares. */
 export interface ApiEntryDecl {
@@ -259,7 +284,8 @@ export interface BlobHandle {
 /** The blob name `name`, registered if new. */
 export declare function blob(name: string): BlobHandle;
 
-/** The singleton entity `name`: created during load and in capabilities, found in a chunk. */
+/** The singleton entity `name`: found or created during load and in capabilities, found in a
+ *  chunk or a tooling module. */
 export declare function singleton(name: string): Entity;
 
 /** The symbol id of `name`, interned if new. */
@@ -274,21 +300,47 @@ export declare function utf8(text: string): Uint8Array;
 /** The text of UTF-8 `bytes`, from a blob (the engine has no `TextDecoder`). */
 export declare function fromUtf8(bytes: Uint8Array): string;
 
-/** Deferred structural changes, within the declaration; applied after the system's last
- *  chunk or when the capability returns. */
-export interface Commands {
+/** Entity and event operations shared by scripts. Registry writes apply after a system's last
+ *  chunk, after a successful capability or exclusive API call, or at once in eval and tests.
+ *  Record fields marked as Symbols use names. An unset or unresolved Symbol reads as "".
+ */
+export interface Registry {
+  /** Component `h` of entity `e`, or undefined if it has none. */
+  get<V>(e: Entity, h: ComponentHandle<V>): V | undefined;
+  /** Updates the given fields of an existing component. Deferred writes apply only if the
+   *  component still exists. Eval and tests report `NOT_FOUND` if it is missing. */
+  set<V>(e: Entity, h: ComponentHandle<V>, values: Partial<V>): void;
   /** Spawns an entity with `[[handle, values], ...]`; returns its id. */
   spawn(parts: readonly [ComponentHandle, object?][]): Entity;
+  /** Adds or replaces a component, starting from its defaults. */
   insert<V>(e: Entity, h: ComponentHandle<V>, values?: Partial<V>): void;
   remove(e: Entity, h: ComponentHandle): void;
   despawn(e: Entity): void;
+  /** Sends a record to a channel. A system's sends are merged in chunk order. */
+  send<V>(ch: ChannelHandle<V>, record: Partial<V>, payload?: ArrayBuffer | ArrayBufferView): void;
+  /** Events from cursor `since` (0 by default), with `next` as the cursor for the next read.
+   *  Pass "restore" to read events sent after the last exact snapshot restore. */
+  events<V>(ch: ChannelHandle<V>, since?: number | "restore"): Events<V>;
+  events(ch: string, since?: number | "restore"): Events<any>;
+  /** Counts successful exact snapshot restores since the Registry was created. */
+  restoreRevision(): bigint;
+  /** Whether the entity holds this exact tag, including tags stored outside its inline slots. */
+  hasTag(e: Entity, tag: string): boolean;
+  /** Adds this tag to the entity. */
+  addTag(e: Entity, tag: string): void;
+  /** Removes this tag from the entity. */
+  removeTag(e: Entity, tag: string): void;
+  /** Direct children in sibling order. */
+  children(e: Entity): Entity[];
+  /** The parent, or undefined for a root. */
+  parent(e: Entity): Entity | undefined;
   attach(child: Entity, parent: Entity, before?: Entity): void;
   detach(e: Entity): void;
   setBlob(e: Entity, b: BlobHandle, bytes?: ArrayBuffer | ArrayBufferView): void;
 }
 
-/** One call's rows of a system's query. */
-export interface Chunk {
+/** One call's rows of a system's query. Registry operations follow the system's declarations. */
+export interface Chunk extends Registry {
   /** Rows. */
   readonly len: number;
   /** `FixedTime.dt` in the fixed stage, else `Time.delta`. */
@@ -301,29 +353,27 @@ export interface Chunk {
   read<W>(h: ComponentHandle<any, W>): W;
   /** The view of a write or writeMarked term; `writeMarked` marks each row it sets. */
   write<W>(h: ComponentHandle<any, W>): W;
-  /** Component `h` of entity `e` from the system's `reads`, or undefined if it has none. */
-  get<V>(e: Entity, h: ComponentHandle<V>): V | undefined;
-  /** The events of a channel in `readsEvents` from cursor `since` on; keep `next` for the
-   *  next read. */
-  events<W>(ch: ChannelHandle<any, W>, since: number): Events<W>;
   /** Entity `e`'s blob `b` from `blobReads`, or undefined if it has none. */
   blob(e: Entity, b: BlobHandle): Uint8Array | undefined;
-  /** Sends a record to a channel in `sends`, merged in chunk order. */
-  send<V>(ch: ChannelHandle<V>, record: Partial<V>, payload?: ArrayBuffer | ArrayBufferView): void;
-  readonly commands: Commands;
+  /** Queues an invocation after this frame's Last and returns its tag in a trusted sequential system. */
+  invoke<K extends string>(id: K, ...args: InvokeArgs<K>): bigint;
 }
 
 export type Stage =
   | "startup" | "first" | "pre_update" | "fixed" | "update" | "post_update" | "render" | "last";
 
-/** A system's declaration: its query, what else it reads, writes and sends, its order, and
- *  `run`, called once per chunk. */
-export interface SystemDesc {
+interface SystemOrder {
   name: string;
   stage?: Stage;
   labels?: string[];
   before?: string[];
   after?: string[];
+}
+
+/** A system's declaration: its query, what else it reads, writes and sends, its order, and
+ *  `run`, called once per chunk. */
+export interface ChunkSystemDesc extends SystemOrder {
+  readsAll?: false;
   query?: {
     read?: ComponentHandle[];
     write?: ComponentHandle[];
@@ -345,30 +395,50 @@ export interface SystemDesc {
   run(chunk: Chunk): void;
 }
 
+/** A system that runs once at its stage with read access to the entire Registry. */
+export interface ReadAllSystemDesc extends SystemOrder {
+  readsAll: true;
+  run(cx: ReadAllContext): void;
+}
+
+export type SystemDesc = ChunkSystemDesc | ReadAllSystemDesc;
+
+export interface ReadAllContext {
+  readonly registry: RegistryReader;
+  readonly dt: number;
+  readonly step: number;
+  /** Queues an invocation after this frame's Last and returns its tag. Trusted modules only. */
+  invoke<K extends string>(id: K, ...args: InvokeArgs<K>): bigint;
+}
+
 /** Registers a system. Valid only while the module loads. */
 export declare function system(desc: SystemDesc): void;
 
+/** Context passed to a script module's optional `unload(cx)`. */
+export interface UnloadContext {
+  /** Submits a cleanup call to run before dependencies unload. Trusted modules only. */
+  invoke<K extends string>(id: K, ...args: InvokeArgs<K>): void;
+}
+
 /** What a capability's handler may do: read the Registry, queue commands, send, call the API
  *  tables the module uses (exclusive entries too) and invoke capabilities. */
-export interface CapabilityContext {
-  readonly registry: { get<V>(e: Entity, h: ComponentHandle<V>): V | undefined };
-  readonly commands: Commands;
-  send<V>(ch: ChannelHandle<V>, record: Partial<V>, payload?: ArrayBuffer | ArrayBufferView): void;
+export interface CapabilityContext extends Registry {
+  /** The queued invocation's origin, shared by its nested calls. Null without an origin. */
+  readonly invocationOrigin: string | null;
+  /** Whether this result's JSON fits the App's queued invocation result channel. */
+  invocationResultFits(result: unknown): boolean;
   /** The wrapper `api.use` made for `table` during load. */
   api<N extends keyof ApiTables>(table: N): ApiTables[N];
   api<E>(table: ApiTable<E> | string): E;
   /** Runs capability `id` now and returns its result. Every capability reached by Sandbox
    *  code needs its area in `grants.invoke`. */
-  invoke(id: string, args?: object): any;
+  invoke<K extends string>(id: K, ...args: InvokeArgs<K>): InvokeOutput<K>;
 }
 
 /** What an entry of a provided table may do: read the module's own components (`chunk`), and
  *  in an `exclusive` entry also queue commands, send and call used tables. `out` is the output
  *  record the entry fills when it returns nothing. */
-export interface ApiContext {
-  readonly registry: { get<V>(e: Entity, h: ComponentHandle<V>): V | undefined };
-  readonly commands?: Commands;
-  send?<V>(ch: ChannelHandle<V>, record: Partial<V>, payload?: ArrayBuffer | ArrayBufferView): void;
+export interface ApiContext extends Registry {
   api?<N extends keyof ApiTables>(table: N): ApiTables[N];
   api?<E>(table: ApiTable<E> | string): E;
   readonly out: any;
@@ -426,24 +496,38 @@ export declare function capability(
   handler: (cx: CapabilityContext, args: any) => unknown,
 ): void;
 
-/** The Registry as `script.eval` code sees it: reads, and writes applied at once. */
-export interface EvalRegistry extends Commands {
-  /** Component `h` of entity `e`, or undefined if it has none. */
-  get<V>(e: Entity, h: ComponentHandle<V>): V | undefined;
+/** The shared read surface of eval and `readsAll` systems. */
+export interface RegistryReader extends Pick<Registry, "get" | "events" | "restoreRevision" | "hasTag" | "children" | "parent"> {
   /** The entities that have every component of `handles`; none given, every entity. */
   query(...handles: ComponentHandle[]): Entity[];
-  /** The events of a channel from cursor `since` on; keep `next` for the next read. */
-  events<W>(ch: ChannelHandle<any, W>, since?: number): Events<W>;
   /** Entity `e`'s blob `b`, or undefined if it has none. */
-  blob(e: Entity, b: BlobHandle): Uint8Array | undefined;
-  /** The singleton entity `name`, created if new. */
+  blob(e: Entity, b: BlobHandle | string): Uint8Array | undefined;
+  /** The singleton entity `name`. Eval creates it if new. */
   singleton(name: string): Entity;
-  symbol(name: string): number;
   symbolName(id: number): string;
-  /** Sets the given fields of component `h`, which entity `e` must have. */
-  set<V>(e: Entity, h: ComponentHandle<V>, values: Partial<V>): void;
-  send<V>(ch: ChannelHandle<V>, record: Partial<V>, payload?: ArrayBuffer | ArrayBufferView): void;
+  /** Full component names of entity `e`. */
+  components(e: Entity): string[];
+  /** The component registered under this full name. */
+  handle(name: string): ComponentHandle;
 }
+
+/** The Registry as `script.eval` code sees it: reads, and writes applied at once. */
+export interface EvalRegistry extends RegistryReader, Registry {
+  symbol(name: string): number;
+}
+
+/** Registered capabilities. Augmented by the declarations generated from the App. */
+export interface Capabilities {}
+
+type CapabilityType<K extends string, Part extends "input" | "output", Default> =
+  K extends keyof Capabilities
+    ? Capabilities[K] extends Record<Part, infer T> ? T : Default
+    : Default;
+type InvokeInput<K extends string> = CapabilityType<K, "input", object>;
+type InvokeOutput<K extends string> = CapabilityType<K, "output", any>;
+type InvokeArgs<K extends string> = {} extends InvokeInput<K>
+  ? [args?: InvokeInput<K>]
+  : [args: InvokeInput<K>];
 
 /** What `script.eval` code gets as `luna`. It may import `luna` and the contract modules of
  *  the App's enabled, disabled and faulted modules. */
@@ -453,7 +537,7 @@ export interface EvalLuna {
   api<E>(table: ApiTable<E>): E;
   api(table: string): any;
   /** Runs capability `id` now and returns its result. Recursive debug eval returns `DENIED`. */
-  invoke(id: string, args?: object): any;
+  invoke<K extends string>(id: K, ...args: InvokeArgs<K>): InvokeOutput<K>;
   readonly Status: typeof Status;
 }
 
@@ -463,7 +547,7 @@ export interface Test {
   readonly registry: EvalRegistry;
   api<E>(table: ApiTable<E>): E;
   api(table: string): any;
-  invoke(id: string, args?: object): any;
+  invoke<K extends string>(id: K, ...args: InvokeArgs<K>): InvokeOutput<K>;
   /** Runs `n` (1) frames of the App. */
   update(n?: number): void;
   /** Runs `n` (1) fixed steps of the App. */

@@ -856,16 +856,21 @@ fn stale(db: &Database, item: &mut Item, ptr: &str, fix: bool, out: &mut Vec<Dia
     }
 }
 
-/// The diagnostics of entity file `file` as file `path` (its kind from the name when it has
-/// one): the kind table against the name, every error against the Registry's descriptors,
-/// then each reference whose path hint is not where the project has the asset. With `fix`,
-/// the hints are rewritten in `file` instead of reported.
+/// How an asset check uses stale path hints. Saves handle references during the edit.
+enum PathHints {
+    Report,
+    Rewrite,
+    Ignore,
+}
+
+/// Checks the kind table against the name, then the file against the Registry's descriptors.
+/// For asset checks, stale path hints are either reported or rewritten.
 fn check_model(
     registry: &mut Registry,
     db: &Shared,
     path: Option<&str>,
     file: &mut Item,
-    fix: bool,
+    hints: PathHints,
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let kind = path.and_then(index::kind_of_name);
@@ -893,10 +898,13 @@ fn check_model(
         }
         _ => {}
     }
-    let mut hints = Vec::new();
-    stale(&lock(db), file, "", fix, &mut hints);
-    if !fix {
-        out.extend(hints);
+    if !matches!(hints, PathHints::Ignore) {
+        let mut stale_hints = Vec::new();
+        let fix = matches!(hints, PathHints::Rewrite);
+        stale(&lock(db), file, "", fix, &mut stale_hints);
+        if !fix {
+            out.extend(stale_hints);
+        }
     }
     out
 }
@@ -915,7 +923,7 @@ fn check_toml(
         Err(errors) => return (errors.iter().map(|e| located(path, e)).collect(), None),
     };
     let named = (path != "text").then_some(path);
-    let errors = check_model(registry, db, named, &mut file, false);
+    let errors = check_model(registry, db, named, &mut file, PathHints::Report);
     let out = errors.iter().map(|e| located(path, e)).collect();
     if !fix {
         return (out, None);
@@ -956,6 +964,57 @@ fn references(text: &str) -> Vec<(u64, String)> {
     };
     index::edit_toml_refs(text, &mut take);
     out
+}
+
+fn source_entries(model: &Item, kind: &str) -> Vec<Value> {
+    let Some(top) = model.as_table() else {
+        return Vec::new();
+    };
+    let entry = |name_path: &str, section: &str, at: Pos| {
+        json!({
+            "name_path": name_path,
+            "section": section,
+            "line": at.line,
+            "column": at.col,
+        })
+    };
+    let mut entries = Vec::new();
+    if let Some(root) = top.get(kind).filter(|item| item.as_table().is_some()) {
+        entries.push(entry("root", kind, root.at));
+    }
+    let Some(luna_data::Value::Array(rows)) = top.get("entity").map(|item| &item.value) else {
+        return entries;
+    };
+    let rows: Vec<_> = rows
+        .iter()
+        .filter_map(|item| {
+            let row = item.as_table()?;
+            let name = row.get("name")?.as_str()?;
+            let parent = row.get("parent").and_then(Item::as_str).unwrap_or("root");
+            Some((name, parent, item.at))
+        })
+        .collect();
+    let parents: BTreeMap<_, _> = rows
+        .iter()
+        .map(|&(name, parent, _)| (name, parent))
+        .collect();
+    for (name, _, at) in rows {
+        let mut names = Vec::new();
+        let mut visited = BTreeSet::new();
+        let mut next = name;
+        while !next.is_empty() && next != "root" && visited.insert(next) {
+            if let Some((instance, part)) = next.split_once('/') {
+                names.push(part);
+                next = instance;
+            } else {
+                names.push(next);
+                next = parents.get(next).copied().unwrap_or("root");
+            }
+        }
+        names.reverse();
+        entries.push(entry(&names.join("/"), "entity", at));
+    }
+    entries
 }
 
 /// The files of the project whose references name asset `id`.
@@ -1275,12 +1334,19 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             summary: "Reads an asset's file: the model as JSON, its text, kind, references and referrers."
                 .into(),
             description: "Finds the asset by `id` (10 characters) or `path` and returns `{path, \
-                          id, kind, data, text, references, referenced_by}`: `data` is the file \
+                          id, kind, data, text, hash, entries, references, referenced_by}` and `source_path`. \
+                          The `path` is the asset path. The `source_path` names the document that `text`, \
+                          `hash` and the line and column in `entries` describe. `data` is the file \
                           as the data model (JSON, the form `scene.load` and `asset.save` take), \
                           `text` the file as written, comments included (for a source, its \
-                          description `<path>.import`); `references` the assets it \
+                          description `<path>.import`); `hash` the 32-digit hexadecimal hash of \
+                          those file bytes. `entries` gives each written entity's `name_path` \
+                          relative to the asset root (`root` for the root itself), the TOML \
+                          `section`, and its one-based `line` and `column`. `references` lists the assets it \
                           names as `{id, path}` (the path hint as written); `referenced_by` the \
-                          project's files that name it. NOT_FOUND for an unknown id or a path \
+                          project's files that name it. With `raw`, reads the original file \
+                          bytes and returns `{path, bytes, hash, data: {base64}}`. Require an \
+                          explicit `path` with `raw`. NOT_FOUND for an unknown id or a path \
                           without a file."
                 .into(),
             keywords: ["asset", "get", "read", "file", "text", "references"]
@@ -1288,7 +1354,11 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 .to_vec(),
             input_schema: json!({
                 "type": "object",
-                "properties": { "id": { "type": "string" }, "path": { "type": "string" } },
+                "properties": {
+                    "id": { "type": "string" },
+                    "path": { "type": "string" },
+                    "raw": { "type": "boolean", "description": "Read the original file as base64" },
+                },
             }),
             idempotent: true,
             examples: vec![Example::new(
@@ -1299,8 +1369,9 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
         },
         move |_app, args| {
             let d = lock(&d);
+            let raw = args["raw"].as_bool() == Some(true);
             let path = match (string(&args, "id")?, string(&args, "path")?) {
-                (Some(id), None) => {
+                (Some(id), None) if !raw => {
                     let id = id_arg(id)?;
                     d.path_of(id)
                         .ok_or_else(|| {
@@ -1309,8 +1380,18 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                         .to_string()
                 }
                 (None, Some(path)) => normalize(path)?,
+                _ if raw => return Err(CapError::InvalidArgs("give `path` with `raw`".into())),
                 _ => return Err(CapError::InvalidArgs("give `id` or `path`".into())),
             };
+            if raw {
+                let bytes = database::read(&d.root, &path)?;
+                return Ok(json!({
+                    "path": path,
+                    "bytes": bytes.len(),
+                    "hash": format!("{:032x}", index::fnv1a_128(&bytes)),
+                    "data": crate::text::base64_item(&bytes).to_json(),
+                }));
+            }
             let file = file_of(&d, &path)?;
             let bytes = database::read(&d.root, &file)?;
             let text = String::from_utf8_lossy(&bytes).into_owned();
@@ -1327,9 +1408,12 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             let by = id.map(|i| referencing(&d, i)).unwrap_or_default();
             let mut out = json!({
                 "path": path,
+                "source_path": file,
                 "id": id.map(id_text),
                 "kind": kind,
                 "text": text,
+                "hash": format!("{:032x}", index::fnv1a_128(&bytes)),
+                "entries": source_entries(&model, &kind),
                 "references": refs,
                 "referenced_by": by,
             });
@@ -1350,14 +1434,19 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           edited into it, keeping its comments and the layout of what did not \
                           change, and a new one is written in the canonical layout, its asset \
                           references pointed at where the project has their assets now. `text` \
-                          is TOML, written as given. The file keeps the id of the file it \
+                          is TOML, with comments and layout kept around edits. Write `@path` \
+                          or `@path:part` to reference an asset. The save adds the id when the \
+                          project knows the asset. The file keeps the id of the file it \
                           replaces, else takes the one written unless another file has it, \
                           else gets a new one. An import description (`<source>.import`) \
                           or a preset (`<name>.preset`) takes TOML `text`. Returns \
                           `{path, id}`. INVALID when \
                           the file has errors, listed one per line as `path:line:col: message` \
                           (text) or `pointer: message` (data); FAILED in the browser, which has \
-                          no project files."
+                          no project files. By default the save checks the last loaded or saved \
+                          version when known. Pass `expected_hash` with the `hash` from `asset.get` \
+                          to require that version instead. CONFLICT says the file changed on disk. \
+                          Read it again with `asset.get`, reapply your changes and retry with its hash."
                 .into(),
             keywords: ["asset", "save", "write", "file", "scene", "material", "toml"]
                 .map(String::from)
@@ -1368,6 +1457,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                     "path": { "type": "string" },
                     "data": crate::schema::entity_file_schema(),
                     "text": { "type": "string" },
+                    "expected_hash": { "type": "string", "pattern": database::FILE_HASH_PATTERN },
                 },
                 "required": ["path"],
             }),
@@ -1380,11 +1470,15 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
         },
         move |app, args| {
             let path = normalize(required(&args, "path")?)?;
-            let refuse = |errors: &[Value]| {
-                let lines: Vec<String> = errors.iter().map(line_of).collect();
+            let expected_hash = database::expected_hash(&args["expected_hash"])?;
+            let refuse = |errors: &[Diagnostic]| {
+                let lines: Vec<String> = errors.iter().map(|e| line_of(&located(&path, e))).collect();
                 CapError::InvalidArgs(lines.join("\n"))
             };
-            let hint = |e: &&Value| !e["message"].as_str().unwrap_or("").contains("the asset is at");
+            let validate = |registry: &mut Registry, file: &mut Item| {
+                let errors = check_model(registry, &d, Some(&path), file, PathHints::Ignore);
+                if errors.is_empty() { Ok(()) } else { Err(refuse(&errors)) }
+            };
             // Descriptions and presets take text: their entries and settings are read against
             // an importer, which a check without one cannot do.
             let settings = matches!(index::kind_of_name(&path), Some("import" | "preset"));
@@ -1398,38 +1492,46 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 ))),
                 (Value::Object(_), None) => {
                     let mut file = luna_data::json::from_value(&args["data"])
-                        .map_err(|e| refuse(&e.iter().map(|e| located(&path, e)).collect::<Vec<_>>()))?;
-                    let errors = check_model(&mut app.registry, &d, Some(&path), &mut file, true);
-                    if !errors.is_empty() {
-                        return Err(refuse(&errors.iter().map(|e| located(&path, e)).collect::<Vec<_>>()));
-                    }
+                        .map_err(|e| refuse(&e))?;
+                    validate(&mut app.registry, &mut file)?;
                     if let luna_data::Value::Table(t) = &mut file.value {
                         crate::text::canonical(&app.registry, &kind, t);
                     }
-                    let (path, id) = database::save_entity(&d, &path, file)?;
+                    let (path, id) = database::save_entity(
+                        app, &d, &path, file, None, expected_hash, false,
+                    )?;
                     Ok(json!({ "path": path, "id": id_text(id) }))
                 }
                 (Value::Null, Some(text)) => {
-                    let (errors, _) = check_toml(&mut app.registry, &d, &path, text, false);
-                    let errors: Vec<Value> = errors.iter().filter(hint).cloned().collect();
-                    if !errors.is_empty() {
-                        return Err(refuse(&errors));
-                    }
-                    let root = lock(&d).root.clone();
-                    let old = database::read(&root, &path)
-                        .ok()
-                        .and_then(|b| toml_id(&String::from_utf8_lossy(&b), &kind));
+                    let mut file = database::parse_toml(text).map_err(|e| refuse(&e))?;
+                    validate(&mut app.registry, &mut file)?;
+                    let mut d = lock(&d);
+                    let before = d.read_for_save(&app.registry, &path, None, expected_hash)?;
+                    let old = before.as_deref()
+                        .and_then(|b| toml_id(&String::from_utf8_lossy(b), &kind));
                     // A description's id is its source's.
                     let asset = path.strip_suffix(crate::import::DESCRIPTION).unwrap_or(&path);
-                    let id = database::choose_id(&lock(&d), asset, old, toml_id(text, &kind));
+                    let id = database::choose_id(&d, asset, old, toml_id(text, &kind));
                     let text = match toml_id(text, &kind) == Some(id) {
                         true => text.to_string(),
                         false => with_id(text, &kind, id),
                     };
-                    database::write(&root, &path, text.as_bytes())?;
-                    let mut d = lock(&d);
-                    d.refresh(&path);
-                    d.save_index();
+                    let luna_data::Value::Table(top) = &mut file.value else {
+                        unreachable!("checked to be a table")
+                    };
+                    let mut edits = Vec::new();
+                    crate::text::edit_asset_fields(&app.registry, &kind, top, |at, item| {
+                        if database::refresh_reference(&d, item, false) {
+                            edits.push((at.to_vec(), item.clone()));
+                        }
+                    });
+                    let text = if edits.is_empty() {
+                        text
+                    } else {
+                        index::set_values(&text, &edits)
+                            .ok_or_else(|| CapError::Failed(format!("cannot write asset references in `{path}`")))?
+                    };
+                    d.finish_save(app, &path, None, before.as_deref(), text.as_bytes(), false)?;
                     Ok(json!({ "path": path, "id": id_text(id) }))
                 }
                 _ => Err(CapError::InvalidArgs(
@@ -1500,7 +1602,8 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                         return Ok(out);
                     }
                 };
-                let errors = check_model(&mut app.registry, &d, path.as_deref(), &mut file, fix);
+                let hints = if fix { PathHints::Rewrite } else { PathHints::Report };
+                let errors = check_model(&mut app.registry, &d, path.as_deref(), &mut file, hints);
                 out["errors"] = json!(errors.iter().map(|e| located(at, e)).collect::<Vec<_>>());
                 if fix {
                     out["data"] = file.to_json();
@@ -1574,7 +1677,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             )],
             ..CapabilityDesc::new("asset.move", Effects::Mutating)
         },
-        move |_app, args| {
+        move |app, args| {
             let from = normalize(required(&args, "from")?)?;
             let to = normalize(required(&args, "to")?)?;
             if cfg!(target_arch = "wasm32") {
@@ -1608,8 +1711,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 std::fs::create_dir_all(target.parent().unwrap())
                     .and_then(|_| std::fs::rename(root.join(f), &target))
                     .map_err(|e| CapError::Failed(format!("moving `{f}` to `{t}`: {e}")))?;
-                d.refresh(f);
-                d.refresh(t);
+                d.file_moved(&mut app.registry, f, t);
             }
             if let Some(id) = id
                 && let Some(p) = d.imported.get_mut(&id)
@@ -1619,6 +1721,11 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             let files = id.map(|id| referencing(&d, id)).unwrap_or_default();
             let rewritten = refresh_project_hints(&mut d, &files);
             d.save_index();
+            drop(d);
+            // The index and all rewritten files are ready before readers hear about the move.
+            for (_, target) in &pairs {
+                luna_app::report_file_change(&mut app.registry, target, "move", None);
+            }
             Ok(json!({ "moved": pairs, "rewritten": rewritten }))
         },
     )?;
@@ -1650,7 +1757,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             )],
             ..CapabilityDesc::new("asset.remove", Effects::Destructive)
         },
-        move |_app, args| {
+        move |app, args| {
             let path = normalize(required(&args, "path")?)?;
             if cfg!(target_arch = "wasm32") {
                 return Err(CapError::Failed("no project files in the browser".into()));
@@ -1668,7 +1775,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             for p in &removed {
                 std::fs::remove_file(root.join(p))
                     .map_err(|e| CapError::Failed(format!("removing `{p}`: {e}")))?;
-                d.refresh(p);
+                d.file_removed(&mut app.registry, p);
             }
             if let Some(id) = id {
                 d.imported.remove(&id);
@@ -1912,7 +2019,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 t.remove("id");
             }
             let file = Item::new(luna_data::Value::Table(file));
-            let (path, id) = database::save_entity(&d, &path, file)?;
+            let (path, id) = database::save_entity(app, &d, &path, file, None, None, false)?;
             let asset = database::load_asset(&mut app.registry, id, &path).map_err(CapError::Failed)?;
             let from = tree(&app.registry, entity);
             let to = tree(&app.registry, asset);

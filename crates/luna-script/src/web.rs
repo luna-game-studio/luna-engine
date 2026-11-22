@@ -40,7 +40,7 @@ extern "C" {
     ) -> Result<u32, JsValue>;
     fn luna_realm_define(realm: u32, name: &str, code: &str);
     fn luna_realm_call(realm: u32, what: &str, index: u32, text: &str) -> i32;
-    fn luna_realm_eval(realm: u32, entry: &str, test: Option<&str>) -> i32;
+    fn luna_realm_eval(realm: u32, entry: &str, test: Option<&str>, args: &str) -> i32;
     fn luna_realm_take(realm: u32) -> String;
     fn luna_realm_run(
         realm: u32,
@@ -225,14 +225,23 @@ impl Engine for Browser {
         })
     }
 
+    fn run_reader(&self, system: u32, dt: f64, step: f64) -> Result<(), Fail> {
+        self.call("run_reader", system, &json!([dt, step]).to_string())
+    }
+
     fn invoke(&self, index: u32, args: &str) -> Result<String, Fail> {
         self.call("invoke", index, args)?;
         Ok(luna_realm_take(self.realm))
     }
 
-    fn script_eval(&self, entry: &str, test: Option<&str>) -> Result<Option<String>, Fail> {
+    fn script_eval(
+        &self,
+        entry: &str,
+        test: Option<&str>,
+        args: &str,
+    ) -> Result<Option<String>, Fail> {
         self.define(entry)?;
-        match luna_realm_eval(self.realm, entry, test) {
+        match luna_realm_eval(self.realm, entry, test, args) {
             0 => Ok(Some(luna_realm_take(self.realm))),
             _ => Err(self.error()),
         }

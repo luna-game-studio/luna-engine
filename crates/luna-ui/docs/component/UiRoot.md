@@ -9,12 +9,11 @@ A tree root: the screen, an embedded window, an offscreen target or a world pane
 
 ```eval
 import { UiKind, UiNode, UiRect, UiRoot } from "luna.ui";
-import { Hierarchy } from "luna.core";
 const nodes = [];
 const walk = (e, depth) => {
   const kind = luna.registry.get(e, UiKind);
-  nodes.push({ entity: e, depth, kind: kind && luna.registry.symbolName(kind.kind), rect: luna.registry.get(e, UiRect) });
-  for (let c = luna.registry.get(e, Hierarchy)?.first_child; c; c = luna.registry.get(c, Hierarchy).next_sibling) {
+  nodes.push({ entity: e, depth, kind: kind?.kind, rect: luna.registry.get(e, UiRect) });
+  for (const c of luna.registry.children(e)) {
     if (luna.registry.get(c, UiNode)) walk(c, depth + 1);
   }
 };

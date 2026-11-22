@@ -384,7 +384,7 @@ fn parse_query(registry: &Registry, v: &Value) -> Result<QueryDesc, String> {
 
 /// The `SystemDesc` of a system declared as JSON (a hot module's `register_system`, C's
 /// `luna_system_register`): `{name, stage, labels, before, after, terms,
-/// with, without, changed, reads, writes, blob_reads, blob_writes, sends, reads_events,
+/// with, without, changed, reads, reads_all, writes, blob_reads, blob_writes, sends, reads_events,
 /// parallel}`, with components, blobs and channels (by record name) named. Blob names are
 /// registered if new.
 pub fn parse_system(registry: &mut Registry, v: &Value) -> Result<SystemDesc, String> {
@@ -412,6 +412,7 @@ pub fn parse_system(registry: &mut Registry, v: &Value) -> Result<SystemDesc, St
             after: texts("after"),
             query: parse_query(registry, v)?,
             reads: components(registry, v, "reads")?,
+            reads_all: v.get("reads_all").and_then(Value::as_bool).unwrap_or(false),
             writes: components(registry, v, "writes")?,
             sends,
             reads_events,
@@ -568,12 +569,36 @@ impl Scope<'_, '_> {
     }
 
     fn push(&mut self, op: Op) -> i32 {
+        if !matches!(op, Op::Send(..))
+            && let Err(s) = self.check_structural_write()
+        {
+            return s;
+        }
         match self.ops() {
             Ok(ops) => {
                 ops.push(op);
                 status::OK
             }
             Err(s) => s,
+        }
+    }
+
+    fn check_structural_write(&mut self) -> Result<(), i32> {
+        if self.is_tooling() {
+            return Err(self.fail((
+                status::DENIED,
+                "a tooling module can use commands only through an invocation".into(),
+            )));
+        }
+        Ok(())
+    }
+
+    fn is_tooling(&self) -> bool {
+        match self {
+            Scope::Load { ctx, .. } => ctx.manifest().tooling,
+            Scope::Chunk { layouts, .. } => layouts.is_tooling(),
+            Scope::Invoke { code, .. } => code.loaded().boundary.is_tooling(),
+            Scope::Read { .. } => false,
         }
     }
 
@@ -624,6 +649,7 @@ impl HostScope for Scope<'_, '_> {
         // shortcut: a module owns the components named `<module>::*`; use the registry of
         // first registrations once modules record what they own.
         let owner = format!("{}::", ctx.module_name());
+        let tooling = ctx.manifest().tooling;
         let r = parse(json)
             .and_then(|v| crate::reflect::parse_descriptor(&v).map_err(|e| e.0))
             .map_err(invalid)
@@ -631,7 +657,7 @@ impl HostScope for Scope<'_, '_> {
                 let registry = ctx.registry();
                 let new = registry.component_id_by_name(&d.name).is_none();
                 // The owner may change a layout; its rows migrate by field name.
-                let id = if d.name.starts_with(&owner) {
+                let id = if !tooling && d.name.starts_with(&owner) {
                     registry.migrate_component(d)
                 } else {
                     registry.register_dynamic(d)
@@ -658,10 +684,11 @@ impl HostScope for Scope<'_, '_> {
             let desc = parse_system(ctx.registry(), &v).map_err(invalid)?;
             ctx.check_declaration(&desc, owned)
                 .map_err(|e| (status::DENIED, e.to_string()))?;
+            let layouts = ctx.system_access(&desc);
             let registry = ctx.registry();
             let mut sys = HotSystem {
                 terms: Terms::new(registry, &desc.query),
-                layouts: SystemAccess::new(registry, &desc),
+                layouts,
                 code,
                 system,
                 parallel: desc.parallel,
@@ -725,6 +752,7 @@ impl HostScope for Scope<'_, '_> {
 
     /// Calls an API entry with the Registry of a chunk (shared) or an invoke (exclusive).
     fn api_call(&mut self, api: u32, entry: u32, input: &[u8], output: &mut [u8]) -> i32 {
+        let tooling = self.is_tooling();
         let (apis, registry) = match self {
             // SAFETY: see `Scope::Chunk::registry`; a read scope's Registry is shared the same way.
             Scope::Chunk { apis, registry, .. } | Scope::Read { apis, registry, .. } => {
@@ -741,6 +769,11 @@ impl HostScope for Scope<'_, '_> {
                 ApiRegistry::Exclusive(unsafe { &mut **registry }),
             ),
             _ => return status::WRONG_PHASE,
+        };
+        let registry = if tooling {
+            ApiRegistry::Chunk(registry.read())
+        } else {
+            registry
         };
         match apis.get(api as usize) {
             Some(a) => a.call_raw(entry, registry, input, output),
@@ -774,6 +807,7 @@ impl HostScope for Scope<'_, '_> {
     }
 
     fn spawn_entity(&mut self, ids: &[u32], data: &[u8]) -> Result<u64, i32> {
+        self.check_structural_write()?;
         let parts = self.parts(ids, data)?;
         let mut c = self.reader()?.commands();
         let e = c.spawn_empty();
@@ -965,6 +999,13 @@ impl HostScope for Scope<'_, '_> {
 
     fn blob_id(&mut self, name: &[u8]) -> Result<u32, i32> {
         let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
+        if self.is_tooling() && !matches!(self, Scope::Load { .. }) {
+            return self
+                .reader()?
+                .blob_id(name)
+                .map(|id| id.0)
+                .ok_or(status::NOT_FOUND);
+        }
         Ok(self.registry()?.register_blob(name).0)
     }
 
@@ -1018,7 +1059,10 @@ impl HostScope for Scope<'_, '_> {
         };
         let known = self.lookup(
             |l| l.blob(blob, WRITE),
-            |w, _| {
+            |w, code| {
+                if let Some(why) = code.loaded().boundary.blob_write_denied(w, BlobId(blob)) {
+                    return Err((status::DENIED, format!("writes {why}")));
+                }
                 let name = w.blob_name(BlobId(blob));
                 name.map(|_| ()).ok_or((status::NOT_FOUND, String::new()))
             },
@@ -1030,12 +1074,25 @@ impl HostScope for Scope<'_, '_> {
     }
 
     fn singleton(&mut self, name: &[u8]) -> Result<u64, i32> {
+        if self.is_tooling() {
+            return self.find_singleton(name);
+        }
         let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
         Ok(self.registry()?.singleton(name).to_bits())
     }
 
     fn symbol_intern(&mut self, name: &[u8]) -> Result<u32, i32> {
         let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
+        if self.is_tooling() {
+            let registry = match self {
+                Scope::Load { ctx, .. } => ctx.registry(),
+                _ => self.reader()?,
+            };
+            return registry
+                .symbol(name)
+                .map(|symbol| symbol.0)
+                .ok_or(status::NOT_FOUND);
+        }
         Ok(self.registry()?.intern(name).0)
     }
 
@@ -1098,7 +1155,8 @@ impl HostScope for Scope<'_, '_> {
             query: desc.clone(),
             ..SystemDesc::new("", Stage::Update)
         };
-        let mut layouts = SystemAccess::with(registry, &all, true);
+        let mut layouts =
+            SystemAccess::with(registry, &all, true, code.loaded().boundary.is_tooling());
         for (i, c) in layouts.components.iter_mut().enumerate() {
             if code.write_denied(registry, ComponentId(i as u32)).is_some() {
                 c.1 &= !WRITE;

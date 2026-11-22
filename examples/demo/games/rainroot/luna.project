@@ -1,0 +1,7 @@
+[project]
+name = "Rainroot"
+version = "0.1.0"
+modules = ["luna.platform", "luna.renderer", "luna.ui", "luna.script"]
+
+[module."game.rainwater"]
+path = "garden"

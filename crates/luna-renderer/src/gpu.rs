@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec2, Vec3, Vec4};
+use glam::{Affine3A, Mat4, Vec2, Vec3, Vec4};
 use luna_ecs::{ChangeFeed, ChangeLogKey, Entity, Poll, QueryState, Registry, Symbol};
 use luna_platform::log;
 use luna_platform_module::NativeWindow;
@@ -22,7 +22,7 @@ use crate::bindless::{Binder, Bindless, Layout};
 use crate::debug_draw::{DebugDraw, DebugFrame, DebugGpu, LineSet};
 use crate::decals::{DecalGpu, DecalInputs, DecalPass, decals_of};
 use crate::dynamic_meshes::{
-    DynamicBuffers, DynamicFrame, DynamicGpu, DynamicMesh, DynamicMoves, Packed,
+    DYNAMIC_MESH, DynamicBuffers, DynamicFrame, DynamicGpu, DynamicMesh, DynamicMoves, Packed,
 };
 use crate::instances::Instances;
 use crate::lod::{LodProjection, frustum_planes, perspective};
@@ -37,8 +37,8 @@ use crate::textures::{
 use crate::ui::{SlotTexture, UiFrame, UiGpu, UiImports, UiUploadStats, draw_lists};
 use crate::views::{LightGpu, NO_LAYER, ProbeGpu, SceneLights, crowded};
 use crate::{
-    Camera, DebugView, Fog, GpuTexture, MESH_BLOB, Material, MaterialSlots, Mesh, MeshInstance,
-    PIXELS_BLOB, PostFx, Probe, RENDERER, RenderSettings, RendererConfig, Texture,
+    Camera, DebugView, Fog, GpuTexture, Image, MESH_BLOB, Material, MaterialSlots, Mesh,
+    MeshInstance, PIXELS_BLOB, PostFx, Probe, RENDERER, RenderSettings, RendererConfig, Texture,
 };
 use luna_scene::GlobalTransform;
 
@@ -373,6 +373,10 @@ struct ViewState {
     prev_clip_from_world: Option<Mat4>,
     /// What `view` holds; it is written only when it changes.
     written: Option<ViewGpu>,
+    /// Width and height of the output that displays the view, before render scaling.
+    output_size: (u32, u32),
+    pick_buffer: Option<GpuBuffer>,
+    picks: Vec<(Entity, [u32; 2])>,
     /// Eye adaptation's state for this view, which only the GPU reads and writes: the adapted
     /// exposure in EV, as the bits of a float; 1 once a frame has been measured; and two words the
     /// frame's log luminance is summed into, empty between frames.
@@ -490,6 +494,9 @@ impl ViewState {
             camera: None,
             prev_clip_from_world: None,
             written: None,
+            output_size: (0, 0),
+            pick_buffer: None,
+            picks: Vec::new(),
             exposure,
             // A uniform on the portable path, where a stage's storage buffers are counted, and
             // an element of the buffer array on the bindless one.
@@ -817,6 +824,9 @@ impl ViewState {
         }
         if let Some(reflections) = self.reflections.take() {
             reflections.destroy(device)?;
+        }
+        if let Some(pick_buffer) = self.pick_buffer.take() {
+            pick_buffer.destroy(device)?;
         }
         for b in [
             self.view,
@@ -1182,6 +1192,7 @@ impl ViewState {
             self.fx.write(device, bytemuck::bytes_of(&fx))?;
             self.fx_written = Some(fx);
         }
+        self.output_size = output;
         Ok((hzb, clip_from_world, fx))
     }
 
@@ -1194,6 +1205,21 @@ impl ViewState {
         });
         self.camera = camera;
         self.prev_clip_from_world = Some(clip);
+    }
+
+    fn queue_pick(&mut self, entity: Entity, [x, y]: [f32; 2]) -> bool {
+        let Some(view) = self.written.as_ref() else {
+            return false;
+        };
+        let (out_width, out_height) = (self.output_size.0 as f32, self.output_size.1 as f32);
+        if !(0.0..out_width).contains(&x) || !(0.0..out_height).contains(&y) {
+            return false;
+        }
+        let [width, height, _, _] = view.viewport;
+        let x = ((x / out_width * width) as u32).min(width as u32 - 1);
+        let y = ((y / out_height * height) as u32).min(height as u32 - 1);
+        self.picks.push((entity, [x, y]));
+        true
     }
 }
 
@@ -1399,6 +1425,8 @@ struct Pipelines {
     /// Every triangle drawn, with back-face culling off.
     raster_all: Render,
     resolve: Compute,
+    pick: Compute,
+    highlight: Render,
     lighting: Compute,
     /// Lighting whose sun the scene's own shadow map can block.
     lighting_scene_shadowed: Compute,
@@ -2234,6 +2262,34 @@ impl Pipelines {
                     BindingKind::Sampler(SamplerKind::Filtering),
                 ],
             )?,
+            pick: compute(
+                device,
+                v,
+                shaders::pick,
+                "pick",
+                &[
+                    sampled(SampleType::Uint),
+                    sampled(SampleType::Depth),
+                    READ,
+                    WRITE,
+                ],
+            )?,
+            highlight: render(
+                device,
+                v,
+                RenderDesc {
+                    shader: shaders::highlight,
+                    vertex: "fullscreen",
+                    fragment: Some("highlight"),
+                    stages: FS,
+                    kinds: &[sampled(SampleType::Uint), READ, READ, READ],
+                    target: TextureFormat::Rgba16Float,
+                    depth: None,
+                    cull: CullMode::None,
+                    blend: BlendMode::PremultipliedAlpha,
+                    fragment_from: None,
+                },
+            )?,
             lighting: compute(
                 device,
                 v,
@@ -2378,6 +2434,14 @@ impl Output {
         };
         graph.import_texture("output", self.texture, self.desc, initial, rest)
     }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct FrameCamera {
+    pub entity: Entity,
+    pub pose: GlobalTransform,
+    pub settings: Camera,
+    pub clip_from_world: Mat4,
 }
 
 /// The cascade maps, kept between frames so a still scene does not redraw what has not moved.
@@ -4151,6 +4215,8 @@ pub(crate) struct Gpu {
     /// Linear, repeating, mipmapped: how material textures are sampled.
     sampler: SamplerHandle,
     output: Option<Output>,
+    /// The camera that drew the pixels in the frame output.
+    output_camera: Option<FrameCamera>,
     /// The main view, into `output`.
     main: ViewState,
     /// Views of cameras with a target texture, by camera entity.
@@ -4323,6 +4389,7 @@ impl Gpu {
             array_slack_since: None,
             sampler,
             output: None,
+            output_camera: None,
             main,
             targets: vec![],
             atlas,
@@ -6146,6 +6213,7 @@ impl Gpu {
         });
         clips.push(clip);
         self.sync_grading_luts(registry, &mut views)?;
+        self.prepare_picks(registry, cam_entity)?;
 
         let lists = draw_lists(registry);
         if self.ui.is_none() && !lists.is_empty() {
@@ -6214,6 +6282,21 @@ impl Gpu {
         let compiled = graph.compile();
         let graph_build_us = build.elapsed().as_secs_f32() * 1e6;
         let result = compiled.and_then(|g| g.execute(&mut self.device, &mut self.pool));
+        // The output now holds these pixels even if presenting or picking fails.
+        if result.is_ok()
+            && let Some(output) = &mut self.output
+        {
+            output.written = true;
+            self.output_camera = cam_entity.map(|entity| FrameCamera {
+                entity,
+                pose: GlobalTransform::from_affine(Affine3A::from_rotation_translation(
+                    cam_rotation,
+                    eye,
+                )),
+                settings: cam,
+                clip_from_world: clip,
+            });
+        }
         if let Some((_, _, surface)) = target {
             self.device.present(surface)?;
         }
@@ -6221,6 +6304,7 @@ impl Gpu {
             self.device.present(n.4)?;
         }
         let list = result?;
+        self.finish_picks(registry, dynamic.as_ref())?;
         if let Binder::Bindless(b) = &self.binder {
             b.lock().unwrap().end_frame(&mut self.device);
         }
@@ -6228,9 +6312,6 @@ impl Gpu {
         self.last_commands = list.commands;
         self.read_counters_async();
         self.slots.finish(&mut self.device, registry, &slots);
-        if let Some(o) = &mut self.output {
-            o.written = true;
-        }
         for (plan, clip) in views.iter().zip(clips) {
             let (state, camera) = match plan.of {
                 ViewOf::Main => (&mut self.main, cam_entity),
@@ -6481,6 +6562,171 @@ impl Gpu {
         Ok((measured != 0).then_some(f32::from_bits(ev)))
     }
 
+    fn camera_view(&self, camera: Option<Entity>) -> Option<&ViewState> {
+        match camera {
+            None => Some(&self.main),
+            Some(camera) if self.main.camera == Some(camera) => Some(&self.main),
+            Some(camera) => self
+                .targets
+                .iter()
+                .find(|(entity, _)| *entity == camera)
+                .map(|(_, view)| view),
+        }
+    }
+
+    pub(crate) fn camera_ray(
+        &self,
+        camera: Option<Entity>,
+        point: [f32; 2],
+    ) -> std::result::Result<crate::CameraRay, i32> {
+        use luna_abi::status::{INVALID, NOT_FOUND};
+        let state = self.camera_view(camera).ok_or(NOT_FOUND)?;
+        let view = state.written.as_ref().ok_or(NOT_FOUND)?;
+        let (width, height) = (state.output_size.0 as f32, state.output_size.1 as f32);
+        let [x, y] = point;
+        if !(0.0..width).contains(&x) || !(0.0..height).contains(&y) {
+            return Err(INVALID);
+        }
+        let world_from_clip = Mat4::from_cols_array(&view.world_from_clip);
+        let origin = Vec4::from_array(view.eye).truncate();
+        let near =
+            world_from_clip * Vec4::new(x / width * 2.0 - 1.0, 1.0 - y / height * 2.0, 1.0, 1.0);
+        let direction = (near.truncate() / near.w - origin)
+            .try_normalize()
+            .ok_or(NOT_FOUND)?;
+        Ok(crate::CameraRay {
+            origin: origin.to_array(),
+            direction: direction.to_array(),
+        })
+    }
+
+    pub(crate) fn camera_project(
+        &self,
+        camera: Option<Entity>,
+        position: [f32; 3],
+    ) -> std::result::Result<crate::CameraProjection, i32> {
+        use luna_abi::status::{INVALID, NOT_FOUND};
+        let position = Vec3::from_array(position);
+        if !position.is_finite() {
+            return Err(INVALID);
+        }
+        let state = self.camera_view(camera).ok_or(NOT_FOUND)?;
+        let view = state.written.as_ref().ok_or(NOT_FOUND)?;
+        let clip = Mat4::from_cols_array(&view.clip_from_world) * position.extend(1.0);
+        if clip.w <= 0.0 || clip.z > clip.w {
+            return Err(NOT_FOUND);
+        }
+        let ndc = clip.truncate() / clip.w;
+        let (width, height) = state.output_size;
+        let point = [
+            (ndc.x + 1.0) * 0.5 * width as f32,
+            (1.0 - ndc.y) * 0.5 * height as f32,
+        ];
+        if !point.into_iter().all(f32::is_finite) {
+            return Err(INVALID);
+        }
+        Ok(crate::CameraProjection { point })
+    }
+
+    fn prepare_picks(&mut self, registry: &mut Registry, main: Option<Entity>) -> Result<()> {
+        if cfg!(target_arch = "wasm32") {
+            return Ok(());
+        }
+        for view in
+            std::iter::once(&mut self.main).chain(self.targets.iter_mut().map(|(_, view)| view))
+        {
+            view.picks.clear();
+        }
+        let mut requests = Vec::new();
+        registry
+            .query::<(Entity, &crate::RenderPick)>()
+            .for_each(registry, |(entity, request)| {
+                requests.push((entity, *request))
+            });
+        for (entity, request) in requests {
+            let view = match request.camera {
+                None => Some(&mut self.main),
+                camera if camera == main => Some(&mut self.main),
+                Some(camera) => self
+                    .targets
+                    .iter_mut()
+                    .find(|(e, _)| *e == camera)
+                    .map(|(_, view)| view),
+            };
+            if !view.is_some_and(|view| view.queue_pick(entity, request.point)) {
+                registry.remove::<crate::RenderPick>(entity);
+                registry.insert(entity, (crate::RenderPickResult::default(),));
+            }
+        }
+        for view in
+            std::iter::once(&mut self.main).chain(self.targets.iter_mut().map(|(_, view)| view))
+        {
+            if view.picks.is_empty() {
+                continue;
+            }
+            let mut data = vec![[view.picks.len() as u32, 0, 0, 0]];
+            data.extend(view.picks.iter().map(|(_, [x, y])| [*x, *y, u32::MAX, 0]));
+            if view.pick_buffer.is_none() {
+                view.pick_buffer = Some(GpuBuffer::new(
+                    &mut self.device,
+                    16 * data.len() as u64,
+                    BufferUsage::STORAGE | BufferUsage::COPY_SRC,
+                )?);
+            }
+            view.pick_buffer
+                .as_mut()
+                .unwrap()
+                .write(&mut self.device, bytemuck::cast_slice(&data))?;
+        }
+        Ok(())
+    }
+
+    fn finish_picks(
+        &mut self,
+        registry: &mut Registry,
+        dynamic: Option<&DynamicFrame>,
+    ) -> Result<()> {
+        for state in
+            std::iter::once(&mut self.main).chain(self.targets.iter_mut().map(|(_, view)| view))
+        {
+            if state.picks.is_empty() {
+                continue;
+            }
+            let buffer = state.pick_buffer.unwrap().handle;
+            let data = self
+                .device
+                .read_buffer(buffer, 16, 16 * state.picks.len() as u64)?;
+            let view = state.written.as_ref().unwrap();
+            let world = Mat4::from_cols_array(&view.world_from_clip);
+            let [width, height, _, _] = view.viewport;
+            let (rows, _) = data.as_chunks::<16>();
+            for (&(request, _), row) in state.picks.iter().zip(rows) {
+                let [x, y, slot, bits] = bytemuck::pod_read_unaligned::<[u32; 4]>(row);
+                let entity = if slot < DYNAMIC_MESH {
+                    self.instances.entity(slot)
+                } else if slot == u32::MAX {
+                    None
+                } else {
+                    dynamic.and_then(|frame| frame.entity(slot))
+                };
+                let result = entity.map_or_else(crate::RenderPickResult::default, |entity| {
+                    let depth = f32::from_bits(bits);
+                    let x = (x as f32 + 0.5) / width * 2.0 - 1.0;
+                    let y = 1.0 - (y as f32 + 0.5) / height * 2.0;
+                    let hit = world * Vec4::new(x, y, depth, 1.0);
+                    crate::RenderPickResult {
+                        entity: Some(entity),
+                        depth,
+                        position: (hit.truncate() / hit.w).to_array(),
+                    }
+                });
+                registry.remove::<crate::RenderPick>(request);
+                registry.insert(request, (result,));
+            }
+        }
+        Ok(())
+    }
+
     /// The contents of `GpuBuffer` entity `e` with `STORAGE` usage, `None` without one. Native
     /// only (blocking readback).
     pub fn read_buffer(&mut self, e: Entity) -> Option<Result<Vec<u8>>> {
@@ -6488,8 +6734,8 @@ impl Gpu {
         Some(self.device.read_buffer(handle, 0, size))
     }
 
-    /// The last frame as tightly packed sRGB RGBA8 rows. Native only (blocking readback).
-    pub fn read_output(&mut self) -> Result<(u32, u32, Vec<u8>)> {
+    /// The last frame as tightly packed sRGB RGBA8 rows and its camera. Native only.
+    pub fn read_output(&mut self) -> Result<(Image, Option<FrameCamera>)> {
         let output = self
             .output
             .filter(|o| o.written)
@@ -6538,12 +6784,19 @@ impl Gpu {
             .and_then(|_| self.device.read_buffer(readback, 0, desc.size));
         self.device.destroy(readback)?;
         let bytes = result?;
-        let pixels = bytes
+        let rgba = bytes
             .chunks(row as usize)
             .flat_map(|r| &r[..width as usize * 4])
             .copied()
             .collect();
-        Ok((width, height, pixels))
+        Ok((
+            Image {
+                width,
+                height,
+                rgba,
+            },
+            self.output_camera,
+        ))
     }
 
     /// One frame's graph: the scene buffers once, then each view's passes, the main view
@@ -7277,6 +7530,32 @@ impl Gpu {
         if let Some((dynamic, buffers)) = &dynamic {
             let gbuffer = [albedo, normal, emissive];
             dynamic.add_pass(g, binder, view, materials, *buffers, gbuffer, vis, depth);
+        }
+        if !state.picks.is_empty() {
+            let output = state.pick_buffer.unwrap().import(g, "pick_results");
+            let groups = (state.picks.len() as u32).div_ceil(32);
+            let binder = binder.clone();
+            g.add_pass("pick", PassKind::Compute)
+                .texture(vis, Access::Sampled(CS))
+                .texture(depth, Access::Sampled(CS))
+                .buffer(visible, Access::StorageRead(CS))
+                .buffer(output, Access::StorageWrite(CS))
+                .record(move |ctx| {
+                    let bindings = [
+                        tex(ctx, vis)?,
+                        tex(ctx, depth)?,
+                        BindingResource::whole(ctx.buffer(visible)),
+                        BindingResource::whole(ctx.buffer(output)),
+                    ];
+                    ctx.push(Command::SetComputePipeline(p.pick.1));
+                    binder.bind(ctx, p.pick.0, &bindings)?;
+                    ctx.push(Command::Dispatch {
+                        x: groups,
+                        y: 1,
+                        z: 1,
+                    });
+                    Ok(())
+                });
         }
         if let Some(pass) = self.decal_pass.as_ref().filter(|_| self.decal_draws > 0) {
             let inputs = DecalInputs {
@@ -8208,6 +8487,39 @@ impl Gpu {
             }
         }
 
+        let dynamic_outline = dynamic
+            .as_ref()
+            .is_some_and(|(frame, _)| frame.highlighted());
+        if (self.instances.highlighted() || dynamic_outline)
+            && plan.lit()
+            && !matches!(plan.of, ViewOf::Probe)
+        {
+            let binder = binder.clone();
+            let pass = g
+                .add_pass("highlight", PassKind::Render)
+                .texture(vis, Access::Sampled(FS))
+                .buffer(visible, Access::StorageRead(FS))
+                .buffer(instances, Access::StorageRead(FS))
+                .color_attachment(hdr, LoadOp::Load, StoreOp::Store);
+            let (pass, dynamic_draws) = if let Some((_, buffers)) = &dynamic {
+                (pass.buffer(buffers[3], Access::StorageRead(FS)), buffers[3])
+            } else {
+                // The shader only reads this binding for a pixel with a dynamic draw ID.
+                (pass, instances)
+            };
+            pass.record(move |ctx| {
+                let bindings = [
+                    tex(ctx, vis)?,
+                    BindingResource::whole(ctx.buffer(visible)),
+                    BindingResource::whole(ctx.buffer(instances)),
+                    BindingResource::whole(ctx.buffer(dynamic_draws)),
+                ];
+                ctx.push(Command::SetRenderPipeline(p.highlight.1));
+                binder.bind(ctx, p.highlight.0, &bindings)?;
+                ctx.push(fullscreen());
+                Ok(())
+            });
+        }
         let [.., hdr, _] = slot(g, Slot::PostProcess, &mut targets, imports);
         if let ViewTarget::Probe(face) = plan.target {
             capture_passes(g, binder, p.probe_prefilter, probe_faces, hdr, face);

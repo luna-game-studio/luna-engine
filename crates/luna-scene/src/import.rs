@@ -6,6 +6,7 @@
 //! everything it depends on, the entries apply after every import or cache hit, and the watch
 //! system imports again what changed.
 
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use luna_app::{ApiRegistry, CapError};
@@ -788,8 +789,11 @@ fn plan(
         let d = lock(db);
         (source_root(&d, path)?, d.has_files())
     };
+    let mut description_hash = None;
+    let mut description_stat = stat_of(&root, &file);
     let desc = match read(&root, &file) {
         Ok(b) => {
+            description_hash = Some(fnv1a_128(&b));
             let registry: &Registry = registry;
             let ids = |p: &str| database::id_by_path(registry, p);
             let tags = luna_app::tags(registry);
@@ -857,6 +861,8 @@ fn plan(
             new.insert("import", Item::new(Model::Table(kind)));
             let text = index::write_toml(None, &new).map_err(CapError::Failed)?;
             database::write(&root, &file, text.as_bytes())?;
+            description_hash = Some(fnv1a_128(text.as_bytes()));
+            description_stat = stat_of(&root, &file);
         }
         if has_files && d.index.id(path, &d.data_kinds) != Some(id) {
             d.refresh(&file);
@@ -897,13 +903,24 @@ fn plan(
             let key = cache_key(&bytes, &importer, row, &dep, keep);
             // A cook leaves the record alone: the asset stays loaded under its own key.
             if wanted == Wanted::Asset {
-                let files = files.iter().map(|f| (f.clone(), stat_of(&root, f)));
+                let files = files.iter().map(|f| {
+                    let stat = if f == &file {
+                        description_stat
+                    } else {
+                        stat_of(&root, f)
+                    };
+                    (f.clone(), stat)
+                });
                 let watched = Watched {
                     path: path.to_string(),
                     files: files.collect(),
                     cached: Some((key, entries.clone())),
                 };
-                lock(db).watched.insert(id, watched);
+                let mut d = lock(db);
+                d.watched.insert(id, watched);
+                if let Some(hash) = description_hash {
+                    d.remember_file(registry, &file, None, hash);
+                }
             }
             let asset = Asset {
                 kind: registry.intern("import").0,
@@ -985,20 +1002,31 @@ pub(crate) fn watch(registry: &mut Registry, db: &Shared) {
     // Files change on the wall clock; nothing here runs in the simulation.
     #[allow(clippy::disallowed_methods)]
     let now = Instant::now();
-    let (root, changed) = {
+    let (changed, mut scenes) = {
         let mut d = lock(db);
         if d.next_watch.is_some_and(|t| now < t) {
             return;
         }
         d.next_watch = Some(now + Duration::from_millis(ms.into()));
-        let root = d.root.clone();
-        let changed: Vec<(u64, String)> = (d.watched.iter())
-            .filter(|(_, w)| w.files.iter().any(|(f, s)| stat_of(&root, f) != *s))
-            .map(|(id, w)| (*id, w.path.clone()))
-            .collect();
-        (root, changed)
+        let root = &d.root;
+        let changed = d
+            .watched
+            .iter()
+            .filter_map(|(&id, w)| {
+                let files: BTreeMap<_, _> = w
+                    .files
+                    .iter()
+                    .filter_map(|(file, loaded)| {
+                        let observed = stat_of(root, file);
+                        (observed != *loaded).then(|| (file.clone(), observed))
+                    })
+                    .collect();
+                (!files.is_empty()).then(|| (id, w.path.clone(), files))
+            })
+            .collect::<Vec<_>>();
+        (changed, d.scene_changes(registry))
     };
-    for (id, path) in changed {
+    for (id, path, files) in changed {
         // A stub's files are read when it loads again.
         let found = find(registry, id);
         let stub = found
@@ -1031,10 +1059,31 @@ pub(crate) fn watch(registry: &mut Registry, db: &Shared) {
             log::error!("luna.assets: `{path}` changed and did not load again: {e}");
             // Tried once per change, not every interval.
             if let Some(w) = lock(db).watched.get_mut(&id) {
-                for (f, s) in &mut w.files {
-                    *s = stat_of(&root, f);
+                for (file, loaded) in &mut w.files {
+                    if let Some(observed) = files.get(file) {
+                        *loaded = *observed;
+                    }
                 }
             }
+        } else if found.is_some() || (is_source && !remapped) {
+            let mut d = lock(db);
+            for (file, observed) in files {
+                scenes.remove(&file);
+                let loaded = d
+                    .watched
+                    .get(&id)
+                    .and_then(|w| w.files.iter().find(|(candidate, _)| *candidate == file));
+                let stamp = loaded.map_or(observed, |(_, stamp)| *stamp);
+                if !d.was_saved(&file, stamp) {
+                    luna_app::report_file_change(registry, &file, "disk", Some(&path));
+                }
+            }
+        }
+    }
+    let mut d = lock(db);
+    for (file, observed) in scenes {
+        if !d.was_saved(&file, observed) {
+            luna_app::report_file_change(registry, &file, "disk", None);
         }
     }
 }

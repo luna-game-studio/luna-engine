@@ -10,7 +10,7 @@ use luna_ecs::{ChangeFeed, ChangeLogKey, Disabled, Entity, Poll, Prefab, Registr
 
 use luna_scene::{GlobalTransform, InheritedVisibility, RenderTransform, render_pose};
 
-use crate::{MeshInstance, NoDecals};
+use crate::{Highlight, MeshInstance, NoDecals};
 
 /// `mesh` of a free slot: no mesh, so the GPU instance cull skips it.
 pub(crate) const NO_MESH: u32 = u32::MAX;
@@ -27,6 +27,7 @@ pub(crate) struct InstanceGpu {
     pub mesh: u32,
     /// [`TAKES_NO_DECAL`] when the entity has `NoDecals`.
     pub flags: u32,
+    pub highlight: [f32; 4],
 }
 
 /// `flags` of an instance no decal paints.
@@ -46,6 +47,7 @@ pub(crate) struct Instances {
     per_mesh: Vec<u32>,
     /// Live instances per material index: the index an instance names, the first of its slots.
     per_material: Vec<u32>,
+    highlights: u32,
     /// Where the last sync stopped reading the change logs of `GlobalTransform`,
     /// `RenderTransform`, `InheritedVisibility`, `MeshInstance`, `NoDecals`, `Prefab` and
     /// `Disabled`; `None`
@@ -56,6 +58,14 @@ pub(crate) struct Instances {
 }
 
 impl Instances {
+    pub(crate) fn highlighted(&self) -> bool {
+        self.highlights != 0
+    }
+
+    pub(crate) fn entity(&self, slot: u32) -> Option<Entity> {
+        self.entities.get(slot as usize).copied().flatten()
+    }
+
     /// Slots in use or freed; the GPU instance cull covers all of them.
     pub fn slot_count(&self) -> u32 {
         self.shadow.len() as u32
@@ -132,6 +142,7 @@ impl Instances {
                 w.register::<InheritedVisibility>(),
                 w.register::<MeshInstance>(),
                 w.register::<NoDecals>(),
+                w.register::<Highlight>(),
                 w.register::<Prefab>(),
                 w.register::<Disabled>(),
             ]
@@ -214,6 +225,7 @@ impl Instances {
                     Some(_) => TAKES_NO_DECAL,
                     None => 0,
                 },
+                highlight: registry.get::<Highlight>(e).map_or([0.0; 4], |h| h.color),
             };
             self.shadow[slot as usize] = instance;
             self.count(slot, true);
@@ -246,9 +258,21 @@ impl Instances {
 
     /// Counts the instance in `slot` in or out of its mesh's and its material's instances.
     fn count(&mut self, slot: u32, add: bool) {
-        let InstanceGpu { mesh, material, .. } = self.shadow[slot as usize];
+        let InstanceGpu {
+            mesh,
+            material,
+            highlight,
+            ..
+        } = self.shadow[slot as usize];
         if mesh == NO_MESH {
             return;
+        }
+        if highlight[3] > 0.0 {
+            self.highlights = if add {
+                self.highlights + 1
+            } else {
+                self.highlights - 1
+            };
         }
         for (counts, index) in [
             (&mut self.per_mesh, mesh),

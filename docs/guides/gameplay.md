@@ -269,7 +269,7 @@ The JavaScript module exposes the same data and systems. Its `scripts/combat/lun
 The contract is declared with the runtime's field types under the Rust names, and the systems take the other modules' handles from their contract modules:
 
 ```js
-import { array, channel, component, entity, f32, symbol, system, u32 } from "luna";
+import { array, channel, component, entity, f32, system, u32 } from "luna";
 import { FixedTime } from "luna.core";
 import { Tags, TimerFired } from "luna.logic";
 import { TriggerEvent } from "luna.physics";
@@ -318,7 +318,7 @@ As in the hot module, both systems run once per fixed step on the one row of the
           chunk.send(HitEvent, { target, source, amount, health: h.current });
         }
       }
-      for (const [target, h] of hurt) chunk.commands.insert(target, Health, h);
+      for (const [target, h] of hurt) chunk.insert(target, Health, h);
     },
   });
 ```
@@ -332,9 +332,9 @@ An agent sees four MCP tools and calls capabilities through `luna_invoke`. It in
 
 ```text
 luna_invoke {"id": "module.load", "args": {"path": "modules/libcombat.so"}}
-luna_invoke {"id": "script.eval", "args": {"code": "return luna.registry.symbol('combat.damageable');"}}
 luna_invoke {"id": "scene.load", "args": {"scene": <damage_zone.scene as JSON>}}   -> {"root": zone}
-luna_invoke {"id": "scene.load", "args": {"scene": <a body with Health and Tags>}}
+luna_invoke {"id": "scene.load", "args": {"scene": <a body with Health>}}   -> {"root": target}
+luna_invoke {"id": "script.eval", "args": {"code": "luna.registry.addTag(<target>, 'combat.damageable');"}}
 luna_invoke {"id": "physics.step", "args": {"steps": 61}}
 luna_invoke {"id": "script.eval", "args": {"code": <read Health and the HitEvent records>}}
 ```
@@ -349,7 +349,6 @@ The zone is a scene file, `damage_zone.scene`; `scene.load` spawns one zone per 
 # A damage zone: a static sensor that hurts what stands in it each time its repeating timer
 # fires, every half second, with a 4 x 2 x 4 box as its shape.
 [scene]
-id = "56b0vwtj4b"
 DamageZone = { damage = 5 }
 Timer = { remaining = 0.5, period = 0.5, flags = ["repeat"] }
 RigidBody = { shape = "&zone_shape", motion_type = "static", layer = 0, sensor = true }
@@ -361,6 +360,8 @@ shape = { kind = "box", half_extents = [2, 1, 2] }
 ```
 
 The `[scene]` table is the zone's root and the `[[entity]]` named `zone_shape` its child holding the shape blob, which the physics codec reads as `{ kind = "box", … }`. `"&zone_shape"` names that child; loading points the field at the new entity. Components and fields go by their short names, enums and flags by their value names (`"static"`, `["repeat"]`), and fields left out take the component's default, so `Transform = {}` adds the component as it comes. The zone holds no `Inside`: that is the module's output, which `game.combat.track` adds to the zone when a body first enters it, and a scene file never holds an output.
+
+Write a project-relative path such as `"@prefabs/crate.scene"` for an asset in another file. When the project knows that asset, `asset.save` and `scene.save` add its ID to the saved reference.
 
 ## 9. State, time and randomness
 
@@ -397,21 +398,25 @@ fn eval(invoke: &mut dyn FnMut(&str, Value) -> Value, code: &str) -> Value {
 /// outside it.
 fn damage_zone_behaviour(invoke: &mut dyn FnMut(&str, Value) -> Value) {
     // Requests served between frames must not advance the simulation; physics.step does.
-    let damageable = eval(
+    eval(
         invoke,
         r#"
         import { FixedTime } from "luna.core";
         luna.registry.set(luna.registry.singleton("luna.core"), FixedTime, { paused: true });
-        return luna.registry.symbol("combat.damageable");
         "#,
     );
-    let damageable = damageable.as_u64().expect("a symbol id") as u32;
 
     let mut load = |scene: Value| invoke("scene.load", json!({ "scene": scene }))["root"].clone();
     let zone = load(json_of(ZONE));
-    let victim = load(creature(0.0, &[damageable]));
-    let untagged = load(creature(1.0, &[]));
-    let outside = load(creature(10.0, &[damageable]));
+    let victim = load(creature(0.0));
+    let untagged = load(creature(1.0));
+    let outside = load(creature(10.0));
+    eval(
+        invoke,
+        &format!(
+            "for (const e of [{victim}, {outside}]) luna.registry.addTag(e, 'combat.damageable');"
+        ),
+    );
 
     // One second at 60 Hz plus the step whose physics reports the creatures inside.
     invoke("physics.step", json!({ "steps": 61 }));
@@ -477,7 +482,7 @@ fn the_script_module_passes_the_damage_zone_behaviour_on_every_backend() {
 
 | Mistake | Why it hurts | Instead |
 |---|---|---|
-| Querying every entity every frame to find "new" ones (`without::<MeshInstance>()` polling) | cost grows with the Registry even when nothing happens | read the change log's `inserted` entries, or the producer's channel |
+| Querying every entity every frame for new or changed data | cost grows with the Registry even when nothing happens | use `changed: [Component]` in a script system's query, or read the producer's event channel for new entities |
 | Writing another module's outputs | overwritten next frame, or rejected with `DENIED` | write its inputs, or call its API or capability |
 | Calling another module's Rust functions or holding its types beyond the contract | breaks on reload and swap; invisible to C and agents | data contract, API tables, capabilities |
 | Keeping gameplay state in statics or a module struct | lost on reload; missing from saves and rollback | components, blobs, singletons |

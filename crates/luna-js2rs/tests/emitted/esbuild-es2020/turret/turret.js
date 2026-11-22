@@ -22,7 +22,7 @@ const TurretV1 = api("game.turret.v1", { minor: 0 }, {
 });
 const COOLDOWN = 1;
 function turret(cx, e) {
-  const t = cx.registry.get(e, Turret);
+  const t = cx.get(e, Turret);
   if (!t) throw new Status("NOT_FOUND", `entity ${e} is not a turret`);
   return t;
 }
@@ -63,7 +63,7 @@ function load() {
     },
     reload(cx, { turret: e, cooldown }) {
       const t = turret(cx, e);
-      cx.commands.insert(e, Turret, { ...t, cooldown });
+      cx.set(e, Turret, { cooldown });
       return { shots: t.shots };
     }
   });

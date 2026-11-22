@@ -51,6 +51,34 @@ impl Edit {
         self.doc.to_string()
     }
 
+    /// The written value at this path, including formatting inside the value.
+    pub fn value_source(&self, path: &[&str]) -> Option<String> {
+        let mut item = self.doc.as_item();
+        for step in path {
+            item = match step.parse::<usize>() {
+                Ok(i) if item.is_array_of_tables() || item.is_array() => item.get(i)?,
+                _ => item.get(*step)?,
+            };
+        }
+        let mut value = item.as_value()?.clone();
+        value.decor_mut().clear();
+        Some(value.to_string())
+    }
+
+    /// Replaces an existing value with its written representation, keeping the key and its
+    /// surrounding whitespace and comments.
+    pub fn restore_value_source(&mut self, path: &[&str], source: &str) -> Result<(), String> {
+        let old = walk(self.doc.as_item_mut(), path)?
+            .as_value_mut()
+            .ok_or_else(|| format!("the path {} holds no value", path.join(".")))?;
+        let mut value: TValue = source
+            .parse()
+            .map_err(|why: toml_edit::TomlError| why.to_string())?;
+        *value.decor_mut() = old.decor().clone();
+        *old = value;
+        Ok(())
+    }
+
     /// Edits the file into `new`: tables key by key, arrays of tables entry by entry matched by
     /// their `name`, the entries then put in the new order with their comments. A number whose
     /// text reads as the new value at the edit's width is kept as written.
@@ -61,7 +89,7 @@ impl Edit {
         }
     }
 
-    /// Sets the value at `path`: a key at each step, or an entry's index in an array of tables.
+    /// Sets the value at `path`, following keys or array indices to its table.
     /// A new key goes at the end of its table.
     pub fn set(&mut self, path: &[&str], item: &Item) -> Result<(), String> {
         let (last, parents) = path.split_last().ok_or("an empty path")?;
@@ -131,7 +159,7 @@ impl Edit {
 fn walk<'a>(mut item: &'a mut TItem, path: &[&str]) -> Result<&'a mut TItem, String> {
     for step in path {
         item = match step.parse::<usize>() {
-            Ok(i) if item.is_array_of_tables() => item.get_mut(i),
+            Ok(i) if item.is_array_of_tables() || item.is_array() => item.get_mut(i),
             _ => item.get_mut(*step),
         }
         .ok_or_else(|| format!("the file has no `{}`", path.join(".")))?;
@@ -216,6 +244,31 @@ fn edit(old: &mut TItem, key: &str, new: &Item, at: At, w: Width) {
     if let Some(v) = old.as_value()
         && same(v, &new.value, w)
     {
+        return;
+    }
+    if let (Some(a), Value::Array(n)) = (old.as_array_mut(), &new.value)
+        && a.len() == n.len()
+        && (a.iter().all(TValue::is_str) && n.iter().all(|item| item.as_str().is_some())
+            || a.iter().any(|value| {
+                value
+                    .decor()
+                    .prefix()
+                    .and_then(toml_edit::RawString::as_str)
+                    .is_some_and(|s| s.contains('#'))
+                    || value
+                        .decor()
+                        .suffix()
+                        .and_then(toml_edit::RawString::as_str)
+                        .is_some_and(|s| s.contains('#'))
+            }))
+    {
+        for (old, item) in a.iter_mut().zip(n) {
+            if !same(old, &item.value, w) {
+                let mut value: TValue = inline(item, w).parse().expect("written text reads back");
+                *value.decor_mut() = old.decor().clone();
+                *old = value;
+            }
+        }
         return;
     }
     let mut fresh = fresh(key, new, at, w);

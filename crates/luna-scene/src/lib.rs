@@ -43,7 +43,7 @@ pub use cook::{Cooked, Lacking, Package, PackedFont, base_set, cook};
 pub use database::{
     DrawnCharacters, FileSource, NamedAsset, ProjectCheck, asset_path, check_packed_project, find,
     find_path, importer_name, index_revision, keep_characters, load_asset, load_path, mount,
-    named_asset, project_file_source, project_files,
+    named_asset, project_file_source, project_files, write_project_file,
 };
 pub use modules::{
     Form, ModuleSection, library_cpu_file, library_cpu_refused, library_dir, library_file,

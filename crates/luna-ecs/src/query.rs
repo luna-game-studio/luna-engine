@@ -62,6 +62,16 @@ impl QueryDesc {
             .chain(self.with.iter().copied())
             .chain(self.changed.iter().copied())
     }
+
+    fn matches(&self, table: &crate::table::Table) -> bool {
+        let has = |id| table.column_index(id).is_some();
+        // Prefab and disabled entities match only queries that name their tag.
+        let hidden = |id| has(id) && !self.required().any(|r| r == id);
+        self.required().all(has)
+            && !self.without.iter().copied().any(has)
+            && !hidden(PREFAB)
+            && !hidden(DISABLED)
+    }
 }
 
 /// A contiguous run of matching rows, for C, hot modules and scripts.
@@ -638,13 +648,7 @@ impl<Q: QueryData> QueryState<Q> {
         for t in self.seen_tables..registry.tables.len() {
             let table = &registry.tables[t];
             let col = |id: ComponentId| table.column_index(id).map(|c| c as u32);
-            // Prefab and disabled entities match only queries that name their tag.
-            let hidden = |id| col(id).is_some() && !self.desc.required().any(|r| r == id);
-            if !self.desc.required().all(|id| col(id).is_some())
-                || self.desc.without.iter().any(|&id| col(id).is_some())
-                || hidden(PREFAB)
-                || hidden(DISABLED)
-            {
+            if !self.desc.matches(table) {
                 continue;
             }
             self.matched.push(t as u32);
@@ -1008,6 +1012,28 @@ impl QueryState<()> {
 }
 
 impl Registry {
+    /// The entities with every named component, using the usual prefab and disabled filters.
+    pub fn entities_with(
+        &self,
+        with: Vec<ComponentId>,
+    ) -> Result<impl Iterator<Item = Entity> + '_, EcsError> {
+        for &id in &with {
+            if self.component_desc(id).is_none() {
+                return Err(EcsError::UnknownComponent(id));
+            }
+            self.check(Need::ReadComponent(id));
+        }
+        let desc = QueryDesc {
+            with,
+            ..QueryDesc::default()
+        };
+        Ok(self
+            .tables
+            .iter()
+            .filter(move |table| desc.matches(table))
+            .flat_map(|table| table.entities.iter().copied()))
+    }
+
     /// Builds a typed query. Panics if the terms alias (e.g. `(&mut T, &T)`).
     pub fn query<Q: QueryData>(&mut self) -> QueryState<Q> {
         let mut terms = Vec::new();

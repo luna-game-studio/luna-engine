@@ -291,6 +291,124 @@ fn stats(app: &mut App) -> serde_json::Value {
 }
 
 #[test]
+fn a_pick_returns_the_visible_entity_and_world_hit_on_the_next_frame() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        let mut instance = None;
+        app.registry
+            .query::<(luna_ecs::Entity, &MeshInstance)>()
+            .for_each(&mut app.registry, |(entity, _)| instance = Some(entity));
+        let center = SIZE as f32 / 2.0 + 0.5;
+        let request = app.registry.spawn((RenderPick {
+            point: [center; 2],
+            camera: None,
+        },));
+        let background = app.registry.spawn((RenderPick {
+            point: [0.5, 0.5],
+            camera: None,
+        },));
+        assert!(app.registry.get::<RenderPickResult>(request).is_none());
+        app.update();
+        let hit = app.registry.get::<RenderPickResult>(request).unwrap();
+        assert_eq!(hit.entity, instance, "{backend:?}");
+        assert!(hit.depth > 0.0 && hit.depth <= 1.0, "{backend:?}");
+        let [x, y, z] = hit.position;
+        assert!(
+            x.abs() < 0.1 && y.abs() < 0.1 && (0.9..=1.1).contains(&z),
+            "{backend:?}: {hit:?}"
+        );
+        assert!(
+            app.registry
+                .get::<RenderPickResult>(background)
+                .unwrap()
+                .entity
+                .is_none(),
+            "{backend:?}"
+        );
+    }
+}
+
+#[test]
+fn picking_returns_the_front_dynamic_mesh() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        let (mesh, material) = dynamic_quad(1.5, 0.5, false);
+        let material = Some(app.registry.spawn((material,)));
+        let dynamic = app.registry.spawn((DynamicMesh { material },));
+        set_dynamic_mesh(&mut app.registry, dynamic, &mesh.0, &mesh.1);
+        let point = [SIZE as f32 / 2.0 + 0.5; 2];
+        let request = app.registry.spawn((RenderPick {
+            point,
+            camera: None,
+        },));
+        app.update();
+        let hit = app.registry.get::<RenderPickResult>(request).unwrap();
+        assert_eq!(hit.entity, Some(dynamic), "{backend:?}");
+        assert!((hit.position[2] - 1.5).abs() < 0.01, "{backend:?}: {hit:?}");
+        let image = frame(&mut app);
+        let colored = |pixel: &[u8; 4]| pixel[0] > 170 && pixel[1] < 105 && pixel[2] > 150;
+        assert!(!image.rgba.as_chunks::<4>().0.iter().any(colored));
+        app.registry.insert(
+            dynamic,
+            (Highlight {
+                color: [1.0, 0.0, 1.0, 1.0],
+            },),
+        );
+        app.update();
+        let image = frame(&mut app);
+        assert!(
+            image.rgba.as_chunks::<4>().0.iter().any(colored),
+            "{backend:?}"
+        );
+        assert!(!colored(&image.pixel(SIZE / 2, SIZE / 2)), "{backend:?}");
+    }
+}
+
+#[test]
+fn highlight_draws_a_colored_outline_without_painting_the_object_interior() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        let mut instance = None;
+        app.registry
+            .query::<(luna_ecs::Entity, &MeshInstance)>()
+            .for_each(&mut app.registry, |(entity, _)| instance = Some(entity));
+        let instance = instance.unwrap();
+        let colored = |pixel: &[u8; 4]| pixel[0] > 170 && pixel[1] < 105 && pixel[2] > 150;
+        let count = |img: &Image| {
+            img.rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|pixel| colored(pixel))
+                .count()
+        };
+        let before = count(&frame(&mut app));
+        app.registry.insert(
+            instance,
+            (Highlight {
+                color: [1.0, 0.0, 1.0, 1.0],
+            },),
+        );
+        app.update();
+        let drawn = frame(&mut app);
+        assert!(count(&drawn) > before + 8, "{backend:?}");
+        assert!(!colored(&drawn.pixel(SIZE / 2, SIZE / 2)), "{backend:?}");
+        app.registry.remove::<Highlight>(instance);
+        app.update();
+        assert!(count(&frame(&mut app)) <= before + 1, "{backend:?}");
+    }
+}
+
+#[test]
 fn render_stats_report_the_cull_counts_of_a_recent_frame_without_waiting_for_the_gpu() {
     let _gpu = one_at_a_time();
     for backend in backends() {
@@ -419,6 +537,83 @@ fn gpu_cluster_cut_matches_the_cpu_select_cut_oracle() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn a_screenshot_keeps_the_camera_that_drew_its_pixels() {
+    let _gpu = one_at_a_time();
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("screenshot-camera.png");
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        let first = camera_of(&mut app);
+        let position = [0.4, -0.5, -0.6];
+        let projection = view_api::project(
+            &app.api(VIEW).unwrap(),
+            &app.registry,
+            &CameraProjectionInput {
+                camera: None,
+                position,
+            },
+        )
+        .unwrap();
+        frame(&mut app)
+            .crop(16, 16, 64, 64)
+            .write_png(&path)
+            .unwrap();
+        let pixels = std::fs::read(&path).unwrap();
+
+        let camera = app.registry.get_mut::<Camera>(first).unwrap();
+        camera.active = 0;
+        camera.fov_y = 0.5;
+        let second = app.registry.spawn((
+            Transform::from_translation([5.0, 0.0, 3.0]),
+            Camera::default(),
+        ));
+        let capture = |app: &mut App| {
+            app.invoke(
+                "render.screenshot",
+                json!({
+                    "path": path,
+                    "region": { "x": 16, "y": 16, "width": 64, "height": 64 },
+                }),
+            )
+            .unwrap()
+        };
+        let shot = capture(&mut app);
+        assert_eq!(std::fs::read(&path).unwrap(), pixels, "{backend:?}");
+        let camera = &shot["camera"];
+        assert_eq!(camera["entity"], first.to_bits(), "{backend:?}");
+        assert_eq!(camera["pose"]["translation"], json!([0.0, 0.0, 3.0]));
+        assert_eq!(camera["pose"]["z_axis"], json!([0.0, 0.0, 1.0]));
+        assert_eq!(camera["settings"]["active"], 1);
+        assert_eq!(camera["settings"]["fov_y"], json!(FOV));
+        assert_eq!(camera["settings"]["near"], json!(NEAR));
+        assert_eq!(camera["size"], json!([SIZE, SIZE]));
+        let matrix = serde_json::from_value(camera["clip_from_world"].clone()).unwrap();
+        let clip = glam::Mat4::from_cols_array(&matrix) * Vec3::from_array(position).extend(1.0);
+        assert_eq!(
+            [
+                (1.0 + clip.x / clip.w) * 0.5 * SIZE as f32,
+                (1.0 - clip.y / clip.w) * 0.5 * SIZE as f32,
+            ],
+            projection.point,
+        );
+
+        app.update();
+        let shot = capture(&mut app);
+        assert_eq!(shot["camera"]["entity"], second.to_bits(), "{backend:?}");
+        assert_ne!(std::fs::read(&path).unwrap(), pixels, "{backend:?}");
+
+        app.registry.despawn(second);
+        app.update();
+        assert_eq!(
+            capture(&mut app).get("camera"),
+            Some(&serde_json::Value::Null)
+        );
+        std::fs::remove_file(&path).unwrap();
     }
 }
 

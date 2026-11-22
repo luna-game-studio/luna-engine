@@ -28,10 +28,10 @@ goal = '''
 steps = [
     "用 `docs.search`（桥接器的 `luna_search`）找到需要的模块、组件或 API 表。",
     "用它的 `module`、`component`、`channel` 或 `api` 调用 `script.describe`，获取它的 TypeScript 声明、文档摘要和 eval 示例；不带参数时给出 `luna` 运行时（`EvalLuna` 就是你的代码中的 `luna`）。这些声明是名称和类型的参考；你运行的代码是 JavaScript。",
-    '用 JavaScript 代码调用 `script.eval`：从契约模块导入句柄（`import { Transform } from "luna.scene"`），通过 `luna.registry` 读写，用 `luna.api(name)` 调用 API 表，用 `luna.invoke(id, args)` 调用任意领域的能力。用 `return` 返回你想看到的内容。写入立即生效，两次 eval 之间会运行帧。',
+    '用 JavaScript `code` 和 JSON `args` 调用 `script.eval`。可以从契约模块导入句柄（`import { Transform } from "luna.scene"`），也可以用 `luna.registry.handle(name)` 按全名查找。用 `luna.registry.components(e)` 列出实体的组件名。用 `luna.api(name)` 调用 API 表，用 `luna.invoke(id, args)` 调用任意领域的能力。用 `return` 返回值。写入立即生效，两次 eval 之间会运行帧。',
     "出错时，消息给出状态码和你的代码所在的行；`console.log` 输出的行在 `logs` 中返回。",
 ]
-source = "556a32993462cddd"
+source = "9a29096b26a71d67"
 
 ["op.script.compile"]
 summary = "编译脚本模块（用 JavaScript 编写，或由你自己的工具构建为 JavaScript），并查看它的哪些函数以编译形式运行。"
@@ -61,8 +61,9 @@ steps = [
     "保存文件。连续两次查看到模块的文件相同后（这样不会加载仍在写入的文件），模块在该帧的边界卸载并重新加载：Registry 的数据保留，模块自己的变量是新加载的，`load()` 再次运行。无法读取的保存（语法错误、清单不允许的导入）让模块照原样运行；`script.list` 显示错误及其文件、行和列，直到下一次保存。监视模式下的工具（`tsc --watch`、`esbuild --watch`）先后写出文件的 JavaScript 和它的源映射；两者都保存后模块才重载。",
     "用 `script.list` 查看模块的运行形式。编辑让库过期时，模块的脚本函数由脚本后端运行，直到重新构建库。`script.describe` 列出每个函数的形式。",
     "文件监视适用于从目录加载的受信任模块。",
+    "受信任模块可以导出 `unload(cx)`，通过 `cx.invoke` 释放它用能力设置的状态。钩子返回后，App 在该模块的依赖仍可用时执行调用。",
 ]
-source = "0f4bc2692723d96c"
+source = "d6bfa95d8641a54e"
 
 ["op.script.format"]
 summary = "在脚本中用 Intl 以游戏的语言格式化数字、日期、列表和其他与区域设置相关的文本。"
@@ -106,33 +107,33 @@ source = "e105d79282e263f6"
 
 ["script.eval"]
 title = "运行脚本"
-summary = "在帧与帧之间对引擎运行 JavaScript，返回它的值和控制台输出行。"
+summary = "在新上下文中对引擎运行 JavaScript，返回它的值和控制台输出行。"
 keywords = ["执行脚本", "运行代码", "脚本调试"]
 details = '''
-将 `luna.script` 单例上 `luna-script::ScriptSettings` 的 `eval` 设为 1 后才能使用此能力，否则返回 `DENIED`。`code` 是 JavaScript 函数体，`return` 给出值。代码在帧与帧之间的新上下文中运行，可以使用脚本模块的全局对象。原生 V8 支持 `await`。浏览器为受信任的本地调试提供同步调用，`await` 和返回 Promise 都会使调用失败。
+将 `luna.script` 单例上 `luna-script::ScriptSettings` 的 `eval` 设为 1 后才能使用此能力，否则返回 `DENIED`。`code` 是 JavaScript 函数体、`fn.toString()` 得到的箭头函数或函数表达式。给命名函数加上括号即可将其用作表达式。序列化的函数接收 `(luna, args)`。函数体直接使用这两个绑定，并用 `return` 给出值。`args` 是随请求传入的 JSON 值，默认为 null。代码在帧与帧之间的新上下文中运行，可以使用脚本模块的全局对象。原生 eval 在 V8 上运行，可以用 `await` 等待在这次调用内完成的工作。Web eval 在浏览器的脚本域中同步运行。
 
 它可以导入 `luna` 以及 App 中任何模块的契约模块（已启用、已禁用或已故障的都可以，这样 agent 可以在重新启用模块之前修复它的数据），契约模块以模块命名（`import { Transform } from "luna.scene"`），并得到 `luna`：
 
-- `luna.registry`：`get(e, C)`（字段，或 undefined）、`query(C, ...)`（拥有所有这些组件的实体；一个都不给时为每个实体）、`events(ch, since)`、`blob(e, b)`、`singleton(name)`、`symbol(name)`、`symbolName(id)`，以及立即生效的写入：`spawn([[C, values], ...])`、`insert(e, C, values)`、`set(e, C, values)`（实体已有的组件中给出的字段）、`remove`、`despawn`、`attach`、`detach`、`setBlob`、`send(ch, record)`。
+- `luna.registry` 通过 `get(e, C)`（字段，或 undefined）、`query(C, ...)`（拥有所有指定组件的实体）、`events(ch, since)`、`blob(e, b)`、`singleton(name)`、`symbol(name)` 和 `symbolName(id)` 读取。`components(e)` 列出实体的组件全名。`handle(name)` 返回已注册组件的句柄和布局。用句柄或全名读取通道和 blob。
+- Registry 写入立即生效。使用 `spawn([[C, values], ...])`、`insert(e, C, values)`、`set(e, C, values)`（实体已有的组件中给出的字段）、`remove`、`despawn`、`attach`、`detach`、`setBlob` 和 `send(ch, record)`。
 - `luna.api(table)`：任何已启用模块提供的 API 表的包装（用它的名称或契约模块中的常量），包括 exclusive 条目：`luna.api("luna.physics.query.v1").raycast({ ... })`。
 - `luna.invoke(id, args)` 运行一个能力并返回其结果。所有领域均可调用，包括 `module` 和 `ecs`。递归调用 `script.eval` 返回 `DENIED`。
 - `luna.Status`：失败的宿主调用的错误类型。
 
 Eval 可写入模块的输入和输出组件，并向任意通道发送。用 `attach` 等 Registry 操作修改托管数据。
 
-原生 V8 调用使用 `timeout_ms`（默认 60,000 毫秒）和 `memory_mb`（默认 64 MiB）。源码解析在两个平台上都使用 `memory_mb` 作为预算。浏览器使用自己的执行限额，传入 `timeout_ms` 会返回 `INVALID`。达到限额时返回 `LIMIT`，之前的写入保留。
+原生 eval 对 V8 调用应用 `timeout_ms`（默认 60,000）和 `memory_mb`（默认 64）。浏览器 eval 使用浏览器的执行限额。两种目标的源码解析预算都使用 `memory_mb`。达到限额时返回 `LIMIT`，之前的写入保留。结果为 `{ value, logs }`。`value` 是代码返回值经 `JSON.stringify` 编码后的值，实体用数字，BigInt 用字符串，`undefined` 用 null。`logs` 保存前 1,000 行 `console` 输出，警告和错误行分别带有 `warn: ` 和 `error: ` 前缀。异常导致调用失败，并给出异常消息和代码行号。抛出 `luna.Status` 时使用异常携带的状态码。
 
-结果为 `{ value, logs }`。`value` 是代码返回值经 `JSON.stringify` 编码后的值，实体用数字，BigInt 用字符串，`undefined` 用 null。`logs` 保存前 1,000 行 `console` 输出，警告和错误行分别带有 `warn: ` 和 `error: ` 前缀。异常导致调用失败，并给出异常消息和代码行号。抛出 `luna.Status` 时使用异常携带的状态码。
-
-Eval 关闭或调用自身时返回 `DENIED`。语法错误、未知的导入或无效的宿主参数返回 `INVALID`。执行达到时限或内存限额时返回 `LIMIT`。代码抛出异常或浏览器调用返回待处理的 Promise 时返回 `PANIC`。
+Eval 关闭或调用自身时返回 `DENIED`。语法错误、未知的导入或无效的宿主调用参数返回 `INVALID`。达到时限或内存限额时返回 `LIMIT`。代码抛出异常时返回 `PANIC`。
 '''
-params.code = "JavaScript 函数体。原生环境支持 await。"
-params.timeout_ms = "原生 JavaScript 的最长执行时间，单位为毫秒。"
+params.code = "JavaScript 函数体或函数表达式。原生 eval 支持 await。"
+params.args = "作为 args 传给代码段的 JSON。默认为 null。"
+params.timeout_ms = "原生 V8 的执行时限，单位为毫秒。"
 params.memory_mb = "源码解析预算和原生 V8 的堆限制，单位为 MiB。"
 examples.1.title = "统计实体数量"
-examples.2.title = "通过契约模块读取组件"
+examples.2.title = "读取参数指定的组件"
 examples.3.title = "生成一个实体并读回"
-source = "9a4ba1d02c0d2c74"
+source = "1cd13eb7683817b0"
 
 ["script.list"]
 title = "列出脚本模块"

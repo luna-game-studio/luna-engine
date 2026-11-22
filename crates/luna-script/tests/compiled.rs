@@ -124,7 +124,7 @@ fn math_module(ships: bool, platform: bool) -> Result<Value, String> {
     let extra = if platform {
         "determinism = \"platform\"\n"
     } else {
-        ""
+        "determinism = \"none\"\n"
     };
     let js = r#"import { capability, math } from "luna";
 function power(a, b) { let c = a ** b; c **= 1; return c; }
@@ -272,11 +272,11 @@ fn outcome(
     run: &dyn Fn(&mut App) -> Value,
 ) -> Outcome {
     let mut app = app();
-    // The module ships compiled in both runs: a library that does not open leaves it
-    // interpreted, as while its build is not done.
+    // A library that does not open leaves the module interpreted. Compiled modules use
+    // luna.math even with `none`, which lets the tests exercise exponentiation rewrites.
     let library = library.unwrap_or(Path::new("no-library-for-the-interpreted-form"));
     luna_script::add_library(&mut app, name, Library::File(library.to_path_buf()));
-    script(&mut app, name, "", code).unwrap();
+    script(&mut app, name, "determinism = \"none\"\n", code).unwrap();
     let r = run(&mut app);
     let e = error(&mut app, name);
     (r, state(&app, name), error_at(&e))
@@ -315,13 +315,13 @@ export const Flag = component("t.falsy::Flag", { on: bool });
 export function load() {
   capability({ id: "t.falsy.hp", effects: "read_only", summary: "The hit points of `e`, or -1.",
     args: { e: "entity" } }, (cx, { e }) => {
-    const hp = cx.registry.get(e, Health)?.hp;
+    const hp = cx.get(e, Health)?.hp;
     if (!hp) return { hp: -1 };
     return { hp };
   });
   capability({ id: "t.falsy.on", effects: "read_only", summary: "Whether `e`'s flag is on.",
     args: { e: "entity" } }, (cx, { e }) => {
-    const on = cx.registry.get(e, Flag)?.on;
+    const on = cx.get(e, Flag)?.on;
     if (!on) return { on: 0 };
     return { on: 1 };
   });
@@ -373,19 +373,19 @@ export const Path = component("t.rec::Path", { at: array(f32, 2) });
 export function load() {
   capability({ id: "t.rec.put", effects: "mutating", summary: "Gives `e` a pose and a path.",
     args: { e: "entity" } }, (cx, { e }) => {
-    cx.commands.insert(e, Pose, { x: 0.1, n: -3, on: true, who: e });
-    cx.commands.insert(e, Path, { at: [0.5, 2] });
+    cx.insert(e, Pose, { x: 0.1, n: -3, on: true, who: e });
+    cx.insert(e, Path, { at: [0.5, 2] });
     return { done: true };
   });
   capability({ id: "t.rec.pose", effects: "read_only", summary: "The pose of `e`.",
     args: { e: "entity" } }, (cx, { e }) => {
-    const p = cx.registry.get(e, Pose);
+    const p = cx.get(e, Pose);
     if (!p) throw new Status("NOT_FOUND", "no pose");
     return p;
   });
   capability({ id: "t.rec.path", effects: "read_only", summary: "The path of `e`.",
     args: { e: "entity" } }, (cx, { e }) => {
-    const p = cx.registry.get(e, Path);
+    const p = cx.get(e, Path);
     if (!p) throw new Status("NOT_FOUND", "no path");
     return p;
   });
@@ -431,22 +431,22 @@ export const Health = component("t.ent::Health", { hp: u32 });
 export function load() {
   capability({ id: "t.ent.despawn", effects: "mutating", summary: "Despawns `e` plus `by`.",
     args: { e: "entity", by: "number" } }, (cx, { e, by }) => {
-    cx.commands.despawn(e + by);
+    cx.despawn(e + by);
     return { done: true };
   });
   capability({ id: "t.ent.get", effects: "read_only", summary: "The hit points of `e` times `by` over `by`.",
     args: { e: "entity", by: "number" } }, (cx, { e, by }) => {
-    return { hp: cx.registry.get(e * by / by, Health)?.hp ?? -1 };
+    return { hp: cx.get(e * by / by, Health)?.hp ?? -1 };
   });
   capability({ id: "t.ent.edit", effects: "mutating", summary: "Edits `e` plus `by`.",
     args: { e: "entity", by: "number", op: "integer" } },
     (cx, { e, by, op }) => {
     const x = e + by;
-    if (op === 0) cx.commands.insert(x, Health, { hp: 1 });
-    if (op === 1) cx.commands.remove(x, Health);
-    if (op === 2) cx.commands.attach(x, e);
-    if (op === 3) cx.commands.attach(e, x);
-    if (op === 4) cx.commands.detach(x);
+    if (op === 0) cx.insert(x, Health, { hp: 1 });
+    if (op === 1) cx.remove(x, Health);
+    if (op === 2) cx.attach(x, e);
+    if (op === 3) cx.attach(e, x);
+    if (op === 4) cx.detach(x);
     return { done: true };
   });
   system({ name: "t.ent.look", query: { read: [Health] }, reads: [Health],
@@ -960,10 +960,10 @@ export function load() {
         a.setY(i, y);
         a.setZ(i, Math.max(1, Math.log1p(-2 - x)));
         a.setW(i, z);
-        chunk.commands.insert(chunk.entity(i), B, { x: z, y });
+        chunk.insert(chunk.entity(i), B, { x: z, y });
         chunk.send(Seen, { x: z, y });
         const s = Math.fround(Math.sin(0.1));
-        chunk.commands.insert(chunk.entity(i), C, { x: Math.sqrt(0 - s), y: Math.sqrt(Math.fround(Math.fround(0) - s)) });
+        chunk.insert(chunk.entity(i), C, { x: Math.sqrt(0 - s), y: Math.sqrt(Math.fround(Math.fround(0) - s)) });
       }
     },
   });
@@ -1094,13 +1094,13 @@ export function load() {
     const hurt = new Map();
     let hits = 0;
     for (const target of [a, b, a]) {
-      const h = hurt.get(target) ?? cx.registry.get(target, Health);
+      const h = hurt.get(target) ?? cx.get(target, Health);
       if (!h) continue;
       hurt.set(target, h);
       h.current = Math.max(0, Math.fround(h.current - amount));
       hits++;
     }
-    for (const [target, h] of hurt) cx.commands.insert(target, Health, h);
+    for (const [target, h] of hurt) cx.insert(target, Health, h);
     return { hits, hurt: hurt.size };
   });
 }
@@ -1149,9 +1149,9 @@ export function load() {
   capability({ id: "t.spread.reload", effects: "mutating", summary: "Sets the cooldown of `e`.",
     args: { e: "entity", cooldown: "number" } },
     (cx, { e, cooldown }) => {
-    const t = cx.registry.get(e, Gun);
+    const t = cx.get(e, Gun);
     if (!t) return { shots: -1, range: 0 };
-    cx.commands.insert(e, Gun, { ...t, cooldown });
+    cx.insert(e, Gun, { ...t, cooldown });
     const copy = { ...t, shots: t.shots + 1 };
     return { shots: copy.shots, range: copy.range };
   });
@@ -1646,12 +1646,12 @@ export const Path = component("t.at::Path", { at: array(f32, 3) });
 export function load() {
   capability({ id: "t.at.put", effects: "mutating", summary: "Gives `e` a path.",
     args: { e: "entity" } }, (cx, { e }) => {
-    cx.commands.insert(e, Path, { at: [0.5, -0, 2.25] });
+    cx.insert(e, Path, { at: [0.5, -0, 2.25] });
     return { done: true };
   });
   capability({ id: "t.at.read", effects: "read_only", summary: "The path at `i`.",
     args: { e: "entity", i: "number" } }, (cx, { e, i }) => {
-    const p = cx.registry.get(e, Path);
+    const p = cx.get(e, Path);
     if (!p) return { at: -1, inv: 0, n: 0 };
     const at = p.at[i];
     return { at: at ?? -2, inv: 1 / (at ?? 1), n: p.at.length };
@@ -1866,11 +1866,11 @@ export function load() {
   capability({ id: "t.hit.twice", effects: "mutating", summary: "Hits `e` twice.",
     args: { e: "entity", amount: "number" } },
     (cx, { e, amount }) => {
-    const h = cx.registry.get(e, Health);
+    const h = cx.get(e, Health);
     if (!h) return { left: -1 };
     hit(h, amount);
     hit(h, amount);
-    cx.commands.insert(e, Health, h);
+    cx.insert(e, Health, h);
     return { left: h.current };
   });
   capability({ id: "t.hit.told", effects: "read_only", summary: "A hit, told.",
@@ -1992,8 +1992,8 @@ export function load() {
   capability({ id: "t.same.read", effects: "read_only", summary: "The same of a component.",
     args: { e: "entity", first: "boolean" } },
     (cx, { e, first }) => {
-    const p = cx.registry.get(e, P);
-    const q = cx.registry.get(e, P);
+    const p = cx.get(e, P);
+    const q = cx.get(e, P);
     if (!p || !q) return { px: -1, qx: -1 };
     const got = pick(p, q, first);
     got.x += 10;
@@ -2034,13 +2034,13 @@ export function load() {
   capability({ id: "t.shallow.push", effects: "mutating", summary: "Changes a copy's array.",
     args: { e: "entity", z: "integer" } },
     (cx, { e, z }) => {
-    const t = cx.registry.get(e, Gun);
+    const t = cx.get(e, Gun);
     if (!t) return { n: -1, first: -1, shots: -1 };
     const copy = { ...t };
     copy.ids.push(9);
     if (z < copy.ids.length) copy.ids[z] = 77;
     copy.shots += 1;
-    cx.commands.insert(e, Gun, { ...t, shots: copy.shots + 1 });
+    cx.insert(e, Gun, { ...t, shots: copy.shots + 1 });
     return { n: t.ids.length, first: t.ids[0] ?? -1, shots: t.shots };
   });
 }

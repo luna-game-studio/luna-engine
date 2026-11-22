@@ -843,6 +843,10 @@ impl Registry {
             }
         }
         self.drop_change_logs();
+        self.event_tails_at_restore.clear();
+        self.event_tails_at_restore
+            .extend(self.channels.iter().map(|channel| channel.end()));
+        self.restore_revision = self.restore_revision.wrapping_add(1);
         Ok(())
     }
 
@@ -926,6 +930,7 @@ impl Registry {
             return Err(EcsError::LayoutMismatch(desc.name));
         }
         let old = std::mem::replace(&mut self.components[id.0 as usize], desc.clone());
+        self.layout_revision = self.layout_revision.wrapping_add(1);
         log_dropped(&old, &desc);
         let tick = self.write_tick();
         let default = desc.default_bytes();

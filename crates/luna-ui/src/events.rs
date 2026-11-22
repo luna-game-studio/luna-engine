@@ -25,6 +25,73 @@ pub const CAUSE_AGENT: u32 = 5;
 /// Names of the `CAUSE_*` values.
 pub const CAUSES: [&str; 6] = ["pointer", "key", "text", "api", "accessibility", "agent"];
 
+/// The event kinds emitted by the UI's built-in controls and systems.
+pub(crate) const BUILTIN_KINDS: &[&str] = &[
+    "about_to_popup",
+    "action",
+    "button_down",
+    "button_up",
+    "caret_changed",
+    "changed",
+    "close_requested",
+    "drag_begin",
+    "drag_end",
+    "drag_ended",
+    "drag_over",
+    "drag_started",
+    "dropped",
+    "editing_toggled",
+    "finished",
+    "focus_changed",
+    "focus_entered",
+    "focus_exited",
+    "id_focused",
+    "id_pressed",
+    "input",
+    "lines_edited_from",
+    "menu_changed",
+    "meta_clicked",
+    "meta_hover_ended",
+    "meta_hover_started",
+    "minimum_size_changed",
+    "mouse_entered",
+    "mouse_exited",
+    "popup_hidden",
+    "pre_sort_children",
+    "pressed",
+    "rect_changed",
+    "resized",
+    "scroll_ended",
+    "scroll_started",
+    "scrolling",
+    "shortcut",
+    "size_flags_changed",
+    "sort_children",
+    "text",
+    "text_change_rejected",
+    "text_changed",
+    "text_set",
+    "text_submitted",
+    "texture_changed",
+    "theme_changed",
+    "toggled",
+    "value_changed",
+    "visibility_changed",
+    "window_focus_entered",
+    "window_focus_exited",
+    "window_mouse_entered",
+    "window_mouse_exited",
+];
+
+pub(crate) static KINDS: luna_app::Slot<std::collections::BTreeSet<String>> = luna_app::Slot::new();
+
+/// Declares the kinds a module emits on `UiEvent`, while `luna.ui` is enabled.
+pub fn register_kinds(registry: &Registry, kinds: &[&str]) {
+    if let Some(mut registered) = KINDS.write(registry) {
+        registered.extend(kinds.iter().map(|&name| name.to_string()));
+    }
+}
+
 luna_ecs::component! {
     /// One UI event. `kind` is an interned name (`pressed`, `resized`, ...), `source` the node
     /// that emits it; `item`, `other`, `i` and `f` carry the kind's arguments. Strings and lists

@@ -69,6 +69,32 @@ impl Module for UiKitModule {
                 "registering the tab container arranger".into(),
             ));
         }
+        events::register_kinds(
+            registry,
+            &[
+                DIALOG_CANCELED,
+                DIALOG_CONFIRMED,
+                DIALOG_CUSTOM_ACTION,
+                FOLDED,
+                GROUP_EXPANDED,
+                MENU_ABOUT_TO_POPUP,
+                MENU_ITEM_PRESSED,
+                OPTION_ITEM_FOCUSED,
+                OPTION_ITEM_SELECTED,
+                SPIN_VALUE_CHANGED,
+                SPLIT_DRAG_ENDED,
+                SPLIT_DRAG_STARTED,
+                SPLIT_DRAGGED,
+                TAB_CHANGED,
+                TAB_CLICKED,
+                TAB_CLOSE_PRESSED,
+                TAB_CONTAINER_CHANGED,
+                TAB_CONTAINER_CLICKED,
+                TAB_CONTAINER_SELECTED,
+                TAB_HOVERED,
+                TAB_SELECTED,
+            ],
+        );
         let tab_positions = tabs::SELECTED_POSITIONS.own(registry, Some(Default::default()));
         let mut spin_inputs = spin::SpinInputs::default();
         let mut cursor = events::cursor(registry);

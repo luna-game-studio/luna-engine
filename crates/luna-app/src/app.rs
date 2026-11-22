@@ -1,5 +1,6 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
+use std::sync::{Arc, atomic::AtomicU64};
 
 use luna_ecs::{ChannelId, Component, EventCursor, Registry, Schedule, SystemId};
 use serde_json::Value;
@@ -33,12 +34,7 @@ pub(crate) struct ModuleRecord {
 }
 
 impl ModuleRecord {
-    pub(crate) fn exports(
-        &self,
-        apis: &ApiBroker,
-        caps: &CapabilityRegistry,
-        docs: &DocStore,
-    ) -> ModuleExports {
+    fn owned_contract(&self) -> Contract {
         let mut owned = self.owned.clone();
         if self.manifest.name == CORE {
             // What every Registry registers before any module loads belongs to the core.
@@ -56,9 +52,18 @@ impl ModuleRecord {
                 }
             }
         }
+        owned
+    }
+
+    pub(crate) fn exports(
+        &self,
+        apis: &ApiBroker,
+        caps: &CapabilityRegistry,
+        docs: &DocStore,
+    ) -> ModuleExports {
         ModuleExports {
             manifest: self.manifest.clone(),
-            owned,
+            owned: self.owned_contract(),
             apis: apis.descriptions(&self.manifest.name),
             strings: self.module.strings(),
             capabilities: caps.of_module(&self.manifest.name).cloned().collect(),
@@ -82,9 +87,11 @@ pub struct App {
     pub(crate) docs: DocStore,
     /// Where the invoke boundary stopped reading queued invocations.
     pub(crate) requests: EventCursor,
+    pub(crate) invoke_origin: Option<String>,
+    _invoke_tags: Arc<AtomicU64>,
     /// The allowed areas of each sandboxed caller in the current capability call stack.
     sandbox_invocations: Vec<Vec<String>>,
-    eval_running: bool,
+    eval_depth: u8,
 }
 
 impl Default for App {
@@ -151,10 +158,13 @@ impl App {
                 channel: ChannelId(0),
                 next: 0,
             },
+            invoke_origin: None,
+            _invoke_tags: crate::invoke::tags(),
             sandbox_invocations: Vec::new(),
-            eval_running: false,
+            eval_depth: 0,
         };
         app.apis.publish(&app.registry);
+        crate::invoke::TAGS.set(&app.registry, &app._invoke_tags);
         app.add_module(CoreModule)
             .expect("the core module always loads");
         let requests = app.registry.channel_id(crate::InvokeRequest::NAME).unwrap();
@@ -369,6 +379,16 @@ impl App {
             .collect();
         for (i, rec) in pending.iter().enumerate() {
             let name = &rec.manifest.name;
+            if rec.manifest.tooling && rec.manifest.build == Build::Static {
+                return Err(ModuleError::Denied(format!(
+                    "static module `{name}` cannot be a tooling module"
+                )));
+            }
+            if cfg!(target_arch = "wasm32") && rec.manifest.tooling {
+                return Err(ModuleError::Denied(format!(
+                    "tooling module `{name}` requires a native App"
+                )));
+            }
             if self.index(name).is_ok() || pending[..i].iter().any(|p| p.manifest.name == *name) {
                 return Err(ModuleError::Duplicate(name.clone()));
             }
@@ -801,8 +821,17 @@ impl App {
         let rec = &mut self.modules[i];
         self.docs.disable(&rec.manifest.name);
         self.docs.drop_served_by(&rec.manifest.name);
+        let cleanup = rec.module.unload_invocations(&self.registry);
         rec.module.unload(&mut self.registry);
         rec.state = state;
+        if !cleanup.is_empty() {
+            let module = rec.manifest.name.clone();
+            for (id, args) in cleanup {
+                if let Err(why) = self.invoke_from(&id, args, Some(module.clone()), true) {
+                    eprintln!("module `{module}` unload invoking `{id}` failed: {why}");
+                }
+            }
+        }
     }
 
     fn plugin_modules(&self, plugin: &str) -> Result<Vec<String>, ModuleError> {
@@ -870,6 +899,12 @@ impl App {
         Some(rec.exports(&self.apis, &self.capabilities, &self.docs))
     }
 
+    /// The types a module owns and the API tables it currently provides.
+    pub fn contract_exports(&self, name: &str) -> Option<(Contract, Vec<Api>)> {
+        let rec = &self.modules[self.index(name).ok()?];
+        Some((rec.owned_contract(), self.apis.tables_of(name)))
+    }
+
     /// The enabled provider of API table `name`, for calls from outside any module (C).
     pub fn api(&self, name: &str) -> Option<Api> {
         self.apis.get(name, 0)
@@ -892,9 +927,8 @@ impl App {
     /// [`App::invoke`] for a script: the result without what only the host may see (see
     /// [`ModuleContext::script_view`](crate::ModuleContext::script_view)).
     pub fn invoke_for_scripts(&mut self, id: &str, args: Value) -> Result<Value, CapError> {
-        let mut result = self.invoke(id, args);
-        self.capabilities.for_scripts(id, &mut result);
-        result
+        self.invoke_from_script(id, args, None)
+            .map_err(CapError::without_invocation_context)
     }
 
     /// A sandboxed script's call. Its granted areas apply to every capability on the stack.
@@ -905,14 +939,30 @@ impl App {
         args: Value,
         areas: &[String],
     ) -> Result<Value, CapError> {
+        self.invoke_from_script(id, args, Some(areas))
+            .map_err(CapError::without_invocation_context)
+    }
+
+    /// Keeps information about a refusal before entering the handler for the script host.
+    #[doc(hidden)]
+    pub fn invoke_from_script(
+        &mut self,
+        id: &str,
+        args: Value,
+        areas: Option<&[String]>,
+    ) -> Result<Value, CapError> {
+        let invoke = |app: &mut App| {
+            let mut result = app.invoke_with_grants(id, args, areas, false);
+            app.capabilities.for_scripts(id, &mut result);
+            result
+        };
+        if areas.is_none() {
+            return invoke(self);
+        }
         let previous = self
             .registry
             .replace_blocked_event_channel(Some(self.requests.channel));
-        let result = catch_unwind(AssertUnwindSafe(|| {
-            let mut result = self.invoke_with_grants(id, args, Some(areas));
-            self.capabilities.for_scripts(id, &mut result);
-            result
-        }));
+        let result = catch_unwind(AssertUnwindSafe(|| invoke(self)));
         self.registry.replace_blocked_event_channel(previous);
         result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     }
@@ -920,28 +970,30 @@ impl App {
     /// Runs the capability `id` with JSON arguments. A handler that panics faults its module
     /// and returns [`CapError::Panic`]; an error it returns does not.
     pub fn invoke(&mut self, id: &str, args: Value) -> Result<Value, CapError> {
-        self.invoke_with_grants(id, args, None)
+        self.invoke_with_grants(id, args, None, false)
+            .map_err(CapError::without_invocation_context)
     }
 
-    fn invoke_with_grants(
+    pub(crate) fn invoke_with_grants(
         &mut self,
         id: &str,
         args: Value,
         areas: Option<&[String]>,
+        from_unload: bool,
     ) -> Result<Value, CapError> {
         let target = self.capabilities.handler(id);
         let canonical = target.as_ref().map_or(id, |(d, _)| d.id.as_str());
         let is_eval = canonical == "script.eval";
+        let denied = |reason| CapError::InvocationRefused(Box::new(CapError::Denied(reason)));
         if is_eval {
             if areas.is_some() || !self.sandbox_invocations.is_empty() {
-                return Err(CapError::Denied(
+                return Err(denied(
                     "a sandboxed module may not invoke `script.eval`".into(),
                 ));
             }
-            if self.eval_running {
-                return Err(CapError::Denied(
-                    "script.eval does not invoke `script.eval`".into(),
-                ));
+            // Run an unload's cleanup while its dependencies still serve capabilities.
+            if self.eval_depth != 0 && !(from_unload && self.eval_depth == 1) {
+                return Err(denied("script.eval does not invoke `script.eval`".into()));
             }
         }
         let area = canonical.split('.').next().unwrap_or(canonical);
@@ -951,7 +1003,7 @@ impl App {
             .map(Vec::as_slice)
             .chain(areas);
         if grants.any(|granted| !granted.iter().any(|a| a == area)) {
-            return Err(CapError::Denied(format!(
+            return Err(denied(format!(
                 "invokes `{canonical}`, whose area `{area}` a sandboxed caller's grants.invoke does not list"
             )));
         }
@@ -971,10 +1023,10 @@ impl App {
         if let Some(areas) = areas {
             self.sandbox_invocations.push(areas.to_vec());
         }
-        let was_evaluating = self.eval_running;
-        self.eval_running |= is_eval;
+        let eval_depth = self.eval_depth;
+        self.eval_depth += u8::from(is_eval);
         let r = catch_unwind(AssertUnwindSafe(|| handler(self, args)));
-        self.eval_running = was_evaluating;
+        self.eval_depth = eval_depth;
         self.sandbox_invocations.truncate(sandbox_depth);
         if !outer {
             self.registry.end_run();

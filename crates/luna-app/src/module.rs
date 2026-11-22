@@ -133,7 +133,12 @@ pub struct ModuleManifest {
     /// `<library>.<ext>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library: Option<String>,
+    /// Defaults to `platform` for manifest files with a script entry and to `none` otherwise.
     #[serde(default)]
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        schemars(transform = |schema: &mut schemars::Schema| { schema.remove("default"); })
+    )]
     pub determinism: Determinism,
     /// The modules that must be enabled first, by name, each with a semver range its version
     /// must match (`^1.2`, `*`).
@@ -210,13 +215,20 @@ impl ModuleManifest {
             lines.join("\n")
         };
         let file = luna_data::when::resolve(file, tags).map_err(lines)?;
-        if file.as_table().is_none_or(|t| t.get("module").is_none()) {
+        let Some(module_item) = file.as_table().and_then(|t| t.get("module")) else {
             return Err("1:1: a module manifest has a `[module]` table: name, version, ...".into());
-        }
+        };
         let ManifestFile {
             mut module,
             requires,
         } = luna_data::from_item(&file).map_err(lines)?;
+        if module.script.is_some()
+            && module_item
+                .as_table()
+                .is_some_and(|t| t.get("determinism").is_none())
+        {
+            module.determinism = Determinism::Platform;
+        }
         module.requires = requires;
         Ok(module)
     }
@@ -370,6 +382,11 @@ pub trait Module: Send + 'static {
     }
     /// Runs after the module's systems and capabilities are removed. Registry data stays.
     fn unload(&mut self, _registry: &mut Registry) {}
+    /// Collects cleanup calls for the App's invoke dispatcher before it unloads the module's
+    /// dependencies. The module's own registrations have already been removed.
+    fn unload_invocations(&mut self, _registry: &Registry) -> Vec<(String, serde_json::Value)> {
+        Vec::new()
+    }
     /// True once the module's code failed while running (a panic or an error status). The App
     /// then unloads it and reports it as [`ModuleState::Faulted`].
     fn faulted(&self) -> bool {
@@ -501,6 +518,12 @@ impl ModuleContext<'_> {
         sink: impl Fn(u64, &Result<Value, CapError>) + Send + Sync + 'static,
     ) {
         self.caps.add_sink(&self.manifest.name, Arc::new(sink));
+    }
+
+    /// Calls `sink` after the frame's queued invocations and their result sinks finish.
+    pub fn after_invocations(&mut self, sink: impl Fn(&Registry) + Send + Sync + 'static) {
+        self.caps
+            .add_boundary_sink(&self.manifest.name, Box::new(sink));
     }
 
     /// Provides the API table `desc` describes (`table()` of an [`crate::api!`] declaration);

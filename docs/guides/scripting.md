@@ -39,7 +39,6 @@ The manifest is `luna.module`, with the same fields as a hot module's: a `[modul
 name = "game.spin"
 version = "0.1.0"
 script = "spin.js"
-# Transform is an input of luna.scene.
 # Applied when luna.script sandboxes its script modules.
 limits.timeout_ms = 30_000
 limits.memory_mb = 16
@@ -82,7 +81,7 @@ export function load() {
       const s = chunk.read(Spin), t = chunk.write(Transform);
       for (let i = 0; i < chunk.len; i++) {
         const speed = s.speed(i);
-        // A row whose setter does not run stays unmarked, so a spin of 0 wakes no change log.
+        // Skip the write when the entity does not move.
         if (speed === 0) continue;
         const half = speed * chunk.dt * 0.5, sin = Math.sin(half), cos = Math.cos(half);
         const x = t.rotation(i, 0), y = t.rotation(i, 1), z = t.rotation(i, 2), w = t.rotation(i, 3);
@@ -96,7 +95,7 @@ export function load() {
 }
 ```
 
-It writes `luna-scene::Transform`, another module's input, so its manifest asks for `registry_write = ["luna.scene"]`; without it the system's declaration is `DENIED` when it registers.
+The declared `writeMarked` term lets the system write `Transform`, an input of `luna.scene`. The game's trusted script modules can write other modules' inputs without manifest grants.
 
 ## 4. Data: components, channels, singletons, symbols
 
@@ -111,13 +110,31 @@ export const Stepped = channel("example.counter_js::Stepped", { counter: entity,
 
 Names follow `<module>::<Type>`; no file lists them again. A script can register the contract of a module written in another language under that module's names, as `game.combat` does with `luna-example-gameplay::Health`, so the two are swappable implementations of one contract. Reloading with a changed layout of the module's own component migrates its rows by field name; registering another module's component with a different layout is `CONFLICT`.
 
-`singleton(name)` creates or finds the module's singleton entity (created in `load` and in capabilities, found in a chunk), `symbol(name)` interns a symbol and `symbolName(id)` reads it back, `blob(name)` names a blob. `utf8` and `fromUtf8` turn text into blob bytes and back.
+`singleton(name)` creates or finds the module's singleton entity (created in `load` and in capabilities, found in a chunk). `blob(name)` names a blob. `utf8` and `fromUtf8` turn text into blob bytes and back.
+
+Fields declared with `hint(u32, { symbol: true })` use strings in component records and events. A new name is interned with the write. An unset or unresolved Symbol reads as an empty string. Chunk columns and numeric API records use IDs. Use `symbol(name)` during load to intern an ID for a column, and `symbolName(id)` to read its name. A Symbol field's stored default is an ID, where 0 is the empty name.
 
 ## 5. Systems and chunks
 
 `system(desc)` takes every field of a declared system: `name`, `stage` (`startup`, `first`, `pre_update`, `fixed`, `update`, `post_update`, `render`, `last`), `labels`, `before`, `after`, `query: { read, write, writeMarked, with, without, changed }`, `reads` and `writes` (components touched beyond the query, singleton components included), `blobReads`, `blobWrites`, `sends`, `readsEvents`, `parallel` and `run`. The host checks ownership and checks grants for sandboxed modules. The scheduler uses the declaration and `schedule.list` shows it. The debug access guard catches undeclared access. Order against other modules uses their labels (`after: ["luna.physics.events"]`), never their system names.
 
-`run(chunk)` is called once per chunk of rows, never per entity. A chunk has `len`, `entity(i)`, `dt` and `step` (`FixedTime` in the fixed stage, else `Time` and the frame count), `read(C)` and `write(C)` for the query's terms, `get(e, C)` for a component in `reads`, `events(ch, since)` for a channel in `readsEvents`, `blob(e, b)`, `send(ch, record)` for a channel in `sends`, and `commands` (`spawn`, `insert`, `remove`, `despawn`, `attach`, `detach`, `setBlob`), applied after the system's last chunk. Anything the declaration does not list is `DENIED` and faults the module, even if the script catches the thrown status.
+`run(chunk)` gets one chunk of rows at a time. It has `len`, `entity(i)`, `dt` and `step` (`FixedTime` in the fixed stage, else `Time` and the frame count), `read(C)` and `write(C)` for the query's terms, and `blob(e, b)` for blobs.
+
+Use the same Registry operations on `chunk`, a capability or API's `cx`, eval's `luna.registry` and a script test's `t.registry`. `get(e, C)` reads a component, `set(e, C, fields)` updates fields on an existing component, and `insert(e, C, fields)` adds or replaces a component using its defaults. `spawn`, `despawn`, `remove`, `attach`, `detach` and `setBlob` also act directly on the Registry interface. `send` writes an event and `events` reads from a cursor.
+
+Script eval and test writes apply one at a time. Systems apply writes after their last chunk, and capabilities and exclusive API entries apply writes when they succeed. A deferred `set` updates the component present when the command runs. If the component is missing then, the command has no effect. A `set` in eval or a test reports `NOT_FOUND` when the component is missing.
+
+`hasTag(e, "combat.damageable")` checks for an exact tag, including tags beyond the inline slots. `addTag` and `removeTag` edit it. `children(e)` returns the direct children in sibling order and `parent(e)` returns the parent or `undefined`. Chunk systems declare `Tags` in `reads` or `writes` for the tag methods and `Hierarchy` in `reads` for the hierarchy methods. `events` and `send` follow `readsEvents` and `sends`. Access outside the system's declarations is `DENIED` and faults the module, including when the script catches the status.
+
+Declare `readsAll: true` for a system that runs once at its stage with the whole Registry
+available to read. Its `run(cx)` uses `cx.registry` with the same reads as `script.eval`.
+For example, `cx.registry.handle("luna-scene::Transform")` looks up the component by its full
+name even when the module has no dependency on `luna.scene`. `schedule.list` reports these reads
+under `access.reads_all`.
+
+A trusted sequential system can queue a capability with `cx.invoke(id, args)`. The returned `bigint` is
+its tag. The capability runs after `Last` and posts the tag, status and result payload to
+`luna-app::InvokeResult`. Read results in a later frame and match `events.tag(i)` to the tag.
 
 **Views.** `chunk.read(C)` and `chunk.write(C)` return a view over the column, read in place: `field(i)` and `setField(i, v)` per field, `field(i, k)` and `setField(i, k, v)` for array fields. A `write` term marks every row, a `writeMarked` term only the rows whose setter ran. A view is valid until `run` returns; one kept past it throws. Views of a component the file declares are turned into plain typed-array indexing by the transform (`s.speed(i)` becomes an indexed load), so a loop over them runs at typed-array speed.
 
@@ -192,7 +209,7 @@ uses.apis = { "luna.physics.query.v1" = 0 }
         });
 ```
 
-**Provide.** `api.provide(table, impl)` registers a table `api()` declared, which the manifest's `provides.apis` lists: `impl[entry](cx, input)` returns the output record or fills `cx.out`, and a thrown `luna.Status` is the caller's status, without a fault. A `chunk` entry's `cx.registry.get` reads only the module's own components (a parallel caller may be writing any other column); an `exclusive` entry also gets `cx.commands`, `cx.send` and `cx.api`, with its commands applied when it returns:
+**Provide.** `api.provide(table, impl)` registers a table declared with `api()` and listed in the manifest's `provides.apis`. `impl[entry](cx, input)` returns the output record or fills `cx.out`. A thrown `luna.Status` is returned to the caller. When the caller shares the Registry with a chunk, `cx` may read the module's own components and read events. Exclusive entries can also write through `cx` and call `cx.api`.
 
 ```js
   api.provide(TurretV1, {
@@ -202,7 +219,7 @@ uses.apis = { "luna.physics.query.v1" = 0 }
     },
     reload(cx, { turret: e, cooldown }) {
       const t = turret(cx, e);
-      cx.commands.insert(e, Turret, { ...t, cooldown });
+      cx.set(e, Turret, { cooldown });
       return { shots: t.shots };
     },
   });
@@ -212,7 +229,7 @@ Rust modules call a script's table through a `luna_app::api!` declaration of it 
 
 ## 8. Capabilities
 
-Plain data edits and API entries need no capability: agents reach every component through `luna.registry` and every entry through `luna.api(name)` in `script.eval`. Register one only for what eval cannot do from inside the invoke boundary (module-authoring §7). `capability(desc, handler)` takes the descriptor (`id`, `summary`, `effects`, `args` as a JSON schema or the short form `{ name: type }`, `examples`) and a handler of `cx` and the arguments; `cx.registry.get` reads, `cx.commands` and `cx.send` apply the module's access rules, `cx.api(table)` returns a wrapper `load` made, and `cx.invoke(id, args)` runs another capability. For sandboxed modules, `grants.invoke` must open every capability area reached, including through nested calls. The returned value is the result; a thrown `luna.Status` is the error:
+Agents reach components through `luna.registry` and API entries through `luna.api(name)` in `script.eval`. Register a capability for operations that need an invoke boundary (module-authoring §7). `capability(desc, handler)` takes the descriptor (`id`, `summary`, `effects`, `args` as a JSON schema or the short form `{ name: type }`, `examples`) and a handler of `cx` and the arguments. Registry operations on `cx` follow the module's access rules. `cx.api(table)` returns a wrapper made during `load`, and `cx.invoke(id, args)` runs another capability. For sandboxed modules, `grants.invoke` opens every capability area they reach, including through nested calls. The handler returns the result or throws a `luna.Status` error.
 
 ```js
   capability({
@@ -224,7 +241,7 @@ Plain data edits and API entries need no capability: agents reach every componen
     if (!(count >= 1 && count <= 10000)) throw new Status("INVALID", "`count` must be 1 to 10000");
     const entities = [];
     for (let i = 0; i < count; i++) {
-      entities.push(cx.commands.spawn([[Counter, { value: 0 }], [Scaled, { value: 0 }]]));
+      entities.push(cx.spawn([[Counter, { value: 0 }], [Scaled, { value: 0 }]]));
     }
     return { entities };
   });
@@ -271,17 +288,9 @@ entry) costs more than reading a column view.
 
 Every backend removes the globals that read time, randomness or the collector before any module code runs: `Math.random`, `Date`, `performance`, `WeakRef`, `FinalizationRegistry`, `setTimeout`, `setInterval`, `SharedArrayBuffer`, `Atomics`, `eval` and `Function`. Using one throws a `ReferenceError` naming the replacement: `luna-ecs::FixedTime` and `Time` for time, `luna-logic::Rng` for randomness. Arithmetic, `Math.sqrt`, `Math.fround`, `Math.abs`, `floor`, `ceil`, `round`, `trunc`, `sign`, `min`, `max`, `imul`, `clz32`, typed-array conversions, `JSON`, strings and `Array.prototype.sort` give the same bits on every engine and target, so f32 component math written with them (`Math.fround` after each operation, as `game.combat` does) matches a Rust module's.
 
-The transcendental `Math` functions (`sin`, `cos`, `exp`, `pow`, …) can differ between JavaScript engines. Set `determinism` in the manifest to use the same implementation on both targets.
+By default, script modules use `luna.math` for transcendental functions such as `Math.sin`, `Math.exp` and `Math.pow`. Those functions port Rust's `libm` to JavaScript arithmetic, so the results agree across engines and targets. Use `Math.pow` for exponentiation. The default rejects `**` and `**=` at load with their source position. It also stores the NaN literal's bits when a component field is NaN.
 
-```toml
-[module]
-name = "example.orbit"
-version = "0.1.0"
-script = "orbit.js"
-determinism = "platform"
-```
-
-Its `Math` functions are then `luna.math`'s (importable as `math` from `luna` by any module): the Rust `libm` the physics module uses, ported to JavaScript arithmetic, so they agree on every engine and with Rust. `**` and `**=` fail the load of a `platform` module with their position, since they are the engine's own `pow`; write `Math.pow`. A module without `platform` is at most `threads`-deterministic. A NaN a `platform` module stores in a component is always the NaN literal's bits; in a module without `platform` it keeps the sign and payload the engine left, unless the module ships compiled.
+An interpreted module with an explicit `determinism = "none"` or `"threads"` uses the engine's own functions and preserves its NaN sign and payload. A module that ships compiled uses `luna.math` and canonical NaNs in both forms (§16).
 
 V8 runs microtasks during the call. The browser runs them after the frame. Use plain functions
 that return synchronously for web callbacks and debug eval.
@@ -291,7 +300,7 @@ that return synchronously for web callbacks and debug eval.
 The compiler uses static declarations to translate a typed subset of the module to Rust.
 
 1. **Declarations are literals.** Use literal component and channel layouts, blob names, system and capability descriptors, and API record fields. Declare provided API tables and their named records with top-level `const` bindings. Use the runtime's field types, string-literal names, and literal arrays of imported or top-level handles.
-2. **Callbacks touch data only through typed views and wrappers.** A `run`, API entry or capability reads and writes components through `chunk.read`, `write`, `get` and `cx.registry`, events and blobs through `chunk.events` and `blob`, structural changes through `commands` and `send`, other modules through `api.use` wrappers; it does not reach the column buffers or a view's internals and does not pass a view out of the call.
+2. **Callbacks touch data through typed views and wrappers.** A `run`, API entry or capability reads and writes data through the Registry methods and `chunk.read` or `chunk.write` for query columns. It calls other modules through `api.use` wrappers. A view stays valid for the duration of the call.
 
 The runtime enforces what is cheap (registration outside `load` is `WRONG_PHASE`, views are detached after their call, the raw host functions are unreachable); review keeps the rest. Every example module and `game.combat` follow it.
 
@@ -379,7 +388,7 @@ shop.js:90:1 'describe' runs interpreted: builds a string with + (strings compil
 
 A function stays compiled where it compiled; the others run at interpreter speed. Two habits keep systems compiled: write `f32` arithmetic with `Math.fround` (it compiles to `f32` with the same bits), and keep per-row work on views and records rather than strings.
 
-**Math.** A module that ships compiled gets `luna.math`'s transcendental functions in every interpreted run, as a `platform` module does, so its two forms agree; its `**` is `Math.pow`, and a NaN it stores is the NaN literal in both forms.
+**Math.** A module that ships compiled gets `luna.math`'s transcendental functions and the NaN literal's bits in both forms. Compiled modules that opt out of the default determinism (§11) rewrite `**` to `Math.pow`.
 
 In `luna.project`, give each module a `[module."<name>"]` table. Its `path` names the directory
 that holds `luna.module`. Choose `compiled` or `interpreted` for `form`. Debug builds default
@@ -448,8 +457,13 @@ in `luna.project`. TypeScript modules each have their own `tsconfig.json`, with 
 source and `js/` as the output. The root `tsconfig.json` references them and they share
 settings from `tsconfig.base.json`. JavaScript modules have a `jsconfig.json` for completion.
 
-`luna-module build` writes editor and compiler declarations to `.luna-cache/types/`, including
-`lib.luna.d.ts` for the globals available to scripts. Run `tsc -b` or `tsc -b --watch` from the
-project root to build its TypeScript modules. Packs carry the JavaScript and its source maps.
+`luna-module build` writes editor and compiler declarations to `.luna-cache/types/`. They include
+`lib.luna.d.ts` for available globals and `capabilities.d.ts` for the installed capabilities'
+inputs and outputs and the UI's kind names. Write an eval snippet as a TypeScript arrow function
+`(luna: EvalLuna, args: MyArgs) => …`. After compiling it, send `fn.toString()` as `code`
+along with its `args` to `script.eval`.
+
+Run `tsc -b` or `tsc -b --watch` from the project root to build its TypeScript modules. Packs
+carry the JavaScript and its source maps.
 A module needed only by tools can set `tooling = true` in `luna.module`. The pack excludes it
 and refuses a shipped module that requires it.

@@ -11,6 +11,7 @@ use luna_ecs::{
 };
 
 use crate::asset_ref::{self, ASSET_REFS_BLOB, AssetRef};
+use crate::database::TREE_REVISIONS_BLOB;
 
 /// The blob codec of each blob name that has one: an API table whose entry 0 decodes the value
 /// in an entity's [`VALUE_BLOB`] into the named blob and entry 1 encodes the other way, both
@@ -96,6 +97,7 @@ pub fn instantiate(
         .collect();
     let scene = registry.snapshot_tree(prefab)?;
     let pairs = registry.load_remapped(&scene)?;
+    let revisions = registry.blob_id(TREE_REVISIONS_BLOB);
     // The snapshot numbers the tree in pre-order and clears references that leave it.
     for &(saved, copy) in &pairs {
         asset_ref::keep_empty(registry, tree[saved.index() as usize], copy);
@@ -104,6 +106,9 @@ pub fn instantiate(
     let root = root_of(registry, &copies)?;
     for &e in &copies {
         registry.remove::<Prefab>(e);
+        if let Some(blob) = revisions {
+            registry.remove_blob(e, blob);
+        }
     }
     unmark_copy(registry, root);
     registry.insert(
@@ -127,6 +132,9 @@ pub fn save(registry: &Registry, root: Entity) -> Result<Vec<u8>, EcsError> {
     let tree: Vec<Entity> = std::iter::once(root)
         .chain(registry.descendants(root))
         .collect();
+    let has_revisions = registry
+        .blob_id(TREE_REVISIONS_BLOB)
+        .is_some_and(|b| tree.iter().any(|&e| registry.blob(e, b).is_some()));
     let inside: HashSet<Entity> = tree.iter().copied().collect();
     let mut held = Vec::new();
     for (i, &e) in tree.iter().enumerate() {
@@ -160,7 +168,7 @@ pub fn save(registry: &Registry, root: Entity) -> Result<Vec<u8>, EcsError> {
             held.push((i as u32, refs));
         }
     }
-    if held.is_empty() {
+    if held.is_empty() && !has_revisions {
         return Ok(scene);
     }
     // The snapshot numbers the tree in pre-order; its copy in a scratch Registry carries the blobs.
@@ -170,9 +178,16 @@ pub fn save(registry: &Registry, root: Entity) -> Result<Vec<u8>, EcsError> {
         .into_iter()
         .map(|(old, new)| (old.index(), new))
         .collect();
-    let blob = w.register_blob(ASSET_REFS_BLOB);
-    for (i, refs) in held {
-        w.set_blob(copies[&i], blob, asset_ref::write_refs(&refs));
+    if let Some(blob) = w.blob_id(TREE_REVISIONS_BLOB) {
+        for &e in copies.values() {
+            w.remove_blob(e, blob);
+        }
+    }
+    if !held.is_empty() {
+        let blob = w.register_blob(ASSET_REFS_BLOB);
+        for (i, refs) in held {
+            w.set_blob(copies[&i], blob, asset_ref::write_refs(&refs));
+        }
     }
     w.snapshot_tree(copies[&0])
 }

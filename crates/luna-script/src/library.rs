@@ -913,11 +913,17 @@ fn innermost(why: &str, module: &str) -> String {
     }
 }
 
-/// A layout as the description gives it: the descriptor without hints and defaults.
+/// A layout as the compiler sees it, including whether a field holds a Symbol.
 pub(crate) fn layout(d: &Value) -> Value {
     let fields = d["fields"].as_array().into_iter().flatten();
     let fields: Vec<Value> = fields
-        .map(|f| json!({ "name": f["name"], "offset": f["offset"], "kind": f["kind"], "count": f["count"] }))
+        .map(|f| {
+            let mut field = json!({ "name": f["name"], "offset": f["offset"], "kind": f["kind"], "count": f["count"] });
+            if f["hint"]["symbol"] == true {
+                field["hint"] = json!({ "symbol": true });
+            }
+            field
+        })
         .collect();
     json!({ "name": d["name"], "size": d["size"], "align": d["align"], "fields": fields })
 }
@@ -1641,7 +1647,7 @@ impl HostScope for Call<'_> {
     }
 
     fn read_events(&mut self, channel: u32, since: u64) -> Result<(Vec<u8>, u64), i32> {
-        let e = self.on(|sc| sc.read_events(channel, since as f64))?;
+        let e = self.on(|sc| sc.read_events(channel, Some(since as f64)))?;
         let number = |b: &[u8]| f64::from_ne_bytes(b.try_into().expect("eight bytes"));
         let offset = |k: usize| {
             let b = &e.offsets[4 * k..4 * k + 4];
@@ -1755,6 +1761,39 @@ impl HostScope for Call<'_> {
     }
 
     fn call_script(&mut self, function: u32, args: &[u8], out: &mut [u8]) -> i32 {
+        if function == luna_abi::SCRIPT_SET {
+            let Some((header, args)) = args.split_first_chunk::<16>() else {
+                return status::INVALID;
+            };
+            let entity = f64::from_le_bytes(header[..8].try_into().unwrap());
+            let id = u32::from_le_bytes(header[8..12].try_into().unwrap());
+            let count = u32::from_le_bytes(header[12..].try_into().unwrap());
+            let Some((fields, record)) = (count as usize)
+                .checked_mul(4)
+                .and_then(|n| args.split_at_checked(n))
+            else {
+                return status::INVALID;
+            };
+            let fields: Vec<_> = fields
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .copied()
+                .map(u32::from_le_bytes)
+                .collect();
+            return self.done(|sc| sc.set(entity, id, &fields, record));
+        }
+        if function == luna_abi::SCRIPT_HAS_TAG {
+            let Some((entity, tag)) = args.split_first_chunk::<8>() else {
+                return status::INVALID;
+            };
+            let Ok(tag) = std::str::from_utf8(tag) else {
+                return status::INVALID;
+            };
+            return self
+                .on(|sc| sc.has_tag(f64::from_le_bytes(*entity), tag))
+                .map_or_else(|status| status, |found| found as i32);
+        }
         if function == luna_abi::SCRIPT_COMPILED {
             // The library's script functions are linked and run with the Registry's
             // layouts: they are the module's as loaded.

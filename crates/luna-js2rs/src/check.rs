@@ -391,8 +391,6 @@ enum Obj {
     Cx(CxKind),
     /// The view of a query term.
     View(usize),
-    Commands,
-    Registry,
     /// A wrapper `api.use` made, captured by `cap`.
     Api {
         cap: Cap,
@@ -2650,7 +2648,20 @@ impl<'c, 'a> Fx<'c, 'a> {
                     }
                     return self.send(c);
                 }
-                V::Obj(Obj::Commands) if p != "spawn" => return self.command(p, c),
+                V::Obj(o @ (Obj::Chunk | Obj::Cx(_)))
+                    if matches!(
+                        p,
+                        "set" | "insert" | "remove" | "despawn" | "attach" | "detach"
+                    ) =>
+                {
+                    if matches!(o, Obj::Cx(CxKind::Api { exclusive: false })) {
+                        return why(
+                            Reason::Unsound,
+                            format!("writes with `{p}` from a `chunk` API entry"),
+                        );
+                    }
+                    return self.command(p, c);
+                }
                 _ => {}
             }
         }
@@ -2783,6 +2794,7 @@ impl<'c, 'a> Fx<'c, 'a> {
             return construct("sends to something that is not a channel");
         };
         let handle = self.capture_handle(cap, &layout.name)?;
+        numeric_record(&layout)?;
         self.uses(&layout, true);
         let shape = self.layout_shape(&layout);
         let record = self.record_of(rec, shape, Base::Default)?;
@@ -2794,14 +2806,35 @@ impl<'c, 'a> Fx<'c, 'a> {
         }])
     }
 
-    /// `commands.<op>(…)` other than `spawn`.
+    /// A context's deferred write other than `spawn`.
     fn command(&mut self, op: &str, c: &'a CallExpression<'a>) -> R<Vec<S>> {
         let args = self.args(c)?;
         let site = self.site(c.span.start);
         let cmd = match (op, args.as_slice()) {
+            ("set", [e, h, values]) => {
+                let entity = self.number(e)?;
+                let (layout, handle) = self.component(h)?;
+                numeric_record(&layout)?;
+                let shape = self.layout_shape(&layout);
+                let Expression::ObjectExpression(values) = strip(values) else {
+                    return construct("sets component fields from a computed record");
+                };
+                let record = self.record(values, shape, Base::Zero)?;
+                let E::Record { fields, .. } = &record.e else {
+                    unreachable!("an object literal is a record")
+                };
+                let fields = fields.iter().map(|(index, _)| *index).collect();
+                Cmd::Insert {
+                    entity,
+                    handle,
+                    record,
+                    fields: Some(fields),
+                }
+            }
             ("insert", [e, h, rest @ ..]) if rest.len() <= 1 => {
                 let entity = self.number(e)?;
                 let (layout, handle) = self.component(h)?;
+                numeric_record(&layout)?;
                 let shape = self.layout_shape(&layout);
                 let record = match rest.first().map(|r| strip(r)) {
                     None => Expr::new(
@@ -2818,6 +2851,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                     entity,
                     handle,
                     record,
+                    fields: None,
                 }
             }
             ("remove", [e, h]) => {
@@ -2835,9 +2869,7 @@ impl<'c, 'a> Fx<'c, 'a> {
             }
             ("detach", [e]) => Cmd::Detach(self.number(e)?),
             _ => {
-                return construct(format!(
-                    "calls `commands.{op}` in a way that does not compile"
-                ));
+                return construct(format!("calls `{op}` in a way that does not compile"));
             }
         };
         Ok(vec![S::Command { site, cmd }])
@@ -3259,6 +3291,7 @@ impl<'c, 'a> Fx<'c, 'a> {
             return construct("uses a component or channel declared without literals");
         };
         let mut fields = Vec::new();
+        let mut symbols = Vec::new();
         for p in &o.properties {
             let ObjectPropertyKind::ObjectProperty(p) = p else {
                 return construct("uses a layout with spread fields");
@@ -3266,8 +3299,9 @@ impl<'c, 'a> Fx<'c, 'a> {
             let Some(field) = key_name(&p.key) else {
                 return construct("uses a layout with computed fields");
             };
-            let (kind, count) = self.field_type(file, &p.value)?;
+            let (kind, count, symbol) = self.field_type(file, &p.value)?;
             fields.push((field.to_string(), kind, count));
+            symbols.push(symbol);
         }
         let default = match arg(2) {
             Some(Expression::ObjectExpression(opts)) => {
@@ -3290,11 +3324,15 @@ impl<'c, 'a> Fx<'c, 'a> {
             _ => None,
         };
         let name = name.value_str().unwrap_or_default();
-        Ok(Layout::literal(&name, &fields, default))
+        let mut layout = Layout::literal(&name, &fields, default);
+        for (field, symbol) in layout.fields.iter_mut().zip(symbols) {
+            field.symbol = symbol;
+        }
+        Ok(layout)
     }
 
     /// A field type expression: `u32`, `array(f32, 3)`, `hint(t, …)`.
-    fn field_type(&mut self, file: usize, e: &'a Expression<'a>) -> R<(FieldKind, u32)> {
+    fn field_type(&mut self, file: usize, e: &'a Expression<'a>) -> R<(FieldKind, u32, bool)> {
         match strip(e) {
             Expression::Identifier(id) => {
                 let r = id.reference_id.get();
@@ -3313,7 +3351,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                     }
                 });
                 match luna.flatten().as_deref().and_then(FieldKind::parse) {
-                    Some(k) => Ok((k, 1)),
+                    Some(k) => Ok((k, 1, false)),
                     None => construct(format!("uses a layout with field type `{}`", id.name)),
                 }
             }
@@ -3322,10 +3360,16 @@ impl<'c, 'a> Fx<'c, 'a> {
                 let arg = |k: usize| c.arguments.get(k).and_then(Argument::as_expression);
                 match (name.as_deref(), arg(0), arg(1).map(strip)) {
                     (Some("array"), Some(t), Some(Expression::NumericLiteral(n))) => {
-                        let (k, _) = self.field_type(file, t)?;
-                        Ok((k, n.value as u32))
+                        let (k, _, _) = self.field_type(file, t)?;
+                        Ok((k, n.value as u32, false))
                     }
-                    (Some("hint"), Some(t), _) => self.field_type(file, t),
+                    (Some("hint"), Some(t), Some(hint @ Expression::ObjectExpression(_))) => {
+                        let (kind, count, _) = self.field_type(file, t)?;
+                        let Some(Value::Object(hint)) = json_literal(hint) else {
+                            return construct("uses a layout with a computed field hint");
+                        };
+                        Ok((kind, count, hint.get("symbol") == Some(&Value::Bool(true))))
+                    }
                     _ => construct("uses a layout with a computed field type"),
                 }
             }
@@ -3574,18 +3618,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                 self.clock();
                 Ok(V::Val(Expr::new(Ty::NUM, E::Step)))
             }
-            (Obj::Chunk, "commands") => Ok(V::Obj(Obj::Commands)),
             (Obj::Events { rust, .. }, _) => self.events_member(rust, p).map(V::Val),
-            (Obj::Cx(_), "registry") => Ok(V::Obj(Obj::Registry)),
-            (Obj::Cx(CxKind::Capability), "commands") => Ok(V::Obj(Obj::Commands)),
-            (Obj::Cx(CxKind::Api { exclusive: true }), "commands") => Ok(V::Obj(Obj::Commands)),
-            (Obj::Cx(CxKind::Api { exclusive: false }), "commands") => why(
-                Reason::Unsound,
-                format!(
-                    "uses `cx.commands` at {}, which a `chunk` entry does not have",
-                    self.at(m.span)
-                ),
-            ),
             (Obj::Global(g), _) if g == "Math" => match p {
                 "PI" => num(std::f64::consts::PI),
                 "E" => num(std::f64::consts::E),
@@ -4019,8 +4052,12 @@ impl<'c, 'a> Fx<'c, 'a> {
                     V::Obj(Obj::Events { sym, rust, shape }) => {
                         self.events_call(sym, &rust, shape, p, &args)
                     }
-                    V::Obj(Obj::Registry) if p == "get" => self.get(&args, c.span),
-                    V::Obj(Obj::Commands) if p == "spawn" => self.spawn(&args, c.span),
+                    V::Obj(Obj::Cx(_)) if p == "get" => self.get(&args, c.span),
+                    V::Obj(Obj::Cx(_)) if p == "hasTag" => self.has_tag(&args, c.span),
+                    V::Obj(Obj::Cx(CxKind::Api { exclusive: false })) if p == "spawn" => {
+                        why(Reason::Unsound, "spawns from a `chunk` API entry")
+                    }
+                    V::Obj(Obj::Cx(_)) if p == "spawn" => self.spawn(&args, c.span),
                     V::Obj(Obj::Api { cap, table }) => self.api_call(cap, table, p, &args, c.span),
                     V::Obj(o) => construct(format!("calls `.{p}` of {}", obj_name(&o))),
                     V::Val(v) => self.method(v, p, &args, c.span),
@@ -4114,19 +4151,22 @@ impl<'c, 'a> Fx<'c, 'a> {
                 Ok(Expr::new(Ty::NUM, E::EntityAt(Box::new(row))))
             }
             ("get", _) => self.get(args, span),
+            ("hasTag", _) => self.has_tag(args, span),
+            ("spawn", _) => self.spawn(args, span),
             ("events", _) => construct("reads events other than into a `const`"),
             ("blob", _) => construct("reads a blob (blobs compile later)"),
             _ => construct(format!("calls `chunk.{p}` in a way that does not compile")),
         }
     }
 
-    /// `chunk.get(e, H)`, `cx.registry.get(e, H)`.
+    /// `chunk.get(e, H)` or `cx.get(e, H)`.
     fn get(&mut self, args: &[&'a Expression<'a>], span: Span) -> R<Expr> {
         let [e, h] = args else {
             return construct("calls `get` with other than an entity and a component");
         };
         let entity = self.number(e)?;
         let (layout, handle) = self.component(h)?;
+        numeric_record(&layout)?;
         let shape = self.layout_shape(&layout);
         let site = self.site(span.start);
         Ok(Expr::new(
@@ -4140,7 +4180,23 @@ impl<'c, 'a> Fx<'c, 'a> {
         ))
     }
 
-    /// `commands.spawn([[H, values], …])`.
+    fn has_tag(&mut self, args: &[&'a Expression<'a>], span: Span) -> R<Expr> {
+        let [entity, tag] = args else {
+            return construct("calls hasTag with other than an entity and a tag");
+        };
+        let Expression::StringLiteral(tag) = strip(tag) else {
+            return construct("calls hasTag with a computed tag name");
+        };
+        let Some(tag) = tag.value_str() else {
+            return construct("calls hasTag with a tag name containing a lone surrogate");
+        };
+        let entity = Box::new(self.number(entity)?);
+        let tag = tag.to_string();
+        let site = self.site(span.start);
+        Ok(Expr::new(Ty::Bool, E::HasTag { site, entity, tag }))
+    }
+
+    /// `spawn([[H, values], …])`.
     fn spawn(&mut self, args: &[&'a Expression<'a>], span: Span) -> R<Expr> {
         let [Expression::ArrayExpression(list)] =
             args.iter().map(|a| strip(a)).collect::<Vec<_>>().as_slice()
@@ -4172,6 +4228,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                 }
             };
             let (layout, handle) = self.component(h)?;
+            numeric_record(&layout)?;
             let shape = self.layout_shape(&layout);
             let record = match values.map(strip) {
                 None => Expr::new(
@@ -4849,8 +4906,6 @@ fn obj_name(o: &Obj) -> String {
         Obj::Chunk => "the chunk".into(),
         Obj::Cx(_) => "the context".into(),
         Obj::View(_) => "a view".into(),
-        Obj::Commands => "commands".into(),
-        Obj::Registry => "the registry".into(),
         Obj::Api { .. } => "an API wrapper".into(),
         Obj::Handle { layout, .. } => format!("handle `{}`", layout.name),
         Obj::Table(_) => "an API table".into(),
@@ -4862,6 +4917,16 @@ fn obj_name(o: &Obj) -> String {
         Obj::Events { .. } => "a channel's events".into(),
         Obj::Caught => "what a `catch` caught".into(),
     }
+}
+
+fn numeric_record(layout: &Layout) -> R<()> {
+    if layout.fields.iter().any(|f| f.symbol) {
+        return construct(format!(
+            "uses Symbol names in a record of `{}`",
+            layout.name
+        ));
+    }
+    Ok(())
 }
 
 /// `e` without parentheses.

@@ -179,11 +179,20 @@ fn a_sandboxed_module_has_a_bounded_v8_stack() {
 #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
 #[test]
 fn a_loaded_script_checks_the_stack_of_each_calling_thread() {
+    if std::env::var_os("LUNA_TEST_CHILD").is_none() {
+        let (passed, text) = in_child("a_loaded_script_checks_the_stack_of_each_calling_thread");
+        assert!(passed, "{text}");
+        return;
+    }
+
     let mut app = runaway(sandboxed_app(), "", "void chunk.len;");
     let run_on = |mut app: App, kib: usize| {
         std::thread::Builder::new()
             .stack_size(kib << 10)
             .spawn(move || {
+                if kib == 384 {
+                    assert!(luna_js_rt::stack_size().unwrap() < 512 << 10);
+                }
                 app.update();
                 app
             })
@@ -391,7 +400,7 @@ fn an_undeclared_command_is_denied_and_faults() {
         const B = component("t.cmdsneak::B", { value: u32 });
         export function load() {
           system({ name: "t.cmdsneak.run", query: { read: [A] }, run(chunk) {
-            for (let i = 0; i < chunk.len; i++) chunk.commands.insert(chunk.entity(i), B, {});
+            for (let i = 0; i < chunk.len; i++) chunk.insert(chunk.entity(i), B, {});
           }});
         }
         "#,
@@ -424,7 +433,7 @@ import { capability, component, singleton, u32 } from "luna";
 const X = component("t.own::X", { value: u32 });
 export function load() {
   capability({ id: "inserter.x.set", effects: "mutating", summary: "Writes X." },
-    (cx) => { cx.commands.insert(singleton("t.inserter"), X, { value: 1 }); });
+    (cx) => { cx.insert(singleton("t.inserter"), X, { value: 1 }); });
 }
 "#;
 
@@ -522,7 +531,7 @@ fn a_sandboxed_capability_cannot_send_invoke_requests() {
         import { InvokeRequest } from "luna.core";
         export function load() {
           capability({ id: "queue.disable", effects: "mutating", summary: "Queues a module disable." },
-            (cx) => cx.send(InvokeRequest, { ticket: 0n },
+            (cx) => cx.send(InvokeRequest, { tag: 0n },
               utf8('{"id":"module.disable","args":{"name":"luna.scene"}}')));
         }
         "#,
@@ -560,6 +569,58 @@ fn a_sandboxed_system_cannot_declare_sending_invoke_requests() {
         denied.to_string().contains("luna-app::InvokeRequest"),
         "{denied}"
     );
+}
+
+#[test]
+fn a_sandboxed_system_cannot_queue_an_invocation() {
+    let mut app = sandboxed_app();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    script(
+        &mut app,
+        "t.queue",
+        INVOKE_CHANNEL_GRANT,
+        r#"
+        import { system } from "luna";
+        export function load() {
+          system({ name: "t.queue.run", readsAll: true, run(cx) {
+            try { cx.invoke("module.disable", { name: "luna.scene" }); }
+            catch (_) {}
+          }});
+        }
+        "#,
+    )
+    .unwrap();
+    app.update();
+    assert_eq!(state(&app, "t.queue"), Some(ModuleState::Faulted));
+    assert_eq!(state(&app, "luna.scene"), Some(ModuleState::Enabled));
+}
+
+#[test]
+fn a_parallel_system_cannot_queue_an_invocation() {
+    let mut app = app();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    script(
+        &mut app,
+        "t.queue",
+        "",
+        r#"
+        import { component, system, u32 } from "luna";
+        const Row = component("t.queue::Row", { value: u32 });
+        export function load() {
+          system({ name: "t.queue.parallel", parallel: true, query: { read: [Row] }, run(cx) {
+            cx.invoke("module.disable", { name: "luna.scene" });
+          }});
+        }
+        "#,
+    )
+    .unwrap();
+    let part = [(id(&app, "t.queue::Row"), &0u32.to_ne_bytes()[..])];
+    for _ in 0..40_000 {
+        app.registry.spawn_raw(&part).unwrap();
+    }
+    app.update();
+    assert_eq!(state(&app, "luna.scene"), Some(ModuleState::Enabled));
+    assert_eq!(state(&app, "t.queue"), Some(ModuleState::Faulted));
 }
 
 /// The value of a function made from a string, or the name of the exception.
@@ -717,17 +778,181 @@ fn the_names_a_sandboxed_module_adds_to_the_registry_stay_within_1_mib() {
     }
 }
 
+#[test]
+fn deferred_symbol_names_share_their_prefix_charge_and_refund_discarded_writes() {
+    let mut app = sandboxed_app();
+    script(
+        &mut app,
+        "t.names",
+        "",
+        r#"
+        import { capability, component, hint, Status, symbol, u32 } from "luna";
+        const Named = component("t.names::Named", { name: hint(u32, { symbol: true }) });
+        capability({ id: "names.write", effects: "mutating",
+          args: { prefix: "string", discard: "boolean", count: "integer" } },
+          (r, { prefix, discard, count }) => {
+            for (let i = 0; i < count; i++) r.spawn([[Named, { name: prefix + "." + i }]]);
+            if (discard) throw new Status("INVALID", "discard");
+            for (let i = 0; i < count; i++) symbol(prefix + "." + i);
+            return count;
+          });
+        "#,
+    )
+    .unwrap();
+    let write = |app: &mut App, prefix: &str, discard, count| {
+        app.invoke(
+            "names.write",
+            json!({ "prefix": prefix, "discard": discard, "count": count }),
+        )
+    };
+    let a = "a".repeat(900);
+    let before = app.registry.names_size();
+    let out = write(&mut app, &a, true, 400);
+    assert_eq!(out.unwrap_err().status(), status::INVALID);
+    assert_eq!(app.registry.names_size(), before);
+
+    let b = "b".repeat(900);
+    let out = write(&mut app, &b, false, 400);
+    assert_eq!(out.unwrap(), 400);
+    assert!(app.registry.symbol(&format!("{b}.399")).is_some());
+    let added = app.registry.names_size() - before;
+    let expected = luna_ecs::name_size(&b)
+        + (0..400)
+            .map(|i| luna_ecs::name_size(&format!("{b}.{i}")))
+            .sum::<usize>();
+    assert_eq!(added, expected);
+    let c = "c".repeat(900);
+    assert_eq!(
+        write(&mut app, &c, false, 180).unwrap_err().status(),
+        status::LIMIT
+    );
+    assert!(app.registry.symbol(&c).is_none());
+}
+
+#[test]
+fn parallel_chunks_share_the_charge_for_a_new_symbol() {
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap();
+    pool.install(|| {
+        let mut app = sandboxed_app();
+        script(
+            &mut app,
+            "t.names",
+            "",
+            r#"
+            import { component, hint, system, u32 } from "luna";
+            const Row = component("t.names::Row", { value: u32 });
+            const Named = component("t.names::Named", { name: hint(u32, { symbol: true }) });
+            const name = "shared." + "a.".repeat(400) + "last";
+            export function load() {
+              system({ name: "t.names.parallel", parallel: true, query: { read: [Row] }, writes: [Named], run(r) {
+                r.insert(r.entity(0), Named, { name });
+              }});
+            }
+            "#,
+        )
+        .unwrap();
+        let row = id(&app, "t.names::Row");
+        for _ in 0..40_000 {
+            app.registry.spawn_raw(&[(row, &0u32.to_ne_bytes())]).unwrap();
+        }
+        app.update();
+        assert_eq!(state(&app, "t.names"), Some(ModuleState::Enabled), "{}", error(&mut app, "t.names"));
+        assert_eq!(luna_script::testing::replicas("t.names"), 4);
+        let name = format!("shared.{}last", "a.".repeat(400));
+        assert!(app.registry.symbol(&name).is_some());
+    });
+}
+
 /// Runs `test` of this binary alone in a process of its own with `LUNA_TEST_CHILD` set: what
 /// it printed, and whether it passed (an abort fails it without taking this process along).
 fn in_child(test: &str) -> (bool, String) {
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
         .args(["--exact", test, "--nocapture"])
-        .env("LUNA_TEST_CHILD", "1")
-        .output()
-        .unwrap();
+        .env("LUNA_TEST_CHILD", "1");
+    // glibc can reuse the startup thread's larger stack for a smaller request.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    command.env("GLIBC_TUNABLES", "glibc.pthread.stack_cache_size=0");
+    let out = command.output().unwrap();
     let text =
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
     (out.status.success(), text)
+}
+
+#[test]
+fn the_first_eval_and_a_script_module_can_start_on_different_threads() {
+    if std::env::var_os("LUNA_TEST_CHILD").is_none() {
+        let (passed, text) =
+            in_child("the_first_eval_and_a_script_module_can_start_on_different_threads");
+        assert!(passed, "{text}");
+        return;
+    }
+
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut app = eval_app();
+            start.wait();
+            let out = app
+                .invoke("script.eval", json!({ "code": "return 1" }))
+                .unwrap();
+            assert_eq!(out["value"], 1);
+        });
+        let mut app = app();
+        start.wait();
+        script(&mut app, "t.start", "", "export function load() {}").unwrap();
+        assert_eq!(state(&app, "t.start"), Some(luna_app::ModuleState::Enabled));
+    });
+}
+
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+#[test]
+fn a_first_eval_with_little_stack_left_leaves_v8_ready_for_the_next_call() {
+    if std::env::var_os("LUNA_TEST_CHILD").is_none() {
+        let (passed, text) =
+            in_child("a_first_eval_with_little_stack_left_leaves_v8_ready_for_the_next_call");
+        assert!(passed, "{text}");
+        return;
+    }
+
+    #[inline(never)]
+    fn use_stack<T>(f: impl FnOnce() -> T) -> T {
+        let mut bytes = [0; 4096];
+        let bytes = std::hint::black_box(&mut bytes);
+        let result = if luna_js_rt::stack_left().unwrap() > 160 << 10 {
+            use_stack(f)
+        } else {
+            f()
+        };
+        std::hint::black_box(bytes);
+        result
+    }
+
+    let worker = std::thread::Builder::new()
+        .stack_size(768 << 10)
+        .spawn(|| {
+            let mut app = eval_app();
+            let first = use_stack(|| app.invoke("script.eval", json!({ "code": "return 1" })));
+            match first {
+                Ok(result) => assert_eq!(result["value"], 1),
+                Err(error) => assert!(
+                    error.message().contains("Maximum call stack size exceeded"),
+                    "{error}"
+                ),
+            }
+
+            let next = app
+                .invoke("script.eval", json!({ "code": "return 2" }))
+                .unwrap();
+            assert_eq!(next["value"], 2);
+            script(&mut app, "t.start", "", "export function load() {}").unwrap();
+            assert_eq!(state(&app, "t.start"), Some(ModuleState::Enabled));
+        })
+        .unwrap();
+    worker.join().unwrap();
 }
 
 /// In the child: an eval of 1,000 nested brackets on a thread of 640 KiB, which has too

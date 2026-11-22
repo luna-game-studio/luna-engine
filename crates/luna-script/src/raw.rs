@@ -4,18 +4,19 @@
 
 use std::collections::HashMap;
 use std::marker::PhantomData;
-use std::sync::atomic::{AtomicPtr, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use luna_abi::status;
 use luna_app::{
-    Api, ApiDesc, ApiRegistry, App, Boundary, CapError, CapabilityDesc, ModuleContext, READ,
-    SystemAccess, WRITE,
+    Api, ApiDesc, ApiRegistry, App, Boundary, CapError, CapabilityDesc, InvokeRequest,
+    InvokeResult, ModuleContext, READ, SystemAccess, WRITE,
 };
 use luna_ecs::{
-    BlobId, ChannelId, Commands, ComponentFlags, ComponentId, EcsError, Entity, EventCursor,
-    FixedTime, Registry, Symbol, Time,
+    BlobId, ChannelId, Commands, Component, ComponentFlags, ComponentId, DeclaredAccess, EcsError,
+    Entity, EventCursor, FixedTime, Hierarchy, Registry, Symbol, Time, Touched,
 };
+use luna_logic::{TAGS_BLOB, Tags};
 use serde_json::{Value as Json, json};
 
 use crate::host::Host;
@@ -84,6 +85,11 @@ pub(crate) enum Scope<'a, 'c> {
     Read {
         registry: *const Registry,
         owned: &'a [ComponentId],
+    },
+    /// A trusted unload can submit cleanup calls to the App's dispatcher.
+    Unload {
+        registry: &'a Registry,
+        requests: &'a mut Vec<(String, Json)>,
     },
     /// A replica's evaluation and load: each registration returns what the module's own load
     /// got for the same call in the same order and registers nothing; other calls read `registry`.
@@ -160,7 +166,7 @@ pub(crate) struct Shared {
     pub(crate) rust: Mutex<Vec<u32>>,
     /// For a sandboxed module, the bytes the names it may still add to the Registry may take,
     /// shared with its replicas.
-    names: Option<Arc<AtomicUsize>>,
+    names: Option<Arc<Mutex<NameBudget>>>,
     /// Whether the module may compile strings with a function constructor.
     pub(crate) strings: bool,
     /// The `luna.i18n` language the module's load saw, which its replicas' loads see.
@@ -179,7 +185,7 @@ impl Shared {
             module: module.to_string(),
             invoke,
             strings,
-            names: sandboxed.then(|| Arc::new(AtomicUsize::new(NAME_BYTES))),
+            names: sandboxed.then(|| Arc::new(Mutex::new(NameBudget::new()))),
             ..Shared::default()
         }
     }
@@ -207,38 +213,49 @@ impl Shared {
         }
     }
 
-    /// The bytes the names the module added since the last call take, for its engine to
-    /// charge.
-    /// Lets `name` into the Registry that `sc` changes, where it adds `size` of that Registry:
-    /// refused past [`MAX_NAME`] bytes, and for a sandboxed module past what is left of its
-    /// [`NAME_BYTES`]. What it adds is kept for the engine to charge.
-    fn name(
-        &self,
-        sc: &mut Scope,
-        name: &str,
-        size: impl FnOnce(&Registry) -> usize,
-    ) -> Result<(), Fail> {
-        if name.len() > MAX_NAME {
-            let why = format!("a name is at most {MAX_NAME} bytes, and is {}", name.len());
-            return Err((status::INVALID, why));
-        }
-        if !matches!(sc, Scope::Load { .. } | Scope::Invoke { .. }) {
-            return Ok(());
-        }
-        let size = size(sc.reader());
-        if let Some(left) = &self.names {
-            let room = left.try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
-                left.checked_sub(size)
-            });
-            if room.is_err() {
-                let why = format!(
-                    "the names the module added to the Registry would take more than {} KiB",
-                    NAME_BYTES / 1024
-                );
-                return Err((status::LIMIT, why));
-            }
+    /// Charges a blob name that will be registered by this call.
+    fn blob_name(&self, sc: &mut Scope, name: &str) -> Result<(), Fail> {
+        valid_name(name)?;
+        if let Some(budget) = &self.names
+            && matches!(sc, Scope::Load { .. } | Scope::Invoke { .. })
+            && sc.reader().blob_id(name).is_none()
+        {
+            budget.lock().unwrap().take(luna_ecs::name_size(name))?;
         }
         Ok(())
+    }
+
+    /// Charges a symbol that the next operation interns immediately.
+    fn intern_name(&self, sc: &mut Scope, name: &str) -> Result<(), Fail> {
+        valid_name(name)?;
+        if let Some(budget) = &self.names
+            && matches!(sc, Scope::Load { .. } | Scope::Invoke { .. })
+            && !sc.is_tooling()
+        {
+            let registry = sc.reader();
+            NameReservation::new(budget, registry, name)?.commit(registry);
+        }
+        Ok(())
+    }
+
+    fn record_symbol(&self, sc: &mut Scope, name: &str) -> Result<f64, Fail> {
+        valid_name(name)?;
+        if let Some(symbol) = sc.reader().symbol(name) {
+            return Ok(f64::from(symbol.0));
+        }
+        let what = "writing a symbol name";
+        if let Some(symbol) = sc.cmds(what)?.pending_symbol(name) {
+            return Ok(f64::from(symbol.0));
+        }
+        let before_intern = if let Some(budget) = &self.names {
+            let reservation = NameReservation::new(budget, sc.reader(), name)?;
+            Some(Box::new(move |registry: &Registry| reservation.commit(registry)) as Box<_>)
+        } else {
+            None
+        };
+        Ok(f64::from(
+            sc.cmds(what)?.intern_when_applied(name, before_intern).0,
+        ))
     }
 
     /// The state of a replica of the same module: the same module name, grants and tables.
@@ -314,6 +331,7 @@ impl Scope<'_, '_> {
     pub(crate) fn reader(&mut self) -> &Registry {
         match self {
             Scope::Load { ctx, .. } => ctx.registry(),
+            Scope::Unload { registry, .. } => registry,
             // SAFETY: see `Scope::Chunk::registry`; an API entry's Registry is shared the same way,
             // and an invoke owns the Registry.
             Scope::Chunk { registry, .. } | Scope::Read { registry, .. } => unsafe { &**registry },
@@ -329,14 +347,41 @@ impl Scope<'_, '_> {
             Scope::Load { ctx, .. } => Ok(ctx.registry()),
             // SAFETY: the invoke owns the Registry while the script runs.
             Scope::Invoke { registry, .. } => Ok(unsafe { &mut **registry }),
-            Scope::Chunk { .. } | Scope::Read { .. } | Scope::Replay { .. } => Err(phase(what)),
+            Scope::Chunk { .. }
+            | Scope::Read { .. }
+            | Scope::Replay { .. }
+            | Scope::Unload { .. } => Err(phase(what)),
+        }
+    }
+
+    fn is_tooling(&self) -> bool {
+        match self {
+            Scope::Load { ctx, .. } => ctx.manifest().tooling,
+            Scope::Chunk { access, .. } => access.is_tooling(),
+            Scope::Invoke { boundary, .. } => boundary.is_some_and(Boundary::is_tooling),
+            Scope::Read { .. } | Scope::Replay { .. } | Scope::Unload { .. } => false,
         }
     }
 
     pub(crate) fn cmds(&mut self, what: &str) -> Result<&mut Commands, Fail> {
+        if self.is_tooling() {
+            return Err(self.deny((
+                status::DENIED,
+                format!("a tooling module can use {what} only through an invocation"),
+            )));
+        }
+        self.command_buffer(what)
+    }
+
+    /// The command buffer after a send has checked its channel.
+    fn command_buffer(&mut self, what: &str) -> Result<&mut Commands, Fail> {
         match self {
+            Scope::Chunk { access, .. } if access.reads_all() => Err(phase(what)),
             Scope::Chunk { cmds, .. } | Scope::Invoke { cmds, .. } => Ok(cmds),
-            Scope::Load { .. } | Scope::Read { .. } | Scope::Replay { .. } => Err(phase(what)),
+            Scope::Load { .. }
+            | Scope::Read { .. }
+            | Scope::Replay { .. }
+            | Scope::Unload { .. } => Err(phase(what)),
         }
     }
 
@@ -374,9 +419,10 @@ impl Scope<'_, '_> {
                 }
                 Ok(d.size as usize)
             }
-            Scope::Load { .. } | Scope::Read { .. } | Scope::Replay { .. } => {
-                Err(phase("a command"))
-            }
+            Scope::Load { .. }
+            | Scope::Read { .. }
+            | Scope::Replay { .. }
+            | Scope::Unload { .. } => Err(phase("a command")),
         }
     }
 
@@ -419,6 +465,7 @@ impl Scope<'_, '_> {
             return Err(phase("component()"));
         };
         let d = luna_app::reflect::parse_descriptor(&parse(json)?).map_err(|e| invalid(e.0))?;
+        let tooling = ctx.manifest().tooling;
         let registry = ctx.registry();
         let existing = registry.component_id_by_name(&d.name);
         // A component the Rust part registered is the TypeScript's too when its layout is:
@@ -439,10 +486,11 @@ impl Scope<'_, '_> {
             }
             return Ok(f64::from(id.0));
         }
-        let id = match (existing, pending) {
+        let migrate = existing.filter(|id| !tooling && owned.contains(id));
+        let id = match (migrate, pending) {
             // The module's own component migrates its rows by field name to a new layout, once
             // both parts declared theirs.
-            (Some(id), Some(pending)) if owned.contains(&id) => {
+            (Some(id), Some(pending)) => {
                 pending.retain(|p| p.name != d.name);
                 let same = registry
                     .component_desc(id)
@@ -452,7 +500,7 @@ impl Scope<'_, '_> {
                 }
                 Ok(id)
             }
-            (Some(id), None) if owned.contains(&id) => registry.migrate_component(d),
+            (Some(_), None) => registry.migrate_component(d),
             _ => registry.register_dynamic(d),
         }
         .map_err(ecs)?;
@@ -483,7 +531,9 @@ impl Scope<'_, '_> {
     }
 
     pub(crate) fn blob_id(&mut self, name: &str) -> Result<f64, Fail> {
-        if let Scope::Chunk { .. } | Scope::Read { .. } = self {
+        if matches!(self, Scope::Chunk { .. } | Scope::Read { .. })
+            || (self.is_tooling() && !matches!(self, Scope::Load { .. }))
+        {
             let id = self.reader().blob_id(name);
             let id = id.ok_or_else(|| (status::NOT_FOUND, format!("no blob named `{name}`")))?;
             return Ok(f64::from(id.0));
@@ -492,17 +542,24 @@ impl Scope<'_, '_> {
     }
 
     pub(crate) fn singleton(&mut self, name: &str) -> Result<f64, Fail> {
-        let e = match self {
-            Scope::Chunk { .. } | Scope::Read { .. } => self
-                .reader()
+        let e = if self.is_tooling() || matches!(self, Scope::Chunk { .. } | Scope::Read { .. }) {
+            self.reader()
                 .find_singleton(name)
-                .ok_or_else(|| (status::NOT_FOUND, format!("no singleton named `{name}`")))?,
-            _ => self.registry("singleton()")?.singleton(name),
+                .ok_or_else(|| (status::NOT_FOUND, format!("no singleton named `{name}`")))?
+        } else {
+            self.registry("singleton()")?.singleton(name)
         };
         Ok(e.to_bits() as f64)
     }
 
     pub(crate) fn symbol_intern(&mut self, name: &str) -> Result<f64, Fail> {
+        if self.is_tooling() {
+            let symbol = self
+                .reader()
+                .symbol(name)
+                .ok_or_else(|| (status::NOT_FOUND, format!("no symbol named `{name}`")))?;
+            return Ok(f64::from(symbol.0));
+        }
         Ok(f64::from(self.registry("symbol()")?.intern(name).0))
     }
 
@@ -537,21 +594,62 @@ impl Scope<'_, '_> {
             return Err(phase("system()"));
         };
         let mut v = parse(json)?;
+        let mut desc = luna_app::parse_system(ctx.registry(), &v).map_err(invalid)?;
+        if desc.reads_all
+            && (desc.query != luna_ecs::QueryDesc::default()
+                || !desc.writes.is_empty()
+                || !desc.blob_writes.is_empty()
+                || !desc.sends.is_empty()
+                || desc.parallel
+                || rust.is_some())
+        {
+            return Err(invalid(
+                "readsAll systems have no query, writes, sends or parallel chunks",
+            ));
+        }
         let compiled = match rust {
             Some(r) => Some(r),
+            None if desc.reads_all => None,
             None => compiled(host, ctx.registry(), &mut v)?,
         };
-        let mut desc = luna_app::parse_system(ctx.registry(), &v).map_err(invalid)?;
+        if host.shared.invoke.is_none()
+            && !desc.parallel
+            && index != u32::MAX
+            && let Some(ch) = ctx.registry().channel_id(InvokeRequest::NAME)
+            && !desc.sends.contains(&ch)
+        {
+            // Trusted system callbacks can queue an invocation through their command buffer.
+            desc.sends.push(ch);
+        }
         ctx.check_declaration(&desc, owned)
             .map_err(|e| (status::DENIED, e.to_string()))?;
         // The chunk's `dt` and `step` come from the clocks on the `luna.core` singleton.
         let registry = ctx.registry();
+        if let (Some(tags), Some(blob)) =
+            (registry.component_id::<Tags>(), registry.blob_id(TAGS_BLOB))
+        {
+            for (id, mode) in DeclaredAccess::of(&desc).components {
+                if id == tags {
+                    let blobs = if mode == Touched::Read {
+                        &mut desc.blob_reads
+                    } else {
+                        &mut desc.blob_writes
+                    };
+                    if !blobs.contains(&blob) {
+                        blobs.push(blob);
+                    }
+                }
+            }
+        }
         let clocks = [
             registry.component_id::<Time>(),
             registry.component_id::<FixedTime>(),
         ];
         desc.reads.extend(clocks.into_iter().flatten());
-        let mut system = crate::host::ScriptSystem::new(host.clone(), index, registry, &desc);
+        let access = ctx.system_access(&desc);
+        let registry = ctx.registry();
+        let mut system =
+            crate::host::ScriptSystem::new(host.clone(), index, registry, &desc, access);
         system.compiled = compiled;
         ctx.system(desc, move |w, q: &mut luna_ecs::QueryState| {
             system.run(w, q)
@@ -680,6 +778,7 @@ impl Scope<'_, '_> {
         input: &[u8],
         output: &mut [u8],
     ) -> Result<f64, Fail> {
+        let tooling = self.is_tooling();
         let taken;
         let apis = match self {
             Scope::Invoke { eval: Some(e), .. } => {
@@ -698,9 +797,14 @@ impl Scope<'_, '_> {
             }
             // SAFETY: the invoke owns the Registry while the script runs.
             Scope::Invoke { registry, .. } => ApiRegistry::Exclusive(unsafe { &mut **registry }),
-            Scope::Load { .. } | Scope::Replay { .. } => {
-                return Err(phase("an API call during load"));
+            Scope::Load { .. } | Scope::Replay { .. } | Scope::Unload { .. } => {
+                return Err(phase("an API call during load or unload"));
             }
+        };
+        let registry = if tooling {
+            ApiRegistry::Chunk(registry.read())
+        } else {
+            registry
         };
         let s = api.call_raw(entry, registry, input, output);
         if s >= 0 {
@@ -721,6 +825,14 @@ impl Scope<'_, '_> {
         Err((s, why))
     }
 
+    fn invocation_origin(&self) -> Option<&str> {
+        let Scope::Invoke { app, .. } = self else {
+            return None;
+        };
+        // SAFETY: the outer invocation holds the App until the scope returns.
+        unsafe { app.as_ref() }.and_then(App::invocation_origin)
+    }
+
     /// Runs capability `id` with `args` now and returns its JSON result.
     fn invoke(&mut self, areas: Option<&[String]>, id: &str, args: &str) -> Result<String, Fail> {
         let Scope::Invoke { app, .. } = self else {
@@ -730,12 +842,14 @@ impl Scope<'_, '_> {
         // pointer of this scope stays valid through the nested invocation.
         let app = unsafe { app.as_mut() }.ok_or_else(|| phase("cx.invoke() in an API entry"))?;
         let args = parse(args)?;
-        let result = match areas {
-            Some(areas) => app.invoke_for_sandboxed_script(id, args, areas),
-            None => app.invoke_for_scripts(id, args),
-        }
-        .map_err(cap)?;
-        Ok(result.to_string())
+        let response = match app.invoke_from_script(id, args, areas) {
+            Ok(value) => json!({ "value": value }),
+            Err(CapError::InvocationRefused(error)) => {
+                json!({ "refused": { "status": error.status(), "message": error.message() } })
+            }
+            Err(error) => return Err(cap(error)),
+        };
+        Ok(response.to_string())
     }
 
     /// Runs `n` frames of a test's App, or with `fixed` `n` fixed steps.
@@ -766,32 +880,38 @@ impl Scope<'_, '_> {
         Ok(0.0)
     }
 
-    /// Copies entity `e`'s component `id` into `out`, the runtime's record of its layout.
-    pub(crate) fn read_component(&mut self, e: f64, id: u32, out: &mut [u8]) -> Result<f64, Fail> {
-        let e = entity(e)?;
+    fn readable(&mut self, id: ComponentId) -> Result<(), Fail> {
         match self {
-            Scope::Chunk { access, .. } => {
-                access.component(id, READ).map_err(|s| {
+            Scope::Chunk { access, .. } if !access.reads_all() => {
+                access.component(id.0, READ).map_err(|s| {
                     let fail = (
                         s,
-                        format!("the system does not declare reading component {id}"),
+                        format!("the system does not declare reading component {}", id.0),
                     );
                     self.deny(fail)
                 })?;
             }
-            Scope::Read { owned, .. } if !owned.contains(&ComponentId(id)) => {
+            Scope::Read { owned, .. } if !owned.contains(&id) => {
                 return Err((
                     status::DENIED,
                     format!(
                         "a chunk API entry reads only components its module created, not \
-                         component {id}"
+                         component {}",
+                        id.0
                     ),
                 ));
             }
             _ => {}
         }
-        let registry = self.reader();
+        Ok(())
+    }
+
+    /// Copies entity `e`'s component `id` into `out`, the runtime's record of its layout.
+    pub(crate) fn read_component(&mut self, e: f64, id: u32, out: &mut [u8]) -> Result<f64, Fail> {
+        let e = entity(e)?;
         let id = ComponentId(id);
+        self.readable(id)?;
+        let registry = self.reader();
         let size = registry
             .component_desc(id)
             .ok_or_else(|| (status::NOT_FOUND, format!("no component {}", id.0)))?
@@ -811,9 +931,31 @@ impl Scope<'_, '_> {
         Ok(0.0)
     }
 
-    /// The events of `channel` from `since` on, if the call may read them.
-    pub(crate) fn read_events(&mut self, channel: u32, since: f64) -> Result<Events, Fail> {
-        if let Scope::Chunk { access, .. } = self {
+    pub(crate) fn has_tag(&mut self, e: f64, name: &str) -> Result<f64, Fail> {
+        let e = entity(e)?;
+        let Some(id) = self.reader().component_id::<Tags>() else {
+            return Ok(0.0);
+        };
+        self.readable(id)?;
+        let registry = self.reader();
+        Ok(f64::from(u8::from(
+            registry
+                .symbol(name)
+                .is_some_and(|tag| luna_logic::has_tag(registry, e, tag)),
+        )))
+    }
+
+    fn hierarchy(&mut self) -> Result<&Registry, Fail> {
+        let id = self.reader().component_id::<Hierarchy>().unwrap();
+        self.readable(id)?;
+        Ok(self.reader())
+    }
+
+    /// The events of `channel` from `since` on, or from the last exact restore.
+    pub(crate) fn read_events(&mut self, channel: u32, since: Option<f64>) -> Result<Events, Fail> {
+        if let Scope::Chunk { access, .. } = self
+            && !access.reads_all()
+        {
             let r = access.channel(channel, READ).map_err(|s| {
                 (
                     s,
@@ -822,7 +964,9 @@ impl Scope<'_, '_> {
             });
             self.checked(r)?;
         }
-        if !(since >= 0.0 && since.fract() == 0.0) {
+        if let Some(since) = since
+            && !(since >= 0.0 && since.fract() == 0.0)
+        {
             return Err(invalid(format!("{since} is not an event cursor")));
         }
         let registry = self.reader();
@@ -832,9 +976,12 @@ impl Scope<'_, '_> {
             .ok_or_else(|| (status::NOT_FOUND, format!("no channel {channel}")))?
             .record
             .size;
-        let mut cursor = EventCursor {
-            channel: ch,
-            next: since as u64,
+        let mut cursor = match since {
+            Some(since) => EventCursor {
+                channel: ch,
+                next: since as u64,
+            },
+            None => registry.restored_channel_cursor(ch),
         };
         let events = match registry.read_events(&mut cursor) {
             Ok(events) => events,
@@ -871,7 +1018,9 @@ impl Scope<'_, '_> {
     /// A copy of entity `e`'s blob, if the call may read it.
     pub(crate) fn read_blob(&mut self, e: f64, blob: u32) -> Result<Vec<u8>, Fail> {
         let e = entity(e)?;
-        if let Scope::Chunk { access, .. } = self {
+        if let Scope::Chunk { access, .. } = self
+            && !access.reads_all()
+        {
             let r = access.blob(blob, READ).map_err(|s| {
                 (
                     s,
@@ -913,18 +1062,51 @@ impl Scope<'_, '_> {
 
     /// The entities that have every component of `ids`, as entity bits.
     fn query(&mut self, ids: &[u32]) -> Result<Vec<f64>, Fail> {
-        let registry = self.registry("luna.registry.query()")?;
+        let registry = self.read_all_registry("registry.query()")?;
         let with = ids.iter().map(|&id| ComponentId(id)).collect();
-        let desc = luna_ecs::QueryDesc {
-            with,
-            ..Default::default()
+        let rows = registry.entities_with(with).map_err(ecs)?;
+        Ok(rows.map(|e| e.to_bits() as f64).collect())
+    }
+
+    fn read_all_registry(&mut self, what: &str) -> Result<&Registry, Fail> {
+        match self {
+            Scope::Chunk { access, .. } if access.reads_all() => Ok(self.reader()),
+            Scope::Invoke { eval: Some(_), .. } => Ok(self.reader()),
+            _ => Err(phase(what)),
+        }
+    }
+
+    fn components(&mut self, e: f64) -> Result<String, Fail> {
+        let e = entity(e)?;
+        let registry = self.read_all_registry("registry.components()")?;
+        let names: Vec<_> = registry
+            .component_ids(e)
+            .iter()
+            .filter_map(|&id| registry.component_desc(id).map(|d| &d.name))
+            .collect();
+        Ok(json!(names).to_string())
+    }
+
+    fn describe_handle(&mut self, name: &str, channel: bool) -> Result<String, Fail> {
+        let registry = if channel {
+            self.reader()
+        } else {
+            self.read_all_registry("registry.handle()")?
         };
-        let mut q = registry.query_dynamic(desc).map_err(ecs)?;
-        let mut out = Vec::new();
-        q.for_each_chunk_raw(registry, |c| {
-            out.extend(c.entities[..c.len].iter().map(|e| e.to_bits() as f64))
-        });
-        Ok(out)
+        let found = if channel {
+            registry
+                .channel_id(name)
+                .and_then(|id| registry.channel_desc(id).map(|d| (id.0, &d.record)))
+        } else {
+            registry
+                .component_id_by_name(name)
+                .and_then(|id| registry.component_desc(id).map(|d| (id.0, d)))
+        };
+        let (id, desc) = found.ok_or_else(|| {
+            let kind = if channel { "channel" } else { "component" };
+            (status::NOT_FOUND, format!("no {kind} named `{name}`"))
+        })?;
+        Ok(json!([id, luna_app::reflect::describe(desc)]).to_string())
     }
 
     pub(crate) fn insert(&mut self, e: f64, id: u32, bytes: &[u8]) -> Result<f64, Fail> {
@@ -935,6 +1117,35 @@ impl Scope<'_, '_> {
         }
         self.cmds("insert")?
             .insert_raw(e, &[(ComponentId(id), bytes)]);
+        Ok(0.0)
+    }
+
+    pub(crate) fn set(
+        &mut self,
+        e: f64,
+        id: u32,
+        fields: &[u32],
+        bytes: &[u8],
+    ) -> Result<f64, Fail> {
+        let e = entity(e)?;
+        let size = self.writable(id);
+        if self.checked(size)? != bytes.len() {
+            return Err(invalid("set: the bytes are not the component's size"));
+        }
+        let immediate = matches!(self, Scope::Invoke { eval: Some(_), .. });
+        let id = ComponentId(id);
+        let registry = self.reader();
+        let desc = registry.component_desc(id).unwrap();
+        if fields.iter().any(|&i| i as usize >= desc.fields.len()) {
+            return Err(invalid("set: a field is outside the component"));
+        }
+        if immediate && registry.get_raw(e, id).is_none() {
+            return Err((
+                status::NOT_FOUND,
+                format!("entity {} has no component {}", e.to_bits(), desc.name),
+            ));
+        }
+        self.cmds("set")?.set_raw(e, id, bytes, fields);
         Ok(0.0)
     }
 
@@ -992,7 +1203,10 @@ impl Scope<'_, '_> {
                     None => Ok((d.record.size, d.payload_bytes)),
                 }
             }
-            Scope::Load { .. } | Scope::Read { .. } | Scope::Replay { .. } => Err(phase("send")),
+            Scope::Load { .. }
+            | Scope::Read { .. }
+            | Scope::Replay { .. }
+            | Scope::Unload { .. } => Err(phase("send")),
         };
         let (size, max) = self.checked(bounds)?;
         if size as usize != record.len() || payload.len() > max as usize {
@@ -1000,8 +1214,72 @@ impl Scope<'_, '_> {
                 "send: a record of {size} bytes and at most {max} payload bytes"
             )));
         }
-        self.cmds("send")?.send_event(ch, record, payload);
+        self.command_buffer("send")?.send_event(ch, record, payload);
         Ok(0.0)
+    }
+
+    fn queue_invoke(
+        &mut self,
+        payload: &str,
+        sandboxed: bool,
+        module: &str,
+    ) -> Result<String, Fail> {
+        if let Scope::Unload { registry, requests } = self {
+            if sandboxed || registry.blocked_event_channel().is_some() {
+                return Err((
+                    status::DENIED,
+                    "an unload invocation requires a trusted caller".into(),
+                ));
+            }
+            let request = parse(payload)?;
+            let id = request["id"]
+                .as_str()
+                .ok_or_else(|| invalid("cx.invoke() needs a capability id"))?;
+            requests.push((id.to_owned(), request["args"].clone()));
+            return Ok("0".into());
+        }
+        let Scope::Chunk { access, .. } = self else {
+            return Err(phase("cx.invoke()"));
+        };
+        let access = *access;
+        if access.parallel() {
+            return Err(phase("cx.invoke() in a parallel system"));
+        }
+        let registry = self.reader();
+        let ch = registry.channel_id(InvokeRequest::NAME).ok_or_else(|| {
+            (
+                status::NOT_FOUND,
+                "the invoke request channel is missing".into(),
+            )
+        })?;
+        if sandboxed || registry.blocked_event_channel() == Some(ch) {
+            return Err(self.deny((
+                status::DENIED,
+                format!("`{}` is reserved for trusted callers", InvokeRequest::NAME),
+            )));
+        }
+        let (_, max) = access
+            .channel(ch.0, WRITE)
+            .map_err(|code| (code, "this system cannot queue invocations".into()))?;
+        let request = parse(payload)?;
+        let payload = json!({
+            "id": request["id"],
+            "args": request["args"],
+            "origin": module,
+        })
+        .to_string();
+        if payload.len() > max as usize {
+            return Err((
+                status::LIMIT,
+                format!("invoke arguments exceed {max} bytes"),
+            ));
+        }
+        let tag = luna_app::next_invoke_tag(registry).map_err(cap)?;
+        let Scope::Chunk { cmds, .. } = self else {
+            unreachable!();
+        };
+        cmds.send_event(ch, &tag.to_ne_bytes(), payload.as_bytes());
+        Ok(tag.to_string())
     }
 
     /// Sends the first `count` records of `records`, back to back, to `channel` without payload.
@@ -1021,7 +1299,7 @@ impl Scope<'_, '_> {
         }
         // The first send checks the declaration and the record's size for all of them.
         self.events_send(channel, &records[..size], &[])?;
-        let cmds = self.cmds("send")?;
+        let cmds = self.command_buffer("send")?;
         for r in 1..n {
             cmds.send_event(ChannelId(channel), &records[r * size..(r + 1) * size], &[]);
         }
@@ -1215,7 +1493,9 @@ impl Scope<'_, '_> {
                 let registry = unsafe { &**registry };
                 return luna_i18n::request_language(registry, cmds, tag).map_err(lang);
             }
-            Scope::Read { .. } | Scope::Replay { .. } => return Err(phase("i18n.setLanguage()")),
+            Scope::Read { .. } | Scope::Replay { .. } | Scope::Unload { .. } => {
+                return Err(phase("i18n.setLanguage()"));
+            }
         }
         luna_i18n::reached(self.reader(), tag).map_err(lang)
     }
@@ -1242,8 +1522,10 @@ pub(crate) enum Raw {
     RegisterComponent,
     RegisterChannel,
     BlobId,
+    FindBlob,
     Singleton,
     SymbolIntern,
+    RecordSymbol,
     SymbolName,
     RegisterSystem,
     RegisterCapability,
@@ -1251,18 +1533,28 @@ pub(crate) enum Raw {
     UseApi,
     ApiCall,
     InvokeCapability,
+    InvocationOrigin,
+    QueueInvoke,
     Step,
     Violation,
     ReadComponent,
     ReadEvents,
     ReadBlob,
+    Components,
+    DescribeHandle,
     Spawn,
     Insert,
+    Set,
     Remove,
     Query,
     Despawn,
     Attach,
     Detach,
+    HasTag,
+    AddTag,
+    RemoveTag,
+    Children,
+    Parent,
     SetBlob,
     EventsSend,
     SendEvents,
@@ -1275,6 +1567,8 @@ pub(crate) enum Raw {
     I18nLanguage,
     I18nLanguages,
     I18nSetLanguage,
+    RestoreRevision,
+    InvocationResultFits,
 }
 
 /// A raw function as an engine binds it: `raw.<name>(args)` in the runtime.
@@ -1290,9 +1584,112 @@ pub(crate) struct RawFn {
 /// The longest name `symbol()`, `singleton()` and `blob()` take, in bytes.
 const MAX_NAME: usize = 1024;
 
+fn valid_name(name: &str) -> Result<(), Fail> {
+    if name.len() > MAX_NAME {
+        let why = format!("a name is at most {MAX_NAME} bytes, and is {}", name.len());
+        return Err(invalid(why));
+    }
+    Ok(())
+}
+
 /// What the names a sandboxed module adds to the Registry may take of it, by
 /// [`luna_ecs::name_size`]: the Registry keeps them for good.
 pub(crate) const NAME_BYTES: usize = 1 << 20;
+
+struct NameBudget {
+    left: usize,
+    pending: HashMap<String, usize>,
+}
+
+impl NameBudget {
+    fn new() -> Self {
+        Self {
+            left: NAME_BYTES,
+            pending: HashMap::new(),
+        }
+    }
+
+    fn take(&mut self, size: usize) -> Result<(), Fail> {
+        self.left = self.left.checked_sub(size).ok_or_else(|| {
+            (
+                status::LIMIT,
+                format!(
+                    "the names the module added to the Registry would take more than {} KiB",
+                    NAME_BYTES / 1024
+                ),
+            )
+        })?;
+        Ok(())
+    }
+}
+
+/// Counts newly required names once across deferred writes, even when they share a prefix
+/// or run in separate chunks. Applying deducts the bytes actually added. Dropping a buffer
+/// releases its pending names.
+struct NameReservation {
+    budget: Arc<Mutex<NameBudget>>,
+    name: String,
+    count: usize,
+}
+
+fn parts_of_name(name: &str) -> impl Iterator<Item = &str> + Clone {
+    std::iter::successors(Some(name), |n| n.rsplit_once('.').map(|(p, _)| p))
+}
+
+impl NameReservation {
+    fn new(budget: &Arc<Mutex<NameBudget>>, registry: &Registry, name: &str) -> Result<Self, Fail> {
+        let names = parts_of_name(name).take_while(|n| registry.symbol(n).is_none());
+        let mut state = budget.lock().unwrap();
+        let size = names
+            .clone()
+            .filter(|n| !state.pending.contains_key(*n))
+            .map(luna_ecs::name_size)
+            .sum();
+        state.take(size)?;
+        let mut count = 0;
+        for name in names {
+            if let Some(users) = state.pending.get_mut(name) {
+                *users += 1;
+            } else {
+                state.pending.insert(name.to_owned(), 1);
+            }
+            count += 1;
+        }
+        Ok(Self {
+            budget: budget.clone(),
+            name: name.to_owned(),
+            count,
+        })
+    }
+
+    fn commit(mut self, registry: &Registry) {
+        let mut state = self.budget.lock().unwrap();
+        for name in parts_of_name(&self.name).take(self.count) {
+            if state.pending.remove(name).is_some() && registry.symbol(name).is_some() {
+                state.left += luna_ecs::name_size(name);
+            }
+        }
+        self.count = 0;
+    }
+}
+
+impl Drop for NameReservation {
+    fn drop(&mut self) {
+        if self.count == 0 {
+            return;
+        }
+        let mut state = self.budget.lock().unwrap();
+        for name in parts_of_name(&self.name).take(self.count) {
+            if let Some(users) = state.pending.get_mut(name) {
+                *users -= 1;
+                if *users == 0 {
+                    state.pending.remove(name);
+                    state.left += luna_ecs::name_size(name);
+                }
+            }
+        }
+    }
+}
 
 const fn f(name: &'static str, raw: Raw, args: &'static [Kind]) -> RawFn {
     RawFn {
@@ -1316,8 +1713,10 @@ pub(crate) const RAW: &[RawFn] = &[
     f("register_component", Raw::RegisterComponent, &[Text]),
     f("register_channel", Raw::RegisterChannel, &[Text]),
     f("blob_id", Raw::BlobId, &[Text]),
+    f("find_blob", Raw::FindBlob, &[Text]),
     f("singleton", Raw::Singleton, &[Text]),
     f("symbol_intern", Raw::SymbolIntern, &[Text]),
+    f("record_symbol", Raw::RecordSymbol, &[Text]),
     f("symbol_name", Raw::SymbolName, &[Num]),
     f("register_system", Raw::RegisterSystem, &[Text, Num]),
     f("register_capability", Raw::RegisterCapability, &[Text, Num]),
@@ -1325,18 +1724,28 @@ pub(crate) const RAW: &[RawFn] = &[
     f("use_api", Raw::UseApi, &[Text]),
     f("api_call", Raw::ApiCall, &[Num, Num, Bytes, Bytes]),
     f("invoke_capability", Raw::InvokeCapability, &[Text, Text]),
+    f("invocation_origin", Raw::InvocationOrigin, &[]),
+    f("queue_invoke", Raw::QueueInvoke, &[Text]),
     f("step", Raw::Step, &[Num, Num]),
     f("violation", Raw::Violation, &[Text]),
     f("read_component", Raw::ReadComponent, &[Num, Num, Bytes]),
-    f("read_events", Raw::ReadEvents, &[Num, Num]),
+    f("read_events", Raw::ReadEvents, &[Num, Num, Num]),
     f("read_blob", Raw::ReadBlob, &[Num, Num]),
+    f("components", Raw::Components, &[Num]),
+    f("describe_handle", Raw::DescribeHandle, &[Text, Num]),
     f("spawn", Raw::Spawn, &[Ids, Bytes]),
     f("insert", Raw::Insert, &[Num, Num, Bytes]),
+    f("set", Raw::Set, &[Num, Num, Ids, Bytes]),
     f("remove", Raw::Remove, &[Num, Num]),
     f("query", Raw::Query, &[Ids]),
     f("despawn", Raw::Despawn, &[Num]),
     f("attach", Raw::Attach, &[Num, Num, Num]),
     f("detach", Raw::Detach, &[Num]),
+    f("has_tag", Raw::HasTag, &[Num, Text]),
+    f("add_tag", Raw::AddTag, &[Num, Text]),
+    f("remove_tag", Raw::RemoveTag, &[Num, Text]),
+    f("children", Raw::Children, &[Num]),
+    f("parent", Raw::Parent, &[Num]),
     f("set_blob", Raw::SetBlob, &[Num, Num, Bytes]),
     f("events_send", Raw::EventsSend, &[Num, Bytes, Bytes]),
     f("send_events", Raw::SendEvents, &[Num, Bytes, Num]),
@@ -1353,6 +1762,8 @@ pub(crate) const RAW: &[RawFn] = &[
     f("i18n_language", Raw::I18nLanguage, &[]),
     f("i18n_languages", Raw::I18nLanguages, &[]),
     f("i18n_set_language", Raw::I18nSetLanguage, &[Text]),
+    f("restore_revision", Raw::RestoreRevision, &[]),
+    f("invocation_result_fits", Raw::InvocationResultFits, &[Text]),
 ];
 
 impl Shared {
@@ -1434,21 +1845,33 @@ impl Shared {
                 Ret::Undefined
             }
             Raw::RegisterComponent => num(&|sc| sc.register_component(a[0].text())),
+            Raw::Components => self.ret(|sc| sc.components(a[0].num()), Ret::Text),
+            Raw::DescribeHandle => self.ret(
+                |sc| sc.describe_handle(a[0].text(), a[1].u32() != 0),
+                Ret::Text,
+            ),
             Raw::RegisterChannel => num(&|sc| sc.register_channel(a[0].text())),
             Raw::BlobId => num(&|sc| {
                 let name = a[0].text();
-                let new = |r: &Registry| r.blob_id(name).map_or(luna_ecs::name_size(name), |_| 0);
-                self.name(sc, name, new)?;
+                self.blob_name(sc, name)?;
                 sc.blob_id(name)
             }),
+            Raw::FindBlob => num(&|sc| {
+                let name = a[0].text();
+                sc.read_all_registry("registry.blob()")?
+                    .blob_id(name)
+                    .map(|b| f64::from(b.0))
+                    .ok_or_else(|| (status::NOT_FOUND, format!("no blob named `{name}`")))
+            }),
             Raw::Singleton => num(&|sc| {
-                self.name(sc, a[0].text(), |r| r.intern_size(a[0].text()))?;
+                self.intern_name(sc, a[0].text())?;
                 sc.singleton(a[0].text())
             }),
             Raw::SymbolIntern => num(&|sc| {
-                self.name(sc, a[0].text(), |r| r.intern_size(a[0].text()))?;
+                self.intern_name(sc, a[0].text())?;
                 sc.symbol_intern(a[0].text())
             }),
+            Raw::RecordSymbol => num(&|sc| self.record_symbol(sc, a[0].text())),
             Raw::SymbolName => self.ret(|sc| sc.symbol_name(a[0].u32()), Ret::Text),
             Raw::RegisterSystem => num(&|sc| sc.register_system(a[0].text(), a[1].u32())),
             Raw::RegisterCapability => num(&|sc| sc.register_capability(a[0].text(), a[1].u32())),
@@ -1471,6 +1894,14 @@ impl Shared {
                     |sc: &mut Scope| sc.invoke(self.invoke.as_deref(), a[0].text(), a[1].text());
                 self.ret(r, Ret::Text)
             }
+            Raw::InvocationOrigin => self.ret(
+                |sc| Ok(sc.invocation_origin().map(str::to_owned)),
+                |origin| origin.map_or(Ret::Undefined, Ret::Text),
+            ),
+            Raw::QueueInvoke => self.ret(
+                |sc| sc.queue_invoke(a[0].text(), self.invoke.is_some(), &self.module),
+                Ret::Text,
+            ),
             Raw::Step => num(&|sc| sc.step(a[0].u32() == 1, a[1].u32())),
             Raw::Violation => {
                 let why = a[0].text().to_string();
@@ -1484,7 +1915,10 @@ impl Shared {
                 let (e, id, out) = (e.num(), id.u32(), out.get_mut());
                 Ret::Num(self.num(|sc| sc.read_component(e, id, out)))
             }
-            Raw::ReadEvents => self.ret(|sc| sc.read_events(a[0].u32(), a[1].num()), Ret::Events),
+            Raw::ReadEvents => self.ret(
+                |sc| sc.read_events(a[0].u32(), (a[2].num() == 0.0).then(|| a[1].num())),
+                Ret::Events,
+            ),
             Raw::ReadBlob => self.ret(|sc| sc.read_blob(a[0].num(), a[1].u32()), Ret::Bytes),
             Raw::Spawn => {
                 let ids = match &a[0] {
@@ -1494,6 +1928,12 @@ impl Shared {
                 num(&|sc| sc.spawn(ids, a[1].bytes()))
             }
             Raw::Insert => num(&|sc| sc.insert(a[0].num(), a[1].u32(), a[2].bytes())),
+            Raw::Set => {
+                let Arg::Ids(fields) = &a[2] else {
+                    return Ret::Num(f64::from(status::INVALID));
+                };
+                num(&|sc| sc.set(a[0].num(), a[1].u32(), fields, a[3].bytes()))
+            }
             Raw::Remove => num(&|sc| sc.remove(a[0].num(), a[1].u32())),
             Raw::Query => {
                 let ids = match &a[0] {
@@ -1520,6 +1960,51 @@ impl Shared {
                 let e = entity(a[0].num())?;
                 sc.cmds("detach")?.detach(e);
                 Ok(0.0)
+            }),
+            Raw::HasTag => num(&|sc| sc.has_tag(a[0].num(), a[1].text())),
+            Raw::AddTag | Raw::RemoveTag => num(&|sc| {
+                let e = entity(a[0].num())?;
+                let id = sc
+                    .reader()
+                    .component_id::<Tags>()
+                    .ok_or_else(|| (status::NOT_FOUND, "luna.logic is not loaded".into()))?;
+                let size = sc.writable(id.0);
+                sc.checked(size)?;
+                let name = a[1].text();
+                let add = matches!(raw, Raw::AddTag);
+                if add {
+                    self.record_symbol(sc, name)?;
+                }
+                let name = name.to_string();
+                sc.cmds(if add { "addTag" } else { "removeTag" })?
+                    .edit(e, move |registry, e| {
+                        if let Some(tag) = registry.symbol(&name) {
+                            if add {
+                                luna_logic::add_tag(registry, e, tag);
+                            } else {
+                                luna_logic::remove_tag(registry, e, tag);
+                            }
+                        }
+                    });
+                Ok(0.0)
+            }),
+            Raw::Children => self.ret(
+                |sc| {
+                    let e = entity(a[0].num())?;
+                    Ok(sc
+                        .hierarchy()?
+                        .children(e)
+                        .flat_map(|e| (e.to_bits() as f64).to_ne_bytes())
+                        .collect())
+                },
+                Ret::Bytes,
+            ),
+            Raw::Parent => num(&|sc| {
+                let e = entity(a[0].num())?;
+                Ok(sc
+                    .hierarchy()?
+                    .parent(e)
+                    .map_or(0.0, |p| p.to_bits() as f64))
             }),
             Raw::SetBlob => num(&|sc| sc.set_blob(a[0].num(), a[1].u32(), a[2].bytes())),
             Raw::EventsSend => num(&|sc| sc.events_send(a[0].u32(), a[1].bytes(), a[2].bytes())),
@@ -1572,6 +2057,20 @@ impl Shared {
                 Ret::Text,
             ),
             Raw::I18nSetLanguage => self.ret(|sc| sc.i18n_set_language(a[0].text()), Ret::Text),
+            Raw::RestoreRevision => self.ret(
+                |sc| Ok(sc.reader().restore_revision().to_string()),
+                Ret::Text,
+            ),
+            Raw::InvocationResultFits => num(&|sc| {
+                let registry = sc.reader();
+                let limit = registry
+                    .channel_id(InvokeResult::NAME)
+                    .and_then(|id| registry.channel_desc(id))
+                    .ok_or_else(|| phase("invocationResultFits()"))?
+                    .payload_bytes as usize;
+                let result = parse(a[0].text())?;
+                Ok(f64::from(u8::from(result.to_string().len() <= limit)))
+            }),
         }
     }
 

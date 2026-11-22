@@ -26,8 +26,8 @@ goal = '''
 '''
 steps = [
     "加载一个场景：它的根是一个传感器 `RigidBody`，带有 `DamageZone`（每次命中的伤害）和一个重复触发的 `luna-logic::Timer`（它的周期就是命中间隔），还有一个持有区域形状 blob 的子实体。",
-    '给每个目标一个 `Health`、一个刚体，并在它的 `luna-logic::Tags` 中加上 `combat.damageable` 标签（即 `script.eval` 中 `luna.registry.symbol("combat.damageable")` 返回的符号）。',
+    '给每个目标一个 `Health`、一个刚体，并在它的 `luna-logic::Tags` 中加上 `combat.damageable` 标签（在 `script.eval` 中调用 `luna.registry.addTag(entity, "combat.damageable")`）。',
     "推进模拟：计时器每次触发时，区域内的目标损失 `damage` 点生命值，`luna-example-gameplay::HitEvent` 记录每次命中（在 `script.eval` 中用 `luna.registry.events(HitEvent, since)` 读取）。",
 ]
 examples.1.title = "4 x 2 x 4 的区域，每半秒造成 5 点伤害"
-source = "8c54cbf4c62bde99"
+source = "92b1eada3d88ea85"

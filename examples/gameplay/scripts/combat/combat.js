@@ -7,7 +7,7 @@
 // records already read; a record counts only in the step it was sent in, so a cursor lost to a
 // reload reads nothing twice.
 
-import { array, channel, component, entity, f32, symbol, system, u32 } from "luna";
+import { array, channel, component, entity, f32, system, u32 } from "luna";
 import { FixedTime } from "luna.core";
 import { Tags, TimerFired } from "luna.logic";
 import { TriggerEvent } from "luna.physics";
@@ -30,7 +30,6 @@ export const HitEvent = channel("luna-example-gameplay::HitEvent", {
 const ENTERED = 0;
 
 export function load() {
-  const damageable = symbol("combat.damageable");
   let triggers = 0, fired = 0;
 
   // Membership follows trigger edges, never a scan of all entities.
@@ -46,8 +45,7 @@ export function load() {
       for (let i = 0; i < ev.len; i++) {
         if (ev.step(i) !== chunk.step) continue;
         const other = ev.other(i), zone = ev.sensor(i);
-        const tags = chunk.get(other, Tags);
-        if (!tags || !tags.ids.slice(0, tags.count).includes(damageable)) continue;
+        if (!chunk.hasTag(other, "combat.damageable")) continue;
         if (!chunk.get(zone, DamageZone)) continue;
         // A zone without an `Inside` gets one.
         const set = changed.get(zone) ?? chunk.get(zone, Inside)
@@ -64,7 +62,7 @@ export function load() {
           set.count--;
         }
       }
-      for (const [zone, set] of changed) chunk.commands.insert(zone, Inside, set);
+      for (const [zone, set] of changed) chunk.insert(zone, Inside, set);
     },
   });
 
@@ -94,7 +92,7 @@ export function load() {
           chunk.send(HitEvent, { target, source, amount, health: h.current });
         }
       }
-      for (const [target, h] of hurt) chunk.commands.insert(target, Health, h);
+      for (const [target, h] of hurt) chunk.insert(target, Health, h);
     },
   });
 }

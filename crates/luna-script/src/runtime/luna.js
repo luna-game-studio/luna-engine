@@ -9,7 +9,7 @@ delete globalThis.__luna_function;
 
 /** `sin`, `cos`, `pow` and the other transcendental `Math` functions computed from basic
  *  arithmetic: the same bits on every engine and target, and as luna's Rust modules compute
- *  them. A module whose manifest says `determinism = "platform"` gets them as `Math`'s. */
+ *  them. Script modules use these functions for `Math` by default. */
 export const math = {};
 {
   const platform = globalThis.__luna_platform === true;
@@ -290,7 +290,7 @@ function cached(f) {
 function handle(desc, id) {
   const h = { name: desc.name, id, desc, fields: desc.fields.map((f) => ({ ...f, set: setter(f.name) })) };
   // The record `get` reads into: the host copies the row in, no buffer is made per call.
-  h.scratch = slot(desc);
+  h.scratch = slot(desc, true);
   // The record sends, spawns and inserts write into, from the defaults on.
   h.encode = encoder(desc, 1);
   // A chunk's sends to it without payload, batched: `rows` records in `encode.buffer`.
@@ -315,17 +315,23 @@ function encoder(desc, rows) {
     : "W.set(T, b);";
   const field = (f, k) => {
     const key = JSON.stringify(f.name);
-    const set = f.count === 1 ? `s${k}(i, v[${key}]);`
-      : `{ const a = v[${key}]; ` + Array.from({ length: f.count }, (_, j) => `s${k}(i, ${j}, a[${j}]);`).join(" ") + " }";
+    const raw = f.hint?.symbol ? ", stored" : "";
+    const set = f.count === 1 ? `s${k}(i, v[${key}]${raw});`
+      : `{ const a = v[${key}]; ` + Array.from({ length: f.count }, (_, j) => `s${k}(i, ${j}, a[${j}]${raw});`).join(" ") + " }";
     return `if (${key} in v) ${set}`;
   };
-  const body = `return (v, r) => { const i = r | 0, b = i * ${words ? n / 4 : n}; ${reset} `
+  const body = `return (v, r, stored) => { const i = r | 0, b = i * ${words ? n / 4 : n}; ${reset} `
     + `if (v) { ${desc.fields.map(field).join(" ")} } return B; };`;
   const Words = words ? Uint32Array : Uint8Array;
   const names = ["W", "T", "B", ...desc.fields.map((_, k) => "s" + k)];
-  const encode = compile(...names, body)(new Words(buffer), new Words(template), buffer,
-    ...desc.fields.map((f) => w[setter(f.name)]));
-  if (desc.default) new Uint8Array(template).set(new Uint8Array(encode(desc.default), 0, n));
+  const stores = desc.fields.map((f) => {
+    const store = w[setter(f.name)];
+    if (!f.hint?.symbol) return store;
+    return f.count === 1 ? (row, value, stored) => store(row, stored ? value : recordSymbol(value))
+      : (row, index, value, stored) => store(row, index, stored ? value : recordSymbol(value));
+  });
+  const encode = compile(...names, body)(new Words(buffer), new Words(template), buffer, ...stores);
+  if (desc.default) new Uint8Array(template).set(new Uint8Array(encode(desc.default, 0, true), 0, n));
   encode.buffer = buffer;
   return encode;
 }
@@ -333,13 +339,17 @@ function encoder(desc, rows) {
 /** One record of layout `desc` in a buffer of its own, for API calls: `put(values)` zeroes it
  *  and writes the given fields, `take(into)` reads every field into `into` (array fields into
  *  the arrays already there). */
-function slot(desc) {
+function slot(desc, symbolNames = false) {
   const buffer = new ArrayBuffer(desc.size), bytes = new Uint8Array(buffer);
   const [w, bindW] = makeView(desc, WRITE, desc.name, true);
   const [r, bindR] = makeView(desc, READ, desc.name);
   bindW(buffer);
   bindR(buffer);
-  const fields = desc.fields.map((f) => ({ name: f.name, count: f.count, get: r[f.name], set: w[setter(f.name)] }));
+  const fields = desc.fields.map((f) => ({
+    name: f.name, count: f.count,
+    get: symbolNames && f.hint?.symbol ? readSymbol(r[f.name]) : r[f.name],
+    set: w[setter(f.name)],
+  }));
   const put = (values) => {
     bytes.fill(0);
     if (!values) return;
@@ -408,6 +418,16 @@ export function symbolName(id) {
   return check(raw.symbol_name(id));
 }
 
+function recordSymbol(name) {
+  if (typeof name !== "string") throw new Status("INVALID", "a symbol field takes a string");
+  return check(raw.record_symbol(name));
+}
+
+const readSymbol = (get) => (row, index) => {
+  const text = raw.symbol_name(get(row, index));
+  return text === CODES.NOT_FOUND ? "" : check(text);
+};
+
 /** The UTF-8 bytes of `text`, for a blob (the engine has no `TextEncoder`). */
 export function utf8(text) {
   const out = [];
@@ -463,9 +483,10 @@ export function system(d) {
     with: names(q.with, "with"), without: names(q.without, "without"), changed: names(q.changed, "changed"),
     reads: names(d.reads, "reads"), writes: names(d.writes, "writes"),
     blob_reads: (d.blobReads || []).map((b) => b.name), blob_writes: (d.blobWrites || []).map((b) => b.name),
-    sends: names(d.sends, "sends"), reads_events: names(d.readsEvents, "readsEvents"), parallel: !!d.parallel,
+    sends: names(d.sends, "sends"), reads_events: names(d.readsEvents, "readsEvents"),
+    parallel: !!d.parallel, reads_all: d.readsAll === true,
   };
-  tagged(json, d.run);
+  if (!json.reads_all) tagged(json, d.run);
   const index = systems.length;
   check(raw.register_system(JSON.stringify(json), index));
   const sends = new Set((d.sends || []).map((h) => h.id));
@@ -605,12 +626,40 @@ function usedTable(table) {
 }
 
 function invoke(id, args) {
-  return JSON.parse(check(raw.invoke_capability(id, JSON.stringify(args ?? {}))));
+  const { value, refused } = JSON.parse(check(raw.invoke_capability(id, JSON.stringify(args ?? {}))));
+  if (refused) {
+    const error = new Status(refused.status, refused.message);
+    error.invocationRefused = true;
+    throw error;
+  }
+  return value;
+}
+
+function queueInvoke(id, args) {
+  if (typeof id !== "string") throw new Status("INVALID", "cx.invoke() needs a capability id");
+  flushSends();
+  return BigInt(check(raw.queue_invoke(JSON.stringify({ id, args: args ?? {} }))));
 }
 
 // ---- chunks, commands and calls ----
 
-const commands = Object.freeze({
+const registryReads = {
+  get,
+  events,
+  restoreRevision() { return BigInt(check(raw.restore_revision())); },
+  hasTag(e, tag) { return !!check(raw.has_tag(e, tagName(tag))); },
+  children(e) { return Array.from(new Float64Array(check(raw.children(e)))); },
+  parent(e) { return check(raw.parent(e)) || undefined; },
+};
+
+function tagName(tag) {
+  if (typeof tag !== "string") throw new Status("INVALID", "a tag name is a string");
+  return tag;
+}
+
+const registry = Object.freeze({
+  ...registryReads,
+  send,
   /** Spawns an entity with `[[handle, values], ...]`; returns its id. */
   spawn(parts) {
     flushSends();
@@ -629,11 +678,24 @@ const commands = Object.freeze({
     }
     return check(raw.spawn(ids, all.buffer));
   },
+  set(e, h, values) {
+    flushSends();
+    isHandle(h, "set");
+    const fields = [];
+    if (values) {
+      for (let i = 0; i < h.fields.length; i++) {
+        if (h.fields[i].name in values) fields.push(i);
+      }
+    }
+    check(raw.set(e, h.id, fields, h.encode(values)));
+  },
   insert(e, h, values) { flushSends(); check(raw.insert(e, isHandle(h, "insert").id, h.encode(values))); },
   remove(e, h) { flushSends(); check(raw.remove(e, isHandle(h, "remove").id)); },
   despawn(e) { flushSends(); check(raw.despawn(e)); },
   attach(child, parent, before) { flushSends(); check(raw.attach(child, parent, before || 0)); },
   detach(e) { flushSends(); check(raw.detach(e)); },
+  addTag(e, tag) { flushSends(); check(raw.add_tag(e, tagName(tag))); },
+  removeTag(e, tag) { flushSends(); check(raw.remove_tag(e, tagName(tag))); },
   setBlob(e, b, bytes) { flushSends(); check(raw.set_blob(e, b.id, toBuffer(bytes))); },
 });
 
@@ -715,15 +777,21 @@ function get(e, h) {
  *  next), per event `seq(i)`, `step(i)`, `resimulating(i)`, `payload(i)` and the record's field
  *  accessors. */
 function events(ch, since) {
+  if (typeof ch === "string") ch = reflectedHandle(ch, true);
   isHandle(ch, "events");
-  const r = raw.read_events(ch.id, since ?? 0);
+  const restore = since === "restore";
+  const r = raw.read_events(ch.id, restore ? 0 : since ?? 0, restore ? 1 : 0);
   check(r);
   const [next, size, headers, records, payloads, offsets] = r;
   const head = new Float64Array(headers), at = new Uint32Array(offsets);
   const [view, bind] = makeView(ch.desc, READ, ch.name);
   bind(records);
+  const fields = { ...view };
+  for (const f of ch.fields) {
+    if (f.hint?.symbol) fields[f.name] = readSymbol(view[f.name]);
+  }
   return Object.freeze({
-    ...view,
+    ...fields,
     len: size ? records.byteLength / size : at.length - 1,
     next,
     seq: (i) => head[3 * i],
@@ -735,6 +803,11 @@ function events(ch, since) {
 
 /** Entity `e`'s blob `b` as bytes, or undefined if it has none. */
 function blobOf(e, b) {
+  if (typeof b === "string") {
+    const id = raw.find_blob(b);
+    if (id === CODES.NOT_FOUND) return undefined;
+    b = { id: check(id) };
+  }
   if (!b || typeof b.id !== "number") throw new Status("INVALID", "blob needs a blob handle");
   const r = raw.read_blob(e, b.id);
   if (r === CODES.NOT_FOUND) return undefined;
@@ -756,15 +829,14 @@ function makeChunk(sys) {
   let ents = null;
   const entities = cached((b) => over(Uint32Array, b));
   return {
+    ...registry,
     len: 0, dt: 0, step: 0,
     entity(i) { return ents[2 * i] + ents[2 * i + 1] * HI; },
     read(h) { return chunkTerm(sys, h, false); },
     write(h) { return chunkTerm(sys, h, true); },
-    get,
-    events,
     blob: blobOf,
     send(ch, record, payload) { chunkSend(sys, ch, record, payload); },
-    commands,
+    invoke: queueInvoke,
     _bind(buffer) { ents = buffer ? entities(buffer) : null; },
   };
 }
@@ -1002,7 +1074,9 @@ raw.begin_eval = function () { loading = true; };
 raw.end_eval = function () { loading = false; };
 
 raw.unload = function (ns) {
-  return typeof ns.unload === "function" ? ns.unload() : undefined;
+  if (typeof ns.unload === "function") {
+    return ns.unload(Object.freeze({ invoke(id, args) { queueInvoke(id, args); } }));
+  }
 };
 
 // The system whose chunk call is in progress, and whether its float stores write a NaN as the
@@ -1046,8 +1120,13 @@ raw.rebind = function (entities, columns, marks) {
   if (running) bindChunk(running, entities, columns, marks);
 };
 
-const registry = Object.freeze({ get });
-const cx = Object.freeze({ registry, commands, send, api: usedTable, invoke });
+const cx = Object.freeze({
+  ...registry, api: usedTable, invoke,
+  get invocationOrigin() { return raw.invocation_origin() ?? null; },
+  invocationResultFits(result) {
+    return !!check(raw.invocation_result_fits(JSON.stringify(result, bigints) ?? "null"));
+  },
+});
 // What the files a module library links import through `luna:contract`.
 handle.glue = Object.freeze({
   compiled, methods, enter, script, enumOf, cx, f64: argsF64, view: argsView, out: outF64, outView,
@@ -1061,7 +1140,7 @@ raw.serve = function (index, entry, input, output, exclusive) {
   const e = provided[index][entry];
   e.input.bytes.set(new Uint8Array(input));
   const out = {};
-  const cx = exclusive ? { registry, commands, send, api: usedTable, out } : { registry, out };
+  const cx = exclusive ? { ...registry, api: usedTable, out } : { ...registry, out };
   const done = (ret) => {
     e.output.put(ret !== null && typeof ret === "object" ? ret : out);
     new Uint8Array(output).set(e.output.bytes);
@@ -1083,27 +1162,37 @@ globalThis.console = Object.freeze(console);
 
 // ---- script.eval ----
 
-/** The Registry as `script.eval` code sees it: reads, and writes applied at once. */
-const evalRegistry = Object.freeze({
-  get,
+/** Registry reads for eval and systems that declare `readsAll`. */
+const registryReader = Object.freeze({
+  ...registryReads,
   /** The entities that have every component of `handles`. */
   query(...handles) {
     const r = raw.query(handles.map((h) => isHandle(h, "query").id));
     return Array.from(new Float64Array(check(r)));
   },
-  events,
   blob: blobOf,
   singleton,
-  symbol,
+  components(e) { return JSON.parse(check(raw.components(e))); },
+  handle(name) { return reflectedHandle(name, false); },
   symbolName,
-  ...commands,
-  /** Sets fields of component `h` of entity `e`, which must have it. */
-  set(e, h, values) {
-    const now = get(e, h);
-    if (now === undefined) throw new Status("NOT_FOUND", `entity ${e} has no \`${h.name}\``);
-    commands.insert(e, h, { ...now, ...values });
-  },
-  send,
+});
+
+function reflectedHandle(name, channel) {
+  const [id, desc] = JSON.parse(check(raw.describe_handle(name, channel ? 1 : 0)));
+  return handle(desc, id);
+}
+
+raw.run_reader = function (index, dt, step) {
+  const value = systems[index].run(Object.freeze({ registry: registryReader, dt, step, invoke: queueInvoke }));
+  // The host accepts settled promises and discards the callback's return value.
+  if (value && typeof value.then === "function") return value.then(() => undefined);
+};
+
+/** The Registry as `script.eval` code sees it: reads, and writes applied at once. */
+const evalRegistry = Object.freeze({
+  ...registry,
+  ...registryReader,
+  symbol,
 });
 
 const MAX_LOGS = 1000;
@@ -1114,14 +1203,14 @@ function scriptResult(value, finish, sync) {
   return (async () => finish(await value))();
 }
 
-/** Runs `fn`, the eval's code, with `luna`; returns the JSON of `{ value, logs }`. */
-raw.script_eval = function (fn, sync) {
+/** Runs `fn`, the eval's code, with `luna` and `args`; returns the JSON of `{ value, logs }`. */
+raw.script_eval = function (fn, args, sync) {
   const logs = [];
   const log = (prefix) => (...a) => { if (logs.length < MAX_LOGS) logs.push(prefix + line(a)); };
   globalThis.console = Object.freeze({
     log: log(""), info: log(""), debug: log(""), warn: log("warn: "), error: log("error: "),
   });
-  const value = fn(Object.freeze({ registry: evalRegistry, api: anyApi(), invoke, Status }));
+  const value = fn(Object.freeze({ registry: evalRegistry, api: anyApi(), invoke, Status }), JSON.parse(args));
   const finish = (value) => JSON.stringify({ value: value === undefined ? null : value, logs }, bigints);
   return scriptResult(value, finish, sync);
 };

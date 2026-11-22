@@ -956,13 +956,13 @@ goal = '''
 一棵已布局的 UI 树，agent 可以检查它并点击其中的节点。
 '''
 steps = [
-    '在 `script.eval` 中生成一个带 `luna-ui::UiKind`（类型的符号，`luna.registry.symbol("button")`）的实体，并用 `luna.registry.attach` 把它挂到某个节点下；下一帧把它变成该类型的节点，并带上该类型的组件。',
+    '在 `script.eval` 中生成一个带 `luna-ui::UiKind`（类型名称，例如 `"button"`）的实体，并用 `luna.registry.attach` 把它挂到某个节点下；下一帧把它变成该类型的节点，并带上该类型的组件。',
     "用 `luna.registry.set` 修改它的 `luna-ui::*` 组件（`UiPlace`、`UiCanvas`……）上的属性；用 `luna.registry.attach` 和 `luna.registry.detach` 移动节点。",
-    "从 `luna.registry.query(UiRoot, UiNode)` 出发沿 `Hierarchy` 遍历来读取这棵树，并从 `luna-ui::UiRect` 读取布局后的矩形；`ui.layout.explain` 说明节点为什么得到它的尺寸。",
+    "从 `luna.registry.query(UiRoot, UiNode)` 出发用 `luna.registry.children` 遍历来读取这棵树，并从 `luna-ui::UiRect` 读取布局后的矩形；`ui.layout.explain` 说明节点为什么得到它的尺寸。",
     "用 `ui.input.click` 点击，并用 `luna.registry.events(UiEvent, since)` 读取产生的事件。",
 ]
 examples.1.title = "屏幕上的一个按钮；下一帧把它变成节点并完成布局"
-source = "462066ca456dc605"
+source = "bc07cbbfa8c2b85e"
 
 ["ui.find"]
 title = "查找界面文字"
@@ -1027,3 +1027,13 @@ details = '''
 把这个组件加到弹出菜单，并把 `UiWindow.owner` 指向拥有该菜单的可见控件。即使菜单关闭，已启用的菜单项及其子菜单也能处理键盘和手柄快捷键。设置 `disabled` 后，快捷键不再通过拥有菜单的控件路由。`luna.ui_kit` 的菜单按钮和选项按钮会将此组件加到它们的 `popup` 部件。
 '''
 source = "e92095106aa4c13c"
+
+["ui.kinds.list"]
+title = "列出 UI 类型"
+summary = "列出已注册的控件类型和 UI 事件类型。"
+keywords = ["控件类型", "事件类型"]
+details = '''
+在 `kinds` 中返回控件类型名称，在 `events` 中返回 UI 事件名称。
+'''
+examples.1.title = "列出控件和事件类型"
+source = "b26b7aaafeaeed4b"

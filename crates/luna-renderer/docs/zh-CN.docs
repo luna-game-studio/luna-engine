@@ -364,14 +364,17 @@ source = "806b2489402d5e3f"
 
 ["render.screenshot"]
 title = "截图"
-summary = "把最后一帧写成 PNG 文件并返回其路径（仅原生平台）。"
+summary = "把最后一帧写成 PNG 文件，并返回路径、图像尺寸和相机（仅原生平台）。"
 keywords = ["截图", "截屏", "保存画面"]
 details = '''
-捕获最终通道产生的内容，包括调试视图。
+捕获最终通道产生的内容，包括调试视图。传入 `region` 可截取帧的一部分，超出右边缘和下边缘的区域会裁掉。该帧没有相机实体时，`camera` 为 null。否则它给出相机的 `entity`、`settings` 中的 `Camera` 组件值，以及用 `x_axis`、`y_axis`、`z_axis` 和 `translation` 表示的世界空间位姿 `pose`。位姿和渲染时一样忽略缩放。`clip_from_world` 是该帧从世界空间变换到裁剪空间的列主序 4 x 4 矩阵。`size` 给出完整输出的像素尺寸 `[width, height]`，裁切 PNG 时也一样。使用 `project_path` 时，以资源根目录为基准，自动创建缺少的目录。成功写入项目文件后会报告文件变更。同时传入 `no_replace` 和 `project_path` 时，如果文件已存在，则返回 CONFLICT。
 '''
 params.path = "要写入的 PNG 文件；默认为临时目录中的 luna-screenshot.png"
+params.project_path = "相对于项目根目录的 PNG 路径，用于取代 path"
+params.no_replace = "要求 project_path 是新文件"
+params.region = "以画面左上角为原点的像素矩形"
 examples.1.title = "写到临时目录"
-source = "398f90bc3f340dfe"
+source = "a60f6447b26ea69b"
 
 ["render.stats"]
 title = "渲染器统计"
@@ -384,3 +387,42 @@ details = '''
 '''
 examples.1.title = "最后一帧的计数"
 source = "42ec3779f78a50d1"
+
+["luna.renderer.view.v1.ray"]
+summary = "返回穿过相机最近绘制画面中指定像素的世界空间射线。"
+details = '''
+传入已绘制的 `camera` 实体，省略则使用主视图。`point` 以相机输出图像的左上角为原点，单位是像素。像素中心的坐标是半整数。射线使用该帧的投影和视点，从相机出发，`direction` 为单位向量。图像范围外返回 `INVALID`，视图尚未绘制时返回 `NOT_FOUND`。
+'''
+examples.1.title = "获取穿过主视图指定像素的射线"
+source = "cf6085fa2c82966f"
+
+["luna.renderer.view.v1.project"]
+summary = "把世界坐标中的点投影到相机最近绘制的画面。"
+details = '''
+传入已绘制的 `camera` 实体，省略则使用主视图。返回的 `point` 以图像左上角为原点，单位是像素。位于图像两侧之外的点会投影到边界之外。点在近裁剪面之后或视图尚未绘制时返回 `NOT_FOUND`。坐标不是有限数值时返回 `INVALID`。
+'''
+examples.1.title = "把世界原点投影到主视图"
+source = "0c9b4ef4a57fca4d"
+
+["luna-renderer::RenderPick"]
+summary = "请求渲染视图中指定像素处的可见实体。"
+details = '''
+`camera` 可设为参与渲染的相机，留空则使用主视图。`point` 以视图输出图像的左上角为原点，单位是像素。像素中心的坐标是半整数。原生构建会在下一帧处理请求，在同一实体上写入 `luna-renderer::RenderPickResult`。
+'''
+examples.1.title = "拾取主视图指定像素"
+source = "9cf2075210362a4d"
+
+["luna-renderer::RenderPickResult"]
+summary = "拾取像素处的可见实体、反向深度和世界坐标。"
+details = '''
+原生构建处理下一帧后，从请求实体读取该组件。若像素位于背景或相机图像之外，`entity` 为空。命中时，`depth` 是存储的反向深度，`position` 是用该像素的深度反投影所得的世界坐标。
+'''
+source = "2b459b2c72816d59"
+
+["luna-renderer::Highlight"]
+summary = "沿可见网格实例的轮廓绘制彩色描边。"
+details = '''
+把这个组件加到网格实体上。渲染器在光照视图中沿该网格的可见轮廓描边。`color` 使用线性 RGBA。透明度为 0 时隐藏描边。这个组件是临时数据。
+'''
+examples.1.title = "描边拾取像素处的网格"
+source = "116cfbf94d135d00"

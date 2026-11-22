@@ -210,8 +210,9 @@ impl Host {
         scope: &mut Scope,
         entry: &str,
         test: Option<&str>,
+        args: &str,
     ) -> Result<Option<String>, Fail> {
-        self.enter(Some(scope), |e| e.script_eval(entry, test))
+        self.enter(Some(scope), |e| e.script_eval(entry, test, args))
     }
 
     /// Evaluates the entry module and calls its `load()`.
@@ -222,15 +223,21 @@ impl Host {
         self.enter(Some(scope), |e| e.load())
     }
 
-    /// Calls the module's `unload()`, if it has one; it may not reach the host.
-    pub(crate) fn unload(&self) {
+    /// Collects the module's cleanup invocations before dropping its isolate.
+    pub(crate) fn unload(&self, registry: &Registry) -> Vec<(String, Json)> {
         self.replicas.lock().unwrap().clear();
         if self.faulted() {
-            return;
+            return Vec::new();
         }
-        if let Err((_, why)) = self.enter(None, |e| e.unload()) {
+        let mut requests = Vec::new();
+        let mut scope = Scope::Unload {
+            registry,
+            requests: &mut requests,
+        };
+        if let Err((_, why)) = self.enter(Some(&mut scope), |e| e.unload()) {
             eprintln!("script module `{}`: unload failed: {why}", self.name);
         }
+        requests
     }
 
     /// Runs capability `index` with `args` on `app`'s Registry, from the library when it
@@ -264,7 +271,9 @@ impl Host {
         };
         // SAFETY: as above; the scope is done with the App once the call returned.
         let app = unsafe { &mut *app };
+        let mut entered = false;
         let r = self.enter(Some(&mut scope), |e| {
+            entered = true;
             let library = self.library.get().zip(compiled);
             let p = self.shared.current();
             // SAFETY: the scope set for this call, which waits for the library.
@@ -277,7 +286,7 @@ impl Host {
             }
             e.invoke(index, &args.to_string())
         });
-        self.answer(r, cmds, app)
+        self.answer(r, cmds, app, entered)
     }
 
     /// Runs capability `capability` of the module's Rust part with `args` on `app`'s Registry,
@@ -307,14 +316,16 @@ impl Host {
         };
         // SAFETY: as in `invoke`.
         let app = unsafe { &mut *app };
+        let mut entered = false;
         let r = self.enter(Some(&mut scope), |_| {
+            entered = true;
             let library = self
                 .library
                 .get()
                 .expect("a module with a Rust part has its library");
             library.invoke(self, self.shared.current(), capability, &args.to_string())
         });
-        self.answer(r, cmds, app)
+        self.answer(r, cmds, app, entered)
     }
 
     /// What an invoke's result `r` answers: its JSON, with its commands applied, or its error,
@@ -324,6 +335,7 @@ impl Host {
         r: Result<String, Fail>,
         cmds: luna_ecs::Commands,
         app: &mut App,
+        entered: bool,
     ) -> Result<Json, CapError> {
         match r {
             Ok(text) => {
@@ -332,6 +344,9 @@ impl Host {
                     CapError::Failed(format!("the capability returned invalid JSON: {e}"))
                 })
             }
+            Err((code, why)) if !entered => Err(CapError::InvocationRefused(Box::new(
+                CapError::from_status(code, why),
+            ))),
             Err((code, why)) if code != status::PANIC && code != status::LIMIT => {
                 Err(CapError::from_status(code, why))
             }
@@ -454,9 +469,6 @@ pub(crate) struct ScriptSystem {
     floats: Vec<[Vec<usize>; 2]>,
     access: SystemAccess,
     fixed: bool,
-    /// Its chunks run on the pool, on the module's replicas, when there are enough rows.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    parallel: bool,
     /// The rows of small chunk calls batched together: entities, then each term's, aligned
     /// for compiled code's columns.
     batched: Vec<Vec<u64>>,
@@ -673,7 +685,13 @@ fn calls(
 }
 
 impl ScriptSystem {
-    pub(crate) fn new(host: Arc<Host>, index: u32, registry: &Registry, desc: &SystemDesc) -> Self {
+    pub(crate) fn new(
+        host: Arc<Host>,
+        index: u32,
+        registry: &Registry,
+        desc: &SystemDesc,
+        access: SystemAccess,
+    ) -> Self {
         let size = |id: ComponentId| registry.component_desc(id).map_or(0, |d| d.size as usize);
         let terms = desc.query.terms.iter().map(|t| match *t {
             Access::Entity => (size_of::<Entity>(), true),
@@ -707,9 +725,8 @@ impl ScriptSystem {
             batched: sizes.map(|size| vec![0; ROWS * size / 8]).collect(),
             terms,
             floats,
-            access: SystemAccess::new(registry, desc),
+            access,
             fixed: desc.stage == Stage::Fixed,
-            parallel: desc.parallel,
             compiled: None,
         }
     }
@@ -736,6 +753,25 @@ impl ScriptSystem {
         if host.faulted() {
             return;
         }
+        if self.access.reads_all() {
+            let (dt, step) = self.clock(registry);
+            let mut cmds = registry.commands();
+            let mut scope = Scope::Chunk {
+                access: &self.access,
+                registry,
+                cmds: &mut cmds,
+                violation: None,
+            };
+            let r = host.enter(Some(&mut scope), |e| e.run_reader(self.index, dt, step));
+            let Scope::Chunk { violation, .. } = scope else {
+                unreachable!();
+            };
+            match failed(r, violation) {
+                Some(f) => host.fault(f),
+                None => cmds.apply(registry),
+            }
+            return;
+        }
         if let Some(library) = host.library.get()
             && let Some((id, captures)) = self.compiled.take()
         {
@@ -744,7 +780,10 @@ impl ScriptSystem {
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if self.parallel && query.wants_threads(registry) && self.run_parallel(registry, query) {
+        if self.access.parallel()
+            && query.wants_threads(registry)
+            && self.run_parallel(registry, query)
+        {
             return;
         }
         let (dt, step) = self.clock(registry);
@@ -791,7 +830,7 @@ impl ScriptSystem {
         let reader: *const Registry = registry;
         let terms = &self.terms[..];
         #[cfg(not(target_arch = "wasm32"))]
-        if self.parallel && query.wants_threads(registry) {
+        if self.access.parallel() && query.wants_threads(registry) {
             let reader = Reader(reader);
             let failure = Mutex::new(None);
             let stop = AtomicBool::new(false);

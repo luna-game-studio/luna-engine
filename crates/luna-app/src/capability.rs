@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use luna_ecs::Registry;
 use serde_json::{Value, json};
 
 use crate::{App, ModuleError};
@@ -198,6 +199,9 @@ pub enum CapError {
     Failed(String),
     /// A bug caught at the boundary: a panic or a trap.
     Panic(String),
+    /// An error from the dispatcher before it could enter the capability handler.
+    #[doc(hidden)]
+    InvocationRefused(Box<CapError>),
 }
 
 impl CapError {
@@ -213,6 +217,7 @@ impl CapError {
             CapError::Limit(_) => LIMIT,
             CapError::Failed(_) => FAILED,
             CapError::Panic(_) => PANIC,
+            CapError::InvocationRefused(error) => error.status(),
         }
     }
 
@@ -236,6 +241,7 @@ impl CapError {
     pub fn message(&self) -> String {
         match self {
             CapError::Unknown { .. } => self.to_string(),
+            CapError::InvocationRefused(error) => error.message(),
             CapError::InvalidArgs(m)
             | CapError::NotFound(m)
             | CapError::WrongPhase(m)
@@ -244,6 +250,13 @@ impl CapError {
             | CapError::Limit(m)
             | CapError::Failed(m)
             | CapError::Panic(m) => m.clone(),
+        }
+    }
+
+    pub(crate) fn without_invocation_context(self) -> Self {
+        match self {
+            Self::InvocationRefused(error) => *error,
+            error => error,
         }
     }
 }
@@ -260,6 +273,7 @@ impl std::fmt::Display for CapError {
                 suggestions.join(", ")
             ),
             CapError::InvalidArgs(m) => write!(f, "invalid arguments: {m}"),
+            CapError::InvocationRefused(error) => error.fmt(f),
             other => f.write_str(&other.message()),
         }
     }
@@ -309,6 +323,8 @@ pub type ScriptView = fn(&mut Value);
 /// boundary.
 pub type ResultSink = Arc<dyn Fn(u64, &Result<Value, CapError>) + Send + Sync>;
 
+type BoundarySink = Box<dyn Fn(&Registry) + Send + Sync>;
+
 struct Entry {
     desc: CapabilityDesc,
     handler: CapabilityFn,
@@ -324,6 +340,7 @@ pub struct CapabilityRegistry {
     version: u64,
     /// Each sink of queued results, with the module that added it.
     sinks: Vec<(String, ResultSink)>,
+    boundary_sinks: Vec<(String, BoundarySink)>,
 }
 
 impl CapabilityRegistry {
@@ -425,8 +442,19 @@ impl CapabilityRegistry {
         self.sinks.iter().map(|(_, sink)| sink.clone()).collect()
     }
 
+    pub(crate) fn add_boundary_sink(&mut self, module: &str, sink: BoundarySink) {
+        self.boundary_sinks.push((module.to_string(), sink));
+    }
+
+    pub(crate) fn finish_invocations(&self, registry: &Registry) {
+        for (_, sink) in &self.boundary_sinks {
+            sink(registry);
+        }
+    }
+
     pub(crate) fn remove_module(&mut self, module: &str) {
         self.sinks.retain(|(owner, _)| owner != module);
+        self.boundary_sinks.retain(|(owner, _)| owner != module);
         let before = self.entries.len();
         self.entries.retain(|_, e| e.desc.module != module);
         let entries = &self.entries;

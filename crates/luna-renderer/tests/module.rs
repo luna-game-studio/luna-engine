@@ -1,10 +1,11 @@
 //! The renderer module on the null backend: capabilities and lifecycle, no GPU needed.
 
-use luna_app::App;
 use luna_app::testing::check_capabilities;
+use luna_app::{App, ProjectFileChanged};
+use luna_ecs::{Component, Symbol};
 use luna_renderer::*;
 use luna_scene::{SceneModule, Transform, Visibility};
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn config() -> RendererConfig {
     sized_config(32, 24)
@@ -97,6 +98,172 @@ fn mesh_of(app: &mut App) -> luna_ecs::Entity {
         .query::<&MeshInstance>()
         .for_each(&mut app.registry, |m| mesh = m.mesh);
     mesh.unwrap()
+}
+
+#[test]
+fn screenshot_can_capture_a_region_of_the_rendered_frame() {
+    let mut app = scene();
+    let file = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("screenshot-region.png");
+    let shot = app
+        .invoke(
+            "render.screenshot",
+            json!({
+                "path": file,
+                "region": { "x": 4, "y": 6, "width": 10, "height": 8 },
+            }),
+        )
+        .unwrap();
+    assert_eq!((&shot["width"], &shot["height"]), (&json!(10), &json!(8)));
+    let png = std::fs::read(file).unwrap();
+    assert_eq!(&png[16..24], &[0, 0, 0, 10, 0, 0, 0, 8]);
+}
+
+#[test]
+fn a_project_screenshot_announces_the_png_it_writes() {
+    let mut app = scene();
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("screenshot-project");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    app.add_module(luna_scene::AssetsModule::new(root.to_str().unwrap()))
+        .unwrap();
+    let channel = app.registry.channel_id(ProjectFileChanged::NAME).unwrap();
+    let mut cursor = app.registry.channel_cursor(channel);
+    let project_path = "captures/frame.png";
+    let direct_path = root.join("direct.png");
+    assert!(
+        app.invoke(
+            "render.screenshot",
+            json!({ "path": direct_path, "project_path": project_path }),
+        )
+        .is_err()
+    );
+    assert!(!direct_path.exists());
+    app.invoke("render.screenshot", json!({ "path": direct_path }))
+        .unwrap();
+    assert_eq!(app.registry.read_events(&mut cursor).unwrap().len(), 0);
+
+    let args = json!({ "project_path": project_path, "no_replace": true });
+    let shot = app.invoke("render.screenshot", args.clone()).unwrap();
+    assert_eq!(shot["path"], project_path);
+    assert_eq!(
+        &std::fs::read(root.join(project_path)).unwrap()[..8],
+        b"\x89PNG\r\n\x1a\n",
+    );
+    {
+        let mut changes = app.registry.read_events(&mut cursor).unwrap();
+        assert_eq!(changes.len(), 1);
+        let change = changes.next().unwrap();
+        let author = Symbol(u32::from_ne_bytes(change.record.try_into().unwrap()));
+        assert_eq!(app.registry.symbol_name(author), Some("engine"));
+        assert_eq!(
+            serde_json::from_slice::<Value>(change.payload).unwrap(),
+            json!({ "path": project_path, "reloaded": null }),
+        );
+    }
+
+    assert!(matches!(
+        app.invoke("render.screenshot", args),
+        Err(luna_app::CapError::Conflict(_))
+    ));
+    assert_eq!(app.registry.read_events(&mut cursor).unwrap().len(), 0);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn two_apps_can_capture_without_replacing_an_existing_project_png() {
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("screenshot-no-replace");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut first = scene();
+    let mut second = scene();
+    for app in [&mut first, &mut second] {
+        app.add_module(luna_scene::AssetsModule::new(root.to_str().unwrap()))
+            .unwrap();
+    }
+    let path = "notes/note-1.png";
+    first
+        .invoke(
+            "render.screenshot",
+            json!({ "project_path": path, "no_replace": true }),
+        )
+        .unwrap();
+    let bytes = std::fs::read(root.join(path)).unwrap();
+    let crop = json!({ "x": 2, "y": 2, "width": 8, "height": 8 });
+    assert!(matches!(
+        second.invoke(
+            "render.screenshot",
+            json!({ "project_path": path, "no_replace": true, "region": crop })
+        ),
+        Err(luna_app::CapError::Conflict(_))
+    ));
+    assert_eq!(std::fs::read(root.join(path)).unwrap(), bytes);
+    second
+        .invoke(
+            "render.screenshot",
+            json!({ "project_path": path, "region": crop }),
+        )
+        .unwrap();
+    assert_ne!(std::fs::read(root.join(path)).unwrap(), bytes);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_chunk_api_ray_uses_the_camera_and_the_rendered_target() {
+    let app = scene();
+    let api = app.api("luna.renderer.view.v1").unwrap();
+    let cast = |point: [f32; 2]| {
+        let mut input = [0; 16];
+        input[8..12].copy_from_slice(&point[0].to_ne_bytes());
+        input[12..16].copy_from_slice(&point[1].to_ne_bytes());
+        let mut output = [0; 24];
+        let status = api.call_raw(
+            0,
+            luna_app::ApiRegistry::Chunk(&app.registry),
+            &input,
+            &mut output,
+        );
+        assert_eq!(status, 0);
+        std::array::from_fn::<_, 6, _>(|i| {
+            f32::from_ne_bytes(output[i * 4..i * 4 + 4].try_into().unwrap())
+        })
+    };
+    let center = cast([16.0, 12.0]);
+    assert_eq!(&center[..3], &[0.0, 0.0, 3.0]);
+    assert!(center[5] < -0.999, "{center:?}");
+    let corner = cast([1.0, 1.0]);
+    assert!(
+        corner[3] < -0.1 && corner[4] > 0.1 && corner[5] < 0.0,
+        "{corner:?}"
+    );
+}
+
+#[test]
+fn a_world_point_projects_to_the_rendered_view_in_pixels() {
+    let app = scene();
+    let api = app.api(VIEW).unwrap();
+    let project = |position: [f32; 3]| {
+        let mut input = [0; 24];
+        for (i, value) in position.into_iter().enumerate() {
+            input[8 + i * 4..12 + i * 4].copy_from_slice(&value.to_ne_bytes());
+        }
+        let mut output = [0; 8];
+        let status = api.call_raw(
+            1,
+            luna_app::ApiRegistry::Chunk(&app.registry),
+            &input,
+            &mut output,
+        );
+        let point = std::array::from_fn::<_, 2, _>(|i| {
+            f32::from_ne_bytes(output[i * 4..i * 4 + 4].try_into().unwrap())
+        });
+        (status, point)
+    };
+    assert_eq!(project([0.0; 3]), (0, [16.0, 12.0]));
+    let (status, point) = project([0.0, 1.0, 0.0]);
+    assert_eq!(status, 0);
+    assert_eq!(point[0], 16.0);
+    assert!(point[1] < 6.0, "{point:?}");
+    assert_eq!(project([0.0, 0.0, 4.0]).0, luna_abi::status::NOT_FOUND);
 }
 
 #[test]

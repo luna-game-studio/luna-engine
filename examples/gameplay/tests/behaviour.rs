@@ -22,14 +22,11 @@ fn json_of(text: &str) -> Value {
     luna_data::toml::parse(text).unwrap().to_json()
 }
 
-/// A body floating at `x` on the ground plane with 100 health, tagged with `tags`.
-fn creature(x: f32, tags: &[u32]) -> Value {
-    let mut ids = [0u32; 15];
-    ids[..tags.len()].copy_from_slice(tags);
+/// A body floating at `x` on the ground plane with 100 health.
+fn creature(x: f32) -> Value {
     json!({
         "scene": {
             "Health": { "current": 100, "max": 100 },
-            "Tags": { "count": tags.len(), "ids": ids },
             "RigidBody": { "shape": "&body_shape", "gravity_factor": 0, "allow_sleeping": false },
             "Transform": { "translation": [x, 0, 0] },
         },
@@ -47,21 +44,25 @@ fn eval(invoke: &mut dyn FnMut(&str, Value) -> Value, code: &str) -> Value {
 /// outside it.
 fn damage_zone_behaviour(invoke: &mut dyn FnMut(&str, Value) -> Value) {
     // Requests served between frames must not advance the simulation; physics.step does.
-    let damageable = eval(
+    eval(
         invoke,
         r#"
         import { FixedTime } from "luna.core";
         luna.registry.set(luna.registry.singleton("luna.core"), FixedTime, { paused: true });
-        return luna.registry.symbol("combat.damageable");
         "#,
     );
-    let damageable = damageable.as_u64().expect("a symbol id") as u32;
 
     let mut load = |scene: Value| invoke("scene.load", json!({ "scene": scene }))["root"].clone();
     let zone = load(json_of(ZONE));
-    let victim = load(creature(0.0, &[damageable]));
-    let untagged = load(creature(1.0, &[]));
-    let outside = load(creature(10.0, &[damageable]));
+    let victim = load(creature(0.0));
+    let untagged = load(creature(1.0));
+    let outside = load(creature(10.0));
+    eval(
+        invoke,
+        &format!(
+            "for (const e of [{victim}, {outside}]) luna.registry.addTag(e, 'combat.damageable');"
+        ),
+    );
 
     // One second at 60 Hz plus the step whose physics reports the creatures inside.
     invoke("physics.step", json!({ "steps": 61 }));

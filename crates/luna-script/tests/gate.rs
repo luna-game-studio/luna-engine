@@ -1,5 +1,5 @@
-//! Timing gates, run in release and pinned:
-//! `taskset -c 0-11 cargo test --release -p luna-script --test gate -- --ignored --nocapture`.
+//! Build the timing gates with `cargo test --release -p luna-script --test gate --no-run`.
+//! Run the resulting executable with `taskset -c 0-11 <gate> --ignored --nocapture --test-threads=1`.
 //!
 //! The system gate adds three f32 velocity fields times `dt` to three position fields per row:
 //! nine view accessor calls per row in the source, which the transform turns into indexing of
@@ -8,8 +8,7 @@
 //! The API call gate times a chunk whose every row calls a Rust module's `chunk` entry through
 //! the wrapper `api.use` made: the input record written, the host call and the output read.
 //!
-//! The eval gate times `script.eval` of `return 1` through `App::invoke`: a fresh context with
-//! the runtime, the code transformed, run and its result parsed.
+//! The eval gates time `script.eval` through `App::invoke` and the invoke boundary after a frame.
 //!
 //! The compiled gates build the system gate's module and the counter's `scale` system with
 //! `luna_js2rs::testing::build` (in release, as the test binary is) and time them from their
@@ -298,28 +297,151 @@ fn transforming_the_turret_script_takes_at_most_0_2_ms() {
     assert!(median <= 0.2, "{median:.4} ms");
 }
 
-/// The median time of `script.eval` of `return 1`, invoke to result, in milliseconds.
-fn eval_ms() -> f64 {
+#[test]
+#[ignore = "timing gate: release build, pinned"]
+fn time_of_an_eval_of_return_1_on_v8() {
     let mut app = eval_app();
-    let run = |app: &mut luna_app::App| {
+    let run = |app: &mut App| {
         let t = Instant::now();
-        let r = app.invoke("script.eval", serde_json::json!({ "code": "return 1" }));
+        let r = app.invoke("script.eval", json!({ "code": "return 1" }));
+        let ms = t.elapsed().as_secs_f64() * 1e3;
         assert_eq!(r.unwrap()["value"], 1);
-        t.elapsed().as_secs_f64() * 1e3
+        ms
     };
     for _ in 0..5 {
         run(&mut app);
     }
     let mut times: Vec<f64> = (0..50).map(|_| run(&mut app)).collect();
     times.sort_by(f64::total_cmp);
-    times[times.len() / 2]
+    let median = times[times.len() / 2];
+    println!("script.eval of `return 1` on V8, invoke to result: {median:.3} ms");
+    // Intel Core i5-14490F.
+    assert!(median <= 1.0, "{median:.3} ms");
+}
+
+fn eval_drag_app(queue: bool) -> (App, luna_ecs::Entity) {
+    let mut app = eval_app();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    let entity = app.registry.spawn((luna_scene::Transform::default(),));
+    let bits = entity.to_bits();
+    let js = format!(
+        r#"
+        import {{ system }} from "luna";
+        let x = 0;
+        const code = `
+          import {{ Transform }} from "luna.scene";
+          luna.registry.set(args.entity, Transform, {{ translation: [args.x, 0, 0] }});
+        `;
+        export function load() {{
+          system({{ name: "t.drag.move", readsAll: true, run(cx) {{
+            const args = {{ entity: {bits}, x: ++x }};
+            if ({queue}) cx.invoke("script.eval", {{ code, args }});
+          }}}});
+        }}
+        "#
+    );
+    with_backend(Backend::V8, || script(&mut app, "t.drag", "", &js)).unwrap();
+    (app, entity)
 }
 
 #[test]
 #[ignore = "timing gate: release build, pinned"]
-fn time_of_an_eval_of_return_1_on_v8() {
-    let median = eval_ms();
-    println!("script.eval of `return 1` on V8, invoke to result: {median:.3} ms");
+fn eval_adding_one_transform_write_per_frame_on_v8() {
+    use luna_scene::Transform;
+
+    const WARMUP: usize = 5;
+    const FRAMES: usize = 120;
+    let (mut baseline, _) = eval_drag_app(false);
+    let (mut app, entity) = eval_drag_app(true);
+    let mut added = Vec::with_capacity(FRAMES);
+    for frame in 1..=WARMUP + FRAMES {
+        let start = Instant::now();
+        baseline.update();
+        let base = start.elapsed().as_secs_f64();
+        let start = Instant::now();
+        app.update();
+        let elapsed = start.elapsed().as_secs_f64();
+        assert_eq!(
+            app.registry.get::<Transform>(entity).unwrap().translation,
+            [frame as f32, 0.0, 0.0]
+        );
+        if frame > WARMUP {
+            added.push((elapsed - base) * 1e3);
+        }
+    }
+    added.sort_by(f64::total_cmp);
+    let median = (added[FRAMES / 2 - 1] + added[FRAMES / 2]) / 2.0;
+    let p99 = added[(99 * FRAMES).div_ceil(100) - 1];
+    println!(
+        "one queued Transform eval over {FRAMES} frames: {median:.3} ms added median, {p99:.3} ms p99"
+    );
+    // Intel Core i5-14490F.
+    assert!(
+        median <= 1.0 && p99 <= 2.0,
+        "{median:.3} ms median, {p99:.3} ms p99"
+    );
+}
+
+#[test]
+#[ignore = "timing gate: release build, pinned"]
+fn eval_spawning_a_20_widget_panel_on_v8() {
+    use luna_ecs::{Entity, Symbol};
+    use luna_ui::{UiKind, UiNode, screen_root, text};
+
+    let mut app = eval_app();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    app.add_module(luna_ui::UiModule::default()).unwrap();
+    let root = screen_root(&mut app.registry).unwrap();
+    for _ in 0..5 {
+        app.invoke("script.eval", json!({ "code": "return 1" }))
+            .unwrap();
+    }
+
+    let args = json!({
+        "code": r#"
+          import { blob, utf8 } from "luna";
+          import { UiKind } from "luna.ui";
+          const r = luna.registry;
+          function widget(kind, parent) {
+            const e = r.spawn([[UiKind, { kind }]]);
+            r.attach(e, parent);
+            return e;
+          }
+          const panel = widget("panel_container", args.root);
+          const column = widget("vbox", panel);
+          const text = blob("luna-ui::text");
+          for (let i = 0; i < 20; i++) {
+            r.setBlob(widget("label", column), text, utf8("Field " + i));
+          }
+          return { panel, column };
+        "#,
+        "args": { "root": root.to_bits() }
+    });
+    let start = Instant::now();
+    let result = app.invoke("script.eval", args);
+    let ms = start.elapsed().as_secs_f64() * 1e3;
+    let out = result.unwrap();
+    let entity = |key| Entity::from_bits(out["value"][key].as_u64().unwrap()).unwrap();
+    let panel = entity("panel");
+    let column = entity("column");
+    app.update();
+    assert!(app.registry.get::<UiNode>(panel).is_some());
+    assert_eq!(app.registry.parent(panel), Some(root));
+    assert_eq!(app.registry.parent(column), Some(panel));
+    let label = app.registry.intern("label");
+    let widgets: Vec<_> = app.registry.children(column).collect();
+    assert_eq!(widgets.len(), 20);
+    for (i, widget) in widgets.into_iter().enumerate() {
+        assert!(app.registry.get::<text::UiLabel>(widget).is_some());
+        assert_eq!(
+            Symbol(app.registry.get::<UiKind>(widget).unwrap().kind),
+            label
+        );
+        assert_eq!(text::text(&mut app.registry, widget), format!("Field {i}"));
+    }
+    println!("one eval spawning a panel with 20 widgets: {ms:.3} ms");
+    // Intel Core i5-14490F.
+    assert!(ms <= 3.0, "{ms:.3} ms");
 }
 
 /// Runs `f` on a pool of `threads` threads.
