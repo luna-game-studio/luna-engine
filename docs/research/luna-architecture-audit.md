@@ -74,7 +74,7 @@ What the numbers show:
 
 - Systems cannot declare access, so the schedule cannot run two systems at once or detect conflicting writers. R2.3 allows this, but it caps scaling at "parallel inside one query".
 - Typed chunk iteration (`for_each_chunk` with `&[T]` slices) does not exist; only raw chunks do (`query.rs:495-529`). Rust code cannot get SIMD-friendly slices without `unsafe`.
-- `QueryState` caches table matches, but every engine module builds a new one each frame (`world.query::<…>()` inside systems: `luna-renderer/src/gpu.rs:1083,1130,1140`, `luna-physics-module/src/lib.rs:1228,1271`, `luna-demo/src/lib.rs:325-456`). Re-matching is cheap today (measured: no difference at 10 tables, +10 % at 500), but it resets `last_run`, so a `changed` filter could never work in those systems, and it hides the cost model from authors.
+- `QueryState` caches table matches, but every engine module builds a new one each frame (`world.query::<…>()` inside systems: `luna-renderer/src/gpu.rs:1083,1130,1140`, `luna-physics-module/src/lib.rs:1228,1271`, `fps-and-replay/src/lib.rs:325-456`). Re-matching is cheap today (measured: no difference at 10 tables, +10 % at 500), but it resets `last_run`, so a `changed` filter could never work in those systems, and it hides the cost model from authors.
 - No relationships, observers, hooks, sparse storage, per-row added ticks or table freeing (`docs/design/ecs.md:76` lists them as out of v1).
 
 ## 3. App, modules, capabilities (`luna-app`)
@@ -95,7 +95,7 @@ What the numbers show:
 - **No declared ordering between modules' systems.** Physics hair relies on insertion order (`luna-physics-module/src/hair.rs:720-724` declares only a module dependency).
 - **Static modules keep state in `self` or resources freely**; only hot modules are told to keep none (ADR 0001). The rule "a module keeps nothing it cannot rebuild in `load`" (`docs/guides/module-authoring.md:8`) has no enforcement for static modules, and physics keeps a whole simulation (section 7).
 - **Disabling a module leaves its resources in the World** (`app.rs:304-309`); each module decides on its own whether to remove, snapshot or keep them (physics snapshots, the renderer drops its device, UI keeps everything).
-- **App code outside modules is second class.** The demo adds systems straight to `app.schedule` (`luna-demo/src/lib.rs:60-65`): they cannot be disabled, reloaded or described to agents, and they break rule 5.
+- **App code outside modules is second class.** The demo adds systems straight to `app.schedule` (`fps-and-replay/src/lib.rs:60-65`): they cannot be disabled, reloaded or described to agents, and they break rule 5.
 - Faulted modules do not cascade: dependents keep running without them (`app.rs:59-60`, marked as a shortcut).
 
 ## 4. Hot ABI, C API, MCP (`luna-abi`, `luna-capi`, `luna-mcp`, `luna-agent-link`)
@@ -142,7 +142,7 @@ What the numbers show:
 - **The frame loop is outside the schedule.** Input publication, action update, UI screen size and agent pumping happen in `luna::step` (`luna/src/lib.rs:27-49`), not in systems. They run whether or not `luna.platform` is enabled, and the C host reimplements them in `luna_platform_step` (`luna-capi/src/platform.rs:115-130`).
 - **The facade knows about UI** (`luna/src/lib.rs:41-45` calls `luna_ui::set_screen_size`), so the layering in `docs/design/architecture.md:7-28` (engine modules above the core, the facade a re-export) is inverted: the runner depends on one engine module's API.
 - **Per-frame clones**: the whole `Input` (hash sets, maps, event strings; `luna/src/lib.rs:39`), twice on the C path (`luna-capi/src/platform.rs:122`); `Actions::update` allocates a `String` per action per frame (`actions.rs:288`). Unmeasured; small at today's sizes.
-- **No mouse delta and no gameplay action set**: the demo keeps its own `DragCursor` resource (`luna-demo/src/lib.rs:432-453`) and reads raw `KeyCode`s (`lib.rs:449-451`) while only the `ui_*` action set exists (`platform_module.rs:422-434`).
+- **No mouse delta and no gameplay action set**: the demo keeps its own `DragCursor` resource (`fps-and-replay/src/lib.rs:432-453`) and reads raw `KeyCode`s (`lib.rs:449-451`) while only the `ui_*` action set exists (`platform_module.rs:422-434`).
 - Units differ: input and IME in physical pixels (`input.rs:285`), UI in logical units.
 
 ## 6. RHI, render graph, renderer, virtual geometry
@@ -216,9 +216,9 @@ What the numbers show:
 
 luna-ui is the U1 tree and placement only. Not in code (grep): `UiEvent`, `RenderUi`, input routing, focus, themes, arrangers, widgets, the `ui` render pass, `ui.find`/`ui.despawn`/`ui.events`/`ui.stats`, `luna_ui_despawn`/`luna_ui_text_*`. That matches the checklist (`docs/checklist.md:159-170`), but `docs/design/ui.md` describes it in the present tense. The UI reads no input; `UiState` is written once at creation (`kinds.rs:54`) and never again.
 
-## 9. The demo (`luna-demo`)
+## 9. The demo (`fps-and-replay`)
 
-The demo is the best evidence of what a gameplay programmer must write today (`luna-demo/src/lib.rs`):
+The demo is the best evidence of what a gameplay programmer must write today (`fps-and-replay/src/lib.rs`):
 
 - **Systems outside any module** (`lib.rs:60-65`); the scene is imperative Rust (`lib.rs:100-288`) and meshes are `include_bytes!` (`lib.rs:28-30`).
 - **Polling instead of hooks**: every frame, `draw_bodies` queries bodies, ragdoll parts and characters without a `MeshInstance` and gives them one (`lib.rs:324-358`).
@@ -279,10 +279,10 @@ The demo is the best evidence of what a gameplay programmer must write today (`l
 | Gap | How it was checked | What exists instead |
 |---|---|---|
 | Transform hierarchy, `Parent`/`Children`, propagation | grep `struct Parent`, `Children`, `ChildOf`, `GlobalTransform`, `fn propagate`: hits only in `luna-ui` | UI-only `UiNode` links; demo pools wheel entities |
-| Scenes and prefabs | grep `prefab`: none; `scene` only in debug-draw and smoke scripts | imperative Rust (`luna-demo/src/lib.rs:100-288`) or a JSON list of capability calls (`docs/demo.md`) |
+| Scenes and prefabs | grep `prefab`: none; `scene` only in debug-draw and smoke scripts | imperative Rust (`fps-and-replay/src/lib.rs:100-288`) or a JSON list of capability calls (`docs/demo.md`) |
 | Assets as data | grep `gltf`, `load_mesh`, `AssetHandle`: none; `luna-platform` `Assets` used only in its tests | `include_bytes!` meshes, `u32` indices, no remove; mesh builder native-only (`luna-vgeo/src/lib.rs:3`) |
 | World save / load | `ecs.*` has no save; no `serialize_world` | physics alone snapshots its side world |
-| Observers, hooks, on-add/on-remove | grep `observer`, `on_insert`, `OnAdd` in `luna-ecs`: none; ADR 0005 rejects observers | polling queries (`luna-demo/src/lib.rs:324-358`), change logs |
+| Observers, hooks, on-add/on-remove | grep `observer`, `on_insert`, `OnAdd` in `luna-ecs`: none; ADR 0005 rejects observers | polling queries (`fps-and-replay/src/lib.rs:324-358`), change logs |
 | Collision and trigger events | no `ContactListener` use in `luna-physics-module` (engine has one at `luna-physics/src/contact/mod.rs:144`) | `physics.overlap` polling; raycast and overlap ignore layers and hit sensors (`luna-physics-module/src/lib.rs:510,528-535`) |
 | State machines | grep `StateMachine`, `state_machine`, `NextState`: none | — |
 | Scripting host | grep Cargo manifests for mlua, rhai, wasmtime, quickjs, boa, pyo3: none | hot modules (wasmi) and the C API |

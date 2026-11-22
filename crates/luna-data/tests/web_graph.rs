@@ -4,8 +4,8 @@ use std::process::Command;
 
 #[test]
 fn the_wasm32_build_links_no_toml_crate() {
-    // `luna-demo` is the web module; `luna-scene` reads entity files natively.
-    for package in ["luna-data", "luna-scene", "luna-demo"] {
+    // `fps-and-replay` is the web module; `luna-scene` reads entity files natively.
+    for package in ["luna-data", "luna-scene", "fps-and-replay"] {
         let out = Command::new(env!("CARGO"))
             .args(["tree", "-p", package, "--target", "wasm32-unknown-unknown"])
             .args(["-e", "normal", "--prefix", "none", "--format", "{p}"])
@@ -59,7 +59,7 @@ fn the_wasm32_demo_links_no_markdown_crate() {
         native.iter().any(|c| c == "pulldown-cmark"),
         "operation files are read natively: {native:?}"
     );
-    for package in ["luna-app", "luna-demo"] {
+    for package in ["luna-app", "fps-and-replay"] {
         let web = graph(package, "wasm32-unknown-unknown");
         assert!(web.iter().any(|c| c == "serde_json"), "{web:?}");
         assert!(
@@ -74,7 +74,7 @@ fn the_wasm32_demo_links_no_toml_crate() {
     // The demo and the module crates it links read their manifests as JSON their build scripts
     // wrote; only those build scripts read TOML.
     for package in [
-        "luna-demo",
+        "fps-and-replay",
         "luna-example-hot-counter",
         "luna-example-hot-jump",
         "luna-example-armor",

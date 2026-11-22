@@ -1,4 +1,4 @@
-// The example counter script module (`examples/demo/assets/modules/counter`) with what the
+// The example counter script module (`examples/fps-and-replay/assets/modules/counter`) with what the
 // module-library tests exercise beside it: helpers its systems and capabilities call, a clock
 // system in each stage, a parallel system, and functions that run interpreted (one in
 // `lib/memory.js`). `src/lib.rs` is its module library, written by hand as `luna-js2rs` emits.

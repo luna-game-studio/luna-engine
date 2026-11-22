@@ -20,7 +20,7 @@ unload.
    `api/search?query=` and `api/get?id=` answer like `docs.search` and `docs.get`, `lang`
    included.
 4. For a browser build, which cannot listen, write the same pages as a static site with
-   `cargo run -p luna-demo --example docs_export -- <dir>` and host the directory: a tree per
+   `cargo run -p fps-and-replay --example docs_export -- <dir>` and host the directory: a tree per
    language, `en/` and `zh-CN/`, and an `index.html` linking them.
 
 ## Example

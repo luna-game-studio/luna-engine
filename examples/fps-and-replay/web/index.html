@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a1620">
+  <title>FPS and Replay</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0a1620; color: #edf5f8; font: 15px system-ui, sans-serif; }
+    canvas { display: block; width: 100vw !important; height: 100vh !important; outline: none; }
+    #status { position: fixed; inset: 0; display: grid; place-items: center; background: #0a1620; }
+    #status[hidden] { display: none; }
+    #status > div { width: min(26rem, calc(100vw - 4rem)); border-top: 3px solid #7dfcd6; padding: 1.4rem 0; }
+    #status h1 { font-size: clamp(2rem, 8vw, 4rem); margin: 0 0 0.55rem; letter-spacing: -0.06em; }
+    #status p { margin: 0; color: #b2c9d1; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <canvas id="luna-canvas" tabindex="0" aria-label="FPS and Replay game"></canvas>
+  <div id="status" role="status"><div><h1>FPS and Replay</h1><p>Loading the station…</p></div></div>
+  <script type="module">
+    const status = document.querySelector("#status");
+    const canvas = document.querySelector("#luna-canvas");
+    const fixture = new URLSearchParams(location.search).get("fixture") === "engine";
+    try {
+      if (!navigator.gpu && !fixture) throw new Error("This browser must support WebGPU.");
+      const { default: init, start } = await import("./pkg/fps_and_replay.js");
+      const [, pack] = await Promise.all([
+        init(),
+        fetch(fixture ? "./pkg/demo.lpk" : "./pkg/fps-and-replay.lpk").then((response) => {
+          if (!response.ok) throw new Error("The station pack could not be loaded.");
+          return response.arrayBuffer();
+        })
+      ]);
+      start(new Uint8Array(pack));
+      canvas.focus();
+      status.hidden = true;
+    } catch (error) {
+      status.querySelector("p").textContent = String(error);
+      console.error(error);
+    }
+  </script>
+</body>
+</html>

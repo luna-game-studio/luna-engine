@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "examples/demo", "fixtures/gameplay", "fixtures/hot-*", "fixtures/mixed/*"]
+members = ["crates/*", "examples/fps-and-replay", "fixtures/gameplay", "fixtures/hot-*", "fixtures/mixed/*"]
 exclude = ["crates/luna-editor"]
 
 [workspace.package]

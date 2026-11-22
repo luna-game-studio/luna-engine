@@ -1,0 +1,62 @@
+[project]
+name = "FPS and Replay"
+version = "0.1.0"
+main_scene = "@relay.scene"
+modules = [
+    "luna.platform",
+    "luna.renderer",
+    "luna.resource",
+    "luna.render_import",
+    "luna.physics",
+    "luna.physics_hair",
+    "luna.logic",
+    "luna.ui",
+    "luna.ui_kit",
+    "luna.ui_import",
+    "luna.video",
+    "luna.script",
+    "relay",
+]
+module_dirs = ["relay-scripts"]
+languages = ["en", "zh-CN"]
+
+[project.when.fixture]
+module_dirs = ["modules"]
+name = "Luna engine fixture"
+main_scene = "@demo.scene"
+modules = [
+    "luna.platform",
+    "luna.scene",
+    "luna.assets",
+    "luna.renderer",
+    "luna.resource",
+    "luna.render_import",
+    "luna.physics",
+    "luna.physics_hair",
+    "luna.ui",
+    "luna.ui_kit",
+    "luna.ui_import",
+    "luna.video",
+    "luna.script",
+    "demo",
+]
+
+[fonts]
+zh-CN = ["@fonts/NotoSansCJKsc-Regular-subset.woff2"]
+
+[singleton."luna.script"]
+ScriptSettings = { eval = 1 }
+
+[singleton."luna.script".when.debug]
+ScriptSettings = { watch_ms = 250 }
+
+[module."example.counter_js"]
+path = "modules/counter"
+form = "compiled"
+
+# Default import settings for every image in the project.
+[importer."luna.render_import.image"]
+ImageImport = { max_size = 4096 }
+
+[importer."luna.render_import.image".when.web]
+ImageImport = { max_size = 2048 }

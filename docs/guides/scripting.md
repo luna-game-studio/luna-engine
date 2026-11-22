@@ -405,7 +405,7 @@ form = "interpreted"
 ```
 
 `luna-module build --release` builds shared libraries. A game with modules of its own can
-run the same tool from its binary through `luna::module_tool`, as in `luna-demo module build`.
+run the same tool from its binary through `luna::module_tool`, as in `fps-and-replay module build`.
 The tool loads the project headless, writes JSON contract files and builds providers before
 modules that import them. A script-only module builds from a generated crate under
 `.luna-cache/modules/`. A mixed module builds from its own crate. Libraries go to

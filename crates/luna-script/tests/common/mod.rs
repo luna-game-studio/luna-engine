@@ -178,7 +178,7 @@ pub fn error(app: &mut App, name: &str) -> String {
         .to_string()
 }
 
-pub const COUNTER: &str = "../../examples/demo/assets/modules/counter";
+pub const COUNTER: &str = "../../examples/fps-and-replay/assets/modules/counter";
 
 pub type MakeApp = fn() -> App;
 

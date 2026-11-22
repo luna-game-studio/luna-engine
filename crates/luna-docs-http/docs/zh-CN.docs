@@ -18,6 +18,6 @@ steps = [
     "添加 `luna.docs_http` 模块（`DocsHttp { port }`，或 `DocsHttp::from_env()`：调试构建在操作系统选择的端口上提供服务，发布构建只在设置了 `LUNA_DOCS_PORT=<port>` 时提供）。",
     "从日志行 `luna.docs_http: the docs are at http://127.0.0.1:<port>/` 或 `docs_http.get` 读取 URL，并打开它。",
     "页面位于各自的语言之下，`en/` 或 `zh-CN/`：`index.html`（按模块列出每个条目）、`kind/<kind>.html`、`entry/<id>.html`、`search.html?q=`、`status.html`。不带语言的路径（`/`、`entry/<id>.html`）会转到浏览器的 `Accept-Language` 选出的语言；两种语言它都没有提到时，转到英文。中文页面链接到对应的英文页面，把没有译文的条目标为英文，并注明比英文旧的译文。JSON：`api/search?query=` 和 `api/get?id=` 的回答与 `docs.search` 和 `docs.get` 相同，包括 `lang`。",
-    "对于无法监听端口的浏览器构建，用 `cargo run -p luna-demo --example docs_export -- <dir>` 把同样的页面写成静态网站，再托管这个目录：每种语言一棵目录树，`en/` 和 `zh-CN/`，以及一个链接它们的 `index.html`。",
+    "对于无法监听端口的浏览器构建，用 `cargo run -p fps-and-replay --example docs_export -- <dir>` 把同样的页面写成静态网站，再托管这个目录：每种语言一棵目录树，`en/` 和 `zh-CN/`，以及一个链接它们的 `index.html`。",
 ]
-source = "0cc49af43b298a78"
+source = "5eed3305c82f0e8c"

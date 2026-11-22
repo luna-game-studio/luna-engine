@@ -86,7 +86,11 @@ fn logic(app: &mut App) {
 type Example = (&'static str, &'static str, fn(&mut App));
 
 const EXAMPLES: [Example; 5] = [
-    ("counter", "examples/demo/assets/modules/counter", |_| {}),
+    (
+        "counter",
+        "examples/fps-and-replay/assets/modules/counter",
+        |_| {},
+    ),
     ("orbit", "crates/luna-script/examples/orbit", |_| {}),
     ("spin", "crates/luna-script/examples/guide", scene),
     ("turret", "crates/luna-script/examples/turret", physics),

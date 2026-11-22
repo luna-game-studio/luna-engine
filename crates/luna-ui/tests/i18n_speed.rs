@@ -133,7 +133,7 @@ impl Module for Demo {
     }
 }
 
-// The demo's panel (`examples/demo/src/ui.rs`) with every text a message, less the second
+// The demo's panel (`examples/fps-and-replay/src/ui.rs`) with every text a message, less the second
 // camera, which the null renderer would not draw.
 
 const WIDTH: f32 = 340.0;

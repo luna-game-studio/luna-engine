@@ -52,5 +52,5 @@ The tests open the same projects, drive the controls and check the results throu
 public UI and scripting interfaces.
 
 ```sh
-cargo test -p luna-demo --test script_games
+cargo test -p fps-and-replay --test script_games
 ```

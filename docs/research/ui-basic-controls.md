@@ -49,8 +49,8 @@ Every family also carries Chinese translations of its doc files and strings, MCP
 through the generic node capabilities, accessibility entries in `a11y/roles.rs`, and API locks
 (`api/*.lock.json`).
 
-Users outside `luna-ui`: `examples/demo/src/ui.rs` (code edit, colour picker, file dialog, text
-edit, item list, tab container, spin box) and `examples/demo/tests/ui_panel.rs` (rich text,
+Users outside `luna-ui`: `examples/fps-and-replay/src/ui.rs` (code edit, colour picker, file dialog, text
+edit, item list, tab container, spin box) and `examples/fps-and-replay/tests/ui_panel.rs` (rich text,
 video). No other crate depends on a complex control.
 
 ## 2. What other kits treat as basic

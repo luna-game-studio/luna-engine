@@ -108,7 +108,7 @@ fn check_script_module_runs_every_example_in_every_form_of_the_build() {
     type Setup = fn(&mut App);
     let examples: [(&str, Setup); 4] = [
         (
-            "../../examples/demo/assets/modules/counter/luna.module",
+            "../../examples/fps-and-replay/assets/modules/counter/luna.module",
             |_| {},
         ),
         ("examples/orbit/luna.module", |_| {}),

@@ -3,7 +3,7 @@
 Open the native demo with the scene inspector over the game window.
 
 ```sh
-cargo run -p luna-demo -- --editor
+cargo run -p fps-and-replay -- --editor
 ```
 
 The demo project enables `ScriptSettings.eval` for the editor. Select an entity in the scene
