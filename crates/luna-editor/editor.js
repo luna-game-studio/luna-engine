@@ -1,10 +1,14 @@
-import { blob, capability, component, entity, fromUtf8, math, system, utf8 } from "luna";
+import { blob, capability, component, entity, fromUtf8, hint, math, system, u32, utf8 } from "luna";
 import { Asset } from "luna.assets";
 import { Disabled, InvokeResult, Prefab, ProjectFileChanged } from "luna.core";
 import { AssetId, Name } from "luna.scene";
 import { UiCanvas, UiColorRect, UiEvent, UiKind, UiLabel, UiPlace, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
 const panelName = "luna.editor.selection";
 const selectionName = "luna-editor::Selection";
+const noteName = "luna-editor::Note";
+const notesPath = "notes.scene";
+const noteText = "luna-editor::note_text";
+const noteContext = "luna-editor::note_context";
 const prefix = "luna.editor.";
 function nameOf(registry, e) {
     return registry.get(e, Name)?.name;
@@ -211,6 +215,78 @@ function readField(registry, field, input) {
         throw new Error("Enter " + field.count + " comma-separated values.");
     return items.map(scalar);
 }
+function noteEntity(registry, entity, source) {
+    const components = Object.fromEntries(registry.components(entity).sort()
+        .map((name) => [name, registry.get(entity, registry.handle(name))]));
+    return { entity, name: nameOf(registry, entity) || "Entity " + entity, source, components };
+}
+function createNote(luna, text, selected, sourceOf) {
+    if (!text.trim())
+        throw new Error("Enter a note before submitting.");
+    if (!selected)
+        throw new Error("Select an entity for the note.");
+    const registry = luna.registry;
+    const subject = noteEntity(registry, selected, sourceOf(selected));
+    const cameraHandle = registry.handle("luna-renderer::Camera");
+    const camera = registry.query(cameraHandle).find((e) => {
+        const value = registry.get(e, cameraHandle);
+        return value.active && !value.target;
+    });
+    const cameraSnapshot = camera ? noteEntity(registry, camera, sourceOf(camera)) : null;
+    const getFile = (path, raw = false) => {
+        try {
+            return luna.invoke("asset.get", { path, raw });
+        }
+        catch (error) {
+            if (error instanceof luna.Status && error.code === "NOT_FOUND")
+                return;
+            throw error;
+        }
+    };
+    const file = getFile(notesPath);
+    let root = file ? registry.query(AssetId).find((e) => assetText(registry.get(e, AssetId).id) === file.id)
+        ?? luna.invoke("scene.load", { path: notesPath }).root : 0;
+    const names = new Set(root ? registry.children(root).map((e) => nameOf(registry, e)) : []);
+    let index = 1;
+    while (names.has("note-" + index) || getFile("notes/note-" + index + ".png", true))
+        index++;
+    const id = "note-" + index;
+    const project_path = "notes/" + id + ".png";
+    const screenshot = luna.invoke("render.screenshot", { project_path });
+    let createdRoot = false;
+    let note = 0;
+    try {
+        if (!root) {
+            const assets = luna.invoke("asset.list");
+            const ids = new Set(assets.map(({ id }) => id));
+            let id = 0x2d1506b07a625n;
+            while (ids.has(assetText(id)))
+                id++;
+            root = registry.spawn([[Name, { name: "root" }], [AssetId, { id }]]);
+            createdRoot = true;
+        }
+        note = registry.spawn([[Name, { name: id }], [registry.handle(noteName), { state: "open" }]]);
+        registry.attach(note, root);
+        registry.setBlob(note, blob(noteText), utf8(text));
+        const context = { entities: [subject], camera: cameraSnapshot, screenshot };
+        registry.setBlob(note, blob(noteContext), utf8(JSON.stringify(context, (_key, value) => typeof value === "bigint" || typeof value === "number" && !Number.isFinite(value) ? String(value) : value)));
+        luna.invoke("scene.save", { root, path: notesPath, expected_hash: file?.hash });
+    }
+    catch (error) {
+        if (createdRoot)
+            registry.despawn(root);
+        else if (note)
+            registry.despawn(note);
+        try {
+            luna.invoke("asset.remove", { path: project_path });
+        }
+        catch (cleanupError) {
+            console.error(String(cleanupError));
+        }
+        throw error;
+    }
+    return id;
+}
 const runFrame = (luna, args) => {
     const registry = luna.registry;
     const selection = registry.handle(selectionName);
@@ -257,10 +333,13 @@ const runFrame = (luna, args) => {
         registry.set(tree, UiPlace, { size_flags: [3, 0] });
         add("current", "label", "No entity selected", [288, 8, 680, 36]);
         add("source", "label", "", [288, 36, 680, 64], panel, [[UiLabel, { clip_text: true }]]);
-        const scrollFields = add("properties", "scroll_container", "", [288, 66, 680, 418], panel, [[UiScroll, { horizontal_mode: 0, vertical_mode: 4, follow_focus: true }]]);
+        const scrollFields = add("properties", "scroll_container", "", [288, 66, 680, 366], panel, [[UiScroll, { horizontal_mode: 0, vertical_mode: 4, follow_focus: true }]]);
         const fields = add("properties_content", "control", "", [0, 0, 0, 0], scrollFields);
         registry.set(fields, UiPlace, { size_flags: [3, 0] });
-        add("status", "label", "", [288, 426, 680, 453], panel, [[UiLabel, { clip_text: true }]]);
+        add("note_label", "label", "Note for Agent (Enter to save)", [288, 370, 680, 391]);
+        const noteInput = add("note_text", "line_edit", "", [288, 394, 680, 426]);
+        registry.setBlob(noteInput, blob("luna-ui::a11y_name"), utf8("Note for Agent"));
+        add("status", "label", "", [288, 430, 680, 453], panel, [[UiLabel, { clip_text: true }]]);
         add("previous", "button", "Previous", [12, 464, 95, 502]);
         add("next", "button", "Next", [100, 464, 177, 502]);
         add("save", "button", "Save", [288, 464, 384, 502]);
@@ -295,19 +374,23 @@ const runFrame = (luna, args) => {
     }
     const getRow = (entity) => (rows ?? sceneRows(registry)).find((row) => row.entity === entity);
     const fileOf = (asset) => luna.invoke("asset.get", { id: asset });
-    const showSource = (row) => {
-        let source = "";
+    const sourceOf = (row) => {
         if (row?.asset) {
             try {
                 const file = fileOf(row.asset);
                 const entry = file.entries.find((entry) => entry.name_path === row.namePath);
-                source = entry ? file.source_path + ":" + entry.line + ":" + entry.column : file.source_path;
+                return { path: file.source_path, line: entry?.line ?? null, column: entry?.column ?? null };
             }
             catch (error) {
                 console.error(String(error));
             }
         }
-        label("source", source);
+        return null;
+    };
+    const showSource = (row) => {
+        const source = sourceOf(row);
+        label("source", !source ? "" : source.line ?
+            source.path + ":" + source.line + ":" + source.column : source.path);
     };
     if (args.select !== undefined) {
         const row = getRow(args.select);
@@ -470,6 +553,11 @@ const runFrame = (luna, args) => {
                     label("status", "No changes for this scene");
                 }
             }
+            else if ("note" in op) {
+                const id = createNote(luna, op.note, selected, (entity) => sourceOf(getRow(entity)));
+                label("note_text", "");
+                label("status", "Saved " + id);
+            }
             else {
                 const edit = op.edit;
                 for (const { handle, value } of describe(edit.entity)) {
@@ -523,6 +611,10 @@ import { AssetId, Name } from "luna.scene";
 import { UiCanvas, UiColorRect, UiKind, UiLabel, UiPlace, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
 const panelName = ${JSON.stringify(panelName)};
 const selectionName = ${JSON.stringify(selectionName)};
+const noteName = ${JSON.stringify(noteName)};
+const notesPath = ${JSON.stringify(notesPath)};
+const noteText = ${JSON.stringify(noteText)};
+const noteContext = ${JSON.stringify(noteContext)};
 const prefix = ${JSON.stringify(prefix)};
 ${nameOf.toString()}
 ${underPanel.toString()}
@@ -537,10 +629,15 @@ ${fieldHelp.toString()}
 ${srgbSwatch.toString()}
 ${fieldText.toString()}
 ${readField.toString()}
+${noteEntity.toString()}
+${createNote.toString()}
 return (${runFrame.toString()})(luna, args);
 `;
 export function load() {
     const selection = component(selectionName, { entity });
+    component(noteName, { state: hint(u32, { symbol: true }) });
+    blob(noteText);
+    blob(noteContext);
     const actions = [];
     let uiSince = 0;
     let resultSince = 0;
@@ -647,6 +744,9 @@ export function load() {
                     if (kind === "text_submitted" && selected && inspectorField && widget) {
                         (frame.operations ??= []).push({ edit: { entity: selected,
                                 key: widget.slice((prefix + "field.").length), input: fromUtf8(events.payload(i)) } });
+                    }
+                    if (kind === "text_submitted" && parent === panel && widget === prefix + "note_text") {
+                        (frame.operations ??= []).push({ note: fromUtf8(events.payload(i)) });
                     }
                     if (kind !== "pressed")
                         continue;

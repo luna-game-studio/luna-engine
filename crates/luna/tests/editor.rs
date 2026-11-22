@@ -170,6 +170,122 @@ fn inspect_crate(app: &mut App) -> Entity {
     target
 }
 
+const NOTE_TEXT: &str = "luna.editor.note_text";
+const NOTE_SCENE: &str = r#"[scene]
+id = "4nqfxpn5nv"
+
+[[entity]]
+name = "camera"
+Transform = { translation = [0, 0, 5] }
+Camera = { active = 1 }
+
+[[entity]]
+name = "crate"
+Transform = { translation = [3, 0, 0] }
+"#;
+const READ_NOTES: &str = r#"
+    import { fromUtf8 } from "luna";
+    import { Name } from "luna.scene";
+    const r = luna.registry;
+    const Note = r.handle("luna-editor::Note");
+    const entries = args ? r.children(args) : r.query(Note);
+    return entries.map(e => ({
+        id: r.get(e, Name).name,
+        state: r.get(e, Note).state,
+        text: fromUtf8(r.blob(e, "luna-editor::note_text")),
+        ...JSON.parse(fromUtf8(r.blob(e, "luna-editor::note_context"))),
+    }));
+"#;
+
+fn notes_fixture(name: &str) -> (App, PathBuf) {
+    use luna::luna_renderer::{Backend, RendererConfig, RendererModule, Target};
+    let (app, path) = fixture(name);
+    drop(app);
+    let project_path = path.with_file_name("luna.project");
+    std::fs::write(
+        &project_path,
+        PROJECT.replace(
+            "\"luna.ui\", \"luna.script\"",
+            "\"luna.ui\", \"luna.script\", \"luna.renderer\"",
+        ),
+    )
+    .unwrap();
+    std::fs::write(&path, NOTE_SCENE).unwrap();
+    let renderer = |app: &mut App| {
+        app.add_module(RendererModule::new(RendererConfig {
+            target: Target::Offscreen {
+                width: 1024,
+                height: 576,
+            },
+            backend: if cfg!(feature = "vulkan") {
+                Backend::Vulkan
+            } else {
+                Backend::WebGpu
+            },
+            ..RendererConfig::default()
+        }))
+    };
+    let mut app = Project::open(project_path)
+        .unwrap()
+        .app(&[("luna.renderer", &renderer)])
+        .unwrap();
+    luna_ui::set_screen_size(&mut app.registry, [1024.0, 576.0], 1.0);
+    (app, path)
+}
+
+#[test]
+fn a_note_from_the_inspector_keeps_its_context_after_restart() {
+    let (mut app, scene) = notes_fixture("note-inspector");
+    let crate_entity = inspect_crate(&mut app);
+    let camera = named(&app, "camera").unwrap();
+    submit(&mut app, NOTE_TEXT, "这个箱子浮在空中");
+    let notes = eval(&mut app, READ_NOTES, Value::Null);
+    let note = &notes[0];
+    assert_eq!(note["state"], "open");
+    assert_eq!(note["text"], "这个箱子浮在空中");
+    let subject = &note["entities"][0];
+    assert_eq!(subject["entity"], crate_entity.to_bits());
+    assert_eq!(subject["name"], "crate");
+    assert_eq!(
+        subject["source"],
+        json!({ "path": "main.scene", "line": 9, "column": 1 })
+    );
+    assert_eq!(
+        subject["components"]["luna-scene::Transform"]["translation"],
+        json!([3, 0, 0])
+    );
+    assert_eq!(note["camera"]["entity"], camera.to_bits());
+    assert_eq!(
+        note["camera"]["components"]["luna-renderer::Camera"]["active"],
+        1
+    );
+    let png = note["screenshot"]["path"].as_str().unwrap();
+    assert_eq!(png, format!("notes/{}.png", note["id"].as_str().unwrap()));
+    let screenshot = std::fs::read(scene.with_file_name(png)).unwrap();
+    assert!(screenshot.starts_with(b"\x89PNG\r\n\x1a\n"));
+    drop(app);
+
+    let mut restarted = Project::open(scene.with_file_name("luna.project"))
+        .unwrap()
+        .app(&[])
+        .unwrap();
+    let saved = eval(
+        &mut restarted,
+        "return luna.invoke('asset.get', { path: 'notes.scene' }).data;",
+        Value::Null,
+    );
+    assert_eq!(saved["entity"][0]["name"], note["id"]);
+    load_editor(&mut restarted);
+    restarted.disable_module(EDITOR).unwrap();
+    let root = eval(
+        &mut restarted,
+        "return luna.invoke('scene.load', { path: 'notes.scene' }).root;",
+        Value::Null,
+    );
+    assert_eq!(eval(&mut restarted, READ_NOTES, root), notes);
+    assert!(named(&restarted, PANEL).is_none());
+}
+
 #[test]
 fn undo_restores_explicit_defaults_and_absent_keys_as_written() {
     let (mut app, path) = fixture("undo-source");
