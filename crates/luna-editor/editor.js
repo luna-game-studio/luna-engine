@@ -1,7 +1,7 @@
 import { blob, capability, component, entity, fromUtf8, math, system, u8, utf8 } from "luna";
 import { Asset } from "luna.assets";
-import { Disabled, InvokeResult, Prefab, ProjectFileChanged } from "luna.core";
-import { ActionSet, InputEvent } from "luna.platform";
+import { Catalog, Disabled, InvokeResult, Prefab, ProjectFileChanged } from "luna.core";
+import { ActionSet, GameplayInputBlocked, InputEvent } from "luna.platform";
 import { AssetId, GlobalTransform, Name, RenderTransform, Transform } from "luna.scene";
 import { UiCanvas, UiColorRect, UiEvent, UiGlobal, UiInputLog, UiKind, UiLabel, UiMouse, UiPlace, UiRoot, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
 const panelName = "luna.editor.selection";
@@ -239,6 +239,11 @@ function captureActions(registry, active) {
     const capture = blob("luna-editor::action_sets");
     const saved = registry.blob(owner, capture);
     const sets = new Map(saved?.byteLength ? JSON.parse(fromUtf8(saved)) : []);
+    const blocked = !!registry.get(owner, GameplayInputBlocked);
+    if (active && !blocked)
+        registry.insert(owner, GameplayInputBlocked);
+    if (!active && blocked)
+        registry.remove(owner, GameplayInputBlocked);
     if (active) {
         const ui = registry.symbol("ui");
         let changed = false;
@@ -285,22 +290,20 @@ function beginDrag(registry, api, entity, gesture, size) {
         const normal = [...api.ray({ point: size.map((n) => n / 2) }).direction];
         const parent = registry.parent(entity);
         const parentPose = parent ? registry.get(parent, GlobalTransform) : undefined;
-        const toParent = (vector) => {
-            if (!parentPose)
-                return vector;
-            const { x_axis: x, y_axis: y, z_axis: z } = parentPose;
-            const yz = cross(y, z);
-            const determinant = dot(x, yz);
-            if (!Number.isFinite(determinant) || Math.abs(determinant) < 1e-10) {
-                throw new Error("The parent transform has no inverse.");
-            }
-            return [dot(vector, yz), dot(vector, cross(z, x)), dot(vector, cross(x, y))]
-                .map((value) => value / determinant);
-        };
+        const cofactors = parentPose ? [
+            cross(parentPose.y_axis, parentPose.z_axis),
+            cross(parentPose.z_axis, parentPose.x_axis),
+            cross(parentPose.x_axis, parentPose.y_axis),
+        ] : undefined;
+        const determinant = parentPose && cofactors ? dot(parentPose.x_axis, cofactors[0]) : 1;
+        if (!Number.isFinite(determinant) || Math.abs(determinant) < 1e-10)
+            return;
+        const toParent = (vector) => cofactors?.map((column) => dot(vector, column) / determinant) ?? vector;
         if (tool === 2) {
             const axis = toParent(normal);
             const length = math.hypot(...axis);
-            drag.axis = axis.map((value) => value / length);
+            // A reflected parent flips the handedness of an angular displacement.
+            drag.axis = axis.map((value) => Math.sign(determinant) * value / length);
             return drag;
         }
         const intersection = (pixel) => {
@@ -355,7 +358,7 @@ function drawGizmo(registry, api, surface, selected, screen) {
         .map((e) => [nameOf(registry, e), e]));
     const position = selected && registry.get(selected, Transform) ? pose(registry, selected)?.translation : undefined;
     let point;
-    if (position) {
+    if (api && position) {
         try {
             const logical = api.project({ position }).point.map((value) => value / screen.scale);
             if (logical.every((value, axis) => value >= 0 && value < screen.size[axis]))
@@ -403,20 +406,26 @@ function drawGizmo(registry, api, surface, selected, screen) {
         place(key, [x, top, x + 70, top + 42], key[0].toUpperCase() + key.slice(1));
     }
 }
-function gizmo(luna, surface, selected, args) {
-    const registry = luna.registry;
+function viewApi(luna) {
+    try {
+        return luna.api("luna.renderer.view.v1");
+    }
+    catch {
+        return undefined;
+    }
+}
+function gizmo(registry, api, surface, selected, args) {
     const parent = registry.parent(surface);
     const screen = parent ? registry.get(parent, UiRoot) : undefined;
     if (!screen)
         return 0;
-    const api = luna.api("luna.renderer.view.v1");
     if (args.project || args.select !== undefined || args.show || args.hide) {
         drawGizmo(registry, api, surface, selected, screen);
     }
     const storage = blob("luna-editor::drag");
     const data = registry.blob(surface, storage);
     let drag = data?.byteLength ? JSON.parse(fromUtf8(data)) : undefined;
-    if (drag && drag.entity !== selected)
+    if (drag && (drag.entity !== selected || !api))
         drag = undefined;
     const edits = [];
     for (const gesture of args.gestures ?? []) {
@@ -424,7 +433,8 @@ function gizmo(luna, surface, selected, args) {
             drag = undefined;
         }
         else if (gesture.type === "begin") {
-            drag = selected ? beginDrag(registry, api, selected, gesture, screen.size.map((n) => n * screen.scale)) : undefined;
+            drag = selected && api ?
+                beginDrag(registry, api, selected, gesture, screen.size.map((n) => n * screen.scale)) : undefined;
         }
         else if (drag) {
             const value = draggedValue(drag, gesture.point)?.map(Math.fround);
@@ -448,13 +458,18 @@ function gameView(luna, panel, selected, args) {
     const registry = luna.registry;
     const active = panel !== 0 && !args.hide && (args.show || registry.get(panel, UiCanvas)?.visible !== false);
     captureActions(registry, active);
-    const handles = pickHandles(registry);
-    if (!handles)
-        return;
     const state = registry.handle(gameViewName);
     const owner = registry.singleton("luna.editor");
     let view = registry.get(owner, state);
-    if (active && (!view || !registry.get(view.surface, UiPlace))) {
+    if (!view) {
+        view = { surface: 0, highlighted: 0, tool: 0 };
+        registry.insert(owner, state, view);
+    }
+    const handles = pickHandles(registry);
+    if (!handles)
+        return;
+    const api = active ? viewApi(luna) : undefined;
+    if (api && (!view.surface || !registry.get(view.surface, UiPlace))) {
         const screen = registry.query(UiRoot)
             .filter((e) => registry.get(e, UiRoot).kind === 0)
             .sort((a, b) => registry.get(a, UiRoot).layer - registry.get(b, UiRoot).layer || a - b)[0];
@@ -469,31 +484,31 @@ function gameView(luna, panel, selected, args) {
             [UiInputLog],
         ]);
         registry.attach(surface, screen);
-        view = { surface, highlighted: view?.highlighted ?? 0, tool: 0 };
-        registry.insert(owner, state, view);
+        view = { surface, highlighted: view.highlighted, tool: 0 };
+        registry.set(owner, state, view);
     }
-    if (!view || !registry.get(view.surface, UiPlace))
+    if (!view.surface || !registry.get(view.surface, UiPlace))
         return;
-    if (active && args.picked) {
+    if (api && args.picked) {
         const hit = registry.get(view.surface, handles.result);
         if (hit) {
             args.select ??= hit.entity;
             registry.remove(view.surface, handles.result);
         }
     }
-    if (active && args.pick)
+    if (api && args.pick)
         registry.insert(view.surface, handles.request, { point: args.pick });
-    if (!active) {
+    if (!api) {
         if (registry.get(view.surface, handles.request))
             registry.remove(view.surface, handles.request);
         if (registry.get(view.surface, handles.result))
             registry.remove(view.surface, handles.result);
     }
-    if (registry.get(view.surface, UiCanvas)?.visible !== active) {
-        registry.set(view.surface, UiCanvas, { visible: active });
+    if (registry.get(view.surface, UiCanvas)?.visible !== !!api) {
+        registry.set(view.surface, UiCanvas, { visible: !!api });
     }
-    const nextSelected = active ? args.select ?? selected : 0;
-    const tool = gizmo(luna, view.surface, nextSelected, args);
+    const nextSelected = api ? args.select ?? selected : 0;
+    const tool = gizmo(registry, api, view.surface, nextSelected, args);
     if (tool !== view.tool)
         registry.set(owner, state, { tool });
     if (view.highlighted !== nextSelected ||
@@ -521,6 +536,8 @@ const runFrame = (luna, args) => {
         [UiWindow, { position: [32, 52], size: [696, 514] }],
         [selection, { entity: 0 }],
     ]);
+    if (args.stop && !panel && !registry.query(registry.handle(gameViewName)).length)
+        return;
     if (args.stop)
         args.hide = true;
     const selectedBefore = panel ? registry.get(panel, selection) : undefined;
@@ -530,8 +547,13 @@ const runFrame = (luna, args) => {
         return;
     }
     gameView(luna, panel, selectedBefore.entity, args);
-    if (args.show || args.hide)
-        registry.set(panel, UiCanvas, { visible: !args.hide });
+    if (args.show || args.hide) {
+        const canvas = { visible: !args.hide };
+        if (registry.get(panel, UiCanvas))
+            registry.set(panel, UiCanvas, canvas);
+        else
+            registry.insert(panel, UiCanvas, canvas);
+    }
     if (args.stop)
         return;
     const widgets = new Map();
@@ -830,7 +852,7 @@ const code = `
 import { blob, fromUtf8, math, utf8 } from "luna";
 import { Asset } from "luna.assets";
 import { Disabled, Prefab } from "luna.core";
-import { ActionSet } from "luna.platform";
+import { ActionSet, GameplayInputBlocked } from "luna.platform";
 import { AssetId, GlobalTransform, Name, RenderTransform, Transform } from "luna.scene";
 import { UiCanvas, UiColorRect, UiInputLog, UiKind, UiLabel, UiMouse, UiPlace, UiRoot, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
 const panelName = ${JSON.stringify(panelName)};
@@ -859,15 +881,14 @@ ${cross.toString()}
 ${beginDrag.toString()}
 ${draggedValue.toString()}
 ${drawGizmo.toString()}
+${viewApi.toString()}
 ${gizmo.toString()}
 ${captureActions.toString()}
 ${gameView.toString()}
 return (${runFrame.toString()})(luna, args);
 `;
-let opened = false;
 export function unload(cx) {
-    if (opened)
-        cx.invoke("script.eval", { code, args: { panel: 0, stop: true } });
+    cx.invoke("script.eval", { code, args: { panel: 0, stop: true } });
 }
 export function load() {
     const selection = component(selectionName, { entity });
@@ -884,6 +905,7 @@ export function load() {
     let inspectedComponents = "";
     let inspectedValues = "";
     let projected = "";
+    let catalogVersion;
     capability({
         id: "editor.actions",
         summary: "Returns the editor's invocations in the order they were made.",
@@ -954,13 +976,17 @@ export function load() {
                 const owner = registry.query(viewState)[0];
                 const view = owner ? registry.get(owner, viewState) : undefined;
                 const handles = pickHandles(registry);
+                const version = registry.get(registry.singleton("luna.core"), Catalog)?.version;
+                if (handles && version !== catalogVersion)
+                    frame.project = true;
+                catalogVersion = version;
                 const visible = registry.get(panel, UiCanvas)?.visible !== false;
-                if (visible && view && handles)
+                if (visible && view?.surface && handles)
                     frame.picked = !!registry.get(view.surface, handles.result);
                 if (visible && view?.highlighted && view.highlighted === selected && handles &&
                     !registry.get(selected, handles.highlight))
                     frame.select = selected;
-                const parent = view && registry.parent(view.surface);
+                const parent = view?.surface ? registry.parent(view.surface) : undefined;
                 const screen = parent ? registry.get(parent, UiRoot) : undefined;
                 const camera = handles && registry.query(handles.camera)
                     .find((e) => {
@@ -1106,7 +1132,6 @@ export function load() {
             }
             const action = { id: "script.eval", args: { code, args: frame } };
             pending = { tag: cx.invoke(action.id, action.args), panel: frame.panel };
-            opened = true;
             actions.push(action);
         } });
 }

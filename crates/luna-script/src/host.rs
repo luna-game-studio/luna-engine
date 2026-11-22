@@ -223,16 +223,21 @@ impl Host {
         self.enter(Some(scope), |e| e.load())
     }
 
-    /// Calls the module's `unload(cx)` with access to the invoke queue.
-    pub(crate) fn unload(&self, registry: &mut Registry) {
+    /// Collects the module's cleanup invocations before dropping its isolate.
+    pub(crate) fn unload(&self, registry: &Registry) -> Vec<(String, Json)> {
         self.replicas.lock().unwrap().clear();
         if self.faulted() {
-            return;
+            return Vec::new();
         }
-        let mut scope = Scope::Unload { registry };
+        let mut requests = Vec::new();
+        let mut scope = Scope::Unload {
+            registry,
+            requests: &mut requests,
+        };
         if let Err((_, why)) = self.enter(Some(&mut scope), |e| e.unload()) {
             eprintln!("script module `{}`: unload failed: {why}", self.name);
         }
+        requests
     }
 
     /// Runs capability `index` with `args` on `app`'s Registry, from the library when it

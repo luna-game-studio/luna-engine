@@ -264,11 +264,16 @@ impl Module for ScriptModule {
         files.into_iter().map(luna_app::StringsFile::File).collect()
     }
 
+    fn unload_invocations(&mut self, registry: &Registry) -> Vec<(String, Value)> {
+        self.host
+            .as_ref()
+            .map_or_else(Vec::new, |host| host.unload(registry))
+    }
+
     fn unload(&mut self, registry: &mut Registry) {
         let Some(host) = self.host.take() else { return };
         #[cfg(not(target_arch = "wasm32"))]
         crate::watch::unloading(registry, &self.manifest.name);
-        host.unload(registry);
         // The library goes with the host: what `script.list` read from it is kept.
         if let Some(missed) = host.library.get().and_then(|l| l.mismatches()) {
             self.report["capture_mismatches"] = missed;

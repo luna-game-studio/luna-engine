@@ -411,8 +411,8 @@ export declare function system(desc: SystemDesc): void;
 
 /** Context passed to a script module's optional `unload(cx)`. */
 export interface UnloadContext {
-  /** Queues an invocation for the next invoke boundary. Trusted modules only. */
-  invoke<K extends string>(id: K, ...args: InvokeArgs<K>): bigint;
+  /** Submits a cleanup call to run before dependencies unload. Trusted modules only. */
+  invoke<K extends string>(id: K, ...args: InvokeArgs<K>): void;
 }
 
 /** What a capability's handler may do: read the Registry, queue commands, send, call the API

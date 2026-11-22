@@ -30,7 +30,8 @@ Edit a script module while the game runs and reload it from the saved source.
    rebuilt. `script.describe` lists the form of each function.
 5. Watching applies to trusted modules loaded from a directory.
 6. A trusted module can export `unload(cx)` and use `cx.invoke` to release state it set
-   through a capability. The invocation runs at the next invoke boundary.
+   through a capability. The App runs the call when the hook returns, while any dependencies
+   of the module are still available.
 
 ## Example
 

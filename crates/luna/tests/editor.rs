@@ -849,10 +849,24 @@ fn editor_input_stays_out_of_game_actions_and_releases_on_play_and_unload() {
     assert_ne!(selection(&mut app), 0, "the click still reached the panel");
     assert_eq!(app.registry.get::<Action>(shoot).unwrap().presses, 0);
 
+    set_actions(
+        &mut app.registry,
+        &json!({ "set": "late", "actions": { "dodge": { "bindings": ["mouse:Left"] } } }),
+    )
+    .unwrap();
+    let dodge = action(&mut app.registry, "dodge").unwrap();
+    let late = app.registry.parent(dodge).unwrap();
+    app.registry.get_mut::<ActionSet>(gameplay).unwrap().enabled = 2;
+    click(&mut app, NEXT);
+    platform_frame(&mut app);
+    assert_eq!(app.registry.get::<Action>(dodge).unwrap().presses, 0);
+    assert_eq!(app.registry.get::<Action>(shoot).unwrap().presses, 0);
+
     let play = json!([{ "type": "key", "code": "F8", "key": "F8" }]);
     input(&mut app, play.clone());
     assert_eq!(enabled(&app, gameplay), 2);
     assert_eq!(enabled(&app, special), 0);
+    assert_eq!(enabled(&app, late), 1);
     input(
         &mut app,
         json!([
@@ -872,7 +886,7 @@ fn editor_input_stays_out_of_game_actions_and_releases_on_play_and_unload() {
 }
 
 #[test]
-fn unloading_the_editor_right_after_opening_releases_the_game() {
+fn disabling_the_script_host_right_after_opening_releases_the_game() {
     use luna::luna_platform_module::{ActionSet, action};
     let (mut app, _) = fixture("early-editor-unload");
     let jump = action(&mut app.registry, "jump").unwrap();
@@ -881,9 +895,16 @@ fn unloading_the_editor_right_after_opening_releases_the_game() {
     platform_frame(&mut app);
     assert_eq!(app.registry.get::<ActionSet>(gameplay).unwrap().enabled, 0);
 
-    app.disable_module(EDITOR).unwrap();
-    platform_frame(&mut app);
+    let panel = named(&app, PANEL).unwrap();
+    app.invoke("module.disable", json!({ "name": "luna.script" }))
+        .unwrap();
     assert_eq!(app.registry.get::<ActionSet>(gameplay).unwrap().enabled, 1);
+    assert!(
+        !app.registry
+            .get::<luna_ui::UiCanvas>(panel)
+            .unwrap()
+            .visible
+    );
 }
 
 #[test]
@@ -963,13 +984,103 @@ fn left(pressed: bool) -> Value {
 }
 
 #[test]
+fn editing_and_leaving_play_work_without_the_renderer() {
+    use luna::luna_platform_module::{ActionSet, action};
+    use luna::luna_renderer::Highlight;
+    let (mut app, _) = rendered_fixture("disabled-renderer");
+    let target = named(&app, "crate").unwrap();
+    let jump = action(&mut app.registry, "jump").unwrap();
+    let gameplay = app.registry.parent(jump).unwrap();
+    load_editor(&mut app);
+    for _ in 0..3 {
+        platform_frame(&mut app);
+    }
+    input(
+        &mut app,
+        json!([pointer([1035.0, 360.0]), left(true), left(false)]),
+    );
+    for _ in 0..3 {
+        platform_frame(&mut app);
+    }
+    assert_eq!(selection(&mut app), target.to_bits());
+    assert!(app.registry.get::<Highlight>(target).is_some());
+
+    app.invoke("module.disable", json!({ "name": "luna.renderer" }))
+        .unwrap();
+    platform_frame(&mut app);
+    submit(&mut app, TRANSLATION, "4, 0, 0");
+    assert_eq!(
+        app.registry.get::<Transform>(target).unwrap().translation,
+        [4.0, 0.0, 0.0]
+    );
+    input(
+        &mut app,
+        json!([{ "type": "key", "code": "F8", "key": "F8" }]),
+    );
+    assert_eq!(app.registry.get::<ActionSet>(gameplay).unwrap().enabled, 1);
+    assert!(app.registry.get::<Highlight>(target).is_none());
+    assert!(
+        !app.registry
+            .get::<luna_ui::UiCanvas>(named(&app, PANEL).unwrap())
+            .unwrap()
+            .visible
+    );
+}
+
+#[test]
+fn rotating_under_a_mirrored_parent_keeps_the_screen_direction() {
+    use luna::luna_scene::GlobalTransform;
+    let (mut app, _) = rendered_fixture("mirrored-parent");
+    let target = named(&app, "crate").unwrap();
+    eval(
+        &mut app,
+        r#"
+        import { Transform } from "luna.scene";
+        const registry = luna.registry;
+        const parent = registry.spawn([[Transform, { translation: [6, 0, 0], scale: [-1, 1, 1] }]]);
+        registry.attach(parent, registry.parent(args));
+        registry.attach(args, parent);
+        "#,
+        json!(target.to_bits()),
+    );
+    load_editor(&mut app);
+    for _ in 0..3 {
+        platform_frame(&mut app);
+    }
+    input(
+        &mut app,
+        json!([pointer([1035.0, 360.0]), left(true), left(false)]),
+    );
+    for _ in 0..3 {
+        platform_frame(&mut app);
+    }
+    assert_eq!(selection(&mut app), target.to_bits());
+    let [x, y] = gizmo_point(&app, "rotate");
+    input(
+        &mut app,
+        json!([
+            pointer([x, y]),
+            left(true),
+            pointer([x + 50.0, y]),
+            left(false)
+        ]),
+    );
+    platform_frame(&mut app);
+    let axis = app.registry.get::<GlobalTransform>(target).unwrap().y_axis;
+    assert!(axis[0] < -0.2, "{axis:?}");
+}
+
+#[test]
 fn game_view_picks_and_gizmo_drags_replay_the_registry_and_transform_file_edits() {
+    use luna::luna_platform_module::{ActionSet, action};
+    use luna::luna_renderer::Highlight;
     let (mut app, path) = rendered_fixture("game-gizmo");
     let (mut replay, replay_path) = rendered_fixture("game-gizmo-replay");
     let target = named(&app, "crate").unwrap();
     load_editor(&mut app);
     load_editor(&mut replay);
-    replay.disable_module(EDITOR).unwrap();
+    let live_update = luna::luna_app::testing::system_id(&replay, "luna.editor.update").unwrap();
+    assert!(replay.remove_system(live_update));
     assert_eq!(named(&replay, "crate"), Some(target));
 
     let start = luna::luna_platform::Instant::now();
@@ -1104,11 +1215,21 @@ fn game_view_picks_and_gizmo_drags_replay_the_registry_and_transform_file_edits(
     );
 
     for app in [&mut app, &mut replay] {
-        click(app, "luna.editor.play");
-    }
-    advance(&mut app, &mut replay, Value::Null);
-    app.disable_module(EDITOR).unwrap();
-    for app in [&mut app, &mut replay] {
+        let jump = action(&mut app.registry, "jump").unwrap();
+        let gameplay = app.registry.parent(jump).unwrap();
+        let panel = named(app, PANEL).unwrap();
+        assert!(app.registry.get::<Highlight>(target).is_some());
+        assert_eq!(app.registry.get::<ActionSet>(gameplay).unwrap().enabled, 0);
+        app.invoke("module.disable", json!({ "name": EDITOR }))
+            .unwrap();
+        assert!(app.registry.get::<Highlight>(target).is_none());
+        assert!(
+            !app.registry
+                .get::<luna_ui::UiCanvas>(panel)
+                .unwrap()
+                .visible
+        );
+        assert_eq!(app.registry.get::<ActionSet>(gameplay).unwrap().enabled, 1);
         luna::step(
             app,
             luna::PlatformFrame {

@@ -86,8 +86,11 @@ pub(crate) enum Scope<'a, 'c> {
         registry: *const Registry,
         owned: &'a [ComponentId],
     },
-    /// A trusted unload can queue an invocation for the App to run at its next boundary.
-    Unload { registry: &'a mut Registry },
+    /// A trusted unload can submit cleanup calls to the App's dispatcher.
+    Unload {
+        registry: &'a Registry,
+        requests: &'a mut Vec<(String, Json)>,
+    },
     /// A replica's evaluation and load: each registration returns what the module's own load
     /// got for the same call in the same order and registers nothing; other calls read `registry`.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -328,7 +331,7 @@ impl Scope<'_, '_> {
     pub(crate) fn reader(&mut self) -> &Registry {
         match self {
             Scope::Load { ctx, .. } => ctx.registry(),
-            Scope::Unload { registry } => registry,
+            Scope::Unload { registry, .. } => registry,
             // SAFETY: see `Scope::Chunk::registry`; an API entry's Registry is shared the same way,
             // and an invoke owns the Registry.
             Scope::Chunk { registry, .. } | Scope::Read { registry, .. } => unsafe { &**registry },
@@ -1206,8 +1209,8 @@ impl Scope<'_, '_> {
         sandboxed: bool,
         module: &str,
     ) -> Result<String, Fail> {
-        if let Scope::Unload { registry } = self {
-            if sandboxed {
+        if let Scope::Unload { registry, requests } = self {
+            if sandboxed || registry.blocked_event_channel().is_some() {
                 return Err((
                     status::DENIED,
                     "an unload invocation requires a trusted caller".into(),
@@ -1217,9 +1220,8 @@ impl Scope<'_, '_> {
             let id = request["id"]
                 .as_str()
                 .ok_or_else(|| invalid("cx.invoke() needs a capability id"))?;
-            let tag = luna_app::invoke_async_from(registry, id, request["args"].clone(), module)
-                .map_err(cap)?;
-            return Ok(tag.to_string());
+            requests.push((id.to_owned(), request["args"].clone()));
+            return Ok("0".into());
         }
         let Scope::Chunk { access, .. } = self else {
             return Err(phase("cx.invoke()"));
