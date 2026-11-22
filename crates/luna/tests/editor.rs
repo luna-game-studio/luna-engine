@@ -171,18 +171,7 @@ fn inspect_crate(app: &mut App) -> Entity {
 }
 
 const NOTE_TEXT: &str = "luna.editor.note_text";
-const NOTE_SCENE: &str = r#"[scene]
-id = "4nqfxpn5nv"
-
-[[entity]]
-name = "camera"
-Transform = { translation = [0, 0, 5] }
-Camera = { active = 1 }
-
-[[entity]]
-name = "crate"
-Transform = { translation = [3, 0, 0] }
-"#;
+const NOTE_REGION: &str = "luna.editor.note_region";
 const READ_NOTES: &str = r#"
     import { fromUtf8 } from "luna";
     import { Name } from "luna.scene";
@@ -196,48 +185,37 @@ const READ_NOTES: &str = r#"
         ...JSON.parse(fromUtf8(r.blob(e, "luna-editor::note_context"))),
     }));
 "#;
-
-fn notes_fixture(name: &str) -> (App, PathBuf) {
-    use luna::luna_renderer::{Backend, RendererConfig, RendererModule, Target};
-    let (app, path) = fixture(name);
-    drop(app);
-    let project_path = path.with_file_name("luna.project");
-    std::fs::write(
-        &project_path,
-        PROJECT.replace(
-            "\"luna.ui\", \"luna.script\"",
-            "\"luna.ui\", \"luna.script\", \"luna.renderer\"",
-        ),
-    )
-    .unwrap();
-    std::fs::write(&path, NOTE_SCENE).unwrap();
-    let renderer = |app: &mut App| {
-        app.add_module(RendererModule::new(RendererConfig {
-            target: Target::Offscreen {
-                width: 1024,
-                height: 576,
-            },
-            backend: if cfg!(feature = "vulkan") {
-                Backend::Vulkan
-            } else {
-                Backend::WebGpu
-            },
-            ..RendererConfig::default()
-        }))
-    };
-    let mut app = Project::open(project_path)
-        .unwrap()
-        .app(&[("luna.renderer", &renderer)])
-        .unwrap();
-    luna_ui::set_screen_size(&mut app.registry, [1024.0, 576.0], 1.0);
-    (app, path)
-}
+const RESOLVE_NOTE: &str = r#"
+    import { Name } from "luna.scene";
+    const r = luna.registry;
+    const Note = r.handle("luna-editor::Note");
+    const note = r.query(Note).find(e => r.get(e, Name).name === args);
+    if (!note) throw new Error("No note " + args);
+    const before = r.get(note, Note).state;
+    r.set(note, Note, { state: "resolved" });
+    try {
+        return luna.invoke("scene.save", { root: r.parent(note), path: "notes.scene" });
+    } catch (error) {
+        r.set(note, Note, { state: before });
+        throw error;
+    }
+"#;
 
 #[test]
 fn a_note_from_the_inspector_keeps_its_context_after_restart() {
-    let (mut app, scene) = notes_fixture("note-inspector");
+    let (mut app, scene) = rendered_fixture("note-inspector");
+    luna_ui::set_screen_size(&mut app.registry, [1280.0, 720.0], 1.0);
     let crate_entity = inspect_crate(&mut app);
+    assert_eq!(selection(&mut app), crate_entity.to_bits());
     let camera = named(&app, "camera").unwrap();
+    eval(
+        &mut app,
+        r#"
+        import { Transform } from "luna.scene";
+        luna.registry.set(args, Transform, { translation: [3.25, 0, 0] });
+        "#,
+        json!(crate_entity.to_bits()),
+    );
     submit(&mut app, NOTE_TEXT, "这个箱子浮在空中");
     let notes = eval(&mut app, READ_NOTES, Value::Null);
     let note = &notes[0];
@@ -248,12 +226,13 @@ fn a_note_from_the_inspector_keeps_its_context_after_restart() {
     assert_eq!(subject["name"], "crate");
     assert_eq!(
         subject["source"],
-        json!({ "path": "main.scene", "line": 9, "column": 1 })
+        json!({ "path": "main.scene", "line": 10, "column": 1 })
     );
     assert_eq!(
         subject["components"]["luna-scene::Transform"]["translation"],
-        json!([3, 0, 0])
+        json!([3.25, 0, 0])
     );
+    assert_eq!(std::fs::read_to_string(&scene).unwrap(), VIEW_SCENE);
     assert_eq!(note["camera"]["entity"], camera.to_bits());
     assert_eq!(
         note["camera"]["components"]["luna-renderer::Camera"]["active"],
@@ -263,6 +242,17 @@ fn a_note_from_the_inspector_keeps_its_context_after_restart() {
     assert_eq!(png, format!("notes/{}.png", note["id"].as_str().unwrap()));
     let screenshot = std::fs::read(scene.with_file_name(png)).unwrap();
     assert!(screenshot.starts_with(b"\x89PNG\r\n\x1a\n"));
+    let dimension = |i| u32::from_be_bytes(screenshot[i..i + 4].try_into().unwrap());
+    assert_eq!(
+        dimension(16),
+        note["screenshot"]["width"].as_u64().unwrap() as u32
+    );
+    assert_eq!(
+        dimension(20),
+        note["screenshot"]["height"].as_u64().unwrap() as u32
+    );
+    assert!(dimension(16) < 1280);
+    assert!(dimension(20) < 720);
     drop(app);
 
     let mut restarted = Project::open(scene.with_file_name("luna.project"))
@@ -271,10 +261,27 @@ fn a_note_from_the_inspector_keeps_its_context_after_restart() {
         .unwrap();
     let saved = eval(
         &mut restarted,
-        "return luna.invoke('asset.get', { path: 'notes.scene' }).data;",
+        r#"
+        const { data } = luna.invoke("asset.get", { path: "notes.scene" });
+        return data.entity.map(e => ({
+            id: e.name, state: e.Note.state, text: e.note_text, ...JSON.parse(e.note_context),
+        }));
+        "#,
         Value::Null,
     );
-    assert_eq!(saved["entity"][0]["name"], note["id"]);
+    assert_eq!(saved, notes);
+    let raw = eval(
+        &mut restarted,
+        "return luna.invoke('asset.get', { path: args, raw: true });",
+        json!(png),
+    );
+    assert_eq!(raw["bytes"], screenshot.len());
+    assert!(
+        raw["data"]["base64"]
+            .as_str()
+            .unwrap()
+            .starts_with("iVBORw0KGgo")
+    );
     load_editor(&mut restarted);
     restarted.disable_module(EDITOR).unwrap();
     let root = eval(
@@ -282,8 +289,171 @@ fn a_note_from_the_inspector_keeps_its_context_after_restart() {
         "return luna.invoke('scene.load', { path: 'notes.scene' }).root;",
         Value::Null,
     );
-    assert_eq!(eval(&mut restarted, READ_NOTES, root), notes);
+    assert_eq!(eval(&mut restarted, READ_NOTES, root.clone()), notes);
+    eval(&mut restarted, RESOLVE_NOTE, note["id"].clone());
+    assert_eq!(
+        eval(&mut restarted, READ_NOTES, root)[0]["state"],
+        "resolved"
+    );
     assert!(named(&restarted, PANEL).is_none());
+}
+
+#[test]
+fn a_game_view_note_and_its_resolution_replay_the_registry_and_project_files() {
+    let (mut app, scene) = rendered_fixture("note-region");
+    let (mut replay, replay_scene) = rendered_fixture("note-region-replay");
+    let subject = named(&app, "crate").unwrap();
+    load_editor(&mut app);
+    load_editor(&mut replay);
+    replay.disable_module(EDITOR).unwrap();
+
+    let mut replayed = 0;
+    let start = luna::luna_platform::Instant::now();
+    let mut time = luna::Time::new(start);
+    let mut frame = 0;
+    let mut replay_frame = |app: &mut App, replay: &mut App| {
+        frame += 1;
+        time.tick(start + std::time::Duration::from_millis(frame * 10));
+        let run = |app: &mut App| {
+            luna::step(
+                app,
+                luna::PlatformFrame {
+                    events: vec![],
+                    time,
+                },
+            );
+        };
+        run(app);
+        let log = actions(app);
+        for action in &log[replayed..] {
+            luna::luna_app::invoke_async_from(
+                &mut replay.registry,
+                action["id"].as_str().unwrap(),
+                action["args"].clone(),
+                EDITOR,
+            )
+            .unwrap();
+        }
+        replayed = log.len();
+        run(replay);
+    };
+    for _ in 0..3 {
+        replay_frame(&mut app, &mut replay);
+    }
+
+    let input = |app: &mut App, x, y, buttons: &[bool]| {
+        let mut events = vec![json!({ "type": "pointer_moved", "x": x, "y": y })];
+        events.extend(buttons.iter().map(
+            |pressed| json!({ "type": "mouse_button", "button": "Left", "pressed": pressed }),
+        ));
+        app.invoke("platform.input.simulate", json!({ "events": events }))
+            .unwrap();
+    };
+    for app in [&mut app, &mut replay] {
+        input(app, 1035, 360, &[true, false]);
+    }
+    for _ in 0..3 {
+        replay_frame(&mut app, &mut replay);
+    }
+    assert_eq!(selection(&mut app), subject.to_bits());
+
+    for app in [&mut app, &mut replay] {
+        click(app, NOTE_REGION);
+    }
+    replay_frame(&mut app, &mut replay);
+    for app in [&mut app, &mut replay] {
+        input(app, 1160, 520, &[true]);
+    }
+    replay_frame(&mut app, &mut replay);
+    for app in [&mut app, &mut replay] {
+        input(app, 1015, 315, &[false]);
+    }
+    replay_frame(&mut app, &mut replay);
+    for app in [&mut app, &mut replay] {
+        queue_submit(
+            app,
+            NOTE_TEXT,
+            "The crate covers the marker in this region.",
+        );
+    }
+    for _ in 0..2 {
+        replay_frame(&mut app, &mut replay);
+    }
+    let notes = eval(&mut app, READ_NOTES, Value::Null);
+    assert_eq!(notes[0]["state"], "open");
+    assert_eq!(notes[0]["entities"][0]["entity"], subject.to_bits());
+    assert_eq!(
+        notes[0]["region"],
+        json!({ "x": 1015, "y": 315, "width": 145, "height": 205 })
+    );
+    assert_eq!(notes[0]["screenshot"]["width"], 145);
+    assert_eq!(notes[0]["screenshot"]["height"], 205);
+    assert_eq!(eval(&mut replay, READ_NOTES, Value::Null), notes);
+
+    for app in [&mut app, &mut replay] {
+        input(app, 1260, 650, &[true, false]);
+    }
+    for _ in 0..3 {
+        replay_frame(&mut app, &mut replay);
+    }
+    assert_eq!(selection(&mut app), 0);
+    for app in [&mut app, &mut replay] {
+        click(app, NOTE_REGION);
+    }
+    replay_frame(&mut app, &mut replay);
+    for app in [&mut app, &mut replay] {
+        input(app, 1168, 600, &[true]);
+    }
+    replay_frame(&mut app, &mut replay);
+    for app in [&mut app, &mut replay] {
+        input(app, 1264, 680, &[false]);
+        queue_submit(app, NOTE_TEXT, "The background is too bright here.");
+    }
+    for _ in 0..2 {
+        replay_frame(&mut app, &mut replay);
+    }
+    let notes = eval(&mut app, READ_NOTES, Value::Null);
+    assert_eq!(notes.as_array().unwrap().len(), 2);
+    assert_eq!(notes[1]["entities"], json!([]));
+    assert_eq!(eval(&mut replay, READ_NOTES, Value::Null), notes);
+
+    for app in [&mut app, &mut replay] {
+        click(app, "luna.editor.play");
+    }
+    replay_frame(&mut app, &mut replay);
+    let id = &notes[0]["id"];
+    for app in [&mut app, &mut replay] {
+        eval(app, RESOLVE_NOTE, id.clone());
+        let updated = eval(app, READ_NOTES, Value::Null);
+        assert_eq!(updated[0]["state"], "resolved");
+        assert_eq!(updated[1], notes[1]);
+    }
+    app.disable_module(EDITOR).unwrap();
+    for app in [&mut app, &mut replay] {
+        luna::step(
+            app,
+            luna::PlatformFrame {
+                events: vec![],
+                time,
+            },
+        );
+    }
+    assert!(
+        app.registry.snapshot(false) == replay.registry.snapshot(false),
+        "complete recorded and replayed Registry snapshots differ"
+    );
+    let pngs = notes
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|note| note["screenshot"]["path"].as_str().unwrap());
+    for path in ["main.scene", "notes.scene"].into_iter().chain(pngs) {
+        assert_eq!(
+            std::fs::read(scene.with_file_name(path)).unwrap(),
+            std::fs::read(replay_scene.with_file_name(path)).unwrap(),
+            "{path}"
+        );
+    }
 }
 
 #[test]

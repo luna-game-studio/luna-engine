@@ -1,4 +1,4 @@
-import { blob, capability, component, entity, fromUtf8, hint, math, system, u8, u32, utf8 } from "luna";
+import { array, blob, capability, component, entity, f32, fromUtf8, hint, math, system, u8, u32, utf8 } from "luna";
 import { Asset } from "luna.assets";
 import { Catalog, Disabled, InvokeResult, Prefab, ProjectFileChanged } from "luna.core";
 import { ActionSet, GameplayInputBlocked, InputEvent } from "luna.platform";
@@ -7,9 +7,12 @@ import { UiCanvas, UiColorRect, UiEvent, UiGlobal, UiInputLog, UiKind, UiLabel, 
 const panelName = "luna.editor.selection";
 const selectionName = "luna-editor::Selection";
 const noteName = "luna-editor::Note";
+const noteAreaName = "luna-editor::NoteArea";
 const notesPath = "notes.scene";
 const noteText = "luna-editor::note_text";
 const noteContext = "luna-editor::note_context";
+const noteMode = { off: 0, armed: 1, dragging: 2, ready: 3 };
+const emptyNoteArea = { mode: noteMode.off, start: [0, 0], end: [0, 0] };
 const gameViewName = "luna-editor::GameView";
 const prefix = "luna.editor.";
 const inputKey = 1;
@@ -230,18 +233,41 @@ function noteEntity(registry, entity, source) {
         .map((name) => [name, registry.get(entity, registry.handle(name))]));
     return { entity, name: nameOf(registry, entity) || "Entity " + entity, source, components };
 }
-function createNote(luna, text, selected, sourceOf) {
+function pixelRegion(screen, start, end) {
+    const size = screen.size.map((n) => Math.round(n * screen.scale));
+    const min = start.map((n, i) => Math.max(0, Math.floor(Math.min(n, end[i]))));
+    const max = start.map((n, i) => Math.min(size[i], Math.ceil(Math.max(n, end[i]))));
+    const [width, height] = max.map((n, i) => n - min[i]);
+    if (width > 0 && height > 0)
+        return { x: min[0], y: min[1], width, height };
+}
+function selectedRegion(luna, screen, selected) {
+    const world = pose(luna.registry, selected);
+    const api = viewApi(luna);
+    if (!world || !api)
+        return;
+    try {
+        const point = api.project({ position: world.translation }).point;
+        if (point.every((n, i) => n >= 0 && n < screen.size[i] * screen.scale)) {
+            return pixelRegion(screen, point.map((n) => n - 96), point.map((n) => n + 96));
+        }
+    }
+    catch {
+        // The selected entity's origin is outside the camera's view.
+    }
+}
+function createNote(luna, text, selected, region, sourceOf) {
     if (!text.trim())
         throw new Error("Enter a note before submitting.");
-    if (!selected)
-        throw new Error("Select an entity for the note.");
     const registry = luna.registry;
-    const subject = noteEntity(registry, selected, sourceOf(selected));
-    const cameraHandle = registry.handle("luna-renderer::Camera");
-    const camera = registry.query(cameraHandle).find((e) => {
-        const value = registry.get(e, cameraHandle);
-        return value.active && !value.target;
-    });
+    const entities = selected && registry.components(selected).length ?
+        [noteEntity(registry, selected, sourceOf(selected))] : [];
+    if (!region && !entities.length)
+        throw new Error("Select an entity or a region for the note.");
+    const handles = pickHandles(registry);
+    if (!handles)
+        throw new Error("The renderer is required to capture a note.");
+    const camera = mainCamera(registry, handles.camera);
     const cameraSnapshot = camera ? noteEntity(registry, camera, sourceOf(camera)) : null;
     const getFile = (path, raw = false) => {
         try {
@@ -262,7 +288,7 @@ function createNote(luna, text, selected, sourceOf) {
         index++;
     const id = "note-" + index;
     const project_path = "notes/" + id + ".png";
-    const screenshot = luna.invoke("render.screenshot", { project_path });
+    const screenshot = luna.invoke("render.screenshot", { project_path, region });
     let createdRoot = false;
     let note = 0;
     try {
@@ -278,8 +304,19 @@ function createNote(luna, text, selected, sourceOf) {
         note = registry.spawn([[Name, { name: id }], [registry.handle(noteName), { state: "open" }]]);
         registry.attach(note, root);
         registry.setBlob(note, blob(noteText), utf8(text));
-        const context = { entities: [subject], camera: cameraSnapshot, screenshot };
-        registry.setBlob(note, blob(noteContext), utf8(JSON.stringify(context, (_key, value) => typeof value === "bigint" || typeof value === "number" && !Number.isFinite(value) ? String(value) : value)));
+        const context = {
+            entities, camera: cameraSnapshot, screenshot,
+            region: { x: region?.x ?? 0, y: region?.y ?? 0, width: screenshot.width, height: screenshot.height },
+        };
+        const snapshot = JSON.stringify(context, (_key, value) => {
+            if (Object.is(value, -0))
+                return "-0";
+            if (typeof value === "bigint" || typeof value === "number" && !Number.isFinite(value)) {
+                return String(value);
+            }
+            return value;
+        });
+        registry.setBlob(note, blob(noteContext), utf8(snapshot));
         luna.invoke("scene.save", { root, path: notesPath, expected_hash: file?.hash });
     }
     catch (error) {
@@ -296,6 +333,12 @@ function createNote(luna, text, selected, sourceOf) {
         throw error;
     }
     return id;
+}
+function mainCamera(registry, handle) {
+    return registry.query(handle).find((e) => {
+        const value = registry.get(e, handle);
+        return value.active && !value.target;
+    });
 }
 function pickHandles(registry) {
     try {
@@ -600,10 +643,12 @@ function gameView(luna, panel, selected, args) {
             registry.insert(highlight, handles.highlight, { color });
         registry.set(owner, state, { highlighted: highlight });
     }
+    return view.surface;
 }
 const runFrame = (luna, args) => {
     const registry = luna.registry;
     const selection = registry.handle(selectionName);
+    const noteArea = registry.handle(noteAreaName);
     const text = blob("luna-ui::text");
     const panel = args.stop ? registry.query(selection, Name, UiWindow)
         .find((e) => nameOf(registry, e) === panelName) ?? 0 : args.panel || registry.spawn([
@@ -622,7 +667,9 @@ const runFrame = (luna, args) => {
             gameView(luna, 0, 0, args);
         return;
     }
-    gameView(luna, panel, selectedBefore.entity, args);
+    const surface = gameView(luna, panel, selectedBefore.entity, args);
+    const screenRoot = surface ? registry.parent(surface) : undefined;
+    const screen = screenRoot ? registry.get(screenRoot, UiRoot) : undefined;
     if (args.show || args.hide) {
         const canvas = { visible: !args.hide };
         if (registry.get(panel, UiCanvas))
@@ -630,8 +677,6 @@ const runFrame = (luna, args) => {
         else
             registry.insert(panel, UiCanvas, canvas);
     }
-    if (args.stop)
-        return;
     const widgets = new Map();
     for (const e of registry.query(Name, UiKind)) {
         if (underPanel(registry, e, panel)) {
@@ -659,9 +704,46 @@ const runFrame = (luna, args) => {
             registry.setBlob(widget, text, utf8(value));
         }
     };
+    const setNoteArea = (area) => {
+        if (area.mode)
+            registry.insert(panel, noteArea, area);
+        else if (registry.get(panel, noteArea))
+            registry.remove(panel, noteArea);
+        label("note_region", area.mode ? "Cancel Region" : "Note Region");
+        const rect = screen && pixelRegion(screen, area.start, area.end);
+        if (area.mode === noteMode.armed)
+            label("status", "Drag a rectangle in the game view.");
+        else if (area.mode === noteMode.ready && rect) {
+            label("status", "Region selected (" + rect.width + " × " + rect.height + " px)");
+        }
+        else if (area.mode === noteMode.off)
+            label("status", "");
+        const box = surface && registry.children(surface).find((e) => nameOf(registry, e) === prefix + "note_box");
+        if (surface && screen && rect && area.mode === noteMode.dragging) {
+            const { x, y, width, height } = rect;
+            const scale = screen.scale;
+            const offsets = [x / scale, y / scale, (x + width) / scale, (y + height) / scale];
+            if (box) {
+                registry.set(box, UiCanvas, { visible: true });
+                registry.set(box, UiPlace, { offsets });
+            }
+            else {
+                add("note_box", "color_rect", "", offsets, surface, [
+                    [UiColorRect, { color: [0.35, 0.7, 1, 0.3] }], [UiMouse, { filter: 2 }],
+                ]);
+            }
+        }
+        else if (box)
+            registry.set(box, UiCanvas, { visible: false });
+    };
+    if (args.stop) {
+        if (registry.get(panel, noteArea))
+            setNoteArea(emptyNoteArea);
+        return;
+    }
     if (!args.panel) {
         add("tree_title", "label", "Scene", [12, 8, 270, 36]);
-        const scroll = add("tree", "scroll_container", "", [12, 36, 274, 453], panel, [[UiScroll, { horizontal_mode: 0, vertical_mode: 4, follow_focus: true }]]);
+        const scroll = add("tree", "scroll_container", "", [12, 36, 274, 409], panel, [[UiScroll, { horizontal_mode: 0, vertical_mode: 4, follow_focus: true }]]);
         const tree = add("tree_content", "control", "", [0, 0, 0, 0], scroll);
         registry.set(tree, UiPlace, { size_flags: [3, 0] });
         add("current", "label", "No entity selected", [288, 8, 680, 36]);
@@ -672,6 +754,7 @@ const runFrame = (luna, args) => {
         add("note_label", "label", "Note for Agent (Enter to save)", [288, 370, 680, 391]);
         const noteInput = add("note_text", "line_edit", "", [288, 394, 680, 426]);
         registry.setBlob(noteInput, blob("luna-ui::a11y_name"), utf8("Note for Agent"));
+        add("note_region", "button", "Note Region", [12, 415, 274, 453]);
         add("status", "label", "", [288, 430, 680, 453], panel, [[UiLabel, { clip_text: true }]]);
         add("previous", "button", "Previous", [12, 464, 95, 502]);
         add("next", "button", "Next", [100, 464, 177, 502]);
@@ -788,6 +871,10 @@ const runFrame = (luna, args) => {
             }
         }
     }
+    if (args.hide && registry.get(panel, noteArea))
+        setNoteArea(emptyNoteArea);
+    else if (args.noteArea)
+        setNoteArea(args.noteArea);
     const result = { added: [], saved: [], history: args.history };
     const history = args.history ?? [];
     const save = (root, asset, fields) => {
@@ -889,7 +976,17 @@ const runFrame = (luna, args) => {
                 }
             }
             else if ("note" in op) {
-                const id = createNote(luna, op.note, selected, (entity) => sourceOf(getRow(entity)));
+                const area = registry.get(panel, noteArea);
+                if (area && area.mode !== noteMode.ready)
+                    throw new Error("Finish selecting the region before saving.");
+                const region = area?.mode === noteMode.ready ?
+                    screen && pixelRegion(screen, area.start, area.end) :
+                    screen && selected ? selectedRegion(luna, screen, selected) : undefined;
+                if (area && !region)
+                    throw new Error("Select a visible region before saving.");
+                const id = createNote(luna, op.note, selected, region, (entity) => sourceOf(getRow(entity)));
+                if (area)
+                    setNoteArea(emptyNoteArea);
                 label("note_text", "");
                 label("status", "Saved " + id);
             }
@@ -946,9 +1043,12 @@ import { UiCanvas, UiColorRect, UiInputLog, UiKind, UiLabel, UiMouse, UiPlace, U
 const panelName = ${JSON.stringify(panelName)};
 const selectionName = ${JSON.stringify(selectionName)};
 const noteName = ${JSON.stringify(noteName)};
+const noteAreaName = ${JSON.stringify(noteAreaName)};
 const notesPath = ${JSON.stringify(notesPath)};
 const noteText = ${JSON.stringify(noteText)};
 const noteContext = ${JSON.stringify(noteContext)};
+const noteMode = ${JSON.stringify(noteMode)};
+const emptyNoteArea = ${JSON.stringify(emptyNoteArea)};
 const gameViewName = ${JSON.stringify(gameViewName)};
 const prefix = ${JSON.stringify(prefix)};
 const tools = ${JSON.stringify(tools)};
@@ -967,7 +1067,10 @@ ${srgbSwatch.toString()}
 ${fieldText.toString()}
 ${readField.toString()}
 ${noteEntity.toString()}
+${pixelRegion.toString()}
+${selectedRegion.toString()}
 ${createNote.toString()}
+${mainCamera.toString()}
 ${pickHandles.toString()}
 ${pose.toString()}
 ${dot.toString()}
@@ -987,6 +1090,7 @@ export function unload(cx) {
 export function load() {
     const selection = component(selectionName, { entity });
     component(noteName, { state: hint(u32, { symbol: true }) });
+    const noteArea = component(noteAreaName, { mode: u8, start: array(f32, 2), end: array(f32, 2) }, { flags: ["transient"] });
     blob(noteText);
     blob(noteContext);
     const viewState = component(gameViewName, { surface: entity, highlighted: entity, tool: u8 });
@@ -1085,25 +1189,26 @@ export function load() {
                     frame.select = selected;
                 const parent = view?.surface ? registry.parent(view.surface) : undefined;
                 const screen = parent ? registry.get(parent, UiRoot) : undefined;
-                const camera = handles && registry.query(handles.camera)
-                    .find((e) => {
-                    const camera = registry.get(e, handles.camera);
-                    return camera.active && !camera.target;
-                });
+                const camera = handles && mainCamera(registry, handles.camera);
                 const projection = visible && selected && camera && screen ?
                     JSON.stringify([screen.size, screen.scale, camera, pose(registry, camera), registry.get(camera, handles.camera),
                         selected, registry.get(selected, Transform) !== undefined, pose(registry, selected)]) : "";
                 if (projection !== projected)
                     frame.project = true;
                 projected = projection;
+                const currentArea = registry.get(panel, noteArea);
                 for (let i = 0; i < input.len; i++) {
                     if (input.kind(i) === inputKey && input.code(i) !== 0xffffffff &&
-                        (input.flags(i) & (inputPressed | inputRepeat)) === inputPressed &&
-                        registry.symbolName(input.code(i)) === "F8") {
-                        if (visible)
-                            frame.hide = true;
-                        else
-                            frame.show = true;
+                        (input.flags(i) & (inputPressed | inputRepeat)) === inputPressed) {
+                        const key = registry.symbolName(input.code(i));
+                        if (key === "F8") {
+                            if (visible)
+                                frame.hide = true;
+                            else
+                                frame.show = true;
+                        }
+                        else if (key === "Escape" && currentArea)
+                            frame.noteArea = emptyNoteArea;
                     }
                 }
                 frame.inputChanged = visible && registry.query(ActionSet).some((e) => {
@@ -1130,13 +1235,32 @@ export function load() {
                         const at = Number(events.i(i, 1)) - input.seq(0);
                         if (at < 0 || at >= input.len)
                             continue;
-                        if (tool && input.kind(at) === inputPointerMoved) {
-                            (frame.gestures ??= []).push({ type: "move", point: [input.x(at), input.y(at)] });
+                        const area = frame.noteArea ?? currentArea;
+                        if (input.kind(at) === inputPointerMoved) {
+                            const point = [input.x(at), input.y(at)];
+                            if (area?.mode === noteMode.dragging)
+                                frame.noteArea = { ...area, end: point };
+                            else if (tool)
+                                (frame.gestures ??= []).push({ type: "move", point });
                         }
                         else if (input.kind(at) === inputMouseButton && registry.symbolName(input.code(at)) === "Left") {
-                            if (input.flags(at) & inputPressed) {
-                                const origin = registry.get(source, UiGlobal)?.xform ?? [1, 0, 0, 1, 0, 0];
-                                const point = [0, 1].map((axis) => (events.f(i, axis) + origin[4 + axis]) * screen.scale);
+                            const pressed = !!(input.flags(at) & inputPressed);
+                            const origin = registry.get(source, UiGlobal)?.xform ?? [1, 0, 0, 1, 0, 0];
+                            const point = [0, 1].map((axis) => (events.f(i, axis) + origin[4 + axis]) * screen.scale);
+                            if (pressed && area?.mode === noteMode.armed) {
+                                frame.noteArea = { mode: noteMode.dragging, start: point, end: point };
+                            }
+                            else if (area?.mode === noteMode.dragging) {
+                                if (!pressed) {
+                                    const valid = point.every((n, i) => Math.round(n) !== Math.round(area.start[i]));
+                                    frame.noteArea = valid ?
+                                        { ...area, mode: noteMode.ready, end: point } :
+                                        { ...emptyNoteArea, mode: noteMode.armed };
+                                }
+                            }
+                            else if (pressed) {
+                                if (area?.mode === noteMode.ready)
+                                    frame.noteArea = emptyNoteArea;
                                 const handle = onHandle ? tools.indexOf(nameOf(registry, source)?.slice((prefix + "gizmo.").length) ?? "") + 1 : 0;
                                 if (handle) {
                                     tool = handle;
@@ -1185,6 +1309,10 @@ export function load() {
                         continue;
                     if (widget === prefix + "play")
                         frame.hide = true;
+                    if (widget === prefix + "note_region" && screen) {
+                        frame.noteArea = (frame.noteArea ?? currentArea)?.mode ?
+                            emptyNoteArea : { ...emptyNoteArea, mode: noteMode.armed };
+                    }
                     if (widget === prefix + "save")
                         (frame.operations ??= []).push({ save: frame.select ?? selected });
                     if (widget === prefix + "undo")
@@ -1203,9 +1331,13 @@ export function load() {
                         frame.select = entities[next];
                     }
                 }
-                for (let i = 0; tool && i < input.len; i++) {
+                const area = frame.noteArea ?? currentArea;
+                for (let i = 0; (tool || area?.mode === noteMode.dragging) && i < input.len; i++) {
                     if (input.kind(i) === inputFocusLost) {
-                        (frame.gestures ??= []).push({ type: "end" });
+                        if (tool)
+                            (frame.gestures ??= []).push({ type: "end" });
+                        if (area?.mode === noteMode.dragging)
+                            frame.noteArea = { ...emptyNoteArea, mode: noteMode.armed };
                         break;
                     }
                 }
@@ -1214,7 +1346,7 @@ export function load() {
                 inspectedComponents = cache.layout;
                 inspectedValues = cache.values;
                 if (!frame.rows && frame.select === undefined && frame.forceNative === undefined && !frame.hide &&
-                    !frame.inspect && !frame.refresh && !frame.operations && !frame.filesChanged && !frame.pick &&
+                    !frame.inspect && !frame.refresh && !frame.operations && !frame.noteArea && !frame.filesChanged && !frame.pick &&
                     !frame.picked && !frame.show && !frame.inputChanged && !frame.gestures && !frame.project)
                     return;
             }

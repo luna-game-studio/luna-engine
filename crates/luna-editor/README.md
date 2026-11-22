@@ -26,6 +26,71 @@ Scripts can read `luna-editor::Selection` on the `luna.editor.selection` window.
 `editor.actions` returns the editor's invocation log for the current load. An entry with
 field edits includes its inverse invocations after the next update reads the results.
 
+## Notes for agents
+
+Select an entity in the scene tree or click it in the game view. Write in **Note for Agent**
+and press Enter to save a note with a crop around the entity's projected origin. If the entity
+has no visible projection, the note captures the full frame.
+
+For an exact crop, click **Note Region**, then drag a rectangle in the game view. The note
+captures that rectangle when you submit the text and includes the currently selected entity,
+if any. The note records the camera and component values at the time of capture. An entity
+created at runtime can have no source file. The crop uses the displayed frame, including
+visible overlays.
+
+Notes live in `notes.scene`. Each entry has a project-local name such as `note-1`, a `Note`
+component with an `open` or `resolved` state, and two UTF-8 blobs. `luna-editor::note_text`
+holds the text. `luna-editor::note_context` holds JSON with `entities`, `camera`, `region`
+in frame pixels and `screenshot` with its project path and dimensions. The captured entity
+ids describe the original session. Each source location uses one-based lines and columns.
+Component values that JSON cannot represent exactly, including 64-bit integers, use strings.
+The accompanying screenshot is `notes/<note id>.png`.
+
+Agents can list both open and resolved notes through `script.eval`, including when the editor
+module is absent. Read the project file and decode its context.
+
+```js
+const { data } = luna.invoke("asset.get", { path: "notes.scene" });
+return (data.entity ?? []).map(entry => ({
+    id: entry.name,
+    state: (entry["luna-editor::Note"] ?? entry.Note).state,
+    text: entry["luna-editor::note_text"] ?? entry.note_text,
+    ...JSON.parse(entry["luna-editor::note_context"] ?? entry.note_context),
+}));
+```
+
+Use `asset.get` with `{ path: "notes/note-1.png", raw: true }` for the PNG bytes as base64.
+If no notes have been written, `asset.get` on `notes.scene` returns `NOT_FOUND`.
+
+To resolve a note, use `script.eval` with its project-local id as `args`. The Registry needs the
+editor's `Note` type. In a session without the editor module, call `script.load` with the path to
+its `luna.module`, then call `module.disable` with `{ name: "luna.editor" }` to keep the UI closed.
+
+```js
+import { Name } from "luna.scene";
+const r = luna.registry;
+const Note = r.handle("luna-editor::Note");
+const find = entities => entities.find(e => r.get(e, Name)?.name === args);
+let note = find(r.query(Note));
+if (!note) {
+    const { root } = luna.invoke("scene.load", { path: "notes.scene" });
+    note = find(r.children(root));
+}
+if (!note) throw new Error("No note " + args);
+
+const before = r.get(note, Note).state;
+r.set(note, Note, { state: "resolved" });
+try {
+    return luna.invoke("scene.save", { root: r.parent(note), path: "notes.scene" });
+} catch (error) {
+    r.set(note, Note, { state: before });
+    throw error;
+}
+```
+
+Resolved entries and their PNGs stay in the project. To remove a note, despawn its entity, save
+the tree with `scene.save`, then remove its PNG with `asset.remove`.
+
 ## TypeScript
 
 Install the repository's pinned TypeScript compiler with `tools/fetch-js-sources.sh`.
