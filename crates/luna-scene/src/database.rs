@@ -613,6 +613,7 @@ impl Database {
         tree: Option<Entity>,
         before: Option<&[u8]>,
         bytes: &[u8],
+        no_replace: bool,
     ) -> Result<(), CapError> {
         let written = before != Some(bytes);
         let conflict = || changed_on_disk(path, tree.is_some());
@@ -631,19 +632,23 @@ impl Database {
             } else {
                 file.clone()
             };
-            let permissions = if before.is_some() {
+            let original = if before.is_some() {
                 let original = std::fs::OpenOptions::new()
                     .write(true)
                     .open(&target)
                     .map_err(writing)?;
-                Some(original.metadata().map_err(writing)?.permissions())
+                // Hold the current inode through the revision check and replacement.
+                #[cfg(not(target_arch = "wasm32"))]
+                original.lock().map_err(writing)?;
+                Some(original)
             } else {
                 None
             };
             let staged = write_temporary(&target, bytes).map_err(writing)?;
             let result = (|| {
-                if let Some(permissions) = permissions {
-                    std::fs::set_permissions(&staged, permissions).map_err(writing)?;
+                if let Some(original) = &original {
+                    let metadata = original.metadata().map_err(writing)?;
+                    std::fs::set_permissions(&staged, metadata.permissions()).map_err(writing)?;
                 }
                 if target != file && file.canonicalize().ok().as_ref() != Some(&target) {
                     return Err(conflict());
@@ -651,7 +656,17 @@ impl Database {
                 check()?;
                 let file = resolved_entry(&target);
                 let stamp = index::stat(&staged);
-                std::fs::rename(&staged, &target).map_err(writing)?;
+                if no_replace {
+                    publish_new(&staged, &target).map_err(|e| {
+                        if e.kind() == std::io::ErrorKind::AlreadyExists {
+                            conflict()
+                        } else {
+                            writing(e)
+                        }
+                    })?;
+                } else {
+                    std::fs::rename(&staged, &target).map_err(writing)?;
+                }
                 Ok(file.zip(stamp))
             })();
             if result.is_err() {
@@ -716,6 +731,13 @@ pub(crate) fn write_whole(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&temp, file)
 }
 
+/// Publishes the complete staged bytes only if the destination name is free.
+fn publish_new(staged: &Path, file: &Path) -> std::io::Result<()> {
+    let result = std::fs::hard_link(staged, file);
+    let _ = std::fs::remove_file(staged);
+    result
+}
+
 fn write_temporary(file: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -773,7 +795,12 @@ pub(crate) fn write(root: &str, path: &str, bytes: &[u8]) -> Result<(), CapError
 }
 
 /// Writes a file below the native project's asset root, creating its directories.
-pub fn write_project_file(registry: &Registry, path: &str, bytes: &[u8]) -> Result<(), CapError> {
+pub fn write_project_file(
+    registry: &Registry,
+    path: &str,
+    bytes: &[u8],
+    no_replace: bool,
+) -> Result<(), CapError> {
     let path = normalize(path)?;
     let db = get(registry).ok_or_else(|| CapError::Failed("luna.assets is not loaded".into()))?;
     let root = {
@@ -785,8 +812,20 @@ pub fn write_project_file(registry: &Registry, path: &str, bytes: &[u8]) -> Resu
         }
         db.root.clone()
     };
-    write_whole(&Path::new(&root).join(&path), bytes)
-        .map_err(|e| CapError::Failed(format!("writing `{path}`: {e}")))
+    let file = Path::new(&root).join(&path);
+    let writing = |e| CapError::Failed(format!("writing `{path}`: {e}"));
+    if no_replace {
+        let staged = write_temporary(&file, bytes).map_err(writing)?;
+        publish_new(&staged, &file).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                CapError::Conflict(format!("`{path}` already exists"))
+            } else {
+                writing(e)
+            }
+        })
+    } else {
+        write_whole(&file, bytes).map_err(writing)
+    }
 }
 
 /// The asset entity with id `id`, if loaded or imported.
@@ -1439,12 +1478,16 @@ pub(crate) fn save_entity(
     mut file: Item,
     tree: Option<Entity>,
     expected_hash: Option<u128>,
+    no_replace: bool,
 ) -> Result<(String, u64), CapError> {
     let path = normalize(path)?;
     let kind = entity_kind(&path)?;
     index::check_kind(&kind, &file).map_err(|e| CapError::InvalidArgs(format!("{path}:{e}")))?;
     let mut d = lock(db);
     let before = d.read_for_save(&app.registry, &path, tree, expected_hash)?;
+    if no_replace && before.is_some() {
+        return Err(CapError::Conflict(format!("`{path}` already exists")));
+    }
     let old = before.as_deref().map(String::from_utf8_lossy);
     let old_id = old
         .as_deref()
@@ -1475,7 +1518,14 @@ pub(crate) fn save_entity(
     *t = with_id;
     let text = index::write_toml(old.as_deref(), top)
         .map_err(|e| CapError::InvalidArgs(format!("{path}:{e}")))?;
-    d.finish_save(app, &path, tree, before.as_deref(), text.as_bytes())?;
+    d.finish_save(
+        app,
+        &path,
+        tree,
+        before.as_deref(),
+        text.as_bytes(),
+        no_replace,
+    )?;
     Ok((path, id))
 }
 
@@ -1600,7 +1650,14 @@ fn save_field_document(
         let model = parse_toml(&updated).map_err(|errors| invalid(errors[0].to_string()))?;
         read_doc(&mut app.registry, &model).map_err(|errors| invalid(errors[0].to_string()))?;
     }
-    lock(db).finish_save(app, &path, Some(tree), Some(&before), updated.as_bytes())?;
+    lock(db).finish_save(
+        app,
+        &path,
+        Some(tree),
+        Some(&before),
+        updated.as_bytes(),
+        false,
+    )?;
     Ok((path, id, sources))
 }
 

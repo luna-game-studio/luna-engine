@@ -3,13 +3,14 @@ import type { ComponentHandle, Entity, EvalLuna, EvalRegistry, FieldDesc, Regist
 import { Asset } from "luna.assets";
 import { Catalog, Disabled, InvokeResult, Prefab, ProjectFileChanged } from "luna.core";
 import { ActionSet, GameplayInputBlocked, InputEvent } from "luna.platform";
-import { AssetId, GlobalTransform, Name, RenderTransform, Transform } from "luna.scene";
+import { AssetId, GlobalTransform, Name, PrefabInstance, RenderTransform, Transform } from "luna.scene";
 import { UiCanvas, UiColorRect, UiEvent, UiGlobal, UiInputLog, UiKind, UiLabel, UiMouse, UiPlace, UiRoot, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
 
 const panelName = "luna.editor.selection";
 const selectionName = "luna-editor::Selection";
 const noteName = "luna-editor::Note";
 const noteAreaName = "luna-editor::NoteArea";
+const notesRootName = "luna-editor::NotesRoot";
 const notesPath = "notes.scene";
 const noteText = "luna-editor::note_text";
 const noteContext = "luna-editor::note_context";
@@ -74,7 +75,6 @@ interface SceneRow {
     depth: number;
     root: Entity;
     asset: string;
-    namePath: string;
 }
 
 interface SourceFile {
@@ -85,8 +85,8 @@ interface SourceFile {
 
 interface SourceLocation {
     path: string;
-    line: number | null;
-    column: number | null;
+    line: number;
+    column: number;
 }
 
 interface Edit {
@@ -191,7 +191,7 @@ function sceneRows(registry: RegistryReader): SceneRow[] {
         let parent = registry.parent(root);
         while (parent && !roots.has(parent)) parent = registry.parent(parent);
         if (parent) continue;
-        const stack = [{ entity: root, depth: 0, root, asset: "", namePath: "" }];
+        const stack = [{ entity: root, depth: 0, root, asset: "" }];
         while (stack.length) {
             const row = stack.pop()!;
             const name = nameOf(registry, row.entity) || "Entity " + row.entity;
@@ -199,9 +199,6 @@ function sceneRows(registry: RegistryReader): SceneRow[] {
             if (id) {
                 row.root = row.entity;
                 row.asset = assetText(id);
-                row.namePath = "root";
-            } else {
-                row.namePath = row.namePath === "root" ? name : row.namePath + "/" + name;
             }
             rows.push({ ...row, name });
             for (const entity of registry.children(row.entity).reverse()) stack.push({ ...row, entity, depth: row.depth + 1 });
@@ -360,6 +357,42 @@ function noteEntity(registry: RegistryReader, entity: Entity, source: SourceLoca
     return { entity, name: nameOf(registry, entity) || "Entity " + entity, source, components };
 }
 
+function findSource(registry: RegistryReader, entity: Entity, fileOf: (asset: string) => SourceFile): SourceLocation | null {
+    const seen = new Set<Entity>();
+    const resolve = (e: Entity): SourceLocation | null => {
+        if (seen.has(e)) return null;
+        seen.add(e);
+        const path: string[] = [];
+        const bases: Entity[] = [];
+        for (let node: Entity | undefined = e; node; node = registry.parent(node)) {
+            const asset = registry.get(node, AssetId)?.id;
+            if (asset) {
+                try {
+                    const file = fileOf(assetText(asset));
+                    const entry = file.entries.find((entry) => entry.name_path === (path.join("/") || "root"));
+                    if (entry) return { path: file.source_path, line: entry.line, column: entry.column };
+                } catch (error) {
+                    console.error(String(error));
+                }
+            }
+            let base = registry.get(node, PrefabInstance)?.prefab;
+            for (const name of path) {
+                base = base ? registry.children(base).find((part) => nameOf(registry, part) === name) : undefined;
+            }
+            if (base) bases.push(base);
+            const name = nameOf(registry, node);
+            if (asset || !name) break;
+            path.unshift(name);
+        }
+        for (const base of bases) {
+            const source = resolve(base);
+            if (source) return source;
+        }
+        return null;
+    };
+    return resolve(entity);
+}
+
 function pixelRegion(screen: UiRoot, start: number[], end: number[]): PixelRegion | undefined {
     const size = screen.size.map((n) => Math.round(n * screen.scale));
     const min = start.map((n, i) => Math.max(0, Math.floor(Math.min(n, end[i]))));
@@ -402,28 +435,30 @@ function createNote(luna: EvalLuna, text: string, selected: Entity, region: Pixe
             throw error;
         }
     };
-    const file = getFile<{ id: string; hash: string }>(notesPath);
-    let root = file ? registry.query(AssetId).find((e) => assetText(registry.get(e, AssetId)!.id) === file.id)
-        ?? (luna.invoke("scene.load", { path: notesPath }) as { root: Entity }).root : 0;
-    const names = new Set(root ? registry.children(root).map((e) => nameOf(registry, e)) : []);
-    let index = 1;
-    while (names.has("note-" + index) || getFile("notes/note-" + index + ".png", true)) index++;
-    const id = "note-" + index;
-    const project_path = "notes/" + id + ".png";
-    const screenshot = luna.invoke("render.screenshot", { project_path, region }) as
-        { path: string; width: number; height: number };
-    let createdRoot = false;
-    let note = 0;
+    const file = getFile<{ hash: string }>(notesPath);
+    const marker = registry.handle(notesRootName);
+    const previous = registry.query(marker)[0];
+    let root = 0;
+    let captured: string | undefined;
     try {
-        if (!root) {
+        if (file) {
+            root = (luna.invoke("scene.load", { path: notesPath }) as { root: Entity }).root;
+        } else {
             const assets = luna.invoke("asset.list") as { id: string }[];
             const ids = new Set(assets.map(({ id }) => id));
             let id = 0x2d1506b07a625n;
             while (ids.has(assetText(id))) id++;
             root = registry.spawn([[Name, { name: "root" }], [AssetId, { id }]]);
-            createdRoot = true;
         }
-        note = registry.spawn([[Name, { name: id }], [registry.handle(noteName), { state: "open" }]]);
+        const names = new Set(registry.children(root).map((e) => nameOf(registry, e)));
+        let index = 1;
+        while (names.has("note-" + index) || getFile("notes/note-" + index + ".png", true)) index++;
+        const id = "note-" + index;
+        const project_path = "notes/" + id + ".png";
+        const screenshot = luna.invoke("render.screenshot", { project_path, region, no_replace: true }) as
+            { path: string; width: number; height: number };
+        captured = project_path;
+        const note = registry.spawn([[Name, { name: id }], [registry.handle(noteName), { state: "open" }]]);
         registry.attach(note, root);
         registry.setBlob(note, blob(noteText), utf8(text));
         const context = {
@@ -438,18 +473,21 @@ function createNote(luna: EvalLuna, text: string, selected: Entity, region: Pixe
             return value;
         });
         registry.setBlob(note, blob(noteContext), utf8(snapshot));
-        luna.invoke("scene.save", { root, path: notesPath, expected_hash: file?.hash });
+        registry.insert(root, marker);
+        luna.invoke("scene.save", { root, path: notesPath, expected_hash: file?.hash, no_replace: !file });
+        if (previous) registry.despawn(previous);
+        return id;
     } catch (error) {
-        if (createdRoot) registry.despawn(root);
-        else if (note) registry.despawn(note);
-        try {
-            luna.invoke("asset.remove", { path: project_path });
-        } catch (cleanupError) {
-            console.error(String(cleanupError));
+        if (root) registry.despawn(root);
+        if (captured) {
+            try {
+                luna.invoke("asset.remove", { path: captured });
+            } catch (cleanupError) {
+                console.error(String(cleanupError));
+            }
         }
         throw error;
     }
-    return id;
 }
 
 function mainCamera(registry: RegistryReader, handle: ComponentHandle<{ active: number; target: Entity }>) {
@@ -878,32 +916,20 @@ const runFrame = (luna: EvalLuna, args: Frame): FrameResult | undefined => {
     }
     const getRow = (entity: Entity) => (rows ?? sceneRows(registry)).find((row) => row.entity === entity);
     const fileOf = (asset: string) => luna.invoke("asset.get", { id: asset }) as SourceFile;
-    const sourceOf = (row: SceneRow | undefined): SourceLocation | null => {
-        if (row?.asset) {
-            try {
-                const file = fileOf(row.asset);
-                const entry = file.entries.find((entry) => entry.name_path === row.namePath);
-                return { path: file.source_path, line: entry?.line ?? null, column: entry?.column ?? null };
-            } catch (error) {
-                console.error(String(error));
-            }
-        }
-        return null;
-    };
-    const showSource = (row: SceneRow | undefined) => {
-        const source = sourceOf(row);
-        label("source", !source ? "" : source.line ?
-            source.path + ":" + source.line + ":" + source.column : source.path);
+    const sourceOf = (entity: Entity) => findSource(registry, entity, fileOf);
+    const showSource = (entity: Entity) => {
+        const source = sourceOf(entity);
+        label("source", source ? source.path + ":" + source.line + ":" + source.column : "");
     };
     if (args.select !== undefined) {
         const row = getRow(args.select);
         const entity = row?.entity ?? (args.select && registry.components(args.select).length ? args.select : 0);
         registry.set(panel, selection, { entity });
         label("current", entity ? row?.name ?? nameOf(registry, entity) ?? "Entity " + entity : "No entity selected");
-        showSource(row);
+        showSource(entity);
     }
     const selected = registry.get(panel, selection)!.entity;
-    if (args.filesChanged && args.select === undefined) showSource(getRow(selected));
+    if (args.filesChanged && args.select === undefined) showSource(selected);
     const properties = widgets.get("properties_content")!;
     const describe = (e: Entity) => e ? fieldsOf(registry, e) : [];
     const fieldKey = (component: string, field: string) => component + "." + field;
@@ -966,7 +992,7 @@ const runFrame = (luna: EvalLuna, args: Frame): FrameResult | undefined => {
         const path = fileOf(asset).path;
         const saved = luna.invoke("scene.save", { root, path, fields }) as { sources: FieldSource[] };
         label("status", "Saved " + path);
-        showSource(getRow(selected));
+        showSource(selected);
         return saved.sources;
     };
     const readChange = (change: Change) => {
@@ -1057,7 +1083,7 @@ const runFrame = (luna: EvalLuna, args: Frame): FrameResult | undefined => {
                     screen && pixelRegion(screen, area.start, area.end) :
                     screen && selected ? selectedRegion(luna, screen, selected) : undefined;
                 if (area && !region) throw new Error("Select a visible region before saving.");
-                const id = createNote(luna, op.note, selected, region, (entity) => sourceOf(getRow(entity)));
+                const id = createNote(luna, op.note, selected, region, sourceOf);
                 if (area) setNoteArea(emptyNoteArea);
                 label("note_text", "");
                 label("status", "Saved " + id);
@@ -1106,12 +1132,13 @@ import { blob, fromUtf8, math, utf8 } from "luna";
 import { Asset } from "luna.assets";
 import { Disabled, Prefab } from "luna.core";
 import { ActionSet, GameplayInputBlocked } from "luna.platform";
-import { AssetId, GlobalTransform, Name, RenderTransform, Transform } from "luna.scene";
+import { AssetId, GlobalTransform, Name, PrefabInstance, RenderTransform, Transform } from "luna.scene";
 import { UiCanvas, UiColorRect, UiInputLog, UiKind, UiLabel, UiMouse, UiPlace, UiRoot, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
 const panelName = ${JSON.stringify(panelName)};
 const selectionName = ${JSON.stringify(selectionName)};
 const noteName = ${JSON.stringify(noteName)};
 const noteAreaName = ${JSON.stringify(noteAreaName)};
+const notesRootName = ${JSON.stringify(notesRootName)};
 const notesPath = ${JSON.stringify(notesPath)};
 const noteText = ${JSON.stringify(noteText)};
 const noteContext = ${JSON.stringify(noteContext)};
@@ -1135,6 +1162,7 @@ ${srgbSwatch.toString()}
 ${fieldText.toString()}
 ${readField.toString()}
 ${noteEntity.toString()}
+${findSource.toString()}
 ${pixelRegion.toString()}
 ${selectedRegion.toString()}
 ${createNote.toString()}
@@ -1160,6 +1188,7 @@ export function unload(cx: UnloadContext): void {
 export function load(): void {
     const selection = component(selectionName, { entity });
     component(noteName, { state: hint(u32, { symbol: true }) });
+    component(notesRootName, {}, { flags: ["transient"] });
     const noteArea = component(noteAreaName, { mode: u8, start: array(f32, 2), end: array(f32, 2) },
         { flags: ["transient"] });
     blob(noteText);
@@ -1303,12 +1332,14 @@ export function load(): void {
                         const origin = registry.get(source, UiGlobal)?.xform ?? [1, 0, 0, 1, 0, 0];
                         const point = [0, 1].map((axis) => (events.f(i, axis) + origin[4 + axis]) * screen.scale);
                         if (pressed && area?.mode === noteMode.armed) {
-                            frame.noteArea = { mode: noteMode.dragging, start: point, end: point };
+                            const pixel = point.map(Math.round);
+                            frame.noteArea = { mode: noteMode.dragging, start: pixel, end: pixel };
                         } else if (area?.mode === noteMode.dragging) {
                             if (!pressed) {
-                                const valid = point.every((n, i) => Math.round(n) !== Math.round(area.start[i]));
+                                const pixel = point.map(Math.round);
+                                const valid = pixel.every((n, i) => n !== area.start[i]);
                                 frame.noteArea = valid ?
-                                    { ...area, mode: noteMode.ready, end: point } :
+                                    { ...area, mode: noteMode.ready, end: pixel } :
                                     { ...emptyNoteArea, mode: noteMode.armed };
                             }
                         } else if (pressed) {

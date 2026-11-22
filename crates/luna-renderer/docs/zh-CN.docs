@@ -367,13 +367,14 @@ title = "截图"
 summary = "把最后一帧写成 PNG 文件并返回其路径（仅原生平台）。"
 keywords = ["截图", "截屏", "保存画面"]
 details = '''
-捕获最终通道产生的内容，包括调试视图。传入 `region` 可截取帧的一部分，超出右边缘和下边缘的区域会裁掉。使用 `project_path` 时，以资源根目录为基准，自动创建缺少的目录。
+捕获最终通道产生的内容，包括调试视图。传入 `region` 可截取帧的一部分，超出右边缘和下边缘的区域会裁掉。使用 `project_path` 时，以资源根目录为基准，自动创建缺少的目录。同时传入 `no_replace` 和 `project_path` 时，如果文件已存在，则返回 CONFLICT。
 '''
 params.path = "要写入的 PNG 文件；默认为临时目录中的 luna-screenshot.png"
 params.project_path = "相对于项目根目录的 PNG 路径，用于取代 path"
+params.no_replace = "要求 project_path 是新文件"
 params.region = "以画面左上角为原点的像素矩形"
 examples.1.title = "写到临时目录"
-source = "71b863efb5dd3979"
+source = "c5e5b04a6cb37a88"
 
 ["render.stats"]
 title = "渲染器统计"

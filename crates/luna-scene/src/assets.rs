@@ -1498,7 +1498,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                         crate::text::canonical(&app.registry, &kind, t);
                     }
                     let (path, id) = database::save_entity(
-                        app, &d, &path, file, None, expected_hash,
+                        app, &d, &path, file, None, expected_hash, false,
                     )?;
                     Ok(json!({ "path": path, "id": id_text(id) }))
                 }
@@ -1531,7 +1531,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                         index::set_values(&text, &edits)
                             .ok_or_else(|| CapError::Failed(format!("cannot write asset references in `{path}`")))?
                     };
-                    d.finish_save(app, &path, None, before.as_deref(), text.as_bytes())?;
+                    d.finish_save(app, &path, None, before.as_deref(), text.as_bytes(), false)?;
                     Ok(json!({ "path": path, "id": id_text(id) }))
                 }
                 _ => Err(CapError::InvalidArgs(
@@ -2019,7 +2019,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 t.remove("id");
             }
             let file = Item::new(luna_data::Value::Table(file));
-            let (path, id) = database::save_entity(app, &d, &path, file, None, None)?;
+            let (path, id) = database::save_entity(app, &d, &path, file, None, None, false)?;
             let asset = database::load_asset(&mut app.registry, id, &path).map_err(CapError::Failed)?;
             let from = tree(&app.registry, entity);
             let to = tree(&app.registry, asset);

@@ -148,6 +148,44 @@ fn screenshot_writes_under_the_asset_root() {
 }
 
 #[test]
+fn two_apps_can_capture_without_replacing_an_existing_project_png() {
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("screenshot-no-replace");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut first = scene();
+    let mut second = scene();
+    for app in [&mut first, &mut second] {
+        app.add_module(luna_scene::AssetsModule::new(root.to_str().unwrap()))
+            .unwrap();
+    }
+    let path = "notes/note-1.png";
+    first
+        .invoke(
+            "render.screenshot",
+            json!({ "project_path": path, "no_replace": true }),
+        )
+        .unwrap();
+    let bytes = std::fs::read(root.join(path)).unwrap();
+    let crop = json!({ "x": 2, "y": 2, "width": 8, "height": 8 });
+    assert!(matches!(
+        second.invoke(
+            "render.screenshot",
+            json!({ "project_path": path, "no_replace": true, "region": crop })
+        ),
+        Err(luna_app::CapError::Conflict(_))
+    ));
+    assert_eq!(std::fs::read(root.join(path)).unwrap(), bytes);
+    second
+        .invoke(
+            "render.screenshot",
+            json!({ "project_path": path, "region": crop }),
+        )
+        .unwrap();
+    assert_ne!(std::fs::read(root.join(path)).unwrap(), bytes);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn a_chunk_api_ray_uses_the_camera_and_the_rendered_target() {
     let app = scene();
     let api = app.api("luna.renderer.view.v1").unwrap();

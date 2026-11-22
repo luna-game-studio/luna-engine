@@ -128,7 +128,8 @@ details = '''
 
 `sources` 按请求字段的顺序返回每项的原始 TOML 值 `before` 和写入的 TOML 值 `after`，null 表示该字段不存在。`had_component` 和 `had_entry` 表示文件中是否已有该组件和实体条目。把返回的项作为字段的 `source` 传入，可恢复原文或移除原来缺失的字段。文件中的当前值必须与 `after` 一致。
 
-实体不存在时返回 NOT_FOUND。在浏览器中返回 FAILED，因为那里没有项目文件。保存到文件时，如果知道这棵树加载或上次保存时的版本，就校验该版本。把 `asset.get` 返回的 `hash` 传给 `expected_hash`，可以额外校验该版本。CONFLICT 表示磁盘上的文件已更改。用 `scene.load` 加载一棵新树，或等 `luna.assets.watch` 重载受监视的资产，再重新应用改动。之前传入哈希时，重试应使用最新的哈希。
+实体不存在时返回 NOT_FOUND。在浏览器中返回 FAILED，因为那里没有项目文件。保存到文件时，如果知道这棵树加载或上次保存时的版本，就校验该版本。把 `asset.get` 返回的 `hash` 传给 `expected_hash`，可以额外校验该版本。完整保存到 `path` 时，`no_replace` 要求目标是新文件。CONFLICT 表示磁盘上的文件已更改或已存在。用 `scene.load` 加载一棵新树，或等 `luna.assets.watch` 重载受监视的资产，再重新应用改动。之前传入哈希时，重试应使用最新的哈希。
 '''
+params.no_replace = "要求目标路径是新文件"
 examples.1.title = "保存实体 0 及其子树"
-source = "15b57d2d9ddc997f"
+source = "38cfcdbf1b7a8ac2"

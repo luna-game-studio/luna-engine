@@ -47,9 +47,23 @@ fn screenshot(handle: &RendererHandle, app: &App, args: Value) -> Result<Value, 
     };
     let path = file_path("path")?;
     let project_path = file_path("project_path")?;
+    let no_replace = match &args["no_replace"] {
+        Value::Null => false,
+        Value::Bool(value) => *value,
+        _ => {
+            return Err(CapError::InvalidArgs(
+                "`no_replace` must be a boolean".into(),
+            ));
+        }
+    };
     if path.is_some() && project_path.is_some() {
         return Err(CapError::InvalidArgs(
             "pass only one of `path` and `project_path`".into(),
+        ));
+    }
+    if no_replace && project_path.is_none() {
+        return Err(CapError::InvalidArgs(
+            "`no_replace` needs `project_path`".into(),
         ));
     }
     let region = args
@@ -83,7 +97,7 @@ fn screenshot(handle: &RendererHandle, app: &App, args: Value) -> Result<Value, 
     let path = if let Some(project_path) = project_path {
         let mut png = Vec::new();
         image.encode_png(&mut png).map_err(CapError::Failed)?;
-        luna_scene::write_project_file(&app.registry, project_path, &png)?;
+        luna_scene::write_project_file(&app.registry, project_path, &png, no_replace)?;
         project_path.to_owned()
     } else {
         let path = path
@@ -219,6 +233,7 @@ pub(crate) fn register(
                 "properties": {
                     "path": { "type": "string", "description": "PNG file to write; default: luna-screenshot.png in the temp directory" },
                     "project_path": { "type": "string", "description": "PNG path relative to the project root, in place of path" },
+                    "no_replace": { "type": "boolean", "description": "Require a new file for project_path" },
                     "region": {
                         "type": "object",
                         "description": "Capture rectangle in frame pixels from its top left",
@@ -240,7 +255,8 @@ pub(crate) fn register(
                 "Writes the last frame as a PNG file and returns its path (native only).",
                 "Captures what the final pass produced, including debug views. Pass `region` to \
                  crop to part of the frame, clipped to the right and bottom edges. \
-                 `project_path` is relative to the asset root and creates missing directories.",
+                 `project_path` is relative to the asset root and creates missing directories. \
+                 Set `no_replace` with `project_path` to return CONFLICT if that file already exists.",
             )
         },
         {

@@ -320,7 +320,8 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                           entity; FAILED in the browser, which has no project files. A file save \
                           checks the version loaded or last saved for the tree when known. Pass \
                           `expected_hash` with the `hash` from `asset.get` to require that version \
-                          as well. CONFLICT says the file changed on disk. Load a fresh tree with \
+                          as well. With a full save to a `path`, `no_replace` requires a new file. \
+                          CONFLICT says the file changed on disk or already exists. Load a fresh tree with \
                           `scene.load` or wait for `luna.assets.watch` to reload a watched asset, \
                           then reapply your changes and use a fresh hash if you supplied one."
                 .into(),
@@ -336,6 +337,7 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                     "path": { "type": "string" },
                     "binary": { "type": "boolean" },
                     "expected_hash": { "type": "string", "pattern": crate::database::FILE_HASH_PATTERN },
+                    "no_replace": { "type": "boolean", "description": "Require a new file for this path" },
                     "fields": {
                         "type": "array",
                         "minItems": 1,
@@ -373,9 +375,19 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             let root = required(&args, "root")?;
             let binary = args["binary"].as_bool() == Some(true);
             let expected_hash = crate::database::expected_hash(&args["expected_hash"])?;
+            let no_replace = match &args["no_replace"] {
+                Value::Null => false,
+                Value::Bool(value) => *value,
+                _ => return Err(CapError::InvalidArgs("`no_replace` must be a boolean".into())),
+            };
             if expected_hash.is_some() && (binary || !args["path"].is_string()) {
                 return Err(CapError::InvalidArgs(
                     "`expected_hash` needs a save to `path`".into(),
+                ));
+            }
+            if no_replace && (binary || !args["path"].is_string() || args.get("fields").is_some() || expected_hash.is_some()) {
+                return Err(CapError::InvalidArgs(
+                    "`no_replace` needs a full save to `path` without `expected_hash`".into(),
                 ));
             }
             if let Some(selected) = args.get("fields") {
@@ -419,7 +431,7 @@ fn capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 Value::String(path) => {
                     let db = project(app)?;
                     let (path, id) = crate::database::save_entity(
-                        app, &db, path, file, Some(root), expected_hash,
+                        app, &db, path, file, Some(root), expected_hash, no_replace,
                     )?;
                     Ok(json!({ "path": path, "id": AssetId { id }.to_string() }))
                 }

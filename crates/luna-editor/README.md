@@ -63,34 +63,31 @@ Use `asset.get` with `{ path: "notes/note-1.png", raw: true }` for the PNG bytes
 If no notes have been written, `asset.get` on `notes.scene` returns `NOT_FOUND`.
 
 To resolve a note, use `script.eval` with its project-local id as `args`. The Registry needs the
-editor's `Note` type. In a session without the editor module, use one `script.eval` call to invoke
-`script.load` with the path to its `luna.module` and then invoke `module.disable` with
-`{ name: "luna.editor" }`. This registers the type before any editor frame runs.
+editor's `Note` type. In a session without the editor module, invoke `script.load` with the
+path to its `luna.module`. Invoke `module.disable` with `{ name: "luna.editor" }` to close the
+UI and retain the type. In a headless App, call both before stepping the first frame.
 
 ```js
 import { Name } from "luna.scene";
 const r = luna.registry;
 const Note = r.handle("luna-editor::Note");
-const find = entities => entities.find(e => r.get(e, Name)?.name === args);
-let note = find(r.query(Note));
-if (!note) {
-    const { root } = luna.invoke("scene.load", { path: "notes.scene" });
-    note = find(r.children(root));
-}
-if (!note) throw new Error("No note " + args);
-
-const before = r.get(note, Note).state;
-r.set(note, Note, { state: "resolved" });
+const path = "notes.scene";
+const { hash } = luna.invoke("asset.get", { path });
+const { root } = luna.invoke("scene.load", { path });
 try {
-    return luna.invoke("scene.save", { root: r.parent(note), path: "notes.scene" });
-} catch (error) {
-    r.set(note, Note, { state: before });
-    throw error;
+    const note = r.children(root).find(e => r.get(e, Note) && r.get(e, Name)?.name === args);
+    if (!note) throw new Error("No note " + args);
+    r.set(note, Note, { state: "resolved" });
+    return luna.invoke("scene.save", { root, path, expected_hash: hash });
+} finally {
+    r.despawn(root);
 }
 ```
 
-Resolved entries and their PNGs stay in the project. To remove a note, despawn its entity, save
-the tree with `scene.save`, then remove its PNG with `asset.remove`.
+If the project returns CONFLICT during capture or resolution, submit the note or run the script
+again against the latest version. Resolved entries and their PNGs stay in the project. To remove
+a note, load the current tree as above, despawn the note, and save with `scene.save`. Remove the
+PNG with `asset.remove` once the scene save succeeds.
 
 ## TypeScript
 
