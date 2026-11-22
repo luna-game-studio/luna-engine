@@ -223,13 +223,14 @@ impl Host {
         self.enter(Some(scope), |e| e.load())
     }
 
-    /// Calls the module's `unload()`, if it has one; it may not reach the host.
-    pub(crate) fn unload(&self) {
+    /// Calls the module's `unload(cx)` with access to the invoke queue.
+    pub(crate) fn unload(&self, registry: &mut Registry) {
         self.replicas.lock().unwrap().clear();
         if self.faulted() {
             return;
         }
-        if let Err((_, why)) = self.enter(None, |e| e.unload()) {
+        let mut scope = Scope::Unload { registry };
+        if let Err((_, why)) = self.enter(Some(&mut scope), |e| e.unload()) {
             eprintln!("script module `{}`: unload failed: {why}", self.name);
         }
     }

@@ -696,6 +696,10 @@ fn replaying_the_editors_invocations_reproduces_rows_and_scene_file() {
         assert_eq!(transform.translation, [1.0, 0.0, 0.0]);
         assert_eq!(transform.scale, [2.0, 3.0, 4.0]);
     }
+    for app in [&mut edited, &mut replay] {
+        click(app, "luna.editor.play");
+    }
+    replay_frame(&mut edited, &mut replay);
     edited.disable_module(EDITOR).unwrap();
     for app in [&mut edited, &mut replay] {
         luna::step(
@@ -778,6 +782,65 @@ fn input(app: &mut App, events: Value) {
     app.invoke("platform.input.simulate", json!({ "events": events }))
         .unwrap();
     platform_frame(app);
+}
+
+#[test]
+fn editor_input_stays_out_of_game_actions_and_releases_on_play_and_unload() {
+    use luna::luna_platform_module::{Action, ActionSet, action, set_actions};
+    let (mut app, _) = fixture("game-actions");
+    set_actions(
+        &mut app.registry,
+        &json!({ "actions": { "shoot": { "bindings": ["mouse:Left"] } } }),
+    )
+    .unwrap();
+    set_actions(
+        &mut app.registry,
+        &json!({
+            "set": "special", "actions": { "swap": { "bindings": ["mouse:Left"] } }
+        }),
+    )
+    .unwrap();
+    let shoot = action(&mut app.registry, "shoot").unwrap();
+    let accept = action(&mut app.registry, "ui_accept").unwrap();
+    let swap = action(&mut app.registry, "swap").unwrap();
+    let gameplay = app.registry.parent(shoot).unwrap();
+    let special = app.registry.parent(swap).unwrap();
+    let ui = app.registry.parent(accept).unwrap();
+    app.registry.get_mut::<ActionSet>(gameplay).unwrap().enabled = 2;
+    app.registry.get_mut::<ActionSet>(special).unwrap().enabled = 0;
+    let enabled = |app: &App, set| app.registry.get::<ActionSet>(set).unwrap().enabled;
+
+    load_editor(&mut app);
+    for _ in 0..3 {
+        platform_frame(&mut app);
+    }
+    assert_eq!(enabled(&app, gameplay), 0);
+    assert_eq!(enabled(&app, ui), 1);
+    click(&mut app, NEXT);
+    platform_frame(&mut app);
+    assert_ne!(selection(&mut app), 0, "the click still reached the panel");
+    assert_eq!(app.registry.get::<Action>(shoot).unwrap().presses, 0);
+
+    let play = json!([{ "type": "key", "code": "F8", "key": "F8" }]);
+    input(&mut app, play.clone());
+    assert_eq!(enabled(&app, gameplay), 2);
+    assert_eq!(enabled(&app, special), 0);
+    input(
+        &mut app,
+        json!([
+            { "type": "pointer_moved", "x": 150, "y": 120 },
+            { "type": "mouse_button", "button": "Left", "pressed": true },
+            { "type": "mouse_button", "button": "Left", "pressed": false }
+        ]),
+    );
+    assert_eq!(app.registry.get::<Action>(shoot).unwrap().presses, 1);
+
+    input(&mut app, play);
+    assert_eq!(enabled(&app, gameplay), 0);
+    app.disable_module(EDITOR).unwrap();
+    platform_frame(&mut app);
+    assert_eq!(enabled(&app, gameplay), 2);
+    assert_eq!(enabled(&app, special), 0);
 }
 
 #[test]

@@ -1015,7 +1015,7 @@ raw.begin_eval = function () { loading = true; };
 raw.end_eval = function () { loading = false; };
 
 raw.unload = function (ns) {
-  return typeof ns.unload === "function" ? ns.unload() : undefined;
+  return typeof ns.unload === "function" ? ns.unload(Object.freeze({ invoke: queueInvoke })) : undefined;
 };
 
 // The system whose chunk call is in progress, and whether its float stores write a NaN as the

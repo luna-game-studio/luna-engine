@@ -1,8 +1,8 @@
 import { blob, capability, component, entity, fromUtf8, math, system, utf8 } from "luna";
-import type { ComponentHandle, Entity, EvalLuna, EvalRegistry, FieldDesc, RegistryReader } from "luna";
+import type { ComponentHandle, Entity, EvalLuna, EvalRegistry, FieldDesc, RegistryReader, UnloadContext } from "luna";
 import { Asset } from "luna.assets";
 import { Disabled, Hierarchy, InvokeResult, Prefab, ProjectFileChanged } from "luna.core";
-import { InputEvent } from "luna.platform";
+import { ActionSet, InputEvent } from "luna.platform";
 import { AssetId, Name } from "luna.scene";
 import { UiCanvas, UiColorRect, UiEvent, UiInputLog, UiKind, UiLabel, UiMouse, UiPlace, UiRoot, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
 
@@ -10,6 +10,10 @@ const panelName = "luna.editor.selection";
 const selectionName = "luna-editor::Selection";
 const gameViewName = "luna-editor::GameView";
 const prefix = "luna.editor.";
+const inputKey = 1;
+const inputMouseButton = 11;
+const inputPressed = 16;
+const inputRepeat = 32;
 
 interface Selection {
     entity: Entity;
@@ -74,6 +78,8 @@ interface Frame {
     select?: Entity;
     forceNative?: boolean;
     hide?: boolean;
+    show?: boolean;
+    inputChanged?: boolean;
     operations?: Operation[];
     history?: Change[];
     action?: number;
@@ -311,13 +317,41 @@ function pickHandles(registry: RegistryReader) {
     }
 }
 
-function gameView(luna: EvalLuna, panel: Entity, args: Frame) {
+function captureActions(registry: EvalRegistry, active: boolean) {
+    const owner = registry.singleton("luna.editor");
+    const capture = blob("luna-editor::action_sets");
+    const saved = registry.blob(owner, capture);
+    const sets = new Map<Entity, number>(saved?.byteLength ? JSON.parse(fromUtf8(saved)) : []);
+    if (active) {
+        const ui = registry.symbol("ui");
+        let changed = false;
+        for (const e of registry.query(ActionSet)) {
+            const set = registry.get(e, ActionSet)!;
+            if (set.name !== ui && set.enabled) {
+                sets.set(e, set.enabled);
+                registry.set(e, ActionSet, { enabled: 0 });
+                changed = true;
+            }
+        }
+        if (changed) registry.setBlob(owner, capture, utf8(JSON.stringify([...sets])));
+    } else if (saved?.byteLength) {
+        for (const [e, enabled] of sets) {
+            if (registry.get(e, ActionSet)?.enabled === 0) registry.set(e, ActionSet, { enabled });
+        }
+        registry.setBlob(owner, capture);
+    }
+}
+
+function gameView(luna: EvalLuna, panel: Entity, selected: Entity, args: Frame) {
     const registry = luna.registry;
+    const active = panel !== 0 && !args.hide && (args.show || registry.get(panel, UiCanvas)?.visible !== false);
+    captureActions(registry, active);
     const handles = pickHandles(registry);
     if (!handles) return;
     const state = registry.handle(gameViewName) as ComponentHandle<GameView>;
-    let view = registry.get(panel, state);
-    if (!view) {
+    const owner = registry.singleton("luna.editor");
+    let view = registry.get(owner, state);
+    if (active && !view) {
         const screen = registry.query(UiRoot)
             .filter((e) => registry.get(e, UiRoot)!.kind === 0)
             .sort((a, b) => registry.get(a, UiRoot)!.layer - registry.get(b, UiRoot)!.layer || a - b)[0];
@@ -326,34 +360,37 @@ function gameView(luna: EvalLuna, panel: Entity, args: Frame) {
             [Name, { name: registry.symbol(prefix + "game_view") }],
             [UiKind, { kind: registry.symbol("control") }],
             [UiPlace, { anchors: [0, 0, 1, 1], offsets: [0, 0, 0, 0] }],
+            [UiCanvas, { visible: true }],
             [UiMouse, { filter: 0 }],
             [UiInputLog],
         ]);
         registry.attach(surface, screen);
         view = { surface, highlighted: 0 };
-        registry.insert(panel, state, view);
+        registry.insert(owner, state, view);
     }
-    if (args.picked) {
+    if (!view) return;
+    if (active && args.picked) {
         const hit = registry.get(view.surface, handles.result);
         if (hit) {
             args.select ??= hit.entity;
             registry.remove(view.surface, handles.result);
         }
     }
-    if (args.pick) registry.insert(view.surface, handles.request, { point: args.pick });
-    if (args.hide) registry.set(view.surface, UiCanvas, { visible: false });
-    if (args.select !== undefined || args.hide) {
-        const selected = args.hide ? 0 : args.select ?? 0;
-        if (view.highlighted === selected) return;
+    if (active && args.pick) registry.insert(view.surface, handles.request, { point: args.pick });
+    if (registry.get(view.surface, UiCanvas)?.visible !== active) {
+        registry.set(view.surface, UiCanvas, { visible: active });
+    }
+    const nextSelected = active ? args.select ?? selected : 0;
+    if (view.highlighted !== nextSelected) {
         const color = [1, Math.fround(0.6), Math.fround(0.1), 1];
         const previous = view.highlighted && registry.get(view.highlighted, handles.highlight);
         if (previous && previous.color.every((v, i) => v === color[i])) {
             registry.remove(view.highlighted, handles.highlight);
         }
-        const available = selected && registry.components(selected).length > 0;
-        const highlight = available && !registry.get(selected, handles.highlight) ? selected : 0;
+        const available = nextSelected && registry.components(nextSelected).length > 0;
+        const highlight = available && !registry.get(nextSelected, handles.highlight) ? nextSelected : 0;
         if (highlight) registry.insert(highlight, handles.highlight, { color });
-        registry.set(panel, state, { highlighted: highlight });
+        registry.set(owner, state, { highlighted: highlight });
     }
 }
 
@@ -367,8 +404,13 @@ const runFrame = (luna: EvalLuna, args: Frame): FrameResult | undefined => {
             [UiWindow, { position: [32, 52], size: [696, 514] }],
             [selection, { entity: 0 }],
     ]);
-    if (nameOf(registry, panel) !== panelName || !registry.get(panel, selection)) return;
-    gameView(luna, panel, args);
+    const selectedBefore = registry.get(panel, selection);
+    if (nameOf(registry, panel) !== panelName || !selectedBefore) {
+        if (args.hide) gameView(luna, 0, 0, args);
+        return;
+    }
+    gameView(luna, panel, selectedBefore.entity, args);
+    if (args.show || args.hide) registry.set(panel, UiCanvas, { visible: !args.hide });
 
     const widgets = new Map<string, Entity>();
     for (const e of registry.query(Name, UiKind)) {
@@ -412,6 +454,7 @@ const runFrame = (luna: EvalLuna, args: Frame): FrameResult | undefined => {
         add("status", "label", "", [288, 426, 680, 453], panel, [[UiLabel, { clip_text: true }]]);
         add("previous", "button", "Previous", [12, 464, 95, 502]);
         add("next", "button", "Next", [100, 464, 177, 502]);
+        add("play", "button", "Play [F8]", [182, 464, 278, 502]);
         add("save", "button", "Save", [288, 464, 384, 502]);
         add("undo", "button", "Undo", [392, 464, 488, 502]);
         add("pop_out", "button", "Pop Out Panel", [533, 464, 680, 502]);
@@ -644,7 +687,6 @@ const runFrame = (luna: EvalLuna, args: Frame): FrameResult | undefined => {
         registry.set(panel, UiWindow, { force_native: args.forceNative });
         label("pop_out", args.forceNative ? "Dock Panel" : "Pop Out Panel");
     }
-    if (args.hide) registry.set(panel, UiCanvas, { visible: false });
     return result;
 };
 
@@ -653,6 +695,7 @@ const code = `
 import { blob, fromUtf8, math, utf8 } from "luna";
 import { Asset } from "luna.assets";
 import { Disabled, Hierarchy, Prefab } from "luna.core";
+import { ActionSet } from "luna.platform";
 import { AssetId, Name } from "luna.scene";
 import { UiCanvas, UiColorRect, UiInputLog, UiKind, UiLabel, UiMouse, UiPlace, UiRoot, UiScroll, UiTextEdit, UiWindow } from "luna.ui";
 const panelName = ${JSON.stringify(panelName)};
@@ -673,9 +716,16 @@ ${srgbSwatch.toString()}
 ${fieldText.toString()}
 ${readField.toString()}
 ${pickHandles.toString()}
+${captureActions.toString()}
 ${gameView.toString()}
 return (${runFrame.toString()})(luna, args);
 `;
+
+let lastPanel: Entity = 0;
+
+export function unload(cx: UnloadContext): void {
+    if (lastPanel) cx.invoke("script.eval", { code, args: { panel: lastPanel, hide: true } });
+}
 
 export function load(): void {
     const selection = component(selectionName, { entity });
@@ -755,11 +805,25 @@ export function load(): void {
             history = [];
             uiSince = registry.events(UiEvent).next;
         } else {
+            lastPanel = panel;
             const selected = registry.get(panel, selection)!.entity;
             if (selected && (frame.rows || !registry.components(selected).length)) frame.select = selected;
-            const view = registry.get(panel, viewState);
+            const owner = registry.query(viewState)[0];
+            const view = owner ? registry.get(owner, viewState) : undefined;
             const handles = pickHandles(registry);
-            if (view && handles) frame.picked = !!registry.get(view.surface, handles.result);
+            const visible = registry.get(panel, UiCanvas)?.visible !== false;
+            if (visible && view && handles) frame.picked = !!registry.get(view.surface, handles.result);
+            for (let i = 0; i < input.len; i++) {
+                if (input.kind(i) === inputKey && (input.flags(i) & (inputPressed | inputRepeat)) === inputPressed &&
+                    registry.symbolName(input.code(i)) === "F8") {
+                    if (visible) frame.hide = true;
+                    else frame.show = true;
+                }
+            }
+            frame.inputChanged = visible && registry.query(ActionSet).some((e) => {
+                const set = registry.get(e, ActionSet)!;
+                return set.enabled !== 0 && (set.name === 0xffffffff || registry.symbolName(set.name) !== "ui");
+            });
             const current = selectionValues(selected);
             if (frame.select === undefined && selected !== inspected) frame.select = selected;
             else if (frame.select === undefined && current.layout !== inspectedComponents) frame.inspect = true;
@@ -770,10 +834,10 @@ export function load(): void {
             for (let i = 0; i < events.len; i++) {
                 const source = events.source(i);
                 const kind = registry.symbolName(events.kind(i));
-                if (view && source === view.surface && kind === "input" && input.len) {
+                if (visible && view && source === view.surface && kind === "input" && input.len) {
                     const at = Number(events.i(i, 1)) - input.seq(0);
-                    if (at >= 0 && at < input.len && input.kind(at) === 11 &&
-                        registry.symbolName(input.code(at)) === "Left" && (input.flags(at) & 16)) {
+                    if (at >= 0 && at < input.len && input.kind(at) === inputMouseButton &&
+                        registry.symbolName(input.code(at)) === "Left" && (input.flags(at) & inputPressed)) {
                         const scale = registry.get(registry.get(source, Hierarchy)!.parent, UiRoot)?.scale || 1;
                         frame.pick = [events.f(i, 0) * scale, events.f(i, 1) * scale];
                     }
@@ -800,6 +864,7 @@ export function load(): void {
                     if (row) frame.select = row.entity;
                 }
                 if (parent !== panel) continue;
+                if (widget === prefix + "play") frame.hide = true;
                 if (widget === prefix + "save") (frame.operations ??= []).push({ save: frame.select ?? selected });
                 if (widget === prefix + "undo") (frame.operations ??= []).push({ undo: true });
                 if (widget === prefix + "pop_out") {
@@ -820,7 +885,8 @@ export function load(): void {
             inspectedComponents = cache.layout;
             inspectedValues = cache.values;
             if (!frame.rows && frame.select === undefined && frame.forceNative === undefined && !frame.hide &&
-                !frame.inspect && !frame.refresh && !frame.operations && !frame.filesChanged && !frame.pick && !frame.picked) return;
+                !frame.inspect && !frame.refresh && !frame.operations && !frame.filesChanged && !frame.pick &&
+                !frame.picked && !frame.show && !frame.inputChanged) return;
         }
 
         tree = nextTree;

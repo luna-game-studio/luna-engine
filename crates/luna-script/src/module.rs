@@ -268,7 +268,7 @@ impl Module for ScriptModule {
         let Some(host) = self.host.take() else { return };
         #[cfg(not(target_arch = "wasm32"))]
         crate::watch::unloading(registry, &self.manifest.name);
-        host.unload();
+        host.unload(registry);
         // The library goes with the host: what `script.list` read from it is kept.
         if let Some(missed) = host.library.get().and_then(|l| l.mismatches()) {
             self.report["capture_mismatches"] = missed;
