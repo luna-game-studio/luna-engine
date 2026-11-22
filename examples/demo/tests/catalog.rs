@@ -37,6 +37,7 @@ const KEEP: &[&str] = &[
     "render.stats",
     "ui.layout.explain",
     "ui.find",
+    "ui.kinds.list",
     "ui.stats",
     "resource.stats",
     "asset.stats",

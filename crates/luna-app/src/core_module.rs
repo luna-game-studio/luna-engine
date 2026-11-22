@@ -174,6 +174,7 @@ impl Module for CoreModule {
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         crate::invoke::register(ctx.registry())?;
+        crate::file_change::register(ctx.registry())?;
         ctx.capability(
             CapabilityDesc {
                 title: "List modules".into(),
