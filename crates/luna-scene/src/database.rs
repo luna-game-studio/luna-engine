@@ -615,6 +615,22 @@ impl Database {
         bytes: &[u8],
         no_replace: bool,
     ) -> Result<(), CapError> {
+        // Keep the lock on a separate file so revision reads and renames work on every native OS.
+        #[cfg(not(target_arch = "wasm32"))]
+        let _commit_lock = {
+            let file = Path::new(&self.root).join(".luna-cache/save.lock");
+            let locking = |e| CapError::Failed(format!("locking project files for `{path}`: {e}"));
+            std::fs::create_dir_all(file.parent().unwrap()).map_err(locking)?;
+            let lock = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(file)
+                .map_err(locking)?;
+            lock.lock().map_err(locking)?;
+            lock
+        };
         let written = before != Some(bytes);
         let conflict = || changed_on_disk(path, tree.is_some());
         let check = || {
@@ -632,23 +648,19 @@ impl Database {
             } else {
                 file.clone()
             };
-            let original = if before.is_some() {
+            let permissions = if before.is_some() {
                 let original = std::fs::OpenOptions::new()
                     .write(true)
                     .open(&target)
                     .map_err(writing)?;
-                // Hold the current inode through the revision check and replacement.
-                #[cfg(not(target_arch = "wasm32"))]
-                original.lock().map_err(writing)?;
-                Some(original)
+                Some(original.metadata().map_err(writing)?.permissions())
             } else {
                 None
             };
             let staged = write_temporary(&target, bytes).map_err(writing)?;
             let result = (|| {
-                if let Some(original) = &original {
-                    let metadata = original.metadata().map_err(writing)?;
-                    std::fs::set_permissions(&staged, metadata.permissions()).map_err(writing)?;
+                if let Some(permissions) = permissions {
+                    std::fs::set_permissions(&staged, permissions).map_err(writing)?;
                 }
                 if target != file && file.canonicalize().ok().as_ref() != Some(&target) {
                     return Err(conflict());
