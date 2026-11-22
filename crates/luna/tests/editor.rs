@@ -1,0 +1,430 @@
+//! The editor's native script, its UI actions and replay through the App's invoke boundary.
+
+use std::path::{Path, PathBuf};
+
+use luna::luna_ecs::{Entity, Symbol};
+use luna::luna_scene::{Name, Transform};
+use luna::{App, Project, luna_script, luna_ui};
+use serde_json::{Value, json};
+
+const EDITOR_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../luna-editor");
+const EDITOR: &str = "luna.editor";
+const PANEL: &str = "luna.editor.selection";
+const NEXT: &str = "luna.editor.next";
+const POPOUT: &str = "luna.editor.pop_out";
+const SCENE: &str = "# Keep this comment.\n[scene]\nid = \"4nqfxpn5nv\"\n\n\
+                     [[entity]]\nname = \"crate\"\nTransform = { translation = [1, 0, 0] }\n";
+const PROJECT: &str = r#"
+[project]
+name = "Editor fixture"
+main_scene = "@main.scene#4nqfxpn5nv"
+modules = ["luna.platform", "luna.ui", "luna.script"]
+
+[singleton."luna.script"]
+ScriptSettings = { eval = 1 }
+"#;
+
+fn fixture(name: &str) -> (App, PathBuf) {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("editor-{name}"));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("luna.project"), PROJECT).unwrap();
+    let scene = root.join("main.scene");
+    std::fs::write(&scene, SCENE).unwrap();
+    let mut app = Project::open(root.join("luna.project"))
+        .unwrap()
+        .app(&[])
+        .unwrap();
+    luna_ui::set_screen_size(&mut app.registry, [800.0, 600.0], 1.0);
+    (app, scene)
+}
+
+fn load_editor(app: &mut App) {
+    let manifest = Path::new(EDITOR_DIR).join("luna.module");
+    assert_eq!(luna_script::load(app, manifest).unwrap(), EDITOR);
+    assert!(app.module(EDITOR).unwrap().manifest.tooling);
+}
+
+fn named(app: &App, name: &str) -> Option<Entity> {
+    let symbol = app.registry.symbol(name)?;
+    let id = app.registry.component_id::<Name>().unwrap();
+    app.registry.entities_with(vec![id]).unwrap().find(|&e| {
+        app.registry
+            .get::<Name>(e)
+            .is_some_and(|n| Symbol(n.name) == symbol)
+    })
+}
+
+fn eval(app: &mut App, code: &str, args: Value) -> Value {
+    app.invoke("script.eval", json!({ "code": code, "args": args }))
+        .unwrap_or_else(|e| panic!("{e}\n{code}"))["value"]
+        .clone()
+}
+
+fn selection(app: &mut App) -> u64 {
+    eval(
+        app,
+        r#"
+        const Selection = luna.registry.handle("luna-editor::Selection");
+        return luna.registry.get(args, Selection).entity;
+        "#,
+        json!(named(app, PANEL).unwrap().to_bits()),
+    )
+    .as_u64()
+    .unwrap()
+}
+
+fn press(app: &mut App, name: &str) {
+    press_node(app, named(app, name).unwrap());
+}
+
+fn press_node(app: &mut App, node: Entity) {
+    eval(
+        app,
+        r#"luna.api("luna.ui.api.v1").button_press({ node: args });"#,
+        json!(node.to_bits()),
+    );
+}
+
+fn actions(app: &mut App) -> Vec<Value> {
+    app.invoke("editor.actions", json!({})).unwrap()["actions"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+fn platform_frame(app: &mut App) {
+    luna::step(
+        app,
+        luna::PlatformFrame {
+            events: vec![],
+            time: luna::Time::new(luna::luna_platform::Instant::now()),
+        },
+    );
+}
+
+#[test]
+fn the_editor_selects_and_pops_out_at_the_invoke_boundary() {
+    let (mut app, _) = fixture("selection");
+    let target = named(&app, "crate").unwrap().to_bits();
+    load_editor(&mut app);
+    assert!(named(&app, PANEL).is_none());
+    platform_frame(&mut app);
+    let panel = named(&app, PANEL).unwrap();
+    assert_eq!(selection(&mut app), 0);
+    assert!(
+        !app.registry
+            .get::<luna_ui::UiWindow>(panel)
+            .unwrap()
+            .force_native
+    );
+
+    platform_frame(&mut app);
+    for control in [NEXT, POPOUT] {
+        let entity = named(&app, control).unwrap().to_bits();
+        app.invoke("ui.input.click", json!({ "entity": entity }))
+            .unwrap();
+    }
+    assert_eq!(selection(&mut app), 0);
+    let before = actions(&mut app).len();
+    platform_frame(&mut app);
+    assert_eq!(selection(&mut app), target);
+    assert!(
+        app.registry
+            .get::<luna_ui::UiWindow>(panel)
+            .unwrap()
+            .force_native
+    );
+    assert_eq!(actions(&mut app).len(), before + 1);
+    platform_frame(&mut app);
+    assert_eq!(actions(&mut app).len(), before + 1, "idle frame");
+}
+
+#[test]
+fn restoring_a_snapshot_from_before_opening_rebuilds_the_editor() {
+    let (mut app, _) = fixture("restore");
+    let snapshot = app
+        .invoke("ecs.snapshot.save", json!({ "channels": true }))
+        .unwrap();
+    load_editor(&mut app);
+    app.update();
+    app.update();
+    press(&mut app, NEXT);
+    app.update();
+    assert_ne!(selection(&mut app), 0);
+
+    app.invoke("ecs.snapshot.restore", snapshot).unwrap();
+    assert!(named(&app, PANEL).is_none());
+    app.update();
+    assert_eq!(selection(&mut app), 0);
+    app.update();
+    press(&mut app, NEXT);
+    app.update();
+    assert_eq!(selection(&mut app), named(&app, "crate").unwrap().to_bits());
+}
+
+#[test]
+fn a_queued_pop_out_does_not_change_a_window_replaced_at_the_same_boundary() {
+    let (mut app, _) = fixture("replaced-window");
+    load_editor(&mut app);
+    app.update();
+    app.update();
+    let panel = named(&app, PANEL).unwrap();
+    press(&mut app, POPOUT);
+    luna::luna_app::invoke_async(
+        &mut app.registry,
+        "script.eval",
+        json!({
+            "code": r#"
+                import { Name } from "luna.scene";
+                const Selection = luna.registry.handle("luna-editor::Selection");
+                luna.registry.remove(args, Selection);
+                luna.registry.set(args, Name, { name: luna.registry.symbol("game.window") });
+            "#,
+            "args": panel.to_bits()
+        }),
+    )
+    .unwrap();
+
+    app.update();
+    assert_eq!(named(&app, "game.window"), Some(panel));
+    assert!(
+        !app.registry
+            .get::<luna_ui::UiWindow>(panel)
+            .unwrap()
+            .force_native
+    );
+}
+
+#[test]
+fn a_button_with_the_same_name_in_another_window_does_not_control_the_editor() {
+    let (mut app, _) = fixture("foreign-button");
+    let foreign = eval(
+        &mut app,
+        r#"
+        import { blob, utf8 } from "luna";
+        import { Name } from "luna.scene";
+        import { UiKind, UiPlace, UiWindow } from "luna.ui";
+        const window = luna.registry.spawn([
+            [UiKind, { kind: luna.registry.symbol("window") }],
+            [UiWindow, { position: [400, 72], size: [272, 152] }],
+        ]);
+        const button = luna.registry.spawn([
+            [Name, { name: luna.registry.symbol(args) }],
+            [UiKind, { kind: luna.registry.symbol("button") }],
+            [UiPlace, { offsets: [12, 96, 260, 140] }],
+        ]);
+        luna.registry.attach(button, window);
+        luna.registry.setBlob(button, blob("luna-ui::text"), utf8("Game button"));
+        return button;
+        "#,
+        json!(POPOUT),
+    );
+    let foreign = Entity::from_bits(foreign.as_u64().unwrap()).unwrap();
+    load_editor(&mut app);
+    app.update();
+    app.update();
+
+    let panel = named(&app, PANEL).unwrap();
+    let pop_out = app.registry.symbol(POPOUT).unwrap();
+    let control = app
+        .registry
+        .children(panel)
+        .find(|&e| {
+            app.registry
+                .get::<Name>(e)
+                .is_some_and(|name| name.name == pop_out.0)
+        })
+        .unwrap();
+    let before = actions(&mut app).len();
+    press_node(&mut app, foreign);
+    app.update();
+    assert_eq!(actions(&mut app).len(), before);
+
+    press_node(&mut app, control);
+    app.update();
+    assert!(
+        app.registry
+            .get::<luna_ui::UiWindow>(panel)
+            .unwrap()
+            .force_native
+    );
+    assert_eq!(
+        luna_ui::text::text(&mut app.registry, control),
+        "Dock Panel"
+    );
+    assert_eq!(
+        luna_ui::text::text(&mut app.registry, foreign),
+        "Game button"
+    );
+}
+
+/// The fixture game's reaction to selection, exercised in both Apps at the same point in a frame.
+fn react_to_selection(app: &mut App, target: Entity, scene: Entity) {
+    eval(
+        app,
+        r#"
+        import { Transform } from "luna.scene";
+        const Selection = luna.registry.handle("luna-editor::Selection");
+        const [panel] = luna.registry.query(Selection);
+        if (!panel || luna.registry.get(panel, Selection).entity !== args.target) return;
+        const transform = luna.registry.get(args.target, Transform);
+        if (transform.translation[0] === 3) return;
+        luna.registry.set(args.target, Transform, { translation: [3, 0, 0] });
+        return luna.invoke("scene.save", { root: args.scene, path: "main.scene" });
+        "#,
+        json!({ "target": target.to_bits(), "scene": scene.to_bits() }),
+    );
+}
+
+#[test]
+fn replaying_the_editors_invocations_reproduces_rows_and_scene_file() {
+    let (mut edited, edited_path) = fixture("record");
+    let (mut replay, replay_path) = fixture("replay");
+    let target = named(&edited, "crate").unwrap();
+    let scene = edited.registry.parent(target).unwrap();
+    assert_eq!(named(&replay, "crate"), Some(target));
+    load_editor(&mut edited);
+    load_editor(&mut replay);
+    replay.disable_module(EDITOR).unwrap();
+
+    for frame in 0..4 {
+        if frame == 2 {
+            press(&mut edited, NEXT);
+            press(&mut edited, POPOUT);
+        }
+        edited.update();
+        react_to_selection(&mut edited, target, scene);
+    }
+    let log = actions(&mut edited);
+    assert_eq!(log.len(), 2);
+    assert_eq!(log[0]["id"], "script.eval");
+    assert_eq!(log[0]["args"]["code"], log[1]["args"]["code"]);
+    for action in [Some(&log[0]), None, Some(&log[1]), None] {
+        if let Some(action) = action {
+            luna::luna_app::invoke_async(
+                &mut replay.registry,
+                action["id"].as_str().unwrap(),
+                action["args"].clone(),
+            )
+            .unwrap();
+        }
+        replay.update();
+        react_to_selection(&mut replay, target, scene);
+    }
+
+    assert_eq!(
+        edited
+            .registry
+            .get::<Transform>(target)
+            .unwrap()
+            .translation,
+        [3.0, 0.0, 0.0]
+    );
+    // Publish the same catalog state in both Apps before comparing Registry data.
+    edited.disable_module(EDITOR).unwrap();
+    for app in [&mut edited, &mut replay] {
+        app.update();
+        assert_eq!(selection(app), target.to_bits());
+    }
+    let recorded = edited.registry.snapshot(false);
+    let replayed = replay.registry.snapshot(false);
+    assert!(recorded == replayed, "Registry snapshots differ");
+    let saved = std::fs::read_to_string(edited_path).unwrap();
+    assert!(saved.contains("# Keep this comment."), "{saved}");
+    assert_ne!(saved, SCENE);
+    assert_eq!(saved.as_bytes(), std::fs::read(replay_path).unwrap());
+}
+
+#[test]
+fn a_pack_refuses_a_tooling_script_module() {
+    use luna::luna_scene::{PackEntry, write_pack};
+    let project = json!({
+        "project": { "name": "Packed", "modules": ["luna.script"], "module_dirs": ["modules"] }
+    });
+    let manifest = json!({
+        "module": {
+            "name": "game.tool", "version": "0.1.0", "script": "main.js", "tooling": true
+        }
+    });
+    let pack = write_pack(
+        [
+            ("project", "luna.json", project.to_string()),
+            ("module", "modules/tool/module.json", manifest.to_string()),
+            (
+                "raw",
+                "modules/tool/main.js",
+                "export function load() {}".into(),
+            ),
+        ]
+        .into_iter()
+        .map(|(kind, path, data)| PackEntry {
+            id: 0,
+            kind: kind.into(),
+            path: path.into(),
+            data: data.into_bytes(),
+        })
+        .collect(),
+    );
+    let loaded = Project::from_pack(pack).unwrap().app(&[]);
+    let Err(why) = loaded else {
+        panic!("pack loaded a tooling module")
+    };
+    assert!(
+        why.contains("game.tool") && why.contains("tooling"),
+        "{why}"
+    );
+}
+
+#[test]
+fn editor_typescript_matches_committed_javascript() {
+    use std::io::ErrorKind;
+    use std::process::Command;
+
+    match Command::new("node").arg("--version").output() {
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            eprintln!("skipping the editor's TypeScript check because Node is not installed");
+            return;
+        }
+        result => assert!(result.unwrap().status.success(), "node --version failed"),
+    }
+
+    let tsc = luna_js2rs::testing::tsc().unwrap_or_else(|why| panic!("{why}"));
+    let (mut app, scene) = fixture("types");
+    let root = scene.parent().unwrap();
+    let types = root.join("types");
+    for (file, text) in luna_script::declarations(&mut app) {
+        let path = types.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let config = json!({
+        "extends": "./types/tsconfig.json",
+        "compilerOptions": { "noEmitOnError": true },
+        "files": ["editor.ts", "types/lib.luna.d.ts"]
+    });
+    std::fs::write(root.join("tsconfig.json"), config.to_string()).unwrap();
+    let source = Path::new(EDITOR_DIR);
+    std::fs::copy(source.join("editor.ts"), root.join("editor.ts")).unwrap();
+
+    let compiled = Command::new(tsc)
+        .current_dir(root)
+        .args(["--project", "tsconfig.json"])
+        .output()
+        .expect("run the TypeScript compiler");
+    assert!(
+        compiled.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&compiled.stdout),
+        String::from_utf8_lossy(&compiled.stderr),
+    );
+
+    let generated = root.join("editor.js");
+    let expected = std::fs::read(&generated).unwrap();
+    assert!(
+        std::fs::read(source.join("editor.js")).is_ok_and(|committed| committed == expected),
+        "editor.js differs from the output of tsc; copy {} to {}",
+        generated.display(),
+        source.join("editor.js").display(),
+    );
+}
