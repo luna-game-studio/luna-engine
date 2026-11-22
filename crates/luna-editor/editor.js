@@ -1162,6 +1162,7 @@ export function load() {
         dispatchingAction = true;
         let refused = false;
         try {
+            action.origin = cx.invocationOrigin;
             return cx.invoke(action.id, action.args);
         }
         catch (error) {

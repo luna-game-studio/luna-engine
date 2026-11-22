@@ -35,8 +35,9 @@ To submit a Capability from the same Tooling Module, queue `editor.action.submit
 `cx.invoke` in a `readsAll` system. The dispatcher then runs the action at the invoke
 boundary after the system returns. Native callers can queue it with `invoke_async`.
 
-`editor.actions` returns the current session's invocation log. Each entry includes `source`,
-Capability `id` and `args`, with `inverses` when available. Successful undo also records the
+`editor.actions` returns the current session's invocation log. Each entry includes the tool's
+`source`, the dispatcher's `origin`, and the Capability `id` and `args`, with `inverses` when
+available. Successful undo also records the
 inverse as an invocation. A dispatched invocation that fails records its numeric `status`, and
 the editor returns the dispatch error to the caller. A target's `PANIC` or `LIMIT` keeps its
 original status in the log and returns `FAILED` from the editor so the session stays available.
@@ -44,8 +45,8 @@ original status in the log and returns `FAILED` from the editor so the session s
 On a fresh App, disable the systems that write editor actions and replay the entries' `id` and
 `args` through the dispatcher in execution order. Keep the scene and the replayed Capabilities
 available. Compare any recorded failure status with the result and continue replay.
-The tool supplies `source`. If the replay consumes file change authors, preserve the actual
-dispatcher origin when queueing each call.
+Queue entries with `invoke_async_from` using their recorded `origin` to preserve file change
+attribution. Use `invoke_async` for entries whose `origin` is null.
 
 ## Notes for agents
 

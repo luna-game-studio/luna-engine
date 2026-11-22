@@ -242,28 +242,25 @@ fn canal_replays_the_selected_waypoint_tool_edit_and_undo() {
     let before = std::fs::read_to_string(&live_scene).unwrap();
     let after = before.replace(
         "next = \"&South dock\", travel_seconds = 4",
-        "next = \"&South dock\", travel_seconds = 9",
+        "next = \"&South dock\", travel_seconds = 9.1",
     );
     let update = luna_app::testing::system_id(&replay.app, "luna.editor.update").unwrap();
     assert!(replay.app.remove_system(update));
     replay.app.disable_module(TOOL).unwrap();
     let mut replayed = 0;
-    let mut advance = |live: &mut Game, replay: &mut Game, tool_origin: &str| {
+    let mut advance = |live: &mut Game, replay: &mut Game| {
         live.frame(0);
         let log = live.app.invoke("editor.actions", json!({})).unwrap();
         let entries = log["actions"].as_array().unwrap();
         for entry in &entries[replayed..] {
-            let origin = if entry["source"] == TOOL {
-                tool_origin
-            } else {
-                EDITOR
-            };
-            luna_app::invoke_async_from(
-                &mut replay.app.registry,
-                entry["id"].as_str().unwrap(),
-                entry["args"].clone(),
-                origin,
-            )
+            let id = entry["id"].as_str().unwrap();
+            let args = entry["args"].clone();
+            match entry["origin"].as_str() {
+                Some(origin) => {
+                    luna_app::invoke_async_from(&mut replay.app.registry, id, args, origin)
+                }
+                None => luna_app::invoke_async(&mut replay.app.registry, id, args),
+            }
             .unwrap();
         }
         replayed = entries.len();
@@ -278,11 +275,11 @@ fn canal_replays_the_selected_waypoint_tool_edit_and_undo() {
         }
     };
     for _ in 0..3 {
-        advance(&mut live, &mut replay, EDITOR);
+        advance(&mut live, &mut replay);
     }
     click(&mut live, &mut replay, "River bend  main.scene");
     for _ in 0..2 {
-        advance(&mut live, &mut replay, EDITOR);
+        advance(&mut live, &mut replay);
     }
     let leg = live
         .app
@@ -308,7 +305,7 @@ fn canal_replays_the_selected_waypoint_tool_edit_and_undo() {
             )
             .unwrap();
     }
-    advance(&mut live, &mut replay, EDITOR);
+    advance(&mut live, &mut replay);
     assert_eq!(
         live.app
             .invoke("canal.waypoint.selected", json!({}))
@@ -321,19 +318,19 @@ fn canal_replays_the_selected_waypoint_tool_edit_and_undo() {
         Err(luna_app::CapError::Conflict(_))
     ));
     assert_eq!(std::fs::read_to_string(&live_scene).unwrap(), before);
-    advance(&mut live, &mut replay, "engine");
+    advance(&mut live, &mut replay);
     click(&mut live, &mut replay, "Undo");
     for _ in 0..2 {
-        advance(&mut live, &mut replay, EDITOR);
+        advance(&mut live, &mut replay);
     }
     luna_app::invoke_async_from(
         &mut live.app.registry,
         "canal.waypoint.tune",
-        json!({ "travel_seconds": 9 }),
+        json!({ "travel_seconds": 9.1 }),
         TOOL,
     )
     .unwrap();
-    advance(&mut live, &mut replay, TOOL);
+    advance(&mut live, &mut replay);
     assert_eq!(std::fs::read_to_string(&live_scene).unwrap(), after);
     let log = live.app.invoke("editor.actions", json!({})).unwrap();
     let entries = log["actions"].as_array().unwrap();
@@ -341,29 +338,48 @@ fn canal_replays_the_selected_waypoint_tool_edit_and_undo() {
         .iter()
         .find(|entry| entry["source"] == TOOL && entry["status"].is_null())
         .unwrap();
+    let refused = entries
+        .iter()
+        .find(|entry| entry["source"] == TOOL && entry["status"].is_number())
+        .unwrap();
+    assert_eq!(refused.get("origin"), Some(&Value::Null));
     assert_eq!(submitted["id"], "script.eval");
+    assert_eq!(submitted["origin"], TOOL);
     assert_eq!(
         submitted["args"]["args"]["entity"],
         leg["waypoint"]["entity"]
     );
-    assert_eq!(submitted["args"]["args"]["travel_seconds"], 9);
+    assert_eq!(
+        submitted["args"]["args"]["travel_seconds"].as_f64(),
+        Some(f64::from(9.1_f32))
+    );
     assert_eq!(
         submitted["inverses"][0]["args"]["args"]["travel_seconds"],
         4
     );
     live.app.disable_module(TOOL).unwrap();
     for _ in 0..2 {
-        advance(&mut live, &mut replay, EDITOR);
+        advance(&mut live, &mut replay);
     }
     assert_eq!(std::fs::read_to_string(&replay_scene).unwrap(), after);
     assert!(live.app.registry.snapshot(false) == replay.app.registry.snapshot(false));
 
     click(&mut live, &mut replay, "Undo");
     for _ in 0..2 {
-        advance(&mut live, &mut replay, EDITOR);
+        advance(&mut live, &mut replay);
     }
     for path in [live_scene, replay_scene] {
         assert_eq!(std::fs::read_to_string(path).unwrap(), before);
     }
     assert!(live.app.registry.snapshot(false) == replay.app.registry.snapshot(false));
+    let log = live.app.invoke("editor.actions", json!({})).unwrap();
+    let undo = log["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|entry| entry["source"] == TOOL)
+        .unwrap();
+    assert_eq!(undo["origin"], EDITOR);
+    assert_eq!(undo["args"], submitted["inverses"][0]["args"]);
 }

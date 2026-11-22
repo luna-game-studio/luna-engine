@@ -166,6 +166,11 @@ fn post(registry: &mut Registry, tag: u64, result: &Result<Value, CapError>) {
 }
 
 impl App {
+    /// The origin of the current queued invocation, inherited by its nested calls.
+    pub fn invocation_origin(&self) -> Option<&str> {
+        self.invoke_origin.as_deref()
+    }
+
     pub(crate) fn invoke_from(
         &mut self,
         id: &str,

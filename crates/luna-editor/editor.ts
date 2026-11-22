@@ -157,6 +157,7 @@ interface FrameInvocation extends Invocation {
 
 interface Action extends Invocation {
     source: string;
+    origin?: string | null;
     status?: number;
     inverses?: Invocation[];
 }
@@ -1236,6 +1237,7 @@ export function load(): void {
         dispatchingAction = true;
         let refused = false;
         try {
+            action.origin = cx.invocationOrigin;
             return cx.invoke(action.id, action.args);
         } catch (error) {
             if (error instanceof Status) {

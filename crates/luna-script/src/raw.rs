@@ -825,6 +825,14 @@ impl Scope<'_, '_> {
         Err((s, why))
     }
 
+    fn invocation_origin(&self) -> Option<&str> {
+        let Scope::Invoke { app, .. } = self else {
+            return None;
+        };
+        // SAFETY: the outer invocation holds the App until the scope returns.
+        unsafe { app.as_ref() }.and_then(App::invocation_origin)
+    }
+
     /// Runs capability `id` with `args` now and returns its JSON result.
     fn invoke(&mut self, areas: Option<&[String]>, id: &str, args: &str) -> Result<String, Fail> {
         let Scope::Invoke { app, .. } = self else {
@@ -1520,6 +1528,7 @@ pub(crate) enum Raw {
     UseApi,
     ApiCall,
     InvokeCapability,
+    InvocationOrigin,
     QueueInvoke,
     Step,
     Violation,
@@ -1708,6 +1717,7 @@ pub(crate) const RAW: &[RawFn] = &[
     f("use_api", Raw::UseApi, &[Text]),
     f("api_call", Raw::ApiCall, &[Num, Num, Bytes, Bytes]),
     f("invoke_capability", Raw::InvokeCapability, &[Text, Text]),
+    f("invocation_origin", Raw::InvocationOrigin, &[]),
     f("queue_invoke", Raw::QueueInvoke, &[Text]),
     f("step", Raw::Step, &[Num, Num]),
     f("violation", Raw::Violation, &[Text]),
@@ -1875,6 +1885,10 @@ impl Shared {
                     |sc: &mut Scope| sc.invoke(self.invoke.as_deref(), a[0].text(), a[1].text());
                 self.ret(r, Ret::Text)
             }
+            Raw::InvocationOrigin => self.ret(
+                |sc| Ok(sc.invocation_origin().map(str::to_owned)),
+                |origin| origin.map_or(Ret::Undefined, Ret::Text),
+            ),
             Raw::QueueInvoke => self.ret(
                 |sc| sc.queue_invoke(a[0].text(), self.invoke.is_some(), &self.module),
                 Ret::Text,
