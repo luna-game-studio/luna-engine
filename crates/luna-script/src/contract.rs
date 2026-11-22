@@ -5,8 +5,8 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use luna_app::ModuleExports;
 use luna_app::reflect::describe;
+use luna_app::{Contract, ModuleExports};
 use luna_ecs::Registry;
 use serde_json::{Value, json};
 
@@ -24,12 +24,20 @@ pub(crate) use luna_js2rs::{api_name, data_name};
 
 impl ContractModule {
     pub(crate) fn new(registry: &Registry, exports: &ModuleExports) -> ContractModule {
-        Self::selected(registry, exports, None)
+        Self::selected(
+            registry,
+            &exports.manifest.name,
+            &exports.owned,
+            &exports.apis,
+            None,
+        )
     }
 
-    pub(crate) fn selected(
+    pub(crate) fn selected<'a>(
         registry: &Registry,
-        exports: &ModuleExports,
+        module: &str,
+        owned: &Contract,
+        apis: impl IntoIterator<Item = &'a Value>,
         names: Option<&BTreeSet<String>>,
     ) -> ContractModule {
         // shortcut: a second export with the same name is left out; prefix names if modules
@@ -40,13 +48,10 @@ impl ContractModule {
                 .then_some(name)
         };
         // In the order of their names, as contract files list them.
-        let (mut components, mut channels) = (
-            exports.owned.components.clone(),
-            exports.owned.channels.clone(),
-        );
+        let (mut components, mut channels) = (owned.components.clone(), owned.channels.clone());
         components.sort();
         channels.sort();
-        let mut apis: Vec<_> = exports.apis.iter().collect();
+        let mut apis: Vec<_> = apis.into_iter().collect();
         apis.sort_by(|a, b| a["api"]["name"].as_str().cmp(&b["api"]["name"].as_str()));
         let components = components.iter().filter_map(|n| {
             let id = registry.component_id_by_name(n)?;
@@ -61,7 +66,6 @@ impl ContractModule {
             Some((fresh(data_name(n))?, id.0, record))
         });
         let channels = channels.collect();
-        let module = &exports.manifest.name;
         let apis = apis.into_iter().filter_map(|d| {
             let table = d["api"]["name"].as_str()?;
             Some((fresh(api_name(module, table))?, d.clone()))

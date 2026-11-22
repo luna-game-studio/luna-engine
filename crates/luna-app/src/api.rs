@@ -413,6 +413,15 @@ impl ApiBroker {
         tables.map(|p| p.description().clone()).collect()
     }
 
+    pub(crate) fn tables_of(&self, module: &str) -> Vec<Api> {
+        self.list()
+            .apis
+            .iter()
+            .filter(|p| p.0.module == module)
+            .cloned()
+            .collect()
+    }
+
     pub(crate) fn remove_module(&mut self, module: &str) {
         let mut providers = self.providers.write().unwrap_or_else(|e| e.into_inner());
         let was = providers.apis.len();

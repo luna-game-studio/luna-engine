@@ -37,7 +37,7 @@ const STACK_KIB: usize = 448;
 const HOST_STACK: usize = 64 << 10;
 const THREAD_STACK: usize = (STACK_KIB << 10) + HOST_STACK;
 const PENDING: &str = "a promise was still pending when the call returned";
-const EVAL_CONTEXTS_BEFORE_GC: u32 = 12;
+const EVAL_CONTEXTS_BEFORE_GC: u32 = 8;
 const SNAPSHOT_MODULES: [&str; 2] = ["luna", CONTRACT_RUNTIME];
 const EVAL_SNAPSHOT: usize = 0;
 

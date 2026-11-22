@@ -22,22 +22,28 @@ use crate::source::{Program, Source};
 pub(crate) const ID: &str = "script.eval";
 const TIMEOUT_MS: u64 = 60_000;
 pub(crate) const MEMORY_MB: u32 = 64;
+type ContractVersion = (u64, u64, u64, u64);
 
 thread_local! {
-    static WRAPPED: RefCell<Option<(String, Wrapped)>> = const { RefCell::new(None) };
+    static PROGRAM: RefCell<Option<CachedProgram>> = const { RefCell::new(None) };
     static CONTRACTS: RefCell<ContractCache> = RefCell::new(ContractCache::default());
 }
 
-#[derive(Clone)]
 struct Wrapped {
     edited: Edited,
     /// A namespace import needs the whole contract. Otherwise include only named exports.
     imports: HashMap<String, Option<BTreeSet<String>>>,
 }
 
+struct CachedProgram {
+    version: ContractVersion,
+    code: String,
+    program: Arc<Program>,
+}
+
 #[derive(Default)]
 struct ContractCache {
-    version: (u64, u64, u64, u64),
+    version: ContractVersion,
     sources: HashMap<String, CachedContract>,
 }
 
@@ -161,44 +167,34 @@ fn wrap(path: &str, code: &str, room: usize) -> Result<Wrapped, String> {
     })
 }
 
-fn wrapped(path: &str, code: &str, memory_mb: u32) -> Result<Wrapped, String> {
-    let room = crate::source::room(memory_mb);
-    if memory_mb != MEMORY_MB || code.len() > 64 << 10 {
-        return wrap(path, code, room);
-    }
-    WRAPPED.with_borrow_mut(|cache| {
-        if let Some((_, edited)) = cache.as_ref().filter(|(source, _)| source == code) {
-            return Ok(edited.clone());
-        }
-        let edited = wrap(path, code, room)?;
-        *cache = Some((code.to_string(), edited.clone()));
-        Ok(edited)
-    })
-}
-
 /// The contract module of `name`, enabled or not: a disabled or faulted module's data stays in
 /// the Registry, and an agent may repair it before enabling the module again.
 fn contract(app: &App, name: &str, names: Option<&BTreeSet<String>>) -> Result<String, String> {
-    let exports = app.exports(name).ok_or_else(|| {
+    let (owned, apis) = app.contract_exports(name).ok_or_else(|| {
         format!(
             "script.eval imports `luna` and the contract modules of the App's modules; `{name}` \
              is not a module of this App"
         )
     })?;
-    Ok(ContractModule::selected(&app.registry, &exports, names).js())
+    let descriptions = apis.iter().map(luna_app::Api::description);
+    Ok(ContractModule::selected(&app.registry, name, &owned, descriptions, names).js())
 }
 
-fn cached_contract(
-    app: &App,
-    name: &str,
-    names: Option<&BTreeSet<String>>,
-) -> Result<String, String> {
-    let version = (
+fn contract_version(app: &App) -> ContractVersion {
+    (
         app.registry.id(),
         app.catalog_version(),
         app.registry.layout_revision(),
         luna_app::provided_api_revision(&app.registry),
-    );
+    )
+}
+
+fn cached_contract(
+    app: &App,
+    version: ContractVersion,
+    name: &str,
+    names: Option<&BTreeSet<String>>,
+) -> Result<String, String> {
     if let Some(js) = CONTRACTS.with_borrow_mut(|cache| {
         if cache.version != version {
             cache.version = version;
@@ -225,6 +221,44 @@ fn cached_contract(
         }
     });
     Ok(js)
+}
+
+fn program(app: &App, entry: &str, code: &str, memory_mb: u32) -> Result<Arc<Program>, String> {
+    let version = contract_version(app);
+    let cacheable = memory_mb == MEMORY_MB && code.len() <= 64 << 10;
+    if cacheable
+        && let Some(program) = PROGRAM.with_borrow(|cache| {
+            cache
+                .as_ref()
+                .filter(|saved| saved.version == version && saved.code == code)
+                .map(|saved| saved.program.clone())
+        })
+    {
+        return Ok(program);
+    }
+
+    let room = crate::source::room(memory_mb);
+    let wrapped = wrap(entry, code, room)?;
+    let files = BTreeMap::from([(entry.to_string(), wrapped.edited.code)]);
+    let source = Source::Files(Arc::new(files));
+    let mut program = Program::build(&source, entry, false, false, Some(room), |name| {
+        cached_contract(
+            app,
+            version,
+            name,
+            wrapped.imports.get(name).and_then(Option::as_ref),
+        )
+    })?;
+    program.wrapped(entry, wrapped.edited.map);
+    let program = Arc::new(program);
+    if cacheable {
+        PROGRAM.set(Some(CachedProgram {
+            version,
+            code: code.to_string(),
+            program: program.clone(),
+        }));
+    }
+    Ok(program)
 }
 
 /// Runs eval code or a script test at the invoke boundary, applying commands as it makes them.
@@ -308,37 +342,24 @@ pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
         memory_mb: number("memory_mb", MEMORY_MB.into())?.min(u32::MAX.into()) as u32,
         timeout_ms: number("timeout_ms", TIMEOUT_MS)?,
     };
-    let entry = "eval.js".to_string();
-    let room = crate::source::room(limits.memory_mb);
+    let entry = "eval.js";
     // Code that takes more memory to read than the eval has is a limit it hit.
     let refused = |why: String| match why.contains(crate::transform::PAST_CAP) {
         true => CapError::Limit(why),
         false => invalid(why),
     };
-    let wrapped = wrapped(&entry, code, limits.memory_mb).map_err(refused)?;
-    let files = BTreeMap::from([(entry.clone(), wrapped.edited.code)]);
-    let source = Source::Files(Arc::new(files));
-    let build = Program::build(&source, &entry, false, false, Some(room), |name| {
-        cached_contract(
-            app,
-            name,
-            wrapped.imports.get(name).and_then(Option::as_ref),
-        )
-    });
-    let mut program = build.map_err(refused)?;
-    program.wrapped(&entry, wrapped.edited.map);
+    let program = program(app, entry, code, limits.memory_mb).map_err(refused)?;
     let backend = crate::backend::choose(false).map_err(|e| CapError::Failed(e.to_string()))?;
-    let program = Arc::new(program);
     let args = args["args"].to_string();
     let result = match backend {
         #[cfg(not(target_arch = "wasm32"))]
         crate::backend::Backend::V8 => call(app, false, |scope| {
-            crate::v8::eval(&program, scope, &limits, &entry, &args)
+            crate::v8::eval(&program, scope, &limits, entry, &args)
         }),
         _ => {
             let host = Host::new(ID, program, backend, Some(&limits), None, true)
                 .map_err(CapError::Failed)?;
-            call(app, false, |scope| host.eval(scope, &entry, None, &args))
+            call(app, false, |scope| host.eval(scope, entry, None, &args))
         }
     };
 

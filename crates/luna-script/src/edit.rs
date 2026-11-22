@@ -58,7 +58,6 @@ impl Edits {
 }
 
 /// A source after its edits.
-#[derive(Clone)]
 pub(crate) struct Edited {
     pub(crate) code: String,
     pub(crate) map: EditMap,
