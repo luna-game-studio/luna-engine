@@ -42,7 +42,9 @@ fn fixture_with(name: &str, files: &[(&str, &str)]) -> (App, PathBuf) {
     let scene = root.join("main.scene");
     std::fs::write(&scene, SCENE).unwrap();
     for (path, text) in files {
-        std::fs::write(root.join(path), text).unwrap();
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
     }
     let mut app = Project::open(root.join("luna.project"))
         .unwrap()
@@ -740,6 +742,97 @@ fn replaying_the_editors_invocations_reproduces_rows_and_scene_file() {
     );
     assert_eq!(std::fs::read(&edited_path).unwrap(), SCENE.as_bytes());
     assert_eq!(std::fs::read(&replay_path).unwrap(), SCENE.as_bytes());
+}
+
+#[test]
+fn a_game_tool_submits_a_replayable_action_and_undoes_it() {
+    let files = [
+        (
+            "tool/luna.module",
+            r#"
+[module]
+name = "sample.waypoints"
+version = "0.1.0"
+script = "tool.js"
+tooling = true
+
+[requires]
+"luna.editor" = "^0.1"
+"#,
+        ),
+        (
+            "tool/tool.js",
+            r#"
+import { capability } from "luna";
+
+const code = `
+import { Transform } from "luna.scene";
+luna.registry.set(args.entity, Transform, { translation: [args.x, 0, 0] });
+luna.invoke("scene.save", {
+    root: args.root,
+    path: "main.scene",
+    fields: [{ entity: args.entity, component: Transform.name, field: "translation" }],
+});
+`;
+
+export function load() {
+    capability({
+        id: "waypoints.tune",
+        summary: "Set the selected waypoint's position.",
+        effects: "mutating",
+    }, (cx, { entity, root, x, previous }) => cx.invoke("editor.action.submit", {
+        source: "sample.waypoints",
+        action: { id: "script.eval", args: { code, args: { entity, root, x } } },
+        inverse: { id: "script.eval", args: { code, args: { entity, root, x: previous } } },
+    }));
+}
+"#,
+        ),
+    ];
+    let (mut recorded, recorded_path) = fixture_with("submitted-action", &files);
+    let (mut replay, replay_path) = fixture_with("submitted-action-replay", &files);
+    load_editor(&mut recorded);
+    load_editor(&mut replay);
+    for (app, path) in [(&mut recorded, &recorded_path), (&mut replay, &replay_path)] {
+        luna_script::load(app, path.with_file_name("tool/luna.module")).unwrap();
+    }
+    let target = named(&recorded, "crate").unwrap();
+    let root = recorded.registry.parent(target).unwrap();
+    let after = SCENE.replace("[1, 0, 0]", "[7, 0, 0]");
+    recorded
+        .invoke(
+            "waypoints.tune",
+            json!({ "entity": target.to_bits(), "root": root.to_bits(), "x": 7, "previous": 1 }),
+        )
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&recorded_path).unwrap(), after);
+    let log = actions(&mut recorded);
+    let submitted = log.last().unwrap();
+    assert_eq!(submitted["source"], "sample.waypoints");
+    assert_eq!(submitted["id"], "script.eval");
+    assert_eq!(submitted["args"]["args"]["x"], 7);
+    assert_eq!(submitted["inverses"][0]["args"]["args"]["x"], 1);
+
+    replay.disable_module("sample.waypoints").unwrap();
+    replay.disable_module(EDITOR).unwrap();
+    replay
+        .invoke(submitted["id"].as_str().unwrap(), submitted["args"].clone())
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&replay_path).unwrap(), after);
+    assert_eq!(
+        replay.registry.get::<Transform>(target),
+        recorded.registry.get::<Transform>(target),
+    );
+
+    recorded.invoke("editor.action.undo", json!({})).unwrap();
+    assert_eq!(std::fs::read_to_string(&recorded_path).unwrap(), SCENE);
+    let log = actions(&mut recorded);
+    let undo = log.last().unwrap();
+    assert_eq!(undo["args"], submitted["inverses"][0]["args"]);
+    replay
+        .invoke(undo["id"].as_str().unwrap(), undo["args"].clone())
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&replay_path).unwrap(), SCENE);
 }
 
 #[test]
