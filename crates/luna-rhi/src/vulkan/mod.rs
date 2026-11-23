@@ -449,6 +449,7 @@ impl VulkanBackend {
     }
 
     fn create(with_multi_draw: bool) -> Result<Self> {
+        let _opening = crate::OPENING.lock().unwrap_or_else(|e| e.into_inner());
         let entry = unsafe { ash::Entry::load() }.map_err(|_| RhiError::NoAdapter)?;
         let validation = c"VK_LAYER_KHRONOS_validation";
         let layers: Vec<_> = unsafe { entry.enumerate_instance_layer_properties() }

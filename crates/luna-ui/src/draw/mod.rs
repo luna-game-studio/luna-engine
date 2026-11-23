@@ -928,7 +928,14 @@ impl Draw {
             }
         };
         let n_boxes = boxes.prims.len() as u32;
-        // Boxes and visuals set no transforms, so their primitives keep the node's own entry.
+        let boxes_transformed = !boxes.customs.is_empty();
+        // A skewed box brings its own transforms: they go first, and the node's own drawing's
+        // entries move up behind them.
+        let shift = boxes.customs.len() as u32;
+        for p in painted.prims.iter_mut().filter(|p| p.xform > 0) {
+            p.xform += shift;
+        }
+        painted.customs.splice(0..0, boxes.customs);
         painted
             .prims
             .splice(0..0, boxes.prims.into_iter().chain(text));
@@ -943,7 +950,7 @@ impl Draw {
             Some(_) => None,
         };
         let kept = text.filter(|_| {
-            !own_drawing && boxes.customs.is_empty() && whole_rect_boxes(&behind, geometry.0)
+            !own_drawing && !boxes_transformed && whole_rect_boxes(&behind, geometry.0)
         });
         let reloc = kept.map(|text| Reloc {
             geometry,

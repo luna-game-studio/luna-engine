@@ -243,3 +243,23 @@ fn an_error_raised_outside_any_call_stays_the_device_error() {
         },
     );
 }
+
+#[test]
+fn devices_open_on_parallel_threads() {
+    let threads: Vec<_> = (0..8)
+        .map(|_| {
+            std::thread::spawn(|| {
+                for _ in 0..4 {
+                    match pollster::block_on(Device::webgpu()) {
+                        Ok(device) => drop(device),
+                        Err(RhiError::NoAdapter) => return,
+                        Err(e) => panic!("device creation failed: {e}"),
+                    }
+                }
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.join().expect("a thread opening devices");
+    }
+}

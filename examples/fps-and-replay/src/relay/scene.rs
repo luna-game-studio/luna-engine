@@ -1,7 +1,8 @@
 use glam::{EulerRot, Quat, Vec3};
 use luna::luna_renderer::{
-    AmbientOcclusionSettings, AntialiasingSettings, BloomSettings, Camera, DirectionalLight, Fog,
-    Material, MeshInstance, PointLight, RenderSettings, Sky,
+    AmbientOcclusionSettings, AntialiasingSettings, BloomSettings, Camera, CameraArtifactsSettings,
+    ColorGradingSettings, DirectionalLight, Fog, Material, MeshInstance, PointLight,
+    ReflectionSettings, RenderSettings, Sky,
 };
 use luna::luna_scene::{Name, Transform, load_path};
 use luna::{Entity, Registry};
@@ -207,9 +208,17 @@ impl Scene {
         let spectator =
             systems || game.mode == RelayStatus::READY || game.mode == RelayStatus::CLEAR;
         let view = if review { game.selected } else { 0 };
-        let pilot = record.pilots[view];
         let bob = if view == 0 { record.camera_bob } else { 0.0 };
+        let mut pilot = record.pilots[view];
         let recoil = pilot.recoil as f32 / 7.0;
+        if game.mode == RelayStatus::PLAY && view == 0 {
+            // Glide between the last two fixed steps so movement is smooth above 60 Hz.
+            let alpha = world
+                .find_singleton(luna::luna_app::CORE)
+                .and_then(|e| world.get::<luna::luna_ecs::FixedTime>(e))
+                .map_or(1.0, |t| t.alpha.clamp(0.0, 1.0) as f32);
+            pilot.position = game.previous.lerp(pilot.position, alpha);
+        }
         let eye = pilot.eye(view) + Vec3::Y * bob;
         let look = pilot.look();
         let camera = if systems {
@@ -220,8 +229,8 @@ impl Scene {
             }
         } else if spectator {
             Transform {
-                translation: [-12.8, 9., 7.5],
-                rotation: Quat::from_euler(EulerRot::YXZ, -0.47, -0.24, 0.0).to_array(),
+                translation: [-5.0, 2.9, 14.5],
+                rotation: Quat::from_euler(EulerRot::YXZ, -0.06, 0.09, 0.0).to_array(),
                 ..Transform::default()
             }
         } else {
@@ -241,18 +250,18 @@ impl Scene {
         };
         let gun = Transform {
             translation: [
-                0.27,
-                -0.294 - reload_angle * 0.18 - bob,
-                -0.65 + recoil * 0.085,
+                0.19,
+                -0.225 - reload_angle * 0.18 - bob,
+                -0.5 + recoil * 0.06,
             ],
             rotation: Quat::from_euler(
                 EulerRot::XYZ,
-                reload_angle * -0.56 + recoil * 0.075,
-                -0.06,
+                reload_angle * -0.56 + recoil * 0.075 + 0.01,
+                0.1,
                 reload_angle * 0.4,
             )
             .to_array(),
-            scale: [0.63; 3],
+            scale: [0.5; 3],
         };
         let weapon_visible = !spectator && pilot.health > 0;
         for (kind, weapon) in Kind::ALL.into_iter().zip(self.weapons) {
@@ -349,49 +358,70 @@ fn effect(world: &mut Registry, color: [f32; 3], gain: f32) -> Entity {
 }
 
 fn lights(world: &mut Registry) {
+    // Dusk over the harbour: a low sun in the west-southwest under a clearing sky.
     world.spawn((
         Sky {
-            zenith: [0.017, 0.036, 0.105],
-            horizon: [0.30, 0.27, 0.33],
-            atmosphere: 0.32,
-            sun_disc: 0.024,
-            cloud_coverage: 0.33,
+            zenith: [0.025, 0.06, 0.18],
+            horizon: [0.70, 0.42, 0.34],
+            atmosphere: 0.85,
+            sun_disc: 0.018,
+            cloud_coverage: 0.22,
+            cloud_scale: 2.2,
             ..Sky::default()
         },
         Fog {
-            density: 0.019,
-            color: [0.17, 0.24, 0.34],
+            density: 0.010,
+            color: [0.36, 0.31, 0.36],
             height: 0.0,
-            height_falloff: 0.15,
-            start_distance: 17.0,
-            max_opacity: 0.62,
+            height_falloff: 0.09,
+            start_distance: 24.0,
+            max_opacity: 0.72,
+            cutoff_distance: 230.0,
             shadows: false,
-            ..Fog::default()
         },
     ));
     world.spawn((
         Transform {
-            rotation: Quat::from_euler(EulerRot::YXZ, 0.94, -0.49, 0.0).to_array(),
+            rotation: Quat::from_euler(EulerRot::YXZ, -1.22, -0.27, 0.0).to_array(),
             ..Transform::default()
         },
         DirectionalLight {
-            color: [1.0, 0.76, 0.55],
-            illuminance: 2.8,
-            shadow_distance: 84.0,
-            shadow_strength: 0.86,
+            color: [1.0, 0.64, 0.40],
+            illuminance: 3.4,
+            shadow_distance: 90.0,
+            shadow_strength: 0.9,
             ..DirectionalLight::default()
         },
     ));
-    for (at, color, intensity, range) in [
-        ([0., 5.1, -2.6], [0.18, 0.96, 1.0], 92.0, 15.0),
-        ([0., 9.1, -6.], [0.1, 1.0, 0.78], 150.0, 16.0),
-        ([-20., 4.4, -7.], [0.29, 0.70, 1.0], 84.0, 16.0),
-        ([20., 4.4, -7.], [1.0, 0.55, 0.25], 118.0, 16.0),
-        ([-26.6, 5.3, 16.5], [0.20, 0.91, 1.0], 102.0, 15.0),
-        ([26.6, 5.3, 16.5], [1.0, 0.54, 0.24], 110.0, 14.0),
-        ([0., 4.0, -23.], [1.0, 0.26, 0.13], 162.0, 18.0),
-        ([0., 5.9, 20.], [0.58, 0.77, 1.0], 95.0, 17.0),
-    ] {
+    // Each light sits at a fixture of the station model.
+    let mint = [0.22, 1.0, 0.82];
+    let amber = [1.0, 0.55, 0.22];
+    let work = [1.0, 0.88, 0.72];
+    let mut points = vec![
+        ([0., 4.8, -6.], mint, 260.0, 14.0),
+        ([0., 10.7, -6.], mint, 60.0, 8.0),
+        ([0., 2.0, -2.2], mint, 50.0, 7.0),
+        ([0., 7.4, -25.6], [1.0, 0.12, 0.06], 180.0, 16.0),
+        ([-11.5, 2.8, -22.3], amber, 50.0, 7.0),
+        ([11.5, 2.8, -22.3], amber, 50.0, 7.0),
+        ([0., 4.7, 22.4], work, 90.0, 11.0),
+        ([-26.6, 2.6, 15.5], work, 120.0, 11.0),
+        ([26.6, 2.6, 15.5], work, 120.0, 11.0),
+        ([-31.6, 4.4, 4.0], work, 110.0, 12.0),
+        ([31.6, 4.4, 4.0], work, 110.0, 12.0),
+        ([-0.0, 2.2, -15.9], [0.8, 0.85, 0.8], 60.0, 9.0),
+    ];
+    for side in [-1.0f32, 1.0] {
+        let accent = if side < 0.0 { mint } else { amber };
+        points.push(([side * 23.0, 5.7, -16.4], work, 70.0, 10.0));
+        points.push(([side * 23.0, 5.7, -3.6], work, 70.0, 10.0));
+        points.push(([side * 10.0, 3.5, -16.0], accent, 40.0, 6.0));
+        points.push(([side * 10.0, 3.5, 4.0], accent, 40.0, 6.0));
+        points.push(([side * 6.0, 8.2, 9.0], work, 60.0, 10.0));
+        points.push(([side * 6.0, 8.2, 24.5], work, 60.0, 10.0));
+        points.push(([side * 7.5, 2.6, 22.2], mint, 30.0, 5.0));
+    }
+    for (at, color, intensity, range) in points {
         world.spawn((
             transform(Vec3::from_array(at)),
             PointLight {
@@ -408,7 +438,8 @@ fn lights(world: &mut Registry) {
         settings,
         (
             BloomSettings {
-                bloom_intensity: 0.27,
+                bloom_intensity: 0.32,
+                bloom_threshold: 1.2,
                 ..BloomSettings::default()
             },
             RenderSettings {
@@ -418,12 +449,29 @@ fn lights(world: &mut Registry) {
             },
             AntialiasingSettings {
                 antialiasing: 1,
+                sharpen: 0.2,
                 ..AntialiasingSettings::default()
             },
             AmbientOcclusionSettings {
-                ambient_occlusion: 0.47,
-                ao_radius: 0.65,
+                ambient_occlusion: 0.6,
+                ao_radius: 0.8,
                 ..AmbientOcclusionSettings::default()
+            },
+            ReflectionSettings {
+                reflections: 0.55,
+                reflection_distance: 24.0,
+                reflection_roughness: 0.45,
+                ..ReflectionSettings::default()
+            },
+            ColorGradingSettings {
+                contrast: 1.07,
+                saturation: 1.08,
+                ..ColorGradingSettings::default()
+            },
+            CameraArtifactsSettings {
+                vignette: 0.28,
+                lens_flare: 0.25,
+                ..CameraArtifactsSettings::default()
             },
         ),
     );

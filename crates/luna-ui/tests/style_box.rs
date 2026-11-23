@@ -413,6 +413,40 @@ fn a_flat_box_draws_nothing_without_border_centre_or_shadow_or_area() {
 }
 
 #[test]
+fn a_skewed_panel_box_is_sheared_by_its_own_transform_entry() {
+    let mut app = app();
+    let root = luna_ui::screen_root(&mut app.registry);
+    let mut panel = |skew: [f32; 2], offsets: [f32; 4]| {
+        let e = luna_ui::spawn(&mut app.registry, "panel", root).unwrap();
+        app.registry.get_mut::<luna_ui::UiPlace>(e).unwrap().offsets = offsets;
+        let b = app.registry.spawn((UiStyleBoxFlat {
+            skew,
+            ..UiStyleBoxFlat::default()
+        },));
+        set_overrides(
+            &mut app.registry,
+            e,
+            [("panel", ThemeValue::StyleBox(Some(b)))],
+        )
+        .unwrap();
+    };
+    // The neighbour's entry follows the skewed panel's; the shear must not land on it.
+    panel([0.5, 0.0], [0.0, 0.0, 10.0, 20.0]);
+    panel([0.0, 0.0], [30.0, 0.0, 40.0, 10.0]);
+    app.update();
+    let p = prims(&mut app);
+    let ui = UiDrawData::read(&app.registry, root.unwrap());
+    let skewed = ui.xforms[p[0].xform as usize];
+    assert_eq!(skewed.axes, [1.0, 0.0, -0.5, 1.0]);
+    assert_eq!(skewed.origin, [5.0, 0.0]);
+    let plain = ui.xforms[p[1].xform as usize];
+    assert_eq!(
+        (plain.axes, plain.origin),
+        ([1.0, 0.0, 0.0, 1.0], [30.0, 0.0])
+    );
+}
+
+#[test]
 fn a_sharp_unskewed_flat_box_is_not_anti_aliased_and_a_skewed_one_is_sheared() {
     let mut app = app();
     let sharp = app.registry.spawn((UiStyleBoxFlat::default(),));
