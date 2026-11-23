@@ -127,7 +127,12 @@ impl WgpuBackend {
         Self::create(true).await
     }
 
+    // Native wgpu resolves both requests before returning, so the lock is never held by a parked
+    // future; in the browser, where they truly wait, there is one thread and no lock.
+    #[allow(clippy::await_holding_lock)]
     async fn create(extended: bool) -> Result<Self> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _opening = crate::OPENING.lock().unwrap_or_else(|e| e.into_inner());
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
         desc.backends = if cfg!(target_arch = "wasm32") {
             wgpu::Backends::BROWSER_WEBGPU

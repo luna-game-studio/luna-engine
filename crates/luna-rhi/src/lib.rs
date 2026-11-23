@@ -155,6 +155,14 @@ impl PendingRead {
     }
 }
 
+/// Held while a backend opens its device: the Vulkan loader with the validation layer crashes when
+/// devices open on several threads at once (inside the naming of a new device's first objects).
+#[cfg(all(
+    any(feature = "webgpu", feature = "vulkan"),
+    not(target_arch = "wasm32")
+))]
+static OPENING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// The engine's GPU device. Derefs to the backend; `submit` validates the list first.
 pub struct Device {
     backend: Box<dyn Backend>,
