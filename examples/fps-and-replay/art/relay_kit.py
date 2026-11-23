@@ -530,6 +530,10 @@ def flatten(group, objects, scale=1.0):
     # the export reproducible.
     bm = bmesh.new()
     bm.from_mesh(mesh)
+    # Normals weigh each face whole: its triangles carry the area of the face they came from.
+    source = bm.faces.layers.float.new(SOURCE_AREA)
+    for f in bm.faces:
+        f[source] = f.calc_area()
     bmesh.ops.triangulate(bm, faces=bm.faces[:], quad_method="FIXED", ngon_method="EAR_CLIP")
     # Faces come out of the join in a varying order, which moves the last bits of every normal.
     bm.verts.index_update()
@@ -545,14 +549,18 @@ def flatten(group, objects, scale=1.0):
         p.use_smooth = True
     mesh.set_sharp_from_angle(angle=math.radians(42))
     weigh_normals(mesh)
+    mesh.attributes.remove(mesh.attributes[SOURCE_AREA])
     return obj
 
 
-def weigh_normals(mesh):
-    """Hard-surface shading: each smooth fan takes its faces' normals weighted by area squared, so a
-    large face stays flat beside its narrow bevels while a curve of similar faces stays smooth.
+SOURCE_AREA = "source area"
 
-    Blender's Weighted Normal modifier does the same but varies in the last bits from run to run.
+
+def weigh_normals(mesh):
+    """Hard-surface shading: each smooth fan takes its faces' normals weighted by the squared area
+    of the face each triangle came from, so a large face stays flat beside its narrow bevels while a
+    curve of similar faces stays smooth. (Blender's Weighted Normal modifier, which this replaces,
+    varies in the last bits from run to run.)
     """
     loops = len(mesh.loops)
     corner = np.empty(loops * 3, np.float32)
@@ -561,8 +569,9 @@ def weigh_normals(mesh):
     mesh.loops.foreach_get("vertex_index", vertex)
     count = np.empty(len(mesh.polygons), np.int64)
     mesh.polygons.foreach_get("loop_total", count)
-    area = np.empty(len(mesh.polygons), np.float64)
-    mesh.polygons.foreach_get("area", area)
+    area = np.empty(len(mesh.polygons), np.float32)
+    mesh.attributes[SOURCE_AREA].data.foreach_get("value", area)
+    area = area.astype(np.float64)
     normal = np.empty(len(mesh.polygons) * 3, np.float32)
     mesh.polygons.foreach_get("normal", normal)
     face = np.repeat(np.arange(len(mesh.polygons)), count)

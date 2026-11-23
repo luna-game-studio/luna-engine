@@ -196,10 +196,11 @@ impl Hud {
         let live = layout.area(world, root, [0., 0., 1., 1.], [0.; 4]);
         fade(world, live, 1, 96., SHADE, 0.45, 12);
 
-        // Compass tape and objective, top centre.
+        // Compass tape and objective, top centre. The plate, tape and bearing show together.
+        let compass = layout.area(world, live, [0., 0., 1., 1.], [0.; 4]);
         plate(
             world,
-            live,
+            compass,
             [0.5, 0., 0.5, 0.],
             [-COMPASS_HALF - 12., 6., COMPASS_HALF + 12., 40.],
             Look {
@@ -208,17 +209,17 @@ impl Hud {
                 ..Look::solid(GLASS)
             },
         );
-        let compass = layout.area(
+        let tape = layout.area(
             world,
-            live,
+            compass,
             [0.5, 0., 0.5, 0.],
             [-COMPASS_HALF, 10., COMPASS_HALF, 38.],
         );
-        world.get_mut::<UiCanvas>(compass).unwrap().clip_contents = true;
-        rule(world, compass, [0., 1., 1., 1.], [0., -1., 0., 0.], RULE);
+        world.get_mut::<UiCanvas>(tape).unwrap().clip_contents = true;
+        rule(world, tape, [0., 1., 1., 1.], [0., -1., 0., 0.], RULE);
         const NAMES: [&str; 8] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
         let compass_marks = std::array::from_fn(|i| {
-            let mark = layout.area(world, compass, [0.5, 0., 0.5, 1.], [-16., 0., 16., 0.]);
+            let mark = layout.area(world, tape, [0.5, 0., 0.5, 1.], [-16., 0., 16., 0.]);
             world.insert(mark, (UiModulate::default(),));
             if i % 3 == 0 {
                 let cardinal = i % 6 == 0;
@@ -250,10 +251,10 @@ impl Hud {
             }
             mark
         });
-        diamond(world, live, [0.5, 0., 0.5, 0.], [0., 41.], 3.5, MINT);
+        diamond(world, compass, [0.5, 0., 0.5, 0.], [0., 41.], 3.5, MINT);
         let bearing = layout.headline(
             world,
-            live,
+            compass,
             "000",
             13.,
             MINT,
@@ -1493,7 +1494,8 @@ impl Hud {
             self.bearing,
             format!("{:03}", (heading.to_degrees().round() as u32) % 360),
         );
-        show(world, self.compass, width >= 640.);
+        // Narrower, the compass plate would reach under the station map.
+        show(world, self.compass, width >= 850.);
         for (i, mark) in self.compass_marks.into_iter().enumerate() {
             let bearing = i as f32 * TAU / COMPASS_MARKS as f32;
             let x = compass_offset(player.yaw, bearing, COMPASS_SCALE);
@@ -1583,12 +1585,18 @@ impl Hud {
         show(world, self.warning, !warning.is_empty());
         set(world, self.warning_text, warning);
         let half = warning.len() as f32 * 4.6 + 34.;
-        place(world, self.warning, None, [-half, 138., half, 166.]);
+        // Below the station map when the window is too narrow to pass beside it.
+        let top = if width >= 2. * (half + 230.) {
+            138.
+        } else {
+            204.
+        };
+        place(world, self.warning, None, [-half, top, half, top + 28.]);
         let accent = if danger { RED } else { AMBER };
         let fill = [accent[0] * 0.4, accent[1] * 0.25, accent[2] * 0.2, 0.62];
         if world
             .get::<style::UiStyleBoxFlat>(self.warning_style)
-            .is_some_and(|b| b.border_color != accent)
+            .is_some_and(|b| b.border_color != accent || b.bg_color != fill)
         {
             let b = world
                 .get_mut::<style::UiStyleBoxFlat>(self.warning_style)

@@ -235,8 +235,9 @@ def outer_shell():
     perimeter_wall("West wall", "z", -36, -28, 28, 1, 6.2, mint, (2.8, 5.6))
     perimeter_wall("East wall", "z", 36, -28, 28, -1, 6.2, amber, (2.8, 5.6))
     # Corner towers.
-    for x in (-36, 36):
-        for z in (-28, 28):
+    # Outside the corners, so their inner faces stay behind the walls a pilot can reach.
+    for x in (-37.4, 37.4):
+        for z in (-29.4, 29.4):
             g = "Corner towers"
             chamfer_box(g, (x, 4.4, z), (3.2, 8.8, 3.2), 0.6, frame, bevel=0.04)
             block(g, (x, 4.0, z), (3.0, 6.0, 3.3), enamel, bevel=0.03)
@@ -266,21 +267,22 @@ def reactor():
     chamfer_box(g, (x0, 0.37, z0), (7.5, 0.74, 7.16), 1.7, graphite, bevel=0.06)
     chamfer_box(g, (x0, 0.76, z0), (6.9, 0.06, 6.6), 1.55, plate, bevel=0.01)
     lathe(g, (x0, 0, z0), [(0.74, 3.35), (1.05, 3.35), (1.35, 3.0), (1.6, 2.95)], frame, sides=64)
-    lathe(g, (x0, 0, z0), [(1.6, 2.92), (3.4, 2.92), (3.55, 2.8)], enamel, sides=64)
-    lathe(g, (x0, 0, z0), [(3.4, 2.5), (6.3, 2.5)], mint_soft, sides=48)
-    lathe(g, (x0, 0, z0), [(6.2, 2.8), (6.35, 2.95), (7.6, 2.95), (7.7, 2.9)], enamel, sides=64)
-    lathe(g, (x0, 0, z0), [(7.7, 2.9), (8.2, 2.7), (8.7, 2.25), (9.05, 1.6), (9.2, 1.25)], enamel_clean, sides=64)
-    for y, r, m in [(1.62, 2.98, frame), (3.48, 2.86, frame), (4.85, 2.70, frame), (6.25, 2.86, frame),
-                    (7.0, 2.99, frame), (7.68, 2.99, frame)]:
-        ring(g, (x0, y, z0), r + 0.06, 0.2, 0.3, m, sides=64)
-    torus(g, (x0, 7.35, z0), 2.98, 0.035, amber, major_segments=96, minor_segments=6)
-    torus(g, (x0, 3.15, z0), 2.95, 0.03, mint, major_segments=96, minor_segments=6)
+    # The drum stays inside 2.62 m of its axis: a pilot on the plinth keeps its eye 2.71 m out.
+    lathe(g, (x0, 0, z0), [(1.6, 2.55), (3.4, 2.55), (3.55, 2.45)], enamel, sides=64)
+    lathe(g, (x0, 0, z0), [(3.4, 2.2), (6.3, 2.2)], mint_soft, sides=48)
+    lathe(g, (x0, 0, z0), [(6.2, 2.45), (6.35, 2.58), (7.6, 2.58), (7.7, 2.53)], enamel, sides=64)
+    lathe(g, (x0, 0, z0), [(7.7, 2.53), (8.2, 2.36), (8.7, 1.97), (9.05, 1.4), (9.2, 1.1)], enamel_clean, sides=64)
+    ring(g, (x0, 1.62, z0), 3.04, 0.2, 0.3, frame, sides=64)
+    for y, r in [(3.48, 2.5), (4.85, 2.36), (6.25, 2.5), (7.0, 2.56), (7.68, 2.56)]:
+        ring(g, (x0, y, z0), r + 0.06, 0.2, 0.3, frame, sides=64)
+    torus(g, (x0, 7.35, z0), 2.6, 0.035, amber, major_segments=96, minor_segments=6)
+    torus(g, (x0, 3.15, z0), 2.57, 0.03, mint, major_segments=96, minor_segments=6)
     for i in range(16):
         a = i * math.tau / 16
         c, s = math.cos(a), math.sin(a)
         # Ribs frame the glowing core; between them the core shows.
-        block(g, (2.72 * c, 4.85, z0 + 2.72 * s), (0.36, 3.0, 0.42), frame, bevel=0.05, yaw=-a)
-        block(g, (2.98 * c, 2.5, z0 + 2.98 * s), (0.2, 1.6, 0.12), frame, bevel=0.02, yaw=-a)
+        block(g, (2.38 * c, 4.85, z0 + 2.38 * s), (0.36, 3.0, 0.42), frame, bevel=0.05, yaw=-a)
+        block(g, (2.55 * c, 2.5, z0 + 2.55 * s), (0.14, 1.6, 0.12), frame, bevel=0.02, yaw=-a)
         if i % 2 == 0:
             block(g, (3.0 * c, 1.15, z0 + 3.0 * s), (0.5, 0.5, 0.42), graphite, bevel=0.06, yaw=-a)
             sphere(g, (3.27 * c, 1.15, z0 + 3.27 * s), 0.08, steel, segments=12, rings=6)
@@ -292,9 +294,9 @@ def reactor():
     sphere(g, (x0, 12.1, z0), 0.16, red, segments=16, rings=8)
     sphere(g, (x0, 10.7, z0), 0.3, mint, scale=(1, 0.4, 1), segments=24, rings=10)
     # Name plate facing the yard.
-    block(g, (x0, 2.45, z0 + 3.05), (3.0, 0.9, 0.16), frame, bevel=0.05)
-    block(g, (x0, 2.45, z0 + 3.13), (2.8, 0.72, 0.02), glass, bevel=0.0)
-    sign(g, (x0, 2.45, z0 + 3.15), "RELAY 09", 0.46, white, depth=0.01)
+    block(g, (x0, 2.45, z0 + 2.545), (3.0, 0.9, 0.1), frame, bevel=0.03)
+    block(g, (x0, 2.45, z0 + 2.6), (2.8, 0.72, 0.01), glass, bevel=0.0)
+    sign(g, (x0, 2.45, z0 + 2.61), "RELAY 09", 0.46, white, depth=0.01)
     # Floor lamps at the plinth's corners.
     for k in range(4):
         a = math.pi / 4 + k * math.pi / 2
@@ -327,7 +329,7 @@ def coolant_lines():
             dx, dz = -x, -6.0 - zs
             length = math.hypot(dx, dz)
             ux, uz = dx / length, dz / length
-            ex, ez = -ux * 3.02, -6.0 - uz * 3.02
+            ex, ez = -ux * 2.65, -6.0 - uz * 2.65
             pipe(g, [(x, 6.1, zs), (x + ux * 1.4, 6.9, zs + uz * 1.4), (ex, 6.9, ez)], 0.24, line, bend=0.8)
             flange(g, (ex + ux * 0.1, 6.9, ez + uz * 0.1), (ux, 0, uz), 0.24, steel)
             flange(g, (x + ux * 3.0, 6.9, zs + uz * 3.0), (ux, 0, uz), 0.24, steel)
@@ -623,14 +625,14 @@ def vault():
     block(g, (0, 9.0, -26.5), (9.4, 1.5, 1.9), frame, bevel=0.06)
     block(g, (0, 9.0, -25.53), (8.0, 0.9, 0.04), glass, bevel=0.0)
     sign(g, (0, 9.0, -25.5), "WARDEN VAULT", 0.56, red, depth=0.01)
-    # The blast door, closed.
-    block(g, (0, 3.9, -27.4), (10.9, 7.8, 0.4), graphite, bevel=0.03)
+    # The blast door, closed. It stays behind z = -27.17, clear of an eye against the wall.
+    block(g, (0, 3.9, -27.49), (10.9, 7.8, 0.12), graphite, bevel=0.02)
     for side in (-1, 1):
-        block(g, (side * 2.62, 3.7, -27.12), (5.2, 7.3, 0.25), enamel, bevel=0.05)
+        block(g, (side * 2.62, 3.7, -27.325), (5.2, 7.3, 0.15), enamel, bevel=0.03)
         for y in (1.5, 3.7, 5.9):
-            block(g, (side * 2.62, y, -26.98), (4.4, 0.18, 0.06), frame, bevel=0.02)
-        block(g, (side * 4.5, 3.7, -26.98), (0.5, 6.4, 0.06), hazard, bevel=0.01)
-    block(g, (0, 3.7, -26.96), (0.12, 7.3, 0.12), red, bevel=0.02)
+            block(g, (side * 2.62, y, -27.22), (4.4, 0.18, 0.06), frame, bevel=0.02)
+        block(g, (side * 4.5, 3.7, -27.22), (0.5, 6.4, 0.06), hazard, bevel=0.01)
+    block(g, (0, 3.7, -27.24), (0.12, 7.3, 0.1), red, bevel=0.02)
     fixture(g, (0, 7.6, -26.9), (2.0, 0.12, 0.2), red, (0, -1, 0))
 
 
