@@ -10,7 +10,7 @@ from relay_kit import (beam, block, chamfer_box, collide, flange, lathe, luna_tu
                        sign, sphere, torus, tube)
 from relay_palette import (amber, amber_screen, concrete, copper, enamel, enamel_clean, frame, glass, graphite,
                            grille, hazard, line_yellow, mint, mint_screen, mint_soft, orange, plate, plinth,
-                           red, rubber, steel, stencil, teal, white)
+                           red, steel, stencil, teal, white)
 
 sea = paint("Harbour water", (0.006, 0.020, 0.030), 0.0, 0.07, pattern="paint", uv=0.05, normal=0.4)
 container_colors = [paint(f"Container {i}", c, 0.3, 0.5, pattern="grille", uv=0.5)

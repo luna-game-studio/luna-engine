@@ -526,14 +526,55 @@ def flatten(group, objects, scale=1.0):
             else:
                 uv[index].vector = (p.x * s, p.y * math.copysign(s, n.z))
     _fit_screens(mesh, coords, normal_matrix)
+    # Blender's own triangulation picks diagonals differently from run to run; a fixed split keeps
+    # the export reproducible.
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bmesh.ops.triangulate(bm, faces=bm.faces[:], quad_method="FIXED", ngon_method="EAR_CLIP")
+    # Faces come out of the join in a varying order, which moves the last bits of every normal.
+    bm.verts.index_update()
+    faces = list(bm.faces)
+    order = sorted(range(len(faces)),
+                   key=lambda i: (faces[i].material_index, sorted(v.index for v in faces[i].verts)))
+    for rank, i in enumerate(order):
+        faces[i].index = rank
+    bm.faces.sort()
+    bm.to_mesh(mesh)
+    bm.free()
     for p in mesh.polygons:
         p.use_smooth = True
     mesh.set_sharp_from_angle(angle=math.radians(42))
-    weighted = obj.modifiers.new("Hard surface", "WEIGHTED_NORMAL")
-    weighted.keep_sharp = True
-    weighted.weight = 100
-    obj.modifiers.new("glTF tangent triangulation", "TRIANGULATE")
+    weigh_normals(mesh)
     return obj
+
+
+def weigh_normals(mesh):
+    """Hard-surface shading: each smooth fan takes its faces' normals weighted by area squared, so a
+    large face stays flat beside its narrow bevels while a curve of similar faces stays smooth.
+
+    Blender's Weighted Normal modifier does the same but varies in the last bits from run to run.
+    """
+    loops = len(mesh.loops)
+    corner = np.empty(loops * 3, np.float32)
+    mesh.corner_normals.foreach_get("vector", corner)
+    vertex = np.empty(loops, np.int64)
+    mesh.loops.foreach_get("vertex_index", vertex)
+    count = np.empty(len(mesh.polygons), np.int64)
+    mesh.polygons.foreach_get("loop_total", count)
+    area = np.empty(len(mesh.polygons), np.float64)
+    mesh.polygons.foreach_get("area", area)
+    normal = np.empty(len(mesh.polygons) * 3, np.float32)
+    mesh.polygons.foreach_get("normal", normal)
+    face = np.repeat(np.arange(len(mesh.polygons)), count)
+    # The corners of one fan share a vertex and Blender's smooth normal.
+    key = np.column_stack([vertex, np.round(corner.reshape(-1, 3) * 4096).astype(np.int64)])
+    _, fan = np.unique(key, axis=0, return_inverse=True)
+    weighted = normal.reshape(-1, 3)[face] * (area[face] ** 2)[:, None]
+    total = np.zeros((fan.max() + 1, 3))
+    np.add.at(total, fan.ravel(), weighted)
+    result = total[fan.ravel()]
+    result /= np.maximum(np.linalg.norm(result, axis=1, keepdims=True), 1e-12)
+    mesh.normals_split_custom_set(result.tolist())
 
 
 def _fit_screens(mesh, coords, normal_matrix):
@@ -562,6 +603,6 @@ def export(path, objects, asset_id):
         obj.select_set(True)
     bpy.ops.export_scene.gltf(filepath=str(path), export_format="GLB", use_selection=True,
                               export_yup=True, export_apply=True, export_animations=False,
-                              export_tangents=True, export_image_format="JPEG", export_jpeg_quality=88)
+                              export_tangents=False, export_image_format="JPEG", export_jpeg_quality=88)
     path.with_name(path.name + ".import").write_text(
         f'[import]\nid = "{asset_id}"\nimporter = "luna.render_import.gltf"\n', encoding="utf8")

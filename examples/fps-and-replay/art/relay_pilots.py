@@ -5,12 +5,9 @@ Each model sits on its body's centre (0.86 m over the deck, 0.48 m under the eye
 
 import math
 
-import bpy
-
-from relay_kit import (block, chamfer_box, beam, lathe, luna_turn, polygons, prism, register, ring,
-                       smooth_hull, sphere, torus, tube)
-from relay_palette import (amber, glass, lens_glass, mint, paint, red, rubber, shell, shell_dark,
-                           shell_mid, steel, teal, violet, white, enamel_clean, frame, orange)
+from relay_kit import beam, block, chamfer_box, lathe, luna_turn, paint, prism, ring, smooth_hull, sphere, torus, tube
+from relay_palette import (amber, enamel_clean, frame, lens_glass, mint, orange, red, rubber, shell, shell_dark,
+                           shell_mid, steel, teal, violet, white)
 
 green = paint("Skimmer green", (0.30, 1.0, 0.34), glow=8.0)
 # Class markings, painted so each type reads at a distance even with its lights out.
@@ -303,5 +300,3 @@ def build():
     for model in (operator, sentinel, skimmer, lancer, warden, emitters, cargo, effects):
         model()
 
-
-__all__ = ["build", "glass", "register", "polygons"]
